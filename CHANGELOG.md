@@ -52,6 +52,15 @@ Each v0.2 round adds its line here.
   rules of a sliding lantern puzzle (slide, lantern, gate, stone, ink pool,
   paper bridge), undo, a BFS solver and 8 draft levels, each tested
   solvable in par. No engine runtime yet.
+- **Moon Gate (G2): the game runs on the engine's nodes.** `cargo run -p moon-gate`
+  plays 3 levels, `scenes/levels/<chapter>-<nn>.escene`: a `Courtyard` root
+  (`title`, `par` exports), the board as a `TileMap` with
+  `courtyard.etileset`, and piece nodes (`Spirit`, `Lantern`, `Gate`,
+  `Stone`, `Pool`) whose templates are `scenes/pieces/*.escene`. Keys and
+  swipes come from `actions.ron`, and `next` changes the scene to the
+  following level. `make edit GAME=moon-gate` opens the first level (or
+  `GAME_SCENE=…`). The `edit` target falls back to a game's
+  `scenes/levels/*.escene`.
 
 ### Removed
 
