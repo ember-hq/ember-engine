@@ -36,3 +36,7 @@ pub mod music;
 
 // Aligned, shadowed and bold text on a RenderingServer (v0.2 V1.4).
 pub mod text;
+
+// Easing curves and value tweens (v0.2 V2.3, ADR-057).
+pub mod tween;
+pub use tween::{Ease, Tween};

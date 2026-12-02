@@ -13,6 +13,7 @@ pub mod scene;
 pub mod scene_change;
 pub mod scene_loop;
 pub mod signal;
+pub mod sprites;
 pub mod tiles;
 pub mod tree;
 
@@ -36,6 +37,7 @@ pub use scene::{NodeRecord, SceneWriter};
 pub use scene_change::{SceneBuilder, SceneChange, SceneLibrary};
 pub use scene_loop::{SceneLoop, VirtualResolution};
 pub use signal::{Handler, ScopedConnection, Signal, SignalTable};
+pub use sprites::{AnimatedSprite, AnimationFinished, SpriteClip, SpriteFrames};
 pub use tiles::{Tile, TileMap, TileSet};
 pub use tree::NodeTree;
 
@@ -49,6 +51,7 @@ pub mod prelude {
     pub use crate::scene_change::{SceneChange, SceneLibrary};
     pub use crate::scene_loop::SceneLoop;
     pub use crate::signal::{ScopedConnection, Signal};
+    pub use crate::sprites::{AnimatedSprite, AnimationFinished, SpriteClip, SpriteFrames};
     pub use crate::tiles::{Tile, TileMap, TileSet};
     pub use crate::tree::NodeTree;
     pub use ember_core::Object;
