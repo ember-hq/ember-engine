@@ -1,111 +1,120 @@
 # Ember
 
-A 2D game engine in Rust, built incrementally through 17 games (16 playable, 1 abandoned jam project).
+A 2D game engine in Rust, with a node/scene model, signals, swappable servers and a scene editor. It grew out of 17 games written first without it; all 17 now run on the engine, and an 18th, **Moon Gate**, is the first game designed for it.
 
+- **Version**: `v0.1.0` tagged; `0.2.0` in progress (see [CHANGELOG.md](CHANGELOG.md))
 - **Language**: Rust, edition 2024, resolver 3
-- **Rendering / input / window**: macroquad 0.4
-- **Math**: glam 0.27
-- **Serialization**: serde + RON
-- **Native config**: dotenvy (`.env`)
+- **Backend**: macroquad 0.4 (window, rendering, audio), isolated in two backend crates
+- **Math**: glam 0.27 · **Data**: serde + RON (`.escene` scenes, `.ron` content) · **Native config**: dotenvy (`.env`)
 - **Targets**: native (macOS, Linux, Windows) + `wasm32-unknown-unknown`
-- **Tests**: 1941 executed — **1909 passing, 32 failing** (31 in `ember-wars`, 1 balance test in `jade-garden`)
-- **Quality gate**: `cargo clippy --workspace --all-targets -- -D warnings` — currently **not green**: 2 lints in `accretion`, 1 in `taiji`
+- **Quality gate**: `make pre-push` — rustfmt, clippy with `-D warnings`, the architecture gates, the docs guard, all tests, and the vault link check
 
 ## Architecture
 
-Three layers:
+Engine crates sit in layers; each may only depend on the layers below it (checked by `make layers`). Games depend on the `ember` facade, never on macroquad (checked by `make macroquad`).
 
-- **`ember-core`** — pure primitives (math, time, app state, I/O). No graphics dependency.
-- **`ember-stdlib`** — reusable game bricks (transform, sprite, collider, config, grid, input, ui, audio, text). Depends on macroquad.
-- **`games/*`** — one self-contained, data-driven game per folder.
+| Layer | Crate | Role |
+|---|---|---|
+| L1 Core | `ember-core` | Math, colour, time, `Object`, `MainLoop` — no graphics dependency |
+| L1 Core | `ember-macros` | `#[derive(Node)]` (with `#[export]` fields), `#[signal]` |
+| L1 Core | `ember-stdlib` | Reusable game bricks on engine types (see below) |
+| L2 Servers | `ember-servers` | `RenderingServer`, `AudioServer`, `Camera2d` traits |
+| L2 Servers | `ember-input` | `Input` frame snapshot, action map (keys, gamepad, mouse, swipes) |
+| L2 Backend | `ember-render-macroquad`, `ember-audio-macroquad` | The only crates that import macroquad |
+| L3 Scene | `ember-scene` | `NodeTree`, signals, groups, `PackedScene` / `.escene`, `TileMap`, scene change, `SceneLoop` |
+| L3 Scene | `ember-ui` | UI nodes: buttons, labels, containers, `ScrollContainer` |
+| L3 Scene | `ember-assets` | `AssetServer`: textures, fonts, clips, hot reload |
+| L4 Main | `ember-editor` | Scene editor: outline, typed inspector, preview, undo/redo, lossless save |
+| L4 Main | `ember` | Facade: `ember::prelude::*`, `run()` |
+
+A game's `main.rs` is one call; the game itself is a tree of nodes:
+
+```rust
+fn main() {
+    pong::scene::run();
+}
+```
 
 ## Games
 
-| Game | Engine bricks exercised | Type |
+| Game | What it exercises | Platform |
 |---|---|---|
-| **Pong** | AABB collisions, simple AI, match state | Native |
+| **Pong** | AABB collisions, simple AI, score via signals, scene in `pong.escene`, opens in the editor | Native |
 | **Breakout** | RON levels, substepping, angular bounce | Native |
 | **Snake** | Grid logic, fixed-step timer, level progression | Native |
-| **Asteroids** | Rotation, inertia, wrap-around, high score persistence | Native |
-| **Bullet Hell** | Data-driven waves, 4 emitters, graze multiplier, screen shake, hitstop | Native |
-| **Minesweeper** | Grid<T>, mouse input, UI widgets, flood fill, chord, difficulty menu, best times persistence | Native |
-| **Simon** | Audio playback, circle buttons, sequence timers, best score persistence | Native |
-| **Memory** | Grid<T> clicking, 2-step selection, best time persistence | Native |
-| **FreeCell** | Drag-and-drop state machine, super-moves, undo/redo, DejaVu Sans Mono | Native |
-| **Air Hockey** | GameMode PvP/PvAI, goalkeeper IA, hitstop guard, font_scale countdown | Native |
-| **Zhuo Ji** | 108 tiles, 4-player turn-based, shanten, claim window, Dou/Ji scoring, custom CJK tiles | Native |
-| **ember-wars** | Catapult, auto-combat, 28-node upgrade tree, procedural textures, juice | Native |
-| **jade-garden** | Match-3, cascade, Tween/Easing, CJK subset, parallax, WASM | Native + WASM |
-| **bore-inc** | Incremental mining, pixel-perfect rendering, procedural sprites | Abandoned |
-| **Accretion** | Incremental production chain, 6 paradigm shifts, prestige, localStorage bridge, WASM | Native + WASM |
-| **Taiji** | Time-dilation Pong (Yin slow-mo / Yang burst), letterboxed virtual canvas | Native (prototype) |
-| **Pagoda** | One-button stacker, speed-scaled perfect window, procedural ink-wash art, SFX bank, mobile web shell | Native + WASM |
+| **Asteroids** | Rotation, inertia, wrap-around, seeded RNG, high score | Native |
+| **Bullet Hell** | Data-driven waves, emitters, graze multiplier, screen shake, hitstop | Native |
+| **Minesweeper** | `Grid<T>`, mouse input, UI buttons, flood fill, chord, best times | Native |
+| **Simon** | Audio, circle buttons, sequence timers, best score | Native |
+| **Memory** | Grid clicking, two-step selection, best time | Native |
+| **FreeCell** | Drag-and-drop state machine, super-moves, undo/redo | Native |
+| **Air Hockey** | PvP / PvAI, goalkeeper AI, sound bank, countdown | Native |
+| **Zhuo Ji** | 108 tiles, 4-player turns, shanten, claim window, CJK tiles | Native |
+| **ember-wars** | Catapult, auto-combat, 28-node upgrade tree, units as nodes | Native |
+| **Jade Garden** | Match-3, cascades, tweens, CJK subset, parallax, music | Native + web |
+| **Accretion** | Incremental production chain, prestige, high DPI | Native + web |
+| **Taiji** | Time-dilation Pong, letterboxed virtual resolution | Native (prototype) |
+| **Pagoda** | One-button stacker, procedural ink-wash art, mobile web shell | Native + web |
+| **Bore Inc** | Incremental mining, pixel-perfect textures | Abandoned (kept as a reference) |
+| **Moon Gate** | Grid puzzle; rules, undo and BFS solver so far — the v0.2 showcase | In progress (no binary yet) |
 
-## Engine bricks (ember-core + ember-stdlib)
+## Engine bricks (`ember-stdlib`)
 
 - **transform** — `Transform { position, rotation, scale }`
 - **sprite** — `Sprite { color, visible }` (a tint, not an image)
-- **collider** — `Shape::Aabb` / `Shape::Circle`, `collides`, `collide_contact`, swept collision
+- **collider** — AABB / circle shapes, contacts, swept collision
 - **config** — `.env` loaders (`env_f32`, `env_i32`, `env_u32`, `env_color`)
-- **grid** — `Grid<T>` with 4/8-neighbor iteration
-- **input** — `Input` frame snapshot, decoupled from macroquad
-- **ui** — `Button`, `CircleButton`, `Label`, `Panel`, `TimerDisplay`, `hit`
-- **audio** — `AudioClip`, WAV loading and playback
-- **fonts** — `load_and_set_default`, `draw_text_bold`, `measure_regular`
+- **grid** — `Grid<T>` with 4/8-neighbour iteration
+- **persistence** — `Persistence<T>`, typed RON saves
+- **clock** — `format_time` for HUD timers (`TickTimer` and `Cooldown` live in `ember-core`)
+- **fx** — engine-typed juice: particles, floating text, shockwaves, flashes, screen shake
+- **music** — `MusicPlayer` playlists, played through `AudioServer`
 - **layout** — `centered_rect`
-- **hash** — `hash_u32`, `hash_u32_2`, `hash_u32_3` (MurmurHash3 finalizer)
-- **math** — `reflect(v, n)` for bounce/reflection
-- **persistence** — `Persistence<T>` typed RON saving
-- **time** — `Cooldown` (`new` = running, `with_duration` = ready), `TickTimer`
-- **graphics** — `draw_centered`, `draw_centered_shadowed`, `draw_right`, `draw_left`
-
-## Principles
-
-- **Rule of Three** — don't extract to the engine until a pattern has appeared 3 times.
-- **Data-driven** — game content lives in `.ron` files where practical (`accretion` currently hardcodes its tables).
-- **Clippy gate** — `cargo clippy --workspace --all-targets -- -D warnings` must return to green.
-- **Tests required** — 1941 tests across the workspace, currently 1909 green.
-- **State structs** — each game owns a single struct holding all mutable state; `main.rs` holds one variable.
+- **text** — aligned, shadowed and bold text on a `RenderingServer`
 
 ## Build and run
 
 ```bash
-cargo run -p pong
-cargo run -p breakout
-cargo run -p snake
-cargo run -p asteroids
-cargo run -p bullet-hell
-cargo run -p minesweeper
-cargo run -p simon
-cargo run -p memory
-cargo run -p freecell
-cargo run -p air-hockey
-cargo run -p zhuo-ji
-cargo run -p ember-wars
-cargo run -p jade-garden
-cargo run -p bore-inc      # abandoned prototype
-cargo run -p accretion
-cargo run -p taiji         # playable prototype
-cargo run -p pagoda
+make setup                  # toolchain components + git hooks
+make run GAME=pong          # or: cargo run -p pong
+make run-release GAME=pagoda
+make example                # engine demo: crates/ember/examples/hello_scene.rs
+make ui-demo                # UI demo
+make edit GAME=pong         # open a game's scene in the editor
+make web GAME=pagoda        # browser build (jade-garden, accretion, pagoda, bore-inc)
+make web-serve GAME=pagoda
 ```
 
-## WASM
+Tests and checks:
 
-`jade-garden`, `bore-inc`, `accretion`, and `pagoda` can be compiled for the web. See `ember-vault/20 Workspace/Browser Build (WASM).md` and each game's `tools/build-web.sh`.
+```bash
+make test                   # whole workspace
+make test-engine            # the 12 engine crates
+make test-game GAME=ember-wars FILTER=catapult
+make check                  # clippy, warnings as errors
+make gates                  # layer and macroquad architecture checks
+make pre-push               # everything, before each push
+```
 
-- `jade-garden` — shipped; progress in memory only.
-- `bore-inc` — abandoned; kept as a WASM reference.
-- `accretion` — localStorage save bridge implemented.
-- `pagoda` — committed `dist/web` bundle, mobile-friendly shell.
+Run `make help` for the full list. Web builds are described in `ember-vault/20 Workspace/Browser Build (WASM).md`.
 
-## See also
+## Principles
 
-All documentation lives in the Obsidian vault **`ember-vault/`** (open the folder with Obsidian → *Open folder as vault*). Start at `00 Home.md`.
+- **Rule of Three** — a pattern moves into the engine only after it has appeared three times.
+- **One decision, one ADR** — engine changes are recorded in `ember-vault/50 Decisions/`.
+- **Data-driven** — scenes live in `.escene` files and game content in `.ron` where practical.
+- **Tests required** — every engine change and game ships with tests; games are tested headless through `SceneLoop`.
+- **Gates stay green** — clippy, formatting and the architecture checks must pass before a push.
 
-- Engine spec v0.1 → `ember-vault/10 Engine Spec v0.1/`
-- Project recap (former `version.txt`) → `ember-vault/20 Workspace/Project Recap (version.txt).md`
-- WASM builds (former `BROWSER_BUILD.md`) → `ember-vault/20 Workspace/Browser Build (WASM).md`
-- Game design docs → `ember-vault/30 Games/<Game>/`
-- Progress, roadmap tracker, handover → `ember-vault/60 Progress/`
+## Documentation
 
-Rule: only `README.md` files live outside the vault. Run `make help` for the workflow commands.
+All documentation lives in the Obsidian vault **`ember-vault/`** (open the folder with Obsidian → *Open folder as vault*, or `make vault`). Start at `00 Home.md`.
+
+- Engine spec → `ember-vault/10 Engine Spec v0.1/` and the v0.2 deltas in `10 Engine Spec v0.2/`
+- WASM builds → `ember-vault/20 Workspace/Browser Build (WASM).md`
+- Game hubs and design notes → `ember-vault/30 Games/<Game>/`
+- One note per crate → `ember-vault/40 Crates/`
+- Decisions (ADRs) → `ember-vault/50 Decisions/`
+- Current plan, roadmap tracker, handover → `ember-vault/60 Progress/`
+
+Rule: only `README.md` files and the root `CHANGELOG.md` live outside the vault (checked by `make docs-guard`).
