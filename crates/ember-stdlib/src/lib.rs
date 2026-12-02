@@ -32,6 +32,9 @@ pub mod clock;
 
 pub mod persistence;
 
+// Key/value saves: files on native, localStorage on web (v0.2 V2.4, ADR-058).
+pub mod storage;
+
 pub mod music;
 
 // Aligned, shadowed and bold text on a RenderingServer (v0.2 V1.4).
