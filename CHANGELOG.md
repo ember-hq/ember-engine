@@ -45,6 +45,19 @@ Each v0.2 round adds its line here.
 - **Text helpers (V1.4):** `ember_stdlib::text` — `TextStyle` (alignment,
   font, drop shadow, fake bold), `draw`, `measure`, `left_edge`, and the
   `centered`, `right` and `centered_shadowed` shorthands.
+- **Storage (V2.4, ADR-058):** `ember_stdlib::storage::Storage` —
+  namespaced key/value saves (`get` / `set` / `remove`, RON `load` /
+  `save`): `<dir>/<key>.ron` on native, `localStorage["{ns}:{key}"]` on
+  the web through the miniquad plugin `crates/ember-stdlib/web/ember_storage.js`
+  (version 2), whose FFI and version export now live only here.
+
+### Tooling
+
+- **Shared web build (V2.4, ADR-058):** `scripts/build-web.sh <crate>
+  [--out] [--assets] [--exclude] [--copy] [--no-opt]` replaces the four
+  per-game build scripts (accretion, bore-inc, jade-garden, pagoda keep
+  a `tools/build-web.sh` wrapper; `make web GAME=x` is unchanged). Every
+  web shell loads `ember_storage.js` after `mq_js_bundle.js`.
 
 ### Games
 
@@ -61,6 +74,10 @@ Each v0.2 round adds its line here.
   following level. `make edit GAME=moon-gate` opens the first level (or
   `GAME_SCENE=…`). The `edit` target falls back to a game's
   `scenes/levels/*.escene`.
+- **Web saves (V2.4):** accretion saves through `ember_stdlib::storage`
+  (same `accretion:save` key and RON, old browser saves load);
+  jade-garden and bore-inc keep their progress across a page reload
+  (`<game>:progress`), where it used to live in memory.
 
 ### Removed
 
