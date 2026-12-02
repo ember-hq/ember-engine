@@ -94,7 +94,9 @@ pub fn run(config: EditorConfig) {
         MacroquadRenderer::new(),
         MacroquadAudio::new(),
         Rect::new(0.0, 0.0, WINDOW_W, WINDOW_H),
-    );
+    )
+    // The panels follow the window when it is resized.
+    .with_viewport_following_window();
     // The close button asks first when there are unsaved changes (ADR-045).
     let window = WindowConfig::new(
         &format!("Ember Editor — {path}"),
