@@ -40,6 +40,16 @@ Each v0.2 round adds its line here.
   a failed change keeps the scene and is read back with
   `take_scene_error`. New `SceneError::SceneChange` variant.
 
+### Editor
+
+- **Tile brush (V3.1, ADR-055):** with a `TileMap` selected, a palette over
+  the preview offers Select / Paint / Erase / Pick and the map's tiles; a
+  drag paints one stroke, recorded as one undoable `SetProperty` on `rows`
+  (right-drag erases; B / E / I / Escape). `Document::paint_cell`,
+  `end_stroke`, `paint`, `pick_cell`, `tile_map(s)`, `is_painting`,
+  `resolve_tile_sets` (a map's `.etileset` is read from the scene's folder
+  or one above); new `EditorError::NotATileMap` / `UnknownTile`.
+
 ### Stdlib
 
 - **Text helpers (V1.4):** `ember_stdlib::text` — `TextStyle` (alignment,
