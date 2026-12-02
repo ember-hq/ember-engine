@@ -39,12 +39,25 @@ Each v0.2 round adds its line here.
   `SceneLoop::with_class_db` / `with_assets` supply what it builds with;
   a failed change keeps the scene and is read back with
   `take_scene_error`. New `SceneError::SceneChange` variant.
+- **`SpriteFrames` and the `AnimatedSprite` node (V2.3, ADR-057):**
+  `ember_scene::sprites` — `.esprites` RON files (sheet texture, frame
+  size, columns, spacing, margin; named `SpriteClip`s with frame lists,
+  `fps`, `loop`, fallback colour), and an `AnimatedSprite` node
+  (`play` / `pause` / `stop` / `restart`, `speed_scale`, `flip_h` /
+  `flip_v`, `tint`, `scale`) that emits `AnimationFinished` and sets
+  `is_finished()` when a one-shot clip ends; colour-rect fallback
+  without a texture; saved losslessly in `.escene`.
 
 ### Stdlib
 
 - **Text helpers (V1.4):** `ember_stdlib::text` — `TextStyle` (alignment,
   font, drop shadow, fake bold), `draw`, `measure`, `left_edge`, and the
   `centered`, `right` and `centered_shadowed` shorthands.
+- **Tweens and easing (V2.3, ADR-057):** `ember_stdlib::tween` — `Ease`
+  (linear, quad / cubic / sine in-out, smoothstep, back, elastic,
+  bounce), `Lerp` for `f32` / `Vec2` / `Color`, and `Tween<T>` with
+  delay, ease and `Repeat` (`Once`, `Yoyo`, `Loop`, `PingPong`),
+  `tick` / `value` / `is_finished` / `retarget`, `Tween::pulse`.
 - **Storage (V2.4, ADR-058):** `ember_stdlib::storage::Storage` —
   namespaced key/value saves (`get` / `set` / `remove`, RON `load` /
   `save`): `<dir>/<key>.ron` on native, `localStorage["{ns}:{key}"]` on
@@ -74,6 +87,8 @@ Each v0.2 round adds its line here.
   following level. `make edit GAME=moon-gate` opens the first level (or
   `GAME_SCENE=…`). The `edit` target falls back to a game's
   `scenes/levels/*.escene`.
+- **Jade Garden:** its local `animation.rs` (`Tween`, `Easing`) is
+  replaced by `ember_stdlib::tween` (`Ease::QuadOut`).
 - **Web saves (V2.4):** accretion saves through `ember_stdlib::storage`
   (same `accretion:save` key and RON, old browser saves load);
   jade-garden and bore-inc keep their progress across a page reload
