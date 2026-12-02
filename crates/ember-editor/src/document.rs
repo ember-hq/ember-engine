@@ -4,10 +4,12 @@ use crate::value;
 use ember_core::{ClassDB, Variant};
 use ember_scene::{
     ClassDbNodes, NodeId, NodeOrigins, NodeTree, PackedScene, PropertyHint, SceneConnection,
-    SceneError, Servers,
+    SceneError, Servers, TileMap, TileSet,
 };
+use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum EditorError {
@@ -36,6 +38,10 @@ pub enum EditorError {
     IsRoot,
     /// A [`Shift`] with nowhere to go (first, last, no sibling above…).
     CannotMove(&'static str),
+    /// A brush call on a node that is not a `TileMap`.
+    NotATileMap,
+    /// A symbol the map's `TileSet` does not list (or a blank one).
+    UnknownTile(char),
 }
 
 impl fmt::Display for EditorError {
@@ -53,6 +59,8 @@ impl fmt::Display for EditorError {
             Self::NameTaken(n) => write!(f, "a sibling is already called `{n}`"),
             Self::IsRoot => write!(f, "the root cannot be removed or moved"),
             Self::CannotMove(why) => write!(f, "cannot move: {why}"),
+            Self::NotATileMap => write!(f, "not a TileMap"),
+            Self::UnknownTile(c) => write!(f, "the tile set has no tile `{c}`"),
         }
     }
 }
@@ -197,6 +205,16 @@ pub struct Document {
     /// `cursor` at the last open or save; `None` once that state was
     /// dropped from the stack.
     saved_at: Option<usize>,
+    /// The brush stroke being painted, recorded on [`Self::end_stroke`].
+    stroke: Option<Stroke>,
+}
+
+/// An open brush stroke (ADR-055): the map and its `rows` before the
+/// stroke's first cell. The whole stroke becomes one `SetProperty`.
+#[derive(Debug, Clone)]
+struct Stroke {
+    map: NodeId,
+    before: Variant,
 }
 
 impl Document {
@@ -207,6 +225,7 @@ impl Document {
     /// writes.
     pub fn ready(&mut self, servers: &mut Servers) {
         self.tree.flush(servers);
+        self.resolve_tile_sets();
     }
 
     /// Instantiate `scene` with `classes` (no file attached).
@@ -225,6 +244,7 @@ impl Document {
             history: Vec::new(),
             cursor: 0,
             saved_at: Some(0),
+            stroke: None,
         })
     }
 
@@ -233,6 +253,7 @@ impl Document {
         let scene = PackedScene::from_file(path)?;
         let mut doc = Self::from_scene(&scene, classes)?;
         doc.path = Some(path.to_path_buf());
+        doc.resolve_tile_sets();
         Ok(doc)
     }
 
@@ -294,12 +315,19 @@ impl Document {
 
     /// Run `cmd` and push it, dropping the redo tail.
     pub fn apply(&mut self, cmd: Command) -> Result<(), EditorError> {
+        self.end_stroke();
         cmd.run(&mut self.tree, true)?;
         self.record(cmd);
         Ok(())
     }
 
+    /// Push `cmd` (already run), after any open stroke.
     fn record(&mut self, cmd: Command) {
+        self.end_stroke();
+        self.push(cmd);
+    }
+
+    fn push(&mut self, cmd: Command) {
         self.history.truncate(self.cursor);
         if self.saved_at.is_some_and(|s| s > self.cursor) {
             self.saved_at = None;
@@ -310,6 +338,7 @@ impl Document {
 
     /// Undo the last command; `false` if there is none.
     pub fn undo(&mut self) -> Result<bool, EditorError> {
+        self.end_stroke();
         if !self.can_undo() {
             return Ok(false);
         }
@@ -320,6 +349,7 @@ impl Document {
 
     /// Redo the next command; `false` if there is none.
     pub fn redo(&mut self) -> Result<bool, EditorError> {
+        self.end_stroke();
         if !self.can_redo() {
             return Ok(false);
         }
@@ -625,6 +655,7 @@ impl Document {
 
     /// Write to `path` and make it the document's file.
     pub fn save_as(&mut self, path: impl AsRef<Path>) -> Result<(), EditorError> {
+        self.end_stroke();
         let path = path.as_ref();
         let text = self.to_scene()?.to_ron();
         std::fs::write(path, text)
@@ -632,5 +663,165 @@ impl Document {
         self.path = Some(path.to_path_buf());
         self.saved_at = Some(self.cursor);
         Ok(())
+    }
+
+    // --- Tile brush (ADR-055) ---
+
+    /// The node as a `TileMap`, if it is one.
+    pub fn tile_map(&self, id: NodeId) -> Option<&TileMap> {
+        self.tree.get_as::<TileMap>(id)
+    }
+
+    /// Every live `TileMap`, in outline order.
+    pub fn tile_maps(&self) -> Vec<NodeId> {
+        self.outline()
+            .into_iter()
+            .map(|r| r.id)
+            .filter(|&id| self.tile_map(id).is_some())
+            .collect()
+    }
+
+    /// The symbol at `(col, row)` of `map` (`None`: empty, out of
+    /// bounds, or not a map).
+    pub fn pick_cell(&self, map: NodeId, col: usize, row: usize) -> Option<char> {
+        self.tile_map(map)?.cell(col, row)
+    }
+
+    /// A stroke is open (painted cells not yet on the undo stack).
+    pub fn is_painting(&self) -> bool {
+        self.stroke.is_some()
+    }
+
+    /// Paint one cell of `map` with `symbol` (`None` erases) as part of
+    /// the open stroke, opening one if needed. `Ok(false)` when nothing
+    /// changed (out of bounds, or already that symbol). The symbol must
+    /// be a tile of the map's set; without a set, any printable,
+    /// non-space character. Painting another map ends the open stroke.
+    pub fn paint_cell(
+        &mut self,
+        map: NodeId,
+        col: usize,
+        row: usize,
+        symbol: Option<char>,
+    ) -> Result<bool, EditorError> {
+        self.live(map)?;
+        let tiles = self.tile_map(map).ok_or(EditorError::NotATileMap)?;
+        if let Some(s) = symbol {
+            let known = match tiles.tile_set() {
+                Some(set) => set.tile(s).is_some(),
+                None => s != ember_scene::tiles::EMPTY && !s.is_control(),
+            };
+            if !known {
+                return Err(EditorError::UnknownTile(s));
+            }
+        }
+        if col >= tiles.width() || row >= tiles.height() || tiles.cell(col, row) == symbol {
+            return Ok(false);
+        }
+        let before = tiles.get_property_rows();
+        if self.stroke.as_ref().is_some_and(|s| s.map != map) {
+            self.end_stroke();
+        }
+        if self.stroke.is_none() {
+            self.stroke = Some(Stroke { map, before });
+        }
+        let changed = self
+            .tree
+            .get_as_mut::<TileMap>(map)
+            .is_some_and(|m| m.set_cell(col, row, symbol));
+        Ok(changed)
+    }
+
+    /// Close the open stroke: one undoable `SetProperty` on the map's
+    /// `rows` if the cells changed. `true` if a command was pushed.
+    pub fn end_stroke(&mut self) -> bool {
+        let Some(stroke) = self.stroke.take() else {
+            return false;
+        };
+        let Some(after) = self.tile_map(stroke.map).map(|m| m.get_property_rows()) else {
+            return false;
+        };
+        if after == stroke.before {
+            return false;
+        }
+        self.push(Command::SetProperty {
+            node: stroke.map,
+            key: ROWS,
+            before: stroke.before,
+            after,
+        });
+        true
+    }
+
+    /// Paint `cells` of `map` as one stroke (one undo step). `Ok(true)`
+    /// if anything changed.
+    pub fn paint(
+        &mut self,
+        map: NodeId,
+        cells: &[(usize, usize)],
+        symbol: Option<char>,
+    ) -> Result<bool, EditorError> {
+        self.end_stroke();
+        for &(col, row) in cells {
+            if let Err(e) = self.paint_cell(map, col, row, symbol) {
+                self.end_stroke();
+                return Err(e);
+            }
+        }
+        Ok(self.end_stroke())
+    }
+
+    /// Give each `TileMap` that has a `tile_set` path but no loaded set
+    /// the `.etileset` found next to the scene file, or in a folder
+    /// above it (`scenes/levels/1-01.escene` finds
+    /// `scenes/courtyard.etileset`). Atlas textures are not loaded (no
+    /// renderer here): tiles draw as their colour. A set the game gave
+    /// in `ready` is kept.
+    pub fn resolve_tile_sets(&mut self) {
+        let Some(dir) = self.path.as_deref().and_then(Path::parent) else {
+            return;
+        };
+        let dir = dir.to_path_buf();
+        let mut found: HashMap<String, Option<Arc<TileSet>>> = HashMap::new();
+        for id in self.tile_maps() {
+            let Some(map) = self.tile_map(id) else {
+                continue;
+            };
+            if map.tile_set().is_some() || map.tile_set_path.is_empty() {
+                continue;
+            }
+            let rel = map.tile_set_path.clone();
+            let set = found
+                .entry(rel.clone())
+                .or_insert_with(|| load_tile_set(&dir, &rel))
+                .clone();
+            if let (Some(set), Some(map)) = (set, self.tree.get_as_mut::<TileMap>(id)) {
+                map.set_tile_set(set);
+            }
+        }
+    }
+}
+
+const ROWS: &str = "rows";
+
+/// `rel` read from `dir` or the first folder above it that has it.
+fn load_tile_set(dir: &Path, rel: &str) -> Option<Arc<TileSet>> {
+    dir.ancestors()
+        .map(|d| d.join(rel))
+        .find(|p| p.is_file())
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|text| TileSet::from_ron(&text).ok())
+        .map(Arc::new)
+}
+
+/// `rows` as the property holds it.
+trait RowsProperty {
+    fn get_property_rows(&self) -> Variant;
+}
+
+impl RowsProperty for TileMap {
+    fn get_property_rows(&self) -> Variant {
+        use ember_scene::NodeName;
+        self.get_property(ROWS).unwrap_or(Variant::Nil)
     }
 }

@@ -5,6 +5,7 @@
 //! ├── Toolbar               Save … Rename, status; class picker, quit dialog
 //! ├── Outline               a Button per scene node, Up / Down / In / Out
 //! ├── Inspector             a typed editor row per property (scrolls)
+//! ├── Palette               brush tools + tiles, while a TileMap is selected
 //! └── UiRoot                every panel's Control subtree
 //! ```
 //!
@@ -15,15 +16,19 @@
 //! `EditorApp` is the one owner of the [`Document`]: it queues those
 //! signals, applies them in `process`, then pushes the document state
 //! back into the panels. The preview ([`preview`]) is drawn by
-//! `EditorApp` and picks nodes by clicking (ADR-040 camera).
+//! `EditorApp` and picks nodes by clicking (ADR-040 camera). With a
+//! `TileMap` selected and a brush tool on, the preview paints its cells
+//! instead (ADR-055): a drag is one stroke, one undo step.
 
 pub mod inspector;
 pub mod outline;
+pub mod palette;
 pub mod preview;
 pub mod toolbar;
 
 pub use inspector::{Inspector, Row, RowEditor};
 pub use outline::Outline;
+pub use palette::{PALETTE_H, Palette, Tool, palette_rect};
 pub use preview::{node_rect, pick, preview_camera, preview_rect};
 pub use toolbar::Toolbar;
 
@@ -90,6 +95,10 @@ pub enum EditorCommand {
     SaveAndQuit,
     QuitWithoutSaving,
     CancelQuit,
+    /// Pick a brush tool (ADR-055).
+    Tool(Tool),
+    /// Make `symbol` the tile the brush paints.
+    Tile(char),
 }
 
 /// What `EditorApp` queued from the editor signals.
@@ -111,6 +120,7 @@ pub struct Panels {
     pub toolbar: NodeId,
     pub outline: NodeId,
     pub inspector: NodeId,
+    pub palette: NodeId,
 }
 
 pub struct EditorApp {
@@ -125,6 +135,14 @@ pub struct EditorApp {
     panels: Option<Panels>,
     /// The game's resolution, framed in the preview (ADR-039).
     pub viewport: Option<Vec2>,
+    /// The brush tool, used while a `TileMap` is selected (ADR-055).
+    pub tool: Tool,
+    /// The tile the brush paints.
+    pub tile: Option<char>,
+    /// The map cell under the pointer while a brush tool is on.
+    pub hover: Option<(NodeId, (usize, usize))>,
+    /// The last cell painted in the current drag (strokes fill the gap).
+    last_cell: Option<(usize, usize)>,
     // The preview's own servers for the scene's `ready`: silent audio,
     // no physics shared with the editor, no input.
     preview_audio: MockAudio,
@@ -145,6 +163,10 @@ impl EditorApp {
             quit_armed: false,
             panels: None,
             viewport: None,
+            tool: Tool::Select,
+            tile: None,
+            hover: None,
+            last_cell: None,
             preview_audio: MockAudio::new(),
             preview_physics: LinearPhysics::default(),
             preview_input: Input::default(),
@@ -163,9 +185,50 @@ impl EditorApp {
 
     pub fn select(&mut self, id: Option<NodeId>) {
         if self.selected != id {
+            self.doc.end_stroke();
             self.selected = id;
             self.inspector_stale = true;
+            self.hover = None;
+            self.last_cell = None;
+            self.keep_tile();
         }
+    }
+
+    /// The selection, if it is a `TileMap` (the brush paints it).
+    pub fn brush_map(&self) -> Option<NodeId> {
+        self.selected
+            .filter(|&id| self.doc.is_live(id) && self.doc.tile_map(id).is_some())
+    }
+
+    /// A brush tool is on and a map is selected: preview clicks paint.
+    pub fn brushing(&self) -> bool {
+        self.tool != Tool::Select && self.brush_map().is_some()
+    }
+
+    /// Keep `tile` one of the selected map's tiles (its first by default).
+    fn keep_tile(&mut self) {
+        let Some(set) = self
+            .brush_map()
+            .and_then(|m| self.doc.tile_map(m))
+            .and_then(|m| m.tile_set())
+        else {
+            return;
+        };
+        if self.tile.is_none_or(|c| set.tile(c).is_none()) {
+            self.tile = set.tiles.first().map(|t| t.symbol);
+        }
+    }
+
+    pub fn set_tool(&mut self, tool: Tool) {
+        self.doc.end_stroke();
+        self.tool = tool;
+        self.last_cell = None;
+        self.status = match tool {
+            Tool::Select => "Click a node to inspect it".into(),
+            Tool::Paint => "Drag to paint, right-drag to erase".into(),
+            Tool::Erase => "Drag to erase".into(),
+            Tool::Pick => "Click a cell to pick its tile".into(),
+        };
     }
 
     fn save(&mut self) -> bool {
@@ -322,6 +385,14 @@ impl EditorApp {
                     return !self.save();
                 }
                 EditorCommand::QuitWithoutSaving => return false,
+                EditorCommand::Tool(tool) => self.set_tool(tool),
+                EditorCommand::Tile(symbol) => {
+                    self.tile = Some(symbol);
+                    if self.tool != Tool::Paint {
+                        self.set_tool(Tool::Paint);
+                    }
+                    self.status = format!("Painting `{symbol}`");
+                }
                 EditorCommand::CancelQuit => {
                     if let Some(t) = toolbar(tree) {
                         t.show_dialog(tree, false);
@@ -357,6 +428,10 @@ impl EditorApp {
                 o.refresh(ctx.tree(), doc, selected);
             }
         });
+        let (map, tool, tile) = (self.brush_map(), self.tool, self.tile);
+        with_panel::<Palette>(ctx, p.palette, |pal, ctx| {
+            pal.show(ctx, doc, map, tool, tile)
+        });
         if std::mem::take(&mut self.inspector_stale) {
             with_panel::<Inspector>(ctx, p.inspector, |i, ctx| i.show(ctx, doc, selected));
             if let Some(t) = node_mut::<Toolbar>(ctx.tree(), p.toolbar).cloned() {
@@ -369,16 +444,85 @@ impl EditorApp {
         }
     }
 
+    /// A popup or the palette is over `pos`, so the preview must not
+    /// take the click.
+    fn covered(&self, tree: &mut NodeTree, panels: Panels, pos: Vec2) -> bool {
+        let popup = node_mut::<Toolbar>(tree, panels.toolbar)
+            .cloned()
+            .is_some_and(|t| t.popup_open(tree));
+        let palette = node_mut::<Palette>(tree, panels.palette).map(|p| p.panel);
+        let over_palette =
+            palette.is_some_and(|id| is_shown(tree, id)) && palette_rect().contains(pos);
+        popup || over_palette
+    }
+
+    /// The brush on the preview (ADR-055): paint, erase or pick cells of
+    /// the selected map. Each drag is one stroke; it is recorded when
+    /// both buttons are up.
+    fn brush(&mut self, input: &Input, tree: &mut NodeTree, panels: Panels) {
+        let Some(map) = self.brush_map() else { return };
+        let pos = input.mouse_pos;
+        let over = preview_rect().contains(pos) && !self.covered(tree, panels, pos);
+        let cell = over
+            .then(|| {
+                let world = preview_camera(self.viewport).screen_to_world(pos);
+                self.doc.tile_map(map)?.world_to_cell(world)
+            })
+            .flatten();
+        self.hover = cell.map(|c| (map, c));
+        let (left, right) = (input.mouse_left_down, input.mouse_right_down);
+        if !left && !right {
+            self.last_cell = None;
+            if self.doc.end_stroke() {
+                self.status = "Painted (Ctrl+Z to undo)".into();
+                self.inspector_stale = true;
+            }
+            return;
+        }
+        let Some(cell) = cell else {
+            self.last_cell = None;
+            return;
+        };
+        if self.tool == Tool::Pick {
+            if input.mouse_left_pressed {
+                match self.doc.pick_cell(map, cell.0, cell.1) {
+                    Some(symbol) => {
+                        self.tile = Some(symbol);
+                        self.set_tool(Tool::Paint);
+                        self.status = format!("Picked `{symbol}`");
+                    }
+                    None => self.status = "That cell is empty".into(),
+                }
+            }
+            return;
+        }
+        let symbol = match (self.tool, left) {
+            (Tool::Paint, true) => match self.tile {
+                Some(t) => Some(t),
+                None => {
+                    self.status = "Pick a tile first".into();
+                    return;
+                }
+            },
+            _ => None,
+        };
+        let from = self.last_cell.unwrap_or(cell);
+        for (col, row) in cell_line(from, cell) {
+            if let Err(e) = self.doc.paint_cell(map, col, row, symbol) {
+                self.status = e.to_string();
+                break;
+            }
+        }
+        self.last_cell = Some(cell);
+    }
+
     /// A left click in the preview selects the topmost node under it
     /// (or clears the selection), unless a popup covers the preview.
     fn preview_click(&mut self, input: &Input, tree: &mut NodeTree, panels: Panels) {
         if !input.mouse_left_pressed || !preview_rect().contains(input.mouse_pos) {
             return;
         }
-        let covered = node_mut::<Toolbar>(tree, panels.toolbar)
-            .cloned()
-            .is_some_and(|t| t.popup_open(tree));
-        if covered {
+        if self.covered(tree, panels, input.mouse_pos) {
             return;
         }
         let hit = pick(&self.doc, self.viewport, input.mouse_pos);
@@ -458,11 +602,27 @@ impl Node for EditorApp {
             ctrl && (pressed(Key::Y) || (pressed(Key::Z) && shift)),
         );
         let delete = pressed(Key::Delete);
-        let close = pressed(Key::Escape) || input.close_requested;
+        // Escape first turns a brush tool off, then means quit.
+        let brush_escape = pressed(Key::Escape) && self.brushing();
+        let close = (pressed(Key::Escape) && !brush_escape) || input.close_requested;
         let tree = ctx.tree();
         let typing = node_mut::<UiRoot>(tree, panels.ui_root)
             .and_then(|r| r.focused())
             .is_some_and(|f| tree.get(f).is_some_and(|n| n.as_any().is::<TextInput>()));
+        if brush_escape {
+            self.set_tool(Tool::Select);
+        }
+        if self.brush_map().is_some() && !typing && !ctrl {
+            for (key, tool) in [
+                (Key::B, Tool::Paint),
+                (Key::E, Tool::Erase),
+                (Key::I, Tool::Pick),
+            ] {
+                if pressed(key) {
+                    self.set_tool(tool);
+                }
+            }
+        }
 
         if close {
             if !self.doc.is_dirty() || self.quit_armed {
@@ -487,7 +647,12 @@ impl Node for EditorApp {
         if delete && !typing {
             self.delete_selected();
         }
-        self.preview_click(&input, tree, panels);
+        if self.brushing() {
+            self.brush(&input, tree, panels);
+        } else {
+            self.hover = None;
+            self.preview_click(&input, tree, panels);
+        }
         for request in std::mem::take(&mut self.pending) {
             self.quit_armed = false;
             if !self.apply(request, tree, panels) {
@@ -500,6 +665,12 @@ impl Node for EditorApp {
 
     fn draw(&self, ctx: &mut DrawContext) {
         preview::draw(ctx, &self.doc, self.selected, self.viewport);
+        if let Some(rect) = self
+            .hover
+            .and_then(|(map, (c, r))| Some(self.doc.tile_map(map)?.cell_rect(c, r)))
+        {
+            preview::draw_cell_outline(ctx, self.viewport, rect);
+        }
     }
 }
 
@@ -603,6 +774,7 @@ pub fn build_app_tree(app: EditorApp) -> NodeTree {
     let mut toolbar = Toolbar::build(&mut tree, ui_root);
     let outline = Outline::build(&mut tree, ui_root);
     let inspector = Inspector::build(&mut tree, ui_root, &theme);
+    let palette = Palette::build(&mut tree, ui_root);
     // Popups go last so they draw over the panels.
     toolbar.build_popups(&mut tree, ui_root, &theme, &classes);
     let panels = Panels {
@@ -610,9 +782,36 @@ pub fn build_app_tree(app: EditorApp) -> NodeTree {
         toolbar: add(&mut tree, root, toolbar),
         outline: add(&mut tree, root, outline),
         inspector: add(&mut tree, root, inspector),
+        palette: add(&mut tree, root, palette),
     };
     if let Some(app) = node_mut::<EditorApp>(&mut tree, root) {
         app.panels = Some(panels);
     }
     tree
+}
+
+/// The cells on a straight line from `a` to `b`, both included
+/// (Bresenham), so a fast drag leaves no gaps.
+pub fn cell_line(a: (usize, usize), b: (usize, usize)) -> Vec<(usize, usize)> {
+    let (mut x, mut y) = (a.0 as i64, a.1 as i64);
+    let (x1, y1) = (b.0 as i64, b.1 as i64);
+    let (dx, dy) = ((x1 - x).abs(), -(y1 - y).abs());
+    let (sx, sy) = (if x < x1 { 1 } else { -1 }, if y < y1 { 1 } else { -1 });
+    let mut err = dx + dy;
+    let mut cells = Vec::new();
+    loop {
+        cells.push((x as usize, y as usize));
+        if x == x1 && y == y1 {
+            return cells;
+        }
+        let e2 = 2 * err;
+        if e2 >= dy {
+            err += dy;
+            x += sx;
+        }
+        if e2 <= dx {
+            err += dx;
+            y += sy;
+        }
+    }
 }
