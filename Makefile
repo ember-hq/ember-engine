@@ -61,10 +61,11 @@ editor: ## Open a scene in the editor: make editor SCENE=path/to/scene.escene
 		mkdir -p target/editor && cp assets/test_fixtures/player.escene $(SCENE); fi
 	$(CARGO) run -p ember-editor -- $(SCENE)
 
-GAME_SCENE ?= games/$(GAME)/scenes/$(GAME).escene
+# The game's own scene, else its first level (moon-gate); pick another with GAME_SCENE=…
+GAME_SCENE ?= $(firstword $(wildcard games/$(GAME)/scenes/$(GAME).escene) $(sort $(wildcard games/$(GAME)/scenes/levels/*.escene)))
 edit: _need-game ## Edit a game's scene in place (ADR-039): make edit GAME=pong
 	@test -f games/$(GAME)/examples/edit.rs || { echo "$(GAME) has no examples/edit.rs (not editable yet)"; exit 1; }
-	@test -f $(GAME_SCENE) || { echo "no scene at $(GAME_SCENE)"; exit 1; }
+	@test -n "$(GAME_SCENE)" && test -f $(GAME_SCENE) || { echo "no scene for $(GAME) (looked for scenes/$(GAME).escene and scenes/levels/*.escene)"; exit 1; }
 	$(CARGO) run -p $(GAME) --example edit -- $(GAME_SCENE)
 
 ## —— Tests ——————————————————————————————————————————————————————————————
