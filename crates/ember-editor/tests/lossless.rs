@@ -20,6 +20,38 @@ const COVERED: &[(&str, &str)] = &[
         "games/pong/scenes/pong.escene",
         "games/pong/tests/editor.rs",
     ),
+    (
+        "games/moon-gate/scenes/levels/1-01.escene",
+        "games/moon-gate/tests/editor.rs",
+    ),
+    (
+        "games/moon-gate/scenes/levels/1-02.escene",
+        "games/moon-gate/tests/editor.rs",
+    ),
+    (
+        "games/moon-gate/scenes/levels/2-01.escene",
+        "games/moon-gate/tests/editor.rs",
+    ),
+    (
+        "games/moon-gate/scenes/pieces/gate.escene",
+        "games/moon-gate/tests/editor.rs",
+    ),
+    (
+        "games/moon-gate/scenes/pieces/lantern.escene",
+        "games/moon-gate/tests/editor.rs",
+    ),
+    (
+        "games/moon-gate/scenes/pieces/pool.escene",
+        "games/moon-gate/tests/editor.rs",
+    ),
+    (
+        "games/moon-gate/scenes/pieces/spirit.escene",
+        "games/moon-gate/tests/editor.rs",
+    ),
+    (
+        "games/moon-gate/scenes/pieces/stone.escene",
+        "games/moon-gate/tests/editor.rs",
+    ),
 ];
 
 fn scenes_under(dir: &Path, root: &Path, out: &mut Vec<String>) {
