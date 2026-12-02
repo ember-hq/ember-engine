@@ -726,6 +726,14 @@ dependencies = [
 name = "moon-gate"
 version = "0.1.0"
 dependencies = [
+ "ember",
+ "ember-assets",
+ "ember-core",
+ "ember-editor",
+ "ember-input",
+ "ember-macros",
+ "ember-scene",
+ "ember-servers",
  "ember-stdlib",
 ]
 
