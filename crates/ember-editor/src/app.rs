@@ -18,23 +18,27 @@
 //! `EditorApp` and picks nodes by clicking (ADR-040 camera).
 
 pub mod inspector;
+pub mod layout;
 pub mod outline;
 pub mod preview;
 pub mod toolbar;
 
 pub use inspector::{Inspector, Row, RowEditor};
+pub use layout::EditorLayout;
 pub use outline::Outline;
-pub use preview::{node_rect, pick, preview_camera, preview_rect};
+pub use preview::{node_rect, pick, preview_camera};
 pub use toolbar::Toolbar;
 
 use crate::{Document, Shift};
 use ember_core::Variant;
+use ember_core::math::Rect;
 use ember_input::{Input, Key};
 use ember_scene::{DrawContext, Node, NodeContext, NodeId, NodeName, NodeTree, Servers};
 use ember_servers::{LinearPhysics, MockAudio};
 use ember_ui::prelude::*;
 use glam::Vec2;
 
+/// The window the editor opens with; it can be resized from there.
 pub const WINDOW_W: f32 = 1100.0;
 pub const WINDOW_H: f32 = 700.0;
 pub(crate) const TOOLBAR_H: f32 = 40.0;
@@ -125,6 +129,8 @@ pub struct EditorApp {
     panels: Option<Panels>,
     /// The game's resolution, framed in the preview (ADR-039).
     pub viewport: Option<Vec2>,
+    /// The panel rects for the current window size.
+    pub layout: EditorLayout,
     // The preview's own servers for the scene's `ready`: silent audio,
     // no physics shared with the editor, no input.
     preview_audio: MockAudio,
@@ -145,6 +151,7 @@ impl EditorApp {
             quit_armed: false,
             panels: None,
             viewport: None,
+            layout: EditorLayout::default(),
             preview_audio: MockAudio::new(),
             preview_physics: LinearPhysics::default(),
             preview_input: Input::default(),
@@ -371,8 +378,27 @@ impl EditorApp {
 
     /// A left click in the preview selects the topmost node under it
     /// (or clears the selection), unless a popup covers the preview.
+    /// Re-place the panels when the window (the loop's viewport) changed
+    /// size. An empty viewport (nothing drawn yet) keeps the layout.
+    fn follow_window(&mut self, viewport: Rect, tree: &mut NodeTree, panels: Panels) {
+        let size = Vec2::new(viewport.w, viewport.h);
+        if size.x <= 0.0 || size.y <= 0.0 || size == self.layout.window {
+            return;
+        }
+        self.layout = EditorLayout::new(size);
+        if let Some(o) = node_mut::<Outline>(tree, panels.outline).cloned() {
+            o.place(tree, &self.layout);
+        }
+        if let Some(i) = node_mut::<Inspector>(tree, panels.inspector).cloned() {
+            i.place(tree, &self.layout);
+        }
+        if let Some(t) = node_mut::<Toolbar>(tree, panels.toolbar).cloned() {
+            t.place(tree, &self.layout);
+        }
+    }
+
     fn preview_click(&mut self, input: &Input, tree: &mut NodeTree, panels: Panels) {
-        if !input.mouse_left_pressed || !preview_rect().contains(input.mouse_pos) {
+        if !input.mouse_left_pressed || !self.layout.preview().contains(input.mouse_pos) {
             return;
         }
         let covered = node_mut::<Toolbar>(tree, panels.toolbar)
@@ -381,7 +407,7 @@ impl EditorApp {
         if covered {
             return;
         }
-        let hit = pick(&self.doc, self.viewport, input.mouse_pos);
+        let hit = pick(&self.doc, self.viewport, &self.layout, input.mouse_pos);
         self.select(hit);
         self.status = match hit {
             Some(_) => "Edit a value, then press Enter".into(),
@@ -413,6 +439,7 @@ impl NodeName for EditorApp {
 
 impl Node for EditorApp {
     fn ready(&mut self, ctx: &mut NodeContext) {
+        crate::font::install_default_font(ctx.render());
         let me = ctx.current_id();
         ctx.connect::<NodeSelected>(me, |ctx, ev| {
             queue(ctx, Request::Select(ev.node));
@@ -442,6 +469,7 @@ impl Node for EditorApp {
 
     fn process(&mut self, _dt: f32, ctx: &mut NodeContext) {
         let Some(panels) = self.panels else { return };
+        self.follow_window(ctx.viewport(), ctx.tree(), panels);
         let input = ctx.input().clone();
         let down = |keys: &[Key]| keys.iter().any(|&k| input.is_key_down(k));
         let ctrl = down(&[
@@ -499,7 +527,7 @@ impl Node for EditorApp {
     }
 
     fn draw(&self, ctx: &mut DrawContext) {
-        preview::draw(ctx, &self.doc, self.selected, self.viewport);
+        preview::draw(ctx, &self.doc, self.selected, self.viewport, &self.layout);
     }
 }
 
@@ -568,6 +596,40 @@ pub(crate) fn set_visible(tree: &mut NodeTree, id: NodeId, visible: bool) {
     }
 }
 
+/// Move and size the control `id` (a `C`).
+pub(crate) fn place<C: Control + 'static>(
+    tree: &mut NodeTree,
+    id: NodeId,
+    offset: Vec2,
+    min_size: Vec2,
+) {
+    if let Some(c) = node_mut::<C>(tree, id) {
+        let base = c.base_mut();
+        base.offset = offset;
+        base.min_size = min_size;
+    }
+}
+
+/// Pin the panel `id` (a child of the `UiRoot`) to exactly `rect` of
+/// `window`, whatever its content asks for: anchors as fractions of the
+/// window, so between a resize and the next `place` it scales along.
+pub(crate) fn pin_panel(tree: &mut NodeTree, id: NodeId, rect: Rect, window: Vec2) {
+    if window.x <= 0.0 || window.y <= 0.0 {
+        return;
+    }
+    if let Some(p) = node_mut::<Panel>(tree, id) {
+        let base = p.base_mut();
+        base.anchors = Anchors::new(
+            rect.x / window.x,
+            rect.y / window.y,
+            (rect.x + rect.w) / window.x,
+            (rect.y + rect.h) / window.y,
+        );
+        base.offset = Vec2::ZERO;
+        base.min_size = Vec2::ZERO;
+    }
+}
+
 pub(crate) fn is_shown(tree: &NodeTree, id: NodeId) -> bool {
     tree.get(id).is_some_and(|n| n.visible())
 }
@@ -600,11 +662,12 @@ pub fn build_app_tree(app: EditorApp) -> NodeTree {
     let root = tree.root().expect("root");
     let ui_root = add(&mut tree, root, UiRoot::new(Theme::dark()));
     let theme = Theme::dark();
+    let layout = EditorLayout::default();
     let mut toolbar = Toolbar::build(&mut tree, ui_root);
-    let outline = Outline::build(&mut tree, ui_root);
-    let inspector = Inspector::build(&mut tree, ui_root, &theme);
+    let outline = Outline::build(&mut tree, ui_root, &layout);
+    let inspector = Inspector::build(&mut tree, ui_root, &theme, &layout);
     // Popups go last so they draw over the panels.
-    toolbar.build_popups(&mut tree, ui_root, &theme, &classes);
+    toolbar.build_popups(&mut tree, ui_root, &theme, &classes, &layout);
     let panels = Panels {
         ui_root,
         toolbar: add(&mut tree, root, toolbar),
