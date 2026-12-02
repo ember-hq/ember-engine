@@ -96,7 +96,7 @@ make gates                  # layer and macroquad architecture checks
 make pre-push               # everything, before each push
 ```
 
-Run `make help` for the full list. Web builds are described in `ember-vault/20 Workspace/Browser Build (WASM).md`.
+Run `make help` for the full list. Web builds go through the shared `scripts/build-web.sh <crate>` (each game's `tools/build-web.sh` wraps it) and are described in `ember-vault/20 Workspace/Browser Build (WASM).md`.
 
 ## Principles
 
