@@ -57,6 +57,14 @@ Each v0.2 round adds its line here.
   `end_stroke`, `paint`, `pick_cell`, `tile_map(s)`, `is_painting`,
   `resolve_tile_sets` (a map's `.etileset` is read from the scene's folder
   or one above); new `EditorError::NotATileMap` / `UnknownTile`.
+- **Play / Stop (V3.2, ADR-056):** F5 or the toolbar's Play button runs
+  the scene being edited (unsaved edits included) in a separate tree in
+  the preview, muted, with the game's action map
+  (`EditorConfig::with_action_map`) and the pointer in canvas units;
+  Stop (F5, Escape, the game's `quit`) drops it and leaves the document
+  untouched. Editing is off while playing. `PlaySession`, `PlayStep`,
+  `Document::classes`, `EditorError::Play`. In `ember-ui`,
+  `UiRoot::set_keyboard(bool)` keeps keys from a UI's controls.
 
 ### Stdlib
 
