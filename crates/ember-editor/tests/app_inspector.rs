@@ -4,7 +4,9 @@
 
 use ember_core::math::Rect;
 use ember_core::{ClassDB, Color, MainLoop, Variant};
-use ember_editor::app::{EditorApp, Inspector, Outline, build_tree, panel, preview_camera};
+use ember_editor::app::{
+    EditorApp, EditorLayout, Inspector, Outline, build_tree, panel, preview_camera,
+};
 use ember_editor::{Command, Document, nodes};
 use ember_input::{Input, InputSink, Key};
 use ember_macros::Node;
@@ -305,12 +307,13 @@ fn every_property_gets_a_row_in_a_scroll_area() {
 fn clicking_the_preview_selects_the_topmost_node() {
     let mut e = editor(player());
     // Sprite (z 1) and Gun (z 0) both cover 0..32; Sprite is on top.
-    let at = preview_camera(None).world_to_screen(Vec2::new(16.0, 16.0));
+    let at = preview_camera(None, &EditorLayout::default()).world_to_screen(Vec2::new(16.0, 16.0));
     click_at(&mut e, at);
     let sprite = app(&e).doc.find("Sprite").unwrap();
     assert_eq!(app(&e).selected, Some(sprite));
     assert_eq!(inspector(&e).node, Some(sprite));
-    let empty = preview_camera(None).world_to_screen(Vec2::new(300.0, 300.0));
+    let empty =
+        preview_camera(None, &EditorLayout::default()).world_to_screen(Vec2::new(300.0, 300.0));
     click_at(&mut e, empty);
     assert_eq!(app(&e).selected, None);
 }

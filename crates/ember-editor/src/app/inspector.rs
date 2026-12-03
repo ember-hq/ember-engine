@@ -12,8 +12,8 @@
 //! | `Color` | a swatch and four `TextInput`s (r, g, b, a) |
 
 use super::{
-    Edit, INSPECTOR_W, PropertyEdited, TOOLBAR_H, WINDOW_H, WINDOW_W, add, node_mut, set_button,
-    set_field, set_label,
+    Edit, EditorLayout, PropertyEdited, add, node_mut, pin_panel, place, set_button, set_field,
+    set_label,
 };
 use crate::{Document, value};
 use ember_core::{Color, Variant};
@@ -93,6 +93,7 @@ fn cycle_text(v: &Variant) -> String {
 #[class_name = "EditorInspector"]
 pub struct Inspector {
     pub name: String,
+    pub panel: NodeId,
     pub header: NodeId,
     /// The `VBox` inside the `ScrollContainer` that holds the rows.
     pub list: NodeId,
@@ -103,15 +104,13 @@ pub struct Inspector {
 }
 
 impl Inspector {
-    pub fn build(tree: &mut NodeTree, ui_root: NodeId, theme: &Theme) -> Self {
-        let panel = add(
-            tree,
-            ui_root,
-            Panel::new()
-                .with_padding(Margins::all(PAD))
-                .with_offset(Vec2::new(WINDOW_W - INSPECTOR_W, TOOLBAR_H))
-                .with_min_size(Vec2::new(INSPECTOR_W, WINDOW_H - TOOLBAR_H)),
-        );
+    pub fn build(
+        tree: &mut NodeTree,
+        ui_root: NodeId,
+        theme: &Theme,
+        layout: &EditorLayout,
+    ) -> Self {
+        let panel = add(tree, ui_root, Panel::new().with_padding(Margins::all(PAD)));
         let top = add(tree, panel, VBox::new().with_spacing(6.0));
         let header = add(tree, top, Label::new("").with_size(theme.font_size_large));
         add(
@@ -122,22 +121,29 @@ impl Inspector {
         let scroll = add(
             tree,
             panel,
-            ScrollContainer::new()
-                .with_offset(Vec2::new(0.0, HEADER_H))
-                .with_min_size(Vec2::new(
-                    INSPECTOR_W - 2.0 * PAD,
-                    WINDOW_H - TOOLBAR_H - HEADER_H - 2.0 * PAD,
-                )),
+            ScrollContainer::new().with_offset(Vec2::new(0.0, HEADER_H)),
         );
         let list = add(tree, scroll, VBox::new().with_spacing(6.0));
-        Self {
+        let inspector = Self {
             name: "Inspector".into(),
+            panel,
             header,
             list,
             scroll,
             node: None,
             rows: Vec::new(),
-        }
+        };
+        inspector.place(tree, layout);
+        inspector
+    }
+
+    /// Fit the panel and its rows to `layout`.
+    pub fn place(&self, tree: &mut NodeTree, layout: &EditorLayout) {
+        let r = layout.inspector();
+        pin_panel(tree, self.panel, r, layout.window);
+        let rows =
+            (Vec2::new(r.w, r.h) - Vec2::new(2.0 * PAD, HEADER_H + 2.0 * PAD)).max(Vec2::ZERO);
+        place::<ScrollContainer>(tree, self.scroll, Vec2::new(0.0, HEADER_H), rows);
     }
 
     /// The rows' text fields of `key` (one for a number, two for a

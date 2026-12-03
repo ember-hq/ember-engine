@@ -2,7 +2,7 @@
 //! [`preview_camera`] (ADR-040), the selection outlined, and click to
 //! select ([`pick`]: screen → scene through the same camera).
 
-use super::{INSPECTOR_W, OUTLINE_W, TOOLBAR_H, WINDOW_H, WINDOW_W};
+use super::EditorLayout;
 use crate::Document;
 use ember_core::Color;
 use ember_core::math::Rect;
@@ -19,8 +19,8 @@ const MARKER: f32 = 12.0;
 /// game's `viewport`, the whole resolution is scaled down to fit (never
 /// up) and centred; without, the scene's origin sits near the top-left
 /// at zoom 1.
-pub fn preview_camera(viewport: Option<Vec2>) -> Camera2d {
-    let area = preview_rect();
+pub fn preview_camera(viewport: Option<Vec2>, layout: &EditorLayout) -> Camera2d {
+    let area = layout.preview();
     let corner = Vec2::new(area.x, area.y);
     let Some(size) = viewport.filter(|s| s.x > 0.0 && s.y > 0.0) else {
         return Camera2d::placing_origin_at(corner + Vec2::splat(PREVIEW_MARGIN), 1.0);
@@ -29,16 +29,6 @@ pub fn preview_camera(viewport: Option<Vec2>) -> Camera2d {
     let zoom = (room.x / size.x).min(room.y / size.y).min(1.0);
     let origin = corner + (Vec2::new(area.w, area.h) - size * zoom) / 2.0;
     Camera2d::placing_origin_at(origin, zoom)
-}
-
-/// The preview area: between the outline and the inspector.
-pub fn preview_rect() -> Rect {
-    Rect::new(
-        OUTLINE_W,
-        TOOLBAR_H,
-        WINDOW_W - OUTLINE_W - INSPECTOR_W,
-        WINDOW_H - TOOLBAR_H,
-    )
 }
 
 /// The scene-space rect a node covers, from its exported `position`
@@ -61,8 +51,13 @@ pub fn node_rect(doc: &Document, id: NodeId) -> Option<Rect> {
 
 /// The topmost visible node whose rect holds `screen` (a window point):
 /// highest `z`, then latest in draw (outline) order.
-pub fn pick(doc: &Document, viewport: Option<Vec2>, screen: Vec2) -> Option<NodeId> {
-    let p = preview_camera(viewport).screen_to_world(screen);
+pub fn pick(
+    doc: &Document,
+    viewport: Option<Vec2>,
+    layout: &EditorLayout,
+    screen: Vec2,
+) -> Option<NodeId> {
+    let p = preview_camera(viewport, layout).screen_to_world(screen);
     let tree = doc.tree();
     let mut best: Option<(f32, NodeId)> = None;
     for row in doc.outline() {
@@ -87,13 +82,14 @@ pub fn draw(
     doc: &Document,
     selected: Option<NodeId>,
     viewport: Option<Vec2>,
+    layout: &EditorLayout,
 ) {
-    let area = preview_rect();
+    let area = layout.preview();
     let r = ctx.render();
     r.draw_rect(area, Color::new(0.06, 0.06, 0.08, 1.0));
     r.push_clip_rect(area);
     let camera = r.camera();
-    r.set_camera(preview_camera(viewport));
+    r.set_camera(preview_camera(viewport, layout));
     if let Some(size) = viewport {
         r.draw_rect(Rect::new(0.0, 0.0, size.x, size.y), Color::BLACK);
     }

@@ -2,8 +2,8 @@
 //! and the two popups it opens: the class picker and the quit dialog.
 
 use super::{
-    CommandRequested, EditorCommand, OUTLINE_W, TOOLBAR_H, WINDOW_H, WINDOW_W, add, is_shown,
-    node_mut, set_button, set_field, set_label, set_visible,
+    CommandRequested, EditorCommand, EditorLayout, TOOLBAR_H, add, is_shown, node_mut, place,
+    set_button, set_field, set_label, set_visible,
 };
 use crate::Document;
 use ember_macros::Node;
@@ -99,13 +99,13 @@ impl Toolbar {
         ui_root: NodeId,
         theme: &Theme,
         classes: &[&'static str],
+        layout: &EditorLayout,
     ) {
         self.classes = add(
             tree,
             ui_root,
             Panel::new()
                 .with_padding(Margins::all(8.0))
-                .with_offset(Vec2::new(OUTLINE_W, TOOLBAR_H))
                 .with_min_size(Vec2::new(PICKER_W, 0.0))
                 .hidden(),
         );
@@ -130,7 +130,6 @@ impl Toolbar {
             ui_root,
             Panel::new()
                 .with_padding(Margins::all(16.0))
-                .with_offset(Vec2::new(WINDOW_W / 2.0 - DIALOG_W / 2.0, WINDOW_H / 3.0))
                 .with_min_size(Vec2::new(DIALOG_W, 0.0))
                 .hidden(),
         );
@@ -140,6 +139,16 @@ impl Toolbar {
         self.save_quit = add(tree, row, Button::new("Save and quit"));
         self.discard_quit = add(tree, row, Button::new("Quit without saving"));
         self.cancel_quit = add(tree, row, Button::new("Cancel"));
+        self.place(tree, layout);
+    }
+
+    /// Keep the class picker on the outline's right edge and the quit
+    /// dialog centred. The strip itself is anchored full width.
+    pub fn place(&self, tree: &mut NodeTree, layout: &EditorLayout) {
+        let picker = Vec2::new(layout.outline_w(), TOOLBAR_H);
+        place::<Panel>(tree, self.classes, picker, Vec2::new(PICKER_W, 0.0));
+        let dialog = layout.dialog_at(DIALOG_W);
+        place::<Panel>(tree, self.dialog, dialog, Vec2::new(DIALOG_W, 0.0));
     }
 
     /// The command a click on `button` asks for, if it is one of ours.

@@ -3,7 +3,7 @@
 
 use ember_core::MainLoop;
 use ember_core::math::Rect;
-use ember_editor::app::{EditorApp, Inspector, Outline, Toolbar, build_tree, panel, preview_rect};
+use ember_editor::app::{EditorApp, EditorLayout, Inspector, Outline, Toolbar, build_tree, panel};
 use ember_editor::{Document, nodes};
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{NodeId, SceneLoop};
@@ -238,7 +238,7 @@ fn save_writes_the_edit_and_clears_dirty() {
 #[test]
 fn the_preview_is_clipped_to_its_area() {
     let e = editor();
-    let area = preview_rect();
+    let area = EditorLayout::default().preview();
     assert!(
         e.rendering()
             .calls()
@@ -255,4 +255,60 @@ fn escape_quits_but_asks_twice_with_unsaved_changes() {
     assert!(press(&mut e, Key::Escape), "first Escape only warns");
     assert!(app(&e).status.contains("Escape again"));
     assert!(!press(&mut e, Key::Escape), "second Escape quits");
+}
+
+#[test]
+fn the_editor_installs_its_unicode_font_as_the_default() {
+    let mut e = SceneLoop::new(
+        build_tree(document()),
+        MockRenderer::new(),
+        MockAudio::new(),
+        Rect::new(0.0, 0.0, 1100.0, 700.0),
+    );
+    assert!(e.init());
+    let calls = e.rendering().calls();
+    let created = calls
+        .iter()
+        .find_map(|c| match c {
+            RecordedCall::CreateFont(id) => Some(*id),
+            _ => None,
+        })
+        .expect("the editor creates its font");
+    assert!(calls.contains(&RecordedCall::SetDefaultFont(Some(created))));
+}
+
+#[test]
+fn the_panels_follow_the_window_when_it_is_resized() {
+    let mut e = SceneLoop::new(
+        build_tree(document()),
+        MockRenderer::new(),
+        MockAudio::new(),
+        Rect::new(0.0, 0.0, 1100.0, 700.0),
+    )
+    .with_viewport_following_window();
+    assert!(e.init());
+    e.draw();
+    e.resize(1600.0, 900.0);
+    // One frame draws at the new size, the next lays the panels out.
+    for _ in 0..3 {
+        step(&mut e, Input::default());
+    }
+    let layout = EditorLayout::new(Vec2::new(1600.0, 900.0));
+    assert_eq!(app(&e).layout, layout);
+    let inspector = panel::<Inspector>(&e.tree).unwrap().panel;
+    let outline = panel::<Outline>(&e.tree).unwrap().panel;
+    let near = |a: Rect, b: Rect| {
+        [a.x - b.x, a.y - b.y, a.w - b.w, a.h - b.h]
+            .iter()
+            .all(|d| d.abs() < 0.01)
+    };
+    let (i, o) = (
+        widget::<Panel>(&e, inspector).rect(),
+        widget::<Panel>(&e, outline).rect(),
+    );
+    assert!(near(i, layout.inspector()), "{i:?}");
+    assert!(near(o, layout.outline()), "{o:?}");
+    assert!(e.rendering().calls().iter().any(
+        |c| matches!(c, RecordedCall::PushClipRect { rect, .. } if *rect == layout.preview())
+    ));
 }
