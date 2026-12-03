@@ -11,6 +11,7 @@
 
 pub mod app;
 pub mod document;
+pub mod font;
 pub mod nodes;
 pub mod run;
 pub mod value;

@@ -3,7 +3,7 @@
 //! (`Document::shift`, one undoable `Reparent` each).
 
 use super::{
-    CommandRequested, EditorCommand, NodeSelected, OUTLINE_W, TOOLBAR_H, WINDOW_H, add, node_mut,
+    CommandRequested, EditorCommand, EditorLayout, NodeSelected, add, node_mut, pin_panel, place,
     set_button,
 };
 use crate::{Document, Shift};
@@ -18,6 +18,8 @@ const MOVES_H: f32 = 30.0;
 #[class_name = "EditorOutline"]
 pub struct Outline {
     pub name: String,
+    pub panel: NodeId,
+    pub scroll: NodeId,
     /// The button list, rebuilt after structural edits.
     pub list: NodeId,
     /// `(button, scene node)` per row, in outline order.
@@ -27,15 +29,8 @@ pub struct Outline {
 }
 
 impl Outline {
-    pub fn build(tree: &mut NodeTree, ui_root: NodeId) -> Self {
-        let panel = add(
-            tree,
-            ui_root,
-            Panel::new()
-                .with_padding(Margins::all(6.0))
-                .with_offset(Vec2::new(0.0, TOOLBAR_H))
-                .with_min_size(Vec2::new(OUTLINE_W, WINDOW_H - TOOLBAR_H)),
-        );
+    pub fn build(tree: &mut NodeTree, ui_root: NodeId, layout: &EditorLayout) -> Self {
+        let panel = add(tree, ui_root, Panel::new().with_padding(Margins::all(6.0)));
         let bar = add(tree, panel, HBox::new().with_spacing(4.0));
         let moves = [
             ("Up", Shift::Up),
@@ -49,20 +44,27 @@ impl Outline {
         let scroll = add(
             tree,
             panel,
-            ScrollContainer::new()
-                .with_offset(Vec2::new(0.0, MOVES_H))
-                .with_min_size(Vec2::new(
-                    OUTLINE_W - 12.0,
-                    WINDOW_H - TOOLBAR_H - MOVES_H - 12.0,
-                )),
+            ScrollContainer::new().with_offset(Vec2::new(0.0, MOVES_H)),
         );
         let list = add(tree, scroll, VBox::new().with_spacing(2.0));
-        Self {
+        let outline = Self {
             name: "Outline".into(),
+            panel,
+            scroll,
             list,
             rows: Vec::new(),
             moves,
-        }
+        };
+        outline.place(tree, layout);
+        outline
+    }
+
+    /// Fit the panel and its list to `layout`.
+    pub fn place(&self, tree: &mut NodeTree, layout: &EditorLayout) {
+        let r = layout.outline();
+        pin_panel(tree, self.panel, r, layout.window);
+        let list = (Vec2::new(r.w, r.h) - Vec2::new(12.0, MOVES_H + 12.0)).max(Vec2::ZERO);
+        place::<ScrollContainer>(tree, self.scroll, Vec2::new(0.0, MOVES_H), list);
     }
 
     fn text(doc: &Document, selected: Option<NodeId>, node: NodeId, depth: usize) -> String {
