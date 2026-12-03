@@ -110,3 +110,19 @@ pub fn draw(
     r.set_camera(camera);
     r.pop_clip_rect();
 }
+
+/// Outline `rect` (scene space) in the preview: the brush's cell.
+pub fn draw_cell_outline(
+    ctx: &mut DrawContext,
+    viewport: Option<Vec2>,
+    layout: &EditorLayout,
+    rect: Rect,
+) {
+    let r = ctx.render();
+    r.push_clip_rect(layout.preview());
+    let camera = r.camera();
+    r.set_camera(preview_camera(viewport, layout));
+    r.draw_rect_outline(rect, 2.0, Color::new(0.4, 0.9, 1.0, 1.0));
+    r.set_camera(camera);
+    r.pop_clip_rect();
+}
