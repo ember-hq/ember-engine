@@ -57,6 +57,7 @@ fn main() {
 | **Pagoda** | One-button stacker, procedural ink-wash art, mobile web shell | Native + web |
 | **Bore Inc** | Incremental mining, pixel-perfect textures | Abandoned (kept as a reference) |
 | **Moon Gate** | Grid puzzle; rules, undo and BFS solver so far — the v0.2 showcase | In progress (no binary yet) |
+| **Scaling Law** | Narrative incremental (run an AI lab, 7 endings), RON story, tweens, `Storage` saves, headless balance bot | Native + web |
 
 ## Engine bricks (`ember-stdlib`)
 
@@ -71,6 +72,8 @@ fn main() {
 - **music** — `MusicPlayer` playlists, played through `AudioServer`
 - **layout** — `centered_rect`
 - **text** — aligned, shadowed and bold text on a `RenderingServer`
+- **tween** — `Tween<T>` with `Ease` curves and `Repeat` modes, over any `Lerp` type
+- **storage** — `Storage` key/value saves: files natively, `localStorage` on the web
 
 ## Build and run
 
@@ -81,7 +84,7 @@ make run-release GAME=pagoda
 make example                # engine demo: crates/ember/examples/hello_scene.rs
 make ui-demo                # UI demo
 make edit GAME=pong         # open a game's scene in the editor
-make web GAME=pagoda        # browser build (jade-garden, accretion, pagoda, bore-inc)
+make web GAME=pagoda        # browser build (jade-garden, accretion, pagoda, bore-inc, scaling-law)
 make web-serve GAME=pagoda
 ```
 
@@ -96,7 +99,7 @@ make gates                  # layer and macroquad architecture checks
 make pre-push               # everything, before each push
 ```
 
-Run `make help` for the full list. Web builds are described in `ember-vault/20 Workspace/Browser Build (WASM).md`.
+Run `make help` for the full list. Web builds go through the shared `scripts/build-web.sh <crate>` (each game's `tools/build-web.sh` wraps it) and are described in `ember-vault/20 Workspace/Browser Build (WASM).md`.
 
 ## Principles
 

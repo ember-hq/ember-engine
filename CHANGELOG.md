@@ -39,12 +39,38 @@ Each v0.2 round adds its line here.
   `SceneLoop::with_class_db` / `with_assets` supply what it builds with;
   a failed change keeps the scene and is read back with
   `take_scene_error`. New `SceneError::SceneChange` variant.
+- **`SpriteFrames` and the `AnimatedSprite` node (V2.3, ADR-057):**
+  `ember_scene::sprites` — `.esprites` RON files (sheet texture, frame
+  size, columns, spacing, margin; named `SpriteClip`s with frame lists,
+  `fps`, `loop`, fallback colour), and an `AnimatedSprite` node
+  (`play` / `pause` / `stop` / `restart`, `speed_scale`, `flip_h` /
+  `flip_v`, `tint`, `scale`) that emits `AnimationFinished` and sets
+  `is_finished()` when a one-shot clip ends; colour-rect fallback
+  without a texture; saved losslessly in `.escene`.
 
 ### Stdlib
 
 - **Text helpers (V1.4):** `ember_stdlib::text` — `TextStyle` (alignment,
   font, drop shadow, fake bold), `draw`, `measure`, `left_edge`, and the
   `centered`, `right` and `centered_shadowed` shorthands.
+- **Tweens and easing (V2.3, ADR-057):** `ember_stdlib::tween` — `Ease`
+  (linear, quad / cubic / sine in-out, smoothstep, back, elastic,
+  bounce), `Lerp` for `f32` / `Vec2` / `Color`, and `Tween<T>` with
+  delay, ease and `Repeat` (`Once`, `Yoyo`, `Loop`, `PingPong`),
+  `tick` / `value` / `is_finished` / `retarget`, `Tween::pulse`.
+- **Storage (V2.4, ADR-058):** `ember_stdlib::storage::Storage` —
+  namespaced key/value saves (`get` / `set` / `remove`, RON `load` /
+  `save`): `<dir>/<key>.ron` on native, `localStorage["{ns}:{key}"]` on
+  the web through the miniquad plugin `crates/ember-stdlib/web/ember_storage.js`
+  (version 2), whose FFI and version export now live only here.
+
+### Tooling
+
+- **Shared web build (V2.4, ADR-058):** `scripts/build-web.sh <crate>
+  [--out] [--assets] [--exclude] [--copy] [--no-opt]` replaces the four
+  per-game build scripts (accretion, bore-inc, jade-garden, pagoda keep
+  a `tools/build-web.sh` wrapper; `make web GAME=x` is unchanged). Every
+  web shell loads `ember_storage.js` after `mq_js_bundle.js`.
 
 ### Games
 
@@ -52,6 +78,13 @@ Each v0.2 round adds its line here.
   rules of a sliding lantern puzzle (slide, lantern, gate, stone, ink pool,
   paper bridge), undo, a BFS solver and 8 draft levels, each tested
   solvable in par. No engine runtime yet.
+- **Scaling Law,** Game 19, the v0.2 release game: new crate
+  `games/scaling-law`, a narrative incremental where you run an AI lab
+  from a perceptron to a planetary mind. 15 model generations, 5 eras,
+  a RON story (~33 events, 46 headlines) and 7 endings decided by
+  alignment, trust and planet health. Uses stdlib tweens (ADR-057) and
+  `Storage` saves (ADR-058); native + web. A headless bot checks the
+  pacing: a careful run lasts about 75 min, a reckless one about 48 min.
 - **Moon Gate (G2): the game runs on the engine's nodes.** `cargo run -p moon-gate`
   plays 3 levels, `scenes/levels/<chapter>-<nn>.escene`: a `Courtyard` root
   (`title`, `par` exports), the board as a `TileMap` with
@@ -61,6 +94,12 @@ Each v0.2 round adds its line here.
   following level. `make edit GAME=moon-gate` opens the first level (or
   `GAME_SCENE=…`). The `edit` target falls back to a game's
   `scenes/levels/*.escene`.
+- **Jade Garden:** its local `animation.rs` (`Tween`, `Easing`) is
+  replaced by `ember_stdlib::tween` (`Ease::QuadOut`).
+- **Web saves (V2.4):** accretion saves through `ember_stdlib::storage`
+  (same `accretion:save` key and RON, old browser saves load);
+  jade-garden and bore-inc keep their progress across a page reload
+  (`<game>:progress`), where it used to live in memory.
 
 ### Removed
 
