@@ -19,6 +19,10 @@
 //! `EditorApp` and picks nodes by clicking (ADR-040 camera). With a
 //! `TileMap` selected and a brush tool on, the preview paints its cells
 //! instead (ADR-055): a drag is one stroke, one undo step.
+//!
+//! Play (F5 or the toolbar) runs the scene in a tree of its own
+//! ([`PlaySession`], ADR-056) drawn in the preview; editing is off until
+//! Stop (F5, Escape, the toolbar, or the game quitting), which drops it.
 
 pub mod inspector;
 pub mod layout;
@@ -34,10 +38,10 @@ pub use palette::{PALETTE_H, Palette, Tool, palette_rect};
 pub use preview::{node_rect, pick, preview_camera};
 pub use toolbar::Toolbar;
 
-use crate::{Document, Shift};
+use crate::{Document, PlaySession, PlayStep, Shift};
 use ember_core::Variant;
 use ember_core::math::Rect;
-use ember_input::{Input, Key};
+use ember_input::{ActionMap, Input, Key};
 use ember_scene::{DrawContext, Node, NodeContext, NodeId, NodeName, NodeTree, Servers};
 use ember_servers::{LinearPhysics, MockAudio};
 use ember_ui::prelude::*;
@@ -103,6 +107,8 @@ pub enum EditorCommand {
     Tool(Tool),
     /// Make `symbol` the tile the brush paints.
     Tile(char),
+    /// Start Play, or Stop it (ADR-056).
+    TogglePlay,
 }
 
 /// What `EditorApp` queued from the editor signals.
@@ -154,6 +160,10 @@ pub struct EditorApp {
     preview_audio: MockAudio,
     preview_physics: LinearPhysics,
     preview_input: Input,
+    /// The running Play, if any (ADR-056).
+    play: Option<PlaySession>,
+    /// The game's input actions, resolved in Play (ADR-052).
+    pub action_map: Option<ActionMap>,
 }
 
 impl EditorApp {
@@ -177,6 +187,70 @@ impl EditorApp {
             preview_audio: MockAudio::new(),
             preview_physics: LinearPhysics::default(),
             preview_input: Input::default(),
+            play: None,
+            action_map: None,
+        }
+    }
+
+    /// The game's action map, resolved while playing.
+    pub fn with_action_map(mut self, map: Option<ActionMap>) -> Self {
+        self.action_map = map;
+        self
+    }
+
+    pub fn is_playing(&self) -> bool {
+        self.play.is_some()
+    }
+
+    /// The running Play, for tests and tools.
+    pub fn play_session(&self) -> Option<&PlaySession> {
+        self.play.as_ref()
+    }
+
+    /// Start Play: build the play tree from the document (an open brush
+    /// stroke is recorded first). On error, stay in edit mode and say why.
+    pub fn play(&mut self, rendering: &mut dyn ember_servers::RenderingServer) {
+        if self.play.is_some() {
+            return;
+        }
+        self.doc.end_stroke();
+        self.last_cell = None;
+        self.hover = None;
+        self.quit_armed = false;
+        match PlaySession::start(&self.doc, self.action_map.as_ref(), rendering) {
+            Ok(play) => {
+                self.play = Some(play);
+                self.status = "Playing — F5 or Escape to stop".into();
+            }
+            Err(e) => self.status = format!("Cannot play: {e}"),
+        }
+        self.inspector_stale = true;
+    }
+
+    /// Stop Play: drop the play tree; the document is as it was.
+    pub fn stop(&mut self, why: &str) {
+        if self.play.take().is_some() {
+            self.status = why.to_string();
+            self.inspector_stale = true;
+        }
+    }
+
+    /// One Play frame: input mapped into canvas units through the
+    /// preview camera, then the play tree stepped.
+    fn play_frame(
+        &mut self,
+        dt: f32,
+        input: &Input,
+        rendering: &mut dyn ember_servers::RenderingServer,
+    ) {
+        let Some(play) = self.play.as_mut() else {
+            return;
+        };
+        play.set_input(canvas_input(input, self.viewport, &self.layout));
+        match play.frame(dt, rendering, self.doc.classes()) {
+            PlayStep::Running => {}
+            PlayStep::Quit => self.stop("The game quit: stopped"),
+            PlayStep::Failed(e) => self.stop(&format!("Play stopped: {e}")),
         }
     }
 
@@ -393,6 +467,8 @@ impl EditorApp {
                 }
                 EditorCommand::QuitWithoutSaving => return false,
                 EditorCommand::Tool(tool) => self.set_tool(tool),
+                // Handled in `process`, which has the renderer.
+                EditorCommand::TogglePlay => {}
                 EditorCommand::Tile(symbol) => {
                     self.tile = Some(symbol);
                     if self.tool != Tool::Paint {
@@ -421,11 +497,20 @@ impl EditorApp {
     /// Push document state into the panels.
     fn sync(&mut self, ctx: &mut NodeContext) {
         let Some(p) = self.panels else { return };
+        // While playing, the keys are the game's: the panels must not
+        // move focus or activate a button with them.
+        let playing = self.play.is_some();
+        if let Some(root) = node_mut::<UiRoot>(ctx.tree(), p.ui_root)
+            && root.keyboard() == playing
+        {
+            root.set_keyboard(!playing);
+            root.request_focus(None);
+        }
         let dirty = if self.doc.is_dirty() { " *" } else { "" };
         let status = format!("{}{dirty} — {}", self.file_name(), self.status);
         let (doc, selected) = (&self.doc, self.selected);
         if let Some(t) = node_mut::<Toolbar>(ctx.tree(), p.toolbar).cloned() {
-            t.sync(ctx.tree(), doc, &status);
+            t.sync(ctx.tree(), doc, &status, playing);
         }
         let rebuild = std::mem::take(&mut self.outline_stale);
         with_panel::<Outline>(ctx, p.outline, |o, ctx| {
@@ -614,10 +699,36 @@ impl Node for EditorApp {
         self.sync(ctx);
     }
 
-    fn process(&mut self, _dt: f32, ctx: &mut NodeContext) {
+    fn process(&mut self, dt: f32, ctx: &mut NodeContext) {
         let Some(panels) = self.panels else { return };
         self.follow_window(ctx.viewport(), ctx.tree(), panels);
         let input = ctx.input().clone();
+        let toggle = input.is_key_pressed(Key::F5)
+            || self
+                .pending
+                .contains(&Request::Command(EditorCommand::TogglePlay));
+        if self.play.is_some() {
+            // Editing is off: only Stop is heard and the panels' requests
+            // are dropped. The window's close button stops, then goes on
+            // as in edit mode (the unsaved-changes prompt).
+            self.pending.clear();
+            let close = input.close_requested;
+            if toggle || input.is_key_pressed(Key::Escape) || close {
+                self.stop("Stopped");
+            } else {
+                self.play_frame(dt, &input, ctx.render());
+            }
+            if !close {
+                self.sync(ctx);
+                return;
+            }
+        }
+        if toggle && !input.close_requested {
+            self.pending.clear();
+            self.play(ctx.render());
+            self.sync(ctx);
+            return;
+        }
         let down = |keys: &[Key]| keys.iter().any(|&k| input.is_key_down(k));
         let ctrl = down(&[
             Key::LeftControl,
@@ -695,6 +806,10 @@ impl Node for EditorApp {
     }
 
     fn draw(&self, ctx: &mut DrawContext) {
+        if let Some(play) = &self.play {
+            preview::draw_play(ctx, play, self.viewport, &self.layout);
+            return;
+        }
         preview::draw(ctx, &self.doc, self.selected, self.viewport, &self.layout);
         if let Some(rect) = self
             .hover
@@ -854,6 +969,19 @@ pub fn build_app_tree(app: EditorApp) -> NodeTree {
         app.panels = Some(panels);
     }
     tree
+}
+
+/// `input` as the play tree sees it: pointer positions mapped from the
+/// window into canvas units through the preview camera (as a virtual
+/// resolution maps them in a game, ADR-041).
+pub fn canvas_input(input: &Input, viewport: Option<Vec2>, layout: &EditorLayout) -> Input {
+    let camera = preview_camera(viewport, layout);
+    let mut input = input.clone();
+    input.mouse_pos = camera.screen_to_world(input.mouse_pos);
+    for touch in &mut input.touch_points {
+        touch.position = camera.screen_to_world(touch.position);
+    }
+    input
 }
 
 /// The cells on a straight line from `a` to `b`, both included
