@@ -1,4 +1,4 @@
-//! The toolbar (Save, Undo, Redo, Add, Delete, name + Rename, status)
+//! The toolbar (Play / Stop, Save, Undo, Redo, Add, Delete, name + Rename, status)
 //! and the two popups it opens: the class picker and the quit dialog.
 
 use super::{
@@ -20,6 +20,8 @@ const DIALOG_W: f32 = 420.0;
 #[class_name = "EditorToolbar"]
 pub struct Toolbar {
     pub name: String,
+    /// Play, or Stop while playing (ADR-056).
+    pub play: NodeId,
     pub save: NodeId,
     pub undo: NodeId,
     pub redo: NodeId,
@@ -58,6 +60,7 @@ impl Toolbar {
                 .with_spacing(12.0)
                 .with_anchors(Anchors::FULL_RECT),
         );
+        let play = add(tree, bar, Button::new("Play"));
         let save = add(tree, bar, Button::new("Save"));
         let undo = add(tree, bar, Button::new("Undo"));
         let redo = add(tree, bar, Button::new("Redo"));
@@ -74,6 +77,7 @@ impl Toolbar {
         let status = add(tree, bar, Label::new(""));
         Self {
             name: "Toolbar".into(),
+            play,
             save,
             undo,
             redo,
@@ -155,6 +159,7 @@ impl Toolbar {
     pub fn on_click(&self, tree: &mut NodeTree, button: NodeId) -> Option<EditorCommand> {
         use EditorCommand as C;
         let fixed = [
+            (self.play, C::TogglePlay),
             (self.save, C::Save),
             (self.undo, C::Undo),
             (self.redo, C::Redo),
@@ -198,15 +203,25 @@ impl Toolbar {
         set_field(tree, self.name_input, name);
     }
 
-    /// Status line, "Save *" while dirty, Undo / Redo greyed when empty.
-    pub fn sync(&self, tree: &mut NodeTree, doc: &Document, status: &str) {
+    /// Status line, "Save *" while dirty, Undo / Redo greyed when empty;
+    /// while `playing`, "Stop" and every editing button greyed.
+    pub fn sync(&self, tree: &mut NodeTree, doc: &Document, status: &str, playing: bool) {
         set_label(tree, self.status, status);
+        set_button(tree, self.play, if playing { "Stop" } else { "Play" });
         set_button(
             tree,
             self.save,
             if doc.is_dirty() { "Save *" } else { "Save" },
         );
-        for (id, on) in [(self.undo, doc.can_undo()), (self.redo, doc.can_redo())] {
+        let edit = !playing;
+        for (id, on) in [
+            (self.save, edit),
+            (self.undo, edit && doc.can_undo()),
+            (self.redo, edit && doc.can_redo()),
+            (self.add, edit),
+            (self.delete, edit),
+            (self.rename, edit),
+        ] {
             if let Some(b) = node_mut::<Button>(tree, id)
                 && b.is_disabled() == on
             {
