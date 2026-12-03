@@ -6,7 +6,8 @@
 use ember_core::math::Rect;
 use ember_core::{ClassDB, MainLoop};
 use ember_editor::app::{
-    EditorApp, Outline, Palette, Tool, build_tree, palette_rect, panel, preview_camera,
+    EditorApp, EditorLayout, Outline, Palette, Tool, build_tree, palette_rect, panel,
+    preview_camera,
 };
 use ember_editor::{Document, nodes};
 use ember_input::{Input, InputSink, Key};
@@ -83,7 +84,7 @@ fn palette(e: &Editor) -> Palette {
 /// The window point at the centre of cell `(col, row)`.
 fn cell(col: usize, row: usize) -> Vec2 {
     let world = Vec2::new((col as f32 + 0.5) * CELL, (row as f32 + 0.5) * CELL);
-    preview_camera(None).world_to_screen(world)
+    preview_camera(None, &EditorLayout::default()).world_to_screen(world)
 }
 
 fn press(e: &mut Editor, key: Key) -> bool {
@@ -248,7 +249,7 @@ fn escape_turns_the_brush_off_before_quitting() {
     // With the brush off, a preview click selects again.
     click_at(
         &mut e,
-        preview_camera(None).world_to_screen(Vec2::new(300.0, 300.0)),
+        preview_camera(None, &EditorLayout::default()).world_to_screen(Vec2::new(300.0, 300.0)),
     );
     assert_eq!(app(&e).selected, None);
     assert!(!press(&mut e, Key::Escape), "clean document: Escape quits");
@@ -259,7 +260,7 @@ fn clicks_on_the_palette_do_not_paint() {
     let mut e = editor();
     select_board(&mut e);
     press(&mut e, Key::B);
-    let r = palette_rect();
+    let r = palette_rect(&EditorLayout::default());
     click_at(&mut e, Vec2::new(r.x + r.w - 4.0, r.y + r.h - 4.0));
     assert!(!app(&e).doc.is_dirty());
     assert_eq!(app(&e).selected, Some(board(&e)));

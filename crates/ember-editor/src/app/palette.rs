@@ -6,7 +6,7 @@
 //! `EditorApp` on the preview.
 
 use super::{
-    CommandRequested, EditorCommand, OUTLINE_W, WINDOW_H, add, is_shown, node_mut, set_button,
+    CommandRequested, EditorCommand, EditorLayout, add, is_shown, node_mut, pin_panel, set_button,
     set_visible,
 };
 use crate::Document;
@@ -49,9 +49,10 @@ impl Tool {
 }
 
 /// The palette's area, over the bottom of the preview.
-pub fn palette_rect() -> Rect {
-    let preview = super::preview_rect();
-    Rect::new(OUTLINE_W, WINDOW_H - PALETTE_H, preview.w, PALETTE_H)
+pub fn palette_rect(layout: &EditorLayout) -> Rect {
+    let preview = layout.preview();
+    let h = PALETTE_H.min(preview.h);
+    Rect::new(preview.x, preview.y + preview.h - h, preview.w, h)
 }
 
 #[derive(Node, Clone, Debug)]
@@ -74,16 +75,8 @@ pub struct Palette {
 }
 
 impl Palette {
-    pub fn build(tree: &mut NodeTree, ui_root: NodeId) -> Self {
-        let r = palette_rect();
-        let panel = add(
-            tree,
-            ui_root,
-            Panel::new()
-                .with_padding(Margins::all(6.0))
-                .with_offset(Vec2::new(r.x, r.y))
-                .with_min_size(Vec2::new(r.w, r.h)),
-        );
+    pub fn build(tree: &mut NodeTree, ui_root: NodeId, layout: &EditorLayout) -> Self {
+        let panel = add(tree, ui_root, Panel::new().with_padding(Margins::all(6.0)));
         let column = add(tree, panel, VBox::new().with_spacing(6.0));
         let bar = add(tree, column, HBox::new().with_spacing(6.0));
         let tools = Tool::ALL
@@ -97,7 +90,7 @@ impl Palette {
             Label::new("This map has no tile set: name an .etileset in `tile_set`"),
         );
         set_visible(tree, panel, false);
-        Self {
+        let palette = Self {
             name: "Palette".into(),
             panel,
             tools,
@@ -106,7 +99,14 @@ impl Palette {
             entries: Vec::new(),
             note,
             shown: None,
-        }
+        };
+        palette.place(tree, layout);
+        palette
+    }
+
+    /// Fit the strip to the bottom of `layout`'s preview.
+    pub fn place(&self, tree: &mut NodeTree, layout: &EditorLayout) {
+        pin_panel(tree, self.panel, palette_rect(layout), layout.window);
     }
 
     pub fn is_open(&self, tree: &NodeTree) -> bool {
