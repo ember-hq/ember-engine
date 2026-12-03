@@ -78,6 +78,13 @@ Each v0.2 round adds its line here.
   rules of a sliding lantern puzzle (slide, lantern, gate, stone, ink pool,
   paper bridge), undo, a BFS solver and 8 draft levels, each tested
   solvable in par. No engine runtime yet.
+- **Scaling Law,** Game 19, the v0.2 release game: new crate
+  `games/scaling-law`, a narrative incremental where you run an AI lab
+  from a perceptron to a planetary mind. 15 model generations, 5 eras,
+  a RON story (~33 events, 46 headlines) and 7 endings decided by
+  alignment, trust and planet health. Uses stdlib tweens (ADR-057) and
+  `Storage` saves (ADR-058); native + web. A headless bot checks the
+  pacing: a careful run lasts about 75 min, a reckless one about 48 min.
 - **Moon Gate (G2): the game runs on the engine's nodes.** `cargo run -p moon-gate`
   plays 3 levels, `scenes/levels/<chapter>-<nn>.escene`: a `Courtyard` root
   (`title`, `par` exports), the board as a `TileMap` with
