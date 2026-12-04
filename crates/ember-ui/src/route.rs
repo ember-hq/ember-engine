@@ -71,7 +71,8 @@ pub struct Routed {
 ///    `on_key_press`.
 ///
 /// The pointer only reaches a control inside its ancestors'
-/// `clip_children` rects (a `ScrollContainer` hides what is scrolled out).
+/// `clip_children` rects (a `ScrollContainer` hides what is scrolled out),
+/// and not a control below one that [blocks it](crate::ControlBase::blocks_pointer).
 ///
 /// v0.1 does not consume events: every control under the pointer gets
 /// them (spec §9.2).
@@ -88,12 +89,28 @@ pub fn route(
     let before = focus.focused();
     let pos = input.mouse_pos;
 
-    // 1. Hover
-    for &(id, clip) in &visible {
+    // 1. Hover. The last control in draw order that blocks the pointer
+    // and is under it hides the pointer from every control before it.
+    let blocker = visible
+        .iter()
+        .rposition(|&(id, clip)| {
+            tree.get(id)
+                .and_then(|n| registry.cast(n))
+                .is_some_and(|c| {
+                    c.base().blocks_pointer
+                        && c.hit_test(pos)
+                        && clip.is_none_or(|r| r.contains(pos))
+                })
+        })
+        .unwrap_or(0);
+    for (index, &(id, clip)) in visible.iter().enumerate() {
         let Some(c) = tree.get_mut(id).and_then(|n| registry.cast_mut(n)) else {
             continue;
         };
-        let inside = c.wants_mouse() && c.hit_test(pos) && clip.is_none_or(|r| r.contains(pos));
+        let inside = index >= blocker
+            && c.wants_mouse()
+            && c.hit_test(pos)
+            && clip.is_none_or(|r| r.contains(pos));
         if inside != c.base().hovered {
             c.base_mut().hovered = inside;
             if inside {

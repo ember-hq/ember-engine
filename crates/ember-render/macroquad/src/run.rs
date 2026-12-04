@@ -10,8 +10,28 @@ use ember_input::InputSink;
 use macroquad::Window;
 use macroquad::input::{is_quit_requested, prevent_quit};
 use macroquad::miniquad::conf::Icon;
+use macroquad::texture::get_screen_data;
 use macroquad::time::get_frame_time;
 use macroquad::window::{Conf, next_frame, screen_height, screen_width};
+
+/// Dev aid: with `EMBER_SCREENSHOT=out.png` set, the runner saves frame
+/// `EMBER_SCREENSHOT_FRAME` (default 30) to that PNG and stops, so a
+/// window's look can be checked from a script.
+struct Screenshot {
+    path: String,
+    frame: u32,
+}
+
+impl Screenshot {
+    fn from_env() -> Option<Self> {
+        let path = std::env::var("EMBER_SCREENSHOT").ok()?;
+        let frame = std::env::var("EMBER_SCREENSHOT_FRAME")
+            .ok()
+            .and_then(|f| f.parse().ok())
+            .unwrap_or(30);
+        Some(Self { path, frame })
+    }
+}
 
 /// Run `game` inside an already-open macroquad context.
 pub async fn run<L: MainLoop + InputSink>(game: L) {
@@ -27,6 +47,8 @@ async fn run_inner<L: MainLoop + InputSink>(mut game: L, confirm_close: bool) {
     }
     let mut stepper = FrameStepper::new();
     let mut window = (0.0, 0.0);
+    let screenshot = Screenshot::from_env();
+    let mut frames = 0u32;
     loop {
         let size = (screen_width(), screen_height());
         if size != window {
@@ -38,6 +60,12 @@ async fn run_inner<L: MainLoop + InputSink>(mut game: L, confirm_close: bool) {
         input.close_requested = confirm_close && is_quit_requested();
         game.set_input(input);
         if !stepper.frame(&mut game, dt) {
+            break;
+        }
+        frames += 1;
+        if let Some(shot) = screenshot.as_ref().filter(|s| frames >= s.frame) {
+            get_screen_data().export_png(&shot.path);
+            eprintln!("screenshot: {}", shot.path);
             break;
         }
         next_frame().await;

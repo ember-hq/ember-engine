@@ -18,12 +18,19 @@ use std::sync::Arc;
 ///    [`ButtonClicked`](crate::ButtonClicked) (ADR-036).
 ///
 /// Draws nothing itself; sits at [`UI_Z`] so the UI is above the world.
+///
+/// With the keyboard off ([`set_keyboard`](Self::set_keyboard)), keys,
+/// typed text and gamepad buttons do not reach its controls (focus does
+/// not move, nothing is activated); the pointer still does. For a HUD
+/// over play, where the keys belong to the game (the editor's Play,
+/// ADR-056).
 pub struct UiRoot {
     name: String,
     theme: Arc<Theme>,
     registry: ControlRegistry,
     focus: FocusManager,
     focus_request: Option<Option<NodeId>>,
+    keyboard: bool,
 }
 
 impl UiRoot {
@@ -34,7 +41,18 @@ impl UiRoot {
             registry: ControlRegistry::with_builtins(),
             focus: FocusManager::new(),
             focus_request: None,
+            keyboard: true,
         }
+    }
+
+    /// Let keys, typed text and gamepad buttons reach the controls
+    /// (`true`, the default) or not.
+    pub fn set_keyboard(&mut self, on: bool) {
+        self.keyboard = on;
+    }
+
+    pub fn keyboard(&self) -> bool {
+        self.keyboard
     }
 
     /// Make a custom control type visible to layout and input. Built-in
@@ -108,7 +126,16 @@ impl Node for UiRoot {
     fn process(&mut self, _dt: f32, ctx: &mut NodeContext) {
         let viewport = ctx.render().viewport();
         let me = ctx.current_id();
-        let input = ctx.input().clone();
+        let mut input = ctx.input().clone();
+        if !self.keyboard {
+            input.keys_pressed.clear();
+            input.keys_down.clear();
+            input.keys_released.clear();
+            input.chars_typed.clear();
+            input.gamepad_pressed.clear();
+            input.gamepad_down.clear();
+            input.gamepad_released.clear();
+        }
         let (tree, render) = ctx.tree_and_render();
         layout_children(tree, &self.registry, render, me, viewport, &self.theme);
         let request = self.focus_request.take();

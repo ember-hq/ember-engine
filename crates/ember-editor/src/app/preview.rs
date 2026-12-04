@@ -3,7 +3,7 @@
 //! select ([`pick`]: screen → scene through the same camera).
 
 use super::EditorLayout;
-use crate::Document;
+use crate::{Document, PlaySession};
 use ember_core::Color;
 use ember_core::math::Rect;
 use ember_scene::{DrawContext, NodeId};
@@ -25,10 +25,20 @@ pub fn preview_camera(viewport: Option<Vec2>, layout: &EditorLayout) -> Camera2d
     let Some(size) = viewport.filter(|s| s.x > 0.0 && s.y > 0.0) else {
         return Camera2d::placing_origin_at(corner + Vec2::splat(PREVIEW_MARGIN), 1.0);
     };
-    let room = Vec2::new(area.w, area.h) - Vec2::splat(2.0 * PREVIEW_MARGIN);
-    let zoom = (room.x / size.x).min(room.y / size.y).min(1.0);
+    let zoom = preview_zoom(Some(size), layout);
     let origin = corner + (Vec2::new(area.w, area.h) - size * zoom) / 2.0;
     Camera2d::placing_origin_at(origin, zoom)
+}
+
+/// The preview's scale: the game's resolution fitted into the preview
+/// (never enlarged), or 1 without one.
+pub fn preview_zoom(viewport: Option<Vec2>, layout: &EditorLayout) -> f32 {
+    let Some(size) = viewport.filter(|s| s.x > 0.0 && s.y > 0.0) else {
+        return 1.0;
+    };
+    let area = layout.preview();
+    let room = Vec2::new(area.w, area.h) - Vec2::splat(2.0 * PREVIEW_MARGIN);
+    (room.x / size.x).min(room.y / size.y).clamp(0.0, 1.0)
 }
 
 /// The scene-space rect a node covers, from its exported `position`
@@ -86,7 +96,7 @@ pub fn draw(
 ) {
     let area = layout.preview();
     let r = ctx.render();
-    r.draw_rect(area, Color::new(0.06, 0.06, 0.08, 1.0));
+    r.draw_rect(area, super::style::VIEWPORT_BG);
     r.push_clip_rect(area);
     let camera = r.camera();
     r.set_camera(preview_camera(viewport, layout));
@@ -110,6 +120,48 @@ pub fn draw(
     r.set_camera(camera);
     r.pop_clip_rect();
 }
+
+/// Draw the running Play (ADR-056) in the preview: the play tree through
+/// the same camera, clipped to the game's viewport when it has one, and
+/// a green frame so Play is not mistaken for the edit view.
+pub fn draw_play(
+    ctx: &mut DrawContext,
+    play: &PlaySession,
+    viewport: Option<Vec2>,
+    layout: &EditorLayout,
+) {
+    let area = layout.preview();
+    let r = ctx.render();
+    r.draw_rect(area, super::style::VIEWPORT_BG);
+    r.push_clip_rect(area);
+    let camera = r.camera();
+    let preview = preview_camera(viewport, layout);
+    r.set_camera(preview);
+    if let Some(size) = viewport {
+        r.draw_rect(Rect::new(0.0, 0.0, size.x, size.y), Color::BLACK);
+        // The game sees only its canvas, as with a virtual resolution.
+        let top_left = preview.world_to_screen(Vec2::ZERO);
+        let bottom_right = preview.world_to_screen(size);
+        let canvas = Rect::new(
+            top_left.x,
+            top_left.y,
+            bottom_right.x - top_left.x,
+            bottom_right.y - top_left.y,
+        );
+        r.push_clip_rect(canvas);
+        play.draw(ctx);
+        ctx.render().pop_clip_rect();
+    } else {
+        play.draw(ctx);
+    }
+    let r = ctx.render();
+    r.set_camera(camera);
+    r.draw_rect_outline(area, 2.0, PLAY_FRAME);
+    r.pop_clip_rect();
+}
+
+/// The frame around the preview while playing.
+pub const PLAY_FRAME: Color = Color::new(0.3, 0.85, 0.45, 1.0);
 
 /// Outline `rect` (scene space) in the preview: the brush's cell.
 pub fn draw_cell_outline(

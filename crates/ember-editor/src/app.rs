@@ -2,12 +2,17 @@
 //!
 //! ```text
 //! EditorApp                 root: owns the Document, draws the preview
-//! ├── Toolbar               Save … Rename, status; class picker, quit dialog
-//! ├── Outline               a Button per scene node, Up / Down / In / Out
-//! ├── Inspector             a typed editor row per property (scrolls)
+//! ├── MenuBar               File Edit Node Run Tools, their dropdowns
+//! ├── Toolbar               toolbar row, Scene / Game tabs, status bar,
+//! │                         the unsaved-changes dialog
+//! ├── Outline               left dock: Scene tree | Add Node tabs
+//! ├── Inspector             right dock: the node's name, class, property rows
 //! ├── Palette               brush tools + tiles, while a TileMap is selected
 //! └── UiRoot                every panel's Control subtree
 //! ```
+//!
+//! The look (compact dark theme, Noto Sans, row heights) is in
+//! [`style`]; where each area goes for a window size is in [`layout`].
 //!
 //! Each panel node builds its own `Control` subtree under the `UiRoot`
 //! and turns the UI signals it owns (`ButtonClicked`, `TextSubmitted`)
@@ -19,25 +24,32 @@
 //! `EditorApp` and picks nodes by clicking (ADR-040 camera). With a
 //! `TileMap` selected and a brush tool on, the preview paints its cells
 //! instead (ADR-055): a drag is one stroke, one undo step.
+//!
+//! Play (F5 or the toolbar) runs the scene in a tree of its own
+//! ([`PlaySession`], ADR-056) drawn in the preview; editing is off until
+//! Stop (F5, Escape, the toolbar, or the game quitting), which drops it.
 
 pub mod inspector;
 pub mod layout;
+pub mod menu;
 pub mod outline;
 pub mod palette;
 pub mod preview;
+pub mod style;
 pub mod toolbar;
 
 pub use inspector::{Inspector, Row, RowEditor};
-pub use layout::EditorLayout;
-pub use outline::Outline;
+pub use layout::{EditorLayout, MENU_H, STATUS_H, TAB_H, TOOLBAR_H, TOP_H};
+pub use menu::{Menu, MenuBar, MenuState};
+pub use outline::{DockTab, Outline};
 pub use palette::{PALETTE_H, Palette, Tool, palette_rect};
-pub use preview::{node_rect, pick, preview_camera};
-pub use toolbar::Toolbar;
+pub use preview::{node_rect, pick, preview_camera, preview_zoom};
+pub use toolbar::{ChromeText, Toolbar};
 
-use crate::{Document, Shift};
+use crate::{Document, PlaySession, PlayStep, Shift};
 use ember_core::Variant;
 use ember_core::math::Rect;
-use ember_input::{Input, Key};
+use ember_input::{ActionMap, Input, Key};
 use ember_scene::{DrawContext, Node, NodeContext, NodeId, NodeName, NodeTree, Servers};
 use ember_servers::{LinearPhysics, MockAudio};
 use ember_ui::prelude::*;
@@ -46,9 +58,8 @@ use glam::Vec2;
 /// The window the editor opens with; it can be resized from there.
 pub const WINDOW_W: f32 = 1100.0;
 pub const WINDOW_H: f32 = 700.0;
-pub(crate) const TOOLBAR_H: f32 = 40.0;
-pub(crate) const OUTLINE_W: f32 = 240.0;
-pub(crate) const INSPECTOR_W: f32 = 320.0;
+pub(crate) const OUTLINE_W: f32 = 250.0;
+pub(crate) const INSPECTOR_W: f32 = 300.0;
 
 // --- Editor signals (ADR-036: they carry their sender) ------------------
 
@@ -91,7 +102,7 @@ pub enum EditorCommand {
     Undo,
     Redo,
     Delete,
-    /// Open or close the class picker.
+    /// Show the left dock's Add Node tab (the class list).
     ToggleClasses,
     Add(&'static str),
     Rename(String),
@@ -99,10 +110,20 @@ pub enum EditorCommand {
     SaveAndQuit,
     QuitWithoutSaving,
     CancelQuit,
+    /// Close the editor (asks first with unsaved changes).
+    Quit,
+    /// Put the keyboard in the inspector's name field.
+    FocusRename,
+    /// The viewport's Scene tab: stop playing.
+    ViewScene,
+    /// The viewport's Game tab: play.
+    ViewGame,
     /// Pick a brush tool (ADR-055).
     Tool(Tool),
     /// Make `symbol` the tile the brush paints.
     Tile(char),
+    /// Start Play, or Stop it (ADR-056).
+    TogglePlay,
 }
 
 /// What `EditorApp` queued from the editor signals.
@@ -121,6 +142,7 @@ enum Request {
 #[derive(Debug, Clone, Copy)]
 pub struct Panels {
     pub ui_root: NodeId,
+    pub menu: NodeId,
     pub toolbar: NodeId,
     pub outline: NodeId,
     pub inspector: NodeId,
@@ -154,6 +176,10 @@ pub struct EditorApp {
     preview_audio: MockAudio,
     preview_physics: LinearPhysics,
     preview_input: Input,
+    /// The running Play, if any (ADR-056).
+    play: Option<PlaySession>,
+    /// The game's input actions, resolved in Play (ADR-052).
+    pub action_map: Option<ActionMap>,
 }
 
 impl EditorApp {
@@ -177,6 +203,70 @@ impl EditorApp {
             preview_audio: MockAudio::new(),
             preview_physics: LinearPhysics::default(),
             preview_input: Input::default(),
+            play: None,
+            action_map: None,
+        }
+    }
+
+    /// The game's action map, resolved while playing.
+    pub fn with_action_map(mut self, map: Option<ActionMap>) -> Self {
+        self.action_map = map;
+        self
+    }
+
+    pub fn is_playing(&self) -> bool {
+        self.play.is_some()
+    }
+
+    /// The running Play, for tests and tools.
+    pub fn play_session(&self) -> Option<&PlaySession> {
+        self.play.as_ref()
+    }
+
+    /// Start Play: build the play tree from the document (an open brush
+    /// stroke is recorded first). On error, stay in edit mode and say why.
+    pub fn play(&mut self, rendering: &mut dyn ember_servers::RenderingServer) {
+        if self.play.is_some() {
+            return;
+        }
+        self.doc.end_stroke();
+        self.last_cell = None;
+        self.hover = None;
+        self.quit_armed = false;
+        match PlaySession::start(&self.doc, self.action_map.as_ref(), rendering) {
+            Ok(play) => {
+                self.play = Some(play);
+                self.status = "Playing — F5 or Escape to stop".into();
+            }
+            Err(e) => self.status = format!("Cannot play: {e}"),
+        }
+        self.inspector_stale = true;
+    }
+
+    /// Stop Play: drop the play tree; the document is as it was.
+    pub fn stop(&mut self, why: &str) {
+        if self.play.take().is_some() {
+            self.status = why.to_string();
+            self.inspector_stale = true;
+        }
+    }
+
+    /// One Play frame: input mapped into canvas units through the
+    /// preview camera, then the play tree stepped.
+    fn play_frame(
+        &mut self,
+        dt: f32,
+        input: &Input,
+        rendering: &mut dyn ember_servers::RenderingServer,
+    ) {
+        let Some(play) = self.play.as_mut() else {
+            return;
+        };
+        play.set_input(canvas_input(input, self.viewport, &self.layout));
+        match play.frame(dt, rendering, self.doc.classes()) {
+            PlayStep::Running => {}
+            PlayStep::Quit => self.stop("The game quit: stopped"),
+            PlayStep::Failed(e) => self.stop(&format!("Play stopped: {e}")),
         }
     }
 
@@ -351,7 +441,7 @@ impl EditorApp {
     }
 
     /// Apply one request; `false` means quit.
-    fn apply(&mut self, request: Request, tree: &mut NodeTree, panels: Panels) -> bool {
+    fn apply(&mut self, request: Request, ctx: &mut NodeContext, panels: Panels) -> bool {
         let toolbar = |tree: &mut NodeTree| node_mut::<Toolbar>(tree, panels.toolbar).cloned();
         match request {
             Request::Select(node) => {
@@ -369,23 +459,17 @@ impl EditorApp {
                 EditorCommand::Rename(name) => self.rename_selected(&name),
                 EditorCommand::Shift(shift) => self.shift_selected(shift),
                 EditorCommand::ToggleClasses => {
-                    if let Some(t) = toolbar(tree) {
-                        let open = !t.picker_open(tree);
-                        t.show_picker(tree, open);
-                        self.status = if open {
-                            "Pick a class to add under the selection".into()
-                        } else {
-                            String::new()
-                        };
-                    }
+                    self.show_dock(ctx, DockTab::Library);
+                    self.status = "Pick a class to add under the selection".into();
                 }
                 EditorCommand::Add(class) => {
-                    if let Some(t) = toolbar(tree) {
-                        t.show_picker(tree, false);
-                    }
+                    self.show_dock(ctx, DockTab::Scene);
                     self.add_class(class);
                 }
+                EditorCommand::FocusRename => self.focus_rename(ctx.tree(), panels),
+                EditorCommand::Quit => return self.request_close(ctx.tree(), panels),
                 EditorCommand::SaveAndQuit => {
+                    let tree = ctx.tree();
                     if let Some(t) = toolbar(tree) {
                         t.show_dialog(tree, false);
                     }
@@ -393,6 +477,8 @@ impl EditorApp {
                 }
                 EditorCommand::QuitWithoutSaving => return false,
                 EditorCommand::Tool(tool) => self.set_tool(tool),
+                // Handled in `process`, which has the renderer.
+                EditorCommand::TogglePlay | EditorCommand::ViewScene | EditorCommand::ViewGame => {}
                 EditorCommand::Tile(symbol) => {
                     self.tile = Some(symbol);
                     if self.tool != Tool::Paint {
@@ -401,6 +487,8 @@ impl EditorApp {
                     self.status = format!("Painting `{symbol}`");
                 }
                 EditorCommand::CancelQuit => {
+                    self.quit_armed = false;
+                    let tree = ctx.tree();
                     if let Some(t) = toolbar(tree) {
                         t.show_dialog(tree, false);
                     }
@@ -411,6 +499,41 @@ impl EditorApp {
         true
     }
 
+    /// Show a tab of the left dock.
+    fn show_dock(&mut self, ctx: &mut NodeContext, tab: DockTab) {
+        if let Some(p) = self.panels {
+            with_panel::<Outline>(ctx, p.outline, |o, ctx| o.show_tab(ctx.tree(), tab));
+        }
+    }
+
+    /// Put the keyboard in the inspector's name field.
+    fn focus_rename(&mut self, tree: &mut NodeTree, panels: Panels) {
+        if self.selected.is_none() {
+            self.status = "Select a node to rename".into();
+            return;
+        }
+        let field = node_mut::<Inspector>(tree, panels.inspector).map(|i| i.name_input);
+        if let (Some(field), Some(root)) = (field, node_mut::<UiRoot>(tree, panels.ui_root)) {
+            root.request_focus(Some(field));
+            self.status = "Type the new name, then press Enter".into();
+        }
+    }
+
+    /// Close the editor, or ask first with unsaved changes (a second
+    /// request while asking quits without saving). `false` means quit.
+    fn request_close(&mut self, tree: &mut NodeTree, panels: Panels) -> bool {
+        if !self.doc.is_dirty() || self.quit_armed {
+            return false;
+        }
+        self.quit_armed = true;
+        if let Some(t) = node_mut::<Toolbar>(tree, panels.toolbar).cloned() {
+            t.set_dialog_file(tree, &self.file_name());
+            t.show_dialog(tree, true);
+        }
+        self.status = "Unsaved changes: Escape again to quit without saving".into();
+        true
+    }
+
     fn file_name(&self) -> String {
         self.doc
             .path()
@@ -418,14 +541,75 @@ impl EditorApp {
             .map_or_else(|| "(unsaved)".into(), |n| n.to_string_lossy().into_owned())
     }
 
+    /// The texts the chrome shows: status, selection summary, canvas.
+    pub fn chrome_text(&self) -> ChromeText {
+        let nodes = self.doc.outline().len();
+        let count = if nodes == 1 {
+            "1 node".to_string()
+        } else {
+            format!("{nodes} nodes")
+        };
+        let summary = match self
+            .selected
+            .and_then(|id| Some((id, self.doc.tree().get(id)?)))
+        {
+            Some((id, node)) => format!(
+                "{} · {} · {count}",
+                node.name(),
+                self.doc.class_of(id).unwrap_or("?")
+            ),
+            None => count,
+        };
+        let zoom = (preview_zoom(self.viewport, &self.layout) * 100.0).round();
+        let view_info = match self.viewport {
+            Some(v) => format!("{} × {} · {zoom}%", v.x, v.y),
+            None => format!("{zoom}%"),
+        };
+        ChromeText {
+            status: self.status.clone(),
+            summary,
+            view_info,
+        }
+    }
+
+    /// What the menu items' state depends on.
+    pub fn menu_state(&self) -> MenuState {
+        MenuState {
+            can_undo: self.doc.can_undo(),
+            can_redo: self.doc.can_redo(),
+            has_selection: self.selected.is_some(),
+            playing: self.play.is_some(),
+            map_selected: self.brush_map().is_some(),
+            tool: self.tool,
+        }
+    }
+
     /// Push document state into the panels.
     fn sync(&mut self, ctx: &mut NodeContext) {
         let Some(p) = self.panels else { return };
-        let dirty = if self.doc.is_dirty() { " *" } else { "" };
-        let status = format!("{}{dirty} — {}", self.file_name(), self.status);
+        // While playing, the keys are the game's: the panels must not
+        // move focus or activate a button with them.
+        let playing = self.play.is_some();
+        if let Some(root) = node_mut::<UiRoot>(ctx.tree(), p.ui_root)
+            && root.keyboard() == playing
+        {
+            root.set_keyboard(!playing);
+            root.request_focus(None);
+        }
+        let text = self.chrome_text();
+        let state = self.menu_state();
+        let file = if self.doc.is_dirty() {
+            format!("{} ●", self.file_name())
+        } else {
+            self.file_name()
+        };
         let (doc, selected) = (&self.doc, self.selected);
-        if let Some(t) = node_mut::<Toolbar>(ctx.tree(), p.toolbar).cloned() {
-            t.sync(ctx.tree(), doc, &status);
+        let tree = ctx.tree();
+        if let Some(t) = node_mut::<Toolbar>(tree, p.toolbar).cloned() {
+            t.sync(tree, doc, &text, playing);
+        }
+        if let Some(m) = node_mut::<MenuBar>(tree, p.menu).cloned() {
+            m.sync(tree, state, &file);
         }
         let rebuild = std::mem::take(&mut self.outline_stale);
         with_panel::<Outline>(ctx, p.outline, |o, ctx| {
@@ -434,6 +618,7 @@ impl EditorApp {
             } else {
                 o.refresh(ctx.tree(), doc, selected);
             }
+            o.set_moves_enabled(ctx.tree(), selected.is_some() && !playing);
         });
         let (map, tool, tile) = (self.brush_map(), self.tool, self.tile);
         with_panel::<Palette>(ctx, p.palette, |pal, ctx| {
@@ -441,26 +626,20 @@ impl EditorApp {
         });
         if std::mem::take(&mut self.inspector_stale) {
             with_panel::<Inspector>(ctx, p.inspector, |i, ctx| i.show(ctx, doc, selected));
-            if let Some(t) = node_mut::<Toolbar>(ctx.tree(), p.toolbar).cloned() {
-                let name = selected
-                    .and_then(|id| doc.tree().get(id))
-                    .map(|n| n.name().to_string())
-                    .unwrap_or_default();
-                t.set_name_text(ctx.tree(), name);
-            }
         }
     }
 
-    /// A popup or the palette is over `pos`, so the preview must not
-    /// take the click.
+    /// A menu, the dialog or the palette is over `pos`, so the preview
+    /// must not take the click.
     fn covered(&self, tree: &mut NodeTree, panels: Panels, pos: Vec2) -> bool {
-        let popup = node_mut::<Toolbar>(tree, panels.toolbar)
+        let dialog = node_mut::<Toolbar>(tree, panels.toolbar)
             .cloned()
             .is_some_and(|t| t.popup_open(tree));
+        let menu = node_mut::<MenuBar>(tree, panels.menu).is_some_and(|m| m.is_open());
         let palette = node_mut::<Palette>(tree, panels.palette).map(|p| p.panel);
         let over_palette = palette.is_some_and(|id| is_shown(tree, id))
             && palette_rect(&self.layout).contains(pos);
-        popup || over_palette
+        dialog || menu || over_palette
     }
 
     /// The brush on the preview (ADR-055): paint, erase or pick cells of
@@ -542,6 +721,9 @@ impl EditorApp {
         if let Some(t) = node_mut::<Toolbar>(tree, panels.toolbar).cloned() {
             t.place(tree, &self.layout);
         }
+        if let Some(m) = node_mut::<MenuBar>(tree, panels.menu).cloned() {
+            m.place(tree, &self.layout);
+        }
         if let Some(p) = node_mut::<Palette>(tree, panels.palette).cloned() {
             p.place(tree, &self.layout);
         }
@@ -614,10 +796,48 @@ impl Node for EditorApp {
         self.sync(ctx);
     }
 
-    fn process(&mut self, _dt: f32, ctx: &mut NodeContext) {
+    fn process(&mut self, dt: f32, ctx: &mut NodeContext) {
         let Some(panels) = self.panels else { return };
         self.follow_window(ctx.viewport(), ctx.tree(), panels);
         let input = ctx.input().clone();
+        let asked = |c: EditorCommand| self.pending.contains(&Request::Command(c));
+        let playing = self.play.is_some();
+        let toggle = input.is_key_pressed(Key::F5)
+            || asked(EditorCommand::TogglePlay)
+            || (playing && asked(EditorCommand::ViewScene))
+            || (!playing && asked(EditorCommand::ViewGame));
+        let quit_asked = asked(EditorCommand::Quit);
+        // Escape first closes an open menu.
+        let menu_open = node_mut::<MenuBar>(ctx.tree(), panels.menu).is_some_and(|m| m.is_open());
+        let escape = input.is_key_pressed(Key::Escape) && !menu_open;
+        if menu_open && input.is_key_pressed(Key::Escape) {
+            close_menu(ctx.tree(), panels);
+        }
+        if playing {
+            // Editing is off: only Stop is heard and the panels' requests
+            // are dropped. The window's close button (or File > Quit)
+            // stops, then goes on as in edit mode (the unsaved-changes
+            // prompt).
+            self.pending.clear();
+            let close = input.close_requested || quit_asked;
+            if toggle || escape || close {
+                self.stop("Stopped");
+            } else {
+                self.play_frame(dt, &input, ctx.render());
+            }
+            if !close {
+                self.sync(ctx);
+                return;
+            }
+            if quit_asked {
+                self.pending.push(Request::Command(EditorCommand::Quit));
+            }
+        } else if toggle && !input.close_requested {
+            self.pending.clear();
+            self.play(ctx.render());
+            self.sync(ctx);
+            return;
+        }
         let down = |keys: &[Key]| keys.iter().any(|&k| input.is_key_down(k));
         let ctrl = down(&[
             Key::LeftControl,
@@ -634,8 +854,8 @@ impl Node for EditorApp {
         );
         let delete = pressed(Key::Delete);
         // Escape first turns a brush tool off, then means quit.
-        let brush_escape = pressed(Key::Escape) && self.brushing();
-        let close = (pressed(Key::Escape) && !brush_escape) || input.close_requested;
+        let brush_escape = escape && self.brushing();
+        let close = (escape && !brush_escape) || input.close_requested;
         let tree = ctx.tree();
         let typing = node_mut::<UiRoot>(tree, panels.ui_root)
             .and_then(|r| r.focused())
@@ -643,7 +863,8 @@ impl Node for EditorApp {
         if brush_escape {
             self.set_tool(Tool::Select);
         }
-        if self.brush_map().is_some() && !typing && !ctrl {
+        let plain = !typing && !ctrl;
+        if self.brush_map().is_some() && plain {
             for (key, tool) in [
                 (Key::B, Tool::Paint),
                 (Key::E, Tool::Erase),
@@ -654,17 +875,18 @@ impl Node for EditorApp {
                 }
             }
         }
+        if plain && pressed(Key::F2) {
+            self.pending
+                .push(Request::Command(EditorCommand::FocusRename));
+        }
+        if plain && pressed(Key::A) {
+            self.pending
+                .push(Request::Command(EditorCommand::ToggleClasses));
+        }
 
-        if close {
-            if !self.doc.is_dirty() || self.quit_armed {
-                ctx.quit();
-                return;
-            }
-            self.quit_armed = true;
-            if let Some(t) = node_mut::<Toolbar>(tree, panels.toolbar).cloned() {
-                t.show_dialog(tree, true);
-            }
-            self.status = "Unsaved changes: Escape again to quit without saving".into();
+        if close && !self.request_close(tree, panels) {
+            ctx.quit();
+            return;
         }
         if save {
             self.save();
@@ -685,8 +907,10 @@ impl Node for EditorApp {
             self.preview_click(&input, tree, panels);
         }
         for request in std::mem::take(&mut self.pending) {
-            self.quit_armed = false;
-            if !self.apply(request, tree, panels) {
+            if request != Request::Command(EditorCommand::Quit) {
+                self.quit_armed = false;
+            }
+            if !self.apply(request, ctx, panels) {
                 ctx.quit();
                 return;
             }
@@ -695,12 +919,26 @@ impl Node for EditorApp {
     }
 
     fn draw(&self, ctx: &mut DrawContext) {
+        if let Some(play) = &self.play {
+            preview::draw_play(ctx, play, self.viewport, &self.layout);
+            return;
+        }
         preview::draw(ctx, &self.doc, self.selected, self.viewport, &self.layout);
         if let Some(rect) = self
             .hover
             .and_then(|(map, (c, r))| Some(self.doc.tile_map(map)?.cell_rect(c, r)))
         {
             preview::draw_cell_outline(ctx, self.viewport, &self.layout, rect);
+        }
+    }
+}
+
+/// Close the menu bar's open dropdown.
+fn close_menu(tree: &mut NodeTree, panels: Panels) {
+    if let Some(mut m) = node_mut::<MenuBar>(tree, panels.menu).cloned() {
+        m.set_open(tree, None);
+        if let Some(slot) = node_mut::<MenuBar>(tree, panels.menu) {
+            slot.open = None;
         }
     }
 }
@@ -763,10 +1001,17 @@ pub(crate) fn set_field(tree: &mut NodeTree, id: NodeId, text: impl Into<String>
 }
 
 pub(crate) fn set_visible(tree: &mut NodeTree, id: NodeId, visible: bool) {
-    if let Some(row) = node_mut::<HBox>(tree, id) {
-        row.base_mut().visible = visible;
-    } else if let Some(panel) = node_mut::<Panel>(tree, id) {
-        panel.base_mut().visible = visible;
+    let Some(node) = tree.get_mut(id) else { return };
+    let any = node.as_any_mut();
+    let base = if any.is::<HBox>() {
+        any.downcast_mut::<HBox>().map(|c| c.base_mut())
+    } else if any.is::<VBox>() {
+        any.downcast_mut::<VBox>().map(|c| c.base_mut())
+    } else {
+        any.downcast_mut::<Panel>().map(|c| c.base_mut())
+    };
+    if let Some(base) = base {
+        base.visible = visible;
     }
 }
 
@@ -834,17 +1079,20 @@ pub fn build_app_tree(app: EditorApp) -> NodeTree {
     let classes = app.doc.addable_classes();
     let mut tree = NodeTree::with_root(app);
     let root = tree.root().expect("root");
-    let ui_root = add(&mut tree, root, UiRoot::new(Theme::dark()));
-    let theme = Theme::dark();
+    let ui_root = add(&mut tree, root, UiRoot::new(style::theme()));
     let layout = EditorLayout::default();
+    let mut menu = MenuBar::build(&mut tree, ui_root, &layout);
     let mut toolbar = Toolbar::build(&mut tree, ui_root);
-    let outline = Outline::build(&mut tree, ui_root, &layout);
-    let inspector = Inspector::build(&mut tree, ui_root, &theme, &layout);
+    toolbar.place(&mut tree, &layout);
+    let outline = Outline::build(&mut tree, ui_root, &classes, &layout);
+    let inspector = Inspector::build(&mut tree, ui_root, &layout);
     let palette = Palette::build(&mut tree, ui_root, &layout);
-    // Popups go last so they draw over the panels.
-    toolbar.build_popups(&mut tree, ui_root, &theme, &classes, &layout);
+    // Popups go last so they draw (and take the pointer) over the panels.
+    menu.build_dropdowns(&mut tree, ui_root, &layout);
+    toolbar.build_dialog(&mut tree, ui_root, &layout);
     let panels = Panels {
         ui_root,
+        menu: add(&mut tree, root, menu),
         toolbar: add(&mut tree, root, toolbar),
         outline: add(&mut tree, root, outline),
         inspector: add(&mut tree, root, inspector),
@@ -854,6 +1102,19 @@ pub fn build_app_tree(app: EditorApp) -> NodeTree {
         app.panels = Some(panels);
     }
     tree
+}
+
+/// `input` as the play tree sees it: pointer positions mapped from the
+/// window into canvas units through the preview camera (as a virtual
+/// resolution maps them in a game, ADR-041).
+pub fn canvas_input(input: &Input, viewport: Option<Vec2>, layout: &EditorLayout) -> Input {
+    let camera = preview_camera(viewport, layout);
+    let mut input = input.clone();
+    input.mouse_pos = camera.screen_to_world(input.mouse_pos);
+    for touch in &mut input.touch_points {
+        touch.position = camera.screen_to_world(touch.position);
+    }
+    input
 }
 
 /// The cells on a straight line from `a` to `b`, both included
