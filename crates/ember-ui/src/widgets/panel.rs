@@ -17,6 +17,9 @@ pub struct Panel {
     /// `None` = `Theme::panel_border`.
     pub border_color: Option<Color>,
     pub padding: Margins,
+    /// Draws nothing (no fill, no border): a layout box, a spacer, or an
+    /// invisible area that [blocks the pointer](crate::ControlBase::blocks_pointer).
+    pub transparent: bool,
 }
 
 impl Panel {
@@ -28,6 +31,15 @@ impl Panel {
             border_width: 1.0,
             border_color: None,
             padding: Margins::ZERO,
+            transparent: false,
+        }
+    }
+
+    /// A panel that draws nothing ([`Panel::transparent`](Self::transparent)).
+    pub fn transparent() -> Self {
+        Self {
+            transparent: true,
+            ..Self::new()
         }
     }
 
@@ -74,6 +86,9 @@ impl Control for Panel {
     }
 
     fn draw_control(&self, ui: &mut UiDrawContext) {
+        if self.transparent {
+            return;
+        }
         let rect = self.rect();
         let bg = self.background.unwrap_or(ui.theme().panel_bg);
         ui.draw_background(rect, bg);

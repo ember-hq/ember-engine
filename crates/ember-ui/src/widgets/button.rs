@@ -2,14 +2,34 @@
 //! [`ButtonClicked`](crate::ButtonClicked) through `UiRoot` (ADR-036).
 
 use crate::{Alignment, ButtonClicked, Control, ControlBase, Measure, UiDrawContext};
+use ember_core::Color;
 use ember_core::math::Rect;
 use ember_input::MouseButton;
 use glam::Vec2;
 
-/// Horizontal padding around the text, in pixels.
+/// Horizontal padding around the text in the default themes, in pixels
+/// (`Theme::button_padding`).
 pub const BUTTON_PADDING_H: f32 = 16.0;
-/// Vertical padding around the text, in pixels.
+/// Vertical padding around the text in the default themes, in pixels.
 pub const BUTTON_PADDING_V: f32 = 8.0;
+/// Room between the text and the [hint](Button::hint).
+pub const HINT_GAP: f32 = 24.0;
+
+/// How a button is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ButtonStyle {
+    /// A filled, bordered button.
+    #[default]
+    Normal,
+    /// No fill or border until hovered or pressed: menu items, list rows,
+    /// toolbar buttons. `selected` fills it with `Theme::selection_bg`.
+    Flat,
+    /// Filled with the accent colour (or its `tint`): the main action.
+    Accent,
+    /// A tab: flat, dim text; `selected` gives it the panel colour, bright
+    /// text and an accent underline.
+    Tab,
+}
 
 /// What the button looks like this frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -31,6 +51,16 @@ pub struct Button {
     pub size: Option<f32>,
     /// Where the text sits inside the padding. Default `Center`.
     pub align: Alignment,
+    pub style: ButtonStyle,
+    /// On: a list row or tool that is the current one.
+    pub selected: bool,
+    /// Secondary text drawn dim at the right edge (a menu item's
+    /// shortcut, a row's class). Counts in the measured width.
+    pub hint: String,
+    /// Extra room before the text (a tree row's depth).
+    pub indent: f32,
+    /// The accent colour of an `Accent` button, instead of the theme's.
+    pub tint: Option<Color>,
     disabled: bool,
     state: ButtonState,
 }
@@ -43,6 +73,11 @@ impl Button {
             text: text.into(),
             size: None,
             align: Alignment::Center,
+            style: ButtonStyle::Normal,
+            selected: false,
+            hint: String::new(),
+            indent: 0.0,
+            tint: None,
             disabled: false,
             state: ButtonState::Normal,
         }
@@ -56,6 +91,46 @@ impl Button {
     pub fn with_align(mut self, align: Alignment) -> Self {
         self.align = align;
         self
+    }
+
+    pub fn with_style(mut self, style: ButtonStyle) -> Self {
+        self.style = style;
+        self
+    }
+
+    /// A [`ButtonStyle::Flat`] button, text on the left: a menu item or a
+    /// list row.
+    pub fn flat(self) -> Self {
+        self.with_style(ButtonStyle::Flat)
+            .with_align(Alignment::Left)
+    }
+
+    pub fn with_hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = hint.into();
+        self
+    }
+
+    pub fn with_indent(mut self, indent: f32) -> Self {
+        self.indent = indent;
+        self
+    }
+
+    pub fn with_tint(mut self, tint: Color) -> Self {
+        self.tint = Some(tint);
+        self
+    }
+
+    pub fn with_selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    pub fn set_selected(&mut self, selected: bool) {
+        self.selected = selected;
+    }
+
+    pub fn set_hint(&mut self, hint: impl Into<String>) {
+        self.hint = hint.into();
     }
 
     pub fn disabled(mut self) -> Self {
@@ -109,12 +184,15 @@ impl Control for Button {
     }
 
     fn measure(&self, _available: Vec2, m: &Measure) -> Vec2 {
-        let size = self.size.unwrap_or(m.theme().font_size);
-        let text = m.text(&self.text, size);
-        let padded = Vec2::new(
-            text.x + BUTTON_PADDING_H * 2.0,
-            text.y + BUTTON_PADDING_V * 2.0,
-        );
+        let theme = m.theme();
+        let size = self.size.unwrap_or(theme.font_size);
+        let pad = theme.button_padding;
+        let mut text = m.text(&self.text, size);
+        if !self.hint.is_empty() {
+            let hint = m.text(&self.hint, theme.font_size_small.min(size));
+            text.x += HINT_GAP + hint.x;
+        }
+        let padded = Vec2::new(text.x + self.indent + pad.x * 2.0, text.y + pad.y * 2.0);
         padded.max(self.min_size())
     }
 
@@ -169,27 +247,92 @@ impl Control for Button {
 
     fn draw_control(&self, ui: &mut UiDrawContext) {
         let rect = self.rect();
-        let theme = ui.theme();
-        let bg = theme.button_bg(self.state);
-        let text_color = theme.button_text(self.state);
-        let (border_width, border) = if ui.is_focused() {
-            (2.0, theme.focus_border)
-        } else {
-            (1.0, theme.panel_border)
+        let theme = ui.theme().clone();
+        let focused = ui.is_focused() && ui.theme().button_focus_ring;
+        let state = self.state;
+        let disabled = state == ButtonState::Disabled;
+        let mut text_color = theme.button_text(state);
+        // Fill and border for the style.
+        let (bg, border) = match self.style {
+            ButtonStyle::Normal => (Some(theme.button_bg(state)), Some(theme.panel_border)),
+            ButtonStyle::Flat => {
+                let bg = match state {
+                    ButtonState::Hover => Some(theme.button_bg_hover),
+                    ButtonState::Pressed => Some(theme.button_bg_pressed),
+                    _ if self.selected => Some(theme.selection_bg),
+                    _ => None,
+                };
+                let bg = if self.selected && !disabled {
+                    Some(theme.selection_bg)
+                } else {
+                    bg
+                };
+                (bg, None)
+            }
+            ButtonStyle::Accent => {
+                let base = self.tint.unwrap_or(theme.accent);
+                let bg = match state {
+                    ButtonState::Disabled => theme.button_bg_disabled,
+                    ButtonState::Hover => lighten(base, theme.accent_hover, self.tint.is_some()),
+                    ButtonState::Pressed => darken(base),
+                    ButtonState::Normal => base,
+                };
+                if !disabled {
+                    text_color = theme.accent_text;
+                }
+                (Some(bg), None)
+            }
+            ButtonStyle::Tab => {
+                let bg = if self.selected {
+                    Some(theme.panel_bg)
+                } else if state == ButtonState::Hover {
+                    Some(theme.button_bg_hover)
+                } else {
+                    None
+                };
+                if !self.selected && !disabled {
+                    text_color = theme.text_dim;
+                }
+                (bg, None)
+            }
         };
+        if let Some(bg) = bg {
+            ui.draw_background(rect, bg);
+        }
+        if self.style == ButtonStyle::Tab && self.selected {
+            let line = Rect::new(rect.x, rect.y + rect.h - 2.0, rect.w, 2.0);
+            ui.draw_background(line, theme.accent);
+        }
+        if focused {
+            ui.draw_border(rect, 2.0, theme.focus_border);
+        } else if let Some(border) = border {
+            ui.draw_border(rect, 1.0, border);
+        }
         let size = self.size.unwrap_or(theme.font_size);
-        ui.draw_background(rect, bg);
-        ui.draw_border(rect, border_width, border);
+        let pad = theme.button_padding;
+        let mut inner = Rect::new(
+            rect.x + pad.x + self.indent,
+            rect.y,
+            (rect.w - 2.0 * pad.x - self.indent).max(0.0),
+            rect.h,
+        );
+        if !self.hint.is_empty() {
+            let hint_size = theme.font_size_small.min(size);
+            let m = ui.render().measure_text(&self.hint, hint_size);
+            let x = inner.x + inner.w - m.width;
+            let y = rect.y + (rect.h - m.height) / 2.0 + m.offset_y;
+            let color = if disabled {
+                theme.button_text_disabled
+            } else {
+                theme.text_dim
+            };
+            ui.draw_text(&self.hint, Vec2::new(x, y), hint_size, color);
+            inner.w = (inner.w - m.width - HINT_GAP).max(0.0);
+        }
         if self.text.is_empty() {
             return;
         }
         let metrics = ui.render().measure_text(&self.text, size);
-        let inner = Rect::new(
-            rect.x + BUTTON_PADDING_H,
-            rect.y,
-            (rect.w - 2.0 * BUTTON_PADDING_H).max(0.0),
-            rect.h,
-        );
         let top_left = self
             .align
             .place(inner, Vec2::new(metrics.width, metrics.height));
@@ -197,6 +340,19 @@ impl Control for Button {
         let baseline = Vec2::new(top_left.x, top_left.y + metrics.offset_y);
         ui.draw_text(&self.text, baseline, size, text_color);
     }
+}
+
+/// The hover colour of an accent: the theme's, or the tint lightened.
+fn lighten(base: Color, theme_hover: Color, tinted: bool) -> Color {
+    if !tinted {
+        return theme_hover;
+    }
+    let up = |v: f32| (v + (1.0 - v) * 0.15).min(1.0);
+    Color::new(up(base.r), up(base.g), up(base.b), base.a)
+}
+
+fn darken(c: Color) -> Color {
+    Color::new(c.r * 0.82, c.g * 0.82, c.b * 0.82, c.a)
 }
 
 crate::control_node!(Button);

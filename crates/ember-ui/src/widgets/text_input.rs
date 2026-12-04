@@ -177,7 +177,7 @@ impl Control for TextInput {
     fn draw_control(&self, ui: &mut UiDrawContext) {
         let rect = self.rect();
         let theme = ui.theme();
-        let bg = theme.panel_bg;
+        let bg = theme.field_bg;
         let (border_width, border) = if ui.is_focused() {
             (2.0, theme.focus_border)
         } else {

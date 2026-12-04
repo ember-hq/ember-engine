@@ -12,17 +12,39 @@ enum Axis {
 
 /// Rects for `children` stacked along `axis` inside `content`: each child
 /// gets its desired size on the main axis and the full content size on
-/// the cross axis; `spacing` between consecutive children.
+/// the cross axis; `spacing` between consecutive children. The room left
+/// on the main axis is shared by the children marked `expand`.
 fn stack(axis: Axis, content: Rect, children: &[ChildLayout], spacing: f32) -> Vec<Rect> {
+    let main = |v: Vec2| match axis {
+        Axis::Vertical => v.y,
+        Axis::Horizontal => v.x,
+    };
+    let gaps = spacing * children.len().saturating_sub(1) as f32;
+    let used: f32 = children.iter().map(|c| main(c.desired)).sum::<f32>() + gaps;
+    let expanding = children.iter().filter(|c| c.expand).count();
+    let share = if expanding > 0 {
+        ((main(content.size()) - used) / expanding as f32).max(0.0)
+    } else {
+        0.0
+    };
     let mut cursor = 0.0;
     children
         .iter()
         .map(|c| {
+            let extra = if c.expand { share } else { 0.0 };
             let r = match axis {
-                Axis::Vertical => Rect::new(content.x, content.y + cursor, content.w, c.desired.y),
-                Axis::Horizontal => {
-                    Rect::new(content.x + cursor, content.y, c.desired.x, content.h)
-                }
+                Axis::Vertical => Rect::new(
+                    content.x,
+                    content.y + cursor,
+                    content.w,
+                    c.desired.y + extra,
+                ),
+                Axis::Horizontal => Rect::new(
+                    content.x + cursor,
+                    content.y,
+                    c.desired.x + extra,
+                    content.h,
+                ),
             };
             cursor += match axis {
                 Axis::Vertical => r.h,
