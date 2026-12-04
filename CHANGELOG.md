@@ -65,6 +65,24 @@ Each v0.2 round adds its line here.
   untouched. Editing is off while playing. `PlaySession`, `PlayStep`,
   `Document::classes`, `EditorError::Play`. In `ember-ui`,
   `UiRoot::set_keyboard(bool)` keeps keys from a UI's controls.
+- **Editor UI overhaul (V3.2b, ADR-061):**
+  - A menu bar (File, Edit, Node, Run, Tools) with dropdowns that show
+    shortcuts; a flat toolbar with a green Play / red Stop; Scene / Game
+    tabs over the preview; a left dock with Scene / Add Node tabs; an
+    Inspector dock with name, class and properties; a status bar with
+    the selection summary.
+  - A compact theme: 13 px Noto Sans subset, 24 px rows.
+  - New `EditorCommand::{Quit, FocusRename, ViewScene, ViewGame}`;
+    F2 and A shortcuts.
+  - The runner takes `EMBER_SCREENSHOT` for look checks.
+  - In `ember-ui`:
+    - `ButtonStyle` (Flat, Accent, Tab), with `selected`, `hint`,
+      `indent` and `tint`;
+    - theme tokens (`font_size_small`, `button_padding`, `accent*`,
+      `selection_bg`, `field_bg`, `button_focus_ring`);
+    - `.expanding()` children in boxes;
+    - `.blocking()` controls that hide the pointer from those below;
+    - `Panel::transparent()`.
 
 ### Stdlib
 
