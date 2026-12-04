@@ -1,5 +1,7 @@
-//! The inspector: a header and one typed editor row per exported
-//! property, in a `ScrollContainer` (no row cap). Rows are rebuilt when
+//! The inspector (right dock): a tab header, the selected node's card
+//! (its name, editable — Enter or Rename renames it — and its class),
+//! then one typed editor row per exported property, in a
+//! `ScrollContainer` (no row cap). Rows are rebuilt when
 //! the selection or its property list changes, and updated in place
 //! after an edit (so a focused field keeps its focus).
 //!
@@ -11,9 +13,10 @@
 //! | `Vec2` | two `TextInput`s (x, y) |
 //! | `Color` | a swatch and four `TextInput`s (r, g, b, a) |
 
+use super::style::{self, CHROME_BG, ROW_H, SEPARATOR};
 use super::{
-    Edit, EditorLayout, PropertyEdited, add, node_mut, pin_panel, place, set_button, set_field,
-    set_label,
+    CommandRequested, Edit, EditorCommand, EditorLayout, PropertyEdited, TAB_H, add, node_mut,
+    pin_panel, place, set_button, set_field, set_label, set_visible,
 };
 use crate::{Document, value};
 use ember_core::{Color, Variant};
@@ -22,10 +25,11 @@ use ember_scene::{NodeContext, NodeId, NodeTree, PropertyHint};
 use ember_ui::prelude::*;
 use glam::Vec2;
 
-const KEY_W: f32 = 84.0;
+const KEY_W: f32 = 78.0;
 const PAD: f32 = 10.0;
-const HEADER_H: f32 = 52.0;
-const SWATCH: f32 = 18.0;
+/// The node card under the tab strip: name row, class, caption.
+const CARD_H: f32 = 92.0;
+const SWATCH: f32 = 16.0;
 
 /// One property row.
 #[derive(Clone, Debug, PartialEq)]
@@ -79,14 +83,14 @@ fn kind(editor: &RowEditor) -> Kind {
 
 fn toggle_text(v: &Variant) -> &'static str {
     if v.as_bool() == Some(true) {
-        "[x] true"
+        "✓  true"
     } else {
-        "[ ] false"
+        "false"
     }
 }
 
 fn cycle_text(v: &Variant) -> String {
-    format!("{} >", v.as_str().unwrap_or(""))
+    format!("{}  ›", v.as_str().unwrap_or(""))
 }
 
 #[derive(Node, Clone, Debug)]
@@ -94,7 +98,15 @@ fn cycle_text(v: &Variant) -> String {
 pub struct Inspector {
     pub name: String,
     pub panel: NodeId,
+    /// The selection's class ("No node selected" without one).
     pub header: NodeId,
+    /// The node card (name field, class) shown with a selection.
+    pub card: NodeId,
+    /// The selection's name; Enter (or `rename`) renames it.
+    pub name_input: NodeId,
+    pub rename: NodeId,
+    /// "Select a node…" shown without a selection.
+    pub empty: NodeId,
     /// The `VBox` inside the `ScrollContainer` that holds the rows.
     pub list: NodeId,
     pub scroll: NodeId,
@@ -104,30 +116,109 @@ pub struct Inspector {
 }
 
 impl Inspector {
-    pub fn build(
-        tree: &mut NodeTree,
-        ui_root: NodeId,
-        theme: &Theme,
-        layout: &EditorLayout,
-    ) -> Self {
-        let panel = add(tree, ui_root, Panel::new().with_padding(Margins::all(PAD)));
-        let top = add(tree, panel, VBox::new().with_spacing(6.0));
-        let header = add(tree, top, Label::new("").with_size(theme.font_size_large));
+    pub fn build(tree: &mut NodeTree, ui_root: NodeId, layout: &EditorLayout) -> Self {
+        let theme = style::theme();
+        let panel = add(
+            tree,
+            ui_root,
+            Panel::new().with_border(1.0, Some(SEPARATOR)),
+        );
+        let strip = add(
+            tree,
+            panel,
+            Panel::new()
+                .with_background(CHROME_BG)
+                .with_border(0.0, None)
+                .with_anchors(Anchors::TOP_WIDE)
+                .with_min_size(Vec2::new(0.0, TAB_H)),
+        );
+        let tabs = add(
+            tree,
+            strip,
+            HBox::new()
+                .with_padding(Margins::new(4.0, 0.0, 4.0, 0.0))
+                .with_anchors(Anchors::FULL_RECT),
+        );
         add(
             tree,
-            top,
-            Label::new("Enter applies a value").with_color(theme.text_dim),
+            tabs,
+            Button::new("Inspector")
+                .with_style(ButtonStyle::Tab)
+                .with_selected(true)
+                .with_min_size(Vec2::new(96.0, 0.0)),
+        );
+        // The node card.
+        let card = add(
+            tree,
+            panel,
+            VBox::new()
+                .with_spacing(6.0)
+                .with_padding(Margins::new(PAD, PAD, PAD, 0.0))
+                .with_offset(Vec2::new(0.0, TAB_H)),
+        );
+        let name_row = add(tree, card, HBox::new().with_spacing(6.0));
+        let name_input = add(
+            tree,
+            name_row,
+            TextInput::new()
+                .with_placeholder("name")
+                .with_min_size(Vec2::new(0.0, ROW_H + 2.0))
+                .expanding(),
+        );
+        let rename = add(
+            tree,
+            name_row,
+            Button::new("Rename").with_min_size(Vec2::new(0.0, ROW_H + 2.0)),
+        );
+        let header = add(
+            tree,
+            card,
+            Label::new("")
+                .with_size(theme.font_size_small + 1.0)
+                .with_color(theme.text_dim),
+        );
+        let caption_row = add(tree, card, VBox::new().with_spacing(4.0));
+        style::separator(tree, caption_row, false);
+        add(tree, caption_row, style::caption("Properties"));
+        // Shown without a selection.
+        let empty = add(
+            tree,
+            panel,
+            VBox::new()
+                .with_spacing(6.0)
+                .with_padding(Margins::all(16.0))
+                .with_offset(Vec2::new(0.0, TAB_H + 8.0)),
+        );
+        add(
+            tree,
+            empty,
+            Label::new("No node selected").with_size(theme.font_size_large),
+        );
+        add(
+            tree,
+            empty,
+            Label::new("Click a node in the scene or the tree.").with_color(theme.text_dim),
         );
         let scroll = add(
             tree,
             panel,
-            ScrollContainer::new().with_offset(Vec2::new(0.0, HEADER_H)),
+            ScrollContainer::new().with_offset(Vec2::new(0.0, TAB_H + CARD_H)),
         );
-        let list = add(tree, scroll, VBox::new().with_spacing(6.0));
+        let list = add(
+            tree,
+            scroll,
+            VBox::new()
+                .with_spacing(4.0)
+                .with_padding(Margins::new(PAD, 2.0, PAD, PAD)),
+        );
         let inspector = Self {
             name: "Inspector".into(),
             panel,
             header,
+            card,
+            name_input,
+            rename,
+            empty,
             list,
             scroll,
             node: None,
@@ -141,9 +232,10 @@ impl Inspector {
     pub fn place(&self, tree: &mut NodeTree, layout: &EditorLayout) {
         let r = layout.inspector();
         pin_panel(tree, self.panel, r, layout.window);
-        let rows =
-            (Vec2::new(r.w, r.h) - Vec2::new(2.0 * PAD, HEADER_H + 2.0 * PAD)).max(Vec2::ZERO);
-        place::<ScrollContainer>(tree, self.scroll, Vec2::new(0.0, HEADER_H), rows);
+        let top = TAB_H + CARD_H;
+        let rows = Vec2::new(r.w, (r.h - top).max(0.0));
+        place::<ScrollContainer>(tree, self.scroll, Vec2::new(0.0, top), rows);
+        place::<VBox>(tree, self.card, Vec2::new(0.0, TAB_H), Vec2::new(r.w, 0.0));
     }
 
     /// The rows' text fields of `key` (one for a number, two for a
@@ -184,13 +276,18 @@ impl Inspector {
             })
             .collect();
         let header = match selected {
-            Some(id) => {
-                let name = doc.tree().get(id).map_or("", |n| n.name());
-                format!("{name} ({})", doc.class_of(id).unwrap_or("?"))
-            }
-            None => "Nothing selected".into(),
+            Some(id) => format!("Class  {}", doc.class_of(id).unwrap_or("?")),
+            None => "No node selected".into(),
         };
-        set_label(ctx.tree(), self.header, header);
+        let tree = ctx.tree();
+        set_label(tree, self.header, header);
+        set_visible(tree, self.card, selected.is_some());
+        set_visible(tree, self.empty, selected.is_none());
+        let name = selected
+            .and_then(|id| doc.tree().get(id))
+            .map(|n| n.name().to_string())
+            .unwrap_or_default();
+        set_field(tree, self.name_input, name);
         let same = self.node == selected
             && self.rows.len() == props.len()
             && self
@@ -250,12 +347,12 @@ impl Inspector {
     }
 }
 
-/// Field widths per part count, so a row fits the panel.
+/// Field widths per part count, so a row fits the dock.
 fn field_width(parts: usize) -> f32 {
     match parts {
-        1 => 180.0,
-        2 => 86.0,
-        _ => 40.0,
+        1 => 186.0,
+        2 => 90.0,
+        _ => 38.0,
     }
 }
 
@@ -266,16 +363,33 @@ fn spawn_row(
     value: Variant,
     hint: PropertyHint,
 ) -> Row {
-    let row = ctx.spawn_child(list, HBox::new().with_spacing(6.0));
-    let label = ctx.spawn_child(row, Label::new(key).with_min_size(Vec2::new(KEY_W, 0.0)));
+    let theme = style::theme();
+    let row = ctx.spawn_child(list, HBox::new().with_spacing(4.0));
+    let label = ctx.spawn_child(
+        row,
+        Label::new(key)
+            .with_color(theme.text_dim)
+            .with_min_size(Vec2::new(KEY_W, ROW_H + 2.0)),
+    );
     let editor = match kind_of(&value, hint) {
-        Kind::Toggle => RowEditor::Toggle(ctx.spawn_child(row, Button::new(toggle_text(&value)))),
+        Kind::Toggle => RowEditor::Toggle(
+            ctx.spawn_child(
+                row,
+                Button::new(toggle_text(&value))
+                    .flat()
+                    .with_selected(value.as_bool() == Some(true))
+                    .with_min_size(Vec2::new(field_width(1), ROW_H + 2.0)),
+            ),
+        ),
         Kind::Cycle => {
             let names = match hint {
                 PropertyHint::Enum(names) => names,
                 PropertyHint::None => &[],
             };
-            RowEditor::Cycle(ctx.spawn_child(row, Button::new(cycle_text(&value))), names)
+            let b = Button::new(cycle_text(&value))
+                .with_align(Alignment::Left)
+                .with_min_size(Vec2::new(field_width(1), ROW_H + 2.0));
+            RowEditor::Cycle(ctx.spawn_child(row, b), names)
         }
         Kind::Fields(n) => {
             let swatch = value.as_color().map(|c| {
@@ -294,7 +408,7 @@ fn spawn_row(
                         row,
                         TextInput::new()
                             .with_text(text)
-                            .with_min_size(Vec2::new(field_width(n), 0.0)),
+                            .with_min_size(Vec2::new(field_width(n), ROW_H + 2.0)),
                     )
                 })
                 .collect();
@@ -313,7 +427,12 @@ fn spawn_row(
 /// Show `row.value` in its existing widgets.
 fn refresh(tree: &mut NodeTree, row: &Row) {
     match &row.editor {
-        RowEditor::Toggle(b) => set_button(tree, *b, toggle_text(&row.value)),
+        RowEditor::Toggle(b) => {
+            set_button(tree, *b, toggle_text(&row.value));
+            if let Some(b) = node_mut::<Button>(tree, *b) {
+                b.set_selected(row.value.as_bool() == Some(true));
+            }
+        }
         RowEditor::Cycle(b, _) => set_button(tree, *b, cycle_text(&row.value)),
         RowEditor::Fields { fields, swatch } => {
             for (&f, text) in fields.iter().zip(value::components(&row.value)) {
@@ -333,6 +452,13 @@ impl ember_scene::Node for Inspector {
         let me = ctx.current_id();
         ctx.connect::<ButtonClicked>(me, |ctx, ev| {
             let me = ctx.current_id();
+            if let Some(command) = rename_command(ctx, me, ev.button) {
+                ctx.emit(CommandRequested {
+                    sender: me,
+                    command,
+                });
+                return;
+            }
             let edit = node_mut::<Inspector>(ctx.tree(), me).and_then(|i| i.on_click(ev.button));
             if let Some((node, key, edit)) = edit {
                 ctx.emit(PropertyEdited {
@@ -345,6 +471,15 @@ impl ember_scene::Node for Inspector {
         });
         ctx.connect::<TextSubmitted>(me, |ctx, ev| {
             let me = ctx.current_id();
+            let ours =
+                node_mut::<Inspector>(ctx.tree(), me).is_some_and(|i| i.name_input == ev.input);
+            if ours {
+                ctx.emit(CommandRequested {
+                    sender: me,
+                    command: EditorCommand::Rename(ev.text.clone()),
+                });
+                return;
+            }
             let edit =
                 node_mut::<Inspector>(ctx.tree(), me).and_then(|i| i.on_submit(ev.input, &ev.text));
             if let Some((node, key, edit)) = edit {
@@ -357,4 +492,15 @@ impl ember_scene::Node for Inspector {
             }
         });
     }
+}
+
+/// `Rename(text)` for a click on the Rename button.
+fn rename_command(ctx: &mut NodeContext, me: NodeId, button: NodeId) -> Option<EditorCommand> {
+    let inspector = node_mut::<Inspector>(ctx.tree(), me)?;
+    if inspector.rename != button {
+        return None;
+    }
+    let field = inspector.name_input;
+    let text = node_mut::<TextInput>(ctx.tree(), field)?.text().to_string();
+    Some(EditorCommand::Rename(text))
 }

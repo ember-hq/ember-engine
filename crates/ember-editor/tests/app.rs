@@ -177,7 +177,7 @@ fn the_outline_lists_every_scene_node() {
         assert!(widget::<Button>(&e, button).text.ends_with(&row.name));
     }
     let header = panel::<Inspector>(&e.tree).unwrap().header;
-    assert_eq!(label(&e, header), "Nothing selected");
+    assert_eq!(label(&e, header), "No node selected");
 }
 
 #[test]
@@ -185,14 +185,11 @@ fn clicking_a_node_fills_the_inspector() {
     let mut e = editor();
     select_sprite(&mut e);
     let header = panel::<Inspector>(&e.tree).unwrap().header;
-    assert_eq!(label(&e, header), "Sprite (Sprite)");
+    assert_eq!(label(&e, header), "Class  Sprite");
     assert_eq!(texts(&e, "size"), ["32.0", "32.0"]);
     let _texture = row(&e, "texture");
     let b = outline_button(&e, "Sprite");
-    assert!(
-        widget::<Button>(&e, b).text.starts_with('>'),
-        "selection marker"
-    );
+    assert!(widget::<Button>(&e, b).selected, "the row is highlighted");
 }
 
 #[test]
@@ -207,7 +204,7 @@ fn editing_size_updates_the_document_and_the_preview() {
     assert_eq!(texts(&e, "size"), ["64.0", "64.0"]);
     assert!(drawn_sizes(&e).contains(&Vec2::new(64.0, 64.0)));
     let save = panel::<Toolbar>(&e.tree).unwrap().save;
-    assert_eq!(widget::<Button>(&e, save).text, "Save *");
+    assert_eq!(widget::<Button>(&e, save).text, "Save ●");
 }
 
 #[test]

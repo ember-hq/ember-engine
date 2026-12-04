@@ -167,18 +167,18 @@ fn the_palette_shows_while_a_map_is_selected() {
     assert_eq!(symbols, ['#', '.']);
     assert_eq!(app(&e).tile, Some('#'), "first tile by default");
     assert_eq!(app(&e).tool, Tool::Select);
-    let text = |e: &Editor, id| {
-        e.tree
+    let button = |e: &Editor, id| {
+        let b = e
+            .tree
             .get(id)
             .unwrap()
             .as_any()
             .downcast_ref::<Button>()
-            .unwrap()
-            .text
-            .clone()
+            .unwrap();
+        (b.text.clone(), b.selected)
     };
-    assert_eq!(text(&e, p.tiles[0].0), "> # wall");
-    assert_eq!(text(&e, p.tiles[1].0), ". floor");
+    assert_eq!(button(&e, p.tiles[0].0), ("#  wall".to_string(), true));
+    assert_eq!(button(&e, p.tiles[1].0), (".  floor".to_string(), false));
 }
 
 #[test]

@@ -168,12 +168,12 @@ fn a_bool_is_a_toggle_button() {
     let mut e = editor(player());
     select(&mut e, "Sprite");
     let toggle = inspector(&e).button("visible").expect("a toggle");
-    assert_eq!(widget::<Button>(&e, toggle).text, "[x] true");
+    assert_eq!(widget::<Button>(&e, toggle).text, "✓  true");
     click(&mut e, toggle);
     assert_eq!(value(&e, "Sprite", "visible"), Variant::Bool(false));
     assert_eq!(
         widget::<Button>(&e, toggle).text,
-        "[ ] false",
+        "false",
         "same row, updated"
     );
     assert_eq!(app(&e).doc.undo_stack().len(), 1);
@@ -186,7 +186,7 @@ fn an_enum_cycles_through_its_names() {
     let mut e = editor(player());
     select(&mut e, "Sprite");
     let cycle = inspector(&e).button("fit").expect("a cycle button");
-    assert_eq!(widget::<Button>(&e, cycle).text, "Stretch >");
+    assert_eq!(widget::<Button>(&e, cycle).text, "Stretch  ›");
     for want in ["Tile", "Keep", "Stretch"] {
         click(&mut e, cycle);
         assert_eq!(value(&e, "Sprite", "fit"), Variant::String(want.into()));

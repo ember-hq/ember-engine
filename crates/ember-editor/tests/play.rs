@@ -231,19 +231,41 @@ fn play_builds_from_the_unsaved_document() {
 fn the_toolbar_button_plays_and_stops() {
     let mut e = editor();
     let (id, text) = play_button(&e);
-    assert_eq!(text, "Play");
+    assert_eq!(text, "▶  Play");
     click_button(&mut e, id);
     assert!(app(&e).is_playing(), "{}", app(&e).status);
-    assert_eq!(play_button(&e).1, "Stop");
+    assert_eq!(play_button(&e).1, "■  Stop");
     // Editing buttons are greyed while playing.
     let toolbar = panel::<Toolbar>(&e.tree).unwrap().clone();
-    for b in [toolbar.save, toolbar.add, toolbar.delete, toolbar.rename] {
+    for b in [toolbar.save, toolbar.add, toolbar.delete] {
         let b: &Button = e.tree.get(b).unwrap().as_any().downcast_ref().unwrap();
         assert!(b.is_disabled());
     }
     click_button(&mut e, id);
     assert!(!app(&e).is_playing());
-    assert_eq!(play_button(&e).1, "Play");
+    assert_eq!(play_button(&e).1, "▶  Play");
+}
+
+#[test]
+fn the_game_tab_plays_and_the_scene_tab_stops() {
+    let mut e = editor();
+    let toolbar = panel::<Toolbar>(&e.tree).unwrap().clone();
+    let tab = |e: &Editor, id| {
+        let b: &Button = e.tree.get(id).unwrap().as_any().downcast_ref().unwrap();
+        b.selected
+    };
+    assert!(tab(&e, toolbar.scene_tab) && !tab(&e, toolbar.game_tab));
+    // The Scene tab while editing does nothing.
+    click_button(&mut e, toolbar.scene_tab);
+    assert!(!app(&e).is_playing());
+    click_button(&mut e, toolbar.game_tab);
+    assert!(app(&e).is_playing(), "{}", app(&e).status);
+    assert!(!tab(&e, toolbar.scene_tab) && tab(&e, toolbar.game_tab));
+    click_button(&mut e, toolbar.game_tab);
+    assert!(app(&e).is_playing(), "the Game tab again keeps playing");
+    click_button(&mut e, toolbar.scene_tab);
+    assert!(!app(&e).is_playing());
+    assert!(tab(&e, toolbar.scene_tab));
 }
 
 #[test]
