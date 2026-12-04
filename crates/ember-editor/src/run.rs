@@ -17,6 +17,7 @@ use crate::{Document, value};
 use ember_audio_macroquad::MacroquadAudio;
 use ember_core::ClassDB;
 use ember_core::math::Rect;
+use ember_input::ActionMap;
 use ember_render_macroquad::{MacroquadRenderer, WindowConfig, run_window_with};
 use ember_scene::SceneLoop;
 use glam::Vec2;
@@ -32,6 +33,8 @@ pub struct EditorConfig {
     pub viewport: Option<Vec2>,
     /// Print the outline and properties instead of opening a window.
     pub print: bool,
+    /// The game's input actions, for Play (ADR-056).
+    pub action_map: Option<ActionMap>,
 }
 
 pub const USAGE: &str = "usage: <editor> <scene.escene> [--print]";
@@ -43,6 +46,7 @@ impl EditorConfig {
             scene: scene.into(),
             viewport: None,
             print: false,
+            action_map: None,
         }
     }
 
@@ -74,6 +78,13 @@ impl EditorConfig {
         self.viewport = Some(Vec2::new(width, height));
         self
     }
+
+    /// The actions the game reads (`ctx.input().action_pressed(…)`), so
+    /// Play resolves them as the game's `SceneLoop` does.
+    pub fn with_action_map(mut self, map: ActionMap) -> Self {
+        self.action_map = Some(map);
+        self
+    }
 }
 
 /// Opens `config.scene` in the editor window (or prints it with
@@ -88,7 +99,9 @@ pub fn run(config: EditorConfig) {
         print_outline(&doc);
         return;
     }
-    let app = EditorApp::new(doc).with_viewport(config.viewport);
+    let app = EditorApp::new(doc)
+        .with_viewport(config.viewport)
+        .with_action_map(config.action_map);
     let editor = SceneLoop::new(
         build_app_tree(app),
         MacroquadRenderer::new(),

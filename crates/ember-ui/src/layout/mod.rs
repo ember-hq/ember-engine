@@ -72,6 +72,7 @@ pub fn layout_children(
                 offset: control.base().offset,
                 min_size: control.min_size(),
                 desired,
+                expand: control.base().expand,
             })
         })
         .collect();

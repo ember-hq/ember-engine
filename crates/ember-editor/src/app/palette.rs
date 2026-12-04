@@ -5,9 +5,9 @@
 //! `CommandRequested(Tool | Tile)`; the painting itself is done by
 //! `EditorApp` on the preview.
 
+use super::style::{self, CHROME_BG, ROW_H, SEPARATOR};
 use super::{
-    CommandRequested, EditorCommand, EditorLayout, add, is_shown, node_mut, pin_panel, set_button,
-    set_visible,
+    CommandRequested, EditorCommand, EditorLayout, add, is_shown, node_mut, pin_panel, set_visible,
 };
 use crate::Document;
 use ember_core::Color;
@@ -18,8 +18,10 @@ use ember_ui::prelude::*;
 use glam::Vec2;
 
 /// Height of the palette strip.
-pub const PALETTE_H: f32 = 76.0;
-const SWATCH: f32 = 14.0;
+pub const PALETTE_H: f32 = 72.0;
+const SWATCH: f32 = 12.0;
+/// The "TOOLS" / "TILES" captions' column.
+const CAPTION_W: f32 = 48.0;
 
 /// What a click on the preview does while a `TileMap` is selected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -40,10 +42,20 @@ impl Tool {
 
     pub fn label(self) -> &'static str {
         match self {
-            Tool::Select => "Select [Esc]",
-            Tool::Paint => "Paint [B]",
-            Tool::Erase => "Erase [E]",
-            Tool::Pick => "Pick [I]",
+            Tool::Select => "Select",
+            Tool::Paint => "Paint",
+            Tool::Erase => "Erase",
+            Tool::Pick => "Pick",
+        }
+    }
+
+    /// The tool's shortcut.
+    pub fn key(self) -> &'static str {
+        match self {
+            Tool::Select => "Esc",
+            Tool::Paint => "B",
+            Tool::Erase => "E",
+            Tool::Pick => "I",
         }
     }
 }
@@ -76,18 +88,45 @@ pub struct Palette {
 
 impl Palette {
     pub fn build(tree: &mut NodeTree, ui_root: NodeId, layout: &EditorLayout) -> Self {
-        let panel = add(tree, ui_root, Panel::new().with_padding(Margins::all(6.0)));
-        let column = add(tree, panel, VBox::new().with_spacing(6.0));
-        let bar = add(tree, column, HBox::new().with_spacing(6.0));
+        let theme = style::theme();
+        let panel = add(
+            tree,
+            ui_root,
+            Panel::new()
+                .with_background(CHROME_BG)
+                .with_border(1.0, Some(SEPARATOR))
+                .with_padding(Margins::new(8.0, 6.0, 8.0, 6.0)),
+        );
+        let column = add(tree, panel, VBox::new().with_spacing(4.0));
+        let bar = add(tree, column, HBox::new().with_spacing(2.0));
+        add(
+            tree,
+            bar,
+            style::caption("Tools").with_min_size(Vec2::new(CAPTION_W, ROW_H)),
+        );
         let tools = Tool::ALL
             .into_iter()
-            .map(|t| (add(tree, bar, Button::new(t.label())), t))
+            .map(|t| {
+                let b = Button::new(t.label())
+                    .flat()
+                    .with_hint(t.key())
+                    .with_min_size(Vec2::new(0.0, ROW_H));
+                (add(tree, bar, b), t)
+            })
             .collect();
-        let list = add(tree, column, HBox::new().with_spacing(10.0));
+        let tiles_row = add(tree, column, HBox::new().with_spacing(2.0));
+        add(
+            tree,
+            tiles_row,
+            style::caption("Tiles").with_min_size(Vec2::new(CAPTION_W, ROW_H)),
+        );
+        let list = add(tree, tiles_row, HBox::new().with_spacing(6.0));
         let note = add(
             tree,
-            column,
-            Label::new("This map has no tile set: name an .etileset in `tile_set`"),
+            tiles_row,
+            Label::new("No tile set: name an .etileset in `tile_set`")
+                .with_color(theme.text_dim)
+                .with_min_size(Vec2::new(0.0, ROW_H)),
         );
         set_visible(tree, panel, false);
         let palette = Self {
@@ -142,16 +181,23 @@ impl Palette {
             self.tiles.clear();
             if let Some(set) = doc.tile_map(map).and_then(|m| m.tile_set()) {
                 for t in &set.tiles {
-                    let entry = ctx.spawn_child(self.list, HBox::new().with_spacing(4.0));
+                    let entry = ctx.spawn_child(
+                        self.list,
+                        HBox::new().with_padding(Margins::new(0.0, 6.0, 0.0, 6.0)),
+                    );
                     ctx.spawn_child(
                         entry,
                         Panel::new()
                             .with_background(t.color)
-                            .with_border(1.0, Some(Color::new(1.0, 1.0, 1.0, 0.5)))
+                            .with_border(1.0, Some(Color::new(1.0, 1.0, 1.0, 0.35)))
                             .with_min_size(Vec2::splat(SWATCH)),
                     );
-                    let b =
-                        ctx.spawn_child(entry, Button::new(tile_text(t.symbol, &t.name, false)));
+                    let b = ctx.spawn_child(
+                        entry,
+                        Button::new(tile_text(t.symbol, &t.name))
+                            .flat()
+                            .with_min_size(Vec2::new(0.0, ROW_H)),
+                    );
                     self.entries.push(entry);
                     self.tiles.push((b, t.symbol));
                 }
@@ -160,17 +206,14 @@ impl Palette {
         }
         let tree = ctx.tree();
         for &(b, t) in &self.tools {
-            let mark = if t == tool { "> " } else { "" };
-            set_button(tree, b, format!("{mark}{}", t.label()));
+            if let Some(b) = node_mut::<Button>(tree, b) {
+                b.set_selected(t == tool);
+            }
         }
-        let names: Vec<(NodeId, char, String)> = set.map_or_else(Vec::new, |s| {
-            self.tiles
-                .iter()
-                .filter_map(|&(b, c)| Some((b, c, s.tile(c)?.name.clone())))
-                .collect()
-        });
-        for (b, c, name) in names {
-            set_button(tree, b, tile_text(c, &name, Some(c) == tile));
+        for &(b, c) in &self.tiles {
+            if let Some(b) = node_mut::<Button>(tree, b) {
+                b.set_selected(Some(c) == tile);
+            }
         }
     }
 
@@ -186,12 +229,11 @@ impl Palette {
     }
 }
 
-fn tile_text(symbol: char, name: &str, current: bool) -> String {
-    let mark = if current { "> " } else { "" };
+fn tile_text(symbol: char, name: &str) -> String {
     if name.is_empty() {
-        format!("{mark}{symbol}")
+        format!("{symbol}")
     } else {
-        format!("{mark}{symbol} {name}")
+        format!("{symbol}  {name}")
     }
 }
 

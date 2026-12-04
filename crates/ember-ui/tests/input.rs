@@ -216,6 +216,34 @@ fn enter_space_and_gamepad_south_click_the_focused_button() {
 }
 
 #[test]
+fn with_the_keyboard_off_keys_neither_focus_nor_click_but_the_mouse_does() {
+    let mut ui = Ui::new();
+    let a = ui.button("A", 10.0, 10.0);
+    let root = ui.root;
+    ui.get_mut::<UiRoot>(root).set_keyboard(false);
+    assert!(!ui.get::<UiRoot>(root).keyboard());
+    ui.keys(&[Key::Tab]);
+    ui.keys(&[Key::Down]);
+    ui.keys(&[Key::Enter]);
+    ui.frame(Input {
+        gamepad_pressed: vec![GamepadButton::South],
+        ..Input::default()
+    });
+    assert_eq!(ui.focused(), None);
+    assert!(ui.clicks().is_empty());
+    // The pointer still works.
+    ui.mouse(Vec2::new(20.0, 20.0), true, false);
+    ui.mouse(Vec2::new(20.0, 20.0), false, true);
+    assert_eq!(ui.clicks(), vec![a]);
+    // Back on: Tab moves focus again.
+    ui.get_mut::<UiRoot>(root).set_keyboard(true);
+    ui.get_mut::<UiRoot>(root).request_focus(None);
+    ui.frame(Input::default());
+    ui.keys(&[Key::Tab]);
+    assert_eq!(ui.focused(), Some(a));
+}
+
+#[test]
 fn enter_and_space_in_one_frame_click_once() {
     let mut ui = Ui::with_root(
         UiRoot::default()

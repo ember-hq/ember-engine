@@ -35,6 +35,13 @@ pub struct ControlBase {
     pub pressed: bool,
     /// The UI root's theme, handed down during layout.
     pub theme: Arc<Theme>,
+    /// In a `VBox` / `HBox`: take a share of the room left on the main
+    /// axis (to push the next children to the far end, or fill a row).
+    pub expand: bool,
+    /// The pointer stops here: controls drawn below this one (earlier in
+    /// tree order, outside its subtree) do not see it while it is over
+    /// this control. For popups, menus and dialogs.
+    pub blocks_pointer: bool,
     outbox: Vec<PendingSignal>,
 }
 
@@ -50,6 +57,8 @@ impl Default for ControlBase {
             hovered: false,
             pressed: false,
             theme: Arc::new(Theme::dark()),
+            expand: false,
+            blocks_pointer: false,
             outbox: Vec::new(),
         }
     }
@@ -68,6 +77,8 @@ impl Clone for ControlBase {
             hovered: self.hovered,
             pressed: self.pressed,
             theme: Arc::clone(&self.theme),
+            expand: self.expand,
+            blocks_pointer: self.blocks_pointer,
             outbox: Vec::new(),
         }
     }
@@ -137,6 +148,8 @@ pub struct ChildLayout {
     /// The child's desired size: its own `measure`, combined with its
     /// children's through `measure_children`, at least `min_size`.
     pub desired: Vec2,
+    /// [`ControlBase::expand`].
+    pub expand: bool,
 }
 
 impl ChildLayout {
@@ -286,6 +299,20 @@ pub trait ControlExt: Control + Sized {
 
     fn hidden(mut self) -> Self {
         self.base_mut().visible = false;
+        self
+    }
+
+    /// Take a share of the room a `VBox` / `HBox` has left
+    /// ([`ControlBase::expand`]).
+    fn expanding(mut self) -> Self {
+        self.base_mut().expand = true;
+        self
+    }
+
+    /// Stop the pointer from reaching controls below
+    /// ([`ControlBase::blocks_pointer`]).
+    fn blocking(mut self) -> Self {
+        self.base_mut().blocks_pointer = true;
         self
     }
 }

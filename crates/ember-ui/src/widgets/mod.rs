@@ -7,7 +7,7 @@ mod panel;
 mod scroll;
 mod text_input;
 
-pub use button::{BUTTON_PADDING_H, BUTTON_PADDING_V, Button, ButtonState};
+pub use button::{BUTTON_PADDING_H, BUTTON_PADDING_V, Button, ButtonState, ButtonStyle, HINT_GAP};
 pub use image::{Image, ImageMode};
 pub use label::{Alignment, Label};
 pub use panel::Panel;

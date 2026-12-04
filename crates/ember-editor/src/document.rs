@@ -42,6 +42,8 @@ pub enum EditorError {
     NotATileMap,
     /// A symbol the map's `TileSet` does not list (or a blank one).
     UnknownTile(char),
+    /// Play could not start or had to stop (a scene change failed).
+    Play(String),
 }
 
 impl fmt::Display for EditorError {
@@ -61,6 +63,7 @@ impl fmt::Display for EditorError {
             Self::CannotMove(why) => write!(f, "cannot move: {why}"),
             Self::NotATileMap => write!(f, "not a TileMap"),
             Self::UnknownTile(c) => write!(f, "the tile set has no tile `{c}`"),
+            Self::Play(why) => write!(f, "play stopped: {why}"),
         }
     }
 }
@@ -778,26 +781,53 @@ impl Document {
     /// renderer here): tiles draw as their colour. A set the game gave
     /// in `ready` is kept.
     pub fn resolve_tile_sets(&mut self) {
-        let Some(dir) = self.path.as_deref().and_then(Path::parent) else {
-            return;
+        if let Some(dir) = self.scene_dir() {
+            resolve_tile_sets_in(&mut self.tree, &dir);
+        }
+    }
+
+    /// The folder of the scene file, if the document has one.
+    pub fn scene_dir(&self) -> Option<PathBuf> {
+        self.path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
+    }
+
+    /// The classes the scene is built with (also what Play builds with).
+    pub fn classes(&self) -> &ClassDB {
+        &self.classes
+    }
+}
+
+/// [`Document::resolve_tile_sets`] for any tree (the play tree too):
+/// each `TileMap` with a `tile_set` path and no set gets the
+/// `.etileset` found in `dir` or a folder above it.
+pub fn resolve_tile_sets_in(tree: &mut NodeTree, dir: &Path) {
+    let mut found: HashMap<String, Option<Arc<TileSet>>> = HashMap::new();
+    let maps: Vec<NodeId> = tree
+        .root()
+        .map(|root| {
+            std::iter::once(root)
+                .chain(tree.descendants(root))
+                .filter(|&id| tree.get_as::<TileMap>(id).is_some())
+                .collect()
+        })
+        .unwrap_or_default();
+    for id in maps {
+        let Some(map) = tree.get_as::<TileMap>(id) else {
+            continue;
         };
-        let dir = dir.to_path_buf();
-        let mut found: HashMap<String, Option<Arc<TileSet>>> = HashMap::new();
-        for id in self.tile_maps() {
-            let Some(map) = self.tile_map(id) else {
-                continue;
-            };
-            if map.tile_set().is_some() || map.tile_set_path.is_empty() {
-                continue;
-            }
-            let rel = map.tile_set_path.clone();
-            let set = found
-                .entry(rel.clone())
-                .or_insert_with(|| load_tile_set(&dir, &rel))
-                .clone();
-            if let (Some(set), Some(map)) = (set, self.tree.get_as_mut::<TileMap>(id)) {
-                map.set_tile_set(set);
-            }
+        if map.tile_set().is_some() || map.tile_set_path.is_empty() {
+            continue;
+        }
+        let rel = map.tile_set_path.clone();
+        let set = found
+            .entry(rel.clone())
+            .or_insert_with(|| load_tile_set(dir, &rel))
+            .clone();
+        if let (Some(set), Some(map)) = (set, tree.get_as_mut::<TileMap>(id)) {
+            map.set_tile_set(set);
         }
     }
 }

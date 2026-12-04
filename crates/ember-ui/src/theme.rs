@@ -2,6 +2,7 @@
 
 use crate::ButtonState;
 use ember_core::Color;
+use glam::Vec2;
 
 /// Spec §7.1. `Theme::default()` is [`Theme::dark`]. Loading a theme from
 /// RON is deferred (ADR-034): `Color` has no serde support yet.
@@ -9,6 +10,10 @@ use ember_core::Color;
 pub struct Theme {
     pub font_size: f32,
     pub font_size_large: f32,
+    /// Captions, hints, section titles.
+    pub font_size_small: f32,
+    /// Space around a button's text: horizontal, vertical.
+    pub button_padding: Vec2,
     pub text: Color,
     pub text_dim: Color,
     pub panel_bg: Color,
@@ -21,6 +26,19 @@ pub struct Theme {
     pub button_text_disabled: Color,
     pub focus_border: Color,
     pub scrollbar: Color,
+    /// [`ButtonStyle::Accent`](crate::ButtonStyle) buttons, selected
+    /// tabs' underline.
+    pub accent: Color,
+    pub accent_hover: Color,
+    pub accent_text: Color,
+    /// A selected flat button (a list row, a current tool).
+    pub selection_bg: Color,
+    /// A `TextInput`'s background.
+    pub field_bg: Color,
+    /// Draw the focus ring on a focused button. Off in mouse-first tools,
+    /// where every clicked button would otherwise keep a ring; text
+    /// inputs always show theirs.
+    pub button_focus_ring: bool,
 }
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color {
@@ -33,6 +51,8 @@ impl Theme {
         Self {
             font_size: 20.0,
             font_size_large: 32.0,
+            font_size_small: 16.0,
+            button_padding: Vec2::new(16.0, 8.0),
             text: rgb(0xEC, 0xEF, 0xF4),
             text_dim: rgb(0x8F, 0x98, 0xA8),
             panel_bg: rgb(0x1E, 0x23, 0x2D),
@@ -45,6 +65,12 @@ impl Theme {
             button_text_disabled: rgb(0x6B, 0x72, 0x80),
             focus_border: rgb(0xF2, 0xB1, 0x34),
             scrollbar: rgb(0x5E, 0x67, 0x79),
+            accent: rgb(0x2F, 0x6F, 0xDB),
+            accent_hover: rgb(0x3D, 0x7F, 0xEB),
+            accent_text: rgb(0xFF, 0xFF, 0xFF),
+            selection_bg: rgb(0x2C, 0x45, 0x6E),
+            field_bg: rgb(0x1E, 0x23, 0x2D),
+            button_focus_ring: true,
         }
     }
 
@@ -53,6 +79,8 @@ impl Theme {
         Self {
             font_size: 20.0,
             font_size_large: 32.0,
+            font_size_small: 16.0,
+            button_padding: Vec2::new(16.0, 8.0),
             text: rgb(0x1F, 0x24, 0x2E),
             text_dim: rgb(0x5C, 0x64, 0x73),
             panel_bg: rgb(0xF4, 0xF5, 0xF7),
@@ -65,6 +93,12 @@ impl Theme {
             button_text_disabled: rgb(0xA0, 0xA7, 0xB3),
             focus_border: rgb(0x25, 0x63, 0xEB),
             scrollbar: rgb(0xA8, 0xB0, 0xBD),
+            accent: rgb(0x25, 0x63, 0xEB),
+            accent_hover: rgb(0x1D, 0x4E, 0xD8),
+            accent_text: rgb(0xFF, 0xFF, 0xFF),
+            selection_bg: rgb(0xC7, 0xD8, 0xF8),
+            field_bg: rgb(0xF4, 0xF5, 0xF7),
+            button_focus_ring: true,
         }
     }
 
@@ -120,12 +154,21 @@ mod tests {
     }
 
     #[test]
+    fn fields_keep_the_panel_colour_in_the_default_themes() {
+        for t in [Theme::dark(), Theme::light()] {
+            assert_eq!(t.field_bg, t.panel_bg);
+        }
+    }
+
+    #[test]
     fn text_is_readable_on_panels_and_buttons() {
         for t in [Theme::dark(), Theme::light()] {
             assert!(contrast(t.text, t.panel_bg) >= 4.5);
             assert!(contrast(t.button_text_normal, t.button_bg_normal) >= 4.5);
             assert!(contrast(t.button_text_normal, t.button_bg_hover) >= 4.5);
             assert!(contrast(t.focus_border, t.panel_bg) >= 3.0);
+            assert!(contrast(t.accent_text, t.accent) >= 4.5);
+            assert!(contrast(t.text, t.selection_bg) >= 4.5);
         }
     }
 
@@ -133,6 +176,7 @@ mod tests {
     fn sizes_are_positive_and_ordered() {
         for t in [Theme::dark(), Theme::light()] {
             assert!(t.font_size > 0.0 && t.font_size_large > t.font_size);
+            assert!(t.font_size_small > 0.0 && t.font_size_small < t.font_size);
         }
     }
 }
