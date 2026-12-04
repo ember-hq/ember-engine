@@ -3,7 +3,7 @@
 
 use ember_core::MainLoop;
 use ember_core::math::Rect;
-use ember_editor::app::{EditorApp, Outline, Toolbar, build_tree, panel};
+use ember_editor::app::{EditorApp, Inspector, Outline, Toolbar, build_tree, panel};
 use ember_editor::{Document, nodes};
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{NodeId, SceneLoop};
@@ -164,16 +164,25 @@ fn add_picks_a_class_and_puts_it_under_the_selection() {
     let mut e = editor_at(&scratch());
     select(&mut e, "Sprite");
     let w = ui(&e);
-    assert!(!e.tree.get(w.classes).unwrap().visible());
+    let dock = panel::<Outline>(&e.tree).unwrap().clone();
+    assert!(!e.tree.get(dock.library).unwrap().visible());
     click_button(&mut e, w.add);
-    assert!(e.tree.get(w.classes).unwrap().visible(), "the picker opens");
-    let (sprite_button, _) = *w
+    assert!(
+        e.tree.get(dock.library).unwrap().visible(),
+        "the dock's Add Node tab opens"
+    );
+    assert!(!e.tree.get(dock.scene_page).unwrap().visible());
+    let (sprite_button, _) = *dock
         .class_buttons
         .iter()
         .find(|(_, c)| *c == "Sprite")
         .unwrap();
     click_button(&mut e, sprite_button);
-    assert!(!e.tree.get(w.classes).unwrap().visible());
+    assert!(!e.tree.get(dock.library).unwrap().visible());
+    assert!(
+        e.tree.get(dock.scene_page).unwrap().visible(),
+        "back to the Scene tab"
+    );
     let rows = app(&e).doc.outline();
     // `Sprite` is free among the selected Sprite's children.
     let added = rows
@@ -190,7 +199,7 @@ fn add_picks_a_class_and_puts_it_under_the_selection() {
 fn the_name_field_renames_the_selection() {
     let mut e = editor_at(&scratch());
     select(&mut e, "Hitbox");
-    let w = ui(&e);
+    let w = panel::<Inspector>(&e.tree).unwrap().clone();
     assert_eq!(widget::<TextInput>(&e, w.name_input).text(), "Hitbox");
     e.tree
         .get_mut(w.name_input)

@@ -25,10 +25,20 @@ pub fn preview_camera(viewport: Option<Vec2>, layout: &EditorLayout) -> Camera2d
     let Some(size) = viewport.filter(|s| s.x > 0.0 && s.y > 0.0) else {
         return Camera2d::placing_origin_at(corner + Vec2::splat(PREVIEW_MARGIN), 1.0);
     };
-    let room = Vec2::new(area.w, area.h) - Vec2::splat(2.0 * PREVIEW_MARGIN);
-    let zoom = (room.x / size.x).min(room.y / size.y).min(1.0);
+    let zoom = preview_zoom(Some(size), layout);
     let origin = corner + (Vec2::new(area.w, area.h) - size * zoom) / 2.0;
     Camera2d::placing_origin_at(origin, zoom)
+}
+
+/// The preview's scale: the game's resolution fitted into the preview
+/// (never enlarged), or 1 without one.
+pub fn preview_zoom(viewport: Option<Vec2>, layout: &EditorLayout) -> f32 {
+    let Some(size) = viewport.filter(|s| s.x > 0.0 && s.y > 0.0) else {
+        return 1.0;
+    };
+    let area = layout.preview();
+    let room = Vec2::new(area.w, area.h) - Vec2::splat(2.0 * PREVIEW_MARGIN);
+    (room.x / size.x).min(room.y / size.y).clamp(0.0, 1.0)
 }
 
 /// The scene-space rect a node covers, from its exported `position`
@@ -86,7 +96,7 @@ pub fn draw(
 ) {
     let area = layout.preview();
     let r = ctx.render();
-    r.draw_rect(area, Color::new(0.06, 0.06, 0.08, 1.0));
+    r.draw_rect(area, super::style::VIEWPORT_BG);
     r.push_clip_rect(area);
     let camera = r.camera();
     r.set_camera(preview_camera(viewport, layout));
@@ -122,7 +132,7 @@ pub fn draw_play(
 ) {
     let area = layout.preview();
     let r = ctx.render();
-    r.draw_rect(area, Color::new(0.06, 0.06, 0.08, 1.0));
+    r.draw_rect(area, super::style::VIEWPORT_BG);
     r.push_clip_rect(area);
     let camera = r.camera();
     let preview = preview_camera(viewport, layout);

@@ -1,25 +1,28 @@
-//! The toolbar (Play / Stop, Save, Undo, Redo, Add, Delete, name + Rename, status)
-//! and the two popups it opens: the class picker and the quit dialog.
+//! The window chrome around the docks: the toolbar row (Save · Undo
+//! Redo · Add Node Delete · Play), the Scene / Game tabs over the
+//! preview, the status bar, and the modal unsaved-changes dialog.
 
+use super::style::{self, CHROME_BG, OVERLAY, PLAY_GREEN, POPUP_BG, ROW_H, SEPARATOR, STOP_RED};
 use super::{
-    CommandRequested, EditorCommand, EditorLayout, TOOLBAR_H, add, is_shown, node_mut, place,
-    set_button, set_field, set_label, set_visible,
+    CommandRequested, EditorCommand, EditorLayout, add, is_shown, node_mut, pin_panel, place,
+    set_button, set_label, set_visible,
 };
 use crate::Document;
+use ember_core::math::Rect;
 use ember_macros::Node;
 use ember_scene::{NodeContext, NodeId, NodeTree};
 use ember_ui::prelude::*;
 use glam::Vec2;
 
-const NAME_W: f32 = 140.0;
-const PICKER_W: f32 = 180.0;
-const DIALOG_W: f32 = 420.0;
+const DIALOG_W: f32 = 440.0;
 
-/// The toolbar panel node: its widget ids, and the signals it sends.
+/// The chrome's widget ids, and the signals it sends.
 #[derive(Node, Clone, Debug)]
 #[class_name = "EditorToolbar"]
 pub struct Toolbar {
     pub name: String,
+    /// The toolbar row.
+    pub strip: NodeId,
     /// Play, or Stop while playing (ADR-056).
     pub play: NodeId,
     pub save: NodeId,
@@ -27,192 +30,272 @@ pub struct Toolbar {
     pub redo: NodeId,
     pub add: NodeId,
     pub delete: NodeId,
-    /// The selected node's name; Enter (or `rename`) renames it.
-    pub name_input: NodeId,
-    pub rename: NodeId,
+    /// The Scene / Game tabs over the preview, and their strip.
+    pub tabs: NodeId,
+    pub scene_tab: NodeId,
+    pub game_tab: NodeId,
+    /// Canvas size and zoom, at the right of the tabs.
+    pub view_info: NodeId,
+    /// The status bar, its message (left) and summary (right).
+    pub status_bar: NodeId,
     pub status: NodeId,
-    /// The class picker `add` opens: the panel and `(button, class)`.
-    pub classes: NodeId,
-    pub class_buttons: Vec<(NodeId, &'static str)>,
-    /// The unsaved-changes dialog and its buttons.
+    pub summary: NodeId,
+    /// The modal unsaved-changes dialog (a full-window overlay holding
+    /// it) and its buttons.
     pub dialog: NodeId,
+    pub dialog_text: NodeId,
     pub save_quit: NodeId,
     pub discard_quit: NodeId,
     pub cancel_quit: NodeId,
 }
 
+fn tool_button(text: &str) -> Button {
+    Button::new(text)
+        .flat()
+        .with_align(Alignment::Center)
+        .with_min_size(Vec2::new(0.0, ROW_H + 2.0))
+}
+
 impl Toolbar {
-    /// The toolbar strip under `ui_root`. The popups come later
-    /// ([`build_popups`](Self::build_popups)) so they draw on top.
+    /// The toolbar row, viewport tabs and status bar under `ui_root`. The
+    /// dialog comes later ([`build_dialog`](Self::build_dialog)) so it
+    /// draws on top.
     pub fn build(tree: &mut NodeTree, ui_root: NodeId) -> Self {
-        let panel = add(
+        let theme = style::theme();
+        let strip = add(
             tree,
             ui_root,
             Panel::new()
-                .with_padding(Margins::all(4.0))
-                .with_anchors(Anchors::TOP_WIDE)
-                .with_min_size(Vec2::new(0.0, TOOLBAR_H)),
+                .with_background(CHROME_BG)
+                .with_border(1.0, Some(SEPARATOR)),
         );
         let bar = add(
             tree,
-            panel,
+            strip,
             HBox::new()
-                .with_spacing(12.0)
+                .with_spacing(2.0)
+                .with_padding(Margins::new(8.0, 4.0, 8.0, 4.0))
                 .with_anchors(Anchors::FULL_RECT),
         );
-        let play = add(tree, bar, Button::new("Play"));
-        let save = add(tree, bar, Button::new("Save"));
-        let undo = add(tree, bar, Button::new("Undo"));
-        let redo = add(tree, bar, Button::new("Redo"));
-        let add_button = add(tree, bar, Button::new("Add"));
-        let delete = add(tree, bar, Button::new("Delete"));
-        let name_input = add(
+        let save = add(tree, bar, tool_button("Save"));
+        style::separator(tree, bar, true);
+        let undo = add(tree, bar, tool_button("Undo"));
+        let redo = add(tree, bar, tool_button("Redo"));
+        style::separator(tree, bar, true);
+        let add_button = add(tree, bar, tool_button("+ Add Node"));
+        let delete = add(tree, bar, tool_button("Delete"));
+        style::spacer(tree, bar);
+        let play = add(
             tree,
             bar,
-            TextInput::new()
-                .with_placeholder("name")
-                .with_min_size(Vec2::new(NAME_W, 0.0)),
+            Button::new("▶  Play")
+                .with_style(ButtonStyle::Accent)
+                .with_tint(PLAY_GREEN)
+                .with_min_size(Vec2::new(96.0, ROW_H + 2.0)),
         );
-        let rename = add(tree, bar, Button::new("Rename"));
-        let status = add(tree, bar, Label::new(""));
+
+        let tabs = add(
+            tree,
+            ui_root,
+            Panel::new()
+                .with_background(CHROME_BG)
+                .with_border(0.0, None),
+        );
+        let row = add(
+            tree,
+            tabs,
+            HBox::new()
+                .with_padding(Margins::new(4.0, 0.0, 10.0, 0.0))
+                .with_anchors(Anchors::FULL_RECT),
+        );
+        let tab = |text: &str| {
+            Button::new(text)
+                .with_style(ButtonStyle::Tab)
+                .with_min_size(Vec2::new(84.0, 0.0))
+        };
+        let scene_tab = add(tree, row, tab("Scene").with_selected(true));
+        let game_tab = add(tree, row, tab("Game"));
+        style::spacer(tree, row);
+        let view_info = add(
+            tree,
+            row,
+            Label::new("")
+                .with_size(theme.font_size_small + 1.0)
+                .with_color(theme.text_dim),
+        );
+
+        let status_bar = add(
+            tree,
+            ui_root,
+            Panel::new()
+                .with_background(style::STATUS_BG)
+                .with_border(1.0, Some(SEPARATOR)),
+        );
+        let line = add(
+            tree,
+            status_bar,
+            HBox::new()
+                .with_spacing(12.0)
+                .with_padding(Margins::new(10.0, 0.0, 10.0, 0.0))
+                .with_anchors(Anchors::FULL_RECT),
+        );
+        let small = theme.font_size_small + 1.0;
+        let status = add(tree, line, Label::new("").with_size(small).expanding());
+        let summary = add(
+            tree,
+            line,
+            Label::new("").with_size(small).with_color(theme.text_dim),
+        );
         Self {
             name: "Toolbar".into(),
+            strip,
             play,
             save,
             undo,
             redo,
             add: add_button,
             delete,
-            name_input,
-            rename,
+            tabs,
+            scene_tab,
+            game_tab,
+            view_info,
+            status_bar,
             status,
-            classes: panel,
-            class_buttons: Vec::new(),
-            dialog: panel,
-            save_quit: panel,
-            discard_quit: panel,
-            cancel_quit: panel,
+            summary,
+            dialog: strip,
+            dialog_text: strip,
+            save_quit: strip,
+            discard_quit: strip,
+            cancel_quit: strip,
         }
     }
 
-    /// The class picker (over the outline's right edge) and the quit
-    /// dialog, both hidden.
-    pub fn build_popups(
-        &mut self,
-        tree: &mut NodeTree,
-        ui_root: NodeId,
-        theme: &Theme,
-        classes: &[&'static str],
-        layout: &EditorLayout,
-    ) {
-        self.classes = add(
-            tree,
-            ui_root,
-            Panel::new()
-                .with_padding(Margins::all(8.0))
-                .with_min_size(Vec2::new(PICKER_W, 0.0))
-                .hidden(),
-        );
-        let picker = add(tree, self.classes, VBox::new().with_spacing(2.0));
-        add(
-            tree,
-            picker,
-            Label::new("Add under the selection").with_color(theme.text_dim),
-        );
-        self.class_buttons = classes
-            .iter()
-            .map(|&c| {
-                (
-                    add(tree, picker, Button::new(c).with_align(Alignment::Left)),
-                    c,
-                )
-            })
-            .collect();
-
+    /// The unsaved-changes dialog, hidden: a dimming overlay over the
+    /// whole window that takes every click, with the dialog in it.
+    pub fn build_dialog(&mut self, tree: &mut NodeTree, ui_root: NodeId, layout: &EditorLayout) {
+        let theme = style::theme();
         self.dialog = add(
             tree,
             ui_root,
             Panel::new()
-                .with_padding(Margins::all(16.0))
-                .with_min_size(Vec2::new(DIALOG_W, 0.0))
+                .with_background(OVERLAY)
+                .with_border(0.0, None)
+                .with_anchors(Anchors::FULL_RECT)
+                .blocking()
                 .hidden(),
         );
-        let column = add(tree, self.dialog, VBox::new().with_spacing(10.0));
-        add(tree, column, Label::new("The scene has unsaved changes."));
+        let card = add(
+            tree,
+            self.dialog,
+            Panel::new()
+                .with_background(POPUP_BG)
+                .with_border(1.0, Some(SEPARATOR))
+                .with_padding(Margins::all(18.0))
+                .with_min_size(Vec2::new(DIALOG_W, 0.0)),
+        );
+        let column = add(tree, card, VBox::new().with_spacing(10.0));
+        add(
+            tree,
+            column,
+            Label::new("Unsaved changes").with_size(theme.font_size_large + 2.0),
+        );
+        self.dialog_text = add(
+            tree,
+            column,
+            Label::new("Save your changes before quitting?").with_color(theme.text_dim),
+        );
+        add(
+            tree,
+            column,
+            Panel::transparent().with_min_size(Vec2::new(0.0, 6.0)),
+        );
         let row = add(tree, column, HBox::new().with_spacing(8.0));
-        self.save_quit = add(tree, row, Button::new("Save and quit"));
-        self.discard_quit = add(tree, row, Button::new("Quit without saving"));
+        self.discard_quit = add(tree, row, Button::new("Don't save"));
+        style::spacer(tree, row);
         self.cancel_quit = add(tree, row, Button::new("Cancel"));
+        self.save_quit = add(
+            tree,
+            row,
+            Button::new("Save and quit").with_style(ButtonStyle::Accent),
+        );
         self.place(tree, layout);
     }
 
-    /// Keep the class picker on the outline's right edge and the quit
-    /// dialog centred. The strip itself is anchored full width.
+    /// Pin the strips to `layout` and centre the dialog.
     pub fn place(&self, tree: &mut NodeTree, layout: &EditorLayout) {
-        let picker = Vec2::new(layout.outline_w(), TOOLBAR_H);
-        place::<Panel>(tree, self.classes, picker, Vec2::new(PICKER_W, 0.0));
-        let dialog = layout.dialog_at(DIALOG_W);
-        place::<Panel>(tree, self.dialog, dialog, Vec2::new(DIALOG_W, 0.0));
+        pin_panel(tree, self.strip, layout.toolbar(), layout.window);
+        pin_panel(tree, self.tabs, layout.viewport_tabs(), layout.window);
+        pin_panel(tree, self.status_bar, layout.status(), layout.window);
+        if self.dialog != self.strip
+            && let Some(card) = tree.children(self.dialog).first().copied()
+        {
+            let at = layout.dialog_at(DIALOG_W);
+            place::<Panel>(tree, card, at, Vec2::new(DIALOG_W, 0.0));
+        }
     }
 
     /// The command a click on `button` asks for, if it is one of ours.
-    pub fn on_click(&self, tree: &mut NodeTree, button: NodeId) -> Option<EditorCommand> {
+    pub fn on_click(&self, button: NodeId) -> Option<EditorCommand> {
         use EditorCommand as C;
-        let fixed = [
+        [
             (self.play, C::TogglePlay),
             (self.save, C::Save),
             (self.undo, C::Undo),
             (self.redo, C::Redo),
             (self.delete, C::Delete),
             (self.add, C::ToggleClasses),
+            (self.scene_tab, C::ViewScene),
+            (self.game_tab, C::ViewGame),
             (self.save_quit, C::SaveAndQuit),
             (self.discard_quit, C::QuitWithoutSaving),
             (self.cancel_quit, C::CancelQuit),
-        ];
-        if let Some((_, c)) = fixed.into_iter().find(|(b, _)| *b == button) {
-            return Some(c);
-        }
-        if button == self.rename {
-            let text = node_mut::<TextInput>(tree, self.name_input)
-                .map(|t| t.text().to_string())
-                .unwrap_or_default();
-            return Some(C::Rename(text));
-        }
-        let &(_, class) = self.class_buttons.iter().find(|&&(b, _)| b == button)?;
-        Some(C::Add(class))
+        ]
+        .into_iter()
+        .find(|(b, _)| *b == button)
+        .map(|(_, c)| c)
     }
 
-    pub fn picker_open(&self, tree: &NodeTree) -> bool {
-        is_shown(tree, self.classes)
-    }
-
-    /// The picker or the dialog is open (they cover the preview).
+    /// The dialog is open (it covers everything).
     pub fn popup_open(&self, tree: &NodeTree) -> bool {
-        is_shown(tree, self.classes) || is_shown(tree, self.dialog)
-    }
-
-    pub fn show_picker(&self, tree: &mut NodeTree, open: bool) {
-        set_visible(tree, self.classes, open);
+        is_shown(tree, self.dialog)
     }
 
     pub fn show_dialog(&self, tree: &mut NodeTree, open: bool) {
         set_visible(tree, self.dialog, open);
     }
 
-    pub fn set_name_text(&self, tree: &mut NodeTree, name: String) {
-        set_field(tree, self.name_input, name);
+    /// Name the scene file in the dialog's question.
+    pub fn set_dialog_file(&self, tree: &mut NodeTree, file: &str) {
+        set_label(
+            tree,
+            self.dialog_text,
+            format!("Save the changes to {file} before quitting?"),
+        );
     }
 
-    /// Status line, "Save *" while dirty, Undo / Redo greyed when empty;
-    /// while `playing`, "Stop" and every editing button greyed.
-    pub fn sync(&self, tree: &mut NodeTree, doc: &Document, status: &str, playing: bool) {
-        set_label(tree, self.status, status);
-        set_button(tree, self.play, if playing { "Stop" } else { "Play" });
-        set_button(
-            tree,
-            self.save,
-            if doc.is_dirty() { "Save *" } else { "Save" },
-        );
+    /// Buttons enabled for the document and play state; Play reads Stop
+    /// while playing; the Scene / Game tab follows; the status bar shows
+    /// `status` and `summary`, green while playing.
+    pub fn sync(&self, tree: &mut NodeTree, doc: &Document, text: &ChromeText, playing: bool) {
+        set_label(tree, self.status, text.status.as_str());
+        set_label(tree, self.summary, text.summary.as_str());
+        set_label(tree, self.view_info, text.view_info.as_str());
+        set_button(tree, self.play, if playing { "■  Stop" } else { "▶  Play" });
+        if let Some(b) = node_mut::<Button>(tree, self.play) {
+            b.tint = Some(if playing { STOP_RED } else { PLAY_GREEN });
+        }
+        for (tab, on) in [(self.scene_tab, !playing), (self.game_tab, playing)] {
+            if let Some(b) = node_mut::<Button>(tree, tab) {
+                b.set_selected(on);
+            }
+        }
+        if let Some(p) = node_mut::<Panel>(tree, self.status_bar) {
+            p.background = Some(if playing {
+                style::STATUS_PLAY_BG
+            } else {
+                style::STATUS_BG
+            });
+        }
         let edit = !playing;
         for (id, on) in [
             (self.save, edit),
@@ -220,7 +303,6 @@ impl Toolbar {
             (self.redo, edit && doc.can_redo()),
             (self.add, edit),
             (self.delete, edit),
-            (self.rename, edit),
         ] {
             if let Some(b) = node_mut::<Button>(tree, id)
                 && b.is_disabled() == on
@@ -228,7 +310,31 @@ impl Toolbar {
                 b.set_disabled(!on);
             }
         }
+        set_button(
+            tree,
+            self.save,
+            if doc.is_dirty() { "Save ●" } else { "Save" },
+        );
     }
+
+    /// The status bar's rect, for tests and tools.
+    pub fn status_rect(&self, tree: &NodeTree) -> Option<Rect> {
+        tree.get(self.status_bar)?
+            .as_any()
+            .downcast_ref::<Panel>()
+            .map(|p| p.rect())
+    }
+}
+
+/// The texts the chrome shows, computed by `EditorApp`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ChromeText {
+    /// The status bar's message.
+    pub status: String,
+    /// The status bar's right side: selection and node count.
+    pub summary: String,
+    /// Over the preview, right: canvas size and zoom.
+    pub view_info: String,
 }
 
 impl ember_scene::Node for Toolbar {
@@ -236,24 +342,11 @@ impl ember_scene::Node for Toolbar {
         let me = ctx.current_id();
         ctx.connect::<ButtonClicked>(me, |ctx, ev| {
             let me = ctx.current_id();
-            let Some(bar) = node_mut::<Toolbar>(ctx.tree(), me).cloned() else {
-                return;
-            };
-            if let Some(command) = bar.on_click(ctx.tree(), ev.button) {
+            let command = node_mut::<Toolbar>(ctx.tree(), me).and_then(|t| t.on_click(ev.button));
+            if let Some(command) = command {
                 ctx.emit(CommandRequested {
                     sender: me,
                     command,
-                });
-            }
-        });
-        ctx.connect::<TextSubmitted>(me, |ctx, ev| {
-            let me = ctx.current_id();
-            let ours =
-                node_mut::<Toolbar>(ctx.tree(), me).is_some_and(|t| t.name_input == ev.input);
-            if ours {
-                ctx.emit(CommandRequested {
-                    sender: me,
-                    command: EditorCommand::Rename(ev.text.clone()),
                 });
             }
         });
