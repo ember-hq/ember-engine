@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::any::Any;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
+use std::sync::Arc;
 
 const SUPPORTED_FORMAT: u32 = 1;
 
@@ -96,6 +97,112 @@ pub struct NodeOrigin {
     /// loading. While it still holds that value, the save writes the
     /// file's own text for it (`Int(5)` stays `Int(5)`).
     pub loaded: BTreeMap<String, Variant>,
+    /// Set on the root of an `instance:` entry (ADR-060): a resave
+    /// writes it back as `instance:` plus its overrides.
+    pub instance: Option<InstanceOrigin>,
+    /// Set on every node a nested scene built (not on the instance root
+    /// itself): the outermost instance root it belongs to. A resave
+    /// does not write these nodes; the nested file holds them.
+    pub owner: Option<NodeId>,
+}
+
+/// What an instance root was before its entry's overrides: the nested
+/// scene's path and its root as that scene built it (ADR-060).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct InstanceOrigin {
+    /// The `instance:` path, as the entry wrote it.
+    pub path: String,
+    /// Exported properties (but `visible` and `z`) as built.
+    pub properties: BTreeMap<String, Variant>,
+    pub visible: bool,
+    pub z: f32,
+    /// Groups the nested scene gave its root.
+    pub groups: Vec<String>,
+}
+
+impl InstanceOrigin {
+    fn snapshot(tree: &NodeTree, id: NodeId, path: &str) -> Self {
+        let Some(node) = tree.get(id) else {
+            return Self {
+                path: path.to_string(),
+                ..Self::default()
+            };
+        };
+        Self {
+            path: path.to_string(),
+            properties: node
+                .property_list()
+                .iter()
+                .filter(|&&k| k != "visible" && k != "z")
+                .filter_map(|&k| Some((k.to_string(), node.get_property(k)?)))
+                .collect(),
+            visible: node.visible(),
+            z: node.z(),
+            groups: tree.groups_of(id).to_vec(),
+        }
+    }
+}
+
+/// Where `instance:` paths are loaded from (ADR-060): an
+/// [`AssetServer`] (files under its root) or a [`SceneSet`] (scenes the
+/// game embeds, for builds without a file system).
+pub trait SceneSource {
+    fn load_scene(&self, path: &str) -> Result<Arc<PackedScene>, SceneError>;
+}
+
+impl SceneSource for AssetServer {
+    fn load_scene(&self, path: &str) -> Result<Arc<PackedScene>, SceneError> {
+        let handle = self
+            .load::<PackedScene>(path)
+            .map_err(|e| SceneError::Asset(format!("{path}: {e}")))?;
+        let scene = handle.get().clone();
+        Ok(Arc::new(scene))
+    }
+}
+
+/// Scenes held in memory by path, as an `instance:` source.
+///
+/// ```ignore
+/// let pieces = SceneSet::new().with("pieces/lantern.escene", include_str!("…"))?;
+/// level.instantiate_with(&classes, &pieces, &mut tree)?;
+/// ```
+#[derive(Clone, Debug, Default)]
+pub struct SceneSet {
+    scenes: HashMap<String, Arc<PackedScene>>,
+}
+
+impl SceneSet {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Add `scene` under `path` (replacing one already there).
+    pub fn insert(&mut self, path: impl Into<String>, scene: PackedScene) {
+        self.scenes.insert(path.into(), Arc::new(scene));
+    }
+
+    /// Parse `text` and add it under `path`.
+    pub fn with(mut self, path: impl Into<String>, text: &str) -> Result<Self, SceneError> {
+        self.insert(path, PackedScene::from_ron(text)?);
+        Ok(self)
+    }
+
+    pub fn len(&self) -> usize {
+        self.scenes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.scenes.is_empty()
+    }
+}
+
+impl SceneSource for SceneSet {
+    fn load_scene(&self, path: &str) -> Result<Arc<PackedScene>, SceneError> {
+        self.scenes
+            .get(path)
+            .cloned()
+            .ok_or_else(|| SceneError::Asset(format!("{path}: not in the scene set")))
+    }
 }
 
 /// Each instantiated node's [`NodeOrigin`], by id.
@@ -293,8 +400,23 @@ impl PackedScene {
         classes: &ClassDB,
         tree: &mut NodeTree,
     ) -> Result<TrackedScene, SceneError> {
+        self.instantiate_tracked_with(classes, None, tree)
+    }
+
+    /// Like [`Self::instantiate_tracked`], resolving `instance:` entries
+    /// through `source` when one is given (ADR-060). Each instance root's
+    /// origin records its path and the nested root as built
+    /// ([`NodeOrigin::instance`]); the nodes inside it record their
+    /// instance root ([`NodeOrigin::owner`]), so [`Self::resave`] writes
+    /// the entry back as `instance:`.
+    pub fn instantiate_tracked_with(
+        &self,
+        classes: &ClassDB,
+        source: Option<&dyn SceneSource>,
+        tree: &mut NodeTree,
+    ) -> Result<TrackedScene, SceneError> {
         let mut origins = NodeOrigins::new();
-        let root = self.build(classes, None, tree, &mut Vec::new(), &mut origins)?;
+        let root = self.build(classes, source, tree, &mut Vec::new(), &mut origins)?;
         let id_of = |rel: &str| {
             if rel == "." {
                 Some(root)
@@ -323,11 +445,12 @@ impl PackedScene {
     }
 
     /// Like [`Self::instantiate`], resolving `instance:` entries through
-    /// `assets`. Cycles are rejected with `InstanceCycle`.
+    /// `assets` (an [`AssetServer`] or a [`SceneSet`]). Cycles are
+    /// rejected with `InstanceCycle`.
     pub fn instantiate_with(
         &self,
         classes: &ClassDB,
-        assets: &AssetServer,
+        assets: &dyn SceneSource,
         tree: &mut NodeTree,
     ) -> Result<NodeId, SceneError> {
         self.build(
@@ -339,10 +462,61 @@ impl PackedScene {
         )
     }
 
+    /// Build the scene at `path` from `source` as a new instance in a
+    /// scene shaped like this one (the editor's placement, ADR-060): the
+    /// root's origin is an instance of `path`, the rest are inside it.
+    /// Fails with `InstanceCycle` if `path` instances this scene, at any
+    /// depth. The root is returned detached.
+    pub fn instantiate_instance(
+        &self,
+        path: &str,
+        classes: &ClassDB,
+        source: &dyn SceneSource,
+        tree: &mut NodeTree,
+    ) -> Result<TrackedScene, SceneError> {
+        let mut origins = NodeOrigins::new();
+        let mut chain = vec![self.file.uid.clone()];
+        let (root, instance) =
+            Self::build_instance(path, classes, source, tree, &mut chain, &mut origins)?;
+        origins.insert(
+            root,
+            NodeOrigin {
+                instance: Some(instance),
+                ..NodeOrigin::default()
+            },
+        );
+        Ok(TrackedScene {
+            root,
+            origins,
+            connections: Vec::new(),
+        })
+    }
+
+    /// Build nested scene `path` and mark what it built: every node under
+    /// its root is owned by that root. Returns the root and its
+    /// [`InstanceOrigin`] (as built, before any override).
+    fn build_instance(
+        path: &str,
+        classes: &ClassDB,
+        source: &dyn SceneSource,
+        tree: &mut NodeTree,
+        chain: &mut Vec<String>,
+        origins: &mut NodeOrigins,
+    ) -> Result<(NodeId, InstanceOrigin), SceneError> {
+        let nested = source.load_scene(path)?;
+        let root = nested.build(classes, Some(source), tree, chain, origins)?;
+        let inside: Vec<NodeId> = tree.descendants(root).collect();
+        for id in inside {
+            origins.entry(id).or_default().owner = Some(root);
+        }
+        let instance = InstanceOrigin::snapshot(tree, root, path);
+        Ok((root, instance))
+    }
+
     fn build(
         &self,
         classes: &ClassDB,
-        assets: Option<&AssetServer>,
+        assets: Option<&dyn SceneSource>,
         tree: &mut NodeTree,
         chain: &mut Vec<String>,
         origins: &mut NodeOrigins,
@@ -392,12 +566,13 @@ impl PackedScene {
         n: &NodeEntry,
         path: &str,
         classes: &ClassDB,
-        assets: Option<&AssetServer>,
+        assets: Option<&dyn SceneSource>,
         tree: &mut NodeTree,
         chain: &mut Vec<String>,
         ids: &HashMap<&str, NodeId>,
         origins: &mut NodeOrigins,
     ) -> Result<NodeId, SceneError> {
+        let mut origin = NodeOrigin::default();
         let id = if n.instance.is_empty() {
             let node = classes
                 .instantiate_node(&n.class)
@@ -410,13 +585,11 @@ impl PackedScene {
                     n.name, n.instance
                 ))
             })?;
-            let handle = assets
-                .load::<PackedScene>(&n.instance)
-                .map_err(|e| SceneError::Asset(format!("{}: {e}", n.instance)))?;
-            let nested = handle.get();
-            nested.build(classes, Some(assets), tree, chain, origins)?
+            let (root, instance) =
+                Self::build_instance(&n.instance, classes, assets, tree, chain, origins)?;
+            origin.instance = Some(instance);
+            root
         };
-        let mut origin = NodeOrigin::default();
         let mut finish = |tree: &mut NodeTree| -> Result<(), SceneError> {
             let node = tree.get_mut(id).ok_or(SceneError::NotFound(id))?;
             node.set_name(n.name.clone());
@@ -575,6 +748,21 @@ impl SceneWriter {
         });
     }
 
+    /// An `instance:` entry: `node.class` is ignored, the node is built
+    /// from the scene at `path` (ADR-060).
+    pub fn write_instance(&mut self, node: NodeRecord, path: &str) {
+        self.file.nodes.push(NodeEntry {
+            name: node.name,
+            class: String::new(),
+            parent: node.parent.unwrap_or_default(),
+            instance: path.to_string(),
+            properties: node.properties,
+            visible: node.visible,
+            z: node.z,
+            groups: node.groups,
+        });
+    }
+
     pub fn write_connection(&mut self, signal: &str, from: &str, to: &str, method: &str) {
         self.file.connections.push(Connection {
             signal: signal.into(),
@@ -602,8 +790,9 @@ impl PackedScene {
     /// (ADR-051). Exported
     /// properties named `visible` or `z` go to those entry fields only.
     ///
-    /// Nodes that came from a nested `instance:` are written inline.
-    /// No ext resources or connections are written; see [`Self::resave`].
+    /// Nodes that came from a nested `instance:` are written inline
+    /// (no origins say otherwise). No ext resources or connections are
+    /// written; see [`Self::resave`].
     /// Fails with `NotSaveable` if a node's type is not registered.
     pub fn from_tree(
         tree: &NodeTree,
@@ -625,6 +814,11 @@ impl PackedScene {
     /// A node without an origin writes every exported property, as
     /// [`Self::from_tree`] does. Opening a scene and
     /// resaving it unchanged gives back the same `to_ron` text.
+    ///
+    /// Instances stay instances (ADR-060): a node whose origin is an
+    /// instance root writes `instance:` with only what differs from the
+    /// nested scene's root (its overrides), and nodes owned by an
+    /// instance are not written.
     pub fn resave(
         &self,
         tree: &NodeTree,
@@ -688,6 +882,25 @@ impl PackedScene {
     ) -> Result<(), SceneError> {
         let node = tree.get(id).ok_or(SceneError::NotFound(id))?;
         let name = node.name().to_string();
+        let origin = origins.and_then(|o| o.get(&id));
+        if origin.is_some_and(|o| o.owner.is_some()) {
+            // Inside an instance: the nested file holds it.
+            return Ok(());
+        }
+        if let Some(o) = origin
+            && let Some(instance) = &o.instance
+        {
+            Self::write_instance_root(tree, id, parent, o, instance, w);
+            let here = match parent {
+                None => ".".to_string(),
+                Some(".") => name,
+                Some(p) => format!("{p}/{name}"),
+            };
+            for &child in tree.children(id) {
+                Self::write_subtree(tree, child, Some(&here), classes, origins, w)?;
+            }
+            return Ok(());
+        }
         let class = classes
             .class_of(Any::type_id(node.as_any()))
             .ok_or_else(|| SceneError::NotSaveable(name.clone()))?;
@@ -751,5 +964,64 @@ impl PackedScene {
             Self::write_subtree(tree, child, Some(&here), classes, origins, w)?;
         }
         Ok(())
+    }
+
+    /// An instance root as `instance:` plus its overrides: properties
+    /// its entry wrote (as written while unchanged), any other that
+    /// differs from the nested root as built, unknown keys, and
+    /// `visible`, `z` and groups where they differ (ADR-060).
+    fn write_instance_root(
+        tree: &NodeTree,
+        id: NodeId,
+        parent: Option<&str>,
+        origin: &NodeOrigin,
+        instance: &InstanceOrigin,
+        w: &mut SceneWriter,
+    ) {
+        let Some(node) = tree.get(id) else { return };
+        let mut properties = BTreeMap::new();
+        for &k in node.property_list() {
+            if k == "visible" || k == "z" {
+                continue;
+            }
+            let Some(v) = node.get_property(k) else {
+                continue;
+            };
+            if let Some(file) = origin.written.get(k) {
+                let keep = origin.loaded.get(k) == Some(&v);
+                properties.insert(k.to_string(), if keep { file.clone() } else { v });
+            } else if instance.properties.get(k) != Some(&v) {
+                properties.insert(k.to_string(), v);
+            }
+        }
+        for (k, v) in &origin.written {
+            properties.entry(k.clone()).or_insert_with(|| v.clone());
+        }
+        // An entry can only hide a node or give it a z: the nested
+        // scene's own values come back when the entry says nothing.
+        let visible = node.visible() || !instance.visible;
+        let z = if node.z() == instance.z {
+            0.0
+        } else {
+            node.z()
+        };
+        let groups = tree
+            .groups_of(id)
+            .iter()
+            .filter(|g| !instance.groups.contains(g))
+            .cloned()
+            .collect();
+        w.write_instance(
+            NodeRecord {
+                name: node.name().to_string(),
+                class: String::new(),
+                parent: parent.map(str::to_string),
+                properties,
+                visible,
+                z,
+                groups,
+            },
+            &instance.path,
+        );
     }
 }

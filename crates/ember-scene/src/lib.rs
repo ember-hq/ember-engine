@@ -31,7 +31,8 @@ pub use context::{DrawContext, NodeContext, Servers};
 pub use error::SceneError;
 pub use node::{Node, NodeId, NodeName, PropertyHint};
 pub use packed::{
-    NodeOrigin, NodeOrigins, PackedScene, SceneAssets, SceneConnection, TrackedScene,
+    InstanceOrigin, NodeOrigin, NodeOrigins, PackedScene, SceneAssets, SceneConnection, SceneSet,
+    SceneSource, TrackedScene,
 };
 pub use scene::{NodeRecord, SceneWriter};
 pub use scene_change::{SceneBuilder, SceneChange, SceneLibrary};
@@ -46,7 +47,7 @@ pub mod prelude {
     pub use crate::context::{DrawContext, NodeContext, Servers};
     pub use crate::error::SceneError;
     pub use crate::node::{Node, NodeId, NodeName};
-    pub use crate::packed::{PackedScene, SceneAssets};
+    pub use crate::packed::{PackedScene, SceneAssets, SceneSet, SceneSource};
     pub use crate::scene::{NodeRecord, SceneWriter};
     pub use crate::scene_change::{SceneChange, SceneLibrary};
     pub use crate::scene_loop::SceneLoop;

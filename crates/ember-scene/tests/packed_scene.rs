@@ -220,3 +220,68 @@ fn instance_without_asset_server_or_with_both_fields_fails() {
         .is_err()
     );
 }
+
+/// ADR-060: a `SceneSet` resolves `instance:` from memory, a tracked
+/// build marks the instance root and what it owns, and a resave writes
+/// the entry back as `instance:` with only its overrides.
+#[test]
+fn tracked_instances_resave_as_instances() {
+    let level = r#"(format: 1, uid: "uid://level_00002", nodes: [
+        (name: "Level", class: "Sprite"),
+        (name: "Hero", instance: "player.escene", parent: ".", z: 3.0),
+    ])"#;
+    let set = SceneSet::new().with("player.escene", FIXTURE).unwrap();
+    assert_eq!(set.len(), 1);
+    let scene = PackedScene::from_ron(level).unwrap();
+    let db = classes();
+    let mut tree = NodeTree::new();
+    let t = scene
+        .instantiate_tracked_with(&db, Some(&set), &mut tree)
+        .unwrap();
+    let hero = tree.find(t.root, "Hero").unwrap();
+    let gun = tree.find(t.root, "Hero/Sprite/Gun").unwrap();
+    let inst = t.origins[&hero].instance.as_ref().unwrap();
+    assert_eq!(inst.path, "player.escene");
+    assert_eq!(t.origins[&gun].owner, Some(hero));
+    assert_eq!(t.origins[&hero].owner, None);
+
+    let again = scene.resave(&tree, t.root, &db, &t.origins).unwrap();
+    assert_eq!(again, scene, "nothing changed, nothing new written");
+
+    // An override is written; the nested nodes never are.
+    tree.get_mut(hero)
+        .unwrap()
+        .set_property("z", &Variant::Float(5.0));
+    let text = scene
+        .resave(&tree, t.root, &db, &t.origins)
+        .unwrap()
+        .to_ron();
+    assert!(text.contains("z: 5.0"), "{text}");
+    assert!(text.contains("instance: \"player.escene\""), "{text}");
+    assert!(!text.contains("Gun"), "{text}");
+    // Without origins (`from_tree`) the nodes are written inline.
+    let inline = PackedScene::from_tree(&tree, t.root, &db, "uid://x")
+        .unwrap()
+        .to_ron();
+    assert!(
+        inline.contains("Gun") && !inline.contains("instance:"),
+        "{inline}"
+    );
+
+    // A scene the set lacks, and placing a scene into itself.
+    let mut other = NodeTree::new();
+    assert!(matches!(
+        scene.instantiate_instance("none.escene", &db, &set, &mut other),
+        Err(SceneError::Asset(_))
+    ));
+    let selfish = SceneSet::new().with("level.escene", level).unwrap();
+    assert!(matches!(
+        scene.instantiate_instance("level.escene", &db, &selfish, &mut other),
+        Err(SceneError::InstanceCycle(_))
+    ));
+    let placed = scene
+        .instantiate_instance("player.escene", &db, &set, &mut other)
+        .unwrap();
+    assert!(placed.origins[&placed.root].instance.is_some());
+    assert_eq!(other.len(), tree.len() - 1, "the player's nodes, no level");
+}
