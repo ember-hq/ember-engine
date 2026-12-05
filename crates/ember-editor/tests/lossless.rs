@@ -109,6 +109,38 @@ const COVERED: &[(&str, &str)] = &[
         "games/moon-gate/tests/editor.rs",
     ),
     (
+        "games/moon-gate/scenes/levels/3-01.escene",
+        "games/moon-gate/tests/editor.rs",
+    ),
+    (
+        "games/moon-gate/scenes/levels/3-02.escene",
+        "games/moon-gate/tests/editor.rs",
+    ),
+    (
+        "games/moon-gate/scenes/levels/3-03.escene",
+        "games/moon-gate/tests/editor.rs",
+    ),
+    (
+        "games/moon-gate/scenes/levels/3-04.escene",
+        "games/moon-gate/tests/editor.rs",
+    ),
+    (
+        "games/moon-gate/scenes/levels/3-05.escene",
+        "games/moon-gate/tests/editor.rs",
+    ),
+    (
+        "games/moon-gate/scenes/levels/3-06.escene",
+        "games/moon-gate/tests/editor.rs",
+    ),
+    (
+        "games/moon-gate/scenes/levels/3-07.escene",
+        "games/moon-gate/tests/editor.rs",
+    ),
+    (
+        "games/moon-gate/scenes/levels/3-08.escene",
+        "games/moon-gate/tests/editor.rs",
+    ),
+    (
         "games/moon-gate/scenes/pieces/gate.escene",
         "games/moon-gate/tests/editor.rs",
     ),

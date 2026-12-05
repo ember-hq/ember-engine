@@ -736,6 +736,7 @@ dependencies = [
  "ember-scene",
  "ember-servers",
  "ember-stdlib",
+ "serde",
 ]
 
 [[package]]
