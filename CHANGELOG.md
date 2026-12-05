@@ -83,6 +83,20 @@ Each v0.2 round adds its line here.
     - `.expanding()` children in boxes;
     - `.blocking()` controls that hide the pointer from those below;
     - `Panel::transparent()`.
+- **Scene picker and instances (V3.3, ADR-060):** the left dock's
+  Scenes tab (toolbar Open, File › Open Scene…, Ctrl+O) lists every
+  `.escene` under the game's `scenes/` folder to **Open** (asking first
+  with unsaved changes) or **Place** as an instance with a click in the
+  preview, snapped to the map cell, undoable (`Command::AddInstance`).
+  `Document::open_with(path, classes, AssetServer)` keeps `instance:`
+  entries on save with only their overrides; nodes inside an instance
+  are locked (greyed, `EditorError::Locked`). `EditorConfig::scene_root`,
+  `list_scenes`, `Document::add_instance` / `instance_of` / `is_locked`.
+  In `ember-scene`: `NodeOrigin::{instance, owner}`,
+  `instantiate_tracked_with`, `instantiate_instance`, resave writes
+  instances back as `instance:`, and a `SceneSource` trait
+  (`AssetServer`, new in-memory `SceneSet`) that `instantiate_with`
+  takes. Moon Gate's levels place their pieces as instances.
 
 ### Stdlib
 
