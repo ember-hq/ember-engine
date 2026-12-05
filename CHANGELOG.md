@@ -39,6 +39,13 @@ Each v0.2 round adds its line here.
   `SceneLoop::with_class_db` / `with_assets` supply what it builds with;
   a failed change keeps the scene and is read back with
   `take_scene_error`. New `SceneError::SceneChange` variant.
+- **Persistent nodes (V2.5, ADR-059):** `NodeTree::make_persistent(id)` /
+  `ctx.make_persistent(id)` keep a floating subtree through every scene
+  change (state, `ready` once, groups, signal handlers); it runs and
+  draws before the scene, in the order added, and any scene reads it
+  with `ctx.persistent::<T>("Progress")` / `persistent_mut`. Removed only
+  by `remove` / `despawn` / `clear`. New `SceneError::IsPersistent` and
+  `DuplicatePersistent`.
 - **`SpriteFrames` and the `AnimatedSprite` node (V2.3, ADR-057):**
   `ember_scene::sprites` — `.esprites` RON files (sheet texture, frame
   size, columns, spacing, margin; named `SpriteClip`s with frame lists,
