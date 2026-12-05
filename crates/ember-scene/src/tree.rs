@@ -26,6 +26,7 @@ enum DeferredCmd {
     Activate(NodeId),
     Attach { child: NodeId, parent: NodeId },
     Despawn(NodeId),
+    MakePersistent(NodeId),
 }
 
 /// Upper bound on ready/flush cascades (a `ready` that spawns nodes whose
@@ -54,6 +55,10 @@ pub struct NodeTree {
     /// Requested by `change_scene`, applied by `apply_scene_change`
     /// (ADR-054). A later request replaces an earlier one.
     scene_change: Option<SceneChange>,
+    /// Persistent nodes (ADR-059), in the order they were made
+    /// persistent: floating subtrees that outlive scene changes and run
+    /// before the scene.
+    persistent: Vec<NodeId>,
 }
 
 // `Sync` too (a signal payload is `Send + Sync`), so a whole `NodeTree`
@@ -113,6 +118,8 @@ impl NodeTree {
         if self.root == Some(id) {
             self.root = None;
         }
+        // Only a subtree's top can be persistent (it has no parent).
+        self.persistent.retain(|p| *p != id);
         let mut removed = None;
         for nid in order {
             let Some(slot) = self.nodes.remove(nid) else {
@@ -142,6 +149,7 @@ impl NodeTree {
         self.deferred_emits.clear();
         self.groups.clear();
         self.scene_change = None;
+        self.persistent.clear();
         self.root = None;
     }
 
@@ -204,6 +212,9 @@ impl NodeTree {
         if self.root == Some(child) {
             return Err(SceneError::IsRoot(child));
         }
+        if self.is_persistent(child) {
+            return Err(SceneError::IsPersistent(child));
+        }
         if self.nodes[child].parent.is_some() {
             return Err(SceneError::AlreadyAttached(child));
         }
@@ -262,6 +273,9 @@ impl NodeTree {
         if self.root == Some(child) {
             return Err(SceneError::IsRoot(child));
         }
+        if self.is_persistent(child) {
+            return Err(SceneError::IsPersistent(child));
+        }
         if self.is_ancestor(child, new_parent) {
             return Err(SceneError::Cycle {
                 child,
@@ -293,9 +307,10 @@ impl NodeTree {
         self.root
     }
 
-    /// Make `id` the root. Ignored if `id` is not live or has a parent.
+    /// Make `id` the root. Ignored if `id` is not live, has a parent, or
+    /// is persistent.
     pub fn set_root(&mut self, id: NodeId) {
-        if self.contains(id) && self.nodes[id].parent.is_none() {
+        if self.contains(id) && self.nodes[id].parent.is_none() && !self.is_persistent(id) {
             self.root = Some(id);
             self.needs_ready = true;
         }
@@ -466,7 +481,8 @@ impl NodeTree {
     /// Apply the requested change, if any; call it between passes. The
     /// new scene is built first, as a floating subtree; on success every
     /// old node is finalized (the old root's subtree bottom-up, then any
-    /// other old node in insertion order), queued emits are dropped, the
+    /// other old node in insertion order) except persistent subtrees
+    /// (ADR-059), which stay as they are; queued emits are dropped, the
     /// new root becomes the root and is readied by a `flush`. A change
     /// the new scene asks for in its `ready` is applied next, in the same
     /// call (chained changes). On error nothing of the new scene is
@@ -500,7 +516,7 @@ impl NodeTree {
         let old: HashSet<NodeId> = self.nodes.keys().collect();
         let built = change.run(self, library).and_then(|root| {
             let fresh = !old.contains(&root) && self.contains(root);
-            if fresh && self.nodes[root].parent.is_none() {
+            if fresh && self.nodes[root].parent.is_none() && !self.is_persistent(root) {
                 Ok(root)
             } else {
                 Err(SceneError::SceneChange(format!(
@@ -524,7 +540,16 @@ impl NodeTree {
         if let Some(root) = self.root {
             self.remove(root);
         }
-        let rest: Vec<NodeId> = self.nodes.keys().filter(|id| old.contains(id)).collect();
+        let kept: HashSet<NodeId> = self
+            .persistent
+            .iter()
+            .flat_map(|p| self.preorder(*p))
+            .collect();
+        let rest: Vec<NodeId> = self
+            .nodes
+            .keys()
+            .filter(|id| old.contains(id) && !kept.contains(id))
+            .collect();
         for id in rest {
             self.remove(id);
         }
@@ -533,6 +558,74 @@ impl NodeTree {
         self.set_root(new_root);
         self.flush(servers);
         Ok(new_root)
+    }
+
+    // --- Persistent nodes (ADR-059) ---
+
+    /// Make `id` persistent: its subtree leaves the scene (detached from
+    /// its parent if it has one), outlives every scene change, and is
+    /// readied, processed and drawn before the scene, persistent nodes
+    /// in the order they were made so. Any scene reaches it by name
+    /// ([`persistent`](Self::persistent)). It goes only through
+    /// [`remove`](Self::remove) (or `ctx.despawn`) or
+    /// [`clear`](Self::clear).
+    ///
+    /// Already persistent: `Ok`, its place is kept. Errors: `NotFound`
+    /// if `id` is not live or is checked out (from a node's own callback,
+    /// use `ctx.make_persistent`, applied at flush), `IsRoot` for the
+    /// scene's root, `DuplicatePersistent` if another persistent node has
+    /// its name.
+    pub fn make_persistent(&mut self, id: NodeId) -> Result<(), SceneError> {
+        let name = self
+            .get(id)
+            .ok_or(SceneError::NotFound(id))?
+            .name()
+            .to_string();
+        if self.is_persistent(id) {
+            return Ok(());
+        }
+        if self.root == Some(id) {
+            return Err(SceneError::IsRoot(id));
+        }
+        if self.find_persistent(&name).is_some() {
+            return Err(SceneError::DuplicatePersistent(name));
+        }
+        if self.nodes[id].parent.is_some() {
+            self.detach(id)?;
+        }
+        self.persistent.push(id);
+        self.needs_ready = true;
+        Ok(())
+    }
+
+    /// True if `id` is the top of a persistent subtree.
+    pub fn is_persistent(&self, id: NodeId) -> bool {
+        self.persistent.contains(&id)
+    }
+
+    /// The persistent nodes, in the order they were made persistent.
+    pub fn persistent_nodes(&self) -> &[NodeId] {
+        &self.persistent
+    }
+
+    /// The persistent node named `name`. `None` while it is checked out
+    /// (its own callback is running).
+    pub fn find_persistent(&self, name: &str) -> Option<NodeId> {
+        self.persistent
+            .iter()
+            .copied()
+            .find(|id| self.get(*id).is_some_and(|n| n.name() == name))
+    }
+
+    /// The persistent node named `name`, as its concrete type `T`.
+    pub fn persistent<T: Node>(&self, name: &str) -> Option<&T> {
+        self.get_as::<T>(self.find_persistent(name)?)
+    }
+
+    /// Mutable [`persistent`](Self::persistent).
+    pub fn persistent_mut<T: Node>(&mut self, name: &str) -> Option<&mut T> {
+        let id = self.find_persistent(name)?;
+        self.get_as_mut::<T>(id)
     }
 
     // --- Signals ---
@@ -598,14 +691,16 @@ impl NodeTree {
         self.flush(servers);
     }
 
-    /// Top-down, tree order. Each node sets the server's z first, then
+    /// Top-down, tree order: persistent nodes first (ADR-059), then the
+    /// scene. Each node sets the server's z first, then
     /// `draw`, its children, and `draw_after_children` (ADR-035). A node
     /// with `visible() == false` hides its whole subtree. `ctx.time()`
     /// reads this tree's [`time`](Self::time).
     pub fn draw(&self, ctx: &mut DrawContext) {
         ctx.set_time(self.time);
-        let Some(root) = self.root else { return };
-        self.draw_subtree(root, ctx);
+        for id in self.pass_tops() {
+            self.draw_subtree(id, ctx);
+        }
     }
 
     /// Apply queued structural changes, then call `ready` bottom-up on
@@ -653,6 +748,10 @@ impl NodeTree {
         self.pending.push(DeferredCmd::Despawn(id));
     }
 
+    pub(crate) fn make_persistent_deferred(&mut self, id: NodeId) {
+        self.pending.push(DeferredCmd::MakePersistent(id));
+    }
+
     // --- Internals ---
 
     fn leave_index(&mut self, group: &str, id: NodeId) {
@@ -681,6 +780,10 @@ impl NodeTree {
                 DeferredCmd::Despawn(id) => {
                     self.remove(id);
                 }
+                // Dropped on error, like a stale attach.
+                DeferredCmd::MakePersistent(id) => {
+                    let _ = self.make_persistent(id);
+                }
             }
         }
     }
@@ -694,9 +797,18 @@ impl NodeTree {
         }
     }
 
+    /// The tops a pass walks, in order: persistent nodes, then the root.
+    fn pass_tops(&self) -> Vec<NodeId> {
+        self.persistent.iter().copied().chain(self.root).collect()
+    }
+
     fn ready_pass(&mut self, servers: &mut Servers) {
-        let Some(root) = self.root else { return };
-        for id in self.postorder(root) {
+        let order: Vec<NodeId> = self
+            .pass_tops()
+            .into_iter()
+            .flat_map(|top| self.postorder(top))
+            .collect();
+        for id in order {
             let due = self.nodes.get(id).is_some_and(|s| !s.ready && !s.pending);
             if !due {
                 continue;
@@ -712,8 +824,12 @@ impl NodeTree {
         delta: f32,
         mut call: impl FnMut(&mut dyn Node, &mut NodeContext),
     ) {
-        let Some(root) = self.root else { return };
-        for id in self.preorder(root) {
+        let order: Vec<NodeId> = self
+            .pass_tops()
+            .into_iter()
+            .flat_map(|top| self.preorder(top))
+            .collect();
+        for id in order {
             self.with_node(id, servers, delta, &mut call);
         }
     }
