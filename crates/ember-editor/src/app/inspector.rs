@@ -276,7 +276,19 @@ impl Inspector {
             })
             .collect();
         let header = match selected {
-            Some(id) => format!("Class  {}", doc.class_of(id).unwrap_or("?")),
+            Some(id) => match doc.instance_of(id) {
+                Some(path) => format!(
+                    "Class  {} · instance of {path}",
+                    doc.class_of(id).unwrap_or("?")
+                ),
+                None if doc.is_locked(id) => {
+                    format!(
+                        "Class  {} · in an instance (locked)",
+                        doc.class_of(id).unwrap_or("?")
+                    )
+                }
+                None => format!("Class  {}", doc.class_of(id).unwrap_or("?")),
+            },
             None => "No node selected".into(),
         };
         let tree = ctx.tree();

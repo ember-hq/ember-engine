@@ -21,4 +21,4 @@ pub mod value;
 
 pub use document::{Command, Document, EditorError, OutlineRow, Shift};
 pub use play::{PlaySession, PlayStep};
-pub use run::{EditorConfig, run};
+pub use run::{EditorConfig, default_scene_root, list_scenes, run, scene_rel_path};

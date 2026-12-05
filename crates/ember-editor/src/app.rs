@@ -25,6 +25,12 @@
 //! `TileMap` selected and a brush tool on, the preview paints its cells
 //! instead (ADR-055): a drag is one stroke, one undo step.
 //!
+//! The left dock's Scenes tab is the scene picker (ADR-060): Open
+//! switches to another scene of the game (asking first with unsaved
+//! changes, in the same dialog as quit), Place arms one click in the
+//! preview that places that scene as an instance, snapped to the cell
+//! under the pointer when the scene has a `TileMap`.
+//!
 //! Play (F5 or the toolbar) runs the scene in a tree of its own
 //! ([`PlaySession`], ADR-056) drawn in the preview; editing is off until
 //! Stop (F5, Escape, the toolbar, or the game quitting), which drops it.
@@ -46,7 +52,8 @@ pub use palette::{PALETTE_H, Palette, Tool, palette_rect};
 pub use preview::{node_rect, pick, preview_camera, preview_zoom};
 pub use toolbar::{ChromeText, Toolbar};
 
-use crate::{Document, PlaySession, PlayStep, Shift};
+use crate::{Document, PlaySession, PlayStep, Shift, list_scenes, scene_rel_path};
+use ember_assets::AssetServer;
 use ember_core::Variant;
 use ember_core::math::Rect;
 use ember_input::{ActionMap, Input, Key};
@@ -54,6 +61,7 @@ use ember_scene::{DrawContext, Node, NodeContext, NodeId, NodeName, NodeTree, Se
 use ember_servers::{LinearPhysics, MockAudio};
 use ember_ui::prelude::*;
 use glam::Vec2;
+use std::path::PathBuf;
 
 /// The window the editor opens with; it can be resized from there.
 pub const WINDOW_W: f32 = 1100.0;
@@ -124,7 +132,17 @@ pub enum EditorCommand {
     Tile(char),
     /// Start Play, or Stop it (ADR-056).
     TogglePlay,
+    /// Show the scene picker (the left dock's Scenes tab, ADR-060).
+    ShowScenes,
+    /// Open the scene at this path (relative to the scene folder),
+    /// asking first with unsaved changes.
+    OpenScene(String),
+    /// The next click in the preview places this scene as an instance.
+    PlaceInstance(String),
 }
+
+/// A map and one of its cells `(col, row)`.
+pub type MapCell = (NodeId, (usize, usize));
 
 /// What `EditorApp` queued from the editor signals.
 #[derive(Debug, Clone, PartialEq)]
@@ -180,11 +198,26 @@ pub struct EditorApp {
     play: Option<PlaySession>,
     /// The game's input actions, resolved in Play (ADR-052).
     pub action_map: Option<ActionMap>,
+    /// The game's scene folder (the document's `AssetServer` root): what
+    /// the picker lists and instance paths are relative to (ADR-060).
+    pub scene_root: Option<PathBuf>,
+    /// The picker's scenes, relative to `scene_root`, sorted.
+    pub scenes: Vec<String>,
+    /// The scene a click in the preview will place as an instance.
+    pub placing: Option<String>,
+    /// The scene to open once the unsaved-changes dialog is answered.
+    pending_open: Option<PathBuf>,
 }
 
 impl EditorApp {
     pub fn new(doc: Document) -> Self {
+        let scene_root = doc.assets().map(|a| a.root().to_path_buf());
+        let scenes = scene_root.as_deref().map(list_scenes).unwrap_or_default();
         Self {
+            scene_root,
+            scenes,
+            placing: None,
+            pending_open: None,
             name: "Editor".into(),
             doc,
             selected: None,
@@ -233,6 +266,7 @@ impl EditorApp {
         self.last_cell = None;
         self.hover = None;
         self.quit_armed = false;
+        self.placing = None;
         match PlaySession::start(&self.doc, self.action_map.as_ref(), rendering) {
             Ok(play) => {
                 self.play = Some(play);
@@ -326,6 +360,129 @@ impl EditorApp {
             Tool::Erase => "Drag to erase".into(),
             Tool::Pick => "Click a cell to pick its tile".into(),
         };
+    }
+
+    /// The open scene's path relative to the scene folder.
+    pub fn current_scene(&self) -> Option<String> {
+        scene_rel_path(self.scene_root.as_deref()?, self.doc.path()?)
+    }
+
+    /// Open `rel` (relative to the scene folder), or show the
+    /// unsaved-changes dialog first when the document is dirty.
+    fn request_open(&mut self, rel: &str, ctx: &mut NodeContext, panels: Panels) {
+        let Some(root) = self.scene_root.clone() else {
+            self.status = "No scene folder to open from".into();
+            return;
+        };
+        if self.current_scene().as_deref() == Some(rel) {
+            self.status = format!("{rel} is already open");
+            return;
+        }
+        let path = root.join(rel);
+        if !self.doc.is_dirty() {
+            self.open_scene(path, ctx);
+            return;
+        }
+        self.quit_armed = false;
+        self.pending_open = Some(path);
+        let tree = ctx.tree();
+        if let Some(t) = node_mut::<Toolbar>(tree, panels.toolbar).cloned() {
+            t.set_dialog_question(tree, &self.file_name(), Some(rel));
+            t.show_dialog(tree, true);
+        }
+        self.status = format!("Unsaved changes: save them before opening {rel}?");
+    }
+
+    /// Replace the document with the scene at `path`, opened with the
+    /// same classes and a fresh `AssetServer` (so edited pieces are
+    /// read again), and readied as at start. On error the document stays.
+    fn open_scene(&mut self, path: PathBuf, ctx: &mut NodeContext) {
+        let Some(root) = self.scene_root.clone() else {
+            return;
+        };
+        let name = path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let opened = AssetServer::new(&root)
+            .map_err(|e| crate::EditorError::Io(e.to_string()))
+            .and_then(|assets| Document::open_with(&path, self.doc.shared_classes(), assets));
+        let mut doc = match opened {
+            Ok(doc) => doc,
+            Err(e) => {
+                self.status = format!("Cannot open {name}: {e}");
+                return;
+            }
+        };
+        let mut servers = Servers {
+            rendering: ctx.render(),
+            audio: &mut self.preview_audio,
+            physics: &mut self.preview_physics,
+            input: &self.preview_input,
+        };
+        doc.ready(&mut servers);
+        self.doc = doc;
+        self.selected = None;
+        self.placing = None;
+        self.pending_open = None;
+        self.quit_armed = false;
+        self.tool = Tool::Select;
+        self.hover = None;
+        self.last_cell = None;
+        self.outline_stale = true;
+        self.inspector_stale = true;
+        self.show_dock(ctx, DockTab::Scene);
+        self.status = format!("Opened {name}");
+    }
+
+    /// Arm placing: the next click in the preview places `rel`.
+    pub fn arm_placing(&mut self, rel: &str) {
+        self.doc.end_stroke();
+        self.tool = Tool::Select;
+        self.last_cell = None;
+        self.placing = Some(rel.to_string());
+        self.status = format!("Click in the preview to place {rel} (Esc cancels)");
+    }
+
+    /// Where a placement at window point `screen` puts the instance: the
+    /// top-left of the map cell under it when the scene has a `TileMap`
+    /// (the first one holding the point), else the point itself.
+    pub fn placement_at(&self, screen: Vec2) -> (Vec2, Option<MapCell>) {
+        let world = preview_camera(self.viewport, &self.layout).screen_to_world(screen);
+        self.doc
+            .tile_maps()
+            .into_iter()
+            .find_map(|m| {
+                let map = self.doc.tile_map(m)?;
+                let cell = map.world_to_cell(world)?;
+                let r = map.cell_rect(cell.0, cell.1);
+                Some((Vec2::new(r.x, r.y), Some((m, cell))))
+            })
+            .unwrap_or((world, None))
+    }
+
+    /// While placing: outline the cell under the pointer; a click in the
+    /// preview places the instance under the root (one undoable
+    /// `AddInstance`) and selects it.
+    fn place_click(&mut self, input: &Input, tree: &mut NodeTree, panels: Panels) {
+        let Some(rel) = self.placing.clone() else {
+            return;
+        };
+        let pos = input.mouse_pos;
+        let over = self.layout.preview().contains(pos) && !self.covered(tree, panels, pos);
+        let (at, cell) = self.placement_at(pos);
+        self.hover = if over { cell } else { None };
+        if !over || !input.mouse_left_pressed {
+            return;
+        }
+        self.placing = None;
+        self.hover = None;
+        match self.doc.add_instance(self.doc.root(), &rel, Some(at)) {
+            Ok(id) => {
+                self.report(&format!("Placed {rel} (Ctrl+Z to undo)"), Ok(()));
+                self.select(Some(id));
+            }
+            Err(e) => self.status = format!("Cannot place {rel}: {e}"),
+        }
     }
 
     fn save(&mut self) -> bool {
@@ -473,9 +630,30 @@ impl EditorApp {
                     if let Some(t) = toolbar(tree) {
                         t.show_dialog(tree, false);
                     }
+                    if let Some(next) = self.pending_open.take() {
+                        if self.save() {
+                            self.open_scene(next, ctx);
+                        }
+                        return true;
+                    }
                     return !self.save();
                 }
-                EditorCommand::QuitWithoutSaving => return false,
+                EditorCommand::QuitWithoutSaving => {
+                    let Some(next) = self.pending_open.take() else {
+                        return false;
+                    };
+                    let tree = ctx.tree();
+                    if let Some(t) = toolbar(tree) {
+                        t.show_dialog(tree, false);
+                    }
+                    self.open_scene(next, ctx);
+                }
+                EditorCommand::ShowScenes => {
+                    self.show_dock(ctx, DockTab::Scenes);
+                    self.status = "Open a scene, or place one as an instance".into();
+                }
+                EditorCommand::OpenScene(rel) => self.request_open(&rel, ctx, panels),
+                EditorCommand::PlaceInstance(rel) => self.arm_placing(&rel),
                 EditorCommand::Tool(tool) => self.set_tool(tool),
                 // Handled in `process`, which has the renderer.
                 EditorCommand::TogglePlay | EditorCommand::ViewScene | EditorCommand::ViewGame => {}
@@ -488,6 +666,7 @@ impl EditorApp {
                 }
                 EditorCommand::CancelQuit => {
                     self.quit_armed = false;
+                    self.pending_open = None;
                     let tree = ctx.tree();
                     if let Some(t) = toolbar(tree) {
                         t.show_dialog(tree, false);
@@ -526,6 +705,7 @@ impl EditorApp {
             return false;
         }
         self.quit_armed = true;
+        self.pending_open = None;
         if let Some(t) = node_mut::<Toolbar>(tree, panels.toolbar).cloned() {
             t.set_dialog_file(tree, &self.file_name());
             t.show_dialog(tree, true);
@@ -603,6 +783,8 @@ impl EditorApp {
         } else {
             self.file_name()
         };
+        let current = self.current_scene();
+        let placing = self.placing.clone();
         let (doc, selected) = (&self.doc, self.selected);
         let tree = ctx.tree();
         if let Some(t) = node_mut::<Toolbar>(tree, p.toolbar).cloned() {
@@ -619,6 +801,7 @@ impl EditorApp {
                 o.refresh(ctx.tree(), doc, selected);
             }
             o.set_moves_enabled(ctx.tree(), selected.is_some() && !playing);
+            o.mark_scenes(ctx.tree(), current.as_deref(), placing.as_deref());
         });
         let (map, tool, tile) = (self.brush_map(), self.tool, self.tile);
         with_panel::<Palette>(ctx, p.palette, |pal, ctx| {
@@ -853,15 +1036,26 @@ impl Node for EditorApp {
             ctrl && (pressed(Key::Y) || (pressed(Key::Z) && shift)),
         );
         let delete = pressed(Key::Delete);
-        // Escape first turns a brush tool off, then means quit.
-        let brush_escape = escape && self.brushing();
-        let close = (escape && !brush_escape) || input.close_requested;
+        // Escape first cancels placing, then turns a brush tool off,
+        // then means quit.
+        let place_escape = escape && self.placing.is_some();
+        let brush_escape = escape && !place_escape && self.brushing();
+        let close = (escape && !brush_escape && !place_escape) || input.close_requested;
         let tree = ctx.tree();
         let typing = node_mut::<UiRoot>(tree, panels.ui_root)
             .and_then(|r| r.focused())
             .is_some_and(|f| tree.get(f).is_some_and(|n| n.as_any().is::<TextInput>()));
+        if place_escape {
+            self.placing = None;
+            self.hover = None;
+            self.status = "Placing cancelled".into();
+        }
         if brush_escape {
             self.set_tool(Tool::Select);
+        }
+        if ctrl && pressed(Key::O) {
+            self.pending
+                .push(Request::Command(EditorCommand::ShowScenes));
         }
         let plain = !typing && !ctrl;
         if self.brush_map().is_some() && plain {
@@ -900,7 +1094,9 @@ impl Node for EditorApp {
         if delete && !typing {
             self.delete_selected();
         }
-        if self.brushing() {
+        if self.placing.is_some() {
+            self.place_click(&input, tree, panels);
+        } else if self.brushing() {
             self.brush(&input, tree, panels);
         } else {
             self.hover = None;
@@ -1077,6 +1273,7 @@ pub fn build_tree(doc: Document) -> NodeTree {
 /// (for example [`EditorApp::with_viewport`]).
 pub fn build_app_tree(app: EditorApp) -> NodeTree {
     let classes = app.doc.addable_classes();
+    let scenes = app.scenes.clone();
     let mut tree = NodeTree::with_root(app);
     let root = tree.root().expect("root");
     let ui_root = add(&mut tree, root, UiRoot::new(style::theme()));
@@ -1084,7 +1281,7 @@ pub fn build_app_tree(app: EditorApp) -> NodeTree {
     let mut menu = MenuBar::build(&mut tree, ui_root, &layout);
     let mut toolbar = Toolbar::build(&mut tree, ui_root);
     toolbar.place(&mut tree, &layout);
-    let outline = Outline::build(&mut tree, ui_root, &classes, &layout);
+    let outline = Outline::build(&mut tree, ui_root, &classes, &scenes, &layout);
     let inspector = Inspector::build(&mut tree, ui_root, &layout);
     let palette = Palette::build(&mut tree, ui_root, &layout);
     // Popups go last so they draw (and take the pointer) over the panels.
