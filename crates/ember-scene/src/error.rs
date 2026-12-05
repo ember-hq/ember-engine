@@ -36,6 +36,11 @@ pub enum SceneError {
     /// A scene change could not be built (no `ClassDB` or `AssetServer`
     /// to build with, or a builder that returned a bad root). ADR-054.
     SceneChange(String),
+    /// A persistent node cannot be attached, made the root, or be the
+    /// root of a new scene; `remove` it instead. ADR-059.
+    IsPersistent(NodeId),
+    /// Another persistent node already has this name. ADR-059.
+    DuplicatePersistent(String),
 }
 
 impl fmt::Display for SceneError {
@@ -57,6 +62,12 @@ impl fmt::Display for SceneError {
                 write!(f, "node `{n}`: its type is not registered in the ClassDB")
             }
             Self::SceneChange(m) => write!(f, "scene change failed: {m}"),
+            Self::IsPersistent(id) => {
+                write!(f, "node {id:?} is persistent and cannot be attached")
+            }
+            Self::DuplicatePersistent(n) => {
+                write!(f, "a persistent node named `{n}` already exists")
+            }
             Self::Cycle { child, parent } => {
                 write!(
                     f,

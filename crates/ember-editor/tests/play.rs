@@ -61,6 +61,33 @@ impl ember_scene::Node for Walker {
     }
 }
 
+/// A boot node: its `ready` spawns a walking `Progress` and makes it
+/// persistent (ADR-059).
+#[derive(Node, Default)]
+#[class_name = "Boot"]
+struct Boot {
+    name: String,
+}
+
+impl ember_scene::Node for Boot {
+    fn ready(&mut self, ctx: &mut NodeContext) {
+        let progress = ctx.spawn(Walker {
+            name: "Progress".into(),
+            speed: 60.0,
+            ..Walker::default()
+        });
+        ctx.make_persistent(progress);
+    }
+}
+
+const BOOT: &str = r#"(
+    format: 1,
+    uid: "uid://play_boot",
+    nodes: [
+        (name: "Boot", class: "Boot"),
+    ],
+)"#;
+
 const SCENE: &str = r#"(
     format: 1,
     uid: "uid://play_fixture",
@@ -83,6 +110,7 @@ const SCENE: &str = r#"(
 fn classes() -> ClassDB {
     let mut db = nodes::classes();
     db.register_node::<Walker>();
+    db.register_node::<Boot>();
     db
 }
 
@@ -442,4 +470,22 @@ fn a_session_runs_without_a_window() {
         doc.tree().get_as::<Walker>(doc.root()).unwrap().position.x,
         w.position.x
     );
+}
+
+#[test]
+fn a_persistent_node_made_in_play_lives_in_the_play_tree_only() {
+    let doc = document(BOOT);
+    let mut r = MockRenderer::new();
+    for _ in 0..2 {
+        // each Play starts from the document: one fresh Progress
+        let mut play = PlaySession::start(&doc, None, &mut r).unwrap();
+        for _ in 0..60 {
+            play.frame(1.0 / 60.0, &mut r, doc.classes());
+        }
+        let tree = play.tree();
+        assert_eq!(tree.persistent_nodes().len(), 1);
+        let p = tree.persistent::<Walker>("Progress").unwrap();
+        assert!((p.position.x - 60.0).abs() < 0.01, "{}", p.position.x);
+    }
+    assert!(doc.tree().persistent_nodes().is_empty());
 }
