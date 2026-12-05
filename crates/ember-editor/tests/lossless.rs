@@ -53,6 +53,62 @@ const COVERED: &[(&str, &str)] = &[
         "games/moon-gate/tests/editor.rs",
     ),
     (
+        "games/moon-gate/scenes/levels/1-03.escene",
+        "games/moon-gate/tests/editor.rs",
+    ),
+    (
+        "games/moon-gate/scenes/levels/1-04.escene",
+        "games/moon-gate/tests/editor.rs",
+    ),
+    (
+        "games/moon-gate/scenes/levels/1-05.escene",
+        "games/moon-gate/tests/editor.rs",
+    ),
+    (
+        "games/moon-gate/scenes/levels/1-06.escene",
+        "games/moon-gate/tests/editor.rs",
+    ),
+    (
+        "games/moon-gate/scenes/levels/1-07.escene",
+        "games/moon-gate/tests/editor.rs",
+    ),
+    (
+        "games/moon-gate/scenes/levels/1-08.escene",
+        "games/moon-gate/tests/editor.rs",
+    ),
+    (
+        "games/moon-gate/scenes/levels/2-02.escene",
+        "games/moon-gate/tests/editor.rs",
+    ),
+    (
+        "games/moon-gate/scenes/levels/2-03.escene",
+        "games/moon-gate/tests/editor.rs",
+    ),
+    (
+        "games/moon-gate/scenes/levels/2-04.escene",
+        "games/moon-gate/tests/editor.rs",
+    ),
+    (
+        "games/moon-gate/scenes/levels/2-05.escene",
+        "games/moon-gate/tests/editor.rs",
+    ),
+    (
+        "games/moon-gate/scenes/levels/2-06.escene",
+        "games/moon-gate/tests/editor.rs",
+    ),
+    (
+        "games/moon-gate/scenes/levels/2-07.escene",
+        "games/moon-gate/tests/editor.rs",
+    ),
+    (
+        "games/moon-gate/scenes/levels/2-08.escene",
+        "games/moon-gate/tests/editor.rs",
+    ),
+    (
+        "games/moon-gate/scenes/levels/2-09.escene",
+        "games/moon-gate/tests/editor.rs",
+    ),
+    (
         "games/moon-gate/scenes/pieces/gate.escene",
         "games/moon-gate/tests/editor.rs",
     ),
