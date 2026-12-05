@@ -83,7 +83,8 @@ pub fn pick(
             best = Some((node.z(), row.id));
         }
     }
-    best.map(|(_, id)| id)
+    // A click inside an instance selects its root (ADR-060).
+    best.map(|(_, id)| doc.owner_of(id).unwrap_or(id))
 }
 
 /// Draw the scene, the viewport frame and the selection outline.

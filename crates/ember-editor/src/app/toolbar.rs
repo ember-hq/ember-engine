@@ -25,6 +25,8 @@ pub struct Toolbar {
     pub strip: NodeId,
     /// Play, or Stop while playing (ADR-056).
     pub play: NodeId,
+    /// Shows the scene picker (ADR-060).
+    pub open: NodeId,
     pub save: NodeId,
     pub undo: NodeId,
     pub redo: NodeId,
@@ -77,6 +79,7 @@ impl Toolbar {
                 .with_padding(Margins::new(8.0, 4.0, 8.0, 4.0))
                 .with_anchors(Anchors::FULL_RECT),
         );
+        let open = add(tree, bar, tool_button("Open"));
         let save = add(tree, bar, tool_button("Save"));
         style::separator(tree, bar, true);
         let undo = add(tree, bar, tool_button("Undo"));
@@ -150,6 +153,7 @@ impl Toolbar {
             name: "Toolbar".into(),
             strip,
             play,
+            open,
             save,
             undo,
             redo,
@@ -239,6 +243,7 @@ impl Toolbar {
         use EditorCommand as C;
         [
             (self.play, C::TogglePlay),
+            (self.open, C::ShowScenes),
             (self.save, C::Save),
             (self.undo, C::Undo),
             (self.redo, C::Redo),
@@ -264,13 +269,26 @@ impl Toolbar {
         set_visible(tree, self.dialog, open);
     }
 
-    /// Name the scene file in the dialog's question.
+    /// Name the scene file in the dialog's question (before quitting).
     pub fn set_dialog_file(&self, tree: &mut NodeTree, file: &str) {
-        set_label(
-            tree,
-            self.dialog_text,
-            format!("Save the changes to {file} before quitting?"),
-        );
+        self.set_dialog_question(tree, file, None);
+    }
+
+    /// The dialog's question and its Save button: before quitting, or
+    /// before opening `next` (a dirty scene switch, ADR-060).
+    pub fn set_dialog_question(&self, tree: &mut NodeTree, file: &str, next: Option<&str>) {
+        let (text, save) = match next {
+            None => (
+                format!("Save the changes to {file} before quitting?"),
+                "Save and quit",
+            ),
+            Some(next) => (
+                format!("Save the changes to {file} before opening {next}?"),
+                "Save and open",
+            ),
+        };
+        set_label(tree, self.dialog_text, text);
+        set_button(tree, self.save_quit, save);
     }
 
     /// Buttons enabled for the document and play state; Play reads Stop
@@ -298,6 +316,7 @@ impl Toolbar {
         }
         let edit = !playing;
         for (id, on) in [
+            (self.open, edit),
             (self.save, edit),
             (self.undo, edit && doc.can_undo()),
             (self.redo, edit && doc.can_redo()),

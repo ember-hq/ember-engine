@@ -37,6 +37,7 @@ fn menus() -> Vec<(&'static str, Vec<Entry>)> {
         (
             "File",
             vec![
+                Item("Open Scene…", style::command_key("O"), C::ShowScenes),
                 Item("Save", style::command_key("S"), C::Save),
                 Separator,
                 Item("Quit", key("Esc"), C::Quit),

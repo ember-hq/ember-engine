@@ -16,6 +16,7 @@
 //! (ADR-052).
 
 use crate::{Document, EditorError};
+use ember_assets::AssetServer;
 use ember_core::ClassDB;
 use ember_core::main_loop::{FIXED_DT, MAX_FRAME_DT};
 use ember_input::{ActionMap, ActionResolver, Input};
@@ -42,6 +43,9 @@ pub struct PlaySession {
     accumulator: f32,
     /// Where a scene change's tile sets are read from (the scene's folder).
     scene_dir: Option<PathBuf>,
+    /// A fresh `AssetServer` on the document's scene folder, so
+    /// `instance:` entries and path scene changes resolve (ADR-060).
+    assets: Option<AssetServer>,
 }
 
 impl PlaySession {
@@ -53,8 +57,17 @@ impl PlaySession {
         rendering: &mut dyn RenderingServer,
     ) -> Result<Self, EditorError> {
         let scene = doc.to_scene()?;
+        let assets = match doc.assets() {
+            Some(a) => {
+                Some(AssetServer::new(a.root()).map_err(|e| EditorError::Io(e.to_string()))?)
+            }
+            None => None,
+        };
         let mut tree = NodeTree::new();
-        let root = scene.instantiate(doc.classes(), &mut tree)?;
+        let root = match &assets {
+            Some(a) => scene.instantiate_with(doc.classes(), a, &mut tree)?,
+            None => scene.instantiate(doc.classes(), &mut tree)?,
+        };
         tree.set_root(root);
         let mut play = Self {
             tree,
@@ -66,6 +79,7 @@ impl PlaySession {
             actions: action_map.cloned().map(ActionResolver::new),
             accumulator: 0.0,
             scene_dir: doc.scene_dir(),
+            assets,
         };
         play.tree.flush(&mut play.backends.servers(rendering));
         play.resolve_tile_sets();
@@ -130,7 +144,7 @@ impl PlaySession {
         if !self.tree.scene_change_pending() {
             return PlayStep::Running;
         }
-        let library = SceneLibrary::new(Some(classes), None);
+        let library = SceneLibrary::new(Some(classes), self.assets.as_ref());
         let mut servers = self.backends.servers(rendering);
         match self.tree.apply_scene_change(&mut servers, &library) {
             Some(Err(e)) => PlayStep::Failed(e.to_string()),

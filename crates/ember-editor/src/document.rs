@@ -1,11 +1,13 @@
 //! `Document`: one opened scene, editable without a window.
 
 use crate::value;
+use ember_assets::AssetServer;
 use ember_core::{ClassDB, Variant};
 use ember_scene::{
     ClassDbNodes, NodeId, NodeOrigins, NodeTree, PackedScene, PropertyHint, SceneConnection,
     SceneError, Servers, TileMap, TileSet,
 };
+use glam::Vec2;
 use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -44,6 +46,11 @@ pub enum EditorError {
     UnknownTile(char),
     /// Play could not start or had to stop (a scene change failed).
     Play(String),
+    /// The node is inside an instance: its nested scene owns it
+    /// (ADR-060). Also: nothing can be added under an instance.
+    Locked,
+    /// `add_instance` on a document opened without an `AssetServer`.
+    NoAssets,
 }
 
 impl fmt::Display for EditorError {
@@ -64,6 +71,8 @@ impl fmt::Display for EditorError {
             Self::NotATileMap => write!(f, "not a TileMap"),
             Self::UnknownTile(c) => write!(f, "the tile set has no tile `{c}`"),
             Self::Play(why) => write!(f, "play stopped: {why}"),
+            Self::Locked => write!(f, "that node belongs to an instance (locked)"),
+            Self::NoAssets => write!(f, "no scene folder to place instances from"),
         }
     }
 }
@@ -97,6 +106,10 @@ pub struct OutlineRow {
     pub class: &'static str,
     /// 0 for the root.
     pub depth: usize,
+    /// For an instance root: the scene it instances (ADR-060).
+    pub instance: Option<String>,
+    /// Inside an instance: shown greyed, not editable.
+    pub locked: bool,
 }
 
 /// One undoable edit (ADR-045). Each holds both states, so redo and undo
@@ -115,6 +128,14 @@ pub enum Command {
         node: NodeId,
         parent: NodeId,
         index: usize,
+    },
+    /// Like `AddNode`, for an instance of the scene at `path` (ADR-060):
+    /// `node` is the instance root, built once with its contents.
+    AddInstance {
+        node: NodeId,
+        parent: NodeId,
+        index: usize,
+        path: String,
     },
     /// `node` was at `index` under `parent`.
     RemoveNode {
@@ -154,12 +175,19 @@ impl Command {
                 parent,
                 index,
             }
+            | Self::AddInstance {
+                node,
+                parent,
+                index,
+                ..
+            }
             | Self::RemoveNode {
                 node,
                 parent,
                 index,
             } => {
-                let attach = matches!(self, Self::AddNode { .. }) == forward;
+                let added = !matches!(self, Self::RemoveNode { .. });
+                let attach = added == forward;
                 if attach {
                     tree.attach_at(*node, *parent, *index)?;
                 } else {
@@ -193,7 +221,10 @@ fn valid_name(name: &str) -> bool {
 /// `PackedScene::resave`, so ext resources, connections and properties
 /// the nodes do not know come back on save (M4.1).
 pub struct Document {
-    classes: ClassDB,
+    classes: Arc<ClassDB>,
+    /// Where `instance:` paths resolve (ADR-060); `None` for a scene
+    /// opened without one (then it may not hold instances).
+    assets: Option<AssetServer>,
     tree: NodeTree,
     root: NodeId,
     /// The scene as opened: its header (uid, ext resources,
@@ -232,12 +263,29 @@ impl Document {
     }
 
     /// Instantiate `scene` with `classes` (no file attached).
-    pub fn from_scene(scene: &PackedScene, classes: ClassDB) -> Result<Self, EditorError> {
+    pub fn from_scene(
+        scene: &PackedScene,
+        classes: impl Into<Arc<ClassDB>>,
+    ) -> Result<Self, EditorError> {
+        Self::from_scene_with(scene, classes, None)
+    }
+
+    /// Like [`Self::from_scene`], resolving `instance:` entries through
+    /// `assets` (ADR-060). A cycle of instances is refused
+    /// (`SceneError::InstanceCycle`).
+    pub fn from_scene_with(
+        scene: &PackedScene,
+        classes: impl Into<Arc<ClassDB>>,
+        assets: Option<AssetServer>,
+    ) -> Result<Self, EditorError> {
+        let classes = classes.into();
         let mut tree = NodeTree::new();
-        let t = scene.instantiate_tracked(&classes, &mut tree)?;
+        let source = assets.as_ref().map(|a| a as &dyn ember_scene::SceneSource);
+        let t = scene.instantiate_tracked_with(&classes, source, &mut tree)?;
         tree.set_root(t.root);
         Ok(Self {
             classes,
+            assets,
             tree,
             root: t.root,
             base: scene.clone(),
@@ -251,13 +299,84 @@ impl Document {
         })
     }
 
-    pub fn open(path: impl AsRef<Path>, classes: ClassDB) -> Result<Self, EditorError> {
-        let path = path.as_ref();
+    /// Open a scene without instances (an `instance:` entry fails with
+    /// `SceneError::Asset`; see [`Self::open_with`]).
+    pub fn open(
+        path: impl AsRef<Path>,
+        classes: impl Into<Arc<ClassDB>>,
+    ) -> Result<Self, EditorError> {
+        Self::open_inner(path.as_ref(), classes.into(), None)
+    }
+
+    /// Open a scene whose `instance:` paths resolve through `assets`
+    /// (rooted at the game's scene folder). Instances stay instances on
+    /// save, and [`Self::add_instance`] can place more (ADR-060).
+    pub fn open_with(
+        path: impl AsRef<Path>,
+        classes: impl Into<Arc<ClassDB>>,
+        assets: AssetServer,
+    ) -> Result<Self, EditorError> {
+        Self::open_inner(path.as_ref(), classes.into(), Some(assets))
+    }
+
+    fn open_inner(
+        path: &Path,
+        classes: Arc<ClassDB>,
+        assets: Option<AssetServer>,
+    ) -> Result<Self, EditorError> {
         let scene = PackedScene::from_file(path)?;
-        let mut doc = Self::from_scene(&scene, classes)?;
+        let mut doc = Self::from_scene_with(&scene, classes, assets)?;
         doc.path = Some(path.to_path_buf());
         doc.resolve_tile_sets();
         Ok(doc)
+    }
+
+    /// The `AssetServer` instances resolve through, if any.
+    pub fn assets(&self) -> Option<&AssetServer> {
+        self.assets.as_ref()
+    }
+
+    /// The classes, shared (to open another scene with them).
+    pub fn shared_classes(&self) -> Arc<ClassDB> {
+        Arc::clone(&self.classes)
+    }
+
+    /// The scene `id` instances, if it is an instance root (ADR-060).
+    pub fn instance_of(&self, id: NodeId) -> Option<&str> {
+        self.origins
+            .get(&id)?
+            .instance
+            .as_ref()
+            .map(|i| i.path.as_str())
+    }
+
+    /// `id` was built by a nested scene (inside an instance, not its
+    /// root): it cannot be edited, renamed, moved or removed.
+    pub fn is_locked(&self, id: NodeId) -> bool {
+        self.origins.get(&id).is_some_and(|o| o.owner.is_some())
+    }
+
+    /// The instance root a locked node belongs to.
+    pub fn owner_of(&self, id: NodeId) -> Option<NodeId> {
+        self.origins.get(&id)?.owner
+    }
+
+    fn unlocked(&self, id: NodeId) -> Result<(), EditorError> {
+        if self.is_locked(id) {
+            Err(EditorError::Locked)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// New children may go under `parent`: not an instance or inside one
+    /// (no editable instance children in v0.2).
+    fn open_parent(&self, parent: NodeId) -> Result<(), EditorError> {
+        self.live(parent)?;
+        if self.is_locked(parent) || self.instance_of(parent).is_some() {
+            return Err(EditorError::Locked);
+        }
+        Ok(())
     }
 
     pub fn tree(&self) -> &NodeTree {
@@ -381,6 +500,7 @@ impl Document {
             return Err(EditorError::IsRoot);
         }
         self.live(id)?;
+        self.unlocked(id)?;
         let parent = self.tree.parent(id).ok_or(EditorError::UnknownNode)?;
         let index = self.tree.children(parent).iter().position(|&c| c == id);
         Ok((parent, index.unwrap_or(0)))
@@ -389,24 +509,71 @@ impl Document {
     /// Add a new `class` node as the last child of `parent`, named after
     /// its class (`Sprite`, `Sprite2`…).
     pub fn add_node(&mut self, parent: NodeId, class: &str) -> Result<NodeId, EditorError> {
-        self.live(parent)?;
+        self.open_parent(parent)?;
         let mut node = self
             .classes
             .instantiate_node(class)
             .ok_or_else(|| EditorError::UnknownClass(class.to_string()))?;
-        let mut name = class.to_string();
-        let mut n = 2;
-        while self.sibling_named(parent, &name, NodeId::default()) {
-            name = format!("{class}{n}");
-            n += 1;
-        }
-        node.set_name(name);
+        node.set_name(self.free_name(parent, class));
         let id = self.tree.insert_boxed(node);
         let index = self.tree.children(parent).len();
         self.apply(Command::AddNode {
             node: id,
             parent,
             index,
+        })?;
+        Ok(id)
+    }
+
+    /// `base`, or `base2`, `base3`… : a name no child of `parent` has.
+    fn free_name(&self, parent: NodeId, base: &str) -> String {
+        let mut name = base.to_string();
+        let mut n = 2;
+        while self.sibling_named(parent, &name, NodeId::default()) {
+            name = format!("{base}{n}");
+            n += 1;
+        }
+        name
+    }
+
+    /// Place an instance of the scene at `path` (relative to the
+    /// `AssetServer`'s root, e.g. `"pieces/lantern.escene"`) as the last
+    /// child of `parent`, named after the nested root (`Lantern`,
+    /// `Lantern2`…), at `position` if given and the root exports one
+    /// (ADR-060). One undoable `AddInstance`. Fails with
+    /// `SceneError::InstanceCycle` if `path` instances this scene.
+    pub fn add_instance(
+        &mut self,
+        parent: NodeId,
+        path: &str,
+        position: Option<Vec2>,
+    ) -> Result<NodeId, EditorError> {
+        self.open_parent(parent)?;
+        let assets = self.assets.as_ref().ok_or(EditorError::NoAssets)?;
+        let t = self
+            .base
+            .instantiate_instance(path, &self.classes, assets, &mut self.tree)?;
+        let id = t.root;
+        let base = self
+            .tree
+            .get(id)
+            .map_or_else(String::new, |n| n.name().to_string());
+        let name = self.free_name(parent, if base.is_empty() { "Instance" } else { &base });
+        if let Some(node) = self.tree.get_mut(id) {
+            node.set_name(name);
+            if let Some(p) = position
+                && node.property_list().contains(&"position")
+            {
+                node.set_property("position", &Variant::Vec2(p));
+            }
+        }
+        self.origins.extend(t.origins);
+        let index = self.tree.children(parent).len();
+        self.apply(Command::AddInstance {
+            node: id,
+            parent,
+            index,
+            path: path.to_string(),
         })?;
         Ok(id)
     }
@@ -423,6 +590,7 @@ impl Document {
 
     pub fn rename_node(&mut self, id: NodeId, name: &str) -> Result<(), EditorError> {
         self.live(id)?;
+        self.unlocked(id)?;
         if !valid_name(name) {
             return Err(EditorError::InvalidName(name.to_string()));
         }
@@ -455,7 +623,7 @@ impl Document {
         index: Option<usize>,
     ) -> Result<(), EditorError> {
         let from = self.place(id)?;
-        self.live(parent)?;
+        self.open_parent(parent)?;
         let mut at = Some(parent);
         while let Some(p) = at {
             if p == id {
@@ -524,6 +692,8 @@ impl Document {
             name: node.name().to_string(),
             class: self.class_of(id).unwrap_or("?"),
             depth,
+            instance: self.instance_of(id).map(str::to_string),
+            locked: self.is_locked(id),
         });
         for &child in self.tree.children(id) {
             self.outline_from(child, depth + 1, rows);
@@ -596,6 +766,7 @@ impl Document {
     /// Set an exported property (one undoable `SetProperty`). Setting
     /// the value it already has pushes nothing.
     pub fn set_property(&mut self, id: NodeId, key: &str, v: &Variant) -> Result<(), EditorError> {
+        self.unlocked(id)?;
         let node = self.tree.get_mut(id).ok_or(EditorError::UnknownNode)?;
         let key = node
             .property_list()
@@ -708,6 +879,7 @@ impl Document {
         symbol: Option<char>,
     ) -> Result<bool, EditorError> {
         self.live(map)?;
+        self.unlocked(map)?;
         let tiles = self.tile_map(map).ok_or(EditorError::NotATileMap)?;
         if let Some(s) = symbol {
             let known = match tiles.tile_set() {

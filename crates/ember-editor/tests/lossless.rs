@@ -21,6 +21,22 @@ const COVERED: &[(&str, &str)] = &[
         "crates/ember-editor/tests/tile_brush.rs",
     ),
     (
+        "crates/ember-editor/tests/fixtures/cycle/a.escene",
+        "crates/ember-editor/tests/instances.rs",
+    ),
+    (
+        "crates/ember-editor/tests/fixtures/cycle/b.escene",
+        "crates/ember-editor/tests/instances.rs",
+    ),
+    (
+        "crates/ember-editor/tests/fixtures/instances/levels/yard.escene",
+        "crates/ember-editor/tests/instances.rs",
+    ),
+    (
+        "crates/ember-editor/tests/fixtures/instances/pieces/crate.escene",
+        "crates/ember-editor/tests/instances.rs",
+    ),
+    (
         "games/pong/scenes/pong.escene",
         "games/pong/tests/editor.rs",
     ),

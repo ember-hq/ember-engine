@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+ember-assets.workspace = true
 ember-core.workspace = true
 ember-macros.workspace = true
 ember-scene.workspace = true
