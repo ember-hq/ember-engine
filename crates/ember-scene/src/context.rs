@@ -200,6 +200,26 @@ impl<'a> NodeContext<'a> {
         self.tree.nodes_in_group(group)
     }
 
+    // --- Persistent nodes (ADR-059) ---
+
+    /// The persistent node named `name`, as a `T` (`NodeTree::persistent`).
+    /// `None` if there is none, it is not a `T`, or it is the current node.
+    pub fn persistent<T: Node>(&self, name: &str) -> Option<&T> {
+        self.tree.persistent::<T>(name)
+    }
+
+    /// Mutable [`persistent`](Self::persistent).
+    pub fn persistent_mut<T: Node>(&mut self, name: &str) -> Option<&mut T> {
+        self.tree.persistent_mut::<T>(name)
+    }
+
+    /// Make `id` persistent at flush time (`NodeTree::make_persistent`),
+    /// so it works on a node just spawned or on the current node. A
+    /// request that fails there (a duplicate name, the root) is dropped.
+    pub fn make_persistent(&mut self, id: NodeId) {
+        self.tree.make_persistent_deferred(id);
+    }
+
     /// End the game after the current frame.
     pub fn quit(&mut self) {
         self.tree.request_quit();
