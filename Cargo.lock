@@ -541,8 +541,14 @@ checksum = "62adaabb884c94955b19907d60019f4e145d091c75345379e70d1ee696f7854f"
 name = "house-edge"
 version = "0.1.0"
 dependencies = [
+ "ember",
  "ember-core",
+ "ember-input",
+ "ember-servers",
+ "ember-stdlib",
  "glam",
+ "ron",
+ "serde",
 ]
 
 [[package]]
