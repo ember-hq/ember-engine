@@ -14,6 +14,8 @@
 pub mod audio;
 pub mod camera;
 pub mod clip;
+// Shapes and contact tests for the pre-tree games (A3 merges it with physics).
+pub mod collider;
 pub mod error;
 pub mod mock;
 pub mod physics;

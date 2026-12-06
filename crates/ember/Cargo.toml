@@ -17,7 +17,6 @@ ember-input.workspace = true
 ember-render-macroquad.workspace = true
 ember-audio-macroquad.workspace = true
 ember-macros.workspace = true
-ember-stdlib.workspace = true
 glam.workspace = true
 
 # Run hello_scene's headless tests with the workspace.

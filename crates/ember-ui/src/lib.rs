@@ -35,6 +35,7 @@ mod registry;
 mod root;
 mod route;
 mod signals;
+pub mod text;
 mod theme;
 pub mod widgets;
 

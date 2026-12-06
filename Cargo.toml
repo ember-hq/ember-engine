@@ -12,7 +12,6 @@ members = [
     "crates/ember-assets",
     "crates/ember-editor",
     "crates/ember",
-    "crates/ember-stdlib",
     "games/*",
     "xtask",
     "kit/export",
@@ -37,7 +36,6 @@ ember-ui               = { path = "crates/ember-ui" }
 ember-assets           = { path = "crates/ember-assets" }
 ember-editor           = { path = "crates/ember-editor" }
 ember                  = { path = "crates/ember" }
-ember-stdlib           = { path = "crates/ember-stdlib" }
 
 # New for ember-macros (its Cargo.toml uses *.workspace = true):
 syn         = { version = "2", features = ["full"] }

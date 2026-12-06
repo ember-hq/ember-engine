@@ -22,6 +22,13 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
   field (was `position` / `scale`) and gain a `rotation` property.
   Existing scenes load and resave unchanged.
 - Example `hello_transform`: a sun, a planet and a moon, each turning.
+- **`ember-stdlib` is gone** (ADR-065), with no shim. Its modules moved
+  to the layer that owns them: `clock`, `grid`, `config` to
+  `ember_core`; `text` and `centered_rect` to `ember_ui`; `storage`,
+  `persistence` (and `ember_storage.js`) to `ember_assets`; `tween`,
+  `fx`, `music` to `ember_scene`; `collider` to `ember_servers`. The
+  facade drops `ember::stdlib`. The old `Transform` (whose `scale` was a
+  size) and `Sprite` are now local types in the games that use them.
 
 ### Editor
 

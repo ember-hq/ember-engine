@@ -17,7 +17,6 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "ember-render-macroquad",
             "ember-audio-macroquad",
             "ember-macros",
-            "ember-stdlib",
         ],
     ),
     // L4 tool: everything below it, like the facade.
@@ -58,9 +57,6 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("ember-audio-macroquad", &["ember-servers", "ember-core"]),
     ("ember-servers", &["ember-core"]),
     ("ember-macros", &[]), // ADR-016: proc-macro hygiene
-    // ADR-046: stdlib's engine-typed helpers (`fx`) draw
-    // through RenderingServer.
-    ("ember-stdlib", &["ember-core", "ember-servers"]),
     ("ember-core", &[]),
 ];
 

@@ -4,7 +4,7 @@
 //! `load_dotenv_from` once, then reads its values with `env_f32`,
 //! `env_i32`, `env_u32`, `env_color`.
 
-use ember_core::Color;
+use crate::Color;
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -13,7 +13,7 @@ use std::sync::OnceLock;
 /// Call it from the game's `config.rs`:
 /// ```ignore
 /// let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-/// ember_stdlib::config::load_dotenv_from(&manifest_dir, "Snake");
+/// ember_core::config::load_dotenv_from(&manifest_dir, "Snake");
 /// ```
 pub fn load_dotenv_from(manifest_dir: &Path, game_name: &str) {
     let env_path = manifest_dir.join(".env");
@@ -68,7 +68,7 @@ pub fn env_color(prefix: &str, default: Color) -> Color {
 /// In a game's `config.rs`:
 /// ```ignore
 /// let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-/// ember_stdlib::config::load_dotenv_once(&manifest_dir, "Pong");
+/// ember_core::config::load_dotenv_once(&manifest_dir, "Pong");
 /// ```
 pub fn load_dotenv_once(manifest_dir: &Path, game_name: &str) {
     // One global OnceLock: each game binary has a single `.env`. A binary
