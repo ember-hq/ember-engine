@@ -547,6 +547,7 @@ dependencies = [
  "ember-servers",
  "ember-stdlib",
  "glam",
+ "png 0.17.16",
  "ron",
  "serde",
 ]
