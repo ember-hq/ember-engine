@@ -1,7 +1,7 @@
 //! Backend isolation: only `ember-render-macroquad` and
 //! `ember-audio-macroquad` may import `macroquad` or `miniquad`.
 //! Transitional usage (ember-stdlib modules, games pre-migration) is
-//! listed in `xtask/macroquad-allowlist.txt` and must shrink each phase.
+//! listed in `xtask/macroquad-allowlist.txt` and must only shrink.
 
 use std::fs;
 use std::path::Path;
@@ -28,7 +28,7 @@ pub fn run() -> Result<(), String> {
         Err(format!(
             "macroquad/miniquad used outside allowed crates:\n  {}\n\
              Fix: route through a RenderingServer/AudioServer call, or add to \
-             {ALLOWLIST_PATH} with a TODO naming the phase that removes it.",
+             {ALLOWLIST_PATH} with a comment saying what removes it.",
             violations.join("\n  ")
         ))
     }
