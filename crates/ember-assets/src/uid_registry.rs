@@ -44,8 +44,11 @@ impl UidRegistry {
                 .map(|(p, u)| (p.clone(), u.as_str().to_string()))
                 .collect(),
         };
-        let text = ron::ser::to_string_pretty(&data, ron::ser::PrettyConfig::default())
-            .expect("registry serializes");
+        let text = ron::ser::to_string_pretty(
+            &data,
+            ron::ser::PrettyConfig::default().new_line("\n".into()),
+        )
+        .expect("registry serializes");
         std::fs::write(file, text).map_err(|e| AssetError::Io(format!("{}: {e}", file.display())))
     }
 
