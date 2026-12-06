@@ -23,6 +23,13 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
   Existing scenes load and resave unchanged.
 - Example `hello_transform`: a sun, a planet and a moon, each turning.
 
+### Editor
+
+- Picking, the selection outline, the tile brush and instance placement
+  go through global transforms: a child under a moved, scaled or
+  rotated parent is picked and outlined where it is drawn, and a placed
+  instance gets a `position` in the root's space. `Node2D` can be added.
+
 ## [0.2.1] — 2026-12-06
 
 The first version exported as the public starter kit
