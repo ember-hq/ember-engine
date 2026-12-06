@@ -34,6 +34,21 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
   script drop round codes, phases and vault paths, and are in English
   (`ember-core`, `ember-stdlib` were partly in French). `cargo doc`
   builds with no warnings.
+- **`make export-kit`** exports the public starter kit to
+  `target/kit/ember-starter-kit` (or `KIT_OUT=<dir>`): the git-tracked
+  files `kit/manifest.txt` lists, then `kit/overlay/` (the kit's README,
+  Makefile, `.gitignore`). It drops members that were not exported from
+  `Cargo.toml` and prunes `Cargo.lock`, refuses a kit holding a vault
+  path, a wikilink, a `.env`, a commit author's email or the local home
+  folder, then runs fmt, clippy, the tests, the gates and Moon Gate's web
+  build on the exported tree alone. The tool is its own crate,
+  `kit/export`, and is not exported.
+- Engine tests no longer read other games' files. The editor's scene
+  coverage test checks `crates/` and `assets/`, and asks every game with
+  scenes for a `tests/editor.rs`; Moon Gate and Pong each check that
+  their tests cover all their scenes. The MP3 decoder's real-file test
+  reads `EMBER_TEST_MP3` (set by `make` to a Jade Garden track) and is
+  skipped without it.
 
 ## [0.2.0] — 2026-12-06
 

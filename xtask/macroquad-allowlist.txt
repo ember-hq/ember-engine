@@ -1,12 +1,8 @@
-# Files allowed to import macroquad/miniquad during the transition (ADR-033).
-# Phase numbers follow ember-vault/10 Engine Spec v0.1/40-roadmap.md.
+# Files allowed to import macroquad/miniquad outside the two backend
+# crates (ADR-033). One path per line; a file or a folder prefix.
 #
-# The two permanent backends (ember-render-macroquad, ember-audio-macroquad)
-# are skipped by path in check_macroquad.rs — not listed here.
+# The permanent backends (ember-render-macroquad, ember-audio-macroquad)
+# are skipped by path in check_macroquad.rs and are not listed here.
 #
-# Rule: an entry is only ever removed. A game leaves the list when its
-# Phase 7 migration lands; ember-stdlib leaves it in Phase 8.
-
-# --- ember-stdlib: left in Phase 8 (M5.1); no entries -------------
-
-# --- games: all left in Phase 7; no entries -----------------------
+# The list is empty: every engine crate and game goes through the servers.
+# An entry is only ever removed.

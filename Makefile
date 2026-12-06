@@ -10,13 +10,15 @@ WEB_GAMES := $(patsubst games/%/tools/build-web.sh,%,$(wildcard games/*/tools/bu
 VAULT   := ember-vault
 PORT    ?= 8000
 ENGINE_FLAGS := $(addprefix -p ,$(ENGINE))
+# The MP3 decoder test reads a real track when one is at hand (jade-garden's).
+export EMBER_TEST_MP3 ?= $(wildcard $(CURDIR)/games/jade-garden/assets/sonican-modern-chinese-trip-asian-music-loop-499913.mp3)
 
 .DEFAULT_GOAL := help
 .PHONY: help setup hooks build release run run-release example ui-demo editor edit \
         test test-engine test-games test-crate test-game test-one test-count \
         check fix fmt fmt-check layers macroquad gates ci pre-push \
         doc web web-serve vault vault-check docs-guard \
-        status branches stats outdated clean
+        export-kit status branches stats outdated clean
 
 ## —— Help ———————————————————————————————————————————————————————————————
 help: ## Show this help
@@ -136,6 +138,11 @@ web: _need-game ## Build a game for the browser: make web GAME=pagoda
 
 web-serve: _need-game ## Serve games/<GAME>/dist/web on http://localhost:$(PORT)
 	cd games/$(GAME)/dist/web && $(PYTHON) -m http.server $(PORT)
+
+## —— Starter kit ——————————————————————————————————————————————————————
+KIT_OUT ?= target/kit/ember-starter-kit
+export-kit: ## Export and check the public starter kit: make export-kit [KIT_OUT=<dir>]
+	$(CARGO) run -q -p export-kit -- --out $(KIT_OUT) --clean
 
 ## —— Repo ———————————————————————————————————————————————————————————————
 status: ## Git status + unpushed commits on every local branch
