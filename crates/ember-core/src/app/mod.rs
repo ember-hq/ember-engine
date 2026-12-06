@@ -1,8 +1,7 @@
-// crates/ember-core/src/app/mod.rs
-//! Briques d'application génériques.
+//! Generic application pieces.
 //!
-//! Contient `GameState`, l'énumération d'états de jeu partagée par tous
-//! les jeux Ember : Start, Playing, LevelCleared, GameOver, Win.
+//! `GameState`, the game states a simple game moves through:
+//! Start, Playing, LevelCleared, GameOver, Win.
 
 pub mod state;
 

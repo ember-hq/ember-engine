@@ -237,8 +237,9 @@ impl NodeTree {
     ) -> Result<(), SceneError> {
         self.attach(child, parent)?;
         let children = &mut self.nodes[parent].children;
-        let last = children.pop().expect("just attached");
-        children.insert(index.min(children.len()), last);
+        if let Some(last) = children.pop() {
+            children.insert(index.min(children.len()), last);
+        }
         Ok(())
     }
 

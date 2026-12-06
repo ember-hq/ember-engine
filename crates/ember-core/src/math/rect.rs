@@ -1,6 +1,6 @@
 //! Axis-aligned rectangle in `x, y, w, h` form.
 //!
-//! `Rect` is the "top-left + size" spelling; [`Aabb`](crate::math::Aabb)
+//! `Rect` is the "top-left + size" spelling; [`crate::math::Aabb`]
 //! is the "min/max" spelling. They round-trip losslessly. Use `Rect` for
 //! UI and layout code (it matches macroquad's convention), `Aabb` for
 //! physics and collision math (it exposes penetration and closest-point).

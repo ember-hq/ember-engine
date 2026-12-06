@@ -2,6 +2,10 @@
 name = "ember-scene"
 version.workspace = true
 edition.workspace = true
+description = "Ember's node tree: signals, groups, .escene scenes, tile maps, sprites, scene changes."
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
 
 [dependencies]
 ember-core.workspace = true

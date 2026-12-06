@@ -1,19 +1,18 @@
-// crates/ember-core/src/time/tick.rs
-//! Timer à pas fixe.
+//! A fixed-step timer.
 
-/// Accumulateur de temps pour une simulation à pas fixe.
+/// A time accumulator for a fixed-step simulation.
 ///
-/// Utilisation typique :
+/// Typical use:
 /// ```ignore
-/// let mut timer = TickTimer::new(0.1);  // un tick toutes les 100 ms
+/// let mut timer = TickTimer::new(0.1);  // one tick every 100 ms
 /// let ticks = timer.advance(dt);
 /// for _ in 0..ticks {
-///     // simulation d'un tick
+///     // simulate one tick
 /// }
 /// ```
 ///
-/// Le timer gère un **accumulateur** interne. Chaque appel à `advance(dt)`
-/// ajoute `dt` à l'accumulateur, puis consomme autant de ticks que possible.
+/// The timer keeps an internal **accumulator**. Each `advance(dt)` adds
+/// `dt` to it, then consumes as many whole ticks as it holds.
 #[derive(Debug, Clone)]
 pub struct TickTimer {
     accumulator: f32,
@@ -21,17 +20,17 @@ pub struct TickTimer {
 }
 
 impl TickTimer {
-    /// Nombre maximum de ticks consommés en un seul appel à [`advance`](Self::advance).
+    /// The most ticks one call to [`advance`](Self::advance) consumes.
     ///
-    /// Empêche la "spirale de la mort" quand un `dt` anormalement grand arrive
-    /// (breakpoint, alt-tab, pause GC) : on abandonne le surplus plutôt que de
-    /// tenter de rattraper indéfiniment et d'aggraver la frame suivante.
+    /// Prevents the "spiral of death" when an abnormally large `dt` arrives
+    /// (a breakpoint, alt-tab, a long pause): the excess is dropped rather
+    /// than caught up, which would only make the next frame slower.
     pub const MAX_TICKS_PER_ADVANCE: u32 = 8;
 
-    /// Crée un timer avec une durée de tick donnée (en secondes).
+    /// A timer with the given tick length, in seconds.
     ///
-    /// La durée est clampée à un minimum de `1e-6` pour éviter les
-    /// divisions par zéro ou les ticks infiniment rapides.
+    /// The length is clamped to at least `1e-6`, so there is no division
+    /// by zero and no infinitely fast ticks.
     pub fn new(tick_duration: f32) -> Self {
         Self {
             accumulator: 0.0,
@@ -39,12 +38,12 @@ impl TickTimer {
         }
     }
 
-    /// Change la durée du tick. N'affecte pas l'accumulateur en cours.
+    /// Changes the tick length. The accumulated time is kept.
     pub fn set_duration(&mut self, duration: f32) {
         self.tick_duration = duration.max(1e-6);
     }
 
-    /// Durée actuelle du tick (en secondes).
+    /// The tick length, in seconds.
     pub fn duration(&self) -> f32 {
         self.tick_duration
     }
@@ -59,26 +58,26 @@ impl TickTimer {
             self.accumulator -= self.tick_duration;
             ticks += 1;
         }
-        // Si on a atteint le plafond, on jette le surplus. Sinon c'est déjà
-        // < tick_duration et ce min() est un no-op.
+        // At the cap, drop the excess. Otherwise it is already
+        // < tick_duration and this min() changes nothing.
         self.accumulator = self.accumulator.min(self.tick_duration);
         ticks
     }
 
-    /// Réinitialise l'accumulateur à 0. La durée du tick est conservée.
+    /// Empties the accumulator. The tick length is kept.
     pub fn reset(&mut self) {
         self.accumulator = 0.0;
     }
 
-    /// Progression dans le tick courant (entre 0.0 et 1.0).
+    /// Progress through the current tick, from 0.0 to 1.0.
     ///
-    /// 0.0 = on vient de faire un tick, 1.0 = on est prêt pour le suivant.
-    /// Utile pour interpoler une position entre deux ticks (rendu fluide).
+    /// 0.0: a tick just happened; 1.0: the next one is due.
+    /// Useful to interpolate a position between two ticks (smooth drawing).
     pub fn progress(&self) -> f32 {
         (self.accumulator / self.tick_duration).clamp(0.0, 1.0)
     }
 
-    /// Temps accumulé depuis le dernier tick (en secondes).
+    /// Time accumulated since the last tick, in seconds.
     pub fn accumulator(&self) -> f32 {
         self.accumulator
     }
@@ -151,7 +150,7 @@ mod tests {
     #[test]
     fn test_progress_wraps_after_tick() {
         let mut t = TickTimer::new(0.1);
-        t.advance(0.15); // 1 tick consommé, 0.05 restant
+        t.advance(0.15); // 1 tick consumed, 0.05 left
         assert!((t.progress() - 0.5).abs() < 1e-5);
     }
 
@@ -173,14 +172,14 @@ mod tests {
         let mut t = TickTimer::new(0.1);
         let ticks = t.advance(1000.0);
         assert_eq!(ticks, TickTimer::MAX_TICKS_PER_ADVANCE);
-        // Le surplus est jeté : on n'accumule pas 1000s de retard.
+        // The excess is dropped: no 1000 s backlog builds up.
         assert!(t.accumulator() <= t.duration() + 1e-6);
     }
 
     #[test]
     fn test_advance_cap_does_not_break_normal_path() {
         let mut t = TickTimer::new(0.1);
-        // Sous le plafond : comportement inchangé.
+        // Below the cap: unchanged.
         assert_eq!(t.advance(0.25), 2);
         assert!((t.accumulator() - 0.05).abs() < 1e-5);
     }

@@ -1,8 +1,8 @@
 //! Typed persistence for game save data.
 //!
 //! Wraps [`ember_core::io`] (RON format) with a `Path` and a default value.
-//! Same pattern across Asteroids (high score), Minesweeper (best times),
-//! and Simon (best score) — extracted after 3 occurrences (Rule of Three).
+//! The same pattern in three games (a high score, best times, a best
+//! score), extracted by the Rule of Three.
 //!
 //! # Example
 //!
@@ -60,7 +60,7 @@ where
     ///
     /// # Example
     /// ```ignore
-    /// // In games/simon/src/persistence.rs:
+    /// // In a game's persistence.rs:
     /// let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     /// let p = Persistence::<u32>::in_manifest_dir(&manifest, "best_score.ron");
     /// ```
@@ -118,16 +118,14 @@ pub fn update_if_lower<T: PartialOrd + Copy>(current: &mut T, candidate: T) -> b
     }
 }
 
-/// Met à jour une map de records "lower is better" (best time).
+/// Updates a map of "lower is better" records (best times).
 ///
-/// Insère la clé si absente, compare sinon. Retourne `true` si la map
-/// a été modifiée.
+/// Inserts the key if missing, compares otherwise. Returns `true` if
+/// the map changed.
 ///
-/// La clé est n'importe quel type `ToString` : `&str`, `String`, `u32`
-/// (pour FreeCell qui indexe par seed), etc.
+/// The key is any `ToString` type: `&str`, `String`, `u32` (a seed),
+/// and so on, for example a difficulty name or a deal seed.
 ///
-/// Utilisé par Minesweeper et Memory (clé = nom de difficulté) et
-/// FreeCell (clé = seed). Évite la duplication du `match get_mut / insert`.
 pub fn update_best_in_map<K: ToString>(map: &mut HashMap<String, f32>, key: K, value: f32) -> bool {
     let k = key.to_string();
     match map.get_mut(&k) {

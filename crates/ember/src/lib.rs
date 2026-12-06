@@ -43,23 +43,23 @@
 pub use ember_core::MainLoop;
 pub use ember_render_macroquad::{WindowConfig, WindowIcon, run, run_window, run_window_with};
 
+/// The `AssetServer`: textures, fonts, clips, scenes, hot reload.
+pub use ember_assets as assets;
 /// Math, colour, time, `Object`, `ClassDB`, variants, images.
 pub use ember_core as core;
+/// The per-frame `Input` snapshot and action maps (keys, gamepad, mouse,
+/// touch, swipes).
+pub use ember_input as input;
 /// The node tree, signals, groups, `.escene` scenes, tile maps, sprites,
 /// scene changes and the `SceneLoop`.
 pub use ember_scene as scene;
 /// The server traits (`RenderingServer`, `AudioServer`, cameras) and
 /// their mocks for headless tests.
 pub use ember_servers as servers;
-/// The per-frame `Input` snapshot and action maps (keys, gamepad, mouse,
-/// touch, swipes).
-pub use ember_input as input;
-/// The `AssetServer`: textures, fonts, clips, scenes, hot reload.
-pub use ember_assets as assets;
-/// UI nodes: buttons, labels, containers, scrolling.
-pub use ember_ui as ui;
 /// Reusable game bricks: text helpers, tweens, storage, grids, effects.
 pub use ember_stdlib as stdlib;
+/// UI nodes: buttons, labels, containers, scrolling.
+pub use ember_ui as ui;
 #[doc(hidden)]
 pub use ember_ui;
 

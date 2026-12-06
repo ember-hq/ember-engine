@@ -4,7 +4,8 @@
 //!   implements.
 //! - [`FrameStepper`] is the one implementation of the frame algorithm:
 //!   clamp `dt`, run fixed-step `physics_process` 0..N times, then
-//!   `process`, then `draw`. Backend runners (`ember::run`) call it once per displayed frame.
+//!   `process`, then `draw`. Backend runners (`ember::run`) call it once
+//!   per displayed frame.
 //! - [`run_headless`] drives a whole game lifecycle from a list of frame
 //!   times, with no window. Used by tests and tools.
 

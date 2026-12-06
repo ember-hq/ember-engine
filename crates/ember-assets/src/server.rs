@@ -9,7 +9,7 @@ use ember_servers::{AudioServer, RenderingServer};
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex, RwLock, Weak};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
 use std::time::SystemTime;
 
 const REGISTRY_FILE: &str = "uid_registry.ron";
@@ -115,7 +115,7 @@ impl AssetServer {
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state.lock().expect("asset state poisoned")
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn read(&self, key: &str) -> Result<Vec<u8>, AssetError> {
@@ -248,8 +248,10 @@ impl AssetServer {
                 .as_any()
                 .downcast_ref::<Weak<RwLock<T>>>()
                 .and_then(Weak::upgrade);
-            if let Some(arc) = live {
-                let uid = state.registry.uid_for_path(&key).cloned().expect("cached");
+            // A live asset always has a uid; without one it loads again.
+            if let Some(arc) = live
+                && let Some(uid) = state.registry.uid_for_path(&key).cloned()
+            {
                 return Ok(Handle::new(entry.id, uid, arc));
             }
         }
@@ -320,7 +322,11 @@ impl AssetServer {
                 .and_then(|e| e.weak.as_any().downcast_ref::<Weak<RwLock<T>>>())
                 .and_then(Weak::upgrade)
                 .ok_or_else(|| AssetError::NotFound(key.to_string()))?;
-            let uid = state.registry.uid_for_path(key).cloned().expect("cached");
+            let uid = state
+                .registry
+                .uid_for_path(key)
+                .cloned()
+                .ok_or_else(|| AssetError::NotFound(key.to_string()))?;
             (arc, uid)
         };
         let bytes = self.read(key)?;
@@ -337,7 +343,7 @@ impl AssetServer {
                 .as_deref_mut()
                 .map(|a| a as &mut dyn AudioServer),
         };
-        let mut guard = arc.write().expect("asset lock poisoned");
+        let mut guard = arc.write().unwrap_or_else(PoisonError::into_inner);
         T::reload(&mut guard, &bytes, &mut ctx)?;
         drop(guard);
         if let Some(e) = self.state().cache.get_mut(key) {

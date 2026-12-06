@@ -1,6 +1,6 @@
 use ember_core::Color;
-/// Sera utilisé pour gérer des textures et des sprites dans le futur, mais pour l'instant il ne contient que la couleur et la visibilité.
-/// Composant de rendu : définit la couleur et la visibilité d'une entité.
+/// A render component: the colour and visibility of an entity. A tint
+/// only, not an image (for images, see `ember_scene::AnimatedSprite`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Sprite {
     pub color: Color,
@@ -8,7 +8,7 @@ pub struct Sprite {
 }
 
 impl Sprite {
-    /// Crée un nouveau sprite avec une couleur donnée.
+    /// A new sprite of the given colour.
     pub fn new(color: Color) -> Self {
         Self {
             color,
@@ -16,17 +16,17 @@ impl Sprite {
         }
     }
 
-    /// Crée un sprite blanc par défaut.
+    /// A white sprite.
     pub fn white() -> Self {
         Self::new(Color::new(1.0, 1.0, 1.0, 1.0))
     }
 
-    /// Masque le sprite.
+    /// Hides the sprite.
     pub fn hide(&mut self) {
         self.visible = false;
     }
 
-    /// Affiche le sprite.
+    /// Shows the sprite.
     pub fn show(&mut self) {
         self.visible = true;
     }

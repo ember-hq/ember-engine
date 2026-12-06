@@ -4,9 +4,7 @@
 //! ridges, jade veins, star positions). Not cryptographic — do not
 //! use for anything security-adjacent.
 //!
-//! Extracted after 2 games (ember-wars, jade-garden) accumulated
-//! 3+ verbatim copies. Consumed by `ember-wars::textures` and
-//! `jade-garden::{scroll_painting, tile_render}`.
+//! Extracted from games that had each grown their own copy.
 
 /// Deterministic 32-bit hash (MurmurHash3 finalizer).
 ///
@@ -23,16 +21,16 @@ pub fn hash_u32(seed: u32, x: u32) -> u32 {
     h
 }
 
-/// Hash déterministe 2D. Même `(seed, x, y)` → même sortie.
+/// Deterministic 2D hash. Same `(seed, x, y)` → same output.
 ///
-/// Chaînage simple : `h(h(seed, x), y)`. Ce n'est pas un vrai hash 2D
-/// (pas de diffusion croisée entre x et y), mais c'est stable, rapide,
-/// et suffisant pour du procédural visuel.
+/// A plain chain, `h(h(seed, x), y)`: not a true 2D hash (no cross
+/// diffusion between x and y), but stable, fast and good enough for
+/// procedural visuals.
 pub fn hash_u32_2(seed: u32, x: u32, y: u32) -> u32 {
     hash_u32(hash_u32(seed, x), y)
 }
 
-/// Hash déterministe 3D. Même `(seed, x, y, z)` → même sortie.
+/// Deterministic 3D hash. Same `(seed, x, y, z)` → same output.
 pub fn hash_u32_3(seed: u32, x: u32, y: u32, z: u32) -> u32 {
     hash_u32(hash_u32_2(seed, x, y), z)
 }

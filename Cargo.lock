@@ -226,6 +226,7 @@ dependencies = [
  "ember-render-macroquad",
  "ember-scene",
  "ember-servers",
+ "ember-stdlib",
  "ember-ui",
  "glam",
 ]
@@ -743,14 +744,7 @@ name = "moon-gate"
 version = "0.2.0"
 dependencies = [
  "ember",
- "ember-assets",
- "ember-core",
  "ember-editor",
- "ember-input",
- "ember-macros",
- "ember-scene",
- "ember-servers",
- "ember-stdlib",
  "serde",
 ]
 

@@ -1,7 +1,7 @@
 //! `Handle<T>` and `WeakHandle<T>`.
 
 use crate::{Asset, AssetId, Uid};
-use std::sync::{Arc, RwLock, RwLockReadGuard, Weak};
+use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, Weak};
 
 pub type AssetGuard<'a, T> = RwLockReadGuard<'a, T>;
 
@@ -26,9 +26,10 @@ impl<T: Asset> Handle<T> {
         &self.uid
     }
 
-    /// Read access. A reload waits for the guard to drop.
+    /// Read access. A reload waits for the guard to drop. A reload that
+    /// panicked leaves the asset as it was, so a poisoned lock is read.
     pub fn get(&self) -> AssetGuard<'_, T> {
-        self.arc.read().expect("asset lock poisoned")
+        self.arc.read().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn downgrade(&self) -> WeakHandle<T> {

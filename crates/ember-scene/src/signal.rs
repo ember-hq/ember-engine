@@ -4,7 +4,7 @@
 use crate::{NodeContext, NodeId};
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Any `Send + Sync + 'static` type is a signal (blanket impl below).
 pub trait Signal: Send + Sync + 'static {}
@@ -105,7 +105,8 @@ impl SignalTable {
 
     /// Apply disconnects queued by dropped `ScopedConnection`s.
     pub fn tick(&mut self) {
-        let dropped = std::mem::take(&mut *self.dropped.lock().unwrap());
+        let dropped =
+            std::mem::take(&mut *self.dropped.lock().unwrap_or_else(PoisonError::into_inner));
         self.disconnect_ids(&dropped);
     }
 

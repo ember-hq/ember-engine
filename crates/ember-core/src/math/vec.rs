@@ -1,14 +1,14 @@
-//! Petits helpers vectoriels absents de glam.
+//! Small vector helpers glam lacks.
 
 use glam::Vec2;
 
-/// Réflexion miroir de `v` autour de la normale `n`.
+/// The mirror reflection of `v` about the normal `n`.
 ///
-/// Formule standard : `v' = v − 2·(v·n)·n`. `n` **doit être unitaire** ;
-/// si ce n'est pas le cas, normaliser d'abord (le résultat sinon n'a pas
-/// de sens géométrique).
+/// The usual formula, `v' = v − 2·(v·n)·n`. `n` **must be a unit
+/// vector**: normalize it first, or the result has no geometric
+/// meaning.
 ///
-/// Équivalent à `Vec3::reflect` de glam, qui n'existe pas pour `Vec2`.
+/// Like glam's `Vec3::reflect`, which `Vec2` does not have.
 pub fn reflect(v: Vec2, n: Vec2) -> Vec2 {
     v - 2.0 * v.dot(n) * n
 }
@@ -33,7 +33,7 @@ mod tests {
 
     #[test]
     fn reflect_preserves_tangential() {
-        // Composante tangentielle (ici y) inchangée, composante normale flip.
+        // The tangential part (here y) is kept, the normal part flips.
         let v = Vec2::new(-100.0, 50.0);
         let n = Vec2::new(1.0, 0.0);
         let r = reflect(v, n);
@@ -43,7 +43,7 @@ mod tests {
 
     #[test]
     fn reflect_is_involution() {
-        // Réfléchir deux fois = identité.
+        // Reflecting twice gives the vector back.
         let v = Vec2::new(3.0, -4.0);
         let n = Vec2::new(1.0, 1.0).normalize();
         let r = reflect(reflect(v, n), n);

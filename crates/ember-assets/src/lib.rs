@@ -1,4 +1,4 @@
-//! AssetServer, Handle<T>, UID registry. Games never touch the
+//! `AssetServer`, `Handle<T>`, UID registry. Games never touch the
 //! filesystem directly. Textures, fonts, audio clips, scenes and RON
 //! data load through it; `reload_changed` hot-reloads edited files
 //! (ADR-026, ADR-038). Async loading is deferred.
