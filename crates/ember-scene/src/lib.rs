@@ -4,6 +4,9 @@
 pub mod class_db;
 mod context;
 pub mod error;
+// Engine-typed juice drawn through a RenderingServer (ADR-046, ADR-065).
+pub mod fx;
+pub mod music;
 pub mod node;
 pub mod node2d;
 pub mod packed;
@@ -14,6 +17,8 @@ pub mod signal;
 pub mod sprites;
 pub mod tiles;
 pub mod tree;
+// Easing curves and value tweens (ADR-057).
+pub mod tween;
 
 #[cfg(test)]
 mod test_support;

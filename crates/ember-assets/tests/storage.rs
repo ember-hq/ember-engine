@@ -1,11 +1,11 @@
-//! `ember_stdlib::storage` (ADR-058): the native backend on temp
+//! `ember_assets::storage` (ADR-058): the native backend on temp
 //! dirs, and the web bridge's version kept in sync with its JS plugin.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use ember_stdlib::storage::{self, MAX_KEY_LEN, PLUGIN_JS, PLUGIN_VERSION, Storage};
+use ember_assets::storage::{self, MAX_KEY_LEN, PLUGIN_JS, PLUGIN_VERSION, Storage};
 use serde::{Deserialize, Serialize};
 
 /// A fresh, empty directory under the system temp dir; removed on drop.

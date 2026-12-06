@@ -6,7 +6,7 @@
 //! This is the crate a game depends on. [`prelude`] has what most code
 //! needs; the engine crates are also re-exported whole, by layer, for
 //! the rest ([`core`], [`scene`], [`servers`], [`input`], [`assets`],
-//! [`ui`], [`stdlib`]).
+//! [`ui`]).
 //!
 //! ```no_run
 //! use ember::prelude::*;
@@ -56,8 +56,6 @@ pub use ember_scene as scene;
 /// The server traits (`RenderingServer`, `AudioServer`, cameras) and
 /// their mocks for headless tests.
 pub use ember_servers as servers;
-/// Reusable game bricks: text helpers, tweens, storage, grids, effects.
-pub use ember_stdlib as stdlib;
 /// UI nodes: buttons, labels, containers, scrolling.
 pub use ember_ui as ui;
 #[doc(hidden)]
