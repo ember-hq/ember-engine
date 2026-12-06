@@ -4,10 +4,11 @@ All notable changes to the Ember workspace. The design record is the
 vault (`ember-vault/`): the engine spec in `10 Engine Spec v0.1/`, the
 decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
 
-## [0.2.0] — unreleased
+## [0.2.0] — 2026-12-06
 
 Plan: `ember-vault/60 Progress/Next Phase Plan — Engine v0.2 & Game 18.md`.
-Each v0.2 round adds its line here.
+Tagged with round V4 (ported games on the v0.2 APIs) still open, and
+without Moon Gate's itch.io page: both continue after the tag.
 
 ### Engine
 
