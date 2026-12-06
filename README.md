@@ -56,7 +56,7 @@ fn main() {
 | **Taiji** | Time-dilation Pong, letterboxed virtual resolution | Native (prototype) |
 | **Pagoda** | One-button stacker, procedural ink-wash art, mobile web shell | Native + web |
 | **Bore Inc** | Incremental mining, pixel-perfect textures | Abandoned (kept as a reference) |
-| **Moon Gate** | Grid puzzle; rules, undo and BFS solver so far — the v0.2 showcase | In progress (no binary yet) |
+| **Moon Gate** | Sliding grid puzzle, 25 levels made in the editor, instanced pieces, persistent progress, art and sound made in code — the v0.2 showcase | Native + web (touch) |
 | **Scaling Law** | Narrative incremental (run an AI lab, 7 endings), RON story, tweens, `Storage` saves, headless balance bot | Native + web |
 
 ## Engine bricks (`ember-stdlib`)
@@ -84,7 +84,7 @@ make run-release GAME=pagoda
 make example                # engine demo: crates/ember/examples/hello_scene.rs
 make ui-demo                # UI demo
 make edit GAME=pong         # open a game's scene in the editor
-make web GAME=pagoda        # browser build (jade-garden, accretion, pagoda, bore-inc, scaling-law)
+make web GAME=pagoda        # browser build (jade-garden, accretion, pagoda, bore-inc, scaling-law, moon-gate, house-edge)
 make web-serve GAME=pagoda
 ```
 

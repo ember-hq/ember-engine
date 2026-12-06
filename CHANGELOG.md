@@ -151,6 +151,13 @@ Each v0.2 round adds its line here.
   following level. `make edit GAME=moon-gate` opens the first level (or
   `GAME_SCENE=…`). The `edit` target falls back to a game's
   `scenes/levels/*.escene`.
+- **Moon Gate (G5): web build and touch controls.** `make web GAME=moon-gate`
+  builds a 1.5 MB page with nothing to fetch (levels embedded, art and
+  sounds made in code, progress in `localStorage`); the shell fills the
+  screen in any orientation. A bar along the bottom edge (undo, restart,
+  levels, sound; title and sound on the level select) does what the keys
+  do, and a tap goes on after a win, so a phone plays the whole game with
+  swipes and taps. No Quit entry on the web.
 - **Jade Garden:** its local `animation.rs` (`Tween`, `Easing`) is
   replaced by `ember_stdlib::tween` (`Ease::QuadOut`).
 - **Web saves (V2.4):** accretion saves through `ember_stdlib::storage`
