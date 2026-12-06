@@ -60,7 +60,7 @@ fn is_default<T: Default + PartialEq>(v: &T) -> bool {
 }
 
 /// One named action and everything that triggers it. Any binding is
-/// enough (spec 15 §5.2); a key may serve several actions (§5.3).
+/// enough; a key may serve several actions.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Action {
     pub name: String,
@@ -82,7 +82,7 @@ fn is_default_swipe_distance(v: &f32) -> bool {
     *v == ActionMap::DEFAULT_SWIPE_DISTANCE
 }
 
-/// Named actions, as loaded from an `input.ron` file (spec 15 §5).
+/// Named actions, as loaded from an `input.ron` file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ActionMap {
     /// How far a finger (or a mouse drag, with `mouse_swipe`) must move,

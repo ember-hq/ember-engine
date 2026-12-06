@@ -1,4 +1,4 @@
-//! M4.3a in the editor window, headless: typed inspector editors (each
+//! The editor window, headless: typed inspector editors (each
 //! edit one undoable `SetProperty`), no row cap, preview click-to-select
 //! and outline moves.
 

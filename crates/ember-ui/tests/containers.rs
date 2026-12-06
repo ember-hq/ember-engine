@@ -1,4 +1,4 @@
-//! Phase 5.2: VBox, HBox, Stretch and Panel layout, bottom-up measuring.
+//! VBox, HBox, Stretch and Panel layout, bottom-up measuring.
 
 mod common;
 use common::*;

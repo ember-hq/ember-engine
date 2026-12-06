@@ -4,7 +4,7 @@ use crate::ButtonState;
 use ember_core::Color;
 use glam::Vec2;
 
-/// Spec §7.1. `Theme::default()` is [`Theme::dark`]. Loading a theme from
+/// `Theme::default()` is [`Theme::dark`]. Loading a theme from
 /// RON is deferred (ADR-034): `Color` has no serde support yet.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Theme {
@@ -102,7 +102,7 @@ impl Theme {
         }
     }
 
-    /// Button background for `state` (spec §5.2).
+    /// Button background for `state`.
     pub fn button_bg(&self, state: ButtonState) -> Color {
         match state {
             ButtonState::Normal => self.button_bg_normal,

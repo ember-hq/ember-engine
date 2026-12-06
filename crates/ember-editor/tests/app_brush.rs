@@ -1,4 +1,4 @@
-//! V3.1 / ADR-055 in the editor window, headless: with a `TileMap`
+//! ADR-055 in the editor window, headless: with a `TileMap`
 //! selected, the palette shows its tiles, a drag on the preview paints
 //! one stroke (one undo step), right-drag erases, Pick picks, and
 //! Escape turns the brush off before it means quit.

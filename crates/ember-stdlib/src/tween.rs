@@ -1,4 +1,4 @@
-//! Easing curves and value tweens (v0.2 V2.3, ADR-057).
+//! Easing curves and value tweens (ADR-057).
 //!
 //! [`Ease`] maps raw progress `t ∈ [0, 1]` to eased progress; every curve
 //! starts at 0 and ends at 1. [`Tween<T>`] moves a value of any [`Lerp`]

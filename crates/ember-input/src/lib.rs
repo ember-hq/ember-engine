@@ -1,6 +1,6 @@
 //! Backend-agnostic input snapshot.
 //!
-//! The `Input` struct is produced once per frame by the backend (Phase 5)
+//! The `Input` struct is produced once per frame by the backend
 //! and consumed everywhere (`NodeContext`, game systems, `ember::run`).
 //!
 //! Two APIs cover the common cases:

@@ -1,5 +1,5 @@
 //! Signals: the `Signal` marker trait, the tree's `SignalTable` and
-//! `ScopedConnection`. See `11-signals.md` and ADR-023.
+//! `ScopedConnection`. See ADR-023.
 
 use crate::{NodeContext, NodeId};
 use std::any::{Any, TypeId};

@@ -1,4 +1,4 @@
-//! The runner: drives a `MainLoop` on macroquad. See `14-main-loop.md §3`.
+//! The runner: drives a `MainLoop` on macroquad.
 //!
 //! The frame algorithm itself lives in `ember_core::main_loop::FrameStepper`
 //! (tested headlessly there); this file only adds the window, the input

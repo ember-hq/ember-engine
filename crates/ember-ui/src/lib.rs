@@ -1,8 +1,7 @@
 //! Retained-mode UI on top of the scene tree: `Control` nodes, anchors,
 //! themes and a `UiRoot` that lays its subtree out once per frame.
 //!
-//! See `ember-vault/10 Engine Spec v0.1/24-ember-ui.md` (frozen) and
-//! ADR-034 for how the spec maps onto `ember_scene`:
+//! ADR-034 maps the UI onto `ember_scene`:
 //!
 //! - every control embeds a [`ControlBase`] and implements [`Control`];
 //! - [`control_node!`] writes its `impl Node` (z, visibility, draw);
@@ -55,7 +54,7 @@ pub use widgets::{
     TextInput,
 };
 
-/// Draw layer of every UI node: above the game world (spec §8).
+/// Draw layer of every UI node: above the game world.
 pub const UI_Z: f32 = 100.0;
 
 /// Paths used by [`control_node!`]; not part of the public API.
@@ -68,7 +67,7 @@ pub mod __private {
 /// [`ControlBase::visible`], `draw` forwarding to
 /// [`Control::draw_control`] and `draw_after_children` to
 /// [`Control::draw_overlay`] (closing the children clip, ADR-035). Use
-/// it instead of writing `impl Node` by hand (spec §3.3: games extend
+/// it instead of writing `impl Node` by hand (games extend
 /// `Control`, not `Node`).
 #[macro_export]
 macro_rules! control_node {

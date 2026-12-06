@@ -1,6 +1,6 @@
 //! Per-frame input snapshot.
 //!
-//! The backend produces one `Input` at the start of each frame (Phase 5).
+//! The backend produces one `Input` at the start of each frame.
 //! Every node reads the same snapshot for the whole frame, so "was Space
 //! pressed this frame?" has one answer regardless of when in the frame
 //! a node asks.
@@ -213,7 +213,7 @@ impl Input {
     /// - Gamepad South (Xbox A, PS Cross, Switch B)
     /// - Any touch point that started this frame
     ///
-    /// See `50-design-decisions.md` ADR-010.
+    /// See ADR-010.
     pub fn primary_action(&self) -> bool {
         self.is_key_pressed(Key::Space)
             || self.is_key_pressed(Key::Enter)
@@ -229,7 +229,7 @@ impl Input {
     /// - Right mouse button
     /// - Gamepad East (Xbox B, PS Circle, Switch A)
     ///
-    /// See `50-design-decisions.md` ADR-010.
+    /// See ADR-010.
     pub fn secondary_action(&self) -> bool {
         self.is_key_pressed(Key::Escape)
             || self.is_key_pressed(Key::Backspace)

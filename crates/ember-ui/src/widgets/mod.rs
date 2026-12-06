@@ -1,4 +1,4 @@
-//! Built-in widgets (spec §5). `UiRoot::new` registers all of them.
+//! Built-in widgets. `UiRoot::new` registers all of them.
 
 mod button;
 mod image;

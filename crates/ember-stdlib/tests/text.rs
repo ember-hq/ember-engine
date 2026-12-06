@@ -1,4 +1,4 @@
-//! `ember_stdlib::text` (V1.4): alignment, shadow, bold, fonts, on the
+//! `ember_stdlib::text`: alignment, shadow, bold, fonts, on the
 //! mock renderer (text is 0.6 × size wide per character).
 
 use ember_core::Color;

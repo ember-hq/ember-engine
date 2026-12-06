@@ -14,8 +14,7 @@
 //!
 //! `create_font` parses the bytes with `load_ttf_font_from_bytes`, which
 //! is synchronous on every target, wasm included. A web game embeds its
-//! font (`include_bytes!`) or fetches the bytes itself (ADR-020, amended
-//! by the pagoda round).
+//! font (`include_bytes!`) or fetches the bytes itself (ADR-020).
 
 use std::collections::HashMap;
 

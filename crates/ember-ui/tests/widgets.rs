@@ -1,4 +1,4 @@
-//! Phase 5.2: Label, Panel and Image drawing; built-in registration.
+//! Label, Panel and Image drawing; built-in registration.
 
 use ember_core::Color;
 use ember_core::math::Rect;

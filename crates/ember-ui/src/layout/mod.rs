@@ -1,5 +1,5 @@
 //! Layout: anchors, margins and the containers (`VBox`, `HBox`,
-//! `Stretch`). One pass per frame, run by `UiRoot` (spec §4.1).
+//! `Stretch`). One pass per frame, run by `UiRoot`.
 
 mod anchors;
 mod boxes;

@@ -1,4 +1,4 @@
-//! `Label`: one line of text (spec §5.1).
+//! `Label`: one line of text.
 
 use crate::{Control, ControlBase, Measure, UiDrawContext};
 use ember_core::Color;

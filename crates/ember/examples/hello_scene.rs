@@ -1,4 +1,4 @@
-//! Phase 1 deliverable: a node tree running on the macroquad backends.
+//! A node tree running on the macroquad backends.
 //! Arrow keys move the square; Escape quits.
 
 use ember::prelude::*;
@@ -97,7 +97,7 @@ fn main() {
     run_window("hello_scene", 800, 600, scene);
 }
 
-// Phase 1 exit criterion, checked headless: the same scene, on mock
+// Checked headless: the same scene, on mock
 // backends, draws the player and moves it with the arrow keys
 // (`cargo test -p ember --example hello_scene`; part of the workspace run).
 #[cfg(test)]

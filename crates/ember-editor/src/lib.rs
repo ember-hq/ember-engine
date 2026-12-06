@@ -1,4 +1,4 @@
-//! A dev-only scene editor (Phase 6 POC, roadmap §9).
+//! The Ember scene editor, a development tool.
 //!
 //! - [`Document`]: an opened `.escene` as a live `NodeTree` you can
 //!   inspect, edit through exported properties and save (no window).

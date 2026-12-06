@@ -27,5 +27,5 @@ pub use renderer::MacroquadRenderer;
 pub use run::{WindowConfig, WindowIcon, run, run_window, run_window_with};
 
 // Re-export macroquad, the only path to it outside the two backend
-// crates. No game imports it since Phase 7 (`make macroquad`).
+// crates. No game imports it (checked by `make macroquad`).
 pub use macroquad;

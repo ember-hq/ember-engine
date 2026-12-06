@@ -1,4 +1,4 @@
-//! `Anchors`: where a control sits inside its parent (spec §4.2).
+//! `Anchors`: where a control sits inside its parent.
 
 use ember_core::math::Rect;
 
@@ -37,7 +37,7 @@ impl Anchors {
         }
     }
 
-    /// Map the anchors into `parent` (spec §4.2):
+    /// Map the anchors into `parent`:
     /// `x = parent.x + left * parent.w`, `w = (right - left) * parent.w`,
     /// same for y/h. Negative sizes (right < left) clamp to zero.
     pub fn compute_rect(self, parent: Rect) -> Rect {

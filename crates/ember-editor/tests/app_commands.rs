@@ -1,4 +1,4 @@
-//! M4.2 in the editor window, headless: shortcuts, outline Add / Delete /
+//! The editor window, headless: shortcuts, outline Add / Delete /
 //! Rename, and the unsaved-changes dialog (ADR-045).
 
 use ember_core::MainLoop;

@@ -1,4 +1,4 @@
-//! Phase 5 deliverable: every `ember_ui` widget in one window.
+//! Every `ember_ui` widget in one window.
 //!
 //! - Tab / Down and Up move focus; Enter or Space presses the focused
 //!   button; gamepad D-pad and South do the same.

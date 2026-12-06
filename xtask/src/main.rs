@@ -1,7 +1,7 @@
 //! Workspace housekeeping. Run with `cargo run -p xtask -- <command>`.
 //!
-//!   check-layers    — every ember-* crate's declared deps match
-//!                     `01-architecture.md §3.2`.
+//!   check-layers    — every ember-* crate's declared deps follow the
+//!                     layer table in check_layers.rs.
 //!   check-macroquad — macroquad/miniquad imports appear only in the
 //!                     two backend crates or in the allowlist.
 

@@ -87,7 +87,7 @@ struct SceneFile {
 }
 
 /// What a scene file said about one node that the node itself does not
-/// keep, so a save can write the node back as it was read (M4.1).
+/// keep, so a save can write the node back as it was read.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NodeOrigin {
     /// Every property the file wrote for this node, as written. Keys the
@@ -376,7 +376,7 @@ impl PackedScene {
     /// stay in the template). Connections are wired once every node
     /// exists, in file order, through the receivers registered with
     /// `ClassDbNodes::register_receiver`; one with no receiver is
-    /// skipped with a warning (spec 30 §8). Nodes with `instance:` fail
+    /// skipped with a warning. Nodes with `instance:` fail
     /// with `Asset`; use [`Self::instantiate_with`] for those.
     pub fn instantiate(
         &self,
@@ -699,7 +699,7 @@ pub struct NodeRecord {
     pub groups: Vec<String>,
 }
 
-/// Builds an `.escene` file node by node (spec 21 §9, ADR-037). Nodes are
+/// Builds an `.escene` file node by node (ADR-037). Nodes are
 /// written root first, parents before children.
 ///
 /// ```ignore
@@ -807,7 +807,7 @@ impl PackedScene {
 
     /// This scene with its nodes replaced by the subtree under `root`,
     /// keeping its uid, ext resources, sub resources and connections
-    /// (M4.1, lossless save). `origins` comes from
+    /// (a lossless save). `origins` comes from
     /// [`Self::instantiate_tracked`]: a node writes the properties its
     /// file wrote (as written, while unchanged), any other it holds at a
     /// value other than its class default, and its unknown properties.

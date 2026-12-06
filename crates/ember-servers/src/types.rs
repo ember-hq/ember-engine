@@ -70,7 +70,7 @@ pub struct TextMetrics {
 /// Rendering capability flags, probed with `RenderingServer::supports`.
 ///
 /// A game that queries a feature the backend lacks takes a fallback path
-/// (see `12-servers.md §8.1`). New variants are added over time; match
+///. New variants are added over time; match
 /// arms must include `_`.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

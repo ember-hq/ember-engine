@@ -1,4 +1,4 @@
-//! M4.2 / ADR-045: every edit is an undoable command, and a save after
+//! ADR-045: every edit is an undoable command, and a save after
 //! edits keeps the scene's connections pointing at the right nodes.
 
 use ember_core::Variant;

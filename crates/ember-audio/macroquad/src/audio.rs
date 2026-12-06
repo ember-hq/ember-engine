@@ -6,7 +6,7 @@
 //! browser decodes asynchronously: `load_clip` returns the id at once
 //! and decodes in a macroquad coroutine; the sound is adopted on the
 //! next call once ready. A clip played before then is silently skipped
-//! (ADR-020, amended by the pagoda round).
+//! (ADR-020).
 //!
 //! ## Playback
 //!

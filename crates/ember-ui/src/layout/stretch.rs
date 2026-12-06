@@ -1,4 +1,4 @@
-//! `Stretch`: fit or fill its children into its rect (spec §4.4).
+//! `Stretch`: fit or fill its children into its rect.
 
 use crate::{ChildLayout, Control, ControlBase, Margins, UiDrawContext};
 use ember_core::math::Rect;

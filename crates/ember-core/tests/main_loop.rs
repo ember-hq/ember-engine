@@ -1,6 +1,6 @@
-//! Phase 0 exit criterion (`40-roadmap.md` §3.3): a headless loop verifies
+//! A headless loop verifies
 //! the `init` / `process` / `draw` / `finalize` order, plus the fixed-step
-//! and `MAX_FRAME_DT` rules of `14-main-loop.md` §3–4.
+//! and `MAX_FRAME_DT` rules of the main loop.
 
 use ember_core::main_loop::{
     FIXED_DT, FrameStepper, HeadlessRun, MAX_FRAME_DT, MainLoop, run_headless,

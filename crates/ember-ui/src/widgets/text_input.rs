@@ -1,4 +1,4 @@
-//! `TextInput`: a single-line text field (spec §5.5).
+//! `TextInput`: a single-line text field.
 
 use crate::{Control, ControlBase, Measure, TextChanged, TextSubmitted, UiDrawContext};
 use ember_core::math::Rect;

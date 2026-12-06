@@ -1,4 +1,4 @@
-//! `FocusManager`: which control receives keyboard input (spec §6).
+//! `FocusManager`: which control receives keyboard input.
 
 use crate::ControlRegistry;
 use ember_scene::{NodeId, NodeTree};

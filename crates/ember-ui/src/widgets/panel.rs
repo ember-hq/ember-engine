@@ -1,5 +1,5 @@
 //! `Panel`: a background with an optional border, laid out like a
-//! container with padding (spec §5.3).
+//! container with padding.
 
 use crate::{Control, ControlBase, Margins, UiDrawContext};
 use ember_core::Color;

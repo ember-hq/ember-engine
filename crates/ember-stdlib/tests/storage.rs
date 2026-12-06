@@ -1,4 +1,4 @@
-//! `ember_stdlib::storage` (V2.4, ADR-058): the native backend on temp
+//! `ember_stdlib::storage` (ADR-058): the native backend on temp
 //! dirs, and the web bridge's version kept in sync with its JS plugin.
 
 use std::collections::HashMap;

@@ -2,8 +2,8 @@
 //! full-screen flashes and screen shake, on `ember_core::Color`, drawn
 //! through a `RenderingServer`.
 //!
-//! The same data and logic as the old macroquad `juice` module, deleted in
-//! Phase 8. Draw functions take the renderer first.
+//! The same data and logic as the old macroquad `juice` module, now deleted.
+//! Draw functions take the renderer first.
 //!
 //! Games with extra effects (falling pieces, vignettes…) wrap [`Juice`] in a
 //! local struct that `Deref`s to it and keep only the game-specific parts.

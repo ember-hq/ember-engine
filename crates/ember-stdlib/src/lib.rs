@@ -25,21 +25,21 @@ pub mod layout;
 pub mod grid;
 pub use grid::Grid;
 
-// Engine-typed juice, drawn through a RenderingServer (pagoda round).
+// Engine-typed juice, drawn through a RenderingServer (ADR-046).
 pub mod fx;
 
 pub mod clock;
 
 pub mod persistence;
 
-// Key/value saves: files on native, localStorage on web (v0.2 V2.4, ADR-058).
+// Key/value saves: files on native, localStorage on web (ADR-058).
 pub mod storage;
 
 pub mod music;
 
-// Aligned, shadowed and bold text on a RenderingServer (v0.2 V1.4).
+// Aligned, shadowed and bold text on a RenderingServer.
 pub mod text;
 
-// Easing curves and value tweens (v0.2 V2.3, ADR-057).
+// Easing curves and value tweens (ADR-057).
 pub mod tween;
 pub use tween::{Ease, Tween};

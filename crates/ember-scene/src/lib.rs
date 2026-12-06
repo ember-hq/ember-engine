@@ -1,8 +1,5 @@
 //! Node, NodeId, NodeTree, NodeContext, PackedScene. The tree the game
 //! lives in.
-//!
-//! Phase 6 status: `NodeTree`, `NodeId`, the contexts and the
-//! `SceneLoop` adapter exist. `PackedScene`, signals and `ClassDB` exist.
 
 pub mod class_db;
 mod context;
