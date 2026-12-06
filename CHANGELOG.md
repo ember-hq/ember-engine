@@ -29,6 +29,8 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
   `fx`, `music` to `ember_scene`; `collider` to `ember_servers`. The
   facade drops `ember::stdlib`. The old `Transform` (whose `scale` was a
   size) and `Sprite` are now local types in the games that use them.
+- Seven ported games drop their own centred / shadowed text helpers for
+  `ember_ui::text` (same pixels).
 
 ### Editor
 
