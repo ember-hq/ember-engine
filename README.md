@@ -15,9 +15,8 @@ Engine crates sit in layers; each may only depend on the layers below it (checke
 
 | Layer | Crate | Role |
 |---|---|---|
-| L1 Core | `ember-core` | Math, colour, time, `Object`, `MainLoop` — no graphics dependency |
+| L1 Core | `ember-core` | Math, colour, time, `Object`, `MainLoop`, `Transform2D`, `Grid`, `.env` config — no graphics dependency |
 | L1 Core | `ember-macros` | `#[derive(Node)]` (with `#[export]` fields), `#[signal]` |
-| L1 Core | `ember-stdlib` | Reusable game bricks on engine types (see below) |
 | L2 Servers | `ember-servers` | `RenderingServer`, `AudioServer`, `Camera2d` traits |
 | L2 Servers | `ember-input` | `Input` frame snapshot, action map (keys, gamepad, mouse, swipes) |
 | L2 Backend | `ember-render-macroquad`, `ember-audio-macroquad` | The only crates that import macroquad |
@@ -59,21 +58,15 @@ fn main() {
 | **Moon Gate** | Sliding grid puzzle, 25 levels made in the editor, instanced pieces, persistent progress, art and sound made in code — the v0.2 showcase | Native + web (touch) |
 | **Scaling Law** | Narrative incremental (run an AI lab, 7 endings), RON story, tweens, `Storage` saves, headless balance bot | Native + web |
 
-## Engine bricks (`ember-stdlib`)
+## Engine bricks
 
-- **transform** — `Transform { position, rotation, scale }`
-- **sprite** — `Sprite { color, visible }` (a tint, not an image)
-- **collider** — AABB / circle shapes, contacts, swept collision
-- **config** — `.env` loaders (`env_f32`, `env_i32`, `env_u32`, `env_color`)
-- **grid** — `Grid<T>` with 4/8-neighbour iteration
-- **persistence** — `Persistence<T>`, typed RON saves
-- **clock** — `format_time` for HUD timers (`TickTimer` and `Cooldown` live in `ember-core`)
-- **fx** — engine-typed juice: particles, floating text, shockwaves, flashes, screen shake
-- **music** — `MusicPlayer` playlists, played through `AudioServer`
-- **layout** — `centered_rect`
-- **text** — aligned, shadowed and bold text on a `RenderingServer`
-- **tween** — `Tween<T>` with `Ease` curves and `Repeat` modes, over any `Lerp` type
-- **storage** — `Storage` key/value saves: files natively, `localStorage` on the web
+The shared game bricks live in the layer that owns them (ADR-065; `ember-stdlib` was removed in v0.3):
+
+- **`ember_core`** — `clock` (`format_time`), `grid` (`Grid<T>`, 4/8 neighbours), `config` (`.env` loaders: `env_f32`, `env_color`, …)
+- **`ember_servers::collider`** — AABB / circle shapes, contacts, swept collision
+- **`ember_assets`** — `storage` (`Storage`: files natively, `localStorage` on the web) and `persistence` (`Persistence<T>`, typed RON saves)
+- **`ember_scene`** — `tween` (`Tween<T>`, `Ease`, `Repeat`), `fx` (particles, floating text, shockwaves, flashes, screen shake), `music` (`MusicPlayer` playlists)
+- **`ember_ui`** — `text` (aligned, shadowed, bold text) and `layout::centered_rect`
 
 ## Build and run
 
@@ -92,7 +85,7 @@ Tests and checks:
 
 ```bash
 make test                   # whole workspace
-make test-engine            # the 12 engine crates
+make test-engine            # the 11 engine crates
 make test-game GAME=ember-wars FILTER=catapult
 make check                  # clippy, warnings as errors
 make gates                  # layer and macroquad architecture checks
