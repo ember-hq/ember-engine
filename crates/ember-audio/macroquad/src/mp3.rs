@@ -164,17 +164,15 @@ mod tests {
 mod real_file {
     use super::*;
 
-    /// jade-garden's opening track, the engine's first MP3 user.
-    const TRACK: &str = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../games/jade-garden/assets/sonican-modern-chinese-trip-asian-music-loop-499913.mp3"
-    );
-
+    /// Decodes a real MP3 of more than a minute, named by the
+    /// `EMBER_TEST_MP3` environment variable; skipped when it is unset.
+    /// The repo ships no MP3, so this runs only where one is at hand.
     #[test]
     fn a_real_mp3_decodes_to_a_playable_wav() {
-        let Ok(bytes) = std::fs::read(TRACK) else {
-            return; // the game is not checked out next to the engine
+        let Some(path) = std::env::var_os("EMBER_TEST_MP3").filter(|p| !p.is_empty()) else {
+            return;
         };
+        let bytes = std::fs::read(&path).expect("EMBER_TEST_MP3 names a readable file");
         assert_eq!(sniff(&bytes), Container::Mp3);
         let start = std::time::Instant::now();
         let w = to_wav(&bytes).unwrap();
