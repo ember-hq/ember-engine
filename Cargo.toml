@@ -15,6 +15,7 @@ members = [
     "crates/ember-stdlib",
     "games/*",
     "xtask",
+    "kit/export",
 ]
 
 [workspace.package]

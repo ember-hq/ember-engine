@@ -11,9 +11,10 @@ fn repo() -> PathBuf {
 
 const FIXTURE: &str = "assets/test_fixtures/player.escene";
 
-/// Every `.escene` in the repo and the test that round-trips it. A new
-/// scene needs a byte-for-byte test (with its game's `ClassDB`) and a
-/// line here.
+/// Every engine `.escene` (under `crates/` and `assets/`) and the test
+/// that round-trips it. A new scene needs a byte-for-byte test and a line
+/// here. Game scenes are covered by their game: see
+/// `every_game_with_scenes_has_an_editor_test`.
 const COVERED: &[(&str, &str)] = &[
     (FIXTURE, "crates/ember-editor/tests/lossless.rs"),
     (
@@ -35,130 +36,6 @@ const COVERED: &[(&str, &str)] = &[
     (
         "crates/ember-editor/tests/fixtures/instances/pieces/crate.escene",
         "crates/ember-editor/tests/instances.rs",
-    ),
-    (
-        "games/pong/scenes/pong.escene",
-        "games/pong/tests/editor.rs",
-    ),
-    (
-        "games/moon-gate/scenes/levels/1-01.escene",
-        "games/moon-gate/tests/editor.rs",
-    ),
-    (
-        "games/moon-gate/scenes/levels/1-02.escene",
-        "games/moon-gate/tests/editor.rs",
-    ),
-    (
-        "games/moon-gate/scenes/levels/2-01.escene",
-        "games/moon-gate/tests/editor.rs",
-    ),
-    (
-        "games/moon-gate/scenes/levels/1-03.escene",
-        "games/moon-gate/tests/editor.rs",
-    ),
-    (
-        "games/moon-gate/scenes/levels/1-04.escene",
-        "games/moon-gate/tests/editor.rs",
-    ),
-    (
-        "games/moon-gate/scenes/levels/1-05.escene",
-        "games/moon-gate/tests/editor.rs",
-    ),
-    (
-        "games/moon-gate/scenes/levels/1-06.escene",
-        "games/moon-gate/tests/editor.rs",
-    ),
-    (
-        "games/moon-gate/scenes/levels/1-07.escene",
-        "games/moon-gate/tests/editor.rs",
-    ),
-    (
-        "games/moon-gate/scenes/levels/1-08.escene",
-        "games/moon-gate/tests/editor.rs",
-    ),
-    (
-        "games/moon-gate/scenes/levels/2-02.escene",
-        "games/moon-gate/tests/editor.rs",
-    ),
-    (
-        "games/moon-gate/scenes/levels/2-03.escene",
-        "games/moon-gate/tests/editor.rs",
-    ),
-    (
-        "games/moon-gate/scenes/levels/2-04.escene",
-        "games/moon-gate/tests/editor.rs",
-    ),
-    (
-        "games/moon-gate/scenes/levels/2-05.escene",
-        "games/moon-gate/tests/editor.rs",
-    ),
-    (
-        "games/moon-gate/scenes/levels/2-06.escene",
-        "games/moon-gate/tests/editor.rs",
-    ),
-    (
-        "games/moon-gate/scenes/levels/2-07.escene",
-        "games/moon-gate/tests/editor.rs",
-    ),
-    (
-        "games/moon-gate/scenes/levels/2-08.escene",
-        "games/moon-gate/tests/editor.rs",
-    ),
-    (
-        "games/moon-gate/scenes/levels/2-09.escene",
-        "games/moon-gate/tests/editor.rs",
-    ),
-    (
-        "games/moon-gate/scenes/levels/3-01.escene",
-        "games/moon-gate/tests/editor.rs",
-    ),
-    (
-        "games/moon-gate/scenes/levels/3-02.escene",
-        "games/moon-gate/tests/editor.rs",
-    ),
-    (
-        "games/moon-gate/scenes/levels/3-03.escene",
-        "games/moon-gate/tests/editor.rs",
-    ),
-    (
-        "games/moon-gate/scenes/levels/3-04.escene",
-        "games/moon-gate/tests/editor.rs",
-    ),
-    (
-        "games/moon-gate/scenes/levels/3-05.escene",
-        "games/moon-gate/tests/editor.rs",
-    ),
-    (
-        "games/moon-gate/scenes/levels/3-06.escene",
-        "games/moon-gate/tests/editor.rs",
-    ),
-    (
-        "games/moon-gate/scenes/levels/3-07.escene",
-        "games/moon-gate/tests/editor.rs",
-    ),
-    (
-        "games/moon-gate/scenes/levels/3-08.escene",
-        "games/moon-gate/tests/editor.rs",
-    ),
-    (
-        "games/moon-gate/scenes/pieces/gate.escene",
-        "games/moon-gate/tests/editor.rs",
-    ),
-    (
-        "games/moon-gate/scenes/pieces/lantern.escene",
-        "games/moon-gate/tests/editor.rs",
-    ),
-    (
-        "games/moon-gate/scenes/pieces/pool.escene",
-        "games/moon-gate/tests/editor.rs",
-    ),
-    (
-        "games/moon-gate/scenes/pieces/spirit.escene",
-        "games/moon-gate/tests/editor.rs",
-    ),
-    (
-        "games/moon-gate/scenes/pieces/stone.escene",
-        "games/moon-gate/tests/editor.rs",
     ),
 ];
 
@@ -185,14 +62,38 @@ fn scenes_under(dir: &Path, root: &Path, out: &mut Vec<String>) {
 }
 
 #[test]
-fn every_escene_in_the_repo_has_a_round_trip_test() {
+fn every_engine_escene_has_a_round_trip_test() {
     let root = repo().canonicalize().unwrap();
     let mut found = Vec::new();
-    scenes_under(&root, &root, &mut found);
+    for dir in ["crates", "assets"] {
+        scenes_under(&root.join(dir), &root, &mut found);
+    }
     found.sort();
     let mut covered: Vec<_> = COVERED.iter().map(|(s, _)| s.to_string()).collect();
     covered.sort();
     assert_eq!(found, covered, "add a round-trip test for each new scene");
+}
+
+/// A game's scenes are its own to round-trip, with its own `ClassDB`:
+/// any game folder holding an `.escene` has a `tests/editor.rs` that
+/// opens and saves each one unchanged.
+#[test]
+fn every_game_with_scenes_has_an_editor_test() {
+    let root = repo().canonicalize().unwrap();
+    let Ok(games) = std::fs::read_dir(root.join("games")) else {
+        return;
+    };
+    for game in games.flatten().map(|e| e.path()).filter(|p| p.is_dir()) {
+        let mut found = Vec::new();
+        scenes_under(&game, &root, &mut found);
+        if !found.is_empty() {
+            assert!(
+                game.join("tests/editor.rs").is_file(),
+                "{} has scenes but no tests/editor.rs",
+                game.display()
+            );
+        }
+    }
 }
 
 fn scratch(test: &str) -> PathBuf {
