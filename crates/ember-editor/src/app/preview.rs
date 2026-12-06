@@ -8,7 +8,7 @@ use ember_core::Color;
 use ember_core::math::Rect;
 use ember_scene::{DrawContext, NodeId};
 use ember_servers::Camera2d;
-use glam::Vec2;
+use glam::{Affine2, Vec2};
 
 /// Scene origin inside the preview.
 const PREVIEW_MARGIN: f32 = 20.0;
@@ -41,9 +41,11 @@ pub fn preview_zoom(viewport: Option<Vec2>, layout: &EditorLayout) -> f32 {
     (room.x / size.x).min(room.y / size.y).clamp(0.0, 1.0)
 }
 
-/// The scene-space rect a node covers, from its exported `position`
-/// and `size` (top-left + size; a node without `size` covers a small
-/// square centred on `position`). `None` without a `position`.
+/// The rect a node covers **in its parent's space** (ADR-064), from its
+/// exported `position` and `size` (top-left + size; a node without
+/// `size` covers a small square centred on `position`). `None` without
+/// a `position`. [`NodeTree::parent_transform`](ember_scene::NodeTree::parent_transform)
+/// maps it to scene space.
 pub fn node_rect(doc: &Document, id: NodeId) -> Option<Rect> {
     let props = doc.properties(id).ok()?;
     let get = |k: &str| {
@@ -76,7 +78,9 @@ pub fn pick(
         };
         let hidden = std::iter::successors(Some(row.id), |&id| tree.parent(id))
             .any(|id| tree.get(id).is_some_and(|n| !n.visible()));
-        if hidden || !node_rect(doc, row.id).is_some_and(|r| r.contains(p)) {
+        // The click in the node's parent space, where its rect lives.
+        let local = tree.parent_transform(row.id).inverse().transform_point2(p);
+        if hidden || !node_rect(doc, row.id).is_some_and(|r| r.contains(local)) {
             continue;
         }
         if best.is_none_or(|(z, _)| node.z() >= z) {
@@ -112,10 +116,13 @@ pub fn draw(
             Color::new(1.0, 1.0, 1.0, 0.25),
         );
     }
-    if let Some(rect) = selected.and_then(|id| node_rect(doc, id)) {
+    if let Some((id, rect)) = selected.and_then(|id| Some((id, node_rect(doc, id)?))) {
+        // Drawn in the parent's space, so it turns and scales with it.
+        let r = ctx.render();
+        r.push_transform(doc.tree().parent_transform(id));
         let rect = Rect::new(rect.x - 2.0, rect.y - 2.0, rect.w + 4.0, rect.h + 4.0);
-        ctx.render()
-            .draw_rect_outline(rect, 2.0, Color::new(1.0, 0.8, 0.2, 1.0));
+        r.draw_rect_outline(rect, 2.0, Color::new(1.0, 0.8, 0.2, 1.0));
+        r.pop_transform();
     }
     let r = ctx.render();
     r.set_camera(camera);
@@ -164,18 +171,33 @@ pub fn draw_play(
 /// The frame around the preview while playing.
 pub const PLAY_FRAME: Color = Color::new(0.3, 0.85, 0.45, 1.0);
 
-/// Outline `rect` (scene space) in the preview: the brush's cell.
+/// Outline `rect`, in the space `transform` maps to scene space, in the
+/// preview: the brush's cell, drawn in its map's own space (ADR-064).
 pub fn draw_cell_outline(
     ctx: &mut DrawContext,
     viewport: Option<Vec2>,
     layout: &EditorLayout,
+    transform: Affine2,
     rect: Rect,
 ) {
     let r = ctx.render();
     r.push_clip_rect(layout.preview());
     let camera = r.camera();
     r.set_camera(preview_camera(viewport, layout));
+    r.push_transform(transform);
     r.draw_rect_outline(rect, 2.0, Color::new(0.4, 0.9, 1.0, 1.0));
+    r.pop_transform();
     r.set_camera(camera);
     r.pop_clip_rect();
+}
+
+/// The cell of `map` under the scene point `world`, through the map's
+/// global transform (ADR-064).
+pub fn map_cell_at(doc: &Document, map: NodeId, world: Vec2) -> Option<(usize, usize)> {
+    let local = doc
+        .tree()
+        .global_transform(map)
+        .inverse()
+        .transform_point2(world);
+    doc.tile_map(map)?.local_to_cell(local)
 }
