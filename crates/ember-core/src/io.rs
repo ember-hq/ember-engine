@@ -52,7 +52,10 @@ impl From<ron::error::SpannedError> for IoError {
 }
 
 pub fn save_to_file<T: Serialize>(path: &Path, data: &T) -> Result<(), IoError> {
-    let ron_string = ron::ser::to_string_pretty(data, ron::ser::PrettyConfig::default())?;
+    let ron_string = ron::ser::to_string_pretty(
+        data,
+        ron::ser::PrettyConfig::default().new_line("\n".into()),
+    )?;
     fs::write(path, ron_string)?;
     Ok(())
 }

@@ -273,7 +273,7 @@ impl SpriteFrames {
                 })
                 .collect(),
         };
-        ron::ser::to_string_pretty(&w, ron::ser::PrettyConfig::default())
+        ron::ser::to_string_pretty(&w, ron::ser::PrettyConfig::default().new_line("\n".into()))
             .expect("sprite frames always serialize")
     }
 
