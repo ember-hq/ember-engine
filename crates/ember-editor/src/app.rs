@@ -443,21 +443,29 @@ impl EditorApp {
         self.status = format!("Click in the preview to place {rel} (Esc cancels)");
     }
 
-    /// Where a placement at window point `screen` puts the instance: the
-    /// top-left of the map cell under it when the scene has a `TileMap`
-    /// (the first one holding the point), else the point itself.
+    /// Where a placement at window point `screen` puts the instance, as
+    /// a `position` in the root's space (it is placed under the root;
+    /// ADR-064): the top-left of the map cell under it when the scene has
+    /// a `TileMap` (the first one holding the point), else the point
+    /// itself.
     pub fn placement_at(&self, screen: Vec2) -> (Vec2, Option<MapCell>) {
         let world = preview_camera(self.viewport, &self.layout).screen_to_world(screen);
-        self.doc
+        let tree = self.doc.tree();
+        let (at, cell) = self
+            .doc
             .tile_maps()
             .into_iter()
             .find_map(|m| {
-                let map = self.doc.tile_map(m)?;
-                let cell = map.world_to_cell(world)?;
-                let r = map.cell_rect(cell.0, cell.1);
-                Some((Vec2::new(r.x, r.y), Some((m, cell))))
+                let cell = preview::map_cell_at(&self.doc, m, world)?;
+                let r = self.doc.tile_map(m)?.local_cell_rect(cell.0, cell.1);
+                let corner = tree
+                    .global_transform(m)
+                    .transform_point2(Vec2::new(r.x, r.y));
+                Some((corner, Some((m, cell))))
             })
-            .unwrap_or((world, None))
+            .unwrap_or((world, None));
+        let root = tree.global_transform(self.doc.root()).inverse();
+        (root.transform_point2(at), cell)
     }
 
     /// While placing: outline the cell under the pointer; a click in the
@@ -835,7 +843,7 @@ impl EditorApp {
         let cell = over
             .then(|| {
                 let world = preview_camera(self.viewport, &self.layout).screen_to_world(pos);
-                self.doc.tile_map(map)?.world_to_cell(world)
+                preview::map_cell_at(&self.doc, map, world)
             })
             .flatten();
         self.hover = cell.map(|c| (map, c));
@@ -1120,11 +1128,12 @@ impl Node for EditorApp {
             return;
         }
         preview::draw(ctx, &self.doc, self.selected, self.viewport, &self.layout);
-        if let Some(rect) = self
+        if let Some((map, rect)) = self
             .hover
-            .and_then(|(map, (c, r))| Some(self.doc.tile_map(map)?.cell_rect(c, r)))
+            .and_then(|(map, (c, r))| Some((map, self.doc.tile_map(map)?.local_cell_rect(c, r))))
         {
-            preview::draw_cell_outline(ctx, self.viewport, &self.layout, rect);
+            let transform = self.doc.tree().global_transform(map);
+            preview::draw_cell_outline(ctx, self.viewport, &self.layout, transform, rect);
         }
     }
 }

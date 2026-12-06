@@ -169,5 +169,5 @@ fn a_new_edit_drops_the_redo_tail_and_dirty_tracks_the_save() {
 
 #[test]
 fn addable_classes_come_from_the_class_db() {
-    assert_eq!(open().addable_classes(), ["Player", "Sprite"]);
+    assert_eq!(open().addable_classes(), ["Node2D", "Player", "Sprite"]);
 }

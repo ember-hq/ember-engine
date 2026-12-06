@@ -3,6 +3,7 @@
 use crate::{DrawContext, NodeContext};
 use ember_core::Object;
 use ember_core::Variant;
+use ember_core::math::Transform2D;
 
 slotmap::new_key_type! {
     /// Generational handle to a node in a `NodeTree`. `Copy`, hashable,
@@ -64,6 +65,17 @@ pub trait NodeName {
     /// How an editor should offer `key` (`#[export(enum)]`, ADR-049).
     fn property_hint(&self, _key: &str) -> PropertyHint {
         PropertyHint::None
+    }
+
+    /// The node's place relative to its parent (ADR-064); `None` for a
+    /// node without one, whose children use its parent's space. Written
+    /// by `#[derive(Node)]` for a `#[transform]` field.
+    fn transform(&self) -> Option<&Transform2D> {
+        None
+    }
+
+    fn transform_mut(&mut self) -> Option<&mut Transform2D> {
+        None
     }
 }
 

@@ -5,6 +5,7 @@ pub mod class_db;
 mod context;
 pub mod error;
 pub mod node;
+pub mod node2d;
 pub mod packed;
 pub mod scene;
 pub mod scene_change;
@@ -27,6 +28,7 @@ pub use class_db::ClassDbNodes;
 pub use context::{DrawContext, NodeContext, Servers};
 pub use error::SceneError;
 pub use node::{Node, NodeId, NodeName, PropertyHint};
+pub use node2d::Node2D;
 pub use packed::{
     InstanceOrigin, NodeOrigin, NodeOrigins, PackedScene, SceneAssets, SceneConnection, SceneSet,
     SceneSource, TrackedScene,
@@ -44,6 +46,7 @@ pub mod prelude {
     pub use crate::context::{DrawContext, NodeContext, Servers};
     pub use crate::error::SceneError;
     pub use crate::node::{Node, NodeId, NodeName};
+    pub use crate::node2d::Node2D;
     pub use crate::packed::{PackedScene, SceneAssets, SceneSet, SceneSource};
     pub use crate::scene::{NodeRecord, SceneWriter};
     pub use crate::scene_change::{SceneChange, SceneLibrary};

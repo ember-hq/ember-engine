@@ -9,8 +9,8 @@
 
 use crate::{DrawContext, Node, NodeName, PropertyHint, SceneError};
 use ember_assets::{Asset, AssetError, AssetLoadContext, AssetServer};
-use ember_core::math::Rect;
-use ember_core::{Color, Object, Variant};
+use ember_core::math::{Rect, Transform2D};
+use ember_core::{Color, Object, Variant, VariantValue};
 use ember_servers::{RenderingServer, TextureId};
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
@@ -240,16 +240,22 @@ impl Asset for TileSet {
 // --- TileMap ---------------------------------------------------------
 
 /// A grid of tile symbols drawn through a [`TileSet`]. Cell `(0, 0)` is
-/// the top-left one, at `position` in world space; each cell is
-/// `cell_size` world units.
+/// the top-left one, at the map's local origin; each cell is
+/// `cell_size` local units. The `transform` (ADR-064) places the map in
+/// its parent's space: `position` is cell `(0, 0)`'s corner there.
 ///
-/// Saved properties: `position`, `cell_size`, `tile_set` (the set's
+/// The cell helpers (`cell_to_world`, `world_to_cell`, `cell_rect`, …)
+/// work in the **parent's space**, which is world space for a map with
+/// no transformed ancestor. Rects are exact while the map is not
+/// rotated; points always are.
+///
+/// Saved properties: `position`, `rotation`, `scale`, `cell_size`, `tile_set` (the set's
 /// asset path) and `rows` (one string per row, `' '` for empty), plus
 /// `visible` and `z` as the scene entry's own fields.
 #[derive(Debug, Clone)]
 pub struct TileMap {
     name: String,
-    pub position: Vec2,
+    pub transform: Transform2D,
     pub cell_size: Vec2,
     pub z: f32,
     pub visible: bool,
@@ -266,7 +272,7 @@ impl Default for TileMap {
     fn default() -> Self {
         Self {
             name: "TileMap".into(),
-            position: Vec2::ZERO,
+            transform: Transform2D::IDENTITY,
             cell_size: Vec2::splat(32.0),
             z: 0.0,
             visible: true,
@@ -309,7 +315,7 @@ impl TileMap {
     }
 
     pub fn at(mut self, position: Vec2) -> Self {
-        self.position = position;
+        self.transform.position = position;
         self
     }
 
@@ -429,30 +435,46 @@ impl TileMap {
 
     // --- Cell <-> world ---
 
-    /// The world rectangle of `(col, row)` (any cell, in bounds or not).
+    /// The parent-space rectangle of `(col, row)` (any cell, in bounds
+    /// or not).
     pub fn cell_rect(&self, col: usize, row: usize) -> Rect {
         let p = self.cell_to_world(col, row);
+        let size = self.cell_size * self.transform.scale;
+        Rect::new(p.x, p.y, size.x, size.y)
+    }
+
+    /// `(col, row)`'s rectangle in the map's own space.
+    pub fn local_cell_rect(&self, col: usize, row: usize) -> Rect {
+        let p = Vec2::new(col as f32, row as f32) * self.cell_size;
         Rect::new(p.x, p.y, self.cell_size.x, self.cell_size.y)
     }
 
-    /// The world position of `(col, row)`'s top-left corner.
+    /// The parent-space position of `(col, row)`'s top-left corner.
     pub fn cell_to_world(&self, col: usize, row: usize) -> Vec2 {
-        self.position + Vec2::new(col as f32, row as f32) * self.cell_size
+        self.transform
+            .apply(Vec2::new(col as f32, row as f32) * self.cell_size)
     }
 
-    /// The world position of `(col, row)`'s centre.
+    /// The parent-space position of `(col, row)`'s centre.
     pub fn cell_center(&self, col: usize, row: usize) -> Vec2 {
-        self.cell_to_world(col, row) + self.cell_size * 0.5
+        self.transform
+            .apply((Vec2::new(col as f32, row as f32) + 0.5) * self.cell_size)
     }
 
-    /// The cell under `world`, or `None` outside the map (or with a
-    /// non-positive `cell_size`). A point on a shared edge belongs to
-    /// the cell right / below it.
+    /// The cell under the parent-space point `world`, or `None` outside
+    /// the map (or with a non-positive `cell_size`). A point on a shared
+    /// edge belongs to the cell right / below it.
     pub fn world_to_cell(&self, world: Vec2) -> Option<(usize, usize)> {
+        let local = self.transform.to_affine().inverse().transform_point2(world);
+        self.local_to_cell(local)
+    }
+
+    /// The cell under `local`, a point in the map's own space.
+    pub fn local_to_cell(&self, local: Vec2) -> Option<(usize, usize)> {
         if self.cell_size.x <= 0.0 || self.cell_size.y <= 0.0 {
             return None;
         }
-        let local = (world - self.position) / self.cell_size;
+        let local = local / self.cell_size;
         if local.x < 0.0 || local.y < 0.0 {
             return None;
         }
@@ -460,14 +482,13 @@ impl TileMap {
         (col < self.width && row < self.height).then_some((col, row))
     }
 
-    /// The whole map's world rectangle.
+    /// The whole map's parent-space rectangle.
     pub fn bounds(&self) -> Rect {
-        Rect::new(
-            self.position.x,
-            self.position.y,
-            self.width as f32 * self.cell_size.x,
-            self.height as f32 * self.cell_size.y,
-        )
+        let p = self.transform.position;
+        let size = Vec2::new(self.width as f32, self.height as f32)
+            * self.cell_size
+            * self.transform.scale;
+        Rect::new(p.x, p.y, size.x, size.y)
     }
 
     fn index(&self, col: usize, row: usize) -> Option<usize> {
@@ -487,7 +508,16 @@ impl Object for TileMap {
     }
 }
 
-const PROPERTIES: &[&str] = &["position", "cell_size", "tile_set", "rows", "visible", "z"];
+const PROPERTIES: &[&str] = &[
+    "position",
+    "rotation",
+    "scale",
+    "cell_size",
+    "tile_set",
+    "rows",
+    "visible",
+    "z",
+];
 
 impl NodeName for TileMap {
     fn name(&self) -> &str {
@@ -504,7 +534,9 @@ impl NodeName for TileMap {
 
     fn get_property(&self, key: &str) -> Option<Variant> {
         Some(match key {
-            "position" => Variant::Vec2(self.position),
+            "position" => Variant::Vec2(self.transform.position),
+            "rotation" => self.transform.rotation.to_variant(),
+            "scale" => Variant::Vec2(self.transform.scale),
             "cell_size" => Variant::Vec2(self.cell_size),
             "tile_set" => Variant::String(self.tile_set_path.clone()),
             "rows" => Variant::Array(self.rows().into_iter().map(Variant::String).collect()),
@@ -516,7 +548,11 @@ impl NodeName for TileMap {
 
     fn set_property(&mut self, key: &str, value: &Variant) -> bool {
         match (key, value) {
-            ("position", Variant::Vec2(v)) => self.position = *v,
+            ("position", Variant::Vec2(v)) => self.transform.position = *v,
+            ("rotation", v) if v.as_f64().is_some() => {
+                self.transform.rotation = v.as_f64().unwrap_or_default() as f32
+            }
+            ("scale", Variant::Vec2(v)) => self.transform.scale = *v,
             ("cell_size", Variant::Vec2(v)) => self.cell_size = *v,
             ("tile_set", Variant::String(s)) => self.tile_set_path = s.clone(),
             ("rows", Variant::Array(items)) => {
@@ -540,6 +576,14 @@ impl NodeName for TileMap {
     fn property_hint(&self, _key: &str) -> PropertyHint {
         PropertyHint::None
     }
+
+    fn transform(&self) -> Option<&Transform2D> {
+        Some(&self.transform)
+    }
+
+    fn transform_mut(&mut self) -> Option<&mut Transform2D> {
+        Some(&mut self.transform)
+    }
 }
 
 impl Node for TileMap {
@@ -559,7 +603,7 @@ impl Node for TileMap {
             let Some(tile) = set.tile(symbol) else {
                 continue;
             };
-            let dst = self.cell_rect(col, row);
+            let dst = self.local_cell_rect(col, row);
             match (set.texture_id, tile.atlas) {
                 (Some(tex), Some((c, r))) => {
                     ctx.render()
