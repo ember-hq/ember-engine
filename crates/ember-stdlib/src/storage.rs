@@ -122,7 +122,10 @@ impl Storage {
 
     /// Write `value` to `key` as (pretty) RON. `true` on success.
     pub fn save<T: Serialize>(&self, key: &str, value: &T) -> bool {
-        match ron::ser::to_string_pretty(value, ron::ser::PrettyConfig::default()) {
+        match ron::ser::to_string_pretty(
+            value,
+            ron::ser::PrettyConfig::default().new_line("\n".into()),
+        ) {
             Ok(text) => self.set(key, &text),
             Err(_) => false,
         }

@@ -779,8 +779,10 @@ impl SceneWriter {
 }
 
 impl PackedScene {
+    // `new_line`: ron writes CRLF on Windows by default, and a scene must
+    // save to the same bytes on every OS.
     fn ron_of(file: &SceneFile) -> String {
-        let cfg = ron::ser::PrettyConfig::default();
+        let cfg = ron::ser::PrettyConfig::default().new_line("\n".into());
         ron::ser::to_string_pretty(file, cfg).expect("a scene always serializes")
     }
 

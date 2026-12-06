@@ -207,7 +207,7 @@ impl TileSet {
                 })
                 .collect(),
         };
-        ron::ser::to_string_pretty(&w, ron::ser::PrettyConfig::default())
+        ron::ser::to_string_pretty(&w, ron::ser::PrettyConfig::default().new_line("\n".into()))
             .expect("a tile set always serializes")
     }
 
