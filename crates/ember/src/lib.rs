@@ -74,7 +74,7 @@ pub mod __private {
 /// What most game code needs: `use ember::prelude::*;`.
 pub mod prelude {
     pub use ember_audio_macroquad::MacroquadAudio;
-    pub use ember_core::math::Rect;
+    pub use ember_core::math::{Rect, Transform2D};
     pub use ember_core::{Color, MainLoop, Object};
     pub use ember_input::prelude::*;
     pub use ember_macros::Node;

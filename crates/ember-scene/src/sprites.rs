@@ -9,8 +9,8 @@
 
 use crate::{DrawContext, Node, NodeContext, NodeId, NodeName, PropertyHint, SceneError};
 use ember_assets::{Asset, AssetError, AssetLoadContext, AssetServer};
-use ember_core::math::Rect;
-use ember_core::{Color, Object, Variant};
+use ember_core::math::{Rect, Transform2D};
+use ember_core::{Color, Object, Variant, VariantValue};
 use ember_servers::{RenderingServer, TextureId};
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
@@ -314,17 +314,18 @@ pub struct AnimationFinished {
 }
 
 /// Plays clips of a [`SpriteFrames`]. Draws the current frame with its
-/// top-left at `position`, `frame_size × scale` big.
+/// top-left at its local origin, `frame_size` big, through its
+/// `transform` (ADR-064): `position` places the top-left in the parent's
+/// space, `scale` and `rotation` turn and size it, and children follow.
 ///
-/// Saved properties: `position`, `scale`, `frames` (the set's asset
+/// Saved properties: `position`, `rotation`, `scale`, `frames` (the set's asset
 /// path), `clip`, `frame`, `playing`, `speed_scale`, `flip_h`, `flip_v`,
 /// `tint`, plus `visible` and `z` as the scene entry's own fields.
 /// `playing: true` in a scene starts the clip on load (autoplay).
 #[derive(Debug, Clone)]
 pub struct AnimatedSprite {
     name: String,
-    pub position: Vec2,
-    pub scale: Vec2,
+    pub transform: Transform2D,
     /// Asset path of the frames, saved with the scene; the loaded set is
     /// given with [`Self::set_frames`].
     pub frames_path: String,
@@ -349,8 +350,7 @@ impl Default for AnimatedSprite {
     fn default() -> Self {
         Self {
             name: "AnimatedSprite".into(),
-            position: Vec2::ZERO,
-            scale: Vec2::ONE,
+            transform: Transform2D::IDENTITY,
             frames_path: String::new(),
             speed_scale: 1.0,
             flip_h: false,
@@ -380,7 +380,7 @@ impl AnimatedSprite {
     }
 
     pub fn at(mut self, position: Vec2) -> Self {
-        self.position = position;
+        self.transform.position = position;
         self
     }
 
@@ -537,11 +537,20 @@ impl AnimatedSprite {
         }
     }
 
-    /// The drawn rectangle: top-left `position`, `frame_size × scale`
-    /// (`None` without a set).
+    /// The drawn rectangle in the parent's space: top-left `position`,
+    /// `frame_size × scale` (`None` without a set). Exact while the
+    /// sprite is not rotated; its own space is [`Self::local_rect`].
     pub fn rect(&self) -> Option<Rect> {
-        let size = self.frames.as_deref()?.frame_size * self.scale;
-        Some(Rect::new(self.position.x, self.position.y, size.x, size.y))
+        let size = self.frames.as_deref()?.frame_size * self.transform.scale;
+        let p = self.transform.position;
+        Some(Rect::new(p.x, p.y, size.x, size.y))
+    }
+
+    /// The drawn rectangle in the sprite's own space: `(0, 0)` to
+    /// `frame_size` (`None` without a set).
+    pub fn local_rect(&self) -> Option<Rect> {
+        let size = self.frames.as_deref()?.frame_size;
+        Some(Rect::new(0.0, 0.0, size.x, size.y))
     }
 }
 
@@ -559,6 +568,7 @@ impl Object for AnimatedSprite {
 
 const PROPERTIES: &[&str] = &[
     "position",
+    "rotation",
     "scale",
     "frames",
     "clip",
@@ -587,8 +597,9 @@ impl NodeName for AnimatedSprite {
 
     fn get_property(&self, key: &str) -> Option<Variant> {
         Some(match key {
-            "position" => Variant::Vec2(self.position),
-            "scale" => Variant::Vec2(self.scale),
+            "position" => Variant::Vec2(self.transform.position),
+            "rotation" => self.transform.rotation.to_variant(),
+            "scale" => Variant::Vec2(self.transform.scale),
             "frames" => Variant::String(self.frames_path.clone()),
             "clip" => Variant::String(self.clip.clone()),
             "frame" => Variant::Int(self.frame as i64),
@@ -607,8 +618,11 @@ impl NodeName for AnimatedSprite {
     /// it does not start it: `playing` does. Any order loads the same.
     fn set_property(&mut self, key: &str, value: &Variant) -> bool {
         match (key, value) {
-            ("position", Variant::Vec2(v)) => self.position = *v,
-            ("scale", Variant::Vec2(v)) => self.scale = *v,
+            ("position", Variant::Vec2(v)) => self.transform.position = *v,
+            ("rotation", v) if v.as_f64().is_some() => {
+                self.transform.rotation = v.as_f64().unwrap_or_default() as f32
+            }
+            ("scale", Variant::Vec2(v)) => self.transform.scale = *v,
             ("frames", Variant::String(s)) => self.frames_path = s.clone(),
             ("clip", Variant::String(s)) => {
                 if self.clip != *s {
@@ -639,6 +653,14 @@ impl NodeName for AnimatedSprite {
     fn property_hint(&self, _key: &str) -> PropertyHint {
         PropertyHint::None
     }
+
+    fn transform(&self) -> Option<&Transform2D> {
+        Some(&self.transform)
+    }
+
+    fn transform_mut(&mut self) -> Option<&mut Transform2D> {
+        Some(&mut self.transform)
+    }
 }
 
 impl Node for AnimatedSprite {
@@ -667,7 +689,8 @@ impl Node for AnimatedSprite {
     /// when the set has a texture, else `draw_rect` in the clip's colour
     /// times `tint`. Nothing without a set or a known clip.
     fn draw(&self, ctx: &mut DrawContext) {
-        let (Some(set), Some(frame), Some(dst)) = (self.frames(), self.sheet_frame(), self.rect())
+        let (Some(set), Some(frame), Some(dst)) =
+            (self.frames(), self.sheet_frame(), self.local_rect())
         else {
             return;
         };

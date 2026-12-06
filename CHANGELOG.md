@@ -4,6 +4,25 @@ All notable changes to the Ember workspace. The design record is the
 vault (`ember-vault/`): the engine spec in `10 Engine Spec v0.1/`, the
 decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
 
+## [Unreleased]
+
+### Engine
+
+- **Transform hierarchy** (ADR-064). Positions are local to the nearest
+  transformed ancestor; moving a parent moves its children.
+  `Transform2D` (`ember_core::math`), the `Node2D` class, and a
+  `#[transform]` field attribute for `#[derive(Node)]` that saves
+  `position`, `rotation` and `scale`. `NodeTree::global_transform` /
+  `global_position` / `parent_transform` derive world positions.
+- `RenderingServer::push_transform` / `pop_transform` / `transform`. The
+  macroquad backend folds a translation plus a uniform scale into the
+  camera (pixel-identical to before) and uses a model matrix for
+  rotation and non-uniform scale; `MockRenderer` records the same split.
+- `AnimatedSprite` and `TileMap` keep their place in a `transform`
+  field (was `position` / `scale`) and gain a `rotation` property.
+  Existing scenes load and resave unchanged.
+- Example `hello_transform`: a sun, a planet and a moon, each turning.
+
 ## [0.2.1] — 2026-12-06
 
 The first version exported as the public starter kit

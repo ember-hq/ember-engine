@@ -21,7 +21,7 @@
 use crate::{Camera2d, FontId, RenderFeature, ServerError, TextMetrics, TextureFilter, TextureId};
 use ember_core::math::Rect;
 use ember_core::{Color, Image};
-use glam::Vec2;
+use glam::{Affine2, Vec2};
 
 pub trait RenderingServer {
     // --- Frame lifecycle ---
@@ -70,6 +70,22 @@ pub trait RenderingServer {
 
     /// The clip in effect, `None` when drawing is unclipped.
     fn clip_rect(&self) -> Option<Rect>;
+
+    // --- Node transforms (ADR-064) ---
+
+    /// Draw in the space `t` maps into the current one, until the
+    /// matching [`pop_transform`](Self::pop_transform). Nested pushes
+    /// compose (outer first); the camera applies after, clip rects
+    /// ignore it. `begin_frame` clears the stack. Rules:
+    /// [`crate::TransformStack`].
+    fn push_transform(&mut self, t: Affine2);
+
+    /// Restore the transform before the matching push. Popping an empty
+    /// stack is ignored.
+    fn pop_transform(&mut self);
+
+    /// The transform in effect: local space to camera (world) space.
+    fn transform(&self) -> Affine2;
 
     // --- Primitives ---
 
