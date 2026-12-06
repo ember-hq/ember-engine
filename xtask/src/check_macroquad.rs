@@ -45,7 +45,8 @@ fn load_allowlist(path: &str) -> Result<Vec<String>, String> {
 }
 
 fn walk(dir: &Path, allowlist: &[String], violations: &mut Vec<String>) -> Result<(), String> {
-    let dir_str = dir.to_string_lossy();
+    // Paths compare with `/` on every OS (Windows walks with `\`).
+    let dir_str = slash(dir);
     if PERMANENT_BACKENDS
         .iter()
         .any(|p| dir_str == *p || dir_str.starts_with(&format!("{p}/")))
@@ -63,7 +64,7 @@ fn walk(dir: &Path, allowlist: &[String], violations: &mut Vec<String>) -> Resul
             }
             walk(&path, allowlist, violations)?;
         } else if path.extension().is_some_and(|e| e == "rs") {
-            let p = path.to_string_lossy();
+            let p = slash(&path);
             let allowed = allowlist
                 .iter()
                 .any(|prefix| p.starts_with(prefix) || p.starts_with(&format!("{prefix}/")));
@@ -72,9 +73,24 @@ fn walk(dir: &Path, allowlist: &[String], violations: &mut Vec<String>) -> Resul
             }
             let content = fs::read_to_string(&path).map_err(|e| format!("read {path:?}: {e}"))?;
             if content.contains("use macroquad") || content.contains("use miniquad") {
-                violations.push(p.into_owned());
+                violations.push(p);
             }
         }
     }
     Ok(())
+}
+
+fn slash(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_paths_compare_with_slashes() {
+        let p = Path::new("crates\\ember-render\\macroquad\\src");
+        assert_eq!(slash(p), "crates/ember-render/macroquad/src");
+    }
 }
