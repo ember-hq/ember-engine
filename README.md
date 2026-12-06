@@ -2,7 +2,7 @@
 
 A 2D game engine in Rust, with a node/scene model, signals, swappable servers and a scene editor. It grew out of 17 games written first without it; all 17 now run on the engine, and an 18th, **Moon Gate**, is the first game designed for it.
 
-- **Version**: `v0.2.0` tagged (see [CHANGELOG.md](CHANGELOG.md)); v0.3 planned
+- **Version**: `v0.2.1` tagged (see [CHANGELOG.md](CHANGELOG.md)); v0.3 planned
 - **Language**: Rust, edition 2024, resolver 3
 - **Backend**: macroquad 0.4 (window, rendering, audio), isolated in two backend crates
 - **Math**: glam 0.27 · **Data**: serde + RON (`.escene` scenes, `.ron` content) · **Native config**: dotenvy (`.env`)
