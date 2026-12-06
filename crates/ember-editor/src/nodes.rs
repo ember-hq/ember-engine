@@ -122,8 +122,10 @@ impl ember_scene::Node for Sprite {
     }
 }
 
-/// Register the built-in classes.
+/// Register the built-in classes: the demo nodes and `Node2D`, the
+/// group you move as one (ADR-064).
 pub fn register(classes: &mut ClassDB) {
+    classes.register_node::<ember_scene::Node2D>();
     classes.register_node::<Player>();
     classes.register_node::<Sprite>();
     classes.register_receiver::<Player, Hit>("hit", "on_hit", Player::on_hit);
