@@ -4,7 +4,11 @@ All notable changes to the Ember workspace. The design record is the
 vault (`ember-vault/`): the engine spec in `10 Engine Spec v0.1/`, the
 decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
 
-## [Unreleased]
+## [0.2.1] — 2026-12-06
+
+The first version exported as the public starter kit
+(`ember-hq/ember-starter-kit`): plan in
+`ember-vault/60 Progress/Next Phase Plan — Public Starter Kit.md`.
 
 ### Engine
 
