@@ -5,7 +5,7 @@ use ember_core::math::Rect;
 use ember_core::{ClassDB, Color};
 use ember_scene::prelude::*;
 use ember_scene::tiles::EMPTY;
-use ember_servers::{MockRenderer, RecordedCall, TextureId};
+use ember_servers::{MockRenderer, RecordedCall, RenderingServer, TextureId};
 use glam::Vec2;
 use std::sync::Arc;
 
@@ -22,6 +22,51 @@ fn solid_set() -> Arc<TileSet> {
 
 fn board() -> TileMap {
     TileMap::from_rows(&["####", "#..#", "####"], Vec2::splat(10.0))
+}
+
+// --- Transform (ADR-064) ---
+
+#[test]
+fn cell_helpers_follow_the_maps_scale_and_rotation() {
+    let mut m = board().at(Vec2::new(100.0, 50.0));
+    m.transform.scale = Vec2::splat(2.0);
+    assert_eq!(m.cell_to_world(1, 1), Vec2::new(120.0, 70.0));
+    assert_eq!(m.cell_rect(1, 1), Rect::new(120.0, 70.0, 20.0, 20.0));
+    assert_eq!(m.bounds(), Rect::new(100.0, 50.0, 80.0, 60.0));
+    assert_eq!(m.world_to_cell(Vec2::new(125.0, 75.0)), Some((1, 1)));
+    assert_eq!(m.local_cell_rect(1, 1), Rect::new(10.0, 10.0, 10.0, 10.0));
+    // A quarter turn: column 1 of row 0 lies below the origin.
+    m.transform.scale = Vec2::ONE;
+    m.transform.rotation = std::f32::consts::FRAC_PI_2;
+    let c = m.cell_center(1, 0);
+    assert!((c - Vec2::new(95.0, 65.0)).length() < 1e-4, "{c}");
+    assert_eq!(m.world_to_cell(c), Some((1, 0)));
+}
+
+#[test]
+fn a_tile_map_under_a_moved_parent_draws_with_it() {
+    let mut tree = NodeTree::with_root(Node2D::new().at(Vec2::new(0.0, 200.0)));
+    let root = tree.root().unwrap();
+    let set = Arc::new(TileSet::default().with_tile(Tile::solid('#', "wall", Color::WHITE)));
+    let map = tree.insert(
+        TileMap::from_rows(&["#"], Vec2::splat(10.0))
+            .with_tile_set(set)
+            .at(Vec2::new(5.0, 0.0)),
+    );
+    tree.attach(map, root).unwrap();
+    let mut render = MockRenderer::new();
+    render.begin_frame(Rect::new(0.0, 0.0, 800.0, 600.0));
+    tree.draw(&mut DrawContext::new(&mut render));
+    let rects: Vec<Rect> = render
+        .calls()
+        .iter()
+        .filter_map(|c| match c {
+            RecordedCall::DrawRect { rect, .. } => Some(*rect),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rects, [Rect::new(5.0, 200.0, 10.0, 10.0)]);
+    assert_eq!(tree.global_position(map), Vec2::new(5.0, 200.0));
 }
 
 // --- Cells and rows ---
@@ -301,7 +346,7 @@ fn a_tile_map_loads_from_an_escene() {
     assert_eq!((map.width(), map.height()), (5, 3));
     assert_eq!(map.cell(2, 1), Some('L'));
     assert_eq!(map.cell_size, Vec2::splat(48.0));
-    assert_eq!(map.position, Vec2::new(16.0, 32.0));
+    assert_eq!(map.transform.position, Vec2::new(16.0, 32.0));
     assert_eq!(map.tile_set_path, "tiles/courtyard.etileset");
     assert_eq!(map.z(), -1.0);
 }

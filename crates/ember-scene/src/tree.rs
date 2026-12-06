@@ -7,6 +7,7 @@
 use crate::scene_change::{SceneChange, SceneLibrary};
 use crate::signal::{ScopedConnection, SignalTable};
 use crate::{DrawContext, Node, NodeContext, NodeId, SceneError, Servers, Signal};
+use glam::{Affine2, Vec2};
 use slotmap::SlotMap;
 use std::collections::{BTreeMap, HashSet};
 
@@ -704,6 +705,33 @@ impl NodeTree {
         }
     }
 
+    /// The map from `id`'s local space to the tree's (world) space: the
+    /// product of the transforms on the path from the top down (ADR-064).
+    /// Nodes without a transform add nothing. Identity for an unknown id.
+    pub fn global_transform(&self, id: NodeId) -> Affine2 {
+        let mut global = Affine2::IDENTITY;
+        let mut cur = Some(id);
+        while let Some(n) = cur {
+            if let Some(t) = self.get(n).and_then(|node| node.transform()) {
+                global = t.to_affine() * global;
+            }
+            cur = self.parent(n);
+        }
+        global
+    }
+
+    /// The world point of `id`'s local origin.
+    pub fn global_position(&self, id: NodeId) -> Vec2 {
+        self.global_transform(id).translation
+    }
+
+    /// The map from `id`'s parent space to world space: what a node's
+    /// own `position` is relative to.
+    pub fn parent_transform(&self, id: NodeId) -> Affine2 {
+        self.parent(id)
+            .map_or(Affine2::IDENTITY, |p| self.global_transform(p))
+    }
+
     /// Apply queued structural changes, then call `ready` bottom-up on
     /// every newly reachable node. Repeats until nothing is pending.
     pub fn flush(&mut self, servers: &mut Servers) {
@@ -868,6 +896,15 @@ impl NodeTree {
         if !node.visible() {
             return;
         }
+        // A node with a transform draws itself and its subtree in its
+        // own space (ADR-064); others pass their parent's through.
+        let pushed = match node.transform() {
+            Some(t) if !t.is_identity() => {
+                ctx.render().push_transform(t.to_affine());
+                true
+            }
+            _ => false,
+        };
         ctx.render().set_z(node.z());
         node.draw(ctx);
         let children = self.children(id);
@@ -878,6 +915,9 @@ impl NodeTree {
             ctx.render().set_z(node.z());
         }
         node.draw_after_children(ctx);
+        if pushed {
+            ctx.render().pop_transform();
+        }
     }
 
     /// True if `ancestor` is `node` or one of its ancestors.

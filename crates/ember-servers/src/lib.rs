@@ -18,6 +18,7 @@ pub mod error;
 pub mod mock;
 pub mod physics;
 pub mod rendering;
+pub mod transform;
 pub mod types;
 
 pub use audio::AudioServer;
@@ -27,6 +28,7 @@ pub use error::ServerError;
 pub use mock::{MockAudio, MockRenderer, RecordedAudioCall, RecordedCall};
 pub use physics::{CollisionMask, LinearPhysics, PhysicsServer, RayHit, Shape as PhysicsShape};
 pub use rendering::RenderingServer;
+pub use transform::TransformStack;
 pub use types::{
     AudioClipId, AudioFeature, FontId, RenderFeature, SoundId, TextMetrics, TextureFilter,
     TextureId,
