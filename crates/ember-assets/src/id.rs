@@ -33,6 +33,13 @@ impl Uid {
         }
     }
 
+    /// `uid://<stem>_<5 hex digits of hash>`. Valid by construction: the
+    /// stem has no whitespace (the registry replaces it) and is never
+    /// empty, so [`Self::parse`] would accept it.
+    pub(crate) fn generated(stem: &str, hash: u64) -> Self {
+        Self(format!("uid://{stem}_{:05x}", hash & 0xf_ffff))
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }

@@ -93,10 +93,9 @@ impl Cooldown {
     /// Create a cooldown already running with `remaining` seconds left.
     /// `duration` is the reference value for `fraction()`.
     ///
-    /// Invariant garanti : `remaining <= duration`. Si `remaining > duration`
-    /// est passé, `duration` est **rallongée** pour l'absorber (cas typique :
-    /// "on re-trigger avec une durée plus longue"). `remaining < 0` est
-    /// clampé à 0.
+    /// Guaranteed: `remaining <= duration`. Given `remaining > duration`,
+    /// `duration` is **extended** to match (typically a re-trigger with a
+    /// longer time). A negative `remaining` is clamped to 0.
     pub fn from_remaining(remaining: f32, duration: f32) -> Self {
         let remaining = remaining.max(0.0);
         let duration = duration.max(remaining);
@@ -421,21 +420,21 @@ mod tests {
 
     #[test]
     fn from_remaining_extends_duration_when_remaining_exceeds() {
-        // remaining > duration : duration est rallongée pour garder
-        // l'invariant remaining <= duration.
+        // remaining > duration: duration is extended to keep
+        // remaining <= duration.
         let cd = Cooldown::from_remaining(1.0, 0.5);
         assert!((cd.remaining() - 1.0).abs() < 1e-6);
         assert!((cd.duration() - 1.0).abs() < 1e-6);
-        // Conséquence : fraction() = 0 (juste trigger), remaining_fraction() = 1.
+        // So fraction() = 0 (just triggered), remaining_fraction() = 1.
         assert!((cd.fraction() - 0.0).abs() < 1e-6);
         assert!((cd.remaining_fraction() - 1.0).abs() < 1e-6);
-        // Cohérence : impossible d'avoir remaining > duration après.
+        // And remaining > duration can no longer happen.
         assert!(cd.remaining() <= cd.duration() + 1e-6);
     }
 
     #[test]
     fn from_remaining_zero_duration_extends_to_remaining() {
-        // Cas "durée inconnue mais reste n secondes" : duration = remaining.
+        // "Unknown length, n seconds left": duration = remaining.
         let cd = Cooldown::from_remaining(0.5, 0.0);
         assert!((cd.remaining() - 0.5).abs() < 1e-6);
         assert!((cd.duration() - 0.5).abs() < 1e-6);

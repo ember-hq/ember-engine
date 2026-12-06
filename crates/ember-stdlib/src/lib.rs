@@ -1,12 +1,11 @@
-// ember_stdlib/src/lib.rs
-//! Ember stdlib : briques de jeu réutilisables, sur les types du moteur
-//! (`ember_core`). Aucune dépendance à macroquad (Phase 8, ADR-033).
+//! Ember stdlib: reusable game bricks on the engine's types
+//! (`ember_core`). No macroquad dependency (ADR-033).
 //!
-//! Ce crate ré-exporte `ember_core` pour simplifier les imports dans les jeux.
-//! Il contient les composants de jeu (Transform, Sprite, Collider, config),
-//! les briques réutilisables (grid, fx, layout, clock, music, persistence).
+//! It re-exports `ember_core` for shorter imports in games. It holds
+//! game components (Transform, Sprite, Collider, config) and reusable
+//! bricks (grid, fx, layout, clock, music, persistence, text, tween, storage).
 //!
-//! ⚠️ Ne PAS mettre ici de types spécifiques à un jeu (Level, BrickData…).
+//! Nothing specific to one game belongs here (a `Level`, `BrickData`…).
 
 pub use ember_core::*;
 

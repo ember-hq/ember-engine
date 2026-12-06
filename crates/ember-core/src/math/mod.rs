@@ -1,8 +1,7 @@
-// crates/ember-core/src/math/mod.rs
-//! Primitives mathématiques du moteur.
+//! The engine's math primitives.
 //!
-//! Contient les types géométriques (Aabb, Circle) utilisés pour les
-//! collisions et les tests d'intersection. Aucune dépendance graphique.
+//! Geometric types (`Aabb`, `Circle`, `Rect`) for collisions and
+//! intersection tests. No graphics dependency.
 
 pub mod aabb;
 pub mod circle;

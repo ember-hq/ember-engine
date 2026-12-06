@@ -88,8 +88,8 @@ impl Rng {
 
     /// Uniform integer in `[0, n)`. Returns `0` if `n == 0`.
     ///
-    /// Utilise la méthode de Lemire : pas de biais modulo mesurable
-    /// (résidu ~`n / 2^32`, négligeable), pas de boucle de rejection.
+    /// Lemire's method: no measurable modulo bias (the residue is about
+    /// `n / 2^32`), and no rejection loop.
     pub fn next_range(&mut self, n: usize) -> usize {
         if n == 0 {
             return 0;
@@ -105,8 +105,8 @@ impl Rng {
 
     /// Uniform `bool` (50/50).
     ///
-    /// Utilise le bit de poids fort : dans un xorshift32, les bits bas ont
-    /// moins d'entropie que les bits hauts.
+    /// Uses the top bit: in a xorshift32, the low bits carry less entropy
+    /// than the high ones.
     pub fn next_bool(&mut self) -> bool {
         self.next_u32() & (1 << 31) != 0
     }
@@ -208,7 +208,7 @@ mod tests {
                 trues += 1;
             }
         }
-        // 10 000 tirages, ~50% de true. Tolérance large (45–55%).
+        // 10,000 draws, ~50% true. Wide tolerance (45–55%).
         assert!((4500..5500).contains(&trues), "got {trues}");
     }
 
@@ -249,7 +249,7 @@ mod tests {
         for _ in 0..60_000 {
             counts[r.next_range(6)] += 1;
         }
-        // 60k / 6 = 10k attendu. Tolérance large ±500 (±5%).
+        // 60k / 6 = 10k expected. Wide tolerance ±500 (±5%).
         for (i, &c) in counts.iter().enumerate() {
             assert!((9_500..=10_500).contains(&c), "bucket {i}: {c}");
         }

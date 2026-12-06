@@ -20,6 +20,9 @@ members = [
 [workspace.package]
 edition = "2024"
 version = "0.2.0"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/ember-hq/ember-starter-kit"
+publish = false
 
 [workspace.dependencies]
 ember-core             = { path = "crates/ember-core" }

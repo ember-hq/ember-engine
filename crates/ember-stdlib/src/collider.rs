@@ -1,36 +1,35 @@
-// crates/ember-stdlib/src/collider.rs
-//! Composants et fonctions de collision.
+//! Collision components and functions.
 //!
-//! Ce module s'appuie sur `ember_core::math::{Aabb, Circle}` pour les
-//! primitives géométriques, et ajoute :
-//! - `Collider` : composant de collision (forme + état actif).
-//! - `Contact` : information de contact (normale + pénétration).
-//! - `collides` : test booléen (compatibilité).
-//! - `collide_contact` : test détaillé (normale + profondeur).
-//! - `swept_circle_vs_aabb` / `swept_circle_vs_obb` : physique continue.
+//! Built on `ember_core::math::{Aabb, Circle}` for the geometric
+//! primitives, it adds:
+//! - `Collider`: a collision component (shape + enabled flag).
+//! - `Contact`: contact data (normal + penetration).
+//! - `collides`: a yes / no test.
+//! - `collide_contact`: the detailed test (normal + depth).
+//! - `swept_circle_vs_aabb` / `swept_circle_vs_obb`: continuous collision.
 
 use ember_core::math::{Aabb, Circle};
 use glam::Vec2;
 
 // ============================================================================
-// Composants
+// Components
 // ============================================================================
 
-/// Forme géométrique pour la détection de collision.
+/// A shape for collision detection.
 ///
-/// Toutes les formes sont centrées sur la position passée à `collides` /
-/// `collide_contact`. **Il n'y a plus d'offset** : le call site passe le
-/// centre du collider (typiquement `entity.position + entity.scale / 2`).
+/// Every shape is centred on the position passed to `collides` /
+/// `collide_contact`. **There is no offset**: the caller passes the
+/// collider's centre (typically `entity.position + entity.scale / 2`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Shape {
-    /// Boîte alignée sur les axes, définie par sa demi-taille.
+    /// An axis-aligned box, from its half size.
     Aabb { half_size: Vec2 },
-    /// Cercle défini par son rayon.
+    /// A circle, from its radius.
     Circle { radius: f32 },
 }
 
 impl Shape {
-    /// Convertit la forme en `Aabb` centrée à l'origine.
+    /// The shape as an `Aabb` centred on the origin.
     pub fn as_aabb(&self) -> Aabb {
         match self {
             Shape::Aabb { half_size } => Aabb::from_center_half(Vec2::ZERO, *half_size),
@@ -38,7 +37,7 @@ impl Shape {
         }
     }
 
-    /// Convertit la forme en `Circle` (approximation pour AABB).
+    /// The shape as a `Circle` (an approximation for a box).
     pub fn as_circle(&self) -> Circle {
         match self {
             Shape::Aabb { half_size } => Circle::new(Vec2::ZERO, half_size.min_element()),
@@ -47,7 +46,7 @@ impl Shape {
     }
 }
 
-/// Composant de collision.
+/// A collision component.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Collider {
     pub shape: Shape,
@@ -55,7 +54,7 @@ pub struct Collider {
 }
 
 impl Collider {
-    /// Crée un nouveau collider actif.
+    /// A new, enabled collider.
     pub fn new(shape: Shape) -> Self {
         Self {
             shape,
@@ -63,33 +62,33 @@ impl Collider {
         }
     }
 
-    /// Active ou désactive le collider.
+    /// Enables or disables the collider.
     pub fn set_active(&mut self, active: bool) {
         self.active = active;
     }
 }
 
-/// Information de contact entre deux formes.
+/// Contact data between two shapes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Contact {
-    /// Normale du contact, pointant de la forme B vers la forme A.
+    /// The contact normal, pointing from shape B to shape A.
     pub normal: Vec2,
-    /// Profondeur de pénétration sur l'axe de la normale.
+    /// The penetration depth along the normal.
     pub penetration: f32,
 }
 
 // ============================================================================
-// Détection de collision
+// Collision detection
 // ============================================================================
 
-/// Test booléen de collision entre deux colliders.
+/// Whether two colliders collide.
 ///
 /// `pos_a` et `pos_b` sont les **centres** des colliders.
 pub fn collides(pos_a: Vec2, collider_a: &Collider, pos_b: Vec2, collider_b: &Collider) -> bool {
     collide_contact(pos_a, collider_a, pos_b, collider_b).is_some()
 }
 
-/// Test détaillé : retourne `Some(Contact)` si collision, `None` sinon.
+/// The detailed test: `Some(Contact)` on a collision, else `None`.
 ///
 /// `pos_a` et `pos_b` sont les **centres** des colliders.
 pub fn collide_contact(
@@ -110,7 +109,7 @@ pub fn collide_contact(
             aabb_vs_circle_contact(pos_a, hs_a, pos_b, r_b)
         }
         (Shape::Circle { radius: r_a }, Shape::Aabb { half_size: hs_b }) => {
-            // On inverse : AABB vs Circle, puis on inverse la normale.
+            // Swap: AABB vs circle, then flip the normal.
             aabb_vs_circle_contact(pos_b, hs_b, pos_a, r_a).map(|c| Contact {
                 normal: -c.normal,
                 penetration: c.penetration,
@@ -122,7 +121,7 @@ pub fn collide_contact(
     }
 }
 
-/// AABB vs AABB : retourne la normale et la profondeur minimale.
+/// AABB vs AABB: the normal and the smallest depth.
 fn aabb_vs_aabb_contact(
     center_a: Vec2,
     half_a: Vec2,
@@ -136,9 +135,9 @@ fn aabb_vs_aabb_contact(
         return None;
     }
 
-    // `Aabb::penetration` retourne un axe **déjà signé** de `b` vers `a`,
-    // conformément à sa doc post-A4. Il n'y a donc rien à signer à la main :
-    // l'ancien `* dir` inversait la normale dans la moitié des cas.
+    // `Aabb::penetration` returns an axis **already signed** from `b` to
+    // `a`, as documented, so there is nothing to sign by hand: the old
+    // `* dir` flipped the normal half the time.
     let (axis, depth) = a.penetration(&b)?;
     Some(Contact {
         normal: axis,
@@ -146,7 +145,7 @@ fn aabb_vs_aabb_contact(
     })
 }
 
-/// AABB vs Cercle : normale pointe du cercle vers l'AABB.
+/// AABB vs circle: the normal points from the circle to the AABB.
 fn aabb_vs_circle_contact(
     aabb_center: Vec2,
     aabb_half: Vec2,
@@ -165,8 +164,8 @@ fn aabb_vs_circle_contact(
     let dist_sq = diff.length_squared();
 
     if dist_sq < 1e-10 {
-        // Le centre du cercle est dans l'AABB : normale par défaut.
-        // On prend la face la plus proche.
+        // The circle's centre is inside the AABB: use the normal of the
+        // nearest face.
         let to_left = (circle_center.x - aabb.min.x).abs();
         let to_right = (circle_center.x - aabb.max.x).abs();
         let to_top = (circle_center.y - aabb.min.y).abs();
@@ -196,7 +195,7 @@ fn aabb_vs_circle_contact(
     })
 }
 
-/// Cercle vs Cercle.
+/// Circle vs circle.
 fn circle_vs_circle_contact(
     center_a: Vec2,
     radius_a: f32,
@@ -225,19 +224,19 @@ fn circle_vs_circle_contact(
 }
 
 // ============================================================================
-// Swept collisions (physique continue)
+// Swept collisions (continuous)
 // ============================================================================
 
-/// Swept collision : cercle en mouvement vs AABB statique.
+/// Swept collision: a moving circle against a static AABB.
 ///
-/// Trouve le **premier** contact d'un cercle (pos, vel, radius) avec une
-/// AABB centrée à l'origine. Retourne `None` si pas de contact sur `[0, 1]`.
+/// Finds the **first** contact of a circle (pos, vel, radius) with an
+/// AABB centred on the origin. `None` if there is none on `[0, 1]`.
 ///
-/// `max_t` : fraction du déplacement à considérer (1.0 = tout le pas).
+/// `max_t`: how much of the move to consider (1.0 = the whole step).
 ///
-/// # Méthode
-/// Slab method : on gonfle l'AABB par le rayon, puis on cherche le
-/// premier intervalle où le centre du cercle est dedans.
+/// # Method
+/// The slab method: grow the AABB by the radius, then find the first
+/// interval where the circle's centre is inside it.
 pub fn swept_circle_vs_aabb(
     pos: Vec2,
     vel: Vec2,
@@ -247,7 +246,7 @@ pub fn swept_circle_vs_aabb(
 ) -> Option<Contact> {
     let expanded = half + Vec2::splat(radius);
 
-    // Déjà en contact ?
+    // Already touching?
     if pos.x.abs() < expanded.x && pos.y.abs() < expanded.y {
         let dx = expanded.x - pos.x.abs();
         let dy = expanded.y - pos.y.abs();
@@ -303,10 +302,10 @@ pub fn swept_circle_vs_aabb(
     })
 }
 
-/// Swept collision : cercle en mouvement vs OBB (rectangle tourné).
+/// Swept collision: a moving circle against an OBB (a rotated box).
 ///
-/// On transforme dans le repère local de l'OBB, on fait la collision AABB,
-/// puis on remet la normale dans le repère monde.
+/// Transforms into the OBB's local frame, runs the AABB test, then
+/// turns the normal back into world space.
 pub fn swept_circle_vs_obb(
     circle_pos: Vec2,
     circle_vel: Vec2,
@@ -371,7 +370,7 @@ mod tests {
         assert!(!collides(Vec2::ZERO, &a, Vec2::new(15.0, 0.0), &b));
     }
 
-    // --- AABB vs Cercle ---
+    // --- AABB vs circle ---
     #[test]
     fn test_aabb_vs_circle_overlap() {
         let a = aabb_collider(10.0, 10.0);
@@ -386,7 +385,7 @@ mod tests {
         assert!(!collides(Vec2::ZERO, &a, Vec2::new(12.0, 0.0), &b));
     }
 
-    // --- Cercle vs Cercle ---
+    // --- Circle vs circle ---
     #[test]
     fn test_circle_vs_circle_overlap() {
         let a = circle_collider(5.0);
@@ -401,7 +400,7 @@ mod tests {
         assert!(!collides(Vec2::ZERO, &a, Vec2::new(12.0, 0.0), &b));
     }
 
-    // --- Inactif ---
+    // --- Disabled ---
     #[test]
     fn test_collider_inactive() {
         let mut a = aabb_collider(10.0, 10.0);
@@ -410,11 +409,11 @@ mod tests {
         assert!(!collides(Vec2::ZERO, &a, Vec2::ZERO, &b));
     }
 
-    // --- Contact : normale ---
+    // --- Contact: normal ---
     #[test]
     fn test_contact_normal_points_from_b_to_a() {
-        // A à gauche, B à droite → normale doit pointer vers la gauche (-X)
-        // puisque la normale va de B vers A.
+        // A on the left, B on the right → the normal points left (-X),
+        // since it goes from B to A.
         let a = aabb_collider(10.0, 10.0);
         let b = aabb_collider(10.0, 10.0);
         let c = collide_contact(Vec2::ZERO, &a, Vec2::new(3.0, 0.0), &b).unwrap();
@@ -463,7 +462,7 @@ mod tests {
     // --- Swept circle vs AABB ---
     #[test]
     fn test_swept_no_collision() {
-        // Balle qui part vers le haut, AABB en bas.
+        // A ball moving up, the AABB below it.
         let c = swept_circle_vs_aabb(
             Vec2::new(0.0, -100.0),
             Vec2::new(0.0, -100.0),
@@ -476,7 +475,7 @@ mod tests {
 
     #[test]
     fn test_swept_head_on_from_above() {
-        // Balle au-dessus, vélocité vers le bas.
+        // A ball above, moving down.
         let c = swept_circle_vs_aabb(
             Vec2::new(0.0, -30.0),
             Vec2::new(0.0, 100.0),
@@ -493,7 +492,7 @@ mod tests {
 
     #[test]
     fn test_swept_high_speed_no_tunnel() {
-        // Balle très rapide qui traverserait une AABB mince en physique discrète.
+        // A ball fast enough to tunnel through a thin AABB with discrete steps.
         let c = swept_circle_vs_aabb(
             Vec2::new(0.0, -500.0),
             Vec2::new(0.0, 2000.0),
@@ -518,7 +517,7 @@ mod tests {
             1.0,
         )
         .expect("should collide");
-        // Normale doit pointer globalement vers le haut.
+        // The normal points roughly up.
         assert!(c.normal.y < 0.0);
     }
 }

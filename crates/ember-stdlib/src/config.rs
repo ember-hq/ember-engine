@@ -1,17 +1,16 @@
-// ember_stdlib/src/config.rs
-//! Configuration par variables d'environnement.
+//! Configuration from environment variables.
 //!
-//! Fournit des helpers pour lire un `.env` et parser des valeurs typées.
-//! Chaque jeu appelle `load_dotenv_from` une fois, puis lit ses valeurs
-//! avec `env_f32`, `env_i32`, `env_u32`, `env_color`.
+//! Helpers to read a `.env` file and parse typed values. A game calls
+//! `load_dotenv_from` once, then reads its values with `env_f32`,
+//! `env_i32`, `env_u32`, `env_color`.
 
 use ember_core::Color;
 use std::path::Path;
 use std::sync::OnceLock;
 
-/// Charge un fichier `.env` situé dans `manifest_dir`.
+/// Loads the `.env` file in `manifest_dir`.
 ///
-/// À appeler depuis le `config.rs` de chaque jeu, avec :
+/// Call it from the game's `config.rs`:
 /// ```ignore
 /// let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
 /// ember_stdlib::config::load_dotenv_from(&manifest_dir, "Snake");
@@ -20,16 +19,13 @@ pub fn load_dotenv_from(manifest_dir: &Path, game_name: &str) {
     let env_path = manifest_dir.join(".env");
     if env_path.exists() {
         dotenvy::from_path(&env_path).ok();
-        println!("✅ Fichier .env chargé pour {}", game_name);
+        println!(".env loaded for {}", game_name);
     } else {
-        println!(
-            "⚠️  Aucun .env trouvé pour {}, valeurs par défaut",
-            game_name
-        );
+        println!("no .env found for {}, using defaults", game_name);
     }
 }
 
-/// Lit une variable d'environnement `f32`, ou retourne la valeur par défaut.
+/// Reads an `f32` environment variable, or returns `default`.
 pub fn env_f32(key: &str, default: f32) -> f32 {
     std::env::var(key)
         .ok()
@@ -37,7 +33,7 @@ pub fn env_f32(key: &str, default: f32) -> f32 {
         .unwrap_or(default)
 }
 
-/// Lit une variable d'environnement `i32`, ou retourne la valeur par défaut.
+/// Reads an `i32` environment variable, or returns `default`.
 pub fn env_i32(key: &str, default: i32) -> i32 {
     std::env::var(key)
         .ok()
@@ -45,7 +41,7 @@ pub fn env_i32(key: &str, default: i32) -> i32 {
         .unwrap_or(default)
 }
 
-/// Lit une variable d'environnement `u32`, ou retourne la valeur par défaut.
+/// Reads a `u32` environment variable, or returns `default`.
 pub fn env_u32(key: &str, default: u32) -> u32 {
     std::env::var(key)
         .ok()
@@ -53,7 +49,7 @@ pub fn env_u32(key: &str, default: u32) -> u32 {
         .unwrap_or(default)
 }
 
-/// Lit une couleur RGBA depuis 4 variables d'environnement.
+/// Reads an RGBA colour from 4 environment variables.
 pub fn env_color(prefix: &str, default: Color) -> Color {
     let r = env_f32(&format!("{}_R", prefix), default.r);
     let g = env_f32(&format!("{}_G", prefix), default.g);
@@ -62,22 +58,22 @@ pub fn env_color(prefix: &str, default: Color) -> Color {
     Color::new(r, g, b, a)
 }
 
-/// Charge le `.env` du crate appelant **une seule fois par processus**.
+/// Loads the calling crate's `.env` **once per process**.
 ///
-/// Encapsule le pattern `OnceLock` + `load_dotenv_from` répété dans les
-/// 7 jeux. `manifest_dir` doit venir de `env!("CARGO_MANIFEST_DIR")` **du
-/// crate appelant** (pas de la stdlib), sinon le `.env` cherché serait
-/// celui de `ember-stdlib`.
+/// Wraps the `OnceLock` + `load_dotenv_from` pattern games repeated.
+/// `manifest_dir` must come from `env!("CARGO_MANIFEST_DIR")` **in the
+/// calling crate** (not this one), or the `.env` looked for would be
+/// `ember-stdlib`'s.
 ///
-/// Exemple d'usage dans `games/pong/src/config.rs` :
+/// In a game's `config.rs`:
 /// ```ignore
 /// let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
 /// ember_stdlib::config::load_dotenv_once(&manifest_dir, "Pong");
 /// ```
 pub fn load_dotenv_once(manifest_dir: &Path, game_name: &str) {
-    // Un seul OnceLock global : chaque binaire de jeu n'a qu'un `.env`.
-    // Si un jour un binaire charge plusieurs jeux, on passera à un
-    // `HashMap<String, ()>` ou un `OnceLock` par jeu.
+    // One global OnceLock: each game binary has a single `.env`. A binary
+    // running several games would need a `HashMap<String, ()>` or a
+    // `OnceLock` per game.
     static ENV_LOADED: OnceLock<()> = OnceLock::new();
     ENV_LOADED.get_or_init(|| {
         load_dotenv_from(manifest_dir, game_name);
@@ -118,13 +114,13 @@ mod tests {
 
     #[test]
     fn test_load_dotenv_once_is_idempotent() {
-        // Appeler plusieurs fois ne doit pas paniquer et ne charger qu'une fois.
-        // On utilise un dossier qui n'existe pas → load_dotenv_from imprime
-        // le warning mais ne panique pas.
+        // Calling it twice must not panic, and loads only once. The folder
+        // does not exist, so load_dotenv_from prints a warning and does not
+        // panic.
         let fake = std::path::Path::new("/tmp/ember_test_does_not_exist_12345");
         load_dotenv_once(fake, "Test");
         load_dotenv_once(fake, "Test");
-        // Pas d'assertion : le test vérifie juste qu'on ne panique pas et
-        // que le OnceLock ne bloque pas au 2e appel.
+        // No assertion: the test checks there is no panic and that the
+        // OnceLock does not block the second call.
     }
 }

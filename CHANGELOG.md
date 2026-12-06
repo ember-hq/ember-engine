@@ -4,6 +4,37 @@ All notable changes to the Ember workspace. The design record is the
 vault (`ember-vault/`): the engine spec in `10 Engine Spec v0.1/`, the
 decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
 
+## [Unreleased]
+
+### Engine
+
+- **Games need only `ember`.** The facade re-exports the engine crates
+  by layer (`ember::core`, `scene`, `servers`, `input`, `assets`, `ui`,
+  `stdlib`) and has crate docs with a runnable example. `#[derive(Node)]`
+  outside the engine crates expands to `::ember::__private::…`, so a
+  game's `Cargo.toml` needs no `ember-core` or `ember-scene`.
+- **No panics on poisoned locks or broken invariants** in `ember-assets`
+  and `ember-scene`: locks recover their data, a cached asset without a
+  uid loads again, a hot reload of an unknown key returns `NotFound`,
+  generated uids are built without parsing (discrepancy #12).
+- `IoError` messages and the `.env` loader's messages are in English.
+
+### Games
+
+- **Moon Gate** depends on `ember` and `serde` only (`ember-editor` stays
+  a dev-dependency) and imports everything through `ember::…`.
+
+### Tooling
+
+- Licence `MIT OR Apache-2.0` (`LICENSE-MIT`, `LICENSE-APACHE`), with
+  `license`, `repository`, `description` and `publish = false` on every
+  engine crate, Moon Gate and xtask; the editor's Noto Sans subset ships
+  with its SIL OFL licence (`crates/ember-editor/assets/OFL.txt`).
+- Comments in the engine crates, Moon Gate, xtask and the web build
+  script drop round codes, phases and vault paths, and are in English
+  (`ember-core`, `ember-stdlib` were partly in French). `cargo doc`
+  builds with no warnings.
+
 ## [0.2.0] — 2026-12-06
 
 Plan: `ember-vault/60 Progress/Next Phase Plan — Engine v0.2 & Game 18.md`.

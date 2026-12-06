@@ -88,9 +88,9 @@ impl ClassDbNodes for ClassDB {
                 }
             });
         });
-        let receivers = self
-            .extension_mut::<Receivers>(class)
-            .expect("just inserted");
+        let Some(receivers) = self.extension_mut::<Receivers>(class) else {
+            return; // unreachable: the class was checked above
+        };
         receivers.0.push(Receiver {
             signal: signal.to_string(),
             method: method.to_string(),

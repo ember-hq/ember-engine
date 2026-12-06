@@ -2,6 +2,10 @@
 name = "ember-editor"
 version.workspace = true
 edition.workspace = true
+description = "Ember's scene editor: outline, inspector, tile brush, instances, Play / Stop."
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
 
 [dependencies]
 ember-assets.workspace = true

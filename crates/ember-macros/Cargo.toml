@@ -2,6 +2,10 @@
 name = "ember-macros"
 version.workspace = true
 edition.workspace = true
+description = "Ember's derive macros: #[derive(Node)] with #[export] fields, and #[signal]."
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
 
 [lib]
 proc-macro = true

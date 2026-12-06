@@ -1,25 +1,24 @@
-// crates/ember-core/src/io.rs
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::fs;
 use std::path::Path;
 
-/// Erreur d'I/O fichier (lecture, écriture, (dé)sérialisation RON).
+/// A file I/O error: reading, writing, or RON (de)serialization.
 #[derive(Debug)]
 pub enum IoError {
     Io(std::io::Error),
-    /// Sérialisation RON (écriture).
+    /// RON serialization (writing).
     Serialize(ron::Error),
-    /// Désérialisation RON (lecture). Inclut la position ligne/colonne.
+    /// RON deserialization (reading). Includes the line and column.
     Deserialize(ron::error::SpannedError),
 }
 
 impl std::fmt::Display for IoError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            IoError::Io(e) => write!(f, "erreur I/O : {e}"),
-            IoError::Serialize(e) => write!(f, "erreur de sérialisation RON : {e}"),
-            IoError::Deserialize(e) => write!(f, "erreur de désérialisation RON : {e}"),
+            IoError::Io(e) => write!(f, "I/O error: {e}"),
+            IoError::Serialize(e) => write!(f, "RON serialization error: {e}"),
+            IoError::Deserialize(e) => write!(f, "RON deserialization error: {e}"),
         }
     }
 }

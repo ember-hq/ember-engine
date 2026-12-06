@@ -1,14 +1,13 @@
-// crates/ember-core/src/math/aabb.rs
-//! Axis-Aligned Bounding Box (boîte alignée sur les axes).
+//! Axis-aligned bounding box.
 
 use glam::Vec2;
 
-/// Une boîte alignée sur les axes, définie par ses coins `min` et `max`.
+/// An axis-aligned box, from its `min` and `max` corners.
 ///
-/// Convention :
+/// Convention:
 /// - `min.x <= max.x`
 /// - `min.y <= max.y`
-/// - En écran (Y vers le bas), `min.y` est le **haut** et `max.y` le **bas**.
+/// - On screen (Y down), `min.y` is the **top** and `max.y` the **bottom**.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Aabb {
     pub min: Vec2,
@@ -16,8 +15,8 @@ pub struct Aabb {
 }
 
 impl Aabb {
-    /// Crée une AABB à partir de deux coins. Les coins sont normalisés
-    /// (min/max sont réordonnés si nécessaire).
+    /// An AABB from two corners, in any order: they are normalized
+    /// (min and max swapped where needed).
     pub fn from_corners(a: Vec2, b: Vec2) -> Self {
         Self {
             min: Vec2::new(a.x.min(b.x), a.y.min(b.y)),
@@ -25,7 +24,7 @@ impl Aabb {
         }
     }
 
-    /// Crée une AABB à partir du centre et de la demi-taille.
+    /// An AABB from its centre and half size.
     pub fn from_center_half(center: Vec2, half: Vec2) -> Self {
         Self {
             min: center - half,
@@ -33,7 +32,7 @@ impl Aabb {
         }
     }
 
-    /// Crée une AABB à partir du coin top-left et de la taille.
+    /// An AABB from its top-left corner and size.
     pub fn from_top_left_size(top_left: Vec2, size: Vec2) -> Self {
         Self {
             min: top_left,
@@ -41,37 +40,37 @@ impl Aabb {
         }
     }
 
-    /// Centre de l'AABB.
+    /// The centre.
     pub fn center(&self) -> Vec2 {
         (self.min + self.max) / 2.0
     }
 
-    /// Taille (largeur, hauteur).
+    /// The size (width, height).
     pub fn size(&self) -> Vec2 {
         self.max - self.min
     }
 
-    /// Demi-taille.
+    /// Half the size.
     pub fn half_size(&self) -> Vec2 {
         self.size() / 2.0
     }
 
-    /// Largeur.
+    /// The width.
     pub fn width(&self) -> f32 {
         self.max.x - self.min.x
     }
 
-    /// Hauteur.
+    /// The height.
     pub fn height(&self) -> f32 {
         self.max.y - self.min.y
     }
 
-    /// Vrai si le point est strictement à l'intérieur (bords exclus).
+    /// True if the point is strictly inside (edges excluded).
     pub fn contains_strict(&self, point: Vec2) -> bool {
         point.x > self.min.x && point.x < self.max.x && point.y > self.min.y && point.y < self.max.y
     }
 
-    /// Vrai si le point est à l'intérieur ou sur les bords.
+    /// True if the point is inside or on an edge.
     pub fn contains(&self, point: Vec2) -> bool {
         point.x >= self.min.x
             && point.x <= self.max.x
@@ -79,7 +78,7 @@ impl Aabb {
             && point.y <= self.max.y
     }
 
-    /// Vrai si deux AABB se chevauchent (bords inclusifs).
+    /// True if the two AABBs overlap (touching edges count).
     pub fn overlaps(&self, other: &Aabb) -> bool {
         self.min.x <= other.max.x
             && self.max.x >= other.min.x
@@ -87,7 +86,7 @@ impl Aabb {
             && self.max.y >= other.min.y
     }
 
-    /// Vrai si deux AABB se chevauchent strictement (bords exclusifs).
+    /// True if the two AABBs overlap strictly (touching edges do not count).
     pub fn overlaps_strict(&self, other: &Aabb) -> bool {
         self.min.x < other.max.x
             && self.max.x > other.min.x
@@ -95,18 +94,17 @@ impl Aabb {
             && self.max.y > other.min.y
     }
 
-    /// Profondeur de pénétration si les deux AABB se chevauchent
-    /// **strictement**.
+    /// The penetration depth when the two AABBs overlap
+    /// **strictly**.
     ///
-    /// ⚠️ Différence avec [`overlaps`](Self::overlaps) : `overlaps` est
-    /// inclusif (bords qui se touchent = vrai), `penetration` est strict
-    /// (bords qui se touchent = `None`). C'est volontaire : une pénétration
-    /// de profondeur 0 n'a pas de sens pour la résolution.
+    /// Unlike [`overlaps`](Self::overlaps), which counts touching edges,
+    /// `penetration` is strict: touching edges give `None`. On purpose: a
+    /// penetration of depth 0 means nothing to resolve.
     ///
-    /// Retourne `(axis, depth)` où :
-    /// - `axis` est un vecteur unitaire orienté **de `other` vers `self`**
-    ///   (pour pousser `self` hors de `other`, faire `self.pos += axis * depth`)
-    /// - `depth` est la profondeur sur cet axe (toujours > 0)
+    /// Returns `(axis, depth)`, where:
+    /// - `axis` is a unit vector pointing **from `other` to `self`**
+    ///   (to push `self` out of `other`: `self.pos += axis * depth`)
+    /// - `depth` is the depth along that axis (always > 0)
     pub fn penetration(&self, other: &Aabb) -> Option<(Vec2, f32)> {
         let delta = self.center() - other.center();
         let dx = delta.x.abs();
@@ -129,13 +127,13 @@ impl Aabb {
         }
     }
 
-    /// Distance minimale d'un point à l'AABB (0 si le point est dedans).
+    /// The shortest distance from a point to the AABB (0 inside it).
     pub fn distance_to_point(&self, point: Vec2) -> f32 {
         let closest = self.closest_point(point);
         (point - closest).length()
     }
 
-    /// Point le plus proche de l'AABB (sur les bords ou dedans).
+    /// The point of the AABB closest to `p` (on an edge, or `p` inside).
     pub fn closest_point(&self, point: Vec2) -> Vec2 {
         Vec2::new(
             point.x.clamp(self.min.x, self.max.x),
@@ -207,10 +205,7 @@ mod tests {
     fn test_overlaps_touching_borders_is_true() {
         let a = Aabb::from_top_left_size(Vec2::ZERO, Vec2::new(10.0, 10.0));
         let b = Aabb::from_top_left_size(Vec2::new(10.0, 0.0), Vec2::new(10.0, 10.0));
-        assert!(
-            a.overlaps(&b),
-            "les bords qui se touchent comptent comme overlap"
-        );
+        assert!(a.overlaps(&b), "touching edges count as an overlap");
     }
 
     #[test]
@@ -225,7 +220,7 @@ mod tests {
         let a = Aabb::from_top_left_size(Vec2::ZERO, Vec2::new(10.0, 10.0));
         let b = Aabb::from_top_left_size(Vec2::new(8.0, 0.0), Vec2::new(10.0, 10.0));
         let (axis, depth) = a.penetration(&b).expect("should overlap");
-        // a est à gauche de b → pousser a vers la gauche
+        // a is left of b → push a to the left
         assert_eq!(axis, Vec2::new(-1.0, 0.0));
         assert!((depth - 2.0).abs() < 1e-5);
     }
@@ -242,7 +237,7 @@ mod tests {
 
     #[test]
     fn test_penetration_none_on_touching_borders() {
-        // Cohérent avec la doc : bords touchés → pas de pénétration.
+        // As documented: touching edges → no penetration.
         let a = Aabb::from_top_left_size(Vec2::ZERO, Vec2::new(10.0, 10.0));
         let b = Aabb::from_top_left_size(Vec2::new(10.0, 0.0), Vec2::new(10.0, 10.0));
         assert!(a.overlaps(&b)); // inclusif
@@ -265,9 +260,9 @@ mod tests {
     #[test]
     fn test_closest_point_outside() {
         let a = Aabb::from_top_left_size(Vec2::ZERO, Vec2::new(10.0, 10.0));
-        // À droite
+        // To the right
         assert_eq!(a.closest_point(Vec2::new(20.0, 5.0)), Vec2::new(10.0, 5.0));
-        // En haut à gauche
+        // Top left
         assert_eq!(a.closest_point(Vec2::new(-5.0, -5.0)), Vec2::ZERO);
     }
 

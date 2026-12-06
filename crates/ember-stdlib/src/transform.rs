@@ -1,7 +1,7 @@
 use ember_core::math::Aabb;
 use glam::Vec2;
 
-/// Un transformé 2D : position, rotation (en radians), échelle.
+/// A 2D transform: position, rotation (radians), scale.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Transform {
     pub position: Vec2,
@@ -10,7 +10,7 @@ pub struct Transform {
 }
 
 impl Transform {
-    /// Crée un nouveau transformé.
+    /// A new transform.
     pub fn new(position: Vec2, rotation: f32, scale: Vec2) -> Self {
         Self {
             position,
@@ -19,7 +19,7 @@ impl Transform {
         }
     }
 
-    /// Transformé identité (position (0,0), rotation 0, échelle (1,1)).
+    /// The identity: position (0, 0), rotation 0, scale (1, 1).
     pub fn identity() -> Self {
         Self {
             position: Vec2::ZERO,
@@ -28,35 +28,35 @@ impl Transform {
         }
     }
 
-    /// Déplace la position.
+    /// Moves the position.
     pub fn translate(&mut self, delta: Vec2) {
         self.position += delta;
     }
 
-    /// Ajoute un angle à la rotation.
+    /// Adds an angle to the rotation.
     pub fn rotate(&mut self, angle: f32) {
         self.rotation += angle;
     }
 
-    /// Remplace l'échelle.
+    /// Replaces the scale.
     pub fn set_scale(&mut self, scale: Vec2) {
         self.scale = scale;
     }
 
-    /// Centre de la transform : `position + scale / 2.0`.
+    /// The centre: `position + scale / 2.0`.
     ///
-    /// Convention top-left (sauf Bullet Hell qui utilise position = centre,
-    /// auquel cas cette méthode n'est pas utilisée).
+    /// Assumes the top-left convention (a game that keeps `position` as the
+    /// centre does not use this method).
     pub fn center(&self) -> Vec2 {
         self.position + self.scale / 2.0
     }
 
-    /// AABB en coordonnées monde, en supposant la convention top-left
+    /// The AABB in world coordinates, assuming the top-left convention
     /// (`min = position`, `max = position + scale`).
     ///
-    /// Le moteur utilise deux conventions selon les jeux :
-    /// - top-left : Pong, Breakout, ember-wars (cas par défaut)
-    /// - center    : Bullet Hell (position = centre, ne pas utiliser `aabb()`)
+    /// Games use one of two conventions:
+    /// - top-left: `position` is the top-left corner (the default)
+    /// - centre: `position` is the centre (do not use `aabb()`)
     pub fn aabb(&self) -> Aabb {
         Aabb::from_top_left_size(self.position, self.scale)
     }

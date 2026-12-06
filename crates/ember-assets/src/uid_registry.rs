@@ -70,8 +70,7 @@ impl UidRegistry {
             .replace(char::is_whitespace, "_");
         let mut h = content_hash;
         let uid = loop {
-            let candidate = Uid::parse(&format!("uid://{stem}_{:05x}", h & 0xf_ffff))
-                .expect("generated uid is valid");
+            let candidate = Uid::generated(&stem, h);
             if !self.by_uid.contains_key(&candidate) {
                 break candidate;
             }

@@ -1,17 +1,16 @@
-// crates/ember-core/src/app/state.rs
-//! États de jeu.
+//! Game states.
 
-/// État global d'un jeu.
+/// The overall state of a game.
 ///
-/// Tous les jeux Ember partagent ce squelette :
-/// - `Start` : écran titre, en attente d'un input pour commencer.
-/// - `Playing` : le jeu tourne.
-/// - `LevelCleared` : transition entre niveaux (optionnel).
-/// - `GameOver` : le joueur a perdu.
-/// - `Win` : le joueur a gagné.
+/// A shared skeleton for simple games:
+/// - `Start`: the title screen, waiting for input to begin.
+/// - `Playing`: the game is running.
+/// - `LevelCleared`: between two levels (optional).
+/// - `GameOver`: the player lost.
+/// - `Win`: the player won.
 ///
-/// **Convention** : les jeux qui n'utilisent pas `LevelCleared` ne
-/// l'assignent jamais. Pas de coût, juste une variante disponible.
+/// **Convention**: a game without levels never sets `LevelCleared`;
+/// it costs nothing, it is just there.
 #[derive(PartialEq, Eq, Debug, Clone, Copy, Hash)]
 pub enum GameState {
     Start,
@@ -22,17 +21,17 @@ pub enum GameState {
 }
 
 impl GameState {
-    /// Vrai si le jeu est dans un état "actif" (Playing ou LevelCleared).
+    /// True while the game is active (`Playing` or `LevelCleared`).
     pub fn is_active(self) -> bool {
         matches!(self, GameState::Playing | GameState::LevelCleared)
     }
 
-    /// Vrai si c'est un état terminal (GameOver ou Win).
+    /// True once the game is over (`GameOver` or `Win`).
     pub fn is_terminal(self) -> bool {
         matches!(self, GameState::GameOver | GameState::Win)
     }
 
-    /// Vrai si c'est l'écran titre.
+    /// True on the title screen.
     pub fn is_start(self) -> bool {
         self == GameState::Start
     }

@@ -2,6 +2,10 @@
 name = "ember"
 version.workspace = true
 edition.workspace = true
+description = "Ember, a 2D game engine in Rust: the facade crate a game depends on."
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
 
 [dependencies]
 ember-core.workspace = true
