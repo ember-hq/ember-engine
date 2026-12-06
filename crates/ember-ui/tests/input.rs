@@ -1,5 +1,4 @@
-//! Input routing, focus and signals through a real `UiRoot` (Phase 5.3,
-//! ADR-036).
+//! Input routing, focus and signals through a real `UiRoot` (ADR-036).
 
 mod common;
 use common::*;
@@ -357,7 +356,7 @@ fn hover_enter_leave_and_wheel_reach_every_control_under_the_pointer() {
     assert_eq!(
         ui.get::<Recorder>(front).log,
         ["enter", "down Left", "wheel -1", "leave", "up Left"],
-        "v0.1 does not consume events (spec §9.1)"
+        "v0.1 does not consume events"
     );
 }
 

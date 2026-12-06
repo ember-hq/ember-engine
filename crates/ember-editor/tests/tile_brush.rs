@@ -1,4 +1,4 @@
-//! V3.1 / ADR-055: the tile brush on `Document`. A stroke paints cells
+//! ADR-055: the tile brush on `Document`. A stroke paints cells
 //! of a `TileMap` and becomes one undoable `SetProperty` on its `rows`;
 //! the map's tile set is read from the scene's folder or one above it.
 

@@ -1,12 +1,10 @@
 //! The `MainLoop` trait and the backend-agnostic frame driver.
-//! See `14-main-loop.md`.
 //!
 //! - [`MainLoop`] is the contract a game (or `ember_scene::SceneLoop`)
 //!   implements.
-//! - [`FrameStepper`] is the one implementation of the frame algorithm
-//!   (`14-main-loop.md §3–4`): clamp `dt`, run fixed-step
-//!   `physics_process` 0..N times, then `process`, then `draw`. Backend
-//!   runners (`ember::run`) call it once per displayed frame.
+//! - [`FrameStepper`] is the one implementation of the frame algorithm:
+//!   clamp `dt`, run fixed-step `physics_process` 0..N times, then
+//!   `process`, then `draw`. Backend runners (`ember::run`) call it once per displayed frame.
 //! - [`run_headless`] drives a whole game lifecycle from a list of frame
 //!   times, with no window. Used by tests and tools.
 

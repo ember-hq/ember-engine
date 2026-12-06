@@ -1,4 +1,4 @@
-//! The editor window: a node tree like any game (M4.3a panel split).
+//! The editor window: a node tree like any game, split into panels.
 //!
 //! ```text
 //! EditorApp                 root: owns the Document, draws the preview

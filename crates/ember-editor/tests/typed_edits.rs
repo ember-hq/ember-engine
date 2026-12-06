@@ -1,4 +1,4 @@
-//! M4.3a, headless `Document`: enum hints (ADR-049), one-part edits of
+//! Headless `Document`: enum hints (ADR-049), one-part edits of
 //! `Vec2` / `Color`, and outline moves (`shift`), each one undoable
 //! command.
 

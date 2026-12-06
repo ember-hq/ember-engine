@@ -3,7 +3,7 @@
 
 /// A coarse error from a server subsystem.
 ///
-/// Per `02-principles.md §5.1`, L2 servers return `Result<_, ServerError>`.
+/// L2 servers return `Result<_, ServerError>`.
 /// Backends implement `From<TheirError>` and choose the variant that
 /// best describes the failure.
 #[non_exhaustive]

@@ -2,7 +2,7 @@
 //!
 //! ## Naming
 //!
-//! Per `02-principles.md §3.2`:
+//! The method names follow one rule:
 //! - `draw_*` — immediate; resets at `end_frame`.
 //! - `set_*` — persistent state (camera, z, clear color, default font).
 //! - `create_*` / `destroy_*` — resource lifecycle.
@@ -10,9 +10,8 @@
 //!
 //! ## Method set
 //!
-//! The list in `12-servers.md §4.1` is the floor. Three methods were
-//! added when reviewing the games (see `50-design-decisions.md` when
-//! Phase 6+ lands):
+//! Beyond the basic shapes, text and textures, three methods came from
+//! porting the games:
 //! - `draw_triangle` — Pagoda's `CircleButton` tessellates manually to
 //!   avoid the fill/border mismatch in macroquad's built-in circle draw.
 //! - `draw_circle_outline` — shockwave rings, arc-style UI decorations.

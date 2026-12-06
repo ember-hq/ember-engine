@@ -1,4 +1,4 @@
-//! `Button`: a clickable text label (spec §5.2). Emits
+//! `Button`: a clickable text label. Emits
 //! [`ButtonClicked`](crate::ButtonClicked) through `UiRoot` (ADR-036).
 
 use crate::{Alignment, ButtonClicked, Control, ControlBase, Measure, UiDrawContext};

@@ -1,4 +1,4 @@
-//! `VBox` / `HBox`: stack children along one axis (spec §4.3).
+//! `VBox` / `HBox`: stack children along one axis.
 
 use crate::{ChildLayout, Control, ControlBase, Margins, UiDrawContext};
 use ember_core::math::Rect;

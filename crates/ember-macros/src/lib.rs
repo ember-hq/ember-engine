@@ -29,7 +29,7 @@ mod node;
 /// - `#[class_name = "..."]` on the struct
 /// - A field `name: String` in the struct
 ///
-/// See `10-nodes-and-scenes.md §4` and ADR-019.
+/// See ADR-019.
 #[proc_macro_derive(Node, attributes(class_name, export))]
 pub fn derive_node(input: TokenStream) -> TokenStream {
     let input = syn::parse_macro_input!(input as syn::DeriveInput);

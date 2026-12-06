@@ -1,5 +1,4 @@
-//! `ScrollContainer` and `TextInput` in a real `UiRoot` (Phase 5.4,
-//! ADR-035).
+//! `ScrollContainer` and `TextInput` in a real `UiRoot` (ADR-035).
 
 mod common;
 use common::*;

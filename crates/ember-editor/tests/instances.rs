@@ -1,4 +1,4 @@
-//! V3.3 / ADR-060: instances in a `Document`. A scene opened with an
+//! ADR-060: instances in a `Document`. A scene opened with an
 //! `AssetServer` keeps its `instance:` entries on save (only overrides
 //! written, nested nodes not inline), what is inside an instance is
 //! locked, `add_instance` places one with undo / redo, and a cycle of

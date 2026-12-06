@@ -108,7 +108,7 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
         self
     }
 
-    /// Swap the action map at runtime (rebinding, spec 15 §11 Q3), or
+    /// Swap the action map at runtime (rebinding), or
     /// drop it with `None`. Held actions start over: one held across
     /// the swap reads as pressed again on the next frame.
     pub fn set_action_map(&mut self, map: Option<ActionMap>) {

@@ -1,4 +1,4 @@
-//! Phase 6 exit criteria on the model (roadmap §9.2): open
+//! The editor model end to end: open
 //! `player.escene`, inspect `Sprite`, edit `size`, see it drawn, save.
 
 use ember_core::Variant;

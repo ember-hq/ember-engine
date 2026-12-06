@@ -92,7 +92,7 @@ impl ClassDB {
     }
 
     /// The class's extension of type `E`, for adding to it after
-    /// registration (e.g. scene-connection receivers, spec 30 §8).
+    /// registration (e.g. scene-connection receivers).
     pub fn extension_mut<E: Any + Send + Sync>(&mut self, class_name: &str) -> Option<&mut E> {
         self.classes
             .get_mut(class_name)?

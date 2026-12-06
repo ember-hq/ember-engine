@@ -1,4 +1,4 @@
-//! Cross-platform key/value storage for saves (v0.2 V2.4, ADR-058).
+//! Cross-platform key/value storage for saves (ADR-058).
 //!
 //! One API, two backends:
 //!

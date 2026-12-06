@@ -1,4 +1,4 @@
-//! Input routing for one `UiRoot` (spec §9, ADR-036).
+//! Input routing for one `UiRoot` (ADR-036).
 
 use crate::{ControlRegistry, FocusChanged, FocusManager, control::PendingSignal};
 use ember_core::math::Rect;
@@ -75,7 +75,7 @@ pub struct Routed {
 /// and not a control below one that [blocks it](crate::ControlBase::blocks_pointer).
 ///
 /// v0.1 does not consume events: every control under the pointer gets
-/// them (spec §9.2).
+/// them.
 pub fn route(
     tree: &mut NodeTree,
     registry: &ControlRegistry,

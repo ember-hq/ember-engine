@@ -1,4 +1,4 @@
-//! Phase 5.1: anchors, containers' arrange hook, theme hand-down, the
+//! Anchors, containers' arrange hook, theme hand-down, the
 //! control registry and `control_node!` drawing (ADR-034).
 
 mod common;

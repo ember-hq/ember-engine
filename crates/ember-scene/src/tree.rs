@@ -2,7 +2,7 @@
 //!
 //! Structural changes made through `NodeContext` (`spawn`, `despawn`)
 //! are queued and applied by `flush`, so a pass never iterates a tree
-//! that changes under it. See `21-ember-scene.md §5`.
+//! that changes under it.
 
 use crate::scene_change::{SceneChange, SceneLibrary};
 use crate::signal::{ScopedConnection, SignalTable};

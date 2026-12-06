@@ -1,4 +1,4 @@
-//! `UiRoot`: the node every UI subtree hangs from (spec §8).
+//! `UiRoot`: the node every UI subtree hangs from.
 
 use crate::layout::layout_children;
 use crate::route::route;
@@ -10,10 +10,9 @@ use std::sync::Arc;
 
 /// Owns the theme, the control registry and the focus. Each `process`:
 ///
-/// 1. lays out its whole subtree inside the viewport (one pass, spec §4.1)
+/// 1. lays out its whole subtree inside the viewport (one pass)
 ///    and hands the theme to every control;
-/// 2. routes the frame's input to its controls and moves focus (spec §6,
-///    §9);
+/// 2. routes the frame's input to its controls and moves focus;
 /// 3. emits the signals controls queued, such as
 ///    [`ButtonClicked`](crate::ButtonClicked) (ADR-036).
 ///

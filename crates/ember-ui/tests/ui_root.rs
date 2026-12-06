@@ -1,5 +1,5 @@
 //! `UiRoot` inside a real `NodeTree`: one `process` lays the UI out in
-//! the viewport and hands every control the theme (Phase 5.1).
+//! the viewport and hands every control the theme.
 
 mod common;
 use common::*;

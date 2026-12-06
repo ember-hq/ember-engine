@@ -1,5 +1,5 @@
-//! Scene-declared connections are wired at instantiate time (spec 30 §8,
-//! M4.1): once every node exists, in file order, through receivers
+//! Scene-declared connections are wired at instantiate time (the `.escene`
+//! format): once every node exists, in file order, through receivers
 //! registered with `ClassDbNodes::register_receiver`.
 
 mod common;

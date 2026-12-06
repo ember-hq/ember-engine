@@ -1,5 +1,5 @@
 //! Layer discipline: every ember-* crate may depend only on strictly
-//! lower layers, per `ember-vault/10 Engine Spec v0.1/01-architecture.md §3.2`.
+//! lower layers (the engine's layer table).
 //! Uses package names (hyphenated), matching `cargo metadata`.
 
 use std::process::Command;
@@ -17,9 +17,10 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "ember-render-macroquad",
             "ember-audio-macroquad",
             "ember-macros",
+            "ember-stdlib",
         ],
     ),
-    // L4 tool: everything below it, like the facade (Phase 6).
+    // L4 tool: everything below it, like the facade.
     (
         "ember-editor",
         &[
@@ -56,8 +57,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ),
     ("ember-audio-macroquad", &["ember-servers", "ember-core"]),
     ("ember-servers", &["ember-core"]),
-    ("ember-macros", &[]), // ADR-016 (Phase 4): proc-macro hygiene
-    // ADR-046 (pagoda round): stdlib's engine-typed helpers (`fx`) draw
+    ("ember-macros", &[]), // ADR-016: proc-macro hygiene
+    // ADR-046: stdlib's engine-typed helpers (`fx`) draw
     // through RenderingServer.
     ("ember-stdlib", &["ember-core", "ember-servers"]),
     ("ember-core", &[]),
@@ -105,7 +106,7 @@ pub fn run() -> Result<(), String> {
         Ok(())
     } else {
         Err(format!(
-            "layer violations (see 01-architecture.md §3.2):\n  {}",
+            "layer violations (see xtask/src/check_layers.rs):\n  {}",
             errors.join("\n  ")
         ))
     }

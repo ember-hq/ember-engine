@@ -20,7 +20,7 @@ pub struct ControlBase {
     /// Final rect in screen pixels, set by the parent's layout.
     pub rect: Rect,
     /// Where the control sits in its parent when the parent does not
-    /// arrange its children (spec §4.2).
+    /// arrange its children.
     pub anchors: Anchors,
     /// Pixel offset added to the anchored position.
     pub offset: Vec2,
@@ -237,7 +237,7 @@ pub trait Control: Node {
     /// holds (e.g. `ScrollContainer`'s content height).
     fn children_arranged(&mut self, _rects: &[Rect]) {}
 
-    // --- Input (routed by `UiRoot`, spec §9, ADR-036) ---
+    // --- Input (routed by `UiRoot`, ADR-036) ---
 
     fn focusable(&self) -> bool {
         false
@@ -268,7 +268,7 @@ pub trait Control: Node {
     fn captures_text(&self) -> bool {
         false
     }
-    /// Enter / Space / gamepad South while focused (spec §6.2).
+    /// Enter / Space / gamepad South while focused.
     fn on_activate(&mut self) {}
     fn on_focus(&mut self) {}
     fn on_blur(&mut self) {}

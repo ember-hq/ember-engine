@@ -127,7 +127,7 @@ fn outline_button(e: &Editor, name: &str) -> NodeId {
     panel::<Outline>(&e.tree).unwrap().rows[i].0
 }
 
-/// The text fields of the inspector row showing `key` (M4.3a: a `Vec2`
+/// The text fields of the inspector row showing `key` (a `Vec2`
 /// has two).
 fn row(e: &Editor, key: &str) -> Vec<NodeId> {
     let fields = panel::<Inspector>(&e.tree).unwrap().fields(key);

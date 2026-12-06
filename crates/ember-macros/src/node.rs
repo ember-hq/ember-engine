@@ -5,16 +5,49 @@ use quote::quote;
 use syn::ext::IdentExt;
 use syn::{Data, DeriveInput, Ident, LitStr, Result, Type};
 
+/// The engine crates, which reach `ember-core` and `ember-scene` by
+/// their own names: they sit below the `ember` facade and never depend
+/// on it.
+const ENGINE_CRATES: &[&str] = &[
+    "ember-core",
+    "ember-macros",
+    "ember-servers",
+    "ember-input",
+    "ember-render-macroquad",
+    "ember-audio-macroquad",
+    "ember-scene",
+    "ember-ui",
+    "ember-assets",
+    "ember-editor",
+    "ember-stdlib",
+];
+
+/// Paths to `ember-core` and `ember-scene` for the crate being compiled.
+/// An engine crate names them directly; anything else (a game) goes
+/// through the facade, so it needs only `ember` in its `Cargo.toml`.
+fn crate_paths() -> (TokenStream, TokenStream) {
+    let package = std::env::var("CARGO_PKG_NAME").unwrap_or_default();
+    if ENGINE_CRATES.contains(&package.as_str()) {
+        (quote!(::ember_core), quote!(::ember_scene))
+    } else {
+        (
+            quote!(::ember::__private::ember_core),
+            quote!(::ember::__private::ember_scene),
+        )
+    }
+}
+
 pub fn derive(input: DeriveInput) -> Result<TokenStream> {
+    let (core, scene) = crate_paths();
     let name = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
 
     let class_name = parse_class_name(&input)?;
     verify_struct_has_name_field(&input)?;
-    let properties = property_methods(&exported_fields(&input)?);
+    let properties = property_methods(&exported_fields(&input)?, &core, &scene);
 
     Ok(quote! {
-        impl #impl_generics ::ember_core::Object for #name #ty_generics #where_clause {
+        impl #impl_generics #core::Object for #name #ty_generics #where_clause {
             fn class_name() -> &'static str
             where
                 Self: Sized,
@@ -29,7 +62,7 @@ pub fn derive(input: DeriveInput) -> Result<TokenStream> {
             }
         }
 
-        impl #impl_generics ::ember_scene::NodeName for #name #ty_generics #where_clause {
+        impl #impl_generics #scene::NodeName for #name #ty_generics #where_clause {
             fn name(&self) -> &str {
                 &self.name
             }
@@ -119,7 +152,7 @@ fn exported_fields(input: &DeriveInput) -> Result<Vec<Exported>> {
 
 /// `property_list` / `get_property` / `set_property` for the exported
 /// fields. Nothing when there are none: the `NodeName` defaults apply.
-fn property_methods(fields: &[Exported]) -> TokenStream {
+fn property_methods(fields: &[Exported], core: &TokenStream, scene: &TokenStream) -> TokenStream {
     if fields.is_empty() {
         return TokenStream::new();
     }
@@ -129,13 +162,13 @@ fn property_methods(fields: &[Exported]) -> TokenStream {
     let hinted = fields.iter().filter_map(|f| {
         let values = f.values.as_ref()?;
         let key = f.ident.unraw().to_string();
-        Some(quote! { #key => ::ember_scene::PropertyHint::Enum(&[#(#values),*]), })
+        Some(quote! { #key => #scene::PropertyHint::Enum(&[#(#values),*]), })
     });
     let hint = quote! {
-        fn property_hint(&self, key: &str) -> ::ember_scene::PropertyHint {
+        fn property_hint(&self, key: &str) -> #scene::PropertyHint {
             match key {
                 #(#hinted)*
-                _ => ::ember_scene::PropertyHint::None,
+                _ => #scene::PropertyHint::None,
             }
         }
     };
@@ -144,17 +177,17 @@ fn property_methods(fields: &[Exported]) -> TokenStream {
         fn property_list(&self) -> &'static [&'static str] {
             &[#(#keys),*]
         }
-        fn get_property(&self, key: &str) -> ::std::option::Option<::ember_core::Variant> {
+        fn get_property(&self, key: &str) -> ::std::option::Option<#core::Variant> {
             match key {
                 #(#keys => ::std::option::Option::Some(
-                    ::ember_core::VariantValue::to_variant(&self.#idents)
+                    #core::VariantValue::to_variant(&self.#idents)
                 ),)*
                 _ => ::std::option::Option::None,
             }
         }
-        fn set_property(&mut self, key: &str, value: &::ember_core::Variant) -> bool {
+        fn set_property(&mut self, key: &str, value: &#core::Variant) -> bool {
             match key {
-                #(#keys => match <#types as ::ember_core::VariantValue>::from_variant(value) {
+                #(#keys => match <#types as #core::VariantValue>::from_variant(value) {
                     ::std::option::Option::Some(v) => {
                         self.#idents = v;
                         true

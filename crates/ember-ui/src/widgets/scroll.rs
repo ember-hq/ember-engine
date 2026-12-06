@@ -1,4 +1,4 @@
-//! `ScrollContainer`: a vertically scrolling viewport (spec §5.4).
+//! `ScrollContainer`: a vertically scrolling viewport.
 
 use crate::{ChildLayout, Control, ControlBase, UiDrawContext};
 use ember_core::math::Rect;

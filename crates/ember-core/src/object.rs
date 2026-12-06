@@ -4,7 +4,7 @@
 //! in a scene supports: a class name for serialization, and `Any`
 //! downcasting for engine internals that need to reach concrete types.
 //!
-//! See `10-nodes-and-scenes.md §2.7` and ADR-019 for the derive's role.
+//! See ADR-019 for the derive's role.
 
 use std::any::Any;
 

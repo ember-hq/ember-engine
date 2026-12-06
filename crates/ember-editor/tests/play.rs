@@ -1,4 +1,4 @@
-//! V3.2 / ADR-056, headless: Play runs the scene in a tree of its own
+//! ADR-056, headless: Play runs the scene in a tree of its own
 //! and Stop drops it. The document (its file form, dirty flag, undo
 //! stack, selection) is the same after Stop as before Play; editing is
 //! off while playing; the game's `quit` and a failed scene change stop

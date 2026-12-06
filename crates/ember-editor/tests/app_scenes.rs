@@ -1,4 +1,4 @@
-//! V3.3 / ADR-060 in the editor window, headless: the scene picker (the
+//! ADR-060 in the editor window, headless: the scene picker (the
 //! left dock's Scenes tab, opened by the toolbar's Open, File > Open
 //! Scene… or Ctrl+O) lists the game's scenes, opens one (asking first
 //! when the document is dirty), and places one as an instance with a

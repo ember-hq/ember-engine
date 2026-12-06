@@ -1,4 +1,4 @@
-//! M4.1 lossless documents: a `Document` saves back what it opened,
+//! Lossless documents: a `Document` saves back what it opened,
 //! ext resources, connections and unknown properties included.
 
 use ember_editor::Document;

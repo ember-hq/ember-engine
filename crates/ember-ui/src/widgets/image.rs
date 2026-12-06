@@ -1,4 +1,4 @@
-//! `Image`: a texture drawn in the control's rect (spec §5.5).
+//! `Image`: a texture drawn in the control's rect.
 
 use crate::{Control, ControlBase, Measure, UiDrawContext};
 use ember_core::Color;

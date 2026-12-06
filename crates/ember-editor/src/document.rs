@@ -219,7 +219,7 @@ fn valid_name(name: &str) -> bool {
 /// An opened scene: the nodes live in their own [`NodeTree`], built by
 /// `PackedScene::instantiate_tracked` and saved with
 /// `PackedScene::resave`, so ext resources, connections and properties
-/// the nodes do not know come back on save (M4.1).
+/// the nodes do not know come back on save.
 pub struct Document {
     classes: Arc<ClassDB>,
     /// Where `instance:` paths resolve (ADR-060); `None` for a scene

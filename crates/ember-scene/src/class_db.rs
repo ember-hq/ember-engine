@@ -30,8 +30,8 @@ pub trait ClassDbNodes {
     /// class was registered as a plain `Object`.
     fn instantiate_node(&self, class_name: &str) -> Option<Box<dyn Node>>;
     /// Let a scene connection `(signal: <signal>, to: <an N>, method:
-    /// <method>)` call `f` on the target with each `T` emitted (spec 30
-    /// §8). `N` must be registered first.
+    /// <method>)` call `f` on the target with each `T` emitted.
+    /// `N` must be registered first.
     fn register_receiver<N: Node, T: Signal>(
         &mut self,
         signal: &str,
