@@ -149,8 +149,11 @@ impl ActionMap {
     }
 
     pub fn to_ron(&self) -> String {
-        ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())
-            .expect("an action map always serializes")
+        ron::ser::to_string_pretty(
+            self,
+            ron::ser::PrettyConfig::default().new_line("\n".into()),
+        )
+        .expect("an action map always serializes")
     }
 
     /// The same checks as [`from_ron`](Self::from_ron), for a map built
