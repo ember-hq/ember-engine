@@ -4,7 +4,11 @@ All notable changes to the Ember workspace. The design record is the
 vault (`ember-vault/`): the engine spec in `10 Engine Spec v0.1/`, the
 decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
 
-## [Unreleased]
+## [0.2.1] — 2026-12-06
+
+The first version exported as the public starter kit
+(`ember-hq/ember-starter-kit`): plan in
+`ember-vault/60 Progress/Next Phase Plan — Public Starter Kit.md`.
 
 ### Engine
 
@@ -49,6 +53,11 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
   their tests cover all their scenes. The MP3 decoder's real-file test
   reads `EMBER_TEST_MP3` (set by `make` to a Jade Garden track) and is
   skipped without it.
+- **The starter kit's public docs** in `kit/overlay/`: README, DESIGN.md,
+  CONTRIBUTING, a fresh changelog, Moon Gate's DESIGN.md, and `docs/`
+  (getting started, the editor, the scene formats, the web build, the
+  decision digest), with a Moon Gate GIF recorded from the web build by
+  `kit/media/record-moon-gate.mjs`.
 
 ## [0.2.0] — 2026-12-06
 
