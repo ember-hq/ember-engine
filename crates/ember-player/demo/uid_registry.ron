@@ -1,5 +1,8 @@
 (
     assets: {
+        "art/flame.png": "uid://flame_7c905",
+        "art/spark.png": "uid://spark_ee9d7",
+        "art/tiles.png": "uid://tiles_2607e",
         "sprites/spark.esprites": "uid://spark_4d4d7",
         "tiles/ember.etileset": "uid://ember_3e6cf",
     },

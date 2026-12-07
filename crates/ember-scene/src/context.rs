@@ -4,6 +4,7 @@
 use crate::scene_change::{SceneChange, SceneLibrary};
 use crate::signal::ScopedConnection;
 use crate::{Node, NodeId, NodeTree, SceneError, Signal};
+use ember_assets::AssetServer;
 use ember_core::math::Rect;
 use ember_input::Input;
 use ember_servers::{AudioServer, Camera2d, PhysicsServer, RenderingServer};
@@ -15,6 +16,9 @@ pub struct Servers<'a> {
     pub audio: &'a mut dyn AudioServer,
     pub physics: &'a mut dyn PhysicsServer,
     pub input: &'a Input,
+    /// What nodes load their textures, fonts and sounds through in
+    /// `ready` (ADR-069). `None` for a game that loads its own.
+    pub assets: Option<&'a AssetServer>,
 }
 
 /// Everything a node may touch during `ready`, `process` and
@@ -28,6 +32,7 @@ pub struct NodeContext<'a> {
     audio: &'a mut dyn AudioServer,
     physics: &'a mut dyn PhysicsServer,
     input: &'a Input,
+    assets: Option<&'a AssetServer>,
     current: NodeId,
     delta: f32,
 }
@@ -45,6 +50,7 @@ impl<'a> NodeContext<'a> {
             audio: &mut *servers.audio,
             physics: &mut *servers.physics,
             input: servers.input,
+            assets: servers.assets,
             current,
             delta,
         }
@@ -103,12 +109,20 @@ impl<'a> NodeContext<'a> {
             .map_or(self.input.mouse_pos, |t| t.position)
     }
 
-    /// [`pointer`](Self::pointer) in world space, through
-    /// [`camera`](Self::camera). A game with a world camera sets it
+    /// [`pointer`](Self::pointer) in world space: through the tree's
+    /// view when a `Camera2D` set one (`NodeTree::view`), else through
+    /// [`camera`](Self::camera). A game with its own world camera sets it
     /// (`ctx.render().set_camera`) before reading this, so hit tests
     /// and drawing agree on the same transform.
     pub fn pointer_world(&self) -> Vec2 {
-        self.camera().screen_to_world(self.pointer())
+        match self.tree.view() {
+            Some(view) => {
+                let canvas = self.viewport();
+                view.camera(Vec2::new(canvas.w, canvas.h))
+                    .screen_to_world(self.pointer())
+            }
+            None => self.camera().screen_to_world(self.pointer()),
+        }
     }
 
     // --- Servers ---
@@ -121,12 +135,29 @@ impl<'a> NodeContext<'a> {
         &mut *self.audio
     }
 
+    /// Stop `sound` when the current node leaves the tree
+    /// (`NodeTree::own_sound`).
+    pub fn own_sound(&mut self, sound: ember_servers::SoundId) {
+        self.tree.own_sound(self.current, sound);
+    }
+
+    /// Untie a sound [`own_sound`](Self::own_sound) tied.
+    pub fn release_sound(&mut self, sound: ember_servers::SoundId) {
+        self.tree.release_sound(self.current, sound);
+    }
+
     pub fn physics(&mut self) -> &mut dyn PhysicsServer {
         &mut *self.physics
     }
 
     pub fn input(&self) -> &Input {
         self.input
+    }
+
+    /// The loop's `AssetServer` (`SceneLoop::with_assets`), if it has
+    /// one. Library nodes load what they name through it in `ready`.
+    pub fn assets(&self) -> Option<&'a AssetServer> {
+        self.assets
     }
 
     // --- Tree ---
@@ -324,6 +355,9 @@ impl<'a> NodeContext<'a> {
 pub struct DrawContext<'a> {
     rendering: &'a mut dyn RenderingServer,
     time: f64,
+    /// The camera before the tree's view was applied, and with it.
+    screen: Option<Camera2d>,
+    world: Option<Camera2d>,
 }
 
 impl<'a> DrawContext<'a> {
@@ -331,6 +365,37 @@ impl<'a> DrawContext<'a> {
         Self {
             rendering,
             time: 0.0,
+            screen: None,
+            world: None,
+        }
+    }
+
+    /// Set by `NodeTree::draw` when a `Camera2D` gave the tree a view.
+    pub(crate) fn set_cameras(&mut self, screen: Camera2d, world: Camera2d) {
+        self.screen = Some(screen);
+        self.world = Some(world);
+    }
+
+    pub(crate) fn clear_cameras(&mut self) {
+        self.screen = None;
+        self.world = None;
+    }
+
+    /// Draw in screen space (the canvas, ignoring a `Camera2D`) until
+    /// [`leave_screen_space`](Self::leave_screen_space): for a HUD under
+    /// a moving camera (`UiRoot` does this). Nothing changes when the
+    /// tree has no view.
+    pub fn enter_screen_space(&mut self) {
+        if let Some(screen) = self.screen {
+            self.rendering.set_camera(screen);
+        }
+    }
+
+    /// Back to the world camera after
+    /// [`enter_screen_space`](Self::enter_screen_space).
+    pub fn leave_screen_space(&mut self) {
+        if let Some(world) = self.world {
+            self.rendering.set_camera(world);
         }
     }
 

@@ -73,6 +73,16 @@ impl Camera2d {
         }
     }
 
+    /// This camera, then `screen`: a world point goes through `self`
+    /// first, and the result through `screen` (ADR-069: a `Camera2D`
+    /// view inside the letterbox of a virtual resolution).
+    pub fn then(self, screen: Self) -> Self {
+        Self {
+            offset: self.offset + screen.offset / self.zoom,
+            zoom: self.zoom * screen.zoom,
+        }
+    }
+
     pub fn world_to_screen(&self, world: Vec2) -> Vec2 {
         (world - self.offset) * self.zoom
     }
@@ -132,6 +142,17 @@ mod tests {
         assert!((folded.world_to_screen(p) - want).length() < 1e-4);
         assert!((folded.length(5.0) - cam.length(10.0)).abs() < 1e-4);
         assert_eq!(cam.folded(Affine2::IDENTITY), Some(cam));
+    }
+
+    #[test]
+    fn then_applies_the_view_before_the_screen() {
+        let view = Camera2d::at(Vec2::new(100.0, 50.0)).with_zoom(2.0);
+        let screen = Camera2d::letterbox(Vec2::new(1000.0, 1000.0), Vec2::new(800.0, 600.0));
+        let both = view.then(screen);
+        let p = Vec2::new(130.0, 70.0);
+        let want = screen.world_to_screen(view.world_to_screen(p));
+        assert!((both.world_to_screen(p) - want).length() < 1e-4);
+        assert_eq!(Camera2d::IDENTITY.then(screen), screen);
     }
 
     #[test]

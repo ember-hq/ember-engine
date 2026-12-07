@@ -418,6 +418,7 @@ impl EditorApp {
             audio: &mut self.preview_audio,
             physics: &mut self.preview_physics,
             input: &self.preview_input,
+            assets: None,
         };
         doc.ready(&mut servers);
         self.doc = doc;
@@ -982,6 +983,7 @@ impl Node for EditorApp {
             audio: &mut self.preview_audio,
             physics: &mut self.preview_physics,
             input: &self.preview_input,
+            assets: None,
         };
         self.doc.ready(&mut servers);
         self.sync(ctx);
