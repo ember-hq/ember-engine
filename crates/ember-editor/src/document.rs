@@ -284,6 +284,8 @@ impl Document {
             physics: &mut *servers.physics,
             input: servers.input,
             assets,
+            // The edit view never runs scripts.
+            scripts: None,
         };
         self.tree.flush(&mut servers);
         self.resolve_tile_sets();

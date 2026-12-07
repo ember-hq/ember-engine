@@ -141,6 +141,15 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
 - The inspector edits point lists (`x, y; x, y`) and unset values.
 - The player demo's flames throw embers, its moon glows, and a firefly
   drifts by it.
+- **Scripts on nodes** (ADR-068, S1 session 1): any node can carry a
+  Luau script (`script:` in `.escene`, `NodeTree::set_script`). The
+  tree runs its `ready`, `process` and `physics_process` after the
+  node's own, through a `ScriptHost` server (`SceneLoop::with_scripts`);
+  `ember_script::LuaHost` is the Luau one. In a script, `self` reads and
+  writes the node's properties and its own fields, `export = { … }`
+  declares fields a scene file sets, and `vec2(x, y)` makes a point. A
+  failing script is reported once as `path:line: message` and stops; the
+  game goes on.
 
 ### Editor
 

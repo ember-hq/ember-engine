@@ -116,6 +116,7 @@ impl Harness {
             physics: &mut self.physics,
             input: &self.input,
             assets: None,
+            scripts: None,
         }
     }
 }

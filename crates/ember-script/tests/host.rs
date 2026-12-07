@@ -1,0 +1,340 @@
+//! Scripts attached to nodes through `LuaHost` (ADR-068, S1 session 1):
+//! callbacks in order, `self` reading and writing the node, exported
+//! fields with scene-file overrides, errors that stop one script only,
+//! and the sandbox.
+
+use ember_core::{Color, Variant};
+use ember_input::Input;
+use ember_scene::{
+    Node2D, NodeId, NodeTree, PackedScene, ScriptHost, ScriptRef, Servers, Shape2D, builtin_classes,
+};
+use ember_script::LuaHost;
+use ember_servers::{LinearPhysics, MockAudio, MockRenderer};
+use glam::Vec2;
+
+const DT: f32 = 0.5;
+
+struct Game {
+    tree: NodeTree,
+    host: LuaHost,
+    render: MockRenderer,
+    audio: MockAudio,
+    physics: LinearPhysics,
+    input: Input,
+}
+
+impl Game {
+    fn new(tree: NodeTree, scripts: &[(&str, &str)]) -> Self {
+        Self {
+            tree,
+            host: LuaHost::from_sources(scripts.iter().copied()).unwrap(),
+            render: MockRenderer::new(),
+            audio: MockAudio::new(),
+            physics: LinearPhysics::new(),
+            input: Input::default(),
+        }
+    }
+
+    fn servers(&mut self) -> Servers<'_> {
+        Servers {
+            rendering: &mut self.render,
+            audio: &mut self.audio,
+            physics: &mut self.physics,
+            input: &self.input,
+            assets: None,
+            scripts: Some(&self.host),
+        }
+    }
+
+    fn frames(&mut self, n: usize) {
+        let mut tree = std::mem::take(&mut self.tree);
+        tree.flush(&mut self.servers());
+        for _ in 0..n {
+            tree.process(&mut self.servers(), DT);
+            tree.physics_process(&mut self.servers(), DT);
+        }
+        self.tree = tree;
+    }
+
+    fn shape(&self, id: NodeId) -> &Shape2D {
+        self.tree.get_as::<Shape2D>(id).unwrap()
+    }
+
+    fn export(&self, id: NodeId, key: &str) -> Option<Variant> {
+        let instance = self.tree.script(id)?.instance()?;
+        self.host.export(instance, key)
+    }
+}
+
+/// A tree of one scripted `Shape2D` under the root.
+fn one(script: ScriptRef) -> (NodeTree, NodeId) {
+    let mut tree = NodeTree::with_root(Node2D::default());
+    let root = tree.root().unwrap();
+    let id = tree.insert(Shape2D::default());
+    tree.attach(id, root).unwrap();
+    tree.set_script(id, script);
+    (tree, id)
+}
+
+const ORDER: &str = r#"
+export = { log = "" }
+function ready(self) self.log ..= "R" end
+function process(self, dt) self.log ..= "P" end
+function physics_process(self, dt) self.log ..= "F" end
+"#;
+
+#[test]
+fn ready_runs_once_then_process_and_physics_process_each_frame() {
+    let (tree, id) = one(ScriptRef::new("scripts/order.luau"));
+    let mut g = Game::new(tree, &[("scripts/order.luau", ORDER)]);
+    g.frames(2);
+    assert_eq!(g.export(id, "log"), Some(Variant::String("RPFPF".into())));
+}
+
+const MOVER: &str = r#"
+export = { speed = 10 }
+function ready(self)
+  self.start = self.position
+end
+function process(self, dt)
+  self.position += vec2(self.speed * dt, 0)
+  self.radius = 4
+  self.color = { r = 1, g = 0, b = 0 }
+end
+"#;
+
+#[test]
+fn self_reads_and_writes_the_node_it_extends() {
+    let (tree, id) = one(ScriptRef::new("scripts/mover.luau"));
+    let mut g = Game::new(tree, &[("scripts/mover.luau", MOVER)]);
+    g.frames(4);
+    let s = g.shape(id);
+    assert_eq!(s.transform.position, Vec2::new(20.0, 0.0));
+    assert_eq!(s.radius, 4.0, "an integer goes into a float property");
+    assert_eq!(s.color, Color::RED);
+    // `start` is the instance's own field, not a property.
+    assert_eq!(g.export(id, "start"), None, "own fields are not exports");
+}
+
+#[test]
+fn exports_start_at_the_script_default_or_the_scene_value() {
+    let mut tree = NodeTree::with_root(Node2D::default());
+    let root = tree.root().unwrap();
+    let slow = tree.insert(Shape2D::default());
+    let fast = tree.insert(Shape2D::default());
+    tree.attach(slow, root).unwrap();
+    tree.attach(fast, root).unwrap();
+    tree.set_script(slow, ScriptRef::new("scripts/mover.luau"));
+    tree.set_script(
+        fast,
+        ScriptRef::new("scripts/mover.luau").with("speed", Variant::Int(30)),
+    );
+    let mut g = Game::new(tree, &[("scripts/mover.luau", MOVER)]);
+    g.frames(2);
+    assert_eq!(g.shape(slow).transform.position.x, 10.0);
+    assert_eq!(g.shape(fast).transform.position.x, 30.0);
+    assert_eq!(g.export(fast, "speed"), Some(Variant::Int(30)));
+    assert_eq!(g.host.instances(), 2, "one file, two instances");
+}
+
+#[test]
+fn a_failing_script_stops_once_and_the_game_goes_on() {
+    let broken = r#"
+function process(self, dt)
+  self.position = "far away"
+end
+"#;
+    let crashing = "function ready(self)\n  error(\"boom\")\nend\n";
+    let mut tree = NodeTree::with_root(Node2D::default());
+    let root = tree.root().unwrap();
+    let a = tree.insert(Shape2D::default());
+    let b = tree.insert(Shape2D::default());
+    let c = tree.insert(Shape2D::default());
+    let d = tree.insert(Shape2D::default());
+    for id in [a, b, c, d] {
+        tree.attach(id, root).unwrap();
+    }
+    tree.set_script(a, ScriptRef::new("scripts/broken.luau"));
+    tree.set_script(b, ScriptRef::new("scripts/crashing.luau"));
+    tree.set_script(c, ScriptRef::new("scripts/missing.luau"));
+    tree.set_script(d, ScriptRef::new("scripts/mover.luau"));
+    let mut g = Game::new(
+        tree,
+        &[
+            ("scripts/broken.luau", broken),
+            ("scripts/crashing.luau", crashing),
+            ("scripts/mover.luau", MOVER),
+        ],
+    );
+    g.frames(3);
+    let errors = g.tree.take_script_errors();
+    assert_eq!(errors.len(), 3, "{errors:#?}");
+    assert!(errors.contains(&"scripts/missing.luau: script not found".to_string()));
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.starts_with("scripts/crashing.luau:2:") && e.ends_with("boom")),
+        "{errors:#?}"
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.starts_with("scripts/broken.luau:3:") && e.contains("expected a vector")),
+        "{errors:#?}"
+    );
+    for id in [a, b, c] {
+        assert!(g.tree.script(id).unwrap().failed());
+    }
+    // The healthy script kept going; the broken node is untouched.
+    assert_eq!(g.shape(d).transform.position.x, 15.0);
+    assert_eq!(g.shape(a).transform.position, Vec2::ZERO);
+    g.frames(3);
+    assert!(g.tree.take_script_errors().is_empty(), "reported once");
+}
+
+#[test]
+fn self_works_only_inside_its_own_callbacks() {
+    // Top-level globals are shared by every node running the file: the
+    // last node readied leaves its `self` in `kept`.
+    let leaky = r#"
+export = { reached = false }
+kept = nil
+function ready(self) kept = self end
+function process(self, dt)
+  self.reached = pcall(function() return kept.position end)
+end
+"#;
+    let mut tree = NodeTree::with_root(Node2D::default());
+    let root = tree.root().unwrap();
+    let first = tree.insert(Shape2D::default());
+    let last = tree.insert(Shape2D::default());
+    tree.attach(first, root).unwrap();
+    tree.attach(last, root).unwrap();
+    tree.set_script(first, ScriptRef::new("scripts/leaky.luau"));
+    tree.set_script(last, ScriptRef::new("scripts/leaky.luau"));
+    let mut g = Game::new(tree, &[("scripts/leaky.luau", leaky)]);
+    g.frames(1);
+    assert!(g.tree.take_script_errors().is_empty());
+    assert_eq!(g.export(first, "reached"), Some(Variant::Bool(false)));
+    assert_eq!(g.export(last, "reached"), Some(Variant::Bool(true)));
+}
+
+#[test]
+fn the_sandbox_holds_for_attached_scripts() {
+    let sneaky = r#"
+export = { found = "" }
+function ready(self)
+  for _, name in { "os", "io", "debug", "require", "loadstring", "getfenv", "setfenv" } do
+    if _G[name] ~= nil then self.found ..= name .. " " end
+  end
+  local ok = pcall(function() math.floor = nil end)
+  if ok then self.found ..= "math-writable" end
+  ok = pcall(function() vec2 = nil end)
+  if ok and vec2 == nil then self.found ..= "vec2-gone" end
+end
+"#;
+    let (tree, id) = one(ScriptRef::new("scripts/sneaky.luau"));
+    let mut g = Game::new(tree, &[("scripts/sneaky.luau", sneaky)]);
+    g.frames(1);
+    assert!(g.tree.take_script_errors().is_empty());
+    assert_eq!(g.export(id, "found"), Some(Variant::String(String::new())));
+}
+
+#[test]
+fn removed_nodes_free_their_instances() {
+    let (tree, id) = one(ScriptRef::new("scripts/mover.luau"));
+    let mut g = Game::new(tree, &[("scripts/mover.luau", MOVER)]);
+    g.frames(1);
+    assert_eq!(g.host.instances(), 1);
+    g.tree.remove(id);
+    g.frames(1);
+    assert_eq!(g.host.instances(), 0);
+}
+
+#[test]
+fn a_script_set_after_ready_still_gets_ready_first() {
+    let mut tree = NodeTree::with_root(Node2D::default());
+    let root = tree.root().unwrap();
+    let id = tree.insert(Shape2D::default());
+    tree.attach(id, root).unwrap();
+    let mut g = Game::new(tree, &[("scripts/order.luau", ORDER)]);
+    g.frames(1);
+    g.tree.set_script(id, ScriptRef::new("scripts/order.luau"));
+    g.frames(1);
+    assert_eq!(g.export(id, "log"), Some(Variant::String("RPF".into())));
+}
+
+const SCENE: &str = r#"(
+    format: 1,
+    uid: "uid://scripted",
+    nodes: [
+        (name: "Root", class: "Node2D"),
+        (
+            name: "Bob",
+            class: "Shape2D",
+            parent: ".",
+            script: "scripts/mover.luau",
+            properties: {
+                "position": Vec2(5.0, 0.0),
+                "speed": Int(2),
+            },
+        ),
+    ],
+)"#;
+
+#[test]
+fn a_scene_file_attaches_scripts_and_keeps_their_exports() {
+    let classes = builtin_classes();
+    let mut tree = NodeTree::new();
+    let root = PackedScene::from_ron(SCENE)
+        .unwrap()
+        .instantiate(&classes, &mut tree)
+        .unwrap();
+    tree.set_root(root);
+    let bob = tree.find(root, "Bob").unwrap();
+    assert_eq!(tree.script(bob).unwrap().path, "scripts/mover.luau");
+    assert_eq!(
+        tree.script(bob).unwrap().overrides.get("speed"),
+        Some(&Variant::Int(2))
+    );
+    let saved = PackedScene::from_tree(&tree, root, &classes, "uid://scripted")
+        .unwrap()
+        .to_ron();
+    assert!(saved.contains(r#"script: "scripts/mover.luau""#), "{saved}");
+    assert!(saved.contains(r#""speed": Int(2)"#), "{saved}");
+
+    let mut g = Game::new(tree, &[("scripts/mover.luau", MOVER)]);
+    g.frames(2);
+    assert_eq!(g.shape(bob).transform.position.x, 7.0);
+}
+
+/// ADR-068's gate, through the whole path: 1,000 scripted nodes, each
+/// `process` reading and writing `self.position`, in under 4 ms a frame.
+/// Timed only in release (`cargo test --release`).
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs --release")]
+fn a_thousand_scripted_nodes_fit_the_frame_budget() {
+    let walker = "function process(self, dt)\n  self.position += vec2(60 * dt, 0)\nend\n";
+    let mut tree = NodeTree::with_root(Node2D::default());
+    let root = tree.root().unwrap();
+    for _ in 0..1000 {
+        let id = tree.insert(Node2D::default());
+        tree.attach(id, root).unwrap();
+        tree.set_script(id, ScriptRef::new("scripts/walker.luau"));
+    }
+    let mut g = Game::new(tree, &[("scripts/walker.luau", walker)]);
+    let mut tree = std::mem::take(&mut g.tree);
+    tree.flush(&mut g.servers());
+    for _ in 0..10 {
+        tree.process(&mut g.servers(), 1.0 / 60.0);
+    }
+    let frames = 100;
+    let t = std::time::Instant::now();
+    for _ in 0..frames {
+        tree.process(&mut g.servers(), 1.0 / 60.0);
+    }
+    let ms = t.elapsed().as_secs_f64() * 1000.0 / frames as f64;
+    eprintln!("{ms:.3} ms per frame of 1,000 scripted nodes");
+    assert!(tree.take_script_errors().is_empty());
+    assert!(ms < 4.0, "{ms:.3} ms per frame of 1,000 scripted nodes");
+}
