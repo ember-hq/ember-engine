@@ -193,9 +193,11 @@ end
 }
 
 #[test]
-fn self_works_only_inside_its_own_callbacks() {
+fn a_kept_self_reaches_its_node_through_the_tree() {
     // Top-level globals are shared by every node running the file: the
-    // last node readied leaves its `self` in `kept`.
+    // last node readied leaves its `self` in `kept`. `self` is a node
+    // handle, so the first node reaches the last one (idle, in the tree)
+    // through it too.
     let leaky = r#"
 export = { reached = false }
 kept = nil
@@ -215,7 +217,7 @@ end
     let mut g = Game::new(tree, &[("scripts/leaky.luau", leaky)]);
     g.frames(1);
     assert!(g.tree.take_script_errors().is_empty());
-    assert_eq!(g.export(first, "reached"), Some(Variant::Bool(false)));
+    assert_eq!(g.export(first, "reached"), Some(Variant::Bool(true)));
     assert_eq!(g.export(last, "reached"), Some(Variant::Bool(true)));
 }
 
@@ -224,8 +226,11 @@ fn the_sandbox_holds_for_attached_scripts() {
     let sneaky = r#"
 export = { found = "" }
 function ready(self)
-  for _, name in { "os", "io", "debug", "require", "loadstring", "getfenv", "setfenv" } do
+  for _, name in { "os", "io", "debug", "loadstring", "getfenv", "setfenv" } do
     if _G[name] ~= nil then self.found ..= name .. " " end
+  end
+  for _, path in { "init", "../secret", "scripts/../x", "/etc/passwd" } do
+    if pcall(require, path) then self.found ..= "require:" .. path .. " " end
   end
   local ok = pcall(function() math.floor = nil end)
   if ok then self.found ..= "math-writable" end

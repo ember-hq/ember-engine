@@ -3,8 +3,9 @@
 //!
 //! S0 kept the VM, its sandbox, per-script environments and errors that
 //! name the file and line. S1 adds [`LuaHost`], the tree's script host:
-//! scripts attached to nodes, `self`, exported fields. The `input` /
-//! `tree` tables come in S1 session 2, hot reload in S2.
+//! scripts attached to nodes, `self`, exported fields; then node handles,
+//! signals by name, the `input` / `tree` / `audio` / `time` tables and
+//! `require` (S1 session 2). Hot reload comes in S2.
 //!
 //! - [`ScriptVm::new`] opens Luau with only `math`, `string`, `table` and
 //!   `vector` (plus Luau's base functions), then sandboxes it: the libraries and the globals
@@ -21,8 +22,10 @@
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod wasi_alloc;
 
+mod api;
 pub mod bridge;
 mod host;
+mod node;
 
 pub use host::{LuaHost, LuauSource};
 
@@ -76,8 +79,9 @@ impl ScriptVm {
     pub fn new() -> Result<Self> {
         let libs = StdLib::MATH | StdLib::STRING | StdLib::TABLE | StdLib::VECTOR;
         let lua = Lua::new_with(libs, LuaOptions::default())?;
-        // mlua installs a filesystem `require`; scripts get none (S1 adds one
-        // limited to `scripts/`). Code loading and environment access go too.
+        // mlua installs a filesystem `require`; scripts get none here (the
+        // `LuaHost` adds one limited to `scripts/`). Code loading and
+        // environment access go too.
         for name in ["require", "loadstring", "getfenv", "setfenv"] {
             lua.globals().raw_set(name, mlua::Nil)?;
         }

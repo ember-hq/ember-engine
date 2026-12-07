@@ -656,9 +656,17 @@ impl PackedScene {
             let class = tree
                 .get(target)
                 .and_then(|n| classes.class_of(Any::type_id(n.as_any())));
-            let wired = class.is_some_and(|class| {
+            let mut wired = class.is_some_and(|class| {
                 classes.wire_connection(class, &c.signal, &c.method, tree, target)
             });
+            // A scripted target: the script's method, through the host
+            // (ADR-068), hearing only `from`.
+            if !wired && tree.script(target).is_some() {
+                let source = Self::lookup(&self.file, &self.paths, &c.from)
+                    .map(|i| ids[self.paths[i].as_str()]);
+                crate::script::connect_script(tree, source, &c.signal, target, &c.method);
+                wired = true;
+            }
             if !wired {
                 eprintln!(
                     "warning: scene `{}`: `{}` has no receiver `{}` for `{}`",

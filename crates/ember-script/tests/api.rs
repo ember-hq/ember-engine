@@ -1,0 +1,540 @@
+//! What scripts reach beyond `self` (ADR-068, S1 session 2): node
+//! handles, signals by name both ways, script-to-script calls, the
+//! `input` / `tree` / `audio` / `time` tables and `require`.
+
+use ember_assets::AssetServer;
+use ember_assets::project::MemorySource;
+use ember_core::Variant;
+use ember_input::Input;
+use ember_scene::{
+    Node2D, NodeId, NodeTree, PackedScene, ScriptArg, ScriptHost, ScriptRef, ScriptSignal, Servers,
+    Shape2D, Timer, builtin_classes,
+};
+use ember_script::LuaHost;
+use ember_servers::{LinearPhysics, MockAudio, MockRenderer, RecordedAudioCall};
+use glam::Vec2;
+use std::sync::{Arc, Mutex};
+
+const DT: f32 = 0.25;
+
+struct Game {
+    tree: NodeTree,
+    host: LuaHost,
+    assets: Option<Arc<AssetServer>>,
+    render: MockRenderer,
+    audio: MockAudio,
+    physics: LinearPhysics,
+    input: Input,
+}
+
+impl Game {
+    fn new(tree: NodeTree, scripts: &[(&str, &str)]) -> Self {
+        Self::with_host(
+            tree,
+            LuaHost::from_sources(scripts.iter().copied()).unwrap(),
+            None,
+        )
+    }
+
+    /// A game over a project in memory: scripts, scenes and sounds
+    /// through one `AssetServer`.
+    fn project(tree: NodeTree, files: &[(&str, &[u8])]) -> Self {
+        let mut source = MemorySource::new();
+        for (path, bytes) in files {
+            source.insert(path, bytes.to_vec());
+        }
+        let assets = Arc::new(AssetServer::from_source(source).unwrap());
+        let host = LuaHost::with_assets(assets.clone())
+            .unwrap()
+            .with_classes(Arc::new(builtin_classes()));
+        Self::with_host(tree, host, Some(assets))
+    }
+
+    fn with_host(tree: NodeTree, host: LuaHost, assets: Option<Arc<AssetServer>>) -> Self {
+        Self {
+            tree,
+            host,
+            assets,
+            render: MockRenderer::new(),
+            audio: MockAudio::new(),
+            physics: LinearPhysics::new(),
+            input: Input::default(),
+        }
+    }
+
+    fn servers(&mut self) -> Servers<'_> {
+        Servers {
+            rendering: &mut self.render,
+            audio: &mut self.audio,
+            physics: &mut self.physics,
+            input: &self.input,
+            assets: self.assets.as_deref(),
+            scripts: Some(&self.host),
+        }
+    }
+
+    fn frames(&mut self, n: usize) {
+        let mut tree = std::mem::take(&mut self.tree);
+        tree.flush(&mut self.servers());
+        for _ in 0..n {
+            tree.process(&mut self.servers(), DT);
+        }
+        self.tree = tree;
+    }
+
+    fn field(&self, id: NodeId, key: &str) -> Option<Variant> {
+        let instance = self.tree.script(id)?.instance()?;
+        self.host.export(instance, key)
+    }
+
+    fn errors(&mut self) -> Vec<String> {
+        self.tree.take_script_errors()
+    }
+}
+
+fn named(name: &str) -> Shape2D {
+    Shape2D::default().named(name)
+}
+
+/// A root with the children `names`, each scripted with `scripts[i]`
+/// (`None`: plain).
+fn tree_of(children: &[(&str, Option<&str>)]) -> (NodeTree, Vec<NodeId>) {
+    let mut tree = NodeTree::with_root(Node2D::default());
+    let root = tree.root().unwrap();
+    let mut ids = Vec::new();
+    for (name, script) in children {
+        let id = tree.insert(named(name));
+        tree.attach(id, root).unwrap();
+        if let Some(path) = script {
+            tree.set_script(id, ScriptRef::new(*path));
+        }
+        ids.push(id);
+    }
+    (tree, ids)
+}
+
+#[test]
+fn an_engine_signal_reaches_a_script_method() {
+    let ticker = r#"
+export = { ticks = 0 }
+function ready(self) self:connect("Clock", "timeout", "on_timeout") end
+function on_timeout(self) self.ticks += 1 end
+"#;
+    let (mut tree, ids) = tree_of(&[("Ticker", Some("scripts/ticker.luau"))]);
+    let clock = tree.insert(Timer::new(0.5).named("Clock").autostarting());
+    tree.attach(clock, ids[0]).unwrap();
+    // Another timer's timeouts are not the one connected to.
+    let other = tree.insert(Timer::new(0.25).named("Other").autostarting());
+    tree.attach(other, ids[0]).unwrap();
+    let mut g = Game::new(tree, &[("scripts/ticker.luau", ticker)]);
+    g.frames(8); // 2 s
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(g.field(ids[0], "ticks"), Some(Variant::Int(4)));
+}
+
+#[test]
+fn a_script_signal_reaches_another_script_with_its_arguments() {
+    let emitter = r#"
+signals = { "hit" }
+function process(self, dt) self:emit("hit", 3, "pow", self) end
+"#;
+    let listener = r#"
+export = { got = "" }
+function ready(self) self:connect(self:get_node("../Emitter"), "hit", "on_hit") end
+function on_hit(self, n, word, from)
+  self.got = string.format("%d %s %s", n, word, tostring(from))
+end
+"#;
+    let (tree, ids) = tree_of(&[
+        ("Emitter", Some("scripts/emitter.luau")),
+        ("Listener", Some("scripts/listener.luau")),
+    ]);
+    let mut g = Game::new(
+        tree,
+        &[
+            ("scripts/emitter.luau", emitter),
+            ("scripts/listener.luau", listener),
+        ],
+    );
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    // The emitter is busy (emitting), but a handle still names it.
+    assert_eq!(
+        g.field(ids[1], "got"),
+        Some(Variant::String("3 pow Node(unreachable)".into()))
+    );
+}
+
+#[test]
+fn a_rust_node_hears_a_script_signal() {
+    let emitter = r#"
+signals = { "scored" }
+function ready(self) self:emit("scored", 10) end
+"#;
+    let (mut tree, ids) = tree_of(&[("Emitter", Some("scripts/emitter.luau"))]);
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let log = heard.clone();
+    let root = tree.root().unwrap();
+    tree.connect::<ScriptSignal>(root, move |_, s| {
+        log.lock()
+            .unwrap()
+            .push((s.from, s.name.clone(), s.args.clone()));
+    });
+    let mut g = Game::new(tree, &[("scripts/emitter.luau", emitter)]);
+    g.frames(1);
+    assert_eq!(
+        *heard.lock().unwrap(),
+        vec![(
+            ids[0],
+            "scored".to_string(),
+            vec![ScriptArg::Value(Variant::Int(10))]
+        )]
+    );
+}
+
+#[test]
+fn a_handler_on_a_busy_node_runs_at_the_end_of_the_pass() {
+    // Ping emits; Pong answers at once; Ping is still emitting (checked
+    // out), so its handler waits for the end of the pass, then runs.
+    let ping = r#"
+export = { log = "" }
+signals = { "ping" }
+function ready(self) self:connect("../Pong", "pong", "on_pong") end
+function process(self, dt)
+  if time.frame() == 0 then
+    self:emit("ping")
+    self.log ..= "emitted "
+  end
+end
+function on_pong(self) self.log ..= "pong " end
+"#;
+    let pong = r#"
+signals = { "pong" }
+function ready(self) self:connect("../Ping", "ping", "on_ping") end
+function on_ping(self) self:emit("pong") end
+"#;
+    let (tree, ids) = tree_of(&[
+        ("Ping", Some("scripts/ping.luau")),
+        ("Pong", Some("scripts/pong.luau")),
+    ]);
+    let mut g = Game::new(
+        tree,
+        &[("scripts/ping.luau", ping), ("scripts/pong.luau", pong)],
+    );
+    g.frames(2);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(
+        g.field(ids[0], "log"),
+        Some(Variant::String("emitted pong ".into()))
+    );
+}
+
+#[test]
+fn scripts_call_each_other_and_get_results() {
+    let caller = r#"
+export = { sum = 0, own = 0 }
+function process(self, dt)
+  self.sum = self:get_node("../Adder"):call("add", 2, 3)
+  self.own = self:call("double", 4)
+end
+function double(self, n) return n * 2 end
+"#;
+    let adder = r#"
+function add(self, a, b) return a + b end
+"#;
+    let (tree, ids) = tree_of(&[
+        ("Caller", Some("scripts/caller.luau")),
+        ("Adder", Some("scripts/adder.luau")),
+    ]);
+    let mut g = Game::new(
+        tree,
+        &[
+            ("scripts/caller.luau", caller),
+            ("scripts/adder.luau", adder),
+        ],
+    );
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(g.field(ids[0], "sum"), Some(Variant::Int(5)));
+    assert_eq!(g.field(ids[0], "own"), Some(Variant::Int(8)));
+}
+
+#[test]
+fn handles_read_and_write_other_nodes_but_not_busy_ones() {
+    let boss = r#"
+export = { reached_back = true }
+function process(self, dt)
+  local minion = self:get_node("../Minion")
+  minion.position = vec2(5, 6)   -- a property
+  minion.mood = "happy"          -- the minion script's field
+  minion:call("look_back")
+end
+"#;
+    let minion = r#"
+export = { mood = "", back = true }
+function look_back(self)
+  -- the boss called us: it is busy
+  self.back = pcall(function() return tree.find("Boss").position end)
+end
+"#;
+    let (tree, ids) = tree_of(&[
+        ("Boss", Some("scripts/boss.luau")),
+        ("Minion", Some("scripts/minion.luau")),
+    ]);
+    let mut g = Game::new(
+        tree,
+        &[("scripts/boss.luau", boss), ("scripts/minion.luau", minion)],
+    );
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    let m = g.tree.get_as::<Shape2D>(ids[1]).unwrap();
+    assert_eq!(m.transform.position, Vec2::new(5.0, 6.0));
+    assert_eq!(
+        g.field(ids[1], "mood"),
+        Some(Variant::String("happy".into()))
+    );
+    assert_eq!(g.field(ids[1], "back"), Some(Variant::Bool(false)));
+}
+
+#[test]
+fn mistakes_name_the_file_and_line() {
+    let cases = [
+        (
+            "function ready(self)\n  self:emit(\"nope\")\nend",
+            "scripts/s.luau:2: `nope` is not in the script's `signals",
+        ),
+        (
+            "function ready(self)\n  self:connect(\"../Plain\", \"boom\", \"ready\")\nend",
+            "scripts/s.luau:2: that node has no signal `boom`",
+        ),
+        (
+            "function ready(self)\n  self:connect(\"../Plain\", \"timeout\", \"missing\")\nend",
+            "scripts/s.luau:2: no function `missing` to connect",
+        ),
+        (
+            "signals = { \"timeout\" }",
+            "scripts/s.luau: `signals`: `timeout` is an engine signal's name",
+        ),
+        (
+            "signals = \"hit\"",
+            "scripts/s.luau: `signals` must be a list of names",
+        ),
+        ("function ready(self)\n  self.nothing_here = 1\nend", ""),
+    ];
+    for (source, expected) in cases {
+        let (tree, _) = tree_of(&[("S", Some("scripts/s.luau")), ("Plain", None)]);
+        let mut g = Game::new(tree, &[("scripts/s.luau", source)]);
+        g.frames(1);
+        let errors = g.errors();
+        if expected.is_empty() {
+            assert_eq!(errors, Vec::<String>::new(), "{source}");
+        } else {
+            assert_eq!(errors.len(), 1, "{source}: {errors:?}");
+            assert!(errors[0].starts_with(expected), "{source}: {}", errors[0]);
+        }
+    }
+}
+
+#[test]
+fn a_plain_node_takes_no_fields() {
+    let s = r#"
+export = { ok = true }
+function ready(self)
+  self.ok = not pcall(function() self:get_node("../Plain").mood = 1 end)
+end
+"#;
+    let (tree, ids) = tree_of(&[("S", Some("scripts/s.luau")), ("Plain", None)]);
+    let mut g = Game::new(tree, &[("scripts/s.luau", s)]);
+    g.frames(1);
+    assert_eq!(g.field(ids[0], "ok"), Some(Variant::Bool(true)));
+}
+
+#[test]
+fn input_and_time_read_the_frame() {
+    let s = r#"
+-- Luau has one number type: a default written `0.0` is saved as an
+-- integer, so the float fields start at a fraction.
+export = { jumped = false, held = false, axis = 0.5, dir = vec2(0, 0), now = 0.5, dt = 0.5 }
+function process(self, dt)
+  self.jumped = input.pressed("jump")
+  self.held = input.down("right")
+  self.axis = input.axis("left", "right")
+  self.dir = input.vector("left", "right", "up", "down")
+  self.now = time.now()
+  self.dt = time.delta()
+end
+"#;
+    let (tree, ids) = tree_of(&[("S", Some("scripts/s.luau"))]);
+    let mut g = Game::new(tree, &[("scripts/s.luau", s)]);
+    g.input.actions.pressed = vec!["jump".into()];
+    g.input.actions.down = vec!["jump".into(), "right".into()];
+    g.frames(2);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(g.field(ids[0], "jumped"), Some(Variant::Bool(true)));
+    assert_eq!(g.field(ids[0], "held"), Some(Variant::Bool(true)));
+    assert_eq!(g.field(ids[0], "axis"), Some(Variant::Float(1.0)));
+    assert_eq!(g.field(ids[0], "dir"), Some(Variant::Vec2(Vec2::X)));
+    assert_eq!(g.field(ids[0], "now"), Some(Variant::Float(0.5)));
+    assert_eq!(g.field(ids[0], "dt"), Some(Variant::Float(f64::from(DT))));
+}
+
+#[test]
+fn the_tree_table_finds_groups_quits_and_changes_scene() {
+    let s = r#"
+export = { found = "", members = 0 }
+function ready(self)
+  self.found = tostring(tree.find("Other"))
+  self.members = #tree.group("enemies")
+  tree.change_scene("scenes/next.escene")
+  tree.quit()
+end
+"#;
+    let (mut tree, ids) = tree_of(&[("S", Some("scripts/s.luau")), ("Other", None)]);
+    tree.add_to_group(ids[1], "enemies");
+    tree.add_to_group(ids[0], "enemies");
+    let mut g = Game::new(tree, &[("scripts/s.luau", s)]);
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(
+        g.field(ids[0], "found"),
+        Some(Variant::String("Node(Other)".into()))
+    );
+    assert_eq!(g.field(ids[0], "members"), Some(Variant::Int(2)));
+    assert!(g.tree.scene_change_pending());
+    assert!(g.tree.quit_requested());
+}
+
+const COIN: &str = r#"(
+    format: 1,
+    uid: "uid://coin",
+    nodes: [
+        (name: "Coin", class: "Shape2D", script: "scripts/coin.luau"),
+    ],
+)"#;
+
+#[test]
+fn tree_spawn_builds_a_scene_and_audio_plays() {
+    let spawner = r#"
+export = { spawned = 0 }
+function ready(self)
+  for i = 1, 3 do
+    local coin = tree.spawn("scenes/coin.escene")
+    coin.position = vec2(i * 10, 0)
+    self.spawned += 1
+  end
+  audio.play("sounds/ding.wav", 0.5)
+  audio.play("sounds/ding.wav")
+end
+"#;
+    let coin = r#"
+export = { readied = false }
+function ready(self) self.readied = true end
+"#;
+    let (tree, ids) = tree_of(&[("Spawner", Some("scripts/spawner.luau"))]);
+    let mut g = Game::project(
+        tree,
+        &[
+            ("scripts/spawner.luau", spawner.as_bytes()),
+            ("scripts/coin.luau", coin.as_bytes()),
+            ("scenes/coin.escene", COIN.as_bytes()),
+            ("sounds/ding.wav", b"RIFF fake wav"),
+        ],
+    );
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    let coins = g.tree.children(ids[0]).to_vec();
+    assert_eq!(coins.len(), 3);
+    for (i, coin) in coins.iter().enumerate() {
+        let shape = g.tree.get_as::<Shape2D>(*coin).unwrap();
+        assert_eq!(
+            shape.transform.position,
+            Vec2::new((i as f32 + 1.0) * 10.0, 0.0)
+        );
+        assert_eq!(g.field(*coin, "readied"), Some(Variant::Bool(true)));
+    }
+    let plays: Vec<f32> = g
+        .audio
+        .calls()
+        .iter()
+        .filter_map(|c| match c {
+            RecordedAudioCall::Play { volume, .. } => Some(*volume),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(plays, vec![0.5, 1.0]);
+}
+
+#[test]
+fn require_shares_a_module_and_stays_under_scripts() {
+    let util = r#"
+local M = { loads = 0 }
+M.loads += 1
+function M.twice(n) return n * 2 end
+return M
+"#;
+    let a = r#"
+local util = require("scripts/lib/util")
+export = { r = 0, loads = 0, cycle = "" }
+function ready(self)
+  self.r = util.twice(21)
+  self.loads = require("scripts/lib/util.luau").loads
+  local ok, e = pcall(require, "scripts/loop_a")
+  self.cycle = tostring(e)
+end
+"#;
+    let loop_a = "return require(\"scripts/loop_b\")";
+    let loop_b = "return require(\"scripts/loop_a\")";
+    let (tree, ids) = tree_of(&[("A", Some("scripts/a.luau")), ("B", Some("scripts/a.luau"))]);
+    let mut g = Game::new(
+        tree,
+        &[
+            ("scripts/a.luau", a),
+            ("scripts/lib/util.luau", util),
+            ("scripts/loop_a.luau", loop_a),
+            ("scripts/loop_b.luau", loop_b),
+        ],
+    );
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(g.field(ids[0], "r"), Some(Variant::Int(42)));
+    assert_eq!(g.field(ids[1], "loads"), Some(Variant::Int(1)));
+    let Some(Variant::String(cycle)) = g.field(ids[0], "cycle") else {
+        panic!("no cycle message");
+    };
+    assert!(
+        cycle.contains("a cycle: scripts/loop_a.luau → scripts/loop_b.luau → scripts/loop_a.luau"),
+        "{cycle}"
+    );
+}
+
+#[test]
+fn scene_connections_reach_script_methods() {
+    let scene = r#"(
+    format: 1,
+    uid: "uid://wired",
+    nodes: [
+        (name: "Root", class: "Node2D"),
+        (name: "Clock", class: "Timer", parent: ".", properties: { "wait_time": Float(0.5), "autostart": Bool(true) }),
+        (name: "Slow", class: "Timer", parent: ".", properties: { "wait_time": Float(100.0), "autostart": Bool(true) }),
+        (name: "Bell", class: "Shape2D", parent: ".", script: "scripts/bell.luau"),
+    ],
+    connections: [
+        (signal: "timeout", from: "Clock", to: "Bell", method: "ring"),
+    ],
+)"#;
+    let bell = r#"
+export = { rings = 0 }
+function ring(self) self.rings += 1 end
+"#;
+    let mut tree = NodeTree::new();
+    let root = PackedScene::from_ron(scene)
+        .unwrap()
+        .instantiate(&builtin_classes(), &mut tree)
+        .unwrap();
+    tree.set_root(root);
+    let bell_id = tree.find(root, "Bell").unwrap();
+    let mut g = Game::new(tree, &[("scripts/bell.luau", bell)]);
+    g.frames(4); // 1 s
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(g.field(bell_id, "rings"), Some(Variant::Int(2)));
+}

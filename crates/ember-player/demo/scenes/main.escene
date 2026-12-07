@@ -42,6 +42,7 @@
             name: "Player",
             class: "KinematicBody2D",
             parent: ".",
+            script: "scripts/flame.luau",
             properties: {
                 "position": Vec2(110.0, 149.0),
             },
@@ -68,6 +69,7 @@
             name: "Coin",
             class: "Area2D",
             parent: ".",
+            script: "scripts/coin.luau",
             properties: {
                 "position": Vec2(210.0, 148.0),
             },
@@ -215,7 +217,7 @@
                 "color": Color(0.8, 0.76, 0.86, 1.0),
                 "font_size": Float(10.0),
                 "position": Vec2(160.0, 134.0),
-                "text": String("built-in nodes, no code"),
+                "text": String("arrows walk, space jumps"),
             },
         ),
     ],

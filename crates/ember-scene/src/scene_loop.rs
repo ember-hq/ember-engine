@@ -237,6 +237,11 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for SceneLoop<R, A> {
         !(self.quit || self.tree.quit_requested())
     }
 
+    /// The tree's script errors (`NodeTree::take_script_errors`).
+    fn take_errors(&mut self) -> Vec<String> {
+        self.tree.take_script_errors()
+    }
+
     fn physics_process(&mut self, fixed_dt: f32) {
         let mut servers = Servers {
             rendering: &mut self.rendering,

@@ -179,6 +179,64 @@ impl LoadedProject {
     }
 }
 
+impl LoadedProject {
+    /// [`scene_loop`](Self::scene_loop) with the project's
+    /// `AssetServer`, ready to play: with the `script` feature, its
+    /// scripted nodes run (a [`LuaHost`](ember_script::LuaHost) reading
+    /// `.luau` files through `assets`, ADR-068); without it they run as
+    /// plain nodes, and a project with scripts says so once.
+    pub fn playing<R: RenderingServer, A: AudioServer>(
+        self,
+        rendering: R,
+        audio: A,
+        assets: AssetServer,
+    ) -> SceneLoop<R, A> {
+        let assets = Arc::new(assets);
+        let classes = self.classes.clone();
+        let scripted = self
+            .tree
+            .iter()
+            .any(|(id, _)| self.tree.script(id).is_some());
+        let game = self
+            .scene_loop(rendering, audio)
+            .with_assets(assets.clone());
+        attach_scripts(game, scripted, classes, assets)
+    }
+}
+
+#[cfg(feature = "script")]
+fn attach_scripts<R: RenderingServer, A: AudioServer>(
+    game: SceneLoop<R, A>,
+    _scripted: bool,
+    classes: Arc<ClassDB>,
+    assets: Arc<AssetServer>,
+) -> SceneLoop<R, A> {
+    ember_ui::register_script_signals();
+    match ember_script::LuaHost::with_assets(assets) {
+        Ok(host) => game.with_scripts(Box::new(host.with_classes(classes))),
+        Err(e) => {
+            eprintln!("⚠️  scripts cannot run: {e}");
+            game
+        }
+    }
+}
+
+#[cfg(not(feature = "script"))]
+fn attach_scripts<R: RenderingServer, A: AudioServer>(
+    game: SceneLoop<R, A>,
+    scripted: bool,
+    _classes: Arc<ClassDB>,
+    _assets: Arc<AssetServer>,
+) -> SceneLoop<R, A> {
+    if scripted {
+        eprintln!(
+            "⚠️  this project has scripts, but this build has no script support \
+             (the `ember` crate's `script` feature): they will not run"
+        );
+    }
+    game
+}
+
 /// A `SceneError` that says which file it came from.
 fn with_path(path: &str, e: SceneError) -> SceneError {
     match e {
@@ -381,12 +439,11 @@ impl ProjectRun {
             }
         };
         let config = loaded.window_config();
-        let game = loaded
-            .scene_loop(
-                ember_render_macroquad::MacroquadRenderer::new(),
-                ember_audio_macroquad::MacroquadAudio::new(),
-            )
-            .with_assets(assets);
+        let game = loaded.playing(
+            ember_render_macroquad::MacroquadRenderer::new(),
+            ember_audio_macroquad::MacroquadAudio::new(),
+            assets,
+        );
         ember_render_macroquad::run_window_with(config, game);
     }
 }
@@ -413,14 +470,11 @@ impl ProjectRun {
             run.classes = classes;
             run.tree = tree;
             match run.load() {
-                Ok((loaded, assets)) => FetchStep::Run(
-                    loaded
-                        .scene_loop(
-                            ember_render_macroquad::MacroquadRenderer::new(),
-                            ember_audio_macroquad::MacroquadAudio::new(),
-                        )
-                        .with_assets(assets),
-                ),
+                Ok((loaded, assets)) => FetchStep::Run(loaded.playing(
+                    ember_render_macroquad::MacroquadRenderer::new(),
+                    ember_audio_macroquad::MacroquadAudio::new(),
+                    assets,
+                )),
                 Err(e) => fail(e),
             }
         });

@@ -345,6 +345,67 @@ impl<'a> NodeContext<'a> {
         self.tree.disconnect::<T>(target);
     }
 
+    // --- Scripts (ADR-068) ---
+
+    /// Run `target`'s script function `method` with `args`, now: what a
+    /// signal connected to a script method does. Its first result, or
+    /// `None` if it did not run: no host, `target` has no live script
+    /// instance (or a failed one), or the method failed (reported, and
+    /// the script stops). A `target` whose own callback is running
+    /// (checked out, as the current node is) gets the call at the end
+    /// of the pass instead, and this returns `None`.
+    pub fn call_script(
+        &mut self,
+        target: NodeId,
+        method: &str,
+        args: Vec<crate::script::ScriptArg>,
+    ) -> Option<ember_core::Variant> {
+        let host = self.scripts?;
+        let instance = self.tree.live_instance(target)?;
+        let Some(mut node) = self.tree.check_out(target) else {
+            if self.tree.contains(target) || self.tree.is_allocated(target) {
+                let method = method.to_string();
+                self.tree.queue_emit(Box::new(move |ctx| {
+                    ctx.call_script(target, &method, args);
+                }));
+            }
+            return None;
+        };
+        let outer = self.current;
+        self.current = target;
+        let result = host.call_method(instance, method, &args, node.as_mut(), self);
+        self.current = outer;
+        self.tree.check_in(target, node);
+        match result {
+            Ok(v) => Some(v),
+            Err(message) => {
+                self.tree.script_failed(target, message);
+                None
+            }
+        }
+    }
+
+    /// Instantiate the scene at `path` (through the `AssetServer`, with
+    /// `classes`) under `parent`, now: its nodes are in the tree at
+    /// once, readied at the end of the pass. The new root's id.
+    pub fn spawn_scene(
+        &mut self,
+        classes: &ember_core::ClassDB,
+        path: &str,
+        parent: NodeId,
+    ) -> Result<NodeId, SceneError> {
+        let assets = self.assets.ok_or_else(|| {
+            SceneError::Asset(format!("{path}: no AssetServer to load the scene with"))
+        })?;
+        let library = crate::SceneLibrary::new(Some(classes), Some(assets));
+        let root = library.instantiate_path(path, self.tree)?;
+        if let Err(e) = self.tree.attach(root, parent) {
+            self.tree.remove(root);
+            return Err(e);
+        }
+        Ok(root)
+    }
+
     // --- Deferred structure changes ---
 
     /// Queue `node` for insertion. The id is valid immediately, but the
