@@ -63,7 +63,7 @@ fn main() {
 The shared game bricks live in the layer that owns them (ADR-065; `ember-stdlib` was removed in v0.3):
 
 - **`ember_core`** — `clock` (`format_time`), `grid` (`Grid<T>`, 4/8 neighbours), `config` (`.env` loaders: `env_f32`, `env_color`, …)
-- **`ember_servers::collider`** — AABB / circle shapes, contacts, swept collision
+- **`ember_servers::physics`** — one collision path (ADR-066): local AABB / circle `Shape`s, `contact` / `overlaps`, swept tests, and `LinearPhysics` queries and raycasts on the same tests
 - **`ember_assets`** — `storage` (`Storage`: files natively, `localStorage` on the web) and `persistence` (`Persistence<T>`, typed RON saves)
 - **`ember_scene`** — `tween` (`Tween<T>`, `Ease`, `Repeat`), `fx` (particles, floating text, shockwaves, flashes, screen shake), `music` (`MusicPlayer` playlists)
 - **`ember_ui`** — `text` (aligned, shadowed, bold text) and `layout::centered_rect`

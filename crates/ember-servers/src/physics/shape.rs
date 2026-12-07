@@ -1,12 +1,15 @@
-//! Collision components and functions.
+//! Shapes and the one narrow phase (ADR-066).
 //!
 //! Built on `ember_core::math::{Aabb, Circle}` for the geometric
 //! primitives, it adds:
-//! - `Collider`: a collision component (shape + enabled flag).
+//! - `Shape`: a local shape, placed by its centre.
+//! - `contact` / `overlaps`: the tests every caller uses, the
+//!   [`PhysicsServer`](super::PhysicsServer) included.
 //! - `Contact`: contact data (normal + penetration).
-//! - `collides`: a yes / no test.
-//! - `collide_contact`: the detailed test (normal + depth).
+//! - `Collider` with `collides` / `collide_contact`: the wrapper the
+//!   pre-tree games call (a shape + an enabled flag).
 //! - `swept_circle_vs_aabb` / `swept_circle_vs_obb`: continuous collision.
+//! - the segment tests behind `raycast`.
 
 use ember_core::math::{Aabb, Circle};
 use glam::Vec2;
@@ -34,6 +37,15 @@ impl Shape {
         match self {
             Shape::Aabb { half_size } => Aabb::from_center_half(Vec2::ZERO, *half_size),
             Shape::Circle { radius } => Aabb::from_center_half(Vec2::ZERO, Vec2::splat(*radius)),
+        }
+    }
+
+    /// The shape's box placed at `center`.
+    pub fn aabb_at(&self, center: Vec2) -> Aabb {
+        let a = self.as_aabb();
+        Aabb {
+            min: a.min + center,
+            max: a.max + center,
         }
     }
 
@@ -83,14 +95,15 @@ pub struct Contact {
 
 /// Whether two colliders collide.
 ///
-/// `pos_a` et `pos_b` sont les **centres** des colliders.
+/// `pos_a` and `pos_b` are the colliders' **centres**.
 pub fn collides(pos_a: Vec2, collider_a: &Collider, pos_b: Vec2, collider_b: &Collider) -> bool {
     collide_contact(pos_a, collider_a, pos_b, collider_b).is_some()
 }
 
 /// The detailed test: `Some(Contact)` on a collision, else `None`.
+/// An inactive collider never collides.
 ///
-/// `pos_a` et `pos_b` sont les **centres** des colliders.
+/// `pos_a` and `pos_b` are the colliders' **centres**.
 pub fn collide_contact(
     pos_a: Vec2,
     collider_a: &Collider,
@@ -100,8 +113,20 @@ pub fn collide_contact(
     if !collider_a.active || !collider_b.active {
         return None;
     }
+    contact(pos_a, &collider_a.shape, pos_b, &collider_b.shape)
+}
 
-    match (collider_a.shape, collider_b.shape) {
+/// Whether shape `a` at `center_a` and shape `b` at `center_b` overlap.
+/// Boxes must overlap strictly; a circle touching anything counts.
+pub fn overlaps(center_a: Vec2, a: &Shape, center_b: Vec2, b: &Shape) -> bool {
+    contact(center_a, a, center_b, b).is_some()
+}
+
+/// The narrow phase: `Some(Contact)` (normal from `b` to `a`, depth) when
+/// shape `a` at `center_a` and shape `b` at `center_b` overlap.
+pub fn contact(center_a: Vec2, a: &Shape, center_b: Vec2, b: &Shape) -> Option<Contact> {
+    let (pos_a, pos_b) = (center_a, center_b);
+    match (*a, *b) {
         (Shape::Aabb { half_size: hs_a }, Shape::Aabb { half_size: hs_b }) => {
             aabb_vs_aabb_contact(pos_a, hs_a, pos_b, hs_b)
         }
@@ -221,6 +246,74 @@ fn circle_vs_circle_contact(
         normal,
         penetration,
     })
+}
+
+// ============================================================================
+// Segments (raycasts)
+// ============================================================================
+
+/// The first point where the segment `from + t * d`, `t` in `[0, 1]`,
+/// meets `shape` at `center`: `(t, normal)`. A segment starting inside
+/// hits at `t = 0`, its normal against the direction.
+pub fn segment_hit(from: Vec2, d: Vec2, shape: &Shape, center: Vec2) -> Option<(f32, Vec2)> {
+    match shape {
+        Shape::Aabb { .. } => ray_aabb(from, d, &shape.aabb_at(center)),
+        Shape::Circle { radius } => ray_circle(from, d, &Circle::new(center, *radius)),
+    }
+}
+
+/// Segment `from + t * d`, `t` in `[0, 1]`, against a box (slab method).
+fn ray_aabb(from: Vec2, d: Vec2, b: &Aabb) -> Option<(f32, Vec2)> {
+    if from.cmpge(b.min).all() && from.cmple(b.max).all() {
+        return Some((0.0, -d.normalize_or_zero()));
+    }
+    let (mut t_min, mut t_max) = (0.0_f32, 1.0_f32);
+    let mut normal = Vec2::ZERO;
+    for axis in 0..2 {
+        let (o, dir, lo, hi) = (from[axis], d[axis], b.min[axis], b.max[axis]);
+        if dir.abs() < f32::EPSILON {
+            if o < lo || o > hi {
+                return None;
+            }
+            continue;
+        }
+        let (mut t0, mut t1) = ((lo - o) / dir, (hi - o) / dir);
+        let mut sign = -1.0;
+        if t0 > t1 {
+            std::mem::swap(&mut t0, &mut t1);
+            sign = 1.0;
+        }
+        if t0 > t_min {
+            t_min = t0;
+            normal = Vec2::ZERO;
+            normal[axis] = sign;
+        }
+        t_max = t_max.min(t1);
+        if t_min > t_max {
+            return None;
+        }
+    }
+    Some((t_min, normal))
+}
+
+fn ray_circle(from: Vec2, d: Vec2, c: &Circle) -> Option<(f32, Vec2)> {
+    let m = from - c.center;
+    let (a, b, k) = (d.dot(d), m.dot(d), m.dot(m) - c.radius * c.radius);
+    if k <= 0.0 {
+        return Some((0.0, -d.normalize_or_zero()));
+    }
+    if a < f32::EPSILON {
+        return None;
+    }
+    let disc = b * b - a * k;
+    if disc < 0.0 {
+        return None;
+    }
+    let t = (-b - disc.sqrt()) / a;
+    if !(0.0..=1.0).contains(&t) {
+        return None;
+    }
+    Some((t, (from + d * t - c.center).normalize_or_zero()))
 }
 
 // ============================================================================
