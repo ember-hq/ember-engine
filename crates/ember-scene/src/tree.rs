@@ -324,6 +324,17 @@ impl NodeTree {
         self.root
     }
 
+    /// Run `id`'s `ready` again at the next `flush`, as if it had just
+    /// entered the tree: the editor does this after a property that
+    /// names a file (a texture, a font) is edited. Ignored if `id` is
+    /// not in the tree.
+    pub fn request_ready(&mut self, id: NodeId) {
+        if let Some(slot) = self.nodes.get_mut(id) {
+            slot.ready = false;
+            self.needs_ready = true;
+        }
+    }
+
     /// Make `id` the root. Ignored if `id` is not live, has a parent, or
     /// is persistent.
     pub fn set_root(&mut self, id: NodeId) {

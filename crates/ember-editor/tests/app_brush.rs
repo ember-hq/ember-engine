@@ -3,13 +3,15 @@
 //! one stroke (one undo step), right-drag erases, Pick picks, and
 //! Escape turns the brush off before it means quit.
 
+mod nodes;
+
 use ember_core::math::Rect;
 use ember_core::{ClassDB, MainLoop};
+use ember_editor::Document;
 use ember_editor::app::{
     EditorApp, EditorLayout, Outline, Palette, Tool, build_tree, palette_rect, panel,
     preview_camera,
 };
-use ember_editor::{Document, nodes};
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{ClassDbNodes, NodeId, SceneLoop, TileMap};
 use ember_servers::{MockAudio, MockRenderer, RecordedCall};

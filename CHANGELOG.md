@@ -102,8 +102,33 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
   sounds stop when it leaves the tree.
 - The player demo draws textured tiles, an animated spark, two flame
   sprites, a moon shape and a caption, natively and on the web.
+- Add Node groups (N1 session 2): `NodeGroup` (`Node`, `Node2D`,
+  `CanvasItem`), set per class with `ClassDbNodes::set_node_group`;
+  `BUILTIN_GROUPS` files the library. `register_builtin` keeps a class a
+  game registered first under the same name.
+- `Node::local_bounds`: the area a node draws in its own space
+  (`Sprite`, `Shape2D`, `AnimatedSprite`, `TileMap`).
+  `NodeTree::request_ready` runs a node's `ready` again at the next
+  flush; `Sprite` and `Label2D` then load a changed `texture` / `font`.
 
 ### Editor
+
+- The editor opens with the built-in node library (ADR-069, N1 session
+  2), and `EditorConfig::new` adds it to every game's classes. The v0.2
+  demo classes (`Player`, `Sprite`) moved into the tests, the demo
+  `Sprite` renamed `Block`. `make editor` opens a copy of the player
+  demo project.
+- The edit view and Play load what nodes name: a scene inside a project
+  folder (a `game.eproject` above it) reads textures, fonts, tile sets
+  and sprite frames from the project root (`Document::resource_assets`).
+  Tile sets and frames attach before `ready`. Added nodes are readied,
+  and editing `texture`, `font` or `stream` loads the new file (undo
+  too).
+- Nodes are picked and outlined by what they draw (`local_bounds`, in
+  their own space): a centred `Shape2D` or `Sprite` is picked where it
+  is. An empty `Sprite` shows a faint 16×16 frame.
+- The Add Node list is grouped (`Node`, `Node2D`, `CanvasItem`, then the
+  game's own classes under `Game`) and scrolls.
 
 - Picking, the selection outline, the tile brush and instance placement
   go through global transforms: a child under a moved, scaled or

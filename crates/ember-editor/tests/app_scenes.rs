@@ -4,13 +4,15 @@
 //! when the document is dirty), and places one as an instance with a
 //! click in the preview, snapped to the map's cells.
 
+mod nodes;
+
 use ember_assets::AssetServer;
 use ember_core::math::Rect;
 use ember_core::{ClassDB, MainLoop};
 use ember_editor::app::{
     DockTab, EditorApp, EditorLayout, Outline, Toolbar, build_tree, panel, preview_camera,
 };
-use ember_editor::{Document, default_scene_root, list_scenes, nodes};
+use ember_editor::{Document, default_scene_root, list_scenes};
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{ClassDbNodes, NodeId, SceneLoop, TileMap};
 use ember_servers::{MockAudio, MockRenderer};

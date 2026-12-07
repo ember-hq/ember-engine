@@ -155,6 +155,10 @@ impl Shape2D {
 }
 
 impl Node for Shape2D {
+    fn local_bounds(&self) -> Option<Rect> {
+        Some(self.local_rect())
+    }
+
     fn z(&self) -> f32 {
         self.z
     }

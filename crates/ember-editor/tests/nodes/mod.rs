@@ -1,7 +1,8 @@
-//! The editable classes the CLI knows (ADR-037: everything the editor
-//! shows comes from `#[export]`).
-//!
-//! Positions are absolute (the engine has no transform hierarchy yet).
+//! The editor's v0.2 demo classes, kept for the tests (ADR-069: the
+//! editor itself now opens with the built-in node library): `Player`,
+//! `Block` (a coloured rectangle with an enum export) and the `hit`
+//! receiver. Positions are top-left corners, as v0.2 games write them.
+#![allow(dead_code)]
 
 use ember_core::{ClassDB, Color};
 use ember_macros::Node;
@@ -70,10 +71,10 @@ impl ember_core::VariantValue for Fit {
 }
 
 /// A coloured rectangle standing in for a texture. `texture` is the
-/// asset path; the POC preview does not load it.
+/// asset path; it is not loaded.
 #[derive(Node)]
-#[class_name = "Sprite"]
-pub struct Sprite {
+#[class_name = "Block"]
+pub struct Block {
     pub name: String,
     #[export]
     pub texture: String,
@@ -91,10 +92,10 @@ pub struct Sprite {
     pub fit: Fit,
 }
 
-impl Default for Sprite {
+impl Default for Block {
     fn default() -> Self {
         Self {
-            name: "Sprite".into(),
+            name: "Block".into(),
             texture: String::new(),
             position: Vec2::ZERO,
             size: Vec2::new(32.0, 32.0),
@@ -106,7 +107,7 @@ impl Default for Sprite {
     }
 }
 
-impl ember_scene::Node for Sprite {
+impl ember_scene::Node for Block {
     fn z(&self) -> f32 {
         self.z
     }
@@ -122,16 +123,16 @@ impl ember_scene::Node for Sprite {
     }
 }
 
-/// Register the built-in classes: the demo nodes and `Node2D`, the
-/// group you move as one (ADR-064).
+/// Register the demo classes, then the built-in node library (as the
+/// editor does for a game's classes).
 pub fn register(classes: &mut ClassDB) {
-    classes.register_node::<ember_scene::Node2D>();
     classes.register_node::<Player>();
-    classes.register_node::<Sprite>();
+    classes.register_node::<Block>();
     classes.register_receiver::<Player, Hit>("hit", "on_hit", Player::on_hit);
+    ember_scene::register_builtin(classes);
 }
 
-/// A `ClassDB` with the built-in classes.
+/// A `ClassDB` with the demo and built-in classes.
 pub fn classes() -> ClassDB {
     let mut db = ClassDB::new();
     register(&mut db);

@@ -6,7 +6,7 @@ use super::EditorLayout;
 use crate::{Document, PlaySession};
 use ember_core::Color;
 use ember_core::math::Rect;
-use ember_scene::{DrawContext, NodeId};
+use ember_scene::{DrawContext, NodeId, Sprite};
 use ember_servers::Camera2d;
 use glam::{Affine2, Vec2};
 
@@ -41,11 +41,28 @@ pub fn preview_zoom(viewport: Option<Vec2>, layout: &EditorLayout) -> f32 {
     (room.x / size.x).min(room.y / size.y).clamp(0.0, 1.0)
 }
 
+/// The area a node covers, and the transform from that rect's space to
+/// scene space: picked and outlined in that space, so the outline turns
+/// and scales with the node.
+///
+/// A node that knows what it draws ([`Node::local_bounds`](ember_scene::Node::local_bounds):
+/// a `Sprite`, a `Shape2D`, a `TileMap`…) covers that, in its own space
+/// (its global transform). Any other covers [`node_rect`], in its
+/// parent's space.
+pub fn node_box(doc: &Document, id: NodeId) -> Option<(Affine2, Rect)> {
+    let tree = doc.tree();
+    if let Some(bounds) = tree.get(id).and_then(|n| n.local_bounds()) {
+        return Some((tree.global_transform(id), bounds));
+    }
+    Some((tree.parent_transform(id), node_rect(doc, id)?))
+}
+
 /// The rect a node covers **in its parent's space** (ADR-064), from its
 /// exported `position` and `size` (top-left + size; a node without
 /// `size` covers a small square centred on `position`). `None` without
 /// a `position`. [`NodeTree::parent_transform`](ember_scene::NodeTree::parent_transform)
-/// maps it to scene space.
+/// maps it to scene space. See [`node_box`] for nodes that know their
+/// bounds.
 pub fn node_rect(doc: &Document, id: NodeId) -> Option<Rect> {
     let props = doc.properties(id).ok()?;
     let get = |k: &str| {
@@ -78,9 +95,14 @@ pub fn pick(
         };
         let hidden = std::iter::successors(Some(row.id), |&id| tree.parent(id))
             .any(|id| tree.get(id).is_some_and(|n| !n.visible()));
-        // The click in the node's parent space, where its rect lives.
-        let local = tree.parent_transform(row.id).inverse().transform_point2(p);
-        if hidden || !node_rect(doc, row.id).is_some_and(|r| r.contains(local)) {
+        if hidden {
+            continue;
+        }
+        // The click in the space the node's rect lives in.
+        let Some((to_scene, rect)) = node_box(doc, row.id) else {
+            continue;
+        };
+        if !rect.contains(to_scene.inverse().transform_point2(p)) {
             continue;
         }
         if best.is_none_or(|(z, _)| node.z() >= z) {
@@ -109,6 +131,7 @@ pub fn draw(
         r.draw_rect(Rect::new(0.0, 0.0, size.x, size.y), Color::BLACK);
     }
     doc.tree().draw(ctx);
+    draw_placeholders(ctx, doc);
     if let Some(size) = viewport {
         ctx.render().draw_rect_outline(
             Rect::new(0.0, 0.0, size.x, size.y),
@@ -116,10 +139,10 @@ pub fn draw(
             Color::new(1.0, 1.0, 1.0, 0.25),
         );
     }
-    if let Some((id, rect)) = selected.and_then(|id| Some((id, node_rect(doc, id)?))) {
-        // Drawn in the parent's space, so it turns and scales with it.
+    if let Some((to_scene, rect)) = selected.and_then(|id| node_box(doc, id)) {
+        // Drawn in the rect's own space, so it turns and scales with it.
         let r = ctx.render();
-        r.push_transform(doc.tree().parent_transform(id));
+        r.push_transform(to_scene);
         let rect = Rect::new(rect.x - 2.0, rect.y - 2.0, rect.w + 4.0, rect.h + 4.0);
         r.draw_rect_outline(rect, 2.0, Color::new(1.0, 0.8, 0.2, 1.0));
         r.pop_transform();
@@ -128,6 +151,30 @@ pub fn draw(
     r.set_camera(camera);
     r.pop_clip_rect();
 }
+
+/// A faint frame where a `Sprite` with no texture yet sits, so it can
+/// be seen and clicked (it draws nothing itself).
+fn draw_placeholders(ctx: &mut DrawContext, doc: &Document) {
+    let tree = doc.tree();
+    for row in doc.outline() {
+        let Some(sprite) = tree.get_as::<Sprite>(row.id) else {
+            continue;
+        };
+        if sprite.loaded_texture().is_some() || !sprite.visible {
+            continue;
+        }
+        let Some((to_scene, rect)) = node_box(doc, row.id) else {
+            continue;
+        };
+        let r = ctx.render();
+        r.push_transform(to_scene);
+        r.draw_rect_outline(rect, 1.0, PLACEHOLDER);
+        r.pop_transform();
+    }
+}
+
+/// The frame of an empty `Sprite` in the edit view.
+pub const PLACEHOLDER: Color = Color::new(1.0, 1.0, 1.0, 0.35);
 
 /// Draw the running Play (ADR-056) in the preview: the play tree through
 /// the same camera, clipped to the game's viewport when it has one, and

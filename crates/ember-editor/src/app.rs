@@ -49,7 +49,7 @@ pub use layout::{EditorLayout, MENU_H, STATUS_H, TAB_H, TOOLBAR_H, TOP_H};
 pub use menu::{Menu, MenuBar, MenuState};
 pub use outline::{DockTab, Outline};
 pub use palette::{PALETTE_H, Palette, Tool, palette_rect};
-pub use preview::{node_rect, pick, preview_camera, preview_zoom};
+pub use preview::{node_box, node_rect, pick, preview_camera, preview_zoom};
 pub use toolbar::{ChromeText, Toolbar};
 
 use crate::{Document, PlaySession, PlayStep, Shift, list_scenes, scene_rel_path};
@@ -393,6 +393,20 @@ impl EditorApp {
         self.status = format!("Unsaved changes: save them before opening {rel}?");
     }
 
+    /// Run the document's pending `ready` calls against the preview's
+    /// muted servers (the nodes load their files through the
+    /// document's own `AssetServer`).
+    fn ready_doc(&mut self, rendering: &mut dyn ember_servers::RenderingServer) {
+        let mut servers = Servers {
+            rendering,
+            audio: &mut self.preview_audio,
+            physics: &mut self.preview_physics,
+            input: &self.preview_input,
+            assets: None,
+        };
+        self.doc.ready(&mut servers);
+    }
+
     /// Replace the document with the scene at `path`, opened with the
     /// same classes and a fresh `AssetServer` (so edited pieces are
     /// read again), and readied as at start. On error the document stays.
@@ -406,22 +420,15 @@ impl EditorApp {
         let opened = AssetServer::new(&root)
             .map_err(|e| crate::EditorError::Io(e.to_string()))
             .and_then(|assets| Document::open_with(&path, self.doc.shared_classes(), assets));
-        let mut doc = match opened {
+        let doc = match opened {
             Ok(doc) => doc,
             Err(e) => {
                 self.status = format!("Cannot open {name}: {e}");
                 return;
             }
         };
-        let mut servers = Servers {
-            rendering: ctx.render(),
-            audio: &mut self.preview_audio,
-            physics: &mut self.preview_physics,
-            input: &self.preview_input,
-            assets: None,
-        };
-        doc.ready(&mut servers);
         self.doc = doc;
+        self.ready_doc(ctx.render());
         self.selected = None;
         self.placing = None;
         self.pending_open = None;
@@ -978,14 +985,7 @@ impl Node for EditorApp {
         ctx.connect::<CommandRequested>(me, |ctx, ev| {
             queue(ctx, Request::Command(ev.command.clone()));
         });
-        let mut servers = Servers {
-            rendering: ctx.render(),
-            audio: &mut self.preview_audio,
-            physics: &mut self.preview_physics,
-            input: &self.preview_input,
-            assets: None,
-        };
-        self.doc.ready(&mut servers);
+        self.ready_doc(ctx.render());
         self.sync(ctx);
     }
 
@@ -1121,6 +1121,8 @@ impl Node for EditorApp {
                 return;
             }
         }
+        // Nodes added, or whose file path was edited, load now.
+        self.ready_doc(ctx.render());
         self.sync(ctx);
     }
 
@@ -1283,7 +1285,7 @@ pub fn build_tree(doc: Document) -> NodeTree {
 /// Like [`build_tree`], for an `EditorApp` already configured
 /// (for example [`EditorApp::with_viewport`]).
 pub fn build_app_tree(app: EditorApp) -> NodeTree {
-    let classes = app.doc.addable_classes();
+    let classes = app.doc.addable_groups();
     let scenes = app.scenes.clone();
     let mut tree = NodeTree::with_root(app);
     let root = tree.root().expect("root");
