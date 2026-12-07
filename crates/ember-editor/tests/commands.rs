@@ -181,6 +181,10 @@ fn addable_classes_come_from_the_class_db() {
                 "CanvasItem",
                 vec!["Sprite", "AnimatedSprite", "TileMap", "Shape2D", "Label2D"]
             ),
+            (
+                "Physics",
+                vec!["CollisionShape2D", "Area2D", "StaticBody2D"]
+            ),
             ("Game", vec!["Block", "Player"]),
         ]
     );
