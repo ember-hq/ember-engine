@@ -120,3 +120,32 @@ impl ClassDbNodes for ClassDB {
         true
     }
 }
+
+/// Register the engine's own node classes: `Node2D`, `AnimatedSprite`
+/// and `TileMap`. A project's main scene can use them with no game code
+/// (ADR-067); the node library of ADR-069 grows this list.
+pub fn register_builtin(classes: &mut ClassDB) {
+    classes.register_node::<crate::Node2D>();
+    classes.register_node::<crate::AnimatedSprite>();
+    classes.register_node::<crate::TileMap>();
+}
+
+/// A `ClassDB` holding the [built-in classes](register_builtin).
+pub fn builtin_classes() -> ClassDB {
+    let mut db = ClassDB::new();
+    register_builtin(&mut db);
+    db
+}
+
+#[cfg(test)]
+mod builtin_tests {
+    use super::*;
+
+    #[test]
+    fn the_builtin_classes_instantiate() {
+        let db = builtin_classes();
+        for class in ["Node2D", "AnimatedSprite", "TileMap"] {
+            assert!(db.instantiate_node(class).is_some(), "{class}");
+        }
+    }
+}

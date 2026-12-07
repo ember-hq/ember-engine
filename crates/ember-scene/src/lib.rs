@@ -29,7 +29,7 @@ mod test_support;
 // standard self-alias pattern (tokio, bytemuck, serde use it).
 pub use crate as ember_scene;
 
-pub use class_db::ClassDbNodes;
+pub use class_db::{ClassDbNodes, builtin_classes, register_builtin};
 pub use context::{DrawContext, NodeContext, Servers};
 pub use error::SceneError;
 pub use node::{Node, NodeId, NodeName, PropertyHint};

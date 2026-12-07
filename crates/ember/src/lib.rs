@@ -41,6 +41,10 @@
 //! node classes into it, usually from an example or a dev-dependency.
 
 pub use ember_core::MainLoop;
+pub use project::{ProjectRun, run_project};
+
+/// Run a game from its project folder (`game.eproject`, ADR-067).
+pub mod project;
 pub use ember_render_macroquad::{WindowConfig, WindowIcon, run, run_window, run_window_with};
 
 /// The `AssetServer`: textures, fonts, clips, scenes, hot reload.
