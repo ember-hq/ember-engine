@@ -185,6 +185,32 @@ pub fn ease<T: Lerp>(a: T, b: T, t: f32, ease: Ease) -> T {
     a.lerp(b, ease.apply(t))
 }
 
+// Scene files and the inspector name curves and repeats by their Rust
+// names (`"QuadOut"`, `"PingPong"`), as the `Tween` node exports them.
+impl ember_core::VariantValue for Ease {
+    fn to_variant(&self) -> ember_core::Variant {
+        ember_core::Variant::String(format!("{self:?}"))
+    }
+    fn from_variant(v: &ember_core::Variant) -> Option<Self> {
+        let name = v.as_str()?;
+        Self::ALL.into_iter().find(|e| format!("{e:?}") == name)
+    }
+}
+
+impl Repeat {
+    pub const ALL: [Repeat; 4] = [Repeat::Once, Repeat::Yoyo, Repeat::Loop, Repeat::PingPong];
+}
+
+impl ember_core::VariantValue for Repeat {
+    fn to_variant(&self) -> ember_core::Variant {
+        ember_core::Variant::String(format!("{self:?}"))
+    }
+    fn from_variant(v: &ember_core::Variant) -> Option<Self> {
+        let name = v.as_str()?;
+        Self::ALL.into_iter().find(|r| format!("{r:?}") == name)
+    }
+}
+
 // --- Tween ------------------------------------------------------------
 
 /// What a tween does after reaching `to`.

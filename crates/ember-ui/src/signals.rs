@@ -34,6 +34,13 @@ pub struct TextChanged {
     pub text: String,
 }
 
+/// A `ProgressBar`'s value moved (`set_value`, clamped).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ValueChanged {
+    pub bar: NodeId,
+    pub value: f32,
+}
+
 /// Enter was pressed in a focused `TextInput`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextSubmitted {
