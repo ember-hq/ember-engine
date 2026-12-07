@@ -1,12 +1,13 @@
 //! Ember's script VM (ADR-068): sandboxed [Luau](https://luau.org) through
 //! `mlua`, chosen by spike S0.
 //!
-//! This is S0's kept piece: the VM, its sandbox, per-script environments and
-//! errors that name the file and line. The script node, the `self` / `input`
-//! / `tree` tables and hot reload come in S1 and S2.
+//! S0 kept the VM, its sandbox, per-script environments and errors that
+//! name the file and line. S1 adds [`LuaHost`], the tree's script host:
+//! scripts attached to nodes, `self`, exported fields. The `input` /
+//! `tree` tables come in S1 session 2, hot reload in S2.
 //!
-//! - [`ScriptVm::new`] opens Luau with only `math`, `string`, `table` (plus
-//!   Luau's base functions), then sandboxes it: the libraries and the globals
+//! - [`ScriptVm::new`] opens Luau with only `math`, `string`, `table` and
+//!   `vector` (plus Luau's base functions), then sandboxes it: the libraries and the globals
 //!   the engine registered become read-only.
 //! - [`ScriptVm::load`] compiles one script file into its own environment, so
 //!   two scripts never see each other's globals. Loading the same path again
@@ -19,6 +20,11 @@
 
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod wasi_alloc;
+
+pub mod bridge;
+mod host;
+
+pub use host::{LuaHost, LuauSource};
 
 use mlua::{Function, IntoLuaMulti, Lua, LuaOptions, StdLib, Table};
 
@@ -68,7 +74,7 @@ impl ScriptVm {
     /// Register the engine API with [`ScriptVm::set_global`], then call
     /// [`ScriptVm::seal`] before loading scripts.
     pub fn new() -> Result<Self> {
-        let libs = StdLib::MATH | StdLib::STRING | StdLib::TABLE;
+        let libs = StdLib::MATH | StdLib::STRING | StdLib::TABLE | StdLib::VECTOR;
         let lua = Lua::new_with(libs, LuaOptions::default())?;
         // mlua installs a filesystem `require`; scripts get none (S1 adds one
         // limited to `scripts/`). Code loading and environment access go too.
@@ -141,6 +147,11 @@ pub struct Script {
 impl Script {
     pub fn path(&self) -> &str {
         &self.path
+    }
+
+    /// A global the script set at its top level (`export`, `signals`).
+    pub fn global<T: mlua::FromLua>(&self, name: &str) -> Option<T> {
+        self.env.raw_get::<T>(name).ok()
     }
 
     /// The function the script defined as `name` (`ready`, `process`, …).

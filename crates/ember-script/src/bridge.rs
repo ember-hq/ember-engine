@@ -1,0 +1,140 @@
+//! Engine values in Lua and back (ADR-068).
+//!
+//! | `Variant` | Lua |
+//! |---|---|
+//! | `Bool`, `String` | boolean, string |
+//! | `Int` / `Float` | integer / number; a number goes back as the kind the property holds |
+//! | `Vec2` | a Luau `vector` (`z` is 0 and ignored) |
+//! | `Color` | `{ r =, g =, b =, a = }` (`a` defaults to 1) |
+//! | `Array` / `Map` | a sequence / a table with string keys |
+
+use ember_core::{Color, Variant};
+use glam::Vec2;
+use mlua::{Lua, Table, Value, Vector};
+use std::collections::BTreeMap;
+
+/// `v` as a Lua value.
+pub fn to_lua(lua: &Lua, v: &Variant) -> mlua::Result<Value> {
+    Ok(match v {
+        Variant::Nil => Value::Nil,
+        Variant::Bool(b) => Value::Boolean(*b),
+        Variant::Int(i) => Value::Integer(*i),
+        Variant::Float(f) => Value::Number(*f),
+        Variant::String(s) | Variant::ObjectRef(s) => Value::String(lua.create_string(s)?),
+        Variant::Vec2(p) => Value::Vector(Vector::new(p.x, p.y, 0.0)),
+        Variant::Color(c) => {
+            let t = lua.create_table_with_capacity(0, 4)?;
+            t.raw_set("r", c.r)?;
+            t.raw_set("g", c.g)?;
+            t.raw_set("b", c.b)?;
+            t.raw_set("a", c.a)?;
+            Value::Table(t)
+        }
+        Variant::Array(items) => {
+            let t = lua.create_table_with_capacity(items.len(), 0)?;
+            for item in items {
+                t.raw_push(to_lua(lua, item)?)?;
+            }
+            Value::Table(t)
+        }
+        Variant::Map(map) => {
+            let t = lua.create_table_with_capacity(0, map.len())?;
+            for (k, item) in map {
+                t.raw_set(k.as_str(), to_lua(lua, item)?)?;
+            }
+            Value::Table(t)
+        }
+        _ => Value::Nil,
+    })
+}
+
+/// `value` as the same kind of `Variant` as `like` (a property's current
+/// value). `Err` names what was expected.
+pub fn from_lua_like(value: &Value, like: &Variant) -> Result<Variant, String> {
+    let wrong = |what: &str| Err(format!("expected {what}, got {}", value.type_name()));
+    match like {
+        Variant::Bool(_) => match value {
+            Value::Boolean(b) => Ok(Variant::Bool(*b)),
+            _ => wrong("a boolean"),
+        },
+        Variant::Int(_) => match number(value) {
+            Some(n) if n.fract() == 0.0 && n.is_finite() => Ok(Variant::Int(n as i64)),
+            _ => wrong("an integer"),
+        },
+        Variant::Float(_) => match number(value) {
+            Some(n) => Ok(Variant::Float(n)),
+            None => wrong("a number"),
+        },
+        Variant::String(_) | Variant::ObjectRef(_) => match value {
+            Value::String(s) => Ok(Variant::String(s.to_string_lossy())),
+            _ => wrong("a string"),
+        },
+        Variant::Vec2(_) => match value {
+            Value::Vector(v) => Ok(Variant::Vec2(Vec2::new(v.x(), v.y()))),
+            _ => wrong("a vector"),
+        },
+        Variant::Color(_) => match value {
+            Value::Table(t) => color(t).map(Variant::Color).ok_or_else(|| {
+                "expected a colour { r =, g =, b =, a = }, got a table without them".to_string()
+            }),
+            _ => wrong("a colour"),
+        },
+        _ => from_lua(value),
+    }
+}
+
+/// `value` as a `Variant`, its kind read from the value itself.
+pub fn from_lua(value: &Value) -> Result<Variant, String> {
+    Ok(match value {
+        Value::Nil => Variant::Nil,
+        Value::Boolean(b) => Variant::Bool(*b),
+        Value::Integer(i) => Variant::Int(*i),
+        Value::Number(n) => Variant::Float(*n),
+        Value::String(s) => Variant::String(s.to_string_lossy()),
+        Value::Vector(v) => Variant::Vec2(Vec2::new(v.x(), v.y())),
+        Value::Table(t) => {
+            if let Some(c) = color(t) {
+                return Ok(Variant::Color(c));
+            }
+            let len = t.raw_len();
+            if len > 0 {
+                let mut items = Vec::with_capacity(len);
+                for i in 1..=len {
+                    let v: Value = t.raw_get(i).map_err(|e| e.to_string())?;
+                    items.push(from_lua(&v)?);
+                }
+                Variant::Array(items)
+            } else {
+                let mut map = BTreeMap::new();
+                for pair in t.pairs::<Value, Value>() {
+                    let (k, v) = pair.map_err(|e| e.to_string())?;
+                    let Value::String(k) = k else {
+                        return Err("a table with non-string keys".into());
+                    };
+                    map.insert(k.to_string_lossy(), from_lua(&v)?);
+                }
+                Variant::Map(map)
+            }
+        }
+        other => return Err(format!("a {} cannot be saved", other.type_name())),
+    })
+}
+
+fn number(value: &Value) -> Option<f64> {
+    match value {
+        Value::Integer(i) => Some(*i as f64),
+        Value::Number(n) => Some(*n),
+        _ => None,
+    }
+}
+
+/// `{ r, g, b[, a] }` as a colour.
+fn color(t: &Table) -> Option<Color> {
+    let part = |k: &str| t.raw_get::<Option<f32>>(k).ok().flatten();
+    Some(Color::new(
+        part("r")?,
+        part("g")?,
+        part("b")?,
+        part("a").unwrap_or(1.0),
+    ))
+}

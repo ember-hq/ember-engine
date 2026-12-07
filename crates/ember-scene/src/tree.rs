@@ -76,6 +76,12 @@ pub struct NodeTree {
     /// Body shapes registered with the `PhysicsServer`, and what each
     /// `Area2D` held after the last step (ADR-070).
     physics: crate::physics_world::PhysicsWorld,
+    /// Each scripted node's script (ADR-068).
+    scripts: std::collections::HashMap<NodeId, crate::script::ScriptRef>,
+    /// Instances of removed scripted nodes, freed by the next `flush`.
+    freed_scripts: Vec<u64>,
+    /// Script errors not taken yet (`take_script_errors`), oldest first.
+    script_errors: Vec<String>,
 }
 
 // `Sync` too (a signal payload is `Send + Sync`), so a whole `NodeTree`
@@ -145,6 +151,9 @@ impl NodeTree {
             };
             self.signals.remove_target(nid);
             self.orphan_sounds.extend(slot.sounds.iter().copied());
+            if let Some(instance) = self.scripts.remove(&nid).and_then(|s| s.instance()) {
+                self.freed_scripts.push(instance);
+            }
             for group in &slot.groups {
                 self.leave_index(group, nid);
             }
@@ -345,6 +354,43 @@ impl NodeTree {
             self.root = Some(id);
             self.needs_ready = true;
         }
+    }
+
+    // --- Scripts (ADR-068) ---
+
+    /// Attach `script` to `id`, replacing any script it had (whose
+    /// instance is freed). The script's `ready` runs before its next
+    /// callback. `false` if `id` is not in the tree.
+    pub fn set_script(&mut self, id: NodeId, script: crate::script::ScriptRef) -> bool {
+        if !self.contains(id) {
+            return false;
+        }
+        let mut script = script;
+        script.set_instance(None);
+        if let Some(old) = self.scripts.insert(id, script).and_then(|s| s.instance()) {
+            self.freed_scripts.push(old);
+        }
+        true
+    }
+
+    /// Detach `id`'s script, freeing its instance.
+    pub fn clear_script(&mut self, id: NodeId) -> Option<crate::script::ScriptRef> {
+        let old = self.scripts.remove(&id)?;
+        if let Some(instance) = old.instance() {
+            self.freed_scripts.push(instance);
+        }
+        Some(old)
+    }
+
+    /// `id`'s script, if it has one.
+    pub fn script(&self, id: NodeId) -> Option<&crate::script::ScriptRef> {
+        self.scripts.get(&id)
+    }
+
+    /// Script errors since the last call, oldest first: each failing
+    /// script once, as `path:line: message`.
+    pub fn take_script_errors(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.script_errors)
     }
 
     // --- Queries ---
@@ -744,7 +790,8 @@ impl NodeTree {
         self.view_set = false;
         self.time += f64::from(dt.max(0.0));
         self.flush(servers);
-        self.run_pass(servers, dt, |node, ctx| node.process(dt, ctx));
+        let hook = Some(crate::script::Callback::Process(dt));
+        self.run_pass(servers, dt, hook, |node, ctx| node.process(dt, ctx));
         self.flush(servers);
         if !self.view_set {
             self.view = None;
@@ -763,7 +810,8 @@ impl NodeTree {
     pub fn physics_process(&mut self, servers: &mut Servers, fixed_dt: f32) {
         self.flush(servers);
         self.sync_physics(servers);
-        self.run_pass(servers, fixed_dt, |node, ctx| {
+        let hook = Some(crate::script::Callback::PhysicsProcess(fixed_dt));
+        self.run_pass(servers, fixed_dt, hook, |node, ctx| {
             node.physics_process(fixed_dt, ctx)
         });
         self.flush(servers);
@@ -874,6 +922,12 @@ impl NodeTree {
         for sound in std::mem::take(&mut self.orphan_sounds) {
             servers.audio.stop(sound);
         }
+        let freed = std::mem::take(&mut self.freed_scripts);
+        if let Some(host) = servers.scripts {
+            for instance in freed {
+                host.free(instance);
+            }
+        }
         let mut rounds = 0;
         loop {
             self.apply_pending();
@@ -983,7 +1037,8 @@ impl NodeTree {
                 continue;
             }
             self.nodes[id].ready = true;
-            self.with_node(id, servers, 0.0, |node, ctx| node.ready(ctx));
+            let hook = Some(crate::script::Callback::Ready);
+            self.with_node(id, servers, 0.0, hook, |node, ctx| node.ready(ctx));
         }
     }
 
@@ -991,6 +1046,7 @@ impl NodeTree {
         &mut self,
         servers: &mut Servers,
         delta: f32,
+        hook: Option<crate::script::Callback>,
         mut call: impl FnMut(&mut dyn Node, &mut NodeContext),
     ) {
         let order: Vec<NodeId> = self
@@ -999,17 +1055,19 @@ impl NodeTree {
             .flat_map(|top| self.preorder(top))
             .collect();
         for id in order {
-            self.with_node(id, servers, delta, &mut call);
+            self.with_node(id, servers, delta, hook, &mut call);
         }
     }
 
-    /// Check `id`'s node out of its slot, run `call` with a context, put
-    /// it back. A node removed during its own callback is finalized.
+    /// Check `id`'s node out of its slot, run `call` with a context, then
+    /// the node's script for `hook` (ADR-068), and put it back. A node
+    /// removed during its own callback is finalized.
     fn with_node(
         &mut self,
         id: NodeId,
         servers: &mut Servers,
         delta: f32,
+        hook: Option<crate::script::Callback>,
         mut call: impl FnMut(&mut dyn Node, &mut NodeContext),
     ) {
         let Some(slot) = self.nodes.get_mut(id) else {
@@ -1021,14 +1079,68 @@ impl NodeTree {
         let Some(mut node) = slot.node.take() else {
             return;
         };
+        // The script's instance, made on its first callback. A fresh one
+        // gets `ready` first, whatever the callback.
+        let (instance, fresh) = match hook {
+            Some(_) => self.script_instance(id, servers),
+            None => (None, false),
+        };
+        let mut error = None;
         {
             let mut ctx = NodeContext::new(self, servers, id, delta);
             call(node.as_mut(), &mut ctx);
+            if let (Some(instance), Some(hook), Some(host)) = (instance, hook, ctx.scripts()) {
+                let mut run = |cb| host.call(instance, cb, node.as_mut(), &mut ctx);
+                let ready = match (fresh, hook) {
+                    (true, crate::script::Callback::Ready) | (false, _) => Ok(()),
+                    (true, _) => run(crate::script::Callback::Ready),
+                };
+                error = ready.and_then(|()| run(hook)).err();
+            }
+        }
+        if let Some(message) = error {
+            self.script_failed(id, message);
         }
         match self.nodes.get_mut(id) {
             Some(slot) => slot.node = Some(node),
             None => node.finalize(),
         }
+    }
+
+    /// `id`'s live script instance, made now if it has none yet (`true`
+    /// then). `None` without a host, a script, or for a failed one.
+    fn script_instance(&mut self, id: NodeId, servers: &Servers) -> (Option<u64>, bool) {
+        let Some(host) = servers.scripts else {
+            return (None, false);
+        };
+        let Some(script) = self.scripts.get_mut(&id) else {
+            return (None, false);
+        };
+        if script.failed() {
+            return (None, false);
+        }
+        if let Some(instance) = script.instance() {
+            return (Some(instance), false);
+        }
+        match host.instantiate(&script.path, &script.overrides) {
+            Ok(instance) => {
+                script.set_instance(Some(instance));
+                (Some(instance), true)
+            }
+            Err(message) => {
+                self.script_failed(id, message);
+                (None, false)
+            }
+        }
+    }
+
+    /// Stop `id`'s script and report `message` once.
+    fn script_failed(&mut self, id: NodeId, message: String) {
+        if let Some(script) = self.scripts.get_mut(&id) {
+            script.fail();
+        }
+        eprintln!("⚠️  script error: {message}");
+        self.script_errors.push(message);
     }
 
     fn draw_subtree(&self, id: NodeId, ctx: &mut DrawContext) {

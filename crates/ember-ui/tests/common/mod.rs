@@ -272,6 +272,7 @@ impl Ui {
             physics: &mut self.physics,
             input: &input,
             assets: None,
+            scripts: None,
         };
         self.tree.process(&mut servers, 0.016);
         self.render.end_frame();

@@ -79,6 +79,7 @@ impl Preview {
             physics: &mut self.physics,
             input: &self.input,
             assets: None,
+            scripts: None,
         };
         doc.ready(&mut servers);
     }

@@ -19,6 +19,9 @@ pub struct Servers<'a> {
     /// What nodes load their textures, fonts and sounds through in
     /// `ready` (ADR-069). `None` for a game that loads its own.
     pub assets: Option<&'a AssetServer>,
+    /// Runs the scripts attached to nodes (ADR-068). `None`: scripted
+    /// nodes run as plain nodes.
+    pub scripts: Option<&'a dyn crate::script::ScriptHost>,
 }
 
 /// Everything a node may touch during `ready`, `process` and
@@ -33,6 +36,7 @@ pub struct NodeContext<'a> {
     physics: &'a mut dyn PhysicsServer,
     input: &'a Input,
     assets: Option<&'a AssetServer>,
+    scripts: Option<&'a dyn crate::script::ScriptHost>,
     current: NodeId,
     delta: f32,
 }
@@ -51,6 +55,7 @@ impl<'a> NodeContext<'a> {
             physics: &mut *servers.physics,
             input: servers.input,
             assets: servers.assets,
+            scripts: servers.scripts,
             current,
             delta,
         }
@@ -183,6 +188,12 @@ impl<'a> NodeContext<'a> {
     /// one. Library nodes load what they name through it in `ready`.
     pub fn assets(&self) -> Option<&'a AssetServer> {
         self.assets
+    }
+
+    /// The loop's script host (`SceneLoop::with_scripts`, ADR-068), if it
+    /// has one.
+    pub fn scripts(&self) -> Option<&'a dyn crate::script::ScriptHost> {
+        self.scripts
     }
 
     // --- Tree ---

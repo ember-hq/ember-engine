@@ -342,6 +342,12 @@ dependencies = [
 name = "ember-script"
 version = "0.2.1"
 dependencies = [
+ "ember-assets",
+ "ember-core",
+ "ember-input",
+ "ember-scene",
+ "ember-servers",
+ "glam",
  "mlua",
 ]
 

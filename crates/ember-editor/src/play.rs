@@ -201,6 +201,7 @@ impl Backends {
             physics: &mut self.physics,
             input: &self.input,
             assets,
+            scripts: None,
         }
     }
 }
