@@ -19,6 +19,8 @@ pub mod tiles;
 pub mod tree;
 // Easing curves and value tweens (ADR-057).
 pub mod tween;
+// Tile sets and sprite frames named by path, attached after a build (ADR-067).
+mod resources;
 
 #[cfg(test)]
 mod test_support;
@@ -38,6 +40,7 @@ pub use packed::{
     InstanceOrigin, NodeOrigin, NodeOrigins, PackedScene, SceneAssets, SceneConnection, SceneSet,
     SceneSource, TrackedScene,
 };
+pub use resources::attach_resources;
 pub use scene::{NodeRecord, SceneWriter};
 pub use scene_change::{SceneBuilder, SceneChange, SceneLibrary};
 pub use scene_loop::{SceneLoop, VirtualResolution};

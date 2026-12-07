@@ -61,6 +61,27 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
 - Moon Gate is the first project: `game.eproject` and
   `scenes/main.escene`, embedded so the released builds and the web
   build read no folder.
+- **`ember-player`** (ADR-067, accepted): `ember-player <folder>` plays
+  any project with the built-in classes; `--index` lists its files. The
+  web player fetches `project.files`, then the files it lists, and names
+  a missing one on screen. `scripts/build-player-web.sh <folder>` and
+  `make player` / `player-web` / `player-serve`. A demo project in
+  `crates/ember-player/demo`.
+- `AssetServer::from_source` reads any `ProjectSource` (a project in
+  memory on the web); `AssetServer::new` is unchanged.
+- `ember_scene::attach_resources`: a `TileMap`'s tile set and an
+  `AnimatedSprite`'s frames named by path are loaded after a scene is
+  built with an `AssetServer`, including on scene changes (textures come
+  with the node library).
+- **`ember-script`** (ADR-068, accepted after spike S0): sandboxed Luau
+  through `mlua`. `ScriptVm` removes `os`, `io`, `debug`, `require` and
+  code loading, makes the libraries and engine globals read-only, and runs
+  each script file in its own environment; errors carry `path:line`. On
+  the web it builds with the WASI SDK (`web/wasi-env.sh`) and needs
+  `web/wasi_shim.js` in the page. The script node comes in S1. A new gate:
+  only `ember-script` may depend on `mlua`.
+- `run_window_fetching` in the macroquad backend: open the window, fetch
+  files, then run. `scripts/build-web.sh` takes `--crate-dir`.
 
 ### Editor
 
