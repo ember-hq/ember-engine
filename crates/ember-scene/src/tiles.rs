@@ -7,11 +7,12 @@
 //! symbol draws: a cell of an atlas texture, tinted, or a plain colour
 //! when there is no texture (procedural art, tests).
 
-use crate::{DrawContext, Node, NodeName, PropertyHint, SceneError};
-use ember_assets::{Asset, AssetError, AssetLoadContext, AssetServer};
+use crate::library::FilterWire;
+use crate::{DrawContext, Node, NodeContext, NodeName, PropertyHint, SceneError};
+use ember_assets::{Asset, AssetError, AssetLoadContext, AssetServer, Handle, Texture};
 use ember_core::math::{Rect, Transform2D};
 use ember_core::{Color, Object, Variant, VariantValue};
-use ember_servers::{RenderingServer, TextureId};
+use ember_servers::{RenderingServer, TextureFilter, TextureId};
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 use std::any::Any;
@@ -67,6 +68,8 @@ pub struct TileSet {
     pub spacing: f32,
     pub margin: f32,
     pub tiles: Vec<Tile>,
+    /// How the atlas is sampled when scaled; `Nearest` for pixel art.
+    pub filter: TextureFilter,
     /// The loaded atlas: set by [`Self::load_texture`] or
     /// [`Self::with_texture_id`]. Never saved.
     pub texture_id: Option<TextureId>,
@@ -99,6 +102,8 @@ struct TileWire {
 struct TileSetWire {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     texture: String,
+    #[serde(default, skip_serializing_if = "FilterWire::is_linear")]
+    filter: FilterWire,
     #[serde(default)]
     tile_size: (f32, f32),
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -171,6 +176,7 @@ impl TileSet {
         let w: TileSetWire = ron::from_str(text).map_err(|e| SceneError::Parse(e.to_string()))?;
         let set = Self {
             texture: w.texture,
+            filter: w.filter.into(),
             tile_size: Vec2::new(w.tile_size.0, w.tile_size.1),
             spacing: w.spacing,
             margin: w.margin,
@@ -193,6 +199,7 @@ impl TileSet {
     pub fn to_ron(&self) -> String {
         let w = TileSetWire {
             texture: self.texture.clone(),
+            filter: self.filter.into(),
             tile_size: (self.tile_size.x, self.tile_size.y),
             spacing: self.spacing,
             margin: self.margin,
@@ -219,7 +226,11 @@ impl TileSet {
         rendering: &mut dyn RenderingServer,
     ) -> Result<(), AssetError> {
         if !self.texture.is_empty() {
-            self.texture_id = Some(assets.texture(&self.texture, rendering)?.get().id);
+            let id = assets.texture(&self.texture, rendering)?.get().id;
+            if self.filter == TextureFilter::Nearest {
+                rendering.set_texture_filter(id, self.filter);
+            }
+            self.texture_id = Some(id);
         }
         Ok(())
     }
@@ -250,8 +261,12 @@ impl Asset for TileSet {
 /// rotated; points always are.
 ///
 /// Saved properties: `position`, `rotation`, `scale`, `cell_size`, `tile_set` (the set's
-/// asset path) and `rows` (one string per row, `' '` for empty), plus
-/// `visible` and `z` as the scene entry's own fields.
+/// asset path), `rows` (one string per row, `' '` for empty) and
+/// `modulate` (multiplies every tile), plus `visible` and `z` as the
+/// scene entry's own fields.
+///
+/// In `ready`, with the loop's `AssetServer`, a set that names an atlas
+/// without a loaded texture gets it (ADR-069).
 #[derive(Debug, Clone)]
 pub struct TileMap {
     name: String,
@@ -259,10 +274,14 @@ pub struct TileMap {
     pub cell_size: Vec2,
     pub z: f32,
     pub visible: bool,
+    /// Multiplies every tile's colour (`CanvasItem`).
+    pub modulate: Color,
     /// Asset path of the tile set, saved with the scene; the loaded set
     /// is given with [`Self::set_tile_set`].
     pub tile_set_path: String,
     tile_set: Option<Arc<TileSet>>,
+    /// Keeps the atlas loaded in `ready` cached.
+    texture_handle: Option<Handle<Texture>>,
     width: usize,
     height: usize,
     cells: Vec<char>,
@@ -276,8 +295,10 @@ impl Default for TileMap {
             cell_size: Vec2::splat(32.0),
             z: 0.0,
             visible: true,
+            modulate: Color::WHITE,
             tile_set_path: String::new(),
             tile_set: None,
+            texture_handle: None,
             width: 0,
             height: 0,
             cells: Vec::new(),
@@ -515,6 +536,7 @@ const PROPERTIES: &[&str] = &[
     "cell_size",
     "tile_set",
     "rows",
+    "modulate",
     "visible",
     "z",
 ];
@@ -540,6 +562,7 @@ impl NodeName for TileMap {
             "cell_size" => Variant::Vec2(self.cell_size),
             "tile_set" => Variant::String(self.tile_set_path.clone()),
             "rows" => Variant::Array(self.rows().into_iter().map(Variant::String).collect()),
+            "modulate" => Variant::Color(self.modulate),
             "visible" => Variant::Bool(self.visible),
             "z" => Variant::Float(f64::from(self.z)),
             _ => return None,
@@ -565,6 +588,7 @@ impl NodeName for TileMap {
                 }
                 self.set_rows(&rows);
             }
+            ("modulate", Variant::Color(c)) => self.modulate = *c,
             ("visible", Variant::Bool(b)) => self.visible = *b,
             ("z", Variant::Float(f)) => self.z = *f as f32,
             ("z", Variant::Int(i)) => self.z = *i as f32,
@@ -595,6 +619,21 @@ impl Node for TileMap {
         self.visible
     }
 
+    /// Load the set's atlas through the loop's `AssetServer` if it names
+    /// one that is not loaded (ADR-069).
+    fn ready(&mut self, ctx: &mut NodeContext) {
+        let Some(set) = &self.tile_set else { return };
+        if set.texture_id.is_some() || set.texture.is_empty() {
+            return;
+        }
+        let path = set.texture.clone();
+        if let Some(handle) = crate::library::load_texture(ctx, &self.name, &path, set.filter) {
+            let id = handle.get().id;
+            Arc::make_mut(self.tile_set.as_mut().expect("checked above")).texture_id = Some(id);
+            self.texture_handle = Some(handle);
+        }
+    }
+
     /// Row by row, top-left first. A cell whose symbol the set does not
     /// know, or every cell without a set, draws nothing.
     fn draw(&self, ctx: &mut DrawContext) {
@@ -604,12 +643,13 @@ impl Node for TileMap {
                 continue;
             };
             let dst = self.local_cell_rect(col, row);
+            let color = crate::library::tint(tile.color, self.modulate);
             match (set.texture_id, tile.atlas) {
                 (Some(tex), Some((c, r))) => {
                     ctx.render()
-                        .draw_sprite(tex, dst, Some(set.region(c, r)), tile.color)
+                        .draw_sprite(tex, dst, Some(set.region(c, r)), color)
                 }
-                _ => ctx.render().draw_rect(dst, tile.color),
+                _ => ctx.render().draw_rect(dst, color),
             }
         }
     }

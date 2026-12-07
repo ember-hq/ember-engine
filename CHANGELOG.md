@@ -55,8 +55,7 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
   `MemorySource` for embedded files). `ember::run_project(path, |classes|
   …)` and `ember::ProjectRun` (with a tree hook, and `embedded` for
   built-in files) open the window and play the main scene with the
-  built-in classes (`ember_scene::register_builtin`: `Node2D`,
-  `AnimatedSprite`, `TileMap`) plus the game's. `LoadedProject` does the
+  built-in classes (`ember_scene::register_builtin`) plus the game's. `LoadedProject` does the
   same headless, for tests on mocks.
 - Moon Gate is the first project: `game.eproject` and
   `scenes/main.escene`, embedded so the released builds and the web
@@ -82,6 +81,27 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
   only `ember-script` may depend on `mlua`.
 - `run_window_fetching` in the macroquad backend: open the window, fetch
   files, then run. `scripts/build-web.sh` takes `--crate-dir`.
+- **The node library** (ADR-069, N1 session 1). `ember_scene` gains
+  `Node` (`PlainNode`), `Sprite`, `Shape2D`, `Label2D`, `Camera2D`,
+  `Timer` (with a `Timeout` signal), `AudioPlayer` and `MusicPlayer`, all
+  `#[derive(Node)]` and registered by `register_builtin`
+  (`BUILTIN_CLASSES`), plus the `CanvasItem` trait (`visible`, `z`,
+  `modulate`). `TileMap` gains a `modulate` property.
+- Nodes load what they name in `ready` through the loop's `AssetServer`
+  (`Servers::assets`, `NodeContext::assets`): `Sprite` textures, `Label2D`
+  fonts, audio clips, and the textures behind `TileMap` atlases and
+  `AnimatedSprite` sheets, so a project draws its art instead of
+  fallback colours. Tile sets, sprite frames and `Sprite` take a
+  `filter` (`Nearest` for pixel art).
+- `Camera2D` gives the tree a world view (`NodeTree::view`): it follows
+  a node, glides (`smoothing`), keeps to limits, zooms and shakes;
+  `NodeTree::draw` applies it inside the virtual-resolution letterbox
+  (`Camera2d::then`), and `pointer_world` reads through it. `UiRoot`
+  stays in screen space (`DrawContext::enter_screen_space`).
+- `AudioServer::set_volume` (fades), and `NodeTree::own_sound`: a node's
+  sounds stop when it leaves the tree.
+- The player demo draws textured tiles, an animated spark, two flame
+  sprites, a moon shape and a caption, natively and on the web.
 
 ### Editor
 

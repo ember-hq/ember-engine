@@ -587,6 +587,10 @@ pub enum RecordedAudioCall {
         volume: f32,
         sound: SoundId,
     },
+    SetVolume {
+        sound: SoundId,
+        volume: f32,
+    },
     Stop(SoundId),
     StopAll,
     SetMasterVolume(f32),
@@ -673,6 +677,13 @@ impl crate::AudioServer for MockAudio {
 
     fn is_clip_ready(&self, clip: AudioClipId) -> bool {
         !self.decoding.contains(&clip)
+    }
+
+    fn set_volume(&mut self, sound: SoundId, volume: f32) {
+        self.calls.push(RecordedAudioCall::SetVolume {
+            sound,
+            volume: volume.clamp(0.0, 1.0),
+        });
     }
 
     fn stop(&mut self, sound: SoundId) {

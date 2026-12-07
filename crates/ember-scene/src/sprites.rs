@@ -7,11 +7,12 @@
 //! time and draws the current frame; without a texture it draws a plain
 //! colour rectangle per clip (procedural art, tests), as `TileMap` does.
 
+use crate::library::FilterWire;
 use crate::{DrawContext, Node, NodeContext, NodeId, NodeName, PropertyHint, SceneError};
-use ember_assets::{Asset, AssetError, AssetLoadContext, AssetServer};
+use ember_assets::{Asset, AssetError, AssetLoadContext, AssetServer, Handle, Texture};
 use ember_core::math::{Rect, Transform2D};
 use ember_core::{Color, Object, Variant, VariantValue};
-use ember_servers::{RenderingServer, TextureId};
+use ember_servers::{RenderingServer, TextureFilter, TextureId};
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 use std::any::Any;
@@ -81,6 +82,8 @@ pub struct SpriteFrames {
     pub spacing: f32,
     pub margin: f32,
     pub clips: Vec<SpriteClip>,
+    /// How the sheet is sampled when scaled; `Nearest` for pixel art.
+    pub filter: TextureFilter,
     /// The loaded sheet: set by [`Self::load_texture`] or
     /// [`Self::with_texture_id`]. Never saved.
     pub texture_id: Option<TextureId>,
@@ -95,6 +98,7 @@ impl Default for SpriteFrames {
             spacing: 0.0,
             margin: 0.0,
             clips: Vec::new(),
+            filter: TextureFilter::Linear,
             texture_id: None,
         }
     }
@@ -139,6 +143,8 @@ struct ClipWire {
 struct SpriteFramesWire {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     texture: String,
+    #[serde(default, skip_serializing_if = "FilterWire::is_linear")]
+    filter: FilterWire,
     frame_size: (f32, f32),
     #[serde(default = "one", skip_serializing_if = "is_one")]
     columns: u32,
@@ -233,6 +239,7 @@ impl SpriteFrames {
             ron::from_str(text).map_err(|e| SceneError::Parse(e.to_string()))?;
         let set = Self {
             texture: w.texture,
+            filter: w.filter.into(),
             frame_size: Vec2::new(w.frame_size.0, w.frame_size.1),
             columns: w.columns,
             spacing: w.spacing,
@@ -257,6 +264,7 @@ impl SpriteFrames {
     pub fn to_ron(&self) -> String {
         let w = SpriteFramesWire {
             texture: self.texture.clone(),
+            filter: self.filter.into(),
             frame_size: (self.frame_size.x, self.frame_size.y),
             columns: self.columns,
             spacing: self.spacing,
@@ -285,7 +293,11 @@ impl SpriteFrames {
         rendering: &mut dyn RenderingServer,
     ) -> Result<(), AssetError> {
         if !self.texture.is_empty() {
-            self.texture_id = Some(assets.texture(&self.texture, rendering)?.get().id);
+            let id = assets.texture(&self.texture, rendering)?.get().id;
+            if self.filter == TextureFilter::Nearest {
+                rendering.set_texture_filter(id, self.filter);
+            }
+            self.texture_id = Some(id);
         }
         Ok(())
     }
@@ -338,6 +350,8 @@ pub struct AnimatedSprite {
     pub z: f32,
     pub visible: bool,
     frames: Option<Arc<SpriteFrames>>,
+    /// Keeps the sheet loaded in `ready` cached.
+    texture_handle: Option<Handle<Texture>>,
     clip: String,
     frame: usize,
     /// Seconds the current frame has been shown.
@@ -359,6 +373,7 @@ impl Default for AnimatedSprite {
             z: 0.0,
             visible: true,
             frames: None,
+            texture_handle: None,
             clip: String::new(),
             frame: 0,
             frame_time: 0.0,
@@ -670,6 +685,21 @@ impl Node for AnimatedSprite {
 
     fn visible(&self) -> bool {
         self.visible
+    }
+
+    /// Load the set's sheet through the loop's `AssetServer` if it names
+    /// one that is not loaded (ADR-069).
+    fn ready(&mut self, ctx: &mut NodeContext) {
+        let Some(set) = &self.frames else { return };
+        if set.texture_id.is_some() || set.texture.is_empty() {
+            return;
+        }
+        let path = set.texture.clone();
+        if let Some(handle) = crate::library::load_texture(ctx, &self.name, &path, set.filter) {
+            let id = handle.get().id;
+            Arc::make_mut(self.frames.as_mut().expect("checked above")).texture_id = Some(id);
+            self.texture_handle = Some(handle);
+        }
     }
 
     fn process(&mut self, dt: f32, ctx: &mut NodeContext) {
