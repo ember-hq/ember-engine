@@ -33,6 +33,10 @@ pub struct Tile {
     pub atlas: Option<(u32, u32)>,
     /// Sprite tint, or the fill colour without an atlas cell or texture.
     pub color: Color,
+    /// Bodies stop against it when its map has a `collision_layer`
+    /// (ADR-070). On by default; turn it off for decoration (grass,
+    /// background).
+    pub collides: bool,
 }
 
 impl Tile {
@@ -43,6 +47,7 @@ impl Tile {
             name: name.into(),
             atlas: None,
             color,
+            collides: true,
         }
     }
 
@@ -53,6 +58,7 @@ impl Tile {
             name: name.into(),
             atlas: Some((col, row)),
             color: Color::WHITE,
+            collides: true,
         }
     }
 }
@@ -96,6 +102,16 @@ struct TileWire {
     atlas: Option<(u32, u32)>,
     #[serde(default = "white", skip_serializing_if = "is_white")]
     color: (f32, f32, f32, f32),
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    collides: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn is_yes(b: &bool) -> bool {
+    *b
 }
 
 #[derive(Serialize, Deserialize)]
@@ -188,6 +204,7 @@ impl TileSet {
                     name: t.name,
                     atlas: t.atlas,
                     color: Color::new(t.color.0, t.color.1, t.color.2, t.color.3),
+                    collides: t.collides,
                 })
                 .collect(),
             texture_id: None,
@@ -211,6 +228,7 @@ impl TileSet {
                     name: t.name.clone(),
                     atlas: t.atlas,
                     color: (t.color.r, t.color.g, t.color.b, t.color.a),
+                    collides: t.collides,
                 })
                 .collect(),
         };
@@ -276,6 +294,9 @@ pub struct TileMap {
     pub visible: bool,
     /// Multiplies every tile's colour (`CanvasItem`).
     pub modulate: Color,
+    /// The layers its colliding tiles sit on (ADR-070); `0`, the
+    /// default, gives it no collision.
+    pub collision_layer: u32,
     /// Asset path of the tile set, saved with the scene; the loaded set
     /// is given with [`Self::set_tile_set`].
     pub tile_set_path: String,
@@ -296,6 +317,7 @@ impl Default for TileMap {
             z: 0.0,
             visible: true,
             modulate: Color::WHITE,
+            collision_layer: 0,
             tile_set_path: String::new(),
             tile_set: None,
             texture_handle: None,
@@ -503,6 +525,39 @@ impl TileMap {
         (col < self.width && row < self.height).then_some((col, row))
     }
 
+    /// The colliding cells (ADR-070), merged into horizontal runs, in
+    /// the map's own space: one rectangle per run of neighbouring cells
+    /// in a row whose tile `collides`. Merging keeps a body sliding along
+    /// a floor from catching on the seams between cells. Empty without
+    /// a tile set.
+    pub fn collision_runs(&self) -> Vec<Rect> {
+        let Some(set) = self.tile_set() else {
+            return Vec::new();
+        };
+        let collides = |c: Option<char>| c.and_then(|c| set.tile(c)).is_some_and(|t| t.collides);
+        let mut runs = Vec::new();
+        for row in 0..self.height {
+            let mut col = 0;
+            while col < self.width {
+                if !collides(self.cell(col, row)) {
+                    col += 1;
+                    continue;
+                }
+                let start = col;
+                while col < self.width && collides(self.cell(col, row)) {
+                    col += 1;
+                }
+                runs.push(Rect::new(
+                    start as f32 * self.cell_size.x,
+                    row as f32 * self.cell_size.y,
+                    (col - start) as f32 * self.cell_size.x,
+                    self.cell_size.y,
+                ));
+            }
+        }
+        runs
+    }
+
     /// The whole map's parent-space rectangle.
     pub fn bounds(&self) -> Rect {
         let p = self.transform.position;
@@ -537,6 +592,7 @@ const PROPERTIES: &[&str] = &[
     "tile_set",
     "rows",
     "modulate",
+    "collision_layer",
     "visible",
     "z",
 ];
@@ -563,6 +619,7 @@ impl NodeName for TileMap {
             "tile_set" => Variant::String(self.tile_set_path.clone()),
             "rows" => Variant::Array(self.rows().into_iter().map(Variant::String).collect()),
             "modulate" => Variant::Color(self.modulate),
+            "collision_layer" => self.collision_layer.to_variant(),
             "visible" => Variant::Bool(self.visible),
             "z" => Variant::Float(f64::from(self.z)),
             _ => return None,
@@ -589,6 +646,10 @@ impl NodeName for TileMap {
                 self.set_rows(&rows);
             }
             ("modulate", Variant::Color(c)) => self.modulate = *c,
+            ("collision_layer", v) => match u32::from_variant(v) {
+                Some(layer) => self.collision_layer = layer,
+                None => return false,
+            },
             ("visible", Variant::Bool(b)) => self.visible = *b,
             ("z", Variant::Float(f)) => self.z = *f as f32,
             ("z", Variant::Int(i)) => self.z = *i as f32,

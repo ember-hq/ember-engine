@@ -772,6 +772,11 @@ impl NodeTree {
         self.flush(servers);
     }
 
+    /// The tree's physics bookkeeping (ADR-070).
+    pub(crate) fn physics_world(&self) -> &crate::physics_world::PhysicsWorld {
+        &self.physics
+    }
+
     /// Bring the server's body shapes in step with the tree (ADR-070).
     fn sync_physics(&mut self, servers: &mut Servers) {
         let order = self.live_order();

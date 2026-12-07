@@ -15,6 +15,7 @@
 //! | [`CollisionShape2D`] | gives its parent a rectangle or circle (ADR-070) |
 //! | [`Area2D`] | reports bodies entering and leaving ([`BodyEntered`], [`BodyExited`]) |
 //! | [`StaticBody2D`] | a wall or floor other things meet |
+//! | [`KinematicBody2D`] | moved by code: `move_and_slide`, `is_on_floor` |
 //!
 //! Nodes that name a file (a texture, a font, a clip) load it in `ready`
 //! through the loop's `AssetServer` ([`NodeContext::assets`]); a game
@@ -38,7 +39,7 @@ pub(crate) use canvas::tint;
 pub use label::{Label2D, TextAlign};
 pub use physics::{
     Area2D, BodyEntered, BodyExited, CollisionObject2D, CollisionShape2D, CollisionShapeKind,
-    StaticBody2D,
+    KinematicBody2D, SlideCollision, StaticBody2D,
 };
 pub use plain::PlainNode;
 pub use shape::{Shape2D, ShapeKind};
