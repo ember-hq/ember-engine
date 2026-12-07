@@ -22,6 +22,7 @@ pub mod tree;
 // Easing curves and value tweens (ADR-057).
 pub mod tween;
 // Tile sets and sprite frames named by path, attached after a build (ADR-067).
+mod physics_world;
 mod resources;
 
 #[cfg(test)]
@@ -39,8 +40,9 @@ pub use class_db::{
 pub use context::{DrawContext, NodeContext, Servers};
 pub use error::SceneError;
 pub use library::{
-    AudioPlayer, Camera2D, CanvasItem, Label2D, MusicPlayer, PlainNode, Shape2D, ShapeKind, Sprite,
-    TextAlign, Timeout, Timer, WorldView,
+    Area2D, AudioPlayer, BodyEntered, BodyExited, Camera2D, CanvasItem, CollisionObject2D,
+    CollisionShape2D, CollisionShapeKind, KinematicBody2D, Label2D, MusicPlayer, PlainNode,
+    Shape2D, ShapeKind, SlideCollision, Sprite, StaticBody2D, TextAlign, Timeout, Timer, WorldView,
 };
 pub use node::{Node, NodeId, NodeName, PropertyHint};
 pub use node2d::Node2D;

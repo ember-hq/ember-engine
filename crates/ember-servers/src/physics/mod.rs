@@ -59,6 +59,16 @@ pub trait PhysicsServer {
     fn update(&mut self, handle: u64, shape: Shape, center: Vec2);
     /// The handles whose shapes overlap `shape` at `center` ([`overlaps`]).
     fn query_overlaps(&self, shape: &Shape, center: Vec2, mask: CollisionMask) -> Vec<u64>;
+    /// Like [`query_overlaps`](Self::query_overlaps), with each hit's
+    /// [`Contact`]: the normal points from the registered shape to
+    /// `shape`, and the depth is how far `shape` must move along it to
+    /// stop overlapping (ADR-070: `move_and_slide` pushes out with it).
+    fn query_contacts(
+        &self,
+        shape: &Shape,
+        center: Vec2,
+        mask: CollisionMask,
+    ) -> Vec<(u64, Contact)>;
     fn raycast(&self, from: Vec2, to: Vec2, mask: CollisionMask) -> Option<RayHit>;
     fn rebuild(&mut self);
 }

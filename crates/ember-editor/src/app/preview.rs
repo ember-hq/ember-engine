@@ -6,7 +6,7 @@ use super::EditorLayout;
 use crate::{Document, PlaySession};
 use ember_core::Color;
 use ember_core::math::Rect;
-use ember_scene::{DrawContext, NodeId, Sprite};
+use ember_scene::{CollisionShape2D, CollisionShapeKind, DrawContext, NodeId, Sprite};
 use ember_servers::Camera2d;
 use glam::{Affine2, Vec2};
 
@@ -152,29 +152,49 @@ pub fn draw(
     r.pop_clip_rect();
 }
 
-/// A faint frame where a `Sprite` with no texture yet sits, so it can
-/// be seen and clicked (it draws nothing itself).
+/// What the game does not draw but the edit view shows: a faint frame
+/// where a `Sprite` with no texture yet sits, so it can be seen and
+/// clicked, and each `CollisionShape2D` (ADR-070), outlined.
 fn draw_placeholders(ctx: &mut DrawContext, doc: &Document) {
     let tree = doc.tree();
     for row in doc.outline() {
-        let Some(sprite) = tree.get_as::<Sprite>(row.id) else {
+        let colour = if let Some(sprite) = tree.get_as::<Sprite>(row.id) {
+            if sprite.loaded_texture().is_some() || !sprite.visible {
+                continue;
+            }
+            PLACEHOLDER
+        } else if let Some(shape) = tree.get_as::<CollisionShape2D>(row.id) {
+            if shape.disabled {
+                COLLISION_DISABLED
+            } else {
+                COLLISION
+            }
+        } else {
             continue;
         };
-        if sprite.loaded_texture().is_some() || !sprite.visible {
-            continue;
-        }
         let Some((to_scene, rect)) = node_box(doc, row.id) else {
             continue;
         };
+        let circle = tree
+            .get_as::<CollisionShape2D>(row.id)
+            .is_some_and(|s| s.shape == CollisionShapeKind::Circle);
         let r = ctx.render();
         r.push_transform(to_scene);
-        r.draw_rect_outline(rect, 1.0, PLACEHOLDER);
+        if circle {
+            let c = Vec2::new(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+            r.draw_circle_outline(c, rect.w / 2.0, 1.0, colour);
+        } else {
+            r.draw_rect_outline(rect, 1.0, colour);
+        }
         r.pop_transform();
     }
 }
 
 /// The frame of an empty `Sprite` in the edit view.
 pub const PLACEHOLDER: Color = Color::new(1.0, 1.0, 1.0, 0.35);
+/// A `CollisionShape2D` in the edit view, and a disabled one.
+pub const COLLISION: Color = Color::new(0.3, 0.75, 1.0, 0.8);
+pub const COLLISION_DISABLED: Color = Color::new(0.5, 0.5, 0.5, 0.5);
 
 /// Draw the running Play (ADR-056) in the preview: the play tree through
 /// the same camera, clipped to the game's viewport when it has one, and

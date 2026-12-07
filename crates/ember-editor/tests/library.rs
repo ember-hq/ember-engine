@@ -308,3 +308,30 @@ fn the_preview_outlines_an_empty_sprite() {
     });
     assert!(outlined, "{:?}", render.calls());
 }
+
+#[test]
+fn the_preview_outlines_collision_shapes() {
+    let scene = PackedScene::from_ron(
+        r#"(format: 1, uid: "uid://col", nodes: [
+            (name: "Root", class: "Node2D"),
+            (name: "Wall", class: "StaticBody2D", parent: ".", properties: {"position": Vec2(50.0, 50.0)}),
+            (name: "Box", class: "CollisionShape2D", parent: "Wall", properties: {"size": Vec2(20.0, 10.0)}),
+        ])"#,
+    )
+    .unwrap();
+    let doc = Document::from_scene(&scene, builtin_classes()).unwrap();
+    let mut render = MockRenderer::new();
+    ember_editor::app::preview::draw(
+        &mut DrawContext::new(&mut render),
+        &doc,
+        None,
+        None,
+        &EditorLayout::default(),
+    );
+    let outlined = render.calls().iter().any(|c| {
+        matches!(c, RecordedCall::DrawRectOutline { rect, .. }
+            if *rect == Rect::new(40.0, 45.0, 20.0, 10.0))
+    });
+    assert!(outlined, "{:?}", render.calls());
+    assert_eq!(picked(&doc, Vec2::new(55.0, 52.0)).as_deref(), Some("Box"));
+}

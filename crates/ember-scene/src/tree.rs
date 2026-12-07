@@ -73,6 +73,9 @@ pub struct NodeTree {
     view_set: bool,
     /// Sounds of removed nodes, stopped by the next `flush`.
     orphan_sounds: Vec<SoundId>,
+    /// Body shapes registered with the `PhysicsServer`, and what each
+    /// `Area2D` held after the last step (ADR-070).
+    physics: crate::physics_world::PhysicsWorld,
 }
 
 // `Sync` too (a signal payload is `Send + Sync`), so a whole `NodeTree`
@@ -750,12 +753,69 @@ impl NodeTree {
     }
 
     /// Fixed-step pass; same order as `process`.
+    ///
+    /// The physics nodes (ADR-070) are kept in step around it: body
+    /// shapes are registered or moved in the `PhysicsServer` before the
+    /// pass (so a node's queries see where bodies are) and again after
+    /// it; then each `Area2D` asks what it overlaps and emits
+    /// `BodyEntered` / `BodyExited` (areas in tree order, bodies in id
+    /// order, exits first), and a last `flush` runs.
     pub fn physics_process(&mut self, servers: &mut Servers, fixed_dt: f32) {
         self.flush(servers);
+        self.sync_physics(servers);
         self.run_pass(servers, fixed_dt, |node, ctx| {
             node.physics_process(fixed_dt, ctx)
         });
         self.flush(servers);
+        self.sync_physics(servers);
+        self.detect_areas(servers);
+        self.flush(servers);
+    }
+
+    /// The tree's physics bookkeeping (ADR-070).
+    pub(crate) fn physics_world(&self) -> &crate::physics_world::PhysicsWorld {
+        &self.physics
+    }
+
+    /// Bring the server's body shapes in step with the tree (ADR-070).
+    fn sync_physics(&mut self, servers: &mut Servers) {
+        let order = self.live_order();
+        let mut world = std::mem::take(&mut self.physics);
+        world.sync(self, &order, &mut *servers.physics);
+        self.physics = world;
+    }
+
+    /// Areas' overlaps, stored on each `Area2D` and emitted as signals.
+    fn detect_areas(&mut self, servers: &mut Servers) {
+        use crate::library::physics::{Area2D, BodyEntered, BodyExited};
+        use crate::physics_world::AreaEvent;
+        let order = self.live_order();
+        let mut world = std::mem::take(&mut self.physics);
+        let (events, lists) = world.detect(self, &order, &*servers.physics);
+        self.physics = world;
+        for (area, bodies) in lists {
+            if let Some(a) = self.get_as_mut::<Area2D>(area) {
+                a.set_overlapping(bodies);
+            }
+        }
+        if events.is_empty() {
+            return;
+        }
+        let mut ctx = NodeContext::new(self, servers, NodeId::default(), 0.0);
+        for event in events {
+            match event {
+                AreaEvent::Entered { area, body } => ctx.emit(BodyEntered { area, body }),
+                AreaEvent::Exited { area, body } => ctx.emit(BodyExited { area, body }),
+            }
+        }
+    }
+
+    /// Every node a pass reaches, in pass order.
+    fn live_order(&self) -> Vec<NodeId> {
+        self.pass_tops()
+            .into_iter()
+            .flat_map(|top| self.preorder(top))
+            .collect()
     }
 
     /// Top-down, tree order: persistent nodes first (ADR-059), then the
