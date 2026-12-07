@@ -4,9 +4,11 @@
 //! are queued and applied by `flush`, so a pass never iterates a tree
 //! that changes under it.
 
+use crate::library::WorldView;
 use crate::scene_change::{SceneChange, SceneLibrary};
 use crate::signal::{ScopedConnection, SignalTable};
 use crate::{DrawContext, Node, NodeContext, NodeId, SceneError, Servers, Signal};
+use ember_servers::SoundId;
 use glam::{Affine2, Vec2};
 use slotmap::SlotMap;
 use std::collections::{BTreeMap, HashSet};
@@ -21,6 +23,8 @@ struct NodeSlot {
     pending: bool,
     /// Groups this node is in, in join order (ADR-051).
     groups: Vec<String>,
+    /// Sounds that stop when the node leaves the tree (ADR-069).
+    sounds: Vec<SoundId>,
 }
 
 enum DeferredCmd {
@@ -60,6 +64,15 @@ pub struct NodeTree {
     /// persistent: floating subtrees that outlive scene changes and run
     /// before the scene.
     persistent: Vec<NodeId>,
+    /// The world view a `Camera2D` set (ADR-069), applied by `draw` on
+    /// top of the renderer's camera. Kept through a `process` (nodes
+    /// read it before the camera runs) but dropped at its end if no
+    /// camera set it again, and on a scene change: a camera that is gone
+    /// stops moving the world.
+    view: Option<WorldView>,
+    view_set: bool,
+    /// Sounds of removed nodes, stopped by the next `flush`.
+    orphan_sounds: Vec<SoundId>,
 }
 
 // `Sync` too (a signal payload is `Send + Sync`), so a whole `NodeTree`
@@ -101,6 +114,7 @@ impl NodeTree {
             ready: false,
             pending: false,
             groups: Vec::new(),
+            sounds: Vec::new(),
         })
     }
 
@@ -127,6 +141,7 @@ impl NodeTree {
                 continue;
             };
             self.signals.remove_target(nid);
+            self.orphan_sounds.extend(slot.sounds.iter().copied());
             for group in &slot.groups {
                 self.leave_index(group, nid);
             }
@@ -557,6 +572,7 @@ impl NodeTree {
         }
         self.pending.clear();
         self.deferred_emits.clear();
+        self.view = None;
         self.set_root(new_root);
         self.flush(servers);
         Ok(new_root)
@@ -675,12 +691,50 @@ impl NodeTree {
 
     // --- Frame loop ---
 
+    /// Tie `sound` to `id`: when the node leaves the tree (removed,
+    /// despawned, or its scene changed away), the next `flush` stops it
+    /// (ADR-069). `false` for an unknown node.
+    pub fn own_sound(&mut self, id: NodeId, sound: SoundId) -> bool {
+        match self.nodes.get_mut(id) {
+            Some(slot) => {
+                slot.sounds.push(sound);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Untie a sound [`own_sound`](Self::own_sound) tied (it stopped).
+    pub fn release_sound(&mut self, id: NodeId, sound: SoundId) {
+        if let Some(slot) = self.nodes.get_mut(id) {
+            slot.sounds.retain(|s| *s != sound);
+        }
+    }
+
+    /// The world view `draw` applies: what the current `Camera2D` set
+    /// (ADR-069). `None` draws the world through the renderer's camera
+    /// as it is.
+    pub fn view(&self) -> Option<WorldView> {
+        self.view
+    }
+
+    /// Set the world view (a `Camera2D` does, in `ready` and each
+    /// `process`). The last call in a frame wins.
+    pub fn set_view(&mut self, view: Option<WorldView>) {
+        self.view = view;
+        self.view_set = true;
+    }
+
     /// Variable-step pass: top-down, child insertion order.
     pub fn process(&mut self, servers: &mut Servers, dt: f32) {
+        self.view_set = false;
         self.time += f64::from(dt.max(0.0));
         self.flush(servers);
         self.run_pass(servers, dt, |node, ctx| node.process(dt, ctx));
         self.flush(servers);
+        if !self.view_set {
+            self.view = None;
+        }
         self.frame += 1;
     }
 
@@ -700,8 +754,19 @@ impl NodeTree {
     /// reads this tree's [`time`](Self::time).
     pub fn draw(&self, ctx: &mut DrawContext) {
         ctx.set_time(self.time);
+        let screen = ctx.camera();
+        if let Some(view) = self.view {
+            let canvas = ctx.viewport();
+            let world = view.camera(Vec2::new(canvas.w, canvas.h)).then(screen);
+            ctx.set_cameras(screen, world);
+            ctx.render().set_camera(world);
+        }
         for id in self.pass_tops() {
             self.draw_subtree(id, ctx);
+        }
+        if self.view.is_some() {
+            ctx.render().set_camera(screen);
+            ctx.clear_cameras();
         }
     }
 
@@ -735,6 +800,9 @@ impl NodeTree {
     /// Apply queued structural changes, then call `ready` bottom-up on
     /// every newly reachable node. Repeats until nothing is pending.
     pub fn flush(&mut self, servers: &mut Servers) {
+        for sound in std::mem::take(&mut self.orphan_sounds) {
+            servers.audio.stop(sound);
+        }
         let mut rounds = 0;
         loop {
             self.apply_pending();
@@ -765,6 +833,7 @@ impl NodeTree {
             ready: false,
             pending: true,
             groups: Vec::new(),
+            sounds: Vec::new(),
         });
         self.pending.push(DeferredCmd::Activate(id));
         if let Some(parent) = parent {

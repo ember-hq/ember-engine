@@ -6,6 +6,8 @@ mod context;
 pub mod error;
 // Engine-typed juice drawn through a RenderingServer (ADR-046, ADR-065).
 pub mod fx;
+// The built-in 2D node library (ADR-069).
+pub mod library;
 pub mod music;
 pub mod node;
 pub mod node2d;
@@ -25,15 +27,19 @@ mod resources;
 #[cfg(test)]
 mod test_support;
 
-// Re-export the crate under its own extern name so that
-// `#[derive(Node)]`'s expansion (`::ember_scene::NodeName`) resolves even
-// when applied to a struct inside `ember-scene` itself. This is the
-// standard self-alias pattern (tokio, bytemuck, serde use it).
-pub use crate as ember_scene;
+// The crate under its own extern name, so that `#[derive(Node)]`'s
+// expansion (`::ember_scene::NodeName`) resolves inside `ember-scene`
+// itself, where the node library (ADR-069) is derived. The standard
+// self-alias pattern (tokio, bytemuck, serde use it).
+extern crate self as ember_scene;
 
-pub use class_db::{ClassDbNodes, builtin_classes, register_builtin};
+pub use class_db::{BUILTIN_CLASSES, ClassDbNodes, builtin_classes, register_builtin};
 pub use context::{DrawContext, NodeContext, Servers};
 pub use error::SceneError;
+pub use library::{
+    AudioPlayer, Camera2D, CanvasItem, Label2D, MusicPlayer, PlainNode, Shape2D, ShapeKind, Sprite,
+    TextAlign, Timeout, Timer, WorldView,
+};
 pub use node::{Node, NodeId, NodeName, PropertyHint};
 pub use node2d::Node2D;
 pub use packed::{
