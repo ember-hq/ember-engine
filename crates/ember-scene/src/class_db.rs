@@ -180,6 +180,7 @@ pub const BUILTIN_GROUPS: &[(&str, NodeGroup)] = &[
     ("CollisionShape2D", NodeGroup::Physics),
     ("Area2D", NodeGroup::Physics),
     ("StaticBody2D", NodeGroup::Physics),
+    ("KinematicBody2D", NodeGroup::Physics),
 ];
 
 /// The class names of [`BUILTIN_GROUPS`], in the same order.
@@ -198,6 +199,7 @@ pub const BUILTIN_CLASSES: &[&str] = &[
     "CollisionShape2D",
     "Area2D",
     "StaticBody2D",
+    "KinematicBody2D",
 ];
 
 /// Register the engine's own node classes ([`BUILTIN_CLASSES`]), each
@@ -229,6 +231,7 @@ pub fn register_builtin(classes: &mut ClassDB) {
     add::<crate::CollisionShape2D>(classes);
     add::<crate::Area2D>(classes);
     add::<crate::StaticBody2D>(classes);
+    add::<crate::KinematicBody2D>(classes);
 }
 
 /// A `ClassDB` holding the [built-in classes](register_builtin).

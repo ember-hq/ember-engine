@@ -120,6 +120,16 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
   each physics pass, so raycasts and queries see them, and drops them
   when they leave. `PhysicsServer::query_contacts` returns each hit's
   contact.
+- **Kinematic bodies and tile collision** (ADR-070, N2 session 2):
+  `KinematicBody2D` with `move_and_slide` (from the body itself or from
+  any node through `NodeContext::move_and_slide`), sub-stepped so fast
+  bodies do not tunnel, with `is_on_floor` / `is_on_wall` /
+  `is_on_ceiling`, `floor_normal` and `slide_collisions`.
+  `TileMap.collision_layer` makes a map solid; `Tile.collides: false`
+  lets bodies pass a tile. Each row's cells merge into one run, so
+  floors have no seams.
+- The player demo's ash ground is solid, with a `Player` body on it and
+  the spark in a `Coin` area.
 
 ### Editor
 

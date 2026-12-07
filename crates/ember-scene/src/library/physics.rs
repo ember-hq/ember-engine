@@ -5,7 +5,7 @@
 //! - A [`CollisionShape2D`] gives its **parent** a shape: a rectangle or
 //!   a circle centred on the shape node's origin. A shape whose parent
 //!   is not a collision object is ignored (one warning).
-//! - A body's shapes ([`StaticBody2D`]) are registered with the
+//! - A body's shapes ([`StaticBody2D`], [`KinematicBody2D`]) are registered with the
 //!   `PhysicsServer`, at their global place, on the body's
 //!   `collision_layer`. The tree keeps them in step before and after
 //!   each `physics_process` pass (`NodeTree::physics_process`).
@@ -314,6 +314,127 @@ impl StaticBody2D {
 impl Node for StaticBody2D {}
 collision_object!(StaticBody2D);
 
+/// One surface a [`KinematicBody2D`] met in its last `move_and_slide`:
+/// the body or tile map it hit (`NodeId::default()` for a shape the game
+/// registered itself), and the surface normal, pointing out of it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SlideCollision {
+    pub collider: NodeId,
+    pub normal: Vec2,
+}
+
+/// A body moved by code: set `velocity`, then call
+/// [`Self::move_and_slide`] from its own callback, or
+/// `NodeContext::move_and_slide(body)` from another node, once per
+/// physics step. It moves by `velocity × dt`, stops against the bodies
+/// and solid tiles on the layers in `collision_mask`, and slides along
+/// them: the part of `velocity` going into a surface is removed.
+///
+/// Surfaces are told apart against `up_direction` (`-Y`, up the
+/// screen): a surface whose normal is within `floor_max_angle` degrees
+/// of up is a floor ([`Self::is_on_floor`]), within that of down a
+/// ceiling, anything else a wall. A body only touching a floor is not on
+/// it: apply gravity so it presses down each step, as in Godot.
+///
+/// Its own shapes are registered on `collision_layer`, so areas and
+/// other bodies meet it. It pushes nothing: only itself moves.
+#[derive(Node, Debug, Clone)]
+#[class_name = "KinematicBody2D"]
+pub struct KinematicBody2D {
+    name: String,
+    #[transform]
+    pub transform: Transform2D,
+    #[export]
+    pub collision_layer: u32,
+    #[export]
+    pub collision_mask: u32,
+    #[export]
+    pub velocity: Vec2,
+    #[export]
+    pub up_direction: Vec2,
+    /// Degrees.
+    #[export]
+    pub floor_max_angle: f32,
+    #[export]
+    pub max_slides: u32,
+    pub(crate) on_floor: bool,
+    pub(crate) on_wall: bool,
+    pub(crate) on_ceiling: bool,
+    pub(crate) floor_normal: Vec2,
+    pub(crate) collisions: Vec<SlideCollision>,
+}
+
+impl Default for KinematicBody2D {
+    fn default() -> Self {
+        Self {
+            name: "KinematicBody2D".into(),
+            transform: Transform2D::IDENTITY,
+            collision_layer: 1,
+            collision_mask: 1,
+            velocity: Vec2::ZERO,
+            up_direction: Vec2::NEG_Y,
+            floor_max_angle: 45.0,
+            max_slides: 4,
+            on_floor: false,
+            on_wall: false,
+            on_ceiling: false,
+            floor_normal: Vec2::ZERO,
+            collisions: Vec::new(),
+        }
+    }
+}
+
+impl KinematicBody2D {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn named(mut self, name: &str) -> Self {
+        self.name = name.into();
+        self
+    }
+
+    pub fn at(mut self, position: Vec2) -> Self {
+        self.transform.position = position;
+        self
+    }
+
+    /// Move by `velocity × dt` (the step's `dt`) and slide; `true` if it
+    /// hit anything. Call it from this body's own callback (a script
+    /// attached to it); from another node use
+    /// `NodeContext::move_and_slide`.
+    pub fn move_and_slide(&mut self, ctx: &mut crate::NodeContext) -> bool {
+        let id = ctx.current_id();
+        ctx.slide_body(id, self)
+    }
+
+    /// On a floor after the last `move_and_slide`.
+    pub fn is_on_floor(&self) -> bool {
+        self.on_floor
+    }
+
+    pub fn is_on_wall(&self) -> bool {
+        self.on_wall
+    }
+
+    pub fn is_on_ceiling(&self) -> bool {
+        self.on_ceiling
+    }
+
+    /// The floor's normal while [`Self::is_on_floor`], else zero.
+    pub fn floor_normal(&self) -> Vec2 {
+        self.floor_normal
+    }
+
+    /// The surfaces met in the last `move_and_slide`, in order.
+    pub fn slide_collisions(&self) -> &[SlideCollision] {
+        &self.collisions
+    }
+}
+
+impl Node for KinematicBody2D {}
+collision_object!(KinematicBody2D);
+
 /// What a shape's parent is to the physics step.
 pub(crate) enum ShapeOwner {
     /// Registered with the server on `layer`.
@@ -326,6 +447,11 @@ pub(crate) enum ShapeOwner {
 pub(crate) fn shape_owner(node: &dyn Node) -> Option<ShapeOwner> {
     let any = node.as_any();
     if let Some(body) = any.downcast_ref::<StaticBody2D>() {
+        return Some(ShapeOwner::Body {
+            layer: body.collision_layer,
+        });
+    }
+    if let Some(body) = any.downcast_ref::<KinematicBody2D>() {
         return Some(ShapeOwner::Body {
             layer: body.collision_layer,
         });

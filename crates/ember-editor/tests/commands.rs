@@ -183,7 +183,12 @@ fn addable_classes_come_from_the_class_db() {
             ),
             (
                 "Physics",
-                vec!["CollisionShape2D", "Area2D", "StaticBody2D"]
+                vec![
+                    "CollisionShape2D",
+                    "Area2D",
+                    "StaticBody2D",
+                    "KinematicBody2D"
+                ]
             ),
             ("Game", vec!["Block", "Player"]),
         ]

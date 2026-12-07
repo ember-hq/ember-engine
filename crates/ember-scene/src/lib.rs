@@ -41,8 +41,8 @@ pub use context::{DrawContext, NodeContext, Servers};
 pub use error::SceneError;
 pub use library::{
     Area2D, AudioPlayer, BodyEntered, BodyExited, Camera2D, CanvasItem, CollisionObject2D,
-    CollisionShape2D, CollisionShapeKind, Label2D, MusicPlayer, PlainNode, Shape2D, ShapeKind,
-    Sprite, StaticBody2D, TextAlign, Timeout, Timer, WorldView,
+    CollisionShape2D, CollisionShapeKind, KinematicBody2D, Label2D, MusicPlayer, PlainNode,
+    Shape2D, ShapeKind, SlideCollision, Sprite, StaticBody2D, TextAlign, Timeout, Timer, WorldView,
 };
 pub use node::{Node, NodeId, NodeName, PropertyHint};
 pub use node2d::Node2D;
