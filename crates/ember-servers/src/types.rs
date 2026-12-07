@@ -91,6 +91,25 @@ pub enum TextureFilter {
     Nearest,
 }
 
+impl TextureFilter {
+    /// The names a scene or resource file uses (`#[export(enum)]`).
+    pub const NAMES: [&'static str; 2] = ["Linear", "Nearest"];
+}
+
+impl ember_core::VariantValue for TextureFilter {
+    fn to_variant(&self) -> ember_core::Variant {
+        ember_core::Variant::String(Self::NAMES[*self as usize].into())
+    }
+
+    fn from_variant(v: &ember_core::Variant) -> Option<Self> {
+        match v.as_str()? {
+            "Linear" => Some(Self::Linear),
+            "Nearest" => Some(Self::Nearest),
+            _ => None,
+        }
+    }
+}
+
 /// Audio capability flags, probed with `AudioServer::supports`.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -1,0 +1,133 @@
+//! The built-in 2D node library (ADR-069, round N1): general nodes a
+//! game made only in the editor builds from, all `#[derive(Node)]` with
+//! `#[export]` properties so the inspector and `.escene` files see them.
+//!
+//! | Node | What it does |
+//! |---|---|
+//! | [`PlainNode`] (`Node`) | nothing: groups children, carries a script |
+//! | [`Sprite`] | draws a texture, or a region of one |
+//! | [`Shape2D`] | a filled or outlined rectangle, circle or regular polygon |
+//! | [`Label2D`] | text in the world |
+//! | [`Camera2D`] | moves the world view: follows a node, keeps to limits, shakes |
+//! | [`Timer`] | counts down and emits [`Timeout`] |
+//! | [`AudioPlayer`] | plays one sound clip |
+//! | [`MusicPlayer`] | loops a music clip, with fades |
+//!
+//! Nodes that name a file (a texture, a font, a clip) load it in `ready`
+//! through the loop's `AssetServer` ([`NodeContext::assets`]); a game
+//! without one sets what they need itself (`Sprite::set_texture`, …).
+//! The drawable ones share the [`CanvasItem`] behaviour.
+
+mod audio;
+mod camera;
+mod canvas;
+mod label;
+mod plain;
+mod shape;
+mod sprite;
+mod timer;
+
+pub use audio::{AudioPlayer, MusicPlayer};
+pub use camera::{Camera2D, WorldView};
+pub use canvas::CanvasItem;
+pub(crate) use canvas::tint;
+pub use label::{Label2D, TextAlign};
+pub use plain::PlainNode;
+pub use shape::{Shape2D, ShapeKind};
+pub use sprite::Sprite;
+pub use timer::{Timeout, Timer};
+
+use crate::NodeContext;
+use ember_assets::{AudioClip, Font, Handle, Texture};
+use ember_servers::TextureFilter;
+use serde::{Deserialize, Serialize};
+
+/// How `.etileset` and `.esprites` files write a texture filter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub(crate) enum FilterWire {
+    #[default]
+    Linear,
+    Nearest,
+}
+
+impl FilterWire {
+    pub(crate) fn is_linear(&self) -> bool {
+        *self == Self::Linear
+    }
+}
+
+impl From<FilterWire> for TextureFilter {
+    fn from(f: FilterWire) -> Self {
+        match f {
+            FilterWire::Linear => Self::Linear,
+            FilterWire::Nearest => Self::Nearest,
+        }
+    }
+}
+
+impl From<TextureFilter> for FilterWire {
+    fn from(f: TextureFilter) -> Self {
+        match f {
+            TextureFilter::Linear => Self::Linear,
+            TextureFilter::Nearest => Self::Nearest,
+        }
+    }
+}
+
+/// Load `path` as a texture through the context's `AssetServer`, drawn
+/// with `filter`. `None` without a server or on failure (said on stderr,
+/// naming `node`). The node keeps the handle: the server caches an asset
+/// only while a handle to it lives, so one load per node, not per frame
+/// or per user.
+///
+/// A texture is loaded once and shared, and the filter belongs to the
+/// texture: `Nearest` asked by any user wins, as pixel art wants.
+pub(crate) fn load_texture(
+    ctx: &mut NodeContext,
+    node: &str,
+    path: &str,
+    filter: TextureFilter,
+) -> Option<Handle<Texture>> {
+    let assets = ctx.assets()?;
+    match assets.texture(path, ctx.render()) {
+        Ok(handle) => {
+            let id = handle.get().id;
+            if filter == TextureFilter::Nearest {
+                ctx.render().set_texture_filter(id, filter);
+            }
+            Some(handle)
+        }
+        Err(e) => {
+            eprintln!("⚠️  {node}: {path}: {e}");
+            None
+        }
+    }
+}
+
+/// [`load_texture`] for a font.
+pub(crate) fn load_font(ctx: &mut NodeContext, node: &str, path: &str) -> Option<Handle<Font>> {
+    let assets = ctx.assets()?;
+    match assets.font(path, ctx.render()) {
+        Ok(handle) => Some(handle),
+        Err(e) => {
+            eprintln!("⚠️  {node}: {path}: {e}");
+            None
+        }
+    }
+}
+
+/// [`load_texture`] for a sound clip.
+pub(crate) fn load_clip(
+    ctx: &mut NodeContext,
+    node: &str,
+    path: &str,
+) -> Option<Handle<AudioClip>> {
+    let assets = ctx.assets()?;
+    match assets.audio_clip(path, ctx.audio()) {
+        Ok(handle) => Some(handle),
+        Err(e) => {
+            eprintln!("⚠️  {node}: {path}: {e}");
+            None
+        }
+    }
+}

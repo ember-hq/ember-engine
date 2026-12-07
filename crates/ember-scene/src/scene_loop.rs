@@ -92,6 +92,7 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
             audio: &mut self.audio,
             physics: &mut self.physics,
             input: &self.input,
+            assets: self.assets.as_deref(),
         };
         let library = SceneLibrary::new(self.classes.as_deref(), self.assets.as_deref());
         if let Some(Err(e)) = self.tree.apply_scene_change(&mut servers, &library) {
@@ -201,6 +202,7 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for SceneLoop<R, A> {
             audio: &mut self.audio,
             physics: &mut self.physics,
             input: &self.input,
+            assets: self.assets.as_deref(),
         };
         self.tree.flush(&mut servers);
         self.apply_scene_change();
@@ -213,6 +215,7 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for SceneLoop<R, A> {
             audio: &mut self.audio,
             physics: &mut self.physics,
             input: &self.input,
+            assets: self.assets.as_deref(),
         };
         self.tree.process(&mut servers, dt);
         // The frame boundary: the new scene is readied before `draw`.
@@ -226,6 +229,7 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for SceneLoop<R, A> {
             audio: &mut self.audio,
             physics: &mut self.physics,
             input: &self.input,
+            assets: self.assets.as_deref(),
         };
         self.tree.physics_process(&mut servers, fixed_dt);
     }

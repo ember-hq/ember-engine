@@ -4,7 +4,7 @@ use crate::layout::layout_children;
 use crate::route::route;
 use crate::{Control, ControlRegistry, FocusManager, Theme, UI_Z};
 use ember_core::Object;
-use ember_scene::{Node, NodeContext, NodeId, NodeName};
+use ember_scene::{DrawContext, Node, NodeContext, NodeId, NodeName};
 use std::any::Any;
 use std::sync::Arc;
 
@@ -16,7 +16,9 @@ use std::sync::Arc;
 /// 3. emits the signals controls queued, such as
 ///    [`ButtonClicked`](crate::ButtonClicked) (ADR-036).
 ///
-/// Draws nothing itself; sits at [`UI_Z`] so the UI is above the world.
+/// Draws nothing itself; sits at [`UI_Z`] so the UI is above the world,
+/// and in screen space: a `Camera2D` moving the world does not move it
+/// (ADR-069).
 ///
 /// With the keyboard off ([`set_keyboard`](Self::set_keyboard)), keys,
 /// typed text and gamepad buttons do not reach its controls (focus does
@@ -120,6 +122,14 @@ impl NodeName for UiRoot {
 impl Node for UiRoot {
     fn z(&self) -> f32 {
         UI_Z
+    }
+
+    fn draw(&self, ctx: &mut DrawContext) {
+        ctx.enter_screen_space();
+    }
+
+    fn draw_after_children(&self, ctx: &mut DrawContext) {
+        ctx.leave_screen_space();
     }
 
     fn process(&mut self, _dt: f32, ctx: &mut NodeContext) {

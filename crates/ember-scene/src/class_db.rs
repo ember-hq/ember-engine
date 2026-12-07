@@ -121,13 +121,36 @@ impl ClassDbNodes for ClassDB {
     }
 }
 
-/// Register the engine's own node classes: `Node2D`, `AnimatedSprite`
-/// and `TileMap`. A project's main scene can use them with no game code
-/// (ADR-067); the node library of ADR-069 grows this list.
+/// The engine's own node classes, by class name (ADR-069): what
+/// [`register_builtin`] registers, in Add Node order.
+pub const BUILTIN_CLASSES: &[&str] = &[
+    "Node",
+    "Node2D",
+    "Sprite",
+    "AnimatedSprite",
+    "TileMap",
+    "Shape2D",
+    "Label2D",
+    "Camera2D",
+    "Timer",
+    "AudioPlayer",
+    "MusicPlayer",
+];
+
+/// Register the engine's own node classes ([`BUILTIN_CLASSES`]). A
+/// project's scenes can use them with no game code (ADR-067, ADR-069).
 pub fn register_builtin(classes: &mut ClassDB) {
+    classes.register_node::<crate::PlainNode>();
     classes.register_node::<crate::Node2D>();
+    classes.register_node::<crate::Sprite>();
     classes.register_node::<crate::AnimatedSprite>();
     classes.register_node::<crate::TileMap>();
+    classes.register_node::<crate::Shape2D>();
+    classes.register_node::<crate::Label2D>();
+    classes.register_node::<crate::Camera2D>();
+    classes.register_node::<crate::Timer>();
+    classes.register_node::<crate::AudioPlayer>();
+    classes.register_node::<crate::MusicPlayer>();
 }
 
 /// A `ClassDB` holding the [built-in classes](register_builtin).
@@ -144,8 +167,9 @@ mod builtin_tests {
     #[test]
     fn the_builtin_classes_instantiate() {
         let db = builtin_classes();
-        for class in ["Node2D", "AnimatedSprite", "TileMap"] {
-            assert!(db.instantiate_node(class).is_some(), "{class}");
+        for class in BUILTIN_CLASSES {
+            let node = db.instantiate_node(class);
+            assert!(node.is_some(), "{class}");
         }
     }
 }
