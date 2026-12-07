@@ -47,3 +47,27 @@ pub struct TextSubmitted {
     pub input: NodeId,
     pub text: String,
 }
+
+/// Let scripts connect to the controls' signals by name (ADR-068):
+/// `clicked`, `text_changed` (text), `text_submitted` (text) and
+/// `value_changed` (value). The game's script host calls it once.
+pub fn register_script_signals() {
+    use ember_core::Variant;
+    use ember_scene::{ScriptArg, register_signal};
+    register_signal::<ButtonClicked>("clicked", |s| s.button, |_| Vec::new());
+    register_signal::<TextChanged>(
+        "text_changed",
+        |s| s.input,
+        |s| vec![ScriptArg::Value(Variant::String(s.text.clone()))],
+    );
+    register_signal::<TextSubmitted>(
+        "text_submitted",
+        |s| s.input,
+        |s| vec![ScriptArg::Value(Variant::String(s.text.clone()))],
+    );
+    register_signal::<ValueChanged>(
+        "value_changed",
+        |s| s.bar,
+        |s| vec![ScriptArg::Value(Variant::Float(f64::from(s.value)))],
+    );
+}

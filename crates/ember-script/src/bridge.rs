@@ -18,7 +18,7 @@ pub fn to_lua(lua: &Lua, v: &Variant) -> mlua::Result<Value> {
     Ok(match v {
         Variant::Nil => Value::Nil,
         Variant::Bool(b) => Value::Boolean(*b),
-        Variant::Int(i) => Value::Integer(*i),
+        Variant::Int(i) => int_to_lua(*i),
         Variant::Float(f) => Value::Number(*f),
         Variant::String(s) | Variant::ObjectRef(s) => Value::String(lua.create_string(s)?),
         Variant::Vec2(p) => Value::Vector(Vector::new(p.x, p.y, 0.0)),
@@ -88,7 +88,9 @@ pub fn from_lua(value: &Value) -> Result<Variant, String> {
     Ok(match value {
         Value::Nil => Variant::Nil,
         Value::Boolean(b) => Variant::Bool(*b),
-        Value::Integer(i) => Variant::Int(*i),
+        // `i32` on wasm32 (see `int_to_lua`).
+        #[allow(clippy::useless_conversion)]
+        Value::Integer(i) => Variant::Int(i64::from(*i)),
         Value::Number(n) => Variant::Float(*n),
         Value::String(s) => Variant::String(s.to_string_lossy()),
         Value::Vector(v) => Variant::Vec2(Vec2::new(v.x(), v.y())),
@@ -118,6 +120,16 @@ pub fn from_lua(value: &Value) -> Result<Variant, String> {
         }
         other => return Err(format!("a {} cannot be saved", other.type_name())),
     })
+}
+
+/// An integer as Lua holds it: mlua's `Integer` is `i64` natively but
+/// `i32` on wasm32, where a larger one becomes a number.
+#[allow(clippy::useless_conversion)] // identity natively, narrowing on wasm32
+fn int_to_lua(i: i64) -> Value {
+    match mlua::Integer::try_from(i) {
+        Ok(n) => Value::Integer(n),
+        Err(_) => Value::Number(i as f64),
+    }
 }
 
 fn number(value: &Value) -> Option<f64> {

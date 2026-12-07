@@ -233,6 +233,7 @@ dependencies = [
  "ember-macros",
  "ember-render-macroquad",
  "ember-scene",
+ "ember-script",
  "ember-servers",
  "ember-ui",
  "glam",

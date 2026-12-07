@@ -1122,7 +1122,7 @@ impl NodeTree {
         if let Some(instance) = script.instance() {
             return (Some(instance), false);
         }
-        match host.instantiate(&script.path, &script.overrides) {
+        match host.instantiate(&script.path, id, &script.overrides) {
             Ok(instance) => {
                 script.set_instance(Some(instance));
                 (Some(instance), true)
@@ -1134,8 +1134,36 @@ impl NodeTree {
         }
     }
 
+    /// `id`'s live script instance, without making one: `None` before
+    /// its first callback, without a script, or for a failed one.
+    pub(crate) fn live_instance(&self, id: NodeId) -> Option<u64> {
+        self.scripts
+            .get(&id)
+            .filter(|s| !s.failed())
+            .and_then(|s| s.instance())
+    }
+
+    /// Take `id`'s node out of its slot, outside a pass (a script method
+    /// run by a signal). `None` if it is not live or already checked out.
+    pub(crate) fn check_out(&mut self, id: NodeId) -> Option<Box<dyn Node>> {
+        let slot = self.nodes.get_mut(id)?;
+        if slot.pending {
+            return None;
+        }
+        slot.node.take()
+    }
+
+    /// Put back a node [`check_out`](Self::check_out) took; a node
+    /// removed meanwhile is finalized.
+    pub(crate) fn check_in(&mut self, id: NodeId, mut node: Box<dyn Node>) {
+        match self.nodes.get_mut(id) {
+            Some(slot) => slot.node = Some(node),
+            None => node.finalize(),
+        }
+    }
+
     /// Stop `id`'s script and report `message` once.
-    fn script_failed(&mut self, id: NodeId, message: String) {
+    pub(crate) fn script_failed(&mut self, id: NodeId, message: String) {
         if let Some(script) = self.scripts.get_mut(&id) {
             script.fail();
         }
