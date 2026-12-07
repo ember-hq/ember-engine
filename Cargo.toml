@@ -12,6 +12,7 @@ members = [
     "crates/ember-assets",
     "crates/ember-editor",
     "crates/ember",
+    "crates/ember-player",
     "games/*",
     "xtask",
     "kit/export",

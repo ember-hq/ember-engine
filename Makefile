@@ -5,10 +5,11 @@ CARGO   ?= cargo
 PYTHON  ?= python3
 GAMES   := $(notdir $(wildcard games/*))
 ENGINE  := ember-core ember-macros ember-servers ember-render-macroquad ember-audio-macroquad \
-           ember-input ember-scene ember-ui ember-assets ember-editor ember
+           ember-input ember-scene ember-ui ember-assets ember-editor ember ember-player
 WEB_GAMES := $(patsubst games/%/tools/build-web.sh,%,$(wildcard games/*/tools/build-web.sh))
 VAULT   := ember-vault
 PORT    ?= 8000
+PROJECT ?= crates/ember-player/demo
 ENGINE_FLAGS := $(addprefix -p ,$(ENGINE))
 # The MP3 decoder test reads a real track when one is at hand (jade-garden's).
 export EMBER_TEST_MP3 ?= $(wildcard $(CURDIR)/games/jade-garden/assets/sonican-modern-chinese-trip-asian-music-loop-499913.mp3)
@@ -17,7 +18,7 @@ export EMBER_TEST_MP3 ?= $(wildcard $(CURDIR)/games/jade-garden/assets/sonican-m
 .PHONY: help setup hooks build release run run-release example ui-demo editor edit \
         test test-engine test-games test-crate test-game test-one test-count \
         check fix fmt fmt-check layers macroquad gates ci pre-push \
-        doc web web-serve vault vault-check docs-guard \
+        doc web web-serve player player-web player-serve vault vault-check docs-guard \
         export-kit status branches stats outdated clean
 
 ## —— Help ———————————————————————————————————————————————————————————————
@@ -138,6 +139,15 @@ web: _need-game ## Build a game for the browser: make web GAME=pagoda
 
 web-serve: _need-game ## Serve games/<GAME>/dist/web on http://localhost:$(PORT)
 	cd games/$(GAME)/dist/web && $(PYTHON) -m http.server $(PORT)
+
+player: ## Play a project folder with ember-player: make player PROJECT=<folder>
+	$(CARGO) run -p ember-player -- $(PROJECT)
+
+player-web: ## Build a project folder for the browser (target/player-web/<folder>)
+	scripts/build-player-web.sh $(PROJECT)
+
+player-serve: ## Serve that build on http://localhost:$(PORT)
+	cd target/player-web/$(notdir $(PROJECT)) && $(PYTHON) -m http.server $(PORT)
 
 ## —— Starter kit ——————————————————————————————————————————————————————
 KIT_OUT ?= target/kit/ember-starter-kit

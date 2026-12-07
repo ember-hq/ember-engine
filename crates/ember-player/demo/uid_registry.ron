@@ -1,0 +1,6 @@
+(
+    assets: {
+        "sprites/spark.esprites": "uid://spark_4d4d7",
+        "tiles/ember.etileset": "uid://ember_3e6cf",
+    },
+)

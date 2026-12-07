@@ -21,6 +21,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "ember-macros",
         ],
     ),
+    // L4 tool: plays any project folder through the facade (ADR-067).
+    ("ember-player", &["ember"]),
     // L4 tool: everything below it, like the facade.
     (
         "ember-editor",
