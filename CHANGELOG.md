@@ -47,6 +47,21 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
   size, pointer, clock and `dt` come from `NodeContext` each frame, and
   the backdrop reads its width from the viewport being drawn.
 
+- **Project files** (ADR-067, first half). `game.eproject` (RON) names
+  a game, its window (title, size, virtual resolution, high DPI,
+  resizing), its main scene, its action map and its icon; paths are
+  relative to the project folder. `ember_assets::project` reads and
+  checks it through a `ProjectSource` (`DirSource` on disk,
+  `MemorySource` for embedded files). `ember::run_project(path, |classes|
+  …)` and `ember::ProjectRun` (with a tree hook, and `embedded` for
+  built-in files) open the window and play the main scene with the
+  built-in classes (`ember_scene::register_builtin`: `Node2D`,
+  `AnimatedSprite`, `TileMap`) plus the game's. `LoadedProject` does the
+  same headless, for tests on mocks.
+- Moon Gate is the first project: `game.eproject` and
+  `scenes/main.escene`, embedded so the released builds and the web
+  build read no folder.
+
 ### Editor
 
 - Picking, the selection outline, the tile brush and instance placement

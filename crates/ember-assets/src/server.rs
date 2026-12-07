@@ -81,7 +81,7 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 }
 
 /// Rejects absolute paths and `.` / `..`; returns the `/`-joined key.
-fn normalize(path: &str) -> Result<String, AssetError> {
+pub(crate) fn normalize(path: &str) -> Result<String, AssetError> {
     let mut parts = Vec::new();
     for c in Path::new(path).components() {
         match c {
