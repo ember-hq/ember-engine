@@ -1,0 +1,12 @@
+[package]
+name = "ember-script"
+version.workspace = true
+edition.workspace = true
+description = "Ember's script VM: sandboxed Luau through mlua, native and on the web (ADR-068)."
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The only crate that may depend on mlua (`make gates`, check-vm).
+mlua = { version = "0.12", features = ["luau"] }

@@ -2,6 +2,9 @@
 //! lower layers (the engine's layer table), and every game under `games/`
 //! reaches the engine through the `ember` facade only (v0.3 A4); the
 //! editor is allowed as a dev-dependency, since it is a tool.
+//! Some third-party crates belong to one engine crate only (`OWNED`): the
+//! script VM lives in `ember-script` (ADR-068), like macroquad lives in the
+//! backends (check-macroquad).
 //! Uses package names (hyphenated), matching `cargo metadata`.
 
 use std::process::Command;
@@ -21,6 +24,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "ember-macros",
         ],
     ),
+    // L4 tool: plays any project folder through the facade (ADR-067).
+    ("ember-player", &["ember"]),
     // L4 tool: everything below it, like the facade.
     (
         "ember-editor",
@@ -60,7 +65,21 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("ember-servers", &["ember-core"]),
     ("ember-macros", &[]), // ADR-016: proc-macro hygiene
     ("ember-core", &[]),
+    // L3: the script VM (ADR-068); S1 adds the scene, input and asset links.
+    (
+        "ember-script",
+        &[
+            "ember-scene",
+            "ember-servers",
+            "ember-assets",
+            "ember-input",
+            "ember-core",
+        ],
+    ),
 ];
+
+/// Third-party crates only one workspace crate may depend on directly.
+const OWNED: &[(&str, &str)] = &[("mlua", "ember-script")];
 
 /// What a game may depend on: the facade, and the editor as a
 /// dev-dependency (its `edit` example or tests).
@@ -93,6 +112,14 @@ pub fn run() -> Result<(), String> {
     let mut errors = Vec::new();
     for pkg in packages {
         let name = pkg["name"].as_str().unwrap_or("");
+        for dep in pkg["dependencies"].as_array().into_iter().flatten() {
+            let dn = dep["name"].as_str().unwrap_or("");
+            if let Some((_, owner)) = OWNED.iter().find(|(d, _)| *d == dn)
+                && *owner != name
+            {
+                errors.push(format!("{name} -> {dn}: only {owner} may use it"));
+            }
+        }
         let manifest = pkg["manifest_path"]
             .as_str()
             .unwrap_or("")

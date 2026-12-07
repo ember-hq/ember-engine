@@ -41,6 +41,10 @@ const COVERED: &[(&str, &str)] = &[
         "crates/ember-editor/tests/fixtures/transforms/group.escene",
         "crates/ember-editor/tests/transforms.rs",
     ),
+    (
+        "crates/ember-player/demo/scenes/main.escene",
+        "crates/ember-editor/tests/lossless.rs",
+    ),
 ];
 
 fn scenes_under(dir: &Path, root: &Path, out: &mut Vec<String>) {
@@ -63,6 +67,28 @@ fn scenes_under(dir: &Path, root: &Path, out: &mut Vec<String>) {
             out.push(rel.to_string_lossy().replace('\\', "/"));
         }
     }
+}
+
+/// The player's demo (built-in classes only, ADR-067) opens and saves
+/// byte for byte, so it stays editable.
+#[test]
+fn the_player_demo_saves_unchanged() {
+    let demo = repo().join("crates/ember-player/demo");
+    let dir = std::env::temp_dir().join(format!("ember-demo-{}", std::process::id()));
+    for rel in [
+        "scenes/main.escene",
+        "tiles/ember.etileset",
+        "sprites/spark.esprites",
+    ] {
+        std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
+        std::fs::copy(demo.join(rel), dir.join(rel)).unwrap();
+    }
+    let path = dir.join("scenes/main.escene");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut doc = Document::open(&path, ember_scene::builtin_classes()).unwrap();
+    doc.save().unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
