@@ -66,16 +66,19 @@ pub enum NodeGroup {
     Node2D,
     /// Draws something.
     CanvasItem,
+    /// Collides: collision objects and their shapes (ADR-070).
+    Physics,
 }
 
 impl NodeGroup {
-    pub const ALL: [Self; 3] = [Self::Node, Self::Node2D, Self::CanvasItem];
+    pub const ALL: [Self; 4] = [Self::Node, Self::Node2D, Self::CanvasItem, Self::Physics];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Node => "Node",
             Self::Node2D => "Node2D",
             Self::CanvasItem => "CanvasItem",
+            Self::Physics => "Physics",
         }
     }
 }
@@ -174,6 +177,10 @@ pub const BUILTIN_GROUPS: &[(&str, NodeGroup)] = &[
     ("TileMap", NodeGroup::CanvasItem),
     ("Shape2D", NodeGroup::CanvasItem),
     ("Label2D", NodeGroup::CanvasItem),
+    ("CollisionShape2D", NodeGroup::Physics),
+    ("Area2D", NodeGroup::Physics),
+    ("StaticBody2D", NodeGroup::Physics),
+    ("KinematicBody2D", NodeGroup::Physics),
 ];
 
 /// The class names of [`BUILTIN_GROUPS`], in the same order.
@@ -189,6 +196,10 @@ pub const BUILTIN_CLASSES: &[&str] = &[
     "TileMap",
     "Shape2D",
     "Label2D",
+    "CollisionShape2D",
+    "Area2D",
+    "StaticBody2D",
+    "KinematicBody2D",
 ];
 
 /// Register the engine's own node classes ([`BUILTIN_CLASSES`]), each
@@ -217,6 +228,10 @@ pub fn register_builtin(classes: &mut ClassDB) {
     add::<crate::TileMap>(classes);
     add::<crate::Shape2D>(classes);
     add::<crate::Label2D>(classes);
+    add::<crate::CollisionShape2D>(classes);
+    add::<crate::Area2D>(classes);
+    add::<crate::StaticBody2D>(classes);
+    add::<crate::KinematicBody2D>(classes);
 }
 
 /// A `ClassDB` holding the [built-in classes](register_builtin).

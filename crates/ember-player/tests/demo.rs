@@ -4,6 +4,7 @@
 
 use ember::ProjectRun;
 use ember::prelude::*;
+use ember::scene::{Area2D, KinematicBody2D, SceneLoop};
 use ember::servers::{MockAudio, MockRenderer, RecordedCall};
 
 const DEMO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/demo");
@@ -16,7 +17,12 @@ fn the_demo_loads_with_the_builtin_classes() {
     for name in [
         "Word",
         "Ground",
-        "Spark",
+        "Player",
+        "Player/Body",
+        "Player/Look",
+        "Coin",
+        "Coin/Pickup",
+        "Coin/Spark",
         "Moon",
         "LeftFlame",
         "RightFlame",
@@ -59,15 +65,72 @@ fn the_demo_draws_textured_tiles_sprites_a_shape_and_text() {
     assert_eq!(created.len(), 3);
     assert_eq!(nearest, created);
     // EMBER is 53 lit cells, the ground 2 × 27, plus the spark's frame
-    // and two flames: every one a textured sprite, no fallback colour.
+    // and three flames (the player's look among them): every one a
+    // textured sprite, no fallback colour. Collision shapes draw nothing.
     assert_eq!(
         count(&|c| matches!(c, RecordedCall::DrawSprite { .. })),
-        53 + 54 + 1 + 2
+        53 + 54 + 1 + 3
     );
     assert_eq!(count(&|c| matches!(c, RecordedCall::DrawRect { .. })), 0);
     assert_eq!(count(&|c| matches!(c, RecordedCall::DrawCircle { .. })), 1);
     assert!(calls.iter().any(|c| matches!(c,
         RecordedCall::DrawText { text, .. } if text == "built-in nodes, no code")));
+}
+
+/// Walks the player right under gravity, as a game's controller would.
+#[derive(Node, Default)]
+#[class_name = "Walker"]
+struct Walker {
+    name: String,
+    player: NodeId,
+}
+
+impl Node for Walker {
+    fn physics_process(&mut self, dt: f32, ctx: &mut NodeContext) {
+        if let Some(b) = ctx.tree().get_as_mut::<KinematicBody2D>(self.player) {
+            b.velocity.y += 980.0 * dt;
+            b.velocity.x = 90.0;
+        }
+        ctx.move_and_slide(self.player);
+    }
+}
+
+#[test]
+fn the_player_stands_on_the_ash_and_walks_into_the_coin() {
+    let (p, assets) = ProjectRun::new(DEMO).load().unwrap();
+    let mut game = p
+        .scene_loop(MockRenderer::new(), MockAudio::new())
+        .with_assets(assets);
+    assert!(game.init());
+    let root = game.tree.root().unwrap();
+    let player = game.tree.find(root, "Player").unwrap();
+    let coin = game.tree.find(root, "Coin").unwrap();
+    let walker = game.tree.insert(Walker {
+        name: "Walker".into(),
+        player,
+    });
+    game.tree.attach(walker, root).unwrap();
+    let overlapping = |game: &SceneLoop<MockRenderer, MockAudio>| {
+        game.tree
+            .get_as::<Area2D>(coin)
+            .unwrap()
+            .overlaps_body(player)
+    };
+    let mut touched = false;
+    // 1.2 s at 90 px/s: from x = 110 past the coin at 210.
+    for _ in 0..72 {
+        game.physics_process(1.0 / 60.0);
+        touched |= overlapping(&game);
+    }
+    let b = game.tree.get_as::<KinematicBody2D>(player).unwrap();
+    assert!(b.is_on_floor(), "on the ash");
+    assert!(
+        (b.transform.position.y - 149.0).abs() < 0.01,
+        "{:?}",
+        b.transform.position
+    );
+    assert!(b.transform.position.x > 210.0);
+    assert!(touched, "the coin saw the player pass");
 }
 
 #[test]

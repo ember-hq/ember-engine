@@ -150,6 +150,31 @@ impl<'a> NodeContext<'a> {
         &mut *self.physics
     }
 
+    /// Run `move_and_slide` on the `KinematicBody2D` at `body` (ADR-070)
+    /// with this step's `dt`: what a controller node calls on the body it
+    /// drives. `None` if `body` is not a live `KinematicBody2D`, or is
+    /// the node whose callback is running (it calls
+    /// [`KinematicBody2D::move_and_slide`](crate::KinematicBody2D::move_and_slide)
+    /// on itself); else whether it hit anything.
+    pub fn move_and_slide(&mut self, body: NodeId) -> Option<bool> {
+        let mut moved = self.tree.get_as::<crate::KinematicBody2D>(body)?.clone();
+        let hit = crate::physics_world::slide(
+            self.tree,
+            &mut *self.physics,
+            body,
+            &mut moved,
+            self.delta,
+        );
+        *self.tree.get_as_mut::<crate::KinematicBody2D>(body)? = moved;
+        Some(hit)
+    }
+
+    /// [`KinematicBody2D::move_and_slide`](crate::KinematicBody2D::move_and_slide)
+    /// for a body that is `id` (checked out or not).
+    pub(crate) fn slide_body(&mut self, id: NodeId, body: &mut crate::KinematicBody2D) -> bool {
+        crate::physics_world::slide(self.tree, &mut *self.physics, id, body, self.delta)
+    }
+
     pub fn input(&self) -> &Input {
         self.input
     }
