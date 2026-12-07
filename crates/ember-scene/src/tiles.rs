@@ -611,6 +611,15 @@ impl NodeName for TileMap {
 }
 
 impl Node for TileMap {
+    fn local_bounds(&self) -> Option<Rect> {
+        Some(Rect::new(
+            0.0,
+            0.0,
+            self.width as f32 * self.cell_size.x,
+            self.height as f32 * self.cell_size.y,
+        ))
+    }
+
     fn z(&self) -> f32 {
         self.z
     }

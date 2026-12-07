@@ -20,7 +20,7 @@ use ember_assets::AssetServer;
 use ember_core::ClassDB;
 use ember_core::main_loop::{FIXED_DT, MAX_FRAME_DT};
 use ember_input::{ActionMap, ActionResolver, Input};
-use ember_scene::{DrawContext, NodeTree, SceneLibrary, Servers};
+use ember_scene::{DrawContext, NodeTree, SceneLibrary, Servers, attach_resources};
 use ember_servers::{LinearPhysics, MockAudio, RenderingServer};
 use std::path::PathBuf;
 
@@ -46,6 +46,10 @@ pub struct PlaySession {
     /// A fresh `AssetServer` on the document's scene folder, so
     /// `instance:` entries and path scene changes resolve (ADR-060).
     assets: Option<AssetServer>,
+    /// A fresh `AssetServer` on the document's resource folder (the
+    /// project's, ADR-069): what nodes load their textures, fonts and
+    /// sounds through, as in the game.
+    resources: Option<AssetServer>,
 }
 
 impl PlaySession {
@@ -63,12 +67,21 @@ impl PlaySession {
             }
             None => None,
         };
+        let resources = match doc.resource_assets() {
+            Some(a) => {
+                Some(AssetServer::new(a.root()).map_err(|e| EditorError::Io(e.to_string()))?)
+            }
+            None => None,
+        };
         let mut tree = NodeTree::new();
         let root = match &assets {
             Some(a) => scene.instantiate_with(doc.classes(), a, &mut tree)?,
             None => scene.instantiate(doc.classes(), &mut tree)?,
         };
         tree.set_root(root);
+        if let Some(r) = &resources {
+            attach_resources(&mut tree, root, r);
+        }
         let mut play = Self {
             tree,
             backends: Backends {
@@ -80,8 +93,13 @@ impl PlaySession {
             accumulator: 0.0,
             scene_dir: doc.scene_dir(),
             assets,
+            resources,
         };
-        play.tree.flush(&mut play.backends.servers(rendering));
+        // Sets found next to the scene, for maps the project's paths
+        // missed, before `ready` loads their atlas.
+        play.resolve_tile_sets();
+        play.tree
+            .flush(&mut play.backends.servers(rendering, play.resources.as_ref()));
         play.resolve_tile_sets();
         match play.apply_scene_change(rendering, doc.classes()) {
             PlayStep::Failed(e) => Err(EditorError::Play(e)),
@@ -119,11 +137,11 @@ impl PlaySession {
         let dt = if dt > 0.0 { dt.min(MAX_FRAME_DT) } else { 0.0 };
         self.accumulator += dt;
         while self.accumulator >= FIXED_DT {
-            let mut servers = self.backends.servers(rendering);
+            let mut servers = self.backends.servers(rendering, self.resources.as_ref());
             self.tree.physics_process(&mut servers, FIXED_DT);
             self.accumulator -= FIXED_DT;
         }
-        let mut servers = self.backends.servers(rendering);
+        let mut servers = self.backends.servers(rendering, self.resources.as_ref());
         self.tree.process(&mut servers, dt);
         match self.apply_scene_change(rendering, classes) {
             PlayStep::Running if self.tree.quit_requested() => PlayStep::Quit,
@@ -145,7 +163,7 @@ impl PlaySession {
             return PlayStep::Running;
         }
         let library = SceneLibrary::new(Some(classes), self.assets.as_ref());
-        let mut servers = self.backends.servers(rendering);
+        let mut servers = self.backends.servers(rendering, self.resources.as_ref());
         match self.tree.apply_scene_change(&mut servers, &library) {
             Some(Err(e)) => PlayStep::Failed(e.to_string()),
             _ => {
@@ -172,13 +190,17 @@ struct Backends {
 }
 
 impl Backends {
-    fn servers<'a>(&'a mut self, rendering: &'a mut dyn RenderingServer) -> Servers<'a> {
+    fn servers<'a>(
+        &'a mut self,
+        rendering: &'a mut dyn RenderingServer,
+        assets: Option<&'a AssetServer>,
+    ) -> Servers<'a> {
         Servers {
             rendering,
             audio: &mut self.audio,
             physics: &mut self.physics,
             input: &self.input,
-            assets: None,
+            assets,
         }
     }
 }
