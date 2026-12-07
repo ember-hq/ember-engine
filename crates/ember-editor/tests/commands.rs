@@ -175,11 +175,24 @@ fn addable_classes_come_from_the_class_db() {
     assert_eq!(
         doc.addable_groups(),
         [
-            ("Node", vec!["Node", "Timer", "AudioPlayer", "MusicPlayer"]),
-            ("Node2D", vec!["Node2D", "Camera2D"]),
+            (
+                "Node",
+                vec!["Node", "Timer", "Tween", "AudioPlayer", "MusicPlayer"]
+            ),
+            (
+                "Node2D",
+                vec!["Node2D", "Camera2D", "Path2D", "PathFollow2D"]
+            ),
             (
                 "CanvasItem",
-                vec!["Sprite", "AnimatedSprite", "TileMap", "Shape2D", "Label2D"]
+                vec![
+                    "Sprite",
+                    "AnimatedSprite",
+                    "TileMap",
+                    "Shape2D",
+                    "Label2D",
+                    "Particles2D"
+                ]
             ),
             (
                 "Physics",

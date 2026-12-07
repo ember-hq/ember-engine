@@ -48,11 +48,11 @@ pub use layout::{Anchors, HBox, Margins, Stretch, StretchMode, VBox};
 pub use measure::Measure;
 pub use registry::ControlRegistry;
 pub use root::UiRoot;
-pub use signals::{ButtonClicked, FocusChanged, TextChanged, TextSubmitted};
+pub use signals::{ButtonClicked, FocusChanged, TextChanged, TextSubmitted, ValueChanged};
 pub use theme::Theme;
 pub use widgets::{
-    Alignment, Button, ButtonState, ButtonStyle, Image, ImageMode, Label, Panel, ScrollContainer,
-    TextInput,
+    Alignment, Button, ButtonState, ButtonStyle, FillDirection, Image, ImageMode, Label, Panel,
+    ProgressBar, ScrollContainer, TextInput,
 };
 
 /// Draw layer of every UI node: above the game world.
@@ -93,9 +93,9 @@ macro_rules! control_node {
 pub mod prelude {
     pub use crate::{
         Alignment, Anchors, Button, ButtonClicked, ButtonState, ButtonStyle, ChildLayout, Control,
-        ControlBase, ControlExt, ControlRegistry, FocusChanged, FocusManager, HBox, Image,
-        ImageMode, Label, Margins, Measure, Panel, ScrollContainer, Stretch, StretchMode,
-        TextChanged, TextInput, TextSubmitted, Theme, UI_Z, UiDrawContext, UiRoot, VBox,
-        control_node,
+        ControlBase, ControlExt, ControlRegistry, FillDirection, FocusChanged, FocusManager, HBox,
+        Image, ImageMode, Label, Margins, Measure, Panel, ProgressBar, ScrollContainer, Stretch,
+        StretchMode, TextChanged, TextInput, TextSubmitted, Theme, UI_Z, UiDrawContext, UiRoot,
+        VBox, ValueChanged, control_node,
     };
 }
