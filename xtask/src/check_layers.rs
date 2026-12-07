@@ -1,5 +1,7 @@
 //! Layer discipline: every ember-* crate may depend only on strictly
-//! lower layers (the engine's layer table).
+//! lower layers (the engine's layer table), and every game under `games/`
+//! reaches the engine through the `ember` facade only (v0.3 A4); the
+//! editor is allowed as a dev-dependency, since it is a tool.
 //! Uses package names (hyphenated), matching `cargo metadata`.
 
 use std::process::Command;
@@ -60,6 +62,12 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("ember-core", &[]),
 ];
 
+/// What a game may depend on: the facade, and the editor as a
+/// dev-dependency (its `edit` example or tests).
+fn game_may_use(dep: &str, dev: bool) -> bool {
+    dep == "ember" || (dev && dep == "ember-editor")
+}
+
 pub fn run() -> Result<(), String> {
     let out = Command::new("cargo")
         .args(["metadata", "--format-version", "1", "--no-deps"])
@@ -77,14 +85,29 @@ pub fn run() -> Result<(), String> {
         .as_array()
         .ok_or("metadata has no packages")?;
 
-    // Only crates explicitly listed in ALLOWED are subject to layer
-    // discipline. Everything else (games, xtask, future tools) is a
-    // downstream consumer and may depend on any engine crate.
+    // Crates listed in ALLOWED follow the layer table. Games follow
+    // GAME_ALLOWED. Everything else (xtask, future tools) may depend on
+    // any engine crate.
     let engine_names: std::collections::HashSet<&str> = ALLOWED.iter().map(|(n, _)| *n).collect();
 
     let mut errors = Vec::new();
     for pkg in packages {
         let name = pkg["name"].as_str().unwrap_or("");
+        let manifest = pkg["manifest_path"]
+            .as_str()
+            .unwrap_or("")
+            .replace('\\', "/");
+        if manifest.contains("/games/") {
+            for dep in pkg["dependencies"].as_array().into_iter().flatten() {
+                let dn = dep["name"].as_str().unwrap_or("");
+                let dev = dep["kind"].as_str() == Some("dev");
+                if engine_names.contains(dn) && !game_may_use(dn, dev) {
+                    let kind = if dev { " (dev)" } else { "" };
+                    errors.push(format!("{name} -> {dn}{kind}: games use `ember` only"));
+                }
+            }
+            continue;
+        }
         let Some(allowed) = ALLOWED.iter().find(|(n, _)| *n == name).map(|(_, a)| *a) else {
             // Not a recognized engine crate — skip.
             continue;

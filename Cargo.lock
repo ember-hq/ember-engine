@@ -8,10 +8,6 @@ version = "0.2.1"
 dependencies = [
  "dotenvy",
  "ember",
- "ember-assets",
- "ember-core",
- "ember-input",
- "ember-servers",
  "glam",
  "pollster",
  "ron",
@@ -29,9 +25,6 @@ name = "air-hockey"
 version = "0.2.1"
 dependencies = [
  "ember",
- "ember-core",
- "ember-servers",
- "ember-ui",
  "glam",
 ]
 
@@ -47,10 +40,6 @@ version = "0.2.1"
 dependencies = [
  "dotenvy",
  "ember",
- "ember-assets",
- "ember-core",
- "ember-servers",
- "ember-ui",
  "glam",
  "ron",
  "serde",
@@ -107,11 +96,6 @@ version = "0.2.1"
 dependencies = [
  "dotenvy",
  "ember",
- "ember-assets",
- "ember-core",
- "ember-input",
- "ember-scene",
- "ember-servers",
  "glam",
  "image 0.25.10",
  "pollster",
@@ -125,9 +109,6 @@ version = "0.2.1"
 dependencies = [
  "dotenvy",
  "ember",
- "ember-core",
- "ember-servers",
- "ember-ui",
  "glam",
  "ron",
  "serde",
@@ -139,9 +120,6 @@ version = "0.2.1"
 dependencies = [
  "dotenvy",
  "ember",
- "ember-core",
- "ember-servers",
- "ember-ui",
  "glam",
  "ron",
  "serde",
@@ -350,12 +328,6 @@ version = "0.2.1"
 dependencies = [
  "dotenvy",
  "ember",
- "ember-assets",
- "ember-core",
- "ember-input",
- "ember-scene",
- "ember-servers",
- "ember-ui",
  "glam",
  "ron",
  "serde",
@@ -413,9 +385,6 @@ version = "0.2.1"
 dependencies = [
  "dotenvy",
  "ember",
- "ember-assets",
- "ember-core",
- "ember-servers",
  "glam",
  "ron",
  "serde",
@@ -537,10 +506,6 @@ name = "house-edge"
 version = "0.2.1"
 dependencies = [
  "ember",
- "ember-assets",
- "ember-core",
- "ember-input",
- "ember-servers",
  "glam",
  "png 0.17.16",
  "ron",
@@ -585,11 +550,6 @@ version = "0.2.1"
 dependencies = [
  "dotenvy",
  "ember",
- "ember-assets",
- "ember-core",
- "ember-input",
- "ember-scene",
- "ember-servers",
  "glam",
  "image 0.25.10",
  "pollster",
@@ -680,9 +640,6 @@ version = "0.2.1"
 dependencies = [
  "dotenvy",
  "ember",
- "ember-assets",
- "ember-core",
- "ember-servers",
  "glam",
  "ron",
  "serde",
@@ -694,9 +651,6 @@ version = "0.2.1"
 dependencies = [
  "dotenvy",
  "ember",
- "ember-assets",
- "ember-core",
- "ember-servers",
  "glam",
  "ron",
  "serde",
@@ -801,12 +755,6 @@ version = "0.2.1"
 dependencies = [
  "dotenvy",
  "ember",
- "ember-assets",
- "ember-core",
- "ember-input",
- "ember-scene",
- "ember-servers",
- "ember-ui",
  "glam",
  "ron",
  "serde",
@@ -856,12 +804,7 @@ version = "0.2.1"
 dependencies = [
  "dotenvy",
  "ember",
- "ember-core",
  "ember-editor",
- "ember-input",
- "ember-macros",
- "ember-scene",
- "ember-servers",
  "glam",
 ]
 
@@ -940,11 +883,6 @@ name = "scaling-law"
 version = "0.2.1"
 dependencies = [
  "ember",
- "ember-assets",
- "ember-core",
- "ember-input",
- "ember-scene",
- "ember-servers",
  "glam",
  "ron",
  "serde",
@@ -1005,9 +943,6 @@ version = "0.2.1"
 dependencies = [
  "dotenvy",
  "ember",
- "ember-assets",
- "ember-core",
- "ember-servers",
  "glam",
  "ron",
  "serde",
@@ -1049,8 +984,6 @@ version = "0.2.1"
 dependencies = [
  "dotenvy",
  "ember",
- "ember-core",
- "ember-servers",
  "glam",
  "ron",
  "serde",
@@ -1134,10 +1067,6 @@ version = "0.2.1"
 dependencies = [
  "dotenvy",
  "ember",
- "ember-core",
- "ember-input",
- "ember-servers",
- "ember-ui",
  "glam",
  "ron",
  "serde",
@@ -1198,10 +1127,6 @@ name = "zhuo-ji"
 version = "0.2.1"
 dependencies = [
  "ember",
- "ember-core",
- "ember-input",
- "ember-servers",
- "ember-ui",
  "glam",
 ]
 
