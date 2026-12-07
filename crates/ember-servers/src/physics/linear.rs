@@ -2,7 +2,7 @@
 //! answered by the shared narrow phase (ADR-066).
 //! Fine below ~300 shapes; spatial indexing is v0.2.
 
-use super::{CollisionMask, PhysicsServer, RayHit, Shape, overlaps, segment_hit};
+use super::{CollisionMask, Contact, PhysicsServer, RayHit, Shape, contact, overlaps, segment_hit};
 use glam::Vec2;
 
 #[derive(Default)]
@@ -51,6 +51,19 @@ impl PhysicsServer for LinearPhysics {
             .collect()
     }
 
+    fn query_contacts(
+        &self,
+        shape: &Shape,
+        center: Vec2,
+        mask: CollisionMask,
+    ) -> Vec<(u64, Contact)> {
+        self.shapes
+            .iter()
+            .filter(|(.., m)| m.overlaps(mask))
+            .filter_map(|(h, s, c, _)| Some((*h, contact(center, shape, *c, s)?)))
+            .collect()
+    }
+
     fn raycast(&self, from: Vec2, to: Vec2, mask: CollisionMask) -> Option<RayHit> {
         let d = to - from;
         let length = d.length();
@@ -73,6 +86,39 @@ impl PhysicsServer for LinearPhysics {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn query_contacts_gives_the_push_out_of_each_hit() {
+        let mut p = LinearPhysics::new();
+        let floor = p.register(
+            Shape::Aabb {
+                half_size: Vec2::new(50.0, 5.0),
+            },
+            Vec2::new(0.0, 10.0),
+            CollisionMask(1),
+        );
+        p.register(
+            Shape::Aabb {
+                half_size: Vec2::splat(5.0),
+            },
+            Vec2::new(0.0, 10.0),
+            CollisionMask(2),
+        );
+        // A box sinking 2 units into the floor's top (y = 5).
+        let probe = Shape::Aabb {
+            half_size: Vec2::splat(4.0),
+        };
+        let hits = p.query_contacts(&probe, Vec2::new(0.0, 3.0), CollisionMask(1));
+        assert_eq!(hits.len(), 1);
+        let (handle, c) = hits[0];
+        assert_eq!(handle, floor);
+        assert_eq!(c.normal, Vec2::new(0.0, -1.0), "out of the floor: up");
+        assert!((c.penetration - 2.0).abs() < 1e-5, "{}", c.penetration);
+        assert!(
+            p.query_contacts(&probe, Vec2::new(0.0, -20.0), CollisionMask::ALL)
+                .is_empty()
+        );
+    }
 
     /// A shape and its centre.
     fn bx(x: f32, y: f32, hx: f32, hy: f32) -> (Shape, Vec2) {
