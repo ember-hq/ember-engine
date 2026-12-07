@@ -7,7 +7,7 @@
 //! # Example
 //!
 //! ```ignore
-//! use ember_stdlib::persistence::Persistence;
+//! use ember_assets::persistence::Persistence;
 //!
 //! let p: Persistence<u32> = Persistence::in_manifest_dir("best_score.ron");
 //! let best = p.load_or(0);

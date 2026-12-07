@@ -21,7 +21,7 @@
 //! and fails to write, on both targets.
 //!
 //! ```ignore
-//! use ember_stdlib::storage::Storage;
+//! use ember_assets::storage::Storage;
 //!
 //! let store = Storage::new("accretion");          // web: "accretion:save"
 //! let game: Game = store.load("save").unwrap_or_default();

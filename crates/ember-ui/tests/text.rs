@@ -1,9 +1,9 @@
-//! `ember_stdlib::text`: alignment, shadow, bold, fonts, on the
+//! `ember_ui::text`: alignment, shadow, bold, fonts, on the
 //! mock renderer (text is 0.6 × size wide per character).
 
 use ember_core::Color;
 use ember_servers::{FontId, MockRenderer, RecordedCall};
-use ember_stdlib::text::{self, Align, BOLD_OFFSET, TextStyle};
+use ember_ui::text::{self, Align, BOLD_OFFSET, TextStyle};
 use glam::Vec2;
 
 const RED: Color = Color::new(1.0, 0.0, 0.0, 1.0);

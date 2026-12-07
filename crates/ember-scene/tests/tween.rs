@@ -1,8 +1,8 @@
-//! `ember_stdlib::tween` (ADR-057): easing endpoints and shapes, value
+//! `ember_scene::tween` (ADR-057): easing endpoints and shapes, value
 //! tweens over `f32` / `Vec2` / `Color`, delay, yoyo, loop, ping-pong.
 
-use ember_stdlib::Color;
-use ember_stdlib::tween::{Ease, Lerp, Repeat, Tween, ease, lerp};
+use ember_core::Color;
+use ember_scene::tween::{Ease, Lerp, Repeat, Tween, ease, lerp};
 use glam::Vec2;
 
 fn close(a: f32, b: f32) -> bool {

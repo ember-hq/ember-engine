@@ -5,7 +5,7 @@ CARGO   ?= cargo
 PYTHON  ?= python3
 GAMES   := $(notdir $(wildcard games/*))
 ENGINE  := ember-core ember-macros ember-servers ember-render-macroquad ember-audio-macroquad \
-           ember-input ember-scene ember-ui ember-assets ember-editor ember ember-stdlib
+           ember-input ember-scene ember-ui ember-assets ember-editor ember
 WEB_GAMES := $(patsubst games/%/tools/build-web.sh,%,$(wildcard games/*/tools/build-web.sh))
 VAULT   := ember-vault
 PORT    ?= 8000
@@ -74,7 +74,7 @@ edit: _need-game ## Edit a game's scene in place (ADR-039): make edit GAME=pong
 test: ## All tests, no fail-fast (workspace)
 	$(CARGO) test --workspace --no-fail-fast
 
-test-engine: ## Tests of the 12 engine crates only
+test-engine: ## Tests of the 11 engine crates only
 	$(CARGO) test $(ENGINE_FLAGS) --no-fail-fast $(FILTER)
 
 test-games: ## Tests of every game crate

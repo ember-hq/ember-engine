@@ -4,6 +4,9 @@
 pub mod class_db;
 mod context;
 pub mod error;
+// Engine-typed juice drawn through a RenderingServer (ADR-046, ADR-065).
+pub mod fx;
+pub mod music;
 pub mod node;
 pub mod node2d;
 pub mod packed;
@@ -14,6 +17,8 @@ pub mod signal;
 pub mod sprites;
 pub mod tiles;
 pub mod tree;
+// Easing curves and value tweens (ADR-057).
+pub mod tween;
 
 #[cfg(test)]
 mod test_support;
@@ -24,7 +29,7 @@ mod test_support;
 // standard self-alias pattern (tokio, bytemuck, serde use it).
 pub use crate as ember_scene;
 
-pub use class_db::ClassDbNodes;
+pub use class_db::{ClassDbNodes, builtin_classes, register_builtin};
 pub use context::{DrawContext, NodeContext, Servers};
 pub use error::SceneError;
 pub use node::{Node, NodeId, NodeName, PropertyHint};
