@@ -38,6 +38,14 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
   no longer overlap there.
 - Seven ported games drop their own centred / shadowed text helpers for
   `ember_ui::text` (same pixels).
+- **Every game depends on `ember` only.** The 20 games reach the engine
+  through `ember::core`, `scene`, `servers`, `input`, `assets`, `ui` and
+  the prelude; `ember-editor` stays as a dev-dependency of Pong and Moon
+  Gate. `make layers` now refuses a game that lists another engine
+  crate.
+- Ember Wars drops its frame thread-local (`src/frame.rs`): the window
+  size, pointer, clock and `dt` come from `NodeContext` each frame, and
+  the backdrop reads its width from the viewport being drawn.
 
 ### Editor
 
