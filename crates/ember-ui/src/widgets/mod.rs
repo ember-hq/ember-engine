@@ -4,6 +4,7 @@ mod button;
 mod image;
 mod label;
 mod panel;
+mod progress;
 mod scroll;
 mod text_input;
 
@@ -11,6 +12,7 @@ pub use button::{BUTTON_PADDING_H, BUTTON_PADDING_V, Button, ButtonState, Button
 pub use image::{Image, ImageMode};
 pub use label::{Alignment, Label};
 pub use panel::Panel;
+pub use progress::{FillDirection, PROGRESS_SIZE, ProgressBar};
 pub use scroll::{SCROLL_STEP, SCROLLBAR_WIDTH, ScrollContainer};
 pub use text_input::{TEXT_INPUT_PADDING, TEXT_INPUT_WIDTH, TextInput};
 

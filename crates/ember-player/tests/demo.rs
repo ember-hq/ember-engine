@@ -4,7 +4,7 @@
 
 use ember::ProjectRun;
 use ember::prelude::*;
-use ember::scene::{Area2D, KinematicBody2D, SceneLoop};
+use ember::scene::{Area2D, KinematicBody2D, Particles2D, SceneLoop, Shape2D};
 use ember::servers::{MockAudio, MockRenderer, RecordedCall};
 
 const DEMO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/demo");
@@ -24,7 +24,13 @@ fn the_demo_loads_with_the_builtin_classes() {
         "Coin/Pickup",
         "Coin/Spark",
         "Moon",
+        "Moon/Glow",
+        "Drift",
+        "Drift/Firefly",
+        "Drift/Firefly/Light",
         "LeftFlame",
+        "LeftFlame/Embers",
+        "RightFlame/Embers",
         "RightFlame",
         "Caption",
     ] {
@@ -72,7 +78,8 @@ fn the_demo_draws_textured_tiles_sprites_a_shape_and_text() {
         53 + 54 + 1 + 3
     );
     assert_eq!(count(&|c| matches!(c, RecordedCall::DrawRect { .. })), 0);
-    assert_eq!(count(&|c| matches!(c, RecordedCall::DrawCircle { .. })), 1);
+    // The moon and the firefly; the embers have not started yet.
+    assert_eq!(count(&|c| matches!(c, RecordedCall::DrawCircle { .. })), 2);
     assert!(calls.iter().any(|c| matches!(c,
         RecordedCall::DrawText { text, .. } if text == "built-in nodes, no code")));
 }
@@ -131,6 +138,41 @@ fn the_player_stands_on_the_ash_and_walks_into_the_coin() {
     );
     assert!(b.transform.position.x > 210.0);
     assert!(touched, "the coin saw the player pass");
+}
+
+#[test]
+fn the_moon_glows_the_firefly_drifts_and_the_flames_throw_embers() {
+    let (p, assets) = ProjectRun::new(DEMO).load().unwrap();
+    let mut game = p
+        .scene_loop(MockRenderer::new(), MockAudio::new())
+        .with_assets(assets);
+    assert!(game.init());
+    let root = game.tree.root().unwrap();
+    let firefly = game.tree.find(root, "Drift/Firefly").unwrap();
+    let start = game.tree.global_position(firefly);
+    for _ in 0..60 {
+        game.process(1.0 / 60.0);
+    }
+    let moon = game.tree.find(root, "Moon").unwrap();
+    let radius = game.tree.get_as::<Shape2D>(moon).unwrap().radius;
+    assert!(
+        radius > 9.0 && radius < 10.5,
+        "half way up the glow: {radius}"
+    );
+    assert!(game.tree.global_position(firefly).distance(start) > 10.0);
+    for flame in ["LeftFlame/Embers", "RightFlame/Embers"] {
+        let embers = game.tree.find(root, flame).unwrap();
+        let alive = game.tree.get_as::<Particles2D>(embers).unwrap().alive();
+        assert_eq!(alive, 5, "{flame}: five a second");
+    }
+    game.draw();
+    let circles = game
+        .rendering()
+        .calls()
+        .iter()
+        .filter(|c| matches!(c, RecordedCall::DrawCircle { .. }))
+        .count();
+    assert_eq!(circles, 2 + 10);
 }
 
 #[test]

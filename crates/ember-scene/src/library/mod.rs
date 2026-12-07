@@ -16,6 +16,10 @@
 //! | [`Area2D`] | reports bodies entering and leaving ([`BodyEntered`], [`BodyExited`]) |
 //! | [`StaticBody2D`] | a wall or floor other things meet |
 //! | [`KinematicBody2D`] | moved by code: `move_and_slide`, `is_on_floor` |
+//! | [`Tween`] | animates one property of a node, then emits [`TweenFinished`] |
+//! | [`Path2D`] | a line of points |
+//! | [`PathFollow2D`] | rides its parent path ([`PathEnded`]) |
+//! | [`Particles2D`] | a pooled emitter: sparks, smoke ([`ParticlesFinished`]) |
 //!
 //! Nodes that name a file (a texture, a font, a clip) load it in `ready`
 //! through the loop's `AssetServer` ([`NodeContext::assets`]); a game
@@ -26,17 +30,22 @@ mod audio;
 mod camera;
 mod canvas;
 mod label;
+mod particles;
+mod path;
 pub mod physics;
 mod plain;
 mod shape;
 mod sprite;
 mod timer;
+mod tween;
 
 pub use audio::{AudioPlayer, MusicPlayer};
 pub use camera::{Camera2D, WorldView};
 pub use canvas::CanvasItem;
 pub(crate) use canvas::tint;
 pub use label::{Label2D, TextAlign};
+pub use particles::{Dot, Particles2D, ParticlesFinished};
+pub use path::{Path2D, PathEnded, PathFollow2D};
 pub use physics::{
     Area2D, BodyEntered, BodyExited, CollisionObject2D, CollisionShape2D, CollisionShapeKind,
     KinematicBody2D, SlideCollision, StaticBody2D,
@@ -45,6 +54,7 @@ pub use plain::PlainNode;
 pub use shape::{Shape2D, ShapeKind};
 pub use sprite::Sprite;
 pub use timer::{Timeout, Timer};
+pub use tween::{Tween, TweenFinished};
 
 use crate::NodeContext;
 use ember_assets::{AudioClip, Font, Handle, Texture};

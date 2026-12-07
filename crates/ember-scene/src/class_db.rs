@@ -168,15 +168,19 @@ impl ClassDbNodes for ClassDB {
 pub const BUILTIN_GROUPS: &[(&str, NodeGroup)] = &[
     ("Node", NodeGroup::Node),
     ("Timer", NodeGroup::Node),
+    ("Tween", NodeGroup::Node),
     ("AudioPlayer", NodeGroup::Node),
     ("MusicPlayer", NodeGroup::Node),
     ("Node2D", NodeGroup::Node2D),
     ("Camera2D", NodeGroup::Node2D),
+    ("Path2D", NodeGroup::Node2D),
+    ("PathFollow2D", NodeGroup::Node2D),
     ("Sprite", NodeGroup::CanvasItem),
     ("AnimatedSprite", NodeGroup::CanvasItem),
     ("TileMap", NodeGroup::CanvasItem),
     ("Shape2D", NodeGroup::CanvasItem),
     ("Label2D", NodeGroup::CanvasItem),
+    ("Particles2D", NodeGroup::CanvasItem),
     ("CollisionShape2D", NodeGroup::Physics),
     ("Area2D", NodeGroup::Physics),
     ("StaticBody2D", NodeGroup::Physics),
@@ -187,15 +191,19 @@ pub const BUILTIN_GROUPS: &[(&str, NodeGroup)] = &[
 pub const BUILTIN_CLASSES: &[&str] = &[
     "Node",
     "Timer",
+    "Tween",
     "AudioPlayer",
     "MusicPlayer",
     "Node2D",
     "Camera2D",
+    "Path2D",
+    "PathFollow2D",
     "Sprite",
     "AnimatedSprite",
     "TileMap",
     "Shape2D",
     "Label2D",
+    "Particles2D",
     "CollisionShape2D",
     "Area2D",
     "StaticBody2D",
@@ -219,15 +227,19 @@ pub fn register_builtin(classes: &mut ClassDB) {
     }
     add::<crate::PlainNode>(classes);
     add::<crate::Timer>(classes);
+    add::<crate::Tween>(classes);
     add::<crate::AudioPlayer>(classes);
     add::<crate::MusicPlayer>(classes);
     add::<crate::Node2D>(classes);
     add::<crate::Camera2D>(classes);
+    add::<crate::Path2D>(classes);
+    add::<crate::PathFollow2D>(classes);
     add::<crate::Sprite>(classes);
     add::<crate::AnimatedSprite>(classes);
     add::<crate::TileMap>(classes);
     add::<crate::Shape2D>(classes);
     add::<crate::Label2D>(classes);
+    add::<crate::Particles2D>(classes);
     add::<crate::CollisionShape2D>(classes);
     add::<crate::Area2D>(classes);
     add::<crate::StaticBody2D>(classes);
