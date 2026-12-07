@@ -679,6 +679,10 @@ impl NodeName for AnimatedSprite {
 }
 
 impl Node for AnimatedSprite {
+    fn local_bounds(&self) -> Option<Rect> {
+        self.local_rect()
+    }
+
     fn z(&self) -> f32 {
         self.z
     }

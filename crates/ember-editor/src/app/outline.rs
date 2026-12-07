@@ -55,6 +55,7 @@ pub struct Outline {
     pub moves: Vec<(NodeId, Shift)>,
     /// The Add Node tab's page and its `(button, class)` list.
     pub library: NodeId,
+    pub library_scroll: NodeId,
     pub classes: NodeId,
     pub class_buttons: Vec<(NodeId, &'static str)>,
     /// The Scenes tab (the scene picker) and its page.
@@ -74,7 +75,7 @@ impl Outline {
     pub fn build(
         tree: &mut NodeTree,
         ui_root: NodeId,
-        classes: &[&'static str],
+        classes: &[(&'static str, Vec<&'static str>)],
         scenes: &[String],
         layout: &EditorLayout,
     ) -> Self {
@@ -156,34 +157,42 @@ impl Outline {
         })
         .collect();
 
-        // Add Node page.
+        // Add Node page: the classes by group (ADR-069), scrolled.
         let library = add(tree, panel, Panel::transparent().hidden());
-        let column = add(
+        let library_scroll = add(tree, library, ScrollContainer::new());
+        let class_column = add(
             tree,
-            library,
+            library_scroll,
             VBox::new()
                 .with_spacing(0.0)
-                .with_padding(Margins::new(4.0, 8.0, 4.0, 4.0))
-                .with_anchors(Anchors::FULL_RECT),
+                .with_padding(Margins::new(4.0, 8.0, 4.0, 4.0)),
         );
         add(
             tree,
-            column,
+            class_column,
             Label::new("Add under the selected node")
                 .with_size(theme.font_size_small + 1.0)
                 .with_color(theme.text_dim)
                 .with_min_size(Vec2::new(0.0, 22.0)),
         );
-        let class_buttons = classes
-            .iter()
-            .map(|&c| {
+        let mut class_buttons = Vec::new();
+        for (group, names) in classes {
+            add(
+                tree,
+                class_column,
+                Label::new(*group)
+                    .with_size(theme.font_size_small)
+                    .with_color(theme.text_dim)
+                    .with_min_size(Vec2::new(0.0, 20.0)),
+            );
+            for &c in names {
                 let b = Button::new(c)
                     .flat()
                     .with_hint("+")
                     .with_min_size(Vec2::new(0.0, ROW_H));
-                (add(tree, column, b), c)
-            })
-            .collect();
+                class_buttons.push((add(tree, class_column, b), c));
+            }
+        }
 
         // Scenes page (the picker).
         let scenes_page = add(tree, panel, Panel::transparent().hidden());
@@ -237,7 +246,8 @@ impl Outline {
             footer,
             moves,
             library,
-            classes: column,
+            library_scroll,
+            classes: class_column,
             class_buttons,
             scenes_tab,
             scenes_page,
@@ -259,6 +269,7 @@ impl Outline {
         place::<Panel>(tree, self.library, Vec2::new(0.0, TAB_H), page);
         place::<Panel>(tree, self.scenes_page, Vec2::new(0.0, TAB_H), page);
         place::<ScrollContainer>(tree, self.scenes_scroll, Vec2::ZERO, page);
+        place::<ScrollContainer>(tree, self.library_scroll, Vec2::ZERO, page);
         let list = Vec2::new(page.x, (page.y - FOOTER_H).max(0.0));
         place::<ScrollContainer>(tree, self.scroll, Vec2::ZERO, list);
         place::<Panel>(

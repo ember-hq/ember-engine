@@ -52,6 +52,8 @@ pub struct Sprite {
     loaded: Option<(TextureId, Vec2)>,
     /// Keeps the loaded texture cached (see `load_texture`).
     handle: Option<Handle<Texture>>,
+    /// The `texture` path `loaded` came from (empty after `set_texture`).
+    loaded_path: String,
 }
 
 impl Default for Sprite {
@@ -72,6 +74,7 @@ impl Default for Sprite {
             z: 0.0,
             loaded: None,
             handle: None,
+            loaded_path: String::new(),
         }
     }
 }
@@ -139,15 +142,32 @@ impl Node for Sprite {
         self.z
     }
 
+    /// The drawn rect; without a texture, a 16×16 square on the origin
+    /// so an empty sprite can still be picked in the editor.
+    fn local_bounds(&self) -> Option<Rect> {
+        self.local_rect()
+            .or(Some(Rect::new(-8.0, -8.0, 16.0, 16.0)))
+    }
+
     fn visible(&self) -> bool {
         self.visible
     }
 
     fn ready(&mut self, ctx: &mut NodeContext) {
-        if self.loaded.is_some() || self.texture.is_empty() {
+        // Run again after `texture` changed (the editor asks): load the
+        // new path, or drop what the old one loaded.
+        // A texture the game set itself (`set_texture`) stays.
+        let set_by_game = self.loaded.is_some() && self.loaded_path.is_empty();
+        if set_by_game || self.texture == self.loaded_path {
             return;
         }
         let path = self.texture.clone();
+        self.loaded_path = path.clone();
+        self.loaded = None;
+        self.handle = None;
+        if path.is_empty() {
+            return;
+        }
         if let Some(handle) = super::load_texture(ctx, &self.name, &path, self.filter) {
             let t = handle.get().clone();
             self.loaded = Some((t.id, Vec2::new(t.width as f32, t.height as f32)));

@@ -1,8 +1,10 @@
 //! Lossless documents: a `Document` saves back what it opened,
 //! ext resources, connections and unknown properties included.
 
+mod nodes;
+
 use ember_editor::Document;
-use ember_editor::nodes::{self, Hit, Player};
+use nodes::{Hit, Player};
 use std::path::{Path, PathBuf};
 
 fn repo() -> PathBuf {

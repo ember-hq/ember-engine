@@ -2,7 +2,8 @@
 //!
 //! - [`Document`]: an opened `.escene` as a live `NodeTree` you can
 //!   inspect, edit through exported properties and save (no window).
-//! - [`nodes`]: the built-in editable classes (`Player`, `Sprite`).
+//! - The classes: a game's own, plus the built-in node library
+//!   (`ember_scene::register_builtin`, ADR-069).
 //! - [`value`]: properties shown and edited as text.
 //! - [`app`]: the window — outline, inspector, preview (an `ember_ui`
 //!   node tree run by `SceneLoop`).
@@ -14,7 +15,6 @@
 pub mod app;
 pub mod document;
 pub mod font;
-pub mod nodes;
 pub mod play;
 pub mod run;
 pub mod value;
