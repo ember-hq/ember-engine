@@ -33,10 +33,15 @@ use ember_core::math::Rect;
 use ember_core::{ClassDB, Image};
 use ember_input::ActionMap;
 use ember_render_macroquad::{WindowConfig, WindowIcon};
-use ember_scene::{NodeTree, PackedScene, SceneError, SceneLoop, SceneSource, register_builtin};
+use ember_scene::{
+    NodeTree, PackedScene, SceneError, SceneLoop, attach_resources, register_builtin,
+};
 use ember_servers::{AudioServer, RenderingServer};
 
-pub use ember_assets::project::{DirSource, MemorySource, PROJECT_FILE, Project, ProjectWindow};
+pub use ember_assets::project::{
+    DirSource, MemorySource, PROJECT_FILE, PROJECT_INDEX, Project, ProjectWindow, index_files,
+    parse_index,
+};
 
 /// Why a project could not be loaded.
 #[derive(Debug)]
@@ -86,12 +91,13 @@ pub struct LoadedProject {
 
 impl LoadedProject {
     /// Read the project from `source`, register the built-in classes and
-    /// then `register`'s, and build the main scene as the root.
-    /// `instances` resolves `instance:` entries in the main scene (an
-    /// `AssetServer` over the same folder); without it they fail.
+    /// then `register`'s, and build the main scene as the root. `assets`
+    /// (an `AssetServer` over the same project) resolves `instance:`
+    /// entries and attaches the tile sets and sprite frames nodes name;
+    /// without it, instances fail and nothing is attached.
     pub fn load(
         source: &dyn ProjectSource,
-        instances: Option<&dyn SceneSource>,
+        assets: Option<&AssetServer>,
         register: impl FnOnce(&mut ClassDB),
     ) -> Result<Self, ProjectError> {
         let OpenProject {
@@ -112,11 +118,16 @@ impl LoadedProject {
         let scene = PackedScene::from_ron(&main_scene)
             .map_err(|e| ProjectError::Scene(with_path(&project.main_scene, e)))?;
         let mut tree = NodeTree::new();
-        let root = match instances {
-            Some(source) => scene.instantiate_with(&classes, source, &mut tree),
+        let root = match assets {
+            Some(assets) => scene.instantiate_with(&classes, assets, &mut tree),
             None => scene.instantiate(&classes, &mut tree),
         }
         .map_err(|e| ProjectError::Scene(with_path(&project.main_scene, e)))?;
+        if let Some(assets) = assets {
+            for failed in attach_resources(&mut tree, root, assets) {
+                eprintln!("⚠️  {}: {failed}", project.main_scene);
+            }
+        }
         tree.set_root(root);
 
         Ok(Self {
@@ -229,6 +240,50 @@ enum Origin {
     /// Files built into the game (`include_str!`): a released binary
     /// needs no folder next to it, and the web build has none.
     Embedded(MemorySource),
+    /// Files fetched once the window is open: [`PROJECT_INDEX`] first,
+    /// then what it lists (the web player).
+    Fetched,
+}
+
+/// What the fetched project still needs, from what has arrived.
+#[derive(Debug)]
+pub enum FetchNeed {
+    /// Fetch these next.
+    Files(Vec<String>),
+    /// Everything listed is here.
+    Ready(MemorySource),
+}
+
+/// The next step of fetching a project: [`PROJECT_INDEX`], then every
+/// path it lists. A file that failed to arrive is an error naming it.
+pub fn fetch_need(fetched: &ember_render_macroquad::Fetched) -> Result<FetchNeed, ProjectError> {
+    let arrived = |path: &str| -> Result<Option<&Vec<u8>>, ProjectError> {
+        match fetched.get(path) {
+            None => Ok(None),
+            Some(Ok(bytes)) => Ok(Some(bytes)),
+            // The fetch error itself (a 404, a closed connection) goes to
+            // the console; the screen names the file.
+            Some(Err(_)) => Err(ProjectError::Asset(AssetError::NotFound(path.to_string()))),
+        }
+    };
+    let Some(index) = arrived(PROJECT_INDEX)? else {
+        return Ok(FetchNeed::Files(vec![PROJECT_INDEX.to_string()]));
+    };
+    let index = String::from_utf8_lossy(index);
+    let paths = parse_index(&index)?;
+    let mut missing = Vec::new();
+    let mut files = MemorySource::new();
+    for path in &paths {
+        match arrived(path)? {
+            Some(bytes) => files.insert(path, bytes.clone()),
+            None => missing.push(path.clone()),
+        }
+    }
+    if missing.is_empty() {
+        Ok(FetchNeed::Ready(files))
+    } else {
+        Ok(FetchNeed::Files(missing))
+    }
 }
 
 pub struct ProjectRun {
@@ -244,10 +299,17 @@ impl ProjectRun {
     }
 
     /// The project held in `files` (paths relative to the project
-    /// folder, `game.eproject` among them). With no folder there is no
-    /// `AssetServer`: scene changes go through scenes the game embeds.
+    /// folder, `game.eproject` among them). Its `AssetServer` reads
+    /// only those files.
     pub fn embedded(files: MemorySource) -> Self {
         Self::from_origin(Origin::Embedded(files))
+    }
+
+    /// The project the page serves: the web player. [`run`](Self::run)
+    /// opens the window, fetches [`PROJECT_INDEX`] and the files it
+    /// lists, then plays. [`load`](Self::load) cannot read it.
+    pub fn fetched() -> Self {
+        Self::from_origin(Origin::Fetched)
     }
 
     fn from_origin(origin: Origin) -> Self {
@@ -270,10 +332,10 @@ impl ProjectRun {
         self
     }
 
-    /// Load the project and run the hooks. From a folder, the
-    /// `AssetServer` over it resolves `instance:` entries and scene
-    /// changes by path.
-    pub fn load(self) -> Result<(LoadedProject, Option<AssetServer>), ProjectError> {
+    /// Load the project and run the hooks. The `AssetServer` over the
+    /// project resolves `instance:` entries, scene changes by path, and
+    /// the tile sets and sprite frames nodes name.
+    pub fn load(self) -> Result<(LoadedProject, AssetServer), ProjectError> {
         let register = self.classes;
         let register = |db: &mut ClassDB| {
             if let Some(register) = register {
@@ -284,9 +346,18 @@ impl ProjectRun {
             Origin::Dir(root) => {
                 let assets = AssetServer::new(root)?;
                 let loaded = LoadedProject::load(&DirSource::new(root), Some(&assets), register)?;
-                (loaded, Some(assets))
+                (loaded, assets)
             }
-            Origin::Embedded(files) => (LoadedProject::load(files, None, register)?, None),
+            Origin::Embedded(files) => {
+                let assets = AssetServer::from_source(files.clone())?;
+                let loaded = LoadedProject::load(files, Some(&assets), register)?;
+                (loaded, assets)
+            }
+            Origin::Fetched => {
+                return Err(ProjectError::Asset(AssetError::Io(
+                    "a fetched project loads once the window is open (ProjectRun::run)".into(),
+                )));
+            }
         };
         if let Some(setup) = self.tree {
             setup(&mut loaded.tree);
@@ -300,6 +371,7 @@ impl ProjectRun {
         let place = match &self.origin {
             Origin::Dir(root) => format!("in {}", root.display()),
             Origin::Embedded(_) => "built into the game".to_string(),
+            Origin::Fetched => return self.run_fetched(),
         };
         let (loaded, assets) = match self.load() {
             Ok(ok) => ok,
@@ -309,14 +381,49 @@ impl ProjectRun {
             }
         };
         let config = loaded.window_config();
-        let mut game = loaded.scene_loop(
-            ember_render_macroquad::MacroquadRenderer::new(),
-            ember_audio_macroquad::MacroquadAudio::new(),
-        );
-        if let Some(assets) = assets {
-            game = game.with_assets(assets);
-        }
+        let game = loaded
+            .scene_loop(
+                ember_render_macroquad::MacroquadRenderer::new(),
+                ember_audio_macroquad::MacroquadAudio::new(),
+            )
+            .with_assets(assets);
         ember_render_macroquad::run_window_with(config, game);
+    }
+}
+
+impl ProjectRun {
+    /// [`run`](Self::run) for a fetched project: the window opens first
+    /// (on the web the page gives the canvas its size), then the files
+    /// come.
+    fn run_fetched(self) {
+        let mut hooks = Some((self.classes, self.tree));
+        let config = WindowConfig::new("Ember", 800, 600);
+        ember_render_macroquad::run_window_fetching(config, move |fetched| {
+            use ember_render_macroquad::FetchStep;
+            let fail = |e: ProjectError| FetchStep::Fail(format!("Cannot run this game:\n{e}"));
+            let files = match fetch_need(fetched) {
+                Ok(FetchNeed::Files(paths)) => return FetchStep::Files(paths),
+                Ok(FetchNeed::Ready(files)) => files,
+                Err(e) => return fail(e),
+            };
+            let Some((classes, tree)) = hooks.take() else {
+                return FetchStep::Fail("the project was already started".into());
+            };
+            let mut run = ProjectRun::embedded(files);
+            run.classes = classes;
+            run.tree = tree;
+            match run.load() {
+                Ok((loaded, assets)) => FetchStep::Run(
+                    loaded
+                        .scene_loop(
+                            ember_render_macroquad::MacroquadRenderer::new(),
+                            ember_audio_macroquad::MacroquadAudio::new(),
+                        )
+                        .with_assets(assets),
+                ),
+                Err(e) => fail(e),
+            }
+        });
     }
 }
 
@@ -448,6 +555,39 @@ mod tests {
             .err()
             .unwrap();
         assert!(matches!(err, ProjectError::Actions(_)));
+    }
+
+    #[test]
+    fn a_fetched_project_asks_for_the_index_then_its_files() {
+        use ember_render_macroquad::Fetched;
+        let mut fetched = Fetched::new();
+        let next = |f: &Fetched| match fetch_need(f).unwrap() {
+            FetchNeed::Files(p) => p,
+            FetchNeed::Ready(_) => vec!["<ready>".into()],
+        };
+        assert_eq!(next(&fetched), vec![PROJECT_INDEX.to_string()]);
+        fetched.insert(
+            PROJECT_INDEX.into(),
+            Ok(b"game.eproject\nscenes/main.escene\n".to_vec()),
+        );
+        assert_eq!(
+            next(&fetched),
+            vec!["game.eproject".to_string(), "scenes/main.escene".into()]
+        );
+        fetched.insert(
+            "game.eproject".into(),
+            Ok(br#"(name: "A", slug: "a", main_scene: "scenes/main.escene")"#.to_vec()),
+        );
+        fetched.insert("scenes/main.escene".into(), Ok(SCENE.as_bytes().to_vec()));
+        let FetchNeed::Ready(files) = fetch_need(&fetched).unwrap() else {
+            panic!("all files are here");
+        };
+        let p = LoadedProject::load(&files, None, |_| {}).unwrap();
+        assert!(p.tree.root().is_some());
+
+        fetched.insert("scenes/main.escene".into(), Err("404".into()));
+        let err = fetch_need(&fetched).unwrap_err().to_string();
+        assert_eq!(err, "asset `scenes/main.escene` not found");
     }
 
     #[test]

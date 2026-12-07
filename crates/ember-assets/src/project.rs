@@ -18,6 +18,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
@@ -231,6 +232,53 @@ fn check_path(field: &str, path: &str, ext: &str) -> Result<(), AssetError> {
     Ok(())
 }
 
+/// The list of a project's files, one path per line, that a web build
+/// writes next to the project: the web player fetches it first, then
+/// every file it lists (the web cannot list a folder).
+pub const PROJECT_INDEX: &str = "project.files";
+
+/// Every file under `root`, as project paths, sorted: what goes in
+/// [`PROJECT_INDEX`]. Hidden files and folders (`.git`, `.DS_Store`)
+/// and the index itself are left out.
+pub fn index_files(root: &Path) -> Result<Vec<String>, AssetError> {
+    fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) -> Result<(), AssetError> {
+        let entries = std::fs::read_dir(dir)
+            .map_err(|e| AssetError::Io(format!("{}: {e}", dir.display())))?;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name();
+            if name.to_string_lossy().starts_with('.') {
+                continue;
+            }
+            if path.is_dir() {
+                walk(root, &path, out)?;
+            } else if let Ok(rel) = path.strip_prefix(root) {
+                let rel = rel.to_string_lossy().replace('\\', "/");
+                if rel != PROJECT_INDEX {
+                    out.push(rel);
+                }
+            }
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    walk(root, root, &mut out)?;
+    out.sort();
+    Ok(out)
+}
+
+/// The paths in an index's text: one per line, blank lines and `#`
+/// comments skipped, each checked like a project path.
+pub fn parse_index(text: &str) -> Result<Vec<String>, AssetError> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(|l| {
+            normalize(l).map_err(|_| AssetError::Parse(format!("{PROJECT_INDEX}: bad path {l:?}")))
+        })
+        .collect()
+}
+
 /// A project file and the files it names, read.
 #[derive(Debug, Clone)]
 pub struct OpenProject {
@@ -245,8 +293,20 @@ pub struct OpenProject {
 
 /// Where a project's files are read from. Paths are the project's own:
 /// relative to its folder, `/`-separated.
-pub trait ProjectSource {
+pub trait ProjectSource: Send + Sync {
     fn read(&self, path: &str) -> Result<Vec<u8>, AssetError>;
+
+    /// When the file last changed, for hot reload (`None`: never
+    /// reloads).
+    fn modified(&self, _path: &str) -> Option<SystemTime> {
+        None
+    }
+
+    /// Write a file (the `AssetServer` saves its `uid_registry.ron`).
+    /// A source that cannot write ignores it.
+    fn write(&self, _path: &str, _bytes: &[u8]) -> Result<(), AssetError> {
+        Ok(())
+    }
 
     /// [`read`](Self::read) as UTF-8.
     fn read_text(&self, path: &str) -> Result<String, AssetError> {
@@ -278,6 +338,19 @@ impl ProjectSource for DirSource {
             std::io::ErrorKind::NotFound => AssetError::NotFound(key),
             _ => AssetError::Io(format!("{key}: {e}")),
         })
+    }
+
+    fn modified(&self, path: &str) -> Option<SystemTime> {
+        std::fs::metadata(self.root.join(normalize(path).ok()?))
+            .ok()?
+            .modified()
+            .ok()
+    }
+
+    fn write(&self, path: &str, bytes: &[u8]) -> Result<(), AssetError> {
+        let key = normalize(path)?;
+        std::fs::write(self.root.join(&key), bytes)
+            .map_err(|e| AssetError::Io(format!("{key}: {e}")))
     }
 }
 
@@ -399,6 +472,62 @@ mod tests {
             Project::open(&MemorySource::new()).unwrap_err(),
             AssetError::NotFound(PROJECT_FILE.into())
         );
+    }
+
+    struct Note(String);
+
+    impl crate::Asset for Note {
+        fn extensions() -> &'static [&'static str] {
+            &["txt"]
+        }
+        fn load(bytes: &[u8], _: &mut crate::AssetLoadContext) -> Result<Self, AssetError> {
+            Ok(Self(String::from_utf8_lossy(bytes).into_owned()))
+        }
+    }
+
+    #[test]
+    fn an_asset_server_reads_a_project_held_in_memory() {
+        let src = MemorySource::new().with("notes/a.txt", "hello").with(
+            "uid_registry.ron",
+            r#"(assets: {"notes/a.txt": "uid://note_a"})"#,
+        );
+        let assets = crate::AssetServer::from_source(src).unwrap();
+        let note = assets.load::<Note>("notes/a.txt").unwrap();
+        assert_eq!(note.get().0, "hello");
+        assert_eq!(note.uid().as_str(), "uid://note_a");
+        assert!(matches!(
+            assets.load::<Note>("notes/b.txt"),
+            Err(AssetError::NotFound(_))
+        ));
+        // A new file gets a uid; the memory source ignores the save.
+        let fresh = MemorySource::new().with("b.txt", "b");
+        let assets = crate::AssetServer::from_source(fresh).unwrap();
+        assert!(assets.load::<Note>("b.txt").is_ok());
+    }
+
+    #[test]
+    fn an_index_lists_the_folder_and_parses_back() {
+        let dir = std::env::temp_dir().join(format!("ember-index-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        for f in [
+            PROJECT_FILE,
+            "scenes/main.escene",
+            ".git/HEAD",
+            ".DS_Store",
+            PROJECT_INDEX,
+        ] {
+            std::fs::write(dir.join(f), "x").unwrap();
+        }
+        let files = index_files(&dir).unwrap();
+        assert_eq!(
+            files,
+            vec![PROJECT_FILE.to_string(), "scenes/main.escene".into()]
+        );
+        let text = format!("# made by the build\n{}\n\n", files.join("\n"));
+        assert_eq!(parse_index(&text).unwrap(), files);
+        assert!(parse_index("../secret").is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

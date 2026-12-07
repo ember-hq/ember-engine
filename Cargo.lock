@@ -278,6 +278,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ember-player"
+version = "0.2.1"
+dependencies = [
+ "ember",
+]
+
+[[package]]
 name = "ember-render-macroquad"
 version = "0.2.1"
 dependencies = [
