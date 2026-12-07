@@ -7,7 +7,7 @@
 //! Pure: no node, no server, no clock of its own — the caller ticks it.
 //!
 //! ```
-//! use ember_stdlib::tween::{Ease, Tween};
+//! use ember_scene::tween::{Ease, Tween};
 //! use glam::Vec2;
 //!
 //! // A panel sliding in from the left.

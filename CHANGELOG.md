@@ -22,6 +22,45 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
   field (was `position` / `scale`) and gain a `rotation` property.
   Existing scenes load and resave unchanged.
 - Example `hello_transform`: a sun, a planet and a moon, each turning.
+- **`ember-stdlib` is gone** (ADR-065), with no shim. Its modules moved
+  to the layer that owns them: `clock`, `grid`, `config` to
+  `ember_core`; `text` and `centered_rect` to `ember_ui`; `storage`,
+  `persistence` (and `ember_storage.js`) to `ember_assets`; `tween`,
+  `fx`, `music` to `ember_scene`; `collider` to `ember_servers`. The
+  facade drops `ember::stdlib`. The old `Transform` (whose `scale` was a
+  size) and `Sprite` are now local types in the games that use them.
+- **One collision path** (ADR-066). `ember_servers::collider` merges into
+  `ember_servers::physics`: one local `Shape` (`Aabb { half_size }`,
+  `Circle { radius }`), one narrow phase (`contact`, `overlaps`), the
+  swept tests and `Collider` / `collides`. `PhysicsServer::register`,
+  `update` and `query_overlaps` take a shape plus its centre, and
+  `LinearPhysics` answers with the same tests: two boxes that only touch
+  no longer overlap there.
+- Seven ported games drop their own centred / shadowed text helpers for
+  `ember_ui::text` (same pixels).
+- **Every game depends on `ember` only.** The 20 games reach the engine
+  through `ember::core`, `scene`, `servers`, `input`, `assets`, `ui` and
+  the prelude; `ember-editor` stays as a dev-dependency of Pong and Moon
+  Gate. `make layers` now refuses a game that lists another engine
+  crate.
+- Ember Wars drops its frame thread-local (`src/frame.rs`): the window
+  size, pointer, clock and `dt` come from `NodeContext` each frame, and
+  the backdrop reads its width from the viewport being drawn.
+
+- **Project files** (ADR-067, first half). `game.eproject` (RON) names
+  a game, its window (title, size, virtual resolution, high DPI,
+  resizing), its main scene, its action map and its icon; paths are
+  relative to the project folder. `ember_assets::project` reads and
+  checks it through a `ProjectSource` (`DirSource` on disk,
+  `MemorySource` for embedded files). `ember::run_project(path, |classes|
+  …)` and `ember::ProjectRun` (with a tree hook, and `embedded` for
+  built-in files) open the window and play the main scene with the
+  built-in classes (`ember_scene::register_builtin`: `Node2D`,
+  `AnimatedSprite`, `TileMap`) plus the game's. `LoadedProject` does the
+  same headless, for tests on mocks.
+- Moon Gate is the first project: `game.eproject` and
+  `scenes/main.escene`, embedded so the released builds and the web
+  build read no folder.
 
 ### Editor
 

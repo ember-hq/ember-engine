@@ -8,7 +8,7 @@
 //! the centre or the right edge of the text, per [`Align`].
 //!
 //! ```ignore
-//! use ember_stdlib::text::{self, TextStyle};
+//! use ember_ui::text::{self, TextStyle};
 //! text::centered(r, "GAME OVER", cx, cy, 48.0, Color::WHITE);
 //! let title = TextStyle::new(64.0, gold).centered().shadow(Vec2::splat(3.0), Color::BLACK).bold();
 //! text::draw(r, "PAGODA", Vec2::new(cx, 120.0), &title);
