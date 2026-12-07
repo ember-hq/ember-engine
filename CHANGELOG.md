@@ -29,6 +29,13 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
   `fx`, `music` to `ember_scene`; `collider` to `ember_servers`. The
   facade drops `ember::stdlib`. The old `Transform` (whose `scale` was a
   size) and `Sprite` are now local types in the games that use them.
+- **One collision path** (ADR-066). `ember_servers::collider` merges into
+  `ember_servers::physics`: one local `Shape` (`Aabb { half_size }`,
+  `Circle { radius }`), one narrow phase (`contact`, `overlaps`), the
+  swept tests and `Collider` / `collides`. `PhysicsServer::register`,
+  `update` and `query_overlaps` take a shape plus its centre, and
+  `LinearPhysics` answers with the same tests: two boxes that only touch
+  no longer overlap there.
 - Seven ported games drop their own centred / shadowed text helpers for
   `ember_ui::text` (same pixels).
 
