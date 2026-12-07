@@ -3,7 +3,7 @@
 use crate::{DrawContext, NodeContext};
 use ember_core::Object;
 use ember_core::Variant;
-use ember_core::math::Transform2D;
+use ember_core::math::{Rect, Transform2D};
 
 slotmap::new_key_type! {
     /// Generational handle to a node in a `NodeTree`. `Copy`, hashable,
@@ -102,6 +102,13 @@ pub trait Node: Object + NodeName {
     /// `process` still runs.
     fn visible(&self) -> bool {
         true
+    }
+
+    /// The area the node draws in its own space (before its transform),
+    /// if it knows it: what the editor picks and outlines. `None`: the
+    /// editor falls back to an exported `size`, or a small marker.
+    fn local_bounds(&self) -> Option<Rect> {
+        None
     }
 
     // --- Lifecycle: all defaulted ---

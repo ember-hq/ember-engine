@@ -66,6 +66,8 @@ pub struct Label2D {
     pub z: f32,
     font_id: Option<FontId>,
     font_handle: Option<Handle<Font>>,
+    /// The `font` path `font_id` came from (empty after `set_font`).
+    loaded_path: String,
 }
 
 impl Default for Label2D {
@@ -82,6 +84,7 @@ impl Default for Label2D {
             z: 0.0,
             font_id: None,
             font_handle: None,
+            loaded_path: String::new(),
         }
     }
 }
@@ -139,10 +142,20 @@ impl Node for Label2D {
     }
 
     fn ready(&mut self, ctx: &mut NodeContext) {
-        if self.font_id.is_some() || self.font.is_empty() {
+        // Run again after `font` changed (the editor asks): load the new
+        // path, or drop what the old one loaded. A font the game set
+        // itself stays.
+        let set_by_game = self.font_id.is_some() && self.loaded_path.is_empty();
+        if set_by_game || self.font == self.loaded_path {
             return;
         }
         let path = self.font.clone();
+        self.loaded_path = path.clone();
+        self.font_id = None;
+        self.font_handle = None;
+        if path.is_empty() {
+            return;
+        }
         if let Some(handle) = super::load_font(ctx, &self.name, &path) {
             self.font_id = Some(handle.get().id);
             self.font_handle = Some(handle);

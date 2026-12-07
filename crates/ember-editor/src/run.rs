@@ -26,7 +26,9 @@ use std::path::{Path, PathBuf};
 
 /// What the editor opens, and with which classes.
 pub struct EditorConfig {
-    /// Every class the scene uses.
+    /// Every class the scene uses: the game's, and the built-in node
+    /// library (added by [`Self::new`]; a game class of the same name
+    /// wins).
     pub classes: ClassDB,
     /// The `.escene` file to open and save.
     pub scene: PathBuf,
@@ -44,7 +46,9 @@ pub struct EditorConfig {
 pub const USAGE: &str = "usage: <editor> <scene.escene> [--print]";
 
 impl EditorConfig {
-    pub fn new(classes: ClassDB, scene: impl Into<PathBuf>) -> Self {
+    pub fn new(mut classes: ClassDB, scene: impl Into<PathBuf>) -> Self {
+        // Library nodes can be added to any game's scene (ADR-069).
+        ember_scene::register_builtin(&mut classes);
         Self {
             classes,
             scene: scene.into(),

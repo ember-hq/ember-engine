@@ -4,8 +4,8 @@ use crate::value;
 use ember_assets::AssetServer;
 use ember_core::{ClassDB, Variant};
 use ember_scene::{
-    ClassDbNodes, NodeId, NodeOrigins, NodeTree, PackedScene, PropertyHint, SceneConnection,
-    SceneError, Servers, TileMap, TileSet,
+    BUILTIN_CLASSES, ClassDbNodes, NodeGroup, NodeId, NodeOrigins, NodeTree, PackedScene,
+    PropertyHint, SceneConnection, SceneError, Servers, TileMap, TileSet, attach_resources,
 };
 use glam::Vec2;
 use std::collections::HashMap;
@@ -169,6 +169,10 @@ impl Command {
                 if !n.set_property(key, if forward { after } else { before }) {
                     return Err(EditorError::Rejected(key.to_string()));
                 }
+                // A path to a file changed: the node loads it in `ready`.
+                if RELOAD_KEYS.contains(key) {
+                    tree.request_ready(*node);
+                }
             }
             Self::AddNode {
                 node,
@@ -212,6 +216,11 @@ impl Command {
     }
 }
 
+/// Properties that name a file a node loads in `ready` (ADR-069): an
+/// edit to one runs the node's `ready` again at the next
+/// [`Document::ready`].
+const RELOAD_KEYS: &[&str] = &["texture", "font", "stream"];
+
 fn valid_name(name: &str) -> bool {
     !name.is_empty() && !name.contains('/') && name != "." && name != ".."
 }
@@ -225,6 +234,11 @@ pub struct Document {
     /// Where `instance:` paths resolve (ADR-060); `None` for a scene
     /// opened without one (then it may not hold instances).
     assets: Option<AssetServer>,
+    /// What the nodes load their files through (textures, fonts, tile
+    /// sets): the project folder, the one holding `game.eproject` above
+    /// the scene file (ADR-069). `None` outside a project: `assets`
+    /// then serves.
+    project_assets: Option<AssetServer>,
     tree: NodeTree,
     root: NodeId,
     /// The scene as opened: its header (uid, ext resources,
@@ -257,8 +271,21 @@ impl Document {
     /// as they play. Does not mark the document dirty; a node that
     /// rewrites its own exported fields in `ready` changes what Save
     /// writes.
+    ///
+    /// Nodes load the files they name (textures, fonts) through
+    /// [`Self::resource_assets`], whatever `servers.assets` holds. Call
+    /// it again after edits: it readies nodes added since, and nodes
+    /// whose file path was edited; nothing else runs twice.
     pub fn ready(&mut self, servers: &mut Servers) {
-        self.tree.flush(servers);
+        let assets = self.project_assets.as_ref().or(self.assets.as_ref());
+        let mut servers = Servers {
+            rendering: &mut *servers.rendering,
+            audio: &mut *servers.audio,
+            physics: &mut *servers.physics,
+            input: servers.input,
+            assets,
+        };
+        self.tree.flush(&mut servers);
         self.resolve_tile_sets();
     }
 
@@ -283,9 +310,10 @@ impl Document {
         let source = assets.as_ref().map(|a| a as &dyn ember_scene::SceneSource);
         let t = scene.instantiate_tracked_with(&classes, source, &mut tree)?;
         tree.set_root(t.root);
-        Ok(Self {
+        let mut doc = Self {
             classes,
             assets,
+            project_assets: None,
             tree,
             root: t.root,
             base: scene.clone(),
@@ -296,7 +324,9 @@ impl Document {
             cursor: 0,
             saved_at: Some(0),
             stroke: None,
-        })
+        };
+        doc.attach_resources();
+        Ok(doc)
     }
 
     /// Open a scene without instances (an `instance:` entry fails with
@@ -327,6 +357,13 @@ impl Document {
         let scene = PackedScene::from_file(path)?;
         let mut doc = Self::from_scene_with(&scene, classes, assets)?;
         doc.path = Some(path.to_path_buf());
+        doc.project_assets = match project_root(path) {
+            Some(root) => {
+                Some(AssetServer::new(&root).map_err(|e| EditorError::Io(e.to_string()))?)
+            }
+            None => None,
+        };
+        doc.attach_resources();
         doc.resolve_tile_sets();
         Ok(doc)
     }
@@ -334,6 +371,22 @@ impl Document {
     /// The `AssetServer` instances resolve through, if any.
     pub fn assets(&self) -> Option<&AssetServer> {
         self.assets.as_ref()
+    }
+
+    /// The `AssetServer` the nodes load their files through: the
+    /// project folder's, else [`Self::assets`].
+    pub fn resource_assets(&self) -> Option<&AssetServer> {
+        self.project_assets.as_ref().or(self.assets.as_ref())
+    }
+
+    /// Give tile maps and animated sprites the tile sets and frames
+    /// their paths name, read through [`Self::resource_assets`], before
+    /// `ready` loads their textures (as a project's game does, ADR-067).
+    /// Paths it cannot read are left to [`Self::resolve_tile_sets`].
+    fn attach_resources(&mut self) {
+        if let Some(assets) = self.project_assets.as_ref().or(self.assets.as_ref()) {
+            attach_resources(&mut self.tree, self.root, assets);
+        }
     }
 
     /// The classes, shared (to open another scene with them).
@@ -396,16 +449,43 @@ impl Document {
         self.saved_at != Some(self.cursor)
     }
 
-    /// The node classes `add_node` can build, sorted.
+    /// The node classes `add_node` can build, in Add Node order: the
+    /// [groups](Self::addable_groups) one after the other.
     pub fn addable_classes(&self) -> Vec<&'static str> {
+        self.addable_groups()
+            .into_iter()
+            .flat_map(|(_, classes)| classes)
+            .collect()
+    }
+
+    /// The node classes `add_node` can build, grouped as the Add Node
+    /// list shows them (ADR-069): each [`NodeGroup`] in order, its
+    /// built-in classes in [`BUILTIN_CLASSES`] order, then `"Game"`
+    /// with every class that has no group, sorted. Empty groups are
+    /// left out.
+    pub fn addable_groups(&self) -> Vec<(&'static str, Vec<&'static str>)> {
         let mut names: Vec<_> = self
             .classes
             .names()
             .into_iter()
             .filter(|c| self.classes.instantiate_node(c).is_some())
             .collect();
-        names.sort_unstable();
-        names
+        let rank = |c: &str| BUILTIN_CLASSES.iter().position(|b| *b == c);
+        names.sort_unstable_by(|a, b| rank(a).cmp(&rank(b)).then(a.cmp(b)));
+        let mut groups: Vec<(&'static str, Vec<&'static str>)> = NodeGroup::ALL
+            .iter()
+            .map(|g| (g.label(), Vec::new()))
+            .chain(std::iter::once(("Game", Vec::new())))
+            .collect();
+        for name in names {
+            let at = match self.classes.node_group(name) {
+                Some(g) => NodeGroup::ALL.iter().position(|x| *x == g).unwrap_or(0),
+                None => NodeGroup::ALL.len(),
+            };
+            groups[at].1.push(name);
+        }
+        groups.retain(|(_, classes)| !classes.is_empty());
+        groups
     }
 
     /// The node is the root or under it (not removed).
@@ -450,6 +530,12 @@ impl Document {
     }
 
     fn push(&mut self, cmd: Command) {
+        // Edits made in place (not through `Command::run`) reload too.
+        if let Command::SetProperty { node, key, .. } = &cmd
+            && RELOAD_KEYS.contains(key)
+        {
+            self.tree.request_ready(*node);
+        }
         self.history.truncate(self.cursor);
         if self.saved_at.is_some_and(|s| s > self.cursor) {
             self.saved_at = None;
@@ -970,6 +1056,21 @@ impl Document {
     pub fn classes(&self) -> &ClassDB {
         &self.classes
     }
+}
+
+/// The folder holding `game.eproject` at or above `scene`'s folder: the
+/// project the scene belongs to, whose paths (`art/…`, `tiles/…`) its
+/// nodes name.
+pub fn project_root(scene: &Path) -> Option<PathBuf> {
+    let dir = scene.parent()?;
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    };
+    dir.ancestors()
+        .find(|d| d.join(ember_assets::project::PROJECT_FILE).is_file())
+        .map(Path::to_path_buf)
 }
 
 /// [`Document::resolve_tile_sets`] for any tree (the play tree too):

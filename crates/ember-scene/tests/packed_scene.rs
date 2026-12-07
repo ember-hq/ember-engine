@@ -55,7 +55,7 @@ macro_rules! thing {
 }
 
 thing!(Player);
-thing!(Sprite);
+thing!(Block);
 
 fn classes() -> ClassDB {
     let mut db = ClassDB::new();
@@ -63,7 +63,7 @@ fn classes() -> ClassDB {
         visible: true,
         ..Default::default()
     });
-    db.register_node_with(|| Sprite {
+    db.register_node_with(|| Block {
         visible: true,
         ..Default::default()
     });
@@ -164,7 +164,7 @@ fn scene_dir(tag: &str, files: &[(&str, &str)]) -> ember_assets::AssetServer {
 #[test]
 fn nested_instance_is_built_and_overridden() {
     let level = r#"(format: 1, uid: "uid://level_00001", nodes: [
-        (name: "Level", class: "Sprite"),
+        (name: "Level", class: "Block"),
         (name: "Hero", instance: "player.escene", parent: ".", z: 3.0),
     ])"#;
     let server = scene_dir("ok", &[("player.escene", FIXTURE), ("level.escene", level)]);
@@ -185,10 +185,10 @@ fn nested_instance_is_built_and_overridden() {
 #[test]
 fn instance_cycle_is_rejected_and_leaves_tree_empty() {
     let a = r#"(format: 1, uid: "uid://a_00001", nodes: [
-        (name: "A", class: "Sprite"), (name: "B", instance: "b.escene", parent: "."),
+        (name: "A", class: "Block"), (name: "B", instance: "b.escene", parent: "."),
     ])"#;
     let b = r#"(format: 1, uid: "uid://b_00001", nodes: [
-        (name: "B", class: "Sprite"), (name: "A", instance: "a.escene", parent: "."),
+        (name: "B", class: "Block"), (name: "A", instance: "a.escene", parent: "."),
     ])"#;
     let server = scene_dir("cycle", &[("a.escene", a), ("b.escene", b)]);
     let mut tree = NodeTree::new();
@@ -204,7 +204,7 @@ fn instance_cycle_is_rejected_and_leaves_tree_empty() {
 #[test]
 fn instance_without_asset_server_or_with_both_fields_fails() {
     let s = r#"(format: 1, uid: "u", nodes: [
-        (name: "A", class: "Sprite"), (name: "B", instance: "x.escene", parent: "."),
+        (name: "A", class: "Block"), (name: "B", instance: "x.escene", parent: "."),
     ])"#;
     let scene = PackedScene::from_ron(s).unwrap();
     let mut tree = NodeTree::new();
@@ -215,7 +215,7 @@ fn instance_without_asset_server_or_with_both_fields_fails() {
     assert_eq!(tree.len(), 0);
     assert!(
         PackedScene::from_ron(
-            r#"(format: 1, uid: "u", nodes: [(name: "A", class: "Sprite", instance: "x.escene")])"#
+            r#"(format: 1, uid: "u", nodes: [(name: "A", class: "Block", instance: "x.escene")])"#
         )
         .is_err()
     );
@@ -227,7 +227,7 @@ fn instance_without_asset_server_or_with_both_fields_fails() {
 #[test]
 fn tracked_instances_resave_as_instances() {
     let level = r#"(format: 1, uid: "uid://level_00002", nodes: [
-        (name: "Level", class: "Sprite"),
+        (name: "Level", class: "Block"),
         (name: "Hero", instance: "player.escene", parent: ".", z: 3.0),
     ])"#;
     let set = SceneSet::new().with("player.escene", FIXTURE).unwrap();

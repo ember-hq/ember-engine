@@ -4,9 +4,11 @@
 //! locked, `add_instance` places one with undo / redo, and a cycle of
 //! instances is refused.
 
+mod nodes;
+
 use ember_assets::AssetServer;
 use ember_core::{ClassDB, Variant};
-use ember_editor::{Command, Document, EditorError, nodes};
+use ember_editor::{Command, Document, EditorError};
 use ember_scene::{ClassDbNodes, SceneError, TileMap};
 use glam::Vec2;
 use std::path::{Path, PathBuf};

@@ -12,12 +12,13 @@
         ),
         (
             name: "Crate",
-            class: "Sprite",
+            class: "Block",
             parent: ".",
             properties: {
                 "position": Vec2(10.0, 10.0),
                 "size": Vec2(20.0, 20.0),
             },
+            z: 1.0,
         ),
         (
             name: "Board",

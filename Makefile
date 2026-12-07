@@ -57,11 +57,12 @@ example: ## Run the engine demo (crates/ember/examples/hello_scene.rs)
 ui-demo: ## Run the UI demo (crates/ember/examples/ui_demo.rs)
 	$(CARGO) run -p ember --example ui_demo
 
-# Default: a scratch copy of the test fixture, so saving never edits it.
-SCENE ?= target/editor/player.escene
+# Default: a scratch copy of the player demo project (built-in nodes
+# only), so saving never edits it.
+SCENE ?= target/editor/demo/scenes/main.escene
 editor: ## Open a scene in the editor: make editor SCENE=path/to/scene.escene
-	@if [ "$(SCENE)" = "target/editor/player.escene" ] && [ ! -f "$(SCENE)" ]; then \
-		mkdir -p target/editor && cp assets/test_fixtures/player.escene $(SCENE); fi
+	@if [ "$(SCENE)" = "target/editor/demo/scenes/main.escene" ] && [ ! -f "$(SCENE)" ]; then \
+		mkdir -p target/editor && cp -R crates/ember-player/demo target/editor/demo; fi
 	$(CARGO) run -p ember-editor -- $(SCENE)
 
 # The game's own scene, else its first level (moon-gate); pick another with GAME_SCENE=…

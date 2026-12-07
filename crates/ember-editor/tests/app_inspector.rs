@@ -2,12 +2,14 @@
 //! edit one undoable `SetProperty`), no row cap, preview click-to-select
 //! and outline moves.
 
+mod nodes;
+
 use ember_core::math::Rect;
 use ember_core::{ClassDB, Color, MainLoop, Variant};
 use ember_editor::app::{
     EditorApp, EditorLayout, Inspector, Outline, build_tree, panel, preview_camera,
 };
-use ember_editor::{Command, Document, nodes};
+use ember_editor::{Command, Document};
 use ember_input::{Input, InputSink, Key};
 use ember_macros::Node;
 use ember_scene::{ClassDbNodes, NodeId, SceneLoop};

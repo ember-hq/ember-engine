@@ -3,10 +3,12 @@
 //! node's global transform. The fixture's root `Group` is a `Node2D` at
 //! (100, 40), scaled ×2; `Crate` and `Board` are its children.
 
+mod nodes;
+
 use ember_core::math::Rect;
 use ember_core::{ClassDB, MainLoop};
+use ember_editor::Document;
 use ember_editor::app::{EditorApp, EditorLayout, build_tree, pick, preview, preview_camera};
-use ember_editor::{Document, nodes};
 use ember_input::{Input, InputSink};
 use ember_scene::{ClassDbNodes, DrawContext, SceneLoop, TileMap};
 use ember_servers::{MockAudio, MockRenderer, RecordedCall, RenderingServer};

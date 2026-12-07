@@ -2,10 +2,12 @@
 //! scrim that keeps a click outside from reaching the panels, Escape,
 //! and the F2 / A shortcuts.
 
+mod nodes;
+
 use ember_core::MainLoop;
 use ember_core::math::Rect;
+use ember_editor::Document;
 use ember_editor::app::{EditorApp, Inspector, MenuBar, Outline, Toolbar, build_tree, panel};
-use ember_editor::{Document, nodes};
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{NodeId, SceneLoop};
 use ember_servers::{MockAudio, MockRenderer};
