@@ -73,6 +73,13 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
   `AnimatedSprite`'s frames named by path are loaded after a scene is
   built with an `AssetServer`, including on scene changes (textures come
   with the node library).
+- **`ember-script`** (ADR-068, accepted after spike S0): sandboxed Luau
+  through `mlua`. `ScriptVm` removes `os`, `io`, `debug`, `require` and
+  code loading, makes the libraries and engine globals read-only, and runs
+  each script file in its own environment; errors carry `path:line`. On
+  the web it builds with the WASI SDK (`web/wasi-env.sh`) and needs
+  `web/wasi_shim.js` in the page. The script node comes in S1. A new gate:
+  only `ember-script` may depend on `mlua`.
 - `run_window_fetching` in the macroquad backend: open the window, fetch
   files, then run. `scripts/build-web.sh` takes `--crate-dir`.
 
