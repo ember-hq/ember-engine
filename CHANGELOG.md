@@ -130,6 +130,17 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
   floors have no seams.
 - The player demo's ash ground is solid, with a `Player` body on it and
   the spark in a `Coin` area.
+- **Motion and effect nodes** (ADR-069, N3): a `Tween` node that
+  animates one property of a node (floats, vectors, colours; any ADR-057
+  curve and repeat; `TweenFinished`), `Path2D` with `PathFollow2D`
+  (rides its path, loops or stops with `PathEnded`), and `Particles2D`,
+  a pooled emitter in world space by default (`ParticlesFinished` for
+  one-shots). All are in the Add Node list and save in scene files.
+- `ProgressBar` in `ember-ui`: clamped value, fill direction, optional
+  percentage, `ValueChanged`.
+- The inspector edits point lists (`x, y; x, y`) and unset values.
+- The player demo's flames throw embers, its moon glows, and a firefly
+  drifts by it.
 
 ### Editor
 
