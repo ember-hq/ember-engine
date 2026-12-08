@@ -5,7 +5,9 @@
 //! at the door and earns while the spark is elsewhere; Bellows' decks
 //! carry the spark; the Chimney is too tall for one jump; Slag Run's
 //! floor crumbles and its tunnels need the dash; Flue is climbed by
-//! wall-jumps; a Kindle trades the run for heat; the balance bot's table.
+//! wall-jumps; a Kindle trades the run for heat; Cinder Sky needs the
+//! glide, Updraft the vents, Crown the blink; three Kindles light the
+//! forge (the ending); the balance bot's table.
 
 use ember::ProjectRun;
 use ember::prelude::*;
@@ -223,6 +225,11 @@ fn the_hearth_opens_with_its_doors_and_shop() {
     assert_eq!(text(&game, "Doors/Door5/Info"), "finish slag run");
     assert_eq!(text(&game, "Shop/Dash/Cost"), "1.5K");
     assert_eq!(text(&game, "Shop/Kindle/Cost"), "finish flue");
+    assert_eq!(text(&game, "Doors/Door6/Info"), "finish flue");
+    assert_eq!(text(&game, "Doors/Door7/Info"), "finish cinder sky");
+    assert_eq!(text(&game, "Doors/Door8/Info"), "finish updraft");
+    assert_eq!(text(&game, "Shop/Glide/Cost"), "after a kindle");
+    assert_eq!(text(&game, "Shop/Blink/Cost"), "after 2 kindles");
     // A shut door does not open.
     walk_and_use(&mut game, "Doors/Door2");
     no_errors(&mut game);
@@ -513,6 +520,9 @@ fn wall_climb(game: &mut Game, frames: usize) -> f32 {
             frame(game, &[dir, "jump"], &[]);
         }
         top = top.min(spark(game).transform.position.y);
+        if top < 90.0 {
+            break; // out of the shaft
+        }
     }
     top
 }
@@ -579,8 +589,176 @@ fn a_kindle_trades_embers_and_upgrades_for_heat() {
     assert_eq!(text(&game, "Doors/Glow1/Title"), "AFTERGLOW 0");
 }
 
+/// Runs right from `x` on Cinder Sky's first island, jumps at its edge,
+/// jumps again at the top and holds jump (a glide, once owned). Returns
+/// the furthest x reached before landing or falling.
+fn glide_gap(game: &mut Game) -> f32 {
+    let floor = 14.0 * T - 7.0;
+    place(game, 9.0 * T, floor);
+    idle(game, 10);
+    let mut furthest: f32 = 0.0;
+    let mut jumped = 0;
+    for _ in 0..240 {
+        let s = spark(game);
+        let x = s.transform.position.x;
+        let press = (jumped == 0 && x > 12.0 * T + 4.0)
+            || (jumped == 1 && !s.is_on_floor() && s.velocity.y >= 0.0);
+        if press {
+            jumped += 1;
+            frame(game, &["right", "jump"], &["jump"]);
+        } else if x > 29.0 * T {
+            // Over the next island: let go and land.
+            frame_released(game, &[], &[], &["jump"]);
+        } else {
+            frame(game, &["right", "jump"], &[]);
+        }
+        let s = spark(game);
+        if s.transform.position.x < furthest - 50.0 {
+            break; // fell, back at the start
+        }
+        furthest = furthest.max(s.transform.position.x);
+        if jumped == 2 && s.is_on_floor() {
+            break;
+        }
+    }
+    furthest
+}
+
 #[test]
-fn the_balance_bot_reaches_the_first_kindle_in_time() {
+fn cinder_sky_is_crossed_by_gliding() {
+    let mut game = start();
+    goto(&mut game, "scenes/course6.escene");
+    idle(&mut game, 30);
+    no_errors(&mut game);
+    assert!(spark(&game).is_on_floor());
+    assert_eq!(game.tree.nodes_in_group("motes").len(), 24);
+    // A double jump is not enough for a 14-tile gap.
+    frame(&mut game, &[], &["test_grant"]);
+    let x = glide_gap(&mut game);
+    no_errors(&mut game);
+    assert!(x > 27.0 * T, "glided across: {x}");
+    assert!(spark(&game).is_on_floor(), "landed");
+}
+
+#[test]
+fn cinder_sky_without_the_glide_falls_short() {
+    let mut game = start();
+    goto(&mut game, "scenes/course6.escene");
+    idle(&mut game, 30);
+    let x = glide_gap(&mut game);
+    assert!(x < 27.0 * T, "no glide: {x}");
+}
+
+#[test]
+fn updraft_vents_lift_a_gliding_spark() {
+    let mut game = start();
+    goto(&mut game, "scenes/course7.escene");
+    idle(&mut game, 30);
+    no_errors(&mut game);
+    assert_eq!(game.tree.nodes_in_group("motes").len(), 21);
+    let vent = 13.0 * T;
+    let floor = 28.0 * T - 7.0;
+    let ride = |game: &mut Game| -> f32 {
+        place(game, vent, floor);
+        idle(game, 10);
+        frame(game, &["jump"], &["jump"]);
+        let mut top = f32::MAX;
+        for _ in 0..180 {
+            frame(game, &["jump"], &[]);
+            top = top.min(spark(game).transform.position.y);
+        }
+        frame_released(game, &[], &[], &["jump"]);
+        idle(game, 30);
+        top
+    };
+    let top = ride(&mut game);
+    assert!(top > floor - 50.0, "no updraft yet: {top}");
+    grant(&mut game);
+    let top = ride(&mut game);
+    no_errors(&mut game);
+    assert!(top < 192.0 - 14.0, "rode above the wall (192): {top}");
+}
+
+#[test]
+fn crown_has_thin_walls_only_a_blink_passes() {
+    let mut game = start();
+    goto(&mut game, "scenes/course8.escene");
+    idle(&mut game, 30);
+    no_errors(&mut game);
+    assert_eq!(game.tree.nodes_in_group("motes").len(), 30);
+    assert_eq!(game.tree.nodes_in_group("crumbles").len(), 5);
+    let floor = 28.0 * T - 7.0;
+    let blink_at = |game: &mut Game, x: f32| -> f32 {
+        place(game, x, floor);
+        for _ in 0..20 {
+            frame(game, &["right"], &[]); // push against the wall
+        }
+        frame(game, &["right"], &["blink"]);
+        idle(game, 5);
+        spark(game).transform.position.x
+    };
+    // The first wall is the 1-tile column at c12.
+    let x = blink_at(&mut game, 10.0 * T);
+    assert!(x < 12.0 * T, "no blink yet: {x}");
+    grant(&mut game);
+    let x = blink_at(&mut game, 10.0 * T);
+    assert!(x > 13.0 * T, "blinked through: {x}");
+    // The 2-tile wall at c19-20.
+    let x = blink_at(&mut game, 17.0 * T);
+    assert!(x > 21.0 * T, "blinked through: {x}");
+    assert!(spark(&game).is_on_floor());
+    no_errors(&mut game);
+}
+
+/// A route on the course playing, through its gates; ends in the hearth.
+fn route_by_gates(game: &mut Game) {
+    let gate = |game: &Game, g: &str| game.tree.global_position(node(game, g));
+    let start_gate = gate(game, "StartGate");
+    place(game, start_gate.x, start_gate.y + 11.0);
+    idle(game, 30);
+    let finish = gate(game, "FinishGate");
+    place(game, finish.x, finish.y + 11.0);
+    idle(game, 5);
+    assert!(has(game, "Doors"), "home after the finish");
+}
+
+fn kindle_now(game: &mut Game) {
+    walk_and_use(game, "Shop/Kindle");
+    assert_eq!(text(game, "Shop/Kindle/Cost"), "[up] again to kindle");
+    frame(game, &[], &["use"]);
+    idle(game, 3);
+}
+
+#[test]
+fn three_kindles_light_the_forge() {
+    let mut game = start();
+    for (course, grants) in [(5, 1), (7, 10), (8, 100)] {
+        goto(&mut game, &format!("scenes/course{course}.escene"));
+        for _ in 0..grants {
+            frame(&mut game, &[], &["test_grant"]);
+        }
+        route_by_gates(&mut game);
+        no_errors(&mut game);
+        kindle_now(&mut game);
+        no_errors(&mut game);
+    }
+    // The ending: the forge lit, the afterglows around it.
+    idle(&mut game, 3);
+    assert!(has(&game, "Ring"), "the ending");
+    assert_eq!(text(&game, "Text/Title"), "THE FORGE IS LIT");
+    assert!(text(&game, "Text/Time").starts_with("relit in "));
+    assert!(!game.tree.nodes_in_group("glows").is_empty());
+    idle(&mut game, 60 * 5);
+    assert_eq!(text(&game, "Text/Back"), "[up] back to the hearth");
+    frame(&mut game, &[], &["use"]);
+    idle(&mut game, 3);
+    no_errors(&mut game);
+    assert!(has(&game, "Doors"));
+    assert_eq!(text(&game, "Shop/Kindle/Cost"), "the forge is lit");
+}
+
+#[test]
+fn the_balance_bot_lights_the_forge_in_about_two_hours() {
     let mut game = start();
     goto(&mut game, "scenes/balance.escene");
     no_errors(&mut game);
@@ -593,15 +771,20 @@ fn the_balance_bot_reaches_the_first_kindle_in_time() {
         let line = text(&game, &format!("Line{}", i + 1));
         println!("{line}");
         assert!(line.starts_with(who), "{line}");
-        for key in ["c2", "c3", "c4", "c5", "kindle"] {
+        for key in ["k1", "k2", "k3"] {
             assert!(
                 minutes(&line, key).is_some(),
                 "{who} never reaches {key}: {line}"
             );
         }
     }
-    // The average player's first Kindle: act 1 of three, 2-3 hours in all.
-    let kindle = minutes(&text(&game, "Line2"), "kindle").unwrap();
+    // The average player: act 1 ends in about half an hour, the forge is
+    // lit in about two hours (the design's 2-3 h, the low end).
+    let line = text(&game, "Line2");
+    let kindle = minutes(&line, "k1").unwrap();
+    let end = minutes(&line, "k3").unwrap();
+    assert!((25.0..=60.0).contains(&kindle), "{kindle} min");
+    assert!((100.0..=180.0).contains(&end), "{end} min");
     assert!((25.0..=60.0).contains(&kindle), "{kindle} min");
 }
 
