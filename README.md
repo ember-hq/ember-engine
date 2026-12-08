@@ -57,6 +57,7 @@ fn main() {
 | **Bore Inc** | Incremental mining, pixel-perfect textures | Abandoned (kept as a reference) |
 | **Moon Gate** | Sliding grid puzzle, 25 levels made in the editor, instanced pieces, persistent progress, art and sound made in code — the v0.2 showcase | Native + web (touch) |
 | **Scaling Law** | Narrative incremental (run an AI lab, 7 endings), RON story, tweens, `Storage` saves, headless balance bot | Native + web |
+| **Afterglow** | Incremental platformer, a project folder with **no Rust**: Luau scripts on built-in nodes, played by `ember-player`; afterglows replay your best run (AG1 slice; v0.3's proof game) | Native + web |
 
 ## Engine bricks
 
