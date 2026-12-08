@@ -233,6 +233,7 @@ dependencies = [
  "ember-macros",
  "ember-render-macroquad",
  "ember-scene",
+ "ember-script",
  "ember-servers",
  "ember-ui",
  "glam",
@@ -342,6 +343,12 @@ dependencies = [
 name = "ember-script"
 version = "0.2.1"
 dependencies = [
+ "ember-assets",
+ "ember-core",
+ "ember-input",
+ "ember-scene",
+ "ember-servers",
+ "glam",
  "mlua",
 ]
 

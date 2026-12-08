@@ -1,4 +1,4 @@
-// The player's demo: built-in nodes only, no code.
+// The player's demo: built-in nodes and two small scripts.
 (
     format: 1,
     name: "Ember Player Demo",
@@ -10,4 +10,5 @@
         virtual_resolution: Some((320, 180)),
     ),
     main_scene: "scenes/main.escene",
+    actions: Some("actions.ron"),
 )

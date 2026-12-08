@@ -36,6 +36,7 @@ ember-input            = { path = "crates/ember-input" }
 ember-scene            = { path = "crates/ember-scene" }
 ember-ui               = { path = "crates/ember-ui" }
 ember-assets           = { path = "crates/ember-assets" }
+ember-script           = { path = "crates/ember-script" }
 ember-editor           = { path = "crates/ember-editor" }
 ember                  = { path = "crates/ember" }
 

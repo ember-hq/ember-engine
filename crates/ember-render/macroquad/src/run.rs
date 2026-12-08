@@ -62,6 +62,12 @@ async fn run_inner<L: MainLoop + InputSink>(mut game: L, confirm_close: bool) {
         if !stepper.frame(&mut game, dt) {
             break;
         }
+        // `eprintln!` reaches no console on the web: errors the game
+        // kept running past go to the browser's.
+        #[cfg(target_arch = "wasm32")]
+        for error in game.take_errors() {
+            macroquad::logging::error!("⚠️  {}", error);
+        }
         frames += 1;
         if let Some(shot) = screenshot.as_ref().filter(|s| frames >= s.frame) {
             get_screen_data().export_png(&shot.path);
