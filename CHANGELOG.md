@@ -222,6 +222,13 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
   by a test. Fixed: the moving decks jumped back to their start and were
   drawn turned while colliding unturned, and every animated sprite was
   drawn from its top-left corner (the spark sank 8 px into floors).
+- Afterglow's **acts 2 and 3 and the ending** (AG4): glide, updraft riding
+  and blink; course 6 Cinder Sky (glide over the void, drifting clouds on
+  `Tween`s), course 7 Updraft (vents: `Area2D` columns) and course 8 Crown
+  (every move, thin walls to blink through); a Kindle per act, the third
+  lighting the forge (an ending scene); music for each act and the
+  ending. The balance bot covers all three acts: about two hours for an
+  average player.
 
 ## [0.2.1] — 2026-12-06
 
