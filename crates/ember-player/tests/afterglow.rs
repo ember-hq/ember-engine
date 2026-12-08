@@ -1,11 +1,13 @@
-//! Afterglow (AG1, the v0.3 proof game) is a project folder with no
-//! Rust: Luau scripts on built-in nodes. These tests play it headless on
-//! mocks, through the same path as `ember-player`: a bot runs course 1,
-//! the route is saved, an afterglow is bought, and it earns on its own.
+//! Afterglow (the v0.3 proof game) is a project folder with no Rust:
+//! Luau scripts on built-in nodes. These tests play it headless on mocks,
+//! through the same path as `ember-player`: the hearth opens, a bot runs
+//! course 1 through its door, the route is saved, an afterglow is bought
+//! at the door and earns while the spark is elsewhere; Bellows' decks
+//! carry the spark; the Chimney is too tall for one jump.
 
 use ember::ProjectRun;
 use ember::prelude::*;
-use ember::scene::{KinematicBody2D, Label2D, SceneLoop, TileMap};
+use ember::scene::{KinematicBody2D, Label2D, PathFollow2D, SceneLoop, TileMap};
 use ember::servers::{MockAudio, MockRenderer};
 
 const AFTERGLOW: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../games/afterglow");
@@ -27,6 +29,43 @@ fn node(game: &Game, path: &str) -> NodeId {
         .unwrap_or_else(|| panic!("{path}"))
 }
 
+fn has(game: &Game, path: &str) -> bool {
+    game.tree
+        .root()
+        .and_then(|r| game.tree.find(r, path))
+        .is_some()
+}
+
+/// Changes scene the way a door does, and lets it settle.
+fn goto(game: &mut Game, scene: &str) {
+    game.tree.change_scene(scene);
+    for _ in 0..3 {
+        frame(game, &[], &[]);
+    }
+}
+
+fn idle(game: &mut Game, frames: usize) {
+    for _ in 0..frames {
+        frame(game, &[], &[]);
+    }
+}
+
+/// Walks to `path`'s x, stops, and presses Use.
+fn walk_and_use(game: &mut Game, path: &str) {
+    let target = game.tree.global_position(node(game, path)).x;
+    for _ in 0..600 {
+        let x = spark(game).transform.position.x;
+        if (x - target).abs() < 3.0 {
+            break;
+        }
+        let dir = if x < target { "right" } else { "left" };
+        frame(game, &[dir], &[]);
+    }
+    idle(game, 20);
+    frame(game, &[], &["use"]);
+    idle(game, 3);
+}
+
 /// One frame with `down` held and `pressed` pressed this frame.
 fn frame(game: &mut Game, down: &[&str], pressed: &[&str]) {
     frame_released(game, down, pressed, &[]);
@@ -40,6 +79,11 @@ fn frame_released(game: &mut Game, down: &[&str], pressed: &[&str], released: &[
     actions.released = strings(released);
     game.process(DT);
     game.physics_process(DT);
+}
+
+fn spark_mut(game: &mut Game) -> &mut KinematicBody2D {
+    let id = node(game, "Spark");
+    game.tree.get_as_mut::<KinematicBody2D>(id).unwrap()
 }
 
 fn spark(game: &Game) -> &KinematicBody2D {
@@ -94,8 +138,9 @@ fn ground(game: &Game) -> Vec<(usize, bool)> {
 
 /// Holds right and jumps when a step, a pit or soot is just ahead: a
 /// short hop (the button let go early) up a step, a full jump over a pit
-/// or soot. Stops when the run is banked or `limit` seconds pass, and
-/// returns the seconds the run took, gate to gate.
+/// or soot. Stops when the run is banked (the spark is sent home to the
+/// hearth) or `limit` seconds pass, and returns the seconds the run
+/// took, gate to gate.
 fn bot_run(game: &mut Game, limit: f32) -> Option<f32> {
     let ground = ground(game);
     let mut t = 0.0;
@@ -125,12 +170,12 @@ fn bot_run(game: &mut Game, limit: f32) -> Option<f32> {
             frame(game, &["right"], &[]);
         }
         t += DT;
+        if has(game, "Doors") {
+            return run_started.map(|s| t - s);
+        }
         let running = !text(game, "Hud/Clock").is_empty();
         match run_started {
             None if running => run_started = Some(t),
-            Some(_) if !running && !text(game, "Hud/Best").is_empty() => {
-                return run_started.map(|s| t - s);
-            }
             Some(_) if !running => run_started = None,
             _ => {}
         }
@@ -139,23 +184,33 @@ fn bot_run(game: &mut Game, limit: f32) -> Option<f32> {
 }
 
 #[test]
-fn afterglow_loads_and_idles_without_script_errors() {
+fn the_hearth_opens_with_its_doors_and_shop() {
     let mut game = start();
-    for _ in 0..120 {
-        frame(&mut game, &[], &[]);
-    }
+    idle(&mut game, 120);
     no_errors(&mut game);
-    let s = spark(&game);
-    assert!(s.is_on_floor(), "the spark stands in the hearth");
+    assert!(spark(&game).is_on_floor(), "the spark stands in the hearth");
     assert_eq!(embers(&game), 0);
-    assert_eq!(text(&game, "Shop/Glow/Cost"), "finish a run");
     assert_eq!(text(&game, "Shop/Value/Cost"), "10");
-    assert!(game.tree.nodes_in_group("motes").len() >= 20);
+    assert_eq!(text(&game, "Shop/Double/Cost"), "150");
+    assert_eq!(text(&game, "Doors/Glow1/Cost"), "finish a run");
+    assert_eq!(text(&game, "Doors/Door1/Name"), "1 ASH STEPS");
+    assert_eq!(text(&game, "Doors/Door1/Info"), "no route yet");
+    assert_eq!(text(&game, "Doors/Door2/Info"), "finish ash steps");
+    assert_eq!(text(&game, "Doors/Door3/Info"), "finish bellows");
+    // A shut door does not open.
+    walk_and_use(&mut game, "Doors/Door2");
+    no_errors(&mut game);
+    assert!(has(&game, "Doors"), "still in the hearth");
 }
 
 #[test]
-fn a_bot_clears_course_one_and_its_afterglow_earns() {
+fn a_run_through_door_one_buys_an_afterglow_that_earns_everywhere() {
     let mut game = start();
+    walk_and_use(&mut game, "Doors/Door1");
+    no_errors(&mut game);
+    assert!(has(&game, "StartGate"), "in course 1");
+    assert!(game.tree.nodes_in_group("motes").len() >= 20);
+
     let took = bot_run(&mut game, 40.0);
     no_errors(&mut game);
     let took = took.unwrap_or_else(|| {
@@ -165,47 +220,160 @@ fn a_bot_clears_course_one_and_its_afterglow_earns() {
         )
     });
     assert!(took < 30.0, "{took}");
+    idle(&mut game, 3);
     let after_run = embers(&game);
     assert!(after_run >= 15, "motes and the finish bonus: {after_run}");
-    assert!(text(&game, "Hud/Best").starts_with("BEST "));
-    // Back at the hearth.
-    assert!(spark(&game).transform.position.x < 100.0);
+    // Home, at door 1, which shows the best time; door 2 opens.
+    let door = game.tree.global_position(node(&game, "Doors/Door1")).x;
+    assert!((spark(&game).transform.position.x - door).abs() < 4.0);
+    assert!(text(&game, "Doors/Door1/Info").contains("best "));
+    assert!(
+        !text(&game, "Doors/Door1/Info").contains('+'),
+        "no income yet"
+    );
+    assert_eq!(text(&game, "Doors/Door2/Info"), "no route yet");
 
-    // Walk to the Afterglow pedestal.
-    let pedestal = game.tree.global_position(node(&game, "Shop/Glow"));
-    for _ in 0..240 {
-        let x = spark(&game).transform.position.x;
-        if (x - pedestal.x).abs() < 3.0 {
-            break;
-        }
-        let dir = if x < pedestal.x { "right" } else { "left" };
-        frame(&mut game, &[dir], &[]);
-    }
-    for _ in 0..20 {
-        frame(&mut game, &[], &[]);
-    }
-    frame(&mut game, &[], &["use"]);
-    frame(&mut game, &[], &[]);
-    frame(&mut game, &[], &[]);
+    // Buy course 1's first afterglow at its door.
+    walk_and_use(&mut game, "Doors/Glow1");
     no_errors(&mut game);
-    assert_eq!(text(&game, "Shop/Glow/Title"), "AFTERGLOW 1");
-    let glows = game.tree.nodes_in_group("glows");
-    assert_eq!(glows.len(), 1, "one afterglow spawned");
+    assert!(text(&game, "Doors/Glow1/Title").ends_with(" 1"));
     let bought = embers(&game);
     assert_eq!(bought, after_run - 15, "the first afterglow costs 15");
+    assert_eq!(
+        game.tree.nodes_in_group("glows").len(),
+        0,
+        "none in the hearth"
+    );
 
-    // Stand still for two loops of the route: the afterglow earns.
-    for _ in 0..(60.0 * took * 2.0) as usize {
-        frame(&mut game, &[], &[]);
-    }
+    // In the hearth, course 1 earns by the formula: two loops of its route.
+    idle(&mut game, (60.0 * took * 2.0) as usize);
+    no_errors(&mut game);
+    let off_screen = embers(&game);
+    assert!(
+        off_screen >= bought + 10,
+        "earned off screen: {bought} → {off_screen}"
+    );
+    assert!(text(&game, "Doors/Door1/Info").contains("/s"));
+    assert!(text(&game, "Hud/Rate").contains("1 afterglow"));
+
+    // In course 1 the afterglow runs the route for real, and earns.
+    walk_and_use(&mut game, "Doors/Door1");
+    assert!(has(&game, "StartGate"));
+    idle(&mut game, 3);
+    assert_eq!(game.tree.nodes_in_group("glows").len(), 1);
+    let entered = embers(&game);
+    idle(&mut game, (60.0 * took * 2.0) as usize);
     no_errors(&mut game);
     assert!(
-        embers(&game) >= bought + 20,
-        "the afterglow gathered motes: {} → {}",
-        bought,
+        embers(&game) >= entered + 10,
+        "the afterglow gathered motes: {entered} → {}",
         embers(&game)
     );
-    assert!(text(&game, "Hud/Rate").contains("1 afterglow"));
+
+    // R: home, to door 1.
+    frame(&mut game, &[], &["restart"]);
+    idle(&mut game, 3);
+    assert!(has(&game, "Doors"));
+
+    // Save up and buy the double jump: a second jump in the air climbs
+    // higher than one jump.
+    let single = jump_height(&mut game, false);
+    for _ in 0..60 * 600 {
+        if embers(&game) >= 150 {
+            break;
+        }
+        frame(&mut game, &[], &[]);
+    }
+    walk_and_use(&mut game, "Shop/Double");
+    no_errors(&mut game);
+    assert_eq!(text(&game, "Shop/Double/Cost"), "[up] owned");
+    let double = jump_height(&mut game, true);
+    assert!(single < 45.0, "one jump: {single}");
+    assert!(double > single + 20.0, "{single} → {double}");
+}
+
+/// Jumps from where the spark stands (holding the button), and with
+/// `twice` jumps again at the top. Returns the height climbed in pixels.
+fn jump_height(game: &mut Game, twice: bool) -> f32 {
+    idle(game, 10);
+    let y0 = spark(game).transform.position.y;
+    let mut top = y0;
+    frame(game, &["jump"], &["jump"]);
+    let mut jumped_again = !twice;
+    for _ in 0..90 {
+        let rising = spark(game).velocity.y < 0.0;
+        if !jumped_again && !rising {
+            jumped_again = true;
+            frame(game, &["jump"], &["jump"]);
+        } else {
+            frame(game, &["jump"], &[]);
+        }
+        top = top.min(spark(game).transform.position.y);
+    }
+    frame_released(game, &[], &[], &["jump"]);
+    idle(game, 30);
+    y0 - top
+}
+
+#[test]
+fn bellows_decks_move_and_carry_the_spark() {
+    let mut game = start();
+    goto(&mut game, "scenes/course2.escene");
+    idle(&mut game, 60);
+    no_errors(&mut game);
+    assert!(spark(&game).is_on_floor());
+    assert!(game.tree.nodes_in_group("motes").len() >= 15);
+
+    let lift = node(&game, "Bellows1/Lift");
+    let deck_x = |game: &Game| {
+        game.tree
+            .global_position(node(game, "Bellows1/Lift/Deck"))
+            .x
+    };
+    let before = game.tree.get_as::<PathFollow2D>(lift).unwrap().progress;
+    let x0 = deck_x(&game);
+    idle(&mut game, 30);
+    assert!(game.tree.get_as::<PathFollow2D>(lift).unwrap().progress != before);
+    assert!(deck_x(&game) != x0, "the deck slides");
+
+    // Drop the spark onto the deck: it rides along, above the pit.
+    let deck = game.tree.global_position(node(&game, "Bellows1/Lift/Deck"));
+    let s = spark_mut(&mut game);
+    s.transform.position = deck - Vec2::new(0.0, 12.0);
+    s.velocity = Vec2::ZERO;
+    idle(&mut game, 10);
+    assert!(spark(&game).is_on_floor(), "standing on the deck");
+    let (sx, dx) = (spark(&game).transform.position.x, deck_x(&game));
+    idle(&mut game, 40);
+    no_errors(&mut game);
+    let moved = spark(&game).transform.position.x - sx;
+    let deck_moved = deck_x(&game) - dx;
+    assert!(deck_moved.abs() > 10.0, "{deck_moved}");
+    assert!(
+        (moved - deck_moved).abs() < 2.0,
+        "the spark rode {moved}, the deck went {deck_moved}"
+    );
+    assert!(spark(&game).is_on_floor());
+}
+
+#[test]
+fn the_chimney_is_taller_than_one_jump() {
+    let mut game = start();
+    goto(&mut game, "scenes/course3.escene");
+    idle(&mut game, 60);
+    no_errors(&mut game);
+    assert!(spark(&game).is_on_floor());
+    let y = spark(&game).transform.position.y;
+    assert!(y > 400.0, "the spark starts at the bottom: {y}");
+    // Without the double jump, a second press in the air does nothing,
+    // and one jump falls short of a shelf (four tiles up).
+    let h = jump_height(&mut game, true);
+    no_errors(&mut game);
+    assert!(h < 48.0, "{h}");
+    // R takes the spark home.
+    frame(&mut game, &[], &["restart"]);
+    idle(&mut game, 3);
+    assert!(has(&game, "Doors"));
 }
 
 /// Opens the Bench from the hearth (B) and adds `steps` × 50 afterglows.
@@ -263,18 +431,11 @@ fn the_bench_opens_from_the_hearth_and_spawns_afterglows() {
         circles(&mut game)
     );
 
-    // Escape: back to the course, the game's state as it was.
+    // Escape: back to the hearth, the game's state as it was.
     frame(&mut game, &[], &["back"]);
-    for _ in 0..3 {
-        frame(&mut game, &[], &[]);
-    }
+    idle(&mut game, 3);
     no_errors(&mut game);
-    assert!(
-        game.tree
-            .root()
-            .and_then(|r| game.tree.find(r, "Spark"))
-            .is_some()
-    );
+    assert!(has(&game, "Doors"));
     assert_eq!(game.tree.nodes_in_group("glows").len(), 0);
 }
 

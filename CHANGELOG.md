@@ -209,6 +209,12 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
   table. A release-only test times the physics, process and draw passes
   on mocks. First results: 1,050 afterglows natively, 1,350 on the web
   before 55 FPS; particle drawing is the bottleneck.
+- Afterglow's **hearth and courses** (AG3, first session): the hearth is
+  its own scene with a door per course; courses 2 (Bellows: moving decks
+  on `Path2D`/`PathFollow2D`) and 3 (Chimney: a climb); a double jump to
+  buy; each course keeps its own route, best time and afterglows, and
+  courses off screen keep earning. The scenes come from
+  `games/afterglow/tools/make_courses.py`.
 
 ## [0.2.1] — 2026-12-06
 
