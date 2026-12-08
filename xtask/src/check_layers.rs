@@ -22,6 +22,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "ember-render-macroquad",
             "ember-audio-macroquad",
             "ember-macros",
+            // Behind the `script` feature (ADR-068).
+            "ember-script",
         ],
     ),
     // L4 tool: plays any project folder through the facade (ADR-067).

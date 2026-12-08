@@ -48,7 +48,9 @@ pub use layout::{Anchors, HBox, Margins, Stretch, StretchMode, VBox};
 pub use measure::Measure;
 pub use registry::ControlRegistry;
 pub use root::UiRoot;
-pub use signals::{ButtonClicked, FocusChanged, TextChanged, TextSubmitted, ValueChanged};
+pub use signals::{
+    ButtonClicked, FocusChanged, TextChanged, TextSubmitted, ValueChanged, register_script_signals,
+};
 pub use theme::Theme;
 pub use widgets::{
     Alignment, Button, ButtonState, ButtonStyle, FillDirection, Image, ImageMode, Label, Panel,

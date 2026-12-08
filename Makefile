@@ -15,7 +15,7 @@ ENGINE_FLAGS := $(addprefix -p ,$(ENGINE))
 export EMBER_TEST_MP3 ?= $(wildcard $(CURDIR)/games/jade-garden/assets/sonican-modern-chinese-trip-asian-music-loop-499913.mp3)
 
 .DEFAULT_GOAL := help
-.PHONY: help setup hooks build release run run-release example ui-demo editor edit \
+.PHONY: help setup setup-wasi hooks build release run run-release example ui-demo editor edit \
         test test-engine test-games test-crate test-game test-one test-count \
         check fix fmt fmt-check layers macroquad gates ci pre-push \
         doc web web-serve player player-web player-serve vault vault-check docs-guard \
@@ -33,6 +33,9 @@ help: ## Show this help
 setup: hooks ## Install toolchain components (clippy, rustfmt, wasm32) + git hooks
 	rustup component add clippy rustfmt
 	rustup target add wasm32-unknown-unknown
+
+setup-wasi: ## Install the WASI SDK web builds of scripted games need (~/.local)
+	scripts/setup-wasi.sh
 
 hooks: ## Enable the commit-msg hook (enforces type(scope): Description)
 	git config core.hooksPath .githooks

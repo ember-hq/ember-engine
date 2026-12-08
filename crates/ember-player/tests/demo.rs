@@ -1,10 +1,11 @@
 //! The demo project plays on mocks with no game code: the built-in
 //! classes, the tile sets and sprite frames attached by path, and their
-//! textures loaded in `ready` (ADR-069).
+//! textures loaded in `ready` (ADR-069), and two Luau scripts (ADR-068):
+//! the flame walks and jumps, the coin counts pickups.
 
 use ember::ProjectRun;
 use ember::prelude::*;
-use ember::scene::{Area2D, KinematicBody2D, Particles2D, SceneLoop, Shape2D};
+use ember::scene::{Area2D, KinematicBody2D, Label2D, Particles2D, SceneLoop, Shape2D};
 use ember::servers::{MockAudio, MockRenderer, RecordedCall};
 
 const DEMO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/demo");
@@ -81,7 +82,7 @@ fn the_demo_draws_textured_tiles_sprites_a_shape_and_text() {
     // The moon and the firefly; the embers have not started yet.
     assert_eq!(count(&|c| matches!(c, RecordedCall::DrawCircle { .. })), 2);
     assert!(calls.iter().any(|c| matches!(c,
-        RecordedCall::DrawText { text, .. } if text == "built-in nodes, no code")));
+        RecordedCall::DrawText { text, .. } if text == "arrows walk, space jumps")));
 }
 
 /// Walks the player right under gravity, as a game's controller would.
@@ -181,14 +182,71 @@ fn the_index_lists_the_demo() {
     assert_eq!(
         files,
         [
+            "actions.ron",
             "art/flame.png",
             "art/spark.png",
             "art/tiles.png",
             "game.eproject",
             "scenes/main.escene",
+            "scripts/coin.luau",
+            "scripts/flame.luau",
             "sprites/spark.esprites",
             "tiles/ember.etileset",
             "uid_registry.ron"
         ]
     );
+}
+
+#[test]
+fn the_scripted_flame_walks_to_the_coin_which_counts_and_hops() {
+    let (p, assets) = ProjectRun::new(DEMO).load().unwrap();
+    let mut game = p.playing(MockRenderer::new(), MockAudio::new(), assets);
+    assert!(game.init());
+    let root = game.tree.root().unwrap();
+    let player = game.tree.find(root, "Player").unwrap();
+    let coin = game.tree.find(root, "Coin").unwrap();
+    let caption = game.tree.find(root, "Caption").unwrap();
+    let mut caught_at = None;
+    // Hold right: from x = 110 to the coin at 210 at 90 px/s.
+    for frame in 0..90 {
+        game.input_mut().actions.down = vec!["right".into()];
+        game.process(1.0 / 60.0);
+        game.physics_process(1.0 / 60.0);
+        let text = &game.tree.get_as::<Label2D>(caption).unwrap().text;
+        if caught_at.is_none() && text == "coins: 1" {
+            caught_at = Some(frame);
+        }
+    }
+    assert_eq!(game.tree.take_script_errors(), Vec::<String>::new());
+    let b = game.tree.get_as::<KinematicBody2D>(player).unwrap();
+    assert!(b.is_on_floor(), "the script's gravity keeps it on the ash");
+    assert!(b.transform.position.x > 210.0, "{:?}", b.transform.position);
+    assert!(caught_at.is_some(), "the coin counted the pickup");
+    let c = game.tree.get_as::<Area2D>(coin).unwrap();
+    assert_eq!(c.transform.position.x, 60.0, "and hopped to its next spot");
+
+    // Space jumps: up, then back on the ash.
+    game.input_mut().actions.down = Vec::new();
+    game.input_mut().actions.pressed = vec!["jump".into()];
+    game.process(1.0 / 60.0);
+    game.physics_process(1.0 / 60.0);
+    game.input_mut().actions.pressed = Vec::new();
+    for _ in 0..6 {
+        game.process(1.0 / 60.0);
+        game.physics_process(1.0 / 60.0);
+    }
+    let y = game
+        .tree
+        .get_as::<KinematicBody2D>(player)
+        .unwrap()
+        .transform
+        .position
+        .y;
+    assert!(y < 140.0, "in the air: {y}");
+    for _ in 0..90 {
+        game.process(1.0 / 60.0);
+        game.physics_process(1.0 / 60.0);
+    }
+    let b = game.tree.get_as::<KinematicBody2D>(player).unwrap();
+    assert!(b.is_on_floor() && (b.transform.position.y - 149.0).abs() < 0.01);
 }

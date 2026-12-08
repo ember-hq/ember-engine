@@ -29,6 +29,7 @@ fn ui_root_lays_out_its_subtree_each_process() {
         physics: &mut physics,
         input: &input,
         assets: None,
+        scripts: None,
     };
     tree.process(&mut servers, 0.016);
 
@@ -69,6 +70,7 @@ fn ui_root_draws_in_screen_space_under_a_moving_camera() {
         physics: &mut physics,
         input: &input,
         assets: None,
+        scripts: None,
     };
     tree.process(&mut servers, 0.016);
     tree.draw(&mut DrawContext::new(&mut render));

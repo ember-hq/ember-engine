@@ -47,6 +47,10 @@ const COVERED: &[(&str, &str)] = &[
         "crates/ember-player/demo/scenes/main.escene",
         "crates/ember-editor/tests/lossless.rs",
     ),
+    (
+        "crates/ember-editor/tests/fixtures/scripts/scripted.escene",
+        "crates/ember-editor/tests/lossless.rs",
+    ),
 ];
 
 fn scenes_under(dir: &Path, root: &Path, out: &mut Vec<String>) {
@@ -90,6 +94,33 @@ fn the_player_demo_saves_unchanged() {
     let mut doc = Document::open(&path, ember_scene::builtin_classes()).unwrap();
     doc.save().unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A scripted node (ADR-068) keeps its `script:` and its exported
+/// fields (`height`, `speed`, which `Shape2D` does not have) through an
+/// open and a save, and through an edit of a real property.
+#[test]
+fn a_scripted_node_keeps_its_script_and_exports() {
+    let source = repo().join("crates/ember-editor/tests/fixtures/scripts/scripted.escene");
+    let dir = std::env::temp_dir().join(format!("ember-scripted-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("scripted.escene");
+    std::fs::copy(&source, &path).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut doc = Document::open(&path, ember_scene::builtin_classes()).unwrap();
+    doc.save().unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+
+    let bob = doc.find("Bob").unwrap();
+    doc.set_property_text(bob, "position", "50, 20").unwrap();
+    doc.save().unwrap();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        saved,
+        text.replace("Vec2(40.0, 20.0)", "Vec2(50.0, 20.0)"),
+        "only the edited value moved"
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

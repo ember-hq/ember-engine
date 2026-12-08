@@ -403,6 +403,7 @@ impl EditorApp {
             physics: &mut self.preview_physics,
             input: &self.preview_input,
             assets: None,
+            scripts: None,
         };
         self.doc.ready(&mut servers);
     }

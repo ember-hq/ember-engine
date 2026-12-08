@@ -141,6 +141,30 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
 - The inspector edits point lists (`x, y; x, y`) and unset values.
 - The player demo's flames throw embers, its moon glows, and a firefly
   drifts by it.
+- **Scripts on nodes** (ADR-068, S1 session 1): any node can carry a
+  Luau script (`script:` in `.escene`, `NodeTree::set_script`). The
+  tree runs its `ready`, `process` and `physics_process` after the
+  node's own, through a `ScriptHost` server (`SceneLoop::with_scripts`);
+  `ember_script::LuaHost` is the Luau one. In a script, `self` reads and
+  writes the node's properties and its own fields, `export = { … }`
+  declares fields a scene file sets, and `vec2(x, y)` makes a point. A
+  failing script is reported once as `path:line: message` and stops; the
+  game goes on.
+- **Scripts reach the engine** (S1 session 2): other nodes as handles
+  (`self:get_node`, `tree.find`, `tree.group`) that read and write
+  properties and script fields, `h:call(method, …)` with its result,
+  `move_and_slide` / `is_on_floor` on bodies. Signals by name, both
+  ways: `self:connect(node, "timeout", "on_timeout")` for the engine's
+  signals (`timeout`, `body_entered`, `clicked`, …), `signals = { … }`
+  and `self:emit` for a script's own (`ScriptSignal` for Rust nodes),
+  and scene `connections:` to a script method. The `input`, `tree`
+  (`spawn`, `change_scene`, `quit`), `audio` and `time` tables, and
+  `require` for files under `scripts/`.
+- `ember` has a `script` feature (off by default) that runs a project's
+  scripts; `ember-player` turns it on, natively and on the web
+  (`make setup-wasi` installs the WASI SDK the web build needs).
+- The player demo's flame walks and jumps (arrows and Space), and its
+  coin counts pickups, both scripted.
 
 ### Editor
 

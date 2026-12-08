@@ -56,6 +56,8 @@
 
     <script src="mq_js_bundle.js"></script>
     <script src="ember_storage.js"></script>
+    <!-- The player runs Luau scripts (ADR-068): the WASI shim Luau's C++ needs. -->
+    <script src="wasi_shim.js"></script>
     <script>
         if (typeof load !== 'function') {
             document.getElementById('glcanvas').style.display = 'none';

@@ -419,6 +419,7 @@ mod tests {
             physics: &mut p,
             input: &input,
             assets: None,
+            scripts: None,
         };
         tree.flush(&mut servers);
         tree.physics_process(&mut servers, 0.0);
