@@ -207,3 +207,133 @@ fn a_bot_clears_course_one_and_its_afterglow_earns() {
     );
     assert!(text(&game, "Hud/Rate").contains("1 afterglow"));
 }
+
+/// Opens the Bench from the hearth (B) and adds `steps` × 50 afterglows.
+fn bench(steps: usize) -> Game {
+    let mut game = start();
+    frame(&mut game, &[], &["bench"]);
+    for _ in 0..3 {
+        frame(&mut game, &[], &[]);
+    }
+    for _ in 0..steps {
+        frame(&mut game, &[], &["more"]);
+    }
+    // Let the swarm spawn them (100 a frame) and the stats fill.
+    for _ in 0..120 {
+        frame(&mut game, &[], &[]);
+    }
+    game
+}
+
+#[test]
+fn the_bench_opens_from_the_hearth_and_spawns_afterglows() {
+    let mut game = bench(6);
+    no_errors(&mut game);
+    assert_eq!(game.tree.nodes_in_group("glows").len(), 300);
+    assert_eq!(game.tree.nodes_in_group("motes").len(), 48);
+    assert!(
+        text(&game, "Overlay/Stats").starts_with("300 afterglows"),
+        "{}",
+        text(&game, "Overlay/Stats")
+    );
+    assert_eq!(text(&game, "Overlay/Mode"), "one script each, trails off");
+
+    // Trails, one script for all, fewer: all without a script error.
+    frame(&mut game, &[], &["trails"]);
+    frame(&mut game, &[], &["mode"]);
+    frame(&mut game, &[], &["less"]);
+    for _ in 0..30 {
+        frame(&mut game, &[], &[]);
+    }
+    no_errors(&mut game);
+    assert_eq!(game.tree.nodes_in_group("glows").len(), 250);
+    assert_eq!(text(&game, "Overlay/Mode"), "one script for all, trails on");
+    let circles = |game: &mut Game| {
+        game.rendering_mut().clear_calls();
+        game.draw();
+        game.rendering()
+            .calls()
+            .iter()
+            .filter(|c| matches!(c, ember::servers::RecordedCall::DrawCircle { .. }))
+            .count()
+    };
+    assert!(
+        circles(&mut game) > 250 * 4,
+        "trails: {}",
+        circles(&mut game)
+    );
+
+    // Escape: back to the course, the game's state as it was.
+    frame(&mut game, &[], &["back"]);
+    for _ in 0..3 {
+        frame(&mut game, &[], &[]);
+    }
+    no_errors(&mut game);
+    assert!(
+        game.tree
+            .root()
+            .and_then(|r| game.tree.find(r, "Spark"))
+            .is_some()
+    );
+    assert_eq!(game.tree.nodes_in_group("glows").len(), 0);
+}
+
+/// Frame time on mocks for the game's own mode (one script per
+/// afterglow): the physics pass (scripts, the `PhysicsWorld` sync and
+/// mote overlaps), the process pass and the draw (draw calls recorded,
+/// not rendered). Prints the table; fails if 300 afterglows with
+/// trails do not fit in a 60 FPS frame. Timed only in release.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs --release")]
+fn bench_frame_time_on_mocks() {
+    use std::time::Instant;
+    println!("afterglows  trails  physics ms  process ms  draw ms  total ms");
+    let mut at_300_trails = f64::MAX;
+    for (count, trails) in [
+        (300, false),
+        (300, true),
+        (1000, false),
+        (1000, true),
+        (2000, true),
+    ] {
+        let mut game = bench(count / 50);
+        if trails {
+            frame(&mut game, &[], &["trails"]);
+        }
+        for _ in 0..60 {
+            frame(&mut game, &[], &[]);
+        }
+        assert_eq!(game.tree.nodes_in_group("glows").len(), count);
+        let frames = 120;
+        let (mut physics, mut process, mut draw) = (0.0, 0.0, 0.0);
+        for _ in 0..frames {
+            let t = Instant::now();
+            game.physics_process(DT);
+            physics += t.elapsed().as_secs_f64();
+            let t = Instant::now();
+            game.process(DT);
+            process += t.elapsed().as_secs_f64();
+            let t = Instant::now();
+            game.draw();
+            draw += t.elapsed().as_secs_f64();
+            game.rendering_mut().clear_calls();
+        }
+        let ms = |s: f64| s * 1000.0 / frames as f64;
+        let total = ms(physics + process + draw);
+        println!(
+            "{count:10}  {:6}  {:10.2}  {:10.2}  {:7.2}  {total:8.2}",
+            if trails { "on" } else { "off" },
+            ms(physics),
+            ms(process),
+            ms(draw)
+        );
+        no_errors(&mut game);
+        if count == 300 && trails {
+            at_300_trails = total;
+        }
+    }
+    assert!(
+        at_300_trails < 16.7,
+        "300 afterglows with trails: {at_300_trails:.2} ms"
+    );
+}
