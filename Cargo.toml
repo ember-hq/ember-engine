@@ -18,6 +18,8 @@ members = [
     "xtask",
     "kit/export",
 ]
+# A project folder, not a crate: ember-player plays it (ADR-067).
+exclude = ["games/afterglow"]
 
 [workspace.package]
 edition = "2024"
