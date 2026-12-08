@@ -3,11 +3,15 @@
 //! through the same path as `ember-player`: the hearth opens, a bot runs
 //! course 1 through its door, the route is saved, an afterglow is bought
 //! at the door and earns while the spark is elsewhere; Bellows' decks
-//! carry the spark; the Chimney is too tall for one jump.
+//! carry the spark; the Chimney is too tall for one jump; Slag Run's
+//! floor crumbles and its tunnels need the dash; Flue is climbed by
+//! wall-jumps; a Kindle trades the run for heat; the balance bot's table.
 
 use ember::ProjectRun;
 use ember::prelude::*;
-use ember::scene::{KinematicBody2D, Label2D, PathFollow2D, SceneLoop, TileMap};
+use ember::scene::{
+    AnimatedSprite, KinematicBody2D, Label2D, Node2D, PathFollow2D, SceneLoop, TileMap,
+};
 use ember::servers::{MockAudio, MockRenderer};
 
 const AFTERGLOW: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../games/afterglow");
@@ -100,11 +104,19 @@ fn text(game: &Game, path: &str) -> String {
         .clone()
 }
 
+/// The HUD's embers, with `num.format`'s K and M read back.
 fn embers(game: &Game) -> u64 {
-    text(game, "Hud/Embers")
+    let label = text(game, "Hud/Embers");
+    let n = label
         .strip_prefix("EMBERS ")
-        .and_then(|n| n.parse().ok())
-        .unwrap_or_else(|| panic!("{:?}", text(game, "Hud/Embers")))
+        .unwrap_or_else(|| panic!("{label:?}"));
+    let (digits, scale) = match n.chars().last() {
+        Some('K') => (&n[..n.len() - 1], 1e3),
+        Some('M') => (&n[..n.len() - 1], 1e6),
+        _ => (n, 1.0),
+    };
+    let value: f64 = digits.parse().unwrap_or_else(|_| panic!("{label:?}"));
+    (value * scale) as u64
 }
 
 fn no_errors(game: &mut Game) {
@@ -189,6 +201,16 @@ fn the_hearth_opens_with_its_doors_and_shop() {
     idle(&mut game, 120);
     no_errors(&mut game);
     assert!(spark(&game).is_on_floor(), "the spark stands in the hearth");
+    // An AnimatedSprite draws from its frame's top-left: the spark's
+    // 12 x 16 frame must be centred on its 10 x 14 body, base at the feet
+    // (it was drawn 6 px right and 8 px low, sunk into every floor).
+    let look = game
+        .tree
+        .get_as::<AnimatedSprite>(node(&game, "Spark/Look"))
+        .unwrap();
+    let top_left = look.transform.position;
+    assert_eq!(top_left.x + 6.0, 0.0, "centred");
+    assert_eq!(top_left.y + 16.0, 7.0, "base at the feet");
     assert_eq!(embers(&game), 0);
     assert_eq!(text(&game, "Shop/Value/Cost"), "10");
     assert_eq!(text(&game, "Shop/Double/Cost"), "150");
@@ -197,6 +219,10 @@ fn the_hearth_opens_with_its_doors_and_shop() {
     assert_eq!(text(&game, "Doors/Door1/Info"), "no route yet");
     assert_eq!(text(&game, "Doors/Door2/Info"), "finish ash steps");
     assert_eq!(text(&game, "Doors/Door3/Info"), "finish bellows");
+    assert_eq!(text(&game, "Doors/Door4/Info"), "finish chimney");
+    assert_eq!(text(&game, "Doors/Door5/Info"), "finish slag run");
+    assert_eq!(text(&game, "Shop/Dash/Cost"), "1.5K");
+    assert_eq!(text(&game, "Shop/Kindle/Cost"), "finish flue");
     // A shut door does not open.
     walk_and_use(&mut game, "Doors/Door2");
     no_errors(&mut game);
@@ -376,6 +402,209 @@ fn the_chimney_is_taller_than_one_jump() {
     assert!(has(&game, "Doors"));
 }
 
+/// Owns every move and adds 100K embers, through the test-only action.
+fn grant(game: &mut Game) {
+    frame(game, &[], &["test_grant"]);
+    idle(game, 2);
+}
+
+fn place(game: &mut Game, x: f32, y: f32) {
+    let s = spark_mut(game);
+    s.transform.position = Vec2::new(x, y);
+    s.velocity = Vec2::ZERO;
+}
+
+const T: f32 = 12.0;
+
+#[test]
+fn slag_run_crumbles_and_its_tunnels_need_the_dash() {
+    let mut game = start();
+    goto(&mut game, "scenes/course4.escene");
+    idle(&mut game, 30);
+    no_errors(&mut game);
+    assert!(spark(&game).is_on_floor());
+    assert_eq!(game.tree.nodes_in_group("motes").len(), 22);
+    assert_eq!(game.tree.nodes_in_group("crumbles").len(), 9);
+
+    // A crumbling block holds the spark a moment, then drops it.
+    let block = |game: &Game| game.tree.global_position(node(game, "Crumbles/Bridge1")).y;
+    let home_y = block(&game);
+    place(&mut game, 12.0 * T, 149.0);
+    idle(&mut game, 12);
+    assert!(spark(&game).is_on_floor(), "on the block");
+    let mut lowest = home_y;
+    for _ in 0..45 {
+        frame(&mut game, &[], &[]);
+        lowest = lowest.max(block(&game));
+    }
+    assert!(lowest > home_y + 10.0, "the block fell");
+    idle(&mut game, 120);
+    assert!(
+        spark(&game).transform.position.x < 40.0,
+        "the spark fell and went back to the start"
+    );
+    assert_eq!(block(&game), home_y, "a fall puts the blocks back");
+    no_errors(&mut game);
+
+    // Tunnel 1 (a 5-tile pit under a low ceiling): without the dash the
+    // spark falls in; a jump hits the ceiling. Returns the furthest x.
+    let tunnel = |game: &mut Game, dash: bool| -> f32 {
+        place(game, 27.0 * T, 137.0);
+        idle(game, 10);
+        let mut furthest: f32 = 0.0;
+        for _ in 0..90 {
+            let x = spark(game).transform.position.x;
+            let pressed: &[&str] = if dash && (29.0 * T - 2.0..29.0 * T + 6.0).contains(&x) {
+                &["dash"]
+            } else {
+                &[]
+            };
+            frame(game, &["right"], pressed);
+            let x = spark(game).transform.position.x;
+            if x < furthest - 50.0 {
+                break; // fell, and went back to the start
+            }
+            furthest = furthest.max(x);
+        }
+        idle(game, 10);
+        furthest
+    };
+    let x = tunnel(&mut game, true);
+    assert!(x < 34.0 * T, "no dash yet: it falls in the pit, {x}");
+    place(&mut game, 27.0 * T, 137.0);
+    let h = jump_height(&mut game, false);
+    assert!(h < 14.0, "the ceiling: {h}");
+
+    // The cache on the high shelf grants the wall-jump.
+    let cache = game.tree.global_position(node(&game, "Cache"));
+    place(&mut game, cache.x, cache.y);
+    idle(&mut game, 3);
+    no_errors(&mut game);
+    let gem = game
+        .tree
+        .get_as::<Node2D>(node(&game, "Cache/Gem"))
+        .unwrap();
+    assert!(!gem.visible, "the cache is taken");
+    assert!(text(&game, "Hud/Hint").contains("wall-jump"));
+
+    grant(&mut game);
+    let x = tunnel(&mut game, true);
+    no_errors(&mut game);
+    assert!(x > 34.0 * T, "dashed across: {x}");
+    assert!(spark(&game).is_on_floor());
+}
+
+/// Climbs a shaft by wall-jumps: pushes into a wall, jumps when it is
+/// stopped against it in the air, then pushes the other way. Returns the
+/// highest point (smallest y) and the frames it ran.
+fn wall_climb(game: &mut Game, frames: usize) -> f32 {
+    let mut dir = "right";
+    let mut top = f32::MAX;
+    frame(game, &[dir, "jump"], &["jump"]);
+    for _ in 0..frames {
+        let s = spark(game);
+        let stuck = !s.is_on_floor() && s.velocity.x.abs() < 0.01 && s.velocity.y > -60.0;
+        if stuck {
+            dir = if dir == "right" { "left" } else { "right" };
+            frame(game, &[dir, "jump"], &["jump"]);
+        } else if s.is_on_floor() {
+            frame(game, &[dir, "jump"], &["jump"]);
+        } else {
+            frame(game, &[dir, "jump"], &[]);
+        }
+        top = top.min(spark(game).transform.position.y);
+    }
+    top
+}
+
+#[test]
+fn flue_is_climbed_by_wall_jumps() {
+    let mut game = start();
+    goto(&mut game, "scenes/course5.escene");
+    idle(&mut game, 30);
+    no_errors(&mut game);
+    assert!(spark(&game).is_on_floor());
+    assert_eq!(game.tree.nodes_in_group("motes").len(), 20);
+
+    // Shaft A, between the hanging wall and pillar A (top at y 96).
+    let floor = 28.0 * T - 7.0;
+    place(&mut game, 13.0 * T + 6.0, floor);
+    idle(&mut game, 10);
+    let top = wall_climb(&mut game, 240);
+    assert!(top > 200.0, "no wall-jump yet: {top}");
+
+    grant(&mut game);
+    place(&mut game, 13.0 * T + 6.0, floor);
+    idle(&mut game, 10);
+    let top = wall_climb(&mut game, 400);
+    no_errors(&mut game);
+    assert!(top < 96.0, "climbed out: {top}");
+    // Sliding: a fall along a wall is slow.
+    place(&mut game, 14.0 * T, 150.0);
+    for _ in 0..30 {
+        frame(&mut game, &["right"], &[]);
+    }
+    let vy = spark(&game).velocity.y;
+    assert!(vy > 0.0 && vy <= 56.0, "sliding at {vy}");
+}
+
+#[test]
+fn a_kindle_trades_embers_and_upgrades_for_heat() {
+    let mut game = start();
+    goto(&mut game, "scenes/course5.escene");
+    grant(&mut game);
+    // A route on Flue, through its gates (the climb is tested above).
+    let gate = |game: &Game, g: &str| game.tree.global_position(node(game, g));
+    let start_gate = gate(&game, "StartGate");
+    place(&mut game, start_gate.x, start_gate.y + 11.0);
+    idle(&mut game, 30);
+    let finish = gate(&game, "FinishGate");
+    place(&mut game, finish.x, finish.y + 11.0);
+    idle(&mut game, 5);
+    no_errors(&mut game);
+    assert!(has(&game, "Doors"), "home after the finish");
+    assert!(text(&game, "Hud/Hint").starts_with("route saved"));
+    assert!(embers(&game) >= 100_000);
+
+    walk_and_use(&mut game, "Shop/Kindle");
+    assert_eq!(text(&game, "Shop/Kindle/Title"), "KINDLE");
+    assert_eq!(text(&game, "Shop/Kindle/Cost"), "[up] again to kindle");
+    frame(&mut game, &[], &["use"]);
+    idle(&mut game, 3);
+    no_errors(&mut game);
+    assert_eq!(text(&game, "Shop/Kindle/Title"), "KINDLE  heat 1");
+    assert_eq!(embers(&game), 0);
+    // Moves stay; afterglows go; the next Kindle needs more courses.
+    assert_eq!(text(&game, "Shop/Dash/Cost"), "owned");
+    assert_eq!(text(&game, "Doors/Glow1/Title"), "AFTERGLOW 0");
+}
+
+#[test]
+fn the_balance_bot_reaches_the_first_kindle_in_time() {
+    let mut game = start();
+    goto(&mut game, "scenes/balance.escene");
+    no_errors(&mut game);
+    let minutes = |line: &str, key: &str| -> Option<f32> {
+        let mut words = line.split_whitespace();
+        words.position(|w| w == key)?;
+        words.next()?.strip_suffix('m')?.parse().ok()
+    };
+    for (i, who) in ["good", "average", "slow"].iter().enumerate() {
+        let line = text(&game, &format!("Line{}", i + 1));
+        println!("{line}");
+        assert!(line.starts_with(who), "{line}");
+        for key in ["c2", "c3", "c4", "c5", "kindle"] {
+            assert!(
+                minutes(&line, key).is_some(),
+                "{who} never reaches {key}: {line}"
+            );
+        }
+    }
+    // The average player's first Kindle: act 1 of three, 2-3 hours in all.
+    let kindle = minutes(&text(&game, "Line2"), "kindle").unwrap();
+    assert!((25.0..=60.0).contains(&kindle), "{kindle} min");
+}
+
 /// Opens the Bench from the hearth (B) and adds `steps` × 50 afterglows.
 fn bench(steps: usize) -> Game {
     let mut game = start();
@@ -497,4 +726,63 @@ fn bench_frame_time_on_mocks() {
         at_300_trails < 16.7,
         "300 afterglows with trails: {at_300_trails:.2} ms"
     );
+}
+
+/// Every Bellows deck, ridden for five seconds (through its turns) at a
+/// 120 Hz display's pacing (two frames a physics step): the spark's feet
+/// stay on the deck's top, and the deck never turns (a turned deck is
+/// drawn turned but collides as an unturned box).
+#[test]
+fn every_bellows_deck_carries_the_spark_through_its_turns() {
+    for n in 1..=5 {
+        let mut game = start();
+        goto(&mut game, "scenes/course2.escene");
+        let deck = format!("Bellows{n}/Lift/Deck");
+        let lift = node(&game, &format!("Bellows{n}/Lift"));
+        let d = game.tree.global_position(node(&game, &deck));
+        place(&mut game, d.x, d.y - 12.0);
+        idle(&mut game, 10);
+        let (mut lowest, mut highest) = (f32::MAX, f32::MIN);
+        let mut travel = Vec2::ZERO;
+        let mut last = d;
+        for i in 0..300 {
+            game.process(DT / 2.0);
+            game.process(DT / 2.0);
+            game.physics_process(DT);
+            let d = game.tree.global_position(node(&game, &deck));
+            let s = spark(&game);
+            let gap = (d.y - 4.0) - (s.transform.position.y + 7.0);
+            assert!(
+                gap.abs() < 1.0,
+                "deck {n}, frame {i}: feet {gap} px off the deck"
+            );
+            assert!(s.is_on_floor(), "deck {n}, frame {i}: off the deck");
+            let rotation = game
+                .tree
+                .get_as::<PathFollow2D>(lift)
+                .unwrap()
+                .transform
+                .rotation;
+            assert_eq!(rotation, 0.0, "deck {n} turned");
+            lowest = lowest.min(d.x + d.y);
+            highest = highest.max(d.x + d.y);
+            travel += (d - last).abs();
+            last = d;
+        }
+        no_errors(&mut game);
+        assert!(
+            highest - lowest > 30.0,
+            "deck {n} moved {}",
+            highest - lowest
+        );
+        // No jumps back to the start: the deck goes there and back, so
+        // its travel is about its speed x time.
+        let speed = game.tree.get_as::<PathFollow2D>(lift).unwrap().speed;
+        let expected = speed * 5.0;
+        let total = travel.x + travel.y;
+        assert!(
+            (total - expected).abs() < expected * 0.05,
+            "deck {n} travelled {total}, expected {expected}"
+        );
+    }
 }

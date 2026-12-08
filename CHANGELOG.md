@@ -215,6 +215,13 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
   buy; each course keeps its own route, best time and afterglows, and
   courses off screen keep earning. The scenes come from
   `games/afterglow/tools/make_courses.py`.
+- Afterglow's **act 1** (AG3, second session): the dash (bought) and the
+  wall-jump (a hidden cache in course 4); course 4 Slag Run (crumbling
+  slag, dash tunnels) and course 5 Flue (wall-jump shafts over soot);
+  **Kindle**, the soft reset for heat; a balance bot in Luau, run headless
+  by a test. Fixed: the moving decks jumped back to their start and were
+  drawn turned while colliding unturned, and every animated sprite was
+  drawn from its top-left corner (the spark sank 8 px into floors).
 
 ## [0.2.1] — 2026-12-06
 
