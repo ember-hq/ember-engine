@@ -204,6 +204,11 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
   `games/afterglow/tools/make_assets.py`. `crates/ember-player/tests/afterglow.rs`
   plays it headless: a bot clears the course, buys an afterglow, and the
   afterglow earns.
+- Afterglow's **Bench** (AG2): B in the hearth; ±50 afterglows, trails,
+  one script each or one for all, a ramp, and an autorun that prints a
+  table. A release-only test times the physics, process and draw passes
+  on mocks. First results: 1,050 afterglows natively, 1,350 on the web
+  before 55 FPS; particle drawing is the bottleneck.
 
 ## [0.2.1] — 2026-12-06
 
