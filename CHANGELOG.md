@@ -192,6 +192,19 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
   rotated parent is picked and outlined where it is drawn, and a placed
   instance gets a `position` in the root's space. `Node2D` can be added.
 
+### Games
+
+- **Afterglow** (AG1, the vertical slice of v0.3's proof game): an
+  incremental platformer that is a project folder with no Rust
+  (`games/afterglow`, played by `ember-player`; excluded from the Cargo
+  workspace). Course 1 and the hearth in one scene, built-in nodes only,
+  eight Luau node scripts and two shared modules: a spark that runs and jumps, motes, gates, a soot
+  hazard, a route recorder, afterglows that replay the best run, three
+  shop pedestals and a world-space HUD. Art and sounds come from
+  `games/afterglow/tools/make_assets.py`. `crates/ember-player/tests/afterglow.rs`
+  plays it headless: a bot clears the course, buys an afterglow, and the
+  afterglow earns.
+
 ## [0.2.1] — 2026-12-06
 
 The first version exported as the public starter kit
