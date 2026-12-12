@@ -70,6 +70,27 @@
             focusCanvas();
             canvas.addEventListener('pointerdown', focusCanvas);
             canvas.addEventListener('touchstart', focusCanvas, { passive: true });
+            // Keys whose default action moves focus (Tab) or scrolls or
+            // navigates (arrows, Space, Backspace, Page Up/Down, Home, End).
+            // macroquad's canvas handler stops these too, but only once the
+            // wasm runs and only while the canvas has focus: a Tab pressed
+            // while the game loads would send focus off the canvas and every
+            // key after it would be lost. This listener sits on the window
+            // and only calls preventDefault, so the event still reaches
+            // macroquad's canvas handler first. The page has nothing else
+            // to focus, so a key that lands on the body pulls focus back.
+            const GAME_KEYS = new Set([
+                'Tab', 'Space', 'Backspace',
+                'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+                'PageUp', 'PageDown', 'Home', 'End',
+            ]);
+            window.addEventListener('keydown', (event) => {
+                if (!GAME_KEYS.has(event.code)) return;
+                const target = document.activeElement;
+                if (target !== canvas && target !== document.body && target !== null) return;
+                event.preventDefault();
+                if (target !== canvas) focusCanvas();
+            });
             canvas.addEventListener('contextmenu', (event) => event.preventDefault());
             document.addEventListener('gesturestart', (event) => event.preventDefault());
             load("ember-player.wasm");
