@@ -3,47 +3,16 @@
 version = 4
 
 [[package]]
-name = "accretion"
-version = "0.2.1"
-dependencies = [
- "dotenvy",
- "ember",
- "glam",
- "pollster",
- "ron",
- "serde",
-]
-
-[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
-name = "air-hockey"
-version = "0.2.1"
-dependencies = [
- "ember",
- "glam",
-]
-
-[[package]]
 name = "allocator-api2"
 version = "0.2.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "683d7910e743518b0e34f1186f92494becacb047c7b6bf616c96772180fef923"
-
-[[package]]
-name = "asteroids"
-version = "0.2.1"
-dependencies = [
- "dotenvy",
- "ember",
- "glam",
- "ron",
- "serde",
-]
 
 [[package]]
 name = "audir-sles"
@@ -91,30 +60,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bore-inc"
-version = "0.2.1"
-dependencies = [
- "dotenvy",
- "ember",
- "glam",
- "image 0.25.10",
- "pollster",
- "ron",
- "serde",
-]
-
-[[package]]
-name = "breakout"
-version = "0.2.1"
-dependencies = [
- "dotenvy",
- "ember",
- "glam",
- "ron",
- "serde",
-]
-
-[[package]]
 name = "bstr"
 version = "1.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -122,17 +67,6 @@ checksum = "a680398c10c7bc0488067c4612226ea905a85f607134b69f3068d505d58c4214"
 dependencies = [
  "memchr",
  "serde_core",
-]
-
-[[package]]
-name = "bullet-hell"
-version = "0.2.1"
-dependencies = [
- "dotenvy",
- "ember",
- "glam",
- "ron",
- "serde",
 ]
 
 [[package]]
@@ -146,12 +80,6 @@ name = "byteorder"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1fd0f2584146f6f2ef48085050886acf353beff7305ebd1ae69500e27c67f64b"
-
-[[package]]
-name = "byteorder-lite"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f1fe948ff07f4bd06c30984e69f5b4899c516a3ef74f34df92a2df2ab535495"
 
 [[package]]
 name = "cc"
@@ -245,7 +173,7 @@ version = "0.2.1"
 dependencies = [
  "ember-core",
  "ember-servers",
- "png 0.17.16",
+ "png",
  "ron",
  "serde",
 ]
@@ -372,25 +300,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "ember-wars"
-version = "0.2.1"
-dependencies = [
- "dotenvy",
- "ember",
- "glam",
- "ron",
- "serde",
-]
-
-[[package]]
 name = "equivalent"
 version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "877a4ace8713b0bcf2a4e7eec82529c029f1d0619886d18145fea96c3ffe5c0f"
-
-[[package]]
-name = "export-kit"
-version = "0.2.1"
 
 [[package]]
 name = "fdeflate"
@@ -432,17 +345,6 @@ checksum = "7894823fa221401399e2598f8b63f81ac77ff5c63248b7656779bff1632d7d3d"
 dependencies = [
  "hashbrown",
  "ttf-parser",
-]
-
-[[package]]
-name = "freecell"
-version = "0.2.1"
-dependencies = [
- "dotenvy",
- "ember",
- "glam",
- "ron",
- "serde",
 ]
 
 [[package]]
@@ -568,17 +470,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "62adaabb884c94955b19907d60019f4e145d091c75345379e70d1ee696f7854f"
 
 [[package]]
-name = "house-edge"
-version = "0.2.1"
-dependencies = [
- "ember",
- "glam",
- "png 0.17.16",
- "ron",
- "serde",
-]
-
-[[package]]
 name = "image"
 version = "0.24.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -588,20 +479,7 @@ dependencies = [
  "byteorder",
  "color_quant",
  "num-traits",
- "png 0.17.16",
-]
-
-[[package]]
-name = "image"
-version = "0.25.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
-dependencies = [
- "bytemuck",
- "byteorder-lite",
- "moxcms",
- "num-traits",
- "png 0.18.1",
+ "png",
 ]
 
 [[package]]
@@ -609,19 +487,6 @@ name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
-
-[[package]]
-name = "jade-garden"
-version = "0.2.1"
-dependencies = [
- "dotenvy",
- "ember",
- "glam",
- "image 0.25.10",
- "pollster",
- "ron",
- "serde",
-]
 
 [[package]]
 name = "jobserver"
@@ -694,7 +559,7 @@ checksum = "1cbd54d99d4d3ac59deed7ee4927bbbf4eb33a55635530af3be9395a55746090"
 dependencies = [
  "fontdue",
  "glam",
- "image 0.24.9",
+ "image",
  "macroquad_macro",
  "miniquad",
  "quad-rand",
@@ -733,28 +598,6 @@ name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
-
-[[package]]
-name = "memory"
-version = "0.2.1"
-dependencies = [
- "dotenvy",
- "ember",
- "glam",
- "ron",
- "serde",
-]
-
-[[package]]
-name = "minesweeper"
-version = "0.2.1"
-dependencies = [
- "dotenvy",
- "ember",
- "glam",
- "ron",
- "serde",
-]
 
 [[package]]
 name = "miniquad"
@@ -818,25 +661,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "moon-gate"
-version = "0.2.1"
-dependencies = [
- "ember",
- "ember-editor",
- "serde",
-]
-
-[[package]]
-name = "moxcms"
-version = "0.8.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bb85c154ba489f01b25c0d36ae69a87e4a1c73a72631fc6c0eb6dde34a73e44b"
-dependencies = [
- "num-traits",
- "pxfm",
-]
-
-[[package]]
 name = "ndk-sys"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -876,17 +700,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13e571c3517af9e1729d4c63571a27edd660ade0667973bfc74a67c660c2b651"
 dependencies = [
  "byteorder",
-]
-
-[[package]]
-name = "pagoda"
-version = "0.2.1"
-dependencies = [
- "dotenvy",
- "ember",
- "glam",
- "ron",
- "serde",
 ]
 
 [[package]]
@@ -938,35 +751,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "png"
-version = "0.18.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "60769b8b31b2a9f263dae2776c37b1b28ae246943cf719eb6946a1db05128a61"
-dependencies = [
- "bitflags 2.13.1",
- "crc32fast",
- "fdeflate",
- "flate2",
- "miniz_oxide 0.8.9",
-]
-
-[[package]]
-name = "pollster"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2f3a9f18d041e6d0e102a0a46750538147e5e8992d3b4873aaafee2520b00ce3"
-
-[[package]]
-name = "pong"
-version = "0.2.1"
-dependencies = [
- "dotenvy",
- "ember",
- "ember-editor",
- "glam",
-]
-
-[[package]]
 name = "proc-macro2"
 version = "1.0.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -974,12 +758,6 @@ checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
 ]
-
-[[package]]
-name = "pxfm"
-version = "0.1.30"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
 
 [[package]]
 name = "quad-alsa-sys"
@@ -1058,16 +836,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca420ddf5554e546a707e0ecb8bd311d505ee00b40982a7064b8bdc48aa59336"
 
 [[package]]
-name = "scaling-law"
-version = "0.2.1"
-dependencies = [
- "ember",
- "glam",
- "ron",
- "serde",
-]
-
-[[package]]
 name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1129,17 +897,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
 
 [[package]]
-name = "simon"
-version = "0.2.1"
-dependencies = [
- "dotenvy",
- "ember",
- "glam",
- "ron",
- "serde",
-]
-
-[[package]]
 name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1168,17 +925,6 @@ name = "smallvec"
 version = "1.16.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
-
-[[package]]
-name = "snake"
-version = "0.2.1"
-dependencies = [
- "dotenvy",
- "ember",
- "glam",
- "ron",
- "serde",
-]
 
 [[package]]
 name = "symphonia"
@@ -1253,17 +999,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "taiji"
-version = "0.2.1"
-dependencies = [
- "dotenvy",
- "ember",
- "glam",
- "ron",
- "serde",
-]
-
-[[package]]
 name = "ttf-parser"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1317,14 +1052,6 @@ name = "xtask"
 version = "0.2.1"
 dependencies = [
  "serde_json",
-]
-
-[[package]]
-name = "zhuo-ji"
-version = "0.2.1"
-dependencies = [
- "ember",
- "glam",
 ]
 
 [[package]]
