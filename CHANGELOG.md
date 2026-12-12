@@ -204,6 +204,31 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
   `games/afterglow/tools/make_assets.py`. `crates/ember-player/tests/afterglow.rs`
   plays it headless: a bot clears the course, buys an afterglow, and the
   afterglow earns.
+- Afterglow's **Bench** (AG2): B in the hearth; ±50 afterglows, trails,
+  one script each or one for all, a ramp, and an autorun that prints a
+  table. A release-only test times the physics, process and draw passes
+  on mocks. First results: 1,050 afterglows natively, 1,350 on the web
+  before 55 FPS; particle drawing is the bottleneck.
+- Afterglow's **hearth and courses** (AG3, first session): the hearth is
+  its own scene with a door per course; courses 2 (Bellows: moving decks
+  on `Path2D`/`PathFollow2D`) and 3 (Chimney: a climb); a double jump to
+  buy; each course keeps its own route, best time and afterglows, and
+  courses off screen keep earning. The scenes come from
+  `games/afterglow/tools/make_courses.py`.
+- Afterglow's **act 1** (AG3, second session): the dash (bought) and the
+  wall-jump (a hidden cache in course 4); course 4 Slag Run (crumbling
+  slag, dash tunnels) and course 5 Flue (wall-jump shafts over soot);
+  **Kindle**, the soft reset for heat; a balance bot in Luau, run headless
+  by a test. Fixed: the moving decks jumped back to their start and were
+  drawn turned while colliding unturned, and every animated sprite was
+  drawn from its top-left corner (the spark sank 8 px into floors).
+- Afterglow's **acts 2 and 3 and the ending** (AG4): glide, updraft riding
+  and blink; course 6 Cinder Sky (glide over the void, drifting clouds on
+  `Tween`s), course 7 Updraft (vents: `Area2D` columns) and course 8 Crown
+  (every move, thin walls to blink through); a Kindle per act, the third
+  lighting the forge (an ending scene); music for each act and the
+  ending. The balance bot covers all three acts: about two hours for an
+  average player.
 
 ## [0.2.1] — 2026-12-06
 
