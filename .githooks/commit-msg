@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Enforce: <type>(<scope>): <Description>   — see ember-vault/70 Workflow/Commit & Push.md
+# Enforce: <type>(<scope>): <Description>  
 header=$(grep -v '^#' "$1" | head -n1)
 case "$header" in
   'Revert "'*|fixup!*|squash!*|amend!*) exit 0 ;;
@@ -11,10 +11,9 @@ if ! printf '%s' "$header" | grep -Eq '^(feat|fix|chore|hotfix|doc)\([a-z0-9][a-
 
   Expected: <type>(<scope>): <Description>
     type  = feat | fix | chore | hotfix | doc
-    scope = lower-case kebab-case, e.g. core-math, scene-signal, pong, vault
+    scope = lower-case kebab-case, e.g. core-math, scene-signal, xtask
     Description starts with a capital, header ≤ 72 chars, no trailing period.
   Example: fix(core-cooldown): Rename cooldown fn xy ex detail
-  Guide:   ember-vault/70 Workflow/Commit & Push.md
 MSG
   exit 1
 fi
