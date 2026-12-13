@@ -23,7 +23,7 @@ fn ron<T: Serialize>(v: &T) -> String {
 }
 
 /// The comment lines a file starts with (its header).
-fn header(text: &str) -> String {
+pub(crate) fn header(text: &str) -> String {
     text.lines()
         .take_while(|l| l.trim().is_empty() || l.trim_start().starts_with("//"))
         .map(|l| format!("{l}\n"))
@@ -212,10 +212,24 @@ pub fn write_actions(original: &str, map: &ActionMap) -> String {
 }
 
 fn edit_actions(original: &str, map: &ActionMap) -> Option<String> {
-    let lines: Vec<&str> = original.lines().collect();
-    let open = lines
+    let entries: Vec<(String, String)> = map
+        .actions
         .iter()
-        .position(|l| l.trim_start().starts_with("actions:") && l.trim_end().ends_with('['))?;
+        .map(|a| (a.name.clone(), action_line(a)))
+        .collect();
+    write_list(original, "actions", &entries)
+}
+
+/// `original` with the list `key: [ … ]` rewritten as `entries`, one
+/// `(name, line)` per line: each under the comment lines that stood
+/// above the entry of that name, the file's head and tail kept, comment
+/// lines after the last entry kept at the end. `None` when the file has
+/// no such list.
+pub fn write_list(original: &str, key: &str, entries: &[(String, String)]) -> Option<String> {
+    let lines: Vec<&str> = original.lines().collect();
+    let open = lines.iter().position(|l| {
+        l.trim_start().starts_with(&format!("{key}:")) && l.trim_end().ends_with('[')
+    })?;
     let close = (open + 1..lines.len()).find(|&i| lines[i].trim_start().starts_with(']'))?;
     let pad = (open + 1..close)
         .map(|i| lines[i])
@@ -224,8 +238,6 @@ fn edit_actions(original: &str, map: &ActionMap) -> Option<String> {
             || " ".repeat(indent_of(lines[open]) + 4),
             |l| l[..indent_of(l)].to_string(),
         );
-    // Comment lines above each action, by name; those after the last
-    // action stay at the end of the list.
     let mut comments: std::collections::HashMap<String, Vec<&str>> = Default::default();
     let mut waiting: Vec<&str> = Vec::new();
     for &line in &lines[open + 1..close] {
@@ -239,11 +251,11 @@ fn edit_actions(original: &str, map: &ActionMap) -> Option<String> {
         }
     }
     let mut out: Vec<String> = lines[..=open].iter().map(|l| l.to_string()).collect();
-    for a in &map.actions {
-        for c in comments.get(&a.name).into_iter().flatten() {
+    for (name, line) in entries {
+        for c in comments.get(name).into_iter().flatten() {
             out.push(c.to_string());
         }
-        out.push(format!("{pad}{},", action_line(a)));
+        out.push(format!("{pad}{line},"));
     }
     out.extend(waiting.iter().map(|l| l.to_string()));
     out.extend(lines[close..].iter().map(|l| l.to_string()));

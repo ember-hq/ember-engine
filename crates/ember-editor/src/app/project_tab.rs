@@ -427,7 +427,10 @@ impl ProjectTab {
         for (id, on) in [
             (
                 self.open,
-                matches!(kind, Some(FileKind::Scene | FileKind::Script)),
+                matches!(
+                    kind,
+                    Some(FileKind::Scene | FileKind::Script | FileKind::Sprites)
+                ),
             ),
             (self.place, kind == Some(FileKind::Scene)),
             (self.play, kind == Some(FileKind::Sound)),
@@ -620,6 +623,10 @@ impl ProjectTab {
                 self.last_click = None;
                 return Some(Send(C::OpenScene(entry.rel)));
             }
+            if double && entry.kind == FileKind::Sprites {
+                self.last_click = None;
+                return Some(Send(C::OpenSpritesFile(entry.rel)));
+            }
             if double && entry.kind == FileKind::Script {
                 self.last_click = None;
                 return Some(Send(C::OpenScriptFile(entry.rel)));
@@ -632,10 +639,10 @@ impl ProjectTab {
         match button {
             b if b == self.open => {
                 let rel = selected?;
-                if FileKind::of(std::path::Path::new(&rel)) == Some(FileKind::Script) {
-                    send(C::OpenScriptFile(rel))
-                } else {
-                    send(C::OpenScene(rel))
+                match FileKind::of(std::path::Path::new(&rel)) {
+                    Some(FileKind::Script) => send(C::OpenScriptFile(rel)),
+                    Some(FileKind::Sprites) => send(C::OpenSpritesFile(rel)),
+                    _ => send(C::OpenScene(rel)),
                 }
             }
             b if b == self.place => send(C::PlaceInstance(selected?)),
