@@ -941,7 +941,7 @@ impl PackedScene {
             .iter()
             .filter(|&&k| k != "visible" && k != "z")
             .filter_map(|&k| Some((k, node.get_property(k)?)));
-        let properties: BTreeMap<String, Variant> = match origins.and_then(|o| o.get(&id)) {
+        let mut properties: BTreeMap<String, Variant> = match origins.and_then(|o| o.get(&id)) {
             None => exported.map(|(k, v)| (k.to_string(), v)).collect(),
             Some(o) => {
                 let origin = Some(o);
@@ -969,25 +969,48 @@ impl PackedScene {
                         None => {}
                     }
                 }
-                // Keys the node does not export (unknown or ignored).
+                // Keys the node does not export (unknown or ignored). On a
+                // scripted node they are its script's values, written
+                // from the script below (as edited), so a value taken out
+                // stays out.
+                let scripted = tree.script(id).is_some();
                 for (k, v) in origin.map(|o| &o.written).into_iter().flatten() {
+                    if scripted && k != "visible" && k != "z" {
+                        continue;
+                    }
                     props.entry(k.clone()).or_insert_with(|| v.clone());
                 }
                 props
             }
         };
-        let mut properties = properties;
         let script = tree.script(id);
         for (k, v) in script.iter().flat_map(|s| &s.overrides) {
-            properties.entry(k.clone()).or_insert_with(|| v.clone());
+            properties.insert(k.clone(), v.clone());
+        }
+        // A scene may say `visible` and `z` as properties: they stay
+        // there (as written while unchanged), and the header fields keep
+        // their defaults: one place, as the file had it.
+        let mut visible = node.visible();
+        if let Some(written) = properties.get_mut("visible") {
+            if written.as_bool() != Some(visible) {
+                *written = Variant::Bool(visible);
+            }
+            visible = true;
+        }
+        let mut z = node.z();
+        if let Some(written) = properties.get_mut("z") {
+            if written.as_f64().map(|f| f as f32) != Some(z) {
+                *written = Variant::Float(z.into());
+            }
+            z = 0.0;
         }
         w.write_node(NodeRecord {
             name: name.clone(),
             class: class.to_string(),
             parent: parent.map(str::to_string),
             properties,
-            visible: node.visible(),
-            z: node.z(),
+            visible,
+            z,
             groups: tree.groups_of(id).to_vec(),
             script: script.map(|s| s.path.clone()),
         });

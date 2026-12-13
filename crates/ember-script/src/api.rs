@@ -47,6 +47,23 @@ pub(crate) fn register(vm: &ScriptVm, shared: &Rc<Shared>) -> crate::Result<()> 
     vm.set_global("audio", audio(lua, shared)?)?;
     vm.set_global("time", time(lua, shared)?)?;
     vm.set_global("require", require(lua, shared)?)?;
+    let s = shared.clone();
+    vm.set_global(
+        "print",
+        lua.create_function(move |lua, args: mlua::Variadic<mlua::Value>| {
+            let tostring: mlua::Function = lua.globals().get("tostring")?;
+            let mut parts = Vec::with_capacity(args.len());
+            for v in args {
+                parts.push(tostring.call::<String>(v)?);
+            }
+            let line = parts.join("\t");
+            match &*s.print.borrow() {
+                Some(sink) => sink(&line),
+                None => println!("{line}"),
+            }
+            Ok(())
+        })?,
+    )?;
     Ok(())
 }
 

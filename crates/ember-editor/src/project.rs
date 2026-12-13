@@ -11,7 +11,7 @@
 //! into place, so a failed creation never leaves half a game behind.
 
 use crate::app::EditorApp;
-use crate::{Document, EditorError, default_scene_root};
+use crate::{Document, EditorError};
 use ember_assets::AssetServer;
 use ember_assets::project::{PROJECT_FILE, Project};
 use ember_core::ClassDB;
@@ -344,8 +344,9 @@ pub fn open_project(dir: &Path, classes: Arc<ClassDB>) -> Result<OpenedProject, 
         None => None,
     };
     let scene = dir.join(&project.main_scene);
-    let root = default_scene_root(&scene);
-    let assets = AssetServer::new(&root).map_err(|e| EditorError::Io(e.to_string()))?;
+    // In a project, `instance:` paths are relative to the project folder,
+    // as the player reads them (ADR-067, ADR-072).
+    let assets = AssetServer::new(&dir).map_err(|e| EditorError::Io(e.to_string()))?;
     let doc = Document::open_with(&scene, classes, assets)?;
     let (w, h) = project
         .window

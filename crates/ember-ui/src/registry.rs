@@ -49,6 +49,7 @@ impl ControlRegistry {
             .register::<crate::ProgressBar>()
             .register::<crate::Image>()
             .register::<crate::TextInput>()
+            .register::<crate::TextEdit>()
             .register::<crate::ScrollContainer>()
             .register::<crate::VBox>()
             .register::<crate::HBox>()

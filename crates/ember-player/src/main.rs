@@ -5,7 +5,11 @@
 //! ```text
 //! ember-player <folder>           play the project in <folder>
 //! ember-player --index <folder>   print the folder's file list
+//! ember-player                    play the game/ folder next to it
 //! ```
+//!
+//! The last is an exported game (the editor's Export, v0.3 E7): the
+//! player renamed for the game, its files in `game/` beside it.
 //!
 //! On the web there are no arguments: the page serves the project next
 //! to the player, with `project.files` listing its files (written by
@@ -35,10 +39,22 @@ fn native(args: Vec<String>) {
             }
         },
         [folder] if !folder.starts_with('-') => ember::ProjectRun::new(folder).run(),
+        [] if exported_game().is_some() => {
+            if let Some(game) = exported_game() {
+                ember::ProjectRun::new(game).run();
+            }
+        }
         _ => {
             eprintln!("usage: ember-player <folder>");
             eprintln!("       ember-player --index <folder>");
             std::process::exit(2);
         }
     }
+}
+
+/// The `game/` folder next to the executable, when it holds a game.
+#[cfg(not(target_arch = "wasm32"))]
+fn exported_game() -> Option<std::path::PathBuf> {
+    let dir = std::env::current_exe().ok()?.parent()?.join("game");
+    dir.join("game.eproject").is_file().then_some(dir)
 }

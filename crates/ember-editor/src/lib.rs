@@ -17,13 +17,16 @@
 
 pub mod app;
 pub mod document;
+pub mod export;
+pub mod files;
 pub mod font;
 pub mod play;
 pub mod project;
 pub mod recent;
 pub mod run;
+pub mod settings;
 pub mod value;
 
-pub use document::{Command, Document, EditorError, OutlineRow, Shift};
+pub use document::{Clip, Command, Document, EditorError, OutlineRow, Shift};
 pub use play::{PlaySession, PlayStep};
 pub use run::{EditorConfig, Launch, default_scene_root, launch, list_scenes, run, scene_rel_path};

@@ -6,11 +6,13 @@
 //!   (`Document::shift`, one undoable `Reparent` each).
 //! - **Add Node**: the classes the game registers; a click adds one
 //!   under the selection (or the root), then the Scene tab comes back.
-//! - **Scenes** (the scene picker, ADR-060): every `.escene` under the
-//!   game's scene folder, twice: **Open** switches the editor to it,
-//!   **Place** arms a click in the preview that places it as an
-//!   instance. Nodes inside an instance show greyed in the Scene tab.
+//! - **Project** (E2, ADR-072; it replaces v0.2's Scenes picker): the
+//!   game's folder as a tree, with the selected file's details and
+//!   actions ([`ProjectTab`]). A scene opens (a second click, or Open),
+//!   or is placed as an instance (Place, or dragged onto the preview,
+//!   ADR-060). Nodes inside an instance show greyed in the Scene tab.
 
+use super::project_tab::{ClickResult, ProjectTab};
 use super::style::{self, CHROME_BG, ROW_H, SEPARATOR};
 use super::{
     CommandRequested, EditorCommand, EditorLayout, NodeSelected, TAB_H, add, node_mut, pin_panel,
@@ -21,6 +23,7 @@ use ember_macros::Node;
 use ember_scene::{NodeContext, NodeId, NodeTree};
 use ember_ui::prelude::*;
 use glam::Vec2;
+use std::path::PathBuf;
 
 /// The move buttons' strip at the bottom of the Scene tab.
 const FOOTER_H: f32 = 34.0;
@@ -33,7 +36,7 @@ pub enum DockTab {
     #[default]
     Scene,
     Library,
-    Scenes,
+    Project,
 }
 
 #[derive(Node, Clone, Debug)]
@@ -58,25 +61,21 @@ pub struct Outline {
     pub library_scroll: NodeId,
     pub classes: NodeId,
     pub class_buttons: Vec<(NodeId, &'static str)>,
-    /// The Scenes tab (the scene picker) and its page.
-    pub scenes_tab: NodeId,
-    pub scenes_page: NodeId,
-    pub scenes_scroll: NodeId,
-    /// `(button, scene path)`: open that scene.
-    pub open_buttons: Vec<(NodeId, String)>,
-    /// `(button, scene path)`: place an instance of it.
-    pub place_buttons: Vec<(NodeId, String)>,
+    /// The Project tab's button and page.
+    pub project_tab: NodeId,
+    pub project: ProjectTab,
+    pub ui_root: NodeId,
     pub tab: DockTab,
 }
 
 impl Outline {
-    /// The dock. `scenes` are the picker's paths, relative to the
-    /// game's scene folder.
+    /// The dock. The Project tab lists `files_root` (the project
+    /// folder, else the scene folder).
     pub fn build(
         tree: &mut NodeTree,
         ui_root: NodeId,
         classes: &[(&'static str, Vec<&'static str>)],
-        scenes: &[String],
+        files_root: Option<PathBuf>,
         layout: &EditorLayout,
     ) -> Self {
         let theme = style::theme();
@@ -109,7 +108,7 @@ impl Outline {
         };
         let scene_tab = add(tree, tabs, tab("Scene").with_selected(true));
         let library_tab = add(tree, tabs, tab("Add Node"));
-        let scenes_tab = add(tree, tabs, tab("Scenes"));
+        let project_tab = add(tree, tabs, tab("Project"));
 
         // Scene page.
         let scene_page = add(tree, panel, Panel::transparent());
@@ -194,45 +193,7 @@ impl Outline {
             }
         }
 
-        // Scenes page (the picker).
-        let scenes_page = add(tree, panel, Panel::transparent().hidden());
-        let scenes_scroll = add(tree, scenes_page, ScrollContainer::new());
-        let column = add(
-            tree,
-            scenes_scroll,
-            VBox::new()
-                .with_spacing(0.0)
-                .with_padding(Margins::new(4.0, 8.0, 4.0, 4.0)),
-        );
-        let caption = |tree: &mut NodeTree, text: &str| {
-            add(
-                tree,
-                column,
-                Label::new(text)
-                    .with_size(theme.font_size_small + 1.0)
-                    .with_color(theme.text_dim)
-                    .with_min_size(Vec2::new(0.0, 22.0)),
-            );
-        };
-        let scene_list = |tree: &mut NodeTree, hint: &str| -> Vec<(NodeId, String)> {
-            scenes
-                .iter()
-                .map(|path| {
-                    let b = Button::new(path.as_str())
-                        .flat()
-                        .with_hint(hint)
-                        .with_min_size(Vec2::new(0.0, ROW_H));
-                    (add(tree, column, b), path.clone())
-                })
-                .collect()
-        };
-        if scenes.is_empty() {
-            caption(tree, "No scene folder");
-        }
-        caption(tree, "Open a scene");
-        let open_buttons = scene_list(tree, "open");
-        caption(tree, "Place an instance (then click the preview)");
-        let place_buttons = scene_list(tree, "+");
+        let project = ProjectTab::build(tree, panel, files_root);
 
         let outline = Self {
             name: "Outline".into(),
@@ -249,26 +210,24 @@ impl Outline {
             library_scroll,
             classes: class_column,
             class_buttons,
-            scenes_tab,
-            scenes_page,
-            scenes_scroll,
-            open_buttons,
-            place_buttons,
+            project_tab,
+            project,
+            ui_root,
             tab: DockTab::Scene,
         };
+        let mut outline = outline;
         outline.place(tree, layout);
         outline
     }
 
     /// Fit the dock and its pages to `layout`.
-    pub fn place(&self, tree: &mut NodeTree, layout: &EditorLayout) {
+    pub fn place(&mut self, tree: &mut NodeTree, layout: &EditorLayout) {
         let r = layout.outline();
         pin_panel(tree, self.panel, r, layout.window);
         let page = Vec2::new(r.w, (r.h - TAB_H).max(0.0));
         place::<Panel>(tree, self.scene_page, Vec2::new(0.0, TAB_H), page);
         place::<Panel>(tree, self.library, Vec2::new(0.0, TAB_H), page);
-        place::<Panel>(tree, self.scenes_page, Vec2::new(0.0, TAB_H), page);
-        place::<ScrollContainer>(tree, self.scenes_scroll, Vec2::ZERO, page);
+        self.project.place(tree, TAB_H, page);
         place::<ScrollContainer>(tree, self.library_scroll, Vec2::ZERO, page);
         let list = Vec2::new(page.x, (page.y - FOOTER_H).max(0.0));
         place::<ScrollContainer>(tree, self.scroll, Vec2::ZERO, list);
@@ -285,11 +244,11 @@ impl Outline {
         self.tab = tab;
         set_visible(tree, self.scene_page, tab == DockTab::Scene);
         set_visible(tree, self.library, tab == DockTab::Library);
-        set_visible(tree, self.scenes_page, tab == DockTab::Scenes);
+        set_visible(tree, self.project.page, tab == DockTab::Project);
         for (b, on) in [
             (self.scene_tab, tab == DockTab::Scene),
             (self.library_tab, tab == DockTab::Library),
-            (self.scenes_tab, tab == DockTab::Scenes),
+            (self.project_tab, tab == DockTab::Project),
         ] {
             if let Some(b) = node_mut::<Button>(tree, b) {
                 b.set_selected(on);
@@ -301,22 +260,17 @@ impl Outline {
         self.tab == DockTab::Library
     }
 
-    /// Mark the scene being edited in the picker's Open list, and the
-    /// one armed for placing in its Place list.
-    pub fn mark_scenes(&self, tree: &mut NodeTree, current: Option<&str>, placing: Option<&str>) {
-        for (list, on) in [
-            (&self.open_buttons, current),
-            (&self.place_buttons, placing),
-        ] {
-            for (b, path) in list {
-                if let Some(b) = node_mut::<Button>(tree, *b) {
-                    let sel = on == Some(path.as_str());
-                    if b.selected != sel {
-                        b.set_selected(sel);
-                    }
-                }
-            }
-        }
+    /// Mark the scene being edited and the one armed for placing in
+    /// the Project tab, and its selection.
+    pub fn mark_scenes(
+        &mut self,
+        tree: &mut NodeTree,
+        current: Option<&str>,
+        placing: Option<&str>,
+    ) {
+        self.project.current = current.map(str::to_string);
+        self.project.placing = placing.map(str::to_string);
+        self.project.mark(tree);
     }
 
     /// Replace the rows with one per live node.
@@ -375,18 +329,58 @@ impl Outline {
     }
 }
 
+/// Store `outline` back as the dock node `me`.
+fn store(ctx: &mut NodeContext, me: NodeId, outline: Outline) {
+    if let Some(slot) = node_mut::<Outline>(ctx.tree(), me) {
+        *slot = outline;
+    }
+}
+
 impl ember_scene::Node for Outline {
     fn ready(&mut self, ctx: &mut NodeContext) {
         let me = ctx.current_id();
+        ctx.connect::<TextSubmitted>(me, |ctx, ev| {
+            let me = ctx.current_id();
+            let Some(mut outline) = node_mut::<Outline>(ctx.tree(), me).cloned() else {
+                return;
+            };
+            let command = outline.project.submit(ctx.tree(), ev.input);
+            store(ctx, me, outline);
+            if let Some(command) = command {
+                ctx.emit(CommandRequested {
+                    sender: me,
+                    command,
+                });
+            }
+        });
         ctx.connect::<ButtonClicked>(me, |ctx, ev| {
             let me = ctx.current_id();
             let Some(mut outline) = node_mut::<Outline>(ctx.tree(), me).cloned() else {
                 return;
             };
+            let ui_root = outline.ui_root;
+            match outline.project.click(ctx.tree(), ui_root, ev.button) {
+                Some(ClickResult::Rebuild) => {
+                    outline.project.rebuild(ctx);
+                    outline.project.mark(ctx.tree());
+                    store(ctx, me, outline);
+                    return;
+                }
+                Some(ClickResult::Send(command)) => {
+                    outline.project.mark(ctx.tree());
+                    store(ctx, me, outline);
+                    ctx.emit(CommandRequested {
+                        sender: me,
+                        command,
+                    });
+                    return;
+                }
+                None => store(ctx, me, outline.clone()),
+            }
             let tab = [
                 (outline.scene_tab, DockTab::Scene),
                 (outline.library_tab, DockTab::Library),
-                (outline.scenes_tab, DockTab::Scenes),
+                (outline.project_tab, DockTab::Project),
             ]
             .into_iter()
             .find(|(b, _)| *b == ev.button);
@@ -408,20 +402,6 @@ impl ember_scene::Node for Outline {
                 ctx.emit(CommandRequested {
                     sender: me,
                     command: EditorCommand::Add(class),
-                });
-            } else if let Some((_, path)) =
-                outline.open_buttons.iter().find(|(b, _)| *b == ev.button)
-            {
-                ctx.emit(CommandRequested {
-                    sender: me,
-                    command: EditorCommand::OpenScene(path.clone()),
-                });
-            } else if let Some((_, path)) =
-                outline.place_buttons.iter().find(|(b, _)| *b == ev.button)
-            {
-                ctx.emit(CommandRequested {
-                    sender: me,
-                    command: EditorCommand::PlaceInstance(path.clone()),
                 });
             }
         });

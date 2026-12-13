@@ -7,6 +7,7 @@ use ember_assets::project::{PROJECT_FILE, Project};
 use ember_assets::storage::Storage;
 use ember_core::math::Rect;
 use ember_core::{ClassDB, MainLoop};
+use ember_editor::Launch;
 use ember_editor::app::start::{BrowseFor, PATH_CHARS, StartScreen, build_start_tree, short_path};
 use ember_editor::app::{EditorApp, MenuBar, panel};
 use ember_editor::app::{EditorCommand, start::StartMode};
@@ -15,7 +16,6 @@ use ember_editor::project::{
     window_scale,
 };
 use ember_editor::recent::{MAX_RECENT, RecentGames, ago};
-use ember_editor::{Launch, default_scene_root};
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{NodeId, SceneLoop};
 use ember_servers::{MockAudio, MockRenderer};
@@ -188,10 +188,9 @@ fn a_created_game_opens_on_its_main_scene_with_its_canvas_and_actions() {
         let actions = app.action_map.as_ref().unwrap();
         assert!(actions.get("ui_accept").is_some());
         assert_eq!(actions.get("jump").is_some(), template == "platformer");
-        assert_eq!(
-            app.scene_root,
-            Some(default_scene_root(&path.join("scenes/main.escene")))
-        );
+        // Instance paths are project-relative, as the player reads them.
+        assert_eq!(app.scene_root, Some(path.clone()));
+        assert_eq!(app.scenes, ["scenes/main.escene"]);
         assert_eq!(app.project.as_ref().unwrap().1, format!("Open {template}"));
     }
 }
