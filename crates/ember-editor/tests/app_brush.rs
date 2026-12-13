@@ -1,7 +1,9 @@
 //! ADR-055 in the editor window, headless: with a `TileMap`
 //! selected, the palette shows its tiles, a drag on the preview paints
 //! one stroke (one undo step), right-drag erases, Pick picks, and
-//! Escape turns the brush off before it means quit.
+//! Escape turns the brush off before it means quit. With an autotile
+//! rule on the map's tile set (ADR-079), the Terrain switch paints and
+//! erases terrain: each cell takes the tile its neighbours call for.
 
 mod nodes;
 
@@ -27,6 +29,10 @@ const BOARD: &str = include_str!("fixtures/brush/board.escene");
 const CELL: f32 = 16.0;
 
 fn document() -> Document {
+    document_with(BOARD, TILES)
+}
+
+fn document_with(scene: &str, tiles: &str) -> Document {
     static N: AtomicU32 = AtomicU32::new(0);
     let dir = std::env::temp_dir().join(format!(
         "ember-editor-app-brush-{}-{}",
@@ -34,17 +40,21 @@ fn document() -> Document {
         N.fetch_add(1, Ordering::Relaxed)
     ));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("tiles.etileset"), TILES).unwrap();
+    std::fs::write(dir.join("tiles.etileset"), tiles).unwrap();
     let path = dir.join("board.escene");
-    std::fs::write(&path, BOARD).unwrap();
+    std::fs::write(&path, scene).unwrap();
     let mut classes: ClassDB = nodes::classes();
     classes.register_node::<TileMap>();
     Document::open(path, classes).unwrap()
 }
 
 fn editor() -> Editor {
+    editor_with(document())
+}
+
+fn editor_with(doc: Document) -> Editor {
     let mut e = SceneLoop::new(
-        build_tree(document()),
+        build_tree(doc),
         MockRenderer::new(),
         MockAudio::new(),
         Rect::new(0.0, 0.0, 1100.0, 700.0),
@@ -69,6 +79,11 @@ fn idle(e: &mut Editor) {
 fn app(e: &Editor) -> &EditorApp {
     let root = e.tree.root().unwrap();
     e.tree.get(root).unwrap().as_any().downcast_ref().unwrap()
+}
+
+fn app_mut(e: &mut Editor) -> &mut EditorApp {
+    let root = e.tree.root().unwrap();
+    e.tree.get_as_mut::<EditorApp>(root).unwrap()
 }
 
 fn board(e: &Editor) -> NodeId {
@@ -288,4 +303,143 @@ fn the_hovered_cell_is_outlined() {
             if *rect == Rect::new(2.0 * CELL, CELL, CELL, CELL))
     });
     assert!(outlined);
+}
+
+/// A 6 × 3 empty map whose tile set carries an autotile rule: tile `a`
+/// to `p` is the one for mask 0 to 15 (up 1, right 2, down 4, left 8).
+const GROUND: &str = r#"(
+    format: 1,
+    uid: "uid://terrain_fixture",
+    nodes: [
+        (name: "Player", class: "Player"),
+        (
+            name: "Board",
+            class: "TileMap",
+            parent: ".",
+            properties: {
+                "cell_size": Vec2(16.0, 16.0),
+                "rows": Array([String("      "), String("      "), String("      ")]),
+                "tile_set": String("tiles.etileset"),
+            },
+        ),
+    ],
+)"#;
+
+fn ground_tiles() -> String {
+    let tiles: String = ('a'..='p')
+        .enumerate()
+        .map(|(i, c)| format!("        (symbol: '{c}', name: \"t{i}\"),\n"))
+        .collect();
+    format!(
+        "(\n    autotile: Some((edges: \"abcdefghijklmnop\")),\n    tiles: [\n{tiles}    ],\n)\n"
+    )
+}
+
+fn ground() -> Editor {
+    let mut e = editor_with(document_with(GROUND, &ground_tiles()));
+    select_board(&mut e);
+    e
+}
+
+/// The Terrain switch is visible and marked, or not.
+fn terrain_switch(e: &Editor) -> (bool, bool) {
+    let id = palette(e).terrain;
+    let b = e.tree.get_as::<Button>(id).unwrap();
+    (b.base().visible, b.selected)
+}
+
+#[test]
+fn the_terrain_switch_shows_only_for_a_set_with_an_autotile_rule() {
+    // No rule: no switch, and asking for it says why.
+    let mut e = editor();
+    select_board(&mut e);
+    assert!(!terrain_switch(&e).0);
+    app_mut(&mut e).request(ember_editor::app::EditorCommand::TerrainBrush);
+    idle(&mut e);
+    assert!(!app(&e).terrain_on());
+    assert!(
+        app(&e)
+            .status
+            .starts_with("This tile set has no autotile rule")
+    );
+
+    // A rule: the switch shows, off at first; a click turns it on, and
+    // another turns it off again.
+    let mut e = ground();
+    assert_eq!(terrain_switch(&e), (true, false));
+    let switch = palette(&e).terrain;
+    click_button(&mut e, switch);
+    assert!(app(&e).terrain_on());
+    assert_eq!(app(&e).tool, Tool::Paint);
+    assert_eq!(terrain_switch(&e), (true, true));
+    click_button(&mut e, switch);
+    assert!(!app(&e).terrain_on());
+    assert_eq!(terrain_switch(&e), (true, false));
+}
+
+#[test]
+fn a_terrain_drag_gives_each_cell_the_tile_its_neighbours_call_for() {
+    let mut e = ground();
+    let switch = palette(&e).terrain;
+    click_button(&mut e, switch);
+    // Three cells in a row: right only (mask 2), both sides (10), left
+    // only (8). The drag is one stroke, so one undo step.
+    drag(&mut e, &[cell(1, 1), cell(3, 1)], false);
+    assert_eq!(rows(&e), ["      ", " cki  ", "      "]);
+    assert_eq!(app(&e).doc.undo_stack().len(), 1, "one stroke, one step");
+    // A cell above the middle one: it has a neighbour below (mask 4,
+    // `e`), and the middle gains `up` (1 + 2 + 8 = 11, `l`).
+    drag(&mut e, &[cell(2, 0)], false);
+    assert_eq!(rows(&e), ["  e   ", " cli  ", "      "]);
+    assert_eq!(app(&e).doc.undo_stack().len(), 2);
+
+    // Ctrl+Z takes back the last stroke only.
+    step(
+        &mut e,
+        Input {
+            keys_pressed: vec![Key::Z],
+            keys_down: vec![Key::LeftControl, Key::Z],
+            ..Input::default()
+        },
+    );
+    idle(&mut e);
+    assert_eq!(rows(&e), ["      ", " cki  ", "      "]);
+}
+
+#[test]
+fn erasing_terrain_retiles_the_cells_around_it() {
+    let mut e = ground();
+    let switch = palette(&e).terrain;
+    click_button(&mut e, switch);
+    drag(&mut e, &[cell(1, 1), cell(3, 1)], false);
+    assert_eq!(rows(&e)[1], " cki  ");
+    // The Erase tool keeps the switch: the middle goes, and both
+    // neighbours are alone again (mask 0).
+    press(&mut e, Key::E);
+    assert!(app(&e).terrain_on(), "Erase keeps terrain on");
+    drag(&mut e, &[cell(2, 1)], false);
+    assert_eq!(rows(&e)[1], " a a  ");
+    // Right-drag with Paint erases terrain the same way.
+    press(&mut e, Key::B);
+    drag(&mut e, &[cell(1, 1)], true);
+    assert_eq!(rows(&e)[1], "   a  ");
+}
+
+#[test]
+fn choosing_a_tile_goes_back_to_painting_single_tiles() {
+    let mut e = ground();
+    let switch = palette(&e).terrain;
+    click_button(&mut e, switch);
+    assert!(app(&e).terrain_on());
+    let tile = palette(&e).tiles[4].0; // `e`
+    click_button(&mut e, tile);
+    assert!(!app(&e).terrain_on());
+    assert_eq!(app(&e).tile, Some('e'));
+    drag(&mut e, &[cell(0, 0), cell(1, 0)], false);
+    assert_eq!(rows(&e)[0], "ee    ", "plain tiles, no neighbour logic");
+    // Select and Pick leave terrain too.
+    click_button(&mut e, switch);
+    assert!(app(&e).terrain_on());
+    press(&mut e, Key::I);
+    assert!(!app(&e).terrain_on());
 }

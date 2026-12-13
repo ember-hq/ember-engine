@@ -1,9 +1,10 @@
 //! The tile palette (ADR-055): a strip over the bottom of the preview,
 //! shown while the selection is a `TileMap`. It holds the brush tools
-//! (Select, Paint, Erase, Pick) and one button per tile of the map's
-//! set, each with its colour swatch. Clicks become
-//! `CommandRequested(Tool | Tile)`; the painting itself is done by
-//! `EditorApp` on the preview.
+//! (Select, Paint, Erase, Pick), a Terrain switch when the map's set has
+//! an autotile rule (ADR-079), and one button per tile of the map's set,
+//! each with its colour swatch. Clicks become
+//! `CommandRequested(Tool | Tile | TerrainBrush)`; the painting itself
+//! is done by `EditorApp` on the preview.
 
 use super::style::{self, CHROME_BG, ROW_H, SEPARATOR};
 use super::{
@@ -74,6 +75,9 @@ pub struct Palette {
     pub panel: NodeId,
     /// `(button, tool)`.
     pub tools: Vec<(NodeId, Tool)>,
+    /// Paint and erase terrain with the set's autotile rule (shown only
+    /// when the set has one).
+    pub terrain: NodeId,
     /// The row of tile buttons, rebuilt when the map or its set changes.
     pub list: NodeId,
     /// `(button, symbol)` per tile.
@@ -114,6 +118,13 @@ impl Palette {
                 (add(tree, bar, b), t)
             })
             .collect();
+        let terrain = add(
+            tree,
+            bar,
+            Button::new("Terrain")
+                .flat()
+                .with_min_size(Vec2::new(0.0, ROW_H)),
+        );
         let tiles_row = add(tree, column, HBox::new().with_spacing(2.0));
         add(
             tree,
@@ -133,6 +144,7 @@ impl Palette {
             name: "Palette".into(),
             panel,
             tools,
+            terrain,
             list,
             tiles: Vec::new(),
             entries: Vec::new(),
@@ -153,7 +165,8 @@ impl Palette {
     }
 
     /// Show the palette for `map` (hide it for `None`), with `tool` and
-    /// `tile` marked.
+    /// `tile` marked, and the Terrain switch `terrain` when the map's set
+    /// has an autotile rule.
     pub fn show(
         &mut self,
         ctx: &mut NodeContext,
@@ -161,6 +174,7 @@ impl Palette {
         map: Option<NodeId>,
         tool: Tool,
         tile: Option<char>,
+        terrain: bool,
     ) {
         let tree = ctx.tree();
         set_visible(tree, self.panel, map.is_some());
@@ -204,7 +218,12 @@ impl Palette {
             }
             self.shown = Some((map, symbols));
         }
+        let has_rule = doc.autotile(map).is_some();
         let tree = ctx.tree();
+        if let Some(b) = node_mut::<Button>(tree, self.terrain) {
+            b.base_mut().visible = has_rule;
+            b.set_selected(has_rule && terrain);
+        }
         for &(b, t) in &self.tools {
             if let Some(b) = node_mut::<Button>(tree, b) {
                 b.set_selected(t == tool);
@@ -221,6 +240,9 @@ impl Palette {
     pub fn on_click(&self, button: NodeId) -> Option<EditorCommand> {
         if let Some(&(_, t)) = self.tools.iter().find(|(b, _)| *b == button) {
             return Some(EditorCommand::Tool(t));
+        }
+        if button == self.terrain {
+            return Some(EditorCommand::TerrainBrush);
         }
         self.tiles
             .iter()

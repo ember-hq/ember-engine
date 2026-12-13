@@ -165,6 +165,14 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
   (`make setup-wasi` installs the WASI SDK the web build needs).
 - The player demo's flame walks and jumps (arrows and Space), and its
   coin counts pickups, both scripted.
+- **Autotile** (v0.3 F2, ADR-079). A `TileSet` can carry the
+  4-neighbour rule its terrain uses (`TileSet::autotile`, the
+  `.etileset` field `autotile: Some((edges: "…", variants: […]))`):
+  `edges[mask]` is the tile of a cell whose neighbours up (1), right
+  (2), down (4) and left (8) are terrain, and variants swap a share (per
+  mille) of a tile's cells for a decor tile, chosen by a hash of the
+  position so it never changes. Checked on load. `TileMap::terrain_mask`,
+  `paint_terrain` and `retile`.
 
 ### Editor
 
@@ -269,6 +277,26 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
   file's comments, edits changed fields in place and writes one clip
   per line; an empty clip cannot be saved. The open scene is reopened
   after a save so its sprites show the change.
+- **Tile set editor** (v0.3 F2, ADR-079). An `.etileset` opens from the
+  Project tab in a Tiles tab over the preview: the atlas texture cut
+  into cells (tile size, spacing, margin, pixel-art filter), each
+  labelled with the symbol that draws it, and the tile list. A click on
+  a cell gives the selected tile that cell; symbol, name and collision
+  are edited per tile, and tiles are added and removed. Autotile is a
+  switch: click one of the 16 neighbour cases, then a tile (in the list
+  or on the atlas) to put it there, and give decor variants as
+  `P>Q 12`. An edit that would break the set (a symbol used twice, a
+  tile the rule uses removed) is refused with a note. Undo and redo,
+  Ctrl+S, a guard on unsaved changes. Saving keeps the file's comments
+  and each unchanged tile's line, and reopens the open scene.
+- **Terrain brush** (v0.3 F2, ADR-079). When the selected map's tile set
+  has an autotile rule, the palette has a Terrain switch: painting then
+  lays terrain, and each cell, with its terrain neighbours, takes the
+  tile its neighbours call for; erasing (Erase, or right-drag) empties
+  the cell and re-picks the cells around it. A drag is one undo step.
+  Choosing a tile, Select or Pick goes back to single tiles.
+  `Document::paint_terrain`, `Document::autotile`,
+  `EditorError::NoAutotile`.
 - Collision shapes are outlined in the edit view (grey when disabled)
   and picked by their shape.
 - The editor opens with the built-in node library (ADR-069, N1 session
