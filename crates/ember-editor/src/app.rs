@@ -35,6 +35,7 @@
 //! ([`PlaySession`], ADR-056) drawn in the preview; editing is off until
 //! Stop (F5, Escape, the toolbar, or the game quitting), which drops it.
 
+pub mod atlas;
 pub mod gizmo;
 pub mod inspector;
 pub mod layout;
@@ -49,8 +50,10 @@ pub mod settings_panel;
 pub mod sprite_view;
 pub mod start;
 pub mod style;
+pub mod tile_view;
 pub mod toolbar;
 
+pub use atlas::{AtlasView, CellPicked};
 pub use inspector::{
     Action, ConnectForm, Extras, Inspector, NEW_SCRIPT, Page, PickFor, Row, RowEditor, ScriptView,
 };
@@ -63,7 +66,8 @@ pub use preview::{node_box, node_rect, pick, preview_camera, preview_zoom};
 pub use project_tab::{FileOp, ProjectTab, Prompt};
 pub use script_view::ScriptPanel;
 pub use settings_panel::{Listen, SettingsPage, SettingsPanel};
-pub use sprite_view::{FramePreview, SheetView, SpriteField, SpritePanel, SpriteShow};
+pub use sprite_view::{FramePreview, SpriteField, SpritePanel, SpriteShow};
+pub use tile_view::{AutotileGrid, SlotPicked, TileField, TilePanel, TileShow};
 pub use toolbar::{ChromeText, Toolbar};
 
 use crate::files::{FileKind, ProjectFiles};
@@ -75,11 +79,11 @@ use ember_assets::storage::Storage;
 use ember_core::Variant;
 use ember_core::math::Rect;
 use ember_input::{ActionMap, Input, Key};
-use ember_scene::SpriteFrames;
 use ember_scene::{
     DrawContext, Node, NodeContext, NodeId, NodeName, NodeTree, SceneChange, SceneError,
     SceneLibrary, Servers,
 };
+use ember_scene::{SpriteFrames, TileSet};
 use ember_servers::{LinearPhysics, MockAudio};
 use ember_ui::prelude::*;
 use glam::Vec2;
@@ -165,6 +169,25 @@ pub enum EditorCommand {
     ToggleClipLoop,
     ClearClipFrames,
     PickFrame(u32),
+    /// The tile set editor (F2).
+    ViewTiles,
+    OpenTilesFile(String),
+    CloseTiles,
+    SaveTiles,
+    UndoTiles,
+    RedoTiles,
+    TileEdit(tile_view::TileField, String),
+    ToggleTileFilter,
+    SelectTile(usize),
+    RemoveTile,
+    ToggleCollides,
+    ClearAtlas,
+    ToggleAutotile,
+    SelectSlot(usize),
+    /// A cell of the atlas, numbered row by row.
+    PickCell(usize),
+    /// The brush paints terrain with the map's autotile rule.
+    TerrainBrush,
     /// File > Export (E7).
     Export(crate::export::Target),
     /// F6: play the open scene (F5 / Play play the main scene).
@@ -271,6 +294,41 @@ pub struct Panels {
     pub settings: NodeId,
     pub output: NodeId,
     pub sprites: NodeId,
+    pub tiles: NodeId,
+}
+
+/// A tile set open in the Tiles tab (F2).
+#[derive(Debug, Clone)]
+pub struct TileDraft {
+    pub path: String,
+    /// The file as read or last saved: text and value.
+    pub text: String,
+    pub saved: TileSet,
+    pub set: TileSet,
+    /// The selected tile, and the selected autotile slot.
+    pub tile: Option<usize>,
+    pub slot: Option<usize>,
+    pub undo: Vec<TileState>,
+    pub redo: Vec<TileState>,
+    pub texture: Option<(ember_servers::TextureId, Vec2)>,
+    texture_handle: Option<ember_assets::Handle<ember_assets::Texture>>,
+    pub note: String,
+}
+
+/// One undo step of a tile set: the set and the selection.
+pub type TileState = (TileSet, Option<usize>, Option<usize>);
+
+impl TileDraft {
+    pub fn is_dirty(&self) -> bool {
+        self.set != self.saved
+    }
+
+    /// The atlas grid in cells.
+    pub fn grid(&self) -> (u32, u32) {
+        self.texture.map_or((0, 0), |(_, s)| {
+            crate::tilesets::grid(&self.set, (s.x as u32, s.y as u32))
+        })
+    }
 }
 
 /// A sprite sheet open in the Sprites tab (F1).
@@ -453,6 +511,13 @@ pub struct EditorApp {
     pub sprites: Option<SpriteDraft>,
     pub sprite_view: bool,
     sprite_close_armed: bool,
+    /// The tile set open in the Tiles tab, and whether it is in front
+    /// (F2).
+    pub tiles: Option<TileDraft>,
+    pub tile_view: bool,
+    tile_close_armed: bool,
+    /// The brush paints terrain with the map's autotile rule (F2).
+    pub terrain: bool,
     /// The scene the running Play started from (project-relative), when
     /// not the open one (F5 plays the main scene).
     pub playing_scene: Option<String>,
@@ -498,6 +563,10 @@ impl EditorApp {
             sprites: None,
             sprite_view: false,
             sprite_close_armed: false,
+            tiles: None,
+            tile_view: false,
+            tile_close_armed: false,
+            terrain: false,
             playing_scene: None,
             script_infos: std::collections::HashMap::new(),
             name: "Editor".into(),
@@ -1221,12 +1290,14 @@ impl EditorApp {
             C::ViewSprites => {
                 if self.sprites.is_some() {
                     self.sprite_view = true;
+                    self.tile_view = false;
                 }
             }
             C::OpenSpritesFile(path) => {
                 if let Some(d) = &self.sprites {
                     if d.path == path {
                         self.sprite_view = true;
+                        self.tile_view = false;
                         return;
                     }
                     if d.is_dirty() && !self.sprite_close_armed {
@@ -1265,6 +1336,7 @@ impl EditorApp {
                         });
                         self.load_sprite_texture(ctx.render());
                         self.sprite_view = true;
+                        self.tile_view = false;
                         self.status = format!("Opened {path}");
                     }
                     Err(e) => self.status = format!("Cannot open {path}: {e}"),
@@ -1703,6 +1775,7 @@ impl EditorApp {
         self.script_current = i.min(self.scripts.len().saturating_sub(1));
         self.script_view = true;
         self.sprite_view = false;
+        self.tile_view = false;
         if let (Some(p), Some(s)) = (self.panels, self.scripts.get(self.script_current)) {
             let text = s.text.clone();
             let tree = ctx.tree();
@@ -2445,7 +2518,30 @@ impl EditorApp {
                 EditorCommand::ViewScene => {
                     self.script_view = false;
                     self.sprite_view = false;
+                    self.tile_view = false;
                 }
+                EditorCommand::TerrainBrush => {
+                    self.terrain = true;
+                    if self.tool != Tool::Paint {
+                        self.set_tool(Tool::Paint);
+                    }
+                    self.status = "Painting terrain: edges follow the neighbours".into();
+                }
+                EditorCommand::ViewTiles
+                | EditorCommand::OpenTilesFile(_)
+                | EditorCommand::CloseTiles
+                | EditorCommand::SaveTiles
+                | EditorCommand::UndoTiles
+                | EditorCommand::RedoTiles
+                | EditorCommand::TileEdit(..)
+                | EditorCommand::ToggleTileFilter
+                | EditorCommand::SelectTile(_)
+                | EditorCommand::RemoveTile
+                | EditorCommand::ToggleCollides
+                | EditorCommand::ClearAtlas
+                | EditorCommand::ToggleAutotile
+                | EditorCommand::SelectSlot(_)
+                | EditorCommand::PickCell(_) => self.tile_command(command, ctx),
                 EditorCommand::ViewSprites
                 | EditorCommand::OpenSpritesFile(_)
                 | EditorCommand::CloseSprites
@@ -2526,6 +2622,16 @@ impl EditorApp {
     /// request while asking quits without saving). `false` means quit.
     fn request_close(&mut self, tree: &mut NodeTree, panels: Panels) -> bool {
         self.store_script_text(tree);
+        if !self.tile_close_armed
+            && let Some(d) = self.tiles.as_ref().filter(|d| d.is_dirty())
+        {
+            self.tile_close_armed = true;
+            self.status = format!(
+                "{} has unsaved changes: Ctrl+S in the Tiles tab, or quit again to drop them",
+                d.path
+            );
+            return true;
+        }
         if !self.sprite_close_armed
             && let Some(d) = self.sprites.as_ref().filter(|d| d.is_dirty())
         {
@@ -2595,10 +2701,12 @@ impl EditorApp {
             status: self.status.clone(),
             summary,
             view_info,
-            script_view: self.script_view && !self.sprite_view,
+            script_view: self.script_view && !self.sprite_view && !self.tile_view,
             scripts_open: !self.scripts.is_empty(),
             sprite_view: self.sprite_view,
             sprites_open: self.sprites.is_some(),
+            tile_view: self.tile_view,
+            tiles_open: self.tiles.is_some(),
         }
     }
 
@@ -2684,6 +2792,7 @@ impl EditorApp {
         };
         let shown = self.script_view
             && !self.sprite_view
+            && !self.tile_view
             && self.play.is_none()
             && !self.scripts.is_empty();
         let error = self.script_error.clone();
@@ -2706,6 +2815,25 @@ impl EditorApp {
         });
         with_panel::<SpritePanel>(ctx, p.sprites, |sp, ctx| {
             sp.sync(ctx, sprites_shown, show.as_ref())
+        });
+        let tiles_shown = self.tile_view && self.play.is_none() && self.tiles.is_some();
+        let show = self.tiles.as_ref().map(|d| TileShow {
+            title: if d.is_dirty() {
+                format!("{} •", d.path)
+            } else {
+                d.path.clone()
+            },
+            note: d.note.clone(),
+            set: d.set.clone(),
+            tile: d.tile,
+            slot: d.slot,
+            texture: d.texture,
+            grid: d.grid(),
+            can_undo: !d.undo.is_empty(),
+            can_redo: !d.redo.is_empty(),
+        });
+        with_panel::<TilePanel>(ctx, p.tiles, |tp, ctx| {
+            tp.sync(ctx, tiles_shown, show.as_ref())
         });
         let (open, lines) = (self.show_output, self.output.clone());
         with_panel::<OutputPanel>(ctx, p.output, |o, ctx| o.sync(ctx, open, &lines));
@@ -2837,6 +2965,9 @@ impl EditorApp {
         }
         if let Some(s) = node_mut::<SpritePanel>(tree, panels.sprites).cloned() {
             s.place(tree, &self.layout);
+        }
+        if let Some(t) = node_mut::<TilePanel>(tree, panels.tiles).cloned() {
+            t.place(tree, &self.layout);
         }
     }
 
@@ -3340,13 +3471,16 @@ impl Node for EditorApp {
             focused.is_some_and(|f| tree.get(f).is_some_and(|n| n.as_any().is::<TextEdit>()));
         let typing = modal
             || (self.sprite_view && self.sprites.is_some())
+            || (self.tile_view && self.tiles.is_some())
             || in_code
             || focused.is_some_and(|f| tree.get(f).is_some_and(|n| n.as_any().is::<TextInput>()));
         let spriting = self.sprite_view && self.sprites.is_some() && !modal;
         if spriting && let Some(d) = self.sprites.as_mut() {
             d.time += dt;
         }
-        let scripting = self.script_view && !self.sprite_view && !self.scripts.is_empty();
+        let tiling = self.tile_view && self.tiles.is_some() && !modal;
+        let scripting =
+            self.script_view && !self.sprite_view && !self.tile_view && !self.scripts.is_empty();
         if scripting {
             self.store_script_text(tree);
             self.check_script(tree);
@@ -3355,6 +3489,17 @@ impl Node for EditorApp {
         // The script view's keys: Ctrl+S saves the script, Ctrl+Z / Y
         // undo its typing, Ctrl+F finds.
         let (save, undo, redo) = if modal {
+            (false, false, false)
+        } else if tiling {
+            for (asked, command) in [
+                (save, EditorCommand::SaveTiles),
+                (undo, EditorCommand::UndoTiles),
+                (redo, EditorCommand::RedoTiles),
+            ] {
+                if asked {
+                    self.pending.push(Request::Command(command));
+                }
+            }
             (false, false, false)
         } else if spriting {
             for (asked, command) in [
@@ -3487,7 +3632,7 @@ impl Node for EditorApp {
         if delete && !typing {
             self.delete_selected();
         }
-        if scripting || modal || spriting {
+        if scripting || modal || spriting || tiling {
             // The script or sprite view covers the preview; a dialog
             // takes it.
         } else if self.drag(&input, tree, panels) {
@@ -3519,6 +3664,16 @@ impl Node for EditorApp {
                 )
             ) {
                 self.sprite_close_armed = false;
+            }
+            if !matches!(
+                request,
+                Request::Command(
+                    EditorCommand::Quit
+                        | EditorCommand::CloseTiles
+                        | EditorCommand::OpenTilesFile(_)
+                )
+            ) {
+                self.tile_close_armed = false;
             }
             if !self.apply(request, ctx, panels) {
                 ctx.quit();
@@ -3725,7 +3880,8 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
         tree,
         root,
         UiRoot::new(style::theme())
-            .register::<SheetView>()
+            .register::<AtlasView>()
+            .register::<AutotileGrid>()
             .register::<FramePreview>(),
     );
     let layout = EditorLayout::default();
@@ -3736,10 +3892,11 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
     let inspector = Inspector::build(tree, ui_root, &layout);
     let palette = Palette::build(tree, ui_root, &layout);
     let script = ScriptPanel::build(tree, ui_root, &layout);
+    let sprites = SpritePanel::build(tree, ui_root, &layout);
+    let tiles = TilePanel::build(tree, ui_root, &layout);
+    let output = OutputPanel::build(tree, ui_root, &layout);
     // Popups go last so they draw (and take the pointer) over the panels.
     menu.build_dropdowns(tree, ui_root, &layout);
-    let sprites = SpritePanel::build(tree, ui_root, &layout);
-    let output = OutputPanel::build(tree, ui_root, &layout);
     let settings = SettingsPanel::build(tree, ui_root, &layout);
     toolbar.build_dialog(tree, ui_root, &layout);
     let panels = Panels {
@@ -3753,6 +3910,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
         settings: add(tree, root, settings),
         output: add(tree, root, output),
         sprites: add(tree, root, sprites),
+        tiles: add(tree, root, tiles),
     };
     if let Some(app) = node_mut::<EditorApp>(tree, root) {
         app.panels = Some(panels);

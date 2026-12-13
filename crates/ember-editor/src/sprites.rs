@@ -6,7 +6,7 @@
 //! back; if it does not equal what was asked, the whole sheet is written
 //! fresh under the file's first comment lines.
 
-use crate::settings::{header, set_field, write_list};
+use crate::settings::{entry_lines, header, set_before, write_list};
 use ember_scene::{SpriteClip, SpriteFrames};
 use ember_servers::TextureFilter;
 
@@ -91,25 +91,8 @@ fn clean(f: &SpriteFrames) -> SpriteFrames {
     }
 }
 
-/// `set_field`, adding a missing field before `clips:` (not at the end).
 fn set(text: &str, key: &str, value: &str) -> Option<String> {
-    let has = text
-        .lines()
-        .any(|l| l.trim_start().starts_with(&format!("{key}:")));
-    if has {
-        return set_field(text, key, value, false);
-    }
-    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
-    let at = lines
-        .iter()
-        .position(|l| l.trim_start().starts_with("clips:"))?;
-    let pad = lines[at][..lines[at].len() - lines[at].trim_start().len()].to_string();
-    lines.insert(at, format!("{pad}{key}: {value},"));
-    let mut out = lines.join("\n");
-    if text.ends_with('\n') {
-        out.push('\n');
-    }
-    Some(out)
+    set_before(text, key, value, "clips")
 }
 
 fn edit(original: &str, b: &SpriteFrames, a: &SpriteFrames) -> Option<String> {
@@ -148,10 +131,20 @@ fn edit(original: &str, b: &SpriteFrames, a: &SpriteFrames) -> Option<String> {
         }
     }
     if a.clips != b.clips {
+        // A clip as it was keeps its line as written.
+        let written = entry_lines(original, "clips");
         let entries: Vec<(String, String)> = a
             .clips
             .iter()
-            .map(|c| (c.name.clone(), clip_line(c)))
+            .map(|c| {
+                let same = b.clip(&c.name) == Some(c);
+                let line = written
+                    .get(&c.name)
+                    .filter(|_| same)
+                    .cloned()
+                    .unwrap_or_else(|| clip_line(c));
+                (c.name.clone(), line)
+            })
             .collect();
         text = write_list(&text, "clips", &entries)?;
     }

@@ -9,7 +9,7 @@ use ember_core::MainLoop;
 use ember_core::math::Rect;
 use ember_editor::Document;
 use ember_editor::app::{
-    EditorApp, EditorCommand, SheetView, SpriteField, SpritePanel, build_app_tree, panel,
+    AtlasView, EditorApp, EditorCommand, MenuBar, SpriteField, SpritePanel, build_app_tree, panel,
 };
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{SceneLoop, SpriteFrames};
@@ -188,9 +188,9 @@ fn a_sprite_sheet_is_cut_into_frames_and_clips_are_made_by_clicking() {
     assert_eq!(app(&e).status, "Opened sprites/hero.esprites");
 
     // The sheet shows the selected clip's frames; the preview plays it.
-    let sheet = e.tree.get_as::<SheetView>(p.sheet).unwrap();
-    assert_eq!(sheet.marked, [0, 1]);
-    assert_eq!(sheet.count, 8);
+    let sheet = e.tree.get_as::<AtlasView>(p.sheet).unwrap();
+    assert_eq!(sheet.marks, [(0, "#1".to_string()), (1, "#2".to_string())]);
+    assert_eq!(sheet.cells.len(), 8);
     for _ in 0..20 {
         idle(&mut e);
     }
@@ -199,8 +199,8 @@ fn a_sprite_sheet_is_cut_into_frames_and_clips_are_made_by_clicking() {
     // A new clip, its frames clicked on the sheet.
     enter(&mut e, SpriteField::NewClip, "run");
     assert_eq!(draft(&e).clip, Some(1));
-    let sheet = e.tree.get_as::<SheetView>(p.sheet).unwrap();
-    let (f5, f6) = (sheet.frame_rect(5), sheet.frame_rect(6));
+    let sheet = e.tree.get_as::<AtlasView>(p.sheet).unwrap();
+    let (f5, f6) = (sheet.cell_rect(5), sheet.cell_rect(6));
     click_at(&mut e, centre(f5));
     click_at(&mut e, centre(f6));
     let run = &draft(&e).frames.clips[1];
@@ -296,6 +296,63 @@ fn unsaved_sheets_are_guarded_and_the_tabs_switch() {
     assert_eq!(
         std::fs::read_to_string(dir.join("sprites/hero.esprites")).unwrap(),
         HERO
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn many_clips_scroll_and_menus_open_over_the_sheet() {
+    let (mut e, dir) = editor();
+    // 20 clips, as Afterglow's spark has 17.
+    let clips: String = (0..20)
+        .map(|i| format!("        (name: \"c{i}\", frames: [0], fps: 4.0),\n"))
+        .collect();
+    std::fs::write(
+        dir.join("sprites/many.esprites"),
+        format!("(\n    texture: \"art/hero.png\",\n    frame_size: (16.0, 16.0),\n    columns: 4,\n    clips: [\n{clips}    ],\n)\n"),
+    )
+    .unwrap();
+    command(
+        &mut e,
+        EditorCommand::OpenSpritesFile("sprites/many.esprites".into()),
+    );
+    let p = sprites(&e);
+    assert_eq!(p.clips.len(), 20);
+    let window = 700.0;
+    for id in [p.remove_clip, p.add_clip] {
+        let r = e.tree.get_as::<Button>(id).unwrap().rect();
+        assert!(r.h > 0.0 && r.y + r.h <= window, "{r:?} inside the window");
+    }
+    let last = e.tree.get_as::<Button>(p.clips[19].0).unwrap().rect();
+    let list = e
+        .tree
+        .get_as::<ScrollContainer>(e.tree.parent(p.clip_list).unwrap())
+        .unwrap();
+    assert!(list.max_scroll() > 0.0, "the clip list scrolls");
+    assert!(
+        last.y > list.rect().y + list.rect().h,
+        "the last clip is below the fold"
+    );
+
+    // Run › Output is clickable over the sprite editor.
+    let m = panel::<MenuBar>(&e.tree).unwrap().clone();
+    let run = m.menus.iter().find(|m| m.title == "Run").unwrap().clone();
+    click(&mut e, run.button);
+    let output = *run
+        .items
+        .iter()
+        .map(|(b, _)| b)
+        .find(|&&b| e.tree.get_as::<Button>(b).unwrap().text == "Output")
+        .unwrap();
+    click(&mut e, output);
+    assert!(app(&e).show_output, "the Output item took the click");
+    // ...and drawn over it: later children of the UI root draw on top.
+    let ui_root = app(&e).panels().unwrap().ui_root;
+    let order = e.tree.children(ui_root);
+    let at = |id| order.iter().position(|c| *c == id).unwrap();
+    assert!(
+        at(run.panel) > at(p.panel),
+        "the Run menu draws over the sprite editor"
     );
     let _ = std::fs::remove_dir_all(dir);
 }
