@@ -14,15 +14,63 @@
 //! and input is what the editor passes in, already in canvas units; the
 //! game's action map resolves actions on it as `SceneLoop` does
 //! (ADR-052).
+//!
+//! Scripts run (v0.3 E7): a `LuaHost` reads them from the resource
+//! folder, as `ember-player` does. What they `print`, and the script
+//! errors the tree reports, collect in [`PlaySession::output`] for the
+//! Output panel. The host is not `Send`, and editor nodes must be: it
+//! lives in a thread-local table, keyed by the session, for the
+//! session's life.
 
 use crate::{Document, EditorError};
 use ember_assets::AssetServer;
 use ember_core::ClassDB;
 use ember_core::main_loop::{FIXED_DT, MAX_FRAME_DT};
 use ember_input::{ActionMap, ActionResolver, Input};
+use ember_scene::ScriptHost;
 use ember_scene::{DrawContext, NodeTree, SceneLibrary, Servers, attach_resources};
 use ember_servers::{LinearPhysics, MockAudio, RenderingServer};
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+thread_local! {
+    /// Each running session's script host, by session.
+    static HOSTS: RefCell<HashMap<u64, ember_script::LuaHost>> = RefCell::new(HashMap::new());
+}
+static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
+
+/// Run `f` with session `id`'s script host, if it has one.
+fn with_host<R>(id: Option<u64>, f: impl FnOnce(Option<&dyn ScriptHost>) -> R) -> R {
+    HOSTS.with(|hosts| {
+        let hosts = hosts.borrow();
+        let host = id
+            .and_then(|id| hosts.get(&id))
+            .map(|h| h as &dyn ScriptHost);
+        f(host)
+    })
+}
+
+/// A line of the Output panel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OutputLine {
+    /// A script's `print`.
+    Print(String),
+    /// A script error (the script stops) or a failed scene change.
+    Error(String),
+    /// Something the game should know, that did not stop it.
+    Warning(String),
+}
+
+impl OutputLine {
+    pub fn text(&self) -> &str {
+        match self {
+            Self::Print(t) | Self::Error(t) | Self::Warning(t) => t,
+        }
+    }
+}
 
 /// What one [`PlaySession::frame`] ended with.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +98,19 @@ pub struct PlaySession {
     /// project's, ADR-069): what nodes load their textures, fonts and
     /// sounds through, as in the game.
     resources: Option<AssetServer>,
+    /// This session's key in `HOSTS`, when scripts run.
+    host: Option<u64>,
+    /// Prints and errors not taken yet.
+    output: Arc<Mutex<Vec<OutputLine>>>,
+}
+
+impl Drop for PlaySession {
+    fn drop(&mut self) {
+        if let Some(id) = self.host {
+            // `try_with`: the table may be gone at thread exit.
+            let _ = HOSTS.try_with(|h| h.borrow_mut().remove(&id));
+        }
+    }
 }
 
 impl PlaySession {
@@ -59,6 +120,18 @@ impl PlaySession {
         doc: &Document,
         action_map: Option<&ActionMap>,
         rendering: &mut dyn RenderingServer,
+    ) -> Result<Self, EditorError> {
+        Self::start_with(doc, action_map, rendering, HashMap::new())
+    }
+
+    /// [`start`](Self::start), the scripts in `unsaved` (path → text)
+    /// read from there instead of their files: Play runs what the
+    /// script view holds, saved or not.
+    pub fn start_with(
+        doc: &Document,
+        action_map: Option<&ActionMap>,
+        rendering: &mut dyn RenderingServer,
+        unsaved: HashMap<String, String>,
     ) -> Result<Self, EditorError> {
         let scene = doc.to_scene()?;
         let assets = match doc.assets() {
@@ -82,6 +155,37 @@ impl PlaySession {
         if let Some(r) = &resources {
             attach_resources(&mut tree, root, r);
         }
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let host = resources.as_ref().map(|r| {
+            ember_ui::register_script_signals();
+            let root = r.root().to_path_buf();
+            let sink = output.clone();
+            let made = ember_script::LuaHost::new(move |p| {
+                unsaved
+                    .get(p)
+                    .cloned()
+                    .or_else(|| std::fs::read_to_string(root.join(p)).ok())
+            })
+            .map_err(|e| e.to_string());
+            match made {
+                Ok(host) => {
+                    let host = host.with_classes(doc.class_db()).with_print(move |line| {
+                        if let Ok(mut out) = sink.lock() {
+                            out.push(OutputLine::Print(line.to_string()));
+                        }
+                    });
+                    let id = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
+                    HOSTS.with(|h| h.borrow_mut().insert(id, host));
+                    Some(id)
+                }
+                Err(e) => {
+                    if let Ok(mut out) = output.lock() {
+                        out.push(OutputLine::Warning(format!("scripts cannot run: {e}")));
+                    }
+                    None
+                }
+            }
+        });
         let mut play = Self {
             tree,
             backends: Backends {
@@ -94,14 +198,23 @@ impl PlaySession {
             scene_dir: doc.scene_dir(),
             assets,
             resources,
+            host: host.flatten(),
+            output,
         };
         // Sets found next to the scene, for maps the project's paths
         // missed, before `ready` loads their atlas.
         play.resolve_tile_sets();
-        play.tree
-            .flush(&mut play.backends.servers(rendering, play.resources.as_ref()));
+        with_host(play.host, |scripts| {
+            play.tree.flush(
+                &mut play
+                    .backends
+                    .servers(rendering, play.resources.as_ref(), scripts),
+            )
+        });
         play.resolve_tile_sets();
-        match play.apply_scene_change(rendering, doc.classes()) {
+        let step = play.apply_scene_change(rendering, doc.classes());
+        play.collect_errors();
+        match step {
             PlayStep::Failed(e) => Err(EditorError::Play(e)),
             PlayStep::Quit | PlayStep::Running => Ok(play),
         }
@@ -110,6 +223,27 @@ impl PlaySession {
     /// The play tree (read-only: the editor shows, never edits it).
     pub fn tree(&self) -> &NodeTree {
         &self.tree
+    }
+
+    /// Prints and errors since the last call, oldest first.
+    pub fn take_output(&mut self) -> Vec<OutputLine> {
+        self.collect_errors();
+        self.output
+            .lock()
+            .map(|mut o| std::mem::take(&mut *o))
+            .unwrap_or_default()
+    }
+
+    /// Scripts run in this session.
+    pub fn runs_scripts(&self) -> bool {
+        self.host.is_some()
+    }
+
+    fn collect_errors(&mut self) {
+        let errors = self.tree.take_script_errors();
+        if let Ok(mut out) = self.output.lock() {
+            out.extend(errors.into_iter().map(OutputLine::Error));
+        }
     }
 
     /// The sounds the muted game asked for.
@@ -136,13 +270,19 @@ impl PlaySession {
     ) -> PlayStep {
         let dt = if dt > 0.0 { dt.min(MAX_FRAME_DT) } else { 0.0 };
         self.accumulator += dt;
-        while self.accumulator >= FIXED_DT {
-            let mut servers = self.backends.servers(rendering, self.resources.as_ref());
-            self.tree.physics_process(&mut servers, FIXED_DT);
-            self.accumulator -= FIXED_DT;
-        }
-        let mut servers = self.backends.servers(rendering, self.resources.as_ref());
-        self.tree.process(&mut servers, dt);
+        with_host(self.host, |scripts| {
+            while self.accumulator >= FIXED_DT {
+                let mut servers =
+                    self.backends
+                        .servers(rendering, self.resources.as_ref(), scripts);
+                self.tree.physics_process(&mut servers, FIXED_DT);
+                self.accumulator -= FIXED_DT;
+            }
+            let mut servers = self
+                .backends
+                .servers(rendering, self.resources.as_ref(), scripts);
+            self.tree.process(&mut servers, dt);
+        });
         match self.apply_scene_change(rendering, classes) {
             PlayStep::Running if self.tree.quit_requested() => PlayStep::Quit,
             step => step,
@@ -163,8 +303,13 @@ impl PlaySession {
             return PlayStep::Running;
         }
         let library = SceneLibrary::new(Some(classes), self.assets.as_ref());
-        let mut servers = self.backends.servers(rendering, self.resources.as_ref());
-        match self.tree.apply_scene_change(&mut servers, &library) {
+        let changed = with_host(self.host, |scripts| {
+            let mut servers = self
+                .backends
+                .servers(rendering, self.resources.as_ref(), scripts);
+            self.tree.apply_scene_change(&mut servers, &library)
+        });
+        match changed {
             Some(Err(e)) => PlayStep::Failed(e.to_string()),
             _ => {
                 self.resolve_tile_sets();
@@ -194,6 +339,7 @@ impl Backends {
         &'a mut self,
         rendering: &'a mut dyn RenderingServer,
         assets: Option<&'a AssetServer>,
+        scripts: Option<&'a dyn ScriptHost>,
     ) -> Servers<'a> {
         Servers {
             rendering,
@@ -201,7 +347,7 @@ impl Backends {
             physics: &mut self.physics,
             input: &self.input,
             assets,
-            scripts: None,
+            scripts,
         }
     }
 }

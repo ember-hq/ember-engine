@@ -27,7 +27,7 @@ pub mod bridge;
 mod host;
 mod node;
 
-pub use host::{LuaHost, LuauSource};
+pub use host::{LuaHost, LuauSource, ScriptInfo};
 
 use mlua::{Function, IntoLuaMulti, Lua, LuaOptions, StdLib, Table};
 
@@ -156,6 +156,26 @@ impl Script {
     /// A global the script set at its top level (`export`, `signals`).
     pub fn global<T: mlua::FromLua>(&self, name: &str) -> Option<T> {
         self.env.raw_get::<T>(name).ok()
+    }
+
+    /// The functions the script defines at its top level, sorted: what a
+    /// scene connection may call (`ready`, `on_body_entered`…).
+    pub fn functions(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .env
+            .pairs::<mlua::Value, mlua::Value>()
+            .filter_map(|pair| {
+                let (k, v) = pair.ok()?;
+                match (k, v) {
+                    (mlua::Value::String(k), mlua::Value::Function(_)) => {
+                        Some(k.to_str().ok()?.to_string())
+                    }
+                    _ => None,
+                }
+            })
+            .collect();
+        names.sort();
+        names
     }
 
     /// The function the script defined as `name` (`ready`, `process`, …).

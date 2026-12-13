@@ -41,6 +41,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "ember-render-macroquad",
             "ember-audio-macroquad",
             "ember-macros",
+            // Reads scripts' exports and signals; runs them in Play (v0.3 E4).
+            "ember-script",
         ],
     ),
     (

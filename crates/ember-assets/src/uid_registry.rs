@@ -97,6 +97,18 @@ impl UidRegistry {
         uid
     }
 
+    /// Forget `path` (its file was deleted). Returns its UID.
+    pub fn remove(&mut self, path: &str) -> Option<Uid> {
+        let uid = self.by_path.remove(path)?;
+        self.by_uid.remove(&uid);
+        Some(uid)
+    }
+
+    /// Every registered path, sorted.
+    pub fn paths(&self) -> impl Iterator<Item = &str> {
+        self.by_path.keys().map(String::as_str)
+    }
+
     /// Moves the entry to `new`, keeping its UID.
     pub fn rename(&mut self, old: &str, new: &str) -> Result<(), AssetError> {
         let uid = self

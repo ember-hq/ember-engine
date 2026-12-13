@@ -77,6 +77,9 @@ pub(crate) struct Frame {
     pub ctx: *mut NodeContext<'static>,
 }
 
+/// Where a host's `print` writes (`LuaHost::with_print`).
+pub(crate) type PrintSink = Box<dyn Fn(&str)>;
+
 /// One loaded file.
 pub(crate) struct Loaded {
     pub script: Script,
@@ -111,6 +114,8 @@ pub(crate) struct Shared {
     pub methods: RefCell<Option<Table>>,
     /// Live instances, by id.
     pub instances: RefCell<HashMap<u64, Instance>>,
+    /// Where `print` writes; stdout when `None`.
+    pub print: RefCell<Option<PrintSink>>,
 }
 
 impl Shared {
@@ -205,6 +210,14 @@ fn read_signals(script: &Script) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
+/// What [`LuaHost::describe`] reads from a script.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ScriptInfo {
+    pub exports: BTreeMap<String, Variant>,
+    pub signals: Vec<String>,
+    pub functions: Vec<String>,
+}
+
 /// Runs scripts for a tree (ADR-068): give it to the loop with
 /// `SceneLoop::with_scripts(Box::new(host))`.
 pub struct LuaHost {
@@ -229,6 +242,7 @@ impl LuaHost {
             requiring: RefCell::new(Vec::new()),
             methods: RefCell::new(None),
             instances: RefCell::new(HashMap::new()),
+            print: RefCell::new(None),
         });
         crate::api::register(&shared.vm.borrow(), &shared)?;
         let methods = crate::node::methods(&shared)?;
@@ -260,11 +274,32 @@ impl LuaHost {
         Self::new(move |path| map.get(path).cloned())
     }
 
+    /// Builder: send what scripts `print` to `sink` (one call per
+    /// `print`, its arguments joined by tabs) instead of stdout. The
+    /// editor's Output panel reads them (v0.3 E7).
+    pub fn with_print(self, sink: impl Fn(&str) + 'static) -> Self {
+        *self.shared.print.borrow_mut() = Some(Box::new(sink));
+        self
+    }
+
     /// Builder: the classes `tree.spawn` builds scenes with (the loop's
     /// `ClassDB`). Without them, `tree.spawn` is an error.
     pub fn with_classes(self, classes: Arc<ClassDB>) -> Self {
         *self.shared.classes.borrow_mut() = Some(classes);
         self
+    }
+
+    /// What the script at `path` declares, without running it on a
+    /// node: its exports with their defaults, the signals it may emit,
+    /// and its top-level functions (the editor's inspector and Signals
+    /// tab, v0.3 E4).
+    pub fn describe(&self, path: &str) -> Result<ScriptInfo, String> {
+        let loaded = self.shared.file(path)?;
+        Ok(ScriptInfo {
+            exports: loaded.exports.clone(),
+            signals: loaded.signals.clone(),
+            functions: loaded.script.functions(),
+        })
     }
 
     /// Live instances (one per scripted node that ran).
@@ -432,5 +467,21 @@ impl ScriptHost for LuaHost {
 
     fn free(&self, instance: u64) {
         self.shared.instances.borrow_mut().remove(&instance);
+    }
+}
+
+#[cfg(test)]
+mod print_tests {
+    use super::*;
+
+    #[test]
+    fn print_goes_to_the_sink() {
+        let lines = Rc::new(RefCell::new(Vec::<String>::new()));
+        let l = lines.clone();
+        let host = LuaHost::from_sources([("scripts/a.luau", "print('hi', 2, nil)\nexport = {}")])
+            .unwrap()
+            .with_print(move |s| l.borrow_mut().push(s.to_string()));
+        host.describe("scripts/a.luau").unwrap();
+        assert_eq!(*lines.borrow(), ["hi\t2\tnil"]);
     }
 }
