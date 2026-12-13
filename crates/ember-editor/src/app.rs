@@ -2568,6 +2568,15 @@ impl EditorApp {
         self.tool != Tool::Select && self.brush_map().is_some()
     }
 
+    /// The brush paints terrain: the Terrain switch is on and the
+    /// selected map's tile set has an autotile rule (ADR-079).
+    pub fn terrain_on(&self) -> bool {
+        self.terrain
+            && self
+                .brush_map()
+                .is_some_and(|m| self.doc.autotile(m).is_some())
+    }
+
     /// Keep `tile` one of the selected map's tiles (its first by default).
     fn keep_tile(&mut self) {
         let Some(set) = self
@@ -2586,6 +2595,9 @@ impl EditorApp {
         self.doc.end_stroke();
         self.tool = tool;
         self.last_cell = None;
+        if matches!(tool, Tool::Select | Tool::Pick) {
+            self.terrain = false;
+        }
         self.status = match tool {
             Tool::Select => "Click a node to inspect it".into(),
             Tool::Paint => "Drag to paint, right-drag to erase".into(),
@@ -2948,11 +2960,24 @@ impl EditorApp {
                     self.tile_view = false;
                 }
                 EditorCommand::TerrainBrush => {
-                    self.terrain = true;
-                    if self.tool != Tool::Paint {
-                        self.set_tool(Tool::Paint);
+                    let has_rule = self
+                        .brush_map()
+                        .is_some_and(|m| self.doc.autotile(m).is_some());
+                    if !has_rule {
+                        self.status =
+                            "This tile set has no autotile rule: turn it on in the Tiles tab"
+                                .into();
+                    } else if self.terrain_on() {
+                        // Again: back to painting single tiles.
+                        self.terrain = false;
+                        self.status = "Painting single tiles".into();
+                    } else {
+                        if !matches!(self.tool, Tool::Paint | Tool::Erase) {
+                            self.set_tool(Tool::Paint);
+                        }
+                        self.terrain = true;
+                        self.status = "Painting terrain: edges follow the neighbours".into();
                     }
-                    self.status = "Painting terrain: edges follow the neighbours".into();
                 }
                 EditorCommand::ViewTiles
                 | EditorCommand::OpenTilesFile(_)
@@ -3005,6 +3030,7 @@ impl EditorApp {
                 | EditorCommand::FindInScript(_) => self.script_command(command, ctx),
                 EditorCommand::Tile(symbol) => {
                     self.tile = Some(symbol);
+                    self.terrain = false;
                     if self.tool != Tool::Paint {
                         self.set_tool(Tool::Paint);
                     }
@@ -3206,8 +3232,9 @@ impl EditorApp {
         });
         let (map, tool, tile) = (self.brush_map(), self.tool, self.tile);
         let map = map.filter(|_| !self.script_view);
+        let terrain = self.terrain_on();
         with_panel::<Palette>(ctx, p.palette, |pal, ctx| {
-            pal.show(ctx, doc, map, tool, tile)
+            pal.show(ctx, doc, map, tool, tile, terrain)
         });
         let tabs = script_view::Tabs {
             files: self
@@ -3335,6 +3362,20 @@ impl EditorApp {
             }
             return;
         }
+        let from = self.last_cell.unwrap_or(cell);
+        if self.terrain_on() {
+            // Terrain: the cell and its neighbours take the tile their
+            // neighbours call for; erasing empties the cell the same way.
+            let on = matches!((self.tool, left), (Tool::Paint, true));
+            for (col, row) in cell_line(from, cell) {
+                if let Err(e) = self.doc.paint_terrain(map, col, row, on) {
+                    self.status = e.to_string();
+                    break;
+                }
+            }
+            self.last_cell = Some(cell);
+            return;
+        }
         let symbol = match (self.tool, left) {
             (Tool::Paint, true) => match self.tile {
                 Some(t) => Some(t),
@@ -3345,7 +3386,6 @@ impl EditorApp {
             },
             _ => None,
         };
-        let from = self.last_cell.unwrap_or(cell);
         for (col, row) in cell_line(from, cell) {
             if let Err(e) = self.doc.paint_cell(map, col, row, symbol) {
                 self.status = e.to_string();

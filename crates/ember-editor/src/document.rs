@@ -45,6 +45,8 @@ pub enum EditorError {
     NotATileMap,
     /// A symbol the map's `TileSet` does not list (or a blank one).
     UnknownTile(char),
+    /// Terrain painting on a map whose tile set has no autotile rule.
+    NoAutotile,
     /// Play could not start or had to stop (a scene change failed).
     Play(String),
     /// The node is inside an instance: its nested scene owns it
@@ -71,6 +73,7 @@ impl fmt::Display for EditorError {
             Self::CannotMove(why) => write!(f, "cannot move: {why}"),
             Self::NotATileMap => write!(f, "not a TileMap"),
             Self::UnknownTile(c) => write!(f, "the tile set has no tile `{c}`"),
+            Self::NoAutotile => write!(f, "the tile set has no autotile rule"),
             Self::Play(why) => write!(f, "play stopped: {why}"),
             Self::Locked => write!(f, "that node belongs to an instance (locked)"),
             Self::NoAssets => write!(f, "no scene folder to place instances from"),
@@ -1588,6 +1591,42 @@ impl Document {
             .tree
             .get_as_mut::<TileMap>(map)
             .is_some_and(|m| m.set_cell(col, row, symbol));
+        Ok(changed)
+    }
+
+    /// The autotile rule of `map`'s tile set, if it has one.
+    pub fn autotile(&self, map: NodeId) -> Option<ember_scene::Autotile> {
+        self.tile_map(map)?.tile_set()?.autotile.clone()
+    }
+
+    /// Paint terrain at `(col, row)` of `map` with its tile set's
+    /// autotile rule (ADR-079), as part of the open stroke: `on` makes
+    /// the cell terrain, otherwise empties it, and the cell and its
+    /// terrain neighbours take the tile their neighbours call for.
+    /// `Ok(false)` when nothing changed. Errors with `NoAutotile` when
+    /// the set has no rule.
+    pub fn paint_terrain(
+        &mut self,
+        map: NodeId,
+        col: usize,
+        row: usize,
+        on: bool,
+    ) -> Result<bool, EditorError> {
+        self.live(map)?;
+        self.unlocked(map)?;
+        let tiles = self.tile_map(map).ok_or(EditorError::NotATileMap)?;
+        let rule = self.autotile(map).ok_or(EditorError::NoAutotile)?;
+        let before = tiles.get_property_rows();
+        if self.stroke.as_ref().is_some_and(|s| s.map != map) {
+            self.end_stroke();
+        }
+        let changed = self
+            .tree
+            .get_as_mut::<TileMap>(map)
+            .is_some_and(|m| !m.paint_terrain(&rule, col, row, on).is_empty());
+        if changed && self.stroke.is_none() {
+            self.stroke = Some(Stroke { map, before });
+        }
         Ok(changed)
     }
 
