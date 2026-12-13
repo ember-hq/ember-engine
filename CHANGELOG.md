@@ -283,6 +283,14 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
   rotated parent is picked and outlined where it is drawn, and a placed
   instance gets a `position` in the root's space. `Node2D` can be added.
 
+- The tile palette takes its strip from the preview instead of
+  covering the scene: while it shows, the preview ends where the
+  palette starts and the camera refits the scene above it
+  (`EditorLayout::palette`, `with_palette`, `palette_strip`). Picking,
+  the brush and Play read the same rect, so the palette needs no click
+  guard of its own. The script and Output panels follow the preview's
+  height.
+
 ### Games
 
 - **Afterglow** (AG1, the vertical slice of v0.3's proof game): an
