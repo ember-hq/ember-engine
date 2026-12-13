@@ -41,6 +41,7 @@ pub mod menu;
 pub mod outline;
 pub mod palette;
 pub mod preview;
+pub mod start;
 pub mod style;
 pub mod toolbar;
 
@@ -54,13 +55,18 @@ pub use toolbar::{ChromeText, Toolbar};
 
 use crate::{Document, PlaySession, PlayStep, Shift, list_scenes, scene_rel_path};
 use ember_assets::AssetServer;
+use ember_assets::storage::Storage;
 use ember_core::Variant;
 use ember_core::math::Rect;
 use ember_input::{ActionMap, Input, Key};
-use ember_scene::{DrawContext, Node, NodeContext, NodeId, NodeName, NodeTree, Servers};
+use ember_scene::{
+    DrawContext, Node, NodeContext, NodeId, NodeName, NodeTree, SceneChange, SceneError,
+    SceneLibrary, Servers,
+};
 use ember_servers::{LinearPhysics, MockAudio};
 use ember_ui::prelude::*;
 use glam::Vec2;
+use start::{StartMode, StartScreen};
 use std::path::PathBuf;
 
 /// The window the editor opens with; it can be resized from there.
@@ -139,6 +145,10 @@ pub enum EditorCommand {
     OpenScene(String),
     /// The next click in the preview places this scene as an instance.
     PlaceInstance(String),
+    /// Close the game (asking first with unsaved changes) and show the
+    /// start screen as this mode asks: File › New Game…, Open Game…,
+    /// Close Game (ADR-071).
+    Leave(StartMode),
 }
 
 /// A map and one of its cells `(col, row)`.
@@ -207,6 +217,14 @@ pub struct EditorApp {
     pub placing: Option<String>,
     /// The scene to open once the unsaved-changes dialog is answered.
     pending_open: Option<PathBuf>,
+    /// The start screen to go back to once that dialog is answered.
+    pending_leave: Option<StartMode>,
+    /// The project folder and the game's name, when opened as a project
+    /// (ADR-071).
+    pub project: Option<(PathBuf, String)>,
+    /// Where the start screen keeps its recent list; the editor's config
+    /// folder when `None`.
+    pub storage: Option<Storage>,
 }
 
 impl EditorApp {
@@ -218,6 +236,9 @@ impl EditorApp {
             scenes,
             placing: None,
             pending_open: None,
+            pending_leave: None,
+            project: None,
+            storage: None,
             name: "Editor".into(),
             doc,
             selected: None,
@@ -245,6 +266,60 @@ impl EditorApp {
     pub fn with_action_map(mut self, map: Option<ActionMap>) -> Self {
         self.action_map = map;
         self
+    }
+
+    /// Opened as the project in `dir`, named `name`.
+    pub fn with_project(mut self, dir: PathBuf, name: String) -> Self {
+        self.project = Some((dir, name));
+        self
+    }
+
+    /// Keep the recent list in `store` (tests use a temp folder).
+    pub fn with_storage(mut self, store: Storage) -> Self {
+        self.storage = Some(store);
+        self
+    }
+
+    /// Close the game and show the start screen in `mode`, or ask first
+    /// with unsaved changes.
+    fn request_leave(&mut self, mode: StartMode, ctx: &mut NodeContext, panels: Panels) {
+        if self.play.is_some() {
+            self.stop("Stopped");
+        }
+        if !self.doc.is_dirty() {
+            self.leave(mode, ctx);
+            return;
+        }
+        self.quit_armed = false;
+        self.pending_open = None;
+        self.pending_leave = Some(mode);
+        let tree = ctx.tree();
+        if let Some(t) = node_mut::<Toolbar>(tree, panels.toolbar).cloned() {
+            t.set_dialog_leave(tree, &self.file_name());
+            t.show_dialog(tree, true);
+        }
+        self.status = "Unsaved changes: save them before closing the game?".into();
+    }
+
+    /// Replace the editor with the start screen (a scene change: the
+    /// editor's nodes, and its document, are dropped).
+    fn leave(&mut self, mode: StartMode, ctx: &mut NodeContext) {
+        let store = self
+            .storage
+            .clone()
+            .unwrap_or_else(crate::recent::editor_storage);
+        let status = match &self.project {
+            Some((_, name)) => format!("Closed {name}"),
+            None => String::new(),
+        };
+        let screen = StartScreen::new(self.doc.shared_classes(), store)
+            .with_mode(mode)
+            .with_status(status);
+        ctx.change_scene(SceneChange::build(
+            move |tree: &mut NodeTree, _: &SceneLibrary| -> Result<NodeId, SceneError> {
+                Ok(start::build_start_into(tree, screen))
+            },
+        ));
     }
 
     pub fn is_playing(&self) -> bool {
@@ -647,6 +722,12 @@ impl EditorApp {
                     if let Some(t) = toolbar(tree) {
                         t.show_dialog(tree, false);
                     }
+                    if let Some(mode) = self.pending_leave.take() {
+                        if self.save() {
+                            self.leave(mode, ctx);
+                        }
+                        return true;
+                    }
                     if let Some(next) = self.pending_open.take() {
                         if self.save() {
                             self.open_scene(next, ctx);
@@ -656,6 +737,14 @@ impl EditorApp {
                     return !self.save();
                 }
                 EditorCommand::QuitWithoutSaving => {
+                    if let Some(mode) = self.pending_leave.take() {
+                        let tree = ctx.tree();
+                        if let Some(t) = toolbar(tree) {
+                            t.show_dialog(tree, false);
+                        }
+                        self.leave(mode, ctx);
+                        return true;
+                    }
                     let Some(next) = self.pending_open.take() else {
                         return false;
                     };
@@ -671,6 +760,7 @@ impl EditorApp {
                 }
                 EditorCommand::OpenScene(rel) => self.request_open(&rel, ctx, panels),
                 EditorCommand::PlaceInstance(rel) => self.arm_placing(&rel),
+                EditorCommand::Leave(mode) => self.request_leave(mode, ctx, panels),
                 EditorCommand::Tool(tool) => self.set_tool(tool),
                 // Handled in `process`, which has the renderer.
                 EditorCommand::TogglePlay | EditorCommand::ViewScene | EditorCommand::ViewGame => {}
@@ -684,6 +774,7 @@ impl EditorApp {
                 EditorCommand::CancelQuit => {
                     self.quit_armed = false;
                     self.pending_open = None;
+                    self.pending_leave = None;
                     let tree = ctx.tree();
                     if let Some(t) = toolbar(tree) {
                         t.show_dialog(tree, false);
@@ -723,6 +814,7 @@ impl EditorApp {
         }
         self.quit_armed = true;
         self.pending_open = None;
+        self.pending_leave = None;
         if let Some(t) = node_mut::<Toolbar>(tree, panels.toolbar).cloned() {
             t.set_dialog_file(tree, &self.file_name());
             t.show_dialog(tree, true);
@@ -1065,8 +1157,16 @@ impl Node for EditorApp {
             self.set_tool(Tool::Select);
         }
         if ctrl && pressed(Key::O) {
+            let command = if shift {
+                EditorCommand::Leave(StartMode::OpenGame)
+            } else {
+                EditorCommand::ShowScenes
+            };
+            self.pending.push(Request::Command(command));
+        }
+        if ctrl && shift && pressed(Key::N) {
             self.pending
-                .push(Request::Command(EditorCommand::ShowScenes));
+                .push(Request::Command(EditorCommand::Leave(StartMode::NewGame)));
         }
         let plain = !typing && !ctrl;
         if self.brush_map().is_some() && plain {
@@ -1286,33 +1386,41 @@ pub fn build_tree(doc: Document) -> NodeTree {
 /// Like [`build_tree`], for an `EditorApp` already configured
 /// (for example [`EditorApp::with_viewport`]).
 pub fn build_app_tree(app: EditorApp) -> NodeTree {
+    let mut tree = NodeTree::new();
+    let root = attach_editor(&mut tree, app);
+    tree.set_root(root);
+    tree
+}
+
+/// Build the editor for `app` as a floating subtree of `tree` (the
+/// start screen opens a game with a scene change); returns its root.
+pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
     let classes = app.doc.addable_groups();
     let scenes = app.scenes.clone();
-    let mut tree = NodeTree::with_root(app);
-    let root = tree.root().expect("root");
-    let ui_root = add(&mut tree, root, UiRoot::new(style::theme()));
+    let root = tree.insert(app);
+    let ui_root = add(tree, root, UiRoot::new(style::theme()));
     let layout = EditorLayout::default();
-    let mut menu = MenuBar::build(&mut tree, ui_root, &layout);
-    let mut toolbar = Toolbar::build(&mut tree, ui_root);
-    toolbar.place(&mut tree, &layout);
-    let outline = Outline::build(&mut tree, ui_root, &classes, &scenes, &layout);
-    let inspector = Inspector::build(&mut tree, ui_root, &layout);
-    let palette = Palette::build(&mut tree, ui_root, &layout);
+    let mut menu = MenuBar::build(tree, ui_root, &layout);
+    let mut toolbar = Toolbar::build(tree, ui_root);
+    toolbar.place(tree, &layout);
+    let outline = Outline::build(tree, ui_root, &classes, &scenes, &layout);
+    let inspector = Inspector::build(tree, ui_root, &layout);
+    let palette = Palette::build(tree, ui_root, &layout);
     // Popups go last so they draw (and take the pointer) over the panels.
-    menu.build_dropdowns(&mut tree, ui_root, &layout);
-    toolbar.build_dialog(&mut tree, ui_root, &layout);
+    menu.build_dropdowns(tree, ui_root, &layout);
+    toolbar.build_dialog(tree, ui_root, &layout);
     let panels = Panels {
         ui_root,
-        menu: add(&mut tree, root, menu),
-        toolbar: add(&mut tree, root, toolbar),
-        outline: add(&mut tree, root, outline),
-        inspector: add(&mut tree, root, inspector),
-        palette: add(&mut tree, root, palette),
+        menu: add(tree, root, menu),
+        toolbar: add(tree, root, toolbar),
+        outline: add(tree, root, outline),
+        inspector: add(tree, root, inspector),
+        palette: add(tree, root, palette),
     };
-    if let Some(app) = node_mut::<EditorApp>(&mut tree, root) {
+    if let Some(app) = node_mut::<EditorApp>(tree, root) {
         app.panels = Some(panels);
     }
-    tree
+    root
 }
 
 /// `input` as the play tree sees it: pointer positions mapped from the

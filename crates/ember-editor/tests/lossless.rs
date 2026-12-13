@@ -51,6 +51,14 @@ const COVERED: &[(&str, &str)] = &[
         "crates/ember-editor/tests/fixtures/scripts/scripted.escene",
         "crates/ember-editor/tests/lossless.rs",
     ),
+    (
+        "crates/ember-editor/templates/empty/scenes/main.escene",
+        "crates/ember-editor/tests/start.rs",
+    ),
+    (
+        "crates/ember-editor/templates/platformer/scenes/main.escene",
+        "crates/ember-editor/tests/start.rs",
+    ),
 ];
 
 fn scenes_under(dir: &Path, root: &Path, out: &mut Vec<String>) {

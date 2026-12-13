@@ -9,6 +9,7 @@
 //! (`ControlBase::blocks_pointer`), so that click doesn't also reach a
 //! panel or the preview.
 
+use super::start::StartMode;
 use super::style::{self, MENU_BG, POPUP_BG, ROW_H, SEPARATOR};
 use super::{
     CommandRequested, EditorCommand, EditorLayout, MENU_H, Tool, add, is_shown, node_mut,
@@ -37,9 +38,21 @@ fn menus() -> Vec<(&'static str, Vec<Entry>)> {
         (
             "File",
             vec![
+                Item(
+                    "New Game…",
+                    style::shift_command_key("N"),
+                    C::Leave(StartMode::NewGame),
+                ),
+                Item(
+                    "Open Game…",
+                    style::shift_command_key("O"),
+                    C::Leave(StartMode::OpenGame),
+                ),
+                Separator,
                 Item("Open Scene…", style::command_key("O"), C::ShowScenes),
                 Item("Save", style::command_key("S"), C::Save),
                 Separator,
+                Item("Close Game", key(""), C::Leave(StartMode::Home)),
                 Item("Quit", key("Esc"), C::Quit),
             ],
         ),

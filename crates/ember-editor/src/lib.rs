@@ -9,6 +9,9 @@
 //!   node tree run by `SceneLoop`).
 //! - [`play`]: Play / Stop, the scene run in a tree of its own
 //!   (ADR-056).
+//! - [`project`], [`recent`]: new games from templates, opening a
+//!   project folder, the recent list; the start screen shows them
+//!   ([`app::start`], ADR-071).
 //! - [`run`](mod@run): the library entry point; a game passes its own
 //!   classes (ADR-039).
 
@@ -16,9 +19,11 @@ pub mod app;
 pub mod document;
 pub mod font;
 pub mod play;
+pub mod project;
+pub mod recent;
 pub mod run;
 pub mod value;
 
 pub use document::{Command, Document, EditorError, OutlineRow, Shift};
 pub use play::{PlaySession, PlayStep};
-pub use run::{EditorConfig, default_scene_root, list_scenes, run, scene_rel_path};
+pub use run::{EditorConfig, Launch, default_scene_root, launch, list_scenes, run, scene_rel_path};
