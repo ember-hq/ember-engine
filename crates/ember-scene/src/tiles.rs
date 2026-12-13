@@ -63,6 +63,66 @@ impl Tile {
     }
 }
 
+/// Which tile a terrain cell takes from its neighbours (ADR-079): the
+/// 4-neighbour rule. A map cell is *terrain* when its symbol is one of
+/// `edges` or a variant. Its *mask* says which of its four neighbours
+/// are terrain too: up 1, right 2, down 4, left 8 (cells past the map
+/// are not). `edges[mask]` is its tile, unless a variant of that tile
+/// takes the cell.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Autotile {
+    /// One symbol per mask, 0 to 15.
+    pub edges: [char; 16],
+    /// `(base, variant, per_mille)`: on about `per_mille` of 1000 cells
+    /// that would take `base`, `variant` instead (fills, cracks, moss).
+    /// A cell's choice comes from a hash of its position, so it is the
+    /// same every time; variants of one base share the 1000 in order.
+    pub variants: Vec<(char, char, u32)>,
+}
+
+impl Autotile {
+    /// `edges` from a 16-character string.
+    pub fn new(edges: &str) -> Option<Self> {
+        let chars: Vec<char> = edges.chars().collect();
+        Some(Self {
+            edges: chars.try_into().ok()?,
+            variants: Vec::new(),
+        })
+    }
+
+    pub fn with_variant(mut self, base: char, variant: char, per_mille: u32) -> Self {
+        self.variants.push((base, variant, per_mille));
+        self
+    }
+
+    /// `symbol` is one of the terrain's tiles.
+    pub fn contains(&self, symbol: char) -> bool {
+        self.edges.contains(&symbol) || self.variants.iter().any(|v| v.1 == symbol)
+    }
+
+    /// A cell's stable number in `0..1000`.
+    pub fn hash(col: usize, row: usize) -> u32 {
+        (((col as u64).wrapping_mul(73_856_093) ^ (row as u64).wrapping_mul(19_349_663)) % 1000)
+            as u32
+    }
+
+    /// The tile for a terrain cell at `(col, row)` with `mask`.
+    pub fn pick(&self, mask: u8, col: usize, row: usize) -> char {
+        let base = self.edges[(mask & 15) as usize];
+        let h = Self::hash(col, row);
+        let mut upto = 0;
+        for &(b, variant, share) in &self.variants {
+            if b == base {
+                upto += share;
+                if h < upto {
+                    return variant;
+                }
+            }
+        }
+        base
+    }
+}
+
 /// The tiles a map can use, and the atlas they draw from.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct TileSet {
@@ -76,6 +136,8 @@ pub struct TileSet {
     pub tiles: Vec<Tile>,
     /// How the atlas is sampled when scaled; `Nearest` for pixel art.
     pub filter: TextureFilter,
+    /// How painted terrain picks its tiles (ADR-079), if it does.
+    pub autotile: Option<Autotile>,
     /// The loaded atlas: set by [`Self::load_texture`] or
     /// [`Self::with_texture_id`]. Never saved.
     pub texture_id: Option<TextureId>,
@@ -115,6 +177,13 @@ fn is_yes(b: &bool) -> bool {
 }
 
 #[derive(Serialize, Deserialize)]
+struct AutotileWire {
+    edges: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    variants: Vec<(char, char, u32)>,
+}
+
+#[derive(Serialize, Deserialize)]
 struct TileSetWire {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     texture: String,
@@ -126,6 +195,8 @@ struct TileSetWire {
     spacing: f32,
     #[serde(default, skip_serializing_if = "is_zero")]
     margin: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    autotile: Option<AutotileWire>,
     tiles: Vec<TileWire>,
 }
 
@@ -183,6 +254,39 @@ impl TileSet {
                 )));
             }
         }
+        if let Some(a) = &self.autotile {
+            let known = |s: char| self.tile(s).is_some();
+            if let Some(s) = a.edges.iter().find(|s| !known(**s)) {
+                return Err(SceneError::Parse(format!(
+                    "autotile edge `{s}` is not a tile"
+                )));
+            }
+            for &(base, variant, share) in &a.variants {
+                if !a.edges.contains(&base) {
+                    return Err(SceneError::Parse(format!(
+                        "autotile variant `{variant}`: `{base}` is not an edge"
+                    )));
+                }
+                if !known(variant) {
+                    return Err(SceneError::Parse(format!(
+                        "autotile variant `{variant}` is not a tile"
+                    )));
+                }
+                if share == 0 || share > 1000 {
+                    return Err(SceneError::Parse(format!(
+                        "autotile variant `{variant}`: {share} is not 1 to 1000 per mille"
+                    )));
+                }
+            }
+            for base in a.edges {
+                let sum: u32 = a.variants.iter().filter(|v| v.0 == base).map(|v| v.2).sum();
+                if sum > 1000 {
+                    return Err(SceneError::Parse(format!(
+                        "autotile variants of `{base}` take {sum} of 1000 cells"
+                    )));
+                }
+            }
+        }
         Ok(())
     }
 
@@ -196,6 +300,18 @@ impl TileSet {
             tile_size: Vec2::new(w.tile_size.0, w.tile_size.1),
             spacing: w.spacing,
             margin: w.margin,
+            autotile: match w.autotile {
+                Some(a) => Some(Autotile {
+                    variants: a.variants,
+                    ..Autotile::new(&a.edges).ok_or_else(|| {
+                        SceneError::Parse(format!(
+                            "autotile edges {:?}: 16 symbols, one per mask",
+                            a.edges
+                        ))
+                    })?
+                }),
+                None => None,
+            },
             tiles: w
                 .tiles
                 .into_iter()
@@ -220,6 +336,10 @@ impl TileSet {
             tile_size: (self.tile_size.x, self.tile_size.y),
             spacing: self.spacing,
             margin: self.margin,
+            autotile: self.autotile.as_ref().map(|a| AutotileWire {
+                edges: a.edges.iter().collect(),
+                variants: a.variants.clone(),
+            }),
             tiles: self
                 .tiles
                 .iter()
@@ -393,6 +513,84 @@ impl TileMap {
             }
             None => false,
         }
+    }
+
+    /// The 4-neighbour mask of `(col, row)` under `rule`: up 1, right
+    /// 2, down 4, left 8 for each neighbour that is terrain.
+    pub fn terrain_mask(&self, rule: &Autotile, col: usize, row: usize) -> u8 {
+        let is = |c: Option<usize>, r: Option<usize>| match (c, r) {
+            (Some(c), Some(r)) => self.cell(c, r).is_some_and(|s| rule.contains(s)),
+            _ => false,
+        };
+        (is(Some(col), row.checked_sub(1)) as u8)
+            | (is(Some(col + 1), Some(row)) as u8) << 1
+            | (is(Some(col), Some(row + 1)) as u8) << 2
+            | (is(col.checked_sub(1), Some(row)) as u8) << 3
+    }
+
+    /// Paint terrain with `rule` (ADR-079): `on` makes `(col, row)`
+    /// terrain, otherwise empties it; then it and its four neighbours
+    /// that are terrain take the tile their neighbours call for. Cells
+    /// that are not terrain are never changed. Returns the cells that
+    /// changed.
+    pub fn paint_terrain(
+        &mut self,
+        rule: &Autotile,
+        col: usize,
+        row: usize,
+        on: bool,
+    ) -> Vec<(usize, usize)> {
+        let mut changed = Vec::new();
+        if self.index(col, row).is_none() {
+            return changed;
+        }
+        let was = self.cell(col, row);
+        let now = if on { rule.edges[0] } else { EMPTY };
+        if was != Some(now) && !(on && was.is_some_and(|s| rule.contains(s))) {
+            self.set_cell(col, row, Some(now));
+            changed.push((col, row));
+        }
+        let around = [
+            Some((col, row)),
+            row.checked_sub(1).map(|r| (col, r)),
+            Some((col + 1, row)),
+            Some((col, row + 1)),
+            col.checked_sub(1).map(|c| (c, row)),
+        ];
+        for (c, r) in around.into_iter().flatten() {
+            let Some(s) = self.cell(c, r) else { continue };
+            if !rule.contains(s) {
+                continue;
+            }
+            let pick = rule.pick(self.terrain_mask(rule, c, r), c, r);
+            if pick != s {
+                self.set_cell(c, r, Some(pick));
+                if !changed.contains(&(c, r)) {
+                    changed.push((c, r));
+                }
+            }
+        }
+        changed
+    }
+
+    /// Re-pick every terrain cell under `rule` (after the rule changed).
+    pub fn retile(&mut self, rule: &Autotile) -> usize {
+        let mut n = 0;
+        for row in 0..self.height {
+            for col in 0..self.width {
+                let Some(s) = self.cell(col, row) else {
+                    continue;
+                };
+                if rule.contains(s) {
+                    let pick = rule.pick(self.terrain_mask(rule, col, row), col, row);
+                    if pick != s {
+                        self.set_cell(col, row, Some(pick));
+                        n += 1;
+                    }
+                }
+            }
+        }
+        n
     }
 
     /// Set every cell to `symbol`.
