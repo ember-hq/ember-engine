@@ -168,6 +168,22 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
 
 ### Editor
 
+- **Start screen and New Game** (v0.3 E1, ADR-071). `ember-editor` with
+  no argument opens a start screen: New Game…, Open Game… and up to ten
+  recent games, kept in the editor's config folder (`$EMBER_EDITOR_HOME`
+  overrides it). Given a game folder or `game.eproject`, it opens that
+  game's main scene, with its canvas size and action map. A `.escene`
+  still opens as before.
+- The New Game form takes a name, a slug, a location (with an in-editor
+  folder browser), a template (**Empty** or **Platformer**,
+  `crates/ember-editor/templates/`), a resolution and a Pixel / Smooth
+  filter. It writes the game into a hidden folder, renames it into
+  place, then opens it.
+- File menu: New Game… (Cmd/Ctrl+Shift+N), Open Game…
+  (Cmd/Ctrl+Shift+O) and Close Game return to the start screen, asking
+  first when there are unsaved changes.
+- New API: `ember_editor::{project, recent, Launch, launch}`,
+  `app::start::StartScreen`, `app::attach_editor`.
 - Collision shapes are outlined in the edit view (grey when disabled)
   and picked by their shape.
 - The editor opens with the built-in node library (ADR-069, N1 session
