@@ -1654,11 +1654,6 @@ impl Document {
     pub fn classes(&self) -> &ClassDB {
         &self.classes
     }
-
-    /// The classes, shared (a script host's `tree.spawn` needs them).
-    pub fn class_db(&self) -> Arc<ClassDB> {
-        self.classes.clone()
-    }
 }
 
 /// The folder holding `game.eproject` at or above `scene`'s folder: the
