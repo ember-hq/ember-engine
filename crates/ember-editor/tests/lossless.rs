@@ -226,3 +226,50 @@ fn the_fixture_connection_is_wired_in_the_document() {
     p.on_hit(&Hit);
     assert_eq!(p.hits, 1);
 }
+
+/// A scene written by a script (Afterglow's `make_courses.py`) says
+/// `visible` and `z` as properties and ends with a line break: it saves
+/// back as it was, and an edit lands in the property, not in a second
+/// header field (E2, ADR-072).
+#[test]
+fn visible_and_z_written_as_properties_stay_properties() {
+    let text = r#"(
+    format: 1,
+    uid: "uid://props",
+    nodes: [
+        (
+            name: "Ghost",
+            class: "Sprite",
+            properties: {
+                "visible": Bool(false),
+                "z": Float(-10.0),
+            },
+        ),
+    ],
+)
+"#;
+    let path = scratch("props-visible").with_file_name("ghost.escene");
+    std::fs::write(&path, text).unwrap();
+    let mut doc = Document::open(&path, ember_scene::builtin_classes()).unwrap();
+    doc.save().unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+
+    let root = doc.root();
+    doc.set_property(root, "visible", &ember_core::Variant::Bool(true))
+        .unwrap();
+    doc.set_property(root, "z", &ember_core::Variant::Float(2.0))
+        .unwrap();
+    doc.save().unwrap();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("\"visible\": Bool(true)"), "{saved}");
+    assert!(saved.contains("\"z\": Float(2.0)"), "{saved}");
+    assert!(
+        !saved.contains("visible: ") && !saved.contains(" z: "),
+        "{saved}"
+    );
+    assert!(saved.ends_with(")\n"));
+    let again = Document::open(&path, ember_scene::builtin_classes()).unwrap();
+    let node = again.tree().get(again.root()).unwrap();
+    assert!(node.visible());
+    assert_eq!(node.z(), 2.0);
+}

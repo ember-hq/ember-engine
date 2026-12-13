@@ -35,26 +35,40 @@
 //! ([`PlaySession`], ADR-056) drawn in the preview; editing is off until
 //! Stop (F5, Escape, the toolbar, or the game quitting), which drops it.
 
+pub mod gizmo;
 pub mod inspector;
 pub mod layout;
 pub mod menu;
 pub mod outline;
+pub mod output;
 pub mod palette;
 pub mod preview;
+pub mod project_tab;
+pub mod script_view;
+pub mod settings_panel;
 pub mod start;
 pub mod style;
 pub mod toolbar;
 
-pub use inspector::{Inspector, Row, RowEditor};
+pub use inspector::{
+    Action, ConnectForm, Extras, Inspector, NEW_SCRIPT, Page, PickFor, Row, RowEditor, ScriptView,
+};
 pub use layout::{EditorLayout, MENU_H, STATUS_H, TAB_H, TOOLBAR_H, TOP_H};
 pub use menu::{Menu, MenuBar, MenuState};
 pub use outline::{DockTab, Outline};
+pub use output::{OUTPUT_H, OutputPanel, output_rect};
 pub use palette::{PALETTE_H, Palette, Tool, palette_rect};
 pub use preview::{node_box, node_rect, pick, preview_camera, preview_zoom};
+pub use project_tab::{FileOp, ProjectTab, Prompt};
+pub use script_view::ScriptPanel;
+pub use settings_panel::{Listen, SettingsPage, SettingsPanel};
 pub use toolbar::{ChromeText, Toolbar};
 
+use crate::files::{FileKind, ProjectFiles};
+use crate::play::OutputLine;
 use crate::{Document, PlaySession, PlayStep, Shift, list_scenes, scene_rel_path};
 use ember_assets::AssetServer;
+use ember_assets::project::Project;
 use ember_assets::storage::Storage;
 use ember_core::Variant;
 use ember_core::math::Rect;
@@ -67,7 +81,7 @@ use ember_servers::{LinearPhysics, MockAudio};
 use ember_ui::prelude::*;
 use glam::Vec2;
 use start::{StartMode, StartScreen};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The window the editor opens with; it can be resized from there.
 pub const WINDOW_W: f32 = 1100.0;
@@ -132,6 +146,32 @@ pub enum EditorCommand {
     ViewScene,
     /// The viewport's Game tab: play.
     ViewGame,
+    /// The script view, in front of the preview (E5).
+    ViewScript,
+    /// File > Export (E7).
+    Export(crate::export::Target),
+    /// F6: play the open scene (F5 / Play play the main scene).
+    PlayCurrent,
+    ToggleOutput,
+    ClearOutput,
+    /// Project Settings (E6).
+    OpenSettings,
+    CloseSettings,
+    SaveSettings,
+    ToggleResizable,
+    ListenAction(usize, settings_panel::Listen),
+    ClearAction(usize),
+    RemoveAction(usize),
+    AddAction(String),
+    /// Open a project-relative `.luau` in the script view.
+    OpenScriptFile(String),
+    ScriptTab(usize),
+    CloseScript(usize),
+    SaveScript,
+    ReloadScript,
+    /// Open the shown script in the system's editor for `.luau`.
+    ExternalScript,
+    FindInScript(String),
     /// Pick a brush tool (ADR-055).
     Tool(Tool),
     /// Make `symbol` the tile the brush paints.
@@ -145,6 +185,41 @@ pub enum EditorCommand {
     OpenScene(String),
     /// The next click in the preview places this scene as an instance.
     PlaceInstance(String),
+    /// A Project-tab operation on the game's files (ADR-072).
+    File(FileOp),
+    /// Edit › Copy, Paste, Duplicate; Tools › Move, Rotate, Scale, Show
+    /// Grid (E3).
+    Copy,
+    Paste,
+    Duplicate,
+    Mode(gizmo::Mode),
+    ToggleGrid,
+    /// The inspector's E4 requests on the selection: reset an instance
+    /// override; open the picker; set a file property; attach (`Some`)
+    /// or detach a script; make a new script and attach it; open the
+    /// script; set (`Some` text) or drop a script export; add or remove
+    /// a group; start, make or remove a connection.
+    ResetOverride(&'static str),
+    Pick(inspector::PickFor),
+    SetResource(&'static str, String),
+    SetScript(Option<String>),
+    NewScriptForSelection,
+    OpenScript,
+    SetExport {
+        key: String,
+        text: Option<String>,
+    },
+    Group {
+        name: String,
+        add: bool,
+    },
+    StartConnect(String),
+    Connect {
+        signal: String,
+        to: NodeId,
+        method: String,
+    },
+    Disconnect(usize),
     /// Close the game (asking first with unsaved changes) and show the
     /// start screen as this mode asks: File › New Game…, Open Game…,
     /// Close Game (ADR-071).
@@ -175,6 +250,46 @@ pub struct Panels {
     pub outline: NodeId,
     pub inspector: NodeId,
     pub palette: NodeId,
+    pub script: NodeId,
+    pub settings: NodeId,
+    pub output: NodeId,
+}
+
+/// Project Settings while open (E6): the values as edited, the files
+/// as read.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SettingsDraft {
+    /// `game.eproject` as read, text and value.
+    pub text: String,
+    pub original: Project,
+    pub project: Project,
+    /// The action map as read (`None`: the game has none) and as edited.
+    pub actions_text: Option<String>,
+    pub original_actions: Option<ActionMap>,
+    pub actions: Option<ActionMap>,
+    /// The action row waiting for a press.
+    pub listening: Option<(usize, Listen)>,
+    /// Under the pages: what went wrong, or what to do.
+    pub note: String,
+}
+
+/// A Luau file open in the script view (E5).
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenScript {
+    /// Project-relative path.
+    pub path: String,
+    /// The text as edited.
+    pub text: String,
+    /// The text as on disk.
+    pub saved: String,
+    /// The file's change time when read or written.
+    pub stamp: Option<std::time::SystemTime>,
+}
+
+impl OpenScript {
+    pub fn is_dirty(&self) -> bool {
+        self.text != self.saved
+    }
 }
 
 pub struct EditorApp {
@@ -225,6 +340,52 @@ pub struct EditorApp {
     /// Where the start screen keeps its recent list; the editor's config
     /// folder when `None`.
     pub storage: Option<Storage>,
+    /// The Project tab lists the files again on the next sync.
+    files_stale: bool,
+    /// A scene or image row being dragged towards the preview.
+    pub dragging: Option<(String, FileKind)>,
+    /// What a drag on the selection does (E3): W, E, R.
+    pub mode: gizmo::Mode,
+    /// The rest of a multi-selection (Shift-click), after `selected`.
+    pub also: Vec<NodeId>,
+    /// A drag of the selection or one of its handles.
+    pub gizmo_drag: Option<gizmo::Drag>,
+    /// Snap step and grid size, in scene pixels (Shift snaps; G shows).
+    pub grid: f32,
+    pub show_grid: bool,
+    /// Ctrl+C's nodes, for Ctrl+V.
+    pub clipboard: Vec<crate::Clip>,
+    /// What each script declares, by path, with the file's change time
+    /// when read (E4).
+    /// Files open in the script view, and the one shown.
+    pub scripts: Vec<OpenScript>,
+    pub script_current: usize,
+    /// The script view is in front of the preview.
+    pub script_view: bool,
+    /// The shown script's first compile error, and the text it was
+    /// found in.
+    pub script_error: String,
+    script_checked: Option<(String, String)>,
+    /// Seconds to the next look for scripts changed outside.
+    script_poll: f32,
+    /// Quitting was asked with an unsaved script: the next asks quits.
+    script_quit_armed: bool,
+    /// Project Settings, while open.
+    pub settings: Option<SettingsDraft>,
+    /// What the game printed and its errors, since the last Play (E7).
+    pub output: Vec<OutputLine>,
+    /// The Output panel shows.
+    pub show_output: bool,
+    /// The scene the running Play started from (project-relative), when
+    /// not the open one (F5 plays the main scene).
+    pub playing_scene: Option<String>,
+    script_infos: std::collections::HashMap<
+        String,
+        (
+            Option<std::time::SystemTime>,
+            Result<ember_script::ScriptInfo, String>,
+        ),
+    >,
 }
 
 impl EditorApp {
@@ -239,6 +400,26 @@ impl EditorApp {
             pending_leave: None,
             project: None,
             storage: None,
+            files_stale: true,
+            dragging: None,
+            mode: gizmo::Mode::Move,
+            also: Vec::new(),
+            gizmo_drag: None,
+            grid: 16.0,
+            show_grid: false,
+            clipboard: Vec::new(),
+            scripts: Vec::new(),
+            script_current: 0,
+            script_view: false,
+            script_error: String::new(),
+            script_checked: None,
+            script_poll: 1.0,
+            script_quit_armed: false,
+            settings: None,
+            output: Vec::new(),
+            show_output: false,
+            playing_scene: None,
+            script_infos: std::collections::HashMap::new(),
             name: "Editor".into(),
             doc,
             selected: None,
@@ -334,6 +515,18 @@ impl EditorApp {
     /// Start Play: build the play tree from the document (an open brush
     /// stroke is recorded first). On error, stay in edit mode and say why.
     pub fn play(&mut self, rendering: &mut dyn ember_servers::RenderingServer) {
+        self.play_scene(rendering, false);
+    }
+
+    /// Start Play on the game's main scene (F5, the Play button) or, with
+    /// `current` or outside a project, on the open scene (F6). Scripts
+    /// run with the script view's text, saved or not; the Output panel
+    /// is cleared.
+    pub fn play_scene(
+        &mut self,
+        rendering: &mut dyn ember_servers::RenderingServer,
+        current: bool,
+    ) {
         if self.play.is_some() {
             return;
         }
@@ -342,21 +535,124 @@ impl EditorApp {
         self.hover = None;
         self.quit_armed = false;
         self.placing = None;
-        match PlaySession::start(&self.doc, self.action_map.as_ref(), rendering) {
-            Ok(play) => {
-                self.play = Some(play);
-                self.status = "Playing — F5 or Escape to stop".into();
+        self.output.clear();
+        let unsaved: std::collections::HashMap<String, String> = self
+            .scripts
+            .iter()
+            .filter(|s| s.is_dirty())
+            .map(|s| (s.path.clone(), s.text.clone()))
+            .collect();
+        let main = if current { None } else { self.main_scene() };
+        let started = match &main {
+            Some(rel) => {
+                let (dir, _) = self.project.clone().expect("a main scene has a project");
+                AssetServer::new(&dir)
+                    .map_err(|e| crate::EditorError::Io(e.to_string()))
+                    .and_then(|assets| {
+                        Document::open_with(dir.join(rel), self.doc.class_db(), assets)
+                    })
+                    .and_then(|doc| {
+                        PlaySession::start_with(&doc, self.action_map.as_ref(), rendering, unsaved)
+                    })
             }
-            Err(e) => self.status = format!("Cannot play: {e}"),
+            None => {
+                PlaySession::start_with(&self.doc, self.action_map.as_ref(), rendering, unsaved)
+            }
+        };
+        match started {
+            Ok(mut play) => {
+                self.output.extend(play.take_output());
+                if self
+                    .output
+                    .iter()
+                    .any(|l| matches!(l, OutputLine::Error(_)))
+                {
+                    self.show_output = true;
+                }
+                self.play = Some(play);
+                self.status = match &main {
+                    Some(rel) => format!("Playing the game from {rel} — F5 or Escape to stop"),
+                    None => "Playing this scene — F6 or Escape to stop".into(),
+                };
+                self.playing_scene = main;
+            }
+            Err(e) => {
+                self.output
+                    .push(OutputLine::Error(format!("Cannot play: {e}")));
+                self.show_output = true;
+                self.status = format!("Cannot play: {e}");
+            }
         }
         self.inspector_stale = true;
     }
 
+    /// Export the game for `target` (File > Export), saving the scene
+    /// and scripts first; the Output panel says where it went.
+    pub fn export(&mut self, target: crate::export::Target) {
+        let Some((dir, _)) = self.project.clone() else {
+            self.status = "Export needs a game (File > Open Game…)".into();
+            return;
+        };
+        if self.doc.is_dirty() && !self.save() {
+            return;
+        }
+        let dirty: Vec<usize> = (0..self.scripts.len())
+            .filter(|&i| self.scripts[i].is_dirty())
+            .collect();
+        for i in dirty {
+            let s = &mut self.scripts[i];
+            if std::fs::write(dir.join(&s.path), &s.text).is_ok() {
+                s.saved = s.text.clone();
+            }
+        }
+        let Some(players) = crate::export::player_dir() else {
+            self.status = "Cannot find the players next to the editor".into();
+            return;
+        };
+        let label = target.label();
+        match crate::export::export(&dir, target, &players) {
+            Ok(done) => {
+                self.status = format!(
+                    "Exported for {label}: {} ({} files)",
+                    done.dir.display(),
+                    done.files
+                );
+                self.output.push(OutputLine::Print(format!(
+                    "Exported for {label} to {}: {}",
+                    done.dir.display(),
+                    done.run
+                )));
+                self.files_stale = true;
+            }
+            Err(e) => {
+                self.status = format!("Cannot export for {label}: {e}");
+                self.output.push(OutputLine::Error(self.status.clone()));
+                self.show_output = true;
+            }
+        }
+    }
+
+    /// The game's main scene (project-relative), when it is not the open
+    /// one: F5 plays it.
+    pub fn main_scene(&self) -> Option<String> {
+        let (dir, _) = self.project.as_ref()?;
+        let text = std::fs::read_to_string(dir.join(ember_assets::project::PROJECT_FILE)).ok()?;
+        let main = Project::from_ron(&text).ok()?.main_scene;
+        let open = self
+            .doc
+            .path()
+            .and_then(|p| p.strip_prefix(dir).ok().map(|r| r.to_path_buf()));
+        let open = open.map(|p| p.to_string_lossy().replace('\\', "/"));
+        (open.as_deref() != Some(main.as_str()) && dir.join(&main).is_file()).then_some(main)
+    }
+
     /// Stop Play: drop the play tree; the document is as it was.
     pub fn stop(&mut self, why: &str) {
-        if self.play.take().is_some() {
+        if let Some(mut play) = self.play.take() {
+            self.output.extend(play.take_output());
             self.status = why.to_string();
             self.inspector_stale = true;
+            self.playing_scene = None;
         }
     }
 
@@ -372,7 +668,21 @@ impl EditorApp {
             return;
         };
         play.set_input(canvas_input(input, self.viewport, &self.layout));
-        match play.frame(dt, rendering, self.doc.classes()) {
+        let step = play.frame(dt, rendering, self.doc.classes());
+        let lines = play.take_output();
+        if lines.iter().any(|l| matches!(l, OutputLine::Error(_))) {
+            self.show_output = true;
+        }
+        self.output.extend(lines);
+        if self.output.len() > output::OUTPUT_KEEP {
+            let extra = self.output.len() - output::OUTPUT_KEEP;
+            self.output.drain(..extra);
+        }
+        if let PlayStep::Failed(e) = &step {
+            self.output.push(OutputLine::Error(e.clone()));
+            self.show_output = true;
+        }
+        match step {
             PlayStep::Running => {}
             PlayStep::Quit => self.stop("The game quit: stopped"),
             PlayStep::Failed(e) => self.stop(&format!("Play stopped: {e}")),
@@ -390,6 +700,7 @@ impl EditorApp {
     }
 
     pub fn select(&mut self, id: Option<NodeId>) {
+        self.also.clear();
         if self.selected != id {
             self.doc.end_stroke();
             self.selected = id;
@@ -398,6 +709,933 @@ impl EditorApp {
             self.last_cell = None;
             self.keep_tile();
         }
+    }
+
+    /// Every selected node, the primary one first.
+    pub fn selection(&self) -> Vec<NodeId> {
+        self.selected
+            .into_iter()
+            .chain(self.also.iter().copied())
+            .filter(|&id| self.doc.is_live(id))
+            .collect()
+    }
+
+    /// Shift-click: add `id` to the selection, or take it out.
+    pub fn toggle_selected(&mut self, id: NodeId) {
+        if self.selected.is_none() {
+            self.select(Some(id));
+        } else if self.selected == Some(id) {
+            let next = (!self.also.is_empty()).then(|| self.also.remove(0));
+            let rest = std::mem::take(&mut self.also);
+            self.select(next);
+            self.also = rest;
+        } else if let Some(i) = self.also.iter().position(|&a| a == id) {
+            self.also.remove(i);
+        } else {
+            self.also.push(id);
+        }
+        self.inspector_stale = true;
+        let n = self.selection().len();
+        self.status = if n > 1 {
+            format!("{n} nodes selected: drag to move them together")
+        } else {
+            "Edit a value, then press Enter".into()
+        };
+    }
+
+    /// Choose what dragging the selection does.
+    pub fn set_mode(&mut self, mode: gizmo::Mode) {
+        self.mode = mode;
+        self.status = format!("{}: drag the selection or its handles", mode.label());
+    }
+
+    /// What a script declares (exports, signals, functions), read once
+    /// per change of its file.
+    pub fn script_info(&mut self, path: &str) -> Result<ember_script::ScriptInfo, String> {
+        let root = self
+            .files_root()
+            .ok_or_else(|| "no project folder".to_string())?;
+        let file = root.join(path);
+        let stamp = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
+        if let Some((at, info)) = self.script_infos.get(path)
+            && *at == stamp
+        {
+            return info.clone();
+        }
+        let info = ember_script::LuaHost::new(move |p| std::fs::read_to_string(root.join(p)).ok())
+            .map(|h| h.with_print(|_| {}))
+            .map_err(|e| e.to_string())
+            .and_then(|host| host.describe(path));
+        self.script_infos
+            .insert(path.to_string(), (stamp, info.clone()));
+        info
+    }
+
+    /// A node's path in the scene, as connections write it.
+    pub fn node_path(&self, id: NodeId) -> String {
+        let tree = self.doc.tree();
+        let root = self.doc.root();
+        let mut names = Vec::new();
+        let mut at = id;
+        while at != root {
+            let Some(n) = tree.get(at) else { break };
+            names.push(n.name().to_string());
+            match tree.parent(at) {
+                Some(p) => at = p,
+                None => break,
+            }
+        }
+        if names.is_empty() {
+            ".".into()
+        } else {
+            names.reverse();
+            names.join("/")
+        }
+    }
+
+    /// The signals `id` can emit: its class's own, then its script's.
+    pub fn signals_of(&mut self, id: NodeId) -> Vec<String> {
+        let class = self.doc.class_of(id).unwrap_or("");
+        let mut out: Vec<String> = BUILTIN_SIGNALS
+            .iter()
+            .filter(|(c, _)| *c == class)
+            .flat_map(|(_, s)| s.iter().map(|s| s.to_string()))
+            .collect();
+        if let Some(path) = self.doc.script_of(id).map(|s| s.path.clone())
+            && let Ok(info) = self.script_info(&path)
+        {
+            out.extend(info.signals);
+        }
+        out
+    }
+
+    /// What the inspector shows for the selection beyond its
+    /// properties (E4).
+    fn extras(&mut self) -> inspector::Extras {
+        let Some(id) = self.selected.filter(|&id| self.doc.is_live(id)) else {
+            return inspector::Extras::default();
+        };
+        let overridden = self.doc.overrides(id).into_iter().map(|(k, _)| k).collect();
+        let script = self.doc.script_of(id).cloned().map(|s| {
+            let info = self.script_info(&s.path);
+            let mut exports: Vec<(String, Variant, bool)> = Vec::new();
+            let error = match &info {
+                Ok(info) => {
+                    for (k, default) in &info.exports {
+                        let set = s.overrides.get(k);
+                        exports.push((k.clone(), set.unwrap_or(default).clone(), set.is_some()));
+                    }
+                    None
+                }
+                Err(e) => Some(e.lines().next().unwrap_or("").chars().take(60).collect()),
+            };
+            for (k, v) in &s.overrides {
+                if !exports.iter().any(|(e, _, _)| e == k) {
+                    exports.push((k.clone(), v.clone(), true));
+                }
+            }
+            inspector::ScriptView {
+                path: s.path.clone(),
+                exports,
+                error,
+            }
+        });
+        let mut signals: Vec<(String, Vec<(usize, String)>)> = self
+            .signals_of(id)
+            .into_iter()
+            .map(|s| (s, Vec::new()))
+            .collect();
+        let mut incoming = Vec::new();
+        let connections = self.doc.connections().to_vec();
+        for (i, c) in connections.iter().enumerate() {
+            if c.from == id {
+                let text = format!("→ {}.{}", self.node_path(c.to), c.method);
+                match signals.iter_mut().find(|(s, _)| *s == c.signal) {
+                    Some((_, list)) => list.push((i, text)),
+                    None => signals.push((c.signal.clone(), vec![(i, text)])),
+                }
+            }
+            if c.to == id {
+                incoming.push((
+                    i,
+                    format!("{}.{} → {}", self.node_path(c.from), c.signal, c.method),
+                ));
+            }
+        }
+        inspector::Extras {
+            overridden,
+            editable: !self.doc.is_locked(id),
+            script,
+            groups: self.doc.tree().groups_of(id).to_vec(),
+            signals,
+            incoming,
+        }
+    }
+
+    /// Apply one of the inspector's E4 requests on the selection.
+    fn node_extra(&mut self, command: EditorCommand, ctx: &mut NodeContext) {
+        use EditorCommand as C;
+        let Some(id) = self.selected.filter(|&id| self.doc.is_live(id)) else {
+            self.status = "Select a node first".into();
+            return;
+        };
+        self.inspector_stale = true;
+        match command {
+            C::ResetOverride(key) => {
+                let r = self.doc.reset_override(id, key);
+                self.report(&format!("{key} follows its scene again"), r);
+            }
+            C::Pick(what) => {
+                let Some(root) = self.files_root() else {
+                    self.status = "No project folder to pick from".into();
+                    return;
+                };
+                let kind = match &what {
+                    inspector::PickFor::Property(key) => inspector::RESOURCE_KEYS
+                        .iter()
+                        .find(|(k, _)| k == key)
+                        .map(|(_, kind)| *kind),
+                    inspector::PickFor::Script => Some(FileKind::Script),
+                };
+                let Some(kind) = kind else { return };
+                let files = ProjectFiles::new(&root);
+                let mut items: Vec<String> = files
+                    .list(&crate::files::all_folders(&root))
+                    .into_iter()
+                    .filter(|e| e.kind == kind)
+                    .map(|e| e.rel)
+                    .collect();
+                let title = match &what {
+                    inspector::PickFor::Property(key) => format!("Choose the {key}"),
+                    inspector::PickFor::Script => {
+                        items.insert(0, inspector::NEW_SCRIPT.to_string());
+                        "Choose a script".to_string()
+                    }
+                };
+                if items.is_empty() {
+                    self.status = format!("No {} in the project: Import one first", kind.label());
+                    return;
+                }
+                if let Some(p) = self.panels {
+                    let layout = self.layout;
+                    with_panel::<Inspector>(ctx, p.inspector, |i, ctx| {
+                        i.open_picker(ctx, &layout, what, &title, items)
+                    });
+                }
+            }
+            C::SetResource(key, rel) => {
+                let r = self
+                    .doc
+                    .set_property(id, key, &Variant::String(rel.clone()));
+                self.doc.resolve_tile_sets();
+                self.report(&format!("{key}: {rel}"), r);
+            }
+            C::SetScript(path) => {
+                let r = self.doc.set_script(id, path.as_deref());
+                match path {
+                    Some(p) => self.report(&format!("Attached {p}"), r),
+                    None => self.report("Script detached", r),
+                }
+            }
+            C::NewScriptForSelection => {
+                let Some(files) = self.files_root().map(ProjectFiles::new) else {
+                    self.status = "No project folder".into();
+                    return;
+                };
+                let base: String = self
+                    .doc
+                    .tree()
+                    .get(id)
+                    .map(|n| n.name().to_string())
+                    .unwrap_or_default()
+                    .chars()
+                    .enumerate()
+                    .flat_map(|(i, c)| {
+                        let sep = (i > 0 && c.is_uppercase()).then_some('_');
+                        sep.into_iter().chain(c.to_lowercase())
+                    })
+                    .filter(|c| c.is_alphanumeric() || *c == '_')
+                    .collect();
+                let base = if base.is_empty() {
+                    "node".to_string()
+                } else {
+                    base
+                };
+                let made = (1..100).find_map(|n| {
+                    let name = if n == 1 {
+                        base.clone()
+                    } else {
+                        format!("{base}_{n}")
+                    };
+                    files.new_script("scripts", &name).ok()
+                });
+                match made {
+                    Some(rel) => {
+                        self.files_stale = true;
+                        let r = self.doc.set_script(id, Some(&rel));
+                        self.report(&format!("Created and attached {rel}"), r);
+                    }
+                    None => self.status = "Cannot create a script in scripts/".into(),
+                }
+            }
+            C::OpenScript => {
+                let Some(path) = self.doc.script_of(id).map(|s| s.path.clone()) else {
+                    return;
+                };
+                self.open_script(&path, ctx);
+            }
+            C::SetExport { key, text } => {
+                let r = match text {
+                    None => self.doc.set_script_export(id, &key, None),
+                    Some(text) => {
+                        let current = self
+                            .extras()
+                            .script
+                            .and_then(|s| s.exports.into_iter().find(|(k, _, _)| *k == key))
+                            .map(|(_, v, _)| v)
+                            .unwrap_or(Variant::String(String::new()));
+                        match crate::value::parse_like(&current, &text) {
+                            Ok(v) => self.doc.set_script_export(id, &key, Some(v)),
+                            Err(expected) => Err(crate::EditorError::BadValue {
+                                key: key.clone(),
+                                expected,
+                            }),
+                        }
+                    }
+                };
+                self.report(&format!("Set {key}"), r);
+            }
+            C::Group { name, add } => {
+                let r = self.doc.set_group(id, &name, add);
+                let name = name.trim();
+                if add {
+                    self.report(&format!("Added to {name}"), r);
+                } else {
+                    self.report(&format!("Taken out of {name}"), r);
+                }
+            }
+            C::StartConnect(signal) => {
+                let targets: Vec<(NodeId, String, Vec<String>)> = self
+                    .doc
+                    .outline()
+                    .into_iter()
+                    .filter_map(|row| {
+                        let path = self.doc.script_of(row.id)?.path.clone();
+                        Some((row.id, path))
+                    })
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .map(|(node, script)| {
+                        let mut functions = self
+                            .script_info(&script)
+                            .map(|i| i.functions)
+                            .unwrap_or_default();
+                        // Handlers first: `on_…`, then the rest.
+                        functions.sort_by_key(|f| (!f.starts_with("on_"), f.clone()));
+                        (node, self.node_path(node), functions)
+                    })
+                    .collect();
+                if targets.is_empty() {
+                    self.status = "No node has a script to call: attach one first".into();
+                    return;
+                }
+                // The selection first, when it has a script.
+                let target = targets.iter().position(|(n, _, _)| *n == id).unwrap_or(0);
+                let form = inspector::ConnectForm {
+                    signal,
+                    targets,
+                    target,
+                    method: 0,
+                };
+                if let Some(p) = self.panels {
+                    let layout = self.layout;
+                    with_panel::<Inspector>(ctx, p.inspector, |i, ctx| {
+                        i.open_connect(ctx, &layout, form)
+                    });
+                }
+            }
+            C::Connect { signal, to, method } => {
+                let r = self.doc.connect(id, &signal, to, &method);
+                let target = self.node_path(to);
+                self.report(&format!("Connected {signal} → {target}.{method}"), r);
+            }
+            C::Disconnect(index) => {
+                let r = self.doc.disconnect(index);
+                self.report("Disconnected", r);
+            }
+            _ => {}
+        }
+    }
+
+    /// Keys while Project Settings is open.
+    fn settings_keys(&mut self, input: &Input, escape: bool) {
+        let Some(d) = self.settings.as_mut() else {
+            return;
+        };
+        match d.listening {
+            Some(_) if escape => {
+                d.listening = None;
+                d.note.clear();
+            }
+            Some((i, listen)) => {
+                let Some(map) = d.actions.as_mut() else {
+                    return;
+                };
+                let Some(action) = map.actions.get_mut(i) else {
+                    return;
+                };
+                match listen {
+                    Listen::Key => {
+                        if let Some(&k) = input.keys_pressed.first() {
+                            if !action.keys.contains(&k) {
+                                action.keys.push(k);
+                            }
+                            d.listening = None;
+                            d.note = format!("{} on {k:?}", action.name);
+                        }
+                    }
+                    Listen::Pad => {
+                        if let Some(&b) = input.gamepad_pressed.first() {
+                            if !action.gamepad.contains(&b) {
+                                action.gamepad.push(b);
+                            }
+                            d.listening = None;
+                            d.note = format!("{} on pad {b:?}", action.name);
+                        }
+                    }
+                }
+            }
+            None if escape => self
+                .pending
+                .push(Request::Command(EditorCommand::CloseSettings)),
+            None => {}
+        }
+    }
+
+    fn settings_command(&mut self, command: EditorCommand, ctx: &mut NodeContext) {
+        use EditorCommand as C;
+        let Some(p) = self.panels else { return };
+        match command {
+            C::OpenSettings => {
+                let Some((dir, _)) = self.project.clone() else {
+                    self.status = "Project Settings needs a game (File > Open Game…)".into();
+                    return;
+                };
+                match read_settings(&dir) {
+                    Ok(draft) => {
+                        let project = draft.project.clone();
+                        self.settings = Some(draft);
+                        with_panel::<SettingsPanel>(ctx, p.settings, |sp, ctx| {
+                            sp.open(ctx.tree(), &project)
+                        });
+                    }
+                    Err(e) => self.status = format!("Cannot read the settings: {e}"),
+                }
+            }
+            C::CloseSettings => {
+                self.settings = None;
+                with_panel::<SettingsPanel>(ctx, p.settings, |sp, ctx| sp.close(ctx.tree()));
+            }
+            C::SaveSettings => {
+                let tree = ctx.tree();
+                let Some(typed) =
+                    panel_of::<SettingsPanel>(tree, p.settings).map(|sp| sp.typed(tree))
+                else {
+                    return;
+                };
+                let Some((dir, _)) = self.project.clone() else {
+                    return;
+                };
+                let Some(draft) = self.settings.as_mut() else {
+                    return;
+                };
+                match save_settings(&dir, draft, &typed) {
+                    Ok(saved) => {
+                        self.action_map = saved.actions.clone();
+                        let w = &saved.project.window;
+                        let (cw, ch) = w.virtual_resolution.unwrap_or((w.width, w.height));
+                        self.viewport = Some(Vec2::new(cw as f32, ch as f32));
+                        self.project = Some((dir, saved.project.name.clone()));
+                        self.files_stale = true;
+                        self.settings = None;
+                        with_panel::<SettingsPanel>(ctx, p.settings, |sp, ctx| {
+                            sp.close(ctx.tree())
+                        });
+                        self.status = "Saved Project Settings".into();
+                    }
+                    Err(e) => draft.note = e,
+                }
+            }
+            C::ToggleResizable => {
+                if let Some(d) = self.settings.as_mut() {
+                    d.project.window.resizable = !d.project.window.resizable;
+                }
+            }
+            C::ListenAction(i, listen) => {
+                if let Some(d) = self.settings.as_mut() {
+                    d.listening = Some((i, listen));
+                    d.note = "Waiting for a press: Escape stops".into();
+                }
+                // The press is the binding, not a click on a focused button.
+                if let Some(r) = node_mut::<UiRoot>(ctx.tree(), p.ui_root) {
+                    r.request_focus(None);
+                }
+            }
+            C::ClearAction(i) => {
+                if let Some(a) = self
+                    .settings
+                    .as_mut()
+                    .and_then(|d| d.actions.as_mut())
+                    .and_then(|m| m.actions.get_mut(i))
+                {
+                    a.keys.clear();
+                    a.gamepad.clear();
+                    a.mouse.clear();
+                    a.swipe.clear();
+                }
+            }
+            C::RemoveAction(i) => {
+                if let Some(d) = self.settings.as_mut()
+                    && let Some(m) = d.actions.as_mut()
+                    && i < m.actions.len()
+                {
+                    let gone = m.actions.remove(i);
+                    d.listening = None;
+                    d.note = format!("Removed {} (scripts asking for it get false)", gone.name);
+                }
+            }
+            C::AddAction(name) => {
+                let Some(d) = self.settings.as_mut() else {
+                    return;
+                };
+                let name = name.trim().to_string();
+                let map = d.actions.get_or_insert_with(ActionMap::new);
+                d.note = if name.is_empty() {
+                    "Type the action's name first".into()
+                } else if name.chars().any(char::is_whitespace) {
+                    "An action's name has no spaces: use move_left".into()
+                } else if map.actions.iter().any(|a| a.name == name) {
+                    format!("There is already an action {name}")
+                } else {
+                    map.actions.push(ember_input::Action {
+                        name: name.clone(),
+                        ..ember_input::Action::default()
+                    });
+                    d.listening = Some((map.actions.len() - 1, Listen::Key));
+                    format!("Added {name}: press its key (Escape: none yet)")
+                };
+                if d.listening.is_some()
+                    && let Some(r) = node_mut::<UiRoot>(ctx.tree(), p.ui_root)
+                {
+                    r.request_focus(None);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Queue `command` as if a panel asked for it (applied next frame).
+    pub fn request(&mut self, command: EditorCommand) {
+        self.pending.push(Request::Command(command));
+    }
+
+    /// Open `path` (project-relative) in the script view, or show it
+    /// when it is open already.
+    pub fn open_script(&mut self, path: &str, ctx: &mut NodeContext) {
+        if let Some(i) = self.scripts.iter().position(|s| s.path == path) {
+            self.show_script(i, ctx);
+            return;
+        }
+        let Some(root) = self.files_root() else {
+            self.status = "No project folder".into();
+            return;
+        };
+        let file = root.join(path);
+        match std::fs::read_to_string(&file) {
+            Ok(text) => {
+                let stamp = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
+                if self.script_view {
+                    self.store_script_text(ctx.tree());
+                }
+                self.scripts.push(OpenScript {
+                    path: path.to_string(),
+                    text: text.clone(),
+                    saved: text,
+                    stamp,
+                });
+                let i = self.scripts.len() - 1;
+                self.load_script(i, ctx);
+                self.status = format!("Opened {path}");
+            }
+            Err(e) => self.status = format!("Cannot open {path}: {e}"),
+        }
+    }
+
+    /// Put script `i` in the editor, in front.
+    fn show_script(&mut self, i: usize, ctx: &mut NodeContext) {
+        if self.script_view {
+            self.store_script_text(ctx.tree());
+        }
+        self.load_script(i, ctx);
+    }
+
+    /// Put script `i` in the editor without keeping the editor's text
+    /// first (it holds a file closed or reloaded).
+    fn load_script(&mut self, i: usize, ctx: &mut NodeContext) {
+        self.script_current = i.min(self.scripts.len().saturating_sub(1));
+        self.script_view = true;
+        if let (Some(p), Some(s)) = (self.panels, self.scripts.get(self.script_current)) {
+            let text = s.text.clone();
+            let tree = ctx.tree();
+            if let Some(editor) = node_mut::<ScriptPanel>(tree, p.script).map(|v| v.editor)
+                && let Some(e) = node_mut::<TextEdit>(tree, editor)
+            {
+                e.set_text(&text);
+            }
+            let editor = panel_of::<ScriptPanel>(tree, p.script).map(|v| v.editor);
+            if let Some(r) = node_mut::<UiRoot>(tree, p.ui_root) {
+                r.request_focus(editor);
+            }
+        }
+        self.script_checked = None;
+        self.check_script(ctx.tree());
+    }
+
+    /// Copy the editor's text into the shown script.
+    fn store_script_text(&mut self, tree: &mut NodeTree) {
+        let Some(p) = self.panels else { return };
+        let Some(editor) = panel_of::<ScriptPanel>(tree, p.script).map(|v| v.editor) else {
+            return;
+        };
+        if let (Some(e), Some(s)) = (
+            tree.get_as::<TextEdit>(editor),
+            self.scripts.get_mut(self.script_current),
+        ) {
+            let text = e.text();
+            if s.text != text {
+                s.text = text;
+            }
+        }
+    }
+
+    /// Compile the shown script's text (unsaved too): its first error
+    /// under the code, its line underlined.
+    fn check_script(&mut self, tree: &mut NodeTree) {
+        let Some(s) = self.scripts.get(self.script_current) else {
+            self.script_error.clear();
+            return;
+        };
+        let key = (s.path.clone(), s.text.clone());
+        if self.script_checked.as_ref() == Some(&key) {
+            return;
+        }
+        let root = self.files_root();
+        let (path, text) = key.clone();
+        let reader_path = path.clone();
+        let result = ember_script::LuaHost::new(move |p| {
+            if p == reader_path {
+                Some(text.clone())
+            } else {
+                std::fs::read_to_string(root.as_ref()?.join(p)).ok()
+            }
+        })
+        .map(|h| h.with_print(|_| {}))
+        .map_err(|e| e.to_string())
+        .and_then(|host| host.describe(&path));
+        self.script_checked = Some(key);
+        let error = match result {
+            Ok(_) => None,
+            Err(e) => Some(e.lines().next().unwrap_or("").to_string()),
+        };
+        let line = error.as_deref().and_then(error_line);
+        self.script_error = error.unwrap_or_default();
+        if let Some(p) = self.panels
+            && let Some(editor) = panel_of::<ScriptPanel>(tree, p.script).map(|v| v.editor)
+            && let Some(e) = node_mut::<TextEdit>(tree, editor)
+        {
+            e.errors = line
+                .map(|l| vec![(l, self.script_error.clone())])
+                .unwrap_or_default();
+        }
+    }
+
+    /// Save the shown script. `false` when it could not be written.
+    fn save_script(&mut self, tree: &mut NodeTree) -> bool {
+        self.store_script_text(tree);
+        let Some(root) = self.files_root() else {
+            return false;
+        };
+        let Some(s) = self.scripts.get_mut(self.script_current) else {
+            return false;
+        };
+        let file = root.join(&s.path);
+        match std::fs::write(&file, &s.text) {
+            Ok(()) => {
+                s.saved = s.text.clone();
+                s.stamp = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
+                let path = s.path.clone();
+                self.script_infos.remove(&path);
+                self.inspector_stale = true;
+                self.check_script(tree);
+                self.status = if self.script_error.is_empty() {
+                    format!("Saved {path}")
+                } else {
+                    format!("Saved {path} (it has an error)")
+                };
+                true
+            }
+            Err(e) => {
+                self.status = format!("Cannot save {}: {e}", s.path);
+                false
+            }
+        }
+    }
+
+    /// Read scripts changed outside the editor: taken in when unsaved
+    /// here is nothing, else the status says so.
+    fn poll_scripts(&mut self, dt: f32, tree: &mut NodeTree) {
+        self.script_poll -= dt;
+        if self.script_poll > 0.0 || self.scripts.is_empty() {
+            return;
+        }
+        self.script_poll = 1.0;
+        let Some(root) = self.files_root() else {
+            return;
+        };
+        let mut reload_shown = false;
+        for (i, s) in self.scripts.iter_mut().enumerate() {
+            let file = root.join(&s.path);
+            let stamp = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
+            if stamp == s.stamp {
+                continue;
+            }
+            s.stamp = stamp;
+            let Ok(text) = std::fs::read_to_string(&file) else {
+                continue;
+            };
+            if text == s.saved {
+                continue;
+            }
+            self.script_infos.remove(&s.path);
+            if s.is_dirty() {
+                self.status = format!(
+                    "{} changed outside: Reload takes it, Save keeps yours",
+                    s.path
+                );
+            } else {
+                s.text = text.clone();
+                s.saved = text;
+                self.status = format!("{} changed outside: reloaded", s.path);
+                reload_shown |= i == self.script_current;
+            }
+            self.inspector_stale = true;
+        }
+        if reload_shown
+            && let Some(p) = self.panels
+            && let Some(editor) = panel_of::<ScriptPanel>(tree, p.script).map(|v| v.editor)
+        {
+            let text = self.scripts[self.script_current].text.clone();
+            if let Some(e) = node_mut::<TextEdit>(tree, editor) {
+                let (line, col) = e.caret();
+                e.set_text(&text);
+                e.set_caret(line, col);
+            }
+            self.check_script(tree);
+        }
+    }
+
+    fn script_command(&mut self, command: EditorCommand, ctx: &mut NodeContext) {
+        use EditorCommand as C;
+        match command {
+            C::ViewScript => {
+                if self.scripts.is_empty() {
+                    self.status = "No script open: double-click one in Project".into();
+                } else {
+                    let i = self.script_current;
+                    self.show_script(i, ctx);
+                }
+            }
+            C::OpenScriptFile(path) => self.open_script(&path, ctx),
+            C::ScriptTab(i) => self.show_script(i, ctx),
+            C::CloseScript(i) => {
+                self.store_script_text(ctx.tree());
+                let Some(s) = self.scripts.get(i) else { return };
+                if s.is_dirty() && !self.script_quit_armed {
+                    self.script_quit_armed = true;
+                    self.status = format!(
+                        "{} has unsaved changes: × again to close without saving",
+                        s.path
+                    );
+                    return;
+                }
+                let path = self.scripts.remove(i).path;
+                self.status = format!("Closed {path}");
+                if self.scripts.is_empty() {
+                    self.script_view = false;
+                    self.script_error.clear();
+                } else {
+                    let next = if i <= self.script_current {
+                        self.script_current.saturating_sub(1)
+                    } else {
+                        self.script_current
+                    };
+                    // The editor shows the closed file: no text to keep.
+                    self.load_script(next, ctx);
+                }
+            }
+            C::SaveScript => {
+                self.save_script(ctx.tree());
+            }
+            C::ReloadScript => {
+                let Some(root) = self.files_root() else {
+                    return;
+                };
+                let Some(s) = self.scripts.get_mut(self.script_current) else {
+                    return;
+                };
+                let file = root.join(&s.path);
+                match std::fs::read_to_string(&file) {
+                    Ok(text) => {
+                        s.text = text.clone();
+                        s.saved = text;
+                        s.stamp = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
+                        self.status = format!("Reloaded {}", s.path);
+                        let i = self.script_current;
+                        self.load_script(i, ctx);
+                    }
+                    Err(e) => self.status = format!("Cannot reload {}: {e}", s.path),
+                }
+            }
+            C::ExternalScript => {
+                let Some(root) = self.files_root() else {
+                    return;
+                };
+                let Some(s) = self.scripts.get(self.script_current) else {
+                    return;
+                };
+                let path = root.join(&s.path);
+                self.status = match crate::files::open_outside(&path) {
+                    Ok(()) => format!(
+                        "Opened {} outside: the editor takes changes in when saved",
+                        s.path
+                    ),
+                    Err(e) => format!("Cannot open it outside: {e}"),
+                };
+            }
+            C::FindInScript(needle) => {
+                let Some(p) = self.panels else { return };
+                let tree = ctx.tree();
+                let Some(editor) = panel_of::<ScriptPanel>(tree, p.script).map(|v| v.editor) else {
+                    return;
+                };
+                let found =
+                    node_mut::<TextEdit>(tree, editor).is_some_and(|e| e.find_next(&needle));
+                if found {
+                    if let Some(r) = node_mut::<UiRoot>(tree, p.ui_root) {
+                        r.request_focus(Some(editor));
+                    }
+                    self.status.clear();
+                } else if !needle.is_empty() {
+                    self.status = format!("No “{needle}” in this script");
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// G: show or hide the grid.
+    pub fn toggle_grid(&mut self) {
+        self.show_grid = !self.show_grid;
+        self.status = format!(
+            "Grid {} ({} px; Shift snaps to it)",
+            if self.show_grid { "shown" } else { "hidden" },
+            self.grid
+        );
+    }
+
+    /// Move the selection by `by` scene pixels: one undo step.
+    pub fn nudge(&mut self, by: Vec2) {
+        let edits: Vec<_> = self
+            .selection()
+            .into_iter()
+            .filter_map(|id| {
+                let p = self
+                    .doc
+                    .tree()
+                    .get(id)?
+                    .get_property("position")?
+                    .as_vec2()?;
+                Some((id, "position", Variant::Vec2(p + by)))
+            })
+            .collect();
+        if edits.is_empty() {
+            self.status = "Select a node with a position to nudge it".into();
+            return;
+        }
+        let r = self.doc.set_properties(&edits).map(|_| ());
+        self.report("Nudged (Ctrl+Z to undo)", r);
+    }
+
+    /// Ctrl+C: keep the selection for Ctrl+V.
+    pub fn copy_selected(&mut self) {
+        let ids = self.selection();
+        if ids.is_empty() {
+            self.status = "Select a node to copy".into();
+            return;
+        }
+        match self.doc.copy(&ids) {
+            Ok(clips) => {
+                let n = clips.len();
+                self.clipboard = clips;
+                self.status = format!("Copied {n} node{}", if n == 1 { "" } else { "s" });
+            }
+            Err(e) => self.status = format!("Cannot copy: {e}"),
+        }
+    }
+
+    /// Ctrl+V: the copied nodes beside the selection (under its parent),
+    /// one grid step down and right; the root when nothing is selected.
+    pub fn paste(&mut self) {
+        if self.clipboard.is_empty() {
+            self.status = "Nothing copied yet (Ctrl+C)".into();
+            return;
+        }
+        let root = self.doc.root();
+        let parent = self
+            .selected
+            .filter(|&id| id != root)
+            .and_then(|id| self.doc.tree().parent(id))
+            .unwrap_or(root);
+        let clips = self.clipboard.clone();
+        match self.doc.paste(parent, &clips, Vec2::splat(self.grid)) {
+            Ok(ids) => self.select_many(&ids, "Pasted"),
+            Err(e) => self.status = format!("Cannot paste: {e}"),
+        }
+    }
+
+    /// Ctrl+D: copy the selection in place, and select the copies.
+    pub fn duplicate_selected(&mut self) {
+        let ids = self.selection();
+        if ids.is_empty() {
+            self.status = "Select a node to duplicate".into();
+            return;
+        }
+        match self.doc.duplicate(&ids) {
+            Ok(copies) => self.select_many(&copies, "Duplicated"),
+            Err(e) => self.status = format!("Cannot duplicate: {e}"),
+        }
+    }
+
+    fn select_many(&mut self, ids: &[NodeId], what: &str) {
+        self.select(ids.first().copied());
+        self.also = ids.iter().skip(1).copied().collect();
+        self.outline_stale = true;
+        self.inspector_stale = true;
+        let n = ids.len();
+        self.status = format!(
+            "{what} {n} node{} (Ctrl+Z to undo)",
+            if n == 1 { "" } else { "s" }
+        );
     }
 
     /// The selection, if it is a `TileMap` (the brush paints it).
@@ -633,7 +1871,12 @@ impl EditorApp {
             return;
         };
         let parent = self.doc.tree().parent(id);
-        let r = self.doc.remove_node(id);
+        let ids = self.selection();
+        let r = if ids.len() > 1 {
+            self.doc.remove_nodes(&ids)
+        } else {
+            self.doc.remove_node(id)
+        };
         let ok = r.is_ok();
         self.report("Deleted (Ctrl+Z to undo)", r);
         if ok {
@@ -705,6 +1948,22 @@ impl EditorApp {
                 EditorCommand::Undo => self.undo(),
                 EditorCommand::Redo => self.redo(),
                 EditorCommand::Delete => self.delete_selected(),
+                EditorCommand::Copy => self.copy_selected(),
+                EditorCommand::Paste => self.paste(),
+                EditorCommand::Duplicate => self.duplicate_selected(),
+                EditorCommand::Mode(mode) => self.set_mode(mode),
+                EditorCommand::ResetOverride(_)
+                | EditorCommand::Pick(_)
+                | EditorCommand::SetResource(..)
+                | EditorCommand::SetScript(_)
+                | EditorCommand::NewScriptForSelection
+                | EditorCommand::OpenScript
+                | EditorCommand::SetExport { .. }
+                | EditorCommand::Group { .. }
+                | EditorCommand::StartConnect(_)
+                | EditorCommand::Connect { .. }
+                | EditorCommand::Disconnect(_) => self.node_extra(command, ctx),
+                EditorCommand::ToggleGrid => self.toggle_grid(),
                 EditorCommand::Rename(name) => self.rename_selected(&name),
                 EditorCommand::Shift(shift) => self.shift_selected(shift),
                 EditorCommand::ToggleClasses => {
@@ -755,15 +2014,37 @@ impl EditorApp {
                     self.open_scene(next, ctx);
                 }
                 EditorCommand::ShowScenes => {
-                    self.show_dock(ctx, DockTab::Scenes);
+                    self.show_dock(ctx, DockTab::Project);
                     self.status = "Open a scene, or place one as an instance".into();
                 }
                 EditorCommand::OpenScene(rel) => self.request_open(&rel, ctx, panels),
                 EditorCommand::PlaceInstance(rel) => self.arm_placing(&rel),
                 EditorCommand::Leave(mode) => self.request_leave(mode, ctx, panels),
+                EditorCommand::File(op) => self.file_op(op, ctx),
                 EditorCommand::Tool(tool) => self.set_tool(tool),
                 // Handled in `process`, which has the renderer.
-                EditorCommand::TogglePlay | EditorCommand::ViewScene | EditorCommand::ViewGame => {}
+                EditorCommand::ViewScene => self.script_view = false,
+                EditorCommand::PlayCurrent => {}
+                EditorCommand::Export(target) => self.export(target),
+                EditorCommand::ToggleOutput => self.show_output = !self.show_output,
+                EditorCommand::ClearOutput => self.output.clear(),
+                EditorCommand::OpenSettings
+                | EditorCommand::CloseSettings
+                | EditorCommand::SaveSettings
+                | EditorCommand::ToggleResizable
+                | EditorCommand::ListenAction(..)
+                | EditorCommand::ClearAction(_)
+                | EditorCommand::RemoveAction(_)
+                | EditorCommand::AddAction(_) => self.settings_command(command, ctx),
+                EditorCommand::TogglePlay | EditorCommand::ViewGame => {}
+                EditorCommand::ViewScript
+                | EditorCommand::OpenScriptFile(_)
+                | EditorCommand::ScriptTab(_)
+                | EditorCommand::CloseScript(_)
+                | EditorCommand::SaveScript
+                | EditorCommand::ReloadScript
+                | EditorCommand::ExternalScript
+                | EditorCommand::FindInScript(_) => self.script_command(command, ctx),
                 EditorCommand::Tile(symbol) => {
                     self.tile = Some(symbol);
                     if self.tool != Tool::Paint {
@@ -809,6 +2090,17 @@ impl EditorApp {
     /// Close the editor, or ask first with unsaved changes (a second
     /// request while asking quits without saving). `false` means quit.
     fn request_close(&mut self, tree: &mut NodeTree, panels: Panels) -> bool {
+        self.store_script_text(tree);
+        if !self.script_quit_armed
+            && let Some(s) = self.scripts.iter().find(|s| s.is_dirty())
+        {
+            self.script_quit_armed = true;
+            self.status = format!(
+                "{} has unsaved changes: Ctrl+S in its tab, or quit again to drop them",
+                s.path
+            );
+            return true;
+        }
         if !self.doc.is_dirty() || self.quit_armed {
             return false;
         }
@@ -858,6 +2150,8 @@ impl EditorApp {
             status: self.status.clone(),
             summary,
             view_info,
+            script_view: self.script_view,
+            scripts_open: !self.scripts.is_empty(),
         }
     }
 
@@ -870,12 +2164,19 @@ impl EditorApp {
             playing: self.play.is_some(),
             map_selected: self.brush_map().is_some(),
             tool: self.tool,
+            mode: self.mode,
+            grid: self.show_grid,
         }
     }
 
     /// Push document state into the panels.
     fn sync(&mut self, ctx: &mut NodeContext) {
         let Some(p) = self.panels else { return };
+        let extras = if self.inspector_stale {
+            self.extras()
+        } else {
+            inspector::Extras::default()
+        };
         // While playing, the keys are the game's: the panels must not
         // move focus or activate a button with them.
         let playing = self.play.is_some();
@@ -903,7 +2204,16 @@ impl EditorApp {
             m.sync(tree, state, &file);
         }
         let rebuild = std::mem::take(&mut self.outline_stale);
+        let files = std::mem::take(&mut self.files_stale);
         with_panel::<Outline>(ctx, p.outline, |o, ctx| {
+            if files {
+                o.project.rebuild(ctx);
+            }
+            if std::mem::take(&mut o.project.focus_prompt)
+                && let Some(root) = node_mut::<UiRoot>(ctx.tree(), o.ui_root)
+            {
+                root.request_focus(Some(o.project.prompt_field));
+            }
             if rebuild {
                 o.rebuild(ctx, doc, selected);
             } else {
@@ -913,11 +2223,38 @@ impl EditorApp {
             o.mark_scenes(ctx.tree(), current.as_deref(), placing.as_deref());
         });
         let (map, tool, tile) = (self.brush_map(), self.tool, self.tile);
+        let map = map.filter(|_| !self.script_view);
         with_panel::<Palette>(ctx, p.palette, |pal, ctx| {
             pal.show(ctx, doc, map, tool, tile)
         });
+        let tabs = script_view::Tabs {
+            files: self
+                .scripts
+                .iter()
+                .map(|s| (s.path.clone(), s.is_dirty()))
+                .collect(),
+            current: self.script_current,
+        };
+        let shown = self.script_view && self.play.is_none() && !self.scripts.is_empty();
+        let error = self.script_error.clone();
+        with_panel::<ScriptPanel>(ctx, p.script, |v, ctx| v.show(ctx, shown, &tabs, &error));
+        let (open, lines) = (self.show_output, self.output.clone());
+        with_panel::<OutputPanel>(ctx, p.output, |o, ctx| o.sync(ctx, open, &lines));
+        if let Some(d) = &self.settings {
+            let (resizable, actions, listening, note) = (
+                d.project.window.resizable,
+                d.actions.clone(),
+                d.listening,
+                d.note.clone(),
+            );
+            with_panel::<SettingsPanel>(ctx, p.settings, |sp, ctx| {
+                sp.sync(ctx, resizable, actions.as_ref(), listening, &note)
+            });
+        }
         if std::mem::take(&mut self.inspector_stale) {
-            with_panel::<Inspector>(ctx, p.inspector, |i, ctx| i.show(ctx, doc, selected));
+            with_panel::<Inspector>(ctx, p.inspector, |i, ctx| {
+                i.show(ctx, doc, selected, &extras)
+            });
         }
     }
 
@@ -994,8 +2331,6 @@ impl EditorApp {
         self.last_cell = Some(cell);
     }
 
-    /// A left click in the preview selects the topmost node under it
-    /// (or clears the selection), unless a popup covers the preview.
     /// Re-place the panels when the window (the loop's viewport) changed
     /// size. An empty viewport (nothing drawn yet) keeps the layout.
     fn follow_window(&mut self, viewport: Rect, tree: &mut NodeTree, panels: Panels) {
@@ -1004,8 +2339,11 @@ impl EditorApp {
             return;
         }
         self.layout = EditorLayout::new(size);
-        if let Some(o) = node_mut::<Outline>(tree, panels.outline).cloned() {
+        if let Some(mut o) = node_mut::<Outline>(tree, panels.outline).cloned() {
             o.place(tree, &self.layout);
+            if let Some(slot) = node_mut::<Outline>(tree, panels.outline) {
+                *slot = o;
+            }
         }
         if let Some(i) = node_mut::<Inspector>(tree, panels.inspector).cloned() {
             i.place(tree, &self.layout);
@@ -1019,21 +2357,385 @@ impl EditorApp {
         if let Some(p) = node_mut::<Palette>(tree, panels.palette).cloned() {
             p.place(tree, &self.layout);
         }
+        if let Some(s) = node_mut::<ScriptPanel>(tree, panels.script).cloned() {
+            s.place(tree, &self.layout);
+        }
+        if let Some(s) = node_mut::<SettingsPanel>(tree, panels.settings).cloned() {
+            s.place(tree, &self.layout);
+        }
+        if let Some(o) = node_mut::<OutputPanel>(tree, panels.output).cloned() {
+            o.place(tree, &self.layout);
+        }
     }
 
-    fn preview_click(&mut self, input: &Input, tree: &mut NodeTree, panels: Panels) {
-        if !input.mouse_left_pressed || !self.layout.preview().contains(input.mouse_pos) {
-            return;
+    /// The folder the Project tab lists: the project's, else the scene
+    /// folder.
+    pub fn files_root(&self) -> Option<PathBuf> {
+        self.project
+            .as_ref()
+            .map(|(dir, _)| dir.clone())
+            .or_else(|| self.scene_root.clone())
+    }
+
+    /// Drag a scene or an image row from the Project tab and drop it on
+    /// the preview: an instance, or a `Sprite` showing the image, at the
+    /// pointer (snapped to the cell for a scene over a map). `true`
+    /// while a drag owns the pointer.
+    fn drag(&mut self, input: &Input, tree: &mut NodeTree, panels: Panels) -> bool {
+        let pos = input.mouse_pos;
+        if self.dragging.is_none() {
+            if !input.mouse_left_pressed {
+                return false;
+            }
+            let row = node_mut::<Outline>(tree, panels.outline)
+                .cloned()
+                .and_then(|o| {
+                    o.project
+                        .file_at(tree, pos)
+                        .map(|e| (e.rel.clone(), e.kind))
+                });
+            let Some(row) = row else { return false };
+            self.dragging = Some(row);
+            return false; // the press still selects the row
         }
-        if self.covered(tree, panels, input.mouse_pos) {
-            return;
-        }
-        let hit = pick(&self.doc, self.viewport, &self.layout, input.mouse_pos);
-        self.select(hit);
-        self.status = match hit {
-            Some(_) => "Edit a value, then press Enter".into(),
-            None => "Click a node to inspect it".into(),
+        let over = self.layout.preview().contains(pos) && !self.covered(tree, panels, pos);
+        let Some((rel, kind)) = self.dragging.clone() else {
+            return false;
         };
+        let (at, cell) = self.placement_at(pos);
+        self.hover = if over && kind == FileKind::Scene {
+            cell
+        } else {
+            None
+        };
+        if over {
+            self.status = format!("Drop {rel} here");
+        }
+        if input.mouse_left_down {
+            return over;
+        }
+        self.dragging = None;
+        self.hover = None;
+        if !over {
+            return false;
+        }
+        let root = self.doc.root();
+        let (result, what) = match kind {
+            FileKind::Scene => (self.doc.add_instance(root, &rel, Some(at)), "Placed"),
+            _ => {
+                // Whole pixels: what a person would type.
+                let canvas = preview_camera(self.viewport, &self.layout)
+                    .screen_to_world(pos)
+                    .round();
+                let name = sprite_name(&rel);
+                let props = [
+                    ("texture", Variant::String(rel.clone())),
+                    ("position", Variant::Vec2(canvas)),
+                ];
+                (
+                    self.doc.add_node_with(root, "Sprite", &name, &props),
+                    "Added",
+                )
+            }
+        };
+        match result {
+            Ok(id) => {
+                self.select(Some(id));
+                self.report(&format!("{what} {rel} (Ctrl+Z to undo)"), Ok(()));
+            }
+            Err(e) => self.status = format!("Cannot drop {rel}: {e}"),
+        }
+        true
+    }
+
+    /// Apply a Project-tab operation (ADR-072). Renaming and deleting
+    /// rewrite other files, so they need the scene saved first; the
+    /// scene is reopened when its file moved or changed.
+    fn file_op(&mut self, op: FileOp, ctx: &mut NodeContext) {
+        let Some(files) = self.files_root().map(ProjectFiles::new) else {
+            self.status = "No project folder".into();
+            return;
+        };
+        let current = self.doc.path().map(Path::to_path_buf);
+        let current_rel = current
+            .as_deref()
+            .and_then(|p| scene_rel_path(&files.root, p));
+        let rewrites = matches!(op, FileOp::Rename { .. } | FileOp::Delete(_));
+        if rewrites && self.doc.is_dirty() {
+            self.status = "Save the scene first: this rewrites the files that use it".into();
+            return;
+        }
+        let select = |app: &mut Self, ctx: &mut NodeContext, rel: &str| {
+            if let Some(p) = app.panels {
+                with_panel::<Outline>(ctx, p.outline, |o, _| o.project.reveal_row(rel));
+            }
+        };
+        match op {
+            FileOp::Select(rel) => self.show_file(&rel, &files, ctx),
+            FileOp::NewScene { folder, name } => match files.new_scene(&folder, &name) {
+                Ok(rel) => {
+                    select(self, ctx, &rel);
+                    self.files_stale = true;
+                    self.refresh_scenes();
+                    if let Some(p) = self.panels {
+                        self.request_open(&rel, ctx, p);
+                    }
+                    // Stay in the Project tab: more files may follow.
+                    self.show_dock(ctx, DockTab::Project);
+                    self.status = format!("Created {rel}");
+                }
+                Err(e) => self.status = format!("Cannot create the scene: {e}"),
+            },
+            FileOp::NewScript { folder, name } => match files.new_script(&folder, &name) {
+                Ok(rel) => {
+                    select(self, ctx, &rel);
+                    self.files_stale = true;
+                    self.status = format!("Created {rel}");
+                }
+                Err(e) => self.status = format!("Cannot create the script: {e}"),
+            },
+            FileOp::NewFolder { folder, name } => match files.new_folder(&folder, &name) {
+                Ok(rel) => {
+                    select(self, ctx, &rel);
+                    self.files_stale = true;
+                    self.status = format!("Created {rel}/");
+                }
+                Err(e) => self.status = format!("Cannot create the folder: {e}"),
+            },
+            FileOp::Rename { from, to } => match files.rename(&from, &to) {
+                Ok(moved) => {
+                    if let Some(p) = self.panels {
+                        with_panel::<Outline>(ctx, p.outline, |o, _| {
+                            o.project.moved(&moved.from, &moved.to);
+                            o.project.reveal_row(&moved.to);
+                        });
+                    }
+                    self.files_stale = true;
+                    self.refresh_scenes();
+                    let reopen = current_rel.as_deref().map(|cur| {
+                        if cur == from || cur.starts_with(&format!("{from}/")) {
+                            format!("{}{}", moved.to, &cur[from.len()..])
+                        } else {
+                            cur.to_string()
+                        }
+                    });
+                    if let Some(rel) = reopen
+                        && (Some(rel.as_str()) != current_rel.as_deref()
+                            || moved.rewritten.contains(&rel))
+                    {
+                        self.open_scene(files.path(&rel), ctx);
+                        self.show_dock(ctx, DockTab::Project);
+                    }
+                    let n = moved.rewritten.len();
+                    self.status = match n {
+                        0 => format!("Moved {from} to {to}"),
+                        1 => format!("Moved {from} to {to} (1 file updated)"),
+                        _ => format!("Moved {from} to {to} ({n} files updated)"),
+                    };
+                }
+                Err(e) => self.status = format!("Cannot move {from}: {e}"),
+            },
+            FileOp::Delete(rel) => {
+                if current_rel
+                    .as_deref()
+                    .is_some_and(|cur| cur == rel || cur.starts_with(&format!("{rel}/")))
+                {
+                    self.status = format!("{rel} is open: open another scene first");
+                    return;
+                }
+                match files.delete(&rel) {
+                    Ok(deleted) => {
+                        self.files_stale = true;
+                        self.refresh_scenes();
+                        if let (Some(cur), true) = (
+                            current.clone(),
+                            current_rel
+                                .as_deref()
+                                .is_some_and(|c| deleted.used_by.iter().any(|u| u == c)),
+                        ) {
+                            self.open_scene(cur, ctx);
+                            self.show_dock(ctx, DockTab::Project);
+                        }
+                        self.status = match deleted.used_by.len() {
+                            0 => format!("Moved {rel} to the trash"),
+                            n => format!(
+                                "Moved {rel} to the trash; {n} file{} still use{} it",
+                                if n == 1 { "" } else { "s" },
+                                if n == 1 { "s" } else { "" }
+                            ),
+                        };
+                    }
+                    Err(e) => self.status = format!("Cannot delete {rel}: {e}"),
+                }
+            }
+            FileOp::Import { source, folder } => {
+                let source = crate::app::start::expand_home(&source);
+                match files.import(&source, &folder) {
+                    Ok(done) => {
+                        if let Some(first) = done.first() {
+                            select(self, ctx, first);
+                        }
+                        self.files_stale = true;
+                        self.refresh_scenes();
+                        self.status = match done.as_slice() {
+                            [one] => format!("Imported {one}"),
+                            all => format!("Imported {} files", all.len()),
+                        };
+                    }
+                    Err(e) => self.status = format!("Cannot import: {e}"),
+                }
+            }
+            FileOp::Reveal(rel) => {
+                let path = files.path(&rel);
+                self.status = match crate::files::reveal(&path) {
+                    Ok(()) => format!(
+                        "Showing {}",
+                        if rel.is_empty() { "the project" } else { &rel }
+                    ),
+                    Err(e) => format!("Cannot show it: {e}"),
+                };
+            }
+            FileOp::PlaySound(rel) => {
+                let played = self.doc.resource_assets().map(|assets| {
+                    assets
+                        .audio_clip(&rel, ctx.audio())
+                        .map(|clip| clip.get().id)
+                });
+                self.status = match played {
+                    Some(Ok(clip)) => {
+                        ctx.audio().play(clip, 1.0, 1.0);
+                        format!("Playing {rel}")
+                    }
+                    Some(Err(e)) => format!("Cannot play {rel}: {e}"),
+                    None => "No asset folder to play from".into(),
+                };
+            }
+        }
+    }
+
+    /// The selected file's details, and its image previewed.
+    fn show_file(&mut self, rel: &str, files: &ProjectFiles, ctx: &mut NodeContext) {
+        let path = files.path(rel);
+        let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let kind = FileKind::of(&path);
+        let mut details = format!("{rel} · {}", human_size(bytes));
+        let image = if kind == Some(FileKind::Image) {
+            match self
+                .doc
+                .resource_assets()
+                .map(|a| a.texture(rel, ctx.render()))
+            {
+                Some(Ok(tex)) => {
+                    let t = tex.get();
+                    details = format!("{rel} · {}×{} · {}", t.width, t.height, human_size(bytes));
+                    Some((t.id, Vec2::new(t.width as f32, t.height as f32)))
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if let Some(p) = self.panels {
+            with_panel::<Outline>(ctx, p.outline, |o, ctx| {
+                o.project.set_details(ctx.tree(), &details);
+                o.project.show_image(ctx, image);
+            });
+        }
+        self.status = match kind {
+            Some(FileKind::Scene) => format!("{rel}: click again, or Open, to edit it"),
+            Some(FileKind::Image) => format!("{rel}: drag it onto the preview to add a Sprite"),
+            Some(FileKind::Sound) => format!("{rel}: ▶ Play to hear it"),
+            _ => rel.to_string(),
+        };
+    }
+
+    /// List the scene folder again (after files changed).
+    fn refresh_scenes(&mut self) {
+        self.scenes = self
+            .scene_root
+            .as_deref()
+            .map(list_scenes)
+            .unwrap_or_default();
+    }
+
+    /// A press in the preview: on a handle of the selection, drag it;
+    /// on a node, select it (Shift adds it to the selection) and drag
+    /// the selection; on nothing, clear the selection. A drag lands as
+    /// one undo step on release (E3).
+    fn preview_click(&mut self, input: &Input, shift: bool, tree: &mut NodeTree, panels: Panels) {
+        let camera = preview_camera(self.viewport, &self.layout);
+        let at = input.mouse_pos;
+        if let Some(mut drag) = self.gizmo_drag.take() {
+            if input.mouse_left_down {
+                drag.update(&mut self.doc, &camera, at, shift, self.grid);
+                self.inspector_stale = drag.live || self.inspector_stale;
+                self.gizmo_drag = Some(drag);
+            } else if !drag.live && drag.unselect.is_some() {
+                if let Some(id) = drag.unselect {
+                    self.toggle_selected(id);
+                }
+            } else if self.doc.end_gesture() {
+                self.inspector_stale = true;
+                let what = match drag.handle {
+                    gizmo::Handle::Size | gizmo::Handle::Radius => "Resized",
+                    gizmo::Handle::Point(_) => "Moved the point",
+                    gizmo::Handle::LimitMin | gizmo::Handle::LimitMax => "Moved the limit",
+                    _ => match drag.mode {
+                        gizmo::Mode::Move => "Moved",
+                        gizmo::Mode::Rotate => "Turned",
+                        gizmo::Mode::Scale => "Scaled",
+                    },
+                };
+                self.status = format!("{what} (Ctrl+Z to undo)");
+            }
+            return;
+        }
+        if !input.mouse_left_pressed || !self.layout.preview().contains(at) {
+            return;
+        }
+        if self.covered(tree, panels, at) {
+            return;
+        }
+        if let Some(id) = self.selected
+            && let Some(handle) = gizmo::hit(&self.doc, id, self.mode, &camera, at)
+        {
+            let ids = match handle {
+                gizmo::Handle::AxisX
+                | gizmo::Handle::AxisY
+                | gizmo::Handle::Ring
+                | gizmo::Handle::ScaleX
+                | gizmo::Handle::ScaleY
+                | gizmo::Handle::ScaleBoth => self.selection(),
+                _ => vec![id],
+            };
+            self.gizmo_drag = Some(gizmo::Drag::new(
+                &self.doc, handle, self.mode, &ids, &camera, at,
+            ));
+            return;
+        }
+        let hit = pick(&self.doc, self.viewport, &self.layout, at);
+        // Shift on a selected node: drag it snapped, or (no drag) take
+        // it out; Shift on another adds it.
+        let mut unselect = None;
+        match hit {
+            Some(id) if shift && self.selection().contains(&id) => unselect = Some(id),
+            Some(id) if shift => self.toggle_selected(id),
+            Some(id) if self.selection().contains(&id) => {}
+            other => {
+                self.select(other);
+                self.status = match other {
+                    Some(_) => "Drag to move it, or edit a value and press Enter".into(),
+                    None => "Click a node to inspect it".into(),
+                };
+            }
+        }
+        if hit.is_some() {
+            let ids = self.selection();
+            let mut drag =
+                gizmo::Drag::new(&self.doc, gizmo::Handle::Body, self.mode, &ids, &camera, at);
+            drag.unselect = unselect;
+            self.gizmo_drag = Some(drag);
+        }
     }
 }
 
@@ -1088,7 +2790,9 @@ impl Node for EditorApp {
         let input = ctx.input().clone();
         let asked = |c: EditorCommand| self.pending.contains(&Request::Command(c));
         let playing = self.play.is_some();
+        let play_current = input.is_key_pressed(Key::F6) || asked(EditorCommand::PlayCurrent);
         let toggle = input.is_key_pressed(Key::F5)
+            || play_current
             || asked(EditorCommand::TogglePlay)
             || (playing && asked(EditorCommand::ViewScene))
             || (!playing && asked(EditorCommand::ViewGame));
@@ -1096,6 +2800,13 @@ impl Node for EditorApp {
         // Escape first closes an open menu.
         let menu_open = node_mut::<MenuBar>(ctx.tree(), panels.menu).is_some_and(|m| m.is_open());
         let escape = input.is_key_pressed(Key::Escape) && !menu_open;
+        // Project Settings takes the keys while open: a press for the
+        // listening action row; Escape stops listening, then closes.
+        let modal = self.settings.is_some() && !playing;
+        if modal {
+            self.settings_keys(&input, escape);
+        }
+        let escape = escape && !modal;
         if menu_open && input.is_key_pressed(Key::Escape) {
             close_menu(ctx.tree(), panels);
         }
@@ -1120,7 +2831,7 @@ impl Node for EditorApp {
             }
         } else if toggle && !input.close_requested {
             self.pending.clear();
-            self.play(ctx.render());
+            self.play_scene(ctx.render(), play_current);
             self.sync(ctx);
             return;
         }
@@ -1141,13 +2852,58 @@ impl Node for EditorApp {
         let delete = pressed(Key::Delete);
         // Escape first cancels placing, then turns a brush tool off,
         // then means quit.
+        let drag_escape = escape && self.gizmo_drag.is_some();
+        if drag_escape {
+            self.gizmo_drag = None;
+            self.doc.cancel_gesture();
+            self.status = "Drag cancelled".into();
+        }
+        let escape = escape && !drag_escape;
         let place_escape = escape && self.placing.is_some();
         let brush_escape = escape && !place_escape && self.brushing();
         let close = (escape && !brush_escape && !place_escape) || input.close_requested;
         let tree = ctx.tree();
-        let typing = node_mut::<UiRoot>(tree, panels.ui_root)
-            .and_then(|r| r.focused())
-            .is_some_and(|f| tree.get(f).is_some_and(|n| n.as_any().is::<TextInput>()));
+        let focused = node_mut::<UiRoot>(tree, panels.ui_root).and_then(|r| r.focused());
+        let in_code =
+            focused.is_some_and(|f| tree.get(f).is_some_and(|n| n.as_any().is::<TextEdit>()));
+        let typing = modal
+            || in_code
+            || focused.is_some_and(|f| tree.get(f).is_some_and(|n| n.as_any().is::<TextInput>()));
+        let scripting = self.script_view && !self.scripts.is_empty();
+        if scripting {
+            self.store_script_text(tree);
+            self.check_script(tree);
+        }
+        self.poll_scripts(dt, tree);
+        // The script view's keys: Ctrl+S saves the script, Ctrl+Z / Y
+        // undo its typing, Ctrl+F finds.
+        let (save, undo, redo) = if modal {
+            (false, false, false)
+        } else if scripting {
+            let code = panel_of::<ScriptPanel>(tree, panels.script).map(|v| (v.editor, v.find));
+            if let Some((editor, find)) = code {
+                if let Some(e) = node_mut::<TextEdit>(tree, editor) {
+                    if undo {
+                        e.undo();
+                    }
+                    if redo {
+                        e.redo();
+                    }
+                }
+                if ctrl
+                    && pressed(Key::F)
+                    && let Some(r) = node_mut::<UiRoot>(tree, panels.ui_root)
+                {
+                    r.request_focus(Some(find));
+                }
+            }
+            if save {
+                self.save_script(tree);
+            }
+            (false, false, false)
+        } else {
+            (save, undo, redo)
+        };
         if place_escape {
             self.placing = None;
             self.hover = None;
@@ -1156,7 +2912,7 @@ impl Node for EditorApp {
         if brush_escape {
             self.set_tool(Tool::Select);
         }
-        if ctrl && pressed(Key::O) {
+        if ctrl && pressed(Key::O) && !modal {
             let command = if shift {
                 EditorCommand::Leave(StartMode::OpenGame)
             } else {
@@ -1164,7 +2920,7 @@ impl Node for EditorApp {
             };
             self.pending.push(Request::Command(command));
         }
-        if ctrl && shift && pressed(Key::N) {
+        if ctrl && shift && pressed(Key::N) && !modal {
             self.pending
                 .push(Request::Command(EditorCommand::Leave(StartMode::NewGame)));
         }
@@ -1178,6 +2934,44 @@ impl Node for EditorApp {
                 if pressed(key) {
                     self.set_tool(tool);
                 }
+            }
+        }
+        if plain && self.play.is_none() {
+            use gizmo::Mode;
+            if pressed(Key::W) {
+                self.set_mode(Mode::Move);
+            }
+            // E erases while a map's brush is in reach (ADR-055).
+            if pressed(Key::E) && self.brush_map().is_none() {
+                self.set_mode(Mode::Rotate);
+            }
+            if pressed(Key::R) {
+                self.set_mode(Mode::Scale);
+            }
+            if pressed(Key::G) {
+                self.toggle_grid();
+            }
+            let step = if shift { self.grid } else { 1.0 };
+            for (key, dir) in [
+                (Key::Left, Vec2::NEG_X),
+                (Key::Right, Vec2::X),
+                (Key::Up, Vec2::NEG_Y),
+                (Key::Down, Vec2::Y),
+            ] {
+                if pressed(key) && self.selected.is_some() {
+                    self.nudge(dir * step);
+                }
+            }
+        }
+        if ctrl && !typing && !shift {
+            if pressed(Key::C) {
+                self.copy_selected();
+            }
+            if pressed(Key::V) {
+                self.paste();
+            }
+            if pressed(Key::D) {
+                self.duplicate_selected();
             }
         }
         if plain && pressed(Key::F2) {
@@ -1205,17 +2999,27 @@ impl Node for EditorApp {
         if delete && !typing {
             self.delete_selected();
         }
-        if self.placing.is_some() {
+        if scripting || modal {
+            // The script view covers the preview; a dialog takes it.
+        } else if self.drag(&input, tree, panels) {
+            // A row dragged from the Project tab owns the pointer.
+        } else if self.placing.is_some() {
             self.place_click(&input, tree, panels);
         } else if self.brushing() {
             self.brush(&input, tree, panels);
         } else {
             self.hover = None;
-            self.preview_click(&input, tree, panels);
+            self.preview_click(&input, shift, tree, panels);
         }
         for request in std::mem::take(&mut self.pending) {
             if request != Request::Command(EditorCommand::Quit) {
                 self.quit_armed = false;
+            }
+            if !matches!(
+                request,
+                Request::Command(EditorCommand::Quit | EditorCommand::CloseScript(_))
+            ) {
+                self.script_quit_armed = false;
             }
             if !self.apply(request, ctx, panels) {
                 ctx.quit();
@@ -1232,7 +3036,21 @@ impl Node for EditorApp {
             preview::draw_play(ctx, play, self.viewport, &self.layout);
             return;
         }
+        if self.show_grid {
+            gizmo::draw_grid(ctx, self.grid, self.viewport, &self.layout);
+        }
         preview::draw(ctx, &self.doc, self.selected, self.viewport, &self.layout);
+        if !self.brushing() && self.placing.is_none() {
+            gizmo::draw(
+                ctx,
+                &self.doc,
+                self.selected,
+                &self.also,
+                self.mode,
+                self.viewport,
+                &self.layout,
+            );
+        }
         if let Some((map, rect)) = self
             .hover
             .and_then(|(map, (c, r))| Some((map, self.doc.tile_map(map)?.local_cell_rect(c, r))))
@@ -1317,6 +3135,12 @@ pub(crate) fn set_visible(tree: &mut NodeTree, id: NodeId, visible: bool) {
         any.downcast_mut::<HBox>().map(|c| c.base_mut())
     } else if any.is::<VBox>() {
         any.downcast_mut::<VBox>().map(|c| c.base_mut())
+    } else if any.is::<ScrollContainer>() {
+        any.downcast_mut::<ScrollContainer>().map(|c| c.base_mut())
+    } else if any.is::<Label>() {
+        any.downcast_mut::<Label>().map(|c| c.base_mut())
+    } else if any.is::<Button>() {
+        any.downcast_mut::<Button>().map(|c| c.base_mut())
     } else {
         any.downcast_mut::<Panel>().map(|c| c.base_mut())
     };
@@ -1396,18 +3220,21 @@ pub fn build_app_tree(app: EditorApp) -> NodeTree {
 /// start screen opens a game with a scene change); returns its root.
 pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
     let classes = app.doc.addable_groups();
-    let scenes = app.scenes.clone();
+    let files_root = app.files_root();
     let root = tree.insert(app);
     let ui_root = add(tree, root, UiRoot::new(style::theme()));
     let layout = EditorLayout::default();
     let mut menu = MenuBar::build(tree, ui_root, &layout);
     let mut toolbar = Toolbar::build(tree, ui_root);
     toolbar.place(tree, &layout);
-    let outline = Outline::build(tree, ui_root, &classes, &scenes, &layout);
+    let outline = Outline::build(tree, ui_root, &classes, files_root, &layout);
     let inspector = Inspector::build(tree, ui_root, &layout);
     let palette = Palette::build(tree, ui_root, &layout);
+    let script = ScriptPanel::build(tree, ui_root, &layout);
     // Popups go last so they draw (and take the pointer) over the panels.
     menu.build_dropdowns(tree, ui_root, &layout);
+    let output = OutputPanel::build(tree, ui_root, &layout);
+    let settings = SettingsPanel::build(tree, ui_root, &layout);
     toolbar.build_dialog(tree, ui_root, &layout);
     let panels = Panels {
         ui_root,
@@ -1416,6 +3243,9 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
         outline: add(tree, root, outline),
         inspector: add(tree, root, inspector),
         palette: add(tree, root, palette),
+        script: add(tree, root, script),
+        settings: add(tree, root, settings),
+        output: add(tree, root, output),
     };
     if let Some(app) = node_mut::<EditorApp>(tree, root) {
         app.panels = Some(panels);
@@ -1460,4 +3290,167 @@ pub fn cell_line(a: (usize, usize), b: (usize, usize)) -> Vec<(usize, usize)> {
             y += sy;
         }
     }
+}
+
+/// A node name for an image's `Sprite`: `art/spark_big.png` → `SparkBig`.
+fn sprite_name(rel: &str) -> String {
+    let stem = rel.rsplit('/').next().unwrap_or(rel);
+    let stem = stem.rsplit_once('.').map_or(stem, |(s, _)| s);
+    let name: String = stem
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut c = w.chars();
+            c.next()
+                .map(|f| f.to_uppercase().chain(c).collect::<String>())
+                .unwrap_or_default()
+        })
+        .collect();
+    if name.is_empty() {
+        "Sprite".into()
+    } else {
+        name
+    }
+}
+
+/// `512 B`, `12 KB`, `3.4 MB`.
+fn human_size(bytes: u64) -> String {
+    match bytes {
+        0..1024 => format!("{bytes} B"),
+        1024..1_048_576 => format!("{} KB", bytes.div_ceil(1024)),
+        _ => format!("{:.1} MB", bytes as f64 / 1_048_576.0),
+    }
+}
+
+/// The signals the built-in classes emit, by class (scene connections
+/// and `self:connect`; `ember_scene::register_signal`).
+pub const BUILTIN_SIGNALS: &[(&str, &[&str])] = &[
+    ("Timer", &["timeout"]),
+    ("AnimatedSprite", &["animation_finished"]),
+    ("Tween", &["tween_finished"]),
+    ("PathFollow2D", &["path_ended"]),
+    ("Particles2D", &["particles_finished"]),
+    ("Area2D", &["body_entered", "body_exited"]),
+];
+
+/// The line (from 0) a Luau error names: `file:12: …` or
+/// `[string "…"]:12: …`.
+pub fn error_line(message: &str) -> Option<usize> {
+    let mut rest = message;
+    while let Some(at) = rest.find(':') {
+        rest = &rest[at + 1..];
+        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        if !digits.is_empty() && rest[digits.len()..].starts_with(':') {
+            return digits.parse::<usize>().ok().map(|n| n.saturating_sub(1));
+        }
+    }
+    None
+}
+
+/// A panel node by id, read-only.
+pub(crate) fn panel_of<P: 'static>(tree: &NodeTree, id: NodeId) -> Option<&P> {
+    tree.get(id).and_then(|n| n.as_any().downcast_ref::<P>())
+}
+
+/// Read `game.eproject` and its action map in `dir` for Project
+/// Settings.
+pub fn read_settings(dir: &std::path::Path) -> Result<SettingsDraft, String> {
+    let text = std::fs::read_to_string(dir.join(ember_assets::project::PROJECT_FILE))
+        .map_err(|e| format!("{}: {e}", ember_assets::project::PROJECT_FILE))?;
+    let project = Project::from_ron(&text).map_err(|e| e.to_string())?;
+    let (actions_text, actions) = match &project.actions {
+        Some(rel) => {
+            let t = std::fs::read_to_string(dir.join(rel)).map_err(|e| format!("{rel}: {e}"))?;
+            let map = ActionMap::from_ron(&t).map_err(|e| format!("{rel}: {e}"))?;
+            (Some(t), Some(map))
+        }
+        None => (None, None),
+    };
+    Ok(SettingsDraft {
+        text,
+        original: project.clone(),
+        project,
+        actions_text,
+        original_actions: actions.clone(),
+        actions,
+        listening: None,
+        note: String::new(),
+    })
+}
+
+/// What Project Settings saved.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SavedSettings {
+    pub project: Project,
+    pub actions: Option<ActionMap>,
+}
+
+/// Check `typed` into `draft` and write the files that changed, comments
+/// kept. The message says what to fix.
+pub fn save_settings(
+    dir: &std::path::Path,
+    draft: &mut SettingsDraft,
+    typed: &settings_panel::Typed,
+) -> Result<SavedSettings, String> {
+    let mut project = draft.project.clone();
+    if typed.name.is_empty() {
+        return Err("The game needs a name".into());
+    }
+    project.name = typed.name.clone();
+    project.version = if typed.version.is_empty() {
+        "0.1.0".into()
+    } else {
+        typed.version.clone()
+    };
+    let scene = typed.main_scene.trim_start_matches("./").to_string();
+    if !scene.ends_with(".escene") || !dir.join(&scene).is_file() {
+        return Err(format!("First scene: no scene at {scene}"));
+    }
+    project.main_scene = scene;
+    let size = |text: &str, what: &str| -> Result<u32, String> {
+        text.parse::<u32>()
+            .ok()
+            .filter(|n| (1..=16384).contains(n))
+            .ok_or_else(|| format!("{what}: a whole number of pixels, like 960"))
+    };
+    project.window.width = size(&typed.width, "Window width")?;
+    project.window.height = size(&typed.height, "Window height")?;
+    project.window.virtual_resolution = match (typed.canvas_w.is_empty(), typed.canvas_h.is_empty())
+    {
+        (true, true) => None,
+        _ => Some((
+            size(&typed.canvas_w, "Canvas width")?,
+            size(&typed.canvas_h, "Canvas height")?,
+        )),
+    };
+    // A map made here goes to actions.ron.
+    if draft.actions.is_some() && project.actions.is_none() {
+        project.actions = Some("actions.ron".into());
+    }
+    if let (Some(map), Some(rel)) = (&draft.actions, &project.actions)
+        && Some(map) != draft.original_actions.as_ref()
+    {
+        if let Err(e) = map.validate() {
+            return Err(e.to_string());
+        }
+        let original = draft.actions_text.clone().unwrap_or_else(|| {
+            "// The game's input actions (ADR-052).\n(\n    actions: [\n    ],\n)\n".to_string()
+        });
+        let text = crate::settings::write_actions(&original, map);
+        std::fs::write(dir.join(rel), &text).map_err(|e| format!("{rel}: {e}"))?;
+        draft.actions_text = Some(text);
+        draft.original_actions = Some(map.clone());
+    }
+    if project != draft.original {
+        let text = crate::settings::write_project(&draft.text, &draft.original, &project);
+        std::fs::write(dir.join(ember_assets::project::PROJECT_FILE), &text)
+            .map_err(|e| format!("{}: {e}", ember_assets::project::PROJECT_FILE))?;
+        draft.text = text;
+        draft.original = project.clone();
+    }
+    draft.project = project.clone();
+    Ok(SavedSettings {
+        project,
+        actions: draft.actions.clone(),
+    })
 }

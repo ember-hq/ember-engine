@@ -268,6 +268,11 @@ pub trait Control: Node {
     fn captures_text(&self) -> bool {
         false
     }
+    /// `true` for a code editor: Tab and the arrows reach the control
+    /// instead of moving focus (Escape still leaves it).
+    fn captures_keys(&self) -> bool {
+        false
+    }
     /// Enter / Space / gamepad South while focused.
     fn on_activate(&mut self) {}
     fn on_focus(&mut self) {}
