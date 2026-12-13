@@ -38,6 +38,8 @@ pub struct Toolbar {
     pub game_tab: NodeId,
     /// Shown while a script is open (E5).
     pub script_tab: NodeId,
+    /// Shown while a sprite sheet is open (F1).
+    pub sprite_tab: NodeId,
     /// Canvas size and zoom, at the right of the tabs.
     pub view_info: NodeId,
     /// The status bar, its message (left) and summary (right).
@@ -121,8 +123,11 @@ impl Toolbar {
         let scene_tab = add(tree, row, tab("Scene").with_selected(true));
         let game_tab = add(tree, row, tab("Game"));
         let script_tab = add(tree, row, tab("Script"));
-        if let Some(b) = node_mut::<Button>(tree, script_tab) {
-            b.base_mut().visible = false;
+        let sprite_tab = add(tree, row, tab("Sprites"));
+        for t in [script_tab, sprite_tab] {
+            if let Some(b) = node_mut::<Button>(tree, t) {
+                b.base_mut().visible = false;
+            }
         }
         style::spacer(tree, row);
         let view_info = add(
@@ -169,6 +174,7 @@ impl Toolbar {
             scene_tab,
             game_tab,
             script_tab,
+            sprite_tab,
             view_info,
             status_bar,
             status,
@@ -259,6 +265,7 @@ impl Toolbar {
             (self.scene_tab, C::ViewScene),
             (self.game_tab, C::ViewGame),
             (self.script_tab, C::ViewScript),
+            (self.sprite_tab, C::ViewSprites),
             (self.save_quit, C::SaveAndQuit),
             (self.discard_quit, C::QuitWithoutSaving),
             (self.cancel_quit, C::CancelQuit),
@@ -321,11 +328,12 @@ impl Toolbar {
         if let Some(b) = node_mut::<Button>(tree, self.play) {
             b.tint = Some(if playing { STOP_RED } else { PLAY_GREEN });
         }
-        let script = text.script_view;
+        let (script, sprites) = (text.script_view, text.sprite_view);
         for (tab, on) in [
-            (self.scene_tab, !playing && !script),
+            (self.scene_tab, !playing && !script && !sprites),
             (self.game_tab, playing),
             (self.script_tab, script && !playing),
+            (self.sprite_tab, sprites && !playing),
         ] {
             if let Some(b) = node_mut::<Button>(tree, tab) {
                 b.set_selected(on);
@@ -333,6 +341,9 @@ impl Toolbar {
         }
         if let Some(b) = node_mut::<Button>(tree, self.script_tab) {
             b.base_mut().visible = text.scripts_open;
+        }
+        if let Some(b) = node_mut::<Button>(tree, self.sprite_tab) {
+            b.base_mut().visible = text.sprites_open;
         }
         if let Some(p) = node_mut::<Panel>(tree, self.status_bar) {
             p.background = Some(if playing {
@@ -385,6 +396,9 @@ pub struct ChromeText {
     pub script_view: bool,
     /// Some script is open: the Script tab shows.
     pub scripts_open: bool,
+    /// The Sprites tab is in front, and a sheet is open (F1).
+    pub sprite_view: bool,
+    pub sprites_open: bool,
 }
 
 impl ember_scene::Node for Toolbar {

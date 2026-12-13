@@ -27,3 +27,4 @@ name = "ember-editor"
 path = "src/main.rs"
 
 [dev-dependencies]
+png.workspace = true

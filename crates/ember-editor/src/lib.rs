@@ -25,6 +25,7 @@ pub mod project;
 pub mod recent;
 pub mod run;
 pub mod settings;
+pub mod sprites;
 pub mod value;
 
 pub use document::{Clip, Command, Document, EditorError, OutlineRow, Shift};
