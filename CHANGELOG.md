@@ -184,6 +184,81 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
   first when there are unsaved changes.
 - New API: `ember_editor::{project, recent, Launch, launch}`,
   `app::start::StartScreen`, `app::attach_editor`.
+- **Project dock** (v0.3 E2, ADR-072). The left dock's Scenes picker
+  becomes a **Project** tab: the game folder as a tree, folders first,
+  limited to the files Ember reads (`tools/`, `target/`, `export/` and
+  dot folders left out). A click selects (size, and an image's preview
+  and pixel size); a double click on a scene opens it; ▶ Play sounds.
+  The actions bar: Open, Place, ▶ Play, Rename (also moves), Delete,
+  Reveal (in Finder, Explorer or the file manager), + Scene, + Script,
+  + Folder, Import.
+- Rename rewrites every quoted project path to the file or
+  folder in the project's text files and moves its `uid_registry.ron`
+  entries; Delete moves to the OS trash (`$EMBER_TRASH_DIR` overrides
+  it), says how many files still use it, and refuses the open scene.
+  Both ask for the scene to be saved first.
+- Drag a scene from the Project tab onto the preview: an instance
+  there (snapped to the cell over a map). Drag an image: a `Sprite`
+  showing it. One undo step each.
+- In a game, `instance:` paths resolve from the game folder, as the
+  player reads them.
+- A scene that says `visible` or `z` as a property saves them there
+  (it used to gain a second header field), and a file ending with a
+  line break keeps it. Every Afterglow scene opens and saves back
+  what it says (`tests/afterglow_files.rs`).
+- New API: `ember_editor::files` (`ProjectFiles`, `FileKind`,
+  `list_files`, `trash_dir`, `reveal`), `app::ProjectTab`,
+  `EditorCommand::File`, `Document::add_node_with`,
+  `UidRegistry::{remove, paths}`.
+- **Gizmos, snap, multi-select, clipboard** (v0.3 E3, ADR-073). Move
+  (W), Rotate (E) and Scale (R) handles on the selection; Shift snaps
+  to the grid (16 px), to 15° and to 0.1; G shows the grid; arrows
+  nudge by 1 px (Shift: a cell). Handles for a shape's size or radius,
+  a path's points and a camera's limits. Shift-click adds to or takes
+  from the selection; moves and Delete act on all of it. Ctrl+C / V / D
+  copy, paste and duplicate (instances stay instances). Every drag is
+  one undo step; Escape cancels one. `Document` gains gestures
+  (`gesture_set`, `end_gesture`, `cancel_gesture`), `Command::Batch`,
+  `copy` / `paste` / `duplicate` / `remove_nodes`.
+- **The inspector edits scripts, groups and signals** (v0.3 E4,
+  ADR-074). A Script section (Open, Change…, Detach; Attach… lists the
+  project's scripts or makes `scripts/<node>.luau`) with the script's
+  `export` values, each typed or toggled and reset with ↺; a Groups
+  section; a Signals page: the node's signals (its class's and its
+  script's) with their connections, Connect… to a scripted node's
+  function, and Disconnect. Overridden instance properties are marked
+  `•` with a ↺ to put the scene's value back. Resource paths (texture,
+  font, stream, frames, tile set) get a "…" picker. Properties come
+  sorted, transform first. `ember_script::LuaHost::describe` reads a
+  script's exports, signals and functions without a node.
+- A scripted node's export values written in its scene stay in step
+  with the inspector when saved (they used to keep the old text).
+- **Script tab** (v0.3 E5, ADR-075). A Script tab over the preview
+  edits `.luau` files: one tab per open file (`•` while unsaved),
+  line numbers, Luau colouring, auto-indent, undo / redo, find
+  (Ctrl+F), Ctrl+S, and the file's compile error under the code with
+  its line underlined. Reload and "Open outside" (the system's editor);
+  a file changed outside is taken in when unchanged here. Opened from
+  the Project tab (double click, Open) and the inspector's Open. New
+  `ember_ui::TextEdit` widget, and `Control::captures_keys` for
+  controls that take Tab and the arrows.
+- **Project Settings** (v0.3 E6, ADR-076). File > Project Settings…:
+  General (name, version, first scene, window size, canvas, resizable)
+  and Input Map (each action's bindings; "+ Key" and "+ Pad" bind the
+  next press; Clear, ×, Add action). Save writes `game.eproject` and
+  `actions.ron` keeping their comments: changed fields are edited in
+  place, actions are written one per line under their comments
+  (`ember_editor::settings`).
+- **Play runs scripts; F5 / F6; Output; Export** (v0.3 E7, ADR-077).
+  Play in the editor runs the game's Luau scripts (with the script
+  tab's unsaved text). F5 and the Play button play the main scene, F6
+  the open one. An Output panel shows what scripts print and their
+  errors, cleared on each run and opened by an error. File > Export
+  for Desktop copies `ember-player` (from next to the editor) renamed
+  for the game, with the game in `game/`; File > Export for Web copies
+  the prebuilt web player and the game with its `project.files`.
+  `ember-player` with no argument runs the `game/` folder next to it.
+  `LuaHost::with_print` sends `print` where the host's owner wants.
 - Collision shapes are outlined in the edit view (grey when disabled)
   and picked by their shape.
 - The editor opens with the built-in node library (ADR-069, N1 session

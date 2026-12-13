@@ -132,19 +132,33 @@ fn click_button(e: &mut Editor, id: NodeId) {
     idle(e);
 }
 
-/// Click the picker's Open (or Place) button for `scene`.
+/// Select `scene` in the Project tab, then click its Open (or Place).
 fn pick(e: &mut Editor, scene: &str, place: bool) {
     let open = toolbar(e).open;
     click_button(e, open);
-    assert_eq!(outline(e).tab, DockTab::Scenes);
-    let o = outline(e);
-    let list = if place {
-        &o.place_buttons
-    } else {
-        &o.open_buttons
-    };
-    let (b, _) = list.iter().find(|(_, p)| p == scene).unwrap();
-    click_button(e, *b);
+    assert_eq!(outline(e).tab, DockTab::Project);
+    let row = row(e, scene);
+    click_button(e, row);
+    let p = outline(e).project;
+    assert_eq!(p.selected.as_deref(), Some(scene));
+    click_button(e, if place { p.place } else { p.open });
+}
+
+/// The Project tab's row for `rel`.
+fn row(e: &Editor, rel: &str) -> NodeId {
+    let p = outline(e).project;
+    p.rows.iter().find(|(_, f)| f.rel == rel).unwrap().0
+}
+
+/// The Project tab's scene rows, in order.
+fn scene_rows(e: &Editor) -> Vec<String> {
+    outline(e)
+        .project
+        .rows
+        .iter()
+        .filter(|(_, f)| f.rel.ends_with(".escene"))
+        .map(|(_, f)| f.rel.clone())
+        .collect()
 }
 
 fn dialog_open(e: &Editor) -> bool {
@@ -182,18 +196,16 @@ fn the_picker_lists_the_scenes() {
     assert_eq!(default_scene_root(Path::new("x/a.escene")), Path::new("x"));
     assert_eq!(opened(&e).as_deref(), Some("levels/yard.escene"));
 
-    // The dock's Scenes tab: Open and Place, one button per scene, the
-    // open one marked.
+    // The dock's Project tab lists the folder, the open scene marked.
     let o = outline(&e);
-    let paths = |l: &[(NodeId, String)]| l.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>();
-    assert_eq!(paths(&o.open_buttons), expected);
-    assert_eq!(paths(&o.place_buttons), expected);
-    let marked = |e: &Editor, id: NodeId| e.tree.get_as::<Button>(id).unwrap().selected;
-    assert!(marked(&e, o.open_buttons[0].0) && !marked(&e, o.open_buttons[1].0));
+    assert_eq!(scene_rows(&e), expected);
+    let marked =
+        |e: &Editor, rel: &str| e.tree.get_as::<Button>(row(e, rel)).unwrap().hint == "● open";
+    assert!(marked(&e, expected[0]) && !marked(&e, expected[1]));
     // Ctrl+O and the toolbar's Open show it.
     assert_eq!(o.tab, DockTab::Scene);
     assert!(press(&mut e, &[Key::LeftControl, Key::O]));
-    assert_eq!(outline(&e).tab, DockTab::Scenes);
+    assert_eq!(outline(&e).tab, DockTab::Project);
 
     // A clean switch opens at once; the outline and picker follow.
     pick(&mut e, "pieces/crate.escene", false);
@@ -207,8 +219,7 @@ fn the_picker_lists_the_scenes() {
         "{}",
         app(&e).status
     );
-    let o = outline(&e);
-    assert!(marked(&e, o.open_buttons[1].0) && !marked(&e, o.open_buttons[0].0));
+    assert!(marked(&e, expected[1]) && !marked(&e, expected[0]));
 }
 
 #[test]

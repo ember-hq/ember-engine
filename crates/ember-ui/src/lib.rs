@@ -54,7 +54,7 @@ pub use signals::{
 pub use theme::Theme;
 pub use widgets::{
     Alignment, Button, ButtonState, ButtonStyle, FillDirection, Image, ImageMode, Label, Panel,
-    ProgressBar, ScrollContainer, TextInput,
+    ProgressBar, ScrollContainer, TextEdit, TextInput,
 };
 
 /// Draw layer of every UI node: above the game world.
@@ -97,7 +97,7 @@ pub mod prelude {
         Alignment, Anchors, Button, ButtonClicked, ButtonState, ButtonStyle, ChildLayout, Control,
         ControlBase, ControlExt, ControlRegistry, FillDirection, FocusChanged, FocusManager, HBox,
         Image, ImageMode, Label, Margins, Measure, Panel, ProgressBar, ScrollContainer, Stretch,
-        StretchMode, TextChanged, TextInput, TextSubmitted, Theme, UI_Z, UiDrawContext, UiRoot,
-        VBox, ValueChanged, control_node,
+        StretchMode, TextChanged, TextEdit, TextInput, TextSubmitted, Theme, UI_Z, UiDrawContext,
+        UiRoot, VBox, ValueChanged, control_node,
     };
 }
