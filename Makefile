@@ -55,6 +55,9 @@ editor: ## Open a scene in the editor: make editor SCENE=path/to/scene.escene
 		mkdir -p target/editor && cp -R crates/ember-player/demo target/editor/demo; fi
 	$(CARGO) run -p ember-editor -- $(SCENE)
 
+start: ## Open the editor on its start screen (New Game…, recent games)
+	$(CARGO) run -p ember-editor
+
 ## —— Tests ——————————————————————————————————————————————————————————————
 test: ## All tests, no fail-fast (workspace)
 	$(CARGO) test --workspace --no-fail-fast

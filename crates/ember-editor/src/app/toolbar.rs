@@ -291,6 +291,17 @@ impl Toolbar {
         set_button(tree, self.save_quit, save);
     }
 
+    /// The dialog's question before closing the game (back to the
+    /// start screen, ADR-071).
+    pub fn set_dialog_leave(&self, tree: &mut NodeTree, file: &str) {
+        set_label(
+            tree,
+            self.dialog_text,
+            format!("Save the changes to {file} before closing the game?"),
+        );
+        set_button(tree, self.save_quit, "Save and close");
+    }
+
     /// Buttons enabled for the document and play state; Play reads Stop
     /// while playing; the Scene / Game tab follows; the status bar shows
     /// `status` and `summary`, green while playing.
