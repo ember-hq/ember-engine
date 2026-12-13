@@ -214,6 +214,7 @@ dependencies = [
  "ember-servers",
  "ember-ui",
  "glam",
+ "serde",
 ]
 
 [[package]]
