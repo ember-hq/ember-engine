@@ -4,8 +4,7 @@
 //! files come from Python scripts: their layout is not the editor's, so
 //! the test compares meaning, then that a second save is stable). A kind with no
 //! editor yet is an `#[ignore]`d test that fails: the list of what is
-//! left (F1 sprite sheets,
-//! F2 tile sets). Skipped when `../ember-workspace` is not
+//! left (F2 tile sets). Skipped when `../ember-workspace` is not
 //! checked out next to the engine.
 
 use ember_assets::AssetServer;
@@ -243,9 +242,51 @@ fn every_tile_set_opens_in_the_editor() {
 }
 
 #[test]
-#[ignore = "F1: the sprite sheet editor"]
 fn every_sprite_sheet_opens_in_the_editor() {
-    no_editor_yet(FileKind::Sprites, "F1");
+    // F1: each sheet reads, its texture is cut into frames that hold
+    // every clip's frames, it writes back byte for byte when nothing
+    // changed, and every comment line stays when every clip changes.
+    let Some(dir) = afterglow() else { return };
+    let sheets = files_of(&dir, FileKind::Sprites);
+    assert_eq!(sheets.len(), 6, "{sheets:?}");
+    for rel in sheets {
+        let text = std::fs::read_to_string(dir.join(&rel)).unwrap();
+        let frames = ember_scene::SpriteFrames::from_ron(&text).unwrap();
+        let png = std::fs::read(dir.join(&frames.texture)).unwrap();
+        let header = png::Decoder::new(png.as_slice()).read_info().unwrap();
+        let size = (header.info().width, header.info().height);
+        let count = ember_editor::sprites::frame_count(&frames, size);
+        for c in &frames.clips {
+            assert!(
+                c.frames.iter().all(|f| *f < count),
+                "{rel}: clip {} goes past the sheet's {count} frames",
+                c.name
+            );
+        }
+        let same = ember_editor::sprites::write_sprites(&text, &frames, &frames);
+        assert_eq!(same, text, "{rel} unchanged");
+        let mut changed = frames.clone();
+        for c in &mut changed.clips {
+            c.fps *= 2.0;
+        }
+        let written = ember_editor::sprites::write_sprites(&text, &frames, &changed);
+        assert_eq!(
+            ember_scene::SpriteFrames::from_ron(&written).unwrap(),
+            changed,
+            "{rel}"
+        );
+        let comments = |t: &str| -> Vec<String> {
+            t.lines()
+                .filter(|l| l.trim_start().starts_with("//"))
+                .map(str::to_string)
+                .collect()
+        };
+        assert_eq!(
+            comments(&written),
+            comments(&text),
+            "{rel} keeps its comments"
+        );
+    }
 }
 
 #[test]
@@ -298,4 +339,43 @@ fn the_game_plays_in_the_editor_with_its_scripts() {
         .filter(|l| !matches!(l, ember_editor::play::OutputLine::Print(_)))
         .collect();
     assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
+fn every_sprite_sheet_opens_in_the_editor_window() {
+    // F1: in the window, each sheet opens in the Sprites tab with its
+    // texture loaded and its first clip previewing; nothing is written.
+    use ember_core::MainLoop;
+    let Some(dir) = afterglow() else { return };
+    let opened =
+        ember_editor::project::open_project(&dir, ember_scene::builtin_classes().into()).unwrap();
+    let mut e = ember_scene::SceneLoop::new(
+        ember_editor::app::build_app_tree(opened.app),
+        ember_servers::MockRenderer::new(),
+        ember_servers::MockAudio::new(),
+        ember_core::math::Rect::new(0.0, 0.0, 1280.0, 800.0),
+    );
+    assert!(e.init());
+    for rel in files_of(&dir, FileKind::Sprites) {
+        let before = std::fs::read_to_string(dir.join(&rel)).unwrap();
+        let root = e.tree.root().unwrap();
+        e.tree
+            .get_as_mut::<ember_editor::app::EditorApp>(root)
+            .unwrap()
+            .request(ember_editor::app::EditorCommand::OpenSpritesFile(
+                rel.clone(),
+            ));
+        for _ in 0..12 {
+            e.process(1.0 / 60.0);
+            e.draw();
+        }
+        let app = e.tree.get_as::<ember_editor::app::EditorApp>(root).unwrap();
+        let d = app.sprites.as_ref().unwrap();
+        assert_eq!(d.path, rel, "{}", app.status);
+        assert!(d.texture.is_some(), "{rel}: {}", d.note);
+        assert!(d.count() > 0, "{rel}");
+        assert!(d.preview_frame().is_some(), "{rel}");
+        assert!(!d.is_dirty(), "{rel}");
+        assert_eq!(std::fs::read_to_string(dir.join(&rel)).unwrap(), before);
+    }
 }

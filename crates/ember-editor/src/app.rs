@@ -46,6 +46,7 @@ pub mod preview;
 pub mod project_tab;
 pub mod script_view;
 pub mod settings_panel;
+pub mod sprite_view;
 pub mod start;
 pub mod style;
 pub mod toolbar;
@@ -62,6 +63,7 @@ pub use preview::{node_box, node_rect, pick, preview_camera, preview_zoom};
 pub use project_tab::{FileOp, ProjectTab, Prompt};
 pub use script_view::ScriptPanel;
 pub use settings_panel::{Listen, SettingsPage, SettingsPanel};
+pub use sprite_view::{FramePreview, SheetView, SpriteField, SpritePanel, SpriteShow};
 pub use toolbar::{ChromeText, Toolbar};
 
 use crate::files::{FileKind, ProjectFiles};
@@ -73,6 +75,7 @@ use ember_assets::storage::Storage;
 use ember_core::Variant;
 use ember_core::math::Rect;
 use ember_input::{ActionMap, Input, Key};
+use ember_scene::SpriteFrames;
 use ember_scene::{
     DrawContext, Node, NodeContext, NodeId, NodeName, NodeTree, SceneChange, SceneError,
     SceneLibrary, Servers,
@@ -148,6 +151,20 @@ pub enum EditorCommand {
     ViewGame,
     /// The script view, in front of the preview (E5).
     ViewScript,
+    /// The sprite sheet editor (F1).
+    ViewSprites,
+    OpenSpritesFile(String),
+    CloseSprites,
+    SaveSprites,
+    UndoSprites,
+    RedoSprites,
+    SpriteEdit(sprite_view::SpriteField, String),
+    ToggleSpriteFilter,
+    SelectClip(usize),
+    RemoveClip,
+    ToggleClipLoop,
+    ClearClipFrames,
+    PickFrame(u32),
     /// File > Export (E7).
     Export(crate::export::Target),
     /// F6: play the open scene (F5 / Play play the main scene).
@@ -253,6 +270,61 @@ pub struct Panels {
     pub script: NodeId,
     pub settings: NodeId,
     pub output: NodeId,
+    pub sprites: NodeId,
+}
+
+/// A sprite sheet open in the Sprites tab (F1).
+#[derive(Debug, Clone)]
+pub struct SpriteDraft {
+    /// Project-relative path.
+    pub path: String,
+    /// The file as read or last saved: text and value.
+    pub text: String,
+    pub saved: SpriteFrames,
+    /// The sheet as edited.
+    pub frames: SpriteFrames,
+    /// The selected clip.
+    pub clip: Option<usize>,
+    pub undo: Vec<(SpriteFrames, Option<usize>)>,
+    pub redo: Vec<(SpriteFrames, Option<usize>)>,
+    /// The loaded sheet and its size in pixels.
+    pub texture: Option<(ember_servers::TextureId, Vec2)>,
+    texture_handle: Option<ember_assets::Handle<ember_assets::Texture>>,
+    pub note: String,
+    /// Seconds the preview has played the selected clip.
+    pub time: f32,
+}
+
+impl SpriteDraft {
+    pub fn is_dirty(&self) -> bool {
+        self.frames != self.saved
+    }
+
+    /// Frames the sheet holds.
+    pub fn count(&self) -> u32 {
+        self.texture.map_or(0, |(_, s)| {
+            crate::sprites::frame_count(&self.frames, (s.x as u32, s.y as u32))
+        })
+    }
+
+    /// The sheet frame the preview shows at `time`: a looping clip
+    /// cycles; one that plays once holds its last frame a moment, then
+    /// starts again.
+    pub fn preview_frame(&self) -> Option<u32> {
+        let clip = self.frames.clips.get(self.clip?)?;
+        if clip.frames.is_empty() || clip.fps <= 0.0 {
+            return None;
+        }
+        let n = clip.frames.len();
+        let step = (self.time * clip.fps) as usize;
+        let i = if clip.looping {
+            step % n
+        } else {
+            let hold = (clip.fps * 0.6).ceil() as usize;
+            (step % (n + hold)).min(n - 1)
+        };
+        clip.frames.get(i).copied()
+    }
 }
 
 /// Project Settings while open (E6): the values as edited, the files
@@ -376,6 +448,11 @@ pub struct EditorApp {
     pub output: Vec<OutputLine>,
     /// The Output panel shows.
     pub show_output: bool,
+    /// The sprite sheet open in the Sprites tab, and whether it is in
+    /// front (F1).
+    pub sprites: Option<SpriteDraft>,
+    pub sprite_view: bool,
+    sprite_close_armed: bool,
     /// The scene the running Play started from (project-relative), when
     /// not the open one (F5 plays the main scene).
     pub playing_scene: Option<String>,
@@ -418,6 +495,9 @@ impl EditorApp {
             settings: None,
             output: Vec::new(),
             show_output: false,
+            sprites: None,
+            sprite_view: false,
+            sprite_close_armed: false,
             playing_scene: None,
             script_infos: std::collections::HashMap::new(),
             name: "Editor".into(),
@@ -549,7 +629,7 @@ impl EditorApp {
                 AssetServer::new(&dir)
                     .map_err(|e| crate::EditorError::Io(e.to_string()))
                     .and_then(|assets| {
-                        Document::open_with(dir.join(rel), self.doc.class_db(), assets)
+                        Document::open_with(dir.join(rel), self.doc.shared_classes(), assets)
                     })
                     .and_then(|doc| {
                         PlaySession::start_with(&doc, self.action_map.as_ref(), rendering, unsaved)
@@ -1067,6 +1147,344 @@ impl EditorApp {
         }
     }
 
+    /// Load the draft's sheet texture (after opening, or a new path).
+    fn load_sprite_texture(&mut self, rendering: &mut dyn ember_servers::RenderingServer) {
+        let root = self.files_root();
+        let Some(d) = self.sprites.as_mut() else {
+            return;
+        };
+        d.texture = None;
+        d.texture_handle = None;
+        if d.frames.texture.is_empty() {
+            return;
+        }
+        let Some(root) = root else { return };
+        let loaded = AssetServer::new(&root)
+            .map_err(|e| e.to_string())
+            .and_then(|assets| {
+                assets
+                    .texture(&d.frames.texture, rendering)
+                    .map_err(|e| e.to_string())
+            });
+        match loaded {
+            Ok(handle) => {
+                let t = handle.get();
+                rendering.set_texture_filter(t.id, d.frames.filter);
+                d.texture = Some((t.id, Vec2::new(t.width as f32, t.height as f32)));
+                drop(t);
+                d.texture_handle = Some(handle);
+            }
+            Err(e) => d.note = format!("Cannot load {}: {e}", d.frames.texture),
+        }
+    }
+
+    /// Change the open sheet with `f`: one undo step when it changed;
+    /// refused (with a note) when the result is not a valid sheet.
+    fn edit_sprites(&mut self, f: impl FnOnce(&mut SpriteDraft) -> Result<String, String>) {
+        let Some(d) = self.sprites.as_mut() else {
+            return;
+        };
+        let before = (d.frames.clone(), d.clip);
+        match f(d) {
+            Ok(note) => {
+                // A clip may be empty while its frames are being picked:
+                // saving refuses it.
+                let mut probe = d.frames.clone();
+                for c in probe.clips.iter_mut().filter(|c| c.frames.is_empty()) {
+                    c.frames.push(0);
+                }
+                if let Err(e) = probe.validate() {
+                    (d.frames, d.clip) = before;
+                    d.note = match e {
+                        ember_scene::SceneError::Parse(m) => m,
+                        e => e.to_string(),
+                    };
+                    return;
+                }
+                if (d.frames.clone(), d.clip) != before && d.frames != before.0 {
+                    d.undo.push(before);
+                    d.redo.clear();
+                }
+                d.note = note;
+            }
+            Err(e) => {
+                (d.frames, d.clip) = before;
+                d.note = e;
+            }
+        }
+    }
+
+    fn sprite_command(&mut self, command: EditorCommand, ctx: &mut NodeContext) {
+        use EditorCommand as C;
+        use sprite_view::SpriteField as F;
+        match command {
+            C::ViewSprites => {
+                if self.sprites.is_some() {
+                    self.sprite_view = true;
+                }
+            }
+            C::OpenSpritesFile(path) => {
+                if let Some(d) = &self.sprites {
+                    if d.path == path {
+                        self.sprite_view = true;
+                        return;
+                    }
+                    if d.is_dirty() && !self.sprite_close_armed {
+                        self.sprite_close_armed = true;
+                        self.status = format!(
+                            "{} has unsaved changes: save it, or open {path} again to drop them",
+                            d.path
+                        );
+                        return;
+                    }
+                }
+                let Some(root) = self.files_root() else {
+                    return;
+                };
+                let read = std::fs::read_to_string(root.join(&path))
+                    .map_err(|e| e.to_string())
+                    .and_then(|text| {
+                        SpriteFrames::from_ron(&text)
+                            .map(|f| (text, f))
+                            .map_err(|e| e.to_string())
+                    });
+                match read {
+                    Ok((text, frames)) => {
+                        self.sprites = Some(SpriteDraft {
+                            path: path.clone(),
+                            text,
+                            saved: frames.clone(),
+                            clip: (!frames.clips.is_empty()).then_some(0),
+                            frames,
+                            undo: Vec::new(),
+                            redo: Vec::new(),
+                            texture: None,
+                            texture_handle: None,
+                            note: String::new(),
+                            time: 0.0,
+                        });
+                        self.load_sprite_texture(ctx.render());
+                        self.sprite_view = true;
+                        self.status = format!("Opened {path}");
+                    }
+                    Err(e) => self.status = format!("Cannot open {path}: {e}"),
+                }
+            }
+            C::CloseSprites => {
+                let Some(d) = &self.sprites else { return };
+                if d.is_dirty() && !self.sprite_close_armed {
+                    self.sprite_close_armed = true;
+                    self.status = format!("{} has unsaved changes: × again to drop them", d.path);
+                    return;
+                }
+                self.status = format!("Closed {}", d.path);
+                self.sprites = None;
+                self.sprite_view = false;
+            }
+            C::SaveSprites => {
+                let Some(root) = self.files_root() else {
+                    return;
+                };
+                let Some(d) = self.sprites.as_mut() else {
+                    return;
+                };
+                if let Some(c) = d.frames.clips.iter().find(|c| c.frames.is_empty()) {
+                    d.note = format!("Clip {} has no frames: click some on the sheet", c.name);
+                    self.status = format!("Cannot save {}: {}", d.path, d.note);
+                    return;
+                }
+                let text = crate::sprites::write_sprites(&d.text, &d.saved, &d.frames);
+                if let Err(e) = std::fs::write(root.join(&d.path), &text) {
+                    self.status = format!("Cannot save {}: {e}", d.path);
+                    return;
+                }
+                d.text = text;
+                d.saved = d.frames.clone();
+                let path = d.path.clone();
+                // Sprites in the open scene read the sheet again.
+                match self.doc.path().map(Path::to_path_buf) {
+                    Some(scene) if !self.doc.is_dirty() => {
+                        self.open_scene(scene, ctx);
+                        self.sprite_view = true;
+                        self.status = format!("Saved {path}");
+                    }
+                    _ => {
+                        self.status =
+                            format!("Saved {path}: reopen the scene to see it on its sprites")
+                    }
+                }
+            }
+            C::UndoSprites | C::RedoSprites => {
+                let Some(d) = self.sprites.as_mut() else {
+                    return;
+                };
+                let (from, to) = if command == C::UndoSprites {
+                    (&mut d.undo, &mut d.redo)
+                } else {
+                    (&mut d.redo, &mut d.undo)
+                };
+                if let Some(state) = from.pop() {
+                    to.push((d.frames.clone(), d.clip));
+                    (d.frames, d.clip) = state;
+                    d.note.clear();
+                }
+                let texture = d.frames.texture.clone();
+                if d.texture.is_some() != !texture.is_empty() || d.texture_handle.is_none() {
+                    self.load_sprite_texture(ctx.render());
+                }
+            }
+            C::SpriteEdit(field, text) => {
+                let text = text.trim().to_string();
+                let number = |text: &str, what: &str, min: f32| -> Result<f32, String> {
+                    text.parse::<f32>()
+                        .ok()
+                        .filter(|v| v.is_finite() && *v >= min)
+                        .ok_or_else(|| format!("{what}: a number of pixels, {min} or more"))
+                };
+                let reload = field == F::Texture;
+                self.edit_sprites(|d| {
+                    let f = &mut d.frames;
+                    let clip = d.clip.and_then(|i| f.clips.get_mut(i));
+                    match (field, clip) {
+                        (F::Texture, _) => {
+                            f.texture = text.clone();
+                            Ok(format!("Texture: {text}"))
+                        }
+                        (F::FrameW, _) => {
+                            f.frame_size.x = number(&text, "Frame width", 1.0)?;
+                            Ok(String::new())
+                        }
+                        (F::FrameH, _) => {
+                            f.frame_size.y = number(&text, "Frame height", 1.0)?;
+                            Ok(String::new())
+                        }
+                        (F::Columns, _) => {
+                            f.columns = text
+                                .parse::<u32>()
+                                .ok()
+                                .filter(|n| *n >= 1)
+                                .ok_or("Columns: a whole number, 1 or more")?;
+                            Ok(String::new())
+                        }
+                        (F::Spacing, _) => {
+                            f.spacing = number(&text, "Spacing", 0.0)?;
+                            Ok(String::new())
+                        }
+                        (F::Margin, _) => {
+                            f.margin = number(&text, "Margin", 0.0)?;
+                            Ok(String::new())
+                        }
+                        (F::NewClip, _) => {
+                            if text.is_empty() || text.chars().any(char::is_whitespace) {
+                                return Err("A clip's name has no spaces, like run_fast".into());
+                            }
+                            if f.clips.iter().any(|c| c.name == text) {
+                                return Err(format!("There is already a clip {text}"));
+                            }
+                            f.clips.push(ember_scene::SpriteClip::new(
+                                &text,
+                                Vec::<u32>::new(),
+                                8.0,
+                            ));
+                            d.clip = Some(f.clips.len() - 1);
+                            Ok(format!("Added {text}: click its frames on the sheet"))
+                        }
+                        (_, None) => Err("Select a clip first".into()),
+                        (F::ClipName, Some(c)) => {
+                            if text.is_empty() || text.chars().any(char::is_whitespace) {
+                                return Err("A clip's name has no spaces, like run_fast".into());
+                            }
+                            let name = text.clone();
+                            c.name = name.clone();
+                            let dupes = f.clips.iter().filter(|c| c.name == name).count();
+                            if dupes > 1 {
+                                return Err(format!("There is already a clip {name}"));
+                            }
+                            Ok(format!(
+                                "Renamed to {name}: scripts that play the old name need it too"
+                            ))
+                        }
+                        (F::ClipFps, Some(c)) => {
+                            c.fps = number(&text, "FPS", 0.01)?;
+                            Ok(String::new())
+                        }
+                        (F::ClipFrames, Some(c)) => {
+                            c.frames = crate::sprites::parse_frames(&text)?;
+                            Ok(String::new())
+                        }
+                    }
+                });
+                if reload {
+                    self.load_sprite_texture(ctx.render());
+                }
+            }
+            C::ToggleSpriteFilter => {
+                self.edit_sprites(|d| {
+                    use ember_servers::TextureFilter as T;
+                    d.frames.filter = match d.frames.filter {
+                        T::Nearest => T::Linear,
+                        T::Linear => T::Nearest,
+                    };
+                    Ok(String::new())
+                });
+                if let Some((id, _)) = self.sprites.as_ref().and_then(|d| d.texture) {
+                    let filter = self
+                        .sprites
+                        .as_ref()
+                        .map(|d| d.frames.filter)
+                        .unwrap_or_default();
+                    ctx.render().set_texture_filter(id, filter);
+                }
+            }
+            C::SelectClip(i) => {
+                if let Some(d) = self.sprites.as_mut() {
+                    d.clip = (i < d.frames.clips.len()).then_some(i);
+                    d.time = 0.0;
+                    d.note.clear();
+                }
+            }
+            C::RemoveClip => self.edit_sprites(|d| {
+                let i = d.clip.ok_or("Select a clip first")?;
+                let gone = d.frames.clips.remove(i);
+                d.clip = if d.frames.clips.is_empty() {
+                    None
+                } else {
+                    Some(i.min(d.frames.clips.len() - 1))
+                };
+                Ok(format!("Removed {}", gone.name))
+            }),
+            C::ToggleClipLoop => self.edit_sprites(|d| {
+                let c = d
+                    .clip
+                    .and_then(|i| d.frames.clips.get_mut(i))
+                    .ok_or("Select a clip first")?;
+                c.looping = !c.looping;
+                Ok(String::new())
+            }),
+            C::ClearClipFrames => self.edit_sprites(|d| {
+                let c = d
+                    .clip
+                    .and_then(|i| d.frames.clips.get_mut(i))
+                    .ok_or("Select a clip first")?;
+                c.frames.clear();
+                Ok("Click frames on the sheet to add them".into())
+            }),
+            C::PickFrame(n) => self.edit_sprites(|d| {
+                let c = d
+                    .clip
+                    .and_then(|i| d.frames.clips.get_mut(i))
+                    .ok_or("Add a clip first, then click its frames")?;
+                c.frames.push(n);
+                Ok(format!(
+                    "{}: frames {}",
+                    c.name,
+                    crate::sprites::frames_text(&c.frames)
+                ))
+            }),
+            _ => {}
+        }
+    }
+
     /// Keys while Project Settings is open.
     fn settings_keys(&mut self, input: &Input, escape: bool) {
         let Some(d) = self.settings.as_mut() else {
@@ -1284,6 +1702,7 @@ impl EditorApp {
     fn load_script(&mut self, i: usize, ctx: &mut NodeContext) {
         self.script_current = i.min(self.scripts.len().saturating_sub(1));
         self.script_view = true;
+        self.sprite_view = false;
         if let (Some(p), Some(s)) = (self.panels, self.scripts.get(self.script_current)) {
             let text = s.text.clone();
             let tree = ctx.tree();
@@ -2023,7 +2442,23 @@ impl EditorApp {
                 EditorCommand::File(op) => self.file_op(op, ctx),
                 EditorCommand::Tool(tool) => self.set_tool(tool),
                 // Handled in `process`, which has the renderer.
-                EditorCommand::ViewScene => self.script_view = false,
+                EditorCommand::ViewScene => {
+                    self.script_view = false;
+                    self.sprite_view = false;
+                }
+                EditorCommand::ViewSprites
+                | EditorCommand::OpenSpritesFile(_)
+                | EditorCommand::CloseSprites
+                | EditorCommand::SaveSprites
+                | EditorCommand::UndoSprites
+                | EditorCommand::RedoSprites
+                | EditorCommand::SpriteEdit(..)
+                | EditorCommand::ToggleSpriteFilter
+                | EditorCommand::SelectClip(_)
+                | EditorCommand::RemoveClip
+                | EditorCommand::ToggleClipLoop
+                | EditorCommand::ClearClipFrames
+                | EditorCommand::PickFrame(_) => self.sprite_command(command, ctx),
                 EditorCommand::PlayCurrent => {}
                 EditorCommand::Export(target) => self.export(target),
                 EditorCommand::ToggleOutput => self.show_output = !self.show_output,
@@ -2091,6 +2526,16 @@ impl EditorApp {
     /// request while asking quits without saving). `false` means quit.
     fn request_close(&mut self, tree: &mut NodeTree, panels: Panels) -> bool {
         self.store_script_text(tree);
+        if !self.sprite_close_armed
+            && let Some(d) = self.sprites.as_ref().filter(|d| d.is_dirty())
+        {
+            self.sprite_close_armed = true;
+            self.status = format!(
+                "{} has unsaved changes: Ctrl+S in the Sprites tab, or quit again to drop them",
+                d.path
+            );
+            return true;
+        }
         if !self.script_quit_armed
             && let Some(s) = self.scripts.iter().find(|s| s.is_dirty())
         {
@@ -2150,8 +2595,10 @@ impl EditorApp {
             status: self.status.clone(),
             summary,
             view_info,
-            script_view: self.script_view,
+            script_view: self.script_view && !self.sprite_view,
             scripts_open: !self.scripts.is_empty(),
+            sprite_view: self.sprite_view,
+            sprites_open: self.sprites.is_some(),
         }
     }
 
@@ -2235,9 +2682,31 @@ impl EditorApp {
                 .collect(),
             current: self.script_current,
         };
-        let shown = self.script_view && self.play.is_none() && !self.scripts.is_empty();
+        let shown = self.script_view
+            && !self.sprite_view
+            && self.play.is_none()
+            && !self.scripts.is_empty();
         let error = self.script_error.clone();
         with_panel::<ScriptPanel>(ctx, p.script, |v, ctx| v.show(ctx, shown, &tabs, &error));
+        let sprites_shown = self.sprite_view && self.play.is_none() && self.sprites.is_some();
+        let show = self.sprites.as_ref().map(|d| SpriteShow {
+            title: if d.is_dirty() {
+                format!("{} •", d.path)
+            } else {
+                d.path.clone()
+            },
+            note: d.note.clone(),
+            frames: d.frames.clone(),
+            clip: d.clip,
+            texture: d.texture,
+            count: d.count(),
+            preview_frame: d.preview_frame(),
+            can_undo: !d.undo.is_empty(),
+            can_redo: !d.redo.is_empty(),
+        });
+        with_panel::<SpritePanel>(ctx, p.sprites, |sp, ctx| {
+            sp.sync(ctx, sprites_shown, show.as_ref())
+        });
         let (open, lines) = (self.show_output, self.output.clone());
         with_panel::<OutputPanel>(ctx, p.output, |o, ctx| o.sync(ctx, open, &lines));
         if let Some(d) = &self.settings {
@@ -2365,6 +2834,9 @@ impl EditorApp {
         }
         if let Some(o) = node_mut::<OutputPanel>(tree, panels.output).cloned() {
             o.place(tree, &self.layout);
+        }
+        if let Some(s) = node_mut::<SpritePanel>(tree, panels.sprites).cloned() {
+            s.place(tree, &self.layout);
         }
     }
 
@@ -2867,9 +3339,14 @@ impl Node for EditorApp {
         let in_code =
             focused.is_some_and(|f| tree.get(f).is_some_and(|n| n.as_any().is::<TextEdit>()));
         let typing = modal
+            || (self.sprite_view && self.sprites.is_some())
             || in_code
             || focused.is_some_and(|f| tree.get(f).is_some_and(|n| n.as_any().is::<TextInput>()));
-        let scripting = self.script_view && !self.scripts.is_empty();
+        let spriting = self.sprite_view && self.sprites.is_some() && !modal;
+        if spriting && let Some(d) = self.sprites.as_mut() {
+            d.time += dt;
+        }
+        let scripting = self.script_view && !self.sprite_view && !self.scripts.is_empty();
         if scripting {
             self.store_script_text(tree);
             self.check_script(tree);
@@ -2878,6 +3355,17 @@ impl Node for EditorApp {
         // The script view's keys: Ctrl+S saves the script, Ctrl+Z / Y
         // undo its typing, Ctrl+F finds.
         let (save, undo, redo) = if modal {
+            (false, false, false)
+        } else if spriting {
+            for (asked, command) in [
+                (save, EditorCommand::SaveSprites),
+                (undo, EditorCommand::UndoSprites),
+                (redo, EditorCommand::RedoSprites),
+            ] {
+                if asked {
+                    self.pending.push(Request::Command(command));
+                }
+            }
             (false, false, false)
         } else if scripting {
             let code = panel_of::<ScriptPanel>(tree, panels.script).map(|v| (v.editor, v.find));
@@ -2999,8 +3487,9 @@ impl Node for EditorApp {
         if delete && !typing {
             self.delete_selected();
         }
-        if scripting || modal {
-            // The script view covers the preview; a dialog takes it.
+        if scripting || modal || spriting {
+            // The script or sprite view covers the preview; a dialog
+            // takes it.
         } else if self.drag(&input, tree, panels) {
             // A row dragged from the Project tab owns the pointer.
         } else if self.placing.is_some() {
@@ -3020,6 +3509,16 @@ impl Node for EditorApp {
                 Request::Command(EditorCommand::Quit | EditorCommand::CloseScript(_))
             ) {
                 self.script_quit_armed = false;
+            }
+            if !matches!(
+                request,
+                Request::Command(
+                    EditorCommand::Quit
+                        | EditorCommand::CloseSprites
+                        | EditorCommand::OpenSpritesFile(_)
+                )
+            ) {
+                self.sprite_close_armed = false;
             }
             if !self.apply(request, ctx, panels) {
                 ctx.quit();
@@ -3222,7 +3721,13 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
     let classes = app.doc.addable_groups();
     let files_root = app.files_root();
     let root = tree.insert(app);
-    let ui_root = add(tree, root, UiRoot::new(style::theme()));
+    let ui_root = add(
+        tree,
+        root,
+        UiRoot::new(style::theme())
+            .register::<SheetView>()
+            .register::<FramePreview>(),
+    );
     let layout = EditorLayout::default();
     let mut menu = MenuBar::build(tree, ui_root, &layout);
     let mut toolbar = Toolbar::build(tree, ui_root);
@@ -3233,6 +3738,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
     let script = ScriptPanel::build(tree, ui_root, &layout);
     // Popups go last so they draw (and take the pointer) over the panels.
     menu.build_dropdowns(tree, ui_root, &layout);
+    let sprites = SpritePanel::build(tree, ui_root, &layout);
     let output = OutputPanel::build(tree, ui_root, &layout);
     let settings = SettingsPanel::build(tree, ui_root, &layout);
     toolbar.build_dialog(tree, ui_root, &layout);
@@ -3246,6 +3752,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
         script: add(tree, root, script),
         settings: add(tree, root, settings),
         output: add(tree, root, output),
+        sprites: add(tree, root, sprites),
     };
     if let Some(app) = node_mut::<EditorApp>(tree, root) {
         app.panels = Some(panels);

@@ -169,11 +169,13 @@ impl PlaySession {
             .map_err(|e| e.to_string());
             match made {
                 Ok(host) => {
-                    let host = host.with_classes(doc.class_db()).with_print(move |line| {
-                        if let Ok(mut out) = sink.lock() {
-                            out.push(OutputLine::Print(line.to_string()));
-                        }
-                    });
+                    let host = host
+                        .with_classes(doc.shared_classes())
+                        .with_print(move |line| {
+                            if let Ok(mut out) = sink.lock() {
+                                out.push(OutputLine::Print(line.to_string()));
+                            }
+                        });
                     let id = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
                     HOSTS.with(|h| h.borrow_mut().insert(id, host));
                     Some(id)

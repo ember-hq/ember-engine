@@ -259,6 +259,16 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
   the prebuilt web player and the game with its `project.files`.
   `ember-player` with no argument runs the `game/` folder next to it.
   `LuaHost::with_print` sends `print` where the host's owner wants.
+- **Sprite sheet editor** (v0.3 F1, ADR-078). A `.esprites` file
+  opens from the Project tab in a Sprites tab over the preview: the
+  sheet's texture cut into numbered frames (frame size, columns,
+  spacing, margin, pixel-art filter), the clip list, and the selected
+  clip's name, fps, loop and frames (typed as `0-5, 8` or clicked on
+  the sheet, marked there in play order) with a preview playing it.
+  Undo and redo, Ctrl+S, a guard on unsaved changes. Saving keeps the
+  file's comments, edits changed fields in place and writes one clip
+  per line; an empty clip cannot be saved. The open scene is reopened
+  after a save so its sprites show the change.
 - Collision shapes are outlined in the edit view (grey when disabled)
   and picked by their shape.
 - The editor opens with the built-in node library (ADR-069, N1 session
