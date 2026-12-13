@@ -2,10 +2,11 @@
 //! ships is listed by the Project tab, and every file kind the editor
 //! has an editor for opens and saves back what it says (Afterglow's
 //! files come from Python scripts: their layout is not the editor's, so
-//! the test compares meaning, then that a second save is stable). A kind with no
-//! editor yet is an `#[ignore]`d test that fails: the list of what is
-//! left (F2 tile sets). Skipped when `../ember-workspace` is not
-//! checked out next to the engine.
+//! the test compares meaning, then that a second save is stable). A kind
+//! with no editor yet would be an `#[ignore]`d test that fails, the list
+//! of what is left; every kind has one now (F2 tile sets were the last).
+//! Skipped when `../ember-workspace` is not checked out next to the
+//! engine.
 
 use ember_assets::AssetServer;
 use ember_editor::Document;
@@ -195,20 +196,6 @@ fn every_scene_opens_and_saves_what_it_says() {
     );
 }
 
-/// The kinds the editor cannot edit yet. Each fails until its editor
-/// lands; `cargo test -- --ignored` shows what is left.
-fn no_editor_yet(kind: FileKind, milestone: &str) {
-    let Some(root) = afterglow() else { return };
-    let files = files_of(&root, kind);
-    assert!(
-        files.is_empty(),
-        "{} {} file(s) have no editor yet ({milestone}): {}",
-        files.len(),
-        kind.label(),
-        files.join(", ")
-    );
-}
-
 #[test]
 fn every_script_opens_in_the_editor() {
     // E5: the code editor holds each script byte for byte, and the
@@ -236,9 +223,54 @@ fn every_script_opens_in_the_editor() {
 }
 
 #[test]
-#[ignore = "F2: the tile set editor"]
 fn every_tile_set_opens_in_the_editor() {
-    no_editor_yet(FileKind::TileSet, "F2");
+    // F2: each set reads, its atlas is cut into a grid that holds every
+    // tile's cell, it writes back byte for byte when nothing changed,
+    // and every comment line stays when every tile changes.
+    let Some(dir) = afterglow() else { return };
+    let sets = files_of(&dir, FileKind::TileSet);
+    assert_eq!(sets.len(), 7, "{sets:?}");
+    for rel in sets {
+        let text = std::fs::read_to_string(dir.join(&rel)).unwrap();
+        let set = ember_scene::TileSet::from_ron(&text).unwrap();
+        let png = std::fs::read(dir.join(&set.texture)).unwrap();
+        let header = png::Decoder::new(png.as_slice()).read_info().unwrap();
+        let size = (header.info().width, header.info().height);
+        let (cols, rows) = ember_editor::tilesets::grid(&set, size);
+        assert!(cols > 0 && rows > 0, "{rel}: no cells in {size:?}");
+        for t in &set.tiles {
+            if let Some((c, r)) = t.atlas {
+                assert!(
+                    c < cols && r < rows,
+                    "{rel}: tile {} is on cell {c}, {r} of a {cols} x {rows} atlas",
+                    t.name
+                );
+            }
+        }
+        let same = ember_editor::tilesets::write_tileset(&text, &set, &set);
+        assert_eq!(same, text, "{rel} unchanged");
+        let mut changed = set.clone();
+        for t in &mut changed.tiles {
+            t.collides = !t.collides;
+        }
+        let written = ember_editor::tilesets::write_tileset(&text, &set, &changed);
+        assert_eq!(
+            ember_scene::TileSet::from_ron(&written).unwrap(),
+            changed,
+            "{rel}"
+        );
+        let comments = |t: &str| -> Vec<String> {
+            t.lines()
+                .filter(|l| l.trim_start().starts_with("//"))
+                .map(str::to_string)
+                .collect()
+        };
+        assert_eq!(
+            comments(&written),
+            comments(&text),
+            "{rel} keeps its comments"
+        );
+    }
 }
 
 #[test]

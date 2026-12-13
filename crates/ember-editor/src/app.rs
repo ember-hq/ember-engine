@@ -83,7 +83,7 @@ use ember_scene::{
     DrawContext, Node, NodeContext, NodeId, NodeName, NodeTree, SceneChange, SceneError,
     SceneLibrary, Servers,
 };
-use ember_scene::{SpriteFrames, TileSet};
+use ember_scene::{SpriteFrames, Tile, TileSet};
 use ember_servers::{LinearPhysics, MockAudio};
 use ember_ui::prelude::*;
 use glam::Vec2;
@@ -1553,6 +1553,433 @@ impl EditorApp {
                     crate::sprites::frames_text(&c.frames)
                 ))
             }),
+            _ => {}
+        }
+    }
+
+    /// Load the draft's atlas texture (after opening, or a new path).
+    fn load_tile_texture(&mut self, rendering: &mut dyn ember_servers::RenderingServer) {
+        let root = self.files_root();
+        let Some(d) = self.tiles.as_mut() else {
+            return;
+        };
+        d.texture = None;
+        d.texture_handle = None;
+        if d.set.texture.is_empty() {
+            return;
+        }
+        let Some(root) = root else { return };
+        let loaded = AssetServer::new(&root)
+            .map_err(|e| e.to_string())
+            .and_then(|assets| {
+                assets
+                    .texture(&d.set.texture, rendering)
+                    .map_err(|e| e.to_string())
+            });
+        match loaded {
+            Ok(handle) => {
+                let t = handle.get();
+                rendering.set_texture_filter(t.id, d.set.filter);
+                d.texture = Some((t.id, Vec2::new(t.width as f32, t.height as f32)));
+                drop(t);
+                d.texture_handle = Some(handle);
+            }
+            Err(e) => d.note = format!("Cannot load {}: {e}", d.set.texture),
+        }
+    }
+
+    /// Change the open tile set with `f`: one undo step when the set
+    /// changed; refused (with a note) when the result is not valid.
+    fn edit_tiles(&mut self, f: impl FnOnce(&mut TileDraft) -> Result<String, String>) {
+        let Some(d) = self.tiles.as_mut() else {
+            return;
+        };
+        let before: TileState = (d.set.clone(), d.tile, d.slot);
+        let result = f(d).and_then(|note| match d.set.validate() {
+            Ok(()) => Ok(note),
+            Err(ember_scene::SceneError::Parse(m)) => Err(m),
+            Err(e) => Err(e.to_string()),
+        });
+        match result {
+            Ok(note) => {
+                if d.set != before.0 {
+                    d.undo.push(before);
+                    d.redo.clear();
+                }
+                d.note = note;
+            }
+            Err(e) => {
+                (d.set, d.tile, d.slot) = before;
+                d.note = e;
+            }
+        }
+    }
+
+    fn tile_command(&mut self, command: EditorCommand, ctx: &mut NodeContext) {
+        use EditorCommand as C;
+        use tile_view::TileField as F;
+
+        /// Put `symbol` in the selected autotile slot, then move to the
+        /// next slot (none after the last).
+        fn fill_slot(d: &mut TileDraft, symbol: char) -> Result<String, String> {
+            let slot = d.slot.ok_or("Select an autotile slot first")?;
+            let rule = d
+                .set
+                .autotile
+                .as_mut()
+                .ok_or("This tile set has no autotile")?;
+            rule.edges[slot] = symbol;
+            d.slot = (slot + 1 < 16).then_some(slot + 1);
+            Ok(format!("Slot {slot}: {symbol}"))
+        }
+
+        match command {
+            C::ViewTiles => {
+                if self.tiles.is_some() {
+                    self.tile_view = true;
+                    self.sprite_view = false;
+                }
+            }
+            C::OpenTilesFile(path) => {
+                if let Some(d) = &self.tiles {
+                    if d.path == path {
+                        self.tile_view = true;
+                        self.sprite_view = false;
+                        return;
+                    }
+                    if d.is_dirty() && !self.tile_close_armed {
+                        self.tile_close_armed = true;
+                        self.status = format!(
+                            "{} has unsaved changes: save it, or open {path} again to drop them",
+                            d.path
+                        );
+                        return;
+                    }
+                }
+                let Some(root) = self.files_root() else {
+                    return;
+                };
+                let read = std::fs::read_to_string(root.join(&path))
+                    .map_err(|e| e.to_string())
+                    .and_then(|text| {
+                        TileSet::from_ron(&text)
+                            .map(|set| (text, set))
+                            .map_err(|e| e.to_string())
+                    });
+                match read {
+                    Ok((text, set)) => {
+                        self.tiles = Some(TileDraft {
+                            path: path.clone(),
+                            text,
+                            saved: set.clone(),
+                            tile: (!set.tiles.is_empty()).then_some(0),
+                            slot: None,
+                            set,
+                            undo: Vec::new(),
+                            redo: Vec::new(),
+                            texture: None,
+                            texture_handle: None,
+                            note: String::new(),
+                        });
+                        self.load_tile_texture(ctx.render());
+                        self.tile_view = true;
+                        self.sprite_view = false;
+                        self.status = format!("Opened {path}");
+                    }
+                    Err(e) => self.status = format!("Cannot open {path}: {e}"),
+                }
+            }
+            C::CloseTiles => {
+                let Some(d) = &self.tiles else { return };
+                if d.is_dirty() && !self.tile_close_armed {
+                    self.tile_close_armed = true;
+                    self.status = format!("{} has unsaved changes: × again to drop them", d.path);
+                    return;
+                }
+                self.status = format!("Closed {}", d.path);
+                self.tiles = None;
+                self.tile_view = false;
+            }
+            C::SaveTiles => {
+                let Some(root) = self.files_root() else {
+                    return;
+                };
+                let Some(d) = self.tiles.as_mut() else {
+                    return;
+                };
+                let text = crate::tilesets::write_tileset(&d.text, &d.saved, &d.set);
+                if let Err(e) = std::fs::write(root.join(&d.path), &text) {
+                    self.status = format!("Cannot save {}: {e}", d.path);
+                    return;
+                }
+                d.text = text;
+                d.saved = d.set.clone();
+                let path = d.path.clone();
+                // Maps in the open scene read the set again.
+                match self.doc.path().map(Path::to_path_buf) {
+                    Some(scene) if !self.doc.is_dirty() => {
+                        self.open_scene(scene, ctx);
+                        self.tile_view = true;
+                        self.status = format!("Saved {path}");
+                    }
+                    _ => {
+                        self.status =
+                            format!("Saved {path}: reopen the scene to see it on its maps")
+                    }
+                }
+            }
+            C::UndoTiles | C::RedoTiles => {
+                let Some(d) = self.tiles.as_mut() else {
+                    return;
+                };
+                let was = d.set.texture.clone();
+                let (from, to) = if command == C::UndoTiles {
+                    (&mut d.undo, &mut d.redo)
+                } else {
+                    (&mut d.redo, &mut d.undo)
+                };
+                if let Some(state) = from.pop() {
+                    to.push((d.set.clone(), d.tile, d.slot));
+                    (d.set, d.tile, d.slot) = state;
+                    d.note.clear();
+                }
+                let (moved, filter, id) = (d.set.texture != was, d.set.filter, d.texture);
+                if moved {
+                    self.load_tile_texture(ctx.render());
+                } else if let Some((id, _)) = id {
+                    ctx.render().set_texture_filter(id, filter);
+                }
+            }
+            C::TileEdit(field, text) => {
+                let text = text.trim().to_string();
+                let number = |text: &str, what: &str, min: f32| -> Result<f32, String> {
+                    text.parse::<f32>()
+                        .ok()
+                        .filter(|v| v.is_finite() && *v >= min)
+                        .ok_or_else(|| format!("{what}: a number of pixels, {min} or more"))
+                };
+                let reload = field == F::Texture;
+                self.edit_tiles(|d| {
+                    let s = &mut d.set;
+                    match field {
+                        F::Texture => {
+                            s.texture = text.clone();
+                            Ok(format!("Texture: {text}"))
+                        }
+                        F::TileW => {
+                            s.tile_size.x = number(&text, "Tile width", 1.0)?;
+                            Ok(String::new())
+                        }
+                        F::TileH => {
+                            s.tile_size.y = number(&text, "Tile height", 1.0)?;
+                            Ok(String::new())
+                        }
+                        F::Spacing => {
+                            s.spacing = number(&text, "Spacing", 0.0)?;
+                            Ok(String::new())
+                        }
+                        F::Margin => {
+                            s.margin = number(&text, "Margin", 0.0)?;
+                            Ok(String::new())
+                        }
+                        F::NewTile => {
+                            let usage = "A new tile is a symbol, then a name: x or x wall";
+                            let mut chars = text.chars();
+                            let symbol = chars.next().ok_or(usage)?;
+                            let rest = chars.as_str();
+                            if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+                                return Err(usage.into());
+                            }
+                            if s.tile(symbol).is_some() {
+                                return Err(format!("There is already a tile {symbol}"));
+                            }
+                            let mut name = rest.trim().to_string();
+                            if name.is_empty() {
+                                let mut n = s.tiles.len();
+                                while s.tiles.iter().any(|t| t.name == format!("tile_{n}")) {
+                                    n += 1;
+                                }
+                                name = format!("tile_{n}");
+                            } else if s.tiles.iter().any(|t| t.name == name) {
+                                return Err(format!("There is already a tile named {name}"));
+                            }
+                            s.tiles
+                                .push(Tile::solid(symbol, &name, ember_core::Color::WHITE));
+                            d.tile = Some(s.tiles.len() - 1);
+                            Ok(format!(
+                                "Added {symbol} {name}: click its cell on the atlas"
+                            ))
+                        }
+                        F::Symbol => {
+                            let i = d.tile.ok_or("Select a tile first")?;
+                            let mut chars = text.chars();
+                            let (Some(new), None) = (chars.next(), chars.next()) else {
+                                return Err("A tile's symbol is one character".into());
+                            };
+                            let old = s.tiles.get(i).ok_or("Select a tile first")?.symbol;
+                            if new != old && s.tile(new).is_some() {
+                                return Err(format!("There is already a tile {new}"));
+                            }
+                            s.tiles[i].symbol = new;
+                            // The autotile rule follows the tile.
+                            if let Some(rule) = &mut s.autotile {
+                                for e in &mut rule.edges {
+                                    if *e == old {
+                                        *e = new;
+                                    }
+                                }
+                                for v in &mut rule.variants {
+                                    if v.0 == old {
+                                        v.0 = new;
+                                    }
+                                    if v.1 == old {
+                                        v.1 = new;
+                                    }
+                                }
+                            }
+                            Ok(format!(
+                                "{old} is now {new}: maps that use {old} need it too"
+                            ))
+                        }
+                        F::Name => {
+                            let i = d.tile.ok_or("Select a tile first")?;
+                            if text.is_empty() {
+                                return Err("A tile needs a name".into());
+                            }
+                            if s.tiles
+                                .iter()
+                                .enumerate()
+                                .any(|(j, t)| j != i && t.name == text)
+                            {
+                                return Err(format!("There is already a tile named {text}"));
+                            }
+                            s.tiles.get_mut(i).ok_or("Select a tile first")?.name = text.clone();
+                            Ok(String::new())
+                        }
+                        F::Variants => {
+                            let rule = s.autotile.as_mut().ok_or("Turn on Autotile first")?;
+                            rule.variants = crate::tilesets::parse_variants(&text)?;
+                            Ok(String::new())
+                        }
+                    }
+                });
+                if reload {
+                    self.load_tile_texture(ctx.render());
+                }
+            }
+            C::ToggleTileFilter => {
+                self.edit_tiles(|d| {
+                    use ember_servers::TextureFilter as T;
+                    d.set.filter = match d.set.filter {
+                        T::Nearest => T::Linear,
+                        T::Linear => T::Nearest,
+                    };
+                    Ok(String::new())
+                });
+                if let Some(d) = &self.tiles
+                    && let Some((id, _)) = d.texture
+                {
+                    ctx.render().set_texture_filter(id, d.set.filter);
+                }
+            }
+            C::SelectTile(i) => {
+                let Some(d) = self.tiles.as_ref() else { return };
+                let Some(symbol) = d.set.tiles.get(i).map(|t| t.symbol) else {
+                    return;
+                };
+                if d.slot.is_some() && d.set.autotile.is_some() {
+                    // With a slot selected, a tile goes into the slot.
+                    self.edit_tiles(|d| fill_slot(d, symbol));
+                } else if let Some(d) = self.tiles.as_mut() {
+                    d.tile = Some(i);
+                    d.note.clear();
+                }
+            }
+            C::RemoveTile => self.edit_tiles(|d| {
+                let i = d.tile.ok_or("Select a tile first")?;
+                let gone = d.set.tiles.remove(i);
+                d.tile = if d.set.tiles.is_empty() {
+                    None
+                } else {
+                    Some(i.min(d.set.tiles.len() - 1))
+                };
+                Ok(format!("Removed {}", gone.name))
+            }),
+            C::ToggleCollides => self.edit_tiles(|d| {
+                let t = d
+                    .tile
+                    .and_then(|i| d.set.tiles.get_mut(i))
+                    .ok_or("Select a tile first")?;
+                t.collides = !t.collides;
+                Ok(String::new())
+            }),
+            C::ClearAtlas => self.edit_tiles(|d| {
+                let t = d
+                    .tile
+                    .and_then(|i| d.set.tiles.get_mut(i))
+                    .ok_or("Select a tile first")?;
+                t.atlas = None;
+                Ok(format!(
+                    "{} has no cell now: click one on the atlas",
+                    t.symbol
+                ))
+            }),
+            C::ToggleAutotile => self.edit_tiles(|d| {
+                if d.set.autotile.is_some() {
+                    d.set.autotile = None;
+                    d.slot = None;
+                    return Ok("Autotile off".into());
+                }
+                let first = d
+                    .tile
+                    .and_then(|i| d.set.tiles.get(i))
+                    .or(d.set.tiles.first())
+                    .map(|t| t.symbol)
+                    .ok_or("Add a tile first")?;
+                d.set.autotile = ember_scene::Autotile::new(&first.to_string().repeat(16));
+                d.slot = Some(0);
+                Ok("Autotile on: click a slot, then its tile".into())
+            }),
+            C::SelectSlot(i) => {
+                if let Some(d) = self
+                    .tiles
+                    .as_mut()
+                    .filter(|d| d.set.autotile.is_some() && i < 16)
+                {
+                    d.slot = (d.slot != Some(i)).then_some(i);
+                    d.note.clear();
+                }
+            }
+            C::PickCell(n) => {
+                let Some(d) = self.tiles.as_ref() else { return };
+                let (cols, rows) = d.grid();
+                if cols == 0 || n >= (cols * rows) as usize {
+                    return;
+                }
+                let cell = (n as u32 % cols, n as u32 / cols);
+                if d.slot.is_some() && d.set.autotile.is_some() {
+                    // With a slot selected, the tile on the cell goes in.
+                    let tile = d.set.tiles.iter().find(|t| t.atlas == Some(cell));
+                    match tile.map(|t| t.symbol) {
+                        Some(symbol) => self.edit_tiles(|d| fill_slot(d, symbol)),
+                        None => {
+                            if let Some(d) = self.tiles.as_mut() {
+                                d.note =
+                                    "No tile draws that cell: give a tile the cell first".into();
+                            }
+                        }
+                    }
+                } else {
+                    self.edit_tiles(|d| {
+                        let t = d
+                            .tile
+                            .and_then(|i| d.set.tiles.get_mut(i))
+                            .ok_or("Select or add a tile, then click its cell")?;
+                        t.atlas = Some(cell);
+                        Ok(format!("{} draws cell {}, {}", t.symbol, cell.0, cell.1))
+                    });
+                }
+            }
             _ => {}
         }
     }
