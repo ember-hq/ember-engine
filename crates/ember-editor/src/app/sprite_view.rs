@@ -18,47 +18,19 @@
 //! Enter. `EditorApp` holds the file (`SpriteDraft`); this panel shows
 //! it and turns clicks into `CommandRequested`.
 
-use super::style::{self, BRAND, CHROME_BG, ROW_H, SEPARATOR};
+use super::atlas::{AtlasView, CellPicked, editor_control, fit};
+use super::style::{self, CHROME_BG, ROW_H, SEPARATOR};
 use super::{
     CommandRequested, EditorCommand, EditorLayout, add, is_shown, node_mut, pin_panel, set_label,
     set_visible,
 };
 use ember_core::Color;
 use ember_core::math::Rect;
-use ember_input::MouseButton;
 use ember_macros::Node;
 use ember_scene::{NodeContext, NodeId, NodeTree, SpriteFrames};
 use ember_servers::TextureId;
 use ember_ui::prelude::*;
 use glam::Vec2;
-use std::sync::Mutex;
-
-/// `Object` + `NodeName` for the editor's own controls (as
-/// `ember-ui`'s built-in ones write them).
-macro_rules! editor_control {
-    ($t:ty, $class:literal) => {
-        impl ember_core::Object for $t {
-            fn class_name() -> &'static str {
-                $class
-            }
-            fn as_any(&self) -> &dyn std::any::Any {
-                self
-            }
-            fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-                self
-            }
-        }
-
-        impl ember_scene::NodeName for $t {
-            fn name(&self) -> &str {
-                &self.name
-            }
-            fn set_name(&mut self, name: String) {
-                self.name = name;
-            }
-        }
-    };
-}
 
 /// A field of the editor, applied on Enter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,170 +46,6 @@ pub enum SpriteField {
     ClipFrames,
     NewClip,
 }
-
-/// A frame of the sheet was clicked.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FramePicked {
-    pub view: NodeId,
-    pub frame: u32,
-}
-
-/// Where the sheet sits on screen: its top-left and pixels per texel.
-#[derive(Debug, Clone, Copy, Default)]
-struct Fit {
-    origin: Vec2,
-    scale: f32,
-}
-
-/// Fit `size` into `rect`, centred: whole-number zoom when it fits.
-fn fit(rect: Rect, size: Vec2, pad: f32) -> Fit {
-    if size.x <= 0.0 || size.y <= 0.0 {
-        return Fit::default();
-    }
-    let room = Vec2::new((rect.w - 2.0 * pad).max(1.0), (rect.h - 2.0 * pad).max(1.0));
-    let s = (room.x / size.x).min(room.y / size.y);
-    let scale = if s >= 1.0 { s.floor() } else { s };
-    let drawn = size * scale;
-    Fit {
-        origin: Vec2::new(
-            (rect.x + (rect.w - drawn.x) / 2.0).round(),
-            (rect.y + (rect.h - drawn.y) / 2.0).round(),
-        ),
-        scale,
-    }
-}
-
-/// The sprite sheet, its frames outlined and numbered; the selected
-/// clip's frames marked with their place in it.
-pub struct SheetView {
-    name: String,
-    base: ControlBase,
-    pub texture: Option<(TextureId, Vec2)>,
-    pub frames: SpriteFrames,
-    /// Frames the sheet holds.
-    pub count: u32,
-    /// The selected clip's frames, in play order.
-    pub marked: Vec<u32>,
-    fit: Mutex<Fit>,
-}
-
-impl SheetView {
-    pub fn new() -> Self {
-        Self {
-            name: "SheetView".into(),
-            base: ControlBase::new(),
-            texture: None,
-            frames: SpriteFrames::new(),
-            count: 0,
-            marked: Vec::new(),
-            fit: Mutex::new(Fit::default()),
-        }
-    }
-
-    /// The frame under `pos` (screen pixels), if any.
-    pub fn frame_at(&self, pos: Vec2) -> Option<u32> {
-        let f = *self.fit.lock().unwrap_or_else(|e| e.into_inner());
-        if f.scale <= 0.0 {
-            return None;
-        }
-        let p = (pos - f.origin) / f.scale;
-        (0..self.count).find(|&n| self.frames.region(n).contains(p))
-    }
-
-    /// Frame `n`'s rectangle on screen (tests click it).
-    pub fn frame_rect(&self, n: u32) -> Rect {
-        let f = *self.fit.lock().unwrap_or_else(|e| e.into_inner());
-        let r = self.frames.region(n);
-        Rect::new(
-            f.origin.x + r.x * f.scale,
-            f.origin.y + r.y * f.scale,
-            r.w * f.scale,
-            r.h * f.scale,
-        )
-    }
-}
-
-impl Default for SheetView {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-editor_control!(SheetView, "EditorSheetView");
-
-impl Control for SheetView {
-    fn base(&self) -> &ControlBase {
-        &self.base
-    }
-    fn base_mut(&mut self) -> &mut ControlBase {
-        &mut self.base
-    }
-
-    fn on_mouse_down(&mut self, button: MouseButton, pos: Vec2) {
-        if button != MouseButton::Left {
-            return;
-        }
-        if let Some(frame) = self.frame_at(pos) {
-            self.base.emit(move |view| FramePicked { view, frame });
-        }
-    }
-
-    fn draw_control(&self, ui: &mut UiDrawContext) {
-        let rect = self.rect();
-        let theme = ui.theme().clone();
-        ui.draw_background(rect, style::VIEWPORT_BG);
-        ui.draw_border(rect, 1.0, SEPARATOR);
-        let Some((texture, size)) = self.texture else {
-            ui.draw_text(
-                "No texture: type its path in Texture",
-                Vec2::new(rect.x + 12.0, rect.y + 24.0),
-                theme.font_size,
-                theme.text_dim,
-            );
-            return;
-        };
-        let f = fit(rect, size, 16.0);
-        *self.fit.lock().unwrap_or_else(|e| e.into_inner()) = f;
-        ui.push_clip(rect);
-        let dst = Rect::new(f.origin.x, f.origin.y, size.x * f.scale, size.y * f.scale);
-        ui.draw_background(dst, Color::new(0.2, 0.2, 0.22, 1.0));
-        ui.render().draw_sprite(texture, dst, None, Color::WHITE);
-        let small = theme.font_size_small;
-        for n in 0..self.count {
-            let r = self.frame_rect(n);
-            let places: Vec<usize> = self
-                .marked
-                .iter()
-                .enumerate()
-                .filter(|(_, m)| **m == n)
-                .map(|(i, _)| i)
-                .collect();
-            if places.is_empty() {
-                ui.draw_border(r, 1.0, Color::new(1.0, 1.0, 1.0, 0.18));
-            } else {
-                ui.draw_background(r, Color::new(BRAND.r, BRAND.g, BRAND.b, 0.22));
-                ui.draw_border(r, 2.0, BRAND);
-                let order: Vec<String> = places.iter().map(|i| format!("#{}", i + 1)).collect();
-                ui.draw_text(
-                    &order.join(" "),
-                    Vec2::new(r.x + 3.0, r.y + r.h - 4.0),
-                    small,
-                    BRAND,
-                );
-            }
-            if r.w >= 18.0 {
-                ui.draw_text(
-                    &n.to_string(),
-                    Vec2::new(r.x + 3.0, r.y + small + 1.0),
-                    small,
-                    theme.text_dim,
-                );
-            }
-        }
-    }
-}
-
-ember_ui::control_node!(SheetView);
 
 /// The selected clip playing.
 pub struct FramePreview {
@@ -430,7 +238,6 @@ impl SpritePanel {
         }
         let filter = add(tree, left, small("Pixel art (sharp)"));
         add(tree, left, style::caption("Clips"));
-        let clip_list = add(tree, left, VBox::new().with_spacing(1.0));
         let r = add(tree, left, HBox::new().with_spacing(4.0));
         fields.push((
             add(
@@ -438,18 +245,21 @@ impl SpritePanel {
                 r,
                 TextInput::new()
                     .with_placeholder("new clip")
-                    .with_min_size(Vec2::new(120.0, ROW_H + 2.0)),
+                    .with_min_size(Vec2::new(96.0, ROW_H + 2.0)),
             ),
             SpriteField::NewClip,
         ));
         let add_clip = add(tree, r, small("Add"));
-        let remove_clip = add(tree, left, small("Remove clip"));
+        let remove_clip = add(tree, r, small("Remove"));
+        // Afterglow's spark has 17 clips: the list scrolls.
+        let clip_scroll = add(tree, left, ScrollContainer::new().expanding());
+        let clip_list = add(tree, clip_scroll, VBox::new().with_spacing(1.0));
 
         // Middle: the sheet.
         let sheet = add(
             tree,
             body,
-            SheetView::new()
+            AtlasView::new()
                 .with_min_size(Vec2::new(160.0, 160.0))
                 .expanding(),
         );
@@ -603,11 +413,19 @@ impl SpritePanel {
                 }
             }
         }
-        if let Some(s) = node_mut::<SheetView>(tree, self.sheet) {
+        if let Some(s) = node_mut::<AtlasView>(tree, self.sheet) {
             s.texture = show.texture;
-            s.frames = show.frames.clone();
-            s.count = show.count;
-            s.marked = clip.map(|c| c.frames.clone()).unwrap_or_default();
+            s.cells = (0..show.count).map(|n| show.frames.region(n)).collect();
+            s.labels = (0..show.count).map(|n| n.to_string()).collect();
+            s.marks = clip
+                .map(|c| {
+                    c.frames
+                        .iter()
+                        .enumerate()
+                        .map(|(i, f)| (*f as usize, format!("#{}", i + 1)))
+                        .collect()
+                })
+                .unwrap_or_default();
         }
         if let Some(p) = node_mut::<FramePreview>(tree, self.preview) {
             p.texture = show.texture.map(|(t, _)| t);
@@ -714,7 +532,7 @@ impl ember_scene::Node for SpritePanel {
                 });
             }
         });
-        ctx.connect::<FramePicked>(me, |ctx, ev| {
+        ctx.connect::<CellPicked>(me, |ctx, ev| {
             let me = ctx.current_id();
             let ours = ctx
                 .tree()
@@ -723,7 +541,7 @@ impl ember_scene::Node for SpritePanel {
             if ours {
                 ctx.emit(CommandRequested {
                     sender: me,
-                    command: EditorCommand::PickFrame(ev.frame),
+                    command: EditorCommand::PickFrame(ev.cell as u32),
                 });
             }
         });
