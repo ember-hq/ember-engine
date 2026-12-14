@@ -3,12 +3,13 @@
 //! One API, two backends:
 //!
 //! - **Native**: one file per key, `<dir>/<key>.ron`. `dir` is the
-//!   working directory for [`Storage::new`], or the one given to
-//!   [`Storage::in_dir`]. The namespace is not part of the file name:
+//!   working directory for [`Storage::new`], the one given to
+//!   [`Storage::in_dir`], or the user's save folder for
+//!   [`Storage::for_game`] (see [`saves_dir`]). The namespace is not part of the file name:
 //!   games keep their files apart by directory.
 //! - **Web** (`wasm32`): the browser's `localStorage`, key
 //!   `"{namespace}:{key}"` (several games share one itch.io origin). It
-//!   goes through a miniquad JS plugin, `crates/ember-stdlib/web/ember_storage.js`
+//!   goes through a miniquad JS plugin, `crates/ember-assets/web/ember_storage.js`
 //!   (`wasm-bindgen` cannot be used next to miniquad), which the page loads
 //!   after `mq_js_bundle.js`. `dir` is ignored.
 //!
@@ -39,7 +40,7 @@ use serde::de::DeserializeOwned;
 /// a test checks `web/ember_storage.js` declares this number.
 pub const PLUGIN_VERSION: u32 = 2;
 
-/// The JS plugin's source (`crates/ember-stdlib/web/ember_storage.js`),
+/// The JS plugin's source (`crates/ember-assets/web/ember_storage.js`),
 /// for tools and tests. The web build copies the file itself.
 pub const PLUGIN_JS: &str = include_str!("../web/ember_storage.js");
 
@@ -67,6 +68,13 @@ impl Storage {
             namespace: namespace.to_owned(),
             dir: dir.into(),
         }
+    }
+
+    /// A game's saves: namespace `slug`, native files in
+    /// [`saves_dir`]`(slug)` (made on the first write). What
+    /// `ember-player` and the editor's Play give a game's scripts (U1).
+    pub fn for_game(slug: &str) -> Self {
+        Self::in_dir(slug, saves_dir(slug))
     }
 
     /// The namespace given at construction.
@@ -141,6 +149,38 @@ pub fn is_valid_key(key: &str) -> bool {
         && key
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+/// Where a game's native saves go: `$EMBER_SAVE_HOME/<slug>` if that is
+/// set, else the platform's data folder: `~/Library/Application
+/// Support/Ember/saves/<slug>` on macOS, `%APPDATA%\Ember\saves\<slug>`
+/// on Windows, `$XDG_DATA_HOME/ember/saves/<slug>` (or
+/// `~/.local/share/ember/saves/<slug>`) elsewhere. A `slug` that is not
+/// a valid key goes under `invalid` so it never escapes the folder.
+pub fn saves_dir(slug: &str) -> PathBuf {
+    let slug = if is_valid_key(slug) { slug } else { "invalid" };
+    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
+    if let Some(home) = var("EMBER_SAVE_HOME") {
+        return PathBuf::from(home).join(slug);
+    }
+    let home = var("HOME")
+        .or_else(|| var("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let base = if cfg!(target_os = "macos") {
+        home.join("Library/Application Support/Ember")
+    } else if cfg!(windows) {
+        var("APPDATA")
+            .map(PathBuf::from)
+            .unwrap_or(home)
+            .join("Ember")
+    } else {
+        var("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".local/share"))
+            .join("ember")
+    };
+    base.join("saves").join(slug)
 }
 
 // ─── Native: one RON file per key ───────────────────────────────────────

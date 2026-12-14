@@ -5,7 +5,8 @@
 //! name the file and line. S1 adds [`LuaHost`], the tree's script host:
 //! scripts attached to nodes, `self`, exported fields; then node handles,
 //! signals by name, the `input` / `tree` / `audio` / `time` tables and
-//! `require` (S1 session 2). Hot reload comes in S2.
+//! `require` (S1 session 2); a game's saves through `storage` (v0.3 U1).
+//! Hot reload comes in S2.
 //!
 //! - [`ScriptVm::new`] opens Luau with only `math`, `string`, `table` and
 //!   `vector` (plus Luau's base functions), then sandboxes it: the libraries and the globals
@@ -26,6 +27,7 @@ mod api;
 pub mod bridge;
 mod host;
 mod node;
+mod storage;
 
 pub use host::{LuaHost, LuauSource, ScriptInfo};
 

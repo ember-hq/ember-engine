@@ -282,6 +282,7 @@ dependencies = [
  "ember-servers",
  "glam",
  "mlua",
+ "ron",
 ]
 
 [[package]]
