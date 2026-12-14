@@ -894,3 +894,130 @@ function process(self, dt) self.ticks += 1 end
     g.frames(1);
     assert!(g.errors()[0].contains("\"sometimes\" is not"));
 }
+
+// --- Hot reload (v0.3 U2) ---
+
+/// Script files the test edits while the game runs.
+#[derive(Clone, Default)]
+struct Disk(std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, String>>>);
+
+impl Disk {
+    fn write(&self, path: &str, text: &str) {
+        self.0.borrow_mut().insert(path.into(), text.into());
+    }
+    fn host(&self) -> LuaHost {
+        let files = self.0.clone();
+        LuaHost::new(move |p| files.borrow().get(p).cloned()).unwrap()
+    }
+}
+
+impl Game {
+    fn reload(&mut self) -> Vec<ember_scene::ScriptReload> {
+        self.tree.reload_scripts(&self.host)
+    }
+}
+
+#[test]
+fn a_reloaded_script_keeps_the_nodes_state_and_runs_the_new_code() {
+    let disk = Disk::default();
+    disk.write(
+        "scripts/count.luau",
+        "export = { n = 0, step = 1 }\nfunction process(self, dt) self.n += self.step end\n",
+    );
+    let (tree, ids) = tree_of(&[("A", Some("scripts/count.luau"))]);
+    let mut g = Game::with_host(tree, disk.host(), None);
+    g.frames(3);
+    assert_eq!(g.field(ids[0], "n"), Some(Variant::Int(3)));
+    assert!(g.reload().is_empty(), "nothing changed");
+
+    disk.write(
+        "scripts/count.luau",
+        "export = { n = 0, step = 1, bonus = 100 }\n\
+         function process(self, dt) self.n += self.step * 10 + self.bonus end\n",
+    );
+    let reloaded = g.reload();
+    assert_eq!(reloaded.len(), 1);
+    assert_eq!(reloaded[0].path, "scripts/count.luau");
+    assert_eq!(reloaded[0].error, None);
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    // 3 kept, then 10 + the new export's default.
+    assert_eq!(g.field(ids[0], "n"), Some(Variant::Int(113)));
+}
+
+#[test]
+fn a_broken_edit_is_reported_and_the_old_code_goes_on() {
+    let disk = Disk::default();
+    disk.write(
+        "scripts/count.luau",
+        "export = { n = 0 }\nfunction process(self, dt) self.n += 1 end\n",
+    );
+    let (tree, ids) = tree_of(&[("A", Some("scripts/count.luau"))]);
+    let mut g = Game::with_host(tree, disk.host(), None);
+    g.frames(1);
+    disk.write(
+        "scripts/count.luau",
+        "export = { n = 0 }\nfunction process(self\n",
+    );
+    let reloaded = g.reload();
+    let error = reloaded[0].error.clone().unwrap();
+    assert!(error.starts_with("scripts/count.luau:"), "{error}");
+    assert_eq!(g.errors(), [error]);
+    g.frames(1);
+    assert_eq!(g.field(ids[0], "n"), Some(Variant::Int(2)));
+}
+
+#[test]
+fn fixing_a_failed_script_runs_it_again_from_ready() {
+    let disk = Disk::default();
+    disk.write(
+        "scripts/boom.luau",
+        "export = { readied = 0, n = 0 }\n\
+         function ready(self) self.readied += 1 end\n\
+         function process(self, dt) self.n += nope.x end\n",
+    );
+    let (tree, ids) = tree_of(&[("A", Some("scripts/boom.luau"))]);
+    let mut g = Game::with_host(tree, disk.host(), None);
+    g.frames(2);
+    let errors = g.errors();
+    assert_eq!(errors.len(), 1, "reported once: {errors:?}");
+    assert!(errors[0].starts_with("scripts/boom.luau:3:"), "{errors:?}");
+    disk.write(
+        "scripts/boom.luau",
+        "export = { readied = 0, n = 0 }\n\
+         function ready(self) self.readied += 1 end\n\
+         function process(self, dt) self.n += 1 end\n",
+    );
+    g.reload();
+    g.frames(2);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    // A fresh instance: `ready` ran on it, then two frames.
+    assert_eq!(g.field(ids[0], "readied"), Some(Variant::Int(1)));
+    assert_eq!(g.field(ids[0], "n"), Some(Variant::Int(2)));
+}
+
+#[test]
+fn a_changed_module_reaches_the_scripts_that_require_it() {
+    let disk = Disk::default();
+    disk.write("scripts/tune.luau", "return { speed = 2 }\n");
+    disk.write(
+        "scripts/mover.luau",
+        "local tune = require(\"scripts/tune\")\n\
+         export = { x = 0 }\n\
+         function process(self, dt) self.x += tune.speed end\n",
+    );
+    let (tree, ids) = tree_of(&[
+        ("A", Some("scripts/mover.luau")),
+        ("B", Some("scripts/mover.luau")),
+    ]);
+    let mut g = Game::with_host(tree, disk.host(), None);
+    g.frames(1);
+    disk.write("scripts/tune.luau", "return { speed = 5 }\n");
+    let reloaded = g.reload();
+    assert_eq!(reloaded.len(), 1, "the one script file, recompiled");
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    for id in ids {
+        assert_eq!(g.field(id, "x"), Some(Variant::Int(7)));
+    }
+}

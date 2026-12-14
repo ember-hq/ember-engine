@@ -29,6 +29,7 @@
 mod audio;
 mod camera;
 mod canvas;
+mod canvas_layer;
 mod label;
 mod particles;
 mod path;
@@ -43,6 +44,7 @@ pub use audio::{AudioPlayer, MusicPlayer};
 pub use camera::{Camera2D, WorldView};
 pub use canvas::CanvasItem;
 pub(crate) use canvas::tint;
+pub use canvas_layer::CanvasLayer;
 pub use label::{Label2D, TextAlign};
 pub use particles::{Dot, Particles2D, ParticlesFinished};
 pub use path::{Path2D, PathEnded, PathFollow2D};
@@ -121,6 +123,42 @@ pub(crate) fn load_texture(
             None
         }
     }
+}
+
+/// A texture a node outside `ember-scene` loaded by path (a UI
+/// `Image`, U4): its backend id and pixel size, kept loaded while this
+/// value lives.
+#[derive(Clone)]
+pub struct LoadedTexture {
+    pub id: ember_servers::TextureId,
+    pub size: glam::Vec2,
+    _keep: Handle<Texture>,
+}
+
+impl std::fmt::Debug for LoadedTexture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoadedTexture")
+            .field("id", &self.id)
+            .field("size", &self.size)
+            .finish()
+    }
+}
+
+/// Load the texture at `path` through the tree's `AssetServer` for
+/// node `node` (named in the warning when it fails). `None` without an
+/// `AssetServer` or when it fails.
+pub fn load_texture_by_path(
+    ctx: &mut NodeContext,
+    node: &str,
+    path: &str,
+) -> Option<LoadedTexture> {
+    let handle = load_texture(ctx, node, path, TextureFilter::Nearest)?;
+    let t = handle.get().clone();
+    Some(LoadedTexture {
+        id: t.id,
+        size: glam::Vec2::new(t.width as f32, t.height as f32),
+        _keep: handle,
+    })
 }
 
 /// [`load_texture`] for a font.

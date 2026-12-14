@@ -21,6 +21,14 @@
 //! Output panel. The host is not `Send`, and editor nodes must be: it
 //! lives in a thread-local table, keyed by the session, for the
 //! session's life.
+//!
+//! Hot reload (v0.3 U2): [`PlaySession::watch`], called every frame,
+//! looks at the files twice a second. Scripts whose text changed (on
+//! disk, or in the script view through [`PlaySession::set_script_text`])
+//! are swapped into the running game: nodes keep their state, a failed
+//! script starts again from `ready`. Textures, sounds and other assets
+//! reload in place. A changed scene file can't be patched into a
+//! running tree: `watch` names it and the editor restarts Play.
 
 use crate::{Document, EditorError};
 use ember_assets::AssetServer;
@@ -62,12 +70,14 @@ pub enum OutputLine {
     Error(String),
     /// Something the game should know, that did not stop it.
     Warning(String),
+    /// What the editor did to the running game (a hot reload).
+    Info(String),
 }
 
 impl OutputLine {
     pub fn text(&self) -> &str {
         match self {
-            Self::Print(t) | Self::Error(t) | Self::Warning(t) => t,
+            Self::Print(t) | Self::Error(t) | Self::Warning(t) | Self::Info(t) => t,
         }
     }
 }
@@ -102,6 +112,19 @@ pub struct PlaySession {
     host: Option<u64>,
     /// Prints and errors not taken yet.
     output: Arc<Mutex<Vec<OutputLine>>>,
+    /// Script texts the script view holds, read before the files.
+    unsaved: Arc<Mutex<HashMap<String, String>>>,
+    /// Seconds to the next look at the files.
+    watch_in: f32,
+    /// The played scene's file and when it last changed.
+    scene_file: Option<(PathBuf, Option<std::time::SystemTime>)>,
+}
+
+/// How often [`PlaySession::watch`] looks at the files, in seconds.
+pub const WATCH_EVERY: f32 = 0.5;
+
+fn stamp(path: &std::path::Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
 impl Drop for PlaySession {
@@ -156,6 +179,8 @@ impl PlaySession {
             attach_resources(&mut tree, root, r);
         }
         let output = Arc::new(Mutex::new(Vec::new()));
+        let unsaved = Arc::new(Mutex::new(unsaved));
+        let texts = unsaved.clone();
         let host = resources.as_ref().map(|r| {
             ember_ui::register_script_signals();
             let root = r.root().to_path_buf();
@@ -166,10 +191,8 @@ impl PlaySession {
                 .map(|p| ember_assets::storage::Storage::for_game(&p.slug));
             let sink = output.clone();
             let made = ember_script::LuaHost::new(move |p| {
-                unsaved
-                    .get(p)
-                    .cloned()
-                    .or_else(|| std::fs::read_to_string(root.join(p)).ok())
+                let held = texts.lock().ok().and_then(|t| t.get(p).cloned());
+                held.or_else(|| std::fs::read_to_string(root.join(p)).ok())
             })
             .map_err(|e| e.to_string());
             match made {
@@ -211,6 +234,9 @@ impl PlaySession {
             resources,
             host: host.flatten(),
             output,
+            unsaved,
+            watch_in: WATCH_EVERY,
+            scene_file: doc.path().map(|p| (p.to_path_buf(), stamp(p))),
         };
         // Sets found next to the scene, for maps the project's paths
         // missed, before `ready` loads their atlas.
@@ -298,6 +324,75 @@ impl PlaySession {
             PlayStep::Running if self.tree.quit_requested() => PlayStep::Quit,
             step => step,
         }
+    }
+
+    /// The script view's text for `path` (`Some`, saved or not), or
+    /// the file again (`None`): what a hot reload reads for it.
+    pub fn set_script_text(&mut self, path: &str, text: Option<String>) {
+        if let Ok(mut held) = self.unsaved.lock() {
+            match text {
+                Some(t) => held.insert(path.to_string(), t),
+                None => held.remove(path),
+            };
+        }
+    }
+
+    /// Take in the scripts changed since they were loaded, now (see
+    /// [`watch`](Self::watch)). Each one is reported in the output: an
+    /// [`OutputLine::Info`], or the error that kept its old code.
+    pub fn reload_scripts(&mut self) {
+        let reloaded = with_host(self.host, |host| {
+            host.map(|h| self.tree.reload_scripts(h))
+                .unwrap_or_default()
+        });
+        if let Ok(mut out) = self.output.lock() {
+            for r in reloaded.into_iter().filter(|r| r.error.is_none()) {
+                out.push(OutputLine::Info(format!("Reloaded {}", r.path)));
+            }
+        }
+        self.collect_errors();
+    }
+
+    /// Hot reload, every frame (U2): twice a second, reload changed
+    /// scripts and assets. Returns a scene file that changed (the
+    /// played one, an instanced one, or one a script spawns): a running
+    /// tree can't take it, so the caller restarts Play.
+    pub fn watch(&mut self, dt: f32, rendering: &mut dyn RenderingServer) -> Option<String> {
+        self.watch_in -= dt;
+        if self.watch_in > 0.0 {
+            return None;
+        }
+        self.watch_in = WATCH_EVERY;
+        self.reload_scripts();
+        let mut scene = None;
+        if let Some((path, at)) = &mut self.scene_file {
+            let now = stamp(path);
+            if now != *at {
+                *at = now;
+                scene = Some(path.display().to_string());
+            }
+        }
+        let audio = &mut self.backends.audio;
+        let mut reloaded = Vec::new();
+        if let Some(a) = &self.assets {
+            reloaded.extend(a.reload_changed(Some(&mut *rendering), Some(&mut *audio)));
+        }
+        if let Some(r) = &self.resources {
+            reloaded.extend(r.reload_changed(Some(&mut *rendering), Some(&mut *audio)));
+        }
+        if let Ok(mut out) = self.output.lock() {
+            for (path, result) in reloaded {
+                if path.ends_with(".escene") {
+                    scene.get_or_insert(path);
+                    continue;
+                }
+                out.push(match result {
+                    Ok(()) => OutputLine::Info(format!("Reloaded {path}")),
+                    Err(e) => OutputLine::Warning(format!("{path}: not reloaded: {e}")),
+                });
+            }
+        }
+        scene
     }
 
     /// Draw the play tree (the caller sets the camera and clip).

@@ -551,6 +551,38 @@ impl Document {
         Ok(())
     }
 
+    /// Lay out every `UiRoot`'s controls against the game's canvas
+    /// (`canvas`), as the game does each frame (v0.3 U4): the edit view
+    /// never processes the scene, so without this its controls would
+    /// have no place. Nothing is marked dirty.
+    pub fn layout_ui(
+        &mut self,
+        render: &dyn ember_servers::RenderingServer,
+        canvas: ember_core::math::Rect,
+    ) {
+        let mut roots = self.tree.find_all_by_class::<ember_ui::UiRoot>(self.root);
+        if self.tree.get_as::<ember_ui::UiRoot>(self.root).is_some() {
+            roots.insert(0, self.root);
+        }
+        for id in roots {
+            let Some((registry, theme)) = self
+                .tree
+                .get_as::<ember_ui::UiRoot>(id)
+                .map(|r| (r.registry().clone(), Arc::new(r.theme().clone())))
+            else {
+                continue;
+            };
+            ember_ui::layout::layout_children(
+                &mut self.tree,
+                &registry,
+                render,
+                id,
+                canvas,
+                &theme,
+            );
+        }
+    }
+
     pub fn tree(&self) -> &NodeTree {
         &self.tree
     }

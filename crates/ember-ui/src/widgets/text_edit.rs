@@ -426,7 +426,30 @@ impl Default for TextEdit {
     }
 }
 
-crate::widgets::ui_object!(TextEdit, "TextEdit");
+crate::widgets::ui_object!(TextEdit, "TextEdit", ["text", "size"]);
+
+impl TextEdit {
+    fn own_property(&self, key: &str) -> Option<ember_core::Variant> {
+        Some(match key {
+            "text" => ember_core::Variant::String(self.text()),
+            "size" => crate::props::opt_float(self.size),
+            _ => return None,
+        })
+    }
+    fn set_own_property(&mut self, key: &str, v: &ember_core::Variant) -> bool {
+        match (key, v) {
+            ("text", ember_core::Variant::String(s)) => {
+                self.set_text(s);
+                true
+            }
+            ("size", _) => crate::props::put_opt_float(&mut self.size, v),
+            _ => false,
+        }
+    }
+    fn own_hint(&self, _key: &str) -> ember_scene::PropertyHint {
+        ember_scene::PropertyHint::None
+    }
+}
 
 const KEYWORD: Color = Color::new(0.80, 0.55, 0.95, 1.0);
 const STRING: Color = Color::new(0.60, 0.85, 0.50, 1.0);

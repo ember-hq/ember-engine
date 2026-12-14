@@ -117,6 +117,45 @@ impl NodeName for UiRoot {
     fn set_name(&mut self, name: String) {
         self.name = name;
     }
+
+    /// Saved (U4): `theme` (`"dark"` or `"light"`) and `keyboard`.
+    fn property_list(&self) -> &'static [&'static str] {
+        &["theme", "keyboard"]
+    }
+
+    fn get_property(&self, key: &str) -> Option<ember_core::Variant> {
+        use ember_core::Variant;
+        Some(match key {
+            "theme" => Variant::String(
+                if *self.theme == Theme::light() {
+                    "light"
+                } else {
+                    "dark"
+                }
+                .into(),
+            ),
+            "keyboard" => Variant::Bool(self.keyboard),
+            _ => return None,
+        })
+    }
+
+    fn set_property(&mut self, key: &str, value: &ember_core::Variant) -> bool {
+        use ember_core::Variant;
+        match (key, value) {
+            ("theme", Variant::String(s)) if s == "dark" => self.set_theme(Theme::dark()),
+            ("theme", Variant::String(s)) if s == "light" => self.set_theme(Theme::light()),
+            ("keyboard", Variant::Bool(b)) => self.keyboard = *b,
+            _ => return false,
+        }
+        true
+    }
+
+    fn property_hint(&self, key: &str) -> ember_scene::PropertyHint {
+        match key {
+            "theme" => ember_scene::PropertyHint::Enum(&["dark", "light"]),
+            _ => ember_scene::PropertyHint::None,
+        }
+    }
 }
 
 impl Node for UiRoot {
