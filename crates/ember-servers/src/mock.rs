@@ -83,6 +83,12 @@ pub enum RecordedCall {
         color: Color,
         z: f32,
     },
+    /// One [`draw_circles`](RenderingServer::draw_circles) batch, each
+    /// circle in screen space.
+    DrawCircles {
+        circles: Vec<Circle>,
+        z: f32,
+    },
     DrawCircleOutline {
         center: Vec2,
         radius: f32,
@@ -316,6 +322,21 @@ impl RenderingServer for MockRenderer {
             center,
             radius,
             color,
+            z: self.current_z,
+        });
+    }
+
+    fn draw_circles(&mut self, circles: &[Circle]) {
+        if circles.is_empty() {
+            return;
+        }
+        let m = self.local_map();
+        let circles = circles
+            .iter()
+            .map(|c| Circle::new(m.world_to_screen(c.center), m.length(c.radius), c.color))
+            .collect();
+        self.calls.push(RecordedCall::DrawCircles {
+            circles,
             z: self.current_z,
         });
     }
