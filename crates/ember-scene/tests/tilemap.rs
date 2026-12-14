@@ -387,3 +387,98 @@ fn bad_rows_are_ignored_not_fatal() {
     assert!(!m.set_property("rows", &ember_core::Variant::String("##".into())));
     assert!(!m.set_property("nope", &ember_core::Variant::Nil));
 }
+
+// --- Autotile (ADR-079) ------------------------------------------------
+
+fn terrain() -> (TileSet, ember_scene::tiles::Autotile) {
+    let edges = "ABCDEFGHIJKLMNOP";
+    let mut set = TileSet::new();
+    for (i, s) in edges.chars().chain("QT#".chars()).enumerate() {
+        set = set.with_tile(Tile::atlas(s, &format!("t{i}"), i as u32, 0));
+    }
+    let rule = ember_scene::tiles::Autotile::new(edges)
+        .unwrap()
+        .with_variant('P', 'Q', 300)
+        .with_variant('O', 'T', 1000);
+    set.autotile = Some(rule.clone());
+    (set, rule)
+}
+
+#[test]
+fn terrain_takes_the_tile_its_neighbours_call_for() {
+    let (_, rule) = terrain();
+    let mut map = TileMap::new(5, 4, Vec2::splat(8.0));
+    map.set_cell(4, 0, Some('#'));
+    // A lone cell: mask 0.
+    assert_eq!(map.paint_terrain(&rule, 1, 1, true), [(1, 1)]);
+    assert_eq!(map.cell(1, 1), Some('A'));
+    // Its right neighbour: both re-picked (right 2, left 8).
+    map.paint_terrain(&rule, 2, 1, true);
+    assert_eq!((map.cell(1, 1), map.cell(2, 1)), (Some('C'), Some('I')));
+    // Below the first: up 1 for it, down 4 added to the first.
+    map.paint_terrain(&rule, 1, 2, true);
+    assert_eq!(map.cell(1, 1), Some('G'), "right + down = 6");
+    assert_eq!(map.cell(1, 2), Some('B'), "up = 1");
+    // Painting terrain on terrain changes nothing.
+    assert!(map.paint_terrain(&rule, 1, 2, true).is_empty());
+    // Erasing re-picks the neighbours; other tiles are left alone.
+    map.paint_terrain(&rule, 1, 1, false);
+    assert_eq!(map.cell(1, 1), None);
+    assert_eq!((map.cell(2, 1), map.cell(1, 2)), (Some('A'), Some('A')));
+    map.paint_terrain(&rule, 3, 0, true);
+    assert_eq!(
+        map.cell(4, 0),
+        Some('#'),
+        "not terrain: kept, not a neighbour"
+    );
+    assert_eq!(map.cell(3, 0), Some('A'));
+}
+
+#[test]
+fn variants_follow_the_cell_hash_and_files_keep_the_rule() {
+    let (set, rule) = terrain();
+    // A solid 6 x 6 block: inside cells are P (15) or its variant Q.
+    let mut map = TileMap::new(6, 6, Vec2::splat(8.0));
+    for r in 0..6 {
+        for c in 0..6 {
+            map.paint_terrain(&rule, c, r, true);
+        }
+    }
+    for r in 1..5 {
+        for c in 1..5 {
+            let want = if ember_scene::tiles::Autotile::hash(c, r) < 300 {
+                'Q'
+            } else {
+                'P'
+            };
+            assert_eq!(map.cell(c, r), Some(want), "({c}, {r})");
+        }
+    }
+    // The bottom row is mask 1|2|8 = 11 (L), the top row 14 (O) and its
+    // 1000-per-mille variant T takes all of them.
+    assert_eq!(map.cell(2, 5), Some('L'));
+    assert_eq!(map.cell(2, 0), Some('T'));
+    // Hashes as Afterglow's make_courses.py has them.
+    assert_eq!(
+        ember_scene::tiles::Autotile::hash(3, 7),
+        ((3 * 73856093) ^ (7 * 19349663)) % 1000
+    );
+
+    let text = set.to_ron();
+    assert!(text.contains("edges: \"ABCDEFGHIJKLMNOP\""), "{text}");
+    assert_eq!(TileSet::from_ron(&text).unwrap(), set);
+    let bad = text.replace("('O', 'T', 1000)", "('Z', 'T', 10)");
+    assert!(
+        TileSet::from_ron(&bad)
+            .unwrap_err()
+            .to_string()
+            .contains("`Z` is not an edge")
+    );
+    let short = text.replace("ABCDEFGHIJKLMNOP", "ABC");
+    assert!(
+        TileSet::from_ron(&short)
+            .unwrap_err()
+            .to_string()
+            .contains("16 symbols")
+    );
+}
