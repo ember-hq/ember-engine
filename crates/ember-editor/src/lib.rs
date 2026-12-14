@@ -20,6 +20,8 @@ pub mod document;
 pub mod export;
 pub mod files;
 pub mod font;
+pub mod imports;
+pub mod ogg;
 pub mod play;
 pub mod project;
 pub mod recent;

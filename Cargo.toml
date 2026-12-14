@@ -47,6 +47,10 @@ glam   = "0.27"
 serde  = { version = "1", features = ["derive"] }
 ron    = "0.8"
 png    = "0.17"
+# The editor turns WAV into OGG (F3): hound reads it, libvorbis
+# (aoTuV, through vorbis_rs) writes it.
+hound     = "3.5"
+vorbis_rs = "0.5"
 
 macroquad = { version = "0.4", features = ["audio"] }
 dotenvy   = "0.15"

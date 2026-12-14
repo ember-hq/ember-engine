@@ -10,6 +10,7 @@
 //! scenes/main.escene · 1 KB    details (+ the image, for a .png)
 //! Open  Place  ▶ Play          for the selection
 //! Rename  Delete  Reveal
+//! Filter: Nearest | Vol − Vol + Loop: off   → OGG   (F3)
 //! + Scene  + Script  + Folder  Import
 //! [ prompt: a name, a path, or "Delete …?" ]
 //! ```
@@ -23,6 +24,7 @@
 use super::style::{self, CHROME_BG, ROW_H, SEPARATOR};
 use super::{EditorCommand, add, node_mut, place, set_label, set_visible};
 use crate::files::{FileEntry, FileKind, ProjectFiles, all_folders, join, parent_of};
+use crate::imports::{Filter, ImportSetting};
 use ember_core::math::Rect;
 use ember_scene::{NodeContext, NodeId, NodeTree};
 use ember_servers::TextureId;
@@ -33,8 +35,10 @@ use std::path::PathBuf;
 
 /// Indent per folder level.
 const INDENT: f32 = 14.0;
-/// The details line and the three action rows.
-const ACTIONS_H: f32 = 8.0 + 18.0 + 3.0 * (ROW_H + 4.0) + 4.0;
+/// The details line and the four action rows.
+const ACTIONS_H: f32 = 8.0 + 18.0 + 4.0 * (ROW_H + 4.0) + 4.0;
+/// A volume step of the import settings' − / + buttons.
+pub const VOLUME_STEP: f32 = 0.1;
 /// The image preview's height, while an image is selected.
 const IMAGE_H: f32 = 96.0;
 /// The prompt's height, while it is open.
@@ -69,6 +73,10 @@ pub enum FileOp {
     /// Show it in the system's file manager.
     Reveal(String),
     PlaySound(String),
+    /// Change a file's import settings (F3).
+    SetImport(String, ImportSetting),
+    /// Turn a `.wav`, or every one in a folder, into `.ogg` (F3).
+    ConvertToOgg(String),
     /// The selection changed: show its details and preview.
     Select(String),
 }
@@ -113,6 +121,15 @@ pub struct ProjectTab {
     pub rename: NodeId,
     pub delete: NodeId,
     pub reveal: NodeId,
+    /// The selection's import settings (F3): the filter of an image;
+    /// the volume and loop of a sound; and WAV → OGG.
+    pub filter: NodeId,
+    pub vol_down: NodeId,
+    pub vol_up: NodeId,
+    pub looping: NodeId,
+    pub to_ogg: NodeId,
+    /// The selected file's settings, as `EditorApp` last read them.
+    pub setting: Option<ImportSetting>,
     pub new_scene: NodeId,
     pub new_script: NodeId,
     pub new_folder: NodeId,
@@ -199,6 +216,12 @@ impl ProjectTab {
         let delete = add(tree, row, small("Delete").expanding());
         let reveal = add(tree, row, small("Reveal").expanding());
         let row = add(tree, column, HBox::new().with_spacing(2.0));
+        let filter = add(tree, row, small("Filter").expanding());
+        let vol_down = add(tree, row, small("Vol −").expanding());
+        let vol_up = add(tree, row, small("Vol +").expanding());
+        let looping = add(tree, row, small("Loop").expanding());
+        let to_ogg = add(tree, row, small("→ OGG").expanding());
+        let row = add(tree, column, HBox::new().with_spacing(2.0));
         let new_scene = add(tree, row, small("+ Scene").expanding());
         let new_script = add(tree, row, small("+ Script").expanding());
         let new_folder = add(tree, row, small("+ Folder").expanding());
@@ -259,6 +282,12 @@ impl ProjectTab {
             rename,
             delete,
             reveal,
+            filter,
+            vol_down,
+            vol_up,
+            looping,
+            to_ogg,
+            setting: None,
             new_scene,
             new_script,
             new_folder,
@@ -424,6 +453,38 @@ impl ProjectTab {
         }
         let kind = self.selected_entry().map(|e| e.kind);
         let any = kind.is_some();
+        let wav = self
+            .selected
+            .as_deref()
+            .is_some_and(|s| s.to_ascii_lowercase().ends_with(".wav"));
+        let (image, sound) = match self.setting {
+            Some(ImportSetting::Image { filter }) if kind == Some(FileKind::Image) => {
+                (Some(filter), None)
+            }
+            Some(ImportSetting::Sound { volume, looping }) if kind == Some(FileKind::Sound) => {
+                (None, Some((volume, looping)))
+            }
+            _ => (None, None),
+        };
+        let filter_text = match image {
+            Some(f) => format!("Filter: {}", f.name()),
+            None => "Filter".to_string(),
+        };
+        let loop_text = match sound {
+            Some((_, true)) => "Loop: on",
+            Some((_, false)) => "Loop: off",
+            None => "Loop",
+        };
+        for (id, text) in [
+            (self.filter, filter_text.as_str()),
+            (self.looping, loop_text),
+        ] {
+            if let Some(b) = node_mut::<Button>(tree, id)
+                && b.text != text
+            {
+                b.text = text.to_string();
+            }
+        }
         for (id, on) in [
             (
                 self.open,
@@ -437,6 +498,11 @@ impl ProjectTab {
             (self.rename, any),
             (self.delete, any),
             (self.reveal, self.root.is_some()),
+            (self.filter, image.is_some()),
+            (self.vol_down, sound.is_some_and(|(v, _)| v > 0.0)),
+            (self.vol_up, sound.is_some_and(|(v, _)| v < 1.0)),
+            (self.looping, sound.is_some()),
+            (self.to_ogg, wav || kind == Some(FileKind::Folder)),
             (self.new_scene, self.root.is_some()),
             (self.new_script, self.root.is_some()),
             (self.new_folder, self.root.is_some()),
@@ -653,6 +719,33 @@ impl ProjectTab {
             b if b == self.place => send(C::PlaceInstance(selected?)),
             b if b == self.play => send(C::File(FileOp::PlaySound(selected?))),
             b if b == self.reveal => send(C::File(FileOp::Reveal(selected.unwrap_or_default()))),
+            b if b == self.to_ogg => send(C::File(FileOp::ConvertToOgg(selected?))),
+            b if [self.filter, self.vol_down, self.vol_up, self.looping].contains(&b) => {
+                let rel = selected?;
+                let next = match (self.setting?, b) {
+                    (ImportSetting::Image { filter }, _) => ImportSetting::Image {
+                        filter: match filter {
+                            Filter::Nearest => Filter::Linear,
+                            Filter::Linear => Filter::Nearest,
+                        },
+                    },
+                    (ImportSetting::Sound { volume, looping }, b) => {
+                        let step =
+                            |v: f32, by: f32| ((v + by).clamp(0.0, 1.0) * 10.0).round() / 10.0;
+                        ImportSetting::Sound {
+                            volume: if b == self.vol_down {
+                                step(volume, -VOLUME_STEP)
+                            } else if b == self.vol_up {
+                                step(volume, VOLUME_STEP)
+                            } else {
+                                volume
+                            },
+                            looping: looping ^ (b == self.looping),
+                        }
+                    }
+                };
+                send(C::File(FileOp::SetImport(rel, next)))
+            }
             b if b == self.rename => {
                 self.ask(tree, ui_root, Prompt::Rename(selected?));
                 None
