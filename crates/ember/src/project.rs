@@ -87,6 +87,10 @@ pub struct LoadedProject {
     pub tree: NodeTree,
     pub actions: Option<ActionMap>,
     pub icon: Option<Image>,
+    /// Where scripts' `storage` saves: `None` is the player's own folder
+    /// for the project's slug (`Storage::for_game`). Tests and tools give
+    /// a folder of their own with [`with_storage`](Self::with_storage).
+    pub storage: Option<ember_assets::storage::Storage>,
 }
 
 impl LoadedProject {
@@ -139,6 +143,7 @@ impl LoadedProject {
             tree,
             actions,
             icon,
+            storage: None,
         })
     }
 
@@ -183,13 +188,22 @@ impl LoadedProject {
 }
 
 impl LoadedProject {
+    /// Scripts' `storage` saves to `storage` instead of the player's
+    /// save folder: a test's own temporary folder, so runs neither share
+    /// a save nor touch the player's.
+    pub fn with_storage(mut self, storage: ember_assets::storage::Storage) -> Self {
+        self.storage = Some(storage);
+        self
+    }
+
     /// [`scene_loop`](Self::scene_loop) with the project's
     /// `AssetServer`, ready to play: with the `script` feature, its
     /// scripted nodes run (a [`LuaHost`](ember_script::LuaHost) reading
     /// `.luau` files through `assets`, ADR-068); without it they run as
     /// plain nodes, and a project with scripts says so once. Scripts'
     /// `storage` saves under the project's slug
-    /// (`Storage::for_game`, v0.3 U1).
+    /// (`Storage::for_game`, v0.3 U1) unless
+    /// [`with_storage`](Self::with_storage) gave another.
     pub fn playing<R: RenderingServer, A: AudioServer>(
         self,
         rendering: R,
@@ -198,7 +212,10 @@ impl LoadedProject {
     ) -> SceneLoop<R, A> {
         let assets = Arc::new(assets);
         let classes = self.classes.clone();
-        let slug = self.project.slug.clone();
+        let storage = self
+            .storage
+            .clone()
+            .unwrap_or_else(|| ember_assets::storage::Storage::for_game(&self.project.slug));
         let scripted = self
             .tree
             .iter()
@@ -206,7 +223,7 @@ impl LoadedProject {
         let game = self
             .scene_loop(rendering, audio)
             .with_assets(assets.clone());
-        attach_scripts(game, scripted, classes, assets, &slug)
+        attach_scripts(game, scripted, classes, assets, storage)
     }
 }
 
@@ -216,14 +233,11 @@ fn attach_scripts<R: RenderingServer, A: AudioServer>(
     _scripted: bool,
     classes: Arc<ClassDB>,
     assets: Arc<AssetServer>,
-    slug: &str,
+    storage: ember_assets::storage::Storage,
 ) -> SceneLoop<R, A> {
     ember_ui::register_script_signals();
     match ember_script::LuaHost::with_assets(assets) {
-        Ok(host) => game.with_scripts(Box::new(
-            host.with_classes(classes)
-                .with_storage(ember_assets::storage::Storage::for_game(slug)),
-        )),
+        Ok(host) => game.with_scripts(Box::new(host.with_classes(classes).with_storage(storage))),
         Err(e) => {
             eprintln!("⚠️  scripts cannot run: {e}");
             game
@@ -237,7 +251,7 @@ fn attach_scripts<R: RenderingServer, A: AudioServer>(
     scripted: bool,
     _classes: Arc<ClassDB>,
     _assets: Arc<AssetServer>,
-    _slug: &str,
+    _storage: ember_assets::storage::Storage,
 ) -> SceneLoop<R, A> {
     if scripted {
         eprintln!(
