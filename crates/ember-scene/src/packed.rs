@@ -598,10 +598,19 @@ impl PackedScene {
             root
         };
         let mut finish = |tree: &mut NodeTree| -> Result<(), SceneError> {
+            // An instance root keeps the nested scene's script unless the
+            // entry sets its own: the entry's other keys are that
+            // script's exported fields (ADR-086).
+            let nested = if n.script.is_empty() {
+                tree.script(id).cloned()
+            } else {
+                None
+            };
             let node = tree.get_mut(id).ok_or(SceneError::NotFound(id))?;
             node.set_name(n.name.clone());
             // A scripted node's other keys are its script's exported
             // fields (ADR-068).
+            let scripted = !n.script.is_empty() || nested.is_some();
             let mut overrides = BTreeMap::new();
             for (key, value) in &n.properties {
                 origin.written.insert(key.clone(), value.clone());
@@ -609,7 +618,7 @@ impl PackedScene {
                 if let Some(back) = node.get_property(key) {
                     origin.loaded.insert(key.clone(), back);
                 }
-                if !set && !n.script.is_empty() && node.get_property(key).is_none() {
+                if !set && scripted && node.get_property(key).is_none() {
                     overrides.insert(key.clone(), value.clone());
                 } else if !set {
                     eprintln!(
@@ -627,6 +636,9 @@ impl PackedScene {
             if !n.script.is_empty() {
                 let mut script = crate::script::ScriptRef::new(n.script.clone());
                 script.overrides = overrides;
+                tree.set_script(id, script);
+            } else if let Some(mut script) = nested.filter(|_| !overrides.is_empty()) {
+                script.overrides.extend(overrides);
                 tree.set_script(id, script);
             }
             if let Some((parent, _)) = path.rsplit_once('/') {
