@@ -2217,7 +2217,7 @@ impl EditorApp {
             return;
         };
         let pos = input.mouse_pos;
-        let over = self.layout.preview().contains(pos) && !self.covered(tree, panels, pos);
+        let over = self.layout.preview().contains(pos) && !self.covered(tree, panels);
         let (at, cell) = self.placement_at(pos);
         self.hover = if over { cell } else { None };
         if !over || !input.mouse_left_pressed {
@@ -2633,6 +2633,7 @@ impl EditorApp {
             root.set_keyboard(!playing);
             root.request_focus(None);
         }
+        self.fit_preview(ctx.tree(), p);
         let text = self.chrome_text();
         let state = self.menu_state();
         let file = if self.doc.is_dirty() {
@@ -2669,8 +2670,7 @@ impl EditorApp {
             o.set_moves_enabled(ctx.tree(), selected.is_some() && !playing);
             o.mark_scenes(ctx.tree(), current.as_deref(), placing.as_deref());
         });
-        let (map, tool, tile) = (self.brush_map(), self.tool, self.tile);
-        let map = map.filter(|_| !self.script_view);
+        let (map, tool, tile) = (self.palette_map(), self.tool, self.tile);
         with_panel::<Palette>(ctx, p.palette, |pal, ctx| {
             pal.show(ctx, doc, map, tool, tile)
         });
@@ -2727,17 +2727,37 @@ impl EditorApp {
         }
     }
 
-    /// A menu, the dialog or the palette is over `pos`, so the preview
-    /// must not take the click.
-    fn covered(&self, tree: &mut NodeTree, panels: Panels, pos: Vec2) -> bool {
+    /// A menu or the dialog is open, so the preview must not take the
+    /// click. (The palette sits under the preview, not over it.)
+    fn covered(&self, tree: &mut NodeTree, panels: Panels) -> bool {
         let dialog = node_mut::<Toolbar>(tree, panels.toolbar)
             .cloned()
             .is_some_and(|t| t.popup_open(tree));
         let menu = node_mut::<MenuBar>(tree, panels.menu).is_some_and(|m| m.is_open());
-        let palette = node_mut::<Palette>(tree, panels.palette).map(|p| p.panel);
-        let over_palette = palette.is_some_and(|id| is_shown(tree, id))
-            && palette_rect(&self.layout).contains(pos);
-        dialog || menu || over_palette
+        dialog || menu
+    }
+
+    /// The map the tile palette shows for: the selected one, unless the
+    /// script view is in front.
+    fn palette_map(&self) -> Option<NodeId> {
+        self.brush_map().filter(|_| !self.script_view)
+    }
+
+    /// Give the tile palette its strip under the preview while it shows
+    /// (the preview shrinks), and the room back after. The panels laid
+    /// over the preview follow its new height.
+    fn fit_preview(&mut self, tree: &mut NodeTree, panels: Panels) {
+        let shown = self.palette_map().is_some();
+        if shown == self.layout.palette {
+            return;
+        }
+        self.layout = self.layout.with_palette(shown);
+        if let Some(s) = node_mut::<ScriptPanel>(tree, panels.script).cloned() {
+            s.place(tree, &self.layout);
+        }
+        if let Some(o) = node_mut::<OutputPanel>(tree, panels.output).cloned() {
+            o.place(tree, &self.layout);
+        }
     }
 
     /// The brush on the preview (ADR-055): paint, erase or pick cells of
@@ -2746,7 +2766,7 @@ impl EditorApp {
     fn brush(&mut self, input: &Input, tree: &mut NodeTree, panels: Panels) {
         let Some(map) = self.brush_map() else { return };
         let pos = input.mouse_pos;
-        let over = self.layout.preview().contains(pos) && !self.covered(tree, panels, pos);
+        let over = self.layout.preview().contains(pos) && !self.covered(tree, panels);
         let cell = over
             .then(|| {
                 let world = preview_camera(self.viewport, &self.layout).screen_to_world(pos);
@@ -2807,7 +2827,7 @@ impl EditorApp {
         if size.x <= 0.0 || size.y <= 0.0 || size == self.layout.window {
             return;
         }
-        self.layout = EditorLayout::new(size);
+        self.layout = EditorLayout::new(size).with_palette(self.layout.palette);
         if let Some(mut o) = node_mut::<Outline>(tree, panels.outline).cloned() {
             o.place(tree, &self.layout);
             if let Some(slot) = node_mut::<Outline>(tree, panels.outline) {
@@ -2870,7 +2890,7 @@ impl EditorApp {
             self.dragging = Some(row);
             return false; // the press still selects the row
         }
-        let over = self.layout.preview().contains(pos) && !self.covered(tree, panels, pos);
+        let over = self.layout.preview().contains(pos) && !self.covered(tree, panels);
         let Some((rel, kind)) = self.dragging.clone() else {
             return false;
         };
@@ -3165,7 +3185,7 @@ impl EditorApp {
         if !input.mouse_left_pressed || !self.layout.preview().contains(at) {
             return;
         }
-        if self.covered(tree, panels, at) {
+        if self.covered(tree, panels) {
             return;
         }
         if let Some(id) = self.selected
@@ -3259,6 +3279,7 @@ impl Node for EditorApp {
     fn process(&mut self, dt: f32, ctx: &mut NodeContext) {
         let Some(panels) = self.panels else { return };
         self.follow_window(ctx.viewport(), ctx.tree(), panels);
+        self.fit_preview(ctx.tree(), panels);
         let input = ctx.input().clone();
         let asked = |c: EditorCommand| self.pending.contains(&Request::Command(c));
         let playing = self.play.is_some();

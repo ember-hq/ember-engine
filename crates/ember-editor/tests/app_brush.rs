@@ -1,7 +1,8 @@
 //! ADR-055 in the editor window, headless: with a `TileMap`
 //! selected, the palette shows its tiles, a drag on the preview paints
 //! one stroke (one undo step), right-drag erases, Pick picks, and
-//! Escape turns the brush off before it means quit.
+//! Escape turns the brush off before it means quit. The palette takes
+//! its strip from the preview instead of covering the scene.
 
 mod nodes;
 
@@ -9,7 +10,7 @@ use ember_core::math::Rect;
 use ember_core::{ClassDB, MainLoop};
 use ember_editor::Document;
 use ember_editor::app::{
-    EditorApp, EditorLayout, Outline, Palette, Tool, build_tree, palette_rect, panel,
+    EditorApp, EditorLayout, Outline, Palette, ScriptPanel, Tool, build_tree, palette_rect, panel,
     preview_camera,
 };
 use ember_input::{Input, InputSink, Key};
@@ -288,4 +289,71 @@ fn the_hovered_cell_is_outlined() {
             if *rect == Rect::new(2.0 * CELL, CELL, CELL, CELL))
     });
     assert!(outlined);
+}
+
+#[test]
+fn the_palette_shrinks_the_preview_instead_of_covering_it() {
+    let mut e = editor();
+    let full = EditorLayout::default().preview();
+    assert_eq!(app(&e).layout.preview(), full, "no map: the whole column");
+    select_board(&mut e);
+    let preview = app(&e).layout.preview();
+    let strip = e
+        .tree
+        .get(palette(&e).panel)
+        .unwrap()
+        .as_any()
+        .downcast_ref::<Panel>()
+        .unwrap()
+        .rect();
+    assert_eq!(strip, palette_rect(&app(&e).layout));
+    assert_eq!(preview.h, full.h - strip.h);
+    assert_eq!(
+        preview.y + preview.h,
+        strip.y,
+        "the palette starts where the preview ends"
+    );
+    // The scene is clipped to the shorter preview.
+    let clip = e
+        .rendering()
+        .calls()
+        .iter()
+        .any(|c| matches!(c, RecordedCall::PushClipRect { rect, .. } if *rect == preview));
+    assert!(clip, "the scene is drawn in the shorter preview");
+    // Selecting a node that is not a map gives the room back.
+    let rows = app(&e).doc.outline();
+    let i = rows.iter().position(|r| r.id != board(&e)).unwrap();
+    let row = panel::<Outline>(&e.tree).unwrap().rows[i].0;
+    click_button(&mut e, row);
+    assert!(!palette(&e).is_open(&e.tree));
+    assert_eq!(app(&e).layout.preview(), full);
+}
+
+#[test]
+fn the_script_view_keeps_the_whole_column_while_the_palette_is_hidden() {
+    let mut e = editor();
+    select_board(&mut e);
+    let full = EditorLayout::default().preview();
+    assert!(app(&e).layout.preview().h < full.h, "the palette shows");
+    let script_rect = |e: &Editor| {
+        let id = panel::<ScriptPanel>(&e.tree).unwrap().panel;
+        e.tree.get_as::<Panel>(id).unwrap().rect()
+    };
+    assert_eq!(
+        script_rect(&e),
+        app(&e).layout.preview(),
+        "panels over the preview follow its height"
+    );
+    // The script view hides the palette, so it gets the room back.
+    let root = e.tree.root().unwrap();
+    e.tree.get_as_mut::<EditorApp>(root).unwrap().script_view = true;
+    idle(&mut e);
+    assert!(!palette(&e).is_open(&e.tree));
+    assert_eq!(app(&e).layout.preview(), full);
+    assert_eq!(script_rect(&e), full, "the script view fills the column");
+    let root = e.tree.root().unwrap();
+    e.tree.get_as_mut::<EditorApp>(root).unwrap().script_view = false;
+    idle(&mut e);
+    assert!(palette(&e).is_open(&e.tree), "back in the scene view");
+    assert!(app(&e).layout.preview().h < full.h);
 }
