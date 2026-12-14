@@ -203,6 +203,7 @@ fn addable_classes_come_from_the_class_db() {
                     "KinematicBody2D"
                 ]
             ),
+            ("UI", vec!["CanvasLayer"]),
             ("Game", vec!["Block", "Player"]),
         ]
     );

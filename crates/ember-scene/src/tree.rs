@@ -25,6 +25,9 @@ struct NodeSlot {
     groups: Vec<String>,
     /// Sounds that stop when the node leaves the tree (ADR-069).
     sounds: Vec<SoundId>,
+    /// The node's name while it is checked out, so paths through it
+    /// still resolve (a signal handler run from its callback, U4).
+    out_name: Option<String>,
 }
 
 enum DeferredCmd {
@@ -152,6 +155,7 @@ impl NodeTree {
             pending: false,
             groups: Vec::new(),
             sounds: Vec::new(),
+            out_name: None,
         })
     }
 
@@ -422,6 +426,29 @@ impl NodeTree {
         std::mem::take(&mut self.script_errors)
     }
 
+    /// Hot reload (v0.3 U2): ask `host` for the script files changed on
+    /// disk and take them in. Running nodes keep their state and run the
+    /// new functions from their next callback. A node whose script had
+    /// failed starts again from a fresh instance (its `ready` first). A
+    /// file that does not compile is reported as a script error and its
+    /// old code goes on. Returns what the host looked at.
+    pub fn reload_scripts(&mut self, host: &dyn crate::ScriptHost) -> Vec<crate::ScriptReload> {
+        let reloaded = host.reload_changed();
+        for r in &reloaded {
+            match &r.error {
+                Some(e) => self.script_errors.push(e.clone()),
+                None => {
+                    for script in self.scripts.values_mut().filter(|s| s.path == r.path) {
+                        if script.failed() {
+                            self.freed_scripts.extend(script.restart());
+                        }
+                    }
+                }
+            }
+        }
+        reloaded
+    }
+
     // --- Queries ---
 
     /// Resolve a path: `""`/`"."` self, `".."` parent, `"A/B"` children
@@ -440,11 +467,20 @@ impl NodeTree {
                         .children(cur)
                         .iter()
                         .copied()
-                        .find(|c| self.get(*c).is_some_and(|n| n.name() == name))?;
+                        .find(|c| self.name_of(*c) == Some(name))?;
                 }
             }
         }
         Some(cur)
+    }
+
+    /// `id`'s name, also while its callback runs (checked out).
+    fn name_of(&self, id: NodeId) -> Option<&str> {
+        let slot = self.nodes.get(id)?;
+        match &slot.node {
+            Some(n) => Some(n.name()),
+            None => slot.out_name.as_deref(),
+        }
     }
 
     /// The first descendant of `from` (not `from` itself) whose type is
@@ -928,15 +964,28 @@ impl NodeTree {
         // z), each drawn in its own space (v0.3 U3).
         let mut items = Vec::new();
         for id in self.pass_tops() {
-            self.collect_draws(id, Affine2::IDENTITY, &mut items);
+            self.collect_draws(id, Affine2::IDENTITY, (0, false), &mut items);
         }
-        items.sort_by(|a, b| a.z.total_cmp(&b.z));
+        // Canvas layers first (the world is 0, U4), then z.
+        items.sort_by(|a, b| a.layer.cmp(&b.layer).then(a.z.total_cmp(&b.z)));
         // The space pushed now: draws in a row in one space share it.
         let mut pushed: Option<Affine2> = None;
+        let mut in_screen = false;
         for item in &items {
             let Some(node) = self.get(item.id) else {
                 continue;
             };
+            if item.screen != in_screen {
+                if pushed.take().is_some() {
+                    ctx.render().pop_transform();
+                }
+                if item.screen {
+                    ctx.enter_screen_space();
+                } else {
+                    ctx.leave_screen_space();
+                }
+                in_screen = item.screen;
+            }
             let wanted = (item.space != Affine2::IDENTITY).then_some(item.space);
             if wanted != pushed {
                 if pushed.is_some() {
@@ -962,6 +1011,9 @@ impl NodeTree {
         if pushed.is_some() {
             ctx.render().pop_transform();
         }
+        if in_screen {
+            ctx.leave_screen_space();
+        }
         if self.view.is_some() {
             ctx.render().set_camera(screen);
             ctx.clear_cameras();
@@ -975,8 +1027,13 @@ impl NodeTree {
         let mut global = Affine2::IDENTITY;
         let mut cur = Some(id);
         while let Some(n) = cur {
-            if let Some(t) = self.get(n).and_then(|node| node.transform()) {
+            let node = self.get(n);
+            if let Some(t) = node.and_then(|node| node.transform()) {
                 global = t.to_affine() * global;
+            }
+            // A canvas layer is a screen space of its own (U4).
+            if node.is_some_and(|node| node.canvas_layer().is_some()) {
+                break;
             }
             cur = self.parent(n);
         }
@@ -1038,6 +1095,7 @@ impl NodeTree {
             pending: true,
             groups: Vec::new(),
             sounds: Vec::new(),
+            out_name: None,
         });
         self.pending.push(DeferredCmd::Activate(id));
         if let Some(parent) = parent {
@@ -1215,6 +1273,7 @@ impl NodeTree {
         let Some(mut node) = slot.node.take() else {
             return;
         };
+        slot.out_name = Some(node.name().to_string());
         // The script's instance, made on its first callback. A fresh one
         // gets `ready` first, whatever the callback.
         let (instance, fresh) = match hook {
@@ -1238,7 +1297,10 @@ impl NodeTree {
             self.script_failed(id, message);
         }
         match self.nodes.get_mut(id) {
-            Some(slot) => slot.node = Some(node),
+            Some(slot) => {
+                slot.node = Some(node);
+                slot.out_name = None;
+            }
             None => node.finalize(),
         }
     }
@@ -1286,14 +1348,19 @@ impl NodeTree {
         if slot.pending {
             return None;
         }
-        slot.node.take()
+        let node = slot.node.take()?;
+        slot.out_name = Some(node.name().to_string());
+        Some(node)
     }
 
     /// Put back a node [`check_out`](Self::check_out) took; a node
     /// removed meanwhile is finalized.
     pub(crate) fn check_in(&mut self, id: NodeId, mut node: Box<dyn Node>) {
         match self.nodes.get_mut(id) {
-            Some(slot) => slot.node = Some(node),
+            Some(slot) => {
+                slot.node = Some(node);
+                slot.out_name = None;
+            }
             None => node.finalize(),
         }
     }
@@ -1310,15 +1377,31 @@ impl NodeTree {
     /// The draws of `id`'s visible subtree, in tree order: `space` maps
     /// the parent's space to the tree's top. A node that
     /// [`draws_with_children`](Node::draws_with_children) is one item.
-    fn collect_draws(&self, id: NodeId, space: Affine2, out: &mut Vec<DrawItem>) {
+    /// `canvas` is the layer and whether it is in screen space (a
+    /// `CanvasLayer` above, U4).
+    fn collect_draws(
+        &self,
+        id: NodeId,
+        space: Affine2,
+        canvas: (i32, bool),
+        out: &mut Vec<DrawItem>,
+    ) {
         let Some(node) = self.get(id) else { return };
         if !node.visible() {
             return;
         }
+        // A canvas layer starts over: its own layer, screen space, none
+        // of its ancestors' transforms.
+        let (space, (layer, screen)) = match node.canvas_layer() {
+            Some(l) => (Affine2::IDENTITY, (l, true)),
+            None => (space, canvas),
+        };
         let z = node.z();
         if node.draws_with_children() {
             out.push(DrawItem {
                 z,
+                layer,
+                screen,
                 id,
                 space,
                 kind: DrawKind::Subtree,
@@ -1331,15 +1414,19 @@ impl NodeTree {
         };
         out.push(DrawItem {
             z,
+            layer,
+            screen,
             id,
             space: own,
             kind: DrawKind::Node,
         });
         for child in self.children(id) {
-            self.collect_draws(*child, own, out);
+            self.collect_draws(*child, own, (layer, screen), out);
         }
         out.push(DrawItem {
             z,
+            layer,
+            screen,
             id,
             space: own,
             kind: DrawKind::After,
@@ -1418,6 +1505,9 @@ impl NodeTree {
 /// One draw of the sorted pass ([`NodeTree::draw`]).
 struct DrawItem {
     z: f32,
+    /// The canvas layer (0: the world) and whether it is screen space.
+    layer: i32,
+    screen: bool,
     id: NodeId,
     /// The node's space (or, for `Subtree`, its parent's) from the top.
     space: Affine2,

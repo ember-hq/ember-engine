@@ -254,7 +254,9 @@ fn the_editor_opens_with_the_library_and_keeps_a_game_s_own_classes() {
     let bare = EditorConfig::new(ClassDB::new(), "scene.escene");
     let mut names = bare.classes.names();
     names.sort_unstable();
+    // The scene library and the UI controls (v0.3 U4).
     let mut expected = BUILTIN_CLASSES.to_vec();
+    expected.extend_from_slice(ember_ui::UI_CLASSES);
     expected.sort_unstable();
     assert_eq!(names, expected);
 
@@ -267,12 +269,25 @@ fn the_editor_opens_with_the_library_and_keeps_a_game_s_own_classes() {
     }
     impl ember_scene::Node for GameSprite {}
 
+    // A game's own `Button` keeps its name over the UI control (U4).
+    #[derive(ember_macros::Node, Default)]
+    #[class_name = "Button"]
+    struct GameButton {
+        name: String,
+    }
+    impl ember_scene::Node for GameButton {}
+
     let mut game = ClassDB::new();
     game.register_node::<GameSprite>();
+    game.register_node::<GameButton>();
     let config = EditorConfig::new(game, "scene.escene");
     let node = config.classes.instantiate_node("Sprite").unwrap();
     assert!(node.as_any().downcast_ref::<GameSprite>().is_some());
     assert_eq!(config.classes.node_group("Sprite"), None);
+    let node = config.classes.instantiate_node("Button").unwrap();
+    assert!(node.as_any().downcast_ref::<GameButton>().is_some());
+    assert_eq!(config.classes.node_group("Button"), None);
+    assert_eq!(config.classes.node_group("Label"), Some(NodeGroup::Ui));
     assert_eq!(
         config.classes.node_group("Camera2D"),
         Some(NodeGroup::Node2D)

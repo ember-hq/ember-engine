@@ -336,8 +336,9 @@ impl Toolbar {
         let (script, sprites, tiles) = (text.script_view, text.sprite_view, text.tile_view);
         for (tab, on) in [
             (self.scene_tab, !playing && !script && !sprites && !tiles),
-            (self.game_tab, playing),
-            (self.script_tab, script && !playing),
+            // While playing, the Script tab may be shown over the game (U2).
+            (self.game_tab, playing && !script),
+            (self.script_tab, script),
             (self.sprite_tab, sprites && !playing),
             (self.tile_tab, tiles && !playing),
         ] {

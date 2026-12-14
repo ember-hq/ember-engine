@@ -131,6 +131,23 @@ pub trait ScriptHost {
 
     /// The node is gone: drop the instance.
     fn free(&self, instance: u64);
+
+    /// Hot reload (v0.3 U2): take in the script files changed since they
+    /// were loaded. Live instances keep their state and run the new
+    /// code. [`NodeTree::reload_scripts`](crate::NodeTree::reload_scripts)
+    /// calls it. A host that cannot reload returns nothing.
+    fn reload_changed(&self) -> Vec<ScriptReload> {
+        Vec::new()
+    }
+}
+
+/// One script file a hot reload looked at ([`ScriptHost::reload_changed`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptReload {
+    /// The file, from the project root.
+    pub path: String,
+    /// Why it was not taken in (`path:line: …`): its old code goes on.
+    pub error: Option<String>,
 }
 
 /// A node's script, as the tree keeps it: the file, the scene file's
@@ -177,6 +194,13 @@ impl ScriptRef {
 
     pub(crate) fn fail(&mut self) {
         self.failed = true;
+    }
+
+    /// Run again from a fresh instance (`ready` first): a failed
+    /// script whose file was fixed (hot reload, U2).
+    pub(crate) fn restart(&mut self) -> Option<u64> {
+        self.failed = false;
+        self.instance.take()
     }
 }
 
@@ -256,6 +280,19 @@ pub fn register_signal<T: Signal>(
         .write()
         .unwrap_or_else(PoisonError::into_inner)
         .insert(name.to_string(), connector(from, args));
+}
+
+/// Every engine signal's name ([`register_signal`]), sorted: what the
+/// API reference lists (U4).
+pub fn engine_signals() -> Vec<String> {
+    let mut names: Vec<String> = registry()
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .keys()
+        .cloned()
+        .collect();
+    names.sort();
+    names
 }
 
 /// `true` if `name` is an engine signal ([`register_signal`]).
