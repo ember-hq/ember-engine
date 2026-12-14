@@ -85,7 +85,8 @@ fn the_project_tab_lists_every_file_the_game_ships() {
     assert_eq!(count(FileKind::Scene), on_disk("escene"));
     assert_eq!(count(FileKind::Script), on_disk("luau"));
     assert_eq!(count(FileKind::Image), on_disk("png"));
-    assert_eq!(count(FileKind::Sound), on_disk("wav"));
+    // OGG since M3 (F3 converts them).
+    assert_eq!(count(FileKind::Sound), on_disk("wav") + on_disk("ogg"));
     assert_eq!(count(FileKind::TileSet), on_disk("etileset"));
     assert_eq!(count(FileKind::Sprites), on_disk("esprites"));
     assert_eq!(count(FileKind::Project), 1);
