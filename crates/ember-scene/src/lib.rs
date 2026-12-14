@@ -63,7 +63,7 @@ pub use script::{
 };
 pub use signal::{Handler, ScopedConnection, Signal, SignalTable};
 pub use sprites::{AnimatedSprite, AnimationFinished, SpriteClip, SpriteFrames};
-pub use tiles::{Tile, TileMap, TileSet};
+pub use tiles::{Autotile, Tile, TileMap, TileSet};
 pub use tree::NodeTree;
 
 pub mod prelude {

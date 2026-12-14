@@ -627,6 +627,10 @@ impl ProjectTab {
                 self.last_click = None;
                 return Some(Send(C::OpenSpritesFile(entry.rel)));
             }
+            if double && entry.kind == FileKind::TileSet {
+                self.last_click = None;
+                return Some(Send(C::OpenTilesFile(entry.rel)));
+            }
             if double && entry.kind == FileKind::Script {
                 self.last_click = None;
                 return Some(Send(C::OpenScriptFile(entry.rel)));
@@ -642,6 +646,7 @@ impl ProjectTab {
                 match FileKind::of(std::path::Path::new(&rel)) {
                     Some(FileKind::Script) => send(C::OpenScriptFile(rel)),
                     Some(FileKind::Sprites) => send(C::OpenSpritesFile(rel)),
+                    Some(FileKind::TileSet) => send(C::OpenTilesFile(rel)),
                     _ => send(C::OpenScene(rel)),
                 }
             }
