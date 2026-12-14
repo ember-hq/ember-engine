@@ -538,3 +538,179 @@ function ring(self) self.rings += 1 end
     assert_eq!(g.errors(), Vec::<String>::new());
     assert_eq!(g.field(bell_id, "rings"), Some(Variant::Int(2)));
 }
+
+/// A fresh folder for saves under the system temp dir; removed on drop.
+struct SaveDir(std::path::PathBuf);
+
+impl SaveDir {
+    fn new(name: &str) -> Self {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "ember-script-saves-{name}-{}-{n}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        Self(dir)
+    }
+
+    fn store(&self) -> ember_assets::storage::Storage {
+        ember_assets::storage::Storage::in_dir("test-game", &self.0)
+    }
+}
+
+impl Drop for SaveDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// One scripted node `Saver` running `script` on a host saving to `store`.
+fn saver(script: &str, store: ember_assets::storage::Storage) -> (Game, NodeId) {
+    let (tree, ids) = tree_of(&[("Saver", Some("scripts/saver.luau"))]);
+    let host = LuaHost::from_sources([("scripts/saver.luau", script)])
+        .unwrap()
+        .with_storage(store);
+    (Game::with_host(tree, host, None), ids[0])
+}
+
+#[test]
+fn a_save_outlives_the_game_that_wrote_it() {
+    let dir = SaveDir::new("round-trip");
+    let writer = r#"
+export = { ok = false }
+function ready(self)
+  self.ok = storage.set("save", {
+    coins = 12, name = "Ash", done = true, best = { 1.5, 2 },
+    at = vec2(3, 4), tint = { r = 1, g = 0.5, b = 0 },
+  })
+end
+"#;
+    let (mut g, id) = saver(writer, dir.store());
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(g.field(id, "ok"), Some(Variant::Bool(true)));
+    let text = std::fs::read_to_string(dir.0.join("save.ron")).unwrap();
+    assert!(text.contains("\"coins\": Int(12)"), "{text}");
+
+    // Another game, another VM, the same folder: everything comes back.
+    let reader = r#"
+export = { coins = 0, name = "", done = false, best = 0.5, at = 0.5, g = 0.25, has = false }
+function ready(self)
+  local s = storage.get("save")
+  self.coins = s.coins
+  self.name = s.name
+  self.done = s.done
+  self.best = s.best[1] + s.best[2]
+  self.at = s.at.x + s.at.y
+  self.g = s.tint.g
+  self.has = storage.has("save")
+end
+"#;
+    let (mut g, id) = saver(reader, dir.store());
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(g.field(id, "coins"), Some(Variant::Int(12)));
+    assert_eq!(g.field(id, "name"), Some(Variant::String("Ash".into())));
+    assert_eq!(g.field(id, "done"), Some(Variant::Bool(true)));
+    assert_eq!(g.field(id, "best"), Some(Variant::Float(3.5)));
+    assert_eq!(g.field(id, "at"), Some(Variant::Float(7.0)));
+    assert_eq!(g.field(id, "g"), Some(Variant::Float(0.5)));
+    assert_eq!(g.field(id, "has"), Some(Variant::Bool(true)));
+}
+
+#[test]
+fn missing_keys_read_as_the_default_and_nil_or_remove_deletes() {
+    let dir = SaveDir::new("defaults");
+    let script = r#"
+export = { missing = 0, bare = false, had = true, cleared = false, removed = false, again = false, left = 9 }
+function ready(self)
+  self.missing = storage.get("nothing", 7)
+  self.bare = storage.get("nothing") == nil
+  self.had = storage.has("nothing")
+  storage.set("a", 1)
+  storage.set("b", 2)
+  self.cleared = storage.set("a", nil)
+  self.removed = storage.remove("b")
+  self.again = storage.remove("b")
+  self.left = (storage.has("a") and 1 or 0) + (storage.has("b") and 1 or 0)
+end
+"#;
+    let (mut g, id) = saver(script, dir.store());
+    std::fs::create_dir_all(&dir.0).unwrap();
+    std::fs::write(dir.0.join("broken.ron"), "not ron at all").unwrap();
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(g.field(id, "missing"), Some(Variant::Int(7)));
+    assert_eq!(g.field(id, "bare"), Some(Variant::Bool(true)));
+    assert_eq!(g.field(id, "had"), Some(Variant::Bool(false)));
+    assert_eq!(g.field(id, "cleared"), Some(Variant::Bool(true)));
+    assert_eq!(g.field(id, "removed"), Some(Variant::Bool(true)));
+    assert_eq!(g.field(id, "again"), Some(Variant::Bool(true)));
+    assert_eq!(g.field(id, "left"), Some(Variant::Int(0)));
+    assert!(!dir.0.join("a.ron").exists() && !dir.0.join("b.ron").exists());
+
+    // A file that is not a save reads as missing, not as an error.
+    let (mut g, id) = saver(
+        "export = { v = '' }\nfunction ready(self) self.v = storage.get('broken', 'fresh') end",
+        dir.store(),
+    );
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(g.field(id, "v"), Some(Variant::String("fresh".into())));
+}
+
+#[test]
+fn a_bad_key_or_value_is_an_error_but_a_failed_write_is_false() {
+    let dir = SaveDir::new("mistakes");
+    let (mut g, _) = saver(
+        "function ready(self)\n  storage.set('../escape', 1)\nend\n",
+        dir.store(),
+    );
+    g.frames(1);
+    let errors = g.errors();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].starts_with("scripts/saver.luau:2: `storage.set`: \"../escape\" is not a key"),
+        "{errors:?}"
+    );
+
+    let (mut g, _) = saver(
+        "function ready(self)\n  storage.set('fn', { f = print })\nend\n",
+        dir.store(),
+    );
+    g.frames(1);
+    let errors = g.errors();
+    assert!(
+        errors[0]
+            .starts_with("scripts/saver.luau:2: `storage.set`: fn: a function cannot be saved"),
+        "{errors:?}"
+    );
+
+    // The save folder is a file: the write fails quietly.
+    std::fs::write(&dir.0, "in the way").unwrap();
+    let (mut g, id) = saver(
+        "export = { ok = true }\nfunction ready(self) self.ok = storage.set('save', 1) end",
+        dir.store(),
+    );
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(g.field(id, "ok"), Some(Variant::Bool(false)));
+    let _ = std::fs::remove_file(&dir.0);
+}
+
+#[test]
+fn without_a_store_saves_live_in_memory_and_work_at_the_top_level() {
+    // No `with_storage`: tests and tools keep saves in the host.
+    let script = r#"
+export = { boot = 0 }
+storage.set("boot", 1)
+function ready(self) self.boot = storage.get("boot") end
+"#;
+    let (tree, ids) = tree_of(&[("Saver", Some("scripts/saver.luau"))]);
+    let mut g = Game::new(tree, &[("scripts/saver.luau", script)]);
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(g.field(ids[0], "boot"), Some(Variant::Int(1)));
+}

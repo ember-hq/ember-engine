@@ -159,6 +159,11 @@ impl PlaySession {
         let host = resources.as_ref().map(|r| {
             ember_ui::register_script_signals();
             let root = r.root().to_path_buf();
+            // The game's own saves, as `ember-player` gives them (U1).
+            let store = std::fs::read_to_string(root.join(ember_assets::project::PROJECT_FILE))
+                .ok()
+                .and_then(|t| ember_assets::project::Project::from_ron(&t).ok())
+                .map(|p| ember_assets::storage::Storage::for_game(&p.slug));
             let sink = output.clone();
             let made = ember_script::LuaHost::new(move |p| {
                 unsaved
@@ -169,6 +174,10 @@ impl PlaySession {
             .map_err(|e| e.to_string());
             match made {
                 Ok(host) => {
+                    let host = match store {
+                        Some(s) => host.with_storage(s),
+                        None => host,
+                    };
                     let host = host
                         .with_classes(doc.shared_classes())
                         .with_print(move |line| {
