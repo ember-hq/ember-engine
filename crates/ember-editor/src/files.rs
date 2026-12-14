@@ -47,7 +47,7 @@ impl FileKind {
 
     /// The kind a file named `name` has, by its extension.
     pub fn of_name(name: &str) -> Option<Self> {
-        if name == REGISTRY_FILE {
+        if name == REGISTRY_FILE || name == crate::imports::IMPORT_FILE {
             return None;
         }
         let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
@@ -90,9 +90,10 @@ impl FileKind {
     }
 
     /// Files the preview can take by drag and drop: a scene (an
-    /// instance) or an image (a `Sprite`).
+    /// instance), an image (a `Sprite`) or a sound (an `AudioPlayer`, a
+    /// `MusicPlayer` when it loops; F3).
     pub fn is_droppable(self) -> bool {
-        matches!(self, Self::Scene | Self::Image)
+        matches!(self, Self::Scene | Self::Image | Self::Sound)
     }
 }
 
@@ -214,6 +215,17 @@ pub struct Moved {
     pub rewritten: Vec<String>,
     /// `uid_registry.ron` entries moved (same UIDs).
     pub registry: usize,
+}
+
+/// What [`ProjectFiles::convert_to_ogg`] did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Converted {
+    /// Each WAV and the OGG that replaced it.
+    pub files: Vec<(String, String)>,
+    /// The text files whose quoted paths now name the OGGs.
+    pub rewritten: Vec<String>,
+    pub bytes_before: u64,
+    pub bytes_after: u64,
 }
 
 /// What a delete did.
@@ -362,6 +374,7 @@ impl ProjectFiles {
             }
             moved.len()
         })?;
+        self.edit_imports(|s| s.rename(from, to, folder))?;
         let rewritten = self.rewrite_references(from, to, folder)?;
         Ok(Moved {
             from: from.to_string(),
@@ -412,6 +425,7 @@ impl ProjectFiles {
             }
             gone.len()
         })?;
+        self.edit_imports(|s| s.remove(rel, folder))?;
         Ok(Deleted {
             rel: rel.to_string(),
             trashed,
@@ -518,6 +532,107 @@ impl ProjectFiles {
             changed.push(rel);
         }
         Ok(changed)
+    }
+
+    /// The import settings (F3), `import.ron`.
+    pub fn imports(&self) -> crate::imports::ImportSettings {
+        crate::imports::ImportSettings::load(&self.root)
+    }
+
+    /// Set `rel`'s import settings. Setting a kind's default removes
+    /// its entry, so `import.ron` holds only what differs.
+    pub fn set_import(
+        &self,
+        rel: &str,
+        setting: crate::imports::ImportSetting,
+    ) -> Result<(), EditorError> {
+        check_rel(rel)?;
+        let default = FileKind::of_name(rel).and_then(crate::imports::ImportSetting::default_for);
+        self.edit_imports(|s| {
+            if Some(setting) == default {
+                s.files.remove(rel);
+            } else {
+                s.files.insert(rel.to_string(), setting);
+            }
+            1
+        })
+        .map(|_| ())
+    }
+
+    /// Load `import.ron`, apply `edit`, save it when `edit` changed
+    /// anything (returned a count above 0).
+    fn edit_imports(
+        &self,
+        edit: impl FnOnce(&mut crate::imports::ImportSettings) -> usize,
+    ) -> Result<usize, EditorError> {
+        let mut s = self.imports();
+        let n = edit(&mut s);
+        if n > 0 {
+            s.save(&self.root)
+                .map_err(|e| io(crate::imports::IMPORT_FILE, e))?;
+        }
+        Ok(n)
+    }
+
+    /// Turn the `.wav` at `rel` (or every one under the folder `rel`)
+    /// into an `.ogg` next to it (F3): its quoted references, UID and
+    /// import settings move to the new file, and the WAV goes to the
+    /// trash. Nothing is overwritten: an `.ogg` already there stops it
+    /// before any file changes.
+    pub fn convert_to_ogg(&self, rel: &str) -> Result<Converted, EditorError> {
+        self.convert_to_ogg_in(rel, &trash_dir(&self.root))
+    }
+
+    /// [`Self::convert_to_ogg`], the WAVs going to the folder `trash`.
+    pub fn convert_to_ogg_in(&self, rel: &str, trash: &Path) -> Result<Converted, EditorError> {
+        if !rel.is_empty() {
+            check_rel(rel)?;
+        }
+        let path = self.path(rel);
+        let mut wavs = Vec::new();
+        if path.is_dir() {
+            collect_wavs(&path, rel, &mut wavs);
+        } else if path.is_file() && extension(rel).is_some_and(|e| e.eq_ignore_ascii_case("wav")) {
+            wavs.push(rel.to_string());
+        } else if path.is_file() {
+            return Err(EditorError::Io(format!("{rel}: not a .wav")));
+        } else {
+            return Err(EditorError::Io(format!("{rel}: no such file")));
+        }
+        if wavs.is_empty() {
+            return Err(EditorError::Io(format!("{rel}: no .wav in it")));
+        }
+        wavs.sort();
+        let ogg_of = |wav: &str| format!("{}.ogg", &wav[..wav.len() - 4]);
+        if let Some(w) = wavs.iter().find(|w| self.path(&ogg_of(w)).exists()) {
+            return Err(EditorError::Io(format!("{} already exists", ogg_of(w))));
+        }
+        // Encode everything first: a bad WAV stops it with no file changed.
+        let mut encoded = Vec::new();
+        for wav in &wavs {
+            let bytes = std::fs::read(self.path(wav)).map_err(|e| io(wav, e))?;
+            let ogg = crate::ogg::wav_to_ogg(&bytes)
+                .map_err(|e| EditorError::Io(format!("{wav}: {e}")))?;
+            encoded.push((wav.clone(), bytes.len(), ogg));
+        }
+        let mut out = Converted::default();
+        for (wav, before, ogg) in encoded {
+            let to = ogg_of(&wav);
+            self.write_new(&to, &ogg)?;
+            self.edit_registry(|reg| usize::from(reg.rename(&wav, &to).is_ok()))?;
+            self.edit_imports(|s| s.rename(&wav, &to, false))?;
+            for f in self.rewrite_references(&wav, &to, false)? {
+                if !out.rewritten.contains(&f) {
+                    out.rewritten.push(f);
+                }
+            }
+            move_to_trash(&self.path(&wav), trash)?;
+            out.bytes_before += before as u64;
+            out.bytes_after += ogg.len() as u64;
+            out.files.push((wav, to));
+        }
+        out.rewritten.sort();
+        Ok(out)
     }
 
     /// Load `uid_registry.ron` (if the project has one), apply `edit`,
@@ -671,6 +786,20 @@ pub fn trash_dir(project: &Path) -> PathBuf {
 }
 
 /// Move `path` into `trash` under a free name (`name`, `name 2`…).
+/// The `.wav` files under `dir` (relative path `prefix`), sorted.
+fn collect_wavs(dir: &Path, prefix: &str, out: &mut Vec<String>) {
+    let (folders, files) = children(dir);
+    for name in folders {
+        collect_wavs(&dir.join(&name), &join(prefix, &name), out);
+    }
+    out.extend(
+        files
+            .into_iter()
+            .filter(|(n, _)| n.to_ascii_lowercase().ends_with(".wav"))
+            .map(|(n, _)| join(prefix, &n)),
+    );
+}
+
 fn move_to_trash(path: &Path, trash: &Path) -> Result<PathBuf, EditorError> {
     std::fs::create_dir_all(trash).map_err(|e| io(&trash.display().to_string(), e))?;
     let name = path

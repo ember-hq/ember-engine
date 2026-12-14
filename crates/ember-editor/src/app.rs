@@ -3691,22 +3691,50 @@ impl EditorApp {
             return false;
         }
         let root = self.doc.root();
-        let (result, what) = match kind {
-            FileKind::Scene => (self.doc.add_instance(root, &rel, Some(at)), "Placed"),
-            _ => {
-                // Whole pixels: what a person would type.
-                let canvas = preview_camera(self.viewport, &self.layout)
-                    .screen_to_world(pos)
-                    .round();
-                let name = sprite_name(&rel);
+        // Its import settings (F3): an image's filter, a sound's volume
+        // and whether it loops.
+        let setting = self
+            .files_root()
+            .map(ProjectFiles::new)
+            .and_then(|f| f.imports().get(&rel));
+        // Whole pixels: what a person would type.
+        let canvas = preview_camera(self.viewport, &self.layout)
+            .screen_to_world(pos)
+            .round();
+        let name = sprite_name(&rel);
+        let (result, what) = match (kind, setting) {
+            (FileKind::Scene, _) => (self.doc.add_instance(root, &rel, Some(at)), "Placed"),
+            (FileKind::Image, _) => {
+                let filter = match setting {
+                    Some(crate::imports::ImportSetting::Image { filter }) => filter,
+                    _ => crate::imports::Filter::Nearest,
+                };
                 let props = [
                     ("texture", Variant::String(rel.clone())),
                     ("position", Variant::Vec2(canvas)),
+                    ("filter", Variant::String(filter.name().to_string())),
                 ];
                 (
                     self.doc.add_node_with(root, "Sprite", &name, &props),
                     "Added",
                 )
+            }
+            (FileKind::Sound, Some(crate::imports::ImportSetting::Sound { volume, looping })) => {
+                // A looping sound is music: `MusicPlayer` loops it.
+                let class = if looping {
+                    "MusicPlayer"
+                } else {
+                    "AudioPlayer"
+                };
+                let props = [
+                    ("stream", Variant::String(rel.clone())),
+                    ("volume", Variant::Float(f64::from(volume))),
+                ];
+                (self.doc.add_node_with(root, class, &name, &props), "Added")
+            }
+            _ => {
+                self.status = format!("Drop a scene, an image or a sound: not {rel}");
+                return true;
             }
         };
         match result {
@@ -3848,12 +3876,60 @@ impl EditorApp {
                         }
                         self.files_stale = true;
                         self.refresh_scenes();
+                        let wavs = done
+                            .iter()
+                            .filter(|f| f.to_ascii_lowercase().ends_with(".wav"))
+                            .count();
                         self.status = match done.as_slice() {
                             [one] => format!("Imported {one}"),
                             all => format!("Imported {} files", all.len()),
                         };
+                        if wavs > 0 {
+                            self.status += " (→ OGG makes a WAV about ten times smaller)";
+                        }
                     }
                     Err(e) => self.status = format!("Cannot import: {e}"),
+                }
+            }
+            FileOp::SetImport(rel, setting) => match files.set_import(&rel, setting) {
+                Ok(()) => {
+                    self.show_file(&rel, &files, ctx);
+                    self.status = format!("{rel}: {}", import_text(setting));
+                }
+                Err(e) => self.status = format!("Cannot change {rel}: {e}"),
+            },
+            FileOp::ConvertToOgg(rel) => {
+                if self.doc.is_dirty() {
+                    self.status =
+                        "Save the scene first: this rewrites the files that use it".into();
+                    return;
+                }
+                match files.convert_to_ogg(&rel) {
+                    Ok(done) => {
+                        self.files_stale = true;
+                        if let [(_, ogg)] = done.files.as_slice() {
+                            select(self, ctx, ogg);
+                            self.show_file(ogg, &files, ctx);
+                        }
+                        if let Some(cur) = current_rel.as_deref()
+                            && done.rewritten.iter().any(|f| f == cur)
+                        {
+                            self.open_scene(files.path(cur), ctx);
+                            self.show_dock(ctx, DockTab::Project);
+                        }
+                        let kb = |b: u64| b.div_ceil(1024);
+                        self.status = format!(
+                            "Converted {} to OGG: {} KB → {} KB, {} files updated (the WAVs are in the trash)",
+                            match done.files.as_slice() {
+                                [(wav, _)] => wav.clone(),
+                                all => format!("{} sounds", all.len()),
+                            },
+                            kb(done.bytes_before),
+                            kb(done.bytes_after),
+                            done.rewritten.len()
+                        );
+                    }
+                    Err(e) => self.status = format!("Cannot convert {rel}: {e}"),
                 }
             }
             FileOp::Reveal(rel) => {
@@ -3874,7 +3950,11 @@ impl EditorApp {
                 });
                 self.status = match played {
                     Some(Ok(clip)) => {
-                        ctx.audio().play(clip, 1.0, 1.0);
+                        let volume = match files.imports().get(&rel) {
+                            Some(crate::imports::ImportSetting::Sound { volume, .. }) => volume,
+                            _ => 1.0,
+                        };
+                        ctx.audio().play(clip, volume, 1.0);
                         format!("Playing {rel}")
                     }
                     Some(Err(e)) => format!("Cannot play {rel}: {e}"),
@@ -3906,8 +3986,15 @@ impl EditorApp {
         } else {
             None
         };
+        let setting = files.imports().get(rel);
+        if let Some(s) = setting
+            && matches!(kind, Some(FileKind::Image | FileKind::Sound))
+        {
+            details = format!("{details} · {}", import_text(s));
+        }
         if let Some(p) = self.panels {
             with_panel::<Outline>(ctx, p.outline, |o, ctx| {
+                o.project.setting = setting;
                 o.project.set_details(ctx.tree(), &details);
                 o.project.show_image(ctx, image);
             });
@@ -4791,4 +4878,16 @@ pub fn save_settings(
         project,
         actions: draft.actions.clone(),
     })
+}
+
+/// An import setting as the status line says it (F3).
+fn import_text(setting: crate::imports::ImportSetting) -> String {
+    match setting {
+        crate::imports::ImportSetting::Image { filter } => format!("filter {}", filter.name()),
+        crate::imports::ImportSetting::Sound { volume, looping } => format!(
+            "volume {}%{}",
+            (volume * 100.0).round(),
+            if looping { ", loops" } else { "" }
+        ),
+    }
 }
