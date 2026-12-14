@@ -8,6 +8,11 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
 
 ### Engine
 
+- **An instance sets its nested script's exports** (ADR-086). An
+  `instance:` entry's keys that its root doesn't have go to the script
+  the nested scene gave that root, over the nested scene's own values,
+  and resave as written. They were dropped with a warning (Afterglow's
+  gold shards were worth 1, not 5).
 - **Transform hierarchy** (ADR-064). Positions are local to the nearest
   transformed ancestor; moving a parent moves its children.
   `Transform2D` (`ember_core::math`), the `Node2D` class, and a
