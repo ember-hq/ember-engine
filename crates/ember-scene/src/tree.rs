@@ -82,6 +82,34 @@ pub struct NodeTree {
     freed_scripts: Vec<u64>,
     /// Script errors not taken yet (`take_script_errors`), oldest first.
     script_errors: Vec<String>,
+    /// While paused, only nodes whose mode is `Always` process (U3).
+    paused: bool,
+    /// Multiplies every pass's `dt` (U3).
+    time_scale: TimeScale,
+    /// Nodes whose process mode is not `Inherit`.
+    process_modes: std::collections::HashMap<NodeId, ProcessMode>,
+}
+
+/// Whether a node processes while the tree is paused (v0.3 U3).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ProcessMode {
+    /// As its parent; a top node is `Pausable`.
+    #[default]
+    Inherit,
+    /// Stops while the tree is paused.
+    Pausable,
+    /// Runs while paused too: menus, overlays, the pause screen itself.
+    Always,
+}
+
+/// The tree's time scale: 1 by default.
+#[derive(Clone, Copy, Debug)]
+struct TimeScale(f32);
+
+impl Default for TimeScale {
+    fn default() -> Self {
+        Self(1.0)
+    }
 }
 
 // `Sync` too (a signal payload is `Send + Sync`), so a whole `NodeTree`
@@ -151,6 +179,7 @@ impl NodeTree {
             };
             self.signals.remove_target(nid);
             self.orphan_sounds.extend(slot.sounds.iter().copied());
+            self.process_modes.remove(&nid);
             if let Some(instance) = self.scripts.remove(&nid).and_then(|s| s.instance()) {
                 self.freed_scripts.push(instance);
             }
@@ -787,6 +816,7 @@ impl NodeTree {
 
     /// Variable-step pass: top-down, child insertion order.
     pub fn process(&mut self, servers: &mut Servers, dt: f32) {
+        let dt = dt * self.time_scale.0;
         self.view_set = false;
         self.time += f64::from(dt.max(0.0));
         self.flush(servers);
@@ -807,7 +837,21 @@ impl NodeTree {
     /// it; then each `Area2D` asks what it overlaps and emits
     /// `BodyEntered` / `BodyExited` (areas in tree order, bodies in id
     /// order, exits first), and a last `flush` runs.
+    ///
+    /// The time scale multiplies `fixed_dt`. While the tree is paused
+    /// only `Always` nodes run, and bodies and areas are left as they
+    /// are (no sync, no area events).
     pub fn physics_process(&mut self, servers: &mut Servers, fixed_dt: f32) {
+        let fixed_dt = fixed_dt * self.time_scale.0;
+        if self.paused {
+            self.flush(servers);
+            let hook = Some(crate::script::Callback::PhysicsProcess(fixed_dt));
+            self.run_pass(servers, fixed_dt, hook, |node, ctx| {
+                node.physics_process(fixed_dt, ctx)
+            });
+            self.flush(servers);
+            return;
+        }
         self.flush(servers);
         self.sync_physics(servers);
         let hook = Some(crate::script::Callback::PhysicsProcess(fixed_dt));
@@ -880,8 +924,43 @@ impl NodeTree {
             ctx.set_cameras(screen, world);
             ctx.render().set_camera(world);
         }
+        // Every visible node, sorted by z (stable: tree order within a
+        // z), each drawn in its own space (v0.3 U3).
+        let mut items = Vec::new();
         for id in self.pass_tops() {
-            self.draw_subtree(id, ctx);
+            self.collect_draws(id, Affine2::IDENTITY, &mut items);
+        }
+        items.sort_by(|a, b| a.z.total_cmp(&b.z));
+        // The space pushed now: draws in a row in one space share it.
+        let mut pushed: Option<Affine2> = None;
+        for item in &items {
+            let Some(node) = self.get(item.id) else {
+                continue;
+            };
+            let wanted = (item.space != Affine2::IDENTITY).then_some(item.space);
+            if wanted != pushed {
+                if pushed.is_some() {
+                    ctx.render().pop_transform();
+                }
+                if let Some(space) = wanted {
+                    ctx.render().push_transform(space);
+                }
+                pushed = wanted;
+            }
+            match item.kind {
+                DrawKind::Node => {
+                    ctx.render().set_z(item.z);
+                    node.draw(ctx);
+                }
+                DrawKind::After => {
+                    ctx.render().set_z(item.z);
+                    node.draw_after_children(ctx);
+                }
+                DrawKind::Subtree => self.draw_subtree(item.id, ctx),
+            }
+        }
+        if pushed.is_some() {
+            ctx.render().pop_transform();
         }
         if self.view.is_some() {
             ctx.render().set_camera(screen);
@@ -1053,10 +1132,67 @@ impl NodeTree {
             .pass_tops()
             .into_iter()
             .flat_map(|top| self.preorder(top))
+            .filter(|&id| !self.paused || self.runs_while_paused(id))
             .collect();
         for id in order {
             self.with_node(id, servers, delta, hook, &mut call);
         }
+    }
+
+    // --- Pause and time scale (v0.3 U3) ---
+
+    /// Pause or resume: while paused, `process` and `physics_process`
+    /// run only the nodes whose [`ProcessMode`] comes out `Always`;
+    /// bodies and areas stand still. `ready`, `draw` and scene changes
+    /// go on.
+    pub fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+    }
+
+    pub fn paused(&self) -> bool {
+        self.paused
+    }
+
+    /// Multiply every pass's `dt` by `scale` (0 freezes time, 0.5 is
+    /// slow motion); a negative or non-finite scale is taken as 0. The
+    /// tree's clock (`time`) follows.
+    pub fn set_time_scale(&mut self, scale: f32) {
+        self.time_scale = TimeScale(if scale.is_finite() {
+            scale.max(0.0)
+        } else {
+            0.0
+        });
+    }
+
+    pub fn time_scale(&self) -> f32 {
+        self.time_scale.0
+    }
+
+    /// `id`'s own process mode (`Inherit` unless set).
+    pub fn set_process_mode(&mut self, id: NodeId, mode: ProcessMode) {
+        if mode == ProcessMode::Inherit {
+            self.process_modes.remove(&id);
+        } else if self.nodes.contains_key(id) {
+            self.process_modes.insert(id, mode);
+        }
+    }
+
+    pub fn process_mode(&self, id: NodeId) -> ProcessMode {
+        self.process_modes.get(&id).copied().unwrap_or_default()
+    }
+
+    /// Whether `id` runs while paused: the first mode that is not
+    /// `Inherit` on the way up, `Pausable` at the top.
+    pub fn runs_while_paused(&self, id: NodeId) -> bool {
+        let mut cur = Some(id);
+        while let Some(n) = cur {
+            match self.process_mode(n) {
+                ProcessMode::Always => return true,
+                ProcessMode::Pausable => return false,
+                ProcessMode::Inherit => cur = self.parent(n),
+            }
+        }
+        false
     }
 
     /// Check `id`'s node out of its slot, run `call` with a context, then
@@ -1171,6 +1307,45 @@ impl NodeTree {
         self.script_errors.push(message);
     }
 
+    /// The draws of `id`'s visible subtree, in tree order: `space` maps
+    /// the parent's space to the tree's top. A node that
+    /// [`draws_with_children`](Node::draws_with_children) is one item.
+    fn collect_draws(&self, id: NodeId, space: Affine2, out: &mut Vec<DrawItem>) {
+        let Some(node) = self.get(id) else { return };
+        if !node.visible() {
+            return;
+        }
+        let z = node.z();
+        if node.draws_with_children() {
+            out.push(DrawItem {
+                z,
+                id,
+                space,
+                kind: DrawKind::Subtree,
+            });
+            return;
+        }
+        let own = match node.transform() {
+            Some(t) if !t.is_identity() => space * t.to_affine(),
+            _ => space,
+        };
+        out.push(DrawItem {
+            z,
+            id,
+            space: own,
+            kind: DrawKind::Node,
+        });
+        for child in self.children(id) {
+            self.collect_draws(*child, own, out);
+        }
+        out.push(DrawItem {
+            z,
+            id,
+            space: own,
+            kind: DrawKind::After,
+        });
+    }
+
     fn draw_subtree(&self, id: NodeId, ctx: &mut DrawContext) {
         let Some(node) = self.get(id) else { return };
         if !node.visible() {
@@ -1238,6 +1413,24 @@ impl NodeTree {
         }
         out.push(id);
     }
+}
+
+/// One draw of the sorted pass ([`NodeTree::draw`]).
+struct DrawItem {
+    z: f32,
+    id: NodeId,
+    /// The node's space (or, for `Subtree`, its parent's) from the top.
+    space: Affine2,
+    kind: DrawKind,
+}
+
+enum DrawKind {
+    /// `draw`.
+    Node,
+    /// `draw_after_children`.
+    After,
+    /// The whole subtree in tree order (`draws_with_children`).
+    Subtree,
 }
 
 #[cfg(test)]

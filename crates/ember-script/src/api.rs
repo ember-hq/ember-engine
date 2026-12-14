@@ -4,6 +4,7 @@
 //! | Global | |
 //! |---|---|
 //! | `vec2(x, y)` | a 2D point (a Luau `vector`) |
+//! | `float(x)` / `int(x)` | a number of that kind, for `export` defaults (`phase = float(0)`) |
 //! | `input.pressed(a)` / `down(a)` / `released(a)` | an action this frame |
 //! | `input.axis(neg, pos)` / `input.vector(l, r, u, d)` | -1..1 / a unit vector |
 //! | `input.pointer()` / `input.pointer_world()` | the mouse or first touch |
@@ -11,17 +12,20 @@
 //! | `tree.group(name)` | the nodes in a group, in join order |
 //! | `tree.spawn(scene, parent?)` | instance an `.escene` under `parent` (default: the running node) |
 //! | `tree.change_scene(scene)` / `tree.quit()` | at the end of the frame |
+//! | `tree.set_paused(b)` / `tree.is_paused()` | only `"always"` nodes process while paused (`self:set_process_mode`) |
+//! | `tree.set_time_scale(s)` / `tree.time_scale()` | every `dt` times `s` (slow motion, 0 freezes) |
 //! | `audio.play(clip, volume?, pitch?)` | play a sound once |
 //! | `time.now()` / `time.delta()` / `time.frame()` | the tree's clock |
 //! | `storage.get(key, default?)` / `set(key, value)` / `remove(key)` / `has(key)` | the game's saves (`storage.rs`) |
 //! | `require("scripts/util")` | another file's result, loaded once; only under `scripts/` |
 //!
-//! Everything but `vec2`, `storage` and `require` works only inside a node's
+//! Everything but `vec2`, `float`, `int`, `storage` and `require` works only inside a node's
 //! callbacks.
 
 use crate::ScriptVm;
 use crate::host::Shared;
 use crate::node::{NodeHandle, located};
+use ember_core::Variant;
 use glam::Vec2;
 use mlua::{AnyUserData, Lua, Table, Value, Vector};
 use std::rc::Rc;
@@ -42,6 +46,19 @@ pub(crate) fn register(vm: &ScriptVm, shared: &Rc<Shared>) -> crate::Result<()> 
     vm.set_global(
         "vec2",
         lua.create_function(|_, (x, y): (f32, f32)| Ok(Vector::new(x, y, 0.0)))?,
+    )?;
+    vm.set_global(
+        "float",
+        lua.create_function(|_, x: f64| Ok(crate::bridge::Typed(Variant::Float(x))))?,
+    )?;
+    vm.set_global(
+        "int",
+        lua.create_function(|lua, x: f64| {
+            if x.fract() != 0.0 || !x.is_finite() {
+                return Err(located(lua, format!("`int({x})`: not a whole number")));
+            }
+            Ok(crate::bridge::Typed(Variant::Int(x as i64)))
+        })?,
     )?;
     vm.set_global("input", input(lua, shared)?)?;
     vm.set_global("tree", tree(lua, shared)?)?;
@@ -175,6 +192,28 @@ fn tree(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
     t.raw_set(
         "change_scene",
         lua.create_function(move |_, path: String| s.with_ctx(|ctx, _| ctx.change_scene(path)))?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "set_paused",
+        lua.create_function(move |_, on: bool| s.with_ctx(|ctx, _| ctx.tree().set_paused(on)))?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "is_paused",
+        lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.tree().paused()))?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "set_time_scale",
+        lua.create_function(move |_, scale: f32| {
+            s.with_ctx(|ctx, _| ctx.tree().set_time_scale(scale))
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "time_scale",
+        lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.tree().time_scale()))?,
     )?;
     let s = shared.clone();
     t.raw_set(

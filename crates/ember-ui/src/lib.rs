@@ -88,6 +88,9 @@ macro_rules! control_node {
             fn draw_after_children(&self, ctx: &mut $crate::__private::DrawContext) {
                 $crate::draw_control_after_children(self, ctx);
             }
+            fn draws_with_children(&self) -> bool {
+                true
+            }
         }
     };
 }

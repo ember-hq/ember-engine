@@ -714,3 +714,183 @@ function ready(self) self.boot = storage.get("boot") end
     assert_eq!(g.errors(), Vec::<String>::new());
     assert_eq!(g.field(ids[0], "boot"), Some(Variant::Int(1)));
 }
+
+impl Game {
+    fn physics_frames(&mut self, n: usize) {
+        let mut tree = std::mem::take(&mut self.tree);
+        tree.flush(&mut self.servers());
+        for _ in 0..n {
+            tree.physics_process(&mut self.servers(), DT);
+        }
+        self.tree = tree;
+    }
+}
+
+#[test]
+fn self_calls_the_scripts_own_functions_with_a_colon() {
+    let script = r#"
+export = { got = "", jumped = 0 }
+function jump(self, height)
+  self.jumped += 1
+  return height * 2
+end
+function ready(self)
+  local h = self:jump(3)
+  -- A field shadows a function of the same name.
+  self.label = function() return "field" end
+  self.got = string.format("%d %s %s", h, self.label(), tostring(self.nothing))
+end
+"#;
+    let (tree, ids) = tree_of(&[("Spark", Some("scripts/spark.luau"))]);
+    let mut g = Game::new(tree, &[("scripts/spark.luau", script)]);
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(g.field(ids[0], "jumped"), Some(Variant::Int(1)));
+    assert_eq!(
+        g.field(ids[0], "got"),
+        Some(Variant::String("6 field nil".into()))
+    );
+}
+
+#[test]
+fn another_nodes_functions_are_not_reached_with_a_colon() {
+    let target = "function hello(self) return 1 end\n";
+    let caller = r#"
+export = { direct = "", called = 0 }
+function ready(self)
+  local t = self:get_node("../Target")
+  self.direct = tostring(t.hello)
+  self.called = t:call("hello")
+end
+"#;
+    let (tree, ids) = tree_of(&[
+        ("Target", Some("scripts/target.luau")),
+        ("Caller", Some("scripts/caller.luau")),
+    ]);
+    let mut g = Game::new(
+        tree,
+        &[
+            ("scripts/target.luau", target),
+            ("scripts/caller.luau", caller),
+        ],
+    );
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(
+        g.field(ids[1], "direct"),
+        Some(Variant::String("nil".into()))
+    );
+    assert_eq!(g.field(ids[1], "called"), Some(Variant::Int(1)));
+}
+
+#[test]
+fn float_and_int_give_an_export_its_kind() {
+    let script = r#"
+export = { phase = float(0), count = int(2), plain = 0 }
+function ready(self)
+  self.phase = 0.5
+  self.plain = 0.5
+end
+"#;
+    let (tree, ids) = tree_of(&[("Bob", Some("scripts/bob.luau"))]);
+    let host = LuaHost::from_sources([("scripts/bob.luau", script)]).unwrap();
+    let info = host.describe("scripts/bob.luau").unwrap();
+    assert_eq!(info.exports["phase"], Variant::Float(0.0));
+    assert_eq!(info.exports["count"], Variant::Int(2));
+    assert_eq!(info.exports["plain"], Variant::Int(0));
+    let mut g = Game::with_host(tree, host, None);
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(g.field(ids[0], "phase"), Some(Variant::Float(0.5)));
+    // Without `float`, 0 made it an integer: 0.5 does not read back.
+    assert_eq!(g.field(ids[0], "plain"), None);
+
+    let (tree, _) = tree_of(&[("Bad", Some("scripts/bad.luau"))]);
+    let mut g = Game::new(tree, &[("scripts/bad.luau", "export = { n = int(1.5) }\n")]);
+    g.frames(1);
+    let errors = g.errors();
+    assert!(
+        errors[0].contains("`int(1.5)`: not a whole number"),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn a_body_knows_when_it_is_against_a_wall_or_a_ceiling() {
+    use ember_scene::{CollisionShape2D, KinematicBody2D, StaticBody2D};
+    let script = r#"
+export = { wall = false, ceiling = true, floor = true }
+function physics_process(self, dt)
+  self.velocity = vec2(80, 0)
+  self:move_and_slide()
+  self.wall = self:is_on_wall()
+  self.ceiling = self:is_on_ceiling()
+  self.floor = self:is_on_floor()
+end
+"#;
+    let mut tree = NodeTree::with_root(Node2D::default());
+    let root = tree.root().unwrap();
+    let body = tree.insert(KinematicBody2D::default().named("Body"));
+    tree.attach(body, root).unwrap();
+    let shape = tree.insert(CollisionShape2D::rect(Vec2::splat(10.0)));
+    tree.attach(shape, body).unwrap();
+    tree.set_script(body, ScriptRef::new("scripts/body.luau"));
+    let wall = tree.insert(StaticBody2D::new().at(Vec2::new(30.0, 0.0)));
+    tree.attach(wall, root).unwrap();
+    let wall_shape = tree.insert(CollisionShape2D::rect(Vec2::new(10.0, 100.0)));
+    tree.attach(wall_shape, wall).unwrap();
+    let mut g = Game::new(tree, &[("scripts/body.luau", script)]);
+    g.physics_frames(4);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(g.field(body, "wall"), Some(Variant::Bool(true)));
+    assert_eq!(g.field(body, "ceiling"), Some(Variant::Bool(false)));
+    assert_eq!(g.field(body, "floor"), Some(Variant::Bool(false)));
+}
+
+#[test]
+fn scripts_pause_the_tree_and_keep_their_menu_running() {
+    let menu = r#"
+export = { ticks = 0, step = 0.25 }
+function ready(self)
+  self:set_process_mode("always")
+  tree.set_paused(true)
+  tree.set_time_scale(0.5)
+end
+function process(self, dt)
+  self.ticks += 1
+  self.step = tree.time_scale() * dt
+  self.paused = tree.is_paused()
+end
+"#;
+    let game = r#"
+export = { ticks = 0 }
+function process(self, dt) self.ticks += 1 end
+"#;
+    let (tree, ids) = tree_of(&[
+        ("Menu", Some("scripts/menu.luau")),
+        ("Game", Some("scripts/game.luau")),
+    ]);
+    let mut g = Game::new(
+        tree,
+        &[("scripts/menu.luau", menu), ("scripts/game.luau", game)],
+    );
+    g.frames(3);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(g.field(ids[0], "ticks"), Some(Variant::Int(3)));
+    // The menu comes first and paused the tree in its `ready`, so the
+    // game never processed.
+    assert_eq!(g.field(ids[1], "ticks"), Some(Variant::Int(0)));
+    // dt is scaled: 0.25 × 0.5, then the scale again.
+    assert_eq!(g.field(ids[0], "step"), Some(Variant::Float(0.0625)));
+
+    let (tree, _) = tree_of(&[("Bad", Some("scripts/bad.luau"))]);
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/bad.luau",
+            "function ready(self) self:set_process_mode('sometimes') end\n",
+        )],
+    );
+    g.frames(1);
+    assert!(g.errors()[0].contains("\"sometimes\" is not"));
+}

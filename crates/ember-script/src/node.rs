@@ -12,13 +12,18 @@
 //! Methods: `h:get_node(path)`, `h:call(method, …)`, `h:emit(signal,
 //! …)` (a scripted node, a signal its script declares in `signals`),
 //! `h:connect(source, signal, method)` (`source` a handle or a path
-//! from `h`), `h:free()`, `h:is_valid()`; for a `KinematicBody2D`,
+//! from `h`), `h:free()`, `h:is_valid()`, `h:set_process_mode("always")`
+//! (`"inherit"`, `"pausable"`; v0.3 U3); for a `KinematicBody2D`,
 //! `h:move_and_slide()` (with the step's `dt`; whether it hit anything)
-//! and `h:is_on_floor()`.
+//! and `h:is_on_floor()`, `h:is_on_wall()`, `h:is_on_ceiling()`.
+//!
+//! On `self` only, `self:name(…)` also calls the script's own top-level
+//! function `name` (v0.3 U3), after properties, the methods above and
+//! fields: `self:jump()` is `jump(self)`.
 
 use crate::bridge::{from_lua, from_lua_like, to_lua};
 use crate::host::{Loaded, Shared};
-use ember_scene::{KinematicBody2D, Node, NodeId, ScriptArg, ScriptSignal};
+use ember_scene::{KinematicBody2D, Node, NodeId, ProcessMode, ScriptArg, ScriptSignal};
 use mlua::{
     AnyUserData, Function, Lua, MetaMethod, MultiValue, Table, UserData, UserDataMethods, Value,
     Variadic,
@@ -144,9 +149,18 @@ impl UserData for NodeHandle {
             if !method.is_nil() {
                 return Ok(method);
             }
-            match this.script()? {
-                Some(own) => own.fields.raw_get::<Value>(key),
-                None => Ok(Value::Nil),
+            let Some(own) = this.script()? else {
+                return Ok(Value::Nil);
+            };
+            let field = own.fields.raw_get::<Value>(key.as_str())?;
+            if !field.is_nil() {
+                return Ok(field);
+            }
+            // `self:jump()`: the script's own top-level function, on
+            // `self` only (another node is reached with `h:call`). v0.3 U3.
+            match (&this.own, own.loaded.script.function(&key)) {
+                (Some(_), Some(f)) => Ok(Value::Function(f)),
+                _ => Ok(Value::Nil),
             }
         });
         methods.add_meta_method(
@@ -345,20 +359,26 @@ pub(crate) fn methods(shared: &Rc<Shared>) -> mlua::Result<Table> {
             })
         })?,
     )?;
-    t.raw_set(
-        "is_on_floor",
-        lua.create_function(move |lua, ud: AnyUserData| {
-            let h = ud.borrow::<NodeHandle>().map_err(|_| {
-                located(lua, "`is_on_floor` takes a node (call it with `:`)".into())
-            })?;
-            h.with_node(|n| {
-                n.as_any()
-                    .downcast_ref::<KinematicBody2D>()
-                    .map(KinematicBody2D::is_on_floor)
-            })?
-            .ok_or_else(|| located(lua, "`is_on_floor`: not a KinematicBody2D".into()))
-        })?,
-    )?;
+    // What the body met in its last `move_and_slide` (`is_on_wall` and
+    // `is_on_ceiling` since v0.3 U3).
+    type Contact = (&'static str, fn(&KinematicBody2D) -> bool);
+    let contacts: [Contact; 3] = [
+        ("is_on_floor", KinematicBody2D::is_on_floor),
+        ("is_on_wall", KinematicBody2D::is_on_wall),
+        ("is_on_ceiling", KinematicBody2D::is_on_ceiling),
+    ];
+    for (name, test) in contacts {
+        t.raw_set(
+            name,
+            lua.create_function(move |lua, ud: AnyUserData| {
+                let h = ud.borrow::<NodeHandle>().map_err(|_| {
+                    located(lua, format!("`{name}` takes a node (call it with `:`)"))
+                })?;
+                h.with_node(|n| n.as_any().downcast_ref::<KinematicBody2D>().map(test))?
+                    .ok_or_else(|| located(lua, format!("`{name}`: not a KinematicBody2D")))
+            })?,
+        )?;
+    }
 
     let s = shared.clone();
     t.raw_set(
@@ -366,6 +386,28 @@ pub(crate) fn methods(shared: &Rc<Shared>) -> mlua::Result<Table> {
         lua.create_function(move |lua, ud: AnyUserData| {
             let (id, _) = handle(lua, &ud, "free")?;
             s.with_ctx(|ctx, _| ctx.despawn(id))
+        })?,
+    )?;
+
+    let s = shared.clone();
+    t.raw_set(
+        "set_process_mode",
+        lua.create_function(move |lua, (ud, mode): (AnyUserData, String)| {
+            let (id, _) = handle(lua, &ud, "set_process_mode")?;
+            let mode = match mode.as_str() {
+                "inherit" => ProcessMode::Inherit,
+                "pausable" => ProcessMode::Pausable,
+                "always" => ProcessMode::Always,
+                other => {
+                    return Err(located(
+                        lua,
+                        format!(
+                            "`set_process_mode`: {other:?} is not \"inherit\", \"pausable\" or \"always\""
+                        ),
+                    ));
+                }
+            };
+            s.with_ctx(|ctx, _| ctx.tree().set_process_mode(id, mode))
         })?,
     )?;
 
