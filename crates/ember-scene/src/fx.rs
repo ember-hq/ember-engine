@@ -10,7 +10,7 @@
 
 use ember_core::Color;
 use ember_core::rng::Rng;
-use ember_servers::RenderingServer;
+use ember_servers::{Circle, RenderingServer};
 use glam::Vec2;
 use std::f32::consts::TAU;
 
@@ -309,18 +309,24 @@ fn faded(color: Color, alpha: f32) -> Color {
 }
 
 /// Draws particles; `offset` is added to world positions (camera + shake).
+/// Runs of dots go as one `draw_circles` batch (v0.3 U5); a polygon
+/// ends the run, so the drawing order stays the particles' order.
 pub fn draw_particles(r: &mut dyn RenderingServer, juice: &Juice, offset: Vec2) {
+    let mut dots: Vec<Circle> = Vec::new();
     for p in &juice.particles {
         let alpha = (p.life / p.max_life).clamp(0.0, 1.0);
         let pos = p.pos + offset;
         let color = faded(p.color, alpha);
         if p.sides == 0 {
-            r.draw_circle(pos, p.size * alpha, color);
+            dots.push(Circle::new(pos, p.size * alpha, color));
         } else {
+            r.draw_circles(&dots);
+            dots.clear();
             let rotation = p.rotation.to_radians();
             r.draw_regular_polygon(pos, p.sides, p.size * alpha, rotation, color);
         }
     }
+    r.draw_circles(&dots);
 }
 
 pub fn draw_floating_texts(r: &mut dyn RenderingServer, juice: &Juice, offset: Vec2) {
@@ -503,7 +509,9 @@ mod tests {
             RecordedCall::DrawRegularPolygon { center, sides: 4, rotation, .. }
                 if center == offset && (rotation - std::f32::consts::FRAC_PI_2).abs() < 1e-6
         ));
-        assert!(matches!(calls[1], RecordedCall::DrawCircle { .. }));
+        assert!(
+            matches!(&calls[1], RecordedCall::DrawCircles { circles, .. } if circles.len() == 1)
+        );
         assert!(matches!(calls[2], RecordedCall::DrawCircleOutline { .. }));
         assert!(matches!(
             calls[3],

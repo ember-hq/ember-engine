@@ -118,3 +118,22 @@ pub enum AudioFeature {
     Streaming,
     PositionalAudio,
 }
+
+/// One filled circle of a [`draw_circles`](crate::RenderingServer::draw_circles)
+/// batch: particles, sparks, dots.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Circle {
+    pub center: glam::Vec2,
+    pub radius: f32,
+    pub color: ember_core::Color,
+}
+
+impl Circle {
+    pub fn new(center: glam::Vec2, radius: f32, color: ember_core::Color) -> Self {
+        Self {
+            center,
+            radius,
+            color,
+        }
+    }
+}

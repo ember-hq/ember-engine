@@ -16,6 +16,7 @@
 //! macroquad::window::next_frame().await;
 //! ```
 
+mod batch;
 mod convert;
 mod input;
 mod renderer;
