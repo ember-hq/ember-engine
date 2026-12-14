@@ -42,11 +42,11 @@ pub use class_db::{
 pub use context::{DrawContext, NodeContext, Servers};
 pub use error::SceneError;
 pub use library::{
-    Area2D, AudioPlayer, BodyEntered, BodyExited, Camera2D, CanvasItem, CollisionObject2D,
-    CollisionShape2D, CollisionShapeKind, KinematicBody2D, Label2D, MusicPlayer, Particles2D,
-    ParticlesFinished, Path2D, PathEnded, PathFollow2D, PlainNode, Shape2D, ShapeKind,
-    SlideCollision, Sprite, StaticBody2D, TextAlign, Timeout, Timer, Tween, TweenFinished,
-    WorldView,
+    Area2D, AudioPlayer, BodyEntered, BodyExited, Camera2D, CanvasItem, CanvasLayer,
+    CollisionObject2D, CollisionShape2D, CollisionShapeKind, KinematicBody2D, Label2D,
+    LoadedTexture, MusicPlayer, Particles2D, ParticlesFinished, Path2D, PathEnded, PathFollow2D,
+    PlainNode, Shape2D, ShapeKind, SlideCollision, Sprite, StaticBody2D, TextAlign, Timeout, Timer,
+    Tween, TweenFinished, WorldView, load_texture_by_path,
 };
 pub use node::{Node, NodeId, NodeName, PropertyHint};
 pub use node2d::Node2D;
@@ -60,7 +60,7 @@ pub use scene_change::{SceneBuilder, SceneChange, SceneLibrary};
 pub use scene_loop::{SceneLoop, VirtualResolution};
 pub use script::{
     Callback, ScriptArg, ScriptHost, ScriptRef, ScriptReload, ScriptSignal, connect_script,
-    register_signal,
+    engine_signals, register_signal,
 };
 pub use signal::{Handler, ScopedConnection, Signal, SignalTable};
 pub use sprites::{AnimatedSprite, AnimationFinished, SpriteClip, SpriteFrames};

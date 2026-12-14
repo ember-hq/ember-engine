@@ -3352,6 +3352,15 @@ impl EditorApp {
     /// Push document state into the panels.
     fn sync(&mut self, ctx: &mut NodeContext) {
         let Some(p) = self.panels else { return };
+        // The scene's UI, laid out on the game's canvas (U4).
+        let canvas = match self.viewport {
+            Some(v) => Rect::new(0.0, 0.0, v.x, v.y),
+            None => {
+                let area = self.layout.preview();
+                Rect::new(0.0, 0.0, area.w, area.h)
+            }
+        };
+        self.doc.layout_ui(ctx.render(), canvas);
         let extras = if self.inspector_stale {
             self.extras()
         } else {
