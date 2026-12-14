@@ -113,7 +113,8 @@ fn kinds_come_from_extensions() {
         assert_eq!(FileKind::of_name(name), kind, "{name}");
     }
     assert!(FileKind::Scene.is_droppable() && FileKind::Image.is_droppable());
-    assert!(!FileKind::Sound.is_droppable());
+    // A sound drops as an AudioPlayer or a MusicPlayer (F3).
+    assert!(FileKind::Sound.is_droppable() && !FileKind::Script.is_droppable());
     assert_eq!(join("", "a"), "a");
     assert_eq!(join("x/y", "a"), "x/y/a");
     assert_eq!(parent_of("x/y/a"), "x/y");

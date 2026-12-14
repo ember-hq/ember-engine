@@ -251,6 +251,22 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
 
 ### Editor
 
+- **Assets settings and WAV → OGG** (v0.3 F3, ADR-085). The Project
+  tab has a row for the selected file: an image's **Filter**
+  (Nearest / Linear), a sound's **Vol − / Vol +** and **Loop**, kept in
+  `import.ron` at the project's root (only what differs from the
+  default; it moves and goes with its file). A dropped image becomes a
+  `Sprite` with its filter (sharp by default: dropped images used to be
+  `Linear`); a sound can now be dropped too, as an `AudioPlayer` at its
+  volume or a `MusicPlayer` when it loops; ▶ Play plays at its volume.
+- **→ OGG** turns a `.wav`, or every one in a folder, into Ogg Vorbis
+  (libvorbis through `vorbis_rs`, quality 0.4, about ten times
+  smaller): quoted references in scenes and scripts, the UID and the
+  settings move to the `.ogg`, and the WAV goes to the trash. A file
+  that can't be read, or an `.ogg` already there, stops it with nothing
+  changed. Importing WAVs says so. `ember_editor::ogg::wav_to_ogg`,
+  `ProjectFiles::{convert_to_ogg, imports, set_import}`.
+
 - **Start screen and New Game** (v0.3 E1, ADR-071). `ember-editor` with
   no argument opens a start screen: New Game…, Open Game… and up to ten
   recent games, kept in the editor's config folder (`$EMBER_EDITOR_HOME`

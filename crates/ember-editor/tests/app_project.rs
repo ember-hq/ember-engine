@@ -408,3 +408,157 @@ fn import_preview_and_drop_an_image_and_a_scene() {
     assert_eq!(app(&e).doc.outline().len(), n);
     assert!(app(&e).dragging.is_none());
 }
+
+/// A 0.2 s tone as a WAV file.
+fn tone_wav() -> Vec<u8> {
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: 22_050,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut out = std::io::Cursor::new(Vec::new());
+    let mut w = hound::WavWriter::new(&mut out, spec).unwrap();
+    for i in 0..4410 {
+        w.write_sample(((i as f32 * 0.06).sin() * 9000.0) as i16)
+            .unwrap();
+    }
+    w.finalize().unwrap();
+    out.into_inner()
+}
+
+fn button_text(e: &Editor, id: NodeId) -> String {
+    e.tree.get_as::<Button>(id).unwrap().text.clone()
+}
+
+fn disabled(e: &Editor, id: NodeId) -> bool {
+    e.tree.get_as::<Button>(id).unwrap().is_disabled()
+}
+
+#[test]
+fn import_settings_drops_and_wav_to_ogg_in_the_dock() {
+    let (mut e, dir, _) = editor();
+    let outside = temp("sounds");
+    std::fs::create_dir_all(outside.join("sfx")).unwrap();
+    std::fs::write(outside.join("sfx/coin.wav"), tone_wav()).unwrap();
+    std::fs::write(
+        dir.join("scripts/coin.luau"),
+        "function ready(self)\n  sound.play(\"sfx/coin.wav\")\nend\n",
+    )
+    .unwrap();
+    show_project(&mut e);
+    // Nothing selected, then pixel.png: both go to the root.
+    for source in [fixture_png(), outside.join("sfx")] {
+        let b = tab(&e).import;
+        click(&mut e, b);
+        answer(&mut e, &source.display().to_string());
+    }
+    assert!(
+        app(&e)
+            .status
+            .ends_with("(→ OGG makes a WAV about ten times smaller)"),
+        "{}",
+        app(&e).status
+    );
+    assert!(dir.join("sfx/coin.wav").is_file() && dir.join("pixel.png").is_file());
+
+    // An image: sharp by default; the button switches it.
+    let r = row(&e, "pixel.png");
+    click(&mut e, r);
+    let t = tab(&e);
+    assert_eq!(button_text(&e, t.filter), "Filter: Nearest");
+    assert!(disabled(&e, t.looping) && disabled(&e, t.to_ogg));
+    click(&mut e, t.filter);
+    assert_eq!(button_text(&e, tab(&e).filter), "Filter: Linear");
+    assert!(label(&e, tab(&e).details).ends_with("filter Linear"));
+    let import = std::fs::read_to_string(dir.join("import.ron")).unwrap();
+    assert!(import.contains("\"pixel.png\""), "{import}");
+    // Dropped, it keeps its filter.
+    let layout = EditorLayout::new(Vec2::new(1100.0, 700.0));
+    let p = layout.preview();
+    let at = Vec2::new(p.x + p.w * 0.5, p.y + p.h * 0.5);
+    let from = centre(&e, row(&e, "pixel.png"));
+    drag(&mut e, from, at);
+    let sprite = app(&e).selected.unwrap();
+    assert_eq!(
+        app(&e).doc.property_text(sprite, "filter").unwrap(),
+        "Linear"
+    );
+
+    // A sound: volume down twice, looping on, played at that volume.
+    let r = row(&e, "sfx");
+    click(&mut e, r);
+    if !rels(&e).contains(&"sfx/coin.wav".to_string()) {
+        let r = row(&e, "sfx");
+        click(&mut e, r);
+    }
+    let r = row(&e, "sfx/coin.wav");
+    click(&mut e, r);
+    let t = tab(&e);
+    assert!(disabled(&e, t.vol_up), "already at 100%");
+    click(&mut e, t.vol_down);
+    click(&mut e, t.vol_down);
+    click(&mut e, t.looping);
+    assert_eq!(button_text(&e, tab(&e).looping), "Loop: on");
+    assert!(label(&e, tab(&e).details).ends_with("volume 80%, loops"));
+    let b = tab(&e).play;
+    click(&mut e, b);
+    assert_eq!(app(&e).status, "Playing sfx/coin.wav");
+    let volume = e.audio().calls().iter().rev().find_map(|c| match c {
+        ember_servers::RecordedAudioCall::Play { volume, .. } => Some(*volume),
+        _ => None,
+    });
+    assert!(volume.is_some_and(|v| (v - 0.8).abs() < 1e-6), "{volume:?}");
+    // A looping sound dropped on the scene is a MusicPlayer.
+    let from = centre(&e, row(&e, "sfx/coin.wav"));
+    drag(&mut e, from, at + Vec2::new(30.0, 0.0));
+    let player = app(&e)
+        .selected
+        .unwrap_or_else(|| panic!("{}", app(&e).status));
+    let doc = &app(&e).doc;
+    assert_eq!(doc.class_of(player), Some("MusicPlayer"));
+    assert_eq!(doc.property_text(player, "stream").unwrap(), "sfx/coin.wav");
+    assert_eq!(doc.property_text(player, "volume").unwrap(), "0.8");
+    // The scene must be saved before files that use it are rewritten.
+    let save = panel::<ember_editor::app::Toolbar>(&e.tree).unwrap().save;
+    let pos = centre(&e, save);
+    step(&mut e, mouse(pos, true, true, false));
+    step(&mut e, mouse(pos, false, false, true));
+    idle(&mut e);
+    assert!(!app(&e).doc.is_dirty(), "{}", app(&e).status);
+
+    // → OGG: the file, the script, the scene and the settings follow.
+    let r = row(&e, "sfx/coin.wav");
+    click(&mut e, r);
+    let b = tab(&e).to_ogg;
+    assert!(!disabled(&e, b));
+    click(&mut e, b);
+    let status = app(&e).status.clone();
+    assert!(
+        status.starts_with("Converted sfx/coin.wav to OGG:"),
+        "{status}"
+    );
+    assert!(dir.join("sfx/coin.ogg").is_file() && !dir.join("sfx/coin.wav").exists());
+    assert!(
+        std::fs::read_to_string(dir.join("scripts/coin.luau"))
+            .unwrap()
+            .contains("\"sfx/coin.ogg\"")
+    );
+    assert_eq!(tab(&e).selected.as_deref(), Some("sfx/coin.ogg"));
+    assert!(label(&e, tab(&e).details).ends_with("volume 80%, loops"));
+    assert!(
+        disabled(&e, tab(&e).to_ogg),
+        "an OGG has nothing to convert"
+    );
+    let player = app(&e)
+        .doc
+        .outline()
+        .iter()
+        .find(|r| app(&e).doc.class_of(r.id) == Some("MusicPlayer"))
+        .map(|r| r.id)
+        .unwrap();
+    assert_eq!(
+        app(&e).doc.property_text(player, "stream").unwrap(),
+        "sfx/coin.ogg"
+    );
+}
