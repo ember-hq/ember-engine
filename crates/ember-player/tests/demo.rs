@@ -81,6 +81,7 @@ fn the_demo_draws_textured_tiles_sprites_a_shape_and_text() {
     assert_eq!(count(&|c| matches!(c, RecordedCall::DrawRect { .. })), 0);
     // The moon and the firefly; the embers have not started yet.
     assert_eq!(count(&|c| matches!(c, RecordedCall::DrawCircle { .. })), 2);
+    assert_eq!(count(&|c| matches!(c, RecordedCall::DrawCircles { .. })), 0);
     assert!(calls.iter().any(|c| matches!(c,
         RecordedCall::DrawText { text, .. } if text == "arrows walk, space jumps")));
 }
@@ -167,13 +168,21 @@ fn the_moon_glows_the_firefly_drifts_and_the_flames_throw_embers() {
         assert_eq!(alive, 5, "{flame}: five a second");
     }
     game.draw();
-    let circles = game
-        .rendering()
-        .calls()
+    let calls = game.rendering().calls();
+    let shapes = calls
         .iter()
         .filter(|c| matches!(c, RecordedCall::DrawCircle { .. }))
         .count();
-    assert_eq!(circles, 2 + 10);
+    // Each emitter's embers are one batch (v0.3 U5).
+    let batches: Vec<usize> = calls
+        .iter()
+        .filter_map(|c| match c {
+            RecordedCall::DrawCircles { circles, .. } => Some(circles.len()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shapes, 2);
+    assert_eq!(batches, [5, 5]);
 }
 
 #[test]

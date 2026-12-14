@@ -21,12 +21,13 @@ use std::collections::HashMap;
 use ember_core::math::Rect;
 use ember_core::{Color, Image};
 use ember_servers::{
-    Camera2d, ClipStack, FontId, RenderFeature, RenderingServer, ServerError, TextMetrics,
+    Camera2d, Circle, ClipStack, FontId, RenderFeature, RenderingServer, ServerError, TextMetrics,
     TextureFilter, TextureId, TransformStack,
 };
 use glam::{Affine2, Vec2};
 use macroquad::prelude::*;
 
+use crate::batch;
 use crate::convert::{color_to_mq, rect_to_mq};
 
 pub struct MacroquadRenderer {
@@ -48,6 +49,9 @@ pub struct MacroquadRenderer {
     default_font: Option<FontId>,
     capabilities: Vec<RenderFeature>,
     clip: ClipStack,
+    /// Reused by `draw_circles` (U5).
+    circle_buffers: (Vec<batch::Point>, Vec<u16>),
+    circle_vertices: Vec<Vertex>,
 }
 
 impl MacroquadRenderer {
@@ -66,6 +70,8 @@ impl MacroquadRenderer {
             default_font: None,
             capabilities: vec![RenderFeature::AlphaBlending, RenderFeature::CustomShaders],
             clip: ClipStack::new(),
+            circle_buffers: Default::default(),
+            circle_vertices: Vec::new(),
         }
     }
 
@@ -268,6 +274,59 @@ impl RenderingServer for MacroquadRenderer {
         let c = self.draw_cam.world_to_screen(center);
         let r = self.draw_cam.length(radius);
         draw_circle(c.x, c.y, r, color_to_mq(color));
+    }
+
+    fn draw_circles(&mut self, circles: &[Circle]) {
+        if circles.is_empty() {
+            return;
+        }
+        // Circles go through the draw camera to screen pixels, unless a
+        // model matrix is pushed (rotation, flips): then its largest axis
+        // says how many pixels a unit of radius covers.
+        let pixels = if self.model_pushed {
+            let m = (self.camera.to_affine() * self.transforms.current()).matrix2;
+            m.x_axis.length().max(m.y_axis.length())
+        } else {
+            1.0
+        };
+        let cam = self.draw_cam;
+        let screen = circles.iter().map(|c| {
+            let p = cam.world_to_screen(c.center);
+            let mq = color_to_mq(c.color);
+            batch::ScreenCircle {
+                x: p.x,
+                y: p.y,
+                radius: cam.length(c.radius),
+                color: [
+                    (mq.r * 255.0) as u8,
+                    (mq.g * 255.0) as u8,
+                    (mq.b * 255.0) as u8,
+                    (mq.a * 255.0) as u8,
+                ],
+            }
+        });
+        let mut verts = std::mem::take(&mut self.circle_vertices);
+        // SAFETY: as in `apply_scissor`: main thread, between draw
+        // calls, the reference is not held past this call.
+        let gl = unsafe { get_internal_gl() };
+        gl.quad_gl.texture(None);
+        gl.quad_gl.draw_mode(DrawMode::Triangles);
+        batch::tessellate(
+            screen,
+            pixels,
+            &mut self.circle_buffers,
+            |points, indices| {
+                verts.clear();
+                verts.extend(points.iter().map(|p| Vertex {
+                    position: vec3(p.x, p.y, 0.0),
+                    uv: vec2(p.u, p.v),
+                    color: p.color,
+                    normal: vec4(0.0, 0.0, 0.0, 0.0),
+                }));
+                gl.quad_gl.geometry(&verts, indices);
+            },
+        );
+        self.circle_vertices = verts;
     }
 
     fn draw_circle_outline(&mut self, center: Vec2, radius: f32, thickness: f32, color: Color) {
