@@ -7,11 +7,31 @@
 //! | `Vec2` | a Luau `vector` (`z` is 0 and ignored) |
 //! | `Color` | `{ r =, g =, b =, a = }` (`a` defaults to 1) |
 //! | `Array` / `Map` | a sequence / a table with string keys |
+//!
+//! `float(x)` and `int(x)` ([`Typed`]) give a value its kind where a
+//! number alone would not: `export = { phase = float(0) }` (v0.3 U3).
 
 use ember_core::{Color, Variant};
 use glam::Vec2;
-use mlua::{Lua, Table, Value, Vector};
+use mlua::{Lua, Table, UserData, Value, Vector};
 use std::collections::BTreeMap;
+
+/// A number with its kind said: what `float(x)` and `int(x)` return.
+/// Read back as that `Variant` (an export's default, an argument).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Typed(pub Variant);
+
+impl UserData for Typed {
+    fn add_methods<M: mlua::UserDataMethods<Self>>(methods: &mut M) {
+        methods.add_meta_method(mlua::MetaMethod::ToString, |_, this, ()| {
+            Ok(match &this.0 {
+                Variant::Float(f) => format!("float({f})"),
+                Variant::Int(i) => format!("int({i})"),
+                other => format!("{other:?}"),
+            })
+        });
+    }
+}
 
 /// `v` as a Lua value.
 pub fn to_lua(lua: &Lua, v: &Variant) -> mlua::Result<Value> {
@@ -117,6 +137,12 @@ pub fn from_lua(value: &Value) -> Result<Variant, String> {
                 }
                 Variant::Map(map)
             }
+        }
+        Value::UserData(ud) if ud.is::<Typed>() => {
+            return ud
+                .borrow::<Typed>()
+                .map(|t| t.0.clone())
+                .map_err(|e| e.to_string());
         }
         other => return Err(format!("a {} cannot be saved", other.type_name())),
     })

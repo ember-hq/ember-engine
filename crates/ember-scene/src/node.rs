@@ -93,9 +93,29 @@ pub trait NodeName {
 /// }
 /// ```
 pub trait Node: Object + NodeName {
-    /// Draw layer, forwarded to `RenderingServer::set_z` before `draw`.
+    /// Draw layer (v0.3 U3): the tree draws every visible node in
+    /// order of `z`, lowest first, whatever its place in the tree; nodes
+    /// of one `z` keep tree order (parents before children). Absolute,
+    /// not added to the parent's. Also forwarded to
+    /// `RenderingServer::set_z` before `draw`.
     fn z(&self) -> f32 {
         0.0
+    }
+
+    /// `true` when `draw` and `draw_after_children` bracket the subtree
+    /// (a clip, screen space: UI controls): then the subtree is drawn as
+    /// one unit at this node's `z`, in tree order, and its nodes' own `z`
+    /// do not move them out of it. Default `false`.
+    fn draws_with_children(&self) -> bool {
+        false
+    }
+
+    /// `Some(layer)` for a node that starts a screen-space layer
+    /// ([`CanvasLayer`](crate::CanvasLayer), v0.3 U4): its subtree draws
+    /// on that layer, in screen space, without its ancestors'
+    /// transforms. Layers sort before `z`; the world is layer 0.
+    fn canvas_layer(&self) -> Option<i32> {
+        None
     }
 
     /// `false` hides this node and its whole subtree from `draw`;
@@ -120,7 +140,11 @@ pub trait Node: Object + NodeName {
     /// Runs after this node's children have drawn (and only when `draw`
     /// ran, i.e. the node is visible). The server's z is reset to `z()`
     /// first. Use it to close what `draw` opened for the subtree, such as
-    /// a clip rect, or to draw on top of the children (ADR-035).
+    /// a clip rect (then also return `true` from
+    /// [`draws_with_children`](Self::draws_with_children)), or to draw on
+    /// top of the children (ADR-035). Without `draws_with_children`, it
+    /// runs at this node's `z`, after every node of its subtree at that
+    /// `z`.
     fn draw_after_children(&self, _ctx: &mut DrawContext) {}
     fn finalize(&mut self) {}
 }

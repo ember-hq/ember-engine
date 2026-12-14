@@ -205,6 +205,9 @@ pub enum EditorCommand {
     AddAction(String),
     /// Open a project-relative `.luau` in the script view.
     OpenScriptFile(String),
+    /// Open a script with the caret on a line (1-based): an error's
+    /// place in the Output panel (U2).
+    OpenScriptAt(String, usize),
     ScriptTab(usize),
     CloseScript(usize),
     SaveScript,
@@ -492,6 +495,9 @@ pub struct EditorApp {
     pub script_current: usize,
     /// The script view is in front of the preview.
     pub script_view: bool,
+    /// The Script tab is shown while playing (U2): the game holds, the
+    /// keys are the editor's, and saving reloads the script into it.
+    play_script: bool,
     /// The shown script's first compile error, and the text it was
     /// found in.
     pub script_error: String,
@@ -553,6 +559,7 @@ impl EditorApp {
             scripts: Vec::new(),
             script_current: 0,
             script_view: false,
+            play_script: false,
             script_error: String::new(),
             script_checked: None,
             script_poll: 1.0,
@@ -797,11 +804,124 @@ impl EditorApp {
 
     /// Stop Play: drop the play tree; the document is as it was.
     pub fn stop(&mut self, why: &str) {
+        self.play_script = false;
         if let Some(mut play) = self.play.take() {
             self.output.extend(play.take_output());
             self.status = why.to_string();
             self.inspector_stale = true;
             self.playing_scene = None;
+        }
+    }
+
+    /// The Script tab while playing (U2). A request for the Script tab
+    /// (or one of its files) opens it, the Game tab or Escape goes back
+    /// to the game. While it is open the game holds, the panels hear
+    /// the keys, and Ctrl+S saves and reloads the script; going back to
+    /// the game reloads what every open script holds, saved or not, as
+    /// Play does when it starts. `true` when this frame was the Script
+    /// tab's (the caller skips the game's frame).
+    fn script_while_playing(
+        &mut self,
+        ctx: &mut NodeContext,
+        toggle: bool,
+        escape: bool,
+        quit: bool,
+    ) -> bool {
+        use EditorCommand as C;
+        let has_scripts = !self.scripts.is_empty();
+        let to_script = self.pending.iter().any(|r| match r {
+            Request::Command(C::OpenScriptFile(_) | C::OpenScriptAt(..)) => true,
+            Request::Command(C::ViewScript | C::ScriptTab(_)) => has_scripts,
+            _ => false,
+        });
+        if to_script && !self.play_script {
+            self.play_script = true;
+            self.inspector_stale = true;
+        }
+        if !self.play_script {
+            return false;
+        }
+        let back = escape || self.pending.contains(&Request::Command(C::ViewGame));
+        if toggle || quit || back || ctx.input().close_requested {
+            self.store_script_text(ctx.tree());
+            self.play_script = false;
+            self.push_scripts_to_play(true);
+            if back {
+                self.status = "Playing — F5 or Escape to stop".into();
+                self.pending.clear();
+                return true;
+            }
+            // Stop (and Quit) go on as from the game.
+            return false;
+        }
+        for request in std::mem::take(&mut self.pending) {
+            if let Request::Command(
+                c @ (C::ViewScript | C::ScriptTab(_) | C::OpenScriptFile(_) | C::OpenScriptAt(..)),
+            ) = request
+            {
+                self.script_command(c, ctx);
+            }
+        }
+        let input = ctx.input().clone();
+        let down = |keys: &[Key]| keys.iter().any(|&k| input.is_key_down(k));
+        let ctrl = down(&[
+            Key::LeftControl,
+            Key::RightControl,
+            Key::LeftSuper,
+            Key::RightSuper,
+        ]);
+        let shift = down(&[Key::LeftShift, Key::RightShift]);
+        let pressed = |k| input.is_key_pressed(k);
+        let Some(panels) = self.panels else {
+            return true;
+        };
+        let tree = ctx.tree();
+        self.store_script_text(tree);
+        self.check_script(tree);
+        let code = panel_of::<ScriptPanel>(tree, panels.script).map(|v| (v.editor, v.find));
+        if let Some((editor, find)) = code {
+            if let Some(e) = node_mut::<TextEdit>(tree, editor) {
+                if ctrl && pressed(Key::Z) && !shift {
+                    e.undo();
+                }
+                if ctrl && (pressed(Key::Y) || (pressed(Key::Z) && shift)) {
+                    e.redo();
+                }
+            }
+            if ctrl
+                && pressed(Key::F)
+                && let Some(r) = node_mut::<UiRoot>(tree, panels.ui_root)
+            {
+                r.request_focus(Some(find));
+            }
+        }
+        if ctrl && pressed(Key::S) && self.save_script(tree) {
+            self.push_scripts_to_play(false);
+            if !self.script_error.is_empty() {
+                self.show_output = true;
+            }
+        }
+        true
+    }
+
+    /// Give the running game the open scripts' texts (the unsaved ones;
+    /// the saved ones from their files) and reload what changed.
+    fn push_scripts_to_play(&mut self, quiet_status: bool) {
+        let Some(play) = self.play.as_mut() else {
+            return;
+        };
+        for s in &self.scripts {
+            play.set_script_text(&s.path, s.is_dirty().then(|| s.text.clone()));
+        }
+        play.reload_scripts();
+        let lines = play.take_output();
+        if lines.iter().any(|l| matches!(l, OutputLine::Error(_))) {
+            self.show_output = true;
+        }
+        let reloaded = lines.iter().any(|l| matches!(l, OutputLine::Info(_)));
+        self.output.extend(lines);
+        if reloaded && !quiet_status {
+            self.status = format!("{} — reloaded into the game", self.status);
         }
     }
 
@@ -818,6 +938,7 @@ impl EditorApp {
         };
         play.set_input(canvas_input(input, self.viewport, &self.layout));
         let step = play.frame(dt, rendering, self.doc.classes());
+        let scene = play.watch(dt, rendering);
         let lines = play.take_output();
         if lines.iter().any(|l| matches!(l, OutputLine::Error(_))) {
             self.show_output = true;
@@ -833,9 +954,40 @@ impl EditorApp {
         }
         match step {
             PlayStep::Running => {}
-            PlayStep::Quit => self.stop("The game quit: stopped"),
-            PlayStep::Failed(e) => self.stop(&format!("Play stopped: {e}")),
+            PlayStep::Quit => return self.stop("The game quit: stopped"),
+            PlayStep::Failed(e) => return self.stop(&format!("Play stopped: {e}")),
         }
+        if let Some(scene) = scene {
+            self.restart_play(rendering, &scene);
+        }
+    }
+
+    /// Hot reload of a scene (U2): `scene` changed on disk while
+    /// playing, and a running tree can't take it, so Play starts again
+    /// from the files, its output kept. Playing the open scene (F6),
+    /// the editor's copy of it is what plays: its own file changing
+    /// outside restarts nothing.
+    fn restart_play(&mut self, rendering: &mut dyn ember_servers::RenderingServer, scene: &str) {
+        let current = self.playing_scene.is_none();
+        let own_file = self
+            .doc
+            .path()
+            .is_some_and(|p| p.display().to_string() == scene);
+        if current && own_file {
+            self.status = format!("{scene} changed outside: Play runs the editor's copy");
+            return;
+        }
+        let kept = std::mem::take(&mut self.output);
+        self.play = None;
+        self.play_scene(rendering, current);
+        let new = std::mem::replace(&mut self.output, kept);
+        self.output.push(OutputLine::Info(format!(
+            "{} changed: Play restarted",
+            self.files_root()
+                .and_then(|r| std::path::Path::new(scene).strip_prefix(r).ok())
+                .map_or_else(|| scene.to_string(), |p| p.display().to_string())
+        )));
+        self.output.extend(new);
     }
 
     /// Frame the game's resolution in the preview.
@@ -2375,6 +2527,22 @@ impl EditorApp {
                 }
             }
             C::OpenScriptFile(path) => self.open_script(&path, ctx),
+            C::OpenScriptAt(path, line) => {
+                self.open_script(&path, ctx);
+                if let Some(p) = self.panels
+                    && self
+                        .scripts
+                        .get(self.script_current)
+                        .is_some_and(|s| s.path == path)
+                {
+                    let tree = ctx.tree();
+                    if let Some(editor) = panel_of::<ScriptPanel>(tree, p.script).map(|v| v.editor)
+                        && let Some(e) = node_mut::<TextEdit>(tree, editor)
+                    {
+                        e.set_caret(line.saturating_sub(1), 0);
+                    }
+                }
+            }
             C::ScriptTab(i) => self.show_script(i, ctx),
             C::CloseScript(i) => {
                 self.store_script_text(ctx.tree());
@@ -3022,6 +3190,7 @@ impl EditorApp {
                 EditorCommand::TogglePlay | EditorCommand::ViewGame => {}
                 EditorCommand::ViewScript
                 | EditorCommand::OpenScriptFile(_)
+                | EditorCommand::OpenScriptAt(..)
                 | EditorCommand::ScriptTab(_)
                 | EditorCommand::CloseScript(_)
                 | EditorCommand::SaveScript
@@ -3154,7 +3323,10 @@ impl EditorApp {
             status: self.status.clone(),
             summary,
             view_info,
-            script_view: self.script_view && !self.sprite_view && !self.tile_view,
+            script_view: self.script_view
+                && !self.sprite_view
+                && !self.tile_view
+                && (self.play.is_none() || self.play_script),
             scripts_open: !self.scripts.is_empty(),
             sprite_view: self.sprite_view,
             sprites_open: self.sprites.is_some(),
@@ -3180,6 +3352,15 @@ impl EditorApp {
     /// Push document state into the panels.
     fn sync(&mut self, ctx: &mut NodeContext) {
         let Some(p) = self.panels else { return };
+        // The scene's UI, laid out on the game's canvas (U4).
+        let canvas = match self.viewport {
+            Some(v) => Rect::new(0.0, 0.0, v.x, v.y),
+            None => {
+                let area = self.layout.preview();
+                Rect::new(0.0, 0.0, area.w, area.h)
+            }
+        };
+        self.doc.layout_ui(ctx.render(), canvas);
         let extras = if self.inspector_stale {
             self.extras()
         } else {
@@ -3187,7 +3368,7 @@ impl EditorApp {
         };
         // While playing, the keys are the game's: the panels must not
         // move focus or activate a button with them.
-        let playing = self.play.is_some();
+        let playing = self.play.is_some() && !self.play_script;
         if let Some(root) = node_mut::<UiRoot>(ctx.tree(), p.ui_root)
             && root.keyboard() == playing
         {
@@ -3247,7 +3428,7 @@ impl EditorApp {
         let shown = self.script_view
             && !self.sprite_view
             && !self.tile_view
-            && self.play.is_none()
+            && (self.play.is_none() || self.play_script)
             && !self.scripts.is_empty();
         let error = self.script_error.clone();
         with_panel::<ScriptPanel>(ctx, p.script, |v, ctx| v.show(ctx, shown, &tabs, &error));
@@ -3900,6 +4081,10 @@ impl Node for EditorApp {
         let escape = escape && !modal;
         if menu_open && input.is_key_pressed(Key::Escape) {
             close_menu(ctx.tree(), panels);
+        }
+        if playing && self.script_while_playing(ctx, toggle, escape, quit_asked) {
+            self.sync(ctx);
+            return;
         }
         if playing {
             // Editing is off: only Stop is heard and the panels' requests

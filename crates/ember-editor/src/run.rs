@@ -50,6 +50,7 @@ impl EditorConfig {
     pub fn new(mut classes: ClassDB, scene: impl Into<PathBuf>) -> Self {
         // Library nodes can be added to any game's scene (ADR-069).
         ember_scene::register_builtin(&mut classes);
+        ember_ui::register_classes(&mut classes);
         Self {
             classes,
             scene: scene.into(),
@@ -205,12 +206,14 @@ pub fn launch(mut classes: ClassDB) {
         Launch::Scene { scene, print } => (scene, print),
         Launch::Start => {
             ember_scene::register_builtin(&mut classes);
+            ember_ui::register_classes(&mut classes);
             let screen = StartScreen::new(classes, crate::recent::editor_storage());
             open_window("Ember Editor", start::build_start_tree(screen));
             return;
         }
         Launch::Project(dir) => {
             ember_scene::register_builtin(&mut classes);
+            ember_ui::register_classes(&mut classes);
             let store = crate::recent::editor_storage();
             match crate::project::open_project(&dir, std::sync::Arc::new(classes)) {
                 Ok(opened) => {

@@ -27,6 +27,7 @@ mod api;
 pub mod bridge;
 mod host;
 mod node;
+pub mod reference;
 mod storage;
 
 pub use host::{LuaHost, LuauSource, ScriptInfo};

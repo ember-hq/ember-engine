@@ -83,6 +83,8 @@ pub(crate) type PrintSink = Box<dyn Fn(&str)>;
 /// One loaded file.
 pub(crate) struct Loaded {
     pub script: Script,
+    /// The text it was compiled from (hot reload compares it, U2).
+    pub text: String,
     /// `export = { … }`: the defaults, by name.
     pub exports: BTreeMap<String, Variant>,
     /// `signals = { … }`: the signals it may emit.
@@ -109,6 +111,8 @@ pub(crate) struct Shared {
     pub clips: RefCell<HashMap<String, Handle<AudioClip>>>,
     /// `require`d modules' results, and the ones loading now.
     pub modules: RefCell<HashMap<String, Value>>,
+    /// The text each `require`d module was run from (hot reload, U2).
+    pub module_texts: RefCell<HashMap<String, String>>,
     pub requiring: RefCell<Vec<String>>,
     /// The node methods, looked up by node handles' `__index`.
     pub methods: RefCell<Option<Table>>,
@@ -153,6 +157,15 @@ impl Shared {
             return Ok(loaded.clone());
         }
         let text = (self.source)(path).ok_or_else(|| format!("{path}: script not found"))?;
+        let loaded = self.compile(path, text)?;
+        self.files
+            .borrow_mut()
+            .insert(path.to_string(), loaded.clone());
+        Ok(loaded)
+    }
+
+    /// Compile `text` as file `path`, not cached.
+    fn compile(&self, path: &str, text: String) -> Result<Rc<Loaded>, String> {
         let script = self
             .vm
             .borrow_mut()
@@ -160,17 +173,17 @@ impl Shared {
             .map_err(|e| e.message)?;
         let exports = read_exports(&script).map_err(|e| format!("{path}: {e}"))?;
         let signals = read_signals(&script).map_err(|e| format!("{path}: {e}"))?;
-        let loaded = Rc::new(Loaded {
+        Ok(Rc::new(Loaded {
             script,
+            text,
             exports,
             signals,
-        });
-        self.files
-            .borrow_mut()
-            .insert(path.to_string(), loaded.clone());
-        Ok(loaded)
+        }))
     }
 }
+
+/// What [`LuaHost::reload_changed`] did with one file.
+pub type Reloaded = ember_scene::ScriptReload;
 
 fn read_exports(script: &Script) -> Result<BTreeMap<String, Variant>, String> {
     let Some(table) = script.global::<Option<Table>>("export").flatten() else {
@@ -241,6 +254,7 @@ impl LuaHost {
             classes: RefCell::new(None),
             clips: RefCell::new(HashMap::new()),
             modules: RefCell::new(HashMap::new()),
+            module_texts: RefCell::new(HashMap::new()),
             requiring: RefCell::new(Vec::new()),
             methods: RefCell::new(None),
             instances: RefCell::new(HashMap::new()),
@@ -312,9 +326,137 @@ impl LuaHost {
         })
     }
 
+    /// What the engine registered in the VM, for the API reference's
+    /// check (`reference.rs`): global functions and tables that plain
+    /// Luau does not have (and `print`), each table's functions, and the
+    /// node methods.
+    #[doc(hidden)]
+    pub fn registered(&self) -> Vec<(crate::reference::Scope, String)> {
+        use crate::reference::Scope;
+        let plain = ScriptVm::new().expect("a plain VM");
+        let plain = plain.lua().globals();
+        let mut out = Vec::new();
+        // The sandbox puts the globals behind a proxy's `__index`.
+        let mut layers = vec![self.shared.lua.globals()];
+        while let Some(Ok(Value::Table(next))) = layers
+            .last()
+            .and_then(|t| t.metatable())
+            .map(|m| m.raw_get::<Value>("__index"))
+        {
+            layers.push(next);
+        }
+        let mut seen = std::collections::HashSet::new();
+        let pairs = layers
+            .iter()
+            .flat_map(|t| t.pairs::<String, Value>().flatten().collect::<Vec<_>>());
+        for (name, value) in pairs {
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            let ours =
+                name == "print" || matches!(plain.raw_get::<Value>(name.as_str()), Ok(Value::Nil));
+            if !ours {
+                continue;
+            }
+            match value {
+                Value::Function(_) => out.push((Scope::Global, name)),
+                Value::Table(t) => {
+                    let scope: &'static str = Box::leak(name.clone().into_boxed_str());
+                    for (key, _) in t.pairs::<String, Value>().flatten() {
+                        out.push((Scope::Table(scope), key));
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(methods) = self.shared.methods.borrow().as_ref() {
+            for (key, _) in methods.pairs::<String, Value>().flatten() {
+                out.push((Scope::Node, key));
+            }
+        }
+        out.sort_by(|a, b| a.1.cmp(&b.1));
+        out
+    }
+
     /// Live instances (one per scripted node that ran).
     pub fn instances(&self) -> usize {
         self.shared.instances.borrow().len()
+    }
+
+    /// Hot reload (v0.3 U2): read every loaded script and `require`d
+    /// module again through the host's source, and swap in the ones
+    /// whose text changed. A changed module is run again on its next
+    /// `require`, and every script is recompiled so its top level
+    /// requires it afresh.
+    ///
+    /// A recompiled script's instances keep their fields (the game's
+    /// state) and get the new functions; an export the new text adds
+    /// starts at its default. A file that no longer compiles keeps its
+    /// old code and is reported with its error; a file that is gone is
+    /// left as it was.
+    pub fn reload_changed(&self) -> Vec<Reloaded> {
+        let s = &self.shared;
+        let changed_module = s
+            .module_texts
+            .borrow()
+            .iter()
+            .any(|(path, old)| (s.source)(path).is_some_and(|new| new != *old));
+        if changed_module {
+            s.modules.borrow_mut().clear();
+            s.module_texts.borrow_mut().clear();
+        }
+        let mut files: Vec<(String, Rc<Loaded>)> = s
+            .files
+            .borrow()
+            .iter()
+            .map(|(p, l)| (p.clone(), l.clone()))
+            .collect();
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut out = Vec::new();
+        for (path, old) in files {
+            let Some(text) = (s.source)(&path) else {
+                continue;
+            };
+            if text == old.text && !changed_module {
+                continue;
+            }
+            match s.compile(&path, text) {
+                Ok(new) => {
+                    self.swap(&path, &new);
+                    s.files.borrow_mut().insert(path.clone(), new);
+                    out.push(Reloaded { path, error: None });
+                }
+                Err(e) => out.push(Reloaded {
+                    path,
+                    error: Some(e),
+                }),
+            }
+        }
+        out
+    }
+
+    /// Point every instance of `path` at `new`, adding the exports it
+    /// did not have.
+    fn swap(&self, path: &str, new: &Rc<Loaded>) {
+        let lua = &self.shared.lua;
+        let mut instances = self.shared.instances.borrow_mut();
+        for i in instances
+            .values_mut()
+            .filter(|i| i.loaded.script.path() == path)
+        {
+            for (key, default) in &new.exports {
+                let missing = matches!(i.fields.raw_get::<Value>(key.as_str()), Ok(Value::Nil));
+                if missing && let Ok(v) = to_lua(lua, default) {
+                    let _ = i.fields.raw_set(key.as_str(), v);
+                }
+            }
+            i.loaded = new.clone();
+            if let Ok(mut handle) = i.this.borrow_mut::<NodeHandle>()
+                && let Some(own) = handle.own.as_mut()
+            {
+                own.loaded = new.clone();
+            }
+        }
     }
 
     fn fail(path: &str, e: mlua::Error) -> String {
@@ -477,6 +619,10 @@ impl ScriptHost for LuaHost {
 
     fn free(&self, instance: u64) {
         self.shared.instances.borrow_mut().remove(&instance);
+    }
+
+    fn reload_changed(&self) -> Vec<Reloaded> {
+        LuaHost::reload_changed(self)
     }
 }
 
