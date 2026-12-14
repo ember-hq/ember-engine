@@ -170,6 +170,16 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
   give scripts the game's store; any other host keeps saves in memory.
   A bad key or a value that cannot be saved is a script error; a failed
   write returns `false`.
+- **Particles draw as one batch** (v0.3 U5, ADR-081):
+  `RenderingServer::draw_circles(&[Circle])` draws many filled circles
+  in order as if each were a `draw_circle`; `Particles2D` sends each
+  emitter's particles as one batch, and `fx::draw_particles` each run of
+  dots. On macroquad a circle gets the fewest sides that keep its edge
+  within a quarter pixel (6 to 20, so large circles look as before) and
+  the batch goes to the GPU in a few large chunks instead of one fan of
+  20 sides per particle. The mock records it as one `DrawCircles` call.
+- `scripts/build-player-web.sh` works with `wasi-env.sh` sourced: its
+  native `--index` step no longer picks up the web's `LUAU_CXXFLAGS`.
 - `ember` has a `script` feature (off by default) that runs a project's
   scripts; `ember-player` turns it on, natively and on the web
   (`make setup-wasi` installs the WASI SDK the web build needs).

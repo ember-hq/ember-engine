@@ -30,6 +30,6 @@ pub use physics::{CollisionMask, LinearPhysics, PhysicsServer, RayHit, Shape as 
 pub use rendering::RenderingServer;
 pub use transform::TransformStack;
 pub use types::{
-    AudioClipId, AudioFeature, FontId, RenderFeature, SoundId, TextMetrics, TextureFilter,
+    AudioClipId, AudioFeature, Circle, FontId, RenderFeature, SoundId, TextMetrics, TextureFilter,
     TextureId,
 };

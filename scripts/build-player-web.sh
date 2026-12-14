@@ -44,8 +44,10 @@ done
     --crate-dir "$WORKSPACE_DIR/crates/ember-player" --out "$OUT" ${PASS[@]+"${PASS[@]}"}
 
 # The project's files, as the index lists them (no dist/, no hidden files).
+# The index runs natively: `LUAU_CXXFLAGS` from `wasi-env.sh` targets
+# the web and would break the native Luau build, so it is dropped here.
 echo "→ Copying the project…"
-(cd "$WORKSPACE_DIR" && cargo run -q -p ember-player -- --index "$PROJECT") \
+(cd "$WORKSPACE_DIR" && env -u LUAU_CXXFLAGS cargo run -q -p ember-player -- --index "$PROJECT") \
     | grep -v '^dist/' > "$OUT/project.files"
 while IFS= read -r file; do
     mkdir -p "$OUT/$(dirname "$file")"

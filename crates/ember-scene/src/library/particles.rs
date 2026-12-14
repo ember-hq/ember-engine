@@ -7,6 +7,7 @@ use ember_core::Color;
 use ember_core::math::{Rect, Transform2D};
 use ember_core::rng::Rng;
 use ember_macros::Node;
+use ember_servers::Circle;
 use glam::{Affine2, Vec2};
 
 /// Emitted by a `one_shot` [`Particles2D`] when its last particle dies;
@@ -294,9 +295,13 @@ impl Node for Particles2D {
             let back = r.transform().inverse();
             r.push_transform(back);
         }
-        for d in &self.dots {
-            r.draw_circle(d.pos, self.size, self.color_at(d.age));
-        }
+        // One batch for the whole emitter (v0.3 U5).
+        let circles: Vec<Circle> = self
+            .dots
+            .iter()
+            .map(|d| Circle::new(d.pos, self.size, self.color_at(d.age)))
+            .collect();
+        r.draw_circles(&circles);
         if world {
             r.pop_transform();
         }

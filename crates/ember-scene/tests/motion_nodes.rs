@@ -345,9 +345,11 @@ fn particles_stay_in_the_world_unless_local() {
             w.h.render
                 .take_calls()
                 .into_iter()
-                .filter_map(|c| match c {
-                    RecordedCall::DrawCircle { center, .. } => Some(center),
-                    _ => None,
+                .flat_map(|c| match c {
+                    RecordedCall::DrawCircles { circles, .. } => {
+                        circles.into_iter().map(|c| c.center).collect()
+                    }
+                    _ => Vec::new(),
                 })
                 .collect();
         (dot, drawn)
