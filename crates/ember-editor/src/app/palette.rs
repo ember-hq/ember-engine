@@ -60,11 +60,10 @@ impl Tool {
     }
 }
 
-/// The palette's area, over the bottom of the preview.
+/// The palette's area: under the preview, at the bottom of the centre
+/// column (the preview shrinks while it shows).
 pub fn palette_rect(layout: &EditorLayout) -> Rect {
-    let preview = layout.preview();
-    let h = PALETTE_H.min(preview.h);
-    Rect::new(preview.x, preview.y + preview.h - h, preview.w, h)
+    layout.palette_strip()
 }
 
 #[derive(Node, Clone, Debug)]
@@ -143,7 +142,7 @@ impl Palette {
         palette
     }
 
-    /// Fit the strip to the bottom of `layout`'s preview.
+    /// Fit the strip to the bottom of `layout`'s centre column.
     pub fn place(&self, tree: &mut NodeTree, layout: &EditorLayout) {
         pin_panel(tree, self.panel, palette_rect(layout), layout.window);
     }
