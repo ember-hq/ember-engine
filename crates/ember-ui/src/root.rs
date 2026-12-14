@@ -132,6 +132,10 @@ impl Node for UiRoot {
         ctx.leave_screen_space();
     }
 
+    fn draws_with_children(&self) -> bool {
+        true
+    }
+
     fn process(&mut self, _dt: f32, ctx: &mut NodeContext) {
         let viewport = ctx.render().viewport();
         let me = ctx.current_id();

@@ -183,6 +183,23 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
   mille) of a tile's cells for a decor tile, chosen by a hash of the
   position so it never changes. Checked on load. `TileMap::terrain_mask`,
   `paint_terrain` and `retile`.
+- **Draw order follows `z`** (v0.3 U3, ADR-082): the tree draws every
+  visible node in order of its `z`, lowest first, whatever its place in
+  the tree (equal `z` keeps tree order), each in its own space. `z` is
+  absolute. Nodes whose `draw` and `draw_after_children` bracket their
+  subtree (UI controls, `UiRoot`: `Node::draws_with_children`) stay
+  whole at their `z`.
+- **Pause and time scale** (v0.3 U3): `NodeTree::set_paused`,
+  `set_time_scale` and a per-node `ProcessMode` (`Inherit`, `Pausable`,
+  `Always`, inherited down the tree). While paused only `Always` nodes
+  process; bodies and areas stand still.
+- **Script API** (v0.3 U3): `self:name(…)` calls the script's own
+  function; `h:is_on_wall()`, `h:is_on_ceiling()`; `float(x)` / `int(x)`
+  give an export its kind (`export = { phase = float(0) }`);
+  `tree.set_paused`, `tree.is_paused`, `tree.set_time_scale`,
+  `tree.time_scale`, `self:set_process_mode("always")`.
+- `AnimatedSprite.centered` (the frame's centre on the origin, so it
+  scales and turns about its middle) and `offset`; off by default.
 
 ### Editor
 
