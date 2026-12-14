@@ -244,6 +244,9 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
   the camera moves and zooms.
 - A signal handler run from inside a node's own frame finds the nodes
   under it by path (it used to get `nil`).
+- `LoadedProject::with_storage`: a played project's scripts save to a
+  folder given by the caller instead of the player's save folder, so a
+  game's tests neither share a save nor touch the player's.
 - The editor lays out a scene's UI on the game's canvas, picks and
   outlines controls, and lists them under **UI** in Add Node.
 - `API.md` lists the UI classes and the engine signals (`clicked`,
