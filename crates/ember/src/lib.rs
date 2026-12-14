@@ -57,6 +57,9 @@ pub use ember_input as input;
 /// The node tree, signals, groups, `.escene` scenes, tile maps, sprites,
 /// scene changes and the `SceneLoop`.
 pub use ember_scene as scene;
+/// The Luau script host (ADR-068), with the `script` feature.
+#[cfg(feature = "script")]
+pub use ember_script as script;
 /// The server traits (`RenderingServer`, `AudioServer`, cameras) and
 /// their mocks for headless tests.
 pub use ember_servers as servers;

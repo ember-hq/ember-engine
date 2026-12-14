@@ -135,7 +135,67 @@ impl Default for ProgressBar {
     }
 }
 
-crate::widgets::ui_object!(ProgressBar, "ProgressBar");
+crate::widgets::ui_object!(
+    ProgressBar,
+    "ProgressBar",
+    [
+        "value",
+        "min",
+        "max",
+        "fill",
+        "background",
+        "direction",
+        "show_percent"
+    ]
+);
+
+const DIRECTIONS: &[(&str, FillDirection)] = &[
+    ("left_to_right", FillDirection::LeftToRight),
+    ("right_to_left", FillDirection::RightToLeft),
+    ("bottom_to_top", FillDirection::BottomToTop),
+    ("top_to_bottom", FillDirection::TopToBottom),
+];
+
+impl ProgressBar {
+    fn own_property(&self, key: &str) -> Option<ember_core::Variant> {
+        use crate::props::*;
+        use ember_core::Variant;
+        Some(match key {
+            "value" => Variant::Float(f64::from(self.value)),
+            "min" => Variant::Float(f64::from(self.min)),
+            "max" => Variant::Float(f64::from(self.max)),
+            "fill" => opt_color(self.fill),
+            "background" => opt_color(self.background),
+            "direction" => named(self.direction, DIRECTIONS),
+            "show_percent" => Variant::Bool(self.show_percent),
+            _ => return None,
+        })
+    }
+    fn set_own_property(&mut self, key: &str, v: &ember_core::Variant) -> bool {
+        use crate::props::*;
+        match key {
+            "value" => float(v).map(|x| self.set_value(x)).is_some(),
+            "min" => put_float(&mut self.min, v),
+            "max" => put_float(&mut self.max, v),
+            "fill" => put_opt_color(&mut self.fill, v),
+            "background" => put_opt_color(&mut self.background, v),
+            "direction" => put_named(&mut self.direction, v, DIRECTIONS),
+            "show_percent" => put_bool(&mut self.show_percent, v),
+            _ => false,
+        }
+    }
+    fn own_hint(&self, key: &str) -> ember_scene::PropertyHint {
+        match key {
+            "direction" => ember_scene::PropertyHint::Enum(&[
+                "left_to_right",
+                "right_to_left",
+                "bottom_to_top",
+                "top_to_bottom",
+            ]),
+            _ => ember_scene::PropertyHint::None,
+        }
+    }
+}
 
 impl Control for ProgressBar {
     fn base(&self) -> &ControlBase {

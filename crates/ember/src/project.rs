@@ -114,6 +114,9 @@ impl LoadedProject {
         let mut classes = ClassDB::new();
         register_builtin(&mut classes);
         register(&mut classes);
+        // UI controls and `UiRoot` in scenes (v0.3 U4), after the
+        // game's own classes: a game `Button` keeps its name.
+        ember_ui::register_classes(&mut classes);
 
         let scene = PackedScene::from_ron(&main_scene)
             .map_err(|e| ProjectError::Scene(with_path(&project.main_scene, e)))?;

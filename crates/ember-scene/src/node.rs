@@ -110,6 +110,14 @@ pub trait Node: Object + NodeName {
         false
     }
 
+    /// `Some(layer)` for a node that starts a screen-space layer
+    /// ([`CanvasLayer`](crate::CanvasLayer), v0.3 U4): its subtree draws
+    /// on that layer, in screen space, without its ancestors'
+    /// transforms. Layers sort before `z`; the world is layer 0.
+    fn canvas_layer(&self) -> Option<i32> {
+        None
+    }
+
     /// `false` hides this node and its whole subtree from `draw`;
     /// `process` still runs.
     fn visible(&self) -> bool {

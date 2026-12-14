@@ -173,7 +173,65 @@ impl Default for Button {
     }
 }
 
-crate::widgets::ui_object!(Button, "Button");
+crate::widgets::ui_object!(
+    Button,
+    "Button",
+    [
+        "text", "size", "align", "style", "disabled", "selected", "hint", "tint"
+    ]
+);
+
+const STYLES: &[(&str, ButtonStyle)] = &[
+    ("normal", ButtonStyle::Normal),
+    ("flat", ButtonStyle::Flat),
+    ("accent", ButtonStyle::Accent),
+    ("tab", ButtonStyle::Tab),
+];
+
+impl Button {
+    fn own_property(&self, key: &str) -> Option<ember_core::Variant> {
+        use crate::props::*;
+        use ember_core::Variant;
+        Some(match key {
+            "text" => Variant::String(self.text.clone()),
+            "size" => opt_float(self.size),
+            "align" => named(self.align, ALIGNMENTS),
+            "style" => named(self.style, STYLES),
+            "disabled" => Variant::Bool(self.disabled),
+            "selected" => Variant::Bool(self.selected),
+            "hint" => Variant::String(self.hint.clone()),
+            "tint" => opt_color(self.tint),
+            _ => return None,
+        })
+    }
+    fn set_own_property(&mut self, key: &str, v: &ember_core::Variant) -> bool {
+        use crate::props::*;
+        match key {
+            "text" => put_string(&mut self.text, v),
+            "size" => put_opt_float(&mut self.size, v),
+            "align" => put_named(&mut self.align, v, ALIGNMENTS),
+            "style" => put_named(&mut self.style, v, STYLES),
+            "disabled" => {
+                let mut d = self.disabled;
+                put_bool(&mut d, v) && {
+                    self.set_disabled(d);
+                    true
+                }
+            }
+            "selected" => put_bool(&mut self.selected, v),
+            "hint" => put_string(&mut self.hint, v),
+            "tint" => put_opt_color(&mut self.tint, v),
+            _ => false,
+        }
+    }
+    fn own_hint(&self, key: &str) -> ember_scene::PropertyHint {
+        match key {
+            "align" => ember_scene::PropertyHint::Enum(crate::props::ALIGN_NAMES),
+            "style" => ember_scene::PropertyHint::Enum(&["normal", "flat", "accent", "tab"]),
+            _ => ember_scene::PropertyHint::None,
+        }
+    }
+}
 
 impl Control for Button {
     fn base(&self) -> &ControlBase {

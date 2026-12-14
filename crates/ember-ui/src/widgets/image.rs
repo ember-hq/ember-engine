@@ -27,6 +27,12 @@ pub struct Image {
     pub texture_size: Vec2,
     pub mode: ImageMode,
     pub tint: Color,
+    /// The texture's asset path (U4): loaded in `ready`, and then
+    /// `texture` and `texture_size` come from it. Empty: the
+    /// `texture` the game set.
+    pub path: String,
+    /// What `path` loaded, kept loaded.
+    loaded: Option<(String, ember_scene::LoadedTexture)>,
 }
 
 impl Image {
@@ -38,6 +44,16 @@ impl Image {
             texture_size,
             mode: ImageMode::AspectFit,
             tint: Color::WHITE,
+            path: String::new(),
+            loaded: None,
+        }
+    }
+
+    /// An image of the texture at `path`, loaded when it enters the tree.
+    pub fn from_path(path: impl Into<String>) -> Self {
+        Self {
+            path: path.into(),
+            ..Self::default()
         }
     }
 
@@ -81,7 +97,49 @@ impl Image {
     }
 }
 
-crate::widgets::ui_object!(Image, "Image");
+impl Default for Image {
+    fn default() -> Self {
+        Self::new(TextureId::new(0), Vec2::ZERO)
+    }
+}
+
+crate::widgets::ui_object!(Image, "Image", ["texture", "mode", "tint"]);
+
+const MODES: &[(&str, ImageMode)] = &[
+    ("fill", ImageMode::Fill),
+    ("aspect_fit", ImageMode::AspectFit),
+    ("aspect_fill", ImageMode::AspectFill),
+];
+
+impl Image {
+    fn own_property(&self, key: &str) -> Option<ember_core::Variant> {
+        use crate::props::*;
+        Some(match key {
+            "texture" => ember_core::Variant::String(self.path.clone()),
+            "mode" => named(self.mode, MODES),
+            "tint" => ember_core::Variant::Color(self.tint),
+            _ => return None,
+        })
+    }
+    fn set_own_property(&mut self, key: &str, v: &ember_core::Variant) -> bool {
+        use crate::props::*;
+        match (key, v) {
+            ("texture", _) => put_string(&mut self.path, v),
+            ("mode", _) => put_named(&mut self.mode, v, MODES),
+            ("tint", ember_core::Variant::Color(c)) => {
+                self.tint = *c;
+                true
+            }
+            _ => false,
+        }
+    }
+    fn own_hint(&self, key: &str) -> ember_scene::PropertyHint {
+        match key {
+            "mode" => ember_scene::PropertyHint::Enum(&["fill", "aspect_fit", "aspect_fill"]),
+            _ => ember_scene::PropertyHint::None,
+        }
+    }
+}
 
 impl Control for Image {
     fn base(&self) -> &ControlBase {
@@ -96,8 +154,24 @@ impl Control for Image {
     }
 
     fn draw_control(&self, ui: &mut UiDrawContext) {
+        if !self.path.is_empty() && self.loaded.is_none() {
+            return; // not loaded (yet, or it failed): nothing to draw
+        }
         let (dst, src) = self.placement(self.rect());
         ui.render().draw_sprite(self.texture, dst, src, self.tint);
+    }
+
+    /// Load `path` (again when it changed since).
+    fn control_ready(&mut self, ctx: &mut ember_scene::NodeContext) {
+        if self.path.is_empty() || self.loaded.as_ref().is_some_and(|(p, _)| *p == self.path) {
+            return;
+        }
+        let path = self.path.clone();
+        self.loaded = ember_scene::load_texture_by_path(ctx, &self.name, &path).map(|t| {
+            self.texture = t.id;
+            self.texture_size = t.size;
+            (path, t)
+        });
     }
 }
 
