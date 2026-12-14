@@ -267,6 +267,71 @@ pub fn write_list(original: &str, key: &str, entries: &[(String, String)]) -> Op
 }
 
 /// The `name: "…"` on an action's line.
+/// [`set_field`], adding a missing `key` on the line before the
+/// `anchor:` one (`clips:`, `tiles:`), with its indent.
+pub fn set_before(text: &str, key: &str, value: &str, anchor: &str) -> Option<String> {
+    let has = text
+        .lines()
+        .any(|l| l.trim_start().starts_with(&format!("{key}:")));
+    if has {
+        return set_field(text, key, value, false);
+    }
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let at = lines
+        .iter()
+        .position(|l| l.trim_start().starts_with(&format!("{anchor}:")))?;
+    let pad = lines[at][..indent_of(&lines[at])].to_string();
+    lines.insert(at, format!("{pad}{key}: {value},"));
+    let mut out = lines.join("\n");
+    if text.ends_with('\n') {
+        out.push('\n');
+    }
+    Some(out)
+}
+
+/// `text` without the one-line field `key: …,`; `None` when it is not
+/// on one line.
+pub fn remove_field(text: &str, key: &str) -> Option<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let at = lines
+        .iter()
+        .position(|l| l.trim_start().starts_with(&format!("{key}:")))?;
+    if !lines[at].trim_end().ends_with(',') {
+        return None;
+    }
+    let mut out: Vec<&str> = lines[..at].to_vec();
+    out.extend_from_slice(&lines[at + 1..]);
+    let mut out = out.join("\n");
+    if text.ends_with('\n') {
+        out.push('\n');
+    }
+    Some(out)
+}
+
+/// The entries of the list `key: [ … ]` as written, one per line, by
+/// their `name: "…"`: the line without its indent and trailing comma.
+pub fn entry_lines(text: &str, key: &str) -> std::collections::HashMap<String, String> {
+    let mut out = std::collections::HashMap::new();
+    let mut inside = false;
+    for line in text.lines() {
+        let t = line.trim();
+        if !inside {
+            inside = t.starts_with(&format!("{key}:")) && t.ends_with('[');
+            continue;
+        }
+        if t.starts_with(']') {
+            break;
+        }
+        if t.starts_with('(')
+            && t.ends_with("),")
+            && let Some(name) = name_in(t)
+        {
+            out.insert(name, t.trim_end_matches(',').to_string());
+        }
+    }
+    out
+}
+
 fn name_in(line: &str) -> Option<String> {
     let at = line.find("name:")?;
     let rest = line[at + 5..].trim_start().strip_prefix('"')?;
