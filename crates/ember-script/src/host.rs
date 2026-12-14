@@ -33,7 +33,7 @@
 //! of its kind. `self` works only inside the node's own callbacks; other
 //! nodes are reached through node handles (`self:get_node`,
 //! `tree.find`). The engine tables (`input`, `tree`, `audio`, `time`)
-//! and `require` are in `api.rs`.
+//! and `require` are in `api.rs`; `storage` is in `storage.rs`.
 
 use crate::bridge::{from_lua, from_lua_like, to_lua};
 use crate::node::{NodeHandle, Own, arg_to_lua, located};
@@ -116,6 +116,8 @@ pub(crate) struct Shared {
     pub instances: RefCell<HashMap<u64, Instance>>,
     /// Where `print` writes; stdout when `None`.
     pub print: RefCell<Option<PrintSink>>,
+    /// Where `storage` saves (memory until `LuaHost::with_storage`).
+    pub saves: Rc<RefCell<crate::storage::Saves>>,
 }
 
 impl Shared {
@@ -243,6 +245,7 @@ impl LuaHost {
             methods: RefCell::new(None),
             instances: RefCell::new(HashMap::new()),
             print: RefCell::new(None),
+            saves: Rc::default(),
         });
         crate::api::register(&shared.vm.borrow(), &shared)?;
         let methods = crate::node::methods(&shared)?;
@@ -279,6 +282,13 @@ impl LuaHost {
     /// editor's Output panel reads them (v0.3 E7).
     pub fn with_print(self, sink: impl Fn(&str) + 'static) -> Self {
         *self.shared.print.borrow_mut() = Some(Box::new(sink));
+        self
+    }
+
+    /// Builder: `storage` saves to `store` (`Storage::for_game(slug)`
+    /// for a game) instead of memory (v0.3 U1).
+    pub fn with_storage(self, store: ember_assets::storage::Storage) -> Self {
+        *self.shared.saves.borrow_mut() = crate::storage::Saves::Store(store);
         self
     }
 
