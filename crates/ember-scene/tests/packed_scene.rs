@@ -313,7 +313,10 @@ fn an_instance_entry_overrides_the_nested_script_exports() {
     assert_eq!(script.path, "scripts/coin.luau");
     assert_eq!(script.overrides.get("worth"), Some(&Variant::Int(5)));
     assert_eq!(script.overrides.get("shine"), Some(&Variant::Bool(true)));
-    assert!(!script.overrides.contains_key("size"), "a property of the node");
+    assert!(
+        !script.overrides.contains_key("size"),
+        "a property of the node"
+    );
     let plain = tree.find(t.root, "Plain").unwrap();
     let script = tree.script(plain).unwrap();
     assert_eq!(script.overrides.get("worth"), Some(&Variant::Int(1)));
