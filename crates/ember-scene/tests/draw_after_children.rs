@@ -1,10 +1,13 @@
 //! `Node::draw_after_children` (ADR-035): runs after the subtree, with
-//! the node's own z restored, and not for hidden nodes.
+//! the node's own z restored, and not for hidden nodes. A node that
+//! brackets its subtree (`draws_with_children`) keeps it in tree order;
+//! otherwise every node goes by its z (v0.3 U3).
 
 use ember_core::math::Rect;
 use ember_macros::Node;
 use ember_scene::prelude::*;
 use ember_servers::{MockRenderer, RecordedCall, RenderingServer};
+use glam::Vec2;
 use std::sync::{Arc, Mutex};
 
 type Log = Arc<Mutex<Vec<String>>>;
@@ -15,6 +18,7 @@ struct Wrap {
     name: String,
     z: f32,
     visible: bool,
+    brackets: bool,
     log: Log,
 }
 
@@ -24,6 +28,7 @@ impl Wrap {
             name: name.into(),
             z,
             visible: true,
+            brackets: true,
             log: Arc::clone(log),
         }
     }
@@ -35,6 +40,9 @@ impl Node for Wrap {
     }
     fn visible(&self) -> bool {
         self.visible
+    }
+    fn draws_with_children(&self) -> bool {
+        self.brackets
     }
     fn draw(&self, _ctx: &mut DrawContext) {
         self.log.lock().unwrap().push(format!("{}:draw", self.name));
@@ -113,4 +121,82 @@ fn hidden_nodes_skip_after_children() {
     render.begin_frame(Rect::new(0.0, 0.0, 100.0, 100.0));
     tree.draw(&mut DrawContext::new(&mut render));
     assert_eq!(*log.lock().unwrap(), ["root:draw", "root:after"]);
+}
+
+#[test]
+fn without_brackets_every_node_goes_by_its_z() {
+    let log = Log::default();
+    // root 0 ─ a 1 ─ a1 2
+    //        └ b 3       ; b first in z order below a1? No: a1 is 2, b 3.
+    // Give a1 the highest z instead: it then draws after b, and its
+    // parent's `after` stays at the parent's z, after its subtree there.
+    let mut tree = NodeTree::with_root(Wrap::new("root", 0.0, &log));
+    let root = tree.root().unwrap();
+    let mut a = Wrap::new("a", 1.0, &log);
+    let mut a1 = Wrap::new("a1", 5.0, &log);
+    let mut b = Wrap::new("b", -1.0, &log);
+    for w in [&mut a, &mut a1, &mut b] {
+        w.brackets = false;
+    }
+    let (a, a1, b) = (tree.insert(a), tree.insert(a1), tree.insert(b));
+    tree.attach(a, root).unwrap();
+    tree.attach(a1, a).unwrap();
+    tree.attach(b, root).unwrap();
+    // The root brackets its subtree, so the test's root is plain here.
+    tree.get_as_mut::<Wrap>(root).unwrap().brackets = false;
+    let mut render = MockRenderer::new();
+    render.begin_frame(Rect::new(0.0, 0.0, 100.0, 100.0));
+    tree.draw(&mut DrawContext::new(&mut render));
+    assert_eq!(
+        *log.lock().unwrap(),
+        [
+            "b:draw",
+            "b:after", // z -1
+            "root:draw",
+            "root:after", // z 0
+            "a:draw",
+            "a:after", // z 1
+            "a1:draw",
+            "a1:after", // z 5
+        ]
+    );
+}
+
+#[test]
+fn a_child_with_a_lower_z_draws_behind_its_parent_in_its_own_space() {
+    // A halo under the forge: the forge at z 0, its halo child at -1,
+    // both drawn where the forge stands.
+    let log = Log::default();
+    let mut tree = NodeTree::with_root(Node2D::new());
+    let root = tree.root().unwrap();
+    let forge = tree.insert(Node2D::new().at(Vec2::new(40.0, 0.0)));
+    let mut halo = Wrap::new("halo", -1.0, &log);
+    halo.brackets = false;
+    let halo = tree.insert(halo);
+    let mut top = Wrap::new("top", 0.0, &log);
+    top.brackets = false;
+    let top = tree.insert(top);
+    tree.attach(forge, root).unwrap();
+    tree.attach(top, forge).unwrap();
+    tree.attach(halo, forge).unwrap();
+    let mut render = MockRenderer::new();
+    render.begin_frame(Rect::new(0.0, 0.0, 100.0, 100.0));
+    tree.draw(&mut DrawContext::new(&mut render));
+    assert_eq!(
+        *log.lock().unwrap(),
+        ["halo:draw", "halo:after", "top:draw", "top:after"]
+    );
+    // Each in the forge's space.
+    let pushes: Vec<_> = render
+        .calls()
+        .iter()
+        .filter_map(|c| match c {
+            RecordedCall::PushTransform(t) => Some(t.translation),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        pushes.iter().all(|p| *p == Vec2::new(40.0, 0.0)),
+        "{pushes:?}"
+    );
 }

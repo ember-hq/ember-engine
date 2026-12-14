@@ -137,21 +137,30 @@ fn test_a_rotated_parent_is_recorded_as_a_transform_around_local_draws() {
     let a = tree.insert(Square::at("a", 10.0, 0.0));
     tree.attach(a, root).unwrap();
     let calls = drawn(&tree);
-    let RecordedCall::PushTransform(outer) = calls[0] else {
+    // The child draws in its own space, the parent's and its own
+    // transform composed into one push (v0.3 U3: draws are sorted by z,
+    // each in its full space).
+    let at = calls
+        .iter()
+        .position(|c| matches!(c, RecordedCall::DrawRect { .. }))
+        .unwrap();
+    let Some(RecordedCall::PushTransform(space)) = calls[..at]
+        .iter()
+        .rev()
+        .find(|c| matches!(c, RecordedCall::PushTransform(_)))
+    else {
         panic!("{calls:?}")
     };
-    assert!(matches!(calls[1], RecordedCall::PushTransform(_)));
     assert_eq!(rects(&calls), [Rect::new(0.0, 0.0, 10.0, 10.0)]);
+    let count = |f: &dyn Fn(&RecordedCall) -> bool| calls.iter().filter(|c| f(c)).count();
     assert_eq!(
-        calls
-            .iter()
-            .filter(|c| matches!(c, RecordedCall::PopTransform))
-            .count(),
-        2
+        count(&|c| matches!(c, RecordedCall::PushTransform(_))),
+        count(&|c| matches!(c, RecordedCall::PopTransform))
     );
-    // The parent turns (1, 0) into (0, 1), then moves it by 100.
-    let p = outer.transform_point2(Vec2::X);
-    assert!((p - Vec2::new(100.0, 1.0)).length() < 1e-4, "{p}");
+    // The parent turns (1, 0) into (0, 1), then moves it by 100; the
+    // child adds 10 along x first.
+    let p = space.transform_point2(Vec2::ZERO);
+    assert!((p - Vec2::new(100.0, 10.0)).length() < 1e-4, "{p}");
     // The child's origin, in world space.
     let g = tree.global_position(a);
     assert!((g - Vec2::new(100.0, 10.0)).length() < 1e-4, "{g}");

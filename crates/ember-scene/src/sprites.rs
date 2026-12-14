@@ -332,7 +332,13 @@ pub struct AnimationFinished {
 ///
 /// Saved properties: `position`, `rotation`, `scale`, `frames` (the set's asset
 /// path), `clip`, `frame`, `playing`, `speed_scale`, `flip_h`, `flip_v`,
-/// `tint`, plus `visible` and `z` as the scene entry's own fields.
+/// `tint`, `centered`, `offset`, plus `visible` and `z` as the scene
+/// entry's own fields.
+///
+/// `centered: true` puts the frame's centre on the origin, so `scale`,
+/// `rotation` and flips turn it about its middle (v0.3 U3); the default,
+/// `false`, keeps the top-left there, as before. `offset` moves the frame
+/// from that point.
 /// `playing: true` in a scene starts the clip on load (autoplay).
 #[derive(Debug, Clone)]
 pub struct AnimatedSprite {
@@ -347,6 +353,10 @@ pub struct AnimatedSprite {
     pub flip_v: bool,
     /// Multiplies the sprite (or the fallback rectangle's colour).
     pub tint: Color,
+    /// The frame's centre on the origin, not its top-left (U3).
+    pub centered: bool,
+    /// Moves the frame from the origin (or from centred).
+    pub offset: Vec2,
     pub z: f32,
     pub visible: bool,
     frames: Option<Arc<SpriteFrames>>,
@@ -370,6 +380,8 @@ impl Default for AnimatedSprite {
             flip_h: false,
             flip_v: false,
             tint: Color::WHITE,
+            centered: false,
+            offset: Vec2::ZERO,
             z: 0.0,
             visible: true,
             frames: None,
@@ -565,7 +577,11 @@ impl AnimatedSprite {
     /// `frame_size` (`None` without a set).
     pub fn local_rect(&self) -> Option<Rect> {
         let size = self.frames.as_deref()?.frame_size;
-        Some(Rect::new(0.0, 0.0, size.x, size.y))
+        let mut corner = self.offset;
+        if self.centered {
+            corner -= size / 2.0;
+        }
+        Some(Rect::new(corner.x, corner.y, size.x, size.y))
     }
 }
 
@@ -593,6 +609,8 @@ const PROPERTIES: &[&str] = &[
     "flip_h",
     "flip_v",
     "tint",
+    "centered",
+    "offset",
     "visible",
     "z",
 ];
@@ -623,6 +641,8 @@ impl NodeName for AnimatedSprite {
             "flip_h" => Variant::Bool(self.flip_h),
             "flip_v" => Variant::Bool(self.flip_v),
             "tint" => Variant::Color(self.tint),
+            "centered" => Variant::Bool(self.centered),
+            "offset" => Variant::Vec2(self.offset),
             "visible" => Variant::Bool(self.visible),
             "z" => Variant::Float(f64::from(self.z)),
             _ => return None,
@@ -657,6 +677,8 @@ impl NodeName for AnimatedSprite {
             ("flip_h", Variant::Bool(b)) => self.flip_h = *b,
             ("flip_v", Variant::Bool(b)) => self.flip_v = *b,
             ("tint", Variant::Color(c)) => self.tint = *c,
+            ("centered", Variant::Bool(b)) => self.centered = *b,
+            ("offset", Variant::Vec2(v)) => self.offset = *v,
             ("visible", Variant::Bool(b)) => self.visible = *b,
             ("z", Variant::Float(f)) => self.z = *f as f32,
             ("z", Variant::Int(i)) => self.z = *i as f32,

@@ -481,8 +481,26 @@ fn bad_property_values_are_ignored_not_fatal() {
     assert_eq!(s.frame(), 0);
     assert!(s.set_property("z", &Variant::Int(4)));
     assert_eq!(s.z(), 4.0);
-    assert_eq!(s.property_list().len(), 13);
+    assert_eq!(s.property_list().len(), 15);
     for key in s.property_list() {
         assert!(s.get_property(key).is_some(), "{key}");
     }
+}
+
+#[test]
+fn a_centred_sprite_turns_about_its_middle() {
+    // Frames are 10 × 20: top-left by default, centred on request,
+    // `offset` on top of either (v0.3 U3).
+    let mut s = sprite();
+    assert_eq!(s.local_rect(), Some(Rect::new(0.0, 0.0, 10.0, 20.0)));
+    assert!(s.set_property("centered", &Variant::Bool(true)));
+    assert_eq!(s.local_rect(), Some(Rect::new(-5.0, -10.0, 10.0, 20.0)));
+    assert!(s.set_property("offset", &Variant::Vec2(Vec2::new(1.0, 2.0))));
+    assert_eq!(s.local_rect(), Some(Rect::new(-4.0, -8.0, 10.0, 20.0)));
+    assert_eq!(s.get_property("centered"), Some(Variant::Bool(true)));
+    assert_eq!(
+        s.local_bounds(),
+        s.local_rect(),
+        "the editor picks the same rect"
+    );
 }
