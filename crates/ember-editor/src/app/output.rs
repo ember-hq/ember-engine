@@ -1,6 +1,8 @@
 //! The Output panel (v0.3 E7, ADR-077): a strip over the bottom of the
-//! preview with what the game printed, its script errors (red) and
-//! warnings (amber), cleared on each Play. It opens by itself when an
+//! preview with what the game printed, its script errors (red),
+//! warnings (amber) and hot reloads (dim, U2), cleared on each Play.
+//! An error that names a script's line (`scripts/x.luau:12: …`) has an
+//! Open button that shows that line in the script view (U2). It opens by itself when an
 //! error comes; Run > Output shows or hides it.
 
 use super::style::{self, CHROME_BG, ROW_H, SEPARATOR};
@@ -39,8 +41,10 @@ pub struct OutputPanel {
     pub hide: NodeId,
     pub scroll: NodeId,
     pub list: NodeId,
-    /// One label per line shown.
+    /// One label (or row, for an error with a place) per line shown.
     pub labels: Vec<NodeId>,
+    /// Each error's Open button and the script line it opens.
+    pub links: Vec<(NodeId, String, usize)>,
     /// The lines the labels show (the panel's copy, to spot changes).
     pub shown: Vec<OutputLine>,
     /// Frames left to keep the last line in view (new lines are laid
@@ -106,6 +110,7 @@ impl OutputPanel {
             scroll,
             list,
             labels: Vec::new(),
+            links: Vec::new(),
             shown: Vec::new(),
             follow: 0,
         };
@@ -141,6 +146,7 @@ impl OutputPanel {
                 ctx.despawn(l);
             }
             self.labels.clear();
+            self.links.clear();
             self.shown.clear();
         }
         let theme = style::theme();
@@ -149,15 +155,33 @@ impl OutputPanel {
                 OutputLine::Print(_) => ("", theme.text),
                 OutputLine::Error(_) => ("✗ ", style::ERROR),
                 OutputLine::Warning(_) => ("⚠ ", WARNING),
+                OutputLine::Info(_) => ("→ ", theme.text_dim),
             };
-            let l = ctx.spawn_child(
-                self.list,
-                Label::new(format!("{prefix}{}", line.text()))
-                    .with_size(theme.font_size_small + 1.0)
-                    .with_color(color)
+            let label = Label::new(format!("{prefix}{}", line.text()))
+                .with_size(theme.font_size_small + 1.0)
+                .with_color(color)
+                .with_min_size(Vec2::new(0.0, ROW_H - 6.0));
+            let place = match line {
+                OutputLine::Error(m) => script_place(m),
+                _ => None,
+            };
+            let Some((path, at)) = place else {
+                let l = ctx.spawn_child(self.list, label);
+                self.labels.push(l);
+                continue;
+            };
+            let row = ctx.spawn_child(self.list, HBox::new().with_spacing(6.0));
+            ctx.spawn_child(row, label.expanding());
+            let open = ctx.spawn_child(
+                row,
+                Button::new("Open")
+                    .flat()
+                    .with_size(theme.font_size_small)
+                    .with_hint(format!("line {at}"))
                     .with_min_size(Vec2::new(0.0, ROW_H - 6.0)),
             );
-            self.labels.push(l);
+            self.labels.push(row);
+            self.links.push((open, path, at));
         }
         self.shown = lines.to_vec();
         let errors = lines
@@ -182,9 +206,27 @@ impl OutputPanel {
         } else if button == self.hide {
             Some(EditorCommand::ToggleOutput)
         } else {
-            None
+            self.links
+                .iter()
+                .find(|(b, ..)| *b == button)
+                .map(|(_, path, line)| EditorCommand::OpenScriptAt(path.clone(), *line))
         }
     }
+}
+
+/// The script and line an error names: `scripts/x.luau:12: …` →
+/// (`scripts/x.luau`, 12); a script named without a line opens at 1.
+pub fn script_place(message: &str) -> Option<(String, usize)> {
+    let (path, rest) = message.split_once(':')?;
+    let path = path.trim();
+    if !(path.ends_with(".luau") || path.ends_with(".lua")) || path.contains(' ') {
+        return None;
+    }
+    let line = rest
+        .split_once(':')
+        .and_then(|(n, _)| n.trim().parse().ok())
+        .unwrap_or(1);
+    Some((path.to_string(), line))
 }
 
 impl ember_scene::Node for OutputPanel {

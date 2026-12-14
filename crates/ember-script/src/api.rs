@@ -317,6 +317,9 @@ fn require(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<mlua::Function> {
         meta.raw_set("__index", lua.globals())?;
         env.set_metatable(Some(meta))?;
         s.requiring.borrow_mut().push(path.clone());
+        s.module_texts
+            .borrow_mut()
+            .insert(path.clone(), text.clone());
         let result = lua
             .load(text)
             .set_name(format!("@{path}"))

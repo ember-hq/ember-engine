@@ -98,6 +98,9 @@ ci: fmt-check check gates test ## Everything CI should run
 doc: ## Build and open rustdoc for the engine crates
 	$(CARGO) doc --no-deps $(ENGINE_FLAGS) --open
 
+script-api: ## Write the Luau API reference again (crates/ember-script/API.md)
+	EMBER_BLESS=1 cargo test -q -p ember-script --test reference
+
 player: ## Play a project folder with ember-player: make player PROJECT=<folder>
 	$(CARGO) run -p ember-player -- $(PROJECT)
 

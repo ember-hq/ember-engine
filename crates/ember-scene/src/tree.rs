@@ -422,6 +422,29 @@ impl NodeTree {
         std::mem::take(&mut self.script_errors)
     }
 
+    /// Hot reload (v0.3 U2): ask `host` for the script files changed on
+    /// disk and take them in. Running nodes keep their state and run the
+    /// new functions from their next callback. A node whose script had
+    /// failed starts again from a fresh instance (its `ready` first). A
+    /// file that does not compile is reported as a script error and its
+    /// old code goes on. Returns what the host looked at.
+    pub fn reload_scripts(&mut self, host: &dyn crate::ScriptHost) -> Vec<crate::ScriptReload> {
+        let reloaded = host.reload_changed();
+        for r in &reloaded {
+            match &r.error {
+                Some(e) => self.script_errors.push(e.clone()),
+                None => {
+                    for script in self.scripts.values_mut().filter(|s| s.path == r.path) {
+                        if script.failed() {
+                            self.freed_scripts.extend(script.restart());
+                        }
+                    }
+                }
+            }
+        }
+        reloaded
+    }
+
     // --- Queries ---
 
     /// Resolve a path: `""`/`"."` self, `".."` parent, `"A/B"` children

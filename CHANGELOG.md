@@ -200,6 +200,25 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
   `tree.time_scale`, `self:set_process_mode("always")`.
 - `AnimatedSprite.centered` (the frame's centre on the origin, so it
   scales and turns about its middle) and `offset`; off by default.
+- **Hot reload while playing** (v0.3 U2, ADR-083): Play looks at the
+  files twice a second. A changed script is swapped into the running
+  game: nodes keep their fields and run the new functions, a script that
+  had failed starts again from `ready`, and one that no longer compiles
+  is reported while its old code goes on. A changed `require`d module
+  reaches every script. Textures, sounds and other assets reload in
+  place; a changed scene file restarts Play, its output kept.
+  `NodeTree::reload_scripts`, `ScriptHost::reload_changed`,
+  `LuaHost::reload_changed`.
+- **The Script tab while playing** (U2): open a script during Play (its
+  tab, the Project dock, or an error's **Open** button in Output) and the
+  game holds while you type; Ctrl+S saves and reloads it into the game,
+  Escape or the Game tab goes back to playing.
+- **Output links** (U2): an error naming `scripts/x.luau:12` has an Open
+  button that shows that line. Hot reloads are listed too.
+- **The Luau API reference** (U2): `crates/ember-script/API.md`, written
+  from `ember_script::reference` and the built-in classes; a test fails
+  when the VM registers a function without docs or the page is stale
+  (`make script-api`).
 
 ### Editor
 
