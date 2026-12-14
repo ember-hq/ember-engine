@@ -6,7 +6,7 @@
 //! with no editor yet would be an `#[ignore]`d test that fails, the list
 //! of what is left; every kind has one now (F2 tile sets were the last).
 //! Skipped when `../ember-workspace` is not checked out next to the
-//! engine.
+//! engine; `AFTERGLOW_DIR` points it at another copy (a worktree).
 
 use ember_assets::AssetServer;
 use ember_editor::Document;
@@ -15,8 +15,11 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 fn afterglow() -> Option<PathBuf> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../ember-workspace/games/afterglow")
+    let dir = std::env::var_os("AFTERGLOW_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../ember-workspace/games/afterglow")
+        })
         .canonicalize()
         .ok()?;
     if dir.join("game.eproject").is_file() {
