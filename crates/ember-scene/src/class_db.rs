@@ -68,10 +68,18 @@ pub enum NodeGroup {
     CanvasItem,
     /// Collides: collision objects and their shapes (ADR-070).
     Physics,
+    /// Screen-space layers and UI controls (v0.3 U4).
+    Ui,
 }
 
 impl NodeGroup {
-    pub const ALL: [Self; 4] = [Self::Node, Self::Node2D, Self::CanvasItem, Self::Physics];
+    pub const ALL: [Self; 5] = [
+        Self::Node,
+        Self::Node2D,
+        Self::CanvasItem,
+        Self::Physics,
+        Self::Ui,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -79,6 +87,7 @@ impl NodeGroup {
             Self::Node2D => "Node2D",
             Self::CanvasItem => "CanvasItem",
             Self::Physics => "Physics",
+            Self::Ui => "UI",
         }
     }
 }
@@ -185,6 +194,7 @@ pub const BUILTIN_GROUPS: &[(&str, NodeGroup)] = &[
     ("Area2D", NodeGroup::Physics),
     ("StaticBody2D", NodeGroup::Physics),
     ("KinematicBody2D", NodeGroup::Physics),
+    ("CanvasLayer", NodeGroup::Ui),
 ];
 
 /// The class names of [`BUILTIN_GROUPS`], in the same order.
@@ -208,6 +218,7 @@ pub const BUILTIN_CLASSES: &[&str] = &[
     "Area2D",
     "StaticBody2D",
     "KinematicBody2D",
+    "CanvasLayer",
 ];
 
 /// Register the engine's own node classes ([`BUILTIN_CLASSES`]), each
@@ -244,6 +255,7 @@ pub fn register_builtin(classes: &mut ClassDB) {
     add::<crate::Area2D>(classes);
     add::<crate::StaticBody2D>(classes);
     add::<crate::KinematicBody2D>(classes);
+    add::<crate::CanvasLayer>(classes);
 }
 
 /// A `ClassDB` holding the [built-in classes](register_builtin).

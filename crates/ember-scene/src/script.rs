@@ -282,6 +282,19 @@ pub fn register_signal<T: Signal>(
         .insert(name.to_string(), connector(from, args));
 }
 
+/// Every engine signal's name ([`register_signal`]), sorted: what the
+/// API reference lists (U4).
+pub fn engine_signals() -> Vec<String> {
+    let mut names: Vec<String> = registry()
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .keys()
+        .cloned()
+        .collect();
+    names.sort();
+    names
+}
+
 /// `true` if `name` is an engine signal ([`register_signal`]).
 pub fn is_engine_signal(name: &str) -> bool {
     registry()
