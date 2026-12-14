@@ -184,7 +184,9 @@ impl LoadedProject {
     /// `AssetServer`, ready to play: with the `script` feature, its
     /// scripted nodes run (a [`LuaHost`](ember_script::LuaHost) reading
     /// `.luau` files through `assets`, ADR-068); without it they run as
-    /// plain nodes, and a project with scripts says so once.
+    /// plain nodes, and a project with scripts says so once. Scripts'
+    /// `storage` saves under the project's slug
+    /// (`Storage::for_game`, v0.3 U1).
     pub fn playing<R: RenderingServer, A: AudioServer>(
         self,
         rendering: R,
@@ -193,6 +195,7 @@ impl LoadedProject {
     ) -> SceneLoop<R, A> {
         let assets = Arc::new(assets);
         let classes = self.classes.clone();
+        let slug = self.project.slug.clone();
         let scripted = self
             .tree
             .iter()
@@ -200,7 +203,7 @@ impl LoadedProject {
         let game = self
             .scene_loop(rendering, audio)
             .with_assets(assets.clone());
-        attach_scripts(game, scripted, classes, assets)
+        attach_scripts(game, scripted, classes, assets, &slug)
     }
 }
 
@@ -210,10 +213,14 @@ fn attach_scripts<R: RenderingServer, A: AudioServer>(
     _scripted: bool,
     classes: Arc<ClassDB>,
     assets: Arc<AssetServer>,
+    slug: &str,
 ) -> SceneLoop<R, A> {
     ember_ui::register_script_signals();
     match ember_script::LuaHost::with_assets(assets) {
-        Ok(host) => game.with_scripts(Box::new(host.with_classes(classes))),
+        Ok(host) => game.with_scripts(Box::new(
+            host.with_classes(classes)
+                .with_storage(ember_assets::storage::Storage::for_game(slug)),
+        )),
         Err(e) => {
             eprintln!("⚠️  scripts cannot run: {e}");
             game
@@ -227,6 +234,7 @@ fn attach_scripts<R: RenderingServer, A: AudioServer>(
     scripted: bool,
     _classes: Arc<ClassDB>,
     _assets: Arc<AssetServer>,
+    _slug: &str,
 ) -> SceneLoop<R, A> {
     if scripted {
         eprintln!(

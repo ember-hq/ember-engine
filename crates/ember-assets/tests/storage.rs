@@ -197,3 +197,23 @@ fn js_plugin_declares_the_rust_version() {
         );
     }
 }
+
+#[test]
+fn a_game_saves_in_its_own_folder_of_the_user_save_folder() {
+    let store = Storage::for_game("afterglow");
+    assert_eq!(store.namespace(), "afterglow");
+    assert_eq!(store.dir(), storage::saves_dir("afterglow"));
+    assert!(store.dir().ends_with("afterglow"));
+    // `$EMBER_SAVE_HOME/<slug>` when set, else `…/saves/<slug>`.
+    let home = std::env::var_os("EMBER_SAVE_HOME").filter(|v| !v.is_empty());
+    match home {
+        Some(h) => assert_eq!(store.dir(), PathBuf::from(h).join("afterglow")),
+        None => assert!(store.dir().parent().unwrap().ends_with("saves")),
+    }
+    // A slug that is not a key cannot climb out of the folder.
+    assert!(storage::saves_dir("../x").ends_with("invalid"));
+    assert_eq!(
+        storage::saves_dir("../x").parent(),
+        storage::saves_dir("afterglow").parent()
+    );
+}

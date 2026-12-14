@@ -160,6 +160,16 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
   and scene `connections:` to a script method. The `input`, `tree`
   (`spawn`, `change_scene`, `quit`), `audio` and `time` tables, and
   `require` for files under `scripts/`.
+- **Saves from Luau** (v0.3 U1, ADR-080): `storage.get(key, default?)`,
+  `storage.set(key, value)` (`nil` removes), `storage.remove(key)` and
+  `storage.has(key)` keep any value scripts can hold (nested tables,
+  vectors and colours included) as RON, on `ember_assets::storage`:
+  `localStorage` on the web, a file per key natively, in the user's save
+  folder for the game's slug (`Storage::for_game`, `saves_dir`;
+  `$EMBER_SAVE_HOME` moves it). `ember-player` and the editor's Play
+  give scripts the game's store; any other host keeps saves in memory.
+  A bad key or a value that cannot be saved is a script error; a failed
+  write returns `false`.
 - `ember` has a `script` feature (off by default) that runs a project's
   scripts; `ember-player` turns it on, natively and on the web
   (`make setup-wasi` installs the WASI SDK the web build needs).

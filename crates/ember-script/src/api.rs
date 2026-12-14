@@ -13,9 +13,10 @@
 //! | `tree.change_scene(scene)` / `tree.quit()` | at the end of the frame |
 //! | `audio.play(clip, volume?, pitch?)` | play a sound once |
 //! | `time.now()` / `time.delta()` / `time.frame()` | the tree's clock |
+//! | `storage.get(key, default?)` / `set(key, value)` / `remove(key)` / `has(key)` | the game's saves (`storage.rs`) |
 //! | `require("scripts/util")` | another file's result, loaded once; only under `scripts/` |
 //!
-//! Everything but `vec2` and `require` works only inside a node's
+//! Everything but `vec2`, `storage` and `require` works only inside a node's
 //! callbacks.
 
 use crate::ScriptVm;
@@ -46,6 +47,7 @@ pub(crate) fn register(vm: &ScriptVm, shared: &Rc<Shared>) -> crate::Result<()> 
     vm.set_global("tree", tree(lua, shared)?)?;
     vm.set_global("audio", audio(lua, shared)?)?;
     vm.set_global("time", time(lua, shared)?)?;
+    vm.set_global("storage", crate::storage::table(lua, &shared.saves)?)?;
     vm.set_global("require", require(lua, shared)?)?;
     let s = shared.clone();
     vm.set_global(
