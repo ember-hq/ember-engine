@@ -219,6 +219,25 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
   from `ember_script::reference` and the built-in classes; a test fails
   when the VM registers a function without docs or the page is stale
   (`make script-api`).
+- **UI in scenes** (v0.3 U4, ADR-084): `UiRoot` and every control
+  (`Label`, `Button`, `Panel`, `VBox`, `HBox`, `Stretch`,
+  `ScrollContainer`, `Image`, `ProgressBar`, `TextInput`, `TextEdit`)
+  load from `.escene` with their properties (`anchors` by preset or
+  four numbers, `offset`, `text`, `style`, colours left to the theme
+  with `nil`) and are set from Luau like any node (`h.text = …`,
+  `self:connect("Hud/Ui/Start", "clicked", "on_start")`).
+  `ember_ui::register_classes`; the facade and the editor call it after
+  the game's own classes, so a game's `Button` keeps its name. `Image`
+  loads its `texture` by path.
+- **`CanvasLayer`** (U4): its subtree draws on its own layer (world 0,
+  a HUD 1, a background -1) in screen space, so a HUD stays put while
+  the camera moves and zooms.
+- A signal handler run from inside a node's own frame finds the nodes
+  under it by path (it used to get `nil`).
+- The editor lays out a scene's UI on the game's canvas, picks and
+  outlines controls, and lists them under **UI** in Add Node.
+- `API.md` lists the UI classes and the engine signals (`clicked`,
+  `text_changed`, …); its check moved to `crates/ember/tests/script_api.rs`.
 
 ### Editor
 

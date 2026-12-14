@@ -117,9 +117,27 @@ script's own function `name`.
 | `h:is_on_wall() → bool` | A `KinematicBody2D` touched a wall in its last `move_and_slide`. |
 | `h:is_on_ceiling() → bool` | A `KinematicBody2D` touched a ceiling in its last `move_and_slide`. |
 
+## Engine signals
+
+Connect a script function to them by name: `self:connect("Start", "clicked", "on_start")`.
+
+| Signal | Emitted by | The handler gets (after `self`) |
+|---|---|---|
+| `timeout` | Timer | — |
+| `animation_finished` | AnimatedSprite | the clip's name |
+| `tween_finished` | Tween | — |
+| `path_ended` | PathFollow2D | — |
+| `particles_finished` | Particles2D | — |
+| `body_entered` | Area2D | the body |
+| `body_exited` | Area2D | the body |
+| `clicked` | Button | — |
+| `text_changed` | TextInput | the text |
+| `text_submitted` | TextInput | the text (Enter) |
+| `value_changed` | ProgressBar | the value |
+
 ## Built-in node properties
 
-What `h.name` reads and writes on each built-in class, with its kind and default.
+What `h.name` reads and writes on each built-in class, with its kind and default. UI controls (`Label`, `Button`, `Panel`, …) lay out and take input only under a `UiRoot`, placed by `anchors` and `offset`; put the `UiRoot` under a `CanvasLayer` for a HUD the camera does not move. `nil` leaves a colour or size to the theme.
 
 ### AnimatedSprite
 
@@ -161,6 +179,24 @@ What `h.name` reads and writes on each built-in class, with its kind and default
 | `pitch` | number | `1` |
 | `autoplay` | bool | `false` |
 
+### Button
+
+| Property | Kind | Default |
+|---|---|---|
+| `text` | string | `""` |
+| `size` | nil | `nil` |
+| `align` | string | `"center"` |
+| `style` | string | `"normal"` |
+| `disabled` | bool | `false` |
+| `selected` | bool | `false` |
+| `hint` | string | `""` |
+| `tint` | nil | `nil` |
+| `anchors` | string | `"top_left"` |
+| `offset` | vector | `vec2(0, 0)` |
+| `min_size` | vector | `vec2(0, 0)` |
+| `expand` | bool | `false` |
+| `visible` | bool | `true` |
+
 ### Camera2D
 
 | Property | Kind | Default |
@@ -177,6 +213,16 @@ What `h.name` reads and writes on each built-in class, with its kind and default
 | `limit_min` | vector | `vec2(0, 0)` |
 | `limit_max` | vector | `vec2(1024, 1024)` |
 
+### CanvasLayer
+
+| Property | Kind | Default |
+|---|---|---|
+| `layer` | integer | `1` |
+| `offset` | vector | `vec2(0, 0)` |
+| `rotation` | number | `0` |
+| `scale` | vector | `vec2(1, 1)` |
+| `visible` | bool | `true` |
+
 ### CollisionShape2D
 
 | Property | Kind | Default |
@@ -188,6 +234,31 @@ What `h.name` reads and writes on each built-in class, with its kind and default
 | `size` | vector | `vec2(32, 32)` |
 | `radius` | number | `16` |
 | `disabled` | bool | `false` |
+
+### HBox
+
+| Property | Kind | Default |
+|---|---|---|
+| `spacing` | number | `0` |
+| `padding` | string | `"0"` |
+| `anchors` | string | `"top_left"` |
+| `offset` | vector | `vec2(0, 0)` |
+| `min_size` | vector | `vec2(0, 0)` |
+| `expand` | bool | `false` |
+| `visible` | bool | `true` |
+
+### Image
+
+| Property | Kind | Default |
+|---|---|---|
+| `texture` | string | `""` |
+| `mode` | string | `"aspect_fit"` |
+| `tint` | color | `{ r = 1, g = 1, b = 1, a = 1 }` |
+| `anchors` | string | `"top_left"` |
+| `offset` | vector | `vec2(0, 0)` |
+| `min_size` | vector | `vec2(0, 0)` |
+| `expand` | bool | `false` |
+| `visible` | bool | `true` |
 
 ### KinematicBody2D
 
@@ -202,6 +273,20 @@ What `h.name` reads and writes on each built-in class, with its kind and default
 | `up_direction` | vector | `vec2(0, -1)` |
 | `floor_max_angle` | number | `45` |
 | `max_slides` | integer | `4` |
+
+### Label
+
+| Property | Kind | Default |
+|---|---|---|
+| `text` | string | `""` |
+| `size` | nil | `nil` |
+| `color` | nil | `nil` |
+| `align` | string | `"left"` |
+| `anchors` | string | `"top_left"` |
+| `offset` | vector | `vec2(0, 0)` |
+| `min_size` | vector | `vec2(0, 0)` |
+| `expand` | bool | `false` |
+| `visible` | bool | `true` |
 
 ### Label2D
 
@@ -237,6 +322,21 @@ What `h.name` reads and writes on each built-in class, with its kind and default
 | `scale` | vector | `vec2(1, 1)` |
 | `visible` | bool | `true` |
 | `z` | number | `0` |
+
+### Panel
+
+| Property | Kind | Default |
+|---|---|---|
+| `background` | nil | `nil` |
+| `border_width` | number | `1` |
+| `border_color` | nil | `nil` |
+| `padding` | string | `"0"` |
+| `transparent` | bool | `false` |
+| `anchors` | string | `"top_left"` |
+| `offset` | vector | `vec2(0, 0)` |
+| `min_size` | vector | `vec2(0, 0)` |
+| `expand` | bool | `false` |
+| `visible` | bool | `true` |
 
 ### Particles2D
 
@@ -289,6 +389,33 @@ What `h.name` reads and writes on each built-in class, with its kind and default
 | `rotates` | bool | `true` |
 | `looping` | bool | `true` |
 
+### ProgressBar
+
+| Property | Kind | Default |
+|---|---|---|
+| `value` | number | `0` |
+| `min` | number | `0` |
+| `max` | number | `100` |
+| `fill` | nil | `nil` |
+| `background` | nil | `nil` |
+| `direction` | string | `"left_to_right"` |
+| `show_percent` | bool | `false` |
+| `anchors` | string | `"top_left"` |
+| `offset` | vector | `vec2(0, 0)` |
+| `min_size` | vector | `vec2(200, 16)` |
+| `expand` | bool | `false` |
+| `visible` | bool | `true` |
+
+### ScrollContainer
+
+| Property | Kind | Default |
+|---|---|---|
+| `anchors` | string | `"top_left"` |
+| `offset` | vector | `vec2(0, 0)` |
+| `min_size` | vector | `vec2(0, 0)` |
+| `expand` | bool | `false` |
+| `visible` | bool | `true` |
+
 ### Shape2D
 
 | Property | Kind | Default |
@@ -335,6 +462,44 @@ What `h.name` reads and writes on each built-in class, with its kind and default
 | `collision_layer` | integer | `1` |
 | `collision_mask` | integer | `0` |
 
+### Stretch
+
+| Property | Kind | Default |
+|---|---|---|
+| `mode` | string | `"fill"` |
+| `padding` | string | `"0"` |
+| `anchors` | string | `"top_left"` |
+| `offset` | vector | `vec2(0, 0)` |
+| `min_size` | vector | `vec2(0, 0)` |
+| `expand` | bool | `false` |
+| `visible` | bool | `true` |
+
+### TextEdit
+
+| Property | Kind | Default |
+|---|---|---|
+| `text` | string | `""` |
+| `size` | nil | `nil` |
+| `anchors` | string | `"top_left"` |
+| `offset` | vector | `vec2(0, 0)` |
+| `min_size` | vector | `vec2(0, 0)` |
+| `expand` | bool | `false` |
+| `visible` | bool | `true` |
+
+### TextInput
+
+| Property | Kind | Default |
+|---|---|---|
+| `text` | string | `""` |
+| `placeholder` | string | `""` |
+| `max_len` | integer | `0` |
+| `size` | nil | `nil` |
+| `anchors` | string | `"top_left"` |
+| `offset` | vector | `vec2(0, 0)` |
+| `min_size` | vector | `vec2(0, 0)` |
+| `expand` | bool | `false` |
+| `visible` | bool | `true` |
+
 ### TileMap
 
 | Property | Kind | Default |
@@ -371,3 +536,22 @@ What `h.name` reads and writes on each built-in class, with its kind and default
 | `ease` | string | `"Linear"` |
 | `repeat` | string | `"Once"` |
 | `autostart` | bool | `true` |
+
+### UiRoot
+
+| Property | Kind | Default |
+|---|---|---|
+| `theme` | string | `"dark"` |
+| `keyboard` | bool | `true` |
+
+### VBox
+
+| Property | Kind | Default |
+|---|---|---|
+| `spacing` | number | `0` |
+| `padding` | string | `"0"` |
+| `anchors` | string | `"top_left"` |
+| `offset` | vector | `vec2(0, 0)` |
+| `min_size` | vector | `vec2(0, 0)` |
+| `expand` | bool | `false` |
+| `visible` | bool | `true` |

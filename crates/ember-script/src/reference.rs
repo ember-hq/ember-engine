@@ -6,8 +6,10 @@
 //! [`ENTRIES`] is checked against the running VM (`tests/reference.rs`):
 //! a function the engine registers without an entry here, or an entry
 //! for one it does not register, fails the tests. [`markdown`] writes
-//! the page, committed as `crates/ember-script/API.md`; the same tests
-//! fail when that file is stale (`make script-api` writes it again).
+//! the page, committed as `crates/ember-script/API.md`, with every
+//! class the game can use (scene and UI); the `ember` facade's tests
+//! (`tests/script_api.rs`, which see both) fail when that file or
+//! [`SIGNALS`] is stale (`make script-api` writes it again).
 
 use ember_core::{ClassDB, Variant};
 use ember_scene::class_db::ClassDbNodes;
@@ -309,6 +311,24 @@ pub const ENTRIES: &[Entry] = &[
     ),
 ];
 
+/// The engine signals a script connects to by name (`h:connect(source,
+/// "clicked", "on_click")`): name, the class that emits it, and what
+/// the handler gets after `self`. Checked against
+/// `ember_scene::engine_signals` (the `ember` facade's tests).
+pub const SIGNALS: &[(&str, &str, &str)] = &[
+    ("timeout", "Timer", "—"),
+    ("animation_finished", "AnimatedSprite", "the clip's name"),
+    ("tween_finished", "Tween", "—"),
+    ("path_ended", "PathFollow2D", "—"),
+    ("particles_finished", "Particles2D", "—"),
+    ("body_entered", "Area2D", "the body"),
+    ("body_exited", "Area2D", "the body"),
+    ("clicked", "Button", "—"),
+    ("text_changed", "TextInput", "the text"),
+    ("text_submitted", "TextInput", "the text (Enter)"),
+    ("value_changed", "ProgressBar", "the value"),
+];
+
 /// The functions of `scope`, in [`ENTRIES`] order.
 pub fn entries(scope: Scope) -> impl Iterator<Item = &'static Entry> {
     ENTRIES.iter().filter(move |e| e.scope == scope)
@@ -375,7 +395,11 @@ pub fn markdown(classes: &ClassDB) -> String {
     for e in entries(Scope::Node) {
         row(&mut out, e);
     }
-    out.push_str("\n## Built-in node properties\n\nWhat `h.name` reads and writes on each built-in class, with its kind and default.\n");
+    out.push_str("\n## Engine signals\n\nConnect a script function to them by name: `self:connect(\"Start\", \"clicked\", \"on_start\")`.\n\n| Signal | Emitted by | The handler gets (after `self`) |\n|---|---|---|\n");
+    for (name, class, args) in SIGNALS {
+        let _ = writeln!(out, "| `{name}` | {class} | {args} |");
+    }
+    out.push_str("\n## Built-in node properties\n\nWhat `h.name` reads and writes on each built-in class, with its kind and default. UI controls (`Label`, `Button`, `Panel`, …) lay out and take input only under a `UiRoot`, placed by `anchors` and `offset`; put the `UiRoot` under a `CanvasLayer` for a HUD the camera does not move. `nil` leaves a colour or size to the theme.\n");
     let mut names = classes.names();
     names.sort_unstable();
     for class in names {

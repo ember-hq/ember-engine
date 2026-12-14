@@ -26,11 +26,13 @@
 //! ember_ui::control_node!(Badge);
 //! ```
 
+mod classes;
 mod control;
 mod draw;
 mod focus;
 pub mod layout;
 mod measure;
+pub mod props;
 mod registry;
 mod root;
 mod route;
@@ -39,6 +41,7 @@ pub mod text;
 mod theme;
 pub mod widgets;
 
+pub use classes::{UI_CLASSES, register_classes};
 pub use control::{
     ChildLayout, Control, ControlBase, ControlExt, draw_control_after_children, draw_control_node,
 };
@@ -63,7 +66,7 @@ pub const UI_Z: f32 = 100.0;
 /// Paths used by [`control_node!`]; not part of the public API.
 #[doc(hidden)]
 pub mod __private {
-    pub use ember_scene::{DrawContext, Node};
+    pub use ember_scene::{DrawContext, Node, NodeContext};
 }
 
 /// Implement `ember_scene::Node` for a control: UI z-layer, visibility from
@@ -90,6 +93,14 @@ macro_rules! control_node {
             }
             fn draws_with_children(&self) -> bool {
                 true
+            }
+            fn ready(&mut self, ctx: &mut $crate::__private::NodeContext) {
+                $crate::Control::control_ready(self, ctx);
+            }
+            /// Its laid-out rect: what the editor picks and outlines.
+            fn local_bounds(&self) -> Option<::ember_core::math::Rect> {
+                let r = $crate::Control::base(self).rect;
+                (r.w > 0.0 || r.h > 0.0).then_some(r)
             }
         }
     };
