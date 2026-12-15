@@ -85,6 +85,8 @@ pub struct NodeTree {
     freed_scripts: Vec<u64>,
     /// Script errors not taken yet (`take_script_errors`), oldest first.
     script_errors: Vec<String>,
+    /// Script warnings not taken yet (`take_script_warnings`).
+    script_warnings: Vec<String>,
     /// While paused, only nodes whose mode is `Always` process (U3).
     paused: bool,
     /// Multiplies every pass's `dt` (U3).
@@ -424,6 +426,20 @@ impl NodeTree {
     /// script once, as `path:line: message`.
     pub fn take_script_errors(&mut self) -> Vec<String> {
         std::mem::take(&mut self.script_errors)
+    }
+
+    /// Script warnings since the last call, oldest first: mistakes the
+    /// script host found that stop nothing.
+    pub fn take_script_warnings(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.script_warnings)
+    }
+
+    /// Report a mistake in a script that does not stop it: printed, and
+    /// kept for [`take_script_warnings`](Self::take_script_warnings). A
+    /// script host calls it, once per mistake.
+    pub fn script_warning(&mut self, message: String) {
+        eprintln!("⚠️  script warning: {message}");
+        self.script_warnings.push(message);
     }
 
     /// Hot reload (v0.3 U2): ask `host` for the script files changed on
