@@ -165,6 +165,8 @@ fn a_ui_scene_saves_what_it_loaded() {
     }
     // A size left to the theme is written as nil and reads back so.
     assert!(text.contains("\"size\": Nil"), "{text}");
+    // Controls draw at z 100 by default: that is no z to write.
+    assert!(!text.contains("z: 100"), "{text}");
     let mut tree = NodeTree::new();
     let again = PackedScene::from_ron(&text)
         .unwrap()
