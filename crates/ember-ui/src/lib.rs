@@ -66,6 +66,7 @@ pub const UI_Z: f32 = 100.0;
 /// Paths used by [`control_node!`]; not part of the public API.
 #[doc(hidden)]
 pub mod __private {
+    pub use ember_core::math::Rect;
     pub use ember_scene::{DrawContext, Node, NodeContext};
 }
 
@@ -98,7 +99,7 @@ macro_rules! control_node {
                 $crate::Control::control_ready(self, ctx);
             }
             /// Its laid-out rect: what the editor picks and outlines.
-            fn local_bounds(&self) -> Option<::ember_core::math::Rect> {
+            fn local_bounds(&self) -> Option<$crate::__private::Rect> {
                 let r = $crate::Control::base(self).rect;
                 (r.w > 0.0 || r.h > 0.0).then_some(r)
             }

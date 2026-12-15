@@ -135,9 +135,6 @@ pub fn pick(
     // `(not a map, z)`: anything else beats a map, then the higher z.
     let mut best: Option<((bool, f32), NodeId)> = None;
     for row in doc.outline() {
-        let Some(node) = tree.get(row.id) else {
-            continue;
-        };
         let hidden = std::iter::successors(Some(row.id), |&id| tree.parent(id))
             .any(|id| tree.get(id).is_some_and(|n| !n.visible()));
         if hidden {
@@ -150,7 +147,7 @@ pub fn pick(
         if !rect.contains(to_scene.inverse().transform_point2(p)) {
             continue;
         }
-        let rank = (doc.tile_map(row.id).is_none(), node.z());
+        let rank = (doc.tile_map(row.id).is_none(), tree.global_z(row.id));
         let wins = best
             .is_none_or(|((solid, z), _)| (rank.0 && !solid) || (rank.0 == solid && rank.1 >= z));
         if wins {
