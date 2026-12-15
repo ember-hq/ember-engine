@@ -285,3 +285,42 @@ fn tracked_instances_resave_as_instances() {
     assert!(placed.origins[&placed.root].instance.is_some());
     assert_eq!(other.len(), tree.len() - 1, "the player's nodes, no level");
 }
+
+/// An instance entry's keys that its root doesn't have go to the nested
+/// scene's script as exported fields, over the nested scene's own, and
+/// resave as written (ADR-086).
+#[test]
+fn an_instance_entry_overrides_the_nested_script_exports() {
+    let coin = r#"(format: 1, uid: "uid://coin_00001", nodes: [
+        (name: "Coin", class: "Block", script: "scripts/coin.luau",
+         properties: {"worth": Int(1), "shine": Bool(true)}),
+    ])"#;
+    let level = r#"(format: 1, uid: "uid://level_00003", nodes: [
+        (name: "Level", class: "Block"),
+        (name: "Gold", instance: "coin.escene", parent: ".",
+         properties: {"worth": Int(5), "size": Vec2(2.0, 2.0)}),
+        (name: "Plain", instance: "coin.escene", parent: "."),
+    ])"#;
+    let set = SceneSet::new().with("coin.escene", coin).unwrap();
+    let scene = PackedScene::from_ron(level).unwrap();
+    let db = classes();
+    let mut tree = NodeTree::new();
+    let t = scene
+        .instantiate_tracked_with(&db, Some(&set), &mut tree)
+        .unwrap();
+    let gold = tree.find(t.root, "Gold").unwrap();
+    let script = tree.script(gold).unwrap();
+    assert_eq!(script.path, "scripts/coin.luau");
+    assert_eq!(script.overrides.get("worth"), Some(&Variant::Int(5)));
+    assert_eq!(script.overrides.get("shine"), Some(&Variant::Bool(true)));
+    assert!(
+        !script.overrides.contains_key("size"),
+        "a property of the node"
+    );
+    let plain = tree.find(t.root, "Plain").unwrap();
+    let script = tree.script(plain).unwrap();
+    assert_eq!(script.overrides.get("worth"), Some(&Variant::Int(1)));
+
+    let again = scene.resave(&tree, t.root, &db, &t.origins).unwrap();
+    assert_eq!(again, scene, "written back as it was");
+}
