@@ -1015,6 +1015,16 @@ impl PackedScene {
                 *written = Variant::Float(z.into());
             }
             z = 0.0;
+        } else {
+            // The header's `z: 0` means the class's own z (UI controls
+            // draw at 100): write a z only where it differs from that,
+            // and a 0 the header can't say as a property.
+            let default_z = classes.instantiate_node(class).map_or(0.0, |d| d.z());
+            if z == default_z {
+                z = 0.0;
+            } else if z == 0.0 {
+                properties.insert("z".into(), Variant::Float(0.0));
+            }
         }
         w.write_node(NodeRecord {
             name: name.clone(),
