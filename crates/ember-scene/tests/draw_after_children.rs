@@ -105,7 +105,8 @@ fn after_children_restores_the_nodes_z() {
         })
         .collect();
     // root, a, a1, a again (after a1), b, root again (after b).
-    assert_eq!(zs, [0.0, 1.0, 2.0, 1.0, 3.0, 0.0]);
+    // a1 says 2, over a's 1.
+    assert_eq!(zs, [0.0, 1.0, 3.0, 1.0, 3.0, 0.0]);
 }
 
 #[test]
@@ -160,6 +161,38 @@ fn without_brackets_every_node_goes_by_its_z() {
             "a1:after", // z 5
         ]
     );
+}
+
+#[test]
+fn a_childs_z_counts_from_its_parents() {
+    // A sky layer at -9 whose picture says nothing, and a forge at -2
+    // before it in the tree: the picture stays behind the forge.
+    let log = Log::default();
+    let mut tree = NodeTree::with_root(Node2D::new());
+    let root = tree.root().unwrap();
+    let mut add = |name: &str, z: f32, parent| {
+        let mut w = Wrap::new(name, z, &log);
+        w.brackets = false;
+        let id = tree.insert(w);
+        tree.attach(id, parent).unwrap();
+        id
+    };
+    add("forge", -2.0, root);
+    let sky = add("sky", -9.0, root);
+    let picture = add("picture", 0.0, sky);
+    let star = add("star", 1.0, sky);
+    let mut render = MockRenderer::new();
+    render.begin_frame(Rect::new(0.0, 0.0, 100.0, 100.0));
+    tree.draw(&mut DrawContext::new(&mut render));
+    let drawn: Vec<String> = log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|l| l.strip_suffix(":draw").map(str::to_string))
+        .collect();
+    assert_eq!(drawn, ["sky", "picture", "star", "forge"]);
+    assert_eq!(tree.global_z(picture), -9.0);
+    assert_eq!(tree.global_z(star), -8.0);
 }
 
 #[test]
