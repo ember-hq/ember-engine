@@ -30,9 +30,11 @@
 //! if it has one, then a method of `self` (`emit`, `connect`,
 //! `get_node`, `call`, `free`), else the instance's field (exports
 //! included). Writing works the same way; a property only takes a value
-//! of its kind. `self` works only inside the node's own callbacks; other
-//! nodes are reached through node handles (`self:get_node`,
-//! `tree.find`). The engine tables (`input`, `tree`, `audio`, `time`)
+//! of its kind. An export named like a property of its node is therefore
+//! hidden by it: the host warns, once per file and name. `self` works
+//! only inside the node's own callbacks; other nodes are reached through
+//! node handles (`self:get_node`, `tree.find`). The engine tables
+//! (`input`, `tree`, `audio`, `time`)
 //! and `require` are in `api.rs`; `storage` is in `storage.rs`.
 
 use crate::bridge::{from_lua, from_lua_like, to_lua};
@@ -43,7 +45,7 @@ use ember_core::{ClassDB, Variant};
 use ember_scene::{Callback, Node, NodeContext, NodeId, ScriptArg, ScriptHost};
 use mlua::{AnyUserData, Function, Lua, MultiValue, Table, Value};
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -95,6 +97,9 @@ pub(crate) struct Instance {
     loaded: Rc<Loaded>,
     fields: Table,
     this: AnyUserData,
+    /// Its exports were compared with its node's properties
+    /// (`LuaHost::warn_hidden_exports`); a hot reload clears it.
+    checked: bool,
 }
 
 /// What the host and the Lua side share: the running frame, the files,
@@ -118,6 +123,8 @@ pub(crate) struct Shared {
     pub methods: RefCell<Option<Table>>,
     /// Live instances, by id.
     pub instances: RefCell<HashMap<u64, Instance>>,
+    /// The (file, export) pairs already warned about.
+    warned: RefCell<HashSet<(String, String)>>,
     /// Where `print` writes; stdout when `None`.
     pub print: RefCell<Option<PrintSink>>,
     /// Where `storage` saves (memory until `LuaHost::with_storage`).
@@ -258,6 +265,7 @@ impl LuaHost {
             requiring: RefCell::new(Vec::new()),
             methods: RefCell::new(None),
             instances: RefCell::new(HashMap::new()),
+            warned: RefCell::default(),
             print: RefCell::new(None),
             saves: Rc::default(),
         });
@@ -451,6 +459,7 @@ impl LuaHost {
                 }
             }
             i.loaded = new.clone();
+            i.checked = false;
             if let Ok(mut handle) = i.this.borrow_mut::<NodeHandle>()
                 && let Some(own) = handle.own.as_mut()
             {
@@ -488,6 +497,43 @@ impl LuaHost {
         let result = function.call::<MultiValue>(args);
         self.shared.frame.set(previous);
         Ok(result?.into_iter().next().unwrap_or(Value::Nil))
+    }
+
+    /// Warn about `instance`'s exports that have the name of a property
+    /// of `node`: `self.name` reads the property (`NodeHandle`'s
+    /// `__index`), so the export is never seen. Looks once per instance
+    /// and code, and warns once per file and name.
+    fn warn_hidden_exports(&self, instance: u64, node: &dyn Node, ctx: &mut NodeContext) {
+        let loaded = match self.shared.instances.borrow_mut().get_mut(&instance) {
+            Some(i) if !i.checked => {
+                i.checked = true;
+                i.loaded.clone()
+            }
+            _ => return,
+        };
+        let path = loaded.script.path();
+        for key in loaded.exports.keys() {
+            if node.get_property(key).is_none()
+                || !self
+                    .shared
+                    .warned
+                    .borrow_mut()
+                    .insert((path.to_string(), key.clone()))
+            {
+                continue;
+            }
+            let classes = self.shared.classes.borrow();
+            let class = classes.as_ref().and_then(|c| c.class_name_of(node));
+            // A class is only known from the `ClassDB`.
+            let owner = match class {
+                Some(class) => format!("{class}'s own property"),
+                None => format!("a property of its node `{}`", node.name()),
+            };
+            ctx.tree().script_warning(format!(
+                "{path}: export `{key}` is hidden by {owner} `{key}`: \
+                 `self.{key}` is the property; rename the export"
+            ));
+        }
     }
 
     /// `instance`'s function `name`, its `self` and its file's path.
@@ -550,6 +596,7 @@ impl ScriptHost for LuaHost {
                 loaded,
                 fields,
                 this,
+                checked: false,
             },
         );
         Ok(instance)
@@ -562,6 +609,7 @@ impl ScriptHost for LuaHost {
         node: &mut dyn Node,
         ctx: &mut NodeContext,
     ) -> Result<(), String> {
+        self.warn_hidden_exports(instance, node, ctx);
         let Some((Some(function), this, path)) = self.lookup(instance, callback.name()) else {
             return Ok(());
         };

@@ -277,8 +277,10 @@ impl PlaySession {
     }
 
     fn collect_errors(&mut self) {
+        let warnings = self.tree.take_script_warnings();
         let errors = self.tree.take_script_errors();
         if let Ok(mut out) = self.output.lock() {
+            out.extend(warnings.into_iter().map(OutputLine::Warning));
             out.extend(errors.into_iter().map(OutputLine::Error));
         }
     }

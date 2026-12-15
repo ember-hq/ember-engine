@@ -45,6 +45,12 @@ pub trait MainLoop {
     fn take_errors(&mut self) -> Vec<String> {
         Vec::new()
     }
+
+    /// Like [`take_errors`](Self::take_errors), for mistakes that stop
+    /// nothing (a script's export hidden by a property of its node).
+    fn take_warnings(&mut self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// Runs one frame of the fixed-step algorithm. Keeps the physics
