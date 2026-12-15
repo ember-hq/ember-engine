@@ -6,7 +6,7 @@ use ember_assets::{Asset, AssetError, AssetLoadContext, AssetServer, Handle};
 use ember_core::{ClassDB, Variant};
 use serde::{Deserialize, Serialize};
 use std::any::Any;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -101,6 +101,9 @@ pub struct NodeOrigin {
     /// loading. While it still holds that value, the save writes the
     /// file's own text for it (`Int(5)` stays `Int(5)`).
     pub loaded: BTreeMap<String, Variant>,
+    /// The written keys that went to the node's script, as its exports.
+    /// The save writes those from the script, so one taken out stays out.
+    pub script_keys: BTreeSet<String>,
     /// Set on the root of an `instance:` entry (ADR-060): a resave
     /// writes it back as `instance:` plus its overrides.
     pub instance: Option<InstanceOrigin>,
@@ -625,6 +628,7 @@ impl PackedScene {
                     origin.loaded.insert(key.clone(), back);
                 }
                 if !set && scripted && node.get_property(key).is_none() {
+                    origin.script_keys.insert(key.clone());
                     overrides.insert(key.clone(), value.clone());
                 } else if !set {
                     eprintln!(
@@ -987,13 +991,12 @@ impl PackedScene {
                         None => {}
                     }
                 }
-                // Keys the node does not export (unknown or ignored). On a
-                // scripted node they are its script's values, written
-                // from the script below (as edited), so a value taken out
-                // stays out.
+                // Keys the node does not export (unknown or ignored). Those
+                // its script took are written from the script below (as
+                // edited), so a value taken out stays out.
                 let scripted = tree.script(id).is_some();
                 for (k, v) in origin.map(|o| &o.written).into_iter().flatten() {
-                    if scripted && k != "visible" && k != "z" {
+                    if scripted && o.script_keys.contains(k) {
                         continue;
                     }
                     props.entry(k.clone()).or_insert_with(|| v.clone());
@@ -1092,10 +1095,10 @@ impl PackedScene {
                 properties.insert(k.clone(), v.clone());
             }
         }
-        // Keys nobody exports, as written. On a scripted node they are
-        // the script's: one that is gone was taken out, and stays out.
+        // Keys the node does not list, as written. One that went to the
+        // script and is gone was taken out, and stays out.
         for (k, v) in &origin.written {
-            if current.is_some() && k != "visible" && k != "z" {
+            if current.is_some() && origin.script_keys.contains(k) {
                 continue;
             }
             properties.entry(k.clone()).or_insert_with(|| v.clone());
