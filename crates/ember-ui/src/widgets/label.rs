@@ -142,7 +142,7 @@ impl Control for Label {
         }
         let size = self.size.unwrap_or(ui.theme().font_size);
         let color = self.color.unwrap_or(ui.theme().text);
-        let metrics = ui.render().measure_text(&self.text, size);
+        let metrics = ui.render().measure_line(None, &self.text, size);
         let top_left = self
             .align
             .place(self.rect(), Vec2::new(metrics.width, metrics.height));

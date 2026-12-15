@@ -482,3 +482,20 @@ fn a_circle_batch_is_one_call_in_screen_space_and_an_empty_one_none() {
         ]
     );
 }
+
+#[test]
+fn every_line_of_text_has_the_same_height_and_baseline() {
+    let mut r = MockRenderer::new();
+    r.text_ink = true;
+    assert_ne!(
+        r.measure_text("new game", 10.0).offset_y,
+        r.measure_text("help", 10.0).offset_y
+    );
+    let line = r.measure_line(None, "help", 10.0);
+    for text in ["new game", "continue", "...", "Ag"] {
+        let m = r.measure_line(None, text, 10.0);
+        assert_eq!((m.height, m.offset_y), (line.height, line.offset_y));
+        assert_eq!(m.width, r.measure_text(text, 10.0).width);
+    }
+    assert_eq!(r.measure_line(None, "", 10.0), Default::default());
+}

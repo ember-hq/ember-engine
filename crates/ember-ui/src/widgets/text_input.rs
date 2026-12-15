@@ -232,7 +232,7 @@ impl Control for TextInput {
         ui.draw_border(rect, border_width, border);
 
         let inner = self.inner();
-        let full = ui.render().measure_text(shown, size);
+        let full = ui.render().measure_line(None, shown, size);
         // Scroll the text left so the caret stays inside the field.
         let caret_x = if self.text.is_empty() {
             0.0

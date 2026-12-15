@@ -22,7 +22,7 @@ impl<'a> Measure<'a> {
 
     /// Width and height of `text` drawn at `size` with the default font.
     pub fn text(&self, text: &str, size: f32) -> Vec2 {
-        let m = self.render.measure_text(text, size);
+        let m = self.render.measure_line(None, text, size);
         Vec2::new(m.width, m.height)
     }
 }

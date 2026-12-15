@@ -384,7 +384,7 @@ impl Control for Button {
         );
         if !self.hint.is_empty() {
             let hint_size = theme.font_size_small.min(size);
-            let m = ui.render().measure_text(&self.hint, hint_size);
+            let m = ui.render().measure_line(None, &self.hint, hint_size);
             let x = inner.x + inner.w - m.width;
             let y = rect.y + (rect.h - m.height) / 2.0 + m.offset_y;
             let color = if disabled {
@@ -398,7 +398,7 @@ impl Control for Button {
         if self.text.is_empty() {
             return;
         }
-        let metrics = ui.render().measure_text(&self.text, size);
+        let metrics = ui.render().measure_line(None, &self.text, size);
         let top_left = self
             .align
             .place(inner, Vec2::new(metrics.width, metrics.height));

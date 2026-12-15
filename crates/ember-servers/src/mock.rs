@@ -156,6 +156,9 @@ pub struct MockRenderer {
     pub text_width_per_size: f32,
     /// Fixed text height returned by `measure_text`, scaled by `size`.
     pub text_height_per_size: f32,
+    /// `measure_text` gives the ink's height, as a real font does: less
+    /// without tall letters, more with one below the baseline.
+    pub text_ink: bool,
 }
 
 impl MockRenderer {
@@ -544,10 +547,20 @@ impl RenderingServer for MockRenderer {
     }
 
     fn measure_text(&self, text: &str, size: f32) -> TextMetrics {
+        let full = self.text_height_per_size * size;
+        let (mut above, mut below) = (full, 0.0);
+        if self.text_ink {
+            if !text.contains(|c: char| c.is_uppercase() || "bdfhiklt0123456789".contains(c)) {
+                above *= 0.7;
+            }
+            if text.contains(|c: char| "gjpqy".contains(c)) {
+                below = full * 0.25;
+            }
+        }
         TextMetrics {
             width: text.chars().count() as f32 * self.text_width_per_size * size,
-            height: self.text_height_per_size * size,
-            offset_y: self.text_height_per_size * size,
+            height: above + below,
+            offset_y: above,
         }
     }
 
