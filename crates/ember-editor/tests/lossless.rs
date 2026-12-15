@@ -147,7 +147,8 @@ fn every_engine_escene_has_a_round_trip_test() {
 
 /// A game's scenes are its own to round-trip, with its own `ClassDB`:
 /// any game folder holding an `.escene` has a `tests/editor.rs` that
-/// opens and saves each one unchanged.
+/// opens and saves each one unchanged. A project folder has no crate to
+/// hold one: `afterglow_files.rs` opens and saves its files.
 #[test]
 fn every_game_with_scenes_has_an_editor_test() {
     let root = repo().canonicalize().unwrap();
@@ -157,6 +158,9 @@ fn every_game_with_scenes_has_an_editor_test() {
     for game in games.flatten().map(|e| e.path()).filter(|p| p.is_dir()) {
         let mut found = Vec::new();
         scenes_under(&game, &root, &mut found);
+        if game.join("game.eproject").is_file() && !game.join("Cargo.toml").is_file() {
+            continue;
+        }
         if !found.is_empty() {
             assert!(
                 game.join("tests/editor.rs").is_file(),
