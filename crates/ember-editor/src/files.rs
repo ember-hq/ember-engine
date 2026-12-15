@@ -272,20 +272,60 @@ impl ProjectFiles {
     pub fn new_scene(&self, folder: &str, name: &str) -> Result<String, EditorError> {
         let name = with_extension(name, &["escene"], "escene");
         let rel = self.free_target(folder, &name)?;
-        let stem = stem(&name);
-        let root = node_name(stem);
-        let uid = format!(
-            "uid://{}_{:08x}",
-            stem.to_lowercase()
-                .replace(|c: char| !c.is_ascii_alphanumeric(), "_"),
-            fnv(rel.as_bytes())
-        );
+        let root = node_name(stem(&name));
+        let uid = scene_uid(&rel);
         // As the editor saves a scene: no line end after the last `)`.
         let text = format!(
             "(\n    format: 1,\n    uid: \"{uid}\",\n    nodes: [\n        (\n            name: \"{root}\",\n            class: \"Node2D\",\n        ),\n    ],\n)"
         );
         self.write_new(&rel, text.as_bytes())?;
         Ok(rel)
+    }
+
+    /// Copy the file `from` to the new path `to` (same extension). A
+    /// scene copy gets a UID of its own, so the two are not one scene to
+    /// the engine. Returns `to`.
+    pub fn duplicate(&self, from: &str, to: &str) -> Result<String, EditorError> {
+        check_rel(from)?;
+        let to = to.trim().trim_matches('/');
+        check_rel(to)?;
+        let src = self.path(from);
+        if !src.is_file() {
+            return Err(EditorError::Io(format!("{from}: not a file")));
+        }
+        if extension(from) != extension(to) {
+            return Err(EditorError::Io(format!(
+                "keep the .{} extension",
+                extension(from).unwrap_or_default()
+            )));
+        }
+        if self.path(to).exists() {
+            return Err(EditorError::Io(format!("{to} already exists")));
+        }
+        let bytes = std::fs::read(&src).map_err(|e| io(from, e))?;
+        let bytes = match (extension(to).as_deref(), String::from_utf8(bytes)) {
+            (Some("escene"), Ok(text)) => with_uid(&text, &scene_uid(to)).into_bytes(),
+            (_, Ok(text)) => text.into_bytes(),
+            (_, Err(e)) => e.into_bytes(),
+        };
+        self.write_new(to, &bytes)?;
+        Ok(to.to_string())
+    }
+
+    /// A free path for a copy of `rel` beside it: `name_copy.ext`, then
+    /// `name_copy2.ext`…
+    pub fn copy_name(&self, rel: &str) -> String {
+        let (base, ext) = match rel.rsplit_once('.') {
+            Some((b, e)) if !e.contains('/') => (b, format!(".{e}")),
+            _ => (rel, String::new()),
+        };
+        (1..)
+            .map(|n| match n {
+                1 => format!("{base}_copy{ext}"),
+                n => format!("{base}_copy{n}{ext}"),
+            })
+            .find(|p| !self.path(p).exists())
+            .unwrap_or_default()
     }
 
     /// A new script `name` (`.luau` added unless it ends in `.lua`) in
@@ -740,6 +780,31 @@ fn node_name(stem: &str) -> String {
         })
         .collect();
     if name.is_empty() { "Main".into() } else { name }
+}
+
+/// The UID a new scene at `rel` gets: its stem and a hash of the path.
+fn scene_uid(rel: &str) -> String {
+    let name = rel.rsplit('/').next().unwrap_or(rel);
+    format!(
+        "uid://{}_{:08x}",
+        stem(name)
+            .to_lowercase()
+            .replace(|c: char| !c.is_ascii_alphanumeric(), "_"),
+        fnv(rel.as_bytes())
+    )
+}
+
+/// `text` (a scene) with its first `uid: "…"` set to `uid`; unchanged
+/// without one.
+fn with_uid(text: &str, uid: &str) -> String {
+    let Some(at) = text.find("uid: \"") else {
+        return text.to_string();
+    };
+    let start = at + "uid: \"".len();
+    let Some(len) = text[start..].find('"') else {
+        return text.to_string();
+    };
+    format!("{}{uid}{}", &text[..start], &text[start + len..])
 }
 
 fn fnv(bytes: &[u8]) -> u32 {

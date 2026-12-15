@@ -15,13 +15,20 @@ const PREVIEW_MARGIN: f32 = 20.0;
 /// The square a node with a `position` but no `size` covers.
 const MARKER: f32 = 12.0;
 
-/// The camera that fits a scene into the preview (ADR-040). With the
-/// game's `viewport`, the whole resolution is scaled down to fit (never
-/// up) and centred; without, the scene's origin sits near the top-left
-/// at zoom 1.
+/// The camera that fits a scene into the preview (ADR-040). With a
+/// framed rect (Tools › Frame Whole Scene), that rect is fitted and
+/// centred. With the game's `viewport`, the whole resolution is scaled
+/// down to fit (never up) and centred; without, the scene's origin sits
+/// near the top-left at zoom 1.
 pub fn preview_camera(viewport: Option<Vec2>, layout: &EditorLayout) -> Camera2d {
     let area = layout.preview();
     let corner = Vec2::new(area.x, area.y);
+    if let Some(frame) = layout.view {
+        let zoom = preview_zoom(viewport, layout);
+        let centre = Vec2::new(area.x + area.w / 2.0, area.y + area.h / 2.0);
+        let middle = Vec2::new(frame.x + frame.w / 2.0, frame.y + frame.h / 2.0);
+        return Camera2d::placing_origin_at(centre - middle * zoom, zoom);
+    }
     let Some(size) = viewport.filter(|s| s.x > 0.0 && s.y > 0.0) else {
         return Camera2d::placing_origin_at(corner + Vec2::splat(PREVIEW_MARGIN), 1.0);
     };
@@ -30,15 +37,49 @@ pub fn preview_camera(viewport: Option<Vec2>, layout: &EditorLayout) -> Camera2d
     Camera2d::placing_origin_at(origin, zoom)
 }
 
-/// The preview's scale: the game's resolution fitted into the preview
-/// (never enlarged), or 1 without one.
+/// The preview's scale: a framed rect fitted into the preview (never
+/// above 4), the game's resolution fitted (never enlarged), or 1
+/// without either.
 pub fn preview_zoom(viewport: Option<Vec2>, layout: &EditorLayout) -> f32 {
+    let area = layout.preview();
+    let room = Vec2::new(area.w, area.h) - Vec2::splat(2.0 * PREVIEW_MARGIN);
+    if let Some(frame) = layout.view {
+        return (room.x / frame.w).min(room.y / frame.h).clamp(0.0, 4.0);
+    }
     let Some(size) = viewport.filter(|s| s.x > 0.0 && s.y > 0.0) else {
         return 1.0;
     };
-    let area = layout.preview();
-    let room = Vec2::new(area.w, area.h) - Vec2::splat(2.0 * PREVIEW_MARGIN);
     (room.x / size.x).min(room.y / size.y).clamp(0.0, 1.0)
+}
+
+/// What the whole scene covers, in scene space: every node's box (see
+/// [`node_box`]) and the game's screen from the origin. `None` for an
+/// empty scene without a screen.
+pub fn scene_bounds(doc: &Document, viewport: Option<Vec2>) -> Option<Rect> {
+    let mut min = Vec2::splat(f32::INFINITY);
+    let mut max = Vec2::splat(f32::NEG_INFINITY);
+    if let Some(v) = viewport.filter(|s| s.x > 0.0 && s.y > 0.0) {
+        min = Vec2::ZERO;
+        max = v;
+    }
+    for row in doc.outline() {
+        let Some((to_scene, r)) = node_box(doc, row.id) else {
+            continue;
+        };
+        for corner in [
+            Vec2::new(r.x, r.y),
+            Vec2::new(r.x + r.w, r.y),
+            Vec2::new(r.x, r.y + r.h),
+            Vec2::new(r.x + r.w, r.y + r.h),
+        ] {
+            let p = to_scene.transform_point2(corner);
+            if p.is_finite() {
+                min = min.min(p);
+                max = max.max(p);
+            }
+        }
+    }
+    (min.x < max.x && min.y < max.y).then(|| Rect::new(min.x, min.y, max.x - min.x, max.y - min.y))
 }
 
 /// The area a node covers, and the transform from that rect's space to
@@ -79,7 +120,10 @@ pub fn node_rect(doc: &Document, id: NodeId) -> Option<Rect> {
 }
 
 /// The topmost visible node whose rect holds `screen` (a window point):
-/// highest `z`, then latest in draw (outline) order.
+/// highest `z`, then latest in draw (outline) order. A `TileMap` covers
+/// its whole level, so it is picked only when no other node is under
+/// the point: a click on a mote in front of the ground picks the mote,
+/// whatever the map's `z`.
 pub fn pick(
     doc: &Document,
     viewport: Option<Vec2>,
@@ -88,7 +132,8 @@ pub fn pick(
 ) -> Option<NodeId> {
     let p = preview_camera(viewport, layout).screen_to_world(screen);
     let tree = doc.tree();
-    let mut best: Option<(f32, NodeId)> = None;
+    // `(not a map, z)`: anything else beats a map, then the higher z.
+    let mut best: Option<((bool, f32), NodeId)> = None;
     for row in doc.outline() {
         let Some(node) = tree.get(row.id) else {
             continue;
@@ -105,8 +150,11 @@ pub fn pick(
         if !rect.contains(to_scene.inverse().transform_point2(p)) {
             continue;
         }
-        if best.is_none_or(|(z, _)| node.z() >= z) {
-            best = Some((node.z(), row.id));
+        let rank = (doc.tile_map(row.id).is_none(), node.z());
+        let wins = best
+            .is_none_or(|((solid, z), _)| (rank.0 && !solid) || (rank.0 == solid && rank.1 >= z));
+        if wins {
+            best = Some((rank, row.id));
         }
     }
     // A click inside an instance selects its root (ADR-060).
@@ -224,15 +272,29 @@ pub fn draw_play(
             bottom_right.y - top_left.y,
         );
         r.push_clip_rect(canvas);
-        play.draw(ctx);
+        draw_in_canvas(ctx, viewport, layout, |ctx| play.draw(ctx));
         ctx.render().pop_clip_rect();
     } else {
-        play.draw(ctx);
+        draw_in_canvas(ctx, viewport, layout, |ctx| play.draw(ctx));
     }
     let r = ctx.render();
     r.set_camera(camera);
     r.draw_rect_outline(area, 2.0, PLAY_FRAME);
     r.pop_clip_rect();
+}
+
+/// Run `draw` with the game's canvas as the viewport, so a `Camera2D`
+/// centres on the game's screen, not the editor's window.
+fn draw_in_canvas(
+    ctx: &mut DrawContext,
+    viewport: Option<Vec2>,
+    layout: &EditorLayout,
+    draw: impl FnOnce(&mut DrawContext),
+) {
+    let canvas = super::game_canvas(viewport, layout);
+    let mut rendering = ember_servers::Canvas::new(ctx.render(), canvas);
+    let mut inner = DrawContext::new(&mut rendering);
+    draw(&mut inner);
 }
 
 /// The frame around the preview while playing.
