@@ -39,6 +39,13 @@
             outline: none;
             touch-action: none;
         }
+        #loading {
+            position: fixed;
+            inset: auto 0 3rem 0;
+            text-align: center;
+            opacity: 0.7;
+            pointer-events: none;
+        }
         #error {
             display: none;
             padding: 2rem;
@@ -49,6 +56,7 @@
 </head>
 <body>
     <canvas id="glcanvas" tabindex="1"></canvas>
+    <div id="loading" role="status">Loading…</div>
     <div id="error">
         <h2>Sorry, this browser cannot run this game.</h2>
         <p>It needs WebGL. Try a recent version of Chrome, Firefox or Safari.</p>
@@ -61,6 +69,7 @@
     <script>
         if (typeof load !== 'function') {
             document.getElementById('glcanvas').style.display = 'none';
+            document.getElementById('loading').remove();
             document.getElementById('error').style.display = 'block';
         } else {
             // macroquad binds keys to the canvas, so it must hold focus for
@@ -93,6 +102,25 @@
             });
             canvas.addEventListener('contextmenu', (event) => event.preventDefault());
             document.addEventListener('gesturestart', (event) => event.preventDefault());
+            // The player asks for the game's files one by one, once its wasm
+            // is compiled. Fetching them all now, side by side, puts them in
+            // the browser's cache by then. The count shown is the player's.
+            fetch('project.files').then((r) => r.text()).then((text) => {
+                const files = text.split('\n').filter(Boolean);
+                files.forEach((file) => fetch(file).catch(() => {}));
+                const loading = document.getElementById('loading');
+                let done = 0;
+                new PerformanceObserver((list) => {
+                    done += list.getEntries()
+                        .filter((e) => e.initiatorType === 'xmlhttprequest').length;
+                    loading.textContent = `Loading… ${Math.min(100, Math.round(100 * done / files.length))}%`;
+                    if (done >= files.length) loading.remove();
+                }).observe({ type: 'resource', buffered: true });
+            }).catch(() => {});
+            fetch('game.eproject').then((r) => r.text()).then((text) => {
+                const name = text.match(/^\s*name:\s*"([^"]+)"/m);
+                if (name) document.title = name[1];
+            }).catch(() => {});
             load("ember-player.wasm");
         }
     </script>

@@ -21,6 +21,9 @@ the starter kit.
   error instead of a stack overflow; a scene that spawns itself in
   `ready`, or scene changes that never end, are script errors instead of
   a panic. `LuaHost::with_time_limit` stops a loop that never ends.
+- **The web player shows that it is loading**, and downloads the game's
+  files side by side while its wasm compiles: Afterglow opened in 3 s
+  instead of 10 on a local server. The page takes the game's name.
 - **`storage.set` refuses a table with both a list and names.** It kept
   the list and dropped the names.
 - **A dropped `LuaHost` frees its VM.** It leaked, with every script and
