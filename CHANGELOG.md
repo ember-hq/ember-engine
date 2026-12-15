@@ -8,6 +8,12 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
 
 ### Engine
 
+- **A game with a camera shows right in the editor.** The edit view
+  drew a scene with a `Camera2D` through the game's camera, and Play
+  centred it on the editor's window instead of the game's 320 × 180:
+  both came out shifted. The edit view now shows the scene as it lies;
+  Play runs and draws through `ember_servers::Canvas`, which reports the
+  game's canvas as the viewport (a `UiRoot` lays out in it too).
 - **An instance sets its nested script's exports** (ADR-086). An
   `instance:` entry's keys that its root doesn't have go to the script
   the nested scene gave that root, over the nested scene's own values,
