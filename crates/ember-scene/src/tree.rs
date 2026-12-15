@@ -964,7 +964,7 @@ impl NodeTree {
         // z), each drawn in its own space (v0.3 U3).
         let mut items = Vec::new();
         for id in self.pass_tops() {
-            self.collect_draws(id, Affine2::IDENTITY, (0, false), &mut items);
+            self.collect_draws(id, Affine2::IDENTITY, 0.0, (0, false), &mut items);
         }
         // Canvas layers first (the world is 0, U4), then z.
         items.sort_by(|a, b| a.layer.cmp(&b.layer).then(a.z.total_cmp(&b.z)));
@@ -1005,7 +1005,7 @@ impl NodeTree {
                     ctx.render().set_z(item.z);
                     node.draw_after_children(ctx);
                 }
-                DrawKind::Subtree => self.draw_subtree(item.id, ctx),
+                DrawKind::Subtree => self.draw_subtree(item.id, item.z, ctx),
             }
         }
         if pushed.is_some() {
@@ -1018,6 +1018,27 @@ impl NodeTree {
             ctx.render().set_camera(screen);
             ctx.clear_cameras();
         }
+    }
+
+    /// The `z` the tree draws `id` at: its own plus its ancestors', from
+    /// the top or from its canvas layer down. What is drawn inside a
+    /// node that brackets its subtree (a UI control) is at that node's.
+    pub fn global_z(&self, id: NodeId) -> f32 {
+        let mut z = 0.0;
+        let mut cur = Some(id);
+        while let Some(n) = cur {
+            if let Some(node) = self.get(n) {
+                if node.draws_with_children() {
+                    z = 0.0;
+                }
+                z += node.z();
+                if node.canvas_layer().is_some() {
+                    break;
+                }
+            }
+            cur = self.parent(n);
+        }
+        z
     }
 
     /// The map from `id`'s local space to the tree's (world) space: the
@@ -1383,6 +1404,7 @@ impl NodeTree {
         &self,
         id: NodeId,
         space: Affine2,
+        base_z: f32,
         canvas: (i32, bool),
         out: &mut Vec<DrawItem>,
     ) {
@@ -1392,11 +1414,11 @@ impl NodeTree {
         }
         // A canvas layer starts over: its own layer, screen space, none
         // of its ancestors' transforms.
-        let (space, (layer, screen)) = match node.canvas_layer() {
-            Some(l) => (Affine2::IDENTITY, (l, true)),
-            None => (space, canvas),
+        let (space, base_z, (layer, screen)) = match node.canvas_layer() {
+            Some(l) => (Affine2::IDENTITY, 0.0, (l, true)),
+            None => (space, base_z, canvas),
         };
-        let z = node.z();
+        let z = base_z + node.z();
         if node.draws_with_children() {
             out.push(DrawItem {
                 z,
@@ -1421,7 +1443,7 @@ impl NodeTree {
             kind: DrawKind::Node,
         });
         for child in self.children(id) {
-            self.collect_draws(*child, own, (layer, screen), out);
+            self.collect_draws(*child, own, z, (layer, screen), out);
         }
         out.push(DrawItem {
             z,
@@ -1433,7 +1455,7 @@ impl NodeTree {
         });
     }
 
-    fn draw_subtree(&self, id: NodeId, ctx: &mut DrawContext) {
+    fn draw_subtree(&self, id: NodeId, z: f32, ctx: &mut DrawContext) {
         let Some(node) = self.get(id) else { return };
         if !node.visible() {
             return;
@@ -1447,14 +1469,15 @@ impl NodeTree {
             }
             _ => false,
         };
-        ctx.render().set_z(node.z());
+        ctx.render().set_z(z);
         node.draw(ctx);
         let children = self.children(id);
         for child in children {
-            self.draw_subtree(*child, ctx);
+            let child_z = self.get(*child).map_or(0.0, |c| c.z());
+            self.draw_subtree(*child, z + child_z, ctx);
         }
         if !children.is_empty() {
-            ctx.render().set_z(node.z());
+            ctx.render().set_z(z);
         }
         node.draw_after_children(ctx);
         if pushed {

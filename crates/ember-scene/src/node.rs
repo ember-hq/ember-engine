@@ -95,9 +95,11 @@ pub trait NodeName {
 pub trait Node: Object + NodeName {
     /// Draw layer (v0.3 U3): the tree draws every visible node in
     /// order of `z`, lowest first, whatever its place in the tree; nodes
-    /// of one `z` keep tree order (parents before children). Absolute,
-    /// not added to the parent's. Also forwarded to
-    /// `RenderingServer::set_z` before `draw`.
+    /// of one `z` keep tree order (parents before children). It counts
+    /// from the parent's: the children of a node at -9 draw at -9 unless
+    /// they say otherwise ([`NodeTree::global_z`](crate::NodeTree::global_z)
+    /// is the sum). A canvas layer starts again at 0. The sum is also
+    /// forwarded to `RenderingServer::set_z` before `draw`.
     fn z(&self) -> f32 {
         0.0
     }
