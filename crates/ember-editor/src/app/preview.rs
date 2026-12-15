@@ -224,15 +224,29 @@ pub fn draw_play(
             bottom_right.y - top_left.y,
         );
         r.push_clip_rect(canvas);
-        play.draw(ctx);
+        draw_in_canvas(ctx, viewport, layout, |ctx| play.draw(ctx));
         ctx.render().pop_clip_rect();
     } else {
-        play.draw(ctx);
+        draw_in_canvas(ctx, viewport, layout, |ctx| play.draw(ctx));
     }
     let r = ctx.render();
     r.set_camera(camera);
     r.draw_rect_outline(area, 2.0, PLAY_FRAME);
     r.pop_clip_rect();
+}
+
+/// Run `draw` with the game's canvas as the viewport, so a `Camera2D`
+/// centres on the game's screen, not the editor's window.
+fn draw_in_canvas(
+    ctx: &mut DrawContext,
+    viewport: Option<Vec2>,
+    layout: &EditorLayout,
+    draw: impl FnOnce(&mut DrawContext),
+) {
+    let canvas = super::game_canvas(viewport, layout);
+    let mut rendering = ember_servers::Canvas::new(ctx.render(), canvas);
+    let mut inner = DrawContext::new(&mut rendering);
+    draw(&mut inner);
 }
 
 /// The frame around the preview while playing.

@@ -402,6 +402,9 @@ impl Document {
             scripts: None,
         };
         self.tree.flush(&mut servers);
+        // A `Camera2D` gives the tree its view when readied: the game's
+        // screen, not the edit view, which shows the scene as it lies.
+        self.tree.set_view(None);
         self.resolve_tile_sets();
     }
 

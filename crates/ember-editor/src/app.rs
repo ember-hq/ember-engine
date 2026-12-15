@@ -699,6 +699,8 @@ impl EditorApp {
             .map(|s| (s.path.clone(), s.text.clone()))
             .collect();
         let main = if current { None } else { self.main_scene() };
+        let canvas = game_canvas(self.viewport, &self.layout);
+        let rendering = &mut ember_servers::Canvas::new(rendering, canvas);
         let started = match &main {
             Some(rel) => {
                 let (dir, _) = self.project.clone().expect("a main scene has a project");
@@ -937,7 +939,14 @@ impl EditorApp {
             return;
         };
         play.set_input(canvas_input(input, self.viewport, &self.layout));
-        let step = play.frame(dt, rendering, self.doc.classes());
+        // The game lays out and centres its camera on its own canvas,
+        // not the editor's window.
+        let canvas = game_canvas(self.viewport, &self.layout);
+        let step = play.frame(
+            dt,
+            &mut ember_servers::Canvas::new(rendering, canvas),
+            self.doc.classes(),
+        );
         let scene = play.watch(dt, rendering);
         let lines = play.take_output();
         if lines.iter().any(|l| matches!(l, OutputLine::Error(_))) {
@@ -4473,6 +4482,16 @@ impl Node for EditorApp {
             preview::draw_cell_outline(ctx, self.viewport, &self.layout, transform, rect);
         }
     }
+}
+
+/// The canvas a game sees in the editor: its viewport, or the preview
+/// area's size when it has none.
+pub(crate) fn game_canvas(viewport: Option<Vec2>, layout: &EditorLayout) -> Rect {
+    let size = viewport.unwrap_or_else(|| {
+        let area = layout.preview();
+        Vec2::new(area.w, area.h)
+    });
+    Rect::new(0.0, 0.0, size.x, size.y)
 }
 
 /// Close the menu bar's open dropdown.
