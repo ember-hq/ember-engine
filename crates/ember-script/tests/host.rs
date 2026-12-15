@@ -409,6 +409,30 @@ fn each_hidden_export_of_each_script_warns() {
 }
 
 #[test]
+fn an_export_hidden_by_a_node_method_warns_once() {
+    const SCRIPT: &str = r#"
+export = { free = 3, emit = 1, speed = 2 }
+function process(self) assert(type(self.free) == "function") end
+"#;
+    let mut g = Game::new(paths(2, "scripts/a.luau"), &[]);
+    g.host = LuaHost::from_sources([("scripts/a.luau", SCRIPT)])
+        .unwrap()
+        .with_classes(std::sync::Arc::new(builtin_classes()));
+    g.frames(2);
+    let warnings = g.tree.take_script_warnings();
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    assert_eq!(
+        warnings[1],
+        "scripts/a.luau: export `free` is hidden by every node's method `free`: \
+         `self.free` is the method; rename the export"
+    );
+    assert!(
+        g.tree.take_script_errors().is_empty(),
+        "the method still wins"
+    );
+}
+
+#[test]
 fn an_export_with_a_name_of_its_own_does_not_warn() {
     // `width` is no property of a `Shape2D`.
     let (tree, _) = one(ScriptRef::new("scripts/a.luau"));
