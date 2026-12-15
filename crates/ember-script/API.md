@@ -103,6 +103,11 @@ arguments) reads and writes the node's **properties** by name
 node, its script's fields. On `self` only, `self:name(…)` also calls the
 script's own function `name`.
 
+A property wins over a field, so an export named like a property of the
+script's node is hidden: with `export = { width = 36 }` on a `Path2D`,
+`self.width` is the path's own `width`. The engine warns about it once;
+rename the export (`deck_width`).
+
 | Method | |
 |---|---|
 | `h:get_node(path) → node?` | A node by path from `h` (`"Gun"`, `"../Hud/Score"`), or `nil`. |

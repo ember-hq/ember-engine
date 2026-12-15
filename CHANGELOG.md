@@ -8,6 +8,12 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
 
 ### Engine
 
+- **A script's export hidden by its node's property is reported.**
+  `export = { width = 36 }` on a `Path2D` reads the path's own `width`,
+  and nothing said so. It is now a warning in the Output panel and the
+  console, once per script and name, that says to rename the export. The
+  property still wins. (`NodeTree::take_script_warnings`,
+  `MainLoop::take_warnings`.)
 - **A game with a camera shows right in the editor.** The edit view
   drew a scene with a `Camera2D` through the game's camera, and Play
   centred it on the editor's window instead of the game's 320 × 180:

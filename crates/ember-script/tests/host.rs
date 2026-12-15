@@ -6,7 +6,8 @@
 use ember_core::{Color, Variant};
 use ember_input::Input;
 use ember_scene::{
-    Node2D, NodeId, NodeTree, PackedScene, ScriptHost, ScriptRef, Servers, Shape2D, builtin_classes,
+    Node2D, NodeId, NodeTree, PackedScene, Path2D, ScriptHost, ScriptRef, Servers, Shape2D,
+    builtin_classes,
 };
 use ember_script::LuaHost;
 use ember_servers::{LinearPhysics, MockAudio, MockRenderer};
@@ -342,4 +343,94 @@ fn a_thousand_scripted_nodes_fit_the_frame_budget() {
     eprintln!("{ms:.3} ms per frame of 1,000 scripted nodes");
     assert!(tree.take_script_errors().is_empty());
     assert!(ms < 4.0, "{ms:.3} ms per frame of 1,000 scripted nodes");
+}
+
+/// A tree of `n` `Path2D`s under the root, all with `path` as script.
+fn paths(n: usize, path: &str) -> NodeTree {
+    let mut tree = NodeTree::with_root(Node2D::default());
+    let root = tree.root().unwrap();
+    for _ in 0..n {
+        let id = tree.insert(Path2D::default());
+        tree.attach(id, root).unwrap();
+        tree.set_script(id, ScriptRef::new(path));
+    }
+    tree
+}
+
+#[test]
+fn an_export_hidden_by_a_property_warns_once() {
+    const DECK: &str = r#"
+export = { width = 36, speed = 40 }
+function process(self) self.seen = self.width; assert(self.seen == 2) end
+"#;
+    let mut g = Game::new(
+        paths(3, "scripts/deck.luau"),
+        &[("scripts/deck.luau", DECK)],
+    );
+    g.host = LuaHost::from_sources([("scripts/deck.luau", DECK)])
+        .unwrap()
+        .with_classes(std::sync::Arc::new(builtin_classes()));
+    g.frames(3);
+    assert_eq!(
+        g.tree.take_script_warnings(),
+        [
+            "scripts/deck.luau: export `width` is hidden by Path2D's own property `width`: \
+          `self.width` is the property; rename the export"
+        ],
+        "once for three nodes and three frames"
+    );
+    assert!(
+        g.tree.take_script_errors().is_empty(),
+        "the script runs on, and the property still wins"
+    );
+    g.frames(1);
+    assert!(g.tree.take_script_warnings().is_empty());
+}
+
+#[test]
+fn each_hidden_export_of_each_script_warns() {
+    let mut tree = paths(1, "scripts/a.luau");
+    let root = tree.root().unwrap();
+    let id = tree.insert(Path2D::default());
+    tree.attach(id, root).unwrap();
+    tree.set_script(id, ScriptRef::new("scripts/b.luau"));
+    // No callbacks, and no classes given to the host.
+    let mut g = Game::new(
+        tree,
+        &[
+            ("scripts/a.luau", "export = { width = 1, closed = true }"),
+            ("scripts/b.luau", "export = { width = 1 }"),
+        ],
+    );
+    g.frames(1);
+    let warnings = g.tree.take_script_warnings();
+    assert_eq!(warnings.len(), 3, "{warnings:?}");
+    assert!(warnings[0].contains("a property of its node"));
+}
+
+#[test]
+fn an_export_with_a_name_of_its_own_does_not_warn() {
+    // `width` is no property of a `Shape2D`.
+    let (tree, _) = one(ScriptRef::new("scripts/a.luau"));
+    let source = "export = { width = 36, deck_width = 3 }\nfunction ready(self) end";
+    let mut g = Game::new(tree, &[("scripts/a.luau", source)]);
+    g.frames(2);
+    assert!(g.tree.take_script_warnings().is_empty());
+    assert!(g.tree.take_script_errors().is_empty());
+}
+
+#[test]
+fn a_hot_reload_that_hides_an_export_warns() {
+    let text = std::rc::Rc::new(std::cell::RefCell::new(
+        "export = { deck_width = 36 }".to_string(),
+    ));
+    let mut g = Game::new(paths(1, "scripts/deck.luau"), &[]);
+    let source = text.clone();
+    g.host = LuaHost::new(move |_| Some(source.borrow().clone())).unwrap();
+    g.frames(1);
+    assert!(g.tree.take_script_warnings().is_empty());
+    *text.borrow_mut() = "export = { width = 36 }".to_string();
+    g.tree.reload_scripts(&g.host);
+    g.frames(2);
+    assert_eq!(g.tree.take_script_warnings().len(), 1);
 }
