@@ -114,6 +114,7 @@ fn menus() -> Vec<(&'static str, Vec<Entry>)> {
                 Item("Rotate", key("E"), C::Mode(Mode::Rotate)),
                 Item("Scale", key("R"), C::Mode(Mode::Scale)),
                 Item("Show Grid", key("G"), C::ToggleGrid),
+                Item("Frame Whole Scene", key("F"), C::ToggleFrame),
                 Separator,
                 Item("Select", key("Esc"), C::Tool(Tool::Select)),
                 Item("Paint", key("B"), C::Tool(Tool::Paint)),

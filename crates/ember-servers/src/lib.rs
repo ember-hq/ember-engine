@@ -13,6 +13,7 @@
 
 pub mod audio;
 pub mod camera;
+pub mod canvas;
 pub mod clip;
 pub mod error;
 pub mod mock;
@@ -23,6 +24,7 @@ pub mod types;
 
 pub use audio::AudioServer;
 pub use camera::Camera2d;
+pub use canvas::Canvas;
 pub use clip::ClipStack;
 pub use error::ServerError;
 pub use mock::{MockAudio, MockRenderer, RecordedAudioCall, RecordedCall};

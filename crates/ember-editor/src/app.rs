@@ -62,7 +62,7 @@ pub use menu::{Menu, MenuBar, MenuState};
 pub use outline::{DockTab, Outline};
 pub use output::{OUTPUT_H, OutputPanel, output_rect};
 pub use palette::{PALETTE_H, Palette, Tool, palette_rect};
-pub use preview::{node_box, node_rect, pick, preview_camera, preview_zoom};
+pub use preview::{node_box, node_rect, pick, preview_camera, preview_zoom, scene_bounds};
 pub use project_tab::{FileOp, ProjectTab, Prompt};
 pub use script_view::ScriptPanel;
 pub use settings_panel::{Listen, SettingsPage, SettingsPanel};
@@ -237,6 +237,9 @@ pub enum EditorCommand {
     Duplicate,
     Mode(gizmo::Mode),
     ToggleGrid,
+    /// Tools › Frame Whole Scene: the edit view shows every node, or
+    /// the game's screen again.
+    ToggleFrame,
     /// The inspector's E4 requests on the selection: reset an instance
     /// override; open the picker; set a file property; attach (`Some`)
     /// or detach a script; make a new script and attach it; open the
@@ -699,6 +702,8 @@ impl EditorApp {
             .map(|s| (s.path.clone(), s.text.clone()))
             .collect();
         let main = if current { None } else { self.main_scene() };
+        let canvas = game_canvas(self.viewport, &self.layout);
+        let rendering = &mut ember_servers::Canvas::new(rendering, canvas);
         let started = match &main {
             Some(rel) => {
                 let (dir, _) = self.project.clone().expect("a main scene has a project");
@@ -937,7 +942,14 @@ impl EditorApp {
             return;
         };
         play.set_input(canvas_input(input, self.viewport, &self.layout));
-        let step = play.frame(dt, rendering, self.doc.classes());
+        // The game lays out and centres its camera on its own canvas,
+        // not the editor's window.
+        let canvas = game_canvas(self.viewport, &self.layout);
+        let step = play.frame(
+            dt,
+            &mut ember_servers::Canvas::new(rendering, canvas),
+            self.doc.classes(),
+        );
         let scene = play.watch(dt, rendering);
         let lines = play.take_output();
         if lines.iter().any(|l| matches!(l, OutputLine::Error(_))) {
@@ -2640,6 +2652,24 @@ impl EditorApp {
         );
     }
 
+    /// F: frame the whole scene in the edit view, or go back to the
+    /// game's screen. A level larger than the screen is edited this way.
+    pub fn toggle_frame(&mut self) {
+        let view = match self.layout.view {
+            Some(_) => None,
+            None => scene_bounds(&self.doc, self.viewport),
+        };
+        self.layout = self.layout.with_view(view);
+        let zoom = (preview_zoom(self.viewport, &self.layout) * 100.0).round();
+        self.status = match self.layout.view {
+            Some(r) => format!(
+                "Whole scene framed: {} × {} at {zoom}% (F: the screen again)",
+                r.w, r.h
+            ),
+            None => "The game's screen framed (F: the whole scene)".into(),
+        };
+    }
+
     /// Move the selection by `by` scene pixels: one undo step.
     pub fn nudge(&mut self, by: Vec2) {
         let edits: Vec<_> = self
@@ -2842,6 +2872,7 @@ impl EditorApp {
         };
         self.doc = doc;
         self.ready_doc(ctx.render());
+        self.layout = self.layout.with_view(None);
         self.selected = None;
         self.placing = None;
         self.pending_open = None;
@@ -3063,6 +3094,7 @@ impl EditorApp {
                 | EditorCommand::Connect { .. }
                 | EditorCommand::Disconnect(_) => self.node_extra(command, ctx),
                 EditorCommand::ToggleGrid => self.toggle_grid(),
+                EditorCommand::ToggleFrame => self.toggle_frame(),
                 EditorCommand::Rename(name) => self.rename_selected(&name),
                 EditorCommand::Shift(shift) => self.shift_selected(shift),
                 EditorCommand::ToggleClasses => {
@@ -3414,8 +3446,9 @@ impl EditorApp {
         });
         let (map, tool, tile) = (self.palette_map(), self.tool, self.tile);
         let terrain = self.terrain_on();
+        let width = palette_rect(&self.layout).w;
         with_panel::<Palette>(ctx, p.palette, |pal, ctx| {
-            pal.show(ctx, doc, map, tool, tile, terrain)
+            pal.show(ctx, doc, map, tool, tile, terrain, width)
         });
         let tabs = script_view::Tabs {
             files: self
@@ -3603,7 +3636,9 @@ impl EditorApp {
         if size.x <= 0.0 || size.y <= 0.0 || size == self.layout.window {
             return;
         }
-        self.layout = EditorLayout::new(size).with_palette(self.layout.palette);
+        self.layout = EditorLayout::new(size)
+            .with_palette(self.layout.palette)
+            .with_view(self.layout.view);
         if let Some(mut o) = node_mut::<Outline>(tree, panels.outline).cloned() {
             o.place(tree, &self.layout);
             if let Some(slot) = node_mut::<Outline>(tree, panels.outline) {
@@ -3784,6 +3819,16 @@ impl EditorApp {
                     self.status = format!("Created {rel}");
                 }
                 Err(e) => self.status = format!("Cannot create the scene: {e}"),
+            },
+            FileOp::Duplicate { from, to } => match files.duplicate(&from, &to) {
+                Ok(rel) => {
+                    select(self, ctx, &rel);
+                    self.show_file(&rel, &files, ctx);
+                    self.files_stale = true;
+                    self.refresh_scenes();
+                    self.status = format!("Copied {from} to {rel}");
+                }
+                Err(e) => self.status = format!("Cannot copy {from}: {e}"),
             },
             FileOp::NewScript { folder, name } => match files.new_script(&folder, &name) {
                 Ok(rel) => {
@@ -4344,6 +4389,9 @@ impl Node for EditorApp {
             if pressed(Key::G) {
                 self.toggle_grid();
             }
+            if pressed(Key::F) {
+                self.toggle_frame();
+            }
             let step = if shift { self.grid } else { 1.0 };
             for (key, dir) in [
                 (Key::Left, Vec2::NEG_X),
@@ -4473,6 +4521,16 @@ impl Node for EditorApp {
             preview::draw_cell_outline(ctx, self.viewport, &self.layout, transform, rect);
         }
     }
+}
+
+/// The canvas a game sees in the editor: its viewport, or the preview
+/// area's size when it has none.
+pub(crate) fn game_canvas(viewport: Option<Vec2>, layout: &EditorLayout) -> Rect {
+    let size = viewport.unwrap_or_else(|| {
+        let area = layout.preview();
+        Vec2::new(area.w, area.h)
+    });
+    Rect::new(0.0, 0.0, size.x, size.y)
 }
 
 /// Close the menu bar's open dropdown.

@@ -326,6 +326,23 @@ pub struct OpenedProject {
 /// Open the project folder `dir` in an `EditorApp`: its main scene,
 /// with the game's canvas size and action map (ADR-067).
 pub fn open_project(dir: &Path, classes: Arc<ClassDB>) -> Result<OpenedProject, EditorError> {
+    open_project_on(dir, None, classes)
+}
+
+/// The project folder `scene` is in: the nearest folder above it that
+/// holds a `game.eproject`.
+pub fn project_of_scene(scene: &Path) -> Option<PathBuf> {
+    let scene = scene.canonicalize().ok()?;
+    scene.ancestors().skip(1).find_map(project_dir)
+}
+
+/// [`open_project`], showing `scene` instead of the main scene
+/// (`None`: the main scene).
+pub fn open_project_on(
+    dir: &Path,
+    scene: Option<&Path>,
+    classes: Arc<ClassDB>,
+) -> Result<OpenedProject, EditorError> {
     let dir = project_dir(dir).ok_or_else(|| {
         EditorError::Io(format!(
             "{}: no {PROJECT_FILE} in this folder",
@@ -343,7 +360,7 @@ pub fn open_project(dir: &Path, classes: Arc<ClassDB>) -> Result<OpenedProject, 
         ),
         None => None,
     };
-    let scene = dir.join(&project.main_scene);
+    let scene = scene.map_or_else(|| dir.join(&project.main_scene), Path::to_path_buf);
     // In a project, `instance:` paths are relative to the project folder,
     // as the player reads them (ADR-067, ADR-072).
     let assets = AssetServer::new(&dir).map_err(|e| EditorError::Io(e.to_string()))?;
