@@ -2,12 +2,12 @@
 
 A 2D game engine in Rust, with a node/scene model, signals, swappable servers and a scene editor. It grew out of 17 games written first without it; all 17 now run on the engine, and an 18th, **Moon Gate**, is the first game designed for it.
 
-- **Version**: `v0.2.1` tagged (see [CHANGELOG.md](CHANGELOG.md)); v0.3 planned
+- **Version**: `0.3.0` (see [CHANGELOG.md](CHANGELOG.md))
 - **Language**: Rust, edition 2024, resolver 3
 - **Backend**: macroquad 0.4 (window, rendering, audio), isolated in two backend crates
 - **Math**: glam 0.27 · **Data**: serde + RON (`.escene` scenes, `.ron` content) · **Native config**: dotenvy (`.env`)
 - **Targets**: native (macOS, Linux, Windows) + `wasm32-unknown-unknown`
-- **Quality gate**: `make pre-push` — rustfmt, clippy with `-D warnings`, the architecture gates, the docs guard, all tests, and the vault link check
+- **Quality gate**: `make ci` — rustfmt, clippy with `-D warnings`, the architecture gates and all tests
 
 ## Architecture
 
@@ -23,41 +23,22 @@ Engine crates sit in layers; each may only depend on the layers below it (checke
 | L3 Scene | `ember-scene` | `NodeTree`, signals, groups, `PackedScene` / `.escene`, `TileMap`, scene change, `SceneLoop` |
 | L3 Scene | `ember-ui` | UI nodes: buttons, labels, containers, `ScrollContainer` |
 | L3 Scene | `ember-assets` | `AssetServer`: textures, fonts, clips, hot reload |
-| L4 Main | `ember-editor` | Scene editor: outline, typed inspector, preview, undo/redo, lossless save |
+| L3 Scene | `ember-script` | Luau scripts on nodes: sandboxed, natively and on the web |
+| L4 Main | `ember-editor` | The editor: projects, scenes, scripts, sprites, tiles, Play, export |
+| L4 Main | `ember-player` | Plays any project folder, natively and in the browser |
 | L4 Main | `ember` | Facade: `ember::prelude::*`, `run()` |
 
 A game's `main.rs` is one call; the game itself is a tree of nodes:
 
 ```rust
 fn main() {
-    pong::scene::run();
+    my_game::scene::run();
 }
 ```
 
 ## Games
 
-| Game | What it exercises | Platform |
-|---|---|---|
-| **Pong** | AABB collisions, simple AI, score via signals, scene in `pong.escene`, opens in the editor | Native |
-| **Breakout** | RON levels, substepping, angular bounce | Native |
-| **Snake** | Grid logic, fixed-step timer, level progression | Native |
-| **Asteroids** | Rotation, inertia, wrap-around, seeded RNG, high score | Native |
-| **Bullet Hell** | Data-driven waves, emitters, graze multiplier, screen shake, hitstop | Native |
-| **Minesweeper** | `Grid<T>`, mouse input, UI buttons, flood fill, chord, best times | Native |
-| **Simon** | Audio, circle buttons, sequence timers, best score | Native |
-| **Memory** | Grid clicking, two-step selection, best time | Native |
-| **FreeCell** | Drag-and-drop state machine, super-moves, undo/redo | Native |
-| **Air Hockey** | PvP / PvAI, goalkeeper AI, sound bank, countdown | Native |
-| **Zhuo Ji** | 108 tiles, 4-player turns, shanten, claim window, CJK tiles | Native |
-| **ember-wars** | Catapult, auto-combat, 28-node upgrade tree, units as nodes | Native |
-| **Jade Garden** | Match-3, cascades, tweens, CJK subset, parallax, music | Native + web |
-| **Accretion** | Incremental production chain, prestige, high DPI | Native + web |
-| **Taiji** | Time-dilation Pong, letterboxed virtual resolution | Native (prototype) |
-| **Pagoda** | One-button stacker, procedural ink-wash art, mobile web shell | Native + web |
-| **Bore Inc** | Incremental mining, pixel-perfect textures | Abandoned (kept as a reference) |
-| **Moon Gate** | Sliding grid puzzle, 25 levels made in the editor, instanced pieces, persistent progress, art and sound made in code — the v0.2 showcase | Native + web (touch) |
-| **Scaling Law** | Narrative incremental (run an AI lab, 7 endings), RON story, tweens, `Storage` saves, headless balance bot | Native + web |
-| **Afterglow** | Incremental platformer, a project folder with **no Rust**: Luau scripts on built-in nodes, played by `ember-player`; afterglows replay your best run (AG1 slice; v0.3's proof game) | Native + web |
+The games live in their own repositories and depend on this one by `git`. Two are public, in the [starter kit](https://github.com/ember-hq/ember-starter-kit): **Moon Gate** (a puzzle game in Rust, its levels made in the editor) and **Afterglow** (a platformer with no Rust: Luau scripts on built-in nodes, played by `ember-player`).
 
 ## Engine bricks
 
@@ -73,13 +54,12 @@ The shared game bricks live in the layer that owns them (ADR-065; `ember-stdlib`
 
 ```bash
 make setup                  # toolchain components + git hooks
-make run GAME=pong          # or: cargo run -p pong
-make run-release GAME=pagoda
+make start                  # the editor: New Game…, Open Game…
+make player PROJECT=<dir>   # play a project folder
 make example                # engine demo: crates/ember/examples/hello_scene.rs
 make ui-demo                # UI demo
-make edit GAME=pong         # open a game's scene in the editor
-make web GAME=pagoda        # browser build (jade-garden, accretion, pagoda, bore-inc, scaling-law, moon-gate, house-edge)
-make web-serve GAME=pagoda
+make player-web PROJECT=<dir>    # build it for the browser (needs make setup-wasi once)
+make player-serve PROJECT=<dir>
 ```
 
 Tests and checks:
@@ -87,10 +67,10 @@ Tests and checks:
 ```bash
 make test                   # whole workspace
 make test-engine            # the 11 engine crates
-make test-game GAME=ember-wars FILTER=catapult
+make test-crate CRATE=ember-scene
 make check                  # clippy, warnings as errors
 make gates                  # layer and macroquad architecture checks
-make pre-push               # everything, before each push
+make ci                     # everything CI runs, before each push
 ```
 
 Run `make help` for the full list. Web builds go through the shared `scripts/build-web.sh <crate>` (each game's `tools/build-web.sh` wraps it).
