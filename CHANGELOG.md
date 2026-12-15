@@ -241,10 +241,11 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
   `paint_terrain` and `retile`.
 - **Draw order follows `z`** (v0.3 U3, ADR-082): the tree draws every
   visible node in order of its `z`, lowest first, whatever its place in
-  the tree (equal `z` keeps tree order), each in its own space. `z` is
-  absolute. Nodes whose `draw` and `draw_after_children` bracket their
-  subtree (UI controls, `UiRoot`: `Node::draws_with_children`) stay
-  whole at their `z`.
+  the tree (equal `z` keeps tree order), each in its own space. `z`
+  counts from the parent's (`NodeTree::global_z` is the sum), so a
+  layer's pictures stay on their layer. Nodes whose `draw` and
+  `draw_after_children` bracket their subtree (UI controls, `UiRoot`:
+  `Node::draws_with_children`) stay whole at their `z`.
 - **Pause and time scale** (v0.3 U3): `NodeTree::set_paused`,
   `set_time_scale` and a per-node `ProcessMode` (`Inherit`, `Pausable`,
   `Always`, inherited down the tree). While paused only `Always` nodes
