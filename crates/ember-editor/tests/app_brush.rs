@@ -512,3 +512,46 @@ fn choosing_a_tile_goes_back_to_painting_single_tiles() {
     press(&mut e, Key::I);
     assert!(!app(&e).terrain_on());
 }
+
+#[test]
+fn a_big_set_wraps_in_the_strip_and_every_tile_can_be_clicked() {
+    // 40 tiles: far more than one row of the strip holds.
+    let tiles: String = ('A'..='Z')
+        .chain('a'..='n')
+        .map(|c| format!("(symbol: '{c}', name: \"tile_{c}\", color: (0.5, 0.5, 0.5, 1.0)),"))
+        .collect();
+    let set = format!("(tiles: [{tiles}])");
+    let mut e = editor_with(document_with(BOARD, &set));
+    select_board(&mut e);
+    let p = palette(&e);
+    assert_eq!(p.tiles.len(), 40);
+    let strip = palette_rect(&app(&e).layout);
+    let button = |e: &Editor, id| {
+        let b = e
+            .tree
+            .get(id)
+            .unwrap()
+            .as_any()
+            .downcast_ref::<Button>()
+            .unwrap();
+        (b.text.clone(), b.rect())
+    };
+    let (text, _) = button(&e, p.tiles[0].0);
+    assert_eq!(text, "A", "a big set shows symbols only");
+    let mut rows = std::collections::BTreeSet::new();
+    for &(id, _) in &p.tiles {
+        let (_, r) = button(&e, id);
+        assert!(
+            r.x >= strip.x && r.x + r.w <= strip.x + strip.w,
+            "{r:?} in {strip:?}"
+        );
+        rows.insert(r.y as i32);
+    }
+    assert!(rows.len() > 1, "wrapped into rows");
+    // The last tile is in the strip's first rows: clicking it picks it.
+    let last = p.tiles[39].0;
+    let (_, r) = button(&e, last);
+    assert!(r.y + r.h <= strip.y + strip.h, "{r:?} shows in {strip:?}");
+    click_button(&mut e, last);
+    assert_eq!(app(&e).tile, Some('n'));
+}

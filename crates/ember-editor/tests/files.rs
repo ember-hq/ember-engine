@@ -195,6 +195,50 @@ fn new_files_have_a_body_and_refuse_bad_names() {
 }
 
 #[test]
+fn a_duplicated_scene_is_a_scene_of_its_own() {
+    let (files, root) = game();
+    let from = "scenes/level.escene";
+    let copy = files.copy_name(from);
+    assert_eq!(copy, "scenes/level_copy.escene");
+    assert_eq!(
+        files.duplicate(from, "scenes/level2.escene").unwrap(),
+        "scenes/level2.escene"
+    );
+    let (a, b) = (read(&root, from), read(&root, "scenes/level2.escene"));
+    let uid = |t: &str| {
+        t.lines()
+            .find(|l| l.contains("uid:"))
+            .unwrap()
+            .trim()
+            .to_string()
+    };
+    assert_ne!(uid(&a), uid(&b), "its own UID");
+    assert!(uid(&b).contains("uid://level2_"), "{}", uid(&b));
+    assert_eq!(
+        a.replace(&uid(&a), ""),
+        b.replace(&uid(&b), ""),
+        "the rest as it was"
+    );
+    // It parses as a scene.
+    ember_scene::PackedScene::from_ron(&b).unwrap();
+
+    // Any other file is copied as it is.
+    files
+        .duplicate("scripts/level.luau", "scripts/other.luau")
+        .unwrap();
+    assert_eq!(read(&root, "scripts/other.luau"), "-- level\n");
+    assert!(
+        files.duplicate(from, "scenes/level2.escene").is_err(),
+        "exists"
+    );
+    assert!(
+        files.duplicate(from, "scenes/level3.luau").is_err(),
+        "extension"
+    );
+    assert!(files.duplicate("scenes", "scenes2").is_err(), "a folder");
+}
+
+#[test]
 fn renaming_a_file_rewrites_quoted_paths_and_keeps_its_uid() {
     let (files, root) = game();
     let uid = registry(&root)
