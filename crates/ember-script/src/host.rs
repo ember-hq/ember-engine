@@ -30,9 +30,9 @@
 //! if it has one, then a method of `self` (`emit`, `connect`,
 //! `get_node`, `call`, `free`), else the instance's field (exports
 //! included). Writing works the same way; a property only takes a value
-//! of its kind. An export named like a property of its node is therefore
-//! hidden by it: the host warns, once per file and name. `self` works
-//! only inside the node's own callbacks; other nodes are reached through
+//! of its kind. An export named like a property of its node, or like a
+//! method, is therefore hidden by it: the host warns, once per file and
+//! name. `self` works only inside the node's own callbacks; other nodes are reached through
 //! node handles (`self:get_node`, `tree.find`). The engine tables
 //! (`input`, `tree`, `audio`, `time`)
 //! and `require` are in `api.rs`; `storage` is in `storage.rs`.
@@ -500,8 +500,8 @@ impl LuaHost {
     }
 
     /// Warn about `instance`'s exports that have the name of a property
-    /// of `node`: `self.name` reads the property (`NodeHandle`'s
-    /// `__index`), so the export is never seen. Looks once per instance
+    /// of `node` or of a node method: `self.name` reads that first
+    /// (`NodeHandle`'s `__index`), so the export is never seen. Looks once per instance
     /// and code, and warns once per file and name.
     fn warn_hidden_exports(&self, instance: u64, node: &dyn Node, ctx: &mut NodeContext) {
         let loaded = match self.shared.instances.borrow_mut().get_mut(&instance) {
@@ -513,27 +513,39 @@ impl LuaHost {
         };
         let path = loaded.script.path();
         for key in loaded.exports.keys() {
-            if node.get_property(key).is_none()
-                || !self
-                    .shared
-                    .warned
-                    .borrow_mut()
-                    .insert((path.to_string(), key.clone()))
-            {
+            // In the order `self.key` looks.
+            let kind = if node.get_property(key).is_some() {
+                "property"
+            } else if self.is_method(key) {
+                "method"
+            } else {
+                continue;
+            };
+            let warned = (path.to_string(), key.clone());
+            if !self.shared.warned.borrow_mut().insert(warned) {
                 continue;
             }
             let classes = self.shared.classes.borrow();
             let class = classes.as_ref().and_then(|c| c.class_name_of(node));
-            // A class is only known from the `ClassDB`.
             let owner = match class {
+                _ if kind == "method" => "every node's method".to_string(),
                 Some(class) => format!("{class}'s own property"),
+                // A class is only known from the `ClassDB`.
                 None => format!("a property of its node `{}`", node.name()),
             };
             ctx.tree().script_warning(format!(
                 "{path}: export `{key}` is hidden by {owner} `{key}`: \
-                 `self.{key}` is the property; rename the export"
+                 `self.{key}` is the {kind}; rename the export"
             ));
         }
+    }
+
+    /// Every node handle has the method `name` (`emit`, `free`, …).
+    fn is_method(&self, name: &str) -> bool {
+        let methods = self.shared.methods.borrow();
+        methods
+            .as_ref()
+            .is_some_and(|m| matches!(m.raw_get::<Value>(name), Ok(v) if !v.is_nil()))
     }
 
     /// `instance`'s function `name`, its `self` and its file's path.
