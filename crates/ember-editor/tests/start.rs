@@ -678,3 +678,27 @@ fn long_paths_are_shortened_from_the_front() {
     );
     assert_eq!(short_path(Path::new("/tmp/x"), 24), "/tmp/x");
 }
+
+#[test]
+fn a_scene_path_inside_a_game_opens_with_its_game() {
+    use ember_editor::project::{open_project_on, project_of_scene};
+    let dir = temp_dir("scene-path");
+    let path = game(&dir, "Scene Path", "platformer").create().unwrap();
+    let nested = path.join("scenes/levels");
+    std::fs::create_dir_all(&nested).unwrap();
+    let level = nested.join("one.escene");
+    std::fs::copy(path.join("scenes/main.escene"), &level).unwrap();
+
+    let found = project_of_scene(&level).expect("the game above the scene");
+    assert_eq!(found, path.canonicalize().unwrap());
+    let level = level.canonicalize().unwrap();
+    let opened = open_project_on(&found, Some(&level), Arc::new(classes())).unwrap();
+    assert_eq!(opened.app.doc.path(), Some(level.as_path()));
+    // Nested scenes are named from the game folder, not the scene's.
+    assert_eq!(opened.app.scene_root, Some(found));
+
+    // A scene outside any game opens on its own, as before.
+    let alone = dir.join("alone.escene");
+    std::fs::copy(&level, &alone).unwrap();
+    assert_eq!(project_of_scene(&alone), None);
+}

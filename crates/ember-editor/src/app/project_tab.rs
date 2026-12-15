@@ -9,7 +9,7 @@
 //! ─────────────────────────
 //! scenes/main.escene · 1 KB    details (+ the image, for a .png)
 //! Open  Place  ▶ Play          for the selection
-//! Rename  Delete  Reveal
+//! Rename  Copy  Delete  Reveal
 //! Filter: Nearest | Vol − Vol + Loop: off   → OGG   (F3)
 //! + Scene  + Script  + Folder  Import
 //! [ prompt: a name, a path, or "Delete …?" ]
@@ -59,6 +59,11 @@ pub enum FileOp {
         folder: String,
         name: String,
     },
+    /// Copy a file to the full new path `to` (a scene gets its own UID).
+    Duplicate {
+        from: String,
+        to: String,
+    },
     /// Rename or move: `to` is the full new path.
     Rename {
         from: String,
@@ -90,6 +95,8 @@ pub enum Prompt {
     NewFolder(String),
     /// The new path of this file or folder.
     Rename(String),
+    /// The path of a copy of this file.
+    Duplicate(String),
     /// Confirm moving this to the trash.
     Delete(String),
     /// A path on disk to copy into this folder.
@@ -119,6 +126,7 @@ pub struct ProjectTab {
     pub place: NodeId,
     pub play: NodeId,
     pub rename: NodeId,
+    pub duplicate: NodeId,
     pub delete: NodeId,
     pub reveal: NodeId,
     /// The selection's import settings (F3): the filter of an image;
@@ -213,6 +221,7 @@ impl ProjectTab {
         let play = add(tree, row, small("▶ Play").expanding());
         let row = add(tree, column, HBox::new().with_spacing(2.0));
         let rename = add(tree, row, small("Rename").expanding());
+        let duplicate = add(tree, row, small("Copy").expanding());
         let delete = add(tree, row, small("Delete").expanding());
         let reveal = add(tree, row, small("Reveal").expanding());
         let row = add(tree, column, HBox::new().with_spacing(2.0));
@@ -280,6 +289,7 @@ impl ProjectTab {
             place: place_button,
             play,
             rename,
+            duplicate,
             delete,
             reveal,
             filter,
@@ -496,6 +506,7 @@ impl ProjectTab {
             (self.place, kind == Some(FileKind::Scene)),
             (self.play, kind == Some(FileKind::Sound)),
             (self.rename, any),
+            (self.duplicate, any && kind != Some(FileKind::Folder)),
             (self.delete, any),
             (self.reveal, self.root.is_some()),
             (self.filter, image.is_some()),
@@ -561,20 +572,25 @@ impl ProjectTab {
         let (question, field, ok) = match &prompt {
             Prompt::NewScene(f) => (
                 format!("New scene in {}", folder_name(f)),
-                "new_scene",
+                "new_scene".to_string(),
                 "Create",
             ),
             Prompt::NewScript(f) => (
                 format!("New script in {}", folder_name(f)),
-                "new_script",
+                "new_script".to_string(),
                 "Create",
             ),
             Prompt::NewFolder(f) => (
                 format!("New folder in {}", folder_name(f)),
-                "new_folder",
+                "new_folder".to_string(),
                 "Create",
             ),
-            Prompt::Rename(rel) => (format!("Rename or move {rel} to"), rel.as_str(), "Rename"),
+            Prompt::Rename(rel) => (format!("Rename or move {rel} to"), rel.clone(), "Rename"),
+            Prompt::Duplicate(rel) => (
+                format!("Copy {rel} to"),
+                self.files().map(|f| f.copy_name(rel)).unwrap_or_default(),
+                "Copy",
+            ),
             Prompt::Delete(rel) => {
                 let users = self.files().map(|f| f.references(rel)).unwrap_or_default();
                 let text = match users.len() {
@@ -582,11 +598,11 @@ impl ProjectTab {
                     1 => format!("Move {rel} to the trash? {} uses it.", users[0]),
                     n => format!("Move {rel} to the trash? {n} files use it."),
                 };
-                (text, "", "Delete")
+                (text, String::new(), "Delete")
             }
             Prompt::Import(f) => (
                 format!("Copy a file or folder into {}", folder_name(f)),
-                "",
+                String::new(),
                 "Import",
             ),
         };
@@ -638,6 +654,10 @@ impl ProjectTab {
                 name: named(&text)?,
             },
             Prompt::Rename(from) => FileOp::Rename {
+                from,
+                to: named(&text)?,
+            },
+            Prompt::Duplicate(from) => FileOp::Duplicate {
                 from,
                 to: named(&text)?,
             },
@@ -748,6 +768,10 @@ impl ProjectTab {
             }
             b if b == self.rename => {
                 self.ask(tree, ui_root, Prompt::Rename(selected?));
+                None
+            }
+            b if b == self.duplicate => {
+                self.ask(tree, ui_root, Prompt::Duplicate(selected?));
                 None
             }
             b if b == self.delete => {

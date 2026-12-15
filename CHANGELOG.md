@@ -8,6 +8,34 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
 
 ### Engine
 
+- **A game with a camera shows right in the editor.** The edit view
+  drew a scene with a `Camera2D` through the game's camera, and Play
+  centred it on the editor's window instead of the game's 320 × 180:
+  both came out shifted. The edit view now shows the scene as it lies;
+  Play runs and draws through `ember_servers::Canvas`, which reports the
+  game's canvas as the viewport (a `UiRoot` lays out in it too).
+- **Tools › Frame Whole Scene (F).** The edit view showed only the
+  game's first screen, so a level wider than 320 × 180 could not be
+  seen or painted past it. F frames every node (and the screen) in the
+  preview; F again goes back. Clicks, the brush and the gizmo follow.
+- **Project › Copy.** Copies the selected file to a path you type
+  (`name_copy.ext` offered); a scene copy gets a UID of its own. A new
+  level can start from an old one.
+- **A click picks what is in front of a tile map.** A map covers its
+  whole level, so one with a higher `z` took every click; a map is now
+  picked only when nothing else is under the pointer.
+- **An instance saves the script values you give it.** The editor's save
+  wrote back only what the file had said, so a value set on a placed or
+  copied instance was lost, and an edit to one already there was undone.
+  Duplicate and paste also keep an instance's script values and groups,
+  and count on from its name (`Door10` gives `Door11`).
+- **`ember-editor <scene.escene>` opens the scene's game.** A scene inside
+  a game folder could not load its nested scenes: their paths are named
+  from the game folder. It now opens that project on that scene.
+- **The tile palette wraps.** Its tiles ran in one row past the
+  preview, under the inspector, and a set's later tiles could not be
+  reached. They now wrap into rows (scrolling past three); a set of more
+  than 12 tiles shows its symbols only.
 - **`Image` shows part of a texture, and UI saves keep their z**
   (ADR-087). `Image` has `region_position` / `region_size`, as
   `Sprite` does: one icon of a sheet, measured at the region's size.

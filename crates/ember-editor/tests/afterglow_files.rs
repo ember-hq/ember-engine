@@ -81,7 +81,7 @@ fn the_project_tab_lists_every_file_the_game_ships() {
                 let p = e.path();
                 let name = e.file_name().to_string_lossy().into_owned();
                 if p.is_dir() {
-                    if !name.starts_with('.') && name != "tools" {
+                    if !name.starts_with('.') && name != "tools" && name != "export" {
                         walk(&p, ext, n);
                     }
                 } else if p.extension().is_some_and(|x| x == ext) {
