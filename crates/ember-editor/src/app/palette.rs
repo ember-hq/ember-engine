@@ -108,7 +108,14 @@ impl Palette {
                 .with_border(1.0, Some(SEPARATOR))
                 .with_padding(Margins::new(8.0, 6.0, 8.0, 6.0)),
         );
-        let column = add(tree, panel, VBox::new().with_spacing(4.0));
+        // The column fills the strip, so the tile rows get its width.
+        let column = add(
+            tree,
+            panel,
+            VBox::new()
+                .with_spacing(4.0)
+                .with_anchors(Anchors::FULL_RECT),
+        );
         let bar = add(tree, column, HBox::new().with_spacing(2.0));
         add(
             tree,

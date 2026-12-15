@@ -359,7 +359,8 @@ pub struct Document {
     gesture: Vec<(NodeId, &'static str, Variant)>,
 }
 
-/// A copied node (E3): an instance by its path and root values, or any
+/// A copied node (E3): an instance by its path and what its root holds
+/// (values, script with its exports, groups), or any
 /// other subtree as a scene of its own.
 #[derive(Debug, Clone)]
 pub enum Clip {
@@ -367,6 +368,8 @@ pub enum Clip {
         path: String,
         name: String,
         values: Vec<(&'static str, Variant)>,
+        script: Option<ScriptRef>,
+        groups: Vec<String>,
     },
     Tree(PackedScene),
 }
@@ -810,6 +813,23 @@ impl Document {
         name
     }
 
+    /// A name for a copy of `name` under `parent`: its own when free,
+    /// else the next free number after it (`Door10` gives `Door11`).
+    fn copy_name(&self, parent: NodeId, name: &str) -> String {
+        let taken = |n: &str| self.sibling_named(parent, n, NodeId::default());
+        if !taken(name) {
+            return name.to_string();
+        }
+        let base = name.trim_end_matches(|c: char| c.is_ascii_digit());
+        let Ok(number) = name[base.len()..].parse::<u32>() else {
+            return self.free_name(parent, name);
+        };
+        (u64::from(number) + 1..)
+            .map(|n| format!("{base}{n}"))
+            .find(|n| !taken(n))
+            .unwrap_or_else(|| name.to_string())
+    }
+
     /// Place an instance of the scene at `path` (relative to the
     /// `AssetServer`'s root, e.g. `"pieces/lantern.escene"`) as the last
     /// child of `parent`, named after the nested root (`Lantern`,
@@ -904,9 +924,15 @@ impl Document {
             Some(v) => {
                 after.overrides.insert(key.to_string(), v);
             }
-            None => {
-                after.overrides.remove(key);
-            }
+            // An instance root goes back to the nested scene's value.
+            None => match self.nested_export(id, &before.path, key) {
+                Some(v) => {
+                    after.overrides.insert(key.to_string(), v);
+                }
+                None => {
+                    after.overrides.remove(key);
+                }
+            },
         }
         if after == before {
             return Ok(());
@@ -916,6 +942,15 @@ impl Document {
             before: Some(before),
             after: Some(after),
         })
+    }
+
+    /// The value the nested scene gives `key` of its root's script, if
+    /// `id` is an instance root that still runs that script.
+    fn nested_export(&self, id: NodeId, script: &str, key: &str) -> Option<Variant> {
+        let base = self.origins.get(&id)?.instance.as_ref()?;
+        (base.script.as_deref() == Some(script))
+            .then(|| base.script_values.get(key).cloned())
+            .flatten()
     }
 
     /// Put `id` in `group` (`add`) or take it out. One undo step;
@@ -1117,6 +1152,8 @@ impl Document {
                     path: path.to_string(),
                     name: node.name().to_string(),
                     values,
+                    script: self.tree.script(id).cloned().map(fresh_script),
+                    groups: self.tree.groups_of(id).to_vec(),
                 });
             } else {
                 let scene = self.base.resave_with(
@@ -1162,10 +1199,7 @@ impl Document {
                 .tree
                 .get(id)
                 .map_or_else(|| "Node".to_string(), |n| n.name().to_string());
-            let base = base
-                .trim_end_matches(|c: char| c.is_ascii_digit())
-                .to_string();
-            let name = self.free_name(parent, if base.is_empty() { "Node" } else { &base });
+            let name = self.copy_name(parent, &base);
             if let Some(node) = self.tree.get_mut(id) {
                 node.set_name(name);
                 if offset != Vec2::ZERO
@@ -1207,7 +1241,13 @@ impl Document {
     /// for an instance.
     fn build_clip(&mut self, clip: &Clip) -> Result<(NodeId, Option<String>), EditorError> {
         match clip {
-            Clip::Instance { path, name, values } => {
+            Clip::Instance {
+                path,
+                name,
+                values,
+                script,
+                groups,
+            } => {
                 let assets = self.assets.as_ref().ok_or(EditorError::NoAssets)?;
                 let t =
                     self.base
@@ -1217,6 +1257,12 @@ impl Document {
                     for (k, v) in values {
                         node.set_property(k, v);
                     }
+                }
+                if let Some(script) = script {
+                    self.tree.set_script(t.root, script.clone());
+                }
+                for group in groups {
+                    self.tree.add_to_group(t.root, group);
                 }
                 self.origins.extend(t.origins);
                 Ok((t.root, Some(path.clone())))

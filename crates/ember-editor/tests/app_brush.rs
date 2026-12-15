@@ -14,7 +14,7 @@ use ember_core::{ClassDB, MainLoop};
 use ember_editor::Document;
 use ember_editor::app::{
     EditorApp, EditorLayout, Outline, Palette, ScriptPanel, Tool, build_tree, palette_rect, panel,
-    preview_camera,
+    pick, preview_camera,
 };
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{ClassDbNodes, NodeId, SceneLoop, TileMap};
@@ -554,4 +554,45 @@ fn a_big_set_wraps_in_the_strip_and_every_tile_can_be_clicked() {
     assert!(r.y + r.h <= strip.y + strip.h, "{r:?} shows in {strip:?}");
     click_button(&mut e, last);
     assert_eq!(app(&e).tile, Some('n'));
+}
+
+#[test]
+fn a_click_picks_a_node_in_front_of_a_map_whatever_its_z() {
+    // The map covers the level at z 0.5 (like a decor layer); the coin
+    // sits on it at z 0. A click on the coin picks the coin; a click on
+    // bare map still picks the map.
+    let scene = BOARD
+        .replace(
+            r#""tile_set": String("tiles.etileset"),"#,
+            r#""tile_set": String("tiles.etileset"),
+                "z": Float(0.5),"#,
+        )
+        .replace(
+            "    ],\n)",
+            r#"        (
+            name: "Coin",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "position": Vec2(20.0, 20.0),
+                "size": Vec2(8.0, 8.0),
+            },
+        ),
+    ],
+)"#,
+        );
+    let e = editor_with(document_with(&scene, TILES));
+    let doc = &app(&e).doc;
+    let layout = EditorLayout::default();
+    let at = |world: Vec2| preview_camera(None, &layout).world_to_screen(world);
+    let coin = doc.find("Coin").unwrap();
+    let board = doc.find("Board").unwrap();
+    assert_eq!(
+        pick(doc, None, &layout, at(Vec2::new(24.0, 24.0))),
+        Some(coin)
+    );
+    assert_eq!(
+        pick(doc, None, &layout, at(Vec2::new(40.0, 40.0))),
+        Some(board)
+    );
 }

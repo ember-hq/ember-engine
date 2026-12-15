@@ -124,6 +124,8 @@ pub struct InstanceOrigin {
     pub groups: Vec<String>,
     /// The script the nested scene gave its root (ADR-068).
     pub script: Option<String>,
+    /// The values the nested scene set for that script's exports.
+    pub script_values: BTreeMap<String, Variant>,
 }
 
 impl InstanceOrigin {
@@ -146,6 +148,10 @@ impl InstanceOrigin {
             z: node.z(),
             groups: tree.groups_of(id).to_vec(),
             script: tree.script(id).map(|s| s.path.clone()),
+            script_values: tree
+                .script(id)
+                .map(|s| s.overrides.clone())
+                .unwrap_or_default(),
         }
     }
 }
@@ -1040,8 +1046,8 @@ impl PackedScene {
 
     /// An instance root as `instance:` plus its overrides: properties
     /// its entry wrote (as written while unchanged), any other that
-    /// differs from the nested root as built, unknown keys, and
-    /// `visible`, `z` and groups where they differ (ADR-060).
+    /// differs from the nested root as built, its script's values by the
+    /// same rule, unknown keys, and `visible`, `z` and groups where they differ (ADR-060).
     fn write_instance_root(
         tree: &NodeTree,
         id: NodeId,
@@ -1066,12 +1072,26 @@ impl PackedScene {
                 properties.insert(k.to_string(), v);
             }
         }
+        // The script's values as they are now: those the entry wrote, and
+        // any other than the nested scene's own.
+        let current = tree.script(id);
+        let same_script = current.map(|s| &s.path) == instance.script.as_ref();
+        for (k, v) in current.iter().flat_map(|s| &s.overrides) {
+            let nested = same_script && instance.script_values.get(k) == Some(v);
+            if !nested || origin.written.contains_key(k) {
+                properties.insert(k.clone(), v.clone());
+            }
+        }
+        // Keys nobody exports, as written. On a scripted node they are
+        // the script's: one that is gone was taken out, and stays out.
         for (k, v) in &origin.written {
+            if current.is_some() && k != "visible" && k != "z" {
+                continue;
+            }
             properties.entry(k.clone()).or_insert_with(|| v.clone());
         }
         // The entry's own script, if it set one over the nested scene's.
-        let script = tree
-            .script(id)
+        let script = current
             .map(|s| s.path.clone())
             .filter(|p| instance.script.as_ref() != Some(p));
         // An entry can only hide a node or give it a z: the nested

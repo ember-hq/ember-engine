@@ -120,7 +120,10 @@ pub fn node_rect(doc: &Document, id: NodeId) -> Option<Rect> {
 }
 
 /// The topmost visible node whose rect holds `screen` (a window point):
-/// highest `z`, then latest in draw (outline) order.
+/// highest `z`, then latest in draw (outline) order. A `TileMap` covers
+/// its whole level, so it is picked only when no other node is under
+/// the point: a click on a mote in front of the ground picks the mote,
+/// whatever the map's `z`.
 pub fn pick(
     doc: &Document,
     viewport: Option<Vec2>,
@@ -129,7 +132,8 @@ pub fn pick(
 ) -> Option<NodeId> {
     let p = preview_camera(viewport, layout).screen_to_world(screen);
     let tree = doc.tree();
-    let mut best: Option<(f32, NodeId)> = None;
+    // `(not a map, z)`: anything else beats a map, then the higher z.
+    let mut best: Option<((bool, f32), NodeId)> = None;
     for row in doc.outline() {
         let Some(node) = tree.get(row.id) else {
             continue;
@@ -146,8 +150,11 @@ pub fn pick(
         if !rect.contains(to_scene.inverse().transform_point2(p)) {
             continue;
         }
-        if best.is_none_or(|(z, _)| node.z() >= z) {
-            best = Some((node.z(), row.id));
+        let rank = (doc.tile_map(row.id).is_none(), node.z());
+        let wins = best
+            .is_none_or(|((solid, z), _)| (rank.0 && !solid) || (rank.0 == solid && rank.1 >= z));
+        if wins {
+            best = Some((rank, row.id));
         }
     }
     // A click inside an instance selects its root (ADR-060).

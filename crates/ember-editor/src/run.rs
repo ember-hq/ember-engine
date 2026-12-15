@@ -202,8 +202,20 @@ pub fn launch(mut classes: ClassDB) {
         eprintln!("ember-editor: {e}");
         std::process::exit(2);
     });
-    let (scene, print) = match launch {
-        Launch::Scene { scene, print } => (scene, print),
+    // A scene inside a game folder opens with its game: its nested
+    // scenes and textures are named from the game folder.
+    let (dir, on) = match launch {
+        Launch::Scene { scene, print } => {
+            match crate::project::project_of_scene(&scene).filter(|_| !print) {
+                Some(dir) => (dir, scene.canonicalize().ok()),
+                None => {
+                    let config = EditorConfig::new(classes, scene);
+                    run(EditorConfig { print, ..config });
+                    return;
+                }
+            }
+        }
+        Launch::Project(dir) => (dir, None),
         Launch::Start => {
             ember_scene::register_builtin(&mut classes);
             ember_ui::register_classes(&mut classes);
@@ -211,26 +223,21 @@ pub fn launch(mut classes: ClassDB) {
             open_window("Ember Editor", start::build_start_tree(screen));
             return;
         }
-        Launch::Project(dir) => {
-            ember_scene::register_builtin(&mut classes);
-            ember_ui::register_classes(&mut classes);
-            let store = crate::recent::editor_storage();
-            match crate::project::open_project(&dir, std::sync::Arc::new(classes)) {
-                Ok(opened) => {
-                    crate::recent::remember(&store, &opened.project.name, &opened.dir);
-                    let title = format!("Ember Editor — {}", opened.project.name);
-                    open_window(&title, build_app_tree(opened.app.with_storage(store)));
-                }
-                Err(e) => {
-                    eprintln!("ember-editor: {}: {e}", dir.display());
-                    std::process::exit(1);
-                }
-            }
-            return;
-        }
     };
-    let config = EditorConfig::new(classes, scene);
-    run(EditorConfig { print, ..config });
+    ember_scene::register_builtin(&mut classes);
+    ember_ui::register_classes(&mut classes);
+    let store = crate::recent::editor_storage();
+    match crate::project::open_project_on(&dir, on.as_deref(), std::sync::Arc::new(classes)) {
+        Ok(opened) => {
+            crate::recent::remember(&store, &opened.project.name, &opened.dir);
+            let title = format!("Ember Editor — {}", opened.project.name);
+            open_window(&title, build_app_tree(opened.app.with_storage(store)));
+        }
+        Err(e) => {
+            eprintln!("ember-editor: {}: {e}", dir.display());
+            std::process::exit(1);
+        }
+    }
 }
 
 /// Open the editor window on `tree`.
