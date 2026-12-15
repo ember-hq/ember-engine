@@ -5,8 +5,9 @@
 //! the test compares meaning, then that a second save is stable). A kind
 //! with no editor yet would be an `#[ignore]`d test that fails, the list
 //! of what is left; every kind has one now (F2 tile sets were the last).
-//! Skipped when `../ember-workspace` is not checked out next to the
-//! engine; `AFTERGLOW_DIR` points it at another copy (a worktree).
+//! Read from `games/afterglow` (the starter kit), else from
+//! `../ember-workspace` next to the engine, else skipped;
+//! `AFTERGLOW_DIR` points it at another copy (a worktree).
 
 use ember_assets::AssetServer;
 use ember_editor::Document;
@@ -18,7 +19,13 @@ fn afterglow() -> Option<PathBuf> {
     let dir = std::env::var_os("AFTERGLOW_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../ember-workspace/games/afterglow")
+            let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            let in_kit = repo.join("games/afterglow");
+            if in_kit.is_dir() {
+                in_kit
+            } else {
+                repo.join("../ember-workspace/games/afterglow")
+            }
         })
         .canonicalize()
         .ok()?;
