@@ -342,3 +342,19 @@ fn an_error_in_output_opens_its_script_at_the_line() {
     let caret = e.tree.get_as::<ember_ui::TextEdit>(editor).unwrap().caret();
     assert_eq!(caret, (5, 0));
 }
+
+#[test]
+fn a_hidden_export_is_a_warning_in_the_output() {
+    let (mut e, dir) = editor();
+    std::fs::write(
+        dir.join("scripts/level.luau"),
+        "export = { visible = false, speed = 2 }\n",
+    )
+    .unwrap();
+    key(&mut e, Key::F6);
+    let out = &app(&e).output;
+    assert!(
+        matches!(&out[..], [OutputLine::Warning(m)] if m.contains("`visible`") && m.contains("Node2D")),
+        "{out:?}"
+    );
+}
