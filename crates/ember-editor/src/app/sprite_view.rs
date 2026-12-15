@@ -185,7 +185,7 @@ impl SpritePanel {
         };
         let undo = add(tree, head, small("Undo"));
         let redo = add(tree, head, small("Redo"));
-        let save = add(tree, head, small("Save").with_hint("Ctrl+S"));
+        let save = add(tree, head, small("Save").with_hint(style::command_key("S")));
         let close = add(tree, head, small("×"));
         let body = add(tree, column, HBox::new().with_spacing(8.0).expanding());
 

@@ -47,6 +47,8 @@ glam   = "0.27"
 serde  = { version = "1", features = ["derive"] }
 ron    = "0.8"
 png    = "0.17"
+# Already in the tree (macroquad); tests read the editor's font with it.
+ttf-parser = "0.25"
 # The editor turns WAV into OGG (F3): hound reads it, libvorbis
 # (aoTuV, through vorbis_rs) writes it.
 hound     = "3.5"

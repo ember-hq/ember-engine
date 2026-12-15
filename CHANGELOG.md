@@ -323,6 +323,11 @@ the starter kit.
   which runs the script's top level, stops after 0.25 s.
 - **Renaming a script follows `require("scripts/name")`**, with or without
   the extension, and deleting it counts those uses.
+- The buttons under the Project tab's files fit the dock (the last of each
+  row was cut off), **Open** works for a tile set, and symbols the
+  editor's font lacks (folder arrows, the reset mark) are replaced; a test
+  checks every one. Save shows ⌘S on macOS in every view.
+  `Button::with_padding`.
 - Export stops with a message when an open script cannot be saved, and
   leaves out `tools/`, `target/` and `node_modules/`.
 - **Assets settings and WAV → OGG** (v0.3 F3, ADR-085). The Project
