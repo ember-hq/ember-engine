@@ -432,8 +432,11 @@ impl ProjectFiles {
             .into_iter()
             .filter(|f| f != rel)
             .filter(|f| {
-                std::fs::read_to_string(self.path(f))
-                    .is_ok_and(|text| !quoted_hits(&text, rel, folder).is_empty())
+                std::fs::read_to_string(self.path(f)).is_ok_and(|text| {
+                    !quoted_hits(&text, rel, folder).is_empty()
+                        || required_as(rel, f, folder)
+                            .is_some_and(|name| !quoted_hits(&text, name, false).is_empty())
+                })
             })
             .collect()
     }
@@ -556,19 +559,19 @@ impl ProjectFiles {
             let Ok(text) = std::fs::read_to_string(&path) else {
                 continue;
             };
-            let hits = quoted_hits(&text, from, folder);
-            if hits.is_empty() {
+            let mut out = replace_quoted(&text, from, to, folder);
+            if let Some(name) = required_as(from, &rel, folder) {
+                out = replace_quoted(
+                    &out,
+                    name,
+                    required_as(to, &rel, folder).unwrap_or(to),
+                    false,
+                );
+            }
+            if out == text {
                 continue;
             }
-            let mut out = String::with_capacity(text.len());
-            let mut at = 0;
-            for start in hits {
-                out.push_str(&text[at..start]);
-                out.push_str(to);
-                at = start + from.len();
-            }
-            out.push_str(&text[at..]);
-            std::fs::write(&path, out).map_err(|e| io(&rel, e))?;
+            ember_assets::storage::write_file(&path, out.as_bytes()).map_err(|e| io(&rel, e))?;
             changed.push(rel);
         }
         Ok(changed)
@@ -692,6 +695,29 @@ impl ProjectFiles {
         }
         Ok(n)
     }
+}
+
+/// How a script `in_file` may also name the script `rel`:
+/// `require("scripts/name")` leaves the extension off.
+fn required_as<'a>(rel: &'a str, in_file: &str, folder: bool) -> Option<&'a str> {
+    let script = |p: &str| FileKind::of_name(p) == Some(FileKind::Script);
+    if folder || !script(rel) || !script(in_file) {
+        return None;
+    }
+    rel.rsplit_once('.').map(|(name, _)| name)
+}
+
+/// `text` with the quoted paths naming `from` changed to `to`.
+fn replace_quoted(text: &str, from: &str, to: &str, folder: bool) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for start in quoted_hits(text, from, folder) {
+        out.push_str(&text[at..start]);
+        out.push_str(to);
+        at = start + from.len();
+    }
+    out.push_str(&text[at..]);
+    out
 }
 
 /// Where `rel` starts inside a quoted path in `text`: `"rel"` or

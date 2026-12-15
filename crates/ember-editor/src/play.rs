@@ -120,6 +120,10 @@ pub struct PlaySession {
     scene_file: Option<(PathBuf, Option<std::time::SystemTime>)>,
 }
 
+/// How long one script callback may run before Play stops the script: a
+/// loop that never ends must not take the editor and unsaved work down.
+pub const SCRIPT_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// How often [`PlaySession::watch`] looks at the files, in seconds.
 pub const WATCH_EVERY: f32 = 0.5;
 
@@ -203,6 +207,7 @@ impl PlaySession {
                     };
                     let host = host
                         .with_classes(doc.shared_classes())
+                        .with_time_limit(SCRIPT_LIMIT)
                         .with_print(move |line| {
                             if let Ok(mut out) = sink.lock() {
                                 out.push(OutputLine::Print(line.to_string()));

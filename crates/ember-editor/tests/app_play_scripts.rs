@@ -358,3 +358,40 @@ fn a_hidden_export_is_a_warning_in_the_output() {
         "{out:?}"
     );
 }
+
+/// A scene whose script spawns the same scene in `ready` never ends: an
+/// error in the Output panel, not a crash of the editor.
+#[test]
+fn a_scene_that_spawns_itself_is_an_error() {
+    let (mut e, dir) = editor();
+    std::fs::write(
+        dir.join("scripts/main.luau"),
+        "function ready(self)\n  tree.spawn('main.escene', self)\nend\n",
+    )
+    .unwrap();
+    key(&mut e, Key::F5);
+    let out = app(&e).output.clone();
+    assert!(
+        out.iter()
+            .any(|l| matches!(l, OutputLine::Error(t) if t.contains("main.luau:2") && t.contains("spawn it again"))),
+        "{out:?}"
+    );
+}
+
+/// The same, side by side instead of nested: stopped too.
+#[test]
+#[ignore = "15 s in a debug build"]
+fn scenes_that_spawn_each_other_forever_are_an_error() {
+    let (mut e, dir) = editor();
+    std::fs::write(
+        dir.join("scripts/main.luau"),
+        "function ready(self)\n  tree.spawn('main.escene', self:get_node('..') or self)\nend\n",
+    )
+    .unwrap();
+    key(&mut e, Key::F5);
+    let out = app(&e).output.clone();
+    assert!(
+        out.iter().any(|l| matches!(l, OutputLine::Error(_))),
+        "{out:?}"
+    );
+}
