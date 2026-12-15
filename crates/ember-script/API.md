@@ -254,6 +254,8 @@ What `h.name` reads and writes on each built-in class, with its kind and default
 | `texture` | string | `""` |
 | `mode` | string | `"aspect_fit"` |
 | `tint` | color | `{ r = 1, g = 1, b = 1, a = 1 }` |
+| `region_position` | vector | `vec2(0, 0)` |
+| `region_size` | vector | `vec2(0, 0)` |
 | `anchors` | string | `"top_left"` |
 | `offset` | vector | `vec2(0, 0)` |
 | `min_size` | vector | `vec2(0, 0)` |
