@@ -1600,7 +1600,7 @@ impl Document {
         if self.final_newline && !text.ends_with('\n') {
             text.push('\n');
         }
-        std::fs::write(path, text)
+        ember_assets::storage::write_file(path, text.as_bytes())
             .map_err(|e| EditorError::Io(format!("{}: {e}", path.display())))?;
         self.path = Some(path.to_path_buf());
         self.saved_at = Some(self.cursor);

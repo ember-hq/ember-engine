@@ -368,3 +368,26 @@ fn import_copies_known_files_and_overwrites_nothing() {
     assert_eq!(done, ["pack/sub/step.wav", "pack/walk.png"]);
     assert!(!root.join("pack/notes.txt").exists());
 }
+
+/// `require("scripts/name")` leaves the extension off: a rename follows
+/// it, and a delete counts it.
+#[test]
+fn renaming_a_script_follows_requires_without_the_extension() {
+    let root = temp("require");
+    write(&root, "scripts/num.luau", "return { one = 1 }\n");
+    write(
+        &root,
+        "scripts/main.luau",
+        "local a = require(\"scripts/num\")\nlocal b = require('scripts/num.luau')\nlocal c = require(\"scripts/number\")\n",
+    );
+    let files = ProjectFiles::new(&root);
+    assert_eq!(files.references("scripts/num.luau"), ["scripts/main.luau"]);
+    let moved = files
+        .rename("scripts/num.luau", "scripts/lib/format.luau")
+        .unwrap();
+    assert_eq!(moved.rewritten, ["scripts/main.luau"]);
+    assert_eq!(
+        read(&root, "scripts/main.luau"),
+        "local a = require(\"scripts/lib/format\")\nlocal b = require('scripts/lib/format.luau')\nlocal c = require(\"scripts/number\")\n"
+    );
+}

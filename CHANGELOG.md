@@ -1,13 +1,28 @@
 # Changelog
 
-All notable changes to the Ember workspace. The design record is the
-vault (`ember-vault/`): the engine spec in `10 Engine Spec v0.1/`, the
-decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
+All notable changes to the Ember engine and its editor. Entries up to
+0.2 also cover the games, which shared its repository then. The decisions
+(ADR-nnn) are kept in the project's design notes, with a public digest in
+the starter kit.
 
 ## [Unreleased]
 
 ### Engine
 
+- **Saves are written whole or not at all.** `Storage` writes beside the
+  old file, then puts the new one in its place: a crash or a full disk
+  while saving keeps the last good save. Scenes, scripts, sprite sheets
+  and tile sets saved by the editor do the same
+  (`ember_assets::storage::write_file`).
+- **A script's mistake no longer takes the program down.** A table that
+  holds itself, given to `storage.set` or returned from a method, is an
+  error instead of a stack overflow; a scene that spawns itself in
+  `ready`, or scene changes that never end, are script errors instead of
+  a panic. `LuaHost::with_time_limit` stops a loop that never ends.
+- **`storage.set` refuses a table with both a list and names.** It kept
+  the list and dropped the names.
+- **A dropped `LuaHost` frees its VM.** It leaked, with every script and
+  module it had loaded.
 - **A script's export hidden by its node is reported.**
   `export = { width = 36 }` on a `Path2D` reads the path's own `width`,
   and nothing said so; nor for one named like a node method (`free`,
@@ -301,6 +316,13 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
 
 ### Editor
 
+- **An endless loop cannot freeze the editor.** A script callback that
+  runs for 5 s in Play is stopped with an error; the check while typing,
+  which runs the script's top level, stops after 0.25 s.
+- **Renaming a script follows `require("scripts/name")`**, with or without
+  the extension, and deleting it counts those uses.
+- Export stops with a message when an open script cannot be saved, and
+  leaves out `tools/`, `target/` and `node_modules/`.
 - **Assets settings and WAV → OGG** (v0.3 F3, ADR-085). The Project
   tab has a row for the selected file: an image's **Filter**
   (Nearest / Linear), a sound's **Vol − / Vol +** and **Loop**, kept in

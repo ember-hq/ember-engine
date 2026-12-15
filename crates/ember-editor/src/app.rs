@@ -75,7 +75,7 @@ use crate::play::OutputLine;
 use crate::{Document, PlaySession, PlayStep, Shift, list_scenes, scene_rel_path};
 use ember_assets::AssetServer;
 use ember_assets::project::Project;
-use ember_assets::storage::Storage;
+use ember_assets::storage::{Storage, write_file};
 use ember_core::Variant;
 use ember_core::math::Rect;
 use ember_input::{ActionMap, Input, Key};
@@ -539,6 +539,10 @@ pub struct EditorApp {
     >,
 }
 
+/// How long reading what a script declares may take: its top level runs
+/// for that, at each pause in typing.
+const CHECK_LIMIT: std::time::Duration = std::time::Duration::from_millis(250);
+
 impl EditorApp {
     pub fn new(doc: Document) -> Self {
         let scene_root = doc.assets().map(|a| a.root().to_path_buf());
@@ -762,9 +766,11 @@ impl EditorApp {
             .collect();
         for i in dirty {
             let s = &mut self.scripts[i];
-            if std::fs::write(dir.join(&s.path), &s.text).is_ok() {
-                s.saved = s.text.clone();
+            if let Err(e) = write_file(&dir.join(&s.path), s.text.as_bytes()) {
+                self.status = format!("Cannot export: {}: {e}", s.path);
+                return;
             }
+            s.saved = s.text.clone();
         }
         let Some(players) = crate::export::player_dir() else {
             self.status = "Cannot find the players next to the editor".into();
@@ -1076,7 +1082,7 @@ impl EditorApp {
             return info.clone();
         }
         let info = ember_script::LuaHost::new(move |p| std::fs::read_to_string(root.join(p)).ok())
-            .map(|h| h.with_print(|_| {}))
+            .map(|h| h.with_print(|_| {}).with_time_limit(CHECK_LIMIT))
             .map_err(|e| e.to_string())
             .and_then(|host| host.describe(path));
         self.script_infos
@@ -1530,7 +1536,7 @@ impl EditorApp {
                     return;
                 }
                 let text = crate::sprites::write_sprites(&d.text, &d.saved, &d.frames);
-                if let Err(e) = std::fs::write(root.join(&d.path), &text) {
+                if let Err(e) = write_file(&root.join(&d.path), text.as_bytes()) {
                     self.status = format!("Cannot save {}: {e}", d.path);
                     return;
                 }
@@ -1872,7 +1878,7 @@ impl EditorApp {
                     return;
                 };
                 let text = crate::tilesets::write_tileset(&d.text, &d.saved, &d.set);
-                if let Err(e) = std::fs::write(root.join(&d.path), &text) {
+                if let Err(e) = write_file(&root.join(&d.path), text.as_bytes()) {
                     self.status = format!("Cannot save {}: {e}", d.path);
                     return;
                 }
@@ -2422,7 +2428,7 @@ impl EditorApp {
                 std::fs::read_to_string(root.as_ref()?.join(p)).ok()
             }
         })
-        .map(|h| h.with_print(|_| {}))
+        .map(|h| h.with_print(|_| {}).with_time_limit(CHECK_LIMIT))
         .map_err(|e| e.to_string())
         .and_then(|host| host.describe(&path));
         self.script_checked = Some(key);
@@ -2452,7 +2458,7 @@ impl EditorApp {
             return false;
         };
         let file = root.join(&s.path);
-        match std::fs::write(&file, &s.text) {
+        match write_file(&file, s.text.as_bytes()) {
             Ok(()) => {
                 s.saved = s.text.clone();
                 s.stamp = std::fs::metadata(&file).and_then(|m| m.modified()).ok();

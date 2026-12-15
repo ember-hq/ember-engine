@@ -43,11 +43,12 @@ use crate::{Script, ScriptError, ScriptVm};
 use ember_assets::{Asset, AssetError, AssetLoadContext, AssetServer, AudioClip, Handle};
 use ember_core::{ClassDB, Variant};
 use ember_scene::{Callback, Node, NodeContext, NodeId, ScriptArg, ScriptHost};
-use mlua::{AnyUserData, Function, Lua, MultiValue, Table, Value};
+use mlua::{AnyUserData, Function, Lua, MultiValue, Table, Value, VmState};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// A `.luau` file as an asset: its text.
 pub struct LuauSource(pub String);
@@ -129,9 +130,25 @@ pub(crate) struct Shared {
     pub print: RefCell<Option<PrintSink>>,
     /// Where `storage` saves (memory until `LuaHost::with_storage`).
     pub saves: Rc<RefCell<crate::storage::Saves>>,
+    /// How long one entry into Lua may run (`LuaHost::with_time_limit`).
+    limit: Cell<Option<Duration>>,
+    /// When the running entry has to be done.
+    deadline: Rc<Cell<Option<Instant>>>,
 }
 
 impl Shared {
+    /// Run `f`, one entry into Lua, under the time limit if there is
+    /// one. An entry inside another shares its deadline.
+    fn timed<R>(&self, f: impl FnOnce() -> R) -> R {
+        let Some(limit) = self.limit.get().filter(|_| self.deadline.get().is_none()) else {
+            return f();
+        };
+        self.deadline.set(Some(Instant::now() + limit));
+        let result = f();
+        self.deadline.set(None);
+        result
+    }
+
     /// Lend the running callback's context to `f`. `f` may call back
     /// into Lua only through the context it is given (a script method
     /// call sets a frame of its own from it).
@@ -174,9 +191,7 @@ impl Shared {
     /// Compile `text` as file `path`, not cached.
     fn compile(&self, path: &str, text: String) -> Result<Rc<Loaded>, String> {
         let script = self
-            .vm
-            .borrow_mut()
-            .load(path, &text)
+            .timed(|| self.vm.borrow_mut().load(path, &text))
             .map_err(|e| e.message)?;
         let exports = read_exports(&script).map_err(|e| format!("{path}: {e}"))?;
         let signals = read_signals(&script).map_err(|e| format!("{path}: {e}"))?;
@@ -268,6 +283,8 @@ impl LuaHost {
             warned: RefCell::default(),
             print: RefCell::new(None),
             saves: Rc::default(),
+            limit: Cell::new(None),
+            deadline: Rc::default(),
         });
         crate::api::register(&shared.vm.borrow(), &shared)?;
         let methods = crate::node::methods(&shared)?;
@@ -311,6 +328,29 @@ impl LuaHost {
     /// for a game) instead of memory (v0.3 U1).
     pub fn with_storage(self, store: ember_assets::storage::Storage) -> Self {
         *self.shared.saves.borrow_mut() = crate::storage::Saves::Store(store);
+        self
+    }
+
+    /// Builder: stop a script that runs for more than `limit` in one go
+    /// (its top level, or one callback) with a script error. Without it
+    /// a loop that never ends hangs the program: the editor sets one.
+    /// Costs a little on every turn of a loop. Native only: the web has
+    /// no clock to ask here.
+    pub fn with_time_limit(self, limit: Duration) -> Self {
+        self.shared.limit.set(Some(limit));
+        let deadline = self.shared.deadline.clone();
+        self.shared.lua.set_interrupt(move |lua| {
+            if deadline.get().is_some_and(|at| Instant::now() >= at) {
+                return Err(located(
+                    lua,
+                    format!(
+                        "ran for more than {} s without stopping (a loop that never ends?)",
+                        limit.as_secs_f32()
+                    ),
+                ));
+            }
+            Ok(VmState::Continue)
+        });
         self
     }
 
@@ -494,7 +534,7 @@ impl LuaHost {
             ctx: (ctx as *mut NodeContext<'_>).cast::<NodeContext<'static>>(),
         };
         let previous = self.shared.frame.replace(Some(frame));
-        let result = function.call::<MultiValue>(args);
+        let result = self.shared.timed(|| function.call::<MultiValue>(args));
         self.shared.frame.set(previous);
         Ok(result?.into_iter().next().unwrap_or(Value::Nil))
     }
@@ -557,6 +597,27 @@ impl LuaHost {
             i.this.clone(),
             i.loaded.script.path().to_string(),
         ))
+    }
+}
+
+impl Drop for LuaHost {
+    /// The engine functions in the VM hold `Shared`, which holds the VM:
+    /// empty both so neither keeps the other.
+    fn drop(&mut self) {
+        let s = &self.shared;
+        s.lua.remove_interrupt();
+        s.instances.borrow_mut().clear();
+        s.files.borrow_mut().clear();
+        s.modules.borrow_mut().clear();
+        s.methods.borrow_mut().take();
+        let _ = s.lua.sandbox(false);
+        let globals = s.lua.globals();
+        for name in crate::api::GLOBALS {
+            let _ = globals.raw_set(*name, Value::Nil);
+        }
+        // Twice: handles are finalized in the first, freed in the second.
+        let _ = s.lua.gc_collect();
+        let _ = s.lua.gc_collect();
     }
 }
 

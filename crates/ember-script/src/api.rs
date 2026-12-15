@@ -40,6 +40,11 @@ fn node(lua: &Lua, shared: &Rc<Shared>, id: ember_scene::NodeId) -> mlua::Result
     ))
 }
 
+/// What [`register`] adds (`LuaHost`'s drop takes them out again).
+pub(crate) const GLOBALS: &[&str] = &[
+    "vec2", "float", "int", "input", "tree", "audio", "time", "storage", "require", "print",
+];
+
 /// Register every global in `vm`.
 pub(crate) fn register(vm: &ScriptVm, shared: &Rc<Shared>) -> crate::Result<()> {
     let lua = vm.lua();
