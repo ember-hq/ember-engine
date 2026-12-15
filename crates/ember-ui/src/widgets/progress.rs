@@ -218,7 +218,7 @@ impl Control for ProgressBar {
             let text = format!("{}%", (self.ratio() * 100.0).round() as i32);
             let size = ui.theme().font_size_small;
             let color = ui.theme().text;
-            let m = ui.render().measure_text(&text, size);
+            let m = ui.render().measure_line(None, &text, size);
             let x = rect.x + (rect.w - m.width) / 2.0;
             let y = rect.y + (rect.h - m.height) / 2.0 + m.offset_y;
             ui.draw_text(&text, Vec2::new(x, y), size, color);

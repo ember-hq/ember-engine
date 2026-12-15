@@ -39,8 +39,9 @@ impl VariantValue for TextAlign {
 
 /// One line of text drawn in the world, through its `transform` (it
 /// moves, turns and scales with its parent; for screen-space text use
-/// the UI's `Label`). The origin is the top of the text: its left end,
-/// middle or right end by `align`.
+/// the UI's `Label`). The origin is the top of the line: its left end,
+/// middle or right end by `align`. Labels at the same height share a
+/// baseline, whatever their letters.
 ///
 /// `font` is an asset path (`.ttf` / `.otf`) loaded in `ready` through
 /// the loop's `AssetServer`; empty uses the renderer's default font.
@@ -167,10 +168,7 @@ impl Node for Label2D {
             return;
         }
         let r = ctx.render();
-        let metrics = match self.font_id {
-            Some(font) => r.measure_text_with_font(font, &self.text, self.font_size),
-            None => r.measure_text(&self.text, self.font_size),
-        };
+        let metrics = r.measure_line(self.font_id, &self.text, self.font_size);
         let rect = self.local_rect(metrics);
         // `draw_text` takes the baseline, `offset_y` below the top.
         let baseline = Vec2::new(rect.x, rect.y + metrics.offset_y);

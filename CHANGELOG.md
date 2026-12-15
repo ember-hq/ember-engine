@@ -7,6 +7,14 @@ the starter kit.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Texts at the same height share a baseline.** `Label2D`, the UI's
+  labels, buttons, text fields and progress bars placed each text by its
+  own letters, so "new game" sat higher than "help" on a menu. They now
+  use a full line's height (`RenderingServer::measure_line`). Text can
+  move by a pixel or two. `measure_text` has not changed.
+
 ## [0.3.0] — 2026-12-15
 
 ### Engine

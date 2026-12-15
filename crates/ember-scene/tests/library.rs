@@ -194,6 +194,26 @@ fn a_label_aligns_its_text_on_its_origin() {
     assert!(pos.y > 10.0, "the baseline is below the top: {pos}");
 }
 
+#[test]
+fn labels_at_the_same_height_share_a_baseline() {
+    let mut h = Harness::new();
+    h.render.text_ink = true;
+    for text in ["new game", "help", "EMBER"] {
+        let tree = NodeTree::with_root(Label2D::new(text));
+        tree.draw(&mut ember_scene::DrawContext::new(&mut h.render));
+    }
+    let baselines: Vec<f32> = h
+        .render
+        .calls()
+        .iter()
+        .filter_map(|c| match c {
+            RecordedCall::DrawText { pos, .. } => Some(pos.y),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(baselines, [baselines[0]; 3]);
+}
+
 // --- Timer ----------------------------------------------------------
 
 #[test]

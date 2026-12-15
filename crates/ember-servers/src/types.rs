@@ -60,6 +60,9 @@ impl AudioClipId {
 /// `offset_y` is the baseline offset the backend applies when drawing at
 /// a given Y. Matches macroquad's `TextDimensions` shape so the adapter
 /// is a direct field copy.
+///
+/// From `measure_text`, the height is the ink of the letters measured;
+/// from `measure_line`, it is a full line's.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct TextMetrics {
     pub width: f32,

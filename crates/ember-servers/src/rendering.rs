@@ -25,6 +25,10 @@ use ember_core::math::Rect;
 use ember_core::{Color, Image};
 use glam::{Affine2, Vec2};
 
+/// What a line's height is measured on: tall letters, and one that goes
+/// below the baseline.
+const LINE_SAMPLE: &str = "Mdhlg";
+
 pub trait RenderingServer {
     // --- Frame lifecycle ---
 
@@ -174,6 +178,26 @@ pub trait RenderingServer {
 
     /// Measure text with a specific font.
     fn measure_text_with_font(&self, font: FontId, text: &str, size: f32) -> TextMetrics;
+
+    /// The width of `text`, with the height and baseline of a full line.
+    ///
+    /// [`measure_text`](Self::measure_text) gives the ink of the letters
+    /// in `text`: "new game" is shorter than "help", so each starts its
+    /// baseline elsewhere. Place lines of text with this one, and a lone
+    /// symbol to centre with `measure_text`. All 0 for an empty text.
+    fn measure_line(&self, font: Option<FontId>, text: &str, size: f32) -> TextMetrics {
+        if text.is_empty() {
+            return TextMetrics::default();
+        }
+        let measure = |text: &str| match font {
+            Some(font) => self.measure_text_with_font(font, text, size),
+            None => self.measure_text(text, size),
+        };
+        TextMetrics {
+            width: measure(text).width,
+            ..measure(LINE_SAMPLE)
+        }
+    }
 
     /// Use `font` for future `draw_text` / `measure_text` calls until
     /// changed. `None` reverts to the backend's built-in default.

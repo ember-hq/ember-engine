@@ -44,6 +44,34 @@ fn label_measures_its_text_with_the_theme_size() {
 }
 
 #[test]
+fn labels_and_buttons_in_a_row_share_a_baseline() {
+    fn baseline(node: &dyn Node) -> f32 {
+        let mut render = MockRenderer::new();
+        render.text_ink = true;
+        node.draw(&mut DrawContext::new(&mut render));
+        render
+            .calls()
+            .iter()
+            .find_map(|call| match call {
+                RecordedCall::DrawText { pos, .. } => Some(pos.y),
+                _ => None,
+            })
+            .expect("the text is drawn")
+    }
+    let row = Rect::new(0.0, 0.0, 200.0, 40.0);
+    let [a, b] = ["new game", "Help"].map(|t| {
+        placed(
+            Label::new(t).with_align(Alignment::Center),
+            row,
+            Theme::light(),
+        )
+    });
+    assert_eq!(baseline(&a), baseline(&b), "labels");
+    let [a, b] = ["new game", "Help"].map(|t| placed(Button::new(t), row, Theme::light()));
+    assert_eq!(baseline(&a), baseline(&b), "buttons");
+}
+
+#[test]
 fn label_draws_centred_text_on_its_baseline_in_the_theme_colour() {
     let label = placed(
         Label::new("Play").with_align(Alignment::Center),
