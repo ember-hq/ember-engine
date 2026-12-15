@@ -153,8 +153,8 @@ impl OutputPanel {
         for line in &lines[self.shown.len()..] {
             let (prefix, color) = match line {
                 OutputLine::Print(_) => ("", theme.text),
-                OutputLine::Error(_) => ("✗ ", style::ERROR),
-                OutputLine::Warning(_) => ("⚠ ", WARNING),
+                OutputLine::Error(_) => ("× ", style::ERROR),
+                OutputLine::Warning(_) => ("△ ", WARNING),
                 OutputLine::Info(_) => ("→ ", theme.text_dim),
             };
             let label = Label::new(format!("{prefix}{}", line.text()))

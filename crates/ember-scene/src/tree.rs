@@ -656,7 +656,11 @@ impl NodeTree {
         let mut applied = 0;
         while let Some(change) = self.scene_change.take() {
             applied += 1;
-            assert!(applied <= MAX_SCENE_CHANGES, "scene changes never settled");
+            if applied > MAX_SCENE_CHANGES {
+                return Some(Err(SceneError::SceneChange(format!(
+                    "scene changes never settled: {MAX_SCENE_CHANGES} in one frame, each from a `ready`"
+                ))));
+            }
             match self.replace_scene(change, servers, library) {
                 Ok(root) => result = Some(Ok(root)),
                 Err(e) => return Some(Err(e)),
@@ -1114,6 +1118,17 @@ impl NodeTree {
                 break;
             }
             rounds += 1;
+            // A script's mistake is reported, never a crash.
+            if rounds >= MAX_FLUSH_ROUNDS && servers.scripts.is_some() {
+                self.pending.clear();
+                self.deferred_emits.clear();
+                self.needs_ready = false;
+                let message = "nodes never stopped spawning or emitting: does a `ready` spawn \
+                               its own scene?";
+                eprintln!("⚠️  script error: {message}");
+                self.script_errors.push(message.into());
+                break;
+            }
             assert!(
                 rounds < MAX_FLUSH_ROUNDS,
                 "ready/spawn cascade never settled"

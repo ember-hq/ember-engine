@@ -199,7 +199,7 @@ pub struct Inspector {
     pub rows: Vec<Row>,
     /// Section captions among the rows ("Transform", the class).
     pub captions: Vec<NodeId>,
-    /// Reset (↺) and pick (…) buttons inside the rows.
+    /// Reset (×) and pick (…) buttons inside the rows.
     pub row_actions: Vec<(NodeId, Action)>,
     /// The Script and Groups sections, after the rows.
     pub extras: Vec<NodeId>,
@@ -720,7 +720,7 @@ impl Inspector {
             if overridden {
                 let b = ctx.spawn_child(
                     row.row,
-                    Button::new("↺")
+                    Button::new("×")
                         .flat()
                         .with_min_size(Vec2::new(22.0, ROW_H + 2.0)),
                 );
@@ -832,7 +832,7 @@ impl Inspector {
                 if *set {
                     let b = ctx.spawn_child(
                         row,
-                        Button::new("↺")
+                        Button::new("×")
                             .flat()
                             .with_min_size(Vec2::new(22.0, ROW_H + 2.0)),
                     );
@@ -1029,12 +1029,12 @@ fn spawn_row(
     overridden: bool,
     trailing: usize,
 ) -> Row {
-    // Room for the ↺ and … buttons after the editor.
+    // Room for the × and … buttons after the editor.
     let narrow = trailing as f32 * 28.0;
     let field_width = |n: usize| (field_width(n) - narrow / n as f32).max(24.0);
     let theme = style::theme();
     let row = ctx.spawn_child(list, HBox::new().with_spacing(4.0));
-    // An instance's override reads in the accent colour, with a ↺.
+    // An instance's override reads in the accent colour, with a ×.
     let label = ctx.spawn_child(
         row,
         Label::new(if overridden {

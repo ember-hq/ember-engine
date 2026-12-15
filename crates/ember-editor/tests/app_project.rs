@@ -562,3 +562,41 @@ fn import_settings_drops_and_wav_to_ogg_in_the_dock() {
         "sfx/coin.ogg"
     );
 }
+
+/// The buttons under the list fit the dock, measured with the editor's
+/// own font: some rows were wider than it, and the last was cut off.
+#[test]
+fn every_row_of_buttons_fits_the_dock() {
+    let (e, _dir, _) = editor();
+    let t = tab(&e);
+    let data = include_bytes!("../assets/NotoSans-EditorSubset.ttf");
+    let face = ttf_parser::Face::parse(data, 0).unwrap();
+    let size = ember_editor::app::style::theme().font_size;
+    let width = |id: NodeId| {
+        let b = e.tree.get_as::<Button>(id).unwrap();
+        // What a selected file turns these two into.
+        let text = match id {
+            id if id == t.filter => "Filter: Nearest",
+            id if id == t.looping => "Loop: off",
+            _ => b.text.as_str(),
+        };
+        let units: u32 = text
+            .chars()
+            .map(|c| {
+                let g = face.glyph_index(c).expect("in the font");
+                u32::from(face.glyph_hor_advance(g).unwrap())
+            })
+            .sum();
+        units as f32 * size / f32::from(face.units_per_em()) + 2.0 * b.padding.unwrap().x
+    };
+    for row in [
+        vec![t.open, t.place, t.play, t.filter],
+        vec![t.rename, t.duplicate, t.delete, t.reveal],
+        vec![t.vol_down, t.vol_up, t.looping, t.to_ogg],
+        vec![t.new_scene, t.new_script, t.new_folder, t.import],
+    ] {
+        let gaps = 2.0 * (row.len() - 1) as f32 + 12.0;
+        let total = row.iter().map(|id| width(*id)).sum::<f32>() + gaps;
+        assert!(total <= 250.0, "{total} px for a 250 px dock");
+    }
+}

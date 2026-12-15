@@ -1,13 +1,33 @@
 # Changelog
 
-All notable changes to the Ember workspace. The design record is the
-vault (`ember-vault/`): the engine spec in `10 Engine Spec v0.1/`, the
-decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
+All notable changes to the Ember engine and its editor. Entries up to
+0.2 also cover the games, which shared its repository then. The decisions
+(ADR-nnn) are kept in the project's design notes, with a public digest in
+the starter kit.
 
 ## [Unreleased]
 
+## [0.3.0] — 2026-12-15
+
 ### Engine
 
+- **Saves are written whole or not at all.** `Storage` writes beside the
+  old file, then puts the new one in its place: a crash or a full disk
+  while saving keeps the last good save. Scenes, scripts, sprite sheets
+  and tile sets saved by the editor do the same
+  (`ember_assets::storage::write_file`).
+- **A script's mistake no longer takes the program down.** A table that
+  holds itself, given to `storage.set` or returned from a method, is an
+  error instead of a stack overflow; a scene that spawns itself in
+  `ready`, or scene changes that never end, are script errors instead of
+  a panic. `LuaHost::with_time_limit` stops a loop that never ends.
+- **The web player shows that it is loading**, and downloads the game's
+  files side by side while its wasm compiles: Afterglow opened in 3 s
+  instead of 10 on a local server. The page takes the game's name.
+- **`storage.set` refuses a table with both a list and names.** It kept
+  the list and dropped the names.
+- **A dropped `LuaHost` frees its VM.** It leaked, with every script and
+  module it had loaded.
 - **A script's export hidden by its node is reported.**
   `export = { width = 36 }` on a `Path2D` reads the path's own `width`,
   and nothing said so; nor for one named like a node method (`free`,
@@ -301,6 +321,18 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
 
 ### Editor
 
+- **An endless loop cannot freeze the editor.** A script callback that
+  runs for 5 s in Play is stopped with an error; the check while typing,
+  which runs the script's top level, stops after 0.25 s.
+- **Renaming a script follows `require("scripts/name")`**, with or without
+  the extension, and deleting it counts those uses.
+- The buttons under the Project tab's files fit the dock (the last of each
+  row was cut off), **Open** works for a tile set, and symbols the
+  editor's font lacks (folder arrows, the reset mark) are replaced; a test
+  checks every one. Save shows ⌘S on macOS in every view.
+  `Button::with_padding`.
+- Export stops with a message when an open script cannot be saved, and
+  leaves out `tools/`, `target/` and `node_modules/`.
 - **Assets settings and WAV → OGG** (v0.3 F3, ADR-085). The Project
   tab has a row for the selected file: an image's **Filter**
   (Nearest / Linear), a sound's **Vol − / Vol +** and **Loop**, kept in
@@ -472,41 +504,9 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
 
 ### Games
 
-- **Afterglow** (AG1, the vertical slice of v0.3's proof game): an
-  incremental platformer that is a project folder with no Rust
-  (`games/afterglow`, played by `ember-player`; excluded from the Cargo
-  workspace). Course 1 and the hearth in one scene, built-in nodes only,
-  eight Luau node scripts and two shared modules: a spark that runs and jumps, motes, gates, a soot
-  hazard, a route recorder, afterglows that replay the best run, three
-  shop pedestals and a world-space HUD. Art and sounds come from
-  `games/afterglow/tools/make_assets.py`. `crates/ember-player/tests/afterglow.rs`
-  plays it headless: a bot clears the course, buys an afterglow, and the
-  afterglow earns.
-- Afterglow's **Bench** (AG2): B in the hearth; ±50 afterglows, trails,
-  one script each or one for all, a ramp, and an autorun that prints a
-  table. A release-only test times the physics, process and draw passes
-  on mocks. First results: 1,050 afterglows natively, 1,350 on the web
-  before 55 FPS; particle drawing is the bottleneck.
-- Afterglow's **hearth and courses** (AG3, first session): the hearth is
-  its own scene with a door per course; courses 2 (Bellows: moving decks
-  on `Path2D`/`PathFollow2D`) and 3 (Chimney: a climb); a double jump to
-  buy; each course keeps its own route, best time and afterglows, and
-  courses off screen keep earning. The scenes come from
-  `games/afterglow/tools/make_courses.py`.
-- Afterglow's **act 1** (AG3, second session): the dash (bought) and the
-  wall-jump (a hidden cache in course 4); course 4 Slag Run (crumbling
-  slag, dash tunnels) and course 5 Flue (wall-jump shafts over soot);
-  **Kindle**, the soft reset for heat; a balance bot in Luau, run headless
-  by a test. Fixed: the moving decks jumped back to their start and were
-  drawn turned while colliding unturned, and every animated sprite was
-  drawn from its top-left corner (the spark sank 8 px into floors).
-- Afterglow's **acts 2 and 3 and the ending** (AG4): glide, updraft riding
-  and blink; course 6 Cinder Sky (glide over the void, drifting clouds on
-  `Tween`s), course 7 Updraft (vents: `Area2D` columns) and course 8 Crown
-  (every move, thin walls to blink through); a Kindle per act, the third
-  lighting the forge (an ending scene); music for each act and the
-  ending. The balance bot covers all three acts: about two hours for an
-  average player.
+- The games moved to repositories of their own. **Afterglow**, a
+  platformer with no Rust, was made to prove this version: it is in the
+  starter kit, with its dev panel (F1) and its bench (B in the hearth).
 
 ## [0.2.1] — 2026-12-06
 

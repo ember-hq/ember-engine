@@ -103,8 +103,20 @@ pub fn from_lua_like(value: &Value, like: &Variant) -> Result<Variant, String> {
     }
 }
 
-/// `value` as a `Variant`, its kind read from the value itself.
+/// How deep tables may nest in a value ([`from_lua`]).
+const MAX_DEPTH: usize = 64;
+
+/// `value` as a `Variant`, its kind read from the value itself. A table
+/// is a list or has names, not both, and nests at most 64 deep (one that
+/// holds itself has no end).
 pub fn from_lua(value: &Value) -> Result<Variant, String> {
+    nested(value, 0)
+}
+
+fn nested(value: &Value, depth: usize) -> Result<Variant, String> {
+    if depth > MAX_DEPTH {
+        return Err("a table nested too deep (does it hold itself?)".into());
+    }
     Ok(match value {
         Value::Nil => Variant::Nil,
         Value::Boolean(b) => Variant::Bool(*b),
@@ -123,7 +135,15 @@ pub fn from_lua(value: &Value) -> Result<Variant, String> {
                 let mut items = Vec::with_capacity(len);
                 for i in 1..=len {
                     let v: Value = t.raw_get(i).map_err(|e| e.to_string())?;
-                    items.push(from_lua(&v)?);
+                    items.push(nested(&v, depth + 1)?);
+                }
+                for pair in t.pairs::<Value, Value>() {
+                    if let (Value::String(k), _) = pair.map_err(|e| e.to_string())? {
+                        return Err(format!(
+                            "a table with both a list and names (`{}`); use one or the other",
+                            k.to_string_lossy()
+                        ));
+                    }
                 }
                 Variant::Array(items)
             } else {
@@ -133,7 +153,7 @@ pub fn from_lua(value: &Value) -> Result<Variant, String> {
                     let Value::String(k) = k else {
                         return Err("a table with non-string keys".into());
                     };
-                    map.insert(k.to_string_lossy(), from_lua(&v)?);
+                    map.insert(k.to_string_lossy(), nested(&v, depth + 1)?);
                 }
                 Variant::Map(map)
             }

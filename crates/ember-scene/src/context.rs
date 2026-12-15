@@ -24,6 +24,10 @@ pub struct Servers<'a> {
     pub scripts: Option<&'a dyn crate::script::ScriptHost>,
 }
 
+/// How deep under the root [`NodeContext::spawn_scene`] still spawns: a
+/// scene that spawns itself under itself has no end.
+const MAX_SPAWN_DEPTH: usize = 128;
+
 /// Everything a node may touch during `ready`, `process` and
 /// `physics_process`. A reborrow of the loop's state; never stored.
 ///
@@ -397,6 +401,17 @@ impl<'a> NodeContext<'a> {
         let assets = self.assets.ok_or_else(|| {
             SceneError::Asset(format!("{path}: no AssetServer to load the scene with"))
         })?;
+        let mut depth = 0;
+        let mut above = Some(parent);
+        while let Some(id) = above {
+            depth += 1;
+            above = self.tree.parent(id);
+        }
+        if depth > MAX_SPAWN_DEPTH {
+            return Err(SceneError::InstanceCycle(format!(
+                "{path} spawned {depth} nodes deep: does its `ready` spawn it again?"
+            )));
+        }
         let library = crate::SceneLibrary::new(Some(classes), Some(assets));
         let root = library.instantiate_path(path, self.tree)?;
         if let Err(e) = self.tree.attach(root, parent) {

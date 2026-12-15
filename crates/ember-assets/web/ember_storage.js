@@ -1,4 +1,4 @@
-// crates/ember-stdlib/web/ember_storage.js
+// crates/ember-assets/web/ember_storage.js
 //
 // Miniquad JS plugin exposing `localStorage` to `ember_assets::storage`
 // without wasm-bindgen (ADR-058). The shared web build

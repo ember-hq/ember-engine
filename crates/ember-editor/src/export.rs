@@ -61,7 +61,11 @@ pub fn game_files(project: &Path) -> Result<Vec<String>, EditorError> {
     let all = index_files(project).map_err(|e| EditorError::Io(e.to_string()))?;
     Ok(all
         .into_iter()
-        .filter(|f| !f.starts_with("export/") && !f.starts_with("dist/"))
+        .filter(|f| {
+            !["export/", "dist/", "target/", "tools/", "node_modules/"]
+                .iter()
+                .any(|dir| f.starts_with(dir))
+        })
         .collect())
 }
 

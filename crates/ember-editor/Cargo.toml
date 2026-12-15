@@ -33,3 +33,4 @@ hound.workspace = true
 vorbis_rs.workspace = true
 ember-assets.workspace = true
 png.workspace = true
+ttf-parser.workspace = true
