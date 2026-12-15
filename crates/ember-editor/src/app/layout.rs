@@ -40,6 +40,9 @@ pub struct EditorLayout {
     pub window: Vec2,
     /// The tile palette shows under the preview.
     pub palette: bool,
+    /// The scene rect the edit view frames (Tools › Frame Whole Scene):
+    /// `None` shows the game's screen, as the game starts.
+    pub view: Option<Rect>,
 }
 
 impl Default for EditorLayout {
@@ -54,7 +57,15 @@ impl EditorLayout {
         Self {
             window: window.max(Vec2::ZERO),
             palette: false,
+            view: None,
         }
+    }
+
+    /// The same layout framing `view` in the edit view (`None`: the
+    /// game's screen).
+    pub fn with_view(mut self, view: Option<Rect>) -> Self {
+        self.view = view.filter(|r| r.w > 0.0 && r.h > 0.0);
+        self
     }
 
     /// The same layout with the tile palette shown or hidden.

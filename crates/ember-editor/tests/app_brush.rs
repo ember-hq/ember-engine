@@ -14,7 +14,7 @@ use ember_core::{ClassDB, MainLoop};
 use ember_editor::Document;
 use ember_editor::app::{
     EditorApp, EditorLayout, Outline, Palette, ScriptPanel, Tool, build_tree, palette_rect, panel,
-    preview_camera,
+    pick, preview_camera,
 };
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{ClassDbNodes, NodeId, SceneLoop, TileMap};
@@ -511,4 +511,88 @@ fn choosing_a_tile_goes_back_to_painting_single_tiles() {
     assert!(app(&e).terrain_on());
     press(&mut e, Key::I);
     assert!(!app(&e).terrain_on());
+}
+
+#[test]
+fn a_big_set_wraps_in_the_strip_and_every_tile_can_be_clicked() {
+    // 40 tiles: far more than one row of the strip holds.
+    let tiles: String = ('A'..='Z')
+        .chain('a'..='n')
+        .map(|c| format!("(symbol: '{c}', name: \"tile_{c}\", color: (0.5, 0.5, 0.5, 1.0)),"))
+        .collect();
+    let set = format!("(tiles: [{tiles}])");
+    let mut e = editor_with(document_with(BOARD, &set));
+    select_board(&mut e);
+    let p = palette(&e);
+    assert_eq!(p.tiles.len(), 40);
+    let strip = palette_rect(&app(&e).layout);
+    let button = |e: &Editor, id| {
+        let b = e
+            .tree
+            .get(id)
+            .unwrap()
+            .as_any()
+            .downcast_ref::<Button>()
+            .unwrap();
+        (b.text.clone(), b.rect())
+    };
+    let (text, _) = button(&e, p.tiles[0].0);
+    assert_eq!(text, "A", "a big set shows symbols only");
+    let mut rows = std::collections::BTreeSet::new();
+    for &(id, _) in &p.tiles {
+        let (_, r) = button(&e, id);
+        assert!(
+            r.x >= strip.x && r.x + r.w <= strip.x + strip.w,
+            "{r:?} in {strip:?}"
+        );
+        rows.insert(r.y as i32);
+    }
+    assert!(rows.len() > 1, "wrapped into rows");
+    // The last tile is in the strip's first rows: clicking it picks it.
+    let last = p.tiles[39].0;
+    let (_, r) = button(&e, last);
+    assert!(r.y + r.h <= strip.y + strip.h, "{r:?} shows in {strip:?}");
+    click_button(&mut e, last);
+    assert_eq!(app(&e).tile, Some('n'));
+}
+
+#[test]
+fn a_click_picks_a_node_in_front_of_a_map_whatever_its_z() {
+    // The map covers the level at z 0.5 (like a decor layer); the coin
+    // sits on it at z 0. A click on the coin picks the coin; a click on
+    // bare map still picks the map.
+    let scene = BOARD
+        .replace(
+            r#""tile_set": String("tiles.etileset"),"#,
+            r#""tile_set": String("tiles.etileset"),
+                "z": Float(0.5),"#,
+        )
+        .replace(
+            "    ],\n)",
+            r#"        (
+            name: "Coin",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "position": Vec2(20.0, 20.0),
+                "size": Vec2(8.0, 8.0),
+            },
+        ),
+    ],
+)"#,
+        );
+    let e = editor_with(document_with(&scene, TILES));
+    let doc = &app(&e).doc;
+    let layout = EditorLayout::default();
+    let at = |world: Vec2| preview_camera(None, &layout).world_to_screen(world);
+    let coin = doc.find("Coin").unwrap();
+    let board = doc.find("Board").unwrap();
+    assert_eq!(
+        pick(doc, None, &layout, at(Vec2::new(24.0, 24.0))),
+        Some(coin)
+    );
+    assert_eq!(
+        pick(doc, None, &layout, at(Vec2::new(40.0, 40.0))),
+        Some(board)
+    );
 }
