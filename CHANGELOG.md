@@ -36,6 +36,12 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
   preview, under the inspector, and a set's later tiles could not be
   reached. They now wrap into rows (scrolling past three); a set of more
   than 12 tiles shows its symbols only.
+- **`Image` shows part of a texture, and UI saves keep their z**
+  (ADR-087). `Image` has `region_position` / `region_size`, as
+  `Sprite` does: one icon of a sheet, measured at the region's size.
+  A saved node writes a `z` only where it differs from its class's
+  own, so an untouched control (drawn at 100) no longer gains
+  `z: 100` when the editor saves it.
 - **An instance sets its nested script's exports** (ADR-086). An
   `instance:` entry's keys that its root doesn't have go to the script
   the nested scene gave that root, over the nested scene's own values,

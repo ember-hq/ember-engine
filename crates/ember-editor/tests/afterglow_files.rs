@@ -30,6 +30,14 @@ fn afterglow() -> Option<PathBuf> {
     }
 }
 
+/// The classes the editor opens a project with: the library's and the
+/// UI's (Afterglow's overlay is UI since M2).
+fn classes() -> ember_core::ClassDB {
+    let mut classes = ember_scene::builtin_classes();
+    ember_ui::register_classes(&mut classes);
+    classes
+}
+
 /// A copy of the game, so saving never touches the real one.
 fn copy() -> Option<PathBuf> {
     let src = afterglow()?;
@@ -160,7 +168,7 @@ fn every_scene_opens_and_saves_what_it_says() {
         let before = std::fs::read_to_string(&path).unwrap();
         let open = || {
             let assets = AssetServer::new(&root).unwrap();
-            Document::open_with(path.clone(), ember_scene::builtin_classes(), assets)
+            Document::open_with(path.clone(), classes(), assets)
         };
         let result = open().and_then(|mut doc| doc.save());
         if let Err(e) = result {
@@ -356,8 +364,7 @@ fn the_game_plays_in_the_editor_with_its_scripts() {
     // E7: Play runs Afterglow's main scene with its scripts and action
     // map for three seconds, with no script error.
     let Some(dir) = afterglow() else { return };
-    let opened =
-        ember_editor::project::open_project(&dir, ember_scene::builtin_classes().into()).unwrap();
+    let opened = ember_editor::project::open_project(&dir, classes().into()).unwrap();
     let app = opened.app;
     let mut rendering = ember_servers::MockRenderer::new();
     let mut play =
@@ -383,8 +390,7 @@ fn every_sprite_sheet_opens_in_the_editor_window() {
     // texture loaded and its first clip previewing; nothing is written.
     use ember_core::MainLoop;
     let Some(dir) = afterglow() else { return };
-    let opened =
-        ember_editor::project::open_project(&dir, ember_scene::builtin_classes().into()).unwrap();
+    let opened = ember_editor::project::open_project(&dir, classes().into()).unwrap();
     let mut e = ember_scene::SceneLoop::new(
         ember_editor::app::build_app_tree(opened.app),
         ember_servers::MockRenderer::new(),
