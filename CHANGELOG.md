@@ -14,6 +14,17 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
   both came out shifted. The edit view now shows the scene as it lies;
   Play runs and draws through `ember_servers::Canvas`, which reports the
   game's canvas as the viewport (a `UiRoot` lays out in it too).
+- **Tools › Frame Whole Scene (F).** The edit view showed only the
+  game's first screen, so a level wider than 320 × 180 could not be
+  seen or painted past it. F frames every node (and the screen) in the
+  preview; F again goes back. Clicks, the brush and the gizmo follow.
+- **Project › Copy.** Copies the selected file to a path you type
+  (`name_copy.ext` offered); a scene copy gets a UID of its own. A new
+  level can start from an old one.
+- **The tile palette wraps.** Its tiles ran in one row past the
+  preview, under the inspector, and a set's later tiles could not be
+  reached. They now wrap into rows (scrolling past three); a set of more
+  than 12 tiles shows its symbols only.
 - **An instance sets its nested script's exports** (ADR-086). An
   `instance:` entry's keys that its root doesn't have go to the script
   the nested scene gave that root, over the nested scene's own values,
