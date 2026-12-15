@@ -8,11 +8,12 @@ decisions (ADR-001…048) in `50 Decisions/`, progress in `60 Progress/`.
 
 ### Engine
 
-- **A script's export hidden by its node's property is reported.**
+- **A script's export hidden by its node is reported.**
   `export = { width = 36 }` on a `Path2D` reads the path's own `width`,
-  and nothing said so. It is now a warning in the Output panel and the
-  console, once per script and name, that says to rename the export. The
-  property still wins. (`NodeTree::take_script_warnings`,
+  and nothing said so; nor for one named like a node method (`free`,
+  `emit`). It is now a warning in the Output panel and the console, once
+  per script and name, that says to rename the export. The property or
+  method still wins. (`NodeTree::take_script_warnings`,
   `MainLoop::take_warnings`.)
 - **A game with a camera shows right in the editor.** The edit view
   drew a scene with a `Camera2D` through the game's camera, and Play
