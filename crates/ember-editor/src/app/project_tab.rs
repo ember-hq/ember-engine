@@ -3,14 +3,14 @@
 //! actions.
 //!
 //! ```text
-//! ▾ scenes                     a click opens or closes a folder
+//! ▼ scenes                     a click opens or closes a folder
 //!     main.escene      scene   a click selects a file; a double click
-//! ▸ scripts                    on a scene opens it
+//! ▶ scripts                    on a scene opens it
 //! ─────────────────────────
 //! scenes/main.escene · 1 KB    details (+ the image, for a .png)
-//! Open  Place  ▶ Play          for the selection
+//! Open  Place  ▶ Play  Filter  for the selection
 //! Rename  Copy  Delete  Reveal
-//! Filter: Nearest | Vol − Vol + Loop: off   → OGG   (F3)
+//! Vol -  Vol +  Loop  → OGG
 //! + Scene  + Script  + Folder  Import
 //! [ prompt: a name, a path, or "Delete …?" ]
 //! ```
@@ -165,6 +165,8 @@ fn small(text: &str) -> Button {
     Button::new(text)
         .flat()
         .with_align(Alignment::Center)
+        // Four of them share one row of the 250 px dock.
+        .with_padding(Vec2::new(4.0, 5.0))
         .with_min_size(Vec2::new(0.0, ROW_H))
 }
 
@@ -219,14 +221,14 @@ impl ProjectTab {
         let open = add(tree, row, small("Open").expanding());
         let place_button = add(tree, row, small("Place").expanding());
         let play = add(tree, row, small("▶ Play").expanding());
+        let filter = add(tree, row, small("Filter").expanding());
         let row = add(tree, column, HBox::new().with_spacing(2.0));
         let rename = add(tree, row, small("Rename").expanding());
         let duplicate = add(tree, row, small("Copy").expanding());
         let delete = add(tree, row, small("Delete").expanding());
         let reveal = add(tree, row, small("Reveal").expanding());
         let row = add(tree, column, HBox::new().with_spacing(2.0));
-        let filter = add(tree, row, small("Filter").expanding());
-        let vol_down = add(tree, row, small("Vol −").expanding());
+        let vol_down = add(tree, row, small("Vol -").expanding());
         let vol_up = add(tree, row, small("Vol +").expanding());
         let looping = add(tree, row, small("Loop").expanding());
         let to_ogg = add(tree, row, small("→ OGG").expanding());
@@ -419,8 +421,8 @@ impl ProjectTab {
         }
         for entry in entries {
             let text = match entry.kind {
-                FileKind::Folder if entry.expanded => format!("▾ {}", entry.name),
-                FileKind::Folder => format!("▸ {}", entry.name),
+                FileKind::Folder if entry.expanded => format!("▼ {}", entry.name),
+                FileKind::Folder => format!("▶ {}", entry.name),
                 _ => entry.name.clone(),
             };
             let indent = entry.depth as f32 * INDENT
@@ -500,7 +502,9 @@ impl ProjectTab {
                 self.open,
                 matches!(
                     kind,
-                    Some(FileKind::Scene | FileKind::Script | FileKind::Sprites)
+                    Some(
+                        FileKind::Scene | FileKind::Script | FileKind::Sprites | FileKind::TileSet
+                    )
                 ),
             ),
             (self.place, kind == Some(FileKind::Scene)),

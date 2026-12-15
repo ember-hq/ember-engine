@@ -375,7 +375,7 @@ impl StartScreen {
                 .file_name()
                 .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
             let game = project_dir(&path).is_some();
-            let b = Button::new(format!("{}  {name}", if game { "◆" } else { "▸" }))
+            let b = Button::new(format!("{}  {name}", if game { "◆" } else { "▶" }))
                 .flat()
                 .with_hint(if game { "game" } else { "" })
                 .with_min_size(Vec2::new(0.0, ROW_H));
@@ -1034,7 +1034,7 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
     let up = add(
         tree,
         row,
-        Button::new("⬆ Up").with_min_size(Vec2::new(0.0, ROW_H)),
+        Button::new("↑ Up").with_min_size(Vec2::new(0.0, ROW_H)),
     );
     let browser_path = add(
         tree,

@@ -59,6 +59,8 @@ pub struct Button {
     pub hint: String,
     /// Extra room before the text (a tree row's depth).
     pub indent: f32,
+    /// Room around the text. `None` = `Theme::button_padding`.
+    pub padding: Option<Vec2>,
     /// The accent colour of an `Accent` button, instead of the theme's.
     pub tint: Option<Color>,
     disabled: bool,
@@ -77,6 +79,7 @@ impl Button {
             selected: false,
             hint: String::new(),
             indent: 0.0,
+            padding: None,
             tint: None,
             disabled: false,
             state: ButtonState::Normal,
@@ -112,6 +115,11 @@ impl Button {
 
     pub fn with_indent(mut self, indent: f32) -> Self {
         self.indent = indent;
+        self
+    }
+
+    pub fn with_padding(mut self, padding: Vec2) -> Self {
+        self.padding = Some(padding);
         self
     }
 
@@ -244,7 +252,7 @@ impl Control for Button {
     fn measure(&self, _available: Vec2, m: &Measure) -> Vec2 {
         let theme = m.theme();
         let size = self.size.unwrap_or(theme.font_size);
-        let pad = theme.button_padding;
+        let pad = self.padding.unwrap_or(theme.button_padding);
         let mut text = m.text(&self.text, size);
         if !self.hint.is_empty() {
             let hint = m.text(&self.hint, theme.font_size_small.min(size));
@@ -367,7 +375,7 @@ impl Control for Button {
             ui.draw_border(rect, 1.0, border);
         }
         let size = self.size.unwrap_or(theme.font_size);
-        let pad = theme.button_padding;
+        let pad = self.padding.unwrap_or(theme.button_padding);
         let mut inner = Rect::new(
             rect.x + pad.x + self.indent,
             rect.y,

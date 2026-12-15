@@ -263,7 +263,7 @@ fn the_picker_overrides_and_signals() {
         "art/sky.png"
     );
 
-    // An instance's override: marked, and ↺ puts it back.
+    // An instance's override: marked, and × puts it back.
     select(&mut e, "Crate");
     assert_eq!(inspector(&e).shown.overridden, ["position"]);
     action(&mut e, Action::Reset("position"));

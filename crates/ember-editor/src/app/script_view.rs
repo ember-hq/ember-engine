@@ -91,7 +91,7 @@ impl ScriptPanel {
                 .with_min_size(Vec2::new(0.0, ROW_H + 2.0))
         };
         let find_next = add(tree, bar, small("Next"));
-        let save = add(tree, bar, small("Save").with_hint("Ctrl+S"));
+        let save = add(tree, bar, small("Save").with_hint(style::command_key("S")));
         let reload = add(tree, bar, small("Reload"));
         let external = add(tree, bar, small("Open outside"));
         let editor = add(
