@@ -45,7 +45,10 @@ The first rounds of v0.4. Nothing a v0.3 game uses has changed.
 
 - **`h:is_valid()` answers `false` for a node that is gone.** It raised an
   error, the one time it was needed.
-
+- **A running sprite shows the picture it is given.** A script that changed
+  `texture` on a `Sprite` or `frames` on an `AnimatedSprite` saw nothing
+  happen. It is loaded on the next frame, and `sprite:play(clip)` takes a
+  clip of the sheet that is on its way.
 - **Texts at the same height share a baseline.** `Label2D`, the UI's
   labels, buttons, text fields and progress bars placed each text by its
   own letters, so "new game" sat higher than "help" on a menu. They now

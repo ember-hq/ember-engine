@@ -192,6 +192,13 @@ impl Node for Sprite {
         }
     }
 
+    /// A `texture` changed while the game runs is loaded here.
+    fn process(&mut self, _dt: f32, ctx: &mut NodeContext) {
+        if self.texture != self.loaded_path {
+            self.ready(ctx);
+        }
+    }
+
     fn draw(&self, ctx: &mut DrawContext) {
         let (Some((texture, _)), Some(mut src), Some(dst)) =
             (self.loaded, self.source(), self.local_rect())

@@ -35,6 +35,10 @@ fn assets() -> AssetServer {
             .with(
                 "sprites/spark.esprites",
                 r#"(texture: "art/pixel.png", frame_size: (1.0, 1.0), clips: [(name: "glow", frames: [0], fps: 1.0)])"#,
+            )
+            .with(
+                "sprites/ember.esprites",
+                r#"(texture: "art/pixel.png", frame_size: (2.0, 2.0), clips: [(name: "cool", frames: [0], fps: 1.0)])"#,
             ),
     )
     .unwrap()
@@ -97,6 +101,41 @@ fn a_sprite_loads_its_texture_in_ready_and_draws_it_centred() {
     assert_eq!(dst, Rect::new(99.0, 49.0, 2.0, 2.0));
     assert_eq!(src, Some(Rect::new(0.0, 0.0, 2.0, 2.0)));
     assert_eq!(tint, Color::WHITE);
+}
+
+/// A script that gives a running sprite another picture, or another sheet
+/// and one of its clips, sees it from the next frame on.
+#[test]
+fn a_picture_changed_while_the_game_runs_is_loaded() {
+    let mut tree = NodeTree::with_root(Sprite::default());
+    let root = tree.root().unwrap();
+    let classes = builtin_classes();
+    let spark = PackedScene::from_ron(
+        r#"(format: 1, uid: "uid://spark", nodes: [(name: "Spark", class: "AnimatedSprite",
+            properties: {"frames": String("sprites/spark.esprites")})])"#,
+    )
+    .unwrap();
+    let files = assets();
+    let library = ember_scene::SceneLibrary::new(Some(&classes), Some(&files));
+    let spark = library.instantiate(&spark, &mut tree).unwrap();
+    tree.attach(spark, root).unwrap();
+    let mut game = run(tree);
+
+    let sprite = game.tree.get_as_mut::<Sprite>(root).unwrap();
+    assert!(sprite.loaded_texture().is_none());
+    sprite.texture = "art/pixel.png".into();
+    let sheet = game.tree.get_as_mut::<AnimatedSprite>(spark).unwrap();
+    assert!(!sheet.play("cool"), "this sheet has no such clip");
+    sheet.frames_path = "sprites/ember.esprites".into();
+    assert!(sheet.play("cool"), "the one on its way may have");
+    game.process(0.016);
+
+    let tree = &game.tree;
+    let sprite = tree.get_as::<Sprite>(root).unwrap();
+    assert!(sprite.loaded_texture().is_some());
+    let sheet = tree.get_as::<AnimatedSprite>(spark).unwrap();
+    assert!(sheet.frames().unwrap().texture_id.is_some());
+    assert_eq!(sheet.current_clip().unwrap().name, "cool");
 }
 
 #[test]

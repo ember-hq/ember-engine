@@ -366,6 +366,8 @@ pub struct AnimatedSprite {
     pub z: f32,
     pub visible: bool,
     frames: Option<Arc<SpriteFrames>>,
+    /// The `frames_path` the set came from (empty: the game gave its own).
+    attached_path: String,
     /// Keeps the sheet loaded in `ready` cached.
     texture_handle: Option<Handle<Texture>>,
     clip: String,
@@ -394,6 +396,7 @@ impl Default for AnimatedSprite {
             z: 0.0,
             visible: true,
             frames: None,
+            attached_path: String::new(),
             texture_handle: None,
             clip: String::new(),
             frame: 0,
@@ -435,6 +438,19 @@ impl AnimatedSprite {
 
     pub fn set_frames(&mut self, frames: Arc<SpriteFrames>) {
         self.frames = Some(frames);
+        self.attached_path.clear();
+    }
+
+    /// The set named by `frames_path`, loaded.
+    pub(crate) fn attach_frames(&mut self, frames: Arc<SpriteFrames>) {
+        self.frames = Some(frames);
+        self.attached_path = self.frames_path.clone();
+    }
+
+    /// `frames` was changed while the game runs: the set shown is not the
+    /// one named any more. The next `process` loads it.
+    fn is_stale(&self) -> bool {
+        !self.attached_path.is_empty() && self.attached_path != self.frames_path
     }
 
     pub fn frames(&self) -> Option<&SpriteFrames> {
@@ -462,6 +478,7 @@ impl AnimatedSprite {
     /// taken.
     pub fn play(&mut self, clip: &str) -> bool {
         if let Some(set) = self.frames.as_deref()
+            && !self.is_stale()
             && set.clip(clip).is_none()
         {
             return false;
@@ -757,6 +774,21 @@ impl Node for AnimatedSprite {
     }
 
     fn process(&mut self, dt: f32, ctx: &mut NodeContext) {
+        if self.is_stale() {
+            let path = self.frames_path.clone();
+            self.attached_path = path.clone(); // one try, also when it fails
+            if path.is_empty() {
+                self.frames = None;
+            } else if let Some(assets) = ctx.assets() {
+                match assets.load::<SpriteFrames>(&path) {
+                    Ok(set) => {
+                        self.attach_frames(Arc::new(set.get().clone()));
+                        self.ready(ctx);
+                    }
+                    Err(e) => eprintln!("⚠️  {}: {path}: {e}", self.name),
+                }
+            }
+        }
         if self.advance(dt) {
             ctx.emit(AnimationFinished {
                 node: ctx.current_id(),
