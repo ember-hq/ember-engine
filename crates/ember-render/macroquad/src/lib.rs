@@ -19,6 +19,7 @@
 mod batch;
 mod convert;
 mod input;
+mod looks;
 mod renderer;
 mod run;
 

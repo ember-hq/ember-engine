@@ -120,6 +120,23 @@ pub trait Node: Object + NodeName {
         None
     }
 
+    /// How `draw` is laid over what is there (v0.4 L1).
+    fn blend(&self) -> ember_servers::BlendMode {
+        ember_servers::BlendMode::Alpha
+    }
+
+    /// `Some(colour)` for a node that darkens everything drawn before it
+    /// ([`Darkness2D`](crate::Darkness2D), v0.4 L3).
+    fn darkness(&self) -> Option<ember_core::Color> {
+        None
+    }
+
+    /// The light this node casts in that dark, in world space; `space`
+    /// maps the node's own to it ([`Light2D`](crate::Light2D)).
+    fn light(&self, _space: glam::Affine2) -> Option<ember_servers::Light> {
+        None
+    }
+
     /// `false` hides this node and its whole subtree from `draw`;
     /// `process` still runs.
     fn visible(&self) -> bool {

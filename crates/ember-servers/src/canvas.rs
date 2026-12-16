@@ -7,8 +7,8 @@
 //! as the viewport instead.
 
 use crate::{
-    Camera2d, Circle, FontId, RenderFeature, RenderingServer, ServerError, TextMetrics,
-    TextureFilter, TextureId,
+    BlendMode, Camera2d, Circle, FontId, Light, Picture, RenderFeature, RenderingServer,
+    ServerError, SpriteFx, TextMetrics, TextureFilter, TextureId,
 };
 use ember_core::math::Rect;
 use ember_core::{Color, Image};
@@ -59,6 +59,9 @@ impl RenderingServer for Canvas<'_> {
     }
     fn clip_rect(&self) -> Option<Rect> {
         self.inner.clip_rect()
+    }
+    fn visible_area(&self) -> Option<Rect> {
+        self.inner.visible_area()
     }
     fn push_transform(&mut self, t: Affine2) {
         self.inner.push_transform(t);
@@ -146,6 +149,34 @@ impl RenderingServer for Canvas<'_> {
     }
     fn draw_sprite(&mut self, texture: TextureId, dst: Rect, src: Option<Rect>, tint: Color) {
         self.inner.draw_sprite(texture, dst, src, tint);
+    }
+    fn draw_sprite_fx(
+        &mut self,
+        texture: TextureId,
+        dst: Rect,
+        src: Option<Rect>,
+        tint: Color,
+        fx: SpriteFx,
+    ) {
+        self.inner.draw_sprite_fx(texture, dst, src, tint, fx);
+    }
+    fn set_blend(&mut self, blend: BlendMode) {
+        self.inner.set_blend(blend);
+    }
+    fn blend(&self) -> BlendMode {
+        self.inner.blend()
+    }
+    fn begin_picture(&mut self, picture: Picture, width: u32, height: u32, clear: Color) -> bool {
+        self.inner.begin_picture(picture, width, height, clear)
+    }
+    fn end_picture(&mut self) {
+        self.inner.end_picture();
+    }
+    fn draw_picture(&mut self, picture: Picture, dst: Rect) {
+        self.inner.draw_picture(picture, dst);
+    }
+    fn draw_lights(&mut self, ambient: Color, lights: &[Light]) {
+        self.inner.draw_lights(ambient, lights);
     }
     fn draw_text(&mut self, text: &str, pos: Vec2, size: f32, color: Color) {
         self.inner.draw_text(text, pos, size, color);

@@ -1,11 +1,12 @@
 //! `SceneLoop`: drives a `NodeTree` as a `MainLoop`.
 
 use crate::{DrawContext, NodeTree, SceneError, SceneLibrary, Servers};
-use ember_assets::AssetServer;
+use ember_assets::project::CanvasFit;
+use ember_assets::{AssetServer, Handle, Texture};
 use ember_core::math::Rect;
 use ember_core::{ClassDB, Color, MainLoop};
-use ember_input::{ActionMap, ActionResolver, Input, InputSink};
-use ember_servers::{AudioServer, Camera2d, LinearPhysics, RenderingServer};
+use ember_input::{ActionMap, ActionResolver, Input, InputSink, StepInput};
+use ember_servers::{AudioServer, Camera2d, LinearPhysics, Picture, RenderingServer};
 use glam::Vec2;
 use std::sync::Arc;
 
@@ -25,9 +26,18 @@ pub struct SceneLoop<R: RenderingServer, A: AudioServer> {
     audio: A,
     physics: LinearPhysics,
     input: Input,
+    /// `input` as `physics_process` sees it (ADR-088).
+    steps: StepInput,
+    /// `input` changed since `steps` last took it in.
+    input_changed: bool,
     viewport: Rect,
     quit: bool,
     virtual_resolution: Option<VirtualResolution>,
+    fit: CanvasFit,
+    sharp_pixels: bool,
+    backdrop: Option<String>,
+    /// The backdrop, loaded in `init`.
+    backdrop_texture: Option<Handle<Texture>>,
     /// Last size from `MainLoop::resize`; the viewport size until then.
     window: Vec2,
     /// Set by `with_viewport_following_window`.
@@ -51,9 +61,15 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
             audio,
             physics: LinearPhysics::new(),
             input: Input::default(),
+            steps: StepInput::new(),
+            input_changed: false,
             viewport,
             quit: false,
             virtual_resolution: None,
+            fit: CanvasFit::Bars,
+            sharp_pixels: false,
+            backdrop: None,
+            backdrop_texture: None,
             window: Vec2::new(viewport.w, viewport.h),
             viewport_follows_window: false,
             actions: None,
@@ -154,10 +170,76 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
     }
 
     pub fn set_virtual_resolution(&mut self, virtual_resolution: Option<VirtualResolution>) {
-        if let Some(v) = virtual_resolution {
-            self.viewport = Rect::new(0.0, 0.0, v.size.x, v.size.y);
-        }
         self.virtual_resolution = virtual_resolution;
+        self.fit_canvas();
+    }
+
+    /// What a window of another shape shows (v0.4 H2): with `Taller` or
+    /// `Wider` the viewport itself grows, and nodes read it as ever.
+    /// Only with a virtual resolution.
+    pub fn with_canvas_fit(mut self, fit: CanvasFit) -> Self {
+        self.fit = fit;
+        self.fit_canvas();
+        self
+    }
+
+    /// Draw the canvas at one pixel per unit, then grow it with every
+    /// pixel sharp: pixel art (v0.4 L1). Only with a virtual resolution;
+    /// a backend without off-screen pictures draws as before.
+    pub fn with_sharp_pixels(mut self, on: bool) -> Self {
+        self.sharp_pixels = on;
+        self
+    }
+
+    /// The picture behind the canvas, filling the window, loaded through
+    /// the loop's `AssetServer`: what the bars show (v0.4 H2).
+    pub fn with_backdrop(mut self, path: Option<&str>) -> Self {
+        self.backdrop = path.map(str::to_string);
+        self
+    }
+
+    /// The canvas drawn now: the virtual resolution, grown as `fit` says.
+    fn canvas_size(&self) -> Option<Vec2> {
+        let size = self.virtual_resolution?.size;
+        let (w, h) = self
+            .fit
+            .canvas((size.x, size.y), (self.window.x, self.window.y));
+        Some(Vec2::new(w, h))
+    }
+
+    /// The viewport follows the canvas.
+    fn fit_canvas(&mut self) {
+        if let Some(size) = self.canvas_size() {
+            self.viewport = Rect::new(0.0, 0.0, size.x, size.y);
+        }
+    }
+
+    fn load_backdrop(&mut self) {
+        let (Some(path), Some(assets)) = (&self.backdrop, &self.assets) else {
+            return;
+        };
+        match assets.texture(path, &mut self.rendering) {
+            Ok(t) => self.backdrop_texture = Some(t),
+            Err(e) => eprintln!("⚠️  backdrop {path}: {e}"),
+        }
+    }
+
+    /// The backdrop, covering the window from its middle.
+    fn draw_backdrop(&mut self) {
+        let Some(t) = &self.backdrop_texture else {
+            return;
+        };
+        let t = t.get();
+        let size = Vec2::new(t.width as f32, t.height as f32);
+        let scale = (self.window / size).max_element();
+        let shown = size * scale;
+        let at = (self.window - shown) / 2.0;
+        self.rendering.draw_sprite(
+            t.id,
+            Rect::new(at.x, at.y, shown.x, shown.y),
+            None,
+            Color::WHITE,
+        );
     }
 
     pub fn virtual_resolution(&self) -> Option<VirtualResolution> {
@@ -171,14 +253,23 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
     /// The camera that maps the canvas onto the window: the letterbox
     /// with a virtual resolution, else the identity.
     pub fn screen_camera(&self) -> Camera2d {
-        match self.virtual_resolution {
-            Some(v) => Camera2d::letterbox(self.window, v.size),
+        match self.canvas_size() {
+            Some(size) => Camera2d::letterbox(self.window, size),
             None => Camera2d::IDENTITY,
         }
     }
 
     pub fn input_mut(&mut self) -> &mut Input {
+        self.input_changed = true;
         &mut self.input
+    }
+
+    /// Give `steps` this frame's input, once. Both passes call it, so a
+    /// frame with no physics step is not lost.
+    fn feed_steps(&mut self) {
+        if std::mem::take(&mut self.input_changed) {
+            self.steps.feed(&self.input);
+        }
     }
 
     pub fn set_viewport(&mut self, viewport: Rect) {
@@ -209,6 +300,7 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
 
 impl<R: RenderingServer, A: AudioServer> MainLoop for SceneLoop<R, A> {
     fn init(&mut self) -> bool {
+        self.load_backdrop();
         let mut servers = Servers {
             rendering: &mut self.rendering,
             audio: &mut self.audio,
@@ -223,6 +315,7 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for SceneLoop<R, A> {
     }
 
     fn process(&mut self, dt: f32) -> bool {
+        self.feed_steps();
         let mut servers = Servers {
             rendering: &mut self.rendering,
             audio: &mut self.audio,
@@ -247,26 +340,45 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for SceneLoop<R, A> {
         self.tree.take_script_warnings()
     }
 
+    /// Nodes read the input of [`StepInput`]: a press is seen by exactly
+    /// one step, whatever the display's rate (ADR-088).
     fn physics_process(&mut self, fixed_dt: f32) {
+        self.feed_steps();
         let mut servers = Servers {
             rendering: &mut self.rendering,
             audio: &mut self.audio,
             physics: &mut self.physics,
-            input: &self.input,
+            input: self.steps.input(),
             assets: self.assets.as_deref(),
             scripts: self.scripts.as_deref(),
         };
         self.tree.physics_process(&mut servers, fixed_dt);
+        self.steps.stepped();
     }
 
     fn draw(&mut self) {
         self.rendering.begin_frame(self.viewport);
-        if let Some(v) = self.virtual_resolution {
+        if let (Some(v), Some(size)) = (self.virtual_resolution, self.canvas_size()) {
+            let rect = Camera2d::letterbox_rect(self.window, size);
             // Bars first; the canvas is drawn over them, clipped to it.
             self.rendering.set_clear_color(v.bars);
+            self.draw_backdrop();
+            let (w, h) = (size.x as u32, size.y as u32);
+            if self.sharp_pixels && self.rendering.begin_picture(Picture::Canvas, w, h, v.bars) {
+                self.tree.draw(&mut DrawContext::new(&mut self.rendering));
+                self.rendering.end_picture();
+                self.rendering.draw_picture(Picture::Canvas, rect);
+                self.rendering.end_frame();
+                self.audio.flush();
+                return;
+            }
             self.rendering.set_camera(self.screen_camera());
-            self.rendering
-                .push_clip_rect(Camera2d::letterbox_rect(self.window, v.size));
+            self.rendering.push_clip_rect(rect);
+            if self.backdrop_texture.is_some() {
+                // The canvas hides it: a scene may leave gaps.
+                let canvas = Rect::new(0.0, 0.0, size.x, size.y);
+                self.rendering.draw_rect(canvas, v.bars);
+            }
         }
         self.tree.draw(&mut DrawContext::new(&mut self.rendering));
         if self.virtual_resolution.is_some() {
@@ -283,6 +395,7 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for SceneLoop<R, A> {
 
     fn resize(&mut self, width: f32, height: f32) {
         self.window = Vec2::new(width, height);
+        self.fit_canvas();
         if self.viewport_follows_window && self.virtual_resolution.is_none() {
             self.viewport = Rect::new(0.0, 0.0, width, height);
         }
@@ -306,5 +419,6 @@ impl<R: RenderingServer, A: AudioServer> InputSink for SceneLoop<R, A> {
             actions.resolve(&mut input);
         }
         self.input = input;
+        self.input_changed = true;
     }
 }

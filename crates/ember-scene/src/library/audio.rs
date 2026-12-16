@@ -146,6 +146,11 @@ impl Node for AudioPlayer {
 /// ready, so the start is not lost. One playback at a time: [`Self::play`]
 /// while playing does nothing. The music stops when the node leaves the
 /// tree (a scene change, a despawn).
+///
+/// `volume` can change while it plays (v0.4 Q2): a script or a `Tween`
+/// brings an instrument in and out. Players with the same `sync` name
+/// start together, once every one asked to play has its clip ready, so
+/// the layers of one piece stay in time.
 #[derive(Node, Debug, Clone)]
 #[class_name = "MusicPlayer"]
 pub struct MusicPlayer {
@@ -160,6 +165,8 @@ pub struct MusicPlayer {
     pub fade_out: f32,
     #[export]
     pub autoplay: bool,
+    #[export]
+    pub sync: String,
     clip: Option<AudioClipId>,
     /// Keeps the loaded clip cached.
     handle: Option<Handle<AudioClip>>,
@@ -168,6 +175,8 @@ pub struct MusicPlayer {
     wanted: bool,
     /// The fade level, 0..1, times `volume`.
     level: f32,
+    /// The volume the backend was last given.
+    applied: f32,
 }
 
 impl Default for MusicPlayer {
@@ -179,11 +188,13 @@ impl Default for MusicPlayer {
             fade_in: 0.0,
             fade_out: 0.0,
             autoplay: false,
+            sync: String::new(),
             clip: None,
             handle: None,
             sound: None,
             wanted: false,
             level: 0.0,
+            applied: 0.0,
         }
     }
 }
@@ -232,6 +243,31 @@ impl MusicPlayer {
         self.level
     }
 
+    /// Tell the backend the volume, if it changed.
+    fn apply_volume(&mut self, sound: SoundId, ctx: &mut NodeContext) {
+        let volume = self.volume * self.level;
+        if volume != self.applied {
+            ctx.audio().set_volume(sound, volume);
+            self.applied = volume;
+        }
+    }
+
+    /// Every player of the same `sync` name asked to play can start. A
+    /// clip that failed to load keeps nobody waiting.
+    fn others_ready(&self, ctx: &mut NodeContext) -> bool {
+        if self.sync.is_empty() {
+            return true;
+        }
+        let clips: Vec<AudioClipId> = ctx
+            .tree()
+            .iter()
+            .filter_map(|(_, n)| n.as_any().downcast_ref::<MusicPlayer>())
+            .filter(|m| m.sync == self.sync && m.wanted && m.sound.is_none())
+            .filter_map(|m| m.clip)
+            .collect();
+        clips.into_iter().all(|c| ctx.audio().is_clip_ready(c))
+    }
+
     /// One fade step: `level` moved toward `target` by `dt` over
     /// `seconds` (`0` jumps).
     fn step(level: f32, target: f32, dt: f32, seconds: f32) -> f32 {
@@ -265,7 +301,7 @@ impl Node for MusicPlayer {
         match (self.wanted, self.sound) {
             (true, None) => {
                 let Some(clip) = self.clip else { return };
-                if !ctx.audio().is_clip_ready(clip) {
+                if !ctx.audio().is_clip_ready(clip) || !self.others_ready(ctx) {
                     return;
                 }
                 self.level = if self.fade_in > 0.0 { 0.0 } else { 1.0 };
@@ -273,11 +309,11 @@ impl Node for MusicPlayer {
                 let sound = ctx.audio().play_looped(clip, volume);
                 ctx.own_sound(sound);
                 self.sound = Some(sound);
+                self.applied = volume;
             }
-            (true, Some(sound)) if self.level < 1.0 => {
+            (true, Some(sound)) => {
                 self.level = Self::step(self.level, 1.0, dt, self.fade_in);
-                let volume = self.volume * self.level;
-                ctx.audio().set_volume(sound, volume);
+                self.apply_volume(sound, ctx);
             }
             (false, Some(sound)) => {
                 self.level = Self::step(self.level, 0.0, dt, self.fade_out);
@@ -286,8 +322,7 @@ impl Node for MusicPlayer {
                     ctx.release_sound(sound);
                     self.sound = None;
                 } else {
-                    let volume = self.volume * self.level;
-                    ctx.audio().set_volume(sound, volume);
+                    self.apply_volume(sound, ctx);
                 }
             }
             _ => {}

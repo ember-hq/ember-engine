@@ -231,7 +231,13 @@ pub fn launch(mut classes: ClassDB) {
         Ok(opened) => {
             crate::recent::remember(&store, &opened.project.name, &opened.dir);
             let title = format!("Ember Editor — {}", opened.project.name);
-            open_window(&title, build_app_tree(opened.app.with_storage(store)));
+            let mut app = opened.app.with_storage(store);
+            // Dev aid, with `EMBER_SCREENSHOT`: a picture of the open scene as
+            // Play shows it.
+            if std::env::var_os("EMBER_EDITOR_PLAY").is_some() {
+                app.request(crate::app::EditorCommand::PlayCurrent);
+            }
+            open_window(&title, build_app_tree(app));
         }
         Err(e) => {
             eprintln!("ember-editor: {}: {e}", dir.display());

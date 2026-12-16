@@ -181,6 +181,9 @@ impl LoadedProject {
         }
         if w.virtual_resolution.is_some() {
             game.with_virtual_resolution(vw, vh)
+                .with_canvas_fit(w.fit)
+                .with_sharp_pixels(w.sharp_pixels)
+                .with_backdrop(w.backdrop.as_deref())
         } else {
             game.with_viewport_following_window()
         }

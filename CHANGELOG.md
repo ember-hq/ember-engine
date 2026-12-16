@@ -7,7 +7,44 @@ the starter kit.
 
 ## [Unreleased]
 
+The first rounds of v0.4. Nothing a v0.3 game uses has changed.
+
+### Added
+
+- **Lights.** `Darkness2D` makes a room dark and `Light2D` lights it: round
+  or a beam, with a colour, a radius and soft edges. What is drawn above the
+  darkness's `z` stays bright. The editor's scene view shows them, with a
+  handle for the radius. No shadows yet.
+- **Looks for sprites and shapes.** `blend` (`Alpha`, `Add`, `Multiply`) on
+  `Sprite`, `AnimatedSprite`, `Shape2D` and `Particles2D`; `flash` and a
+  one-pixel `outline` on the two sprites.
+- **Sharp pixels.** `sharp_pixels` in `game.eproject` draws the canvas at its
+  own size and then grows it whole, so pixel art stays even at any window
+  size. Project Settings has the switch.
+- **Windows of another shape.** `fit` shows more of the game in a taller or
+  wider window, and `backdrop` puts a picture behind the canvas instead of
+  black bars.
+- **More for scripts.** Nodes tell their name, parent, children, groups and
+  place in the world; timers, tweens, animated sprites, particles, sounds,
+  music and cameras get their methods (`sprite:play("run")`,
+  `camera:shake(2, 0.3)`…); `physics.ray`, `input.touches`,
+  `tree.view_size` and the master volume. See `API.md`.
+- **Music in layers.** A `MusicPlayer`'s `volume` can change while it plays,
+  and players with the same `sync` start together.
+- **`ember-player`'s `headless` example** plays a project with no window, for
+  a test robot. With `EMBER_EDITOR_PLAY` set, the editor plays the scene it
+  opens.
+
+### Changed
+
+- **A press is never lost between two fixed steps**, or seen twice:
+  `physics_process` reads the input collected since its last step.
+- **Large tile maps draw only what is on the screen.**
+
 ### Fixed
+
+- **`h:is_valid()` answers `false` for a node that is gone.** It raised an
+  error, the one time it was needed.
 
 - **Texts at the same height share a baseline.** `Label2D`, the UI's
   labels, buttons, text fields and progress bars placed each text by its

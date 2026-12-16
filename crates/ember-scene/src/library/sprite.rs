@@ -6,7 +6,7 @@ use ember_assets::{Handle, Texture};
 use ember_core::Color;
 use ember_core::math::{Rect, Transform2D};
 use ember_macros::Node;
-use ember_servers::{TextureFilter, TextureId};
+use ember_servers::{BlendMode, SpriteFx, TextureFilter, TextureId};
 use glam::Vec2;
 
 /// Draws a texture, or a region of one, through its `transform`.
@@ -18,6 +18,8 @@ use glam::Vec2;
 /// - `centered`: the drawn rect is centred on the origin (the default),
 ///   else its top-left is there; `offset` moves it from that.
 /// - `flip_h` / `flip_v` mirror it; `modulate` tints it.
+/// - `flash` paints it in a colour (a hit), `outline` draws a line
+///   around it, `blend` lays it over what is there (`Add`: a glow).
 /// - `filter`: `Nearest` keeps pixel art sharp when scaled.
 ///
 /// Draws nothing until it has a texture.
@@ -45,6 +47,14 @@ pub struct Sprite {
     pub modulate: Color,
     #[export(enum = "Linear,Nearest")]
     pub filter: TextureFilter,
+    /// Painted over the picture; its alpha is how much (v0.4 L2).
+    #[export]
+    pub flash: Color,
+    /// A one-pixel line around the picture; clear: none.
+    #[export]
+    pub outline: Color,
+    #[export(enum = "Alpha,Add,Multiply")]
+    pub blend: BlendMode,
     #[export]
     pub visible: bool,
     #[export]
@@ -70,6 +80,9 @@ impl Default for Sprite {
             flip_v: false,
             modulate: Color::WHITE,
             filter: TextureFilter::Linear,
+            flash: SpriteFx::NONE.flash,
+            outline: SpriteFx::NONE.outline,
+            blend: BlendMode::Alpha,
             visible: true,
             z: 0.0,
             loaded: None,
@@ -138,6 +151,10 @@ impl Sprite {
 }
 
 impl Node for Sprite {
+    fn blend(&self) -> BlendMode {
+        self.blend
+    }
+
     fn z(&self) -> f32 {
         self.z
     }
@@ -189,8 +206,18 @@ impl Node for Sprite {
             src.y += src.h;
             src.h = -src.h;
         }
-        ctx.render()
-            .draw_sprite(texture, dst, Some(src), tint(Color::WHITE, self.modulate));
+        let fx = SpriteFx {
+            flash: self.flash,
+            outline: self.outline,
+        };
+        super::draw_sprite(
+            ctx,
+            texture,
+            dst,
+            src,
+            tint(Color::WHITE, self.modulate),
+            fx,
+        );
     }
 }
 

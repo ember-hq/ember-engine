@@ -82,6 +82,12 @@ pub enum RenderFeature {
     CustomShaders,
     TextureArray,
     Instancing,
+    /// [`BlendMode`](crate::BlendMode)s other than `Alpha` (v0.4 L1).
+    BlendModes,
+    /// Off-screen [`Picture`](crate::Picture)s (v0.4 L1).
+    Pictures,
+    /// [`draw_lights`](crate::RenderingServer::draw_lights) (v0.4 L3).
+    Lights,
 }
 
 /// How a texture is sampled when drawn larger or smaller than its

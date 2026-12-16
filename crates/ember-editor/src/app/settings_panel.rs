@@ -2,7 +2,8 @@
 //! window with two pages.
 //!
 //! * **General**: the game's name, version, first scene, window size,
-//!   canvas (empty = none) and whether the window resizes.
+//!   canvas (empty = none), whether its pixels are sharp, what a window
+//!   of another shape shows (v0.4) and whether the window resizes.
 //! * **Input Map**: one row per action (`game.eproject`'s `actions`
 //!   file): its bindings, "+ Key" and "+ Pad" (the next key or gamepad
 //!   button pressed is added; Escape stops listening), Clear and ×;
@@ -18,7 +19,7 @@ use super::{
     set_visible,
 };
 use crate::settings::binding_text;
-use ember_assets::project::Project;
+use ember_assets::project::{CanvasFit, Project, ProjectWindow};
 use ember_input::ActionMap;
 use ember_macros::Node;
 use ember_scene::{NodeContext, NodeId, NodeTree};
@@ -65,6 +66,9 @@ pub struct Fields {
     pub canvas_w: NodeId,
     pub canvas_h: NodeId,
     pub resizable: NodeId,
+    pub sharp: NodeId,
+    pub fit: NodeId,
+    pub backdrop: NodeId,
 }
 
 /// The General page's texts, as typed.
@@ -77,6 +81,7 @@ pub struct Typed {
     pub height: String,
     pub canvas_w: String,
     pub canvas_h: String,
+    pub backdrop: String,
 }
 
 #[derive(Node, Clone, Debug)]
@@ -102,6 +107,16 @@ pub struct SettingsPanel {
     /// The actions as last listed, and which one listens.
     pub shown: Option<(ActionMap, Option<(usize, Listen)>)>,
     pub page: SettingsPage,
+}
+
+/// What the fit button says; a click goes to the next one.
+fn fit_text(fit: CanvasFit) -> &'static str {
+    match fit {
+        CanvasFit::Bars => "Bars around the canvas",
+        CanvasFit::Taller => "Taller: show more above and below",
+        CanvasFit::Wider => "Wider: show more at the sides",
+        CanvasFit::Both => "Taller or wider, never bars",
+    }
 }
 
 fn field(tree: &mut NodeTree, row: NodeId, w: f32) -> NodeId {
@@ -202,11 +217,34 @@ impl SettingsPanel {
         add(
             tree,
             r,
-            Label::new("empty: draw at the window's size")
+            Label::new("empty: the window's size")
                 .with_size(theme.font_size_small + 1.0)
                 .with_color(theme.text_dim)
                 .with_min_size(Vec2::new(0.0, ROW_H + 2.0)),
         );
+
+        let sharp = add(
+            tree,
+            r,
+            Button::new("Sharp pixels")
+                .flat()
+                .with_min_size(Vec2::new(0.0, ROW_H + 2.0)),
+        );
+        let r = row(tree);
+        caption(tree, r, "Other window shapes");
+        let fit = add(
+            tree,
+            r,
+            Button::new(fit_text(CanvasFit::Bars))
+                .flat()
+                .with_min_size(Vec2::new(0.0, ROW_H + 2.0)),
+        );
+        let r = row(tree);
+        caption(tree, r, "Behind the canvas");
+        let backdrop = field(tree, r, 300.0);
+        if let Some(f) = node_mut::<TextInput>(tree, backdrop) {
+            f.placeholder = "a picture, like assets/sides.png".into();
+        }
 
         // Input Map.
         let input = add(tree, column, VBox::new().with_spacing(6.0));
@@ -264,6 +302,9 @@ impl SettingsPanel {
                 canvas_w,
                 canvas_h,
                 resizable,
+                sharp,
+                fit,
+                backdrop,
             },
             list,
             rows: Vec::new(),
@@ -307,6 +348,7 @@ impl SettingsPanel {
             (self.fields.height, w.height.to_string()),
             (self.fields.canvas_w, cw),
             (self.fields.canvas_h, ch),
+            (self.fields.backdrop, w.backdrop.clone().unwrap_or_default()),
         ] {
             if let Some(f) = node_mut::<TextInput>(tree, id) {
                 f.set_text(text);
@@ -350,6 +392,7 @@ impl SettingsPanel {
             height: get(f.height),
             canvas_w: get(f.canvas_w),
             canvas_h: get(f.canvas_h),
+            backdrop: get(f.backdrop),
         }
     }
 
@@ -358,14 +401,22 @@ impl SettingsPanel {
     pub fn sync(
         &mut self,
         ctx: &mut NodeContext,
-        resizable: bool,
+        window: &ProjectWindow,
         actions: Option<&ActionMap>,
         listening: Option<(usize, Listen)>,
         note: &str,
     ) {
         let tree = ctx.tree();
         if let Some(b) = node_mut::<Button>(tree, self.fields.resizable) {
-            b.set_selected(resizable);
+            b.set_selected(window.resizable);
+        }
+        if let Some(b) = node_mut::<Button>(tree, self.fields.sharp) {
+            b.set_selected(window.sharp_pixels);
+        }
+        if let Some(b) = node_mut::<Button>(tree, self.fields.fit)
+            && b.text != fit_text(window.fit)
+        {
+            b.text = fit_text(window.fit).into();
         }
         set_label(tree, self.note, note);
         let now = actions.map(|a| (a.clone(), listening));
@@ -466,6 +517,8 @@ impl SettingsPanel {
         }
         [
             (self.fields.resizable, C::ToggleResizable),
+            (self.fields.sharp, C::ToggleSharpPixels),
+            (self.fields.fit, C::NextCanvasFit),
             (self.save, C::SaveSettings),
             (self.cancel, C::CloseSettings),
         ]

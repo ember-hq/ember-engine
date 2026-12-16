@@ -1021,3 +1021,230 @@ fn a_changed_module_reaches_the_scripts_that_require_it() {
         assert_eq!(g.field(id, "x"), Some(Variant::Int(7)));
     }
 }
+
+// --- v0.4 Q2: the library nodes, groups, rays ---
+
+fn spawn<N: ember_scene::Node>(tree: &mut NodeTree, node: N) -> NodeId {
+    let root = tree.root().unwrap();
+    let id = tree.insert(node);
+    tree.attach(id, root).unwrap();
+    id
+}
+
+fn rooted(script: &str) -> NodeTree {
+    let mut tree = NodeTree::with_root(Node2D::new());
+    let root = tree.root().unwrap();
+    tree.set_script(root, ScriptRef::new(script));
+    tree
+}
+
+#[test]
+fn scripts_start_and_stop_library_nodes() {
+    let mut tree = rooted("scripts/a.luau");
+    let timer = spawn(&mut tree, Timer::new(9.0).named("Wait"));
+    let tween = spawn(
+        &mut tree,
+        ember_scene::Tween::to("position", Vec2::new(8.0, 0.0), 1.0)
+            .named("Slide")
+            .paused(),
+    );
+    let camera = spawn(&mut tree, ember_scene::Camera2D::new().named("View"));
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            r#"
+export = { left = float(0), moving = false }
+function ready(self)
+    self:get_node("Wait"):start(2)
+    self:get_node("Slide"):play()
+    self:get_node("View"):shake(3, 5)
+end
+function process(self)
+    self.left = self:get_node("Wait"):time_left()
+    self.moving = self:get_node("Slide"):is_playing()
+    if time.frame() == 2 then self:get_node("Wait"):stop() end
+end
+"#,
+        )],
+    );
+    g.frames(2);
+    assert_eq!(g.tree.take_script_errors(), Vec::<String>::new());
+    let t = g.tree.get_as::<Timer>(timer).unwrap();
+    assert_eq!(t.wait_time, 2.0);
+    assert!(!t.is_stopped() && t.time_left() < 2.0);
+    assert!(
+        g.tree
+            .get_as::<ember_scene::Tween>(tween)
+            .unwrap()
+            .is_running()
+    );
+    let root = g.tree.root().unwrap();
+    let x = g.tree.global_position(root).x;
+    assert!(x > 0.0, "the tween moves the root: {x}");
+    let cam = g.tree.get_as::<ember_scene::Camera2D>(camera).unwrap();
+    assert!(cam.is_shaking());
+    g.frames(2);
+    assert!(g.tree.get_as::<Timer>(timer).unwrap().is_stopped());
+}
+
+#[test]
+fn a_method_of_another_class_is_not_there_and_a_scripts_own_comes_first() {
+    let mut tree = rooted("scripts/a.luau");
+    spawn(&mut tree, Shape2D::default());
+    let timer = spawn(&mut tree, Timer::new(1.0).named("Own"));
+    tree.set_script(timer, ScriptRef::new("scripts/own.luau"));
+    let mut g = Game::new(
+        tree,
+        &[
+            (
+                "scripts/a.luau",
+                r#"
+function ready(self)
+    assert(self:get_node("Shape2D").start == nil)
+    assert(self:get_node("Shape2D").shake == nil)
+    assert(self:get_node("Own"):node_name() == "Own")
+end
+"#,
+            ),
+            (
+                "scripts/own.luau",
+                r#"
+export = { ran = false }
+function start(self) self.ran = true end
+function ready(self) self:start() end
+"#,
+            ),
+        ],
+    );
+    g.frames(1);
+    assert_eq!(g.tree.take_script_errors(), Vec::<String>::new());
+    assert!(
+        g.tree.get_as::<Timer>(timer).unwrap().is_stopped(),
+        "the script's own `start` ran, not the timer's"
+    );
+}
+
+#[test]
+fn a_node_knows_its_place_its_family_and_its_groups() {
+    let mut tree = rooted("scripts/a.luau");
+    let root = tree.root().unwrap();
+    tree.get_as_mut::<Node2D>(root).unwrap().transform.position = Vec2::new(10.0, 5.0);
+    let a = tree.insert(Node2D::new().named("A").at(Vec2::new(1.0, 2.0)));
+    tree.attach(a, root).unwrap();
+    tree.add_to_group(a, "loot");
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            r#"
+function ready(self)
+    local a = self:children()[1]
+    assert(a:parent() == self and self:parent() == nil)
+    assert(a:global_position() == vec2(11, 7))
+    assert(self:global_position() == vec2(10, 5))
+    assert(a:is_in_group("loot") and a:groups()[1] == "loot")
+    assert(a:remove_from_group("loot") and not a:is_in_group("loot"))
+    assert(a:add_to_group("gold") and #tree.group("gold") == 1)
+end
+"#,
+        )],
+    );
+    g.frames(1);
+    assert_eq!(g.tree.take_script_errors(), Vec::<String>::new());
+}
+
+#[test]
+fn a_ray_says_what_it_hit_where_and_on_which_side() {
+    let mut tree = rooted("scripts/a.luau");
+    let wall = spawn(
+        &mut tree,
+        ember_scene::StaticBody2D::default().at(Vec2::new(50.0, 0.0)),
+    );
+    let shape = tree.insert(ember_scene::CollisionShape2D::rect(Vec2::new(20.0, 20.0)));
+    tree.attach(shape, wall).unwrap();
+    let mut g = Game::new(tree, &[]);
+    let said = Arc::new(Mutex::new(Vec::new()));
+    let sink = said.clone();
+    g.host = LuaHost::from_sources([(
+        "scripts/a.luau",
+        "function physics_process(self) local h = physics.ray(vec2(0,0), vec2(100,0)); print(h.node:node_name(), h.normal.x, h.distance); assert(physics.ray(vec2(0,0), vec2(0,100)) == nil and physics.ray(vec2(0,0), vec2(100,0), 2) == nil) end",
+    )])
+    .unwrap()
+    .with_print(move |l| sink.lock().unwrap().push(l.to_string()));
+    let mut tree = std::mem::take(&mut g.tree);
+    tree.flush(&mut g.servers());
+    tree.physics_process(&mut g.servers(), 1.0 / 60.0);
+    assert_eq!(tree.take_script_errors(), Vec::<String>::new());
+    assert_eq!(*said.lock().unwrap(), vec!["StaticBody2D\t-1\t40"]);
+}
+
+#[test]
+fn every_finger_reaches_a_script() {
+    use ember_input::{TouchPhase, TouchPoint};
+    let mut g = Game::new(
+        rooted("scripts/a.luau"),
+        &[(
+            "scripts/a.luau",
+            r#"
+function process(self)
+    local t = input.touches()
+    assert(#t == 2 and t[1].id == 4 and t[1].phase == "held")
+    assert(t[2].phase == "started" and t[2].position == vec2(3, 9))
+end
+"#,
+        )],
+    );
+    g.input.touch_points = vec![
+        TouchPoint::new(4, Vec2::ZERO, TouchPhase::Stationary),
+        TouchPoint::new(7, Vec2::new(3.0, 9.0), TouchPhase::Started),
+    ];
+    g.frames(1);
+    assert_eq!(g.tree.take_script_errors(), Vec::<String>::new());
+}
+
+/// H2: a HUD asks how tall the screen is.
+#[test]
+fn a_script_reads_the_size_of_the_screen() {
+    use ember_servers::RenderingServer as _;
+    let mut tree = NodeTree::new();
+    let t = tree.insert(Timer::new(1.0).named("Hud"));
+    tree.set_root(t);
+    tree.set_script(t, ScriptRef::new("scripts/a.luau"));
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            "export = { tall = float(0) }\nfunction process(self) self.tall = tree.view_size().y end",
+        )],
+    );
+    g.render
+        .begin_frame(ember_core::math::Rect::new(0.0, 0.0, 270.0, 600.0));
+    g.render.end_frame();
+    g.frames(1);
+    assert_eq!(g.tree.take_script_errors(), Vec::<String>::new());
+    assert_eq!(g.field(t, "tall"), Some(Variant::Float(600.0)));
+}
+
+/// `is_valid` is for a node that may be gone: it says so, with no error.
+#[test]
+fn is_valid_is_false_for_a_node_that_was_freed() {
+    let mut tree = NodeTree::new();
+    let root = tree.insert(Timer::new(1.0).named("Root"));
+    tree.set_root(root);
+    tree.set_script(root, ScriptRef::new("scripts/a.luau"));
+    spawn(&mut tree, Timer::new(1.0).named("Gone"));
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            "export = { was = false, is = true }\n\
+             function ready(self) self.other = self:get_node('Gone') self.was = self.other:is_valid() self.other:free() end\n\
+             function process(self) self.is = self.other:is_valid() end",
+        )],
+    );
+    g.frames(2);
+    assert_eq!(g.tree.take_script_errors(), Vec::<String>::new());
+    assert_eq!(g.field(root, "was"), Some(Variant::Bool(true)));
+    assert_eq!(g.field(root, "is"), Some(Variant::Bool(false)));
+}

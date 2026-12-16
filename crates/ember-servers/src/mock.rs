@@ -117,6 +117,32 @@ pub enum RecordedCall {
         tint: Color,
         z: f32,
     },
+    /// A sprite with a flash or an outline (v0.4 L2).
+    DrawSpriteFx {
+        texture: TextureId,
+        dst: Rect,
+        src: Option<Rect>,
+        tint: Color,
+        fx: SpriteFx,
+        z: f32,
+    },
+    SetBlend(BlendMode),
+    BeginPicture {
+        picture: Picture,
+        width: u32,
+        height: u32,
+        clear: Color,
+    },
+    EndPicture,
+    DrawPicture {
+        picture: Picture,
+        dst: Rect,
+    },
+    /// Lights in world space, as given.
+    DrawLights {
+        ambient: Color,
+        lights: Vec<Light>,
+    },
     DrawText {
         text: String,
         pos: Vec2,
@@ -152,6 +178,8 @@ pub struct MockRenderer {
     in_frame: bool,
     clip: ClipStack,
     transforms: TransformStack,
+    blend: BlendMode,
+    in_picture: bool,
     /// Fixed text width returned by `measure_text`, scaled by `size`.
     pub text_width_per_size: f32,
     /// Fixed text height returned by `measure_text`, scaled by `size`.
@@ -213,6 +241,7 @@ impl RenderingServer for MockRenderer {
         self.in_frame = true;
         self.clip.clear();
         self.transforms.clear();
+        self.blend = BlendMode::Alpha;
     }
 
     fn end_frame(&mut self) {
@@ -509,6 +538,66 @@ impl RenderingServer for MockRenderer {
             src,
             tint,
             z: self.current_z,
+        });
+    }
+
+    fn draw_sprite_fx(
+        &mut self,
+        texture: TextureId,
+        dst: Rect,
+        src: Option<Rect>,
+        tint: Color,
+        fx: SpriteFx,
+    ) {
+        self.calls.push(RecordedCall::DrawSpriteFx {
+            texture,
+            dst: self.local_map().rect_to_screen(dst),
+            src,
+            tint,
+            fx,
+            z: self.current_z,
+        });
+    }
+
+    fn set_blend(&mut self, blend: BlendMode) {
+        self.blend = blend;
+        self.calls.push(RecordedCall::SetBlend(blend));
+    }
+
+    fn blend(&self) -> BlendMode {
+        self.blend
+    }
+
+    /// Only once [`grant`](MockRenderer::grant)ed `Pictures`.
+    fn begin_picture(&mut self, picture: Picture, width: u32, height: u32, clear: Color) -> bool {
+        if !self.supports(RenderFeature::Pictures) {
+            return false;
+        }
+        assert!(!self.in_picture, "pictures do not nest");
+        self.in_picture = true;
+        self.calls.push(RecordedCall::BeginPicture {
+            picture,
+            width,
+            height,
+            clear,
+        });
+        true
+    }
+
+    fn end_picture(&mut self) {
+        assert!(self.in_picture, "end_picture without begin_picture");
+        self.in_picture = false;
+        self.calls.push(RecordedCall::EndPicture);
+    }
+
+    fn draw_picture(&mut self, picture: Picture, dst: Rect) {
+        self.calls.push(RecordedCall::DrawPicture { picture, dst });
+    }
+
+    fn draw_lights(&mut self, ambient: Color, lights: &[Light]) {
+        self.calls.push(RecordedCall::DrawLights {
+            ambient,
+            lights: lights.to_vec(),
         });
     }
 

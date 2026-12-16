@@ -122,6 +122,8 @@ pub(crate) struct Shared {
     pub requiring: RefCell<Vec<String>>,
     /// The node methods, looked up by node handles' `__index`.
     pub methods: RefCell<Option<Table>>,
+    /// The methods looked up last (`late.rs`).
+    pub late: RefCell<Option<Table>>,
     /// Live instances, by id.
     pub instances: RefCell<HashMap<u64, Instance>>,
     /// The (file, export) pairs already warned about.
@@ -279,6 +281,7 @@ impl LuaHost {
             module_texts: RefCell::new(HashMap::new()),
             requiring: RefCell::new(Vec::new()),
             methods: RefCell::new(None),
+            late: RefCell::new(None),
             instances: RefCell::new(HashMap::new()),
             warned: RefCell::default(),
             print: RefCell::new(None),
@@ -289,6 +292,8 @@ impl LuaHost {
         crate::api::register(&shared.vm.borrow(), &shared)?;
         let methods = crate::node::methods(&shared)?;
         *shared.methods.borrow_mut() = Some(methods);
+        let late = crate::late::table(&shared)?;
+        *shared.late.borrow_mut() = Some(late);
         shared.vm.borrow_mut().seal()?;
         Ok(Self {
             shared,
@@ -420,6 +425,15 @@ impl LuaHost {
         if let Some(methods) = self.shared.methods.borrow().as_ref() {
             for (key, _) in methods.pairs::<String, Value>().flatten() {
                 out.push((Scope::Node, key));
+            }
+        }
+        let late = self.shared.late.borrow();
+        for (class, name) in crate::late::all() {
+            let made = late
+                .as_ref()
+                .is_some_and(|t| matches!(t.raw_get::<Value>(name), Ok(Value::Function(_))));
+            if made {
+                out.push((class.map_or(Scope::Node, Scope::Class), name.to_string()));
             }
         }
         out.sort_by(|a, b| a.1.cmp(&b.1));
@@ -610,6 +624,7 @@ impl Drop for LuaHost {
         s.files.borrow_mut().clear();
         s.modules.borrow_mut().clear();
         s.methods.borrow_mut().take();
+        s.late.borrow_mut().take();
         let _ = s.lua.sandbox(false);
         let globals = s.lua.globals();
         for name in crate::api::GLOBALS {

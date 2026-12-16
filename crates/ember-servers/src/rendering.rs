@@ -19,7 +19,8 @@
 //!   as they fall.
 
 use crate::{
-    Camera2d, Circle, FontId, RenderFeature, ServerError, TextMetrics, TextureFilter, TextureId,
+    BlendMode, Camera2d, Circle, FontId, Light, Picture, RenderFeature, ServerError, SpriteFx,
+    TextMetrics, TextureFilter, TextureId,
 };
 use ember_core::math::Rect;
 use ember_core::{Color, Image};
@@ -76,6 +77,13 @@ pub trait RenderingServer {
 
     /// The clip in effect, `None` when drawing is unclipped.
     fn clip_rect(&self) -> Option<Rect>;
+
+    /// The screen pixels a draw can reach: the clip, kept inside the
+    /// window by a backend that knows it. `None`: not known. What lies
+    /// outside need not be drawn (`TileMap`, v0.4 Q1).
+    fn visible_area(&self) -> Option<Rect> {
+        self.clip_rect()
+    }
 
     // --- Node transforms (ADR-064) ---
 
@@ -164,6 +172,56 @@ pub trait RenderingServer {
     /// Draw `texture` into `dst`. `src = None` means "the whole texture".
     /// `tint` multiplies every channel (use `Color::WHITE` for no tint).
     fn draw_sprite(&mut self, texture: TextureId, dst: Rect, src: Option<Rect>, tint: Color);
+
+    /// [`draw_sprite`](Self::draw_sprite) with a flash or an outline
+    /// (v0.4 L2). The default draws it plain.
+    fn draw_sprite_fx(
+        &mut self,
+        texture: TextureId,
+        dst: Rect,
+        src: Option<Rect>,
+        tint: Color,
+        _fx: SpriteFx,
+    ) {
+        self.draw_sprite(texture, dst, src, tint);
+    }
+
+    // --- Blending, pictures, light (v0.4 L1 and L3, ADR-090) ---
+
+    /// How all subsequent draws are laid over what is there, until
+    /// changed. `begin_frame` sets it back to `Alpha`. The default
+    /// ignores it.
+    fn set_blend(&mut self, _blend: BlendMode) {}
+    fn blend(&self) -> BlendMode {
+        BlendMode::Alpha
+    }
+
+    /// Draw on `picture`, `width` × `height` pixels filled with `clear`,
+    /// until [`end_picture`](Self::end_picture): screen pixels are then
+    /// the picture's, and the clip and camera start over. Pictures do not
+    /// nest. `false` (and nothing changes) without
+    /// [`RenderFeature::Pictures`].
+    fn begin_picture(
+        &mut self,
+        _picture: Picture,
+        _width: u32,
+        _height: u32,
+        _clear: Color,
+    ) -> bool {
+        false
+    }
+
+    /// Back to the screen, with the clip and camera from before.
+    fn end_picture(&mut self) {}
+
+    /// Draw `picture` over `dst` (screen pixels), its pixels sharp at any
+    /// size: they are first grown by a whole number, then brought to size.
+    fn draw_picture(&mut self, _picture: Picture, _dst: Rect) {}
+
+    /// Darken everything drawn so far to `ambient`, except where `lights`
+    /// shine (world space, through the camera). What is drawn after stays
+    /// as bright as it is. The default does nothing.
+    fn draw_lights(&mut self, _ambient: Color, _lights: &[Light]) {}
 
     // --- Text ---
 

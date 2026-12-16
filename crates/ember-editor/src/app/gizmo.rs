@@ -19,7 +19,8 @@ use crate::Document;
 use ember_core::math::Rect;
 use ember_core::{Color, Variant};
 use ember_scene::{
-    Camera2D, CollisionShape2D, CollisionShapeKind, DrawContext, NodeId, Path2D, Shape2D, ShapeKind,
+    Camera2D, CollisionShape2D, CollisionShapeKind, DrawContext, Light2D, NodeId, Path2D, Shape2D,
+    ShapeKind,
 };
 use ember_servers::Camera2d;
 use glam::{Affine2, Vec2};
@@ -125,6 +126,9 @@ pub fn handles(doc: &Document, id: NodeId, mode: Mode, camera: &Camera2d) -> Vec
                 out.push((Handle::Radius, screen(Vec2::new(s.radius, 0.0))))
             }
         }
+    }
+    if let Some(l) = tree.get_as::<Light2D>(id) {
+        out.push((Handle::Radius, screen(Vec2::new(l.radius, 0.0))));
     }
     if let Some(p) = tree.get_as::<Path2D>(id) {
         for (i, &point) in p.points.iter().enumerate() {

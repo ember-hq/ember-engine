@@ -623,6 +623,38 @@ impl TileMap {
             .map(move |(i, c)| (i % w, i / w, *c))
     }
 
+    /// The columns and rows that can show on screen, through the node's
+    /// transform and the camera (v0.4 Q1): all of them when the renderer
+    /// does not know its visible area.
+    fn cells_shown(
+        &self,
+        render: &dyn ember_servers::RenderingServer,
+    ) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
+        let all = (0..self.width, 0..self.height);
+        let to_screen = render.camera().to_affine() * render.transform();
+        let size = self.cell_size;
+        let Some(area) = render.visible_area() else {
+            return all;
+        };
+        if to_screen.matrix2.determinant().abs() < 1e-9 || size.x <= 0.0 || size.y <= 0.0 {
+            return all;
+        }
+        let back = to_screen.inverse();
+        let (mut lo, mut hi) = (Vec2::INFINITY, Vec2::NEG_INFINITY);
+        for (x, y) in [(0.0, 0.0), (area.w, 0.0), (0.0, area.h), (area.w, area.h)] {
+            let p = back.transform_point2(Vec2::new(area.x + x, area.y + y)) / size;
+            lo = lo.min(p);
+            hi = hi.max(p);
+        }
+        // A cell of margin: rounding must never drop a tile at the edge.
+        let span = |lo: f32, hi: f32, len: usize| {
+            let from = (lo.floor() - 1.0).max(0.0) as usize;
+            let to = (hi.ceil() + 1.0).max(0.0) as usize;
+            from.min(len)..to.min(len)
+        };
+        (span(lo.x, hi.x, self.width), span(lo.y, hi.y, self.height))
+    }
+
     /// One string per row, trailing empty cells kept (every row is
     /// `width` characters).
     pub fn rows(&self) -> Vec<String> {
@@ -906,7 +938,12 @@ impl Node for TileMap {
     /// know, or every cell without a set, draws nothing.
     fn draw(&self, ctx: &mut DrawContext) {
         let Some(set) = self.tile_set() else { return };
-        for (col, row, symbol) in self.used_cells() {
+        let (cols, rows) = self.cells_shown(ctx.render());
+        for (col, row) in rows.flat_map(|row| cols.clone().map(move |col| (col, row))) {
+            let symbol = self.cells[row * self.width + col];
+            if symbol == EMPTY {
+                continue;
+            }
             let Some(tile) = set.tile(symbol) else {
                 continue;
             };

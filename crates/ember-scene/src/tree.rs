@@ -28,6 +28,9 @@ struct NodeSlot {
     /// The node's name while it is checked out, so paths through it
     /// still resolve (a signal handler run from its callback, U4).
     out_name: Option<String>,
+    /// Its transform, kept while the node is checked out: where its
+    /// children are then (v0.4 Q2).
+    out_transform: Option<ember_core::math::Transform2D>,
 }
 
 enum DeferredCmd {
@@ -158,6 +161,7 @@ impl NodeTree {
             groups: Vec::new(),
             sounds: Vec::new(),
             out_name: None,
+            out_transform: None,
         })
     }
 
@@ -1018,15 +1022,28 @@ impl NodeTree {
             }
             match item.kind {
                 DrawKind::Node => {
+                    if let Some(ambient) = node.darkness() {
+                        // Lights stand in the world, not in this node.
+                        if pushed.take().is_some() {
+                            ctx.render().pop_transform();
+                        }
+                        ctx.render()
+                            .draw_lights(ambient, &self.lights(&items, item));
+                    }
                     ctx.render().set_z(item.z);
+                    set_blend(ctx, node);
                     node.draw(ctx);
                 }
                 DrawKind::After => {
                     ctx.render().set_z(item.z);
+                    set_blend(ctx, node);
                     node.draw_after_children(ctx);
                 }
                 DrawKind::Subtree => self.draw_subtree(item.id, item.z, ctx),
             }
+        }
+        if ctx.render().blend() != ember_servers::BlendMode::Alpha {
+            ctx.render().set_blend(ember_servers::BlendMode::Alpha);
         }
         if pushed.is_some() {
             ctx.render().pop_transform();
@@ -1038,6 +1055,16 @@ impl NodeTree {
             ctx.render().set_camera(screen);
             ctx.clear_cameras();
         }
+    }
+
+    /// The lights on the same canvas as `dark`, a darkness drawn there.
+    fn lights(&self, items: &[DrawItem], dark: &DrawItem) -> Vec<ember_servers::Light> {
+        items
+            .iter()
+            .filter(|i| matches!(i.kind, DrawKind::Node))
+            .filter(|i| (i.layer, i.screen) == (dark.layer, dark.screen))
+            .filter_map(|i| self.get(i.id)?.light(i.space))
+            .collect()
     }
 
     /// The `z` the tree draws `id` at: its own plus its ancestors', from
@@ -1069,7 +1096,8 @@ impl NodeTree {
         let mut cur = Some(id);
         while let Some(n) = cur {
             let node = self.get(n);
-            if let Some(t) = node.and_then(|node| node.transform()) {
+            let out = || self.nodes.get(n).and_then(|s| s.out_transform.as_ref());
+            if let Some(t) = node.and_then(|node| node.transform()).or_else(out) {
                 global = t.to_affine() * global;
             }
             // A canvas layer is a screen space of its own (U4).
@@ -1079,6 +1107,16 @@ impl NodeTree {
             cur = self.parent(n);
         }
         global
+    }
+
+    /// Where the running (checked out) node `id` is now: it may have
+    /// moved since its callback began. Script hosts call it before they
+    /// ask for a place in the world.
+    #[doc(hidden)]
+    pub fn note_place(&mut self, id: NodeId, place: Option<ember_core::math::Transform2D>) {
+        if let Some(slot) = self.nodes.get_mut(id).filter(|s| s.node.is_none()) {
+            slot.out_transform = place;
+        }
     }
 
     /// The world point of `id`'s local origin.
@@ -1148,6 +1186,7 @@ impl NodeTree {
             groups: Vec::new(),
             sounds: Vec::new(),
             out_name: None,
+            out_transform: None,
         });
         self.pending.push(DeferredCmd::Activate(id));
         if let Some(parent) = parent {
@@ -1326,6 +1365,7 @@ impl NodeTree {
             return;
         };
         slot.out_name = Some(node.name().to_string());
+        slot.out_transform = node.transform().copied();
         // The script's instance, made on its first callback. A fresh one
         // gets `ready` first, whatever the callback.
         let (instance, fresh) = match hook {
@@ -1352,6 +1392,7 @@ impl NodeTree {
             Some(slot) => {
                 slot.node = Some(node);
                 slot.out_name = None;
+                slot.out_transform = None;
             }
             None => node.finalize(),
         }
@@ -1402,6 +1443,7 @@ impl NodeTree {
         }
         let node = slot.node.take()?;
         slot.out_name = Some(node.name().to_string());
+        slot.out_transform = node.transform().copied();
         Some(node)
     }
 
@@ -1412,6 +1454,7 @@ impl NodeTree {
             Some(slot) => {
                 slot.node = Some(node);
                 slot.out_name = None;
+                slot.out_transform = None;
             }
             None => node.finalize(),
         }
@@ -1501,6 +1544,7 @@ impl NodeTree {
             _ => false,
         };
         ctx.render().set_z(z);
+        set_blend(ctx, node);
         node.draw(ctx);
         let children = self.children(id);
         for child in children {
@@ -1510,6 +1554,7 @@ impl NodeTree {
         if !children.is_empty() {
             ctx.render().set_z(z);
         }
+        set_blend(ctx, node);
         node.draw_after_children(ctx);
         if pushed {
             ctx.render().pop_transform();
@@ -1566,6 +1611,14 @@ struct DrawItem {
     /// The node's space (or, for `Subtree`, its parent's) from the top.
     space: Affine2,
     kind: DrawKind,
+}
+
+/// Draw `node` the way it blends; nothing is said when it already is so.
+fn set_blend(ctx: &mut DrawContext, node: &dyn Node) {
+    let blend = node.blend();
+    if ctx.render().blend() != blend {
+        ctx.render().set_blend(blend);
+    }
 }
 
 enum DrawKind {

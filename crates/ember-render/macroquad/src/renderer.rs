@@ -21,14 +21,15 @@ use std::collections::HashMap;
 use ember_core::math::Rect;
 use ember_core::{Color, Image};
 use ember_servers::{
-    Camera2d, Circle, ClipStack, FontId, RenderFeature, RenderingServer, ServerError, TextMetrics,
-    TextureFilter, TextureId, TransformStack,
+    BlendMode, Camera2d, Circle, ClipStack, FontId, Light, Picture, RenderFeature, RenderingServer,
+    ServerError, SpriteFx, TextMetrics, TextureFilter, TextureId, TransformStack,
 };
 use glam::{Affine2, Vec2};
 use macroquad::prelude::*;
 
 use crate::batch;
 use crate::convert::{color_to_mq, rect_to_mq};
+use crate::looks::{self, Kind, Looks, Target};
 
 pub struct MacroquadRenderer {
     viewport: Rect,
@@ -52,6 +53,23 @@ pub struct MacroquadRenderer {
     /// Reused by `draw_circles` (U5).
     circle_buffers: (Vec<batch::Point>, Vec<u16>),
     circle_vertices: Vec<Vertex>,
+    blend: BlendMode,
+    looks: Looks,
+    /// The canvas at one pixel per unit, and grown to a whole number.
+    canvas: Target,
+    grown: Target,
+    light_map: Target,
+    /// Set between `begin_picture` and `end_picture`.
+    inside: Option<Inside>,
+}
+
+/// The picture being drawn on, and the screen state to come back to.
+struct Inside {
+    target: RenderTarget,
+    width: f32,
+    height: f32,
+    clip: ClipStack,
+    camera: Camera2d,
 }
 
 impl MacroquadRenderer {
@@ -68,10 +86,22 @@ impl MacroquadRenderer {
             next_texture: 0,
             next_font: 0,
             default_font: None,
-            capabilities: vec![RenderFeature::AlphaBlending, RenderFeature::CustomShaders],
+            capabilities: vec![
+                RenderFeature::AlphaBlending,
+                RenderFeature::CustomShaders,
+                RenderFeature::BlendModes,
+                RenderFeature::Pictures,
+                RenderFeature::Lights,
+            ],
             clip: ClipStack::new(),
             circle_buffers: Default::default(),
             circle_vertices: Vec::new(),
+            blend: BlendMode::Alpha,
+            looks: Looks::default(),
+            canvas: Target::default(),
+            grown: Target::default(),
+            light_map: Target::default(),
+            inside: None,
         }
     }
 
@@ -94,15 +124,30 @@ impl MacroquadRenderer {
 
     /// Apply `clip` (screen pixels, top-left origin) as the GL scissor;
     /// `None` disables it. Same call as jade-garden's help modal.
-    fn apply_scissor(clip: Option<Rect>) {
+    fn apply_scissor(&self, clip: Option<Rect>) {
         // Clip rects are in logical pixels; the GL scissor wants physical
-        // ones, which differ on a high-DPI window (ADR-047).
-        let scissor = clip.map(|r| scissor_box(r, macroquad::window::screen_dpi_scale()));
+        // ones, which differ on a high-DPI window (ADR-047), not in a
+        // picture.
+        let dpi = match self.inside {
+            Some(_) => 1.0,
+            None => macroquad::window::screen_dpi_scale(),
+        };
+        let scissor = clip.map(|r| scissor_box(r, dpi));
         // SAFETY: `get_internal_gl` is unsafe because it exposes macroquad's
         // internal GL state. We only set the scissor between draw calls, on
         // the main thread, and never hold the reference past this call.
         let gl = unsafe { get_internal_gl() };
         gl.quad_gl.scissor(scissor);
+    }
+
+    /// Draw on the screen, or on the picture between `begin_picture` and
+    /// `end_picture`, again.
+    fn back_to_surface(&self) {
+        match &self.inside {
+            Some(p) => set_camera(&looks::over(&p.target, p.width, p.height)),
+            None => set_default_camera(),
+        }
+        self.apply_scissor(self.clip.current());
     }
 
     /// Recompute how draws are placed after the camera or the node
@@ -170,17 +215,22 @@ impl RenderingServer for MacroquadRenderer {
     fn begin_frame(&mut self, viewport: Rect) {
         self.viewport = viewport;
         self.clip.clear();
-        Self::apply_scissor(None);
+        self.apply_scissor(None);
         self.transforms.clear();
         self.sync_transform();
+        self.set_blend(BlendMode::Alpha);
     }
 
     fn end_frame(&mut self) {
+        if self.inside.is_some() {
+            self.end_picture();
+        }
+        self.set_blend(BlendMode::Alpha);
         // The MainLoop calls next_frame().await. An unbalanced push must
         // not leak into the next frame or into macroquad's own drawing.
         if self.clip.depth() > 0 {
             self.clip.clear();
-            Self::apply_scissor(None);
+            self.apply_scissor(None);
         }
         if self.transforms.depth() > 0 {
             self.transforms.clear();
@@ -215,16 +265,24 @@ impl RenderingServer for MacroquadRenderer {
 
     fn push_clip_rect(&mut self, rect: Rect) {
         let effective = self.clip.push(rect);
-        Self::apply_scissor(Some(effective));
+        self.apply_scissor(Some(effective));
     }
 
     fn pop_clip_rect(&mut self) {
         let current = self.clip.pop();
-        Self::apply_scissor(current);
+        self.apply_scissor(current);
     }
 
     fn clip_rect(&self) -> Option<Rect> {
         self.clip.current()
+    }
+
+    fn visible_area(&self) -> Option<Rect> {
+        let window = match &self.inside {
+            Some(p) => Rect::new(0.0, 0.0, p.width, p.height),
+            None => Rect::new(0.0, 0.0, screen_width(), screen_height()),
+        };
+        Some(self.clip.current().unwrap_or(window))
     }
 
     fn push_transform(&mut self, t: Affine2) {
@@ -452,6 +510,185 @@ impl RenderingServer for MacroquadRenderer {
                 ..Default::default()
             },
         );
+    }
+
+    fn draw_sprite_fx(
+        &mut self,
+        texture: TextureId,
+        dst: Rect,
+        src: Option<Rect>,
+        tint: Color,
+        fx: SpriteFx,
+    ) {
+        // The effects are made for the plain blend; a glow has no outline.
+        if fx.is_none() || self.blend != BlendMode::Alpha {
+            return self.draw_sprite(texture, dst, src, tint);
+        }
+        let Ok(tex) = self.texture(texture).cloned() else {
+            return;
+        };
+        let Some(material) = self.looks.material(Kind::SpriteFx) else {
+            return self.draw_sprite(texture, dst, src, tint);
+        };
+        let (tw, th) = (tex.width(), tex.height());
+        let src = src.unwrap_or(Rect::new(0.0, 0.0, tw, th));
+        if src.w == 0.0 || src.h == 0.0 {
+            return;
+        }
+        let edges = |at: f32, len: f32, of: f32| (at.min(at + len) / of, at.max(at + len) / of);
+        let ((u0, u1), (v0, v1)) = (edges(src.x, src.w, tw), edges(src.y, src.h, th));
+        material.set_uniform("bounds", [u0, v0, u1, v1]);
+        material.set_uniform("texel", [1.0 / tw, 1.0 / th, 0.0, 0.0]);
+        material.set_uniform("flash", [fx.flash.r, fx.flash.g, fx.flash.b, fx.flash.a]);
+        let o = fx.outline;
+        material.set_uniform("outline", [o.r, o.g, o.b, o.a]);
+        // One texture pixel more on every side, for the outline.
+        let (px, py) = (dst.w / src.w.abs(), dst.h / src.h.abs());
+        let (sx, sy) = (src.w.signum(), src.h.signum());
+        let dst = Rect::new(dst.x - px, dst.y - py, dst.w + px * 2.0, dst.h + py * 2.0);
+        let src = Rect::new(src.x - sx, src.y - sy, src.w + sx * 2.0, src.h + sy * 2.0);
+        gl_use_material(&material);
+        self.draw_sprite(texture, dst, Some(src), tint);
+        gl_use_default_material();
+    }
+
+    fn set_blend(&mut self, blend: BlendMode) {
+        if blend != self.blend {
+            self.blend = blend;
+            self.looks.use_blend(blend);
+        }
+    }
+
+    fn blend(&self) -> BlendMode {
+        self.blend
+    }
+
+    fn begin_picture(&mut self, picture: Picture, width: u32, height: u32, clear: Color) -> bool {
+        if self.inside.is_some() || width == 0 || height == 0 {
+            return false;
+        }
+        let Picture::Canvas = picture;
+        let target = self.canvas.sized(width, height, FilterMode::Nearest);
+        self.inside = Some(Inside {
+            target,
+            width: width as f32,
+            height: height as f32,
+            clip: std::mem::take(&mut self.clip),
+            camera: self.camera,
+        });
+        self.back_to_surface();
+        clear_background(color_to_mq(clear));
+        self.set_camera(Camera2d::IDENTITY);
+        true
+    }
+
+    fn end_picture(&mut self) {
+        let Some(inside) = self.inside.take() else {
+            return;
+        };
+        self.clip = inside.clip;
+        self.back_to_surface();
+        self.set_camera(inside.camera);
+    }
+
+    fn draw_picture(&mut self, picture: Picture, dst: Rect) {
+        let Picture::Canvas = picture;
+        let Some((w, h, small)) = self.canvas.get().cloned() else {
+            return;
+        };
+        let opaque = self.looks.material(Kind::Opaque);
+        let start = || match &opaque {
+            Some(m) => gl_use_material(m),
+            None => gl_use_default_material(),
+        };
+        let shown = dst.w * macroquad::window::screen_dpi_scale();
+        let texture = match looks::grow_by(w, shown) {
+            Some(by) => {
+                let (gw, gh) = (w * by, h * by);
+                let big = self.grown.sized(gw, gh, FilterMode::Linear);
+                let whole = macroquad::math::Rect::new(0.0, 0.0, gw as f32, gh as f32);
+                set_camera(&looks::over(&big, whole.w, whole.h));
+                // SAFETY: as in `apply_scissor`.
+                unsafe { get_internal_gl() }.quad_gl.scissor(None);
+                start();
+                looks::draw_target(&small.texture, whole);
+                self.back_to_surface();
+                big.texture
+            }
+            None => small.texture,
+        };
+        start();
+        looks::draw_target(&texture, rect_to_mq(dst));
+        self.looks.use_blend(self.blend);
+    }
+
+    fn draw_lights(&mut self, ambient: Color, lights: &[Light]) {
+        let (Some(add), Some(multiply)) = (
+            self.looks.material(Kind::Add),
+            self.looks.material(Kind::Multiply),
+        ) else {
+            return;
+        };
+        // The map covers the whole surface: one pixel per canvas pixel in
+        // a picture, half the window's otherwise (light is soft).
+        let (w, h, per) = match &self.inside {
+            Some(p) => (p.width, p.height, 1.0),
+            None => (
+                screen_width(),
+                screen_height(),
+                0.5 * macroquad::window::screen_dpi_scale(),
+            ),
+        };
+        let size = |v: f32| ((v * per).ceil() as u32).max(1);
+        let map = self.light_map.sized(size(w), size(h), FilterMode::Linear);
+        // Lights are placed by the camera alone, not by a node's transform.
+        if self.model_pushed {
+            Self::model_matrix(None);
+            self.model_pushed = false;
+        }
+        set_camera(&looks::over(&map, w, h));
+        // SAFETY: as in `apply_scissor`.
+        unsafe { get_internal_gl() }.quad_gl.scissor(None);
+        clear_background(color_to_mq(Color::rgba(
+            ambient.r, ambient.g, ambient.b, 1.0,
+        )));
+        gl_use_material(&add);
+        let glow = self.looks.glow();
+        let surface = Rect::new(0.0, 0.0, w, h);
+        for light in lights {
+            if !surface.intersects(&self.camera.rect_to_screen(light.bounds())) {
+                continue;
+            }
+            let (center, radius) = (
+                self.camera.world_to_screen(light.center),
+                self.camera.length(light.radius),
+            );
+            let (points, indices) = looks::light_mesh(light, center, radius);
+            // A colour holds up to 1: a stronger light is drawn again.
+            let mut left = light.energy.min(8.0);
+            while left > 0.0 {
+                let e = left.min(1.0);
+                left -= 1.0;
+                let vertices: Vec<Vertex> = points
+                    .iter()
+                    .map(|(p, uv, strength)| {
+                        let c = light.color;
+                        let color = macroquad::color::Color::new(c.r, c.g, c.b, e * strength);
+                        Vertex::new(p.x, p.y, 0.0, uv.x, uv.y, color)
+                    })
+                    .collect();
+                // SAFETY: as in `apply_scissor`.
+                let gl = unsafe { get_internal_gl() };
+                gl.quad_gl.texture(Some(&glow));
+                gl.quad_gl.draw_mode(DrawMode::Triangles);
+                gl.quad_gl.geometry(&vertices, &indices);
+            }
+        }
+        self.back_to_surface();
+        gl_use_material(&multiply);
+        looks::draw_target(&map.texture, macroquad::math::Rect::new(0.0, 0.0, w, h));
+        self.looks.use_blend(self.blend);
+        self.sync_transform();
     }
 
     fn draw_text(&mut self, text: &str, pos: Vec2, size: f32, color: Color) {

@@ -12,7 +12,7 @@ use crate::{DrawContext, Node, NodeContext, NodeId, NodeName, PropertyHint, Scen
 use ember_assets::{Asset, AssetError, AssetLoadContext, AssetServer, Handle, Texture};
 use ember_core::math::{Rect, Transform2D};
 use ember_core::{Color, Object, Variant, VariantValue};
-use ember_servers::{RenderingServer, TextureFilter, TextureId};
+use ember_servers::{BlendMode, RenderingServer, SpriteFx, TextureFilter, TextureId};
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 use std::any::Any;
@@ -357,6 +357,12 @@ pub struct AnimatedSprite {
     pub centered: bool,
     /// Moves the frame from the origin (or from centred).
     pub offset: Vec2,
+    /// Painted over the picture; its alpha is how much (v0.4 L2).
+    pub flash: Color,
+    /// A one-pixel line around the picture; clear: none.
+    pub outline: Color,
+    /// How it is laid over what is there (v0.4 L1).
+    pub blend: BlendMode,
     pub z: f32,
     pub visible: bool,
     frames: Option<Arc<SpriteFrames>>,
@@ -382,6 +388,9 @@ impl Default for AnimatedSprite {
             tint: Color::WHITE,
             centered: false,
             offset: Vec2::ZERO,
+            flash: SpriteFx::NONE.flash,
+            outline: SpriteFx::NONE.outline,
+            blend: BlendMode::Alpha,
             z: 0.0,
             visible: true,
             frames: None,
@@ -611,6 +620,9 @@ const PROPERTIES: &[&str] = &[
     "tint",
     "centered",
     "offset",
+    "flash",
+    "outline",
+    "blend",
     "visible",
     "z",
 ];
@@ -643,6 +655,9 @@ impl NodeName for AnimatedSprite {
             "tint" => Variant::Color(self.tint),
             "centered" => Variant::Bool(self.centered),
             "offset" => Variant::Vec2(self.offset),
+            "flash" => Variant::Color(self.flash),
+            "outline" => Variant::Color(self.outline),
+            "blend" => self.blend.to_variant(),
             "visible" => Variant::Bool(self.visible),
             "z" => Variant::Float(f64::from(self.z)),
             _ => return None,
@@ -679,6 +694,12 @@ impl NodeName for AnimatedSprite {
             ("tint", Variant::Color(c)) => self.tint = *c,
             ("centered", Variant::Bool(b)) => self.centered = *b,
             ("offset", Variant::Vec2(v)) => self.offset = *v,
+            ("flash", Variant::Color(c)) => self.flash = *c,
+            ("outline", Variant::Color(c)) => self.outline = *c,
+            ("blend", v) => match BlendMode::from_variant(v) {
+                Some(blend) => self.blend = blend,
+                None => return false,
+            },
             ("visible", Variant::Bool(b)) => self.visible = *b,
             ("z", Variant::Float(f)) => self.z = *f as f32,
             ("z", Variant::Int(i)) => self.z = *i as f32,
@@ -687,8 +708,11 @@ impl NodeName for AnimatedSprite {
         true
     }
 
-    fn property_hint(&self, _key: &str) -> PropertyHint {
-        PropertyHint::None
+    fn property_hint(&self, key: &str) -> PropertyHint {
+        match key {
+            "blend" => PropertyHint::Enum(&BlendMode::NAMES),
+            _ => PropertyHint::None,
+        }
     }
 
     fn transform(&self) -> Option<&Transform2D> {
@@ -701,6 +725,10 @@ impl NodeName for AnimatedSprite {
 }
 
 impl Node for AnimatedSprite {
+    fn blend(&self) -> BlendMode {
+        self.blend
+    }
+
     fn local_bounds(&self) -> Option<Rect> {
         self.local_rect()
     }
@@ -761,7 +789,11 @@ impl Node for AnimatedSprite {
                     src.y += src.h;
                     src.h = -src.h;
                 }
-                ctx.render().draw_sprite(tex, dst, Some(src), self.tint);
+                let fx = SpriteFx {
+                    flash: self.flash,
+                    outline: self.outline,
+                };
+                crate::library::draw_sprite(ctx, tex, dst, src, self.tint, fx);
             }
             None => {
                 let c = self.current_clip().map_or(Color::WHITE, |c| c.color);

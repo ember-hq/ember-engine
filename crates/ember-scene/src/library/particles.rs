@@ -7,7 +7,7 @@ use ember_core::Color;
 use ember_core::math::{Rect, Transform2D};
 use ember_core::rng::Rng;
 use ember_macros::Node;
-use ember_servers::Circle;
+use ember_servers::{BlendMode, Circle};
 use glam::{Affine2, Vec2};
 
 /// Emitted by a `one_shot` [`Particles2D`] when its last particle dies;
@@ -78,6 +78,8 @@ pub struct Particles2D {
     pub seed: u32,
     #[export]
     pub local_coords: bool,
+    #[export(enum = "Alpha,Add,Multiply")]
+    pub blend: BlendMode,
     #[export]
     pub visible: bool,
     #[export]
@@ -111,6 +113,7 @@ impl Default for Particles2D {
             color_end: Color::new(1.0, 0.3, 0.1, 0.0),
             seed: 1,
             local_coords: false,
+            blend: BlendMode::Alpha,
             visible: true,
             z: 0.0,
             dots: Vec::new(),
@@ -251,6 +254,10 @@ impl Particles2D {
 }
 
 impl Node for Particles2D {
+    fn blend(&self) -> BlendMode {
+        self.blend
+    }
+
     fn ready(&mut self, _ctx: &mut NodeContext) {
         self.rng = Rng::new(self.seed);
     }

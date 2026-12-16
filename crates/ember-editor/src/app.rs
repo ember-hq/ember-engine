@@ -199,6 +199,8 @@ pub enum EditorCommand {
     CloseSettings,
     SaveSettings,
     ToggleResizable,
+    ToggleSharpPixels,
+    NextCanvasFit,
     ListenAction(usize, settings_panel::Listen),
     ClearAction(usize),
     RemoveAction(usize),
@@ -440,6 +442,8 @@ pub struct EditorApp {
     panels: Option<Panels>,
     /// The game's resolution, framed in the preview (ADR-039).
     pub viewport: Option<Vec2>,
+    /// Play draws the game with sharp pixels, as the project asks.
+    pub sharp_pixels: bool,
     /// The brush tool, used while a `TileMap` is selected (ADR-055).
     pub tool: Tool,
     /// The tile the brush paints.
@@ -593,6 +597,7 @@ impl EditorApp {
             quit_armed: false,
             panels: None,
             viewport: None,
+            sharp_pixels: false,
             tool: Tool::Select,
             tile: None,
             hover: None,
@@ -1006,6 +1011,12 @@ impl EditorApp {
                 .map_or_else(|| scene.to_string(), |p| p.display().to_string())
         )));
         self.output.extend(new);
+    }
+
+    /// Draw Play with sharp pixels (the project's `sharp_pixels`).
+    pub fn with_sharp_pixels(mut self, on: bool) -> Self {
+        self.sharp_pixels = on;
+        self
     }
 
     /// Frame the game's resolution in the preview.
@@ -2242,6 +2253,7 @@ impl EditorApp {
                         let w = &saved.project.window;
                         let (cw, ch) = w.virtual_resolution.unwrap_or((w.width, w.height));
                         self.viewport = Some(Vec2::new(cw as f32, ch as f32));
+                        self.sharp_pixels = w.sharp_pixels && w.virtual_resolution.is_some();
                         self.project = Some((dir, saved.project.name.clone()));
                         self.files_stale = true;
                         self.settings = None;
@@ -2256,6 +2268,18 @@ impl EditorApp {
             C::ToggleResizable => {
                 if let Some(d) = self.settings.as_mut() {
                     d.project.window.resizable = !d.project.window.resizable;
+                }
+            }
+            C::ToggleSharpPixels => {
+                if let Some(d) = self.settings.as_mut() {
+                    d.project.window.sharp_pixels = !d.project.window.sharp_pixels;
+                }
+            }
+            C::NextCanvasFit => {
+                if let Some(d) = self.settings.as_mut() {
+                    use ember_assets::project::CanvasFit;
+                    let now = d.project.window.fit as usize;
+                    d.project.window.fit = CanvasFit::ALL[(now + 1) % CanvasFit::ALL.len()];
                 }
             }
             C::ListenAction(i, listen) => {
@@ -3221,6 +3245,8 @@ impl EditorApp {
                 | EditorCommand::CloseSettings
                 | EditorCommand::SaveSettings
                 | EditorCommand::ToggleResizable
+                | EditorCommand::ToggleSharpPixels
+                | EditorCommand::NextCanvasFit
                 | EditorCommand::ListenAction(..)
                 | EditorCommand::ClearAction(_)
                 | EditorCommand::RemoveAction(_)
@@ -3512,14 +3538,14 @@ impl EditorApp {
         let (open, lines) = (self.show_output, self.output.clone());
         with_panel::<OutputPanel>(ctx, p.output, |o, ctx| o.sync(ctx, open, &lines));
         if let Some(d) = &self.settings {
-            let (resizable, actions, listening, note) = (
-                d.project.window.resizable,
+            let (window, actions, listening, note) = (
+                d.project.window.clone(),
                 d.actions.clone(),
                 d.listening,
                 d.note.clone(),
             );
             with_panel::<SettingsPanel>(ctx, p.settings, |sp, ctx| {
-                sp.sync(ctx, resizable, actions.as_ref(), listening, &note)
+                sp.sync(ctx, &window, actions.as_ref(), listening, &note)
             });
         }
         if std::mem::take(&mut self.inspector_stale) {
@@ -4501,7 +4527,7 @@ impl Node for EditorApp {
 
     fn draw(&self, ctx: &mut DrawContext) {
         if let Some(play) = &self.play {
-            preview::draw_play(ctx, play, self.viewport, &self.layout);
+            preview::draw_play(ctx, play, self.viewport, self.sharp_pixels, &self.layout);
             return;
         }
         if self.show_grid {
@@ -4911,6 +4937,12 @@ pub fn save_settings(
             size(&typed.canvas_w, "Canvas width")?,
             size(&typed.canvas_h, "Canvas height")?,
         )),
+    };
+    let backdrop = typed.backdrop.trim_start_matches("./");
+    project.window.backdrop = match backdrop {
+        "" => None,
+        p if p.ends_with(".png") && dir.join(p).is_file() => Some(p.to_string()),
+        p => return Err(format!("Behind the canvas: no .png picture at {p}")),
     };
     // A map made here goes to actions.ron.
     if draft.actions.is_some() && project.actions.is_none() {

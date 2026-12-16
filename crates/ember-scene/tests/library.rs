@@ -570,3 +570,44 @@ fn every_library_class_loads_from_a_scene_file() {
     );
     let _ = ClassDbNodes::instantiate_node(&classes, "Node").unwrap();
 }
+
+#[test]
+fn layers_of_one_piece_start_in_the_same_frame_and_follow_their_volume() {
+    let mut game = run(NodeTree::with_root(Node2D::new()));
+    let root = game.tree.root().unwrap();
+    let mut ids = Vec::new();
+    for path in ["music/theme.ogg", "sfx/hit.wav"] {
+        let mut layer = MusicPlayer::new(path);
+        layer.autoplay = true;
+        layer.sync = "night".into();
+        let id = game.tree.insert(layer);
+        game.tree.attach(id, root).unwrap();
+        ids.push(id);
+    }
+    game.process(0.016);
+    let clips: Vec<_> = audio_calls(&game)
+        .iter()
+        .filter_map(|c| match c {
+            RecordedAudioCall::LoadClip(clip) => Some(*clip),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(clips.len(), 2);
+    let started = |g: &ember_scene::SceneLoop<MockRenderer, MockAudio>| {
+        audio_calls(g)
+            .iter()
+            .filter(|c| matches!(c, RecordedAudioCall::PlayLooped { .. }))
+            .count()
+    };
+    assert_eq!(started(&game), 2, "both were ready: both started");
+
+    // A volume changed while it plays reaches the backend, once.
+    game.tree.get_as_mut::<MusicPlayer>(ids[1]).unwrap().volume = 0.25;
+    game.process(0.016);
+    game.process(0.016);
+    let sets = audio_calls(&game)
+        .iter()
+        .filter(|c| matches!(c, RecordedAudioCall::SetVolume { volume, .. } if *volume == 0.25))
+        .count();
+    assert_eq!(sets, 1);
+}

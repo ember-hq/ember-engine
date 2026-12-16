@@ -49,6 +49,7 @@ The game's actions (`actions.ron`) and the pointer.
 | `input.vector(left, right, up, down) → vector` | A direction of length at most 1 from four actions. |
 | `input.pointer() → vector` | The mouse or first touch, in screen units. |
 | `input.pointer_world() → vector` | The pointer in world units, through the camera. |
+| `input.touches() → {{ id, position, phase }}` | Every finger on the screen, oldest first. `phase` is `started`, `moved`, `held`, `ended` or `cancelled`. Empty for a mouse. |
 
 ## `tree`
 
@@ -65,6 +66,7 @@ The scene tree: finding, spawning, scenes, pause.
 | `tree.is_paused() → bool` | Whether the tree is paused. |
 | `tree.set_time_scale(scale)` | Multiplies every `dt` and the clock: 0.5 is slow motion. Negative is 0. |
 | `tree.time_scale() → number` | The time scale (1 by default). |
+| `tree.view_size() → vector` | The size of the screen in screen units, the ones of `input.pointer()` and of a `CanvasLayer`: what a HUD needs to stay at the bottom of a taller window. |
 
 ## `audio`
 
@@ -73,6 +75,16 @@ Sounds.
 | Call | |
 |---|---|
 | `audio.play(clip, volume?, pitch?)` | Plays a sound file once. Clips load on first use and stay loaded. |
+| `audio.set_master_volume(volume)` | The volume of every sound and music, 0 to 1. |
+| `audio.master_volume() → number` | The volume of every sound and music (1 by default). |
+
+## `physics`
+
+Asking what is there. World points; bodies are where the last physics step left them.
+
+| Call | |
+|---|---|
+| `physics.ray(from, to, mask?) → hit?` | The first body on the line, or `nil`: `hit.node`, `hit.point`, `hit.normal` (the side it hit, pointing back) and `hit.distance`. `mask` is the collision layers to meet (all by default). |
 
 ## `time`
 
@@ -121,6 +133,39 @@ node. The engine warns about it once; rename the export (`deck_width`).
 | `h:is_on_floor() → bool` | A `KinematicBody2D` touched a floor in its last `move_and_slide`. |
 | `h:is_on_wall() → bool` | A `KinematicBody2D` touched a wall in its last `move_and_slide`. |
 | `h:is_on_ceiling() → bool` | A `KinematicBody2D` touched a ceiling in its last `move_and_slide`. |
+| `h:node_name() → string` | The node's name in the scene. |
+| `h:parent() → node?` | The node above, or `nil` for the root. |
+| `h:children() → {node}` | The nodes right under it, in order. |
+| `h:global_position() → vector` | Where the node is in the world, its parents' places counted. |
+| `h:groups() → {string}` | The groups the node is in. |
+| `h:is_in_group(name) → bool` | Whether the node is in the group. |
+| `h:add_to_group(name) → bool` | Puts the node in a group. `false` if it was in it already. |
+| `h:remove_from_group(name) → bool` | Takes the node out of a group. `false` if it was not in it. |
+
+## Methods of one class
+
+On a node of that class only. A script's own field or function of the same name comes first.
+
+| Class | Method | |
+|---|---|---|
+| Timer | `timer:start(seconds?)` | Counts down from the start: `seconds` (kept as its `wait_time`), or its `wait_time`. |
+| Timer | `timer:stop()` | Stops it; no `timeout`. |
+| Timer | `timer:time_left() → number` | Seconds to the next `timeout`; 0 when stopped. |
+| Tween | `tween:play()` | Plays it from the start. A `from` left empty starts where the property is now. |
+| Tween | `tween:stop()` | Stops it where it is; no `tween_finished`. |
+| Tween | `tween:is_playing() → bool` | Whether it is moving (or about to). |
+| AnimatedSprite | `sprite:play(clip?)` | Plays a clip: another one from its start, the one playing goes on undisturbed. An error for a clip it does not have. |
+| AnimatedSprite | `sprite:restart()` | Plays the clip again from its first frame. |
+| AnimatedSprite | `sprite:stop()` | Stops on the clip's first frame. |
+| AnimatedSprite | `sprite:is_playing() → bool` | Whether the clip is moving. |
+| AnimatedSprite | `sprite:is_finished() → bool` | Whether a clip that does not loop has reached its end. |
+| Particles2D | `particles:restart()` | Clears the particles and emits again: how a `one_shot` fires once more. |
+| AudioPlayer | `sound:play()` | Plays its clip from the start, over any playing. |
+| AudioPlayer | `sound:stop()` | Stops the last one played. |
+| MusicPlayer | `music:play()` | Starts it, over `fade_in`. Its `volume` may change while it plays. |
+| MusicPlayer | `music:stop()` | Stops it, over `fade_out`. |
+| MusicPlayer | `music:is_playing() → bool` | Whether it plays, or is waiting for its clip. |
+| Camera2D | `camera:shake(intensity, seconds)` | Shakes the view by up to `intensity` world units, fading out. A stronger shake goes on. |
 
 ## Engine signals
 
@@ -161,6 +206,9 @@ What `h.name` reads and writes on each built-in class, with its kind and default
 | `tint` | color | `{ r = 1, g = 1, b = 1, a = 1 }` |
 | `centered` | bool | `false` |
 | `offset` | vector | `vec2(0, 0)` |
+| `flash` | color | `{ r = 1, g = 1, b = 1, a = 0 }` |
+| `outline` | color | `{ r = 1, g = 1, b = 1, a = 0 }` |
+| `blend` | string | `"Alpha"` |
 | `visible` | bool | `true` |
 | `z` | number | `0` |
 
@@ -240,6 +288,14 @@ What `h.name` reads and writes on each built-in class, with its kind and default
 | `radius` | number | `16` |
 | `disabled` | bool | `false` |
 
+### Darkness2D
+
+| Property | Kind | Default |
+|---|---|---|
+| `color` | color | `{ r = 0.20000000298023224, g = 0.2199999988079071, b = 0.4000000059604645, a = 1 }` |
+| `visible` | bool | `true` |
+| `z` | number | `50` |
+
 ### HBox
 
 | Property | Kind | Default |
@@ -310,6 +366,20 @@ What `h.name` reads and writes on each built-in class, with its kind and default
 | `visible` | bool | `true` |
 | `z` | number | `0` |
 
+### Light2D
+
+| Property | Kind | Default |
+|---|---|---|
+| `position` | vector | `vec2(0, 0)` |
+| `rotation` | number | `0` |
+| `scale` | vector | `vec2(1, 1)` |
+| `color` | color | `{ r = 1, g = 1, b = 1, a = 1 }` |
+| `energy` | number | `1` |
+| `radius` | number | `64` |
+| `spread` | number | `360` |
+| `softness` | number | `0.3` |
+| `visible` | bool | `true` |
+
 ### MusicPlayer
 
 | Property | Kind | Default |
@@ -319,6 +389,7 @@ What `h.name` reads and writes on each built-in class, with its kind and default
 | `fade_in` | number | `0` |
 | `fade_out` | number | `0` |
 | `autoplay` | bool | `false` |
+| `sync` | string | `""` |
 
 ### Node2D
 
@@ -368,6 +439,7 @@ What `h.name` reads and writes on each built-in class, with its kind and default
 | `color_end` | color | `{ r = 1, g = 0.30000001192092896, b = 0.10000000149011612, a = 0 }` |
 | `seed` | integer | `1` |
 | `local_coords` | bool | `false` |
+| `blend` | string | `"Alpha"` |
 | `visible` | bool | `true` |
 | `z` | number | `0` |
 
@@ -437,6 +509,7 @@ What `h.name` reads and writes on each built-in class, with its kind and default
 | `filled` | bool | `true` |
 | `thickness` | number | `2` |
 | `color` | color | `{ r = 1, g = 1, b = 1, a = 1 }` |
+| `blend` | string | `"Alpha"` |
 | `visible` | bool | `true` |
 | `z` | number | `0` |
 
@@ -456,6 +529,9 @@ What `h.name` reads and writes on each built-in class, with its kind and default
 | `flip_v` | bool | `false` |
 | `modulate` | color | `{ r = 1, g = 1, b = 1, a = 1 }` |
 | `filter` | string | `"Linear"` |
+| `flash` | color | `{ r = 1, g = 1, b = 1, a = 0 }` |
+| `outline` | color | `{ r = 1, g = 1, b = 1, a = 0 }` |
+| `blend` | string | `"Alpha"` |
 | `visible` | bool | `true` |
 | `z` | number | `0` |
 

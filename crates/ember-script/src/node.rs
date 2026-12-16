@@ -20,6 +20,8 @@
 //! On `self` only, `self:name(…)` also calls the script's own top-level
 //! function `name` (v0.3 U3), after properties, the methods above and
 //! fields: `self:jump()` is `jump(self)`.
+//!
+//! Methods added since v0.4 are in `late.rs`, looked up last.
 
 use crate::bridge::{from_lua, from_lua_like, to_lua};
 use crate::host::{Loaded, Shared};
@@ -55,7 +57,7 @@ impl NodeHandle {
     }
 
     /// Lend the node to `f`. `f` must not call back into Lua.
-    fn with_node<R>(&self, f: impl FnOnce(&mut dyn Node) -> R) -> mlua::Result<R> {
+    pub(crate) fn with_node<R>(&self, f: impl FnOnce(&mut dyn Node) -> R) -> mlua::Result<R> {
         let lua = &self.shared.lua;
         let got = self.shared.with_ctx(|ctx, frame| {
             if frame.id == self.id {
@@ -137,6 +139,15 @@ pub(crate) fn located(lua: &Lua, message: String) -> mlua::Error {
 impl UserData for NodeHandle {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_meta_method(MetaMethod::Index, |lua, this, key: String| {
+            // Asked of a node that may be gone: before anything needs it.
+            if key == "is_valid" {
+                return this
+                    .shared
+                    .methods
+                    .borrow()
+                    .as_ref()
+                    .map_or(Ok(Value::Nil), |m| m.raw_get(key.as_str()));
+            }
             if let Some(v) = this.with_node(|node| node.get_property(&key))? {
                 return to_lua(lua, &v);
             }
@@ -149,19 +160,27 @@ impl UserData for NodeHandle {
             if !method.is_nil() {
                 return Ok(method);
             }
-            let Some(own) = this.script()? else {
-                return Ok(Value::Nil);
-            };
-            let field = own.fields.raw_get::<Value>(key.as_str())?;
-            if !field.is_nil() {
-                return Ok(field);
+            if let Some(own) = this.script()? {
+                let field = own.fields.raw_get::<Value>(key.as_str())?;
+                if !field.is_nil() {
+                    return Ok(field);
+                }
+                // `self:jump()`: the script's own top-level function, on
+                // `self` only (another node is reached with `h:call`). v0.3 U3.
+                if let (Some(_), Some(f)) = (&this.own, own.loaded.script.function(&key)) {
+                    return Ok(Value::Function(f));
+                }
             }
-            // `self:jump()`: the script's own top-level function, on
-            // `self` only (another node is reached with `h:call`). v0.3 U3.
-            match (&this.own, own.loaded.script.function(&key)) {
-                (Some(_), Some(f)) => Ok(Value::Function(f)),
-                _ => Ok(Value::Nil),
+            // Methods added since v0.4, last (ADR-089).
+            if this.with_node(|node| crate::late::has(node, &key))? {
+                return this
+                    .shared
+                    .late
+                    .borrow()
+                    .as_ref()
+                    .map_or(Ok(Value::Nil), |m| m.raw_get(key.as_str()));
             }
+            Ok(Value::Nil)
         });
         methods.add_meta_method(
             MetaMethod::NewIndex,

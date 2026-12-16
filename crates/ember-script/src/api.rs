@@ -8,6 +8,7 @@
 //! | `input.pressed(a)` / `down(a)` / `released(a)` | an action this frame |
 //! | `input.axis(neg, pos)` / `input.vector(l, r, u, d)` | -1..1 / a unit vector |
 //! | `input.pointer()` / `input.pointer_world()` | the mouse or first touch |
+//! | `input.touches()` | every finger: `{ id, position, phase }` |
 //! | `tree.find(path)` | a node by path from the scene's root, or `nil` |
 //! | `tree.group(name)` | the nodes in a group, in join order |
 //! | `tree.spawn(scene, parent?)` | instance an `.escene` under `parent` (default: the running node) |
@@ -15,6 +16,8 @@
 //! | `tree.set_paused(b)` / `tree.is_paused()` | only `"always"` nodes process while paused (`self:set_process_mode`) |
 //! | `tree.set_time_scale(s)` / `tree.time_scale()` | every `dt` times `s` (slow motion, 0 freezes) |
 //! | `audio.play(clip, volume?, pitch?)` | play a sound once |
+//! | `audio.set_master_volume(v)` / `audio.master_volume()` | every sound, 0..1 |
+//! | `physics.ray(from, to, mask?)` | the first body on a line, where and on which side |
 //! | `time.now()` / `time.delta()` / `time.frame()` | the tree's clock |
 //! | `storage.get(key, default?)` / `set(key, value)` / `remove(key)` / `has(key)` | the game's saves (`storage.rs`) |
 //! | `require("scripts/util")` | another file's result, loaded once; only under `scripts/` |
@@ -42,7 +45,8 @@ fn node(lua: &Lua, shared: &Rc<Shared>, id: ember_scene::NodeId) -> mlua::Result
 
 /// What [`register`] adds (`LuaHost`'s drop takes them out again).
 pub(crate) const GLOBALS: &[&str] = &[
-    "vec2", "float", "int", "input", "tree", "audio", "time", "storage", "require", "print",
+    "vec2", "float", "int", "input", "tree", "audio", "physics", "time", "storage", "require",
+    "print",
 ];
 
 /// Register every global in `vm`.
@@ -68,6 +72,7 @@ pub(crate) fn register(vm: &ScriptVm, shared: &Rc<Shared>) -> crate::Result<()> 
     vm.set_global("input", input(lua, shared)?)?;
     vm.set_global("tree", tree(lua, shared)?)?;
     vm.set_global("audio", audio(lua, shared)?)?;
+    vm.set_global("physics", physics(lua, shared)?)?;
     vm.set_global("time", time(lua, shared)?)?;
     vm.set_global("storage", crate::storage::table(lua, &shared.saves)?)?;
     vm.set_global("require", require(lua, shared)?)?;
@@ -135,6 +140,58 @@ fn input(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
     t.raw_set(
         "pointer_world",
         lua.create_function(move |_, ()| s.with_ctx(|ctx, _| vector(ctx.pointer_world())))?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "touches",
+        lua.create_function(move |lua, ()| {
+            let points = s.with_ctx(|ctx, _| ctx.input().touch_points.clone())?;
+            let list = lua.create_table_with_capacity(points.len(), 0)?;
+            for p in points {
+                let one = lua.create_table()?;
+                one.raw_set("id", p.id)?;
+                one.raw_set("position", vector(p.position))?;
+                one.raw_set(
+                    "phase",
+                    match p.phase {
+                        ember_input::TouchPhase::Started => "started",
+                        ember_input::TouchPhase::Moved => "moved",
+                        ember_input::TouchPhase::Stationary => "held",
+                        ember_input::TouchPhase::Ended => "ended",
+                        _ => "cancelled",
+                    },
+                )?;
+                list.raw_push(one)?;
+            }
+            Ok(list)
+        })?,
+    )?;
+    Ok(t)
+}
+
+fn physics(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
+    let t = lua.create_table()?;
+    let s = shared.clone();
+    t.raw_set(
+        "ray",
+        lua.create_function(
+            move |lua, (from, to, mask): (Vector, Vector, Option<u32>)| {
+                let at = |v: Vector| Vec2::new(v.x(), v.y());
+                let hit =
+                    s.with_ctx(|ctx, _| ctx.ray(at(from), at(to), mask.unwrap_or(u32::MAX)))?;
+                let Some((hit, body)) = hit else {
+                    return Ok(Value::Nil);
+                };
+                let out = lua.create_table()?;
+                out.raw_set("point", vector(hit.point))?;
+                out.raw_set("normal", vector(hit.normal))?;
+                out.raw_set("distance", hit.distance)?;
+                if let Some(id) = body {
+                    out.raw_set("node", node(lua, &s, id)?)?;
+                }
+                Ok(Value::Table(out))
+            },
+        )?,
     )?;
     Ok(t)
 }
@@ -222,6 +279,14 @@ fn tree(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
     )?;
     let s = shared.clone();
     t.raw_set(
+        "view_size",
+        lua.create_function(move |_, ()| {
+            let r = s.with_ctx(|ctx, _| ctx.viewport())?;
+            Ok(mlua::Vector::new(r.w, r.h, 0.0))
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
         "quit",
         lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.quit()))?,
     )?;
@@ -258,6 +323,18 @@ fn audio(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
                 played.map_err(|e| located(lua, format!("`audio.play`: {path}: {e}")))
             },
         )?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "set_master_volume",
+        lua.create_function(move |_, volume: f32| {
+            s.with_ctx(|ctx, _| ctx.audio().set_master_volume(volume.clamp(0.0, 1.0)))
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "master_volume",
+        lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.audio().master_volume()))?,
     )?;
     Ok(t)
 }

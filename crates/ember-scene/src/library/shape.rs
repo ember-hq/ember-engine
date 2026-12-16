@@ -5,6 +5,7 @@ use crate::{DrawContext, Node};
 use ember_core::math::{Rect, Transform2D};
 use ember_core::{Color, Variant, VariantValue};
 use ember_macros::Node;
+use ember_servers::BlendMode;
 use glam::Vec2;
 
 /// Which shape a [`Shape2D`] draws.
@@ -60,6 +61,8 @@ pub struct Shape2D {
     pub thickness: f32,
     #[export]
     pub color: Color,
+    #[export(enum = "Alpha,Add,Multiply")]
+    pub blend: BlendMode,
     #[export]
     pub visible: bool,
     #[export]
@@ -78,6 +81,7 @@ impl Default for Shape2D {
             filled: true,
             thickness: 2.0,
             color: Color::WHITE,
+            blend: BlendMode::Alpha,
             visible: true,
             z: 0.0,
         }
@@ -155,6 +159,10 @@ impl Shape2D {
 }
 
 impl Node for Shape2D {
+    fn blend(&self) -> BlendMode {
+        self.blend
+    }
+
     fn local_bounds(&self) -> Option<Rect> {
         Some(self.local_rect())
     }

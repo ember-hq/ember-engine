@@ -7,7 +7,7 @@ use crate::{Document, PlaySession};
 use ember_core::Color;
 use ember_core::math::Rect;
 use ember_scene::{CollisionShape2D, CollisionShapeKind, DrawContext, NodeId, Sprite};
-use ember_servers::Camera2d;
+use ember_servers::{Camera2d, Picture};
 use glam::{Affine2, Vec2};
 
 /// Scene origin inside the preview.
@@ -248,6 +248,7 @@ pub fn draw_play(
     ctx: &mut DrawContext,
     play: &PlaySession,
     viewport: Option<Vec2>,
+    sharp_pixels: bool,
     layout: &EditorLayout,
 ) {
     let area = layout.preview();
@@ -269,7 +270,15 @@ pub fn draw_play(
             bottom_right.y - top_left.y,
         );
         r.push_clip_rect(canvas);
+        // Sharp pixels: the same picture the player draws (v0.4 L1).
+        let (w, h) = (size.x as u32, size.y as u32);
+        let picture = sharp_pixels && r.begin_picture(Picture::Canvas, w, h, Color::BLACK);
         draw_in_canvas(ctx, viewport, layout, |ctx| play.draw(ctx));
+        if picture {
+            ctx.render().end_picture();
+            ctx.render().set_camera(Camera2d::IDENTITY);
+            ctx.render().draw_picture(Picture::Canvas, canvas);
+        }
         ctx.render().pop_clip_rect();
     } else {
         draw_in_canvas(ctx, viewport, layout, |ctx| play.draw(ctx));

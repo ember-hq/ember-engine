@@ -43,10 +43,10 @@ pub use context::{DrawContext, NodeContext, Servers};
 pub use error::SceneError;
 pub use library::{
     Area2D, AudioPlayer, BodyEntered, BodyExited, Camera2D, CanvasItem, CanvasLayer,
-    CollisionObject2D, CollisionShape2D, CollisionShapeKind, KinematicBody2D, Label2D,
-    LoadedTexture, MusicPlayer, Particles2D, ParticlesFinished, Path2D, PathEnded, PathFollow2D,
-    PlainNode, Shape2D, ShapeKind, SlideCollision, Sprite, StaticBody2D, TextAlign, Timeout, Timer,
-    Tween, TweenFinished, WorldView, load_texture_by_path,
+    CollisionObject2D, CollisionShape2D, CollisionShapeKind, Darkness2D, KinematicBody2D, Label2D,
+    Light2D, LoadedTexture, MusicPlayer, Particles2D, ParticlesFinished, Path2D, PathEnded,
+    PathFollow2D, PlainNode, Shape2D, ShapeKind, SlideCollision, Sprite, StaticBody2D, TextAlign,
+    Timeout, Timer, Tween, TweenFinished, WorldView, load_texture_by_path,
 };
 pub use node::{Node, NodeId, NodeName, PropertyHint};
 pub use node2d::Node2D;

@@ -26,6 +26,7 @@ mod wasi_alloc;
 mod api;
 pub mod bridge;
 mod host;
+mod late;
 mod node;
 pub mod reference;
 mod storage;

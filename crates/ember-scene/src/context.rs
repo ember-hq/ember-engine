@@ -178,6 +178,30 @@ impl<'a> NodeContext<'a> {
         Some(hit)
     }
 
+    /// The first body a line from `from` to `to` (world points) meets on
+    /// the layers of `mask`, with the point and the side it hit (v0.4
+    /// Q2). The node is `None` for a shape the game registered itself. A
+    /// line that starts inside a shape does not meet it there. Bodies are
+    /// where the last physics step left them.
+    pub fn ray(
+        &mut self,
+        from: Vec2,
+        to: Vec2,
+        mask: u32,
+    ) -> Option<(ember_servers::physics::RayHit, Option<NodeId>)> {
+        let mask = ember_servers::CollisionMask::from_bits(mask);
+        let hit = self.physics.raycast(from, to, mask)?;
+        // The server does not say whose shape it was: ask what lies at
+        // the point, a hair inside.
+        let probe = ember_servers::physics::Shape::Circle { radius: 0.01 };
+        let body = self
+            .physics
+            .query_overlaps(&probe, hit.point - hit.normal * 0.005, mask)
+            .into_iter()
+            .find_map(|h| self.tree.physics_world().body_of(h));
+        Some((hit, body))
+    }
+
     /// [`KinematicBody2D::move_and_slide`](crate::KinematicBody2D::move_and_slide)
     /// for a body that is `id` (checked out or not).
     pub(crate) fn slide_body(&mut self, id: NodeId, body: &mut crate::KinematicBody2D) -> bool {

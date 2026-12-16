@@ -19,6 +19,8 @@
 //! | [`Tween`] | animates one property of a node, then emits [`TweenFinished`] |
 //! | [`Path2D`] | a line of points |
 //! | [`PathFollow2D`] | rides its parent path ([`PathEnded`]) |
+//! | [`Darkness2D`] | darkens what is below its `z` (v0.4 L3) |
+//! | [`Light2D`] | a lamp or a beam in that dark |
 //! | [`Particles2D`] | a pooled emitter: sparks, smoke ([`ParticlesFinished`]) |
 //!
 //! Nodes that name a file (a texture, a font, a clip) load it in `ready`
@@ -31,6 +33,7 @@ mod camera;
 mod canvas;
 mod canvas_layer;
 mod label;
+mod light;
 mod particles;
 mod path;
 pub mod physics;
@@ -46,6 +49,7 @@ pub use canvas::CanvasItem;
 pub(crate) use canvas::tint;
 pub use canvas_layer::CanvasLayer;
 pub use label::{Label2D, TextAlign};
+pub use light::{Darkness2D, Light2D};
 pub use particles::{Dot, Particles2D, ParticlesFinished};
 pub use path::{Path2D, PathEnded, PathFollow2D};
 pub use physics::{
@@ -62,6 +66,24 @@ use crate::NodeContext;
 use ember_assets::{AudioClip, Font, Handle, Texture};
 use ember_servers::TextureFilter;
 use serde::{Deserialize, Serialize};
+
+/// Draw a sprite, through the effects only when it has one: a plain
+/// sprite is the call it always was.
+pub(crate) fn draw_sprite(
+    ctx: &mut crate::DrawContext,
+    texture: ember_servers::TextureId,
+    dst: ember_core::math::Rect,
+    src: ember_core::math::Rect,
+    tint: ember_core::Color,
+    fx: ember_servers::SpriteFx,
+) {
+    if fx.is_none() {
+        ctx.render().draw_sprite(texture, dst, Some(src), tint);
+    } else {
+        ctx.render()
+            .draw_sprite_fx(texture, dst, Some(src), tint, fx);
+    }
+}
 
 /// How `.etileset` and `.esprites` files write a texture filter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

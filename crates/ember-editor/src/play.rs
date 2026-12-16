@@ -34,7 +34,7 @@ use crate::{Document, EditorError};
 use ember_assets::AssetServer;
 use ember_core::ClassDB;
 use ember_core::main_loop::{FIXED_DT, MAX_FRAME_DT};
-use ember_input::{ActionMap, ActionResolver, Input};
+use ember_input::{ActionMap, ActionResolver, Input, StepInput};
 use ember_scene::ScriptHost;
 use ember_scene::{DrawContext, NodeTree, SceneLibrary, Servers, attach_resources};
 use ember_servers::{LinearPhysics, MockAudio, RenderingServer};
@@ -231,6 +231,7 @@ impl PlaySession {
                 physics: LinearPhysics::new(),
                 audio: MockAudio::new(),
                 input: Input::default(),
+                steps: StepInput::new(),
             },
             actions: action_map.cloned().map(ActionResolver::new),
             accumulator: 0.0,
@@ -301,6 +302,7 @@ impl PlaySession {
         if let Some(actions) = &mut self.actions {
             actions.resolve(&mut input);
         }
+        self.backends.steps.feed(&input);
         self.backends.input = input;
     }
 
@@ -318,8 +320,9 @@ impl PlaySession {
             while self.accumulator >= FIXED_DT {
                 let mut servers =
                     self.backends
-                        .servers(rendering, self.resources.as_ref(), scripts);
+                        .step_servers(rendering, self.resources.as_ref(), scripts);
                 self.tree.physics_process(&mut servers, FIXED_DT);
+                self.backends.steps.stepped();
                 self.accumulator -= FIXED_DT;
             }
             let mut servers = self
@@ -445,9 +448,28 @@ struct Backends {
     physics: LinearPhysics,
     audio: MockAudio,
     input: Input,
+    /// `input` as physics steps see it (ADR-088).
+    steps: StepInput,
 }
 
 impl Backends {
+    /// [`servers`](Self::servers) for a physics step.
+    fn step_servers<'a>(
+        &'a mut self,
+        rendering: &'a mut dyn RenderingServer,
+        assets: Option<&'a AssetServer>,
+        scripts: Option<&'a dyn ScriptHost>,
+    ) -> Servers<'a> {
+        Servers {
+            rendering,
+            audio: &mut self.audio,
+            physics: &mut self.physics,
+            input: self.steps.input(),
+            assets,
+            scripts,
+        }
+    }
+
     fn servers<'a>(
         &'a mut self,
         rendering: &'a mut dyn RenderingServer,

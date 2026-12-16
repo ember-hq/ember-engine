@@ -70,6 +70,55 @@ pub struct ProjectWindow {
     pub virtual_resolution: Option<(u32, u32)>,
     pub high_dpi: bool,
     pub resizable: bool,
+    /// Draw the canvas at one pixel per unit, then grow it with every
+    /// pixel sharp: pixel art (v0.4 L1). Needs a `virtual_resolution`.
+    #[serde(skip_serializing_if = "is_default")]
+    pub sharp_pixels: bool,
+    /// What a window of another shape shows (v0.4 H2). Needs a
+    /// `virtual_resolution`.
+    #[serde(skip_serializing_if = "is_default")]
+    pub fit: CanvasFit,
+    /// A picture behind the canvas, filling the window: what the bars
+    /// show instead of black (v0.4 H2).
+    #[serde(skip_serializing_if = "is_default")]
+    pub backdrop: Option<String>,
+}
+
+fn is_default<T: Default + PartialEq>(v: &T) -> bool {
+    *v == T::default()
+}
+
+/// How a canvas meets a window of another shape (v0.4 H2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum CanvasFit {
+    /// The canvas as it is, with bars beside or above it.
+    #[default]
+    Bars,
+    /// More of the game above and below in a taller window (phones).
+    Taller,
+    /// More of the game at the sides in a wider window.
+    Wider,
+    /// Both: never bars.
+    Both,
+}
+
+impl CanvasFit {
+    pub const ALL: [Self; 4] = [Self::Bars, Self::Taller, Self::Wider, Self::Both];
+
+    /// The canvas, in whole units, for a window of this size: `base`, or
+    /// more of it where this allows. `(width, height)`.
+    pub fn canvas(self, base: (f32, f32), window: (f32, f32)) -> (f32, f32) {
+        let (w, h) = base;
+        if w <= 0.0 || h <= 0.0 || window.0 <= 0.0 || window.1 <= 0.0 {
+            return base;
+        }
+        let (tall, wide) = (w * window.1 / window.0, h * window.0 / window.1);
+        match self {
+            Self::Taller | Self::Both if tall > h => (w, tall.round()),
+            Self::Wider | Self::Both if wide > w => (wide.round(), h),
+            _ => base,
+        }
+    }
 }
 
 impl Default for ProjectWindow {
@@ -81,6 +130,9 @@ impl Default for ProjectWindow {
             virtual_resolution: None,
             high_dpi: false,
             resizable: true,
+            sharp_pixels: false,
+            fit: CanvasFit::Bars,
+            backdrop: None,
         }
     }
 }
@@ -168,6 +220,9 @@ impl Project {
         }
         if let Some(p) = &self.icon {
             check_path("icon", p, "png")?;
+        }
+        if let Some(p) = &self.window.backdrop {
+            check_path("backdrop", p, "png")?;
         }
         Ok(())
     }
@@ -414,12 +469,35 @@ mod tests {
             virtual_resolution: Some((960, 640)),
             high_dpi: true,
             resizable: false,
+            sharp_pixels: true,
+            fit: CanvasFit::Taller,
+            backdrop: Some("assets/sides.png".into()),
         };
         p.actions = Some("actions.ron".into());
         p.icon = Some("assets/icon.png".into());
         let text = p.to_ron();
         assert!(!text.contains('\r'));
         assert_eq!(Project::from_ron(&text).unwrap(), p);
+    }
+
+    #[test]
+    fn a_v03_window_is_written_as_before() {
+        let text = Project::from_ron(MINIMAL).unwrap().to_ron();
+        assert!(
+            !text.contains("sharp_pixels") && !text.contains("fit") && !text.contains("backdrop")
+        );
+    }
+
+    #[test]
+    fn a_canvas_grows_only_the_way_its_fit_allows() {
+        let base = (270.0, 480.0);
+        let (phone, desk) = ((390.0, 844.0), (1280.0, 720.0));
+        assert_eq!(CanvasFit::Bars.canvas(base, phone), base);
+        assert_eq!(CanvasFit::Taller.canvas(base, phone), (270.0, 584.0));
+        assert_eq!(CanvasFit::Taller.canvas(base, desk), base);
+        assert_eq!(CanvasFit::Wider.canvas(base, desk), (853.0, 480.0));
+        assert_eq!(CanvasFit::Wider.canvas(base, phone), base);
+        assert_eq!(CanvasFit::Both.canvas(base, phone), (270.0, 584.0));
     }
 
     #[test]

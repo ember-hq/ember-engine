@@ -24,6 +24,8 @@ pub enum Scope {
     Table(&'static str),
     /// A method of a node handle (`h:get_node`).
     Node,
+    /// A method of one built-in class (`timer:start`, v0.4 Q2).
+    Class(&'static str),
 }
 
 /// One documented function.
@@ -68,6 +70,20 @@ const fn node(name: &'static str, signature: &'static str, doc: &'static str) ->
     }
 }
 
+const fn class(
+    of: &'static str,
+    name: &'static str,
+    signature: &'static str,
+    doc: &'static str,
+) -> Entry {
+    Entry {
+        scope: Scope::Class(of),
+        name,
+        signature,
+        doc,
+    }
+}
+
 /// The engine tables, in the order the page lists them.
 pub const TABLES: &[(&str, &str)] = &[
     (
@@ -76,6 +92,10 @@ pub const TABLES: &[(&str, &str)] = &[
     ),
     ("tree", "The scene tree: finding, spawning, scenes, pause."),
     ("audio", "Sounds."),
+    (
+        "physics",
+        "Asking what is there. World points; bodies are where the last physics step left them.",
+    ),
     ("time", "The tree's clock."),
     (
         "storage",
@@ -153,6 +173,12 @@ pub const ENTRIES: &[Entry] = &[
         "The pointer in world units, through the camera.",
     ),
     table(
+        "input",
+        "touches",
+        "input.touches() → {{ id, position, phase }}",
+        "Every finger on the screen, oldest first. `phase` is `started`, `moved`, `held`, `ended` or `cancelled`. Empty for a mouse.",
+    ),
+    table(
         "tree",
         "find",
         "tree.find(path) → node?",
@@ -207,10 +233,34 @@ pub const ENTRIES: &[Entry] = &[
         "The time scale (1 by default).",
     ),
     table(
+        "tree",
+        "view_size",
+        "tree.view_size() → vector",
+        "The size of the screen in screen units, the ones of `input.pointer()` and of a `CanvasLayer`: what a HUD needs to stay at the bottom of a taller window.",
+    ),
+    table(
         "audio",
         "play",
         "audio.play(clip, volume?, pitch?)",
         "Plays a sound file once. Clips load on first use and stay loaded.",
+    ),
+    table(
+        "audio",
+        "set_master_volume",
+        "audio.set_master_volume(volume)",
+        "The volume of every sound and music, 0 to 1.",
+    ),
+    table(
+        "audio",
+        "master_volume",
+        "audio.master_volume() → number",
+        "The volume of every sound and music (1 by default).",
+    ),
+    table(
+        "physics",
+        "ray",
+        "physics.ray(from, to, mask?) → hit?",
+        "The first body on the line, or `nil`: `hit.node`, `hit.point`, `hit.normal` (the side it hit, pointing back) and `hit.distance`. `mask` is the collision layers to meet (all by default).",
     ),
     table(
         "time",
@@ -309,6 +359,149 @@ pub const ENTRIES: &[Entry] = &[
         "h:is_on_ceiling() → bool",
         "A `KinematicBody2D` touched a ceiling in its last `move_and_slide`.",
     ),
+    node(
+        "node_name",
+        "h:node_name() → string",
+        "The node's name in the scene.",
+    ),
+    node(
+        "parent",
+        "h:parent() → node?",
+        "The node above, or `nil` for the root.",
+    ),
+    node(
+        "children",
+        "h:children() → {node}",
+        "The nodes right under it, in order.",
+    ),
+    node(
+        "global_position",
+        "h:global_position() → vector",
+        "Where the node is in the world, its parents' places counted.",
+    ),
+    node(
+        "groups",
+        "h:groups() → {string}",
+        "The groups the node is in.",
+    ),
+    node(
+        "is_in_group",
+        "h:is_in_group(name) → bool",
+        "Whether the node is in the group.",
+    ),
+    node(
+        "add_to_group",
+        "h:add_to_group(name) → bool",
+        "Puts the node in a group. `false` if it was in it already.",
+    ),
+    node(
+        "remove_from_group",
+        "h:remove_from_group(name) → bool",
+        "Takes the node out of a group. `false` if it was not in it.",
+    ),
+    class(
+        "Timer",
+        "start",
+        "timer:start(seconds?)",
+        "Counts down from the start: `seconds` (kept as its `wait_time`), or its `wait_time`.",
+    ),
+    class("Timer", "stop", "timer:stop()", "Stops it; no `timeout`."),
+    class(
+        "Timer",
+        "time_left",
+        "timer:time_left() → number",
+        "Seconds to the next `timeout`; 0 when stopped.",
+    ),
+    class(
+        "Tween",
+        "play",
+        "tween:play()",
+        "Plays it from the start. A `from` left empty starts where the property is now.",
+    ),
+    class(
+        "Tween",
+        "stop",
+        "tween:stop()",
+        "Stops it where it is; no `tween_finished`.",
+    ),
+    class(
+        "Tween",
+        "is_playing",
+        "tween:is_playing() → bool",
+        "Whether it is moving (or about to).",
+    ),
+    class(
+        "AnimatedSprite",
+        "play",
+        "sprite:play(clip?)",
+        "Plays a clip: another one from its start, the one playing goes on undisturbed. An error for a clip it does not have.",
+    ),
+    class(
+        "AnimatedSprite",
+        "restart",
+        "sprite:restart()",
+        "Plays the clip again from its first frame.",
+    ),
+    class(
+        "AnimatedSprite",
+        "stop",
+        "sprite:stop()",
+        "Stops on the clip's first frame.",
+    ),
+    class(
+        "AnimatedSprite",
+        "is_playing",
+        "sprite:is_playing() → bool",
+        "Whether the clip is moving.",
+    ),
+    class(
+        "AnimatedSprite",
+        "is_finished",
+        "sprite:is_finished() → bool",
+        "Whether a clip that does not loop has reached its end.",
+    ),
+    class(
+        "Particles2D",
+        "restart",
+        "particles:restart()",
+        "Clears the particles and emits again: how a `one_shot` fires once more.",
+    ),
+    class(
+        "AudioPlayer",
+        "play",
+        "sound:play()",
+        "Plays its clip from the start, over any playing.",
+    ),
+    class(
+        "AudioPlayer",
+        "stop",
+        "sound:stop()",
+        "Stops the last one played.",
+    ),
+    class(
+        "MusicPlayer",
+        "play",
+        "music:play()",
+        "Starts it, over `fade_in`. Its `volume` may change while it plays.",
+    ),
+    class(
+        "MusicPlayer",
+        "stop",
+        "music:stop()",
+        "Stops it, over `fade_out`.",
+    ),
+    class(
+        "MusicPlayer",
+        "is_playing",
+        "music:is_playing() → bool",
+        "Whether it plays, or is waiting for its clip.",
+    ),
+    class(
+        "Camera2D",
+        "shake",
+        "camera:shake(intensity, seconds)",
+        "Shakes the view by up to `intensity` world units, fading out. A stronger shake goes on.",
+    ),
 ];
 
 /// The engine signals a script connects to by name (`h:connect(source,
@@ -399,6 +592,12 @@ pub fn markdown(classes: &ClassDB) -> String {
     out.push_str("\n| Method | |\n|---|---|\n");
     for e in entries(Scope::Node) {
         row(&mut out, e);
+    }
+    out.push_str("\n## Methods of one class\n\nOn a node of that class only. A script's own field or function of the same name comes first.\n\n| Class | Method | |\n|---|---|---|\n");
+    for e in ENTRIES {
+        if let Scope::Class(of) = e.scope {
+            let _ = writeln!(out, "| {of} | `{}` | {} |", e.signature, e.doc);
+        }
     }
     out.push_str("\n## Engine signals\n\nConnect a script function to them by name: `self:connect(\"Start\", \"clicked\", \"on_start\")`.\n\n| Signal | Emitted by | The handler gets (after `self`) |\n|---|---|---|\n");
     for (name, class, args) in SIGNALS {
