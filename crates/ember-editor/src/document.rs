@@ -2,13 +2,14 @@
 
 use crate::value;
 use ember_assets::AssetServer;
+use ember_core::math::Rect;
 use ember_core::{ClassDB, Variant};
 use ember_scene::{
-    BUILTIN_CLASSES, ClassDbNodes, NodeGroup, NodeId, NodeOrigins, NodeTree, PackedScene,
-    PropertyHint, SceneConnection, SceneError, ScriptRef, Servers, TileMap, TileSet,
+    BUILTIN_CLASSES, ClassDbNodes, DrawContext, NodeGroup, NodeId, NodeOrigins, NodeTree,
+    PackedScene, PropertyHint, SceneConnection, SceneError, ScriptRef, Servers, TileMap, TileSet,
     attach_resources,
 };
-use ember_servers::RenderingServer;
+use ember_servers::{BoundsRecorder, RenderingServer};
 use glam::Vec2;
 use std::collections::HashMap;
 use std::fmt;
@@ -358,6 +359,10 @@ pub struct Document {
     /// A drag in progress (E3): each property's value before it,
     /// recorded as one command by [`Self::end_gesture`].
     gesture: Vec<(NodeId, &'static str, Variant)>,
+    /// What each node drew in the last frame, in its own space, for
+    /// nodes that give no bounds and no `size` (a HUD's text): what the
+    /// editor outlines and picks for them. See [`Self::record_drawn`].
+    drawn: std::sync::Mutex<HashMap<NodeId, Rect>>,
 }
 
 /// A copied node (E3): an instance by its path and what its root holds
@@ -449,6 +454,7 @@ impl Document {
             stroke: None,
             final_newline: false,
             gesture: Vec::new(),
+            drawn: Default::default(),
         };
         doc.attach_resources();
         Ok(doc)
@@ -1657,6 +1663,45 @@ impl Document {
             &self.origins,
             &self.connections,
         )?)
+    }
+
+    /// Draw each visible node that gives no bounds and no `size` on a
+    /// [`BoundsRecorder`] (text measured by `fonts`, the real renderer)
+    /// and keep what it covered, for [`Self::drawn_bounds`]. The editor
+    /// calls it every frame, before it draws the scene.
+    pub fn record_drawn(&self, fonts: &dyn RenderingServer) {
+        let mut drawn = HashMap::new();
+        for id in self.tree.descendants(self.root).chain([self.root]) {
+            let Some(node) = self.tree.get(id) else {
+                continue;
+            };
+            let sized = node
+                .get_property("size")
+                .is_some_and(|v| v.as_vec2().is_some());
+            if !node.visible() || sized || node.local_bounds().is_some() {
+                continue;
+            }
+            let mut recorder = BoundsRecorder::new(fonts);
+            node.draw(&mut DrawContext::new(&mut recorder));
+            if let Some(bounds) = recorder.bounds() {
+                drawn.insert(id, bounds);
+            }
+        }
+        *self
+            .drawn
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = drawn;
+    }
+
+    /// What `id` drew in the last recorded frame, in its own space;
+    /// `None` for a node that gives its bounds or `size`, or drew
+    /// nothing.
+    pub fn drawn_bounds(&self, id: NodeId) -> Option<Rect> {
+        self.drawn
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&id)
+            .copied()
     }
 
     /// Write to the file it was opened from.

@@ -12,6 +12,7 @@
 //! uses them. See `tests/contract.rs` for the trait-shape verification.
 
 pub mod audio;
+pub mod bounds;
 pub mod camera;
 pub mod canvas;
 pub mod clip;
@@ -25,6 +26,7 @@ pub mod transform;
 pub mod types;
 
 pub use audio::AudioServer;
+pub use bounds::BoundsRecorder;
 pub use camera::Camera2d;
 pub use canvas::Canvas;
 pub use clip::ClipStack;

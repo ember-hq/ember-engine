@@ -88,11 +88,16 @@ pub fn scene_bounds(doc: &Document, viewport: Option<Vec2>) -> Option<Rect> {
 ///
 /// A node that knows what it draws ([`Node::local_bounds`](ember_scene::Node::local_bounds):
 /// a `Sprite`, a `Shape2D`, a `TileMap`…) covers that, in its own space
-/// (its global transform). Any other covers [`node_rect`], in its
-/// parent's space.
+/// (its global transform). One without bounds or `size` covers what it
+/// drew in the last frame ([`Document::drawn_bounds`]). Any other covers
+/// [`node_rect`], in its parent's space.
 pub fn node_box(doc: &Document, id: NodeId) -> Option<(Affine2, Rect)> {
     let tree = doc.tree();
     if let Some(bounds) = tree.get(id).and_then(|n| n.local_bounds()) {
+        return Some((tree.global_transform(id), bounds));
+    }
+    // No bounds and no `size`: what it drew last frame (a HUD's text).
+    if let Some(bounds) = doc.drawn_bounds(id) {
         return Some((tree.global_transform(id), bounds));
     }
     Some((tree.parent_transform(id), node_rect(doc, id)?))
@@ -158,6 +163,45 @@ pub fn pick(
     best.map(|(_, id)| doc.owner_of(id).unwrap_or(id))
 }
 
+/// Outline `rect` (in the space `to_scene` maps to scene space) with a
+/// band `width` window points wide, `gap` points outside it, the same on
+/// screen at any zoom and node scale. A line thinner than a screen pixel
+/// is skipped by the GPU wherever it falls between pixel centres, so a
+/// fixed scene width lost edges when zoomed out.
+#[allow(clippy::too_many_arguments)]
+pub fn outline_box(
+    ctx: &mut DrawContext,
+    camera: Camera2d,
+    to_scene: Affine2,
+    rect: Rect,
+    gap: f32,
+    width: f32,
+    colour: Color,
+) {
+    let scale = camera.zoom * to_scene.matrix2.determinant().abs().sqrt();
+    let unit = if scale.is_finite() && scale > 0.0 {
+        1.0 / scale
+    } else {
+        1.0
+    };
+    let (gap, width) = (gap * unit, width * unit);
+    let out = gap + width;
+    let r = ctx.render();
+    r.push_transform(to_scene);
+    // The backend's band is half the thickness it is given, inside.
+    r.draw_rect_outline(
+        Rect::new(
+            rect.x - out,
+            rect.y - out,
+            rect.w + 2.0 * out,
+            rect.h + 2.0 * out,
+        ),
+        2.0 * width,
+        colour,
+    );
+    r.pop_transform();
+}
+
 /// Draw the scene, the viewport frame and the selection outline.
 pub fn draw(
     ctx: &mut DrawContext,
@@ -171,26 +215,22 @@ pub fn draw(
     r.draw_rect(area, super::style::VIEWPORT_BG);
     r.push_clip_rect(area);
     let camera = r.camera();
-    r.set_camera(preview_camera(viewport, layout));
+    let view = preview_camera(viewport, layout);
+    r.set_camera(view);
     if let Some(size) = viewport {
         r.draw_rect(Rect::new(0.0, 0.0, size.x, size.y), Color::BLACK);
     }
     doc.tree().draw(ctx);
     draw_placeholders(ctx, doc);
     if let Some(size) = viewport {
-        ctx.render().draw_rect_outline(
-            Rect::new(0.0, 0.0, size.x, size.y),
-            1.0,
-            Color::new(1.0, 1.0, 1.0, 0.25),
-        );
+        let frame = Rect::new(0.0, 0.0, size.x, size.y);
+        let faint = Color::new(1.0, 1.0, 1.0, 0.25);
+        outline_box(ctx, view, Affine2::IDENTITY, frame, 0.0, 1.0, faint);
     }
     if let Some((to_scene, rect)) = selected.and_then(|id| node_box(doc, id)) {
         // Drawn in the rect's own space, so it turns and scales with it.
-        let r = ctx.render();
-        r.push_transform(to_scene);
-        let rect = Rect::new(rect.x - 2.0, rect.y - 2.0, rect.w + 4.0, rect.h + 4.0);
-        r.draw_rect_outline(rect, 2.0, Color::new(1.0, 0.8, 0.2, 1.0));
-        r.pop_transform();
+        let gold = Color::new(1.0, 0.8, 0.2, 1.0);
+        outline_box(ctx, view, to_scene, rect, 3.0, 1.5, gold);
     }
     let r = ctx.render();
     r.set_camera(camera);

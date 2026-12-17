@@ -414,11 +414,7 @@ pub fn draw(
     r.set_camera(camera);
     for &id in others {
         if let Some((to_scene, rect)) = node_box(doc, id) {
-            let r = ctx.render();
-            r.push_transform(to_scene);
-            let rect = Rect::new(rect.x - 2.0, rect.y - 2.0, rect.w + 4.0, rect.h + 4.0);
-            r.draw_rect_outline(rect, 1.5, MULTI_COLOUR);
-            r.pop_transform();
+            super::preview::outline_box(ctx, camera, to_scene, rect, 3.0, 1.0, MULTI_COLOUR);
         }
     }
     let r = ctx.render();

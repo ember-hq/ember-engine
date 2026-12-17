@@ -253,6 +253,14 @@ has changed. The decisions are ADR-088 to ADR-103.
 
 ### Fixed
 
+- **The editor outlines what a node shows.** A node that gives no bounds
+  and no `size` (a HUD drawing its text) was outlined as a small square
+  at its `position`. The editor now outlines what it drew in the last
+  frame, text measured with the real font (`BoundsRecorder`, new in
+  `ember-servers`). Outlines and the canvas frame keep the same width on
+  screen at any zoom; zoomed out, some of their edges used to vanish.
+- **The status bar names a node's class only when its name does not:**
+  `Hud · 5 nodes`, not `Hud · Hud · 5 nodes`.
 - **A copied scene no longer breaks with a false "instance cycle".** A
   scene file copied outside the editor (Finder, git, `cp`) kept the
   original's `uid`, and placing one inside the other failed as if a scene

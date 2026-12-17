@@ -4898,6 +4898,7 @@ impl Node for EditorApp {
             self.serve_picture(ctx);
             return;
         }
+        self.doc.record_drawn(ctx.render());
         if self.show_grid {
             gizmo::draw_grid(ctx, self.grid, self.viewport, &self.layout);
         }

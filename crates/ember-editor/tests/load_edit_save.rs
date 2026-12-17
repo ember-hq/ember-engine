@@ -209,3 +209,25 @@ fn saving_as_another_file_gives_the_copy_a_new_uid() {
     assert!(copy.contains("uid://enemy_"), "{copy}");
     assert_eq!(uid_of(&first), uid, "the first file is untouched");
 }
+
+#[test]
+fn a_node_without_bounds_or_size_is_outlined_by_what_it_drew() {
+    // `Player` draws a ring of radius 6 (2 thick) at `position` and says
+    // nothing of its size: before a frame it is a small marker; after
+    // one, the ring's box.
+    let doc = open();
+    let player = doc.root();
+    let position = match doc.tree().get(player).unwrap().get_property("position") {
+        Some(Variant::Vec2(p)) => p,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(doc.drawn_bounds(player), None);
+    doc.record_drawn(&MockRenderer::new());
+    let ring = Rect::new(position.x - 7.0, position.y - 7.0, 14.0, 14.0);
+    assert_eq!(doc.drawn_bounds(player), Some(ring));
+    let (to_scene, rect) = ember_editor::app::preview::node_box(&doc, player).unwrap();
+    assert_eq!(rect, ring);
+    assert_eq!(to_scene, doc.tree().global_transform(player));
+    // A `Block` has a `size`: it keeps that box.
+    assert_eq!(doc.drawn_bounds(sprite(&doc)), None);
+}
