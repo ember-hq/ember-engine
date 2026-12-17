@@ -30,6 +30,7 @@ pub mod recent;
 pub mod run;
 pub mod scripting;
 pub mod settings;
+pub mod shell;
 pub mod sprites;
 pub mod tilesets;
 pub mod value;

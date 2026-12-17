@@ -105,6 +105,7 @@ fn menus() -> Vec<(&'static str, Vec<Entry>)> {
                 Item("Play This Scene", key("F6"), C::PlayCurrent),
                 Separator,
                 Item("Output", key(""), C::ToggleOutput),
+                Item("Shell", key(""), C::ToggleShell),
             ],
         ),
         (

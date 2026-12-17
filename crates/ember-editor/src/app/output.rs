@@ -39,6 +39,8 @@ pub struct OutputPanel {
     pub count: NodeId,
     pub clear: NodeId,
     pub hide: NodeId,
+    /// The strip's Shell tab (D1).
+    pub to_shell: NodeId,
     pub scroll: NodeId,
     pub list: NodeId,
     /// One label (or row, for an error with a place) per line shown.
@@ -71,11 +73,7 @@ impl OutputPanel {
                 .with_anchors(Anchors::FULL_RECT),
         );
         let head = add(tree, column, HBox::new().with_spacing(6.0));
-        add(
-            tree,
-            head,
-            style::caption("Output").with_min_size(Vec2::new(0.0, ROW_H)),
-        );
+        let (_, to_shell) = super::shell_view::bottom_tabs(tree, head, true);
         let count = add(
             tree,
             head,
@@ -107,6 +105,7 @@ impl OutputPanel {
             count,
             clear,
             hide,
+            to_shell,
             scroll,
             list,
             labels: Vec::new(),
@@ -205,6 +204,8 @@ impl OutputPanel {
             Some(EditorCommand::ClearOutput)
         } else if button == self.hide {
             Some(EditorCommand::ToggleOutput)
+        } else if button == self.to_shell {
+            Some(EditorCommand::ToggleShell)
         } else {
             self.links
                 .iter()

@@ -47,6 +47,7 @@ pub mod preview;
 pub mod project_tab;
 pub mod script_view;
 pub mod settings_panel;
+pub mod shell_view;
 pub mod sprite_view;
 pub mod start;
 pub mod style;
@@ -66,6 +67,7 @@ pub use preview::{node_box, node_rect, pick, preview_camera, preview_zoom, scene
 pub use project_tab::{FileOp, ProjectTab, Prompt};
 pub use script_view::ScriptPanel;
 pub use settings_panel::{Listen, SettingsPage, SettingsPanel};
+pub use shell_view::{OpenShell, SHELL_H, ShellPanel, ShellTabs, TerminalView, shell_rect};
 pub use sprite_view::{FramePreview, SpriteField, SpritePanel, SpriteShow};
 pub use tile_view::{AutotileGrid, SlotPicked, TileField, TilePanel, TileShow};
 pub use toolbar::{ChromeText, Toolbar};
@@ -194,6 +196,13 @@ pub enum EditorCommand {
     PlayCurrent,
     ToggleOutput,
     ClearOutput,
+    /// The Shell tab of the bottom strip (D1): shows or hides it.
+    ToggleShell,
+    /// The Output tab, from the Shell's head.
+    ShowOutput,
+    NewShell,
+    ShellTab(usize),
+    CloseShell(usize),
     /// Project Settings (E6).
     OpenSettings,
     CloseSettings,
@@ -302,6 +311,7 @@ pub struct Panels {
     pub script: NodeId,
     pub settings: NodeId,
     pub output: NodeId,
+    pub shell: NodeId,
     pub sprites: NodeId,
     pub tiles: NodeId,
 }
@@ -520,6 +530,19 @@ pub struct EditorApp {
     pub output: Vec<OutputLine>,
     /// The Output panel shows.
     pub show_output: bool,
+    /// The Shell panel shows (unless Output covers it), D1.
+    pub show_shell: bool,
+    /// The shells, in tab order, and the one shown.
+    pub shells: Vec<OpenShell>,
+    pub shell_current: usize,
+    shell_count: usize,
+    shell_font: Option<ember_servers::FontId>,
+    /// Why no shell could start, shown in the panel's head.
+    pub shell_note: String,
+    /// A held key the shell repeats, and for how long it has been held.
+    shell_repeat: Option<(Key, f32)>,
+    shell_selecting: bool,
+    shell_wheel: f32,
     /// The sprite sheet open in the Sprites tab, and whether it is in
     /// front (F1).
     pub sprites: Option<SpriteDraft>,
@@ -579,6 +602,15 @@ impl EditorApp {
             settings: None,
             output: Vec::new(),
             show_output: false,
+            show_shell: false,
+            shells: Vec::new(),
+            shell_current: 0,
+            shell_count: 0,
+            shell_font: None,
+            shell_note: String::new(),
+            shell_repeat: None,
+            shell_selecting: false,
+            shell_wheel: 0.0,
             sprites: None,
             sprite_view: false,
             sprite_close_armed: false,
@@ -2976,7 +3008,7 @@ impl EditorApp {
             return;
         };
         let pos = input.mouse_pos;
-        let over = self.layout.preview().contains(pos) && !self.covered(tree, panels);
+        let over = self.layout.preview().contains(pos) && !self.covered(tree, panels, pos);
         let (at, cell) = self.placement_at(pos);
         self.hover = if over { cell } else { None };
         if !over || !input.mouse_left_pressed {
@@ -3257,7 +3289,18 @@ impl EditorApp {
                 | EditorCommand::PickFrame(_) => self.sprite_command(command, ctx),
                 EditorCommand::PlayCurrent => {}
                 EditorCommand::Export(target) => self.export(target),
-                EditorCommand::ToggleOutput => self.show_output = !self.show_output,
+                EditorCommand::ToggleOutput => {
+                    // Output's × hides the whole strip, the shell too.
+                    if self.show_output {
+                        self.show_shell = false;
+                    }
+                    self.show_output = !self.show_output;
+                }
+                EditorCommand::ToggleShell
+                | EditorCommand::ShowOutput
+                | EditorCommand::NewShell
+                | EditorCommand::ShellTab(_)
+                | EditorCommand::CloseShell(_) => self.shell_command(command, ctx),
                 EditorCommand::ClearOutput => self.output.clear(),
                 EditorCommand::OpenSettings
                 | EditorCommand::CloseSettings
@@ -3556,6 +3599,18 @@ impl EditorApp {
         });
         let (open, lines) = (self.show_output, self.output.clone());
         with_panel::<OutputPanel>(ctx, p.output, |o, ctx| o.sync(ctx, open, &lines));
+        let tabs = ShellTabs {
+            titles: self.shells.iter().map(OpenShell::tab_title).collect(),
+            current: self.shell_current,
+        };
+        let screen = self
+            .shells
+            .get(self.shell_current)
+            .map(|s| s.shell.screen());
+        let (shown, note, font) = (self.shell_shown(), self.shell_note.clone(), self.shell_font);
+        with_panel::<ShellPanel>(ctx, p.shell, |s, ctx| {
+            s.sync(ctx, shown, &tabs, &note, screen, font)
+        });
         if let Some(d) = &self.settings {
             let (window, actions, listening, note) = (
                 d.project.window.clone(),
@@ -3574,14 +3629,17 @@ impl EditorApp {
         }
     }
 
-    /// A menu or the dialog is open, so the preview must not take the
-    /// click. (The palette sits under the preview, not over it.)
-    fn covered(&self, tree: &mut NodeTree, panels: Panels) -> bool {
+    /// A menu or the dialog is open, or the bottom strip (Output, Shell)
+    /// is under `pos`, so the preview must not take the click. (The
+    /// palette sits under the preview, not over it.)
+    fn covered(&self, tree: &mut NodeTree, panels: Panels, pos: Vec2) -> bool {
+        let strip = (self.show_output && output_rect(&self.layout).contains(pos))
+            || (self.shell_shown() && shell_rect(&self.layout).contains(pos));
         let dialog = node_mut::<Toolbar>(tree, panels.toolbar)
             .cloned()
             .is_some_and(|t| t.popup_open(tree));
         let menu = node_mut::<MenuBar>(tree, panels.menu).is_some_and(|m| m.is_open());
-        dialog || menu
+        strip || dialog || menu
     }
 
     /// The map the tile palette shows for: the selected one, unless the
@@ -3605,6 +3663,9 @@ impl EditorApp {
         if let Some(o) = node_mut::<OutputPanel>(tree, panels.output).cloned() {
             o.place(tree, &self.layout);
         }
+        if let Some(s) = node_mut::<ShellPanel>(tree, panels.shell).cloned() {
+            s.place(tree, &self.layout);
+        }
     }
 
     /// The brush on the preview (ADR-055): paint, erase or pick cells of
@@ -3613,7 +3674,7 @@ impl EditorApp {
     fn brush(&mut self, input: &Input, tree: &mut NodeTree, panels: Panels) {
         let Some(map) = self.brush_map() else { return };
         let pos = input.mouse_pos;
-        let over = self.layout.preview().contains(pos) && !self.covered(tree, panels);
+        let over = self.layout.preview().contains(pos) && !self.covered(tree, panels, pos);
         let cell = over
             .then(|| {
                 let world = preview_camera(self.viewport, &self.layout).screen_to_world(pos);
@@ -3717,6 +3778,9 @@ impl EditorApp {
         if let Some(o) = node_mut::<OutputPanel>(tree, panels.output).cloned() {
             o.place(tree, &self.layout);
         }
+        if let Some(s) = node_mut::<ShellPanel>(tree, panels.shell).cloned() {
+            s.place(tree, &self.layout);
+        }
         if let Some(s) = node_mut::<SpritePanel>(tree, panels.sprites).cloned() {
             s.place(tree, &self.layout);
         }
@@ -3755,7 +3819,7 @@ impl EditorApp {
             self.dragging = Some(row);
             return false; // the press still selects the row
         }
-        let over = self.layout.preview().contains(pos) && !self.covered(tree, panels);
+        let over = self.layout.preview().contains(pos) && !self.covered(tree, panels, pos);
         let Some((rel, kind)) = self.dragging.clone() else {
             return false;
         };
@@ -4147,7 +4211,7 @@ impl EditorApp {
         if !input.mouse_left_pressed || !self.layout.preview().contains(at) {
             return;
         }
-        if self.covered(tree, panels) {
+        if self.covered(tree, panels, at) {
             return;
         }
         if let Some(id) = self.selected
@@ -4242,6 +4306,7 @@ impl Node for EditorApp {
         let Some(panels) = self.panels else { return };
         self.follow_window(ctx.viewport(), ctx.tree(), panels);
         self.fit_preview(ctx.tree(), panels);
+        self.poll_shells();
         let input = ctx.input().clone();
         let asked = |c: EditorCommand| self.pending.contains(&Request::Command(c));
         let playing = self.play.is_some();
@@ -4254,7 +4319,9 @@ impl Node for EditorApp {
         let quit_asked = asked(EditorCommand::Quit);
         // Escape first closes an open menu.
         let menu_open = node_mut::<MenuBar>(ctx.tree(), panels.menu).is_some_and(|m| m.is_open());
-        let escape = input.is_key_pressed(Key::Escape) && !menu_open;
+        // The shell takes every key while focused (D1): Escape too.
+        let shelling = !playing && self.shell_focused(ctx.tree());
+        let escape = input.is_key_pressed(Key::Escape) && !menu_open && !shelling;
         // Project Settings takes the keys while open: a press for the
         // listening action row; Escape stops listening, then closes.
         let modal = self.settings.is_some() && !playing;
@@ -4313,6 +4380,7 @@ impl Node for EditorApp {
             self.sync(ctx);
             return;
         }
+        self.shell_frame(dt, &input, ctx, shelling);
         let down = |keys: &[Key]| keys.iter().any(|&k| input.is_key_down(k));
         let ctrl = down(&[
             Key::LeftControl,
@@ -4320,6 +4388,8 @@ impl Node for EditorApp {
             Key::LeftSuper,
             Key::RightSuper,
         ]);
+        // Ctrl and Cmd belong to the shell while it is focused.
+        let ctrl = ctrl && !shelling;
         let shift = down(&[Key::LeftShift, Key::RightShift]);
         let pressed = |k| input.is_key_pressed(k);
         let (save, undo, redo) = (
@@ -4345,6 +4415,7 @@ impl Node for EditorApp {
         let in_code =
             focused.is_some_and(|f| tree.get(f).is_some_and(|n| n.as_any().is::<TextEdit>()));
         let typing = modal
+            || shelling
             || (self.sprite_view && self.sprites.is_some())
             || (self.tile_view && self.tiles.is_some())
             || in_code
@@ -4769,6 +4840,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
         root,
         UiRoot::new(style::theme())
             .register::<AtlasView>()
+            .register::<TerminalView>()
             .register::<AutotileGrid>()
             .register::<FramePreview>(),
     );
@@ -4783,6 +4855,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
     let sprites = SpritePanel::build(tree, ui_root, &layout);
     let tiles = TilePanel::build(tree, ui_root, &layout);
     let output = OutputPanel::build(tree, ui_root, &layout);
+    let shell = ShellPanel::build(tree, ui_root, &layout);
     // Popups go last so they draw (and take the pointer) over the panels.
     menu.build_dropdowns(tree, ui_root, &layout);
     let settings = SettingsPanel::build(tree, ui_root, &layout);
@@ -4797,6 +4870,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
         script: add(tree, root, script),
         settings: add(tree, root, settings),
         output: add(tree, root, output),
+        shell: add(tree, root, shell),
         sprites: add(tree, root, sprites),
         tiles: add(tree, root, tiles),
     };

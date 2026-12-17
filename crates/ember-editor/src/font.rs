@@ -29,3 +29,17 @@ pub fn install_default_font(gfx: &mut dyn RenderingServer) -> bool {
         }
     }
 }
+
+/// DejaVu Sans Mono for the shell panel (D1), a subset made with
+/// `pyftsubset`: Latin, Greek, Cyrillic, punctuation, arrows, maths,
+/// box drawing, blocks and shapes (`assets/DejaVuSansMono-ShellSubset.ttf`,
+/// ≈ 190 KB; licence in `assets/DejaVu-LICENSE.txt`).
+const MONO_BYTES: &[u8] = include_bytes!("../assets/DejaVuSansMono-ShellSubset.ttf");
+
+/// Load the shell's monospace font; `None` (and a note) if it does not
+/// parse.
+pub fn create_mono_font(gfx: &mut dyn RenderingServer) -> Option<ember_servers::FontId> {
+    gfx.create_font(MONO_BYTES)
+        .map_err(|e| eprintln!("ember-editor: DejaVuSansMono-ShellSubset.ttf: {e}"))
+        .ok()
+}

@@ -88,6 +88,15 @@ The first rounds of v0.4. Nothing a v0.3 game uses has changed.
 - **`ember-player`'s `headless` example** plays a project with no window, for
   a test robot. With `EMBER_EDITOR_PLAY` set, the editor plays the scene it
   opens.
+- **A shell in the editor** (ADR-096). Run > Shell opens your own shell
+  (`$SHELL`, PowerShell on Windows) in a tab beside Output, in the game's
+  folder: colours, 5000 lines to scroll back, full-screen programs such as
+  `less` or `vim`, drag to select, Cmd+C (Ctrl+Shift+C) to copy, paste,
+  several tabs. It keeps running while hidden or playing. Only you type
+  there: nothing in a project starts a command, and no game or export
+  contains it.
+- **`Input::ctrl_chars`**: Ctrl+letter as the keyboard layout made it
+  (Ctrl+A is `\u{1}` on AZERTY too). The shell sends them.
 
 ### Changed
 
@@ -101,6 +110,11 @@ The first rounds of v0.4. Nothing a v0.3 game uses has changed.
 
 ### Fixed
 
+- **Arrows no longer type on macOS.** macOS gives arrow and function keys
+  characters of its own (`U+F700`…); they reached `chars_typed`, so a text
+  field could take one. They are keys only now.
+- **A click on the Output strip stays there.** It also reached the scene
+  view under it, and could select or move a node.
 - **`h:is_valid()` answers `false` for a node that is gone.** It raised an
   error, the one time it was needed.
 - **A running sprite shows the picture it is given.** A script that changed

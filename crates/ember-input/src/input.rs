@@ -75,6 +75,12 @@ pub struct Input {
     /// Control characters (Backspace, Enter, Tab, Escape…) are excluded:
     /// read those through `keys_pressed`. ADR-032.
     pub chars_typed: Vec<char>,
+    /// Control characters typed this frame, as the keyboard layout made
+    /// them: Ctrl+A is `\u{1}` … Ctrl+Z `\u{1a}`, whatever key carries
+    /// the letter (on AZERTY, A sits where QWERTY has Q). Tab, Enter,
+    /// Backspace and Escape are left out (they are keys). The editor's
+    /// shell sends them (D1, ADR-096); a game reads `keys_pressed`.
+    pub ctrl_chars: Vec<char>,
     /// Mouse-wheel movement this frame, in the backend's notches/lines.
     /// `y > 0` means the wheel moved up (away from the user); `x` is
     /// horizontal scrolling. `Vec2::ZERO` when the wheel did not move.
