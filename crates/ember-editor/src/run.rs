@@ -215,7 +215,21 @@ pub fn launch(classes: ClassDB) {
     // scenes and textures are named from the game folder.
     let (dir, on) = match launch {
         Launch::Scene { scene, print } => {
-            match crate::project::project_of_scene(&scene).filter(|_| !print) {
+            match crate::project::project_of_scene(&scene) {
+                // In a game folder, instances are named from it (ADR-067).
+                Some(dir) if print => {
+                    ember_scene::register_builtin(&mut classes);
+                    ember_ui::register_classes(&mut classes);
+                    let doc = AssetServer::new(&dir)
+                        .map_err(|e| crate::EditorError::Io(e.to_string()))
+                        .and_then(|assets| Document::open_with(&scene, classes, assets))
+                        .unwrap_or_else(|e| {
+                            eprintln!("ember-editor: {}: {e}", scene.display());
+                            std::process::exit(1);
+                        });
+                    print_outline(&doc);
+                    return;
+                }
                 Some(dir) => (dir, scene.canonicalize().ok()),
                 None => {
                     let config = EditorConfig::new(classes, scene);
@@ -329,15 +343,52 @@ pub fn scene_rel_path(root: &Path, path: &Path) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 
-/// The outline with each node's properties, as `--print` shows it.
+/// The outline with each node's properties, script, the values the
+/// scene gives its script's exports and its groups, then the
+/// connections: as `--print` shows it.
 pub fn outline_text(doc: &Document) -> String {
     let mut out = String::new();
+    let mut paths = std::collections::HashMap::new();
+    let mut stack: Vec<String> = Vec::new();
     for row in doc.outline() {
+        stack.truncate(row.depth);
+        let path = if row.depth == 0 {
+            ".".to_string()
+        } else {
+            stack[1..]
+                .iter()
+                .cloned()
+                .chain([row.name.clone()])
+                .collect::<Vec<_>>()
+                .join("/")
+        };
+        stack.push(row.name.clone());
+        paths.insert(row.id, path);
         let indent = "  ".repeat(row.depth);
         out += &format!("{indent}{} ({})\n", row.name, row.class);
         for (key, v) in doc.properties(row.id).unwrap_or_default() {
             out += &format!("{indent}  · {key} = {}\n", value::format(&v));
         }
+        if let Some(script) = doc.script_of(row.id) {
+            out += &format!("{indent}  · script {}\n", script.path);
+            for (key, v) in &script.overrides {
+                out += &format!("{indent}  · script.{key} = {}\n", value::format(v));
+            }
+        }
+        let groups = doc.tree().groups_of(row.id);
+        if !groups.is_empty() {
+            out += &format!("{indent}  · groups {}\n", groups.join(", "));
+        }
+    }
+    for c in doc.connections() {
+        let name = |id| paths.get(&id).map_or("?", String::as_str);
+        out += &format!(
+            "connection {}: {} → {}.{}\n",
+            c.signal,
+            name(c.from),
+            name(c.to),
+            c.method
+        );
     }
     out
 }

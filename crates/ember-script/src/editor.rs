@@ -420,6 +420,17 @@ pub fn run(
     .map_err(ScriptError::from)
 }
 
+/// Compile an editor script without running it (`ember-editor check`):
+/// its syntax errors, as `path:line: message`.
+pub fn compile(path: &str, source: &str) -> crate::Result<()> {
+    let vm = ScriptVm::new()?;
+    vm.lua()
+        .load(source)
+        .set_name(format!("@{path}"))
+        .into_function()?;
+    Ok(())
+}
+
 /// Run `f` as one undo step, raising its error at the script's line.
 fn step<R>(
     lua: &Lua,

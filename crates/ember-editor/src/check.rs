@@ -7,7 +7,8 @@
 //!
 //! - `game.eproject`: its main scene and action file exist;
 //! - every script compiles (its top level runs in the sandbox, as the
-//!   inspector reads its exports);
+//!   inspector reads its exports); editor scripts, in `tools/`, are
+//!   compiled only;
 //! - every scene parses; each node's class is known, its parent comes
 //!   before it, its script and instance exist; each property is one the
 //!   class or the script exports, of a kind the node takes; each file a
@@ -247,6 +248,16 @@ impl Checker {
     }
 
     fn script(&mut self, path: &str) {
+        // Editor scripts (ADR-091) live in `tools/`, which exports leave
+        // out; they need `editor`, so they are compiled, not run.
+        if path.starts_with("tools/") {
+            let source = std::fs::read_to_string(self.dir.join(path)).unwrap_or_default();
+            if let Err(e) = ember_script::editor::compile(path, &source) {
+                let (line, message) = split_located(path, &e.message);
+                self.problem(path, line, message);
+            }
+            return;
+        }
         if let Err(e) = self.host.describe(path) {
             // `path:line: message` already, from the VM.
             let (line, message) = split_located(path, &e);

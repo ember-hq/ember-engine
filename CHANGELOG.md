@@ -39,8 +39,13 @@ The first rounds of v0.4. Nothing a v0.3 game uses has changed.
   `ember-editor check <game>` finds unknown or refused properties, missing
   files, scripts that do not compile and broken connections, with the file,
   the line and a near name, and `ember-editor classes --json` lists every
-  node class with its properties, signals and methods. Make targets:
-  `edit-script`, `game-check`, `classes`.
+  node class with its properties, signals and methods. Editor scripts go in
+  a game's `tools/` folder, which exports leave out; `check` compiles them
+  without running them. Make targets: `edit-script`, `game-check`,
+  `classes`.
+- **`--print` shows more:** each node's script, the values its scene gives
+  the script's exports, its groups, and the scene's connections. A scene in
+  a game folder now prints with the game's instances.
 - **`ember-player`'s `headless` example** plays a project with no window, for
   a test robot. With `EMBER_EDITOR_PLAY` set, the editor plays the scene it
   opens.

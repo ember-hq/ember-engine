@@ -507,3 +507,48 @@ fn a_scene_editor_can_be_driven_from_rust_too() {
     assert!(ws.undo().unwrap());
     assert_eq!(ws.nodes(".").unwrap().len(), 1);
 }
+
+#[test]
+fn check_compiles_editor_scripts_in_tools_without_running_them() {
+    let dir = game();
+    // It calls `editor`, which only `run` gives: compiled, not run.
+    write(
+        &dir,
+        "tools/build.luau",
+        "editor.open(\"scenes/main.escene\")\neditor.save()\n",
+    );
+    write(&dir, "tools/broken.luau", "editor.open(\n");
+    let report = check(&dir, ClassDB::new()).unwrap();
+    let found: Vec<String> = report.problems.iter().map(ToString::to_string).collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("tools/broken.luau:2:"), "{found:?}");
+}
+
+#[test]
+fn print_shows_scripts_their_values_groups_and_connections() {
+    let dir = game();
+    let mut ws = workspace(&dir);
+    script(
+        &mut ws,
+        r#"
+        editor.open("scenes/main.escene")
+        local door = editor.add("Area2D", { name = "Door", script = "scripts/door.luau", groups = { "doors" }, speed = 3 })
+        editor.add("Button", { name = "Knock" })
+        editor.connect("Knock", "clicked", door, "on_click")
+        editor.save()
+        "#,
+    )
+    .unwrap();
+    let text = ember_editor::run::outline_text(&open(&dir, "scenes/main.escene"));
+    assert!(text.contains("  Door (Area2D)\n"), "{text}");
+    assert!(
+        text.contains(
+            "    · script scripts/door.luau\n    · script.speed = 3\n    · groups doors\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.ends_with("connection clicked: Knock → Door.on_click\n"),
+        "{text}"
+    );
+}
