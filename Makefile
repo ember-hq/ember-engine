@@ -30,9 +30,9 @@ setup: hooks ## Install toolchain components (clippy, rustfmt, wasm32) + git hoo
 setup-wasi: ## Install the WASI SDK web builds of scripted projects need (~/.local)
 	scripts/setup-wasi.sh
 
-hooks: ## Enable the commit-msg hook (enforces type(scope): Description)
+hooks: ## Enable the commit-msg hook (type(scope): Description, no AI or sign-off lines)
 	git config core.hooksPath .githooks
-	@echo "commit-msg hook enabled — format: type(scope): Description"
+	@echo "commit-msg hook enabled — format: type(scope): Description, no AI or sign-off lines"
 
 ## —— Build & run ————————————————————————————————————————————————————————
 build: ## cargo build --workspace
