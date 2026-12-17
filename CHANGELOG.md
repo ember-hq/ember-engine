@@ -259,6 +259,11 @@ has changed. The decisions are ADR-088 to ADR-103.
   frame, text measured with the real font (`BoundsRecorder`, new in
   `ember-servers`). Outlines and the canvas frame keep the same width on
   screen at any zoom; zoomed out, some of their edges used to vanish.
+- **The move gizmo sits on a node with a plain `position`.** A node that
+  keeps `position` as an export without `#[transform]` (Pong, Breakout)
+  had its gizmo at its parent's origin, and a drag set the position from
+  there. The gizmo now sits at its `position`, and a drag moves it by
+  the drag.
 - **The status bar names a node's class only when its name does not:**
   `Hud · 5 nodes`, not `Hud · Hud · 5 nodes`.
 - **A copied scene no longer breaks with a false "instance cycle".** A

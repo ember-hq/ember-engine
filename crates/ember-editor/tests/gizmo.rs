@@ -16,6 +16,8 @@ use glam::Vec2;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+mod nodes;
+
 type Editor = SceneLoop<MockRenderer, MockAudio>;
 
 const SCENE: &str = r#"(
@@ -452,4 +454,56 @@ fn shift_click_selects_many_and_they_move_together() {
     // G shows the grid.
     press(&mut e, &[Key::G]);
     assert!(app(&e).show_grid);
+}
+
+/// Games that keep `position` as a plain export, with no transform (Pong,
+/// Breakout): the gizmo sits on the node, not at its parent's origin,
+/// and a drag moves it by the drag.
+#[test]
+fn a_node_with_a_plain_position_gets_its_gizmo_on_it() {
+    let fixture =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/test_fixtures/player.escene");
+    let mut doc = Document::open(fixture, nodes::classes()).unwrap();
+    let camera = Camera2d::IDENTITY;
+    for (path, place) in [
+        ("Sprite", Vec2::new(40.0, 25.0)),
+        ("Sprite/Gun", Vec2::new(70.0, 5.0)),
+    ] {
+        let id = doc.find(path).unwrap();
+        doc.set_property(id, "position", &Variant::Vec2(place))
+            .unwrap();
+        let node = doc.tree().get(id).unwrap();
+        assert!(node.transform().is_none(), "{path}: a plain position");
+        let position = node.get_property("position").unwrap().as_vec2().unwrap();
+        assert_eq!(position, place, "{path}");
+        assert_eq!(gizmo::pivot(&doc, id), position, "{path}");
+        let handles = gizmo::handles(&doc, id, gizmo::Mode::Move, &camera);
+        let arrow = position + Vec2::X * gizmo::ARM;
+        assert!(
+            handles.contains(&(gizmo::Handle::AxisX, arrow)),
+            "{path}: {handles:?}"
+        );
+
+        let mut drag = gizmo::Drag::new(
+            &doc,
+            gizmo::Handle::Body,
+            gizmo::Mode::Move,
+            &[id],
+            &camera,
+            position,
+        );
+        drag.update(
+            &mut doc,
+            &camera,
+            position + Vec2::new(30.0, -10.0),
+            false,
+            0.0,
+        );
+        let moved = doc.tree().get(id).unwrap().get_property("position");
+        assert_eq!(
+            moved.and_then(|v| v.as_vec2()),
+            Some(position + Vec2::new(30.0, -10.0)),
+            "{path}"
+        );
+    }
 }

@@ -81,9 +81,21 @@ const SHAPE_COLOUR: Color = Color::new(1.0, 0.8, 0.2, 1.0);
 const POINT_COLOUR: Color = Color::new(0.4, 0.8, 1.0, 1.0);
 const MULTI_COLOUR: Color = Color::new(1.0, 0.8, 0.2, 0.55);
 
-/// A node's origin in scene space.
+/// A node's origin in scene space: its `position`, in its parent's
+/// space. The same as its transform's origin for a node with a
+/// transform; a node that keeps `position` as a plain export (no
+/// `#[transform]`, so its global transform is its parent's) has its
+/// gizmo there too, not at the parent's origin.
 pub fn pivot(doc: &Document, id: NodeId) -> Vec2 {
-    doc.tree().global_transform(id).translation
+    let tree = doc.tree();
+    let position = tree
+        .get(id)
+        .and_then(|n| n.get_property("position"))
+        .and_then(|v| v.as_vec2());
+    match position {
+        Some(p) => tree.parent_transform(id).transform_point2(p),
+        None => tree.global_transform(id).translation,
+    }
 }
 
 /// The node's local x and y axes in scene space, unit length.
