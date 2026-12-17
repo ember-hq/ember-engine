@@ -315,9 +315,9 @@ mod tests {
         p.set_on(true);
         let pass = p.mark();
         assert!(p.script_begin());
-        spin(2.0);
+        spin(1.0);
         assert!(p.script_begin());
-        spin(6.0);
+        spin(25.0);
         p.script_end("scripts/door.luau");
         p.script_end("scripts/player.luau");
         spin(1.0);
@@ -327,8 +327,11 @@ mod tests {
         assert_eq!(f.frame, 7);
         assert_eq!((f.draw_calls, f.nodes), (12, 30));
         assert_eq!(f.slowest().unwrap().path, "scripts/door.luau");
-        assert!(f.scripts[0].ms >= 6.0 && f.scripts[1].ms < 6.0, "{f:?}");
-        assert!(f.scripts_ms >= 8.0, "{f:?}");
+        // The handler's 25 ms are door's alone, not player's too (a wide
+        // margin: a busy machine can pause the 1 ms spin for a while).
+        assert!(f.scripts[0].ms >= 25.0 && f.scripts[1].ms < 25.0, "{f:?}");
+        let sum = f.scripts[0].ms + f.scripts[1].ms;
+        assert!((f.scripts_ms - sum).abs() < 0.5, "{f:?}");
         assert!(f.process_ms >= 1.0 && f.process_ms < f.scripts_ms, "{f:?}");
         assert!(f.summary().contains("slowest scripts/door.luau"));
     }
