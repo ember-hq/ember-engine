@@ -221,6 +221,114 @@ pub fn run_window_with<L: MainLoop + InputSink + 'static>(config: WindowConfig, 
     Window::from_config(config.to_conf(), run_inner(game, confirm, platform));
 }
 
+/// Call `frame` again and again inside a window nobody sees, until it
+/// returns `false` (D5, ADR-100): for pictures made with no window, by
+/// a game drawn on a [`MacroquadRenderer::offscreen`] renderer, which
+/// the first call builds (the GL context exists only from then on).
+///
+/// - **macOS:** the app may never be activated (its policy is held at
+///   *prohibited* from before miniquad starts: no Dock icon, the focus
+///   stays where it was), and the window is ordered out on the first
+///   frame, before the window server shows it.
+/// - **Elsewhere:** a small window shows for the run (miniquad has no
+///   way to hide it there).
+///
+/// Frames are not paced by the display: what each call drew is flushed
+/// after it, and the system gets the window back every 20 ms or so.
+///
+/// [`MacroquadRenderer::offscreen`]: crate::MacroquadRenderer::offscreen
+#[cfg(not(target_arch = "wasm32"))]
+pub fn run_hidden(title: &str, mut frame: impl FnMut() -> bool + 'static) {
+    use std::time::{Duration, Instant};
+    let conf = Conf {
+        window_title: title.to_owned(),
+        window_width: 64,
+        window_height: 64,
+        window_resizable: false,
+        ..Conf::default()
+    };
+    quiet_app();
+    Window::from_config(conf, async move {
+        hide_window();
+        let mut since = Instant::now();
+        loop {
+            let going = frame();
+            // SAFETY: as in the renderer: main thread, between draws, the
+            // reference is not kept. The flush runs this call's draws.
+            let mut gl = unsafe { macroquad::window::get_internal_gl() };
+            gl.flush();
+            gl.quad_gl.reset();
+            if !going {
+                break;
+            }
+            if since.elapsed() >= Duration::from_millis(20) {
+                next_frame().await;
+                since = Instant::now();
+            }
+        }
+    });
+}
+
+/// macOS: make the shared application one whose activation policy stays
+/// *prohibited*, before miniquad asks for it. miniquad sets *regular*
+/// (a Dock icon) and activates the app over the others on its first
+/// update; neither can happen then.
+#[cfg(target_os = "macos")]
+fn quiet_app() {
+    use macroquad::miniquad::native::apple::frameworks::{
+        BOOL, ClassDecl, ObjcId, Object, Sel, class, msg_send, sel, sel_impl,
+    };
+    /// NSApplicationActivationPolicyProhibited.
+    const PROHIBITED: i64 = 2;
+    extern "C" fn set_activation_policy(this: &mut Object, _: Sel, _asked: i64) -> BOOL {
+        // SAFETY: NSApplication's own method, on its own subclass.
+        unsafe { msg_send![super(this, class!(NSApplication)), setActivationPolicy: PROHIBITED] }
+    }
+    // SAFETY: the class is declared once (a second run in the process
+    // finds it), on the main thread, before AppKit makes its shared
+    // application; its one method calls NSApplication's.
+    unsafe {
+        let class = match ClassDecl::new("EmberHiddenApplication", class!(NSApplication)) {
+            Some(mut decl) => {
+                decl.add_method(
+                    sel!(setActivationPolicy:),
+                    set_activation_policy as extern "C" fn(&mut Object, Sel, i64) -> BOOL,
+                );
+                decl.register()
+            }
+            None => class!(EmberHiddenApplication),
+        };
+        let app: ObjcId = msg_send![class, sharedApplication];
+        let _: BOOL = msg_send![app, setActivationPolicy: PROHIBITED];
+    }
+}
+
+/// macOS: take the window off the screen before it is ever shown.
+#[cfg(target_os = "macos")]
+fn hide_window() {
+    use macroquad::miniquad::native::apple::frameworks::{
+        ObjcId, class, msg_send, nil, sel, sel_impl,
+    };
+    // SAFETY: plain AppKit calls on the main thread, where miniquad runs
+    // the game, on objects AppKit owns.
+    unsafe {
+        let app: ObjcId = msg_send![class!(NSApplication), sharedApplication];
+        let windows: ObjcId = msg_send![app, windows];
+        let count: usize = msg_send![windows, count];
+        for i in 0..count {
+            let window: ObjcId = msg_send![windows, objectAtIndex: i];
+            let () = msg_send![window, setAlphaValue: 0.0f64];
+            let () = msg_send![window, orderOut: nil];
+        }
+    }
+}
+
+#[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
+fn quiet_app() {}
+
+#[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
+fn hide_window() {}
+
 /// The files fetched so far: path → bytes, or why the fetch failed.
 pub type Fetched = std::collections::HashMap<String, Result<Vec<u8>, String>>;
 

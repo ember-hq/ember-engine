@@ -359,6 +359,23 @@ impl LuaHost {
         self
     }
 
+    /// Builder: start `math.random` from `seed`, so two runs draw the
+    /// same numbers (`ember-editor play`, D5). Without it Luau seeds
+    /// from the clock and the VM's address.
+    pub fn with_random_seed(self, seed: u32) -> Self {
+        let seeded = self
+            .shared
+            .lua
+            .globals()
+            .get::<mlua::Table>("math")
+            .and_then(|math| math.get::<mlua::Function>("randomseed"))
+            .and_then(|randomseed| randomseed.call::<()>(seed));
+        if let Err(e) = seeded {
+            eprintln!("⚠️  math.randomseed: {e}");
+        }
+        self
+    }
+
     /// Builder: the classes `tree.spawn` builds scenes with (the loop's
     /// `ClassDB`). Without them, `tree.spawn` is an error.
     pub fn with_classes(self, classes: Arc<ClassDB>) -> Self {
