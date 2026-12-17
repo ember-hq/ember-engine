@@ -186,7 +186,7 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
 ];
 
 /// What the scripts and paths section of `API.md` says about `editor`.
-pub const ABOUT: &str = "Only in an **editor script**, run by `ember-editor run <project> <script.luau>` (and later the editor's console), never in a game. It edits scenes as the editor's own panels do: each call is one undo step, checked like an inspector edit. Nodes are named by their path from the root (`\".\"` is the root, `\"Room/Shelves\"` below it). `vec2`, `float`, `int`, `print` and Luau's `math`, `string`, `table` and `vector` work as in a game; `os`, `io`, `require` and the game's tables (`input`, `tree`…) do not.";
+pub const ABOUT: &str = "Only in an **editor script**, run by `ember-editor run <project> <script.luau>`, the editor's Console tab while no game plays, and the editor bridge's `run_luau`; never in a game. It edits scenes as the editor's own panels do: each call is one undo step, checked like an inspector edit. Nodes are named by their path from the root (`\".\"` is the root, `\"Room/Shelves\"` below it). `vec2`, `float`, `int`, `print` and Luau's `math`, `string`, `table` and `vector` work as in a game; `os`, `io`, `require` and the game's tables (`input`, `tree`…) do not.";
 
 /// How long a script may run before it is stopped.
 pub const TIME_LIMIT: Duration = Duration::from_secs(60);
