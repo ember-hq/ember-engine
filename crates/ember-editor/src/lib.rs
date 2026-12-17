@@ -16,8 +16,11 @@
 //!   classes (ADR-039).
 //! - [`cli`], [`pictures`]: the commands that open no window (ADR-091),
 //!   and the pictures made with none (`render`, `play`, ADR-100).
+//! - [`bridge`], [`mcp`]: the editor bridge an MCP client reaches the
+//!   open window through, and `ember-editor mcp` (ADR-103).
 
 pub mod app;
+pub mod bridge;
 pub mod check;
 pub mod cli;
 pub mod console;
@@ -26,6 +29,7 @@ pub mod export;
 pub mod files;
 pub mod font;
 pub mod imports;
+pub mod mcp;
 pub mod ogg;
 pub mod pictures;
 pub mod play;

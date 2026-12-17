@@ -108,6 +108,8 @@ fn menus() -> Vec<(&'static str, Vec<Entry>)> {
                 Item("Shell", key(""), C::ToggleShell),
                 Item("Console", key(""), C::ToggleConsole),
                 Item("Profiler", key(""), C::ToggleProfiler),
+                Separator,
+                Item("Editor Bridge (MCP)", key(""), C::ToggleBridge),
             ],
         ),
         (
@@ -160,6 +162,9 @@ pub struct MenuBar {
     pub strip: NodeId,
     /// The file name and dirty mark at the right of the strip.
     pub file: NodeId,
+    /// The bridge's chip (D6), shown while it is on: a click turns it
+    /// off.
+    pub bridge: NodeId,
     pub menus: Vec<Menu>,
     /// Under an open dropdown: catches clicks outside it.
     pub scrim: NodeId,
@@ -209,6 +214,16 @@ impl MenuBar {
             })
             .collect();
         style::spacer(tree, row);
+        let bridge = add(
+            tree,
+            row,
+            Button::new("")
+                .with_style(ButtonStyle::Accent)
+                .with_tint(style::BRAND)
+                .with_align(Alignment::Center)
+                .with_min_size(Vec2::new(0.0, MENU_H - 6.0)),
+        );
+        set_visible(tree, bridge, false);
         let file = add(
             tree,
             row,
@@ -221,6 +236,7 @@ impl MenuBar {
             name: "MenuBar".into(),
             strip,
             file,
+            bridge,
             menus,
             scrim: strip,
             open: None,
@@ -322,6 +338,10 @@ impl MenuBar {
     /// What a click on `button` does: open / close a menu (`None`
     /// returned) or run an item's command (the menu closes).
     pub fn on_click(&mut self, tree: &mut NodeTree, button: NodeId) -> Option<EditorCommand> {
+        if button == self.bridge {
+            self.set_open(tree, None);
+            return Some(EditorCommand::ToggleBridge);
+        }
         if let Some(i) = self.menus.iter().position(|m| m.button == button) {
             let next = if self.open == Some(i) { None } else { Some(i) };
             self.set_open(tree, next);
@@ -345,7 +365,7 @@ impl MenuBar {
         for (b, command) in self.menus.iter().flat_map(|m| &m.items) {
             use EditorCommand as C;
             let enabled = match command {
-                C::TogglePlay => true,
+                C::TogglePlay | C::ToggleBridge => true,
                 C::Quit => true,
                 C::Undo => editing && state.can_undo,
                 C::Redo => editing && state.can_redo,

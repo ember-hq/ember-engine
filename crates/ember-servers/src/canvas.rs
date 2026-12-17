@@ -39,6 +39,9 @@ impl RenderingServer for Canvas<'_> {
     fn draw_count(&self) -> u64 {
         self.inner.draw_count()
     }
+    fn read_back(&mut self, area: Rect) -> Option<Image> {
+        self.inner.read_back(area)
+    }
     fn viewport(&self) -> Rect {
         self.canvas
     }

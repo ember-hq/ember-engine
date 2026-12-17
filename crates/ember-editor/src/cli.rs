@@ -6,6 +6,7 @@
 //! ember-editor check [<project>]             find what is wrong in a project's files
 //! ember-editor render <project> [<scene>]     a picture of a scene (D5, ADR-100)
 //! ember-editor play <project> [<scene>]       play frames, with pictures and logs
+//! ember-editor mcp                            the MCP server of the editor bridge (D6, ADR-103)
 //! ```
 //!
 //! Each returns the process's exit code: 0 when all went well, 1 when
@@ -35,6 +36,9 @@ pub enum Command {
     Pictures(crate::pictures::Shoot),
     /// `render --help` or `play --help`: print this, exit with 0.
     Help(&'static str),
+    /// `mcp`: MCP on stdin and stdout, to the editor window whose bridge
+    /// is on (D6, ADR-103).
+    Mcp,
 }
 
 pub const USAGE: &str = "\
@@ -43,7 +47,8 @@ usage: ember-editor run <game folder> <script.luau>
        ember-editor check [<game folder>]
        ember-editor render <game folder> [<scene>] [-o shot.png] [--size WxH] [--frames N]
        ember-editor play <game folder> [<scene>] [--frames N] [--snap A,B,…]
-                         [--input file] [-o folder] [--size WxH] [--seed N]";
+                         [--input file] [-o folder] [--size WxH] [--seed N]
+       ember-editor mcp";
 
 /// `ember-editor render --help` and `play --help`: the usage, and how an
 /// input file is written.
@@ -79,7 +84,7 @@ key:Space, pad:South, mouse:Right and axis:LeftStickLeft name a control.
 
 /// The words that start a command; any other first argument is a path
 /// to open (`./run` opens a folder named `run`).
-pub const NAMES: &[&str] = &["run", "classes", "check", "render", "play"];
+pub const NAMES: &[&str] = &["run", "classes", "check", "render", "play", "mcp"];
 
 impl Command {
     /// From the arguments after the program name, when the first one is
@@ -106,6 +111,17 @@ impl Command {
             .collect();
         let words: Vec<&String> = rest.iter().filter(|a| !a.starts_with("--")).collect();
         let bad = |why: String| Some(Err(format!("{why}\n{USAGE}")));
+        if first == "mcp" {
+            // The token comes from the session file or the environment,
+            // never the command line (other users can read that).
+            return match rest.first() {
+                Some(extra) => bad(format!(
+                    "mcp takes no arguments ({extra}); EMBER_BRIDGE_PORT and \
+                     EMBER_BRIDGE_TOKEN name an editor by hand"
+                )),
+                None => Some(Ok(Self::Mcp)),
+            };
+        }
         Some(Ok(match first.as_str() {
             "run" => {
                 if let Some(f) = flags.first() {
@@ -167,6 +183,7 @@ impl Command {
                 println!("{USAGE}\n\n{text}");
                 0
             }
+            Self::Mcp => crate::mcp::run(),
         }
     }
 }
