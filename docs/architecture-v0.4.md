@@ -62,9 +62,10 @@ copying and the picker are allowed only just after a click or a key, so
 - **Lights** [090]. `Darkness2D` multiplies what is drawn below its `z` on
   its layer by a light map. `Light2D`s are added into that map (one pixel
   per canvas pixel in a picture, half the window's otherwise).
-- **Shadows** [101]. The tree gives each light with `shadows` the
-  outlines under it (colliding tile faces merged, `Shape2D` and
-  `CollisionShape2D` with `casts_shadow`). The CPU turns each face that
+- **Shadows** [101, 105]. The tree gives each light with `shadows` the
+  outlines under it (colliding tile faces merged, minus tiles whose
+  `casts_shadow` is off; `Shape2D` and `CollisionShape2D` with
+  `casts_shadow`). The CPU turns each face that
   looks away from the light into a shadow piece; the GPU cuts those out
   of the light map's alpha before adding that light. No stencil, works in
   WebGL 1. `tree.set_shadows(false)` turns them all off.

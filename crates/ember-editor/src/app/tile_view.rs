@@ -211,6 +211,8 @@ pub struct TilePanel {
     pub add_tile: NodeId,
     pub remove_tile: NodeId,
     pub collides: NodeId,
+    /// A colliding tile stops light, or lets it through (ADR-105).
+    pub casts_shadow: NodeId,
     pub clear_atlas: NodeId,
     pub autotile: NodeId,
     pub grid: NodeId,
@@ -344,6 +346,8 @@ impl TilePanel {
         fields.push((input(tree, r, 120.0), TileField::Name));
         let r = add(tree, right, HBox::new().with_spacing(4.0));
         let collides = add(tree, r, small("Collides"));
+        let casts_shadow = add(tree, r, small("Casts shadow"));
+        let r = add(tree, right, HBox::new().with_spacing(4.0));
         let clear_atlas = add(tree, r, small("No atlas cell"));
         add(tree, right, style::caption("Autotile"));
         let autotile = add(tree, right, small("Paint terrain with this set"));
@@ -394,6 +398,7 @@ impl TilePanel {
             add_tile,
             remove_tile,
             collides,
+            casts_shadow,
             clear_atlas,
             autotile,
             grid,
@@ -478,6 +483,12 @@ impl TilePanel {
                 self.collides,
                 tile.is_some_and(|t| t.collides),
                 tile.is_some(),
+            ),
+            // Only a colliding tile can cast.
+            (
+                self.casts_shadow,
+                tile.is_some_and(|t| t.casts()),
+                tile.is_some_and(|t| t.collides),
             ),
             (
                 self.clear_atlas,
@@ -598,6 +609,7 @@ impl TilePanel {
             (self.close, C::CloseTiles),
             (self.filter, C::ToggleTileFilter),
             (self.collides, C::ToggleCollides),
+            (self.casts_shadow, C::ToggleTileShadow),
             (self.clear_atlas, C::ClearAtlas),
             (self.remove_tile, C::RemoveTile),
             (self.autotile, C::ToggleAutotile),

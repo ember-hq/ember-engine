@@ -11,7 +11,7 @@ v0.4, "Play Anywhere": lights and shadows, shaders, gamepads, fullscreen
 and the clipboard, a save kit, and an editor that can be driven without a
 mouse (a Luau API, commands with no window, a console, a profiler, a live
 inspector, a shell and a bridge for MCP clients). Nothing a v0.3 game uses
-has changed. The decisions are ADR-088 to ADR-103.
+has changed. The decisions are ADR-088 to ADR-105.
 
 ### Added
 
@@ -32,6 +32,12 @@ has changed. The decisions are ADR-088 to ADR-103.
   work in the browser (WebGL 1). Measured: 64 lights with shadows over a
   map of 920 cells cost about 2.2 ms of CPU a frame, natively and in the
   browser.
+- **Tiles that let light through** (ADR-105). A tile in a tile set has
+  `casts_shadow` (on by default): turn it off for a tile that stops bodies
+  but not light, such as a low fence or glass. The editor's Tiles tab has
+  a Casts shadow button beside Collides. `ember-editor check` now reads
+  every `.etileset`, says which field it does not know (a mistyped
+  `casts_shadow`), and finds a `tile_set` that names a missing file.
 - **Shaders** (ADR-097). `material` on `Sprite`, `AnimatedSprite`,
   `Shape2D`, `Label2D`, `Particles2D` and `TileMap` draws the node through a
   shader: one of five built in (`outline`, `flash`, `dissolve`, `water`,

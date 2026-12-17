@@ -20,6 +20,8 @@
 //!   `material` names one built in or a file, its `material_params`
 //!   ones the shader has, of their kind (a GPU's own compiler runs only
 //!   when the game draws);
+//! - every tile set (`.etileset`) parses, with no field its tiles or
+//!   the set do not take (v0.4 L3b: a tile's `casts_shadow`);
 //! - then the scene opens as the editor opens it (instance cycles…).
 
 use crate::scripting::nearest;
@@ -34,7 +36,7 @@ use std::sync::Arc;
 
 /// The extensions of files a property may name.
 const FILE_EXTENSIONS: &[&str] = &[
-    "png", "jpg", "jpeg", "ttf", "otf", "wav", "ogg", "mp3", "esprites", "etiles", "escene",
+    "png", "jpg", "jpeg", "ttf", "otf", "wav", "ogg", "mp3", "esprites", "etileset", "escene",
     "luau", "ron", "eshader",
 ];
 
@@ -123,6 +125,8 @@ pub fn check(dir: &Path, mut classes: ClassDB) -> Result<Report, String> {
     for s in &scripts {
         if s.ends_with(".eshader") {
             c.shader(s);
+        } else if s.ends_with(".etileset") {
+            c.tile_set(s);
         } else {
             c.script(s);
         }
@@ -131,7 +135,7 @@ pub fn check(dir: &Path, mut classes: ClassDB) -> Result<Report, String> {
         c.scene(s);
     }
     c.report.scenes = scenes.len();
-    c.report.scripts = scripts.iter().filter(|s| !s.ends_with(".eshader")).count();
+    c.report.scripts = scripts.iter().filter(|s| s.ends_with(".luau")).count();
     c.report.problems.sort();
     c.report.problems.dedup();
     Ok(c.report)
@@ -204,7 +208,8 @@ impl Checker {
         crate::files::check_rel(rel).is_ok() && self.dir.join(rel).is_file()
     }
 
-    /// Every scene and script, from the project folder, sorted. Hidden
+    /// Every scene, and every other file read on its own (scripts,
+    /// shaders, tile sets), from the project folder, sorted. Hidden
     /// folders and `target` are skipped.
     fn files(&self) -> (Vec<String>, Vec<String>) {
         fn walk(dir: &Path, prefix: &str, scenes: &mut Vec<String>, scripts: &mut Vec<String>) {
@@ -228,7 +233,10 @@ impl Checker {
                     }
                 } else if name.ends_with(".escene") {
                     scenes.push(rel);
-                } else if name.ends_with(".luau") || name.ends_with(".eshader") {
+                } else if [".luau", ".eshader", ".etileset"]
+                    .iter()
+                    .any(|e| name.ends_with(e))
+                {
                     scripts.push(rel);
                 }
             }
@@ -304,6 +312,66 @@ impl Checker {
         };
         self.shaders.insert(path.to_string(), code.clone());
         code
+    }
+
+    /// A tile set parses, and names only fields the set and its tiles
+    /// take: a mistyped `casts_shadow` would be dropped without a word
+    /// when the game loads it.
+    fn tile_set(&mut self, path: &str) {
+        let text = match std::fs::read_to_string(self.dir.join(path)) {
+            Ok(t) => t,
+            Err(e) => return self.problem(path, 0, e.to_string()),
+        };
+        let value = match ron::from_str::<ron::Value>(&text) {
+            Ok(v) => v,
+            Err(e) => {
+                let line = e.position.line;
+                return self.problem(path, line, format!("does not parse: {}", e.code));
+            }
+        };
+        let before = self.report.problems.len();
+        let mut unknown = |what: &str, key: &str, known: &[&str], at: usize| {
+            let near = nearest(key, known.iter().copied())
+                .map(|c| format!(" (did you mean `{c}`?)"))
+                .unwrap_or_default();
+            self.report.problems.push(Problem {
+                file: path.to_string(),
+                line: at,
+                message: format!("{what} has no field `{key}`{near}"),
+            });
+        };
+        for key in keys(&value) {
+            if !ember_scene::TILE_SET_FIELDS.contains(&key.as_str()) {
+                let at = line_of(&text, &format!("{key}:"));
+                unknown("a tile set", &key, ember_scene::TILE_SET_FIELDS, at);
+            }
+        }
+        let tiles = match &value {
+            ron::Value::Map(m) => m
+                .iter()
+                .find(|(k, _)| **k == ron::Value::String("tiles".into()))
+                .map(|(_, v)| v),
+            _ => None,
+        };
+        if let Some(ron::Value::Seq(tiles)) = tiles {
+            for tile in tiles {
+                for key in keys(tile) {
+                    if !ember_scene::TILE_FIELDS.contains(&key.as_str()) {
+                        let at = line_of(&text, &format!("{key}:"));
+                        unknown("a tile", &key, ember_scene::TILE_FIELDS, at);
+                    }
+                }
+            }
+        }
+        if self.report.problems.len() == before
+            && let Err(e) = ember_scene::TileSet::from_ron(&text)
+        {
+            let message = match e {
+                ember_scene::SceneError::Parse(m) => m,
+                e => e.to_string(),
+            };
+            self.problem(path, 0, message);
+        }
     }
 
     /// A node's `material` and its `material_params` (v0.4 L2).
@@ -594,6 +662,20 @@ impl Checker {
                 self.problem(rel, 0, format!("does not open: {e}"));
             }
         }
+    }
+}
+
+/// The field names of a RON struct read as a value.
+fn keys(v: &ron::Value) -> Vec<String> {
+    match v {
+        ron::Value::Map(m) => m
+            .keys()
+            .filter_map(|k| match k {
+                ron::Value::String(s) => Some(s.clone()),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
     }
 }
 

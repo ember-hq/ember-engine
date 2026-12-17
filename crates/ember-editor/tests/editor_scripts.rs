@@ -411,6 +411,69 @@ fn check_finds_each_kind_of_problem() {
 }
 
 #[test]
+fn check_knows_the_fields_of_a_tile_set() {
+    let dir = game();
+    // A tile that lets light through, written right (v0.4 L3b, ADR-105).
+    write(
+        &dir,
+        "tiles/good.etileset",
+        "(tile_size: (8.0, 8.0), tiles: [\n    (symbol: '-', name: \"glass\", casts_shadow: false),\n])\n",
+    );
+    // Mistyped, and a set whose symbols clash.
+    write(
+        &dir,
+        "tiles/typo.etileset",
+        "(\n    tile_size: (8.0, 8.0),\n    tile: 3,\n    tiles: [\n        (symbol: '-', name: \"glass\", cast_shadow: false),\n    ],\n)\n",
+    );
+    write(
+        &dir,
+        "tiles/twice.etileset",
+        "(tiles: [(symbol: '#', name: \"a\"), (symbol: '#', name: \"b\")])",
+    );
+    write(&dir, "tiles/torn.etileset", "(\n    tiles: [\n");
+    // A scene naming a tile set that is not there.
+    write(
+        &dir,
+        "scenes/map.escene",
+        r#"(
+    format: 1,
+    uid: "uid://map",
+    nodes: [
+        (
+            name: "Map",
+            class: "TileMap",
+            properties: {
+                "tile_set": String("tiles/gone.etileset"),
+            },
+        ),
+    ],
+)"#,
+    );
+    let report = check(&dir, ClassDB::new()).unwrap();
+    let found: Vec<String> = report.problems.iter().map(ToString::to_string).collect();
+    let expect = [
+        "scenes/map.escene:9: `Map`: `tile_set` names `tiles/gone.etileset`, which is not there",
+        "tiles/twice.etileset: tile symbol `#` is used twice",
+        "tiles/typo.etileset:3: a tile set has no field `tile` (did you mean `tiles`?)",
+        "tiles/typo.etileset:5: a tile has no field `cast_shadow` (did you mean `casts_shadow`?)",
+    ];
+    for e in expect {
+        assert!(
+            found.iter().any(|f| f == e),
+            "missing: {e}\nfound:\n{}",
+            found.join("\n")
+        );
+    }
+    assert!(
+        found
+            .iter()
+            .any(|f| f.starts_with("tiles/torn.etileset:") && f.contains("does not parse")),
+        "{found:?}"
+    );
+    assert_eq!(found.len(), expect.len() + 1, "{}", found.join("\n"));
+}
+
+#[test]
 fn check_finds_a_scene_copied_with_its_uid() {
     let dir = game();
     // `cp scenes/lamp.escene scenes/lamp_red.escene`: the copy kept the uid.

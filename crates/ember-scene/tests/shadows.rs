@@ -241,3 +241,64 @@ fn the_new_properties_are_off_by_default_and_set_by_name() {
     assert!(body.set_property("casts_shadow", &Variant::Bool(true)));
     assert!(body.casts_shadow());
 }
+
+#[test]
+fn a_tile_that_lets_light_through_casts_nothing_but_still_collides() {
+    // `-` is glass: it collides, but light goes through it (ADR-105).
+    let set = TileSet::from_ron(
+        r#"(tile_size: (10.0, 10.0), tiles: [
+            (symbol: '#', name: "wall"),
+            (symbol: '-', name: "glass", casts_shadow: false),
+            (symbol: '~', name: "grass", collides: false, casts_shadow: true),
+        ])"#,
+    )
+    .unwrap();
+    assert!(set.tile('#').unwrap().casts(), "the default casts");
+    let glass = set.tile('-').unwrap();
+    assert!(glass.collides && !glass.casts_shadow && !glass.casts());
+    assert!(
+        !set.tile('~').unwrap().casts(),
+        "what does not collide never casts"
+    );
+    let text = set.to_ron();
+    assert_eq!(
+        text.matches("casts_shadow").count(),
+        1,
+        "only the glass: {text}"
+    );
+    assert_eq!(TileSet::from_ron(&text).unwrap(), set);
+
+    let mut map = TileMap::from_rows(&["-~#"], Vec2::splat(10.0)).with_tile_set(Arc::new(set));
+    map.collision_layer = 1;
+    let mut out = Outlines::new();
+    map.occluders(
+        glam::Affine2::IDENTITY,
+        &light_at(Vec2::new(15.0, 20.0)),
+        &mut out,
+    );
+    assert_eq!(out.len(), 4, "the wall's four faces only: {:?}", out);
+    assert!(out.iter().flatten().all(|p| p.x >= 20.0), "{out:?}");
+    // A glass tile in a wall makes the wall's faces stop at it.
+    let set = Arc::new(
+        TileSet::new()
+            .with_tile(Tile::solid('#', "wall", Color::WHITE))
+            .with_tile(Tile {
+                casts_shadow: false,
+                ..Tile::solid('-', "glass", Color::WHITE)
+            }),
+    );
+    let mut wall = TileMap::from_rows(&["#-#"], Vec2::splat(10.0)).with_tile_set(set);
+    wall.collision_layer = 1;
+    let mut out = Outlines::new();
+    wall.occluders(
+        glam::Affine2::IDENTITY,
+        &light_at(Vec2::new(15.0, 20.0)),
+        &mut out,
+    );
+    let pieces = out.shadows(Vec2::new(15.0, 20.0), 30.0);
+    assert!(!shaded(&pieces, Vec2::new(15.0, -5.0)), "through the glass");
+    assert!(
+        shaded(&pieces, Vec2::new(2.0, -1.0)),
+        "not through the wall"
+    );
+}
