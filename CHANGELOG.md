@@ -119,6 +119,15 @@ The first rounds of v0.4. Nothing a v0.3 game uses has changed.
   field could take one. They are keys only now.
 - **A click on the Output strip stays there.** It also reached the scene
   view under it, and could select or move a node.
+- **Saves on phones.** An iOS game saves in its container's
+  `Library/Application Support/Ember` and an Android game in its own files
+  folder, where they can be written; before, both aimed at a folder the
+  system refuses.
+- **Touches on sharp screens.** With `high_dpi`, a finger's position is in
+  the same pixels as the mouse and the window, not 2 or 3 times further.
+- **A macOS app.** An exported player inside `<Name>.app/Contents/MacOS/`
+  also finds its game in `Contents/Resources/game/`, so the app can be
+  signed.
 - **`h:is_valid()` answers `false` for a node that is gone.** It raised an
   error, the one time it was needed.
 - **A running sprite shows the picture it is given.** A script that changed
