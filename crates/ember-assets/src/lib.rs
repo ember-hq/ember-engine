@@ -17,7 +17,7 @@ pub mod save_kit;
 pub mod storage;
 mod uid_registry;
 
-pub use asset::{Asset, AssetLoadContext, AudioClip, Font, RonAsset, Texture};
+pub use asset::{Asset, AssetLoadContext, AudioClip, Font, RonAsset, Shader, Texture};
 pub use error::AssetError;
 pub use handle::{AssetGuard, Handle, WeakHandle};
 pub use id::{AssetId, Uid};

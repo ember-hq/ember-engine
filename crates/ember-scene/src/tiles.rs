@@ -8,6 +8,7 @@
 //! when there is no texture (procedural art, tests).
 
 use crate::library::FilterWire;
+use crate::material::{MaterialParams, MaterialRef, MaterialSlot, Shading};
 use crate::{DrawContext, Node, NodeContext, NodeName, PropertyHint, SceneError};
 use ember_assets::{Asset, AssetError, AssetLoadContext, AssetServer, Handle, Texture};
 use ember_core::math::{Rect, Transform2D};
@@ -420,12 +421,17 @@ pub struct TileMap {
     /// Asset path of the tile set, saved with the scene; the loaded set
     /// is given with [`Self::set_tile_set`].
     pub tile_set_path: String,
+    /// The shader it is drawn through (v0.4 L2, see [`crate::material`]).
+    pub material: String,
+    /// The values its parameters take, by name.
+    pub material_params: MaterialParams,
     tile_set: Option<Arc<TileSet>>,
     /// Keeps the atlas loaded in `ready` cached.
     texture_handle: Option<Handle<Texture>>,
     width: usize,
     height: usize,
     cells: Vec<char>,
+    material_slot: MaterialSlot,
 }
 
 impl Default for TileMap {
@@ -439,11 +445,14 @@ impl Default for TileMap {
             modulate: Color::WHITE,
             collision_layer: 0,
             tile_set_path: String::new(),
+            material: String::new(),
+            material_params: MaterialParams::default(),
             tile_set: None,
             texture_handle: None,
             width: 0,
             height: 0,
             cells: Vec::new(),
+            material_slot: MaterialSlot::default(),
         }
     }
 }
@@ -823,6 +832,8 @@ const PROPERTIES: &[&str] = &[
     "rows",
     "modulate",
     "collision_layer",
+    "material",
+    "material_params",
     "visible",
     "z",
 ];
@@ -850,6 +861,8 @@ impl NodeName for TileMap {
             "rows" => Variant::Array(self.rows().into_iter().map(Variant::String).collect()),
             "modulate" => Variant::Color(self.modulate),
             "collision_layer" => self.collision_layer.to_variant(),
+            "material" => Variant::String(self.material.clone()),
+            "material_params" => self.material_params.to_variant(),
             "visible" => Variant::Bool(self.visible),
             "z" => Variant::Float(f64::from(self.z)),
             _ => return None,
@@ -881,6 +894,11 @@ impl NodeName for TileMap {
                 None => return false,
             },
             ("visible", Variant::Bool(b)) => self.visible = *b,
+            ("material", Variant::String(s)) => self.material = s.clone(),
+            ("material_params", v) => match MaterialParams::from_variant(v) {
+                Some(p) => self.material_params = p,
+                None => return false,
+            },
             ("z", Variant::Float(f)) => self.z = *f as f32,
             ("z", Variant::Int(i)) => self.z = *i as f32,
             _ => return false,
@@ -902,6 +920,23 @@ impl NodeName for TileMap {
 }
 
 impl Node for TileMap {
+    fn material(&self) -> Option<MaterialRef<'_>> {
+        Some(MaterialRef {
+            name: &self.material,
+            params: &self.material_params,
+            slot: &self.material_slot,
+            shading: Shading::Layer(self.local_bounds()),
+        })
+    }
+
+    fn material_params_mut(&mut self) -> Option<&mut MaterialParams> {
+        Some(&mut self.material_params)
+    }
+
+    fn process(&mut self, _dt: f32, ctx: &mut NodeContext) {
+        self.material_slot.sync(ctx, &self.name, &self.material);
+    }
+
     fn local_bounds(&self) -> Option<Rect> {
         Some(Rect::new(
             0.0,
@@ -922,6 +957,7 @@ impl Node for TileMap {
     /// Load the set's atlas through the loop's `AssetServer` if it names
     /// one that is not loaded (ADR-069).
     fn ready(&mut self, ctx: &mut NodeContext) {
+        self.material_slot.sync(ctx, &self.name, &self.material);
         let Some(set) = &self.tile_set else { return };
         if set.texture_id.is_some() || set.texture.is_empty() {
             return;

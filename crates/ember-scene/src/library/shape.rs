@@ -1,7 +1,8 @@
 //! `Shape2D`: the procedural look (ADR-069).
 
 use super::canvas::canvas_item;
-use crate::{DrawContext, Node};
+use crate::material::{MaterialParams, MaterialRef, MaterialSlot, Shading};
+use crate::{DrawContext, Node, NodeContext};
 use ember_core::math::{Rect, Transform2D};
 use ember_core::{Color, Variant, VariantValue};
 use ember_macros::Node;
@@ -40,7 +41,8 @@ impl VariantValue for ShapeKind {
 /// (`sides` corners on a circle of `radius`, one pointing up), centred on
 /// the node's origin and drawn through its `transform`: filled in
 /// `color`, or outlined `thickness` wide when `filled` is off. The look
-/// most of the engine's games are drawn in.
+/// most of the engine's games are drawn in. A `material` draws it
+/// through a shader (v0.4 L2).
 #[derive(Node, Debug, Clone)]
 #[class_name = "Shape2D"]
 pub struct Shape2D {
@@ -63,10 +65,20 @@ pub struct Shape2D {
     pub color: Color,
     #[export(enum = "Alpha,Add,Multiply")]
     pub blend: BlendMode,
+    /// The shader it is drawn through (v0.4 L2): one built in
+    /// (`outline`, `flash`, `dissolve`, `water`, `crt`), a project file
+    /// (`shaders/glow.eshader`), or empty for none.
+    #[export]
+    pub material: String,
+    /// The values its parameters take, by name; the others keep the
+    /// shader's defaults.
+    #[export]
+    pub material_params: MaterialParams,
     #[export]
     pub visible: bool,
     #[export]
     pub z: f32,
+    material_slot: MaterialSlot,
 }
 
 impl Default for Shape2D {
@@ -82,8 +94,11 @@ impl Default for Shape2D {
             thickness: 2.0,
             color: Color::WHITE,
             blend: BlendMode::Alpha,
+            material: String::new(),
+            material_params: MaterialParams::default(),
             visible: true,
             z: 0.0,
+            material_slot: MaterialSlot::default(),
         }
     }
 }
@@ -159,6 +174,27 @@ impl Shape2D {
 }
 
 impl Node for Shape2D {
+    fn material(&self) -> Option<MaterialRef<'_>> {
+        Some(MaterialRef {
+            name: &self.material,
+            params: &self.material_params,
+            slot: &self.material_slot,
+            shading: Shading::Layer(Some(self.local_rect())),
+        })
+    }
+
+    fn material_params_mut(&mut self) -> Option<&mut MaterialParams> {
+        Some(&mut self.material_params)
+    }
+
+    fn ready(&mut self, ctx: &mut NodeContext) {
+        self.material_slot.sync(ctx, &self.name, &self.material);
+    }
+
+    fn process(&mut self, _dt: f32, ctx: &mut NodeContext) {
+        self.material_slot.sync(ctx, &self.name, &self.material);
+    }
+
     fn blend(&self) -> BlendMode {
         self.blend
     }

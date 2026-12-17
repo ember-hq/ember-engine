@@ -1,6 +1,7 @@
 //! `Label2D`: text in the world (ADR-069).
 
 use super::canvas::canvas_item;
+use crate::material::{MaterialParams, MaterialRef, MaterialSlot, Shading};
 use crate::{DrawContext, Node, NodeContext};
 use ember_assets::{Font, Handle};
 use ember_core::math::{Rect, Transform2D};
@@ -45,6 +46,7 @@ impl VariantValue for TextAlign {
 ///
 /// `font` is an asset path (`.ttf` / `.otf`) loaded in `ready` through
 /// the loop's `AssetServer`; empty uses the renderer's default font.
+/// A `material` draws it through a shader (v0.4 L2).
 #[derive(Node, Debug, Clone)]
 #[class_name = "Label2D"]
 pub struct Label2D {
@@ -61,6 +63,15 @@ pub struct Label2D {
     pub align: TextAlign,
     #[export]
     pub color: Color,
+    /// The shader it is drawn through (v0.4 L2): one built in
+    /// (`outline`, `flash`, `dissolve`, `water`, `crt`), a project file
+    /// (`shaders/glow.eshader`), or empty for none.
+    #[export]
+    pub material: String,
+    /// The values its parameters take, by name; the others keep the
+    /// shader's defaults.
+    #[export]
+    pub material_params: MaterialParams,
     #[export]
     pub visible: bool,
     #[export]
@@ -69,6 +80,7 @@ pub struct Label2D {
     font_handle: Option<Handle<Font>>,
     /// The `font` path `font_id` came from (empty after `set_font`).
     loaded_path: String,
+    material_slot: MaterialSlot,
 }
 
 impl Default for Label2D {
@@ -81,11 +93,14 @@ impl Default for Label2D {
             font_size: 16.0,
             align: TextAlign::Left,
             color: Color::WHITE,
+            material: String::new(),
+            material_params: MaterialParams::default(),
             visible: true,
             z: 0.0,
             font_id: None,
             font_handle: None,
             loaded_path: String::new(),
+            material_slot: MaterialSlot::default(),
         }
     }
 }
@@ -134,6 +149,23 @@ impl Label2D {
 }
 
 impl Node for Label2D {
+    fn material(&self) -> Option<MaterialRef<'_>> {
+        Some(MaterialRef {
+            name: &self.material,
+            params: &self.material_params,
+            slot: &self.material_slot,
+            shading: Shading::Layer(None),
+        })
+    }
+
+    fn material_params_mut(&mut self) -> Option<&mut MaterialParams> {
+        Some(&mut self.material_params)
+    }
+
+    fn process(&mut self, _dt: f32, ctx: &mut NodeContext) {
+        self.material_slot.sync(ctx, &self.name, &self.material);
+    }
+
     fn z(&self) -> f32 {
         self.z
     }
@@ -143,6 +175,7 @@ impl Node for Label2D {
     }
 
     fn ready(&mut self, ctx: &mut NodeContext) {
+        self.material_slot.sync(ctx, &self.name, &self.material);
         // Run again after `font` changed (the editor asks): load the new
         // path, or drop what the old one loaded. A font the game set
         // itself stays.

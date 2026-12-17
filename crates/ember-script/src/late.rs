@@ -8,6 +8,7 @@
 
 use crate::host::Shared;
 use crate::node::{NodeHandle, located};
+use ember_core::Variant;
 use ember_scene::{
     AnimatedSprite, AudioPlayer, Camera2D, MusicPlayer, Node, Particles2D, Timer, Tween,
 };
@@ -25,6 +26,11 @@ const ANY: &[&str] = &[
     "add_to_group",
     "remove_from_group",
 ];
+
+/// The methods of a node that draws through a material (v0.4 L2):
+/// `Sprite`, `AnimatedSprite`, `Shape2D`, `Label2D`, `Particles2D`,
+/// `TileMap`, `ScreenEffect`.
+const DRAWN: &[&str] = &["material_param", "set_material_param"];
 
 /// The methods of one class.
 const BY_CLASS: &[(&str, &[&str])] = &[
@@ -58,6 +64,7 @@ fn class_of(node: &dyn Node) -> Option<&'static str> {
 /// Whether `node` has the late method `name`.
 pub(crate) fn has(node: &dyn Node, name: &str) -> bool {
     ANY.contains(&name)
+        || (DRAWN.contains(&name) && node.material().is_some())
         || class_of(node).is_some_and(|class| {
             BY_CLASS
                 .iter()
@@ -68,7 +75,7 @@ pub(crate) fn has(node: &dyn Node, name: &str) -> bool {
 /// Every late method and the class it is on (`None`: every node), for
 /// the API reference's check.
 pub(crate) fn all() -> impl Iterator<Item = (Option<&'static str>, &'static str)> {
-    let any = ANY.iter().map(|n| (None, *n));
+    let any = ANY.iter().chain(DRAWN).map(|n| (None, *n));
     let classes = BY_CLASS
         .iter()
         .flat_map(|(c, names)| names.iter().map(move |n| (Some(*c), *n)));
@@ -212,6 +219,70 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
                 cast::<Camera2D>(n)?.shake(intensity, duration);
                 Some(())
             })
+        })?,
+    )?;
+
+    // --- Every drawable node: its material (v0.4 L2) ---
+
+    t.raw_set(
+        "material_param",
+        lua.create_function(|lua, (ud, name): (AnyUserData, String)| {
+            let got = on(lua, &ud, "material_param", |n| {
+                let m = n.material()?;
+                if m.name.is_empty() {
+                    return Some(Err(format!(
+                        "`material_param`: `{}` has no material",
+                        n.name()
+                    )));
+                }
+                if let Some(v) = m.params.get(&name) {
+                    return Some(Ok(v.clone()));
+                }
+                // Not set: the shader's default, once it is known.
+                Some(match m.code() {
+                    Some(code) => match code.param(&name) {
+                        Some(p) => Ok(p.default.clone()),
+                        None => code.check(&name, &Variant::Nil).map(|_| Variant::Nil),
+                    },
+                    None => Ok(Variant::Nil),
+                })
+            })?;
+            match got {
+                Ok(v) => crate::bridge::to_lua(lua, &v),
+                Err(e) => Err(located(lua, e)),
+            }
+        })?,
+    )?;
+    t.raw_set(
+        "set_material_param",
+        lua.create_function(|lua, (ud, name, value): (AnyUserData, String, Value)| {
+            let value = crate::bridge::from_lua(&value)
+                .map_err(|e| located(lua, format!("`set_material_param`: {e}")))?;
+            let done = on(lua, &ud, "set_material_param", |n| {
+                let m = n.material()?;
+                if m.name.is_empty() {
+                    return Some(Err(format!(
+                        "`set_material_param`: `{}` has no material",
+                        n.name()
+                    )));
+                }
+                let code = m.code();
+                let params = n.material_params_mut()?;
+                if value == Variant::Nil {
+                    params.reset(&name);
+                    return Some(Ok(()));
+                }
+                // Checked when the shader is known; kept as given while
+                // its file is still to load.
+                let value = match code.map(|c| c.check(&name, &value)) {
+                    Some(Ok(v)) => v,
+                    Some(Err(e)) => return Some(Err(format!("`set_material_param`: {e}"))),
+                    None => value.clone(),
+                };
+                params.set(&name, value);
+                Some(Ok(()))
+            })?;
+            done.map_err(|e| located(lua, e))
         })?,
     )?;
 

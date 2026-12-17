@@ -228,7 +228,8 @@ impl OutputPanel {
 pub fn script_place(message: &str) -> Option<(String, usize)> {
     let (path, rest) = message.split_once(':')?;
     let path = path.trim();
-    if !(path.ends_with(".luau") || path.ends_with(".lua")) || path.contains(' ') {
+    let text = path.ends_with(".luau") || path.ends_with(".lua") || path.ends_with(".eshader");
+    if !text || path.contains(' ') {
         return None;
     }
     let line = rest

@@ -85,12 +85,17 @@ pub enum Kind {
     Multiply,
     Opaque,
     SpriteFx,
+    /// The plain blend on a layer (L2): its alpha adds up as "over"
+    /// does, so the layer holds the node's real coverage.
+    LayerAlpha,
 }
 
 #[derive(Default)]
 pub struct Looks {
-    materials: [Option<Option<Material>>; 4],
+    materials: [Option<Option<Material>>; 5],
     glow: Option<Texture2D>,
+    /// True while drawing on a layer.
+    pub layered: bool,
 }
 
 impl Looks {
@@ -109,6 +114,7 @@ impl Looks {
     /// Draw with `blend` from now on.
     pub fn use_blend(&mut self, blend: BlendMode) {
         let kind = match blend {
+            BlendMode::Alpha if self.layered => Some(Kind::LayerAlpha),
             BlendMode::Alpha => None,
             BlendMode::Add => Some(Kind::Add),
             BlendMode::Multiply => Some(Kind::Multiply),
@@ -149,7 +155,7 @@ fn glow_pixels() -> Vec<u8> {
 
 fn load(kind: Kind) -> Result<Material, macroquad::Error> {
     let fragment = match kind {
-        Kind::Add => PLAIN,
+        Kind::Add | Kind::LayerAlpha => PLAIN,
         Kind::Multiply => MULTIPLY,
         Kind::Opaque => OPAQUE,
         Kind::SpriteFx => SPRITE_FX,
@@ -163,12 +169,22 @@ fn load(kind: Kind) -> Result<Material, macroquad::Error> {
             BlendFactor::Value(BlendValue::DestinationColor),
             BlendFactor::Zero,
         )),
-        Kind::SpriteFx => Some(BlendState::new(
+        Kind::SpriteFx | Kind::LayerAlpha => Some(BlendState::new(
             Equation::Add,
             source,
             BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
         )),
         Kind::Opaque => None,
+    };
+    // Over a layer, alpha adds up as "over" does; on the opaque screen
+    // it stays 1 either way.
+    let alpha = match kind {
+        Kind::SpriteFx | Kind::LayerAlpha => Some(BlendState::new(
+            Equation::Add,
+            BlendFactor::One,
+            BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
+        )),
+        _ => color.map(|_| keep),
     };
     let uniforms = if kind == Kind::SpriteFx {
         ["bounds", "texel", "flash", "outline"]
@@ -185,7 +201,7 @@ fn load(kind: Kind) -> Result<Material, macroquad::Error> {
         MaterialParams {
             pipeline_params: PipelineParams {
                 color_blend: color,
-                alpha_blend: color.map(|_| keep),
+                alpha_blend: alpha,
                 ..Default::default()
             },
             uniforms,

@@ -433,6 +433,11 @@ impl PlaySession {
                 }
                 out.push(match result {
                     Ok(()) => OutputLine::Info(format!("Reloaded {path}")),
+                    // A shader's message starts with its file and line;
+                    // the one before it goes on drawing (ADR-097).
+                    Err(e) if path.ends_with(".eshader") => {
+                        OutputLine::Error(format!("{e} (the shader before it goes on)"))
+                    }
                     Err(e) => OutputLine::Warning(format!("{path}: not reloaded: {e}")),
                 });
             }

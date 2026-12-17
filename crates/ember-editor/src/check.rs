@@ -14,6 +14,10 @@
 //!   class or the script exports, of a kind the node takes; each file a
 //!   property names exists; each connection joins two nodes of the
 //!   scene and, on a scripted target, a function the script defines;
+//! - every shader (`.eshader`, v0.4 L2) parses, and a node's
+//!   `material` names one built in or a file, its `material_params`
+//!   ones the shader has, of their kind (a GPU's own compiler runs only
+//!   when the game draws);
 //! - then the scene opens as the editor opens it (instance cycles…).
 
 use crate::scripting::nearest;
@@ -29,7 +33,7 @@ use std::sync::Arc;
 /// The extensions of files a property may name.
 const FILE_EXTENSIONS: &[&str] = &[
     "png", "jpg", "jpeg", "ttf", "otf", "wav", "ogg", "mp3", "esprites", "etiles", "escene",
-    "luau", "ron",
+    "luau", "ron", "eshader",
 ];
 
 /// One thing found wrong.
@@ -109,17 +113,22 @@ pub fn check(dir: &Path, mut classes: ClassDB) -> Result<Report, String> {
         host,
         report: Report::default(),
         scene_roots: HashMap::new(),
+        shaders: HashMap::new(),
     };
     c.project();
     let (scenes, scripts) = c.files();
     for s in &scripts {
-        c.script(s);
+        if s.ends_with(".eshader") {
+            c.shader(s);
+        } else {
+            c.script(s);
+        }
     }
     for s in &scenes {
         c.scene(s);
     }
     c.report.scenes = scenes.len();
-    c.report.scripts = scripts.len();
+    c.report.scripts = scripts.iter().filter(|s| !s.ends_with(".eshader")).count();
     c.report.problems.sort();
     c.report.problems.dedup();
     Ok(c.report)
@@ -171,6 +180,8 @@ struct Checker {
     report: Report,
     /// Scenes' roots, read once (instances of them).
     scene_roots: HashMap<String, Option<RootInfo>>,
+    /// Shader files, read once: their parameters, `None` if broken.
+    shaders: HashMap<String, Option<ember_servers::ShaderCode>>,
 }
 
 impl Checker {
@@ -210,7 +221,7 @@ impl Checker {
                     }
                 } else if name.ends_with(".escene") {
                     scenes.push(rel);
-                } else if name.ends_with(".luau") {
+                } else if name.ends_with(".luau") || name.ends_with(".eshader") {
                     scripts.push(rel);
                 }
             }
@@ -262,6 +273,71 @@ impl Checker {
             // `path:line: message` already, from the VM.
             let (line, message) = split_located(path, &e);
             self.problem(path, line, message);
+        }
+    }
+
+    /// A shader file parses (its parameters and `fragment`).
+    fn shader(&mut self, path: &str) -> Option<ember_servers::ShaderCode> {
+        if let Some(known) = self.shaders.get(path) {
+            return known.clone();
+        }
+        let code = match std::fs::read_to_string(self.dir.join(path)) {
+            Ok(text) => match ember_servers::ShaderCode::parse(path, &text) {
+                Ok(code) => Some(code),
+                Err(e) => {
+                    let line = e.line.map_or(0, |l| l as usize);
+                    self.problem(path, line, e.message);
+                    None
+                }
+            },
+            Err(e) => {
+                self.problem(path, 0, e.to_string());
+                None
+            }
+        };
+        self.shaders.insert(path.to_string(), code.clone());
+        code
+    }
+
+    /// A node's `material` and its `material_params` (v0.4 L2).
+    fn material(&mut self, rel: &str, n: &NodeEntry, lines: &NodeLines, i: usize) {
+        use ember_scene::MaterialName;
+        let Some(Variant::String(name)) = n.properties.get("material") else {
+            return;
+        };
+        let at = lines.key(i, "material").unwrap_or(lines.node(i));
+        let code = match MaterialName::of(name) {
+            MaterialName::None => return,
+            MaterialName::Builtin(b) => b.code().clone(),
+            // A missing file is told with the other files.
+            MaterialName::File(path) if !self.exists(path) => return,
+            MaterialName::File(path) => match self.shader(path) {
+                Some(code) => code,
+                None => return,
+            },
+            MaterialName::Unknown => {
+                let near = nearest(name, ember_servers::Builtin::NAMES.iter().copied())
+                    .map(|c| format!(" (did you mean `{c}`?)"))
+                    .unwrap_or_default();
+                return self.problem(
+                    rel,
+                    at,
+                    format!(
+                        "`{}`: no material called `{name}`: one built in ({}) or a `.eshader` file{near}",
+                        n.name,
+                        ember_servers::Builtin::NAMES.join(", ")
+                    ),
+                );
+            }
+        };
+        let Some(Variant::Map(params)) = n.properties.get("material_params") else {
+            return;
+        };
+        let at = lines.key(i, "material_params").unwrap_or(at);
+        for (key, value) in params {
+            if let Err(e) = code.check(key, value) {
+                self.problem(rel, at, format!("`{}`: {e}", n.name));
+            }
         }
     }
 
@@ -448,6 +524,7 @@ impl Checker {
                     );
                 }
             }
+            self.material(rel, n, &lines, i);
             scripts.insert(path.clone(), script);
             paths.insert(path);
         }

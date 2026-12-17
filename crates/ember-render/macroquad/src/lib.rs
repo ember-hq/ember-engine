@@ -24,6 +24,7 @@ mod looks;
 pub mod platform;
 mod renderer;
 mod run;
+mod shaders;
 
 pub use ember_servers as servers;
 pub use input::poll_input;

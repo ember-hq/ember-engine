@@ -158,6 +158,41 @@ pub enum RecordedCall {
         color: Color,
         z: f32,
     },
+    /// A shader compiled ([`create_shader`](RenderingServer::create_shader)).
+    CreateShader {
+        id: ShaderId,
+        label: String,
+    },
+    DestroyShader(ShaderId),
+    /// A sprite through a shader (v0.4 L2).
+    DrawSpriteMaterial {
+        texture: TextureId,
+        dst: Rect,
+        src: Option<Rect>,
+        tint: Color,
+        shader: ShaderRef,
+        values: Vec<[f32; 4]>,
+        time: f32,
+        z: f32,
+    },
+    /// Draws until the matching `EndLayer` go on a layer over `area`.
+    BeginLayer {
+        area: Rect,
+    },
+    /// The layer, laid through a shader in `blend`.
+    EndLayer {
+        shader: ShaderRef,
+        values: Vec<[f32; 4]>,
+        time: f32,
+        blend: BlendMode,
+    },
+    /// A screen effect over `area`.
+    DrawScreenMaterial {
+        area: Rect,
+        shader: ShaderRef,
+        values: Vec<[f32; 4]>,
+        time: f32,
+    },
     CreateTexture(TextureId),
     DestroyTexture(TextureId),
     SetTextureFilter(TextureId, crate::TextureFilter),
@@ -182,6 +217,12 @@ pub struct MockRenderer {
     transforms: TransformStack,
     blend: BlendMode,
     in_picture: bool,
+    next_shader: u64,
+    /// Open layers.
+    layers: usize,
+    /// When set, `create_shader` fails with this compiler message, as a
+    /// real backend does on a broken shader.
+    pub refuse_shaders: Option<String>,
     /// Fixed text width returned by `measure_text`, scaled by `size`.
     pub text_width_per_size: f32,
     /// Fixed text height returned by `measure_text`, scaled by `size`.
@@ -239,6 +280,7 @@ impl MockRenderer {
 impl RenderingServer for MockRenderer {
     fn begin_frame(&mut self, viewport: Rect) {
         assert!(!self.in_frame, "begin_frame called twice without end_frame");
+        assert_eq!(self.layers, 0, "a layer was never ended");
         self.viewport = viewport;
         self.in_frame = true;
         self.clip.clear();
@@ -610,6 +652,71 @@ impl RenderingServer for MockRenderer {
     fn draw_picture(&mut self, picture: Picture, dst: Rect) {
         self.draws += 1;
         self.calls.push(RecordedCall::DrawPicture { picture, dst });
+    }
+
+    /// Fails with [`refuse_shaders`](MockRenderer::refuse_shaders)'s
+    /// message as a compiler log, told about the file's line.
+    fn create_shader(&mut self, code: &ShaderCode) -> Result<ShaderId, ServerError> {
+        if let Some(log) = &self.refuse_shaders {
+            return Err(code.compile_error(ShaderTarget::Picture, log).into());
+        }
+        self.next_shader += 1;
+        let id = ShaderId::new(self.next_shader);
+        self.calls.push(RecordedCall::CreateShader {
+            id,
+            label: code.label.clone(),
+        });
+        Ok(id)
+    }
+
+    fn destroy_shader(&mut self, id: ShaderId) {
+        self.calls.push(RecordedCall::DestroyShader(id));
+    }
+
+    fn draw_sprite_material(
+        &mut self,
+        texture: TextureId,
+        dst: Rect,
+        src: Option<Rect>,
+        tint: Color,
+        material: &Material,
+    ) {
+        self.calls.push(RecordedCall::DrawSpriteMaterial {
+            texture,
+            dst: self.local_map().rect_to_screen(dst),
+            src,
+            tint,
+            shader: material.shader,
+            values: material.values.to_vec(),
+            time: material.time,
+            z: self.current_z,
+        });
+    }
+
+    fn begin_layer(&mut self, area: Rect) -> bool {
+        self.layers += 1;
+        self.calls.push(RecordedCall::BeginLayer { area });
+        true
+    }
+
+    fn end_layer(&mut self, material: &Material) {
+        assert!(self.layers > 0, "end_layer without begin_layer");
+        self.layers -= 1;
+        self.calls.push(RecordedCall::EndLayer {
+            shader: material.shader,
+            values: material.values.to_vec(),
+            time: material.time,
+            blend: self.blend,
+        });
+    }
+
+    fn draw_screen_material(&mut self, area: Rect, material: &Material) {
+        self.calls.push(RecordedCall::DrawScreenMaterial {
+            area,
+            shader: material.shader,
+            values: material.values.to_vec(),
+            time: material.time,
+        });
     }
 
     fn draw_lights(&mut self, ambient: Color, lights: &[Light]) {

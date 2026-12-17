@@ -1,6 +1,7 @@
 //! `Sprite`: a texture in the world (ADR-069).
 
 use super::canvas::{canvas_item, tint};
+use crate::material::{MaterialParams, MaterialRef, MaterialSlot, Shading};
 use crate::{DrawContext, Node, NodeContext};
 use ember_assets::{Handle, Texture};
 use ember_core::Color;
@@ -21,6 +22,8 @@ use glam::Vec2;
 /// - `flash` paints it in a colour (a hit), `outline` draws a line
 ///   around it, `blend` lays it over what is there (`Add`: a glow).
 /// - `filter`: `Nearest` keeps pixel art sharp when scaled.
+/// - `material` draws it through a shader (v0.4 L2), which sees its
+///   texture; `flash` and `outline` apply when it has none.
 ///
 /// Draws nothing until it has a texture.
 #[derive(Node, Debug, Clone)]
@@ -55,6 +58,15 @@ pub struct Sprite {
     pub outline: Color,
     #[export(enum = "Alpha,Add,Multiply")]
     pub blend: BlendMode,
+    /// The shader it is drawn through (v0.4 L2): one built in
+    /// (`outline`, `flash`, `dissolve`, `water`, `crt`), a project file
+    /// (`shaders/glow.eshader`), or empty for none.
+    #[export]
+    pub material: String,
+    /// The values its parameters take, by name; the others keep the
+    /// shader's defaults.
+    #[export]
+    pub material_params: MaterialParams,
     #[export]
     pub visible: bool,
     #[export]
@@ -64,6 +76,7 @@ pub struct Sprite {
     handle: Option<Handle<Texture>>,
     /// The `texture` path `loaded` came from (empty after `set_texture`).
     loaded_path: String,
+    material_slot: MaterialSlot,
 }
 
 impl Default for Sprite {
@@ -83,11 +96,14 @@ impl Default for Sprite {
             flash: SpriteFx::NONE.flash,
             outline: SpriteFx::NONE.outline,
             blend: BlendMode::Alpha,
+            material: String::new(),
+            material_params: MaterialParams::default(),
             visible: true,
             z: 0.0,
             loaded: None,
             handle: None,
             loaded_path: String::new(),
+            material_slot: MaterialSlot::default(),
         }
     }
 }
@@ -151,6 +167,19 @@ impl Sprite {
 }
 
 impl Node for Sprite {
+    fn material(&self) -> Option<MaterialRef<'_>> {
+        Some(MaterialRef {
+            name: &self.material,
+            params: &self.material_params,
+            slot: &self.material_slot,
+            shading: Shading::Own,
+        })
+    }
+
+    fn material_params_mut(&mut self) -> Option<&mut MaterialParams> {
+        Some(&mut self.material_params)
+    }
+
     fn blend(&self) -> BlendMode {
         self.blend
     }
@@ -171,6 +200,7 @@ impl Node for Sprite {
     }
 
     fn ready(&mut self, ctx: &mut NodeContext) {
+        self.material_slot.sync(ctx, &self.name, &self.material);
         // Run again after `texture` changed (the editor asks): load the
         // new path, or drop what the old one loaded.
         // A texture the game set itself (`set_texture`) stays.
@@ -194,6 +224,7 @@ impl Node for Sprite {
 
     /// A `texture` changed while the game runs is loaded here.
     fn process(&mut self, _dt: f32, ctx: &mut NodeContext) {
+        self.material_slot.sync(ctx, &self.name, &self.material);
         if self.texture != self.loaded_path {
             self.ready(ctx);
         }
@@ -217,6 +248,7 @@ impl Node for Sprite {
             flash: self.flash,
             outline: self.outline,
         };
+        let material = self.material().expect("a sprite has one");
         super::draw_sprite(
             ctx,
             texture,
@@ -224,6 +256,7 @@ impl Node for Sprite {
             src,
             tint(Color::WHITE, self.modulate),
             fx,
+            Some(material),
         );
     }
 }

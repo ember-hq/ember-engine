@@ -193,7 +193,8 @@ fn addable_classes_come_from_the_class_db() {
                     "Label2D",
                     "Particles2D",
                     "Darkness2D",
-                    "Light2D"
+                    "Light2D",
+                    "ScreenEffect"
                 ]
             ),
             (

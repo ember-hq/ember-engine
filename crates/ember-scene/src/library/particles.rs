@@ -2,6 +2,7 @@
 //! smoke, embers, dust.
 
 use super::canvas::canvas_item;
+use crate::material::{MaterialParams, MaterialRef, MaterialSlot, Shading};
 use crate::{DrawContext, Node, NodeContext, NodeId};
 use ember_core::Color;
 use ember_core::math::{Rect, Transform2D};
@@ -80,6 +81,15 @@ pub struct Particles2D {
     pub local_coords: bool,
     #[export(enum = "Alpha,Add,Multiply")]
     pub blend: BlendMode,
+    /// The shader it is drawn through (v0.4 L2): one built in
+    /// (`outline`, `flash`, `dissolve`, `water`, `crt`), a project file
+    /// (`shaders/glow.eshader`), or empty for none.
+    #[export]
+    pub material: String,
+    /// The values its parameters take, by name; the others keep the
+    /// shader's defaults.
+    #[export]
+    pub material_params: MaterialParams,
     #[export]
     pub visible: bool,
     #[export]
@@ -90,6 +100,7 @@ pub struct Particles2D {
     rng: Rng,
     /// A one-shot fired and is waiting for its last particle.
     shot: bool,
+    material_slot: MaterialSlot,
 }
 
 impl Default for Particles2D {
@@ -114,12 +125,15 @@ impl Default for Particles2D {
             seed: 1,
             local_coords: false,
             blend: BlendMode::Alpha,
+            material: String::new(),
+            material_params: MaterialParams::default(),
             visible: true,
             z: 0.0,
             dots: Vec::new(),
             owed: 0.0,
             rng: Rng::new(1),
             shot: false,
+            material_slot: MaterialSlot::default(),
         }
     }
 }
@@ -254,15 +268,30 @@ impl Particles2D {
 }
 
 impl Node for Particles2D {
+    fn material(&self) -> Option<MaterialRef<'_>> {
+        Some(MaterialRef {
+            name: &self.material,
+            params: &self.material_params,
+            slot: &self.material_slot,
+            shading: Shading::Layer(None),
+        })
+    }
+
+    fn material_params_mut(&mut self) -> Option<&mut MaterialParams> {
+        Some(&mut self.material_params)
+    }
+
     fn blend(&self) -> BlendMode {
         self.blend
     }
 
-    fn ready(&mut self, _ctx: &mut NodeContext) {
+    fn ready(&mut self, ctx: &mut NodeContext) {
+        self.material_slot.sync(ctx, &self.name, &self.material);
         self.rng = Rng::new(self.seed);
     }
 
     fn process(&mut self, dt: f32, ctx: &mut NodeContext) {
+        self.material_slot.sync(ctx, &self.name, &self.material);
         let origin = if self.local_coords {
             Affine2::IDENTITY
         } else {

@@ -201,6 +201,8 @@ node. The engine warns about it once; rename the export (`deck_width`).
 | `h:is_in_group(name) → bool` | Whether the node is in the group. |
 | `h:add_to_group(name) → bool` | Puts the node in a group. `false` if it was in it already. |
 | `h:remove_from_group(name) → bool` | Takes the node out of a group. `false` if it was not in it. |
+| `h:material_param(name) → value` | A node that draws (`Sprite`, `Shape2D`, `ScreenEffect`, …): its material's parameter, as set or the shader's default. |
+| `h:set_material_param(name, value)` | Sets its material's parameter (`sprite:set_material_param("progress", 0.5)`); `nil` puts back the shader's default. An error for a name or a kind the shader does not have. |
 
 ## Methods of one class
 
@@ -307,6 +309,8 @@ What `h.name` reads and writes on each built-in class, with its kind and default
 | `flash` | color | `{ r = 1, g = 1, b = 1, a = 0 }` |
 | `outline` | color | `{ r = 1, g = 1, b = 1, a = 0 }` |
 | `blend` | string | `"Alpha"` |
+| `material` | string | `""` |
+| `material_params` | table | `{}` |
 | `visible` | bool | `true` |
 | `z` | number | `0` |
 
@@ -461,6 +465,8 @@ What `h.name` reads and writes on each built-in class, with its kind and default
 | `font_size` | number | `16` |
 | `align` | string | `"Left"` |
 | `color` | color | `{ r = 1, g = 1, b = 1, a = 1 }` |
+| `material` | string | `""` |
+| `material_params` | table | `{}` |
 | `visible` | bool | `true` |
 | `z` | number | `0` |
 
@@ -538,6 +544,8 @@ What `h.name` reads and writes on each built-in class, with its kind and default
 | `seed` | integer | `1` |
 | `local_coords` | bool | `false` |
 | `blend` | string | `"Alpha"` |
+| `material` | string | `""` |
+| `material_params` | table | `{}` |
 | `visible` | bool | `true` |
 | `z` | number | `0` |
 
@@ -583,6 +591,15 @@ What `h.name` reads and writes on each built-in class, with its kind and default
 | `expand` | bool | `false` |
 | `visible` | bool | `true` |
 
+### ScreenEffect
+
+| Property | Kind | Default |
+|---|---|---|
+| `material` | string | `"crt"` |
+| `material_params` | table | `{}` |
+| `visible` | bool | `true` |
+| `z` | number | `100` |
+
 ### ScrollContainer
 
 | Property | Kind | Default |
@@ -608,6 +625,8 @@ What `h.name` reads and writes on each built-in class, with its kind and default
 | `thickness` | number | `2` |
 | `color` | color | `{ r = 1, g = 1, b = 1, a = 1 }` |
 | `blend` | string | `"Alpha"` |
+| `material` | string | `""` |
+| `material_params` | table | `{}` |
 | `visible` | bool | `true` |
 | `z` | number | `0` |
 
@@ -630,6 +649,8 @@ What `h.name` reads and writes on each built-in class, with its kind and default
 | `flash` | color | `{ r = 1, g = 1, b = 1, a = 0 }` |
 | `outline` | color | `{ r = 1, g = 1, b = 1, a = 0 }` |
 | `blend` | string | `"Alpha"` |
+| `material` | string | `""` |
+| `material_params` | table | `{}` |
 | `visible` | bool | `true` |
 | `z` | number | `0` |
 
@@ -693,6 +714,8 @@ What `h.name` reads and writes on each built-in class, with its kind and default
 | `rows` | array | `{}` |
 | `modulate` | color | `{ r = 1, g = 1, b = 1, a = 1 }` |
 | `collision_layer` | integer | `0` |
+| `material` | string | `""` |
+| `material_params` | table | `{}` |
 | `visible` | bool | `true` |
 | `z` | number | `0` |
 

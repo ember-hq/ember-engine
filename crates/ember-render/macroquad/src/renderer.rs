@@ -21,8 +21,9 @@ use std::collections::HashMap;
 use ember_core::math::Rect;
 use ember_core::{Color, Image};
 use ember_servers::{
-    BlendMode, Camera2d, Circle, ClipStack, FontId, Light, Picture, RenderFeature, RenderingServer,
-    ServerError, SpriteFx, TextMetrics, TextureFilter, TextureId, TransformStack,
+    BlendMode, Camera2d, Circle, ClipStack, FontId, Light, Material, Picture, RenderFeature,
+    RenderingServer, ServerError, ShaderCode, ShaderId, ShaderTarget, SpriteFx, TextMetrics,
+    TextureFilter, TextureId, TransformStack, shader,
 };
 use glam::{Affine2, Vec2};
 use macroquad::prelude::*;
@@ -30,6 +31,10 @@ use macroquad::prelude::*;
 use crate::batch;
 use crate::convert::{color_to_mq, rect_to_mq};
 use crate::looks::{self, Kind, Looks, Target};
+use crate::shaders::{Frame, Shaders};
+
+/// How deep layers nest (a shaded node on a shaded node…).
+const MAX_LAYERS: usize = 4;
 
 pub struct MacroquadRenderer {
     viewport: Rect,
@@ -63,13 +68,37 @@ pub struct MacroquadRenderer {
     light_map: Target,
     /// Set between `begin_picture` and `end_picture`.
     inside: Option<Inside>,
+    shaders: Shaders,
     /// Draw on this picture instead of the window ([`Self::offscreen`]).
-    surface: Option<Surface>,
+    offscreen: Option<Offscreen>,
+    /// Open layers (L2), the last on top, and a picture for each depth.
+    layers: Vec<Layer>,
+    layer_targets: Vec<Target>,
+}
+
+/// A layer being drawn on: the size of the surface under it.
+struct Layer {
+    target: RenderTarget,
+    /// The surface's size in units, and pixels per unit.
+    width: f32,
+    height: f32,
+    scale: f32,
+    /// The box the shader sees, in units.
+    area: Rect,
+}
+
+/// What draws land on now: its size in units, pixels per unit, and
+/// whether it is drawn sharp (a picture's pixels).
+struct Surface {
+    width: f32,
+    height: f32,
+    scale: f32,
+    sharp: bool,
 }
 
 /// The picture an off-screen renderer draws each frame on, in place of
 /// the window (D5, ADR-100).
-struct Surface {
+struct Offscreen {
     width: u32,
     height: u32,
     target: Target,
@@ -115,7 +144,10 @@ impl MacroquadRenderer {
             grown: Target::default(),
             light_map: Target::default(),
             inside: None,
-            surface: None,
+            shaders: Shaders::default(),
+            layers: Vec::new(),
+            layer_targets: Vec::new(),
+            offscreen: None,
         }
     }
 
@@ -126,7 +158,7 @@ impl MacroquadRenderer {
     /// frame starts black, as the window does.
     pub fn offscreen(width: u32, height: u32) -> Self {
         Self {
-            surface: Some(Surface {
+            offscreen: Some(Offscreen {
                 width: width.max(1),
                 height: height.max(1),
                 target: Target::default(),
@@ -140,7 +172,7 @@ impl MacroquadRenderer {
     /// it). `None` for a renderer that draws on the window, or before
     /// its first frame.
     pub fn read_pixels(&mut self) -> Option<Image> {
-        let (w, h, target) = self.surface.as_ref()?.target.get()?.clone();
+        let (w, h, target) = self.offscreen.as_ref()?.target.get()?.clone();
         // SAFETY: as in `apply_scissor`. The flush runs the draws still
         // batched, so the picture holds the whole frame.
         unsafe { get_internal_gl() }.flush();
@@ -155,25 +187,6 @@ impl MacroquadRenderer {
             *alpha = 255;
         }
         Image::from_rgba8(w, h, bytes)
-    }
-
-    /// Window pixels per unit: 1 on a picture, the screen's density on
-    /// the window.
-    fn dpi(&self) -> f32 {
-        if self.inside.is_some() || self.surface.is_some() {
-            1.0
-        } else {
-            macroquad::window::screen_dpi_scale()
-        }
-    }
-
-    /// The size of what frames are drawn on: the off-screen picture, or
-    /// the window.
-    fn surface_size(&self) -> (f32, f32) {
-        match &self.surface {
-            Some(s) => (s.width as f32, s.height as f32),
-            None => (screen_width(), screen_height()),
-        }
     }
 
     /// Adopt a font loaded externally (e.g., before the loop on wasm).
@@ -199,7 +212,7 @@ impl MacroquadRenderer {
         // Clip rects are in logical pixels; the GL scissor wants physical
         // ones, which differ on a high-DPI window (ADR-047), not in a
         // picture.
-        let dpi = self.dpi();
+        let dpi = self.surface().scale;
         let scissor = clip.map(|r| scissor_box(r, dpi));
         // SAFETY: `get_internal_gl` is unsafe because it exposes macroquad's
         // internal GL state. We only set the scissor between draw calls, on
@@ -208,17 +221,61 @@ impl MacroquadRenderer {
         gl.quad_gl.scissor(scissor);
     }
 
-    /// Draw on the screen, or on the picture between `begin_picture` and
-    /// `end_picture`, again.
+    /// Draw on the screen, the picture between `begin_picture` and
+    /// `end_picture`, or the top layer, again.
     fn back_to_surface(&self) {
-        match &self.inside {
-            Some(p) => set_camera(&looks::over(&p.target, p.width, p.height)),
-            None => match self.surface.as_ref().and_then(|s| s.target.get()) {
+        match (self.layers.last(), &self.inside) {
+            (Some(l), _) => set_camera(&looks::over(&l.target, l.width, l.height)),
+            (None, Some(p)) => set_camera(&looks::over(&p.target, p.width, p.height)),
+            (None, None) => match self.offscreen.as_ref().and_then(|s| s.target.get()) {
                 Some((w, h, target)) => set_camera(&looks::over(target, *w as f32, *h as f32)),
                 None => set_default_camera(),
             },
         }
         self.apply_scissor(self.clip.current());
+    }
+
+    /// What draws land on now.
+    fn surface(&self) -> Surface {
+        match (self.layers.last(), &self.inside) {
+            (Some(l), p) => Surface {
+                width: l.width,
+                height: l.height,
+                scale: l.scale,
+                sharp: p.is_some(),
+            },
+            (None, Some(p)) => Surface {
+                width: p.width,
+                height: p.height,
+                scale: 1.0,
+                sharp: true,
+            },
+            (None, None) => match &self.offscreen {
+                // An off-screen picture is at one pixel per unit (D5).
+                Some(o) => Surface {
+                    width: o.width as f32,
+                    height: o.height as f32,
+                    scale: 1.0,
+                    sharp: false,
+                },
+                None => Surface {
+                    width: screen_width(),
+                    height: screen_height(),
+                    scale: macroquad::window::screen_dpi_scale(),
+                    sharp: false,
+                },
+            },
+        }
+    }
+
+    /// Take the node transform off macroquad's model matrix, to draw in
+    /// the surface's units; [`sync_transform`](Self::sync_transform)
+    /// puts it back.
+    fn unmodel(&mut self) {
+        if self.model_pushed {
+            Self::model_matrix(None);
+            self.model_pushed = false;
+        }
     }
 
     /// Recompute how draws are placed after the camera or the node
@@ -255,6 +312,39 @@ impl MacroquadRenderer {
     }
 }
 
+/// `r` grown by `by` on every side.
+fn grow(r: Rect, by: f32) -> Rect {
+    Rect::new(r.x - by, r.y - by, r.w + by * 2.0, r.h + by * 2.0)
+}
+
+/// Where `a` and `b` overlap, if they do.
+fn intersection(a: Rect, b: Rect) -> Option<Rect> {
+    let (x0, y0) = (a.x.max(b.x), a.y.max(b.y));
+    let (x1, y1) = ((a.x + a.w).min(b.x + b.w), (a.y + a.h).min(b.y + b.h));
+    (x1 > x0 && y1 > y0).then(|| Rect::new(x0, y0, x1 - x0, y1 - y0))
+}
+
+/// `area` (surface units) drawn from the same place of a `w` × `h`
+/// surface's picture, whose rows are stored bottom first.
+fn quad(texture: Option<&Texture2D>, area: Rect, w: f32, h: f32) {
+    let white = macroquad::color::Color::new(1.0, 1.0, 1.0, 1.0);
+    let (x0, y0, x1, y1) = (area.x, area.y, area.x + area.w, area.y + area.h);
+    let (u0, u1) = (x0 / w, x1 / w);
+    let (v0, v1) = (1.0 - y0 / h, 1.0 - y1 / h);
+    let vertices = [
+        Vertex::new(x0, y0, 0.0, u0, v0, white),
+        Vertex::new(x1, y0, 0.0, u1, v0, white),
+        Vertex::new(x1, y1, 0.0, u1, v1, white),
+        Vertex::new(x0, y1, 0.0, u0, v1, white),
+    ];
+    // SAFETY: as in `apply_scissor`: main thread, between draw calls,
+    // the reference is not held past this call.
+    let gl = unsafe { get_internal_gl() };
+    gl.quad_gl.texture(texture);
+    gl.quad_gl.draw_mode(DrawMode::Triangles);
+    gl.quad_gl.geometry(&vertices, &[0, 1, 2, 0, 2, 3]);
+}
+
 /// A 2D affine map as the 4×4 matrix macroquad multiplies vertices by.
 fn affine_to_mat4(m: Affine2) -> Mat4 {
     let (x, y, t) = (m.matrix2.x_axis, m.matrix2.y_axis, m.translation);
@@ -284,9 +374,10 @@ impl Default for MacroquadRenderer {
 
 impl RenderingServer for MacroquadRenderer {
     fn begin_frame(&mut self, viewport: Rect) {
+        self.shaders.new_frame();
         self.viewport = viewport;
         self.clip.clear();
-        if let Some(s) = &mut self.surface {
+        if let Some(s) = &mut self.offscreen {
             s.target.sized(s.width, s.height, FilterMode::Nearest);
             self.back_to_surface();
             clear_background(BLACK);
@@ -298,6 +389,12 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn end_frame(&mut self) {
+        if !self.layers.is_empty() {
+            // Unbalanced: what they held is dropped.
+            self.layers.clear();
+            self.looks.layered = false;
+            self.back_to_surface();
+        }
         if self.inside.is_some() {
             self.end_picture();
         }
@@ -354,13 +451,8 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn visible_area(&self) -> Option<Rect> {
-        let window = match &self.inside {
-            Some(p) => Rect::new(0.0, 0.0, p.width, p.height),
-            None => {
-                let (w, h) = self.surface_size();
-                Rect::new(0.0, 0.0, w, h)
-            }
-        };
+        let s = self.surface();
+        let window = Rect::new(0.0, 0.0, s.width, s.height);
         Some(self.clip.current().unwrap_or(window))
     }
 
@@ -643,7 +735,7 @@ impl RenderingServer for MacroquadRenderer {
         let src = Rect::new(src.x - sx, src.y - sy, src.w + sx * 2.0, src.h + sy * 2.0);
         gl_use_material(&material);
         self.draw_sprite(texture, dst, Some(src), tint);
-        gl_use_default_material();
+        self.looks.use_blend(self.blend);
     }
 
     fn set_blend(&mut self, blend: BlendMode) {
@@ -658,7 +750,7 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn begin_picture(&mut self, picture: Picture, width: u32, height: u32, clear: Color) -> bool {
-        if self.inside.is_some() || width == 0 || height == 0 {
+        if self.inside.is_some() || !self.layers.is_empty() || width == 0 || height == 0 {
             return false;
         }
         let Picture::Canvas = picture;
@@ -696,7 +788,7 @@ impl RenderingServer for MacroquadRenderer {
             Some(m) => gl_use_material(m),
             None => gl_use_default_material(),
         };
-        let shown = dst.w * self.dpi();
+        let shown = dst.w * self.surface().scale;
         let texture = match looks::grow_by(w, shown) {
             Some(by) => {
                 let (gw, gh) = (w * by, h * by);
@@ -727,20 +819,17 @@ impl RenderingServer for MacroquadRenderer {
         };
         // The map covers the whole surface: one pixel per canvas pixel in
         // a picture, half the window's otherwise (light is soft).
-        let (w, h, per) = match &self.inside {
-            Some(p) => (p.width, p.height, 1.0),
-            None => {
-                let (w, h) = self.surface_size();
-                (w, h, 0.5 * self.dpi())
-            }
+        let surface = self.surface();
+        let (w, h) = (surface.width, surface.height);
+        let per = if surface.sharp {
+            1.0
+        } else {
+            0.5 * surface.scale
         };
         let size = |v: f32| ((v * per).ceil() as u32).max(1);
         let map = self.light_map.sized(size(w), size(h), FilterMode::Linear);
         // Lights are placed by the camera alone, not by a node's transform.
-        if self.model_pushed {
-            Self::model_matrix(None);
-            self.model_pushed = false;
-        }
+        self.unmodel();
         set_camera(&looks::over(&map, w, h));
         // SAFETY: as in `apply_scissor`.
         unsafe { get_internal_gl() }.quad_gl.scissor(None);
@@ -782,6 +871,159 @@ impl RenderingServer for MacroquadRenderer {
         self.back_to_surface();
         gl_use_material(&multiply);
         looks::draw_target(&map.texture, macroquad::math::Rect::new(0.0, 0.0, w, h));
+        self.looks.use_blend(self.blend);
+        self.sync_transform();
+    }
+
+    fn create_shader(&mut self, code: &ShaderCode) -> Result<ShaderId, ServerError> {
+        self.shaders.create(code)
+    }
+
+    fn destroy_shader(&mut self, id: ShaderId) {
+        self.shaders.destroy(id);
+    }
+
+    fn draw_sprite_material(
+        &mut self,
+        texture: TextureId,
+        dst: Rect,
+        src: Option<Rect>,
+        tint: Color,
+        material: &Material,
+    ) {
+        let Ok(tex) = self.texture(texture).cloned() else {
+            return;
+        };
+        let (tw, th) = (tex.width(), tex.height());
+        let src = src.unwrap_or(Rect::new(0.0, 0.0, tw, th));
+        if src.w == 0.0 || src.h == 0.0 {
+            return;
+        }
+        // The frame as drawn (a flip turns it): LOCAL follows the screen.
+        let frame = Frame {
+            bounds: [
+                src.x / tw,
+                src.y / th,
+                (src.x + src.w) / tw,
+                (src.y + src.h) / th,
+            ],
+            texel: [
+                src.w.signum() / tw,
+                src.h.signum() / th,
+                src.w.abs(),
+                src.h.abs(),
+            ],
+            premultiplied: false,
+        };
+        let blend = self.blend;
+        if !self
+            .shaders
+            .apply(material, ShaderTarget::Picture, Some(blend), &frame)
+        {
+            return self.draw_sprite(texture, dst, Some(src), tint);
+        }
+        // `MARGIN` texture pixels more on every side.
+        let m = shader::MARGIN;
+        let (px, py) = (dst.w / src.w.abs() * m, dst.h / src.h.abs() * m);
+        let (sx, sy) = (src.w.signum() * m, src.h.signum() * m);
+        let dst = Rect::new(dst.x - px, dst.y - py, dst.w + px * 2.0, dst.h + py * 2.0);
+        let src = Rect::new(src.x - sx, src.y - sy, src.w + sx * 2.0, src.h + sy * 2.0);
+        self.draw_sprite(texture, dst, Some(src), tint);
+        self.looks.use_blend(self.blend);
+    }
+
+    fn begin_layer(&mut self, area: Rect) -> bool {
+        let s = self.surface();
+        let reach = grow(area, shader::MARGIN);
+        if self.layers.len() >= MAX_LAYERS
+            || area.w <= 0.0
+            || area.h <= 0.0
+            || !reach.intersects(&Rect::new(0.0, 0.0, s.width, s.height))
+        {
+            return false;
+        }
+        let pixels = |v: f32| ((v * s.scale).ceil() as u32).max(1);
+        let depth = self.layers.len();
+        if self.layer_targets.len() <= depth {
+            self.layer_targets.push(Target::default());
+        }
+        let filter = if s.sharp {
+            FilterMode::Nearest
+        } else {
+            FilterMode::Linear
+        };
+        let target = self.layer_targets[depth].sized(pixels(s.width), pixels(s.height), filter);
+        self.layers.push(Layer {
+            target,
+            width: s.width,
+            height: s.height,
+            scale: s.scale,
+            area,
+        });
+        self.looks.layered = true;
+        self.back_to_surface();
+        clear_background(macroquad::color::Color::new(0.0, 0.0, 0.0, 0.0));
+        self.looks.use_blend(self.blend);
+        true
+    }
+
+    fn end_layer(&mut self, material: &Material) {
+        let Some(layer) = self.layers.pop() else {
+            return;
+        };
+        self.looks.layered = !self.layers.is_empty();
+        self.back_to_surface();
+        let (w, h, area) = (layer.width, layer.height, layer.area);
+        let frame = Frame {
+            bounds: [
+                area.x / w,
+                1.0 - area.y / h,
+                (area.x + area.w) / w,
+                1.0 - (area.y + area.h) / h,
+            ],
+            texel: [1.0 / w, -1.0 / h, area.w, area.h],
+            premultiplied: true,
+        };
+        self.unmodel();
+        let shown = grow(area, shader::MARGIN);
+        let blend = self.blend;
+        if self
+            .shaders
+            .apply(material, ShaderTarget::Picture, Some(blend), &frame)
+        {
+            quad(Some(&layer.target.texture), shown, w, h);
+        } else {
+            // Drawn plainly: the layer, as it is.
+            self.looks.use_blend(blend);
+            quad(Some(&layer.target.texture), area, w, h);
+        }
+        self.looks.use_blend(self.blend);
+        self.sync_transform();
+    }
+
+    fn draw_screen_material(&mut self, area: Rect, material: &Material) {
+        let s = self.surface();
+        let Some(area) = intersection(area, Rect::new(0.0, 0.0, s.width, s.height)) else {
+            return;
+        };
+        let (w, h) = (s.width, s.height);
+        let frame = Frame {
+            bounds: [
+                area.x / w,
+                1.0 - area.y / h,
+                (area.x + area.w) / w,
+                1.0 - (area.y + area.h) / h,
+            ],
+            texel: [1.0 / w, -1.0 / h, area.w, area.h],
+            premultiplied: false,
+        };
+        self.unmodel();
+        if self
+            .shaders
+            .apply(material, ShaderTarget::Screen, None, &frame)
+        {
+            quad(None, area, w, h);
+        }
         self.looks.use_blend(self.blend);
         self.sync_transform();
     }

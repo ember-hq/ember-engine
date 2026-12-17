@@ -8,6 +8,7 @@
 //! colour rectangle per clip (procedural art, tests), as `TileMap` does.
 
 use crate::library::FilterWire;
+use crate::material::{MaterialParams, MaterialRef, MaterialSlot, Shading};
 use crate::{DrawContext, Node, NodeContext, NodeId, NodeName, PropertyHint, SceneError};
 use ember_assets::{Asset, AssetError, AssetLoadContext, AssetServer, Handle, Texture};
 use ember_core::math::{Rect, Transform2D};
@@ -363,6 +364,10 @@ pub struct AnimatedSprite {
     pub outline: Color,
     /// How it is laid over what is there (v0.4 L1).
     pub blend: BlendMode,
+    /// The shader it is drawn through (v0.4 L2, see [`crate::material`]).
+    pub material: String,
+    /// The values its parameters take, by name.
+    pub material_params: MaterialParams,
     pub z: f32,
     pub visible: bool,
     frames: Option<Arc<SpriteFrames>>,
@@ -376,6 +381,7 @@ pub struct AnimatedSprite {
     frame_time: f32,
     playing: bool,
     finished: bool,
+    material_slot: MaterialSlot,
 }
 
 impl Default for AnimatedSprite {
@@ -393,6 +399,8 @@ impl Default for AnimatedSprite {
             flash: SpriteFx::NONE.flash,
             outline: SpriteFx::NONE.outline,
             blend: BlendMode::Alpha,
+            material: String::new(),
+            material_params: MaterialParams::default(),
             z: 0.0,
             visible: true,
             frames: None,
@@ -403,6 +411,7 @@ impl Default for AnimatedSprite {
             frame_time: 0.0,
             playing: false,
             finished: false,
+            material_slot: MaterialSlot::default(),
         }
     }
 }
@@ -640,6 +649,8 @@ const PROPERTIES: &[&str] = &[
     "flash",
     "outline",
     "blend",
+    "material",
+    "material_params",
     "visible",
     "z",
 ];
@@ -675,6 +686,8 @@ impl NodeName for AnimatedSprite {
             "flash" => Variant::Color(self.flash),
             "outline" => Variant::Color(self.outline),
             "blend" => self.blend.to_variant(),
+            "material" => Variant::String(self.material.clone()),
+            "material_params" => self.material_params.to_variant(),
             "visible" => Variant::Bool(self.visible),
             "z" => Variant::Float(f64::from(self.z)),
             _ => return None,
@@ -718,6 +731,11 @@ impl NodeName for AnimatedSprite {
                 None => return false,
             },
             ("visible", Variant::Bool(b)) => self.visible = *b,
+            ("material", Variant::String(s)) => self.material = s.clone(),
+            ("material_params", v) => match MaterialParams::from_variant(v) {
+                Some(p) => self.material_params = p,
+                None => return false,
+            },
             ("z", Variant::Float(f)) => self.z = *f as f32,
             ("z", Variant::Int(i)) => self.z = *i as f32,
             _ => return false,
@@ -742,6 +760,19 @@ impl NodeName for AnimatedSprite {
 }
 
 impl Node for AnimatedSprite {
+    fn material(&self) -> Option<MaterialRef<'_>> {
+        Some(MaterialRef {
+            name: &self.material,
+            params: &self.material_params,
+            slot: &self.material_slot,
+            shading: Shading::Own,
+        })
+    }
+
+    fn material_params_mut(&mut self) -> Option<&mut MaterialParams> {
+        Some(&mut self.material_params)
+    }
+
     fn blend(&self) -> BlendMode {
         self.blend
     }
@@ -761,6 +792,7 @@ impl Node for AnimatedSprite {
     /// Load the set's sheet through the loop's `AssetServer` if it names
     /// one that is not loaded (ADR-069).
     fn ready(&mut self, ctx: &mut NodeContext) {
+        self.material_slot.sync(ctx, &self.name, &self.material);
         let Some(set) = &self.frames else { return };
         if set.texture_id.is_some() || set.texture.is_empty() {
             return;
@@ -774,6 +806,7 @@ impl Node for AnimatedSprite {
     }
 
     fn process(&mut self, dt: f32, ctx: &mut NodeContext) {
+        self.material_slot.sync(ctx, &self.name, &self.material);
         if self.is_stale() {
             let path = self.frames_path.clone();
             self.attached_path = path.clone(); // one try, also when it fails
@@ -825,7 +858,8 @@ impl Node for AnimatedSprite {
                     flash: self.flash,
                     outline: self.outline,
                 };
-                crate::library::draw_sprite(ctx, tex, dst, src, self.tint, fx);
+                let material = self.material();
+                crate::library::draw_sprite(ctx, tex, dst, src, self.tint, fx, material);
             }
             None => {
                 let c = self.current_clip().map_or(Color::WHITE, |c| c.color);
