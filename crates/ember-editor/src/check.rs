@@ -584,8 +584,9 @@ impl Checker {
         }
         // Then as the editor opens it, if nothing was found so far.
         if self.report.problems.len() == before {
+            // The check only reads: a new uid stays in memory.
             let assets = match ember_assets::AssetServer::new(&self.dir) {
-                Ok(a) => a,
+                Ok(a) => a.read_only(),
                 Err(e) => return self.problem(rel, 0, e.to_string()),
             };
             if let Err(e) =

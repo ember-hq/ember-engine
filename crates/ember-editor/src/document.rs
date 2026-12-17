@@ -489,9 +489,16 @@ impl Document {
         let mut doc = Self::from_scene_with(&scene, classes, assets)?;
         doc.path = Some(path.to_path_buf());
         doc.final_newline = std::fs::read(path).is_ok_and(|b| b.ends_with(b"\n"));
+        // A read-only open (`--print`, `check`) records no new uid here either.
+        let read_only = doc.assets.as_ref().is_some_and(AssetServer::is_read_only);
         doc.project_assets = match project_root(path) {
             Some(root) => {
-                Some(AssetServer::new(&root).map_err(|e| EditorError::Io(e.to_string()))?)
+                let assets = AssetServer::new(&root).map_err(|e| EditorError::Io(e.to_string()))?;
+                Some(if read_only {
+                    assets.read_only()
+                } else {
+                    assets
+                })
             }
             None => None,
         };

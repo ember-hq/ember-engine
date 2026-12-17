@@ -158,13 +158,17 @@ impl EditorConfig {
 pub fn run(config: EditorConfig) {
     let path = config.scene.display().to_string();
     let root = config.scene_root();
-    let doc = AssetServer::new(&root)
-        .map_err(|e| crate::EditorError::Io(e.to_string()))
-        .and_then(|assets| Document::open_with(&config.scene, config.classes, assets))
-        .unwrap_or_else(|e| {
-            eprintln!("ember-editor: {path}: {e}");
-            std::process::exit(1);
-        });
+    let opened = if config.print {
+        open_read_only(&config.scene, &root, config.classes)
+    } else {
+        AssetServer::new(&root)
+            .map_err(|e| crate::EditorError::Io(e.to_string()))
+            .and_then(|assets| Document::open_with(&config.scene, config.classes, assets))
+    };
+    let doc = opened.unwrap_or_else(|e| {
+        eprintln!("ember-editor: {path}: {e}");
+        std::process::exit(1);
+    });
     if config.print {
         print_outline(&doc);
         return;
@@ -262,13 +266,10 @@ pub fn launch(classes: ClassDB) {
                 Some(dir) if print => {
                     ember_scene::register_builtin(&mut classes);
                     ember_ui::register_classes(&mut classes);
-                    let doc = AssetServer::new(&dir)
-                        .map_err(|e| crate::EditorError::Io(e.to_string()))
-                        .and_then(|assets| Document::open_with(&scene, classes, assets))
-                        .unwrap_or_else(|e| {
-                            eprintln!("ember-editor: {}: {e}", scene.display());
-                            std::process::exit(1);
-                        });
+                    let doc = open_read_only(&scene, &dir, classes).unwrap_or_else(|e| {
+                        eprintln!("ember-editor: {}: {e}", scene.display());
+                        std::process::exit(1);
+                    });
                     print_outline(&doc);
                     return;
                 }
@@ -335,6 +336,20 @@ fn open_window(title: &str, tree: ember_scene::NodeTree) {
     .with_viewport_following_window();
     let window = WindowConfig::new(title, WINDOW_W as i32, WINDOW_H as i32).confirm_close(true);
     run_window_with(window, editor);
+}
+
+/// Open `scene` only to read it, its instances and files named from
+/// `root`: what `--print` shows. Nothing is written, not even the uid
+/// of a file seen for the first time (`AssetServer::read_only`).
+pub fn open_read_only(
+    scene: &Path,
+    root: &Path,
+    classes: ClassDB,
+) -> Result<Document, crate::EditorError> {
+    let assets = AssetServer::new(root)
+        .map_err(|e| crate::EditorError::Io(e.to_string()))?
+        .read_only();
+    Document::open_with(scene, classes, assets)
 }
 
 /// The folder named `scenes` that holds `scene` (the nearest one

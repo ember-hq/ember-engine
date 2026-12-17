@@ -273,6 +273,13 @@ has changed. The decisions are ADR-088 to ADR-103.
 
 ### Fixed
 
+- **Commands that only read a game write nothing.** Opening a scene with
+  `--print`, `ember-editor check` and the `render` and `play` pictures
+  wrote a new uid into the game's `uid_registry.ron` for each file seen
+  for the first time (a tile set, an instanced scene). They now keep
+  those uids in memory; the editor that opens a scene to edit it still
+  records them. In Rust: `AssetServer::read_only` and
+  `ember_editor::run::open_read_only`.
 - **The editor outlines what a node shows.** A node that gives no bounds
   and no `size` (a HUD drawing its text) was outlined as a small square
   at its `position`. The editor now outlines what it drew in the last
