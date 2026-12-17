@@ -864,8 +864,9 @@ impl PackedScene {
     /// [`Self::instantiate_tracked`]: a node writes the properties its
     /// file wrote (as written, while unchanged), any other it holds at a
     /// value other than its class default, and its unknown properties.
-    /// A node without an origin writes every exported property, as
-    /// [`Self::from_tree`] does. Opening a scene and
+    /// A node without an origin (added since) writes the properties it
+    /// holds at a value other than its class default (ADR-092), unlike
+    /// [`Self::from_tree`], which writes them all. Opening a scene and
     /// resaving it unchanged gives back the same `to_ron` text.
     ///
     /// Instances stay instances (ADR-060): a node whose origin is an
@@ -963,14 +964,21 @@ impl PackedScene {
             .iter()
             .filter(|&&k| k != "visible" && k != "z")
             .filter_map(|&k| Some((k, node.get_property(k)?)));
+        let default = origins.and_then(|_| classes.instantiate_node(class));
+        let is_default = |k: &str, v: &Variant| {
+            default.as_ref().and_then(|d| d.get_property(k)).as_ref() == Some(v)
+        };
         let mut properties: BTreeMap<String, Variant> = match origins.and_then(|o| o.get(&id)) {
-            None => exported.map(|(k, v)| (k.to_string(), v)).collect(),
+            // `from_tree` writes every exported property (ADR-037).
+            None if origins.is_none() => exported.map(|(k, v)| (k.to_string(), v)).collect(),
+            // Added since the scene was opened: only what differs from a
+            // fresh node of its class, as a node from the file (ADR-092).
+            None => exported
+                .filter(|(k, v)| !is_default(k, v))
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
             Some(o) => {
                 let origin = Some(o);
-                let default = classes.instantiate_node(class);
-                let is_default = |k: &str, v: &Variant| {
-                    default.as_ref().and_then(|d| d.get_property(k)).as_ref() == Some(v)
-                };
                 let mut props = BTreeMap::new();
                 for (k, v) in exported {
                     let as_written = origin.and_then(|o| {

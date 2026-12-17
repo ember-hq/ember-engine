@@ -55,6 +55,10 @@ The first rounds of v0.4. Nothing a v0.3 game uses has changed.
 - **A press is never lost between two fixed steps**, or seen twice:
   `physics_process` reads the input collected since its last step.
 - **Large tile maps draw only what is on the screen.**
+- **The editor saves a node it added with only what differs from its
+  class** (ADR-092), as it already did for nodes opened from the file. Such
+  nodes no longer write every default, so scenes stay small, and they follow
+  a default that changes later.
 
 ### Fixed
 

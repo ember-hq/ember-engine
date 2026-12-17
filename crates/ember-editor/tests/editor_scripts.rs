@@ -552,3 +552,45 @@ fn print_shows_scripts_their_values_groups_and_connections() {
         "{text}"
     );
 }
+
+#[test]
+fn an_added_node_writes_only_what_differs_from_its_class() {
+    // ADR-092: a node added since the scene was opened is written as a
+    // node from the file is, so a later change to a default reaches it.
+    let dir = game();
+    let mut ws = workspace(&dir);
+    script(
+        &mut ws,
+        r#"
+        editor.open("scenes/main.escene")
+        editor.add("Sprite", { name = "Bone", texture = "art/lamp.png",
+          position = vec2(4, 5), centered = true })
+        editor.add("Button", { name = "Knock" })
+        editor.save()
+        "#,
+    )
+    .unwrap();
+    let text = std::fs::read_to_string(dir.join("scenes/main.escene")).unwrap();
+    let entry = |name: &str| {
+        let start = text.find(&format!("name: \"{name}\"")).unwrap();
+        let end = text[start..].find("\n        ),").unwrap();
+        text[start..start + end].to_string()
+    };
+    let bone = entry("Bone");
+    let keys: Vec<&str> = bone
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix('"')?.split('"').next())
+        .collect();
+    // `centered` was set to its default, so it is not written either.
+    assert_eq!(keys, ["position", "texture"], "{bone}");
+    // A button keeps its class's z without writing one.
+    assert!(!entry("Knock").contains("z:"), "{}", entry("Knock"));
+    let doc = open(&dir, "scenes/main.escene");
+    let bone = doc.find("Bone").unwrap();
+    let props: std::collections::HashMap<_, _> =
+        doc.properties(bone).unwrap().into_iter().collect();
+    assert_eq!(props["position"], Variant::Vec2(glam::Vec2::new(4.0, 5.0)));
+    assert_eq!(props["centered"], Variant::Bool(true));
+    let knock = doc.find("Knock").unwrap();
+    assert_eq!(doc.tree().get(knock).unwrap().z(), 100.0);
+}
