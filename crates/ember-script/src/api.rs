@@ -16,6 +16,7 @@
 //! | `tree.change_scene(scene)` / `tree.quit()` | at the end of the frame |
 //! | `tree.set_paused(b)` / `tree.is_paused()` | only `"always"` nodes process while paused (`self:set_process_mode`) |
 //! | `tree.set_time_scale(s)` / `tree.time_scale()` | every `dt` times `s` (slow motion, 0 freezes) |
+//! | `tree.set_shadows(on)` / `tree.shadows()` | every light's shadows off or on (v0.4 L3) |
 //! | `audio.play(clip, volume?, pitch?)` | play a sound once |
 //! | `audio.set_master_volume(v)` / `audio.master_volume()` | every sound, 0..1 |
 //! | `physics.ray(from, to, mask?)` | the first body on a line, where and on which side |
@@ -439,6 +440,16 @@ fn tree(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
     t.raw_set(
         "time_scale",
         lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.tree().time_scale()))?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "set_shadows",
+        lua.create_function(move |_, on: bool| s.with_ctx(|ctx, _| ctx.tree().set_shadows(on)))?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "shadows",
+        lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.tree().shadows()))?,
     )?;
     let s = shared.clone();
     t.raw_set(

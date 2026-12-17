@@ -21,9 +21,9 @@ use std::collections::HashMap;
 use ember_core::math::Rect;
 use ember_core::{Color, Image};
 use ember_servers::{
-    BlendMode, Camera2d, Circle, ClipStack, FontId, Light, Material, Picture, RenderFeature,
-    RenderingServer, ServerError, ShaderCode, ShaderId, ShaderTarget, SpriteFx, TextMetrics,
-    TextureFilter, TextureId, TransformStack, shader,
+    BlendMode, Camera2d, Circle, ClipStack, FontId, Light, Material, Outlines, Picture,
+    RenderFeature, RenderingServer, ServerError, ShaderCode, ShaderId, ShaderTarget, SpriteFx,
+    TextMetrics, TextureFilter, TextureId, TransformStack, shader,
 };
 use glam::{Affine2, Vec2};
 use macroquad::prelude::*;
@@ -134,6 +134,7 @@ impl MacroquadRenderer {
                 RenderFeature::BlendModes,
                 RenderFeature::Pictures,
                 RenderFeature::Lights,
+                RenderFeature::Shadows,
             ],
             clip: ClipStack::new(),
             circle_buffers: Default::default(),
@@ -275,6 +276,16 @@ impl MacroquadRenderer {
         if self.model_pushed {
             Self::model_matrix(None);
             self.model_pushed = false;
+        }
+    }
+
+    /// Draw with the light map's `kind` from now on, unless it is in use.
+    fn use_kind(&mut self, kind: Kind, in_use: &mut Option<Kind>) {
+        if *in_use != Some(kind)
+            && let Some(m) = self.looks.material(kind)
+        {
+            gl_use_material(&m);
+            *in_use = Some(kind);
         }
     }
 
@@ -809,7 +820,7 @@ impl RenderingServer for MacroquadRenderer {
         self.looks.use_blend(self.blend);
     }
 
-    fn draw_lights(&mut self, ambient: Color, lights: &[Light]) {
+    fn draw_lights(&mut self, ambient: Color, lights: &[Light], shadows: &[Outlines]) {
         self.draws += 1;
         let (Some(add), Some(multiply)) = (
             self.looks.material(Kind::Add),
@@ -833,15 +844,37 @@ impl RenderingServer for MacroquadRenderer {
         set_camera(&looks::over(&map, w, h));
         // SAFETY: as in `apply_scissor`.
         unsafe { get_internal_gl() }.quad_gl.scissor(None);
+        // Alpha 1 everywhere: no shadow yet (ADR-101).
         clear_background(color_to_mq(Color::rgba(
             ambient.r, ambient.g, ambient.b, 1.0,
         )));
-        gl_use_material(&add);
         let glow = self.looks.glow();
         let surface = Rect::new(0.0, 0.0, w, h);
-        for light in lights {
+        let mut in_use = None;
+        for (i, light) in lights.iter().enumerate() {
             if !surface.intersects(&self.camera.rect_to_screen(light.bounds())) {
                 continue;
+            }
+            // What stops it, through the camera: convex pieces, alpha 0 in
+            // the map while it is drawn, then 1 again.
+            let pieces = match shadows.get(i) {
+                Some(casters) if light.shadows && !casters.is_empty() => {
+                    looks::shadow_pieces(&casters.shadows(light.center, light.radius), |p| {
+                        self.camera.world_to_screen(p)
+                    })
+                }
+                _ => Vec::new(),
+            };
+            let shaded = !pieces.is_empty()
+                && self.looks.material(Kind::ShadowMask).is_some()
+                && self.looks.material(Kind::Through).is_some();
+            if shaded {
+                self.use_kind(Kind::ShadowMask, &mut in_use);
+                looks::draw_pieces(&pieces, 0.0);
+                self.use_kind(Kind::Through, &mut in_use);
+            } else if in_use != Some(Kind::Add) {
+                gl_use_material(&add);
+                in_use = Some(Kind::Add);
             }
             let (center, radius) = (
                 self.camera.world_to_screen(light.center),
@@ -866,6 +899,10 @@ impl RenderingServer for MacroquadRenderer {
                 gl.quad_gl.texture(Some(&glow));
                 gl.quad_gl.draw_mode(DrawMode::Triangles);
                 gl.quad_gl.geometry(&vertices, &indices);
+            }
+            if shaded {
+                self.use_kind(Kind::ShadowMask, &mut in_use);
+                looks::draw_pieces(&pieces, 1.0);
             }
         }
         self.back_to_surface();

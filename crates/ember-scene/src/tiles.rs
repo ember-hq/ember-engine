@@ -13,8 +13,8 @@ use crate::{DrawContext, Node, NodeContext, NodeName, PropertyHint, SceneError};
 use ember_assets::{Asset, AssetError, AssetLoadContext, AssetServer, Handle, Texture};
 use ember_core::math::{Rect, Transform2D};
 use ember_core::{Color, Object, Variant, VariantValue};
-use ember_servers::{RenderingServer, TextureFilter, TextureId};
-use glam::Vec2;
+use ember_servers::{Light, Outlines, RenderingServer, TextureFilter, TextureId};
+use glam::{Affine2, Vec2};
 use serde::{Deserialize, Serialize};
 use std::any::Any;
 use std::sync::Arc;
@@ -418,6 +418,11 @@ pub struct TileMap {
     /// The layers its colliding tiles sit on (ADR-070); `0`, the
     /// default, gives it no collision.
     pub collision_layer: u32,
+    /// Whether its colliding tiles stop the light of a `Light2D` whose
+    /// `shadows` are on (v0.4 L3, ADR-101): on by default, so walls cast
+    /// shadows once a light asks. A map without a `collision_layer` has
+    /// no colliding tiles, and casts none.
+    pub casts_shadow: bool,
     /// Asset path of the tile set, saved with the scene; the loaded set
     /// is given with [`Self::set_tile_set`].
     pub tile_set_path: String,
@@ -444,6 +449,7 @@ impl Default for TileMap {
             visible: true,
             modulate: Color::WHITE,
             collision_layer: 0,
+            casts_shadow: true,
             tile_set_path: String::new(),
             material: String::new(),
             material_params: MaterialParams::default(),
@@ -639,16 +645,26 @@ impl TileMap {
         &self,
         render: &dyn ember_servers::RenderingServer,
     ) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
-        let all = (0..self.width, 0..self.height);
         let to_screen = render.camera().to_affine() * render.transform();
+        match render.visible_area() {
+            Some(area) => self.cells_in(to_screen, area),
+            None => (0..self.width, 0..self.height),
+        }
+    }
+
+    /// The columns and rows whose cells may reach into `area`, where
+    /// `to` maps the map's own space to `area`'s.
+    fn cells_in(
+        &self,
+        to: Affine2,
+        area: Rect,
+    ) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
+        let all = (0..self.width, 0..self.height);
         let size = self.cell_size;
-        let Some(area) = render.visible_area() else {
-            return all;
-        };
-        if to_screen.matrix2.determinant().abs() < 1e-9 || size.x <= 0.0 || size.y <= 0.0 {
+        if to.matrix2.determinant().abs() < 1e-9 || size.x <= 0.0 || size.y <= 0.0 {
             return all;
         }
-        let back = to_screen.inverse();
+        let back = to.inverse();
         let (mut lo, mut hi) = (Vec2::INFINITY, Vec2::NEG_INFINITY);
         for (x, y) in [(0.0, 0.0), (area.w, 0.0), (0.0, area.h), (area.w, area.h)] {
             let p = back.transform_point2(Vec2::new(area.x + x, area.y + y)) / size;
@@ -832,6 +848,7 @@ const PROPERTIES: &[&str] = &[
     "rows",
     "modulate",
     "collision_layer",
+    "casts_shadow",
     "material",
     "material_params",
     "visible",
@@ -861,6 +878,7 @@ impl NodeName for TileMap {
             "rows" => Variant::Array(self.rows().into_iter().map(Variant::String).collect()),
             "modulate" => Variant::Color(self.modulate),
             "collision_layer" => self.collision_layer.to_variant(),
+            "casts_shadow" => Variant::Bool(self.casts_shadow),
             "material" => Variant::String(self.material.clone()),
             "material_params" => self.material_params.to_variant(),
             "visible" => Variant::Bool(self.visible),
@@ -893,6 +911,7 @@ impl NodeName for TileMap {
                 Some(layer) => self.collision_layer = layer,
                 None => return false,
             },
+            ("casts_shadow", Variant::Bool(b)) => self.casts_shadow = *b,
             ("visible", Variant::Bool(b)) => self.visible = *b,
             ("material", Variant::String(s)) => self.material = s.clone(),
             ("material_params", v) => match MaterialParams::from_variant(v) {
@@ -935,6 +954,85 @@ impl Node for TileMap {
 
     fn process(&mut self, _dt: f32, ctx: &mut NodeContext) {
         self.material_slot.sync(ctx, &self.name, &self.material);
+    }
+
+    fn casts_shadow(&self) -> bool {
+        self.casts_shadow && self.collision_layer != 0 && self.tile_set.is_some()
+    }
+
+    /// The faces of its colliding cells that may reach into the light:
+    /// each edge between a colliding cell and one that is not, merged
+    /// along a row or a column, so a wall is lit evenly on its face and
+    /// light that comes in goes on through it (ADR-101). A cell the light
+    /// stands in counts as open: a lamp set in a wall shines out of it.
+    fn occluders(&self, space: Affine2, light: &Light, out: &mut Outlines) {
+        let Some(set) = self.tile_set() else { return };
+        if self.cell_size.x <= 0.0 || self.cell_size.y <= 0.0 {
+            return;
+        }
+        let det = space.matrix2.determinant();
+        if !det.is_finite() || det.abs() < 1e-9 {
+            return;
+        }
+        let lamp = space
+            .inverse()
+            .transform_point2(light.center)
+            .div_euclid(self.cell_size);
+        let solid = |col: i64, row: i64| {
+            if col < 0 || row < 0 || (col as f32, row as f32) == (lamp.x, lamp.y) {
+                return false;
+            }
+            self.cell(col as usize, row as usize)
+                .and_then(|c| set.tile(c))
+                .is_some_and(|t| t.collides)
+        };
+        // Solid on the right of a to b, as `Outlines::push_edge` wants;
+        // a mirrored map turns it the other way.
+        let mut edge = |a: Vec2, b: Vec2| {
+            let (a, b) = (
+                space.transform_point2(a * self.cell_size),
+                space.transform_point2(b * self.cell_size),
+            );
+            if det > 0.0 {
+                out.push_edge(a, b)
+            } else {
+                out.push_edge(b, a)
+            }
+        };
+        let (cols, rows) = self.cells_in(space, light.bounds());
+        if cols.is_empty() || rows.is_empty() {
+            return;
+        }
+        let (c0, c1) = (cols.start as i64, cols.end as i64);
+        let (r0, r1) = (rows.start as i64, rows.end as i64);
+        // Horizontal faces, on the line between row `r - 1` and row `r`.
+        face_runs(
+            r0..=r1,
+            c0..c1,
+            |r, c| (solid(c, r - 1), solid(c, r)),
+            |r, from, to, above| {
+                let (a, b) = (
+                    Vec2::new(from as f32, r as f32),
+                    Vec2::new(to as f32, r as f32),
+                );
+                // Solid above: the face looks down, and runs back.
+                if above { edge(b, a) } else { edge(a, b) }
+            },
+        );
+        // Vertical faces, on the line between column `c - 1` and `c`.
+        face_runs(
+            c0..=c1,
+            r0..r1,
+            |c, r| (solid(c - 1, r), solid(c, r)),
+            |c, from, to, left| {
+                let (a, b) = (
+                    Vec2::new(c as f32, from as f32),
+                    Vec2::new(c as f32, to as f32),
+                );
+                // Solid on the left: the face looks right, and runs down.
+                if left { edge(a, b) } else { edge(b, a) }
+            },
+        );
     }
 
     fn local_bounds(&self) -> Option<Rect> {
@@ -991,6 +1089,37 @@ impl Node for TileMap {
                         .draw_sprite(tex, dst, Some(set.region(c, r)), color)
                 }
                 _ => ctx.render().draw_rect(dst, color),
+            }
+        }
+    }
+}
+
+/// The faces on each of `lines`, merged into runs along it: where one
+/// side of the line is solid and the other is not (`sides(line, i)`),
+/// and the same side all along. `emit(line, from, to, first)` gets each
+/// run, `first` when the solid side is the line's lower-numbered one.
+fn face_runs(
+    lines: std::ops::RangeInclusive<i64>,
+    along: std::ops::Range<i64>,
+    sides: impl Fn(i64, i64) -> (bool, bool),
+    mut emit: impl FnMut(i64, i64, i64, bool),
+) {
+    for line in lines {
+        let mut run: Option<(i64, bool)> = None;
+        for i in along.start..=along.end {
+            let side = match (i < along.end).then(|| sides(line, i)) {
+                Some((true, false)) => Some(true),
+                Some((false, true)) => Some(false),
+                _ => None,
+            };
+            if let Some((from, first)) = run
+                && side != Some(first)
+            {
+                emit(line, from, i, first);
+                run = None;
+            }
+            if run.is_none() {
+                run = side.map(|first| (i, first));
             }
         }
     }

@@ -289,6 +289,18 @@ pub const ENTRIES: &[Entry] = &[
         "The size of the screen in screen units, the ones of `input.pointer()` and of a `CanvasLayer`: what a HUD needs to stay at the bottom of a taller window.",
     ),
     table(
+        "tree",
+        "set_shadows",
+        "tree.set_shadows(on)",
+        "Turns every light's shadows off (`false`) or back on, through scene changes: for a game's settings or a slow machine. A `Light2D` casts them only if its own `shadows` are on.",
+    ),
+    table(
+        "tree",
+        "shadows",
+        "tree.shadows() → bool",
+        "Whether lights may cast shadows (`true` unless turned off).",
+    ),
+    table(
         "audio",
         "play",
         "audio.play(clip, volume?, pitch?)",

@@ -129,7 +129,10 @@ fn lights_shine_where_they_stand_and_only_on_their_own_canvas() {
         .position(|c| matches!(c, RecordedCall::DrawRect { .. }))
         .unwrap();
     assert!(floor < lit, "what is below its z is darkened");
-    let RecordedCall::DrawLights { ambient, lights } = &calls[lit] else {
+    let RecordedCall::DrawLights {
+        ambient, lights, ..
+    } = &calls[lit]
+    else {
         unreachable!()
     };
     assert_eq!((*ambient, lights.len()), (Color::BLACK, 1));

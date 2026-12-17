@@ -4,7 +4,7 @@
 //! The materials and pictures are made the first time they are used: a
 //! game that never asks for one pays nothing.
 
-use ember_servers::{BlendMode, Light};
+use ember_servers::{BlendMode, Light, Outlines};
 use macroquad::miniquad::{
     BlendFactor, BlendState, BlendValue, Equation, PipelineParams, UniformDesc, UniformType,
 };
@@ -40,6 +40,17 @@ uniform sampler2D Texture;
 void main() {
     lowp vec4 c = color * texture2D(Texture, uv);
     gl_FragColor = vec4(mix(vec3(1.0), c.rgb, c.a), 1.0);
+}";
+
+/// A light where shadows may fall (ADR-101): its colour, already times
+/// its strength, is added by the alpha the shadows left in the map.
+const THROUGH: &str = "#version 100
+varying highp vec2 uv;
+varying lowp vec4 color;
+uniform sampler2D Texture;
+void main() {
+    lowp vec4 c = color * texture2D(Texture, uv);
+    gl_FragColor = vec4(c.rgb * c.a, 1.0);
 }";
 
 /// A picture covers what is under it, whatever its alpha came to.
@@ -88,11 +99,16 @@ pub enum Kind {
     /// The plain blend on a layer (L2): its alpha adds up as "over"
     /// does, so the layer holds the node's real coverage.
     LayerAlpha,
+    /// Writes only alpha, as given: shadows (0) in the light map, and
+    /// the light again (1) once drawn (ADR-101).
+    ShadowMask,
+    /// Adds a light by the map's alpha, which it leaves as it is.
+    Through,
 }
 
 #[derive(Default)]
 pub struct Looks {
-    materials: [Option<Option<Material>>; 5],
+    materials: [Option<Option<Material>>; 7],
     glow: Option<Texture2D>,
     /// True while drawing on a layer.
     pub layered: bool,
@@ -155,7 +171,8 @@ fn glow_pixels() -> Vec<u8> {
 
 fn load(kind: Kind) -> Result<Material, macroquad::Error> {
     let fragment = match kind {
-        Kind::Add | Kind::LayerAlpha => PLAIN,
+        Kind::Add | Kind::LayerAlpha | Kind::ShadowMask => PLAIN,
+        Kind::Through => THROUGH,
         Kind::Multiply => MULTIPLY,
         Kind::Opaque => OPAQUE,
         Kind::SpriteFx => SPRITE_FX,
@@ -174,7 +191,12 @@ fn load(kind: Kind) -> Result<Material, macroquad::Error> {
             source,
             BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
         )),
-        Kind::Opaque => None,
+        Kind::Through => Some(BlendState::new(
+            Equation::Add,
+            BlendFactor::Value(BlendValue::DestinationAlpha),
+            BlendFactor::One,
+        )),
+        Kind::Opaque | Kind::ShadowMask => None,
     };
     // Over a layer, alpha adds up as "over" does; on the opaque screen
     // it stays 1 either way.
@@ -193,6 +215,14 @@ fn load(kind: Kind) -> Result<Material, macroquad::Error> {
     } else {
         Vec::new()
     };
+    // The light map's alpha holds the shadows of the light being drawn:
+    // only the mask writes it. A clear keeps this mask until another
+    // pipeline is used; the map is drawn on the screen right after.
+    let color_write = match kind {
+        Kind::ShadowMask => (false, false, false, true),
+        Kind::Through => (true, true, true, false),
+        _ => (true, true, true, true),
+    };
     load_material(
         ShaderSource::Glsl {
             vertex: VERTEX,
@@ -202,6 +232,7 @@ fn load(kind: Kind) -> Result<Material, macroquad::Error> {
             pipeline_params: PipelineParams {
                 color_blend: color,
                 alpha_blend: alpha,
+                color_write,
                 ..Default::default()
             },
             uniforms,
@@ -279,6 +310,44 @@ pub fn light_mesh(light: &Light, center: Vec2, radius: f32) -> (Vec<(Vec2, Vec2,
     }
     let indices = (1..fan.len() as u16).flat_map(|i| [0, i, i + 1]).collect();
     (points, indices)
+}
+
+/// Shadow pieces as triangles in pixels, `place` mapping the world to
+/// them: one fan per piece, each small enough for one draw call.
+pub fn shadow_pieces(
+    pieces: &Outlines,
+    place: impl Fn(Vec2) -> Vec2,
+) -> Vec<(Vec<Vec2>, Vec<u16>)> {
+    pieces
+        .iter()
+        .map(|piece| {
+            let points = piece.iter().map(|p| place(*p)).collect();
+            let indices = (1..piece.len() as u16 - 1)
+                .flat_map(|i| [0, i, i + 1])
+                .collect();
+            (points, indices)
+        })
+        .collect()
+}
+
+/// Draw shadow pieces with `alpha`, on the white texture: the mask
+/// pipeline writes only that.
+pub fn draw_pieces(pieces: &[(Vec<Vec2>, Vec<u16>)], alpha: f32) {
+    // SAFETY: as in the renderer's `apply_scissor`.
+    let gl = unsafe { get_internal_gl() };
+    gl.quad_gl.texture(None);
+    gl.quad_gl.draw_mode(DrawMode::Triangles);
+    let color = macroquad::color::Color::new(0.0, 0.0, 0.0, alpha);
+    let mut vertices = Vec::new();
+    for (points, indices) in pieces {
+        vertices.clear();
+        vertices.extend(
+            points
+                .iter()
+                .map(|p| Vertex::new(p.x, p.y, 0.0, 0.0, 0.0, color)),
+        );
+        gl.quad_gl.geometry(&vertices, indices);
+    }
 }
 
 #[cfg(test)]

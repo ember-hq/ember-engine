@@ -72,6 +72,8 @@ The scene tree: finding, spawning, scenes, pause.
 | `tree.set_time_scale(scale)` | Multiplies every `dt` and the clock: 0.5 is slow motion. Negative is 0. |
 | `tree.time_scale() → number` | The time scale (1 by default). |
 | `tree.view_size() → vector` | The size of the screen in screen units, the ones of `input.pointer()` and of a `CanvasLayer`: what a HUD needs to stay at the bottom of a taller window. |
+| `tree.set_shadows(on)` | Turns every light's shadows off (`false`) or back on, through scene changes: for a game's settings or a slow machine. A `Light2D` casts them only if its own `shadows` are on. |
+| `tree.shadows() → bool` | Whether lights may cast shadows (`true` unless turned off). |
 
 ## `audio`
 
@@ -389,6 +391,7 @@ What `h.name` reads and writes on each built-in class, with its kind and default
 | `size` | vector | `vec2(32, 32)` |
 | `radius` | number | `16` |
 | `disabled` | bool | `false` |
+| `casts_shadow` | bool | `false` |
 
 ### Darkness2D
 
@@ -482,6 +485,7 @@ What `h.name` reads and writes on each built-in class, with its kind and default
 | `radius` | number | `64` |
 | `spread` | number | `360` |
 | `softness` | number | `0.3` |
+| `shadows` | bool | `false` |
 | `visible` | bool | `true` |
 
 ### MusicPlayer
@@ -627,6 +631,7 @@ What `h.name` reads and writes on each built-in class, with its kind and default
 | `blend` | string | `"Alpha"` |
 | `material` | string | `""` |
 | `material_params` | table | `{}` |
+| `casts_shadow` | bool | `false` |
 | `visible` | bool | `true` |
 | `z` | number | `0` |
 
@@ -714,6 +719,7 @@ What `h.name` reads and writes on each built-in class, with its kind and default
 | `rows` | array | `{}` |
 | `modulate` | color | `{ r = 1, g = 1, b = 1, a = 1 }` |
 | `collision_layer` | integer | `0` |
+| `casts_shadow` | bool | `true` |
 | `material` | string | `""` |
 | `material_params` | table | `{}` |
 | `visible` | bool | `true` |

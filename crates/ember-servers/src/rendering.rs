@@ -19,8 +19,8 @@
 //!   as they fall.
 
 use crate::{
-    BlendMode, Camera2d, Circle, FontId, Light, Material, Picture, RenderFeature, ServerError,
-    ShaderCode, ShaderId, SpriteFx, TextMetrics, TextureFilter, TextureId,
+    BlendMode, Camera2d, Circle, FontId, Light, Material, Outlines, Picture, RenderFeature,
+    ServerError, ShaderCode, ShaderId, SpriteFx, TextMetrics, TextureFilter, TextureId,
 };
 use ember_core::math::Rect;
 use ember_core::{Color, Image};
@@ -220,8 +220,11 @@ pub trait RenderingServer {
 
     /// Darken everything drawn so far to `ambient`, except where `lights`
     /// shine (world space, through the camera). What is drawn after stays
-    /// as bright as it is. The default does nothing.
-    fn draw_lights(&mut self, _ambient: Color, _lights: &[Light]) {}
+    /// as bright as it is. `shadows[i]`, when there is one, is what stops
+    /// light `i` if its `shadows` is on (ADR-101); a backend without
+    /// [`RenderFeature::Shadows`] lets it through. The default does
+    /// nothing.
+    fn draw_lights(&mut self, _ambient: Color, _lights: &[Light], _shadows: &[Outlines]) {}
 
     // --- Shaders (v0.4 L2, ADR-097) ---
 
