@@ -445,6 +445,40 @@ end
 }
 
 #[test]
+fn input_reads_the_sticks_triggers_and_pads() {
+    let s = r#"
+export = { lx = 0.5, ry = 0.5, rt = 0.5, pads = "", bad = "" }
+function process(self, dt)
+  self.lx = input.stick("left").x
+  self.ry = input.stick("right").y
+  self.rt = input.trigger("right")
+  self.pads = table.concat(input.gamepads(), ",")
+  local ok, err = pcall(input.stick, "middle")
+  self.bad = tostring(err)
+end
+"#;
+    let (tree, ids) = tree_of(&[("S", Some("scripts/s.luau"))]);
+    let mut g = Game::new(tree, &[("scripts/s.luau", s)]);
+    g.input.gamepad_left_stick = glam::Vec2::new(-0.5, 0.0);
+    g.input.gamepad_right_stick = glam::Vec2::new(0.0, 0.25);
+    g.input.gamepad_right_trigger = 0.75;
+    g.input.gamepads = vec!["Xbox Wireless Controller".into(), "DualSense".into()];
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(g.field(ids[0], "lx"), Some(Variant::Float(-0.5)));
+    assert_eq!(g.field(ids[0], "ry"), Some(Variant::Float(0.25)));
+    assert_eq!(g.field(ids[0], "rt"), Some(Variant::Float(0.75)));
+    assert_eq!(
+        g.field(ids[0], "pads"),
+        Some(Variant::String("Xbox Wireless Controller,DualSense".into()))
+    );
+    let Some(Variant::String(bad)) = g.field(ids[0], "bad") else {
+        panic!("no error")
+    };
+    assert!(bad.contains("is not a side"), "{bad}");
+}
+
+#[test]
 fn the_files_table_saves_after_the_frame_and_reads_what_came_in() {
     let s = r#"
 export = { picker = true, went = "", failed = "", names = "", text = "" }

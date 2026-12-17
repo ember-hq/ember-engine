@@ -81,8 +81,8 @@ const KEYS: &[(KeyCode, Key)] = &[
     (KeyCode::RightSuper, Key::RightSuper),
 ];
 
-/// Build this frame's `Input`. macroquad has no gamepad support, so the
-/// gamepad lists stay empty.
+/// Build this frame's `Input` from macroquad. macroquad has no gamepad
+/// support: the runner adds the pads (`gamepad.rs`, ADR-095).
 pub fn poll_input() -> Input {
     let (mx, my) = mouse_position();
     let (wx, wy) = mouse_wheel();

@@ -166,6 +166,9 @@ pub fn action_line(a: &Action) -> String {
             list(a.gamepad.iter().map(ron).collect())
         ));
     }
+    if !a.axes.is_empty() {
+        parts.push(format!("axes: {}", list(a.axes.iter().map(ron).collect())));
+    }
     if !a.mouse.is_empty() {
         parts.push(format!(
             "mouse: {}",
@@ -194,6 +197,11 @@ pub fn binding_text(a: &Action) -> String {
                 .iter()
                 .map(|g| format!("pad {}", ron(g)))
                 .collect(),
+        ));
+    }
+    if !a.axes.is_empty() {
+        groups.push(join(
+            a.axes.iter().map(|g| format!("pad {}", ron(g))).collect(),
         ));
     }
     if !a.mouse.is_empty() {
@@ -432,5 +440,26 @@ mod tests {
             "// Inputs.\n(\n    actions: [\n        // Jumping.\n        (name: \"jump\", keys: [Space], gamepad: [South]),\n        (name: \"dash\", keys: [X]),\n        // Dev only.\n    ],\n)\n"
         );
         assert_eq!(binding_text(&map.actions[0]), "Space · pad South");
+    }
+
+    #[test]
+    fn a_stick_binding_is_written_on_its_line_and_read_back() {
+        let mut map = ActionMap::from_ron(ACTIONS).unwrap();
+        map.actions[0]
+            .axes
+            .push(ember_input::GamepadAxis::LeftStickLeft);
+        let text = write_actions(ACTIONS, &map);
+        assert!(
+            text.contains(
+                "(name: \"left\", keys: [Left, A], gamepad: [DPadLeft], axes: [LeftStickLeft]),"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("        // Jumping.\n"));
+        assert_eq!(ActionMap::from_ron(&text).unwrap(), map);
+        assert_eq!(
+            binding_text(&map.actions[0]),
+            "Left, A · pad DPadLeft · pad LeftStickLeft"
+        );
     }
 }

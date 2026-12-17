@@ -462,7 +462,7 @@ impl SettingsPanel {
             let text = match listening {
                 Some((at, Listen::Key)) if at == i => "press a key… (Esc stops)".to_string(),
                 Some((at, Listen::Pad)) if at == i => {
-                    "press a gamepad button… (Esc stops)".to_string()
+                    "press a pad button, or push a stick or trigger… (Esc stops)".to_string()
                 }
                 _ => binding_text(a),
             };

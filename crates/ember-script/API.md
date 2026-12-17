@@ -45,12 +45,16 @@ The game's actions (`actions.ron`) and the pointer.
 | `input.pressed(action) → bool` | The action went down this frame. |
 | `input.down(action) → bool` | The action is held. |
 | `input.released(action) → bool` | The action went up this frame. |
-| `input.axis(negative, positive) → number` | -1 to 1 from two actions. |
+| `input.axis(negative, positive) → number` | -1 to 1 from two actions: anything in between from a stick. |
 | `input.vector(left, right, up, down) → vector` | A direction of length at most 1 from four actions. |
 | `input.pointer() → vector` | The mouse or first touch, in screen units. |
 | `input.pointer_world() → vector` | The pointer in world units, through the camera. |
 | `input.touches() → {{ id, position, phase }}` | Every finger on the screen, oldest first. `phase` is `started`, `moved`, `held`, `ended` or `cancelled`. Empty for a mouse. |
 | `input.pasted() → string?` | The text the player pasted this frame (Cmd or Ctrl+V, or the browser's paste), or `nil`. A focused text field takes it on its own. |
+| `input.strength(action) → number` | How strongly an action is held, 0 to 1: 1 from a key or a button, how far a bound stick is pushed past the map's dead zone. |
+| `input.stick(side) → vector` | The `"left"` or `"right"` stick, each part -1 to 1, `y` down like the screen, with no dead zone. With several pads, the one pushed furthest. |
+| `input.trigger(side) → number` | How far the `"left"` or `"right"` trigger is pulled, 0 to 1. |
+| `input.gamepads() → {string}` | The names of the pads plugged in, oldest first; empty without one. Every pad drives the same actions. In a browser a pad shows once one of its buttons is pressed. |
 
 ## `tree`
 

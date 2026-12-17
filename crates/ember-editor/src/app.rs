@@ -2194,7 +2194,18 @@ impl EditorApp {
                         }
                     }
                     Listen::Pad => {
-                        if let Some(&b) = input.gamepad_pressed.first() {
+                        // A stick or a trigger pushed past halfway binds
+                        // its axis (analog); else the next button.
+                        let pushed = ember_input::GamepadAxis::ALL
+                            .into_iter()
+                            .find(|a| input.gamepad_axis(*a) > 0.5);
+                        if let Some(a) = pushed {
+                            if !action.axes.contains(&a) {
+                                action.axes.push(a);
+                            }
+                            d.listening = None;
+                            d.note = format!("{} on pad {a:?}", action.name);
+                        } else if let Some(&b) = input.gamepad_pressed.first() {
                             if !action.gamepad.contains(&b) {
                                 action.gamepad.push(b);
                             }
@@ -2307,6 +2318,7 @@ impl EditorApp {
                 {
                     a.keys.clear();
                     a.gamepad.clear();
+                    a.axes.clear();
                     a.mouse.clear();
                     a.swipe.clear();
                 }

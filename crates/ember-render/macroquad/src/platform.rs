@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 /// The plugin's version: `web/ember_platform.js` declares the same number
 /// (checked by a test).
-pub const PLUGIN_VERSION: u32 = 2;
+pub const PLUGIN_VERSION: u32 = 3;
 
 /// The JS plugin's source, for builds that write the web files themselves.
 pub const PLUGIN_JS: &str = include_str!("../web/ember_platform.js");
@@ -349,7 +349,9 @@ mod sys {
             let name = String::from_utf8_lossy(&bytes[..cut]).into_owned();
             match as_text(&name, bytes[cut + 1..].to_vec()) {
                 Ok(file) => out.push(file),
-                Err(e) => macroquad::logging::warn!("⚠️  {}", e),
+                Err(e) => {
+                    macroquad::logging::warn!("⚠️  {}", e);
+                }
             }
         }
     }
@@ -380,6 +382,8 @@ mod tests {
             "ember_platform_pick",
             "ember_platform_file_len",
             "ember_platform_take_file",
+            "ember_platform_pads",
+            "ember_platform_pad_names",
         ] {
             assert!(
                 PLUGIN_JS.contains(&format!("importObject.env.{name} = {name};")),

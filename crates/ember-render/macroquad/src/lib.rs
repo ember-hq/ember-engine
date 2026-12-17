@@ -18,6 +18,7 @@
 
 mod batch;
 mod convert;
+pub mod gamepad;
 mod input;
 mod looks;
 pub mod platform;

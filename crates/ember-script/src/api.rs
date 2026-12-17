@@ -194,7 +194,61 @@ fn input(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
         "pasted",
         lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.input().pasted.clone()))?,
     )?;
+    let s = shared.clone();
+    t.raw_set(
+        "strength",
+        lua.create_function(move |_, a: String| {
+            s.with_ctx(|ctx, _| ctx.input().action_strength(&a))
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "stick",
+        lua.create_function(move |lua, side: String| {
+            let right = side_of(lua, "stick", &side)?;
+            s.with_ctx(|ctx, _| {
+                let i = ctx.input();
+                vector(if right {
+                    i.gamepad_right_stick
+                } else {
+                    i.gamepad_left_stick
+                })
+            })
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "trigger",
+        lua.create_function(move |lua, side: String| {
+            let right = side_of(lua, "trigger", &side)?;
+            s.with_ctx(|ctx, _| {
+                let i = ctx.input();
+                if right {
+                    i.gamepad_right_trigger
+                } else {
+                    i.gamepad_left_trigger
+                }
+            })
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "gamepads",
+        lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.input().gamepads.clone()))?,
+    )?;
     Ok(t)
+}
+
+/// `"right"` is `true`, `"left"` is `false`; anything else is an error.
+fn side_of(lua: &Lua, call: &str, side: &str) -> mlua::Result<bool> {
+    match side {
+        "left" => Ok(false),
+        "right" => Ok(true),
+        _ => Err(crate::node::located(
+            lua,
+            format!("`input.{call}`: {side:?} is not a side (\"left\" or \"right\")"),
+        )),
+    }
 }
 
 /// The game's window (ADR-093).

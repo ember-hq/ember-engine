@@ -1,8 +1,9 @@
 // crates/ember-render/macroquad/web/ember_platform.js
 //
 // Miniquad JS plugin for what a game asks of its page (ADR-093):
-// fullscreen, copying text, taking pasted text, saving a file and taking
-// files in (dropped on the page or picked), without wasm-bindgen.
+// fullscreen, copying text, taking pasted text, saving a file, taking
+// files in (dropped on the page or picked), and reading gamepads
+// (ADR-095), without wasm-bindgen.
 // The shared web build (`scripts/build-web.sh`) copies it next to the
 // game's index.html. Load it AFTER mq_js_bundle.js (it calls
 // `miniquad_add_plugin`) and BEFORE `load("<game>.wasm")`.
@@ -22,6 +23,10 @@
 //   ember_platform_pick(accept)                     the file picker ("" = any file)
 //   ember_platform_file_len()               -> i32  next file's byte length, -1 if none
 //   ember_platform_take_file(out, out_len)  -> i32  its name, a NUL, its text
+//   ember_platform_pads(out, max)           -> i32  pads written, each 28 bytes:
+//                                                   u32 button mask (standard layout),
+//                                                   f32 left x, y, right x, y, triggers
+//   ember_platform_pad_names(out, out_len)  -> i32  their names, one per line
 
 (function () {
     if (typeof miniquad_add_plugin !== 'function') {
@@ -245,6 +250,50 @@
         return bytes.length;
     }
 
+    // Gamepads (ADR-095). A browser shows a pad only once a button on it
+    // has been pressed, so a pad plugged in before appears on its first press.
+    function connectedPads() {
+        if (!navigator.getGamepads) {
+            return [];
+        }
+        return Array.from(navigator.getGamepads()).filter(function (p) {
+            return p && p.connected;
+        });
+    }
+
+    function ember_platform_pads(out_ptr, max) {
+        const pads = connectedPads().slice(0, max);
+        const view = new DataView(wasm_memory.buffer);
+        pads.forEach(function (pad, i) {
+            const at = out_ptr + i * 28;
+            let mask = 0;
+            pad.buttons.slice(0, 16).forEach(function (b, k) {
+                if (b.pressed) {
+                    mask |= 1 << k;
+                }
+            });
+            view.setUint32(at, mask >>> 0, true);
+            const axis = function (k) { return pad.axes[k] || 0; };
+            const pulled = function (k) { return pad.buttons[k] ? pad.buttons[k].value : 0; };
+            [axis(0), axis(1), axis(2), axis(3), pulled(6), pulled(7)].forEach(function (v, k) {
+                view.setFloat32(at + 4 + 4 * k, v, true);
+            });
+        });
+        return pads.length;
+    }
+
+    function ember_platform_pad_names(out_ptr, out_len) {
+        const names = connectedPads().map(function (p) {
+            return p.id.replace(/\n/g, ' ');
+        }).join('\n');
+        let bytes = encoder.encode(names);
+        if (bytes.length > out_len) {
+            bytes = bytes.subarray(0, out_len);
+        }
+        heap().set(bytes, out_ptr);
+        return bytes.length;
+    }
+
     miniquad_add_plugin({
         register_plugin: function (importObject) {
             importObject.env.ember_platform_set_fullscreen = ember_platform_set_fullscreen;
@@ -256,10 +305,12 @@
             importObject.env.ember_platform_pick = ember_platform_pick;
             importObject.env.ember_platform_file_len = ember_platform_file_len;
             importObject.env.ember_platform_take_file = ember_platform_take_file;
+            importObject.env.ember_platform_pads = ember_platform_pads;
+            importObject.env.ember_platform_pad_names = ember_platform_pad_names;
         },
         // Must equal ember_render_macroquad::platform::PLUGIN_VERSION, which
         // the wasm export `ember_platform_crate_version` returns.
-        version: 2,
+        version: 3,
         name: 'ember_platform',
     });
 })();

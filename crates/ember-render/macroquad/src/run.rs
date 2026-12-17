@@ -54,6 +54,7 @@ async fn run_inner<L: MainLoop + InputSink>(
     let mut window = (0.0, 0.0);
     let screenshot = Screenshot::from_env();
     let mut frames = 0u32;
+    let mut pads = crate::gamepad::Gamepads::new();
     loop {
         let size = (screen_width(), screen_height());
         if size != window {
@@ -62,6 +63,7 @@ async fn run_inner<L: MainLoop + InputSink>(
         }
         let dt = get_frame_time();
         let mut input = poll_input();
+        pads.fill(&mut input);
         input.close_requested = confirm_close && is_quit_requested();
         input.fullscreen = platform.fullscreen();
         input.pasted = platform.pasted();

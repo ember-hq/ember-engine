@@ -63,6 +63,16 @@ The first rounds of v0.4. Nothing a v0.3 game uses has changed.
   `files.pick()` opens the browser's picker (there is none on the desktop).
   Files over 4 MB or not text are left out. Rust: `ctx.save_file`,
   `ctx.pick_file`, `Input::files` and `Input::exported`.
+- **Gamepads** (ADR-095). Pads now work, natively (gilrs: macOS,
+  Windows, Linux, Steam Deck) and on the web (the Gamepad API, in
+  `ember_platform.js`), plugged in or out while playing; every pad drives
+  the same actions. Sticks and triggers bind to actions as `axes:
+  [LeftStickLeft, …]`, past the map's `dead_zone` (0.2), and make
+  `input.axis` and `input.vector` analog: a stick half pushed moves at
+  half speed. New buttons `LeftTrigger`, `RightTrigger`, `LeftThumb`,
+  `RightThumb`. Luau: `input.strength`, `input.stick`, `input.trigger`,
+  `input.gamepads`. In Project Settings, "+ Pad" also binds a stick or
+  trigger pushed past halfway. A Linux build needs `libudev-dev`.
 - **The save kit** (ADR-094). `saves.write(slot, data)` seals a save with
   a checksum and the data's version and keeps the ones before it as
   rolling backups; `saves.read(slot)` gives the newest whole one, brought

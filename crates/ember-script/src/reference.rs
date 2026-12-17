@@ -168,7 +168,7 @@ pub const ENTRIES: &[Entry] = &[
         "input",
         "axis",
         "input.axis(negative, positive) → number",
-        "-1 to 1 from two actions.",
+        "-1 to 1 from two actions: anything in between from a stick.",
     ),
     table(
         "input",
@@ -199,6 +199,30 @@ pub const ENTRIES: &[Entry] = &[
         "pasted",
         "input.pasted() → string?",
         "The text the player pasted this frame (Cmd or Ctrl+V, or the browser's paste), or `nil`. A focused text field takes it on its own.",
+    ),
+    table(
+        "input",
+        "strength",
+        "input.strength(action) → number",
+        "How strongly an action is held, 0 to 1: 1 from a key or a button, how far a bound stick is pushed past the map's dead zone.",
+    ),
+    table(
+        "input",
+        "stick",
+        "input.stick(side) → vector",
+        "The `\"left\"` or `\"right\"` stick, each part -1 to 1, `y` down like the screen, with no dead zone. With several pads, the one pushed furthest.",
+    ),
+    table(
+        "input",
+        "trigger",
+        "input.trigger(side) → number",
+        "How far the `\"left\"` or `\"right\"` trigger is pulled, 0 to 1.",
+    ),
+    table(
+        "input",
+        "gamepads",
+        "input.gamepads() → {string}",
+        "The names of the pads plugged in, oldest first; empty without one. Every pad drives the same actions. In a browser a pad shows once one of its buttons is pressed.",
     ),
     table(
         "tree",
