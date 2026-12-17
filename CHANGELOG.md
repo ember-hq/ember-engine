@@ -99,6 +99,23 @@ The first rounds of v0.4. Nothing a v0.3 game uses has changed.
   several tabs. It keeps running while hidden or playing. Only you type
   there: nothing in a project starts a command, and no game or export
   contains it.
+- **Shaders** (ADR-097). `material` on `Sprite`, `AnimatedSprite`,
+  `Shape2D`, `Label2D`, `Particles2D` and `TileMap` draws the node through a
+  shader: one of five built in (`outline`, `flash`, `dissolve`, `water`,
+  `crt`) or a `.eshader` file of the game's. `material_params` holds the
+  values the scene sets; the rest keep the shader's defaults. A new
+  `ScreenEffect` node shades everything drawn before it, the HUD too when
+  it sits on a layer above it: an old TV with `crt`. A shader file is a
+  GLSL ES fragment with `vec4 fragment()`, and each `uniform float speed =
+  2.0;` becomes a field in the inspector. The inspector has a Material
+  section, a picker with the built-ins and "+ New shader"; Luau has
+  `h:material_param(name)` and `h:set_material_param(name, value)`. A shader
+  saved while playing reloads. One that does not compile is an error in
+  Output, with its file and line, and the node draws as it would without
+  it. `ember-editor check` reads shader files and material names. Rust:
+  `RenderingServer::create_shader`, `draw_sprite_material`, `begin_layer`,
+  `end_layer`, `draw_screen_material`, with plain defaults for other
+  renderers.
 - **`Input::ctrl_chars`**: Ctrl+letter as the keyboard layout made it
   (Ctrl+A is `\u{1}` on AZERTY too). The shell sends them.
 

@@ -387,9 +387,11 @@ impl ShaderCode {
 
     /// The lines the engine writes before the code (see [`Self::glsl`]).
     fn prelude(target: ShaderTarget) -> String {
-        let texture = match target {
-            ShaderTarget::Picture => "Texture",
-            ShaderTarget::Screen => "_ScreenTexture",
+        // The screen is opaque: what its alpha holds (edges drawn over
+        // it leave less than 1) is no part of the picture.
+        let (texture, opaque) = match target {
+            ShaderTarget::Picture => ("Texture", ""),
+            ShaderTarget::Screen => ("_ScreenTexture", " c.a = inside.x * inside.y;"),
         };
         format!(
             "#version 100
@@ -414,7 +416,7 @@ vec4 pick(vec2 at) {{
     vec2 lo = min(ember_bounds.xy, ember_bounds.zw);
     vec2 hi = max(ember_bounds.xy, ember_bounds.zw);
     vec2 inside = step(lo, at) * step(at, hi);
-    vec4 c = texture2D({texture}, at) * (inside.x * inside.y);
+    vec4 c = texture2D({texture}, at) * (inside.x * inside.y);{opaque}
     if (ember_info.y > 0.5) {{ c.rgb /= max(c.a, 0.0001); }}
     return c * COLOR;
 }}

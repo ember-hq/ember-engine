@@ -217,9 +217,10 @@ fn compile(code: &ShaderCode, target: ShaderTarget, lay: Lay) -> Result<Material
             ),
             BlendState::new(Equation::Add, BlendFactor::Zero, BlendFactor::One),
         ),
+        // The screen is opaque after a screen effect: its alpha too.
         Lay::Replace => (
             BlendState::new(Equation::Add, BlendFactor::One, BlendFactor::Zero),
-            BlendState::new(Equation::Add, BlendFactor::Zero, BlendFactor::One),
+            BlendState::new(Equation::Add, BlendFactor::One, BlendFactor::Zero),
         ),
     };
     load_material(
