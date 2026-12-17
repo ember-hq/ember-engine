@@ -258,6 +258,19 @@ Only in an **editor script**, run by `ember-editor run <project> <script.luau>` 
 | `editor.undo() -> boolean` | Undoes the last change (one `editor` call is one change); false if there was none. |
 | `editor.redo() -> boolean` | Does again what `undo` undid; false if there was nothing. |
 
+## The console
+
+Run > Console in the editor (the bottom strip's Console tab), or the dev console of `ember-player` (the key left of 1, under Escape). **While playing**, a line runs in the game: its globals (`tree`, `input`, `perf`…), its nodes, and `root`, the scene's root node. **While editing**, it runs on the open scene with the `editor` table, each call one undo step (Cmd+Z undoes it). A line that is an expression shows its value (`tree.find("Player").position` → `vec2(40, 200)`); variables set by one line are kept for the next. Up and Down go through the lines typed before. Same sandbox as a game's scripts: no `os`, `io` or files. These helpers are in the console only, never in a game's scripts:
+
+| Call | |
+|---|---|
+| `scene(path?)` | Playing: changes to the scene at `path` now. Editing: opens it (`scene()` names the open one). |
+| `spawn(what, at?) → node` | Adds a scene (`"enemies/bat.escene"`) or a node class (`"Sprite"`) under the scene's root, at the point `at` if given. Editing, it is one undo step and returns the new node's path. |
+| `pause()` | Playing: pauses the game (only `always` nodes run). |
+| `resume()` | Playing: lets the game run again. |
+| `speed(scale?) → number` | Playing: sets the time scale (`speed(0.25)` is slow motion, `speed(1)` normal) and returns it. |
+| `help()` | Prints these helpers. |
+
 ## Built-in node properties
 
 What `h.name` reads and writes on each built-in class, with its kind and default. UI controls (`Label`, `Button`, `Panel`, …) lay out and take input only under a `UiRoot`, placed by `anchors` and `offset`; put the `UiRoot` under a `CanvasLayer` for a HUD the camera does not move. `nil` leaves a colour or size to the theme.

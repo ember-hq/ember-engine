@@ -750,6 +750,14 @@ pub fn markdown(classes: &ClassDB) -> String {
             let _ = writeln!(out, "| `{signature}` | {doc} |");
         }
     }
+    let _ = write!(
+        out,
+        "\n## The console\n\n{}\n\n| Call | |\n|---|---|\n",
+        crate::console::ABOUT
+    );
+    for (_, signature, doc) in crate::console::HELPERS {
+        let _ = writeln!(out, "| `{signature}` | {doc} |");
+    }
     out.push_str("\n## Built-in node properties\n\nWhat `h.name` reads and writes on each built-in class, with its kind and default. UI controls (`Label`, `Button`, `Panel`, …) lay out and take input only under a `UiRoot`, placed by `anchors` and `offset`; put the `UiRoot` under a `CanvasLayer` for a HUD the camera does not move. `nil` leaves a colour or size to the theme.\n");
     let mut names = classes.names();
     names.sort_unstable();

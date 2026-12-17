@@ -109,6 +109,10 @@ pub(crate) fn register(vm: &ScriptVm, shared: &Rc<Shared>) -> crate::Result<()> 
                 parts.push(tostring.call::<String>(v)?);
             }
             let line = parts.join("\t");
+            if let Some(lines) = s.capture.borrow_mut().as_mut() {
+                lines.push(line);
+                return Ok(());
+            }
             match &*s.print.borrow() {
                 Some(sink) => sink(&line),
                 None => println!("{line}"),

@@ -51,6 +51,8 @@ pub struct SceneLoop<R: RenderingServer, A: AudioServer> {
     scripts: Option<Box<dyn crate::script::ScriptHost>>,
     /// The last scene change that failed, until taken.
     scene_error: Option<SceneError>,
+    /// The dev console over the game (v0.4 D2), when this run has one.
+    dev_console: Option<crate::DevConsole>,
 }
 
 impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
@@ -77,6 +79,7 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
             assets: None,
             scripts: None,
             scene_error: None,
+            dev_console: None,
         }
     }
 
@@ -106,6 +109,50 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
     /// A failed change keeps the current scene.
     pub fn take_scene_error(&mut self) -> Option<SceneError> {
         self.scene_error.take()
+    }
+
+    /// Builder: a dev console over the game (v0.4 D2, ADR-098) when
+    /// `on`: the key under Escape (or F1) opens it, and its lines run in
+    /// the game's scripts ([`run_console`](Self::run_console)).
+    pub fn with_dev_console(mut self, on: bool) -> Self {
+        self.dev_console = on.then(crate::DevConsole::new);
+        self
+    }
+
+    /// The dev console, if this run has one.
+    pub fn dev_console(&self) -> Option<&crate::DevConsole> {
+        self.dev_console.as_ref()
+    }
+
+    /// Draw the dev console over the frame, if it is open.
+    fn draw_dev_console(&mut self) {
+        if let Some(console) = &self.dev_console
+            && console.open
+        {
+            console.draw(&mut self.rendering, self.window);
+        }
+    }
+
+    /// Run a console line in the game (D2, `NodeTree::run_console`),
+    /// between frames. A scene change it asks for is applied now; one
+    /// that fails is the reply's error, and the scene stays.
+    pub fn run_console(&mut self, source: &str) -> crate::ConsoleReply {
+        let mut servers = Servers {
+            rendering: &mut self.rendering,
+            audio: &mut self.audio,
+            physics: &mut self.physics,
+            input: &self.input,
+            assets: self.assets.as_deref(),
+            scripts: self.scripts.as_deref(),
+        };
+        let mut reply = self.tree.run_console(&mut servers, source);
+        self.apply_scene_change();
+        if let Some(e) = self.scene_error.take() {
+            reply
+                .error
+                .get_or_insert(format!("{e}; keeping the current scene"));
+        }
+        reply
     }
 
     /// Apply a change the tree asked for (`NodeTree::apply_scene_change`).
@@ -373,6 +420,7 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for SceneLoop<R, A> {
                 self.tree.draw(&mut DrawContext::new(&mut self.rendering));
                 self.rendering.end_picture();
                 self.rendering.draw_picture(Picture::Canvas, rect);
+                self.draw_dev_console();
                 self.rendering.end_frame();
                 self.audio.flush();
                 return;
@@ -390,6 +438,7 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for SceneLoop<R, A> {
             self.rendering.pop_clip_rect();
             self.rendering.set_camera(Camera2d::IDENTITY);
         }
+        self.draw_dev_console();
         self.rendering.end_frame();
         self.audio.flush();
     }
@@ -413,6 +462,11 @@ impl<R: RenderingServer, A: AudioServer> InputSink for SceneLoop<R, A> {
     /// map, `input.actions` is filled (swipe distances are therefore in
     /// canvas units).
     fn set_input(&mut self, mut input: Input) {
+        // The dev console takes its keys first (D2): none reach the game.
+        let lines = match self.dev_console.as_mut() {
+            Some(console) => console.take_input(&mut input),
+            None => Vec::new(),
+        };
         if self.virtual_resolution.is_some() {
             let camera = self.screen_camera();
             input.mouse_pos = camera.screen_to_world(input.mouse_pos);
@@ -425,5 +479,11 @@ impl<R: RenderingServer, A: AudioServer> InputSink for SceneLoop<R, A> {
         }
         self.input = input;
         self.input_changed = true;
+        for line in lines {
+            let reply = self.run_console(&line);
+            if let Some(console) = self.dev_console.as_mut() {
+                console.record(&line, &reply);
+            }
+        }
     }
 }

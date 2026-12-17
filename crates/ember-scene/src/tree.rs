@@ -471,6 +471,32 @@ impl NodeTree {
         reloaded
     }
 
+    /// Run a console line in the game's script host (D2), between
+    /// passes: the scene's root is checked out as the running node (a
+    /// script's `tree.spawn` puts a scene under it), and what the line
+    /// spawns or removes is in the tree when this returns. A scene
+    /// change it asks for waits for the loop, as one asked by a script.
+    pub fn run_console(&mut self, servers: &mut Servers, source: &str) -> crate::ConsoleReply {
+        use crate::ConsoleReply;
+        let Some(host) = servers.scripts else {
+            return ConsoleReply::failed("this game runs no scripts: the console needs Luau");
+        };
+        self.flush(servers);
+        let Some(root) = self.root else {
+            return ConsoleReply::failed("no scene is running");
+        };
+        let Some(mut node) = self.check_out(root) else {
+            return ConsoleReply::failed("the scene's root is busy");
+        };
+        let reply = {
+            let mut ctx = NodeContext::new(self, servers, root, 0.0);
+            host.console(source, node.as_mut(), &mut ctx)
+        };
+        self.check_in(root, node);
+        self.flush(servers);
+        reply
+    }
+
     // --- Queries ---
 
     /// Resolve a path: `""`/`"."` self, `".."` parent, `"A/B"` children

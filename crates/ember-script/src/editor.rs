@@ -17,6 +17,7 @@ use crate::bridge::{Typed, from_lua, to_lua};
 use crate::node::located;
 use crate::{ScriptError, ScriptVm};
 use ember_core::Variant;
+use ember_scene::ConsoleReply;
 use mlua::{Lua, Table, Value, Vector};
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
@@ -217,200 +218,9 @@ pub fn run(
     let out = RefCell::new(out);
     lua.scope(|scope| {
         let g = lua.globals();
-        g.set(
-            "vec2",
-            lua.create_function(|_, (x, y): (f32, f32)| Ok(Vector::new(x, y, 0.0)))?,
-        )?;
-        g.set(
-            "float",
-            lua.create_function(|_, x: f64| Ok(Typed(Variant::Float(x))))?,
-        )?;
-        g.set(
-            "int",
-            lua.create_function(|lua, x: f64| {
-                if x.fract() != 0.0 || !x.is_finite() {
-                    return Err(located(lua, format!("`int({x})`: not a whole number")));
-                }
-                Ok(Typed(Variant::Int(x as i64)))
-            })?,
-        )?;
-        g.set(
-            "print",
-            scope.create_function(|lua, args: mlua::Variadic<Value>| {
-                let tostring: mlua::Function = lua.globals().get("tostring")?;
-                let mut parts = Vec::with_capacity(args.len());
-                for v in args {
-                    parts.push(tostring.call::<String>(v)?);
-                }
-                (out.borrow_mut())(&parts.join("\t"));
-                Ok(())
-            })?,
-        )?;
-        let t = lua.create_table()?;
-        let ed = &editor;
-
-        t.set(
-            "open",
-            scope.create_function(move |lua, scene: String| step(lua, ed, |e| e.open(&scene)))?,
-        )?;
-        t.set(
-            "new",
-            scope.create_function(move |lua, (scene, class): (String, Option<String>)| {
-                step(lua, ed, |e| {
-                    e.create(&scene, class.as_deref().unwrap_or("Node2D"))
-                })
-            })?,
-        )?;
-        t.set(
-            "save",
-            scope.create_function(move |lua, ()| {
-                let r = ed.borrow_mut().save();
-                r.map_err(|m| located(lua, m))
-            })?,
-        )?;
-        t.set(
-            "scene",
-            scope.create_function(move |_, ()| Ok(ed.borrow().scene()))?,
-        )?;
-        t.set(
-            "scenes",
-            scope.create_function(move |_, ()| Ok(ed.borrow().scenes()))?,
-        )?;
-        t.set(
-            "nodes",
-            scope.create_function(move |lua, under: Option<String>| {
-                let list = ed
-                    .borrow()
-                    .nodes(under.as_deref().unwrap_or("."))
-                    .map_err(|m| located(lua, m))?;
-                let rows = lua.create_table_with_capacity(list.len(), 0)?;
-                for n in list {
-                    let row = lua.create_table()?;
-                    row.set("path", n.path)?;
-                    row.set("name", n.name)?;
-                    row.set("class", n.class)?;
-                    row.set("script", n.script)?;
-                    row.set("instance", n.instance)?;
-                    row.set("locked", n.locked)?;
-                    rows.raw_push(row)?;
-                }
-                Ok(rows)
-            })?,
-        )?;
-        t.set(
-            "add",
-            scope.create_function(move |lua, (class, fields): (String, Option<Table>)| {
-                let fields = Fields::read(lua, fields, true)?;
-                step(lua, ed, |e| {
-                    let path = e.add(&class, &fields.parent, fields.name.as_deref())?;
-                    fields.apply(e, &path)
-                })
-            })?,
-        )?;
-        t.set(
-            "instance",
-            scope.create_function(move |lua, (scene, fields): (String, Option<Table>)| {
-                let fields = Fields::read(lua, fields, false)?;
-                step(lua, ed, |e| {
-                    let path = e.instance(&scene, &fields.parent, fields.name.as_deref())?;
-                    fields.apply(e, &path)
-                })
-            })?,
-        )?;
-        t.set(
-            "set",
-            scope.create_function(
-                move |lua, (node, key, value): (String, Value, Option<Value>)| {
-                    let pairs = match (key, value) {
-                        (Value::String(k), Some(v)) => {
-                            vec![(k.to_string_lossy(), value_of(lua, &v)?)]
-                        }
-                        (Value::Table(t), None) => properties(lua, &t, &[])?,
-                        _ => {
-                            return Err(located(
-                                lua,
-                                "editor.set(node, key, value) or editor.set(node, { key = value })"
-                                    .into(),
-                            ));
-                        }
-                    };
-                    step(lua, ed, |e| {
-                        for (k, v) in &pairs {
-                            e.set(&node, k, v).map_err(|m| format!("`{k}`: {m}"))?;
-                        }
-                        Ok(())
-                    })
-                },
-            )?,
-        )?;
-        t.set(
-            "get",
-            scope.create_function(move |lua, (node, key): (String, String)| {
-                let v = ed.borrow().get(&node, &key).map_err(|m| located(lua, m))?;
-                to_lua(lua, &v)
-            })?,
-        )?;
-        t.set(
-            "remove",
-            scope.create_function(move |lua, node: String| step(lua, ed, |e| e.remove(&node)))?,
-        )?;
-        t.set(
-            "rename",
-            scope.create_function(move |lua, (node, name): (String, String)| {
-                step(lua, ed, |e| e.rename(&node, &name))
-            })?,
-        )?;
-        t.set(
-            "move",
-            scope.create_function(
-                move |lua, (node, parent, index): (String, String, Option<i64>)| {
-                    let index = match index {
-                        None => None,
-                        Some(i) if i >= 1 => Some(i as usize - 1),
-                        Some(i) => {
-                            return Err(located(lua, format!("index {i}: the first is 1")));
-                        }
-                    };
-                    step(lua, ed, |e| e.reparent(&node, &parent, index))
-                },
-            )?,
-        )?;
-        t.set(
-            "script",
-            scope.create_function(move |lua, (node, script): (String, Option<String>)| {
-                step(lua, ed, |e| e.set_script(&node, script.as_deref()))
-            })?,
-        )?;
-        t.set(
-            "group",
-            scope.create_function(
-                move |lua, (node, group, on): (String, String, Option<bool>)| {
-                    step(lua, ed, |e| e.set_group(&node, &group, on.unwrap_or(true)))
-                },
-            )?,
-        )?;
-        t.set(
-            "connect",
-            scope.create_function(
-                move |lua, (from, signal, to, method): (String, String, String, String)| {
-                    step(lua, ed, |e| e.connect(&from, &signal, &to, &method))
-                },
-            )?,
-        )?;
-        t.set(
-            "undo",
-            scope.create_function(move |lua, ()| {
-                let r = ed.borrow_mut().undo();
-                r.map_err(|m| located(lua, m))
-            })?,
-        )?;
-        t.set(
-            "redo",
-            scope.create_function(move |lua, ()| {
-                let r = ed.borrow_mut().redo();
-                r.map_err(|m| located(lua, m))
-            })?,
-        )?;
+        numbers(lua, &g)?;
+        let (t, print) = api(lua, scope, &editor, &out)?;
+        g.set("print", print)?;
         g.set("editor", t)?;
         // As `ScriptVm::seal`: the libraries and these globals become
         // read-only; the script's own globals go to its environment.
@@ -418,6 +228,326 @@ pub fn run(
         lua.load(source).set_name(format!("@{path}")).exec()
     })
     .map_err(ScriptError::from)
+}
+
+/// `vec2`, `float` and `int`, as in a game.
+fn numbers(lua: &Lua, g: &Table) -> mlua::Result<()> {
+    g.set(
+        "vec2",
+        lua.create_function(|_, (x, y): (f32, f32)| Ok(Vector::new(x, y, 0.0)))?,
+    )?;
+    g.set(
+        "float",
+        lua.create_function(|_, x: f64| Ok(Typed(Variant::Float(x))))?,
+    )?;
+    g.set(
+        "int",
+        lua.create_function(|lua, x: f64| {
+            if x.fract() != 0.0 || !x.is_finite() {
+                return Err(located(lua, format!("`int({x})`: not a whole number")));
+            }
+            Ok(Typed(Variant::Int(x as i64)))
+        })?,
+    )?;
+    Ok(())
+}
+
+type Out<'a> = RefCell<&'a mut dyn FnMut(&str)>;
+type Ed<'a> = RefCell<&'a mut dyn SceneEditor>;
+
+/// The `editor` table and `print`, reaching `editor` and `out` for the
+/// life of `scope`.
+fn api<'scope, 'env, 'a: 'env, 'b: 'env>(
+    lua: &Lua,
+    scope: &'scope mlua::Scope<'scope, 'env>,
+    editor: &'env Ed<'a>,
+    out: &'env Out<'b>,
+) -> mlua::Result<(Table, mlua::Function)> {
+    let print = scope.create_function(|lua, args: mlua::Variadic<Value>| {
+        let tostring: mlua::Function = lua.globals().get("tostring")?;
+        let mut parts = Vec::with_capacity(args.len());
+        for v in args {
+            parts.push(tostring.call::<String>(v)?);
+        }
+        (out.borrow_mut())(&parts.join("\t"));
+        Ok(())
+    })?;
+    let t = lua.create_table()?;
+    let ed = editor;
+
+    t.set(
+        "open",
+        scope.create_function(move |lua, scene: String| step(lua, ed, |e| e.open(&scene)))?,
+    )?;
+    t.set(
+        "new",
+        scope.create_function(move |lua, (scene, class): (String, Option<String>)| {
+            step(lua, ed, |e| {
+                e.create(&scene, class.as_deref().unwrap_or("Node2D"))
+            })
+        })?,
+    )?;
+    t.set(
+        "save",
+        scope.create_function(move |lua, ()| {
+            let r = ed.borrow_mut().save();
+            r.map_err(|m| located(lua, m))
+        })?,
+    )?;
+    t.set(
+        "scene",
+        scope.create_function(move |_, ()| Ok(ed.borrow().scene()))?,
+    )?;
+    t.set(
+        "scenes",
+        scope.create_function(move |_, ()| Ok(ed.borrow().scenes()))?,
+    )?;
+    t.set(
+        "nodes",
+        scope.create_function(move |lua, under: Option<String>| {
+            let list = ed
+                .borrow()
+                .nodes(under.as_deref().unwrap_or("."))
+                .map_err(|m| located(lua, m))?;
+            let rows = lua.create_table_with_capacity(list.len(), 0)?;
+            for n in list {
+                let row = lua.create_table()?;
+                row.set("path", n.path)?;
+                row.set("name", n.name)?;
+                row.set("class", n.class)?;
+                row.set("script", n.script)?;
+                row.set("instance", n.instance)?;
+                row.set("locked", n.locked)?;
+                rows.raw_push(row)?;
+            }
+            Ok(rows)
+        })?,
+    )?;
+    t.set(
+        "add",
+        scope.create_function(move |lua, (class, fields): (String, Option<Table>)| {
+            let fields = Fields::read(lua, fields, true)?;
+            step(lua, ed, |e| {
+                let path = e.add(&class, &fields.parent, fields.name.as_deref())?;
+                fields.apply(e, &path)
+            })
+        })?,
+    )?;
+    t.set(
+        "instance",
+        scope.create_function(move |lua, (scene, fields): (String, Option<Table>)| {
+            let fields = Fields::read(lua, fields, false)?;
+            step(lua, ed, |e| {
+                let path = e.instance(&scene, &fields.parent, fields.name.as_deref())?;
+                fields.apply(e, &path)
+            })
+        })?,
+    )?;
+    t.set(
+        "set",
+        scope.create_function(
+            move |lua, (node, key, value): (String, Value, Option<Value>)| {
+                let pairs = match (key, value) {
+                    (Value::String(k), Some(v)) => {
+                        vec![(k.to_string_lossy(), value_of(lua, &v)?)]
+                    }
+                    (Value::Table(t), None) => properties(lua, &t, &[])?,
+                    _ => {
+                        return Err(located(
+                            lua,
+                            "editor.set(node, key, value) or editor.set(node, { key = value })"
+                                .into(),
+                        ));
+                    }
+                };
+                step(lua, ed, |e| {
+                    for (k, v) in &pairs {
+                        e.set(&node, k, v).map_err(|m| format!("`{k}`: {m}"))?;
+                    }
+                    Ok(())
+                })
+            },
+        )?,
+    )?;
+    t.set(
+        "get",
+        scope.create_function(move |lua, (node, key): (String, String)| {
+            let v = ed.borrow().get(&node, &key).map_err(|m| located(lua, m))?;
+            to_lua(lua, &v)
+        })?,
+    )?;
+    t.set(
+        "remove",
+        scope.create_function(move |lua, node: String| step(lua, ed, |e| e.remove(&node)))?,
+    )?;
+    t.set(
+        "rename",
+        scope.create_function(move |lua, (node, name): (String, String)| {
+            step(lua, ed, |e| e.rename(&node, &name))
+        })?,
+    )?;
+    t.set(
+        "move",
+        scope.create_function(
+            move |lua, (node, parent, index): (String, String, Option<i64>)| {
+                let index = match index {
+                    None => None,
+                    Some(i) if i >= 1 => Some(i as usize - 1),
+                    Some(i) => {
+                        return Err(located(lua, format!("index {i}: the first is 1")));
+                    }
+                };
+                step(lua, ed, |e| e.reparent(&node, &parent, index))
+            },
+        )?,
+    )?;
+    t.set(
+        "script",
+        scope.create_function(move |lua, (node, script): (String, Option<String>)| {
+            step(lua, ed, |e| e.set_script(&node, script.as_deref()))
+        })?,
+    )?;
+    t.set(
+        "group",
+        scope.create_function(
+            move |lua, (node, group, on): (String, String, Option<bool>)| {
+                step(lua, ed, |e| e.set_group(&node, &group, on.unwrap_or(true)))
+            },
+        )?,
+    )?;
+    t.set(
+        "connect",
+        scope.create_function(
+            move |lua, (from, signal, to, method): (String, String, String, String)| {
+                step(lua, ed, |e| e.connect(&from, &signal, &to, &method))
+            },
+        )?,
+    )?;
+    t.set(
+        "undo",
+        scope.create_function(move |lua, ()| {
+            let r = ed.borrow_mut().undo();
+            r.map_err(|m| located(lua, m))
+        })?,
+    )?;
+    t.set(
+        "redo",
+        scope.create_function(move |lua, ()| {
+            let r = ed.borrow_mut().redo();
+            r.map_err(|m| located(lua, m))
+        })?,
+    )?;
+    Ok((t, print))
+}
+
+/// How long one console line may run before it is stopped.
+pub const LINE_LIMIT: Duration = Duration::from_secs(10);
+
+/// The editor's console with no game playing (D2, ADR-098): one VM kept
+/// between lines, so a variable set by one is there for the next, with
+/// the `editor` table on whichever [`SceneEditor`] each line is given
+/// (the window's open scene). The console helpers
+/// ([`crate::console::HELPERS`]) work on the scene: `scene` opens one,
+/// `spawn` adds a node or an instance; the ones for a running game
+/// say so.
+pub struct EditorConsole {
+    vm: ScriptVm,
+    env: Table,
+}
+
+impl EditorConsole {
+    pub fn new() -> crate::Result<Self> {
+        let mut vm = ScriptVm::new()?;
+        numbers(vm.lua(), &vm.lua().globals())?;
+        vm.seal()?;
+        let env = crate::console::environment(vm.lua())?;
+        Ok(Self { vm, env })
+    }
+
+    /// Run one line on `editor`: what it printed, its value or its error.
+    pub fn run(&mut self, source: &str, editor: &mut dyn SceneEditor) -> ConsoleReply {
+        let lua = self.vm.lua();
+        let deadline = Instant::now() + LINE_LIMIT;
+        lua.set_interrupt(move |lua| {
+            if Instant::now() >= deadline {
+                return Err(located(
+                    lua,
+                    format!(
+                        "ran for more than {} s without stopping (a loop that never ends?)",
+                        LINE_LIMIT.as_secs()
+                    ),
+                ));
+            }
+            Ok(mlua::VmState::Continue)
+        });
+        let printed = RefCell::new(Vec::<String>::new());
+        let mut sink = |line: &str| printed.borrow_mut().push(line.to_string());
+        let editor = RefCell::new(editor);
+        let out = RefCell::new(&mut sink as &mut dyn FnMut(&str));
+        let env = &self.env;
+        let result = lua.scope(|scope| {
+            let (t, print) = api(lua, scope, &editor, &out)?;
+            env.raw_set("editor", t)?;
+            env.raw_set("help", crate::console::help(lua, print.clone())?)?;
+            env.raw_set("print", print)?;
+            let ed = &editor;
+            env.raw_set(
+                "scene",
+                scope.create_function(move |lua, path: Option<String>| match path {
+                    Some(p) => step(lua, ed, |e| e.open(&p)).map(|()| None),
+                    None => Ok(ed.borrow().scene()),
+                })?,
+            )?;
+            env.raw_set(
+                "spawn",
+                scope.create_function(move |lua, (what, at): (String, Option<mlua::Vector>)| {
+                    step(lua, ed, |e| {
+                        let path = if what.ends_with(".escene") {
+                            e.instance(&what, ".", None)?
+                        } else {
+                            e.add(&what, ".", None)?
+                        };
+                        if let Some(at) = at {
+                            let p = Variant::Vec2(glam::Vec2::new(at.x(), at.y()));
+                            e.set(&path, "position", &p)
+                                .map_err(|m| format!("`position`: {m}"))?;
+                        }
+                        Ok(path)
+                    })
+                })?,
+            )?;
+            for name in ["pause", "resume", "speed"] {
+                env.raw_set(
+                    name,
+                    lua.create_function(
+                        move |lua, _: mlua::Variadic<Value>| -> mlua::Result<()> {
+                            Err(located(
+                                lua,
+                                format!("`{name}()` works while the game plays (F5)"),
+                            ))
+                        },
+                    )?,
+                )?;
+            }
+            let f = crate::console::compile(lua, source, env)?;
+            let values = f.call::<mlua::MultiValue>(())?;
+            Ok(crate::console::show_all(&values, &|_| None))
+        });
+        lua.remove_interrupt();
+        let printed = printed.take();
+        match result {
+            Ok(value) => ConsoleReply {
+                printed,
+                value,
+                error: None,
+            },
+            Err(e) => ConsoleReply {
+                printed,
+                value: None,
+                error: Some(ScriptError::from(e).message),
+            },
+        }
+    }
 }
 
 /// Compile an editor script without running it (`ember-editor check`):

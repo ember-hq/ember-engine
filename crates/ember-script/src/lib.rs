@@ -25,6 +25,7 @@ mod wasi_alloc;
 
 mod api;
 pub mod bridge;
+pub mod console;
 /// The editor's Luau API (ADR-091): native only, as the editor is.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod editor;

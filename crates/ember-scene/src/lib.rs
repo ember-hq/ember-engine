@@ -3,6 +3,8 @@
 
 pub mod class_db;
 mod context;
+// The player's dev console (v0.4 D2).
+pub mod dev_console;
 pub mod error;
 // Engine-typed juice drawn through a RenderingServer (ADR-046, ADR-065).
 pub mod fx;
@@ -40,6 +42,7 @@ pub use class_db::{
     BUILTIN_CLASSES, BUILTIN_GROUPS, ClassDbNodes, NodeGroup, builtin_classes, register_builtin,
 };
 pub use context::{DrawContext, NodeContext, Servers};
+pub use dev_console::DevConsole;
 pub use error::SceneError;
 pub use library::{
     Area2D, AudioPlayer, BodyEntered, BodyExited, Camera2D, CanvasItem, CanvasLayer,
@@ -59,8 +62,8 @@ pub use scene::{NodeRecord, SceneWriter};
 pub use scene_change::{SceneBuilder, SceneChange, SceneLibrary};
 pub use scene_loop::{SceneLoop, VirtualResolution};
 pub use script::{
-    Callback, ScriptArg, ScriptHost, ScriptRef, ScriptReload, ScriptSignal, connect_script,
-    engine_signals, register_signal,
+    Callback, ConsoleReply, ScriptArg, ScriptHost, ScriptRef, ScriptReload, ScriptSignal,
+    connect_script, engine_signals, register_signal,
 };
 pub use signal::{Handler, ScopedConnection, Signal, SignalTable};
 pub use sprites::{AnimatedSprite, AnimationFinished, SpriteClip, SpriteFrames};

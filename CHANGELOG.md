@@ -101,6 +101,22 @@ The first rounds of v0.4. Nothing a v0.3 game uses has changed.
   contains it.
 - **`Input::ctrl_chars`**: Ctrl+letter as the keyboard layout made it
   (Ctrl+A is `\u{1}` on AZERTY too). The shell sends them.
+- **A console** (ADR-098). Run > Console opens a tab beside Output and
+  Shell with a line of Luau and its history (Up and Down, kept across
+  Play). While the game plays, the line runs in the game: `root` is the
+  scene's root, `tree.find("Player").position` answers `vec2(40, 200)`,
+  and `x = 3` is kept for the next line without any script seeing it.
+  Otherwise it runs on the open scene with the `editor` table, one undo
+  step per call. Helpers: `scene(path)`, `spawn(what, at)`, `pause()`,
+  `resume()`, `speed(scale)` and `help()`. Errors name the line
+  (`console:1: …`). While the line has the keys, the game gets none;
+  Escape gives them back. The same lines work in `ember-editor run`
+  scripts.
+- **A dev console in the player** (ADR-098). In `ember-player <folder>`,
+  the key under Escape (`` ` ``, `²` on a French keyboard) or F1 opens a
+  console over the game. Exported and web games have none unless
+  `game.eproject` says `dev_console: true`. It runs in the game's Luau
+  sandbox, like the editor's. `Key::Backquote` is that key.
 
 ### Changed
 

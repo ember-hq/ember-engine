@@ -341,6 +341,31 @@ impl PlaySession {
         }
     }
 
+    /// Run a console line in the running game (D2, ADR-098), between
+    /// frames: in the game's VM, with the scene's root as `root`. A
+    /// scene change it asks for happens now; script errors it caused
+    /// go to the output as well.
+    pub fn console(
+        &mut self,
+        line: &str,
+        rendering: &mut dyn RenderingServer,
+        classes: &ClassDB,
+    ) -> ember_scene::ConsoleReply {
+        let mut reply = with_host(self.host, |scripts| {
+            let mut servers = self
+                .backends
+                .servers(rendering, self.resources.as_ref(), scripts);
+            self.tree.run_console(&mut servers, line)
+        });
+        if let PlayStep::Failed(e) = self.apply_scene_change(rendering, classes) {
+            reply
+                .error
+                .get_or_insert(format!("{e}; keeping the current scene"));
+        }
+        self.collect_errors();
+        reply
+    }
+
     /// The script view's text for `path` (`Some`, saved or not), or
     /// the file again (`None`): what a hot reload reads for it.
     pub fn set_script_text(&mut self, path: &str, text: Option<String>) {

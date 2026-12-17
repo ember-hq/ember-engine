@@ -42,7 +42,7 @@ use crate::node::{NodeHandle, Own, arg_to_lua, located};
 use crate::{Script, ScriptError, ScriptVm};
 use ember_assets::{Asset, AssetError, AssetLoadContext, AssetServer, AudioClip, Handle};
 use ember_core::{ClassDB, Variant};
-use ember_scene::{Callback, Node, NodeContext, NodeId, ScriptArg, ScriptHost};
+use ember_scene::{Callback, ConsoleReply, Node, NodeContext, NodeId, ScriptArg, ScriptHost};
 use mlua::{AnyUserData, Function, Lua, MultiValue, Table, Value, VmState};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -130,6 +130,10 @@ pub(crate) struct Shared {
     warned: RefCell<HashSet<(String, String)>>,
     /// Where `print` writes; stdout when `None`.
     pub print: RefCell<Option<PrintSink>>,
+    /// While a console line runs, what it prints (D2).
+    pub capture: RefCell<Option<Vec<String>>>,
+    /// The console's own environment, made on its first line.
+    console_env: RefCell<Option<Table>>,
     /// Where `storage` saves (memory until `LuaHost::with_storage`).
     pub saves: Rc<RefCell<crate::storage::Saves>>,
     /// How long one entry into Lua may run (`LuaHost::with_time_limit`).
@@ -285,6 +289,8 @@ impl LuaHost {
             instances: RefCell::new(HashMap::new()),
             warned: RefCell::default(),
             print: RefCell::new(None),
+            capture: RefCell::new(None),
+            console_env: RefCell::new(None),
             saves: Rc::default(),
             limit: Cell::new(None),
             deadline: Rc::default(),
@@ -541,6 +547,19 @@ impl LuaHost {
         node: &mut dyn Node,
         ctx: &mut NodeContext,
     ) -> mlua::Result<Value> {
+        let result = self.with_frame(instance, node, ctx, || function.call::<MultiValue>(args));
+        Ok(result?.into_iter().next().unwrap_or(Value::Nil))
+    }
+
+    /// Run `f`, one entry into Lua under the time limit, with the frame
+    /// set for `instance` on `node`.
+    fn with_frame<R>(
+        &self,
+        instance: u64,
+        node: &mut dyn Node,
+        ctx: &mut NodeContext,
+        f: impl FnOnce() -> R,
+    ) -> R {
         let frame = Frame {
             instance,
             id: ctx.current_id(),
@@ -548,9 +567,9 @@ impl LuaHost {
             ctx: (ctx as *mut NodeContext<'_>).cast::<NodeContext<'static>>(),
         };
         let previous = self.shared.frame.replace(Some(frame));
-        let result = self.shared.timed(|| function.call::<MultiValue>(args));
+        let result = self.shared.timed(f);
         self.shared.frame.set(previous);
-        Ok(result?.into_iter().next().unwrap_or(Value::Nil))
+        result
     }
 
     /// Warn about `instance`'s exports that have the name of a property
@@ -625,6 +644,7 @@ impl Drop for LuaHost {
         s.modules.borrow_mut().clear();
         s.methods.borrow_mut().take();
         s.late.borrow_mut().take();
+        s.console_env.borrow_mut().take();
         let _ = s.lua.sandbox(false);
         let globals = s.lua.globals();
         for name in crate::api::GLOBALS {
@@ -759,6 +779,49 @@ impl ScriptHost for LuaHost {
 
     fn reload_changed(&self) -> Vec<Reloaded> {
         LuaHost::reload_changed(self)
+    }
+
+    fn console(&self, source: &str, node: &mut dyn Node, ctx: &mut NodeContext) -> ConsoleReply {
+        let lua = &self.shared.lua;
+        let made = self.shared.console_env.borrow().clone();
+        let env = match made {
+            Some(env) => env,
+            None => match crate::console::game_environment(lua, &self.shared) {
+                Ok(env) => {
+                    *self.shared.console_env.borrow_mut() = Some(env.clone());
+                    env
+                }
+                Err(e) => return ConsoleReply::failed(ScriptError::from(e).message),
+            },
+        };
+        let chunk = match crate::console::compile(lua, source, &env) {
+            Ok(f) => f,
+            Err(e) => return ConsoleReply::failed(ScriptError::from(e).message),
+        };
+        let root = lua.create_userdata(NodeHandle::new(&self.shared, ctx.current_id()));
+        if let Ok(root) = root {
+            let _ = env.raw_set("root", root);
+        }
+        *self.shared.capture.borrow_mut() = Some(Vec::new());
+        let shared = &self.shared;
+        let shown = self.with_frame(0, node, ctx, || {
+            let values = chunk.call::<MultiValue>(())?;
+            let describe = |ud: &AnyUserData| crate::console::describe_node(shared, ud);
+            Ok::<_, mlua::Error>(crate::console::show_all(&values, &describe))
+        });
+        let printed = self.shared.capture.borrow_mut().take().unwrap_or_default();
+        match shown {
+            Ok(value) => ConsoleReply {
+                printed,
+                value,
+                error: None,
+            },
+            Err(e) => ConsoleReply {
+                printed,
+                value: None,
+                error: Some(ScriptError::from(e).message),
+            },
+        }
     }
 }
 
