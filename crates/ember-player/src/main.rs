@@ -9,7 +9,8 @@
 //! ```
 //!
 //! The last is an exported game (the editor's Export, v0.3 E7): the
-//! player renamed for the game, its files in `game/` beside it.
+//! player renamed for the game, its files in `game/` beside it, or in
+//! `Contents/Resources/game/` when the player is a macOS app's.
 //!
 //! On the web there are no arguments: the page serves the project next
 //! to the player, with `project.files` listing its files (written by
@@ -55,6 +56,43 @@ fn native(args: Vec<String>) {
 /// The `game/` folder next to the executable, when it holds a game.
 #[cfg(not(target_arch = "wasm32"))]
 fn exported_game() -> Option<std::path::PathBuf> {
-    let dir = std::env::current_exe().ok()?.parent()?.join("game");
-    dir.join("game.eproject").is_file().then_some(dir)
+    game_beside(&std::env::current_exe().ok()?)
+}
+
+/// The game of the player at `exe`: `game/` next to it, or, in a macOS
+/// app (`<Name>.app/Contents/MacOS/<exe>`), `Contents/Resources/game/`,
+/// where a signed app keeps what is not code.
+#[cfg(not(target_arch = "wasm32"))]
+fn game_beside(exe: &std::path::Path) -> Option<std::path::PathBuf> {
+    let dir = exe.parent()?;
+    [dir.join("game"), dir.join("../Resources/game")]
+        .into_iter()
+        .find(|game| game.join("game.eproject").is_file())
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::game_beside;
+
+    #[test]
+    fn the_game_is_found_beside_the_player_or_in_an_apps_resources() {
+        let root = std::env::temp_dir().join(format!("ember-player-beside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let loose = root.join("loose");
+        std::fs::create_dir_all(loose.join("game")).unwrap();
+        std::fs::write(loose.join("game/game.eproject"), "").unwrap();
+        assert_eq!(
+            game_beside(&loose.join("butterpaws")),
+            Some(loose.join("game"))
+        );
+
+        let app = root.join("Butterpaws.app/Contents");
+        std::fs::create_dir_all(app.join("MacOS")).unwrap();
+        std::fs::create_dir_all(app.join("Resources/game")).unwrap();
+        let exe = app.join("MacOS/butterpaws");
+        assert_eq!(game_beside(&exe), None, "no game.eproject yet");
+        std::fs::write(app.join("Resources/game/game.eproject"), "").unwrap();
+        assert_eq!(game_beside(&exe), Some(app.join("MacOS/../Resources/game")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

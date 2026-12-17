@@ -68,6 +68,9 @@ The first rounds of v0.4. Nothing a v0.3 game uses has changed.
   system refuses.
 - **Touches on sharp screens.** With `high_dpi`, a finger's position is in
   the same pixels as the mouse and the window, not 2 or 3 times further.
+- **A macOS app.** An exported player inside `<Name>.app/Contents/MacOS/`
+  also finds its game in `Contents/Resources/game/`, so the app can be
+  signed.
 - **`h:is_valid()` answers `false` for a node that is gone.** It raised an
   error, the one time it was needed.
 - **A running sprite shows the picture it is given.** A script that changed
