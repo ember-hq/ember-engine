@@ -40,6 +40,7 @@ pub mod console_view;
 pub mod gizmo;
 pub mod inspector;
 pub mod layout;
+pub mod live_view;
 pub mod menu;
 pub mod outline;
 pub mod output;
@@ -63,6 +64,7 @@ pub use inspector::{
     Page, PickFor, Row, RowEditor, ScriptView,
 };
 pub use layout::{EditorLayout, MENU_H, STATUS_H, TAB_H, TOOLBAR_H, TOP_H};
+pub use live_view::{KeepSummary, LiveAsk, LiveInspector};
 pub use menu::{Menu, MenuBar, MenuState};
 pub use outline::{DockTab, Outline};
 pub use output::{OUTPUT_H, OutputPanel, output_rect};
@@ -590,6 +592,8 @@ pub struct EditorApp {
     /// The scene the running Play started from (project-relative), when
     /// not the open one (F5 plays the main scene).
     pub playing_scene: Option<String>,
+    /// The Game tree and the live inspector while playing (D4).
+    live: live_view::LiveView,
     script_infos: std::collections::HashMap<
         String,
         (
@@ -657,6 +661,7 @@ impl EditorApp {
             tile_close_armed: false,
             terrain: false,
             playing_scene: None,
+            live: live_view::LiveView::default(),
             script_infos: std::collections::HashMap::new(),
             name: "Editor".into(),
             doc,
@@ -3679,7 +3684,9 @@ impl EditorApp {
         // move focus or activate a button with them. The console's
         // line, once clicked, takes them (D2).
         let playing = self.play.is_some() && !self.play_script;
-        let consoling = self.console_focused(ctx.tree()) || self.console_focus_pending > 0;
+        let consoling = self.console_focused(ctx.tree())
+            || self.console_focus_pending > 0
+            || self.live_focused(ctx.tree());
         self.console_focus_pending = self.console_focus_pending.saturating_sub(1);
         let game_keys = playing && !consoling;
         if let Some(root) = node_mut::<UiRoot>(ctx.tree(), p.ui_root)
@@ -3826,6 +3833,7 @@ impl EditorApp {
                 i.show(ctx, doc, selected, &extras)
             });
         }
+        self.sync_live(ctx);
     }
 
     /// A menu or the dialog is open, or the bottom strip (Output, Shell)
@@ -4542,7 +4550,7 @@ impl Node for EditorApp {
         let shelling = !playing && self.shell_focused(ctx.tree());
         // The console's line takes the keys while focused (D2): Escape
         // gives them back (to the game while playing).
-        let consoling = self.console_focused(ctx.tree());
+        let consoling = self.console_focused(ctx.tree()) || self.live_focused(ctx.tree());
         if consoling && input.is_key_pressed(Key::Escape) {
             self.blur_console(ctx);
         }
@@ -4585,6 +4593,7 @@ impl Node for EditorApp {
                     input.clone()
                 };
                 self.play_frame(dt, &input, ctx.render());
+                self.live_frame(dt, ctx);
                 // The game's copies and saves go through; going
                 // fullscreen would take the editor's window, so that is
                 // dropped (ADR-093).
@@ -5130,6 +5139,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
     let shell = ShellPanel::build(tree, ui_root, &layout);
     let console = ConsolePanel::build(tree, ui_root, &layout);
     let profiler = ProfilerPanel::build(tree, ui_root, &layout);
+    let live = LiveInspector::build(tree, ui_root, &layout);
     // Popups go last so they draw (and take the pointer) over the panels.
     menu.build_dropdowns(tree, ui_root, &layout);
     let settings = SettingsPanel::build(tree, ui_root, &layout);
@@ -5150,8 +5160,10 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
         sprites: add(tree, root, sprites),
         tiles: add(tree, root, tiles),
     };
+    let live = add(tree, root, live);
     if let Some(app) = node_mut::<EditorApp>(tree, root) {
         app.panels = Some(panels);
+        app.live.panel = Some(live);
     }
     root
 }

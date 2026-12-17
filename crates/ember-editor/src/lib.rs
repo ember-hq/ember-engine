@@ -8,7 +8,8 @@
 //! - [`app`]: the window — outline, inspector, preview (an `ember_ui`
 //!   node tree run by `SceneLoop`).
 //! - [`play`]: Play / Stop, the scene run in a tree of its own
-//!   (ADR-056).
+//!   (ADR-056); [`live`]: its running tree and values, changed while
+//!   playing and kept into the scene (D4, ADR-102).
 //! - [`project`], [`recent`]: new games from templates, opening a
 //!   project folder, the recent list; the start screen shows them
 //!   ([`app::start`], ADR-071).
@@ -26,6 +27,7 @@ pub mod export;
 pub mod files;
 pub mod font;
 pub mod imports;
+pub mod live;
 pub mod ogg;
 pub mod pictures;
 pub mod play;

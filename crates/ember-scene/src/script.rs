@@ -129,6 +129,15 @@ pub trait ScriptHost {
     /// The names of `instance`'s exported fields, sorted.
     fn exports(&self, instance: u64) -> Vec<String>;
 
+    /// Change an exported field of a running instance (the editor's
+    /// live inspector, D4): `value` is taken as the export's kind, as a
+    /// scene file's value is. Returns the value stored. A host that
+    /// cannot says so.
+    fn set_export(&self, instance: u64, key: &str, value: &Variant) -> Result<Variant, String> {
+        let _ = (instance, value);
+        Err(format!("cannot change `{key}` in this game's script host"))
+    }
+
     /// The node is gone: drop the instance.
     fn free(&self, instance: u64);
 

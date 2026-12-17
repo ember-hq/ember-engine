@@ -157,6 +157,22 @@ The first rounds of v0.4. Nothing a v0.3 game uses has changed.
   and `tree.profile()`. Off by default, when it costs nothing you can
   measure; on, about 15% with 2000 scripted nodes. Times are the CPU's.
   On the web they are to the millisecond.
+- **A live inspector** (ADR-102). While the game plays in the editor, the
+  outline's first tab becomes **Game**, on a green strip like the status
+  bar: the running tree, with the nodes the game made (marked `new`) and
+  without those it freed. A click on one shows its values in the right
+  dock as they change, its script's exports included, and a value typed
+  there (Enter) changes the game at once. **Keep** writes the node's
+  changes into the open scene, **Keep all** every change, each as one
+  undo step; a changed value is marked, and × puts it back. Keep writes
+  the value you set, not where the game took it since. Nodes the game
+  made, nodes inside an instance and nodes of another scene can be
+  changed but not kept, and the inspector says why. What is not kept is
+  gone on Stop, and Output says how many. Tools reach the same through
+  `EditorApp::live_rows`, `live_node`, `set_live`, `keep` and
+  `ember_editor::live`.
+- **`ScriptHost::set_export`**: change an exported value of a running
+  script. `LuaHost` takes it as the export's kind.
 - **`RenderingServer::draw_count`**: the draw requests made so far. The
   macroquad renderer and `MockRenderer` count them.
 - **`ember_core::perf`**: a clock that works on the web too (`Instant`
