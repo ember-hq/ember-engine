@@ -163,6 +163,10 @@ impl Node for UiRoot {
         UI_Z
     }
 
+    fn is_ui(&self) -> bool {
+        true
+    }
+
     fn draw(&self, ctx: &mut DrawContext) {
         ctx.enter_screen_space();
     }

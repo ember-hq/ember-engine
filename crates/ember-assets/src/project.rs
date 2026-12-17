@@ -59,6 +59,11 @@ pub struct Project {
     /// What an export copies (v0.4).
     #[serde(default, skip_serializing_if = "is_default")]
     pub export: ProjectExport,
+    /// The dev console (v0.4 D2) in exports too: the key under Escape
+    /// (or F1) opens it over the game. Off by default; a run from a
+    /// folder (`ember-player <folder>`) has it either way.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub dev_console: bool,
 }
 
 /// What the editor's Export copies of the game: every file of its folder
@@ -190,6 +195,7 @@ impl Project {
             actions: None,
             icon: None,
             export: ProjectExport::default(),
+            dev_console: false,
         }
     }
 

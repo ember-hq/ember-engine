@@ -168,6 +168,8 @@ pub enum RecordedCall {
 #[derive(Debug, Clone, Default)]
 pub struct MockRenderer {
     calls: Vec<RecordedCall>,
+    /// Draw requests so far (`draw_count`, v0.4 D3).
+    draws: u64,
     viewport: Rect,
     camera: Camera2d,
     current_z: f32,
@@ -314,6 +316,7 @@ impl RenderingServer for MockRenderer {
     }
 
     fn draw_rect(&mut self, rect: Rect, color: Color) {
+        self.draws += 1;
         let m = self.local_map();
         let rect = m.rect_to_screen(rect);
         self.calls.push(RecordedCall::DrawRect {
@@ -324,6 +327,7 @@ impl RenderingServer for MockRenderer {
     }
 
     fn draw_rect_outline(&mut self, rect: Rect, thickness: f32, color: Color) {
+        self.draws += 1;
         let m = self.local_map();
         let rect = m.rect_to_screen(rect);
         let thickness = m.length(thickness);
@@ -336,6 +340,7 @@ impl RenderingServer for MockRenderer {
     }
 
     fn draw_rect_rotated(&mut self, rect: Rect, rotation_radians: f32, color: Color) {
+        self.draws += 1;
         let m = self.local_map();
         let rect = m.rect_to_screen(rect);
         self.calls.push(RecordedCall::DrawRectRotated {
@@ -347,6 +352,7 @@ impl RenderingServer for MockRenderer {
     }
 
     fn draw_circle(&mut self, center: Vec2, radius: f32, color: Color) {
+        self.draws += 1;
         let m = self.local_map();
         let center = m.world_to_screen(center);
         let radius = m.length(radius);
@@ -359,6 +365,7 @@ impl RenderingServer for MockRenderer {
     }
 
     fn draw_circles(&mut self, circles: &[Circle]) {
+        self.draws += 1;
         if circles.is_empty() {
             return;
         }
@@ -374,6 +381,7 @@ impl RenderingServer for MockRenderer {
     }
 
     fn draw_circle_outline(&mut self, center: Vec2, radius: f32, thickness: f32, color: Color) {
+        self.draws += 1;
         let m = self.local_map();
         let center = m.world_to_screen(center);
         let radius = m.length(radius);
@@ -395,6 +403,7 @@ impl RenderingServer for MockRenderer {
         rotation: f32,
         color: Color,
     ) {
+        self.draws += 1;
         let m = self.local_map();
         let center = m.world_to_screen(center);
         let radius = m.length(radius);
@@ -419,6 +428,7 @@ impl RenderingServer for MockRenderer {
         thickness: f32,
         color: Color,
     ) {
+        self.draws += 1;
         let m = self.local_map();
         let center = m.world_to_screen(center);
         let radius = m.length(radius);
@@ -445,6 +455,7 @@ impl RenderingServer for MockRenderer {
         segments: u8,
         color: Color,
     ) {
+        self.draws += 1;
         let m = self.local_map();
         let center = m.world_to_screen(center);
         let radius = m.length(radius);
@@ -463,6 +474,7 @@ impl RenderingServer for MockRenderer {
     }
 
     fn draw_ellipse(&mut self, center: Vec2, radii: Vec2, rotation: f32, color: Color) {
+        self.draws += 1;
         let m = self.local_map();
         let center = m.world_to_screen(center);
         let radii = radii * m.zoom;
@@ -485,6 +497,7 @@ impl RenderingServer for MockRenderer {
         thickness: f32,
         color: Color,
     ) {
+        self.draws += 1;
         let m = self.local_map();
         let center = m.world_to_screen(center);
         let radii = radii * m.zoom;
@@ -501,6 +514,7 @@ impl RenderingServer for MockRenderer {
     }
 
     fn draw_line(&mut self, a: Vec2, b: Vec2, thickness: f32, color: Color) {
+        self.draws += 1;
         let m = self.local_map();
         let (a, b) = (m.world_to_screen(a), m.world_to_screen(b));
         let thickness = m.length(thickness);
@@ -514,6 +528,7 @@ impl RenderingServer for MockRenderer {
     }
 
     fn draw_triangle(&mut self, a: Vec2, b: Vec2, c: Vec2, color: Color) {
+        self.draws += 1;
         let m = self.local_map();
         let (a, b, c) = (
             m.world_to_screen(a),
@@ -530,6 +545,7 @@ impl RenderingServer for MockRenderer {
     }
 
     fn draw_sprite(&mut self, texture: TextureId, dst: Rect, src: Option<Rect>, tint: Color) {
+        self.draws += 1;
         let m = self.local_map();
         let dst = m.rect_to_screen(dst);
         self.calls.push(RecordedCall::DrawSprite {
@@ -549,6 +565,7 @@ impl RenderingServer for MockRenderer {
         tint: Color,
         fx: SpriteFx,
     ) {
+        self.draws += 1;
         self.calls.push(RecordedCall::DrawSpriteFx {
             texture,
             dst: self.local_map().rect_to_screen(dst),
@@ -591,10 +608,12 @@ impl RenderingServer for MockRenderer {
     }
 
     fn draw_picture(&mut self, picture: Picture, dst: Rect) {
+        self.draws += 1;
         self.calls.push(RecordedCall::DrawPicture { picture, dst });
     }
 
     fn draw_lights(&mut self, ambient: Color, lights: &[Light]) {
+        self.draws += 1;
         self.calls.push(RecordedCall::DrawLights {
             ambient,
             lights: lights.to_vec(),
@@ -602,6 +621,7 @@ impl RenderingServer for MockRenderer {
     }
 
     fn draw_text(&mut self, text: &str, pos: Vec2, size: f32, color: Color) {
+        self.draws += 1;
         let m = self.local_map();
         let pos = m.world_to_screen(pos);
         let size = m.length(size);
@@ -622,6 +642,7 @@ impl RenderingServer for MockRenderer {
         size: f32,
         color: Color,
     ) {
+        self.draws += 1;
         let m = self.local_map();
         let pos = m.world_to_screen(pos);
         let size = m.length(size);
@@ -690,6 +711,10 @@ impl RenderingServer for MockRenderer {
 
     fn supports(&self, feature: RenderFeature) -> bool {
         self.capabilities.contains(&feature)
+    }
+
+    fn draw_count(&self) -> u64 {
+        self.draws
     }
 }
 

@@ -74,6 +74,7 @@ const KEYS: &[(KeyCode, Key)] = &[
     (KeyCode::F11, Key::F11),
     (KeyCode::F12, Key::F12),
     (KeyCode::Semicolon, Key::Semicolon),
+    (KeyCode::GraveAccent, Key::Backquote),
     (KeyCode::LeftShift, Key::LeftShift),
     (KeyCode::RightShift, Key::RightShift),
     (KeyCode::LeftControl, Key::LeftControl),

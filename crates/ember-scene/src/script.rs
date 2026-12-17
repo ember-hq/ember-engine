@@ -139,6 +139,49 @@ pub trait ScriptHost {
     fn reload_changed(&self) -> Vec<ScriptReload> {
         Vec::new()
     }
+
+    /// Run a console line (D2): `source` is Luau the user typed (or a
+    /// tool sent), run in the game's own VM with its globals, between
+    /// passes, on `node` (the scene's root, checked out as for a
+    /// callback). [`NodeTree::run_console`](crate::NodeTree::run_console)
+    /// calls it. A host without a console says so.
+    fn console(&self, source: &str, node: &mut dyn Node, ctx: &mut NodeContext) -> ConsoleReply {
+        let _ = (source, node, ctx);
+        ConsoleReply::failed("this game's script host has no console")
+    }
+}
+
+/// What a console line gave back (D2): what it printed, its value, or
+/// its error. The same for the running game and for the editor's own
+/// console on the open scene.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ConsoleReply {
+    /// One entry per `print` the line ran, oldest first.
+    pub printed: Vec<String>,
+    /// Its results as Luau would write them (`12`, `"hi"`,
+    /// `vec2(3, 4)`, `<Sprite Player>`), comma-separated; `None` for a
+    /// statement or no result.
+    pub value: Option<String>,
+    /// Why it stopped: `console:1: message`.
+    pub error: Option<String>,
+}
+
+impl ConsoleReply {
+    /// A reply that is only an error.
+    pub fn failed(message: impl Into<String>) -> Self {
+        Self {
+            error: Some(message.into()),
+            ..Self::default()
+        }
+    }
+
+    /// Every line to show, in order: prints, then the value or the error.
+    pub fn lines(&self) -> Vec<String> {
+        let mut out = self.printed.clone();
+        out.extend(self.value.iter().cloned());
+        out.extend(self.error.iter().cloned());
+        out
+    }
 }
 
 /// One script file a hot reload looked at ([`ScriptHost::reload_changed`]).

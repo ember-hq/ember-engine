@@ -56,6 +56,8 @@ pub struct ShellPanel {
     pub name: String,
     pub panel: NodeId,
     pub to_output: NodeId,
+    pub to_console: NodeId,
+    pub to_profiler: NodeId,
     pub tab_row: NodeId,
     pub add_tab: NodeId,
     pub note: NodeId,
@@ -86,7 +88,7 @@ impl ShellPanel {
                 .with_anchors(Anchors::FULL_RECT),
         );
         let head = add(tree, column, HBox::new().with_spacing(4.0));
-        let (to_output, _) = bottom_tabs(tree, head, false);
+        let tabs = bottom_tabs(tree, head, StripTab::Shell);
         style::separator(tree, head, true);
         let tab_row = add(tree, head, HBox::new().with_spacing(2.0));
         let add_tab = add(
@@ -117,7 +119,9 @@ impl ShellPanel {
         let out = Self {
             name: "Shell".into(),
             panel,
-            to_output,
+            to_output: tabs.output,
+            to_console: tabs.console,
+            to_profiler: tabs.profiler,
             tab_row,
             add_tab,
             note,
@@ -196,6 +200,8 @@ impl ShellPanel {
         }
         [
             (self.to_output, C::ShowOutput),
+            (self.to_console, C::ToggleConsole),
+            (self.to_profiler, C::ToggleProfiler),
             (self.add_tab, C::NewShell),
             (self.hide, C::ToggleShell),
         ]
@@ -205,18 +211,39 @@ impl ShellPanel {
     }
 }
 
-/// The strip's two tabs, Output and Shell, at the head of both panels;
-/// returns the (Output, Shell) buttons.
-pub fn bottom_tabs(tree: &mut NodeTree, head: NodeId, output_shown: bool) -> (NodeId, NodeId) {
+/// A tab of the bottom strip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StripTab {
+    Output,
+    Shell,
+    Console,
+    Profiler,
+}
+
+/// The strip's tab buttons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StripTabs {
+    pub output: NodeId,
+    pub shell: NodeId,
+    pub console: NodeId,
+    pub profiler: NodeId,
+}
+
+/// The strip's tabs, Output, Shell, Console (D2) and Profiler (D3), at the head of
+/// each of its panels, `shown` selected.
+pub fn bottom_tabs(tree: &mut NodeTree, head: NodeId, shown: StripTab) -> StripTabs {
     let tab = |text: &str, selected: bool| {
         Button::new(text)
             .with_style(ButtonStyle::Tab)
             .with_selected(selected)
             .with_min_size(Vec2::new(0.0, ROW_H))
     };
-    let output = add(tree, head, tab("Output", output_shown));
-    let shell = add(tree, head, tab("Shell", !output_shown));
-    (output, shell)
+    StripTabs {
+        output: add(tree, head, tab("Output", shown == StripTab::Output)),
+        shell: add(tree, head, tab("Shell", shown == StripTab::Shell)),
+        console: add(tree, head, tab("Console", shown == StripTab::Console)),
+        profiler: add(tree, head, tab("Profiler", shown == StripTab::Profiler)),
+    }
 }
 
 impl ember_scene::Node for ShellPanel {
@@ -493,7 +520,11 @@ const WHEEL_LINES: f32 = 3.0;
 impl super::EditorApp {
     /// The shell strip is on screen.
     pub fn shell_shown(&self) -> bool {
-        self.show_shell && !self.show_output && !self.shells.is_empty()
+        self.show_shell
+            && !self.show_output
+            && !self.show_console
+            && !self.show_profiler
+            && !self.shells.is_empty()
     }
 
     /// The folder a new shell opens in: the game's.
@@ -537,6 +568,8 @@ impl super::EditorApp {
             C::ToggleShell => {
                 self.show_shell = true;
                 self.show_output = false;
+                self.show_console = false;
+                self.show_profiler = false;
                 if self.shells.is_empty() {
                     self.open_shell();
                 }

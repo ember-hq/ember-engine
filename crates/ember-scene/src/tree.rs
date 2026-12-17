@@ -96,6 +96,8 @@ pub struct NodeTree {
     paused: bool,
     /// Multiplies every pass's `dt` (U3).
     time_scale: TimeScale,
+    /// Where each frame's time goes, when on (v0.4 D3).
+    profiler: crate::profiler::Profiler,
     /// Nodes whose process mode is not `Inherit`.
     process_modes: std::collections::HashMap<NodeId, ProcessMode>,
 }
@@ -469,6 +471,64 @@ impl NodeTree {
             }
         }
         reloaded
+    }
+
+    /// Run a console line in the game's script host (D2), between
+    /// passes: the scene's root is checked out as the running node (a
+    /// script's `tree.spawn` puts a scene under it), and what the line
+    /// spawns or removes is in the tree when this returns. A scene
+    /// change it asks for waits for the loop, as one asked by a script.
+    pub fn run_console(&mut self, servers: &mut Servers, source: &str) -> crate::ConsoleReply {
+        use crate::ConsoleReply;
+        let Some(host) = servers.scripts else {
+            return ConsoleReply::failed("this game runs no scripts: the console needs Luau");
+        };
+        self.flush(servers);
+        let Some(root) = self.root else {
+            return ConsoleReply::failed("no scene is running");
+        };
+        let Some(mut node) = self.check_out(root) else {
+            return ConsoleReply::failed("the scene's root is busy");
+        };
+        let reply = {
+            let mut ctx = NodeContext::new(self, servers, root, 0.0);
+            host.console(source, node.as_mut(), &mut ctx)
+        };
+        self.check_in(root, node);
+        self.flush(servers);
+        reply
+    }
+
+    // --- Profiling (v0.4 D3, ADR-099) ---
+
+    /// Time each frame (see [`profiler`](crate::profiler)). Off by
+    /// default; off, each place it would measure costs a `bool` test.
+    pub fn set_profiling(&mut self, on: bool) {
+        self.profiler.set_on(on);
+    }
+
+    pub fn profiling(&self) -> bool {
+        self.profiler.is_on()
+    }
+
+    /// The last frame the loop closed ([`end_profile_frame`](Self::end_profile_frame)).
+    pub fn profile(&self) -> &crate::profiler::FrameProfile {
+        self.profiler.last()
+    }
+
+    /// Close the frame: the loop calls it after drawing, with the time
+    /// `draw` took and the draw requests it made. Nothing when off.
+    pub fn end_profile_frame(&mut self, draw_secs: f64, draw_calls: u64) {
+        if self.profiler.is_on() {
+            let nodes = self.len();
+            self.profiler
+                .end_frame(self.frame, draw_secs, draw_calls, nodes);
+        }
+    }
+
+    /// The profiler, for a script's call timed elsewhere.
+    pub(crate) fn profiler_mut(&mut self) -> &mut crate::profiler::Profiler {
+        &mut self.profiler
     }
 
     // --- Queries ---
@@ -890,12 +950,15 @@ impl NodeTree {
     /// Variable-step pass: top-down, child insertion order.
     pub fn process(&mut self, servers: &mut Servers, dt: f32) {
         let dt = dt * self.time_scale.0;
+        let mark = self.profiler.mark();
         self.view_set = false;
         self.time += f64::from(dt.max(0.0));
         self.flush(servers);
         let hook = Some(crate::script::Callback::Process(dt));
         self.run_pass(servers, dt, hook, |node, ctx| node.process(dt, ctx));
         self.flush(servers);
+        self.profiler
+            .pass_done(mark, crate::profiler::Part::Process);
         if !self.view_set {
             self.view = None;
         }
@@ -915,6 +978,13 @@ impl NodeTree {
     /// only `Always` nodes run, and bodies and areas are left as they
     /// are (no sync, no area events).
     pub fn physics_process(&mut self, servers: &mut Servers, fixed_dt: f32) {
+        let mark = self.profiler.mark();
+        self.physics_pass(servers, fixed_dt);
+        self.profiler
+            .pass_done(mark, crate::profiler::Part::Physics);
+    }
+
+    fn physics_pass(&mut self, servers: &mut Servers, fixed_dt: f32) {
         let fixed_dt = fixed_dt * self.time_scale.0;
         if self.paused {
             self.flush(servers);
@@ -1023,6 +1093,11 @@ impl NodeTree {
                 }
                 in_screen = item.screen;
             }
+            // UI drawing is timed apart when profiling (v0.4 D3).
+            let ui_start = match self.profiler.is_on() && node.is_ui() {
+                true => ember_core::perf::now(),
+                false => None,
+            };
             let wanted = (item.space != Affine2::IDENTITY).then_some(item.space);
             if wanted != pushed {
                 if pushed.is_some() {
@@ -1053,6 +1128,9 @@ impl NodeTree {
                     node.draw_after_children(ctx);
                 }
                 DrawKind::Subtree => self.draw_subtree(item.id, item.z, ctx),
+            }
+            if let (Some(start), Some(end)) = (ui_start, ui_start.and(ember_core::perf::now())) {
+                self.profiler.add_ui_draw(end - start);
             }
         }
         if ctx.render().blend() != ember_servers::BlendMode::Alpha {
@@ -1385,12 +1463,31 @@ impl NodeTree {
             Some(_) => self.script_instance(id, servers),
             None => (None, false),
         };
+        // Profiling (v0.4 D3): UI nodes' own work, and the script's time
+        // by its file.
+        let profiling = self.profiler.is_on();
+        let ui = profiling && node.is_ui();
+        let path = match (profiling, instance) {
+            (true, Some(_)) => self.scripts.get(&id).map(|s| s.path.clone()),
+            _ => None,
+        };
         let mut error = None;
         {
             let mut ctx = NodeContext::new(self, servers, id, delta);
+            let start = if ui { ember_core::perf::now() } else { None };
             call(node.as_mut(), &mut ctx);
+            if let (Some(start), Some(end)) = (start, start.and(ember_core::perf::now())) {
+                ctx.tree().profiler.add_ui(end - start);
+            }
             if let (Some(instance), Some(hook), Some(host)) = (instance, hook, ctx.scripts()) {
-                let mut run = |cb| host.call(instance, cb, node.as_mut(), &mut ctx);
+                let mut run = |cb| {
+                    let timed = path.is_some() && ctx.tree().profiler.script_begin();
+                    let result = host.call(instance, cb, node.as_mut(), &mut ctx);
+                    if let (true, Some(path)) = (timed, &path) {
+                        ctx.tree().profiler.script_end(path);
+                    }
+                    result
+                };
                 let ready = match (fresh, hook) {
                     (true, crate::script::Callback::Ready) | (false, _) => Ok(()),
                     (true, _) => run(crate::script::Callback::Ready),

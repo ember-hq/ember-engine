@@ -216,6 +216,7 @@ fn to_icon(icon: &WindowIcon) -> Option<Icon> {
 
 /// `run_window` with a full `WindowConfig` (icon, high DPI, resizing).
 pub fn run_window_with<L: MainLoop + InputSink + 'static>(config: WindowConfig, game: L) {
+    install_clock();
     let confirm = config.confirm_close;
     let platform = Platform::new(config.fullscreen);
     Window::from_config(config.to_conf(), run_inner(game, confirm, platform));
@@ -329,6 +330,14 @@ fn quiet_app() {}
 #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
 fn hide_window() {}
 
+/// The profiler's clock on the web (v0.4 D3, ADR-099): `Instant` panics
+/// there, so `ember_core::perf` reads the page's (`Date.now()`, to the
+/// millisecond). Natively `Instant` is used as it is.
+fn install_clock() {
+    #[cfg(target_arch = "wasm32")]
+    ember_core::perf::set_clock(macroquad::miniquad::date::now);
+}
+
 /// The files fetched so far: path → bytes, or why the fetch failed.
 pub type Fetched = std::collections::HashMap<String, Result<Vec<u8>, String>>;
 
@@ -352,6 +361,7 @@ where
     L: MainLoop + InputSink + 'static,
     F: FnMut(&Fetched) -> FetchStep<L> + 'static,
 {
+    install_clock();
     let confirm = config.confirm_close;
     let platform = Platform::new(config.fullscreen);
     Window::from_config(config.to_conf(), async move {

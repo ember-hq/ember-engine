@@ -91,6 +91,10 @@ pub struct LoadedProject {
     /// for the project's slug (`Storage::for_game`). Tests and tools give
     /// a folder of their own with [`with_storage`](Self::with_storage).
     pub storage: Option<ember_assets::storage::Storage>,
+    /// The dev console over the game (v0.4 D2, ADR-098): on for a dev
+    /// run ([`ProjectRun::dev_run`]) or when `game.eproject` says
+    /// `dev_console: true`; off in an export otherwise.
+    pub dev_console: bool,
 }
 
 impl LoadedProject {
@@ -138,6 +142,7 @@ impl LoadedProject {
         tree.set_root(root);
 
         Ok(Self {
+            dev_console: project.dev_console,
             project,
             classes: Arc::new(classes),
             tree,
@@ -224,9 +229,11 @@ impl LoadedProject {
             .tree
             .iter()
             .any(|(id, _)| self.tree.script(id).is_some());
+        let dev_console = self.dev_console;
         let game = self
             .scene_loop(rendering, audio)
-            .with_assets(assets.clone());
+            .with_assets(assets.clone())
+            .with_dev_console(dev_console);
         attach_scripts(game, scripted, classes, assets, storage)
     }
 }
@@ -377,6 +384,7 @@ pub struct ProjectRun {
     origin: Origin,
     classes: Option<ClassHook>,
     tree: Option<TreeHook>,
+    dev: bool,
 }
 
 impl ProjectRun {
@@ -404,7 +412,16 @@ impl ProjectRun {
             origin,
             classes: None,
             tree: None,
+            dev: false,
         }
+    }
+
+    /// A dev run (v0.4 D2): the dev console is on whatever
+    /// `game.eproject` says. `ember-player <folder>` is one; an exported
+    /// game, the web player and an embedded game are not.
+    pub fn dev_run(mut self, dev: bool) -> Self {
+        self.dev = dev;
+        self
     }
 
     /// Register the game's classes, after the built-in ones.
@@ -449,6 +466,7 @@ impl ProjectRun {
         if let Some(setup) = self.tree {
             setup(&mut loaded.tree);
         }
+        loaded.dev_console |= self.dev;
         Ok((loaded, assets))
     }
 

@@ -101,6 +101,18 @@ The tree's clock.
 | `time.delta() → number` | This step's `dt`. |
 | `time.frame() → integer` | Frames since the tree started. |
 
+## `perf`
+
+The profiler (v0.4 D3): where the last frame's time went, in milliseconds. Reading it turns it on; the editor's Profiler tab shows the same.
+
+| Call | |
+|---|---|
+| `perf.frame() → table` | The last frame: `total`, `scripts`, `physics`, `process`, `ui` and `draw` in milliseconds (the CPU's), `fps`, `draw_calls` (requests to the renderer) and `nodes`. Zeros until a frame has been timed. |
+| `perf.scripts(n?) → { {path, ms, calls} }` | The scripts that ran in the last frame, slowest first (the first `n`). A handler a script ran counts for its own script. |
+| `perf.slowest() → {path, ms, calls}?` | The last frame's slowest script, or `nil`. |
+| `perf.stop()` | Turn the profiler off again (reading turns it on). |
+| `perf.clock() → number?` | Seconds from a fixed start, to time a piece of code: `local t = perf.clock()`… `perf.clock() - t`. `nil` on the web before the window opened. |
+
 ## `window`
 
 The game's window: windowed or fullscreen (ADR-093).
@@ -257,6 +269,19 @@ Only in an **editor script**, run by `ember-editor run <project> <script.luau>` 
 | `editor.connect(from, signal, to, method)` | Connects a signal of `from` to a function of `to`, saved with the scene. |
 | `editor.undo() -> boolean` | Undoes the last change (one `editor` call is one change); false if there was none. |
 | `editor.redo() -> boolean` | Does again what `undo` undid; false if there was nothing. |
+
+## The console
+
+Run > Console in the editor (the bottom strip's Console tab), or the dev console of `ember-player` (the key left of 1, under Escape). **While playing**, a line runs in the game: its globals (`tree`, `input`, `perf`…), its nodes, and `root`, the scene's root node. **While editing**, it runs on the open scene with the `editor` table, each call one undo step (Cmd+Z undoes it). A line that is an expression shows its value (`tree.find("Player").position` → `vec2(40, 200)`); variables set by one line are kept for the next. Up and Down go through the lines typed before. Same sandbox as a game's scripts: no `os`, `io` or files. These helpers are in the console only, never in a game's scripts:
+
+| Call | |
+|---|---|
+| `scene(path?)` | Playing: changes to the scene at `path` now. Editing: opens it (`scene()` names the open one). |
+| `spawn(what, at?) → node` | Adds a scene (`"enemies/bat.escene"`) or a node class (`"Sprite"`) under the scene's root, at the point `at` if given. Editing, it is one undo step and returns the new node's path. |
+| `pause()` | Playing: pauses the game (only `always` nodes run). |
+| `resume()` | Playing: lets the game run again. |
+| `speed(scale?) → number` | Playing: sets the time scale (`speed(0.25)` is slow motion, `speed(1)` normal) and returns it. |
+| `help()` | Prints these helpers. |
 
 ## Built-in node properties
 

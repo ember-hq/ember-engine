@@ -112,6 +112,12 @@ pub trait Node: Object + NodeName {
         false
     }
 
+    /// `true` for UI: controls and `UiRoot` (ember-ui says so). The
+    /// profiler counts their `process` and `draw` as UI (v0.4 D3).
+    fn is_ui(&self) -> bool {
+        false
+    }
+
     /// `Some(layer)` for a node that starts a screen-space layer
     /// ([`CanvasLayer`](crate::CanvasLayer), v0.3 U4): its subtree draws
     /// on that layer, in screen space, without its ancestors'

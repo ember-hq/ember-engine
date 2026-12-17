@@ -36,6 +36,7 @@
 //! Stop (F5, Escape, the toolbar, or the game quitting), which drops it.
 
 pub mod atlas;
+pub mod console_view;
 pub mod gizmo;
 pub mod inspector;
 pub mod layout;
@@ -44,6 +45,7 @@ pub mod outline;
 pub mod output;
 pub mod palette;
 pub mod preview;
+pub mod profiler_view;
 pub mod project_tab;
 pub mod script_view;
 pub mod settings_panel;
@@ -55,6 +57,7 @@ pub mod tile_view;
 pub mod toolbar;
 
 pub use atlas::{AtlasView, CellPicked};
+pub use console_view::{CONSOLE_H, ConsoleInput, ConsolePanel, console_rect};
 pub use inspector::{
     Action, ConnectForm, Extras, Inspector, NEW_SCRIPT, Page, PickFor, Row, RowEditor, ScriptView,
 };
@@ -64,6 +67,7 @@ pub use outline::{DockTab, Outline};
 pub use output::{OUTPUT_H, OutputPanel, output_rect};
 pub use palette::{PALETTE_H, Palette, Tool, palette_rect};
 pub use preview::{node_box, node_rect, pick, preview_camera, preview_zoom, scene_bounds};
+pub use profiler_view::{PROFILER_H, ProfilerPanel, profiler_rect};
 pub use project_tab::{FileOp, ProjectTab, Prompt};
 pub use script_view::ScriptPanel;
 pub use settings_panel::{Listen, SettingsPage, SettingsPanel};
@@ -203,6 +207,13 @@ pub enum EditorCommand {
     NewShell,
     ShellTab(usize),
     CloseShell(usize),
+    /// The Console tab of the bottom strip (D2): shows or hides it.
+    ToggleConsole,
+    ClearConsole,
+    /// Run a line typed in the console (D2).
+    ConsoleRun(String),
+    /// The Profiler tab of the bottom strip (D3): shows or hides it.
+    ToggleProfiler,
     /// Project Settings (E6).
     OpenSettings,
     CloseSettings,
@@ -312,6 +323,8 @@ pub struct Panels {
     pub settings: NodeId,
     pub output: NodeId,
     pub shell: NodeId,
+    pub console: NodeId,
+    pub profiler: NodeId,
     pub sprites: NodeId,
     pub tiles: NodeId,
 }
@@ -532,6 +545,16 @@ pub struct EditorApp {
     pub show_output: bool,
     /// The Shell panel shows (unless Output covers it), D1.
     pub show_shell: bool,
+    /// The Console panel shows (unless Output covers it), D2.
+    pub show_console: bool,
+    /// The console's lines and history (kept across Play), D2.
+    pub console: crate::console::Console,
+    /// Frames the console's line waits for the focus it asked for.
+    console_focus_pending: u8,
+    /// The Profiler panel shows (unless Output covers it), D3.
+    pub show_profiler: bool,
+    /// The Profiler tab turned the game's profiling on (D3).
+    profiling_by_tab: bool,
     /// The shells, in tab order, and the one shown.
     pub shells: Vec<OpenShell>,
     pub shell_current: usize,
@@ -603,6 +626,11 @@ impl EditorApp {
             output: Vec::new(),
             show_output: false,
             show_shell: false,
+            show_console: false,
+            console: crate::console::Console::default(),
+            console_focus_pending: 0,
+            show_profiler: false,
+            profiling_by_tab: false,
             shells: Vec::new(),
             shell_current: 0,
             shell_count: 0,
@@ -982,6 +1010,7 @@ impl EditorApp {
         input: &Input,
         rendering: &mut dyn ember_servers::RenderingServer,
     ) {
+        self.sync_profiling();
         let Some(play) = self.play.as_mut() else {
             return;
         };
@@ -3290,11 +3319,26 @@ impl EditorApp {
                 EditorCommand::PlayCurrent => {}
                 EditorCommand::Export(target) => self.export(target),
                 EditorCommand::ToggleOutput => {
-                    // Output's × hides the whole strip, the shell too.
+                    // Output's × hides the whole strip, the shell and
+                    // the console too.
                     if self.show_output {
                         self.show_shell = false;
+                        self.show_console = false;
+                        self.show_profiler = false;
                     }
                     self.show_output = !self.show_output;
+                }
+                EditorCommand::ToggleConsole
+                | EditorCommand::ClearConsole
+                | EditorCommand::ConsoleRun(_) => self.console_command(command, ctx),
+                EditorCommand::ToggleProfiler => {
+                    self.show_profiler = !self.profiler_shown();
+                    if self.show_profiler {
+                        self.show_output = false;
+                        self.show_shell = false;
+                        self.show_console = false;
+                    }
+                    self.sync_profiling();
                 }
                 EditorCommand::ToggleShell
                 | EditorCommand::ShowOutput
@@ -3493,13 +3537,19 @@ impl EditorApp {
             inspector::Extras::default()
         };
         // While playing, the keys are the game's: the panels must not
-        // move focus or activate a button with them.
+        // move focus or activate a button with them. The console's
+        // line, once clicked, takes them (D2).
         let playing = self.play.is_some() && !self.play_script;
+        let consoling = self.console_focused(ctx.tree()) || self.console_focus_pending > 0;
+        self.console_focus_pending = self.console_focus_pending.saturating_sub(1);
+        let game_keys = playing && !consoling;
         if let Some(root) = node_mut::<UiRoot>(ctx.tree(), p.ui_root)
-            && root.keyboard() == playing
+            && root.keyboard() == game_keys
         {
-            root.set_keyboard(!playing);
-            root.request_focus(None);
+            root.set_keyboard(!game_keys);
+            if game_keys {
+                root.request_focus(None);
+            }
         }
         self.fit_preview(ctx.tree(), p);
         let text = self.chrome_text();
@@ -3611,6 +3661,16 @@ impl EditorApp {
         with_panel::<ShellPanel>(ctx, p.shell, |s, ctx| {
             s.sync(ctx, shown, &tabs, &note, screen, font)
         });
+        let (shown, game) = (self.console_shown(), self.play.is_some());
+        let (lines, history) = (self.console.lines.clone(), self.console.history.clone());
+        with_panel::<ConsolePanel>(ctx, p.console, |c, ctx| {
+            c.sync(ctx, shown, game, &lines, &history)
+        });
+        let shown = self.profiler_shown();
+        let profile = self.play.as_ref().map(|p| p.profile().clone());
+        with_panel::<ProfilerPanel>(ctx, p.profiler, |panel, ctx| {
+            panel.sync(ctx, shown, profile.as_ref())
+        });
         if let Some(d) = &self.settings {
             let (window, actions, listening, note) = (
                 d.project.window.clone(),
@@ -3634,7 +3694,9 @@ impl EditorApp {
     /// palette sits under the preview, not over it.)
     fn covered(&self, tree: &mut NodeTree, panels: Panels, pos: Vec2) -> bool {
         let strip = (self.show_output && output_rect(&self.layout).contains(pos))
-            || (self.shell_shown() && shell_rect(&self.layout).contains(pos));
+            || (self.shell_shown() && shell_rect(&self.layout).contains(pos))
+            || (self.console_shown() && console_rect(&self.layout).contains(pos))
+            || (self.profiler_shown() && profiler_rect(&self.layout).contains(pos));
         let dialog = node_mut::<Toolbar>(tree, panels.toolbar)
             .cloned()
             .is_some_and(|t| t.popup_open(tree));
@@ -3665,6 +3727,12 @@ impl EditorApp {
         }
         if let Some(s) = node_mut::<ShellPanel>(tree, panels.shell).cloned() {
             s.place(tree, &self.layout);
+        }
+        if let Some(c) = node_mut::<ConsolePanel>(tree, panels.console).cloned() {
+            c.place(tree, &self.layout);
+        }
+        if let Some(p) = node_mut::<ProfilerPanel>(tree, panels.profiler).cloned() {
+            p.place(tree, &self.layout);
         }
     }
 
@@ -3780,6 +3848,12 @@ impl EditorApp {
         }
         if let Some(s) = node_mut::<ShellPanel>(tree, panels.shell).cloned() {
             s.place(tree, &self.layout);
+        }
+        if let Some(c) = node_mut::<ConsolePanel>(tree, panels.console).cloned() {
+            c.place(tree, &self.layout);
+        }
+        if let Some(p) = node_mut::<ProfilerPanel>(tree, panels.profiler).cloned() {
+            p.place(tree, &self.layout);
         }
         if let Some(s) = node_mut::<SpritePanel>(tree, panels.sprites).cloned() {
             s.place(tree, &self.layout);
@@ -4321,7 +4395,13 @@ impl Node for EditorApp {
         let menu_open = node_mut::<MenuBar>(ctx.tree(), panels.menu).is_some_and(|m| m.is_open());
         // The shell takes every key while focused (D1): Escape too.
         let shelling = !playing && self.shell_focused(ctx.tree());
-        let escape = input.is_key_pressed(Key::Escape) && !menu_open && !shelling;
+        // The console's line takes the keys while focused (D2): Escape
+        // gives them back (to the game while playing).
+        let consoling = self.console_focused(ctx.tree());
+        if consoling && input.is_key_pressed(Key::Escape) {
+            self.blur_console(ctx);
+        }
+        let escape = input.is_key_pressed(Key::Escape) && !menu_open && !shelling && !consoling;
         // Project Settings takes the keys while open: a press for the
         // listening action row; Escape stops listening, then closes.
         let modal = self.settings.is_some() && !playing;
@@ -4340,12 +4420,25 @@ impl Node for EditorApp {
             // Editing is off: only Stop is heard and the panels' requests
             // are dropped. The window's close button (or File > Quit)
             // stops, then goes on as in edit mode (the unsaved-changes
-            // prompt).
-            self.pending.clear();
+            // prompt). The bottom strip's tabs and the console are heard
+            // (D2).
+            let strip: Vec<Request> = std::mem::take(&mut self.pending)
+                .into_iter()
+                .filter(|r| matches!(r, Request::Command(c) if is_strip_command(c)))
+                .collect();
+            for request in strip {
+                self.apply(request, ctx, panels);
+            }
             let close = input.close_requested || quit_asked;
             if toggle || escape || close {
                 self.stop("Stopped");
             } else {
+                // Keys typed into the console are not the game's.
+                let input = if consoling {
+                    without_keys(&input)
+                } else {
+                    input.clone()
+                };
                 self.play_frame(dt, &input, ctx.render());
                 // The game's copies and saves go through; going
                 // fullscreen would take the editor's window, so that is
@@ -4416,6 +4509,7 @@ impl Node for EditorApp {
             focused.is_some_and(|f| tree.get(f).is_some_and(|n| n.as_any().is::<TextEdit>()));
         let typing = modal
             || shelling
+            || consoling
             || (self.sprite_view && self.sprites.is_some())
             || (self.tile_view && self.tiles.is_some())
             || in_code
@@ -4674,6 +4768,38 @@ pub(crate) fn game_canvas(viewport: Option<Vec2>, layout: &EditorLayout) -> Rect
     Rect::new(0.0, 0.0, size.x, size.y)
 }
 
+/// The commands of the bottom strip, heard while playing too (D2).
+fn is_strip_command(c: &EditorCommand) -> bool {
+    use EditorCommand as C;
+    matches!(
+        c,
+        C::ToggleOutput
+            | C::ShowOutput
+            | C::ClearOutput
+            | C::ToggleShell
+            | C::ToggleConsole
+            | C::ClearConsole
+            | C::ConsoleRun(_)
+            | C::ToggleProfiler
+    )
+}
+
+/// `input` with no keys, typed text or pad buttons: what the game gets
+/// while the console has the keys.
+fn without_keys(input: &Input) -> Input {
+    let mut input = input.clone();
+    input.keys_pressed.clear();
+    input.keys_down.clear();
+    input.keys_released.clear();
+    input.chars_typed.clear();
+    input.ctrl_chars.clear();
+    input.pasted = None;
+    input.gamepad_pressed.clear();
+    input.gamepad_down.clear();
+    input.gamepad_released.clear();
+    input
+}
+
 /// Close the menu bar's open dropdown.
 fn close_menu(tree: &mut NodeTree, panels: Panels) {
     if let Some(mut m) = node_mut::<MenuBar>(tree, panels.menu).cloned() {
@@ -4841,6 +4967,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
         UiRoot::new(style::theme())
             .register::<AtlasView>()
             .register::<TerminalView>()
+            .register::<ConsoleInput>()
             .register::<AutotileGrid>()
             .register::<FramePreview>(),
     );
@@ -4856,6 +4983,8 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
     let tiles = TilePanel::build(tree, ui_root, &layout);
     let output = OutputPanel::build(tree, ui_root, &layout);
     let shell = ShellPanel::build(tree, ui_root, &layout);
+    let console = ConsolePanel::build(tree, ui_root, &layout);
+    let profiler = ProfilerPanel::build(tree, ui_root, &layout);
     // Popups go last so they draw (and take the pointer) over the panels.
     menu.build_dropdowns(tree, ui_root, &layout);
     let settings = SettingsPanel::build(tree, ui_root, &layout);
@@ -4871,6 +5000,8 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
         settings: add(tree, root, settings),
         output: add(tree, root, output),
         shell: add(tree, root, shell),
+        console: add(tree, root, console),
+        profiler: add(tree, root, profiler),
         sprites: add(tree, root, sprites),
         tiles: add(tree, root, tiles),
     };

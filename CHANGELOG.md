@@ -115,6 +115,35 @@ The first rounds of v0.4. Nothing a v0.3 game uses has changed.
   opens for the run. `--size` sets the picture's size. Make targets: `shot`,
   `test-pictures`. Rust: `MacroquadRenderer::offscreen`, `read_pixels`,
   `run_hidden`, `LuaHost::with_random_seed`.
+- **A console** (ADR-098). Run > Console opens a tab beside Output and
+  Shell with a line of Luau and its history (Up and Down, kept across
+  Play). While the game plays, the line runs in the game: `root` is the
+  scene's root, `tree.find("Player").position` answers `vec2(40, 200)`,
+  and `x = 3` is kept for the next line without any script seeing it.
+  Otherwise it runs on the open scene with the `editor` table, one undo
+  step per call. Helpers: `scene(path)`, `spawn(what, at)`, `pause()`,
+  `resume()`, `speed(scale)` and `help()`. Errors name the line
+  (`console:1: …`). While the line has the keys, the game gets none;
+  Escape gives them back. The same lines work in `ember-editor run`
+  scripts.
+- **A dev console in the player** (ADR-098). In `ember-player <folder>`,
+  the key under Escape (`` ` ``, `²` on a French keyboard) or F1 opens a
+  console over the game. Exported and web games have none unless
+  `game.eproject` says `dev_console: true`. It runs in the game's Luau
+  sandbox, like the editor's. `Key::Backquote` is that key.
+- **A profiler** (ADR-099). Run > Profiler opens a tab beside Console that
+  shows, while the game plays, each frame's time for scripts, physics,
+  process, UI and drawing, the frames per second, the draw requests and
+  the node count, and the slowest scripts by file. Scripts read the same
+  with `perf.frame()`, `perf.scripts(n)` and `perf.slowest()`, and time
+  their own code with `perf.clock()`. In Rust: `tree.set_profiling(true)`
+  and `tree.profile()`. Off by default, when it costs nothing you can
+  measure; on, about 15% with 2000 scripted nodes. Times are the CPU's.
+  On the web they are to the millisecond.
+- **`RenderingServer::draw_count`**: the draw requests made so far. The
+  macroquad renderer and `MockRenderer` count them.
+- **`ember_core::perf`**: a clock that works on the web too (`Instant`
+  natively, the page's clock on the web).
 
 ### Changed
 

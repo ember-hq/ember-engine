@@ -39,7 +39,9 @@ fn native(args: Vec<String>) {
                 std::process::exit(1);
             }
         },
-        [folder] if !folder.starts_with('-') => ember::ProjectRun::new(folder).run(),
+        // A folder named on the command line is a dev run: the dev
+        // console (the key under Escape) is on (v0.4 D2).
+        [folder] if !folder.starts_with('-') => ember::ProjectRun::new(folder).dev_run(true).run(),
         [] if exported_game().is_some() => {
             if let Some(game) = exported_game() {
                 ember::ProjectRun::new(game).run();

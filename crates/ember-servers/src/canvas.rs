@@ -36,6 +36,9 @@ impl RenderingServer for Canvas<'_> {
     fn set_clear_color(&mut self, color: Color) {
         self.inner.set_clear_color(color);
     }
+    fn draw_count(&self) -> u64 {
+        self.inner.draw_count()
+    }
     fn viewport(&self) -> Rect {
         self.canvas
     }

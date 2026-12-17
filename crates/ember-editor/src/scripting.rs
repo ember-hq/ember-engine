@@ -43,12 +43,24 @@ impl Workspace {
         })?;
         ember_scene::register_builtin(&mut classes);
         ember_ui::register_classes(&mut classes);
+        Self::with_classes(dir, Arc::new(classes))
+    }
+
+    /// The project folder `dir` with `classes` as they are (the open
+    /// editor's, built-in ones included): the console's workspace (D2).
+    pub fn with_classes(dir: impl AsRef<Path>, classes: Arc<ClassDB>) -> Result<Self, EditorError> {
+        let dir = crate::project::project_dir(dir.as_ref()).ok_or_else(|| {
+            EditorError::Io(format!(
+                "{}: not a game folder (no game.eproject)",
+                dir.as_ref().display()
+            ))
+        })?;
         let root = dir.clone();
         let scripts = LuaHost::new(move |p| std::fs::read_to_string(root.join(p)).ok())
             .map_err(|e| EditorError::Io(e.to_string()))?;
         Ok(Self {
             dir,
-            classes: Arc::new(classes),
+            classes,
             doc: None,
             scene: None,
             scripts,
@@ -63,6 +75,27 @@ impl Workspace {
 
     pub fn document(&self) -> Option<&Document> {
         self.doc.as_ref()
+    }
+
+    /// Edit `doc`, open as `scene` (from the project folder): the
+    /// window's own document, lent to the console for one line (D2).
+    pub fn adopt(&mut self, doc: Document, scene: Option<String>) {
+        self.doc = Some(doc);
+        self.scene = scene;
+        self.generation += 1;
+    }
+
+    /// Give the document back, with the scene it is (`editor.open` or
+    /// `editor.new` may have changed it).
+    pub fn take_document(&mut self) -> Option<(Document, Option<String>)> {
+        let doc = self.doc.take()?;
+        Some((doc, self.scene.take()))
+    }
+
+    /// Counts the documents opened or adopted: a call that opened
+    /// another scene changes it.
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     /// The open scene, when it has unsaved changes.
