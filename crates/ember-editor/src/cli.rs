@@ -4,6 +4,8 @@
 //! ember-editor run <project> <script.luau>   edit scenes with a Luau script
 //! ember-editor classes [--json]              every node class: properties, signals, methods
 //! ember-editor check [<project>]             find what is wrong in a project's files
+//! ember-editor render <project> [<scene>]     a picture of a scene (D5, ADR-100)
+//! ember-editor play <project> [<scene>]       play frames, with pictures and logs
 //! ```
 //!
 //! Each returns the process's exit code: 0 when all went well, 1 when
@@ -19,19 +21,65 @@ use std::path::Path;
 /// A command of `ember-editor` that opens no window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
-    Run { project: String, script: String },
-    Classes { json: bool },
-    Check { project: String },
+    Run {
+        project: String,
+        script: String,
+    },
+    Classes {
+        json: bool,
+    },
+    Check {
+        project: String,
+    },
+    /// `render` or `play` (D5, ADR-100).
+    Pictures(crate::pictures::Shoot),
+    /// `render --help` or `play --help`: print this, exit with 0.
+    Help(&'static str),
 }
 
 pub const USAGE: &str = "\
 usage: ember-editor run <game folder> <script.luau>
        ember-editor classes [--json]
-       ember-editor check [<game folder>]";
+       ember-editor check [<game folder>]
+       ember-editor render <game folder> [<scene>] [-o shot.png] [--size WxH] [--frames N]
+       ember-editor play <game folder> [<scene>] [--frames N] [--snap A,B,…]
+                         [--input file] [-o folder] [--size WxH] [--seed N]";
+
+/// `ember-editor render --help` and `play --help`: the usage, and how an
+/// input file is written.
+pub const PICTURES_HELP: &str = "\
+render and play draw the game as ember-player does, in a window nobody sees,
+and save PNG files. Frame 1 is the first one drawn; each frame is one physics
+step (1/60 s). render pictures its last frame (--frames, 1 by default).
+
+play options:
+  --frames N       frames to play (default: the last snap or input line, or 60)
+  --snap A,B,…     frames to picture, saved as <folder>/<scene>-<frame>.png
+  --input file     what the player's hands do (below)
+  -o folder        where pictures go (default: here); for render, the file
+  --size WxH       picture size in pixels (default: the game's window)
+  --seed N         where math.random starts (default 1): runs are the same
+
+stdout has one line per event, with its frame: [12] print: …, [12] error: …,
+[12] warning: …, [12] asked: …, [30] snap: path. The last line starts done:.
+Exit code: 0 all went well, 1 a script error or a missing scene, 2 a bad command.
+
+An input file has one line per event: frame, then what happens.
+  10 press jump        hold an action (its first binding) or a key down
+  20 release jump      let it go
+  30 tap Space         down on this frame only
+  40 hold right 25     down for 25 frames
+  50 mouse 160 90      move the mouse (picture pixels)
+  60 click 200 120     move the mouse there and click the left button
+  70 type Mila         type the rest of the line
+  80 snap              picture this frame
+Names: an action of the game, else a key (Space, Left, A, Enter…);
+key:Space, pad:South, mouse:Right and axis:LeftStickLeft name a control.
+# starts a comment.";
 
 /// The words that start a command; any other first argument is a path
 /// to open (`./run` opens a folder named `run`).
-pub const NAMES: &[&str] = &["run", "classes", "check"];
+pub const NAMES: &[&str] = &["run", "classes", "check", "render", "play"];
 
 impl Command {
     /// From the arguments after the program name, when the first one is
@@ -40,6 +88,16 @@ impl Command {
         let (first, rest) = args.split_first()?;
         if !NAMES.contains(&first.as_str()) {
             return None;
+        }
+        if first == "render" || first == "play" {
+            if rest.iter().any(|a| a == "--help" || a == "-h") {
+                return Some(Ok(Self::Help(PICTURES_HELP)));
+            }
+            return Some(
+                crate::pictures::Shoot::parse(first == "render", rest)
+                    .map(Self::Pictures)
+                    .map_err(|e| format!("{e}\n{USAGE}\n(more: ember-editor {first} --help)")),
+            );
         }
         let flags: Vec<&str> = rest
             .iter()
@@ -104,6 +162,11 @@ impl Command {
                 0
             }
             Self::Check { project } => crate::check::run(Path::new(&project), classes),
+            Self::Pictures(shoot) => crate::pictures::run(shoot, classes),
+            Self::Help(text) => {
+                println!("{USAGE}\n\n{text}");
+                0
+            }
         }
     }
 }

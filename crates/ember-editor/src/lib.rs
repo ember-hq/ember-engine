@@ -14,6 +14,8 @@
 //!   ([`app::start`], ADR-071).
 //! - [`run`](mod@run): the library entry point; a game passes its own
 //!   classes (ADR-039).
+//! - [`cli`], [`pictures`]: the commands that open no window (ADR-091),
+//!   and the pictures made with none (`render`, `play`, ADR-100).
 
 pub mod app;
 pub mod check;
@@ -24,6 +26,7 @@ pub mod files;
 pub mod font;
 pub mod imports;
 pub mod ogg;
+pub mod pictures;
 pub mod play;
 pub mod project;
 pub mod recent;

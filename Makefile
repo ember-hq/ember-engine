@@ -11,8 +11,8 @@ ENGINE_FLAGS := $(addprefix -p ,$(ENGINE))
 
 .DEFAULT_GOAL := help
 .PHONY: help setup setup-wasi hooks build release example ui-demo editor edit \
-        edit-script game-check classes \
-        test test-engine test-crate test-count \
+        edit-script game-check classes shot \
+        test test-engine test-pictures test-crate test-count \
         check fix fmt fmt-check layers macroquad gates ci \
         doc player player-web player-serve \
         status branches stats outdated clean
@@ -70,12 +70,20 @@ game-check: ## Find what is wrong in a game's files: make game-check PROJECT=<fo
 classes: ## Every node class with its properties, signals and methods, as JSON
 	@$(CARGO) run -q -p ember-editor -- classes --json
 
+SHOT ?= shot.png
+shot: ## A picture of a game's scene, no window: make shot PROJECT=<folder> [SCENE=…] [SHOT=shot.png]
+	@test -n "$(PROJECT)" || { echo "Missing PROJECT=<folder>"; exit 1; }
+	@$(CARGO) run -q -p ember-editor -- render $(PROJECT) $(if $(filter command line,$(origin SCENE)),$(SCENE)) -o $(SHOT)
+
 ## —— Tests ——————————————————————————————————————————————————————————————
 test: ## All tests, no fail-fast (workspace)
 	$(CARGO) test --workspace --no-fail-fast
 
 test-engine: ## Tests of the engine crates only
 	$(CARGO) test $(ENGINE_FLAGS) --no-fail-fast $(FILTER)
+
+test-pictures: ## The render and play runs (they open a hidden window: need a display)
+	$(CARGO) test -p ember-editor --test pictures -- --ignored
 
 test-crate: _need-crate ## One engine crate: make test-crate CRATE=ember-scene [FILTER=signal]
 	$(CARGO) test -p $(CRATE) $(FILTER)
