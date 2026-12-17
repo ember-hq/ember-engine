@@ -121,7 +121,7 @@ impl Looks {
         self.materials[kind as usize]
             .get_or_insert_with(|| {
                 load(kind)
-                    .map_err(|e| eprintln!("⚠️  {kind:?} drawing is off: {e}"))
+                    .map_err(|e| ember_core::log_warn!("⚠️  {kind:?} drawing is off: {e}"))
                     .ok()
             })
             .clone()

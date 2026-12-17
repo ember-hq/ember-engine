@@ -192,7 +192,7 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
         };
         let library = SceneLibrary::new(self.classes.as_deref(), self.assets.as_deref());
         if let Some(Err(e)) = self.tree.apply_scene_change(&mut servers, &library) {
-            eprintln!("warning: {e}; keeping the current scene");
+            ember_core::log_warn!("warning: {e}; keeping the current scene");
             self.scene_error = Some(e);
         }
     }
@@ -288,7 +288,7 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
         };
         match assets.texture(path, &mut self.rendering) {
             Ok(t) => self.backdrop_texture = Some(t),
-            Err(e) => eprintln!("⚠️  backdrop {path}: {e}"),
+            Err(e) => ember_core::log_warn!("⚠️  backdrop {path}: {e}"),
         }
     }
 

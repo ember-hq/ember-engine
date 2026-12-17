@@ -119,7 +119,7 @@ impl Shaders {
         if self.live() >= MOST {
             if !self.full_said {
                 self.full_said = true;
-                eprintln!(
+                ember_core::log_warn!(
                     "⚠️  {}: too many shaders at once (at most {MOST} with their blends): drawn plainly",
                     code.label
                 );
@@ -127,7 +127,7 @@ impl Shaders {
             return None;
         }
         let made = compile(code, target, lay)
-            .map_err(|e| eprintln!("⚠️  shader {e}: drawn plainly"))
+            .map_err(|e| ember_core::log_warn!("⚠️  shader {e}: drawn plainly"))
             .ok();
         self.compiled.insert(key, made.clone());
         made

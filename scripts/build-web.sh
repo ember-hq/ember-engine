@@ -161,6 +161,12 @@ else
         exit 1
     fi
 fi
+# The bundle's quad_net plugin (macroquad 0.4.16 at least) assigns an
+# undeclared `register_plugin` in strict mode, so every page logged
+# "ReferenceError: register_plugin is not defined". Declaring it in the
+# copy fixes that; a bundle without the line is left as it is.
+sed -i.orig 's/}register_plugin=function(e){e\.env\.ws_connect/}var register_plugin;register_plugin=function(e){e.env.ws_connect/' \
+    "$OUT/mq_js_bundle.js" && rm -f "$OUT/mq_js_bundle.js.orig"
 
 # ─── 5. HTML shell, plugins, extra files ───
 cp "$SHELL_HTML" "$OUT/index.html"

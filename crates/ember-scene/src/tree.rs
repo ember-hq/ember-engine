@@ -449,7 +449,7 @@ impl NodeTree {
     /// [`take_script_errors`](Self::take_script_errors), which the
     /// editor's Output shows. The game goes on.
     pub fn report_error(&mut self, message: String) {
-        eprintln!("⚠️  {message}");
+        ember_core::log_error!("⚠️  {message}");
         self.script_errors.push(message);
     }
 
@@ -457,7 +457,7 @@ impl NodeTree {
     /// kept for [`take_script_warnings`](Self::take_script_warnings). A
     /// script host calls it, once per mistake.
     pub fn script_warning(&mut self, message: String) {
-        eprintln!("⚠️  script warning: {message}");
+        ember_core::log_warn!("⚠️  script warning: {message}");
         self.script_warnings.push(message);
     }
 
@@ -1299,7 +1299,7 @@ impl NodeTree {
                 self.needs_ready = false;
                 let message = "nodes never stopped spawning or emitting: does a `ready` spawn \
                                its own scene?";
-                eprintln!("⚠️  script error: {message}");
+                ember_core::log_error!("⚠️  script error: {message}");
                 self.script_errors.push(message.into());
                 break;
             }
@@ -1633,7 +1633,7 @@ impl NodeTree {
         if let Some(script) = self.scripts.get_mut(&id) {
             script.fail();
         }
-        eprintln!("⚠️  script error: {message}");
+        ember_core::log_error!("⚠️  script error: {message}");
         self.script_errors.push(message);
     }
 

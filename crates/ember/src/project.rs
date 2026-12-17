@@ -136,7 +136,7 @@ impl LoadedProject {
         .map_err(|e| ProjectError::Scene(with_path(&project.main_scene, e)))?;
         if let Some(assets) = assets {
             for failed in attach_resources(&mut tree, root, assets) {
-                eprintln!("⚠️  {}: {failed}", project.main_scene);
+                ember_core::log_warn!("⚠️  {}: {failed}", project.main_scene);
             }
         }
         tree.set_root(root);
@@ -250,7 +250,7 @@ fn attach_scripts<R: RenderingServer, A: AudioServer>(
     match ember_script::LuaHost::with_assets(assets) {
         Ok(host) => game.with_scripts(Box::new(host.with_classes(classes).with_storage(storage))),
         Err(e) => {
-            eprintln!("⚠️  scripts cannot run: {e}");
+            ember_core::log_error!("⚠️  scripts cannot run: {e}");
             game
         }
     }
@@ -265,7 +265,7 @@ fn attach_scripts<R: RenderingServer, A: AudioServer>(
     _storage: ember_assets::storage::Storage,
 ) -> SceneLoop<R, A> {
     if scripted {
-        eprintln!(
+        ember_core::log_warn!(
             "⚠️  this project has scripts, but this build has no script support \
              (the `ember` crate's `script` feature): they will not run"
         );

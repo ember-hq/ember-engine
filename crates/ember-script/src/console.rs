@@ -48,7 +48,7 @@ pub const HELPERS: &[(&str, &str, &str)] = &[
 ];
 
 /// What the API reference says about the console.
-pub const ABOUT: &str = "Run > Console in the editor (the bottom strip's Console tab), or the dev console of `ember-player` (the key left of 1, under Escape). **While playing**, a line runs in the game: its globals (`tree`, `input`, `perf`…), its nodes, and `root`, the scene's root node. **While editing**, it runs on the open scene with the `editor` table, each call one undo step (Cmd+Z undoes it). A line that is an expression shows its value (`tree.find(\"Player\").position` → `vec2(40, 200)`); variables set by one line are kept for the next. Up and Down go through the lines typed before. Same sandbox as a game's scripts: no `os`, `io` or files. These helpers are in the console only, never in a game's scripts:";
+pub const ABOUT: &str = "Run > Console in the editor (the bottom strip's Console tab), or the dev console of `ember-player` (the key left of 1, under Escape, or F1). **While playing**, a line runs in the game: its globals (`tree`, `input`, `perf`…), its nodes, and `root`, the scene's root node. **While editing**, it runs on the open scene with the `editor` table, each call one undo step (Cmd+Z undoes it). A line that is an expression shows its value (`tree.find(\"Player\").position` → `vec2(40, 200)`); variables set by one line are kept for the next. Up and Down go through the lines typed before. Same sandbox as a game's scripts: no `os`, `io` or files. These helpers are in the console only, never in a game's scripts:";
 
 /// Compile `source` in `env`: as an expression (`return <source>`) if it
 /// is one, else as a statement. The error is the statement's.

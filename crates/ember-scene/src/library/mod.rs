@@ -153,7 +153,7 @@ pub(crate) fn load_texture(
             Some(handle)
         }
         Err(e) => {
-            eprintln!("⚠️  {node}: {path}: {e}");
+            ember_core::log_warn!("⚠️  {node}: {path}: {e}");
             None
         }
     }
@@ -201,7 +201,7 @@ pub(crate) fn load_font(ctx: &mut NodeContext, node: &str, path: &str) -> Option
     match assets.font(path, ctx.render()) {
         Ok(handle) => Some(handle),
         Err(e) => {
-            eprintln!("⚠️  {node}: {path}: {e}");
+            ember_core::log_warn!("⚠️  {node}: {path}: {e}");
             None
         }
     }
@@ -217,7 +217,7 @@ pub(crate) fn load_clip(
     match assets.audio_clip(path, ctx.audio()) {
         Ok(handle) => Some(handle),
         Err(e) => {
-            eprintln!("⚠️  {node}: {path}: {e}");
+            ember_core::log_warn!("⚠️  {node}: {path}: {e}");
             None
         }
     }

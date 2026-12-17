@@ -377,7 +377,7 @@ impl LuaHost {
             .and_then(|math| math.get::<mlua::Function>("randomseed"))
             .and_then(|randomseed| randomseed.call::<()>(seed));
         if let Err(e) = seeded {
-            eprintln!("⚠️  math.randomseed: {e}");
+            ember_core::log_warn!("⚠️  math.randomseed: {e}");
         }
         self
     }
@@ -701,7 +701,9 @@ impl ScriptHost for LuaHost {
             .keys()
             .filter(|k| !loaded.exports.contains_key(*k))
         {
-            eprintln!("⚠️  {path}: the scene sets `{key}`, which the script does not export");
+            ember_core::log_warn!(
+                "⚠️  {path}: the scene sets `{key}`, which the script does not export"
+            );
         }
         let instance = self.next.get();
         self.next.set(instance + 1);
