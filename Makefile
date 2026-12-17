@@ -4,7 +4,7 @@
 CARGO   ?= cargo
 PYTHON  ?= python3
 ENGINE  := ember-core ember-macros ember-servers ember-render-macroquad ember-audio-macroquad \
-           ember-input ember-scene ember-ui ember-assets ember-editor ember ember-player
+           ember-input ember-scene ember-ui ember-assets ember-script ember-editor ember ember-player
 PORT    ?= 8000
 PROJECT ?= crates/ember-player/demo
 ENGINE_FLAGS := $(addprefix -p ,$(ENGINE))
@@ -14,7 +14,7 @@ ENGINE_FLAGS := $(addprefix -p ,$(ENGINE))
         edit-script game-check classes shot \
         test test-engine test-pictures test-crate test-count \
         check fix fmt fmt-check layers macroquad gates ci \
-        doc player player-web player-serve \
+        doc player player-web player-serve web-check \
         status branches stats outdated clean
 
 ## —— Help ———————————————————————————————————————————————————————————————
@@ -129,6 +129,16 @@ player-web: ## Build a project folder for the browser (target/player-web/<folder
 
 player-serve: ## Serve that build on http://localhost:$(PORT)
 	cd target/player-web/$(notdir $(PROJECT)) && $(PYTHON) -m http.server $(PORT)
+
+# The browsers come with Playwright: `npx playwright-core install` once.
+PLAYWRIGHT_VERSION ?= 1.60.0
+WEB_CHECK ?=
+web-check: ## Play the web player in headless Chromium, Firefox, WebKit (node)
+	scripts/build-player-web.sh crates/ember-player/demo
+	scripts/build-player-web.sh crates/ember-player/webcheck
+	@test -d target/web-check/node_modules/playwright-core || npm install --prefix target/web-check \
+		--no-save --no-package-lock --no-audit --no-fund playwright-core@$(PLAYWRIGHT_VERSION)
+	node scripts/web-check.mjs $(WEB_CHECK)
 
 ## —— Repo ———————————————————————————————————————————————————————————————
 status: ## Git status + unpushed commits on every local branch
