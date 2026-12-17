@@ -118,6 +118,9 @@ pub struct PlaySession {
     watch_in: f32,
     /// The played scene's file and when it last changed.
     scene_file: Option<(PathBuf, Option<std::time::SystemTime>)>,
+    /// The last draw's time (f64 bits) and requests, when profiling:
+    /// `draw` is `&self`, so the next frame closes the profile (D3).
+    drawn: Mutex<Option<(f64, u64)>>,
 }
 
 /// How long one script callback may run before Play stops the script: a
@@ -243,6 +246,7 @@ impl PlaySession {
             unsaved,
             watch_in: WATCH_EVERY,
             scene_file: doc.path().map(|p| (p.to_path_buf(), stamp(p))),
+            drawn: Mutex::new(None),
         };
         // Sets found next to the scene, for maps the project's paths
         // missed, before `ready` loads their atlas.
@@ -320,6 +324,7 @@ impl PlaySession {
         classes: &ClassDB,
     ) -> PlayStep {
         let dt = if dt > 0.0 { dt.min(MAX_FRAME_DT) } else { 0.0 };
+        self.close_profile();
         self.accumulator += dt;
         with_host(self.host, |scripts| {
             while self.accumulator >= FIXED_DT {
@@ -437,7 +442,39 @@ impl PlaySession {
 
     /// Draw the play tree (the caller sets the camera and clip).
     pub fn draw(&self, ctx: &mut DrawContext) {
+        if !self.tree.profiling() {
+            self.tree.draw(ctx);
+            return;
+        }
+        let start = ember_core::perf::now();
+        let before = ctx.render().draw_count();
         self.tree.draw(ctx);
+        let secs = match (start, ember_core::perf::now()) {
+            (Some(a), Some(b)) => b - a,
+            _ => 0.0,
+        };
+        let calls = ctx.render().draw_count().saturating_sub(before);
+        if let Ok(mut drawn) = self.drawn.lock() {
+            *drawn = Some((secs, calls));
+        }
+    }
+
+    /// Time the game's frames (D3, ADR-099): the Profiler tab and `perf`.
+    pub fn set_profiling(&mut self, on: bool) {
+        self.tree.set_profiling(on);
+    }
+
+    /// The last frame drawn, once profiling.
+    pub fn profile(&self) -> &ember_scene::FrameProfile {
+        self.tree.profile()
+    }
+
+    /// Close the profile of the frame drawn last.
+    fn close_profile(&mut self) {
+        let drawn = self.drawn.lock().ok().and_then(|mut d| d.take());
+        if let Some((secs, calls)) = drawn {
+            self.tree.end_profile_frame(secs, calls);
+        }
     }
 
     fn apply_scene_change(

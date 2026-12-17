@@ -274,4 +274,13 @@ pub trait RenderingServer {
     // --- Capability probing ---
 
     fn supports(&self, feature: RenderFeature) -> bool;
+
+    /// Draw requests made so far (every `draw_*` call, a picture and a
+    /// set of lights each count one), counting up from the start: the
+    /// profiler takes the difference over a frame (v0.4 D3). Not the
+    /// GPU's draw calls, which the backend batches. `0` for a server
+    /// that does not count.
+    fn draw_count(&self) -> u64 {
+        0
+    }
 }

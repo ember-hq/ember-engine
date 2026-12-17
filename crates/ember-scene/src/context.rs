@@ -444,7 +444,16 @@ impl<'a> NodeContext<'a> {
         };
         let outer = self.current;
         self.current = target;
+        // Its time counts for its own script (v0.4 D3).
+        let path = match self.tree.profiling() {
+            true => self.tree.script(target).map(|s| s.path.clone()),
+            false => None,
+        };
+        let timed = path.is_some() && self.tree.profiler_mut().script_begin();
         let result = host.call_method(instance, method, &args, node.as_mut(), self);
+        if let (true, Some(path)) = (timed, &path) {
+            self.tree.profiler_mut().script_end(path);
+        }
         self.current = outer;
         self.tree.check_in(target, node);
         match result {

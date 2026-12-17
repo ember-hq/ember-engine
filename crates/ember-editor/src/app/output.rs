@@ -42,6 +42,7 @@ pub struct OutputPanel {
     /// The strip's Shell (D1) and Console (D2) tabs.
     pub to_shell: NodeId,
     pub to_console: NodeId,
+    pub to_profiler: NodeId,
     pub scroll: NodeId,
     pub list: NodeId,
     /// One label (or row, for an error with a place) per line shown.
@@ -108,6 +109,7 @@ impl OutputPanel {
             hide,
             to_shell: tabs.shell,
             to_console: tabs.console,
+            to_profiler: tabs.profiler,
             scroll,
             list,
             labels: Vec::new(),
@@ -210,6 +212,8 @@ impl OutputPanel {
             Some(EditorCommand::ToggleShell)
         } else if button == self.to_console {
             Some(EditorCommand::ToggleConsole)
+        } else if button == self.to_profiler {
+            Some(EditorCommand::ToggleProfiler)
         } else {
             self.links
                 .iter()

@@ -5,7 +5,9 @@ pub mod class_db;
 mod context;
 // The player's dev console (v0.4 D2).
 pub mod dev_console;
+// The profiler (v0.4 D3).
 pub mod error;
+pub mod profiler;
 // Engine-typed juice drawn through a RenderingServer (ADR-046, ADR-065).
 pub mod fx;
 // The built-in 2D node library (ADR-069).
@@ -57,6 +59,7 @@ pub use packed::{
     InstanceOrigin, NodeOrigin, NodeOrigins, PackedScene, SceneAssets, SceneConnection, SceneSet,
     SceneSource, TrackedScene,
 };
+pub use profiler::{FrameProfile, ScriptTime};
 pub use resources::attach_resources;
 pub use scene::{NodeRecord, SceneWriter};
 pub use scene_change::{SceneBuilder, SceneChange, SceneLibrary};

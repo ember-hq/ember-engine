@@ -95,6 +95,9 @@ macro_rules! control_node {
             fn draws_with_children(&self) -> bool {
                 true
             }
+            fn is_ui(&self) -> bool {
+                true
+            }
             fn ready(&mut self, ctx: &mut $crate::__private::NodeContext) {
                 $crate::Control::control_ready(self, ctx);
             }

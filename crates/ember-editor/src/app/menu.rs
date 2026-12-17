@@ -107,6 +107,7 @@ fn menus() -> Vec<(&'static str, Vec<Entry>)> {
                 Item("Output", key(""), C::ToggleOutput),
                 Item("Shell", key(""), C::ToggleShell),
                 Item("Console", key(""), C::ToggleConsole),
+                Item("Profiler", key(""), C::ToggleProfiler),
             ],
         ),
         (

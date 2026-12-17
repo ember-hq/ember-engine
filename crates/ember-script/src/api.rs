@@ -20,6 +20,7 @@
 //! | `audio.set_master_volume(v)` / `audio.master_volume()` | every sound, 0..1 |
 //! | `physics.ray(from, to, mask?)` | the first body on a line, where and on which side |
 //! | `time.now()` / `time.delta()` / `time.frame()` | the tree's clock |
+//! | `perf.frame()` / `perf.scripts(n?)` / `perf.slowest()` / `perf.stop()` / `perf.clock()` | the profiler (v0.4 D3) |
 //! | `window.set_fullscreen(on)` / `window.is_fullscreen()` | after the frame (ADR-093) |
 //! | `clipboard.copy(text)` | after the frame; on the web, after a click if need be |
 //! | `files.export(name, text)` / `files.exported()` | a text file to Downloads, or a download |
@@ -59,6 +60,7 @@ pub(crate) const GLOBALS: &[&str] = &[
     "audio",
     "physics",
     "time",
+    "perf",
     "window",
     "clipboard",
     "files",
@@ -93,6 +95,7 @@ pub(crate) fn register(vm: &ScriptVm, shared: &Rc<Shared>) -> crate::Result<()> 
     vm.set_global("audio", audio(lua, shared)?)?;
     vm.set_global("physics", physics(lua, shared)?)?;
     vm.set_global("time", time(lua, shared)?)?;
+    vm.set_global("perf", perf(lua, shared)?)?;
     vm.set_global("window", window(lua, shared)?)?;
     vm.set_global("clipboard", clipboard(lua, shared)?)?;
     vm.set_global("files", files(lua, shared)?)?;
@@ -515,6 +518,74 @@ fn time(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
     t.raw_set(
         "frame",
         lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.frame()))?,
+    )?;
+    Ok(t)
+}
+
+/// `perf`: the profiler's last frame (v0.4 D3, ADR-099). Reading it turns
+/// the profiler on; the first frame reads as zeros until one closes.
+fn perf(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
+    use ember_scene::{FrameProfile, ScriptTime};
+    fn last(ctx: &mut ember_scene::NodeContext) -> FrameProfile {
+        let tree = ctx.tree();
+        tree.set_profiling(true);
+        tree.profile().clone()
+    }
+    fn script(lua: &Lua, s: &ScriptTime) -> mlua::Result<Table> {
+        let t = lua.create_table()?;
+        t.raw_set("path", s.path.as_str())?;
+        t.raw_set("ms", s.ms)?;
+        t.raw_set("calls", s.calls)?;
+        Ok(t)
+    }
+    let t = lua.create_table()?;
+    let s = shared.clone();
+    t.raw_set(
+        "frame",
+        lua.create_function(move |lua, ()| {
+            let f = s.with_ctx(|ctx, _| last(ctx))?;
+            let t = lua.create_table()?;
+            t.raw_set("frame", f.frame)?;
+            t.raw_set("total", f.total_ms)?;
+            t.raw_set("scripts", f.scripts_ms)?;
+            t.raw_set("physics", f.physics_ms)?;
+            t.raw_set("process", f.process_ms)?;
+            t.raw_set("ui", f.ui_ms)?;
+            t.raw_set("draw", f.draw_ms)?;
+            t.raw_set("fps", f.fps)?;
+            t.raw_set("draw_calls", f.draw_calls)?;
+            t.raw_set("nodes", f.nodes)?;
+            Ok(t)
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "scripts",
+        lua.create_function(move |lua, n: Option<usize>| {
+            let f = s.with_ctx(|ctx, _| last(ctx))?;
+            let list = lua.create_table()?;
+            for (i, st) in f.scripts.iter().take(n.unwrap_or(usize::MAX)).enumerate() {
+                list.raw_set(i + 1, script(lua, st)?)?;
+            }
+            Ok(list)
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "slowest",
+        lua.create_function(move |lua, ()| {
+            let f = s.with_ctx(|ctx, _| last(ctx))?;
+            f.slowest().map(|st| script(lua, st)).transpose()
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "stop",
+        lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.tree().set_profiling(false)))?,
+    )?;
+    t.raw_set(
+        "clock",
+        lua.create_function(|_, ()| Ok(ember_core::perf::now()))?,
     )?;
     Ok(t)
 }

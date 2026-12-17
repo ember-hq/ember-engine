@@ -57,6 +57,7 @@ pub struct ShellPanel {
     pub panel: NodeId,
     pub to_output: NodeId,
     pub to_console: NodeId,
+    pub to_profiler: NodeId,
     pub tab_row: NodeId,
     pub add_tab: NodeId,
     pub note: NodeId,
@@ -120,6 +121,7 @@ impl ShellPanel {
             panel,
             to_output: tabs.output,
             to_console: tabs.console,
+            to_profiler: tabs.profiler,
             tab_row,
             add_tab,
             note,
@@ -199,6 +201,7 @@ impl ShellPanel {
         [
             (self.to_output, C::ShowOutput),
             (self.to_console, C::ToggleConsole),
+            (self.to_profiler, C::ToggleProfiler),
             (self.add_tab, C::NewShell),
             (self.hide, C::ToggleShell),
         ]
@@ -214,6 +217,7 @@ pub enum StripTab {
     Output,
     Shell,
     Console,
+    Profiler,
 }
 
 /// The strip's tab buttons.
@@ -222,9 +226,10 @@ pub struct StripTabs {
     pub output: NodeId,
     pub shell: NodeId,
     pub console: NodeId,
+    pub profiler: NodeId,
 }
 
-/// The strip's tabs, Output, Shell and Console (D2), at the head of
+/// The strip's tabs, Output, Shell, Console (D2) and Profiler (D3), at the head of
 /// each of its panels, `shown` selected.
 pub fn bottom_tabs(tree: &mut NodeTree, head: NodeId, shown: StripTab) -> StripTabs {
     let tab = |text: &str, selected: bool| {
@@ -237,6 +242,7 @@ pub fn bottom_tabs(tree: &mut NodeTree, head: NodeId, shown: StripTab) -> StripT
         output: add(tree, head, tab("Output", shown == StripTab::Output)),
         shell: add(tree, head, tab("Shell", shown == StripTab::Shell)),
         console: add(tree, head, tab("Console", shown == StripTab::Console)),
+        profiler: add(tree, head, tab("Profiler", shown == StripTab::Profiler)),
     }
 }
 
@@ -514,7 +520,11 @@ const WHEEL_LINES: f32 = 3.0;
 impl super::EditorApp {
     /// The shell strip is on screen.
     pub fn shell_shown(&self) -> bool {
-        self.show_shell && !self.show_output && !self.show_console && !self.shells.is_empty()
+        self.show_shell
+            && !self.show_output
+            && !self.show_console
+            && !self.show_profiler
+            && !self.shells.is_empty()
     }
 
     /// The folder a new shell opens in: the game's.
@@ -559,6 +569,7 @@ impl super::EditorApp {
                 self.show_shell = true;
                 self.show_output = false;
                 self.show_console = false;
+                self.show_profiler = false;
                 if self.shells.is_empty() {
                     self.open_shell();
                 }

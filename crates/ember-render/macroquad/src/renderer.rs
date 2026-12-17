@@ -44,6 +44,8 @@ pub struct MacroquadRenderer {
     model_pushed: bool,
     current_z: f32,
     textures: HashMap<TextureId, Texture2D>,
+    /// Draw requests so far (`draw_count`, v0.4 D3).
+    draws: u64,
     fonts: HashMap<FontId, Font>,
     next_texture: u64,
     next_font: u64,
@@ -81,6 +83,7 @@ impl MacroquadRenderer {
             transforms: TransformStack::new(),
             model_pushed: false,
             current_z: 0.0,
+            draws: 0,
             textures: HashMap::new(),
             fonts: HashMap::new(),
             next_texture: 0,
@@ -303,17 +306,20 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn draw_rect(&mut self, rect: Rect, color: Color) {
+        self.draws += 1;
         let r = self.draw_cam.rect_to_screen(rect);
         draw_rectangle(r.x, r.y, r.w, r.h, color_to_mq(color));
     }
 
     fn draw_rect_outline(&mut self, rect: Rect, thickness: f32, color: Color) {
+        self.draws += 1;
         let r = self.draw_cam.rect_to_screen(rect);
         let t = self.draw_cam.length(thickness);
         draw_rectangle_lines(r.x, r.y, r.w, r.h, t, color_to_mq(color));
     }
 
     fn draw_rect_rotated(&mut self, rect: Rect, rotation_radians: f32, color: Color) {
+        self.draws += 1;
         let r = self.draw_cam.rect_to_screen(rect);
         draw_rectangle_ex(
             r.x,
@@ -329,12 +335,14 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn draw_circle(&mut self, center: Vec2, radius: f32, color: Color) {
+        self.draws += 1;
         let c = self.draw_cam.world_to_screen(center);
         let r = self.draw_cam.length(radius);
         draw_circle(c.x, c.y, r, color_to_mq(color));
     }
 
     fn draw_circles(&mut self, circles: &[Circle]) {
+        self.draws += 1;
         if circles.is_empty() {
             return;
         }
@@ -388,6 +396,7 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn draw_circle_outline(&mut self, center: Vec2, radius: f32, thickness: f32, color: Color) {
+        self.draws += 1;
         let c = self.draw_cam.world_to_screen(center);
         let (r, t) = (
             self.draw_cam.length(radius),
@@ -404,6 +413,7 @@ impl RenderingServer for MacroquadRenderer {
         rotation: f32,
         color: Color,
     ) {
+        self.draws += 1;
         let c = self.draw_cam.world_to_screen(center);
         let r = self.draw_cam.length(radius);
         draw_poly(
@@ -425,6 +435,7 @@ impl RenderingServer for MacroquadRenderer {
         thickness: f32,
         color: Color,
     ) {
+        self.draws += 1;
         let c = self.draw_cam.world_to_screen(center);
         let (r, t) = (
             self.draw_cam.length(radius),
@@ -444,6 +455,7 @@ impl RenderingServer for MacroquadRenderer {
         segments: u8,
         color: Color,
     ) {
+        self.draws += 1;
         let c = self.draw_cam.world_to_screen(center);
         let (r, t) = (
             self.draw_cam.length(radius),
@@ -454,6 +466,7 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn draw_ellipse(&mut self, center: Vec2, radii: Vec2, rotation: f32, color: Color) {
+        self.draws += 1;
         let c = self.draw_cam.world_to_screen(center);
         let r = radii * self.draw_cam.zoom;
         let deg = rotation.to_degrees();
@@ -468,6 +481,7 @@ impl RenderingServer for MacroquadRenderer {
         thickness: f32,
         color: Color,
     ) {
+        self.draws += 1;
         let c = self.draw_cam.world_to_screen(center);
         let (r, t) = (radii * self.draw_cam.zoom, self.draw_cam.length(thickness));
         let deg = rotation.to_degrees();
@@ -475,6 +489,7 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn draw_line(&mut self, a: Vec2, b: Vec2, thickness: f32, color: Color) {
+        self.draws += 1;
         let (a, b) = (
             self.draw_cam.world_to_screen(a),
             self.draw_cam.world_to_screen(b),
@@ -484,6 +499,7 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn draw_triangle(&mut self, a: Vec2, b: Vec2, c: Vec2, color: Color) {
+        self.draws += 1;
         let cam = self.draw_cam;
         draw_triangle(
             cam.world_to_screen(a),
@@ -494,6 +510,7 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn draw_sprite(&mut self, texture: TextureId, dst: Rect, src: Option<Rect>, tint: Color) {
+        self.draws += 1;
         let Ok(tex) = self.texture(texture) else {
             return;
         };
@@ -520,6 +537,7 @@ impl RenderingServer for MacroquadRenderer {
         tint: Color,
         fx: SpriteFx,
     ) {
+        self.draws += 1;
         // The effects are made for the plain blend; a glow has no outline.
         if fx.is_none() || self.blend != BlendMode::Alpha {
             return self.draw_sprite(texture, dst, src, tint);
@@ -592,6 +610,7 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn draw_picture(&mut self, picture: Picture, dst: Rect) {
+        self.draws += 1;
         let Picture::Canvas = picture;
         let Some((w, h, small)) = self.canvas.get().cloned() else {
             return;
@@ -623,6 +642,7 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn draw_lights(&mut self, ambient: Color, lights: &[Light]) {
+        self.draws += 1;
         let (Some(add), Some(multiply)) = (
             self.looks.material(Kind::Add),
             self.looks.material(Kind::Multiply),
@@ -692,6 +712,7 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn draw_text(&mut self, text: &str, pos: Vec2, size: f32, color: Color) {
+        self.draws += 1;
         let p = self.draw_cam.world_to_screen(pos);
         let size = self.draw_cam.length(size);
         if let Some(font_id) = self.default_font
@@ -721,6 +742,7 @@ impl RenderingServer for MacroquadRenderer {
         size: f32,
         color: Color,
     ) {
+        self.draws += 1;
         let p = self.draw_cam.world_to_screen(pos);
         let size = self.draw_cam.length(size);
         let Ok(font_ref) = self.font(font) else {
@@ -815,6 +837,10 @@ impl RenderingServer for MacroquadRenderer {
 
     fn supports(&self, feature: RenderFeature) -> bool {
         self.capabilities.contains(&feature)
+    }
+
+    fn draw_count(&self) -> u64 {
+        self.draws
     }
 }
 

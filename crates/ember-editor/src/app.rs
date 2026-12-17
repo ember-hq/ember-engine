@@ -45,6 +45,7 @@ pub mod outline;
 pub mod output;
 pub mod palette;
 pub mod preview;
+pub mod profiler_view;
 pub mod project_tab;
 pub mod script_view;
 pub mod settings_panel;
@@ -66,6 +67,7 @@ pub use outline::{DockTab, Outline};
 pub use output::{OUTPUT_H, OutputPanel, output_rect};
 pub use palette::{PALETTE_H, Palette, Tool, palette_rect};
 pub use preview::{node_box, node_rect, pick, preview_camera, preview_zoom, scene_bounds};
+pub use profiler_view::{PROFILER_H, ProfilerPanel, profiler_rect};
 pub use project_tab::{FileOp, ProjectTab, Prompt};
 pub use script_view::ScriptPanel;
 pub use settings_panel::{Listen, SettingsPage, SettingsPanel};
@@ -210,6 +212,8 @@ pub enum EditorCommand {
     ClearConsole,
     /// Run a line typed in the console (D2).
     ConsoleRun(String),
+    /// The Profiler tab of the bottom strip (D3): shows or hides it.
+    ToggleProfiler,
     /// Project Settings (E6).
     OpenSettings,
     CloseSettings,
@@ -320,6 +324,7 @@ pub struct Panels {
     pub output: NodeId,
     pub shell: NodeId,
     pub console: NodeId,
+    pub profiler: NodeId,
     pub sprites: NodeId,
     pub tiles: NodeId,
 }
@@ -546,6 +551,10 @@ pub struct EditorApp {
     pub console: crate::console::Console,
     /// Frames the console's line waits for the focus it asked for.
     console_focus_pending: u8,
+    /// The Profiler panel shows (unless Output covers it), D3.
+    pub show_profiler: bool,
+    /// The Profiler tab turned the game's profiling on (D3).
+    profiling_by_tab: bool,
     /// The shells, in tab order, and the one shown.
     pub shells: Vec<OpenShell>,
     pub shell_current: usize,
@@ -620,6 +629,8 @@ impl EditorApp {
             show_console: false,
             console: crate::console::Console::default(),
             console_focus_pending: 0,
+            show_profiler: false,
+            profiling_by_tab: false,
             shells: Vec::new(),
             shell_current: 0,
             shell_count: 0,
@@ -999,6 +1010,7 @@ impl EditorApp {
         input: &Input,
         rendering: &mut dyn ember_servers::RenderingServer,
     ) {
+        self.sync_profiling();
         let Some(play) = self.play.as_mut() else {
             return;
         };
@@ -3312,12 +3324,22 @@ impl EditorApp {
                     if self.show_output {
                         self.show_shell = false;
                         self.show_console = false;
+                        self.show_profiler = false;
                     }
                     self.show_output = !self.show_output;
                 }
                 EditorCommand::ToggleConsole
                 | EditorCommand::ClearConsole
                 | EditorCommand::ConsoleRun(_) => self.console_command(command, ctx),
+                EditorCommand::ToggleProfiler => {
+                    self.show_profiler = !self.profiler_shown();
+                    if self.show_profiler {
+                        self.show_output = false;
+                        self.show_shell = false;
+                        self.show_console = false;
+                    }
+                    self.sync_profiling();
+                }
                 EditorCommand::ToggleShell
                 | EditorCommand::ShowOutput
                 | EditorCommand::NewShell
@@ -3644,6 +3666,11 @@ impl EditorApp {
         with_panel::<ConsolePanel>(ctx, p.console, |c, ctx| {
             c.sync(ctx, shown, game, &lines, &history)
         });
+        let shown = self.profiler_shown();
+        let profile = self.play.as_ref().map(|p| p.profile().clone());
+        with_panel::<ProfilerPanel>(ctx, p.profiler, |panel, ctx| {
+            panel.sync(ctx, shown, profile.as_ref())
+        });
         if let Some(d) = &self.settings {
             let (window, actions, listening, note) = (
                 d.project.window.clone(),
@@ -3668,7 +3695,8 @@ impl EditorApp {
     fn covered(&self, tree: &mut NodeTree, panels: Panels, pos: Vec2) -> bool {
         let strip = (self.show_output && output_rect(&self.layout).contains(pos))
             || (self.shell_shown() && shell_rect(&self.layout).contains(pos))
-            || (self.console_shown() && console_rect(&self.layout).contains(pos));
+            || (self.console_shown() && console_rect(&self.layout).contains(pos))
+            || (self.profiler_shown() && profiler_rect(&self.layout).contains(pos));
         let dialog = node_mut::<Toolbar>(tree, panels.toolbar)
             .cloned()
             .is_some_and(|t| t.popup_open(tree));
@@ -3702,6 +3730,9 @@ impl EditorApp {
         }
         if let Some(c) = node_mut::<ConsolePanel>(tree, panels.console).cloned() {
             c.place(tree, &self.layout);
+        }
+        if let Some(p) = node_mut::<ProfilerPanel>(tree, panels.profiler).cloned() {
+            p.place(tree, &self.layout);
         }
     }
 
@@ -3820,6 +3851,9 @@ impl EditorApp {
         }
         if let Some(c) = node_mut::<ConsolePanel>(tree, panels.console).cloned() {
             c.place(tree, &self.layout);
+        }
+        if let Some(p) = node_mut::<ProfilerPanel>(tree, panels.profiler).cloned() {
+            p.place(tree, &self.layout);
         }
         if let Some(s) = node_mut::<SpritePanel>(tree, panels.sprites).cloned() {
             s.place(tree, &self.layout);
@@ -4746,6 +4780,7 @@ fn is_strip_command(c: &EditorCommand) -> bool {
             | C::ToggleConsole
             | C::ClearConsole
             | C::ConsoleRun(_)
+            | C::ToggleProfiler
     )
 }
 
@@ -4949,6 +4984,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
     let output = OutputPanel::build(tree, ui_root, &layout);
     let shell = ShellPanel::build(tree, ui_root, &layout);
     let console = ConsolePanel::build(tree, ui_root, &layout);
+    let profiler = ProfilerPanel::build(tree, ui_root, &layout);
     // Popups go last so they draw (and take the pointer) over the panels.
     menu.build_dropdowns(tree, ui_root, &layout);
     let settings = SettingsPanel::build(tree, ui_root, &layout);
@@ -4965,6 +5001,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
         output: add(tree, root, output),
         shell: add(tree, root, shell),
         console: add(tree, root, console),
+        profiler: add(tree, root, profiler),
         sprites: add(tree, root, sprites),
         tiles: add(tree, root, tiles),
     };

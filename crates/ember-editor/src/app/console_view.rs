@@ -49,6 +49,7 @@ pub struct ConsolePanel {
     pub panel: NodeId,
     pub to_output: NodeId,
     pub to_shell: NodeId,
+    pub to_profiler: NodeId,
     pub mode: NodeId,
     pub clear: NodeId,
     pub hide: NodeId,
@@ -127,6 +128,7 @@ impl ConsolePanel {
             panel,
             to_output: tabs.output,
             to_shell: tabs.shell,
+            to_profiler: tabs.profiler,
             mode,
             clear,
             hide,
@@ -215,6 +217,7 @@ impl ConsolePanel {
         [
             (self.to_output, C::ShowOutput),
             (self.to_shell, C::ToggleShell),
+            (self.to_profiler, C::ToggleProfiler),
             (self.clear, C::ClearConsole),
             (self.hide, C::ToggleConsole),
         ]
@@ -390,7 +393,7 @@ ember_ui::control_node!(ConsoleInput);
 impl super::EditorApp {
     /// The console strip is on screen.
     pub fn console_shown(&self) -> bool {
-        self.show_console && !self.show_output
+        self.show_console && !self.show_output && !self.show_profiler
     }
 
     /// The console's line has focus (its keys are the console's).
@@ -439,6 +442,7 @@ impl super::EditorApp {
                 self.show_console = true;
                 self.show_output = false;
                 self.show_shell = false;
+                self.show_profiler = false;
                 self.focus_console(ctx, true);
             }
             C::ClearConsole => self.console.lines.clear(),

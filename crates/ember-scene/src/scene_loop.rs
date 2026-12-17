@@ -124,6 +124,27 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
         self.dev_console.as_ref()
     }
 
+    /// Draw the tree, and close the profiler's frame (v0.4 D3): the
+    /// draw's time and requests, the node count.
+    fn draw_tree(&mut self) {
+        let profiling = self.tree.profiling();
+        let start = if profiling {
+            ember_core::perf::now()
+        } else {
+            None
+        };
+        let before = self.rendering.draw_count();
+        self.tree.draw(&mut DrawContext::new(&mut self.rendering));
+        if profiling {
+            let secs = match (start, ember_core::perf::now()) {
+                (Some(a), Some(b)) => b - a,
+                _ => 0.0,
+            };
+            let calls = self.rendering.draw_count().saturating_sub(before);
+            self.tree.end_profile_frame(secs, calls);
+        }
+    }
+
     /// Draw the dev console over the frame, if it is open.
     fn draw_dev_console(&mut self) {
         if let Some(console) = &self.dev_console
@@ -417,7 +438,7 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for SceneLoop<R, A> {
             self.draw_backdrop();
             let (w, h) = (size.x as u32, size.y as u32);
             if self.sharp_pixels && self.rendering.begin_picture(Picture::Canvas, w, h, v.bars) {
-                self.tree.draw(&mut DrawContext::new(&mut self.rendering));
+                self.draw_tree();
                 self.rendering.end_picture();
                 self.rendering.draw_picture(Picture::Canvas, rect);
                 self.draw_dev_console();
@@ -433,7 +454,7 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for SceneLoop<R, A> {
                 self.rendering.draw_rect(canvas, v.bars);
             }
         }
-        self.tree.draw(&mut DrawContext::new(&mut self.rendering));
+        self.draw_tree();
         if self.virtual_resolution.is_some() {
             self.rendering.pop_clip_rect();
             self.rendering.set_camera(Camera2d::IDENTITY);

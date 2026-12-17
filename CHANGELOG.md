@@ -117,6 +117,19 @@ The first rounds of v0.4. Nothing a v0.3 game uses has changed.
   console over the game. Exported and web games have none unless
   `game.eproject` says `dev_console: true`. It runs in the game's Luau
   sandbox, like the editor's. `Key::Backquote` is that key.
+- **A profiler** (ADR-099). Run > Profiler opens a tab beside Console that
+  shows, while the game plays, each frame's time for scripts, physics,
+  process, UI and drawing, the frames per second, the draw requests and
+  the node count, and the slowest scripts by file. Scripts read the same
+  with `perf.frame()`, `perf.scripts(n)` and `perf.slowest()`, and time
+  their own code with `perf.clock()`. In Rust: `tree.set_profiling(true)`
+  and `tree.profile()`. Off by default, when it costs nothing you can
+  measure; on, about 15% with 2000 scripted nodes. Times are the CPU's.
+  On the web they are to the millisecond.
+- **`RenderingServer::draw_count`**: the draw requests made so far. The
+  macroquad renderer and `MockRenderer` count them.
+- **`ember_core::perf`**: a clock that works on the web too (`Instant`
+  natively, the page's clock on the web).
 
 ### Changed
 
