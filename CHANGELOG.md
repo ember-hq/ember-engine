@@ -101,6 +101,20 @@ The first rounds of v0.4. Nothing a v0.3 game uses has changed.
   contains it.
 - **`Input::ctrl_chars`**: Ctrl+letter as the keyboard layout made it
   (Ctrl+A is `\u{1}` on AZERTY too). The shell sends them.
+- **Pictures without a window** (ADR-100). `ember-editor render <game>
+  [<scene>] -o shot.png` saves a picture of a scene as the player draws it,
+  looks and lights included. `ember-editor play <game> --frames 120 --snap
+  30,60 --input hands.txt` plays it and saves the frames asked for; the
+  game's prints and errors, the pictures and what the game asked of its
+  window go to stdout, each line with its frame (`[30] snap: main-0030.png`).
+  A run is the same every time: one physics step a frame, `math.random`
+  seeded (`--seed`), saves in a folder of its own. An input file says what
+  the player's hands do, one line a frame (`10 press jump`, `40 hold right
+  25`, `60 click 200 120`, `80 snap`); `play --help` shows it all. On macOS
+  no window shows and the focus stays where it was; elsewhere a small window
+  opens for the run. `--size` sets the picture's size. Make targets: `shot`,
+  `test-pictures`. Rust: `MacroquadRenderer::offscreen`, `read_pixels`,
+  `run_hidden`, `LuaHost::with_random_seed`.
 
 ### Changed
 

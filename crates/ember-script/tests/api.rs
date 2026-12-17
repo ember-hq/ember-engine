@@ -1435,6 +1435,28 @@ fn a_ray_says_what_it_hit_where_and_on_which_side() {
 }
 
 #[test]
+fn a_seed_makes_math_random_draw_the_same_numbers() {
+    let draws = |seed: u32| {
+        let mut g = Game::new(rooted("scripts/a.luau"), &[]);
+        let said = Arc::new(Mutex::new(Vec::new()));
+        let sink = said.clone();
+        g.host = LuaHost::from_sources([(
+            "scripts/a.luau",
+            "function ready(self) print(math.random(1, 1000000), math.random()) end",
+        )])
+        .unwrap()
+        .with_random_seed(seed)
+        .with_print(move |l| sink.lock().unwrap().push(l.to_string()));
+        let mut tree = std::mem::take(&mut g.tree);
+        tree.flush(&mut g.servers());
+        assert_eq!(tree.take_script_errors(), Vec::<String>::new());
+        said.lock().unwrap().clone()
+    };
+    assert_eq!(draws(7), draws(7));
+    assert_ne!(draws(7), draws(8));
+}
+
+#[test]
 fn every_finger_reaches_a_script() {
     use ember_input::{TouchPhase, TouchPoint};
     let mut g = Game::new(

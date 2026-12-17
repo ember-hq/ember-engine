@@ -29,6 +29,8 @@ pub use ember_servers as servers;
 pub use input::poll_input;
 pub use platform::Platform;
 pub use renderer::MacroquadRenderer;
+#[cfg(not(target_arch = "wasm32"))]
+pub use run::run_hidden;
 pub use run::{
     FetchStep, Fetched, WindowConfig, WindowIcon, run, run_window, run_window_fetching,
     run_window_with,

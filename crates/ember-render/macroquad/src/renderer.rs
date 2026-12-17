@@ -61,6 +61,16 @@ pub struct MacroquadRenderer {
     light_map: Target,
     /// Set between `begin_picture` and `end_picture`.
     inside: Option<Inside>,
+    /// Draw on this picture instead of the window ([`Self::offscreen`]).
+    surface: Option<Surface>,
+}
+
+/// The picture an off-screen renderer draws each frame on, in place of
+/// the window (D5, ADR-100).
+struct Surface {
+    width: u32,
+    height: u32,
+    target: Target,
 }
 
 /// The picture being drawn on, and the screen state to come back to.
@@ -102,6 +112,64 @@ impl MacroquadRenderer {
             grown: Target::default(),
             light_map: Target::default(),
             inside: None,
+            surface: None,
+        }
+    }
+
+    /// A renderer that draws every frame on a picture of `width` ×
+    /// `height` pixels instead of the window, at one pixel per unit
+    /// (D5, ADR-100): `ember-editor render` and `play` read it back with
+    /// [`read_pixels`](Self::read_pixels), with the window hidden. Each
+    /// frame starts black, as the window does.
+    pub fn offscreen(width: u32, height: u32) -> Self {
+        Self {
+            surface: Some(Surface {
+                width: width.max(1),
+                height: height.max(1),
+                target: Target::default(),
+            }),
+            ..Self::new()
+        }
+    }
+
+    /// The last frame drawn by an [`offscreen`](Self::offscreen)
+    /// renderer, top row first, every pixel opaque (as the window shows
+    /// it). `None` for a renderer that draws on the window, or before
+    /// its first frame.
+    pub fn read_pixels(&mut self) -> Option<Image> {
+        let (w, h, target) = self.surface.as_ref()?.target.get()?.clone();
+        // SAFETY: as in `apply_scissor`. The flush runs the draws still
+        // batched, so the picture holds the whole frame.
+        unsafe { get_internal_gl() }.flush();
+        let data = target.texture.get_texture_data();
+        let row = w as usize * 4;
+        let mut bytes = Vec::with_capacity(data.bytes.len());
+        // A picture's rows are stored bottom first.
+        for y in (0..h as usize).rev() {
+            bytes.extend_from_slice(data.bytes.get(y * row..(y + 1) * row)?);
+        }
+        for alpha in bytes.iter_mut().skip(3).step_by(4) {
+            *alpha = 255;
+        }
+        Image::from_rgba8(w, h, bytes)
+    }
+
+    /// Window pixels per unit: 1 on a picture, the screen's density on
+    /// the window.
+    fn dpi(&self) -> f32 {
+        if self.inside.is_some() || self.surface.is_some() {
+            1.0
+        } else {
+            macroquad::window::screen_dpi_scale()
+        }
+    }
+
+    /// The size of what frames are drawn on: the off-screen picture, or
+    /// the window.
+    fn surface_size(&self) -> (f32, f32) {
+        match &self.surface {
+            Some(s) => (s.width as f32, s.height as f32),
+            None => (screen_width(), screen_height()),
         }
     }
 
@@ -128,10 +196,7 @@ impl MacroquadRenderer {
         // Clip rects are in logical pixels; the GL scissor wants physical
         // ones, which differ on a high-DPI window (ADR-047), not in a
         // picture.
-        let dpi = match self.inside {
-            Some(_) => 1.0,
-            None => macroquad::window::screen_dpi_scale(),
-        };
+        let dpi = self.dpi();
         let scissor = clip.map(|r| scissor_box(r, dpi));
         // SAFETY: `get_internal_gl` is unsafe because it exposes macroquad's
         // internal GL state. We only set the scissor between draw calls, on
@@ -145,7 +210,10 @@ impl MacroquadRenderer {
     fn back_to_surface(&self) {
         match &self.inside {
             Some(p) => set_camera(&looks::over(&p.target, p.width, p.height)),
-            None => set_default_camera(),
+            None => match self.surface.as_ref().and_then(|s| s.target.get()) {
+                Some((w, h, target)) => set_camera(&looks::over(target, *w as f32, *h as f32)),
+                None => set_default_camera(),
+            },
         }
         self.apply_scissor(self.clip.current());
     }
@@ -215,6 +283,11 @@ impl RenderingServer for MacroquadRenderer {
     fn begin_frame(&mut self, viewport: Rect) {
         self.viewport = viewport;
         self.clip.clear();
+        if let Some(s) = &mut self.surface {
+            s.target.sized(s.width, s.height, FilterMode::Nearest);
+            self.back_to_surface();
+            clear_background(BLACK);
+        }
         self.apply_scissor(None);
         self.transforms.clear();
         self.sync_transform();
@@ -280,7 +353,10 @@ impl RenderingServer for MacroquadRenderer {
     fn visible_area(&self) -> Option<Rect> {
         let window = match &self.inside {
             Some(p) => Rect::new(0.0, 0.0, p.width, p.height),
-            None => Rect::new(0.0, 0.0, screen_width(), screen_height()),
+            None => {
+                let (w, h) = self.surface_size();
+                Rect::new(0.0, 0.0, w, h)
+            }
         };
         Some(self.clip.current().unwrap_or(window))
     }
@@ -601,7 +677,7 @@ impl RenderingServer for MacroquadRenderer {
             Some(m) => gl_use_material(m),
             None => gl_use_default_material(),
         };
-        let shown = dst.w * macroquad::window::screen_dpi_scale();
+        let shown = dst.w * self.dpi();
         let texture = match looks::grow_by(w, shown) {
             Some(by) => {
                 let (gw, gh) = (w * by, h * by);
@@ -633,11 +709,10 @@ impl RenderingServer for MacroquadRenderer {
         // a picture, half the window's otherwise (light is soft).
         let (w, h, per) = match &self.inside {
             Some(p) => (p.width, p.height, 1.0),
-            None => (
-                screen_width(),
-                screen_height(),
-                0.5 * macroquad::window::screen_dpi_scale(),
-            ),
+            None => {
+                let (w, h) = self.surface_size();
+                (w, h, 0.5 * self.dpi())
+            }
         };
         let size = |v: f32| ((v * per).ceil() as u32).max(1);
         let map = self.light_map.sized(size(w), size(h), FilterMode::Linear);
