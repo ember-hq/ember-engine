@@ -329,4 +329,13 @@ pub trait RenderingServer {
     fn draw_count(&self) -> u64 {
         0
     }
+
+    /// What was drawn so far this frame inside `area` (window units),
+    /// top row first, every pixel opaque, at the screen's own pixels (a
+    /// Retina window gives twice the size). The editor's bridge reads
+    /// the viewport with it (v0.4 D6). `None` for a server that cannot
+    /// read back.
+    fn read_back(&mut self, _area: Rect) -> Option<Image> {
+        None
+    }
 }

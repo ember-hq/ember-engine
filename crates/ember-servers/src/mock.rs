@@ -823,6 +823,19 @@ impl RenderingServer for MockRenderer {
     fn draw_count(&self) -> u64 {
         self.draws
     }
+
+    /// An opaque black picture of `area`'s size: there are no pixels.
+    fn read_back(&mut self, area: Rect) -> Option<Image> {
+        let (w, h) = (
+            area.w.round().max(1.0) as u32,
+            area.h.round().max(1.0) as u32,
+        );
+        let mut bytes = vec![0; (w * h * 4) as usize];
+        for alpha in bytes.iter_mut().skip(3).step_by(4) {
+            *alpha = 255;
+        }
+        Image::from_rgba8(w, h, bytes)
+    }
 }
 
 // ---------------------------------------------------------------------------

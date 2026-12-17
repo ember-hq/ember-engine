@@ -1159,6 +1159,49 @@ impl RenderingServer for MacroquadRenderer {
     fn draw_count(&self) -> u64 {
         self.draws
     }
+
+    fn read_back(&mut self, area: Rect) -> Option<Image> {
+        if self.offscreen.is_some() {
+            // One pixel per unit, top row first already.
+            let frame = self.read_pixels()?;
+            let (w, h) = (frame.width() as usize, frame.height() as usize);
+            return crop(frame.as_bytes(), w, h, area, 1.0, false);
+        }
+        // Flushes what is batched, then copies the window's pixels
+        // (bottom row first, at the screen's own pixels).
+        let screen = get_screen_data();
+        let scale = f32::from(screen.width) / screen_width().max(1.0);
+        crop(
+            &screen.bytes,
+            usize::from(screen.width),
+            usize::from(screen.height),
+            area,
+            scale,
+            true,
+        )
+    }
+}
+
+/// `area` (units, times `scale` pixels) of an RGBA picture `w` × `h`,
+/// top row first and opaque; `flip` when its rows are stored bottom
+/// first. `None` when nothing of it is on the picture.
+fn crop(bytes: &[u8], w: usize, h: usize, area: Rect, scale: f32, flip: bool) -> Option<Image> {
+    let x0 = ((area.x * scale).round().max(0.0) as usize).min(w);
+    let y0 = ((area.y * scale).round().max(0.0) as usize).min(h);
+    let x1 = (((area.x + area.w) * scale).round().max(0.0) as usize).min(w);
+    let y1 = (((area.y + area.h) * scale).round().max(0.0) as usize).min(h);
+    if x1 <= x0 || y1 <= y0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity((x1 - x0) * (y1 - y0) * 4);
+    for y in y0..y1 {
+        let row = if flip { h - 1 - y } else { y };
+        out.extend_from_slice(bytes.get((row * w + x0) * 4..(row * w + x1) * 4)?);
+    }
+    for alpha in out.iter_mut().skip(3).step_by(4) {
+        *alpha = 255;
+    }
+    Image::from_rgba8((x1 - x0) as u32, (y1 - y0) as u32, out)
 }
 
 #[cfg(test)]

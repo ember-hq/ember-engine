@@ -310,11 +310,13 @@ dependencies = [
  "ember-script",
  "ember-servers",
  "ember-ui",
+ "getrandom",
  "glam",
  "hound",
  "png",
  "ron",
  "serde",
+ "serde_json",
  "ttf-parser",
  "vorbis_rs",
 ]

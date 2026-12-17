@@ -36,6 +36,7 @@
 //! Stop (F5, Escape, the toolbar, or the game quitting), which drops it.
 
 pub mod atlas;
+pub mod bridge_view;
 pub mod console_view;
 pub mod gizmo;
 pub mod inspector;
@@ -217,6 +218,9 @@ pub enum EditorCommand {
     ConsoleRun(String),
     /// The Profiler tab of the bottom strip (D3): shows or hides it.
     ToggleProfiler,
+    /// Run > Editor Bridge (MCP), or the menu bar's chip: turn the
+    /// bridge on or off (D6).
+    ToggleBridge,
     /// Project Settings (E6).
     OpenSettings,
     CloseSettings,
@@ -594,6 +598,8 @@ pub struct EditorApp {
     pub playing_scene: Option<String>,
     /// The Game tree and the live inspector while playing (D4).
     live: live_view::LiveView,
+    /// The editor bridge (D6, ADR-103): off unless the user turns it on.
+    pub bridge: crate::bridge::BridgeSlot,
     script_infos: std::collections::HashMap<
         String,
         (
@@ -662,6 +668,7 @@ impl EditorApp {
             terrain: false,
             playing_scene: None,
             live: live_view::LiveView::default(),
+            bridge: crate::bridge::BridgeSlot::default(),
             script_infos: std::collections::HashMap::new(),
             name: "Editor".into(),
             doc,
@@ -3475,6 +3482,7 @@ impl EditorApp {
                 EditorCommand::ToggleConsole
                 | EditorCommand::ClearConsole
                 | EditorCommand::ConsoleRun(_) => self.console_command(command, ctx),
+                EditorCommand::ToggleBridge => self.toggle_bridge(),
                 EditorCommand::ToggleProfiler => {
                     self.show_profiler = !self.profiler_shown();
                     if self.show_profiler {
@@ -4534,6 +4542,7 @@ impl Node for EditorApp {
         self.follow_window(ctx.viewport(), ctx.tree(), panels);
         self.fit_preview(ctx.tree(), panels);
         self.poll_shells();
+        self.poll_bridge(ctx);
         let input = ctx.input().clone();
         let asked = |c: EditorCommand| self.pending.contains(&Request::Command(c));
         let playing = self.play.is_some();
@@ -4885,6 +4894,7 @@ impl Node for EditorApp {
     fn draw(&self, ctx: &mut DrawContext) {
         if let Some(play) = &self.play {
             preview::draw_play(ctx, play, self.viewport, self.sharp_pixels, &self.layout);
+            self.serve_picture(ctx);
             return;
         }
         if self.show_grid {
@@ -4909,6 +4919,7 @@ impl Node for EditorApp {
             let transform = self.doc.tree().global_transform(map);
             preview::draw_cell_outline(ctx, self.viewport, &self.layout, transform, rect);
         }
+        self.serve_picture(ctx);
     }
 }
 
@@ -4935,6 +4946,7 @@ fn is_strip_command(c: &EditorCommand) -> bool {
             | C::ClearConsole
             | C::ConsoleRun(_)
             | C::ToggleProfiler
+            | C::ToggleBridge
     )
 }
 

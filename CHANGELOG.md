@@ -175,6 +175,22 @@ The first rounds of v0.4. Nothing a v0.3 game uses has changed.
   script. `LuaHost` takes it as the export's kind.
 - **`RenderingServer::draw_count`**: the draw requests made so far. The
   macroquad renderer and `MockRenderer` count them.
+- **An editor bridge for MCP clients** (ADR-103). Run > Editor Bridge (MCP)
+  lets Claude, or any MCP client, work in the editor window you have open:
+  read the scene tree and a node, get and set the selection, run Luau with
+  the `editor` table, see a PNG of the viewport, read Output, play and stop,
+  and use the console in the running game. Each Luau call is one undo step
+  (Cmd+Z takes it back) and a line in Output. Off by default and for one
+  window only; it listens on `127.0.0.1` with a new token each time, shown
+  in the menu bar's chip, and goes off when the game closes. The client
+  launches `ember-editor mcp` (`claude mcp add ember -- ember-editor mcp`),
+  which finds the editor through a session file only you can read. No
+  shell, no file outside the game, no script a file names. MCP `2026-07-28`
+  and the `initialize` revisions back to `2024-11-05`. Setup:
+  [`crates/ember-editor/BRIDGE.md`](crates/ember-editor/BRIDGE.md).
+- **`RenderingServer::read_back`**: what was drawn so far in a rect, at the
+  screen's own pixels (the macroquad renderer, on the window or off-screen;
+  `MockRenderer` gives a black picture of the size).
 - **`ember_core::perf`**: a clock that works on the web too (`Instant`
   natively, the page's clock on the web).
 
