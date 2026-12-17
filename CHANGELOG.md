@@ -233,6 +233,10 @@ has changed. The decisions are ADR-088 to ADR-103.
   answer, when it gives one. Both return the child, or `None` with a
   warning when there is no child of that type. Pong and Breakout had
   their own copies of these.
+- **`EditorConfig::from_args_or(classes, scene)`**: a game's `edit`
+  example opens its own scene unless the command line names another;
+  `--print` and the commands (`check`, `run`, `render`…) work as with
+  `from_args`. `EditorConfig::parse_or` is the same over given arguments.
 - `ctx.set_fullscreen`, `ctx.copy_text`, `ctx.save_file`, `ctx.pick_file`,
   and `Input::fullscreen`, `Input::pasted`, `Input::files`,
   `Input::exported` (ADR-093).

@@ -3,8 +3,11 @@
 //!
 //! ```ignore
 //! // games/<game>/examples/edit.rs
+//! const SCENE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/scenes/main.escene");
+//!
 //! fn main() {
-//!     let config = ember_editor::EditorConfig::from_args(my_game::scene::classes());
+//!     // A scene given on the command line wins; else the game's own.
+//!     let config = ember_editor::EditorConfig::from_args_or(my_game::scene::classes(), SCENE);
 //!     ember_editor::run(config.with_viewport(800.0, 600.0));
 //! }
 //! ```
@@ -100,6 +103,41 @@ impl EditorConfig {
             eprintln!("{usage}");
             std::process::exit(2);
         })
+    }
+
+    /// [`parse`](Self::parse), with `default_scene` when the arguments
+    /// name no scene: a scene given wins, and `--print` works either way.
+    pub fn parse_or<I, S>(classes: ClassDB, args: I, default_scene: impl Into<PathBuf>) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        let args: Vec<String> = args.into_iter().map(Into::into).collect();
+        let print = args.iter().any(|a| a == "--print");
+        let scene = match args.iter().find(|a| !a.starts_with("--")) {
+            Some(scene) => PathBuf::from(scene),
+            None => default_scene.into(),
+        };
+        Self {
+            print,
+            ..Self::new(classes, scene)
+        }
+    }
+
+    /// [`from_args`](Self::from_args) for a game's `edit` example that
+    /// opens its own scene when none is given:
+    ///
+    /// ```ignore
+    /// const SCENE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/scenes/main.escene");
+    /// let config = EditorConfig::from_args_or(my_game::scene::classes(), SCENE);
+    /// ```
+    ///
+    /// A command (`check`, `run`, `classes`, `render`, `play`) runs with
+    /// the game's classes, and the process exits with its code.
+    pub fn from_args_or(classes: ClassDB, default_scene: impl Into<PathBuf>) -> Self {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        let classes = run_command(&args, classes);
+        Self::parse_or(classes, args, default_scene)
     }
 
     pub fn with_viewport(mut self, width: f32, height: f32) -> Self {
