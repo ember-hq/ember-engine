@@ -3629,11 +3629,12 @@ impl EditorApp {
             .selected
             .and_then(|id| Some((id, self.doc.tree().get(id)?)))
         {
-            Some((id, node)) => format!(
-                "{} · {} · {count}",
-                node.name(),
-                self.doc.class_of(id).unwrap_or("?")
-            ),
+            // The class only when the name does not already say it
+            // (`Hud · 5 nodes`, `Left · Paddle · 5 nodes`).
+            Some((id, node)) => match self.doc.class_of(id).unwrap_or("?") {
+                class if class == node.name() => format!("{class} · {count}"),
+                class => format!("{} · {class} · {count}", node.name()),
+            },
             None => count,
         };
         let zoom = (preview_zoom(self.viewport, &self.layout) * 100.0).round();

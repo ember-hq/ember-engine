@@ -358,3 +358,19 @@ fn the_edit_view_shows_lights_with_their_shadows() {
     assert_eq!(shadows[0].len(), 1, "the pillar stops the lamp");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_status_bar_names_the_class_only_when_the_name_does_not_say_it() {
+    let mut e = editor();
+    select_sprite(&mut e);
+    let summary = app(&e).chrome_text().summary;
+    assert!(summary.starts_with("Sprite · Block · "), "{summary}");
+    // The root is `Player`, of class `Player`: said once.
+    let b = outline_button(&e, "Player");
+    click_button(&mut e, b);
+    let summary = app(&e).chrome_text().summary;
+    assert!(
+        summary.starts_with("Player · ") && !summary.contains("Player · Player"),
+        "{summary}"
+    );
+}
