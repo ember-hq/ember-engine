@@ -79,3 +79,50 @@ fn desktop_and_web_exports() {
     export(&game, Target::Web, &players).unwrap();
     assert_eq!(game_files(&game).unwrap().len(), 3);
 }
+
+/// What `leave_out` names stays home: a folder and all under it, a file,
+/// and never a file that only starts like one.
+#[test]
+fn leave_out_keeps_notes_and_dev_files_home() {
+    let root = std::env::temp_dir().join(format!("ember-editor-leave-out-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let game = root.join("game");
+    for dir in ["scripts/dev", "vault/Design", "scenes/dev"] {
+        std::fs::create_dir_all(game.join(dir)).unwrap();
+    }
+    std::fs::write(
+        game.join("game.eproject"),
+        r#"(name: "Exp", slug: "exp", main_scene: "main.escene",
+            export: (leave_out: ["vault", "scripts/dev/", "scenes/dev", "README.md"]))"#,
+    )
+    .unwrap();
+    for f in [
+        "main.escene",
+        "README.md",
+        "scripts/a.luau",
+        "scripts/dev/menu.luau",
+        "scripts/devices.luau",
+        "scenes/dev/menu.escene",
+        "vault/Design/plan.md",
+    ] {
+        std::fs::write(game.join(f), "x").unwrap();
+    }
+    assert_eq!(
+        game_files(&game).unwrap(),
+        [
+            "game.eproject",
+            "main.escene",
+            "scripts/a.luau",
+            "scripts/devices.luau"
+        ]
+    );
+    let players = root.join("players");
+    std::fs::create_dir_all(&players).unwrap();
+    let exe = format!("ember-player{}", std::env::consts::EXE_SUFFIX);
+    std::fs::write(players.join(&exe), "player").unwrap();
+    let done = export(&game, Target::Desktop, &players).unwrap();
+    assert_eq!(done.files, 4);
+    assert!(!done.dir.join("game/scripts/dev").exists());
+    assert!(!done.dir.join("game/vault").exists());
+    let _ = std::fs::remove_dir_all(&root);
+}

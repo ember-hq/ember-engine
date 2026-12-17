@@ -56,6 +56,32 @@ pub struct Project {
     /// The window icon (`.png`), if any.
     #[serde(default)]
     pub icon: Option<String>,
+    /// What an export copies (v0.4).
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub export: ProjectExport,
+}
+
+/// What the editor's Export copies of the game: every file of its folder
+/// but hidden ones, earlier exports, `tools/`, and what `leave_out`
+/// names. `export: (leave_out: ["vault", "scripts/dev"])` keeps notes and
+/// a dev menu beside the game without ever shipping them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectExport {
+    /// Paths from the folder: a file (`README.md`), or a folder and all
+    /// under it (`vault`; a last `/` changes nothing).
+    pub leave_out: Vec<String>,
+}
+
+impl ProjectExport {
+    /// Whether the project path `path` stays out of an export.
+    pub fn leaves_out(&self, path: &str) -> bool {
+        self.leave_out.iter().any(|out| {
+            let out = out.trim_end_matches('/');
+            path.strip_prefix(out)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        })
+    }
 }
 
 /// How the game's window opens.
@@ -163,6 +189,7 @@ impl Project {
             main_scene: main_scene.into(),
             actions: None,
             icon: None,
+            export: ProjectExport::default(),
         }
     }
 
@@ -229,6 +256,26 @@ impl Project {
         if let Some(p) = &self.window.backdrop {
             check_path("backdrop", p, "png")?;
         }
+        for out in &self.export.leave_out {
+            check_leave_out(out)?;
+        }
+        for (field, path) in [
+            ("main_scene", Some(&self.main_scene)),
+            ("actions", self.actions.as_ref()),
+        ] {
+            if let Some(path) = path
+                && self.export.leaves_out(path)
+            {
+                return bad(format!(
+                    "`leave_out` leaves out `{field}` {path:?}: the exported game needs it"
+                ));
+            }
+        }
+        if self.export.leaves_out(PROJECT_FILE) {
+            return bad(format!(
+                "`leave_out` leaves out {PROJECT_FILE}: the exported game needs it"
+            ));
+        }
         Ok(())
     }
 
@@ -262,6 +309,19 @@ fn is_slug(s: &str) -> bool {
         && !s.ends_with('-')
         && s.bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// A `leave_out` entry: a relative path with `/`, perhaps ending in `/`.
+fn check_leave_out(out: &str) -> Result<(), AssetError> {
+    let path = out.strip_suffix('/').unwrap_or(out);
+    let key = normalize(path).ok().filter(|k| k == path && !k.is_empty());
+    if key.is_none() || path.contains('\\') {
+        return Err(AssetError::Parse(format!(
+            "{PROJECT_FILE}: `leave_out` {out:?} must be a path from the game's folder, \
+             with `/` and no `.` or `..`"
+        )));
+    }
+    Ok(())
 }
 
 fn check_path(field: &str, path: &str, ext: &str) -> Result<(), AssetError> {
@@ -452,6 +512,58 @@ mod tests {
 
     const MINIMAL: &str =
         r#"(name: "Coin Run", slug: "coin-run", main_scene: "scenes/main.escene")"#;
+
+    #[test]
+    fn leave_out_names_files_and_folders() {
+        let p = Project::from_ron(
+            r#"(name: "A", slug: "a", main_scene: "scenes/main.escene",
+                export: (leave_out: ["vault", "scripts/dev/", "README.md"]))"#,
+        )
+        .unwrap();
+        for out in [
+            "vault",
+            "vault/Home.md",
+            "scripts/dev/menu.luau",
+            "README.md",
+        ] {
+            assert!(p.export.leaves_out(out), "{out}");
+        }
+        for kept in [
+            "vaults/a.md",
+            "scripts/devices.luau",
+            "scripts/dev.luau",
+            "README.md.bak",
+        ] {
+            assert!(!p.export.leaves_out(kept), "{kept}");
+        }
+        let back = Project::from_ron(&p.to_ron()).unwrap();
+        assert_eq!(back, p, "it survives a round trip");
+        assert!(
+            !Project::from_ron(MINIMAL)
+                .unwrap()
+                .to_ron()
+                .contains("export"),
+            "a project with nothing left out writes no `export`"
+        );
+    }
+
+    #[test]
+    fn leave_out_never_takes_what_the_game_needs() {
+        for bad in [
+            r#"["scenes"]"#,
+            r#"["scenes/main.escene"]"#,
+            r#"["game.eproject"]"#,
+            r#"["../elsewhere"]"#,
+            r#"["/abs"]"#,
+            r#"[""]"#,
+            r#"["a/./b"]"#,
+        ] {
+            let text = format!(
+                r#"(name: "A", slug: "a", main_scene: "scenes/main.escene", export: (leave_out: {bad}))"#
+            );
+            assert!(Project::from_ron(&text).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn a_minimal_file_gets_the_defaults() {

@@ -12,7 +12,8 @@
 //!
 //! The players are found next to the editor's executable, or in
 //! `EMBER_PLAYER_DIR`. The game's files are every file of the folder
-//! but hidden ones, `export/` and `dist/`.
+//! but hidden ones, `export/`, `dist/`, `tools/`, and what the project
+//! file's `export: (leave_out: [...])` names (its notes, a dev menu).
 
 use crate::EditorError;
 use ember_assets::project::{PROJECT_INDEX, Project, index_files};
@@ -58,6 +59,9 @@ pub fn player_dir() -> Option<PathBuf> {
 
 /// The game's files, as project paths: what an export copies.
 pub fn game_files(project: &Path) -> Result<Vec<String>, EditorError> {
+    let file = project.join(ember_assets::project::PROJECT_FILE);
+    let text = std::fs::read_to_string(&file).map_err(|e| io(&file, e))?;
+    let game = Project::from_ron(&text).map_err(|e| EditorError::Io(e.to_string()))?;
     let all = index_files(project).map_err(|e| EditorError::Io(e.to_string()))?;
     Ok(all
         .into_iter()
@@ -65,6 +69,7 @@ pub fn game_files(project: &Path) -> Result<Vec<String>, EditorError> {
             !["export/", "dist/", "target/", "tools/", "node_modules/"]
                 .iter()
                 .any(|dir| f.starts_with(dir))
+                && !game.export.leaves_out(f)
         })
         .collect())
 }

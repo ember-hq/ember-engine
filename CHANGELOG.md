@@ -21,6 +21,10 @@ The first rounds of v0.4. Nothing a v0.3 game uses has changed.
 - **Sharp pixels.** `sharp_pixels` in `game.eproject` draws the canvas at its
   own size and then grows it whole, so pixel art stays even at any window
   size. Project Settings has the switch.
+- **What export leaves out.** `export: (leave_out: ["vault", "scripts/dev"])`
+  in `game.eproject` keeps files and folders beside the game (its notes, a
+  dev menu) that Export, desktop and web, never copies. What the game needs
+  to start cannot be left out.
 - **Windows of another shape.** `fit` shows more of the game in a taller or
   wider window, and `backdrop` puts a picture behind the canvas instead of
   black bars.
