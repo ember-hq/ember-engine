@@ -36,6 +36,63 @@ pub const CONSOLE_H: f32 = 220.0;
 const VALUE: Color = Color::new(0.62, 0.82, 0.98, 1.0);
 
 /// The strip's area, over the bottom of the preview.
+/// About how many characters of the transcript's font fit in the strip
+/// (its padding taken off), erring short.
+pub fn columns(layout: &EditorLayout) -> usize {
+    let char_w = (style::theme().font_size_small + 1.0) * 0.55;
+    ((console_rect(layout).w - 24.0) / char_w).max(20.0) as usize
+}
+
+/// `text` cut into rows of at most `cols` characters, at spaces where it
+/// can; rows after the first keep the first's indent, so a reply reads
+/// as one block. `cols` 0 (not placed yet) keeps it whole.
+pub fn wrap(text: &str, cols: usize) -> Vec<String> {
+    if cols == 0 || text.chars().count() <= cols {
+        return vec![text.to_string()];
+    }
+    let indent: String = text.chars().take_while(|c| *c == ' ').collect();
+    let indent = if indent.len() * 2 < cols {
+        indent
+    } else {
+        String::new()
+    };
+    let mut rows = Vec::new();
+    let mut row = String::new();
+    let mut len = 0;
+    for word in text.split_inclusive(' ') {
+        let mut word = word;
+        loop {
+            let n = word.chars().count();
+            if len + n <= cols || (len == 0 && n <= cols) {
+                row.push_str(word);
+                len += n;
+                break;
+            }
+            if len > indent.len() {
+                rows.push(row.trim_end().to_string());
+                row = indent.clone();
+                len = indent.len();
+                continue;
+            }
+            // A word longer than a row: cut it.
+            let room = cols.saturating_sub(len).max(1);
+            let cut = word.char_indices().nth(room).map_or(word.len(), |(i, _)| i);
+            row.push_str(&word[..cut]);
+            rows.push(row);
+            row = indent.clone();
+            len = indent.len();
+            word = &word[cut..];
+            if word.is_empty() {
+                break;
+            }
+        }
+    }
+    if !row.trim().is_empty() {
+        rows.push(row.trim_end().to_string());
+    }
+    rows
+}
+
 pub fn console_rect(layout: &EditorLayout) -> Rect {
     let preview = layout.preview();
     let h = CONSOLE_H.min(preview.h * 0.6);
@@ -59,6 +116,10 @@ pub struct ConsolePanel {
     pub labels: Vec<NodeId>,
     pub shown: Vec<ConsoleLine>,
     pub follow: u8,
+    /// Characters a transcript row holds at the strip's width: longer
+    /// lines wrap, as labels do not.
+    pub cols: usize,
+    pub shown_cols: usize,
 }
 
 impl ConsolePanel {
@@ -123,7 +184,7 @@ impl ConsolePanel {
                 .expanding(),
         );
         set_visible(tree, panel, false);
-        let out = Self {
+        let mut out = Self {
             name: "Console".into(),
             panel,
             to_output: tabs.output,
@@ -138,8 +199,11 @@ impl ConsolePanel {
             labels: Vec::new(),
             shown: Vec::new(),
             follow: 0,
+            cols: 0,
+            shown_cols: 0,
         };
         out.place(tree, layout);
+        out.cols = columns(layout);
         out
     }
 
@@ -177,11 +241,15 @@ impl ConsolePanel {
                 s.set_scroll(f32::MAX);
             }
         }
-        if lines == self.shown.as_slice() {
+        let cols = self.cols;
+        if lines == self.shown.as_slice() && cols == self.shown_cols {
             return;
         }
         self.follow = 3;
-        let appended = lines.len() >= self.shown.len() && lines.starts_with(&self.shown);
+        let appended = cols == self.shown_cols
+            && lines.len() >= self.shown.len()
+            && lines.starts_with(&self.shown);
+        self.shown_cols = cols;
         if !appended {
             for &l in &self.labels {
                 ctx.despawn(l);
@@ -200,14 +268,16 @@ impl ConsolePanel {
                 ConsoleLine::Value(t) => (format!("  {t}"), VALUE),
                 ConsoleLine::Error(t) => (format!("  × {t}"), style::ERROR),
             };
-            let l = ctx.spawn_child(
-                self.list,
-                Label::new(text)
-                    .with_size(theme.font_size_small + 1.0)
-                    .with_color(color)
-                    .with_min_size(Vec2::new(0.0, ROW_H - 6.0)),
-            );
-            self.labels.push(l);
+            for row in wrap(&text, cols) {
+                let l = ctx.spawn_child(
+                    self.list,
+                    Label::new(row)
+                        .with_size(theme.font_size_small + 1.0)
+                        .with_color(color)
+                        .with_min_size(Vec2::new(0.0, ROW_H - 6.0)),
+                );
+                self.labels.push(l);
+            }
         }
         self.shown = lines.to_vec();
     }
@@ -578,5 +648,25 @@ mod tests {
         i.on_key_press(Key::Enter);
         assert_eq!(i.text(), "");
         assert_eq!(i.base().queued_signals(), before + 1);
+    }
+}
+
+#[cfg(test)]
+mod wrap_tests {
+    use super::wrap;
+
+    #[test]
+    fn short_lines_stay_whole_and_long_ones_wrap_at_spaces() {
+        assert_eq!(wrap("  a b", 0), vec!["  a b"]);
+        assert_eq!(wrap("  a b", 10), vec!["  a b"]);
+        let rows = wrap("  one two three four five", 12);
+        assert_eq!(rows, vec!["  one two", "  three", "  four five"]);
+        assert!(rows.iter().all(|r| r.chars().count() <= 12));
+    }
+
+    #[test]
+    fn a_word_longer_than_a_row_is_cut() {
+        let rows = wrap("abcdefghijklmnop", 6);
+        assert_eq!(rows, vec!["abcdef", "ghijkl", "mnop"]);
     }
 }

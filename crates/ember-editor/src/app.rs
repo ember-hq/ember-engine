@@ -3731,6 +3731,9 @@ impl EditorApp {
         if let Some(c) = node_mut::<ConsolePanel>(tree, panels.console).cloned() {
             c.place(tree, &self.layout);
         }
+        if let Some(c) = node_mut::<ConsolePanel>(tree, panels.console) {
+            c.cols = console_view::columns(&self.layout);
+        }
         if let Some(p) = node_mut::<ProfilerPanel>(tree, panels.profiler).cloned() {
             p.place(tree, &self.layout);
         }
@@ -3851,6 +3854,9 @@ impl EditorApp {
         }
         if let Some(c) = node_mut::<ConsolePanel>(tree, panels.console).cloned() {
             c.place(tree, &self.layout);
+        }
+        if let Some(c) = node_mut::<ConsolePanel>(tree, panels.console) {
+            c.cols = console_view::columns(&self.layout);
         }
         if let Some(p) = node_mut::<ProfilerPanel>(tree, panels.profiler).cloned() {
             p.place(tree, &self.layout);
