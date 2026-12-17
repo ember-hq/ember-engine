@@ -631,9 +631,10 @@ impl PackedScene {
                     origin.script_keys.insert(key.clone());
                     overrides.insert(key.clone(), value.clone());
                 } else if !set {
-                    eprintln!(
+                    ember_core::log_warn!(
                         "warning: scene `{}`: node `{}` ignores property `{key}`",
-                        self.file.uid, n.name
+                        self.file.uid,
+                        n.name
                     );
                 }
             }
@@ -690,9 +691,12 @@ impl PackedScene {
                 wired = true;
             }
             if !wired {
-                eprintln!(
+                ember_core::log_warn!(
                     "warning: scene `{}`: `{}` has no receiver `{}` for `{}`",
-                    self.file.uid, c.to, c.method, c.signal
+                    self.file.uid,
+                    c.to,
+                    c.method,
+                    c.signal
                 );
             }
         }

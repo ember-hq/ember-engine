@@ -818,7 +818,7 @@ impl Node for AnimatedSprite {
                         self.attach_frames(Arc::new(set.get().clone()));
                         self.ready(ctx);
                     }
-                    Err(e) => eprintln!("⚠️  {}: {path}: {e}", self.name),
+                    Err(e) => ember_core::log_warn!("⚠️  {}: {path}: {e}", self.name),
                 }
             }
         }

@@ -8,6 +8,7 @@ pub mod grid;
 pub mod hash;
 pub mod image;
 pub mod io;
+pub mod log;
 pub mod main_loop;
 pub mod math;
 pub mod object;

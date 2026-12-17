@@ -178,7 +178,7 @@ impl Tween {
 
     fn warn(&mut self, why: &str) {
         if !std::mem::replace(&mut self.warned, true) {
-            eprintln!("⚠️  Tween {}: {why}; stopped", self.name);
+            ember_core::log_warn!("⚠️  Tween {}: {why}; stopped", self.name);
         }
         self.stop();
     }

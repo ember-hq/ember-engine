@@ -119,7 +119,7 @@ pub(crate) fn register(vm: &ScriptVm, shared: &Rc<Shared>) -> crate::Result<()> 
             }
             match &*s.print.borrow() {
                 Some(sink) => sink(&line),
-                None => println!("{line}"),
+                None => ember_core::log::info(&line),
             }
             Ok(())
         })?,

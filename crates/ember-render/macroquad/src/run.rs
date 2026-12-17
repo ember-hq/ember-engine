@@ -75,17 +75,6 @@ async fn run_inner<L: MainLoop + InputSink>(
         if !going {
             break;
         }
-        // `eprintln!` reaches no console on the web: errors the game
-        // kept running past go to the browser's.
-        #[cfg(target_arch = "wasm32")]
-        {
-            for warning in game.take_warnings() {
-                macroquad::logging::warn!("⚠️  {}", warning);
-            }
-            for error in game.take_errors() {
-                macroquad::logging::error!("⚠️  {}", error);
-            }
-        }
         frames += 1;
         if let Some(shot) = screenshot.as_ref().filter(|s| frames >= s.frame) {
             get_screen_data().export_png(&shot.path);
@@ -216,7 +205,7 @@ fn to_icon(icon: &WindowIcon) -> Option<Icon> {
 
 /// `run_window` with a full `WindowConfig` (icon, high DPI, resizing).
 pub fn run_window_with<L: MainLoop + InputSink + 'static>(config: WindowConfig, game: L) {
-    install_clock();
+    install_page_hooks();
     let confirm = config.confirm_close;
     let platform = Platform::new(config.fullscreen);
     Window::from_config(config.to_conf(), run_inner(game, confirm, platform));
@@ -330,12 +319,45 @@ fn quiet_app() {}
 #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
 fn hide_window() {}
 
-/// The profiler's clock on the web (v0.4 D3, ADR-099): `Instant` panics
-/// there, so `ember_core::perf` reads the page's (`Date.now()`, to the
-/// millisecond). Natively `Instant` is used as it is.
-fn install_clock() {
+/// What the web needs from the page, which `std` does not give there:
+/// - the profiler's clock (v0.4 D3, ADR-099): `Instant` panics, so
+///   `ember_core::perf` reads the page's (`Date.now()`, to the millisecond);
+/// - the console for `ember_core::log` (a script's `print`, warnings,
+///   errors): `println!` and `eprintln!` write nowhere.
+///
+/// Natively nothing is installed: `Instant`, stdout and stderr are used.
+fn install_page_hooks() {
     #[cfg(target_arch = "wasm32")]
-    ember_core::perf::set_clock(macroquad::miniquad::date::now);
+    {
+        ember_core::perf::set_clock(macroquad::miniquad::date::now);
+        ember_core::log::set_sink(to_console);
+    }
+}
+
+/// A line to the page's console, at its level.
+#[cfg(target_arch = "wasm32")]
+fn to_console(level: ember_core::log::Level, line: &str) {
+    use ember_core::log::Level;
+    use macroquad::logging::{error, info, warn};
+    // miniquad hands the line over as a C string: a NUL would panic.
+    let clean;
+    let line = if line.contains('\0') {
+        clean = line.replace('\0', "\u{FFFD}");
+        clean.as_str()
+    } else {
+        line
+    };
+    match level {
+        Level::Info => {
+            info!("{}", line);
+        }
+        Level::Warn => {
+            warn!("{}", line);
+        }
+        Level::Error => {
+            error!("{}", line);
+        }
+    }
 }
 
 /// The files fetched so far: path → bytes, or why the fetch failed.
@@ -361,7 +383,7 @@ where
     L: MainLoop + InputSink + 'static,
     F: FnMut(&Fetched) -> FetchStep<L> + 'static,
 {
-    install_clock();
+    install_page_hooks();
     let confirm = config.confirm_close;
     let platform = Platform::new(config.fullscreen);
     Window::from_config(config.to_conf(), async move {
@@ -371,7 +393,7 @@ where
                 FetchStep::Files(paths) => {
                     for path in paths {
                         let got = macroquad::file::load_file(&path).await.map_err(|e| {
-                            eprintln!("fetch {path}: {e}");
+                            ember_core::log_warn!("fetch {path}: {e}");
                             e.to_string()
                         });
                         fetched.insert(path, got);
@@ -382,7 +404,7 @@ where
                     return;
                 }
                 FetchStep::Fail(message) => {
-                    eprintln!("{message}");
+                    ember_core::log_error!("{message}");
                     show_message(&message).await;
                     return;
                 }

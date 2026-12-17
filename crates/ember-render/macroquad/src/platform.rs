@@ -260,7 +260,9 @@ mod sys {
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_else(|| "dropped file".into());
                 let bytes = window::dropped_file_bytes(i)?;
-                as_text(&name, bytes).map_err(|e| eprintln!("⚠️  {e}")).ok()
+                as_text(&name, bytes)
+                    .map_err(|e| ember_core::log_warn!("⚠️  {e}"))
+                    .ok()
             })
             .collect()
     }
