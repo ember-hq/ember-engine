@@ -33,10 +33,13 @@
 use crate::{Document, EditorError};
 use ember_assets::AssetServer;
 use ember_core::ClassDB;
+use ember_core::Variant;
 use ember_core::main_loop::{FIXED_DT, MAX_FRAME_DT};
 use ember_input::{ActionMap, ActionResolver, Input, StepInput};
 use ember_scene::ScriptHost;
-use ember_scene::{DrawContext, NodeTree, SceneLibrary, Servers, attach_resources};
+use ember_scene::{
+    DrawContext, NodeId, NodeTree, SceneChange, SceneLibrary, Servers, attach_resources,
+};
 use ember_servers::{LinearPhysics, MockAudio, RenderingServer};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -121,6 +124,17 @@ pub struct PlaySession {
     /// The last draw's time (f64 bits) and requests, when profiling:
     /// `draw` is `&self`, so the next frame closes the profile (D3).
     drawn: Mutex<Option<(f64, u64)>>,
+    /// Where each node built from a scene file sat in it, by path from
+    /// its root (`""` for the root): what the live inspector maps to
+    /// the open scene (D4). Nodes made since are not here.
+    origins: HashMap<NodeId, String>,
+    /// The file the running scene was built from (canonical), when a
+    /// file: the played one, then each scene change to a path.
+    running_file: Option<PathBuf>,
+    /// Scene changes since Play started.
+    scene_changes: u32,
+    /// This session among those of the editor's life.
+    serial: u64,
 }
 
 /// How long one script callback may run before Play stops the script: a
@@ -185,6 +199,7 @@ impl PlaySession {
         if let Some(r) = &resources {
             attach_resources(&mut tree, root, r);
         }
+        let origins = scene_paths(&tree, root);
         let output = Arc::new(Mutex::new(Vec::new()));
         let unsaved = Arc::new(Mutex::new(unsaved));
         let texts = unsaved.clone();
@@ -247,6 +262,10 @@ impl PlaySession {
             watch_in: WATCH_EVERY,
             scene_file: doc.path().map(|p| (p.to_path_buf(), stamp(p))),
             drawn: Mutex::new(None),
+            origins,
+            running_file: doc.path().map(canonical),
+            scene_changes: 0,
+            serial: NEXT_SESSION.fetch_add(1, Ordering::Relaxed),
         };
         // Sets found next to the scene, for maps the project's paths
         // missed, before `ready` loads their atlas.
@@ -490,6 +509,15 @@ impl PlaySession {
         if !self.tree.scene_change_pending() {
             return PlayStep::Running;
         }
+        // The file a path change names, for the live inspector (D4).
+        let to_file = self.tree.cancel_scene_change().map(|change| {
+            let file = match &change {
+                SceneChange::Path(p) => self.assets.as_ref().map(|a| canonical(&a.root().join(p))),
+                _ => None,
+            };
+            self.tree.change_scene(change);
+            file
+        });
         let library = SceneLibrary::new(Some(classes), self.assets.as_ref());
         let changed = with_host(self.host, |scripts| {
             let mut servers = self
@@ -499,11 +527,100 @@ impl PlaySession {
         });
         match changed {
             Some(Err(e)) => PlayStep::Failed(e.to_string()),
-            _ => {
+            Some(Ok(root)) => {
+                self.scene_changes += 1;
+                self.running_file = to_file.flatten();
+                self.origins.retain(|id, _| self.tree.contains(*id));
+                self.origins.extend(scene_paths(&self.tree, root));
+                self.resolve_tile_sets();
+                PlayStep::Running
+            }
+            None => {
                 self.resolve_tile_sets();
                 PlayStep::Running
             }
         }
+    }
+
+    // --- The live inspector (D4, ADR-102) ---
+
+    /// Where `id` sat in the scene file it was built from (`""` for the
+    /// root), or `None` for a node the game made since.
+    pub fn scene_path_of(&self, id: NodeId) -> Option<&str> {
+        self.origins.get(&id).map(String::as_str)
+    }
+
+    /// The file the running scene was built from (canonical), when it
+    /// came from one.
+    pub fn running_file(&self) -> Option<&std::path::Path> {
+        self.running_file.as_deref()
+    }
+
+    /// This session's number, new at each Play (and each restart).
+    pub fn serial(&self) -> u64 {
+        self.serial
+    }
+
+    /// Scene changes since Play started.
+    pub fn scene_changes(&self) -> u32 {
+        self.scene_changes
+    }
+
+    /// Set a property of a running node, between frames. Returns the
+    /// value stored (a node may round or clamp it).
+    pub fn set_property(
+        &mut self,
+        id: NodeId,
+        key: &str,
+        value: &Variant,
+    ) -> Result<Variant, String> {
+        let node = self
+            .tree
+            .get_mut(id)
+            .ok_or_else(|| "the node is gone".to_string())?;
+        let key = node
+            .property_list()
+            .iter()
+            .copied()
+            .find(|&k| k == key)
+            .ok_or_else(|| format!("no property `{key}`"))?;
+        if !node.set_property(key, value) {
+            return Err(format!("`{key}` does not take that value"));
+        }
+        Ok(node.get_property(key).unwrap_or_else(|| value.clone()))
+    }
+
+    /// The running script's exported values of `id`, by name.
+    pub fn exports(&self, id: NodeId) -> Vec<(String, Variant)> {
+        let Some(instance) = self.tree.script(id).and_then(|s| s.instance()) else {
+            return Vec::new();
+        };
+        with_host(self.host, |host| {
+            let Some(host) = host else { return Vec::new() };
+            host.exports(instance)
+                .into_iter()
+                .filter_map(|k| Some((k.clone(), host.export(instance, &k)?)))
+                .collect()
+        })
+    }
+
+    /// Change an exported value of `id`'s running script. Returns the
+    /// value stored.
+    pub fn set_export(
+        &mut self,
+        id: NodeId,
+        key: &str,
+        value: &Variant,
+    ) -> Result<Variant, String> {
+        let instance = self
+            .tree
+            .script(id)
+            .and_then(|s| s.instance())
+            .ok_or_else(|| "the node has no running script".to_string())?;
+        with_host(self.host, |host| match host {
+            Some(host) => host.set_export(instance, key, value),
+            None => Err("scripts do not run".to_string()),
+        })
     }
 
     /// Maps the game did not give a set in `ready` read theirs from disk,
@@ -513,6 +630,33 @@ impl PlaySession {
             crate::document::resolve_tile_sets_in(&mut self.tree, dir);
         }
     }
+}
+
+/// Each node under `root` by its path from it (`""` for the root).
+fn scene_paths(tree: &NodeTree, root: NodeId) -> HashMap<NodeId, String> {
+    fn walk(tree: &NodeTree, id: NodeId, path: String, out: &mut HashMap<NodeId, String>) {
+        for &child in tree.children(id) {
+            let Some(node) = tree.get(child) else {
+                continue;
+            };
+            let p = if path.is_empty() {
+                node.name().to_string()
+            } else {
+                format!("{path}/{}", node.name())
+            };
+            walk(tree, child, p.clone(), out);
+            out.insert(child, p);
+        }
+    }
+    let mut out = HashMap::new();
+    out.insert(root, String::new());
+    walk(tree, root, String::new(), &mut out);
+    out
+}
+
+/// `path` with links and `..` resolved when it exists, as given if not.
+pub(crate) fn canonical(path: &std::path::Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// The play tree's own servers: muted audio, fresh physics, its input.

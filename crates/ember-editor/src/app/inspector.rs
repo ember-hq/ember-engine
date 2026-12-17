@@ -25,11 +25,11 @@ use ember_scene::{NodeContext, NodeId, NodeTree, PropertyHint};
 use ember_ui::prelude::*;
 use glam::Vec2;
 
-const KEY_W: f32 = 78.0;
-const PAD: f32 = 10.0;
+pub(super) const KEY_W: f32 = 78.0;
+pub(super) const PAD: f32 = 10.0;
 /// The node card under the tab strip: name row, class, caption.
 const CARD_H: f32 = 92.0;
-const SWATCH: f32 = 16.0;
+pub(super) const SWATCH: f32 = 16.0;
 
 /// One property row.
 #[derive(Clone, Debug, PartialEq)]
@@ -59,13 +59,13 @@ pub enum RowEditor {
 
 /// The editor kind a value gets; rows are reused only when it matches.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Kind {
+pub(super) enum Kind {
     Toggle,
     Cycle,
     Fields(usize),
 }
 
-fn kind_of(v: &Variant, hint: PropertyHint) -> Kind {
+pub(super) fn kind_of(v: &Variant, hint: PropertyHint) -> Kind {
     match (v, hint) {
         (Variant::String(_), PropertyHint::Enum(_)) => Kind::Cycle,
         (Variant::Bool(_), _) => Kind::Toggle,
@@ -81,7 +81,7 @@ fn kind(editor: &RowEditor) -> Kind {
     }
 }
 
-fn toggle_text(v: &Variant) -> &'static str {
+pub(super) fn toggle_text(v: &Variant) -> &'static str {
     if v.as_bool() == Some(true) {
         "✓  true"
     } else {
@@ -89,7 +89,7 @@ fn toggle_text(v: &Variant) -> &'static str {
     }
 }
 
-fn cycle_text(v: &Variant) -> String {
+pub(super) fn cycle_text(v: &Variant) -> String {
     format!("{}  ›", v.as_str().unwrap_or(""))
 }
 
@@ -1109,7 +1109,7 @@ impl Inspector {
 }
 
 /// Field widths per part count, so a row fits the dock.
-fn field_width(parts: usize) -> f32 {
+pub(super) fn field_width(parts: usize) -> f32 {
     match parts {
         1 => 186.0,
         2 => 90.0,

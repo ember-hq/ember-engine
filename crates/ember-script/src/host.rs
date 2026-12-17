@@ -790,6 +790,24 @@ impl ScriptHost for LuaHost {
             .unwrap_or_default()
     }
 
+    fn set_export(&self, instance: u64, key: &str, value: &Variant) -> Result<Variant, String> {
+        let instances = self.shared.instances.borrow();
+        let i = instances
+            .get(&instance)
+            .ok_or_else(|| "the node's script is not running".to_string())?;
+        let default = i
+            .loaded
+            .exports
+            .get(key)
+            .ok_or_else(|| format!("the script does not export `{key}`"))?;
+        let lua = &self.shared.lua;
+        let given = to_lua(lua, value).map_err(|e| e.to_string())?;
+        let value = from_lua_like(&given, default).map_err(|e| format!("`{key}`: {e}"))?;
+        let stored = to_lua(lua, &value).map_err(|e| e.to_string())?;
+        i.fields.raw_set(key, stored).map_err(|e| e.to_string())?;
+        Ok(value)
+    }
+
     fn free(&self, instance: u64) {
         self.shared.instances.borrow_mut().remove(&instance);
     }
