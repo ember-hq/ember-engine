@@ -7,8 +7,8 @@
 //! as the viewport instead.
 
 use crate::{
-    BlendMode, Camera2d, Circle, FontId, Light, Picture, RenderFeature, RenderingServer,
-    ServerError, SpriteFx, TextMetrics, TextureFilter, TextureId,
+    BlendMode, Camera2d, Circle, FontId, Light, Material, Picture, RenderFeature, RenderingServer,
+    ServerError, ShaderCode, ShaderId, SpriteFx, TextMetrics, TextureFilter, TextureId,
 };
 use ember_core::math::Rect;
 use ember_core::{Color, Image};
@@ -177,6 +177,32 @@ impl RenderingServer for Canvas<'_> {
     }
     fn draw_lights(&mut self, ambient: Color, lights: &[Light]) {
         self.inner.draw_lights(ambient, lights);
+    }
+    fn create_shader(&mut self, code: &ShaderCode) -> Result<ShaderId, ServerError> {
+        self.inner.create_shader(code)
+    }
+    fn destroy_shader(&mut self, id: ShaderId) {
+        self.inner.destroy_shader(id);
+    }
+    fn draw_sprite_material(
+        &mut self,
+        texture: TextureId,
+        dst: Rect,
+        src: Option<Rect>,
+        tint: Color,
+        material: &Material,
+    ) {
+        self.inner
+            .draw_sprite_material(texture, dst, src, tint, material);
+    }
+    fn begin_layer(&mut self, area: Rect) -> bool {
+        self.inner.begin_layer(area)
+    }
+    fn end_layer(&mut self, material: &Material) {
+        self.inner.end_layer(material);
+    }
+    fn draw_screen_material(&mut self, area: Rect, material: &Material) {
+        self.inner.draw_screen_material(area, material);
     }
     fn draw_text(&mut self, text: &str, pos: Vec2, size: f32, color: Color) {
         self.inner.draw_text(text, pos, size, color);

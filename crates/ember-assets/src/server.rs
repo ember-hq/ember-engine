@@ -220,6 +220,15 @@ impl AssetServer {
         self.load_with(path, rendering)
     }
 
+    /// A custom shader (`.eshader`, v0.4 L2), compiled by `rendering`.
+    pub fn shader(
+        &self,
+        path: &str,
+        rendering: &mut dyn RenderingServer,
+    ) -> Result<Handle<crate::Shader>, AssetError> {
+        self.load_with(path, rendering)
+    }
+
     pub fn font(
         &self,
         path: &str,
@@ -234,6 +243,12 @@ impl AssetServer {
         audio: &mut dyn AudioServer,
     ) -> Result<Handle<AudioClip>, AssetError> {
         self.load_audio(path, audio)
+    }
+
+    /// When the file at `path` last changed, where the source knows
+    /// (a folder does; a project held in memory does not).
+    pub fn modified_at(&self, path: &str) -> Option<SystemTime> {
+        self.modified(&normalize(path).ok()?)
     }
 
     /// The UID registered for `path`, if it was ever loaded.

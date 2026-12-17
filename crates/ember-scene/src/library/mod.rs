@@ -22,6 +22,7 @@
 //! | [`Darkness2D`] | darkens what is below its `z` (v0.4 L3) |
 //! | [`Light2D`] | a lamp or a beam in that dark |
 //! | [`Particles2D`] | a pooled emitter: sparks, smoke ([`ParticlesFinished`]) |
+//! | [`ScreenEffect`] | a shader over what is drawn before it: CRT (v0.4 L2) |
 //!
 //! Nodes that name a file (a texture, a font, a clip) load it in `ready`
 //! through the loop's `AssetServer` ([`NodeContext::assets`]); a game
@@ -38,6 +39,7 @@ mod particles;
 mod path;
 pub mod physics;
 mod plain;
+mod screen;
 mod shape;
 mod sprite;
 mod timer;
@@ -57,6 +59,7 @@ pub use physics::{
     KinematicBody2D, SlideCollision, StaticBody2D,
 };
 pub use plain::PlainNode;
+pub use screen::ScreenEffect;
 pub use shape::{Shape2D, ShapeKind};
 pub use sprite::Sprite;
 pub use timer::{Timeout, Timer};
@@ -67,8 +70,8 @@ use ember_assets::{AudioClip, Font, Handle, Texture};
 use ember_servers::TextureFilter;
 use serde::{Deserialize, Serialize};
 
-/// Draw a sprite, through the effects only when it has one: a plain
-/// sprite is the call it always was.
+/// Draw a sprite, through its material (v0.4 L2) or its effects only
+/// when it has one: a plain sprite is the call it always was.
 pub(crate) fn draw_sprite(
     ctx: &mut crate::DrawContext,
     texture: ember_servers::TextureId,
@@ -76,7 +79,16 @@ pub(crate) fn draw_sprite(
     src: ember_core::math::Rect,
     tint: ember_core::Color,
     fx: ember_servers::SpriteFx,
+    material: Option<crate::MaterialRef>,
 ) {
+    if let Some(m) = material.filter(|m| !m.name.is_empty()) {
+        let mut buf = [[0.0; 4]; ember_servers::shader::MAX_PARAMS];
+        if let Some(material) = m.resolve(ctx.time(), &mut buf) {
+            ctx.render()
+                .draw_sprite_material(texture, dst, Some(src), tint, &material);
+            return;
+        }
+    }
     if fx.is_none() {
         ctx.render().draw_sprite(texture, dst, Some(src), tint);
     } else {

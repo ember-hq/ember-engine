@@ -19,8 +19,8 @@
 //!   as they fall.
 
 use crate::{
-    BlendMode, Camera2d, Circle, FontId, Light, Picture, RenderFeature, ServerError, SpriteFx,
-    TextMetrics, TextureFilter, TextureId,
+    BlendMode, Camera2d, Circle, FontId, Light, Material, Picture, RenderFeature, ServerError,
+    ShaderCode, ShaderId, SpriteFx, TextMetrics, TextureFilter, TextureId,
 };
 use ember_core::math::Rect;
 use ember_core::{Color, Image};
@@ -222,6 +222,52 @@ pub trait RenderingServer {
     /// shine (world space, through the camera). What is drawn after stays
     /// as bright as it is. The default does nothing.
     fn draw_lights(&mut self, _ambient: Color, _lights: &[Light]) {}
+
+    // --- Shaders (v0.4 L2, ADR-097) ---
+
+    /// Compile a custom shader. An error says what is wrong, at the
+    /// file's line when the compiler names one; the game goes on. The
+    /// default supports none.
+    fn create_shader(&mut self, _code: &ShaderCode) -> Result<ShaderId, ServerError> {
+        Err(ServerError::NotSupported)
+    }
+
+    /// Forget a shader. Draws already made with it still show.
+    fn destroy_shader(&mut self, _id: ShaderId) {}
+
+    /// [`draw_sprite`](Self::draw_sprite) through `material`: the shader
+    /// sees the texture, the frame drawn is its box, and it may draw up
+    /// to [`shader::MARGIN`](crate::shader::MARGIN) texture pixels
+    /// outside it. The default draws it plain.
+    fn draw_sprite_material(
+        &mut self,
+        texture: TextureId,
+        dst: Rect,
+        src: Option<Rect>,
+        tint: Color,
+        _material: &Material,
+    ) {
+        self.draw_sprite(texture, dst, src, tint);
+    }
+
+    /// Draw on a clear layer from now on, until
+    /// [`end_layer`](Self::end_layer), which lays it on what was there
+    /// through a shader. `area` (screen pixels) is the box the shader
+    /// sees; it may draw `MARGIN` pixels outside. Layers nest, a few
+    /// deep. `false` (and nothing changes) when the backend has none:
+    /// then draw plainly.
+    fn begin_layer(&mut self, _area: Rect) -> bool {
+        false
+    }
+
+    /// Lay the layer on what is under it, through `material`, in the
+    /// current blend.
+    fn end_layer(&mut self, _material: &Material) {}
+
+    /// Shade what is drawn under `area` (screen pixels) so far through
+    /// `material`, which reads it as its picture: a screen effect. The
+    /// default leaves it as it is.
+    fn draw_screen_material(&mut self, _area: Rect, _material: &Material) {}
 
     // --- Text ---
 

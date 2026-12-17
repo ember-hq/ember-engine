@@ -1,0 +1,8 @@
+// Flash (built in): the picture painted in one colour, for a hit or a pick-up.
+uniform vec4 color = vec4(1.0, 1.0, 1.0, 1.0); // the paint
+uniform float amount = 1.0; // 0: none, 1: all paint
+
+vec4 fragment() {
+    vec4 c = pick(UV);
+    return vec4(mix(c.rgb, color.rgb, clamp(amount, 0.0, 1.0) * color.a), c.a);
+}

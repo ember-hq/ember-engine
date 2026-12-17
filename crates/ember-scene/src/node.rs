@@ -125,6 +125,18 @@ pub trait Node: Object + NodeName {
         ember_servers::BlendMode::Alpha
     }
 
+    /// The node's material (v0.4 L2): the shader it is drawn through,
+    /// and how. `None`: a node that takes none.
+    fn material(&self) -> Option<crate::material::MaterialRef<'_>> {
+        None
+    }
+
+    /// Its `material_params`, to set one by name (Luau's
+    /// `set_material_param`). `None` for a node without a material.
+    fn material_params_mut(&mut self) -> Option<&mut crate::material::MaterialParams> {
+        None
+    }
+
     /// `Some(colour)` for a node that darkens everything drawn before it
     /// ([`Darkness2D`](crate::Darkness2D), v0.4 L3).
     fn darkness(&self) -> Option<ember_core::Color> {

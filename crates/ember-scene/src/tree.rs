@@ -440,6 +440,15 @@ impl NodeTree {
         std::mem::take(&mut self.script_warnings)
     }
 
+    /// Report a mistake that is not a script's (a shader that does not
+    /// compile, v0.4 L2): printed, and kept for
+    /// [`take_script_errors`](Self::take_script_errors), which the
+    /// editor's Output shows. The game goes on.
+    pub fn report_error(&mut self, message: String) {
+        eprintln!("⚠️  {message}");
+        self.script_errors.push(message);
+    }
+
     /// Report a mistake in a script that does not stop it: printed, and
     /// kept for [`take_script_warnings`](Self::take_script_warnings). A
     /// script host calls it, once per mistake.
@@ -1044,8 +1053,7 @@ impl NodeTree {
                             .draw_lights(ambient, &self.lights(&items, item));
                     }
                     ctx.render().set_z(item.z);
-                    set_blend(ctx, node);
-                    node.draw(ctx);
+                    draw_shaded(ctx, node, item.space);
                 }
                 DrawKind::After => {
                     ctx.render().set_z(item.z);
@@ -1624,6 +1632,80 @@ struct DrawItem {
     /// The node's space (or, for `Subtree`, its parent's) from the top.
     space: Affine2,
     kind: DrawKind,
+}
+
+/// Draw `node`, through its material when the tree does that (v0.4
+/// L2): on a layer laid through the shader, or as a screen effect. A
+/// material that cannot draw (none, a broken file, a backend without
+/// layers) leaves the plain draw. `space` maps the node's own space to
+/// the camera's.
+fn draw_shaded(ctx: &mut DrawContext, node: &dyn Node, space: Affine2) {
+    use crate::material::Shading;
+    let shaded = node
+        .material()
+        .filter(|m| !matches!(m.shading, Shading::Own) && !m.name.is_empty());
+    let Some(m) = shaded else {
+        set_blend(ctx, node);
+        node.draw(ctx);
+        return;
+    };
+    let mut buf = [[0.0; 4]; ember_servers::shader::MAX_PARAMS];
+    let time = ctx.time();
+    let Some(material) = m.resolve(time, &mut buf) else {
+        set_blend(ctx, node);
+        node.draw(ctx);
+        return;
+    };
+    let view = {
+        let r = ctx.render();
+        r.visible_area().unwrap_or_else(|| r.viewport())
+    };
+    match m.shading {
+        Shading::Screen => {
+            set_blend(ctx, node);
+            ctx.render().draw_screen_material(view, &material);
+        }
+        Shading::Layer(local) => {
+            let area = match local {
+                Some(rect) => screen_box(ctx.render().camera(), space, rect),
+                None => view,
+            };
+            if ctx.render().begin_layer(area) {
+                if ctx.render().blend() != ember_servers::BlendMode::Alpha {
+                    ctx.render().set_blend(ember_servers::BlendMode::Alpha);
+                }
+                node.draw(ctx);
+                set_blend(ctx, node);
+                ctx.render().end_layer(&material);
+            } else {
+                set_blend(ctx, node);
+                node.draw(ctx);
+            }
+        }
+        Shading::Own => unreachable!("filtered above"),
+    }
+}
+
+/// The screen box around `rect` (a node's own space), through `space`
+/// and the camera.
+fn screen_box(
+    camera: ember_servers::Camera2d,
+    space: Affine2,
+    rect: ember_core::math::Rect,
+) -> ember_core::math::Rect {
+    let corners = [
+        Vec2::new(rect.x, rect.y),
+        Vec2::new(rect.x + rect.w, rect.y),
+        Vec2::new(rect.x, rect.y + rect.h),
+        Vec2::new(rect.x + rect.w, rect.y + rect.h),
+    ]
+    .map(|p| camera.world_to_screen(space.transform_point2(p)));
+    let (mut lo, mut hi) = (corners[0], corners[0]);
+    for c in &corners[1..] {
+        lo = lo.min(*c);
+        hi = hi.max(*c);
+    }
+    ember_core::math::Rect::new(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y)
 }
 
 /// Draw `node` the way it blends; nothing is said when it already is so.
