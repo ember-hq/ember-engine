@@ -268,6 +268,11 @@ impl PlaySession {
         &self.tree
     }
 
+    /// What the game asked of the window since the last call (ADR-093).
+    pub fn take_requests(&mut self) -> Vec<ember_core::PlatformRequest> {
+        self.tree.take_platform_requests()
+    }
+
     /// Prints and errors since the last call, oldest first.
     pub fn take_output(&mut self) -> Vec<OutputLine> {
         self.collect_errors();

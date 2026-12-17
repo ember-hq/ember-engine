@@ -152,7 +152,8 @@ impl LoadedProject {
         let w = &self.project.window;
         let mut config = WindowConfig::new(self.project.title(), w.width as i32, w.height as i32)
             .resizable(w.resizable)
-            .high_dpi(w.high_dpi);
+            .high_dpi(w.high_dpi)
+            .fullscreen(w.fullscreen);
         if let Some(icon) = &self.icon {
             config = config.with_icon(window_icon(icon));
         }

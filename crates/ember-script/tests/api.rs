@@ -404,6 +404,117 @@ end
     assert!(g.tree.quit_requested());
 }
 
+#[test]
+fn the_window_and_clipboard_tables_ask_after_the_frame() {
+    let s = r#"
+export = { full = false, pasted = "" }
+function process(self, dt)
+  self.full = window.is_fullscreen()
+  self.pasted = input.pasted() or "none"
+  if not self.full then
+    window.set_fullscreen(true)
+    clipboard.copy("SAVE-1234")
+  end
+end
+"#;
+    let (tree, ids) = tree_of(&[("S", Some("scripts/s.luau"))]);
+    let mut g = Game::new(tree, &[("scripts/s.luau", s)]);
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(
+        g.field(ids[0], "pasted"),
+        Some(Variant::String("none".into()))
+    );
+    assert_eq!(
+        g.tree.take_platform_requests(),
+        [
+            ember_core::PlatformRequest::Fullscreen(true),
+            ember_core::PlatformRequest::CopyText("SAVE-1234".into()),
+        ]
+    );
+    // The runner did it, and says so in the next frame's input.
+    g.input.fullscreen = true;
+    g.input.pasted = Some("CODE".into());
+    g.frames(1);
+    assert_eq!(g.field(ids[0], "full"), Some(Variant::Bool(true)));
+    assert_eq!(
+        g.field(ids[0], "pasted"),
+        Some(Variant::String("CODE".into()))
+    );
+    assert_eq!(g.tree.take_platform_requests(), []);
+}
+
+#[test]
+fn the_files_table_saves_after_the_frame_and_reads_what_came_in() {
+    let s = r#"
+export = { picker = true, went = "", failed = "", names = "", text = "" }
+function ready(self)
+  files.export("butterpaws-save.txt", "SAVE-1234")
+  self.picker = files.pick(".txt")
+end
+function process(self, dt)
+  local went, failed = files.exported()
+  self.went = went or "nil"
+  self.failed = failed or "nil"
+  local names = {}
+  for _, f in files.opened() do
+    table.insert(names, f.name)
+    self.text = f.text
+  end
+  self.names = table.concat(names, ",")
+end
+"#;
+    let (tree, ids) = tree_of(&[("S", Some("scripts/s.luau"))]);
+    let mut g = Game::new(tree, &[("scripts/s.luau", s)]);
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    // Natively there is no picker: the game asks for a drop instead.
+    assert_eq!(g.field(ids[0], "picker"), Some(Variant::Bool(false)));
+    assert_eq!(
+        g.tree.take_platform_requests(),
+        [ember_core::PlatformRequest::SaveFile {
+            name: "butterpaws-save.txt".into(),
+            text: "SAVE-1234".into(),
+        }]
+    );
+    assert_eq!(g.field(ids[0], "went"), Some(Variant::String("nil".into())));
+    g.input.exported = Some(Ok("/home/me/Downloads/butterpaws-save.txt".into()));
+    g.input.files = vec![
+        ember_input::OpenedFile {
+            name: "a.txt".into(),
+            text: "one".into(),
+        },
+        ember_input::OpenedFile {
+            name: "b.txt".into(),
+            text: "two".into(),
+        },
+    ];
+    g.frames(1);
+    assert_eq!(
+        g.field(ids[0], "went"),
+        Some(Variant::String(
+            "/home/me/Downloads/butterpaws-save.txt".into()
+        ))
+    );
+    assert_eq!(
+        g.field(ids[0], "failed"),
+        Some(Variant::String("nil".into()))
+    );
+    assert_eq!(
+        g.field(ids[0], "names"),
+        Some(Variant::String("a.txt,b.txt".into()))
+    );
+    assert_eq!(g.field(ids[0], "text"), Some(Variant::String("two".into())));
+    g.input.exported = Some(Err("disk full".into()));
+    g.input.files.clear();
+    g.frames(1);
+    assert_eq!(g.field(ids[0], "went"), Some(Variant::String("nil".into())));
+    assert_eq!(
+        g.field(ids[0], "failed"),
+        Some(Variant::String("disk full".into()))
+    );
+}
+
 const COIN: &str = r#"(
     format: 1,
     uid: "uid://coin",

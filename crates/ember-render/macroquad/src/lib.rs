@@ -20,11 +20,13 @@ mod batch;
 mod convert;
 mod input;
 mod looks;
+pub mod platform;
 mod renderer;
 mod run;
 
 pub use ember_servers as servers;
 pub use input::poll_input;
+pub use platform::Platform;
 pub use renderer::MacroquadRenderer;
 pub use run::{
     FetchStep, Fetched, WindowConfig, WindowIcon, run, run_window, run_window_fetching,

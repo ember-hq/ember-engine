@@ -3,7 +3,8 @@
 //!
 //! * **General**: the game's name, version, first scene, window size,
 //!   canvas (empty = none), whether its pixels are sharp, what a window
-//!   of another shape shows (v0.4) and whether the window resizes.
+//!   of another shape shows (v0.4), whether the window resizes and
+//!   whether it opens fullscreen (ADR-093).
 //! * **Input Map**: one row per action (`game.eproject`'s `actions`
 //!   file): its bindings, "+ Key" and "+ Pad" (the next key or gamepad
 //!   button pressed is added; Escape stops listening), Clear and ×;
@@ -66,6 +67,7 @@ pub struct Fields {
     pub canvas_w: NodeId,
     pub canvas_h: NodeId,
     pub resizable: NodeId,
+    pub fullscreen: NodeId,
     pub sharp: NodeId,
     pub fit: NodeId,
     pub backdrop: NodeId,
@@ -205,6 +207,13 @@ impl SettingsPanel {
                 .flat()
                 .with_min_size(Vec2::new(0.0, ROW_H + 2.0)),
         );
+        let fullscreen = add(
+            tree,
+            r,
+            Button::new("Fullscreen")
+                .flat()
+                .with_min_size(Vec2::new(0.0, ROW_H + 2.0)),
+        );
         let r = row(tree);
         caption(tree, r, "Canvas");
         let canvas_w = field(tree, r, 70.0);
@@ -302,6 +311,7 @@ impl SettingsPanel {
                 canvas_w,
                 canvas_h,
                 resizable,
+                fullscreen,
                 sharp,
                 fit,
                 backdrop,
@@ -410,6 +420,9 @@ impl SettingsPanel {
         if let Some(b) = node_mut::<Button>(tree, self.fields.resizable) {
             b.set_selected(window.resizable);
         }
+        if let Some(b) = node_mut::<Button>(tree, self.fields.fullscreen) {
+            b.set_selected(window.fullscreen);
+        }
         if let Some(b) = node_mut::<Button>(tree, self.fields.sharp) {
             b.set_selected(window.sharp_pixels);
         }
@@ -517,6 +530,7 @@ impl SettingsPanel {
         }
         [
             (self.fields.resizable, C::ToggleResizable),
+            (self.fields.fullscreen, C::ToggleFullscreen),
             (self.fields.sharp, C::ToggleSharpPixels),
             (self.fields.fit, C::NextCanvasFit),
             (self.save, C::SaveSettings),

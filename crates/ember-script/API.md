@@ -50,6 +50,7 @@ The game's actions (`actions.ron`) and the pointer.
 | `input.pointer() → vector` | The mouse or first touch, in screen units. |
 | `input.pointer_world() → vector` | The pointer in world units, through the camera. |
 | `input.touches() → {{ id, position, phase }}` | Every finger on the screen, oldest first. `phase` is `started`, `moved`, `held`, `ended` or `cancelled`. Empty for a mouse. |
+| `input.pasted() → string?` | The text the player pasted this frame (Cmd or Ctrl+V, or the browser's paste), or `nil`. A focused text field takes it on its own. |
 
 ## `tree`
 
@@ -95,6 +96,34 @@ The tree's clock.
 | `time.now() → number` | Seconds since the tree started, scaled. |
 | `time.delta() → number` | This step's `dt`. |
 | `time.frame() → integer` | Frames since the tree started. |
+
+## `window`
+
+The game's window: windowed or fullscreen (ADR-093).
+
+| Call | |
+|---|---|
+| `window.set_fullscreen(on)` | Fullscreen (`true`) or a window, after this frame. On the web, after the player's next click or key if the page may not yet. The editor's Play stays in its window. |
+| `window.is_fullscreen() → boolean` | Whether the game fills the screen. On the web, Escape leaves fullscreen and this sees it. |
+
+## `clipboard`
+
+The system clipboard. What the player pastes is `input.pasted()`.
+
+| Call | |
+|---|---|
+| `clipboard.copy(text)` | Puts `text` on the system clipboard after this frame: a save code to paste elsewhere. On the web, after the player's next click or key if the page may not yet. |
+
+## `files`
+
+Text files: a save written to the player's Downloads folder (a download on the web), and files the player drops on the window or picks on the web.
+
+| Call | |
+|---|---|
+| `files.export(name, text)` | Saves `text` as a file after this frame: in the player's Downloads folder (never over a file: `save (2).txt`), or as a download on the web. Only a file name, no folder. |
+| `files.exported() → path?, error?` | On the frame after `files.export`: where the file went (its path, or its name on the web), or why it failed. `nil, nil` on other frames. |
+| `files.pick(accept?) → boolean` | Opens the browser's file picker (`accept`, e.g. `".txt"`) and answers `true`; the file comes in through `files.opened()`. Answers `false` on the desktop, where there is no picker: ask the player to drop the file on the window. |
+| `files.opened() → {{ name, text }}` | The text files the player dropped on the window or picked this frame, oldest first. Files over 4 MB or not text are left out. |
 
 ## `storage`
 

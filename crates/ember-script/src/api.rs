@@ -9,6 +9,7 @@
 //! | `input.axis(neg, pos)` / `input.vector(l, r, u, d)` | -1..1 / a unit vector |
 //! | `input.pointer()` / `input.pointer_world()` | the mouse or first touch |
 //! | `input.touches()` | every finger: `{ id, position, phase }` |
+//! | `input.pasted()` | text the player pasted this frame, or `nil` |
 //! | `tree.find(path)` | a node by path from the scene's root, or `nil` |
 //! | `tree.group(name)` | the nodes in a group, in join order |
 //! | `tree.spawn(scene, parent?)` | instance an `.escene` under `parent` (default: the running node) |
@@ -19,6 +20,10 @@
 //! | `audio.set_master_volume(v)` / `audio.master_volume()` | every sound, 0..1 |
 //! | `physics.ray(from, to, mask?)` | the first body on a line, where and on which side |
 //! | `time.now()` / `time.delta()` / `time.frame()` | the tree's clock |
+//! | `window.set_fullscreen(on)` / `window.is_fullscreen()` | after the frame (ADR-093) |
+//! | `clipboard.copy(text)` | after the frame; on the web, after a click if need be |
+//! | `files.export(name, text)` / `files.exported()` | a text file to Downloads, or a download |
+//! | `files.pick(accept?)` / `files.opened()` | the web's picker; files dropped or picked |
 //! | `storage.get(key, default?)` / `set(key, value)` / `remove(key)` / `has(key)` | the game's saves (`storage.rs`) |
 //! | `require("scripts/util")` | another file's result, loaded once; only under `scripts/` |
 //!
@@ -45,7 +50,19 @@ fn node(lua: &Lua, shared: &Rc<Shared>, id: ember_scene::NodeId) -> mlua::Result
 
 /// What [`register`] adds (`LuaHost`'s drop takes them out again).
 pub(crate) const GLOBALS: &[&str] = &[
-    "vec2", "float", "int", "input", "tree", "audio", "physics", "time", "storage", "require",
+    "vec2",
+    "float",
+    "int",
+    "input",
+    "tree",
+    "audio",
+    "physics",
+    "time",
+    "window",
+    "clipboard",
+    "files",
+    "storage",
+    "require",
     "print",
 ];
 
@@ -74,6 +91,9 @@ pub(crate) fn register(vm: &ScriptVm, shared: &Rc<Shared>) -> crate::Result<()> 
     vm.set_global("audio", audio(lua, shared)?)?;
     vm.set_global("physics", physics(lua, shared)?)?;
     vm.set_global("time", time(lua, shared)?)?;
+    vm.set_global("window", window(lua, shared)?)?;
+    vm.set_global("clipboard", clipboard(lua, shared)?)?;
+    vm.set_global("files", files(lua, shared)?)?;
     vm.set_global("storage", crate::storage::table(lua, &shared.saves)?)?;
     vm.set_global("require", require(lua, shared)?)?;
     let s = shared.clone();
@@ -165,6 +185,85 @@ fn input(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
             }
             Ok(list)
         })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "pasted",
+        lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.input().pasted.clone()))?,
+    )?;
+    Ok(t)
+}
+
+/// The game's window (ADR-093).
+fn window(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
+    let t = lua.create_table()?;
+    let s = shared.clone();
+    t.raw_set(
+        "set_fullscreen",
+        lua.create_function(move |_, on: bool| s.with_ctx(|ctx, _| ctx.set_fullscreen(on)))?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "is_fullscreen",
+        lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.is_fullscreen()))?,
+    )?;
+    Ok(t)
+}
+
+/// Text files in and out (ADR-093): saved to Downloads or as a download,
+/// taken in by drag and drop or, on the web, the picker.
+fn files(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
+    let t = lua.create_table()?;
+    let s = shared.clone();
+    t.raw_set(
+        "export",
+        lua.create_function(move |_, (name, text): (String, String)| {
+            s.with_ctx(|ctx, _| ctx.save_file(name, text))
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "exported",
+        lua.create_function(move |_, ()| {
+            s.with_ctx(|ctx, _| match ctx.input().exported.clone() {
+                Some(Ok(path)) => (Some(path), None),
+                Some(Err(e)) => (None, Some(e)),
+                None => (None, None),
+            })
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "pick",
+        lua.create_function(move |_, accept: Option<String>| {
+            s.with_ctx(|ctx, _| ctx.pick_file(accept))
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "opened",
+        lua.create_function(move |lua, ()| {
+            let opened = s.with_ctx(|ctx, _| ctx.input().files.clone())?;
+            let list = lua.create_table()?;
+            for file in opened {
+                let one = lua.create_table()?;
+                one.raw_set("name", file.name)?;
+                one.raw_set("text", file.text)?;
+                list.raw_push(one)?;
+            }
+            Ok(list)
+        })?,
+    )?;
+    Ok(t)
+}
+
+/// The system clipboard (ADR-093). Pasting is `input.pasted()`.
+fn clipboard(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
+    let t = lua.create_table()?;
+    let s = shared.clone();
+    t.raw_set(
+        "copy",
+        lua.create_function(move |_, text: String| s.with_ctx(|ctx, _| ctx.copy_text(text)))?,
     )?;
     Ok(t)
 }

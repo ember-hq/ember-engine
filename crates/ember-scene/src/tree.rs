@@ -58,6 +58,8 @@ pub struct NodeTree {
     time: f64,
     needs_ready: bool,
     quit: bool,
+    /// What nodes asked of the window, until the loop takes it (ADR-093).
+    requests: Vec<ember_core::PlatformRequest>,
     signals: SignalTable,
     deferred_emits: Vec<DeferredEmit>,
     /// Members of each group, in join order (ADR-051). A group with no
@@ -603,6 +605,17 @@ impl NodeTree {
 
     pub fn quit_requested(&self) -> bool {
         self.quit
+    }
+
+    /// Ask the window for something (ADR-093): carried out after the
+    /// frame, in order.
+    pub fn request_platform(&mut self, request: ember_core::PlatformRequest) {
+        self.requests.push(request);
+    }
+
+    /// The window requests made since the last call.
+    pub fn take_platform_requests(&mut self) -> Vec<ember_core::PlatformRequest> {
+        std::mem::take(&mut self.requests)
     }
 
     /// Completed `process` passes. During the first pass it is `0`.

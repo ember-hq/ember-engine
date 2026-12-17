@@ -82,6 +82,10 @@ pub struct ProjectWindow {
     /// show instead of black (v0.4 H2).
     #[serde(skip_serializing_if = "is_default")]
     pub backdrop: Option<String>,
+    /// Open fullscreen on the desktop (ADR-093). The web starts in the
+    /// page; a script can still ask for fullscreen there.
+    #[serde(skip_serializing_if = "is_default")]
+    pub fullscreen: bool,
 }
 
 fn is_default<T: Default + PartialEq>(v: &T) -> bool {
@@ -133,6 +137,7 @@ impl Default for ProjectWindow {
             sharp_pixels: false,
             fit: CanvasFit::Bars,
             backdrop: None,
+            fullscreen: false,
         }
     }
 }
@@ -472,6 +477,7 @@ mod tests {
             sharp_pixels: true,
             fit: CanvasFit::Taller,
             backdrop: Some("assets/sides.png".into()),
+            fullscreen: true,
         };
         p.actions = Some("actions.ron".into());
         p.icon = Some("assets/icon.png".into());
@@ -484,7 +490,10 @@ mod tests {
     fn a_v03_window_is_written_as_before() {
         let text = Project::from_ron(MINIMAL).unwrap().to_ron();
         assert!(
-            !text.contains("sharp_pixels") && !text.contains("fit") && !text.contains("backdrop")
+            !text.contains("sharp_pixels")
+                && !text.contains("fit")
+                && !text.contains("backdrop")
+                && !text.contains("fullscreen")
         );
     }
 

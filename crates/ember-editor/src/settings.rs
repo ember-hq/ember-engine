@@ -100,7 +100,7 @@ pub fn write_project(original: &str, before: &Project, after: &Project) -> Strin
 
 fn edit_project(original: &str, b: &Project, a: &Project) -> Option<String> {
     let mut text = original.to_string();
-    let fields: [(&str, String, String, bool); 14] = [
+    let fields: [(&str, String, String, bool); 15] = [
         ("name", ron(&b.name), ron(&a.name), false),
         ("slug", ron(&b.slug), ron(&a.slug), false),
         ("version", ron(&b.version), ron(&a.version), false),
@@ -120,6 +120,12 @@ fn edit_project(original: &str, b: &Project, a: &Project) -> Option<String> {
             "resizable",
             ron(&b.window.resizable),
             ron(&a.window.resizable),
+            true,
+        ),
+        (
+            "fullscreen",
+            ron(&b.window.fullscreen),
+            ron(&a.window.fullscreen),
             true,
         ),
         (
@@ -381,12 +387,14 @@ mod tests {
         after.window.width = 1280;
         after.window.virtual_resolution = None;
         after.window.resizable = false;
+        after.window.fullscreen = true;
         let text = write_project(PROJECT, &before, &after);
         assert!(text.starts_with("// A game.\n// Two lines.\n(\n"));
         assert!(text.contains("    name: \"Afterglow II\",\n"));
         assert!(text.contains("        width: 1280,\n        height: 540,\n"));
         assert!(text.contains("        virtual_resolution: None,\n"));
         assert!(text.contains("        resizable: false,\n"), "{text}");
+        assert!(text.contains("        fullscreen: true,\n"), "{text}");
         assert_eq!(Project::from_ron(&text).unwrap(), after);
         // Nothing changed: the same bytes.
         assert_eq!(write_project(PROJECT, &before, &before), PROJECT);

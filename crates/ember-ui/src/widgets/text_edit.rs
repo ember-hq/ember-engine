@@ -488,6 +488,34 @@ impl Control for TextEdit {
         self.changed();
     }
 
+    /// Pasted text goes in as it is, line breaks included, as one undo
+    /// step (no indent is added).
+    fn on_paste(&mut self, text: &str) {
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        let text: String = text
+            .chars()
+            .filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\t'))
+            .collect();
+        if text.is_empty() {
+            return;
+        }
+        self.before_edit(false);
+        let (l, c) = self.caret;
+        let at = byte_at(&self.lines[l], c);
+        let rest = self.lines[l].split_off(at);
+        let mut parts = text.split('\n');
+        self.lines[l].push_str(parts.next().unwrap_or_default());
+        let mut line = l;
+        for part in parts {
+            line += 1;
+            self.lines.insert(line, part.to_string());
+        }
+        self.caret = (line, self.lines[line].chars().count());
+        self.lines[line].push_str(&rest);
+        self.show_caret();
+        self.changed();
+    }
+
     fn on_activate(&mut self) {
         self.newline();
         self.show_caret();
@@ -684,6 +712,17 @@ mod tests {
                 e.on_text_input(ch);
             }
         }
+    }
+
+    #[test]
+    fn a_paste_keeps_its_lines_as_one_undo_step() {
+        let mut e = TextEdit::new().with_text("if x then end");
+        e.set_caret(0, 10);
+        e.on_paste("print(1)\r\n  print(2)\n");
+        assert_eq!(e.text(), "if x then print(1)\n  print(2)\nend");
+        assert_eq!(e.caret(), (2, 0));
+        assert!(e.undo());
+        assert_eq!(e.text(), "if x then end");
     }
 
     #[test]

@@ -54,6 +54,14 @@ impl StepInput {
         now.chars_typed.extend(typed);
         now.mouse_wheel += held.mouse_wheel;
         now.close_requested |= held.close_requested;
+        now.pasted = match (held.pasted, now.pasted.take()) {
+            (Some(first), Some(then)) => Some(first + &then),
+            (first, then) => first.or(then),
+        };
+        let files = std::mem::take(&mut now.files);
+        now.files = held.files;
+        now.files.extend(files);
+        now.exported = now.exported.take().or(held.exported);
     }
 
     /// A step has run: the next one sees nothing go down or up again.
@@ -75,6 +83,9 @@ impl StepInput {
         i.chars_typed.clear();
         i.mouse_wheel = Vec2::ZERO;
         i.close_requested = false;
+        i.pasted = None;
+        i.files.clear();
+        i.exported = None;
         i.touch_points
             .retain(|t| !matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled));
         for t in &mut i.touch_points {
@@ -173,6 +184,49 @@ mod tests {
         assert_eq!(s.input().mouse_wheel.y, 3.0);
         s.stepped();
         assert!(s.input().chars_typed.is_empty() && !s.input().wheel_moved());
+    }
+
+    #[test]
+    fn pasted_text_waits_for_a_step_and_adds_up() {
+        let mut s = StepInput::new();
+        for text in ["one", "two"] {
+            s.feed(&Input {
+                pasted: Some(text.into()),
+                fullscreen: true,
+                ..Default::default()
+            });
+        }
+        s.feed(&Input {
+            fullscreen: true,
+            ..Default::default()
+        });
+        assert_eq!(s.input().pasted.as_deref(), Some("onetwo"));
+        assert!(s.input().fullscreen);
+        s.stepped();
+        assert_eq!(s.input().pasted, None);
+        assert!(s.input().fullscreen, "a state, not an event");
+    }
+
+    #[test]
+    fn files_and_an_export_wait_for_a_step() {
+        let file = |name: &str| crate::OpenedFile {
+            name: name.into(),
+            text: "x".into(),
+        };
+        let mut s = StepInput::new();
+        s.feed(&Input {
+            files: vec![file("a.txt")],
+            exported: Some(Ok("/d/a.txt".into())),
+            ..Default::default()
+        });
+        s.feed(&Input {
+            files: vec![file("b.txt")],
+            ..Default::default()
+        });
+        assert_eq!(s.input().files, [file("a.txt"), file("b.txt")]);
+        assert_eq!(s.input().exported, Some(Ok("/d/a.txt".into())));
+        s.stepped();
+        assert!(s.input().files.is_empty() && s.input().exported.is_none());
     }
 
     fn touch(id: u64, phase: TouchPhase) -> Input {

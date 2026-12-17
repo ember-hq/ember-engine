@@ -46,6 +46,27 @@ The first rounds of v0.4. Nothing a v0.3 game uses has changed.
 - **`--print` shows more:** each node's script, the values its scene gives
   the script's exports, its groups, and the scene's connections. A scene in
   a game folder now prints with the game's instances.
+- **Fullscreen and the clipboard** (ADR-093). `fullscreen: true` in
+  `game.eproject` (or Project Settings) opens the game fullscreen on the
+  desktop; `window.set_fullscreen(on)` and `window.is_fullscreen()` switch
+  while playing. Fullscreen is borderless on every desktop OS, so there is
+  no separate borderless mode. `clipboard.copy(text)` puts a save code on
+  the clipboard, and `input.pasted()` is what the player pasted. Text fields
+  take a paste (Cmd or Ctrl+V), in games and in the editor's fields and
+  script view. On the web, fullscreen and copying wait for the player's
+  next click or key when the browser asks for one. Rust: `ctx.set_fullscreen`,
+  `ctx.copy_text`, `Input::fullscreen` and `Input::pasted`.
+- **Text files in and out** (ADR-093). `files.export(name, text)` saves to
+  the player's Downloads folder, never over a file, or downloads it on the
+  web; `files.exported()` says where it went. A file the player drops on the
+  window comes in through `files.opened()`, natively and on the web;
+  `files.pick()` opens the browser's picker (there is none on the desktop).
+  Files over 4 MB or not text are left out. Rust: `ctx.save_file`,
+  `ctx.pick_file`, `Input::files` and `Input::exported`.
+- **`ember_platform.js`**, a new web plugin. `build-web.sh` copies it and
+  adds its `<script>` line to a page that lacks it, so v0.3 pages keep
+  working; a page that is not built by `build-web.sh` needs the line after
+  `ember_storage.js`.
 - **`ember-player`'s `headless` example** plays a project with no window, for
   a test robot. With `EMBER_EDITOR_PLAY` set, the editor plays the scene it
   opens.

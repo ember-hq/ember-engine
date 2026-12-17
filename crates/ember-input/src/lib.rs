@@ -31,7 +31,7 @@ pub mod touch;
 
 pub use action::{Action, ActionMap, ActionMapError, ActionResolver, ActionState, Swipe};
 pub use gamepad::GamepadButton;
-pub use input::{Input, InputSink};
+pub use input::{Input, InputSink, OpenedFile};
 pub use key::Key;
 pub use mouse::MouseButton;
 pub use step::StepInput;

@@ -268,6 +268,13 @@ pub trait Control: Node {
     /// A typed character (from `Input::chars_typed`, control characters
     /// removed) while focused.
     fn on_text_input(&mut self, _ch: char) {}
+    /// Text the player pasted (`Input::pasted`, ADR-093) while focused.
+    /// By default each character but control ones is typed.
+    fn on_paste(&mut self, text: &str) {
+        for ch in text.chars().filter(|ch| !ch.is_control()) {
+            self.on_text_input(ch);
+        }
+    }
     /// `true` for text entry: Space types a space instead of activating
     /// the control (Enter still activates).
     fn captures_text(&self) -> bool {

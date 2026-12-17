@@ -67,8 +67,8 @@ pub struct Routed {
 ///    D-pad down (next), Up / D-pad up (previous);
 /// 5. Enter / Space / gamepad South: `on_activate` on the focused control
 ///    (not Space if it [captures text](crate::Control::captures_text));
-///    typed characters: `on_text_input`; then every other pressed key:
-///    `on_key_press`.
+///    typed characters: `on_text_input`; pasted text: `on_paste`; then
+///    every other pressed key: `on_key_press`.
 ///
 /// The pointer only reaches a control inside its ancestors'
 /// `clip_children` rects (a `ScrollContainer` hides what is scrolled out),
@@ -249,6 +249,9 @@ pub fn route(
         // typed character, not the one before it.
         for &ch in input.chars_typed.iter().filter(|ch| !ch.is_control()) {
             c.on_text_input(ch);
+        }
+        if let Some(text) = &input.pasted {
+            c.on_paste(text);
         }
         for key in keys_for_control.iter().filter(|k| !activates(k)) {
             c.on_key_press(*key);

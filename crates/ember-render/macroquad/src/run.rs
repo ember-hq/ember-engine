@@ -5,6 +5,7 @@
 //! snapshot and the frame pacing.
 
 use crate::input::poll_input;
+use crate::platform::Platform;
 use ember_core::{FrameStepper, Image, MainLoop};
 use ember_input::InputSink;
 use macroquad::Window;
@@ -35,10 +36,14 @@ impl Screenshot {
 
 /// Run `game` inside an already-open macroquad context.
 pub async fn run<L: MainLoop + InputSink>(game: L) {
-    run_inner(game, false).await;
+    run_inner(game, false, Platform::new(false)).await;
 }
 
-async fn run_inner<L: MainLoop + InputSink>(mut game: L, confirm_close: bool) {
+async fn run_inner<L: MainLoop + InputSink>(
+    mut game: L,
+    confirm_close: bool,
+    mut platform: Platform,
+) {
     if confirm_close {
         prevent_quit();
     }
@@ -58,8 +63,14 @@ async fn run_inner<L: MainLoop + InputSink>(mut game: L, confirm_close: bool) {
         let dt = get_frame_time();
         let mut input = poll_input();
         input.close_requested = confirm_close && is_quit_requested();
+        input.fullscreen = platform.fullscreen();
+        input.pasted = platform.pasted();
+        input.files = platform.files();
+        input.exported = platform.take_exported();
         game.set_input(input);
-        if !stepper.frame(&mut game, dt) {
+        let going = stepper.frame(&mut game, dt);
+        platform.apply(game.take_requests());
+        if !going {
             break;
         }
         // `eprintln!` reaches no console on the web: errors the game
@@ -118,6 +129,9 @@ pub struct WindowConfig {
     /// Keep the window open when its close button is pressed and report
     /// it as `Input::close_requested`; the game quits itself (ADR-045).
     pub confirm_close: bool,
+    /// Open fullscreen (ADR-093). Desktop only: a web page goes
+    /// fullscreen when the game asks, after a click.
+    pub fullscreen: bool,
 }
 
 impl WindowConfig {
@@ -130,7 +144,13 @@ impl WindowConfig {
             high_dpi: false,
             icon: None,
             confirm_close: false,
+            fullscreen: false,
         }
+    }
+
+    pub fn fullscreen(mut self, on: bool) -> Self {
+        self.fullscreen = on;
+        self
     }
 
     pub fn confirm_close(mut self, on: bool) -> Self {
@@ -162,6 +182,7 @@ impl WindowConfig {
             window_height: self.height,
             window_resizable: self.resizable,
             high_dpi: self.high_dpi,
+            fullscreen: self.fullscreen,
             icon: self.icon.as_ref().and_then(|icon| {
                 let converted = to_icon(icon);
                 if converted.is_none() {
@@ -194,7 +215,8 @@ fn to_icon(icon: &WindowIcon) -> Option<Icon> {
 /// `run_window` with a full `WindowConfig` (icon, high DPI, resizing).
 pub fn run_window_with<L: MainLoop + InputSink + 'static>(config: WindowConfig, game: L) {
     let confirm = config.confirm_close;
-    Window::from_config(config.to_conf(), run_inner(game, confirm));
+    let platform = Platform::new(config.fullscreen);
+    Window::from_config(config.to_conf(), run_inner(game, confirm, platform));
 }
 
 /// The files fetched so far: path → bytes, or why the fetch failed.
@@ -221,6 +243,7 @@ where
     F: FnMut(&Fetched) -> FetchStep<L> + 'static,
 {
     let confirm = config.confirm_close;
+    let platform = Platform::new(config.fullscreen);
     Window::from_config(config.to_conf(), async move {
         let mut fetched = Fetched::new();
         loop {
@@ -235,7 +258,7 @@ where
                     }
                 }
                 FetchStep::Run(game) => {
-                    run_inner(game, confirm).await;
+                    run_inner(game, confirm, platform).await;
                     return;
                 }
                 FetchStep::Fail(message) => {
@@ -280,6 +303,7 @@ mod tests {
         assert_eq!((conf.window_width, conf.window_height), (800, 600));
         assert!(conf.window_resizable);
         assert!(!conf.high_dpi);
+        assert!(!conf.fullscreen);
         assert!(conf.icon.is_none());
     }
 
@@ -295,9 +319,10 @@ mod tests {
         let conf = WindowConfig::new("T", 1, 1)
             .high_dpi(true)
             .resizable(false)
+            .fullscreen(true)
             .with_icon(icon)
             .to_conf();
-        assert!(conf.high_dpi);
+        assert!(conf.high_dpi && conf.fullscreen);
         assert!(!conf.window_resizable);
         let icon = conf.icon.expect("icon kept");
         assert_eq!(&icon.small[..4], &[255, 255, 255, 255]);

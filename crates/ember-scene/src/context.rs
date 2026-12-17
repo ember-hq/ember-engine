@@ -320,6 +320,49 @@ impl<'a> NodeContext<'a> {
         self.tree.request_quit();
     }
 
+    // --- The window (ADR-093) ---
+
+    /// Go fullscreen or back to a window, after this frame. The
+    /// editor's Play ignores it.
+    pub fn set_fullscreen(&mut self, on: bool) {
+        self.tree
+            .request_platform(ember_core::PlatformRequest::Fullscreen(on));
+    }
+
+    /// Whether the window is fullscreen (`Input::fullscreen`).
+    pub fn is_fullscreen(&self) -> bool {
+        self.input().fullscreen
+    }
+
+    /// Put `text` on the system clipboard, after this frame.
+    pub fn copy_text(&mut self, text: impl Into<String>) {
+        self.tree
+            .request_platform(ember_core::PlatformRequest::CopyText(text.into()));
+    }
+
+    /// Save `text` as a file named `name` after this frame: in the
+    /// Downloads folder natively, never over a file; a download on the
+    /// web. `Input::exported` then says where it went.
+    pub fn save_file(&mut self, name: impl Into<String>, text: impl Into<String>) {
+        self.tree
+            .request_platform(ember_core::PlatformRequest::SaveFile {
+                name: name.into(),
+                text: text.into(),
+            });
+    }
+
+    /// Open the browser's file picker (`accept`: e.g. `".txt"`); the file
+    /// comes in as `Input::files`. `false` natively, where there is no
+    /// picker: files come in by drag and drop.
+    pub fn pick_file(&mut self, accept: Option<String>) -> bool {
+        let web = cfg!(target_arch = "wasm32");
+        if web {
+            self.tree
+                .request_platform(ember_core::PlatformRequest::PickFile { accept });
+        }
+        web
+    }
+
     // --- Signals ---
 
     /// Call every `T` handler now, in connection order. Inside a handler

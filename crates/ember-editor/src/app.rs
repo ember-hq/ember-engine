@@ -199,6 +199,7 @@ pub enum EditorCommand {
     CloseSettings,
     SaveSettings,
     ToggleResizable,
+    ToggleFullscreen,
     ToggleSharpPixels,
     NextCanvasFit,
     ListenAction(usize, settings_panel::Listen),
@@ -2270,6 +2271,11 @@ impl EditorApp {
                     d.project.window.resizable = !d.project.window.resizable;
                 }
             }
+            C::ToggleFullscreen => {
+                if let Some(d) = self.settings.as_mut() {
+                    d.project.window.fullscreen = !d.project.window.fullscreen;
+                }
+            }
             C::ToggleSharpPixels => {
                 if let Some(d) = self.settings.as_mut() {
                     d.project.window.sharp_pixels = !d.project.window.sharp_pixels;
@@ -3245,6 +3251,7 @@ impl EditorApp {
                 | EditorCommand::CloseSettings
                 | EditorCommand::SaveSettings
                 | EditorCommand::ToggleResizable
+                | EditorCommand::ToggleFullscreen
                 | EditorCommand::ToggleSharpPixels
                 | EditorCommand::NextCanvasFit
                 | EditorCommand::ListenAction(..)
@@ -4261,6 +4268,25 @@ impl Node for EditorApp {
                 self.stop("Stopped");
             } else {
                 self.play_frame(dt, &input, ctx.render());
+                // The game's copies and saves go through; going
+                // fullscreen would take the editor's window, so that is
+                // dropped (ADR-093).
+                for request in self
+                    .play
+                    .as_mut()
+                    .map(|p| p.take_requests())
+                    .unwrap_or_default()
+                {
+                    use ember_core::PlatformRequest as R;
+                    match request {
+                        R::CopyText(text) => ctx.copy_text(text),
+                        R::SaveFile { name, text } => ctx.save_file(name, text),
+                        R::PickFile { accept } => {
+                            ctx.pick_file(accept);
+                        }
+                        R::Fullscreen(_) => {}
+                    }
+                }
             }
             if !close {
                 self.sync(ctx);

@@ -340,6 +340,11 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for SceneLoop<R, A> {
         self.tree.take_script_warnings()
     }
 
+    /// The tree's window requests (`NodeTree::take_platform_requests`).
+    fn take_requests(&mut self) -> Vec<ember_core::PlatformRequest> {
+        self.tree.take_platform_requests()
+    }
+
     /// Nodes read the input of [`StepInput`]: a press is seen by exactly
     /// one step, whatever the display's rate (ADR-088).
     fn physics_process(&mut self, fixed_dt: f32) {

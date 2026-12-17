@@ -32,6 +32,15 @@ use glam::Vec2;
 /// or the persistent state at the moment of capture (`down`). A key that
 /// was pressed on frame N is in `keys_pressed` on frame N, in `keys_down`
 /// on frames N, N+1, ..., and in `keys_released` on frame N+K.
+/// A text file the player gave the game (ADR-093): dropped on the
+/// window, or picked on the web.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenedFile {
+    /// The file's name, without its folder.
+    pub name: String,
+    pub text: String,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Input {
     pub mouse_pos: Vec2,
@@ -64,6 +73,17 @@ pub struct Input {
     /// when the window was opened with `WindowConfig::confirm_close`;
     /// otherwise the window just closes (ADR-045).
     pub close_requested: bool,
+    /// The window is fullscreen (ADR-093). Natively, the mode last asked
+    /// for; on the web, what the page is (Escape leaves fullscreen).
+    pub fullscreen: bool,
+    /// Text the player pasted this frame: Cmd or Ctrl+V natively, the
+    /// browser's paste on the web (ADR-093). A focused text field takes it.
+    pub pasted: Option<String>,
+    /// Text files dropped on the window or picked this frame (ADR-093).
+    pub files: Vec<OpenedFile>,
+    /// Where the last `SaveFile` request went (a path natively, the
+    /// name on the web), or why it failed (ADR-093).
+    pub exported: Option<Result<String, String>>,
     /// This frame's named actions (ADR-052), filled by an
     /// `ActionResolver` (`SceneLoop::with_action_map`). Empty otherwise,
     /// and every `action*` query is then `false` / `0.0`.
