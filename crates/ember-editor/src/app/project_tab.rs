@@ -503,7 +503,11 @@ impl ProjectTab {
                 matches!(
                     kind,
                     Some(
-                        FileKind::Scene | FileKind::Script | FileKind::Sprites | FileKind::TileSet
+                        FileKind::Scene
+                            | FileKind::Script
+                            | FileKind::Shader
+                            | FileKind::Sprites
+                            | FileKind::TileSet
                     )
                 ),
             ),
@@ -721,7 +725,7 @@ impl ProjectTab {
                 self.last_click = None;
                 return Some(Send(C::OpenTilesFile(entry.rel)));
             }
-            if double && entry.kind == FileKind::Script {
+            if double && matches!(entry.kind, FileKind::Script | FileKind::Shader) {
                 self.last_click = None;
                 return Some(Send(C::OpenScriptFile(entry.rel)));
             }
@@ -734,7 +738,7 @@ impl ProjectTab {
             b if b == self.open => {
                 let rel = selected?;
                 match FileKind::of(std::path::Path::new(&rel)) {
-                    Some(FileKind::Script) => send(C::OpenScriptFile(rel)),
+                    Some(FileKind::Script | FileKind::Shader) => send(C::OpenScriptFile(rel)),
                     Some(FileKind::Sprites) => send(C::OpenSpritesFile(rel)),
                     Some(FileKind::TileSet) => send(C::OpenTilesFile(rel)),
                     _ => send(C::OpenScene(rel)),

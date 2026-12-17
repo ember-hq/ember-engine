@@ -8,6 +8,7 @@ use ember_scene::{
     PropertyHint, SceneConnection, SceneError, ScriptRef, Servers, TileMap, TileSet,
     attach_resources,
 };
+use ember_servers::RenderingServer;
 use glam::Vec2;
 use std::collections::HashMap;
 use std::fmt;
@@ -315,7 +316,7 @@ fn fresh_script(s: ScriptRef) -> ScriptRef {
 /// Properties that name a file a node loads in `ready` (ADR-069): an
 /// edit to one runs the node's `ready` again at the next
 /// [`Document::ready`].
-const RELOAD_KEYS: &[&str] = &["texture", "font", "stream"];
+const RELOAD_KEYS: &[&str] = &["texture", "font", "stream", "material"];
 
 fn valid_name(name: &str) -> bool {
     !name.is_empty() && !name.contains('/') && name != "." && name != ".."
@@ -502,6 +503,39 @@ impl Document {
     /// project folder's, else [`Self::assets`].
     pub fn resource_assets(&self) -> Option<&AssetServer> {
         self.project_assets.as_ref().or(self.assets.as_ref())
+    }
+
+    /// What the edit view's nodes reported since the last call: a
+    /// material that names no shader, a shader that does not compile
+    /// (v0.4 L2). The edit view runs no script, so nothing else.
+    pub fn take_errors(&mut self) -> Vec<String> {
+        self.tree.take_script_errors()
+    }
+
+    /// Read again the shader files changed on disk (saved in the script
+    /// view), so the edit view draws the new ones: `(path, error)` for
+    /// each that does not compile, the one before it going on.
+    pub fn reload_shaders(&mut self, rendering: &mut dyn RenderingServer) -> Vec<(String, String)> {
+        let Some(assets) = self.project_assets.as_ref().or(self.assets.as_ref()) else {
+            return Vec::new();
+        };
+        let failed = assets
+            .reload_changed(Some(rendering), None)
+            .into_iter()
+            .filter(|(path, _)| path.ends_with(".eshader"))
+            .filter_map(|(path, r)| r.err().map(|e| (path, e.to_string())))
+            .collect();
+        // A node whose shader failed to load tries again in `ready`.
+        let shaded: Vec<NodeId> = self
+            .tree
+            .iter()
+            .filter(|(_, n)| n.material().is_some_and(|m| m.name.ends_with(".eshader")))
+            .map(|(id, _)| id)
+            .collect();
+        for id in shaded {
+            self.tree.request_ready(id);
+        }
+        failed
     }
 
     /// Give tile maps and animated sprites the tile sets and frames

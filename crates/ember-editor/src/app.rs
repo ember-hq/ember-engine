@@ -56,7 +56,8 @@ pub mod toolbar;
 
 pub use atlas::{AtlasView, CellPicked};
 pub use inspector::{
-    Action, ConnectForm, Extras, Inspector, NEW_SCRIPT, Page, PickFor, Row, RowEditor, ScriptView,
+    Action, ConnectForm, Extras, Inspector, MaterialView, NEW_SCRIPT, NEW_SHADER, NO_MATERIAL,
+    Page, PickFor, Row, RowEditor, ScriptView,
 };
 pub use layout::{EditorLayout, MENU_H, STATUS_H, TAB_H, TOOLBAR_H, TOP_H};
 pub use menu::{Menu, MenuBar, MenuState};
@@ -264,6 +265,12 @@ pub enum EditorCommand {
     NewScriptForSelection,
     OpenScript,
     SetExport {
+        key: String,
+        text: Option<String>,
+    },
+    /// Set (`Some` text) or put back the default of a parameter of the
+    /// selection's material (v0.4 L2).
+    SetMaterialParam {
         key: String,
         text: Option<String>,
     },
@@ -520,6 +527,8 @@ pub struct EditorApp {
     /// found in.
     pub script_error: String,
     script_checked: Option<(String, String)>,
+    /// A shader file was saved: the edit view reads it again (L2).
+    shaders_saved: bool,
     /// Seconds to the next look for scripts changed outside.
     script_poll: f32,
     /// Quitting was asked with an unsaved script: the next asks quits.
@@ -597,6 +606,7 @@ impl EditorApp {
             play_script: false,
             script_error: String::new(),
             script_checked: None,
+            shaders_saved: false,
             script_poll: 1.0,
             script_quit_armed: false,
             settings: None,
@@ -1232,7 +1242,44 @@ impl EditorApp {
             groups: self.doc.tree().groups_of(id).to_vec(),
             signals,
             incoming,
+            material: self.material_view(id),
         }
+    }
+
+    /// The Material section of `id`'s inspector, if it has a material.
+    fn material_view(&self, id: NodeId) -> Option<inspector::MaterialView> {
+        let node = self.doc.tree().get(id)?;
+        let m = node.material()?;
+        if m.name.trim().is_empty() {
+            return None;
+        }
+        let mut params = Vec::new();
+        let code = m.code();
+        if let Some(code) = &code {
+            for p in &code.params {
+                let set = m.params.get(&p.name);
+                params.push((
+                    p.name.clone(),
+                    set.unwrap_or(&p.default).clone(),
+                    set.is_some(),
+                    p.doc.clone(),
+                ));
+            }
+        }
+        for (k, v) in &m.params.0 {
+            if !params.iter().any(|(p, ..)| p == k) {
+                params.push((k.clone(), v.clone(), true, String::new()));
+            }
+        }
+        let error = m.slot.error().map(str::to_string).or_else(|| {
+            code.is_none()
+                .then(|| format!("{}: not loaded", m.name.trim()))
+        });
+        Some(inspector::MaterialView {
+            name: m.name.to_string(),
+            params,
+            error,
+        })
     }
 
     /// Apply one of the inspector's E4 requests on the selection.
@@ -1268,6 +1315,16 @@ impl EditorApp {
                     .filter(|e| e.kind == kind)
                     .map(|e| e.rel)
                     .collect();
+                if what == inspector::PickFor::Property("material") {
+                    // The built-in shaders first, then the project's.
+                    let builtins = ember_servers::Builtin::NAMES.iter().map(|n| n.to_string());
+                    items = [inspector::NO_MATERIAL, inspector::NEW_SHADER]
+                        .into_iter()
+                        .map(str::to_string)
+                        .chain(builtins)
+                        .chain(items)
+                        .collect();
+                }
                 let title = match &what {
                     inspector::PickFor::Property(key) => format!("Choose the {key}"),
                     inspector::PickFor::Script => {
@@ -1286,7 +1343,38 @@ impl EditorApp {
                     });
                 }
             }
+            C::SetResource("material", rel) if rel == inspector::NEW_SHADER => {
+                let Some(files) = self.files_root().map(ProjectFiles::new) else {
+                    self.status = "No project folder".into();
+                    return;
+                };
+                let base = file_stem_of(self.doc.tree().get(id).map(|n| n.name()).unwrap_or(""));
+                let made = (1..100).find_map(|n| {
+                    let name = if n == 1 {
+                        base.clone()
+                    } else {
+                        format!("{base}_{n}")
+                    };
+                    files.new_shader("shaders", &name).ok()
+                });
+                match made {
+                    Some(rel) => {
+                        self.files_stale = true;
+                        let r =
+                            self.doc
+                                .set_property(id, "material", &Variant::String(rel.clone()));
+                        self.report(&format!("Created {rel}: edit it in the script view"), r);
+                        self.open_script(&rel, ctx);
+                    }
+                    None => self.status = "Cannot create a shader in shaders/".into(),
+                }
+            }
             C::SetResource(key, rel) => {
+                let rel = if key == "material" && rel == inspector::NO_MATERIAL {
+                    String::new()
+                } else {
+                    rel
+                };
                 let r = self
                     .doc
                     .set_property(id, key, &Variant::String(rel.clone()));
@@ -1305,25 +1393,7 @@ impl EditorApp {
                     self.status = "No project folder".into();
                     return;
                 };
-                let base: String = self
-                    .doc
-                    .tree()
-                    .get(id)
-                    .map(|n| n.name().to_string())
-                    .unwrap_or_default()
-                    .chars()
-                    .enumerate()
-                    .flat_map(|(i, c)| {
-                        let sep = (i > 0 && c.is_uppercase()).then_some('_');
-                        sep.into_iter().chain(c.to_lowercase())
-                    })
-                    .filter(|c| c.is_alphanumeric() || *c == '_')
-                    .collect();
-                let base = if base.is_empty() {
-                    "node".to_string()
-                } else {
-                    base
-                };
+                let base = file_stem_of(self.doc.tree().get(id).map(|n| n.name()).unwrap_or(""));
                 let made = (1..100).find_map(|n| {
                     let name = if n == 1 {
                         base.clone()
@@ -1346,6 +1416,47 @@ impl EditorApp {
                     return;
                 };
                 self.open_script(&path, ctx);
+            }
+            C::SetMaterialParam { key, text } => {
+                let Some(view) = self.material_view(id) else {
+                    self.status = "The node has no material".into();
+                    return;
+                };
+                let mut params = self
+                    .doc
+                    .tree()
+                    .get(id)
+                    .and_then(|n| n.material().map(|m| m.params.clone()))
+                    .unwrap_or_default();
+                let r = match text {
+                    None => {
+                        params.reset(&key);
+                        Ok(())
+                    }
+                    Some(text) => {
+                        let current = view
+                            .params
+                            .iter()
+                            .find(|(k, ..)| *k == key)
+                            .map(|(_, v, ..)| v.clone())
+                            .unwrap_or(Variant::Float(0.0));
+                        match crate::value::parse_like(&current, &text) {
+                            Ok(v) => {
+                                params.set(&key, v);
+                                Ok(())
+                            }
+                            Err(expected) => Err(crate::EditorError::BadValue {
+                                key: key.clone(),
+                                expected,
+                            }),
+                        }
+                    }
+                };
+                let r = r.and_then(|()| {
+                    self.doc
+                        .set_property(id, "material_params", &Variant::Map(params.0))
+                });
+                self.report(&format!("Set {key}"), r);
             }
             C::SetExport { key, text } => {
                 let r = match text {
@@ -2495,16 +2606,25 @@ impl EditorApp {
         let root = self.files_root();
         let (path, text) = key.clone();
         let reader_path = path.clone();
-        let result = ember_script::LuaHost::new(move |p| {
-            if p == reader_path {
-                Some(text.clone())
-            } else {
-                std::fs::read_to_string(root.as_ref()?.join(p)).ok()
-            }
-        })
-        .map(|h| h.with_print(|_| {}).with_time_limit(CHECK_LIMIT))
-        .map_err(|e| e.to_string())
-        .and_then(|host| host.describe(&path));
+        let result = if path.ends_with(".eshader") {
+            // A shader: its parameters and `fragment` (the GPU's own
+            // compiler speaks when it draws).
+            ember_servers::ShaderCode::parse(&path, &text)
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        } else {
+            ember_script::LuaHost::new(move |p| {
+                if p == reader_path {
+                    Some(text.clone())
+                } else {
+                    std::fs::read_to_string(root.as_ref()?.join(p)).ok()
+                }
+            })
+            .map(|h| h.with_print(|_| {}).with_time_limit(CHECK_LIMIT))
+            .map_err(|e| e.to_string())
+            .and_then(|host| host.describe(&path))
+            .map(|_| ())
+        };
         self.script_checked = Some(key);
         let error = match result {
             Ok(_) => None,
@@ -2537,6 +2657,7 @@ impl EditorApp {
                 s.saved = s.text.clone();
                 s.stamp = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
                 let path = s.path.clone();
+                self.shaders_saved |= path.ends_with(".eshader");
                 self.script_infos.remove(&path);
                 self.inspector_stale = true;
                 self.check_script(tree);
@@ -2928,6 +3049,23 @@ impl EditorApp {
             scripts: None,
         };
         self.doc.ready(&mut servers);
+        // Shaders saved in the script view, then what the nodes found
+        // wrong with their materials (v0.4 L2): errors in Output.
+        let mut errors = Vec::new();
+        if std::mem::take(&mut self.shaders_saved) {
+            errors.extend(
+                self.doc
+                    .reload_shaders(servers.rendering)
+                    .into_iter()
+                    .map(|(_, e)| format!("{e} (the shader before it goes on)")),
+            );
+        }
+        errors.extend(self.doc.take_errors());
+        if let Some(last) = errors.last() {
+            self.status = last.clone();
+        }
+        self.output
+            .extend(errors.into_iter().map(OutputLine::Error));
     }
 
     /// Replace the document with the scene at `path`, opened with the
@@ -3169,6 +3307,7 @@ impl EditorApp {
                 | EditorCommand::NewScriptForSelection
                 | EditorCommand::OpenScript
                 | EditorCommand::SetExport { .. }
+                | EditorCommand::SetMaterialParam { .. }
                 | EditorCommand::Group { .. }
                 | EditorCommand::StartConnect(_)
                 | EditorCommand::Connect { .. }
@@ -5097,5 +5236,24 @@ fn import_text(setting: crate::imports::ImportSetting) -> String {
             (volume * 100.0).round(),
             if looping { ", loops" } else { "" }
         ),
+    }
+}
+
+/// A file name made from a node's name: `HeroSprite` → `hero_sprite`
+/// (`node` for none).
+fn file_stem_of(name: &str) -> String {
+    let base: String = name
+        .chars()
+        .enumerate()
+        .flat_map(|(i, c)| {
+            let sep = (i > 0 && c.is_uppercase()).then_some('_');
+            sep.into_iter().chain(c.to_lowercase())
+        })
+        .filter(|c| c.is_alphanumeric() || *c == '_')
+        .collect();
+    if base.is_empty() {
+        "node".to_string()
+    } else {
+        base
     }
 }

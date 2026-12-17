@@ -535,6 +535,16 @@ pub const ENTRIES: &[Entry] = &[
         "h:remove_from_group(name) → bool",
         "Takes the node out of a group. `false` if it was not in it.",
     ),
+    node(
+        "material_param",
+        "h:material_param(name) → value",
+        "A node that draws (`Sprite`, `Shape2D`, `ScreenEffect`, …): its material's parameter, as set or the shader's default.",
+    ),
+    node(
+        "set_material_param",
+        "h:set_material_param(name, value)",
+        "Sets its material's parameter (`sprite:set_material_param(\"progress\", 0.5)`); `nil` puts back the shader's default. An error for a name or a kind the shader does not have.",
+    ),
     class(
         "Timer",
         "start",

@@ -1503,3 +1503,54 @@ fn is_valid_is_false_for_a_node_that_was_freed() {
     assert_eq!(g.field(root, "was"), Some(Variant::Bool(true)));
     assert_eq!(g.field(root, "is"), Some(Variant::Bool(false)));
 }
+
+// --- v0.4 L2: materials ---
+
+#[test]
+fn a_script_reads_and_sets_a_materials_parameters() {
+    let mut tree = rooted("scripts/a.luau");
+    let mut fade = Shape2D::default().named("Fade");
+    fade.material = "dissolve".into();
+    let fade = spawn(&mut tree, fade);
+    spawn(&mut tree, Shape2D::default().named("Bare"));
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            r#"
+export = { before = float(0), after = float(0) }
+function ready(self)
+    local fade = self:get_node("Fade")
+    self.before = fade:material_param("progress")
+    fade:set_material_param("progress", 1)
+    fade:set_material_param("edge_color", { r = 0, g = 1, b = 0, a = 1 })
+    self.after = fade:material_param("progress")
+    fade:set_material_param("grain", 6)
+    fade:set_material_param("grain", nil)
+    assert(self.material_param == nil)
+    local ok, e = pcall(function() fade:set_material_param("progres", 1) end)
+    assert(not ok and string.find(tostring(e), "has no parameter `progres`", 1, true), tostring(e))
+    ok, e = pcall(function() fade:set_material_param("progress", "half") end)
+    assert(not ok and string.find(tostring(e), "is a number", 1, true), tostring(e))
+    ok, e = pcall(function() self:get_node("Bare"):material_param("x") end)
+    assert(not ok and string.find(tostring(e), "`Bare` has no material", 1, true), tostring(e))
+end
+"#,
+        )],
+    );
+    g.frames(1);
+    assert_eq!(g.tree.take_script_errors(), Vec::<String>::new());
+    let root = g.tree.root().unwrap();
+    assert_eq!(g.field(root, "before"), Some(Variant::Float(0.5)));
+    assert_eq!(g.field(root, "after"), Some(Variant::Float(1.0)));
+    let s = g.tree.get_as::<Shape2D>(fade).unwrap();
+    assert_eq!(
+        s.material_params.get("progress"),
+        Some(&Variant::Float(1.0))
+    );
+    assert_eq!(
+        s.material_params.get("edge_color"),
+        Some(&Variant::Color(ember_core::Color::rgba(0.0, 1.0, 0.0, 1.0)))
+    );
+    assert_eq!(s.material_params.get("grain"), None, "nil resets");
+}

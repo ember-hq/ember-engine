@@ -594,3 +594,68 @@ fn an_added_node_writes_only_what_differs_from_its_class() {
     let knock = doc.find("Knock").unwrap();
     assert_eq!(doc.tree().get(knock).unwrap().z(), 100.0);
 }
+
+#[test]
+fn a_script_gives_nodes_materials_and_check_reads_them() {
+    // v0.4 L2: `material` and `material_params` are plain properties,
+    // set from an editor script and saved as text; the check knows the
+    // shaders.
+    let dir = game();
+    write(
+        &dir,
+        "shaders/glow.eshader",
+        "uniform float strength = 0.5;\nvec4 fragment() { return pick(UV) * strength; }\n",
+    );
+    write(&dir, "shaders/broken.eshader", "uniform float = 1.0;\n");
+    let mut ws = workspace(&dir);
+    script(
+        &mut ws,
+        r#"
+        editor.open("scenes/main.escene")
+        local pond = editor.add("Shape2D", { name = "Pond", material = "water",
+          material_params = { speed = 3 } })
+        editor.add("Sprite", { name = "Glow", texture = "art/lamp.png",
+          material = "shaders/glow.eshader" })
+        editor.set("Glow", "material_params", { strength = 0.75 })
+        editor.add("ScreenEffect", { name = "Crt" })
+        assert(editor.get(pond, "material_params").speed == 3)
+        editor.save()
+        "#,
+    )
+    .unwrap();
+    let text = std::fs::read_to_string(dir.join("scenes/main.escene")).unwrap();
+    assert!(text.contains(r#""material": String("water")"#), "{text}");
+    assert!(text.contains(r#""speed": Int(3)"#), "{text}");
+    assert!(text.contains(r#""strength": Float(0.75)"#), "{text}");
+    let report = check(&dir, ClassDB::new()).unwrap();
+    let found: Vec<String> = report.problems.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        found,
+        [
+            "shaders/broken.eshader:1: write a parameter as `uniform float name = 1.0;`, one to a line"
+        ],
+        "{}",
+        found.join("\n")
+    );
+    // Then the mistakes a hand edit makes.
+    let text = text
+        .replace(r#"String("water")"#, r#"String("watr")"#)
+        .replace(r#""strength": Float(0.75)"#, r#""strenght": Float(0.75)"#);
+    write(&dir, "scenes/main.escene", &text);
+    let report = check(&dir, ClassDB::new()).unwrap();
+    let found: Vec<String> = report.problems.iter().map(ToString::to_string).collect();
+    assert_eq!(found.len(), 3, "{}", found.join("\n"));
+    assert!(
+        found[1].contains(
+            "`Glow`: shaders/glow.eshader has no parameter `strenght` (it has: strength)"
+        ),
+        "{}",
+        found[1]
+    );
+    assert!(
+        found[0].contains("`Pond`: no material called `watr`")
+            && found[0].contains("(did you mean `water`?)"),
+        "{}",
+        found[0]
+    );
+}
