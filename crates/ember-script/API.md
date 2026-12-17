@@ -215,7 +215,7 @@ On a node of that class only. A script's own field or function of the same name 
 | Timer | `timer:start(seconds?)` | Counts down from the start: `seconds` (kept as its `wait_time`), or its `wait_time`. |
 | Timer | `timer:stop()` | Stops it; no `timeout`. |
 | Timer | `timer:time_left() → number` | Seconds to the next `timeout`; 0 when stopped. |
-| Tween | `tween:play()` | Plays it from the start. A `from` left empty starts where the property is now. |
+| Tween | `tween:play()` | Plays it from the start. A `from` left empty starts where the property is now. Its `property` may name a material's parameter: `tween.property = "material_params/progress"`. |
 | Tween | `tween:stop()` | Stops it where it is; no `tween_finished`. |
 | Tween | `tween:is_playing() → bool` | Whether it is moving (or about to). |
 | AnimatedSprite | `sprite:play(clip?)` | Plays a clip: another one from its start, the one playing goes on undisturbed. An error for a clip it does not have. |

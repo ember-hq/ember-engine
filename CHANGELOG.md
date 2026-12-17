@@ -47,6 +47,15 @@ has changed. The decisions are ADR-088 to ADR-103.
   Output (and in the browser's console), with its file and line, and the
   node draws as it would without it. `ember-editor check` reads shader
   files and material names.
+- **A tween moves a shader's parameter.** A `Tween` whose `property` is
+  `material_params/progress` moves the `progress` of its target's
+  material: a toy that dissolves when found, a glow that pulses, with no
+  script. It takes floats, `vec2`s and colours, starts from the value the
+  scene set (else the shader's default) when `from` is empty, and keeps
+  running when the shader reloads. The same path works in the scene file,
+  in the inspector's `property` field and from Luau
+  (`tween.property = "material_params/progress"`); in Rust,
+  `Tween::to("", 1.0, 0.5).material_param("progress")`.
 - **Looks for sprites and shapes** (ADR-090). `blend` (`Alpha`, `Add`,
   `Multiply`) on `Sprite`, `AnimatedSprite`, `Shape2D` and `Particles2D`;
   `flash` and a one-pixel `outline` on the two sprites.

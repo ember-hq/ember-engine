@@ -8,7 +8,6 @@
 
 use crate::host::Shared;
 use crate::node::{NodeHandle, located};
-use ember_core::Variant;
 use ember_scene::{
     AnimatedSprite, AudioPlayer, Camera2D, MusicPlayer, Node, Particles2D, Timer, Tween,
 };
@@ -228,28 +227,12 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
         "material_param",
         lua.create_function(|lua, (ud, name): (AnyUserData, String)| {
             let got = on(lua, &ud, "material_param", |n| {
-                let m = n.material()?;
-                if m.name.is_empty() {
-                    return Some(Err(format!(
-                        "`material_param`: `{}` has no material",
-                        n.name()
-                    )));
-                }
-                if let Some(v) = m.params.get(&name) {
-                    return Some(Ok(v.clone()));
-                }
-                // Not set: the shader's default, once it is known.
-                Some(match m.code() {
-                    Some(code) => match code.param(&name) {
-                        Some(p) => Ok(p.default.clone()),
-                        None => code.check(&name, &Variant::Nil).map(|_| Variant::Nil),
-                    },
-                    None => Ok(Variant::Nil),
-                })
+                n.material()?;
+                Some(ember_scene::material::material_param(n, &name))
             })?;
             match got {
                 Ok(v) => crate::bridge::to_lua(lua, &v),
-                Err(e) => Err(located(lua, e)),
+                Err(e) => Err(located(lua, format!("`material_param`: {e}"))),
             }
         })?,
     )?;
@@ -259,30 +242,10 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
             let value = crate::bridge::from_lua(&value)
                 .map_err(|e| located(lua, format!("`set_material_param`: {e}")))?;
             let done = on(lua, &ud, "set_material_param", |n| {
-                let m = n.material()?;
-                if m.name.is_empty() {
-                    return Some(Err(format!(
-                        "`set_material_param`: `{}` has no material",
-                        n.name()
-                    )));
-                }
-                let code = m.code();
-                let params = n.material_params_mut()?;
-                if value == Variant::Nil {
-                    params.reset(&name);
-                    return Some(Ok(()));
-                }
-                // Checked when the shader is known; kept as given while
-                // its file is still to load.
-                let value = match code.map(|c| c.check(&name, &value)) {
-                    Some(Ok(v)) => v,
-                    Some(Err(e)) => return Some(Err(format!("`set_material_param`: {e}"))),
-                    None => value.clone(),
-                };
-                params.set(&name, value);
-                Some(Ok(()))
+                n.material()?;
+                Some(ember_scene::material::set_material_param(n, &name, &value))
             })?;
-            done.map_err(|e| located(lua, e))
+            done.map_err(|e| located(lua, format!("`set_material_param`: {e}")))
         })?,
     )?;
 

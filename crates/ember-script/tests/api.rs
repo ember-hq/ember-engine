@@ -1576,3 +1576,43 @@ end
     );
     assert_eq!(s.material_params.get("grain"), None, "nil resets");
 }
+
+#[test]
+fn a_script_tweens_a_materials_parameter() {
+    let mut tree = rooted("scripts/a.luau");
+    let mut toy = Shape2D::default().named("Toy");
+    toy.material = "dissolve".into();
+    let toy = spawn(&mut tree, toy);
+    let fade = tree.insert(ember_scene::Tween::default().named("Fade").paused());
+    tree.attach(fade, toy).unwrap();
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            r#"
+export = { seen = float(0) }
+function ready(self)
+    local fade = self:get_node("Toy/Fade")
+    fade.property = "material_params/progress"
+    fade.from = 0
+    fade.to = 1
+    fade.duration = 1
+    fade:play()
+end
+function process(self)
+    self.seen = self:get_node("Toy"):material_param("progress")
+end
+"#,
+        )],
+    );
+    g.frames(2);
+    assert_eq!(g.tree.take_script_errors(), Vec::<String>::new());
+    let s = g.tree.get_as::<Shape2D>(toy).unwrap();
+    assert_eq!(
+        s.material_params.get("progress"),
+        Some(&Variant::Float(0.5))
+    );
+    let root = g.tree.root().unwrap();
+    // The script runs before the tween in a frame: it saw the first step.
+    assert_eq!(g.field(root, "seen"), Some(Variant::Float(0.25)));
+}
