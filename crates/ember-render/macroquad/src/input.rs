@@ -1,5 +1,5 @@
 //! Per-frame `Input` snapshot built from macroquad's global state.
-//! Needs a live macroquad context; not unit-testable.
+//! Needs a live macroquad context; only the pure helpers are tested.
 
 use ember_input::{Input, Key, TouchPhase, TouchPoint};
 use glam::Vec2;
@@ -8,6 +8,7 @@ use macroquad::input::{
     is_mouse_button_down, is_mouse_button_pressed, is_mouse_button_released, mouse_position,
     mouse_wheel, touches,
 };
+use macroquad::window::screen_dpi_scale;
 
 const KEYS: &[(KeyCode, Key)] = &[
     (KeyCode::Space, Key::Space),
@@ -117,11 +118,24 @@ pub fn poll_input() -> Input {
             input.chars_typed.push(c);
         }
     }
+    // macroquad gives touches in the screen's own pixels, the mouse and
+    // the window in logical ones: with `high_dpi` on a phone (2× or 3×)
+    // a finger would land far from where it is.
+    let dpi = screen_dpi_scale();
     input.touch_points = touches()
         .into_iter()
-        .map(|t| TouchPoint::new(t.id, t.position, phase(t.phase)))
+        .map(|t| TouchPoint::new(t.id, logical(t.position, dpi), phase(t.phase)))
         .collect();
     input
+}
+
+/// A position in the screen's pixels, in logical pixels.
+fn logical(position: Vec2, dpi_scale: f32) -> Vec2 {
+    if dpi_scale > 0.0 {
+        position / dpi_scale
+    } else {
+        position
+    }
 }
 
 fn phase(p: macroquad::input::TouchPhase) -> TouchPhase {
@@ -132,5 +146,22 @@ fn phase(p: macroquad::input::TouchPhase) -> TouchPhase {
         Mq::Stationary => TouchPhase::Stationary,
         Mq::Ended => TouchPhase::Ended,
         Mq::Cancelled => TouchPhase::Cancelled,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::logical;
+    use glam::Vec2;
+
+    #[test]
+    fn a_touch_on_a_3x_screen_lands_where_the_mouse_would() {
+        assert_eq!(
+            logical(Vec2::new(900.0, 1500.0), 3.0),
+            Vec2::new(300.0, 500.0)
+        );
+        assert_eq!(logical(Vec2::new(40.0, 80.0), 1.0), Vec2::new(40.0, 80.0));
+        // A scale not known yet never turns it into infinity.
+        assert_eq!(logical(Vec2::new(40.0, 80.0), 0.0), Vec2::new(40.0, 80.0));
     }
 }
