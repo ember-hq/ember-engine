@@ -62,6 +62,10 @@ The first rounds of v0.4. Nothing a v0.3 game uses has changed.
 
 ### Fixed
 
+- **Saves on phones.** An iOS game saves in its container's
+  `Library/Application Support/Ember` and an Android game in its own files
+  folder, where they can be written; before, both aimed at a folder the
+  system refuses.
 - **`h:is_valid()` answers `false` for a node that is gone.** It raised an
   error, the one time it was needed.
 - **A running sprite shows the picture it is given.** A script that changed
