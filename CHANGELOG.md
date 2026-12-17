@@ -14,7 +14,18 @@ The first rounds of v0.4. Nothing a v0.3 game uses has changed.
 - **Lights.** `Darkness2D` makes a room dark and `Light2D` lights it: round
   or a beam, with a colour, a radius and soft edges. What is drawn above the
   darkness's `z` stays bright. The editor's scene view shows them, with a
-  handle for the radius. No shadows yet.
+  handle for the radius.
+- **Shadows** (ADR-101). A `Light2D` with `shadows` on is stopped by what
+  casts a shadow: the colliding tiles of a `TileMap` that has a
+  `collision_layer` (`casts_shadow`, on by default), and a `Shape2D` or
+  `CollisionShape2D` with `casts_shadow` on. A wall is lit on the face
+  that looks at the light and dark behind; a lamp set in a wall shines out
+  of it. `tree.set_shadows(false)` (Rust: `NodeTree::set_shadows`) turns
+  every shadow off, for a game's settings or a slow machine. Shadows are
+  off on each light until asked for, show in the editor's scene view and
+  work in the browser (WebGL 1). Measured: 64 lights with shadows over a
+  map of 920 cells cost about 2.2 ms of CPU a frame, natively and in the
+  browser.
 - **Looks for sprites and shapes.** `blend` (`Alpha`, `Add`, `Multiply`) on
   `Sprite`, `AnimatedSprite`, `Shape2D` and `Particles2D`; `flash` and a
   one-pixel `outline` on the two sprites.

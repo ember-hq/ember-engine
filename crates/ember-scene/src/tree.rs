@@ -96,6 +96,8 @@ pub struct NodeTree {
     paused: bool,
     /// Multiplies every pass's `dt` (U3).
     time_scale: TimeScale,
+    /// Every light's shadows turned off at once (v0.4 L3, ADR-101).
+    shadows_off: bool,
     /// Where each frame's time goes, when on (v0.4 D3).
     profiler: crate::profiler::Profiler,
     /// Nodes whose process mode is not `Inherit`.
@@ -1124,8 +1126,8 @@ impl NodeTree {
                         if pushed.take().is_some() {
                             ctx.render().pop_transform();
                         }
-                        ctx.render()
-                            .draw_lights(ambient, &self.lights(&items, item));
+                        let (lights, shadows) = self.lights(&items, item, ctx);
+                        ctx.render().draw_lights(ambient, &lights, &shadows);
                     }
                     ctx.render().set_z(item.z);
                     draw_shaded(ctx, node, item.space);
@@ -1156,14 +1158,49 @@ impl NodeTree {
         }
     }
 
-    /// The lights on the same canvas as `dark`, a darkness drawn there.
-    fn lights(&self, items: &[DrawItem], dark: &DrawItem) -> Vec<ember_servers::Light> {
-        items
+    /// The lights on the same canvas as `dark`, a darkness drawn there,
+    /// and what casts each one's shadows there (ADR-101): nothing for a
+    /// light without `shadows`, when they are all off, or on a renderer
+    /// that cannot draw them.
+    fn lights(
+        &self,
+        items: &[DrawItem],
+        dark: &DrawItem,
+        ctx: &mut DrawContext,
+    ) -> (Vec<ember_servers::Light>, Vec<ember_servers::Outlines>) {
+        let here = |i: &&DrawItem| {
+            matches!(i.kind, DrawKind::Node) && (i.layer, i.screen) == (dark.layer, dark.screen)
+        };
+        let lights: Vec<_> = items
             .iter()
-            .filter(|i| matches!(i.kind, DrawKind::Node))
-            .filter(|i| (i.layer, i.screen) == (dark.layer, dark.screen))
+            .filter(here)
             .filter_map(|i| self.get(i.id)?.light(i.space))
-            .collect()
+            .collect();
+        let shaded = !self.shadows_off
+            && lights.iter().any(|l| l.shadows)
+            && ctx.render().supports(ember_servers::RenderFeature::Shadows);
+        if !shaded {
+            return (lights, Vec::new());
+        }
+        let casters: Vec<(&dyn Node, Affine2)> = items
+            .iter()
+            .filter(here)
+            .filter_map(|i| self.get(i.id).map(|n| (n, i.space)))
+            .filter(|(n, _)| n.casts_shadow())
+            .collect();
+        let shadows = lights
+            .iter()
+            .map(|light| {
+                let mut out = ember_servers::Outlines::new();
+                if light.shadows {
+                    for (node, space) in &casters {
+                        node.occluders(*space, light, &mut out);
+                    }
+                }
+                out
+            })
+            .collect();
+        (lights, shadows)
     }
 
     /// The `z` the tree draws `id` at: its own plus its ancestors', from
@@ -1414,6 +1451,19 @@ impl NodeTree {
 
     pub fn time_scale(&self) -> f32 {
         self.time_scale.0
+    }
+
+    /// Turn every light's shadows off (`false`) or back on (v0.4 L3,
+    /// ADR-101): for a game's settings, or a slow machine. A light still
+    /// casts them only if its own `shadows` are on. Kept through scene
+    /// changes.
+    pub fn set_shadows(&mut self, on: bool) {
+        self.shadows_off = !on;
+    }
+
+    /// Whether lights may cast shadows (`true` unless turned off).
+    pub fn shadows(&self) -> bool {
+        !self.shadows_off
     }
 
     /// `id`'s own process mode (`Inherit` unless set).

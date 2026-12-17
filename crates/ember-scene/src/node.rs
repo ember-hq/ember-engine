@@ -155,6 +155,25 @@ pub trait Node: Object + NodeName {
         None
     }
 
+    /// `true` for a node that stops the light of a `Light2D` whose
+    /// `shadows` are on (v0.4 L3, ADR-101): a `TileMap`'s colliding
+    /// tiles, a `Shape2D` or a `CollisionShape2D` with `casts_shadow`.
+    fn casts_shadow(&self) -> bool {
+        false
+    }
+
+    /// The convex outlines (or edges) it stops `light` with, in world
+    /// space, that may reach into its [`bounds`](ember_servers::Light::bounds);
+    /// `space` maps the node's own to the world. Only asked of a node
+    /// that [`casts_shadow`](Self::casts_shadow).
+    fn occluders(
+        &self,
+        _space: glam::Affine2,
+        _light: &ember_servers::Light,
+        _out: &mut ember_servers::Outlines,
+    ) {
+    }
+
     /// `false` hides this node and its whole subtree from `draw`;
     /// `process` still runs.
     fn visible(&self) -> bool {

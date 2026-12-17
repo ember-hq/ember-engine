@@ -536,3 +536,115 @@ fn a_script_error_is_logged_with_its_frame_and_fails() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A white room in the dark with a lamp in the middle: a wall of tiles
+/// on its left, a box with `casts_shadow` on its right (v0.4 L3).
+fn shadow_game(sharp: bool) -> PathBuf {
+    let dir = temp("shadows");
+    let canvas = if sharp {
+        "virtual_resolution: Some((160, 90)), sharp_pixels: true"
+    } else {
+        "virtual_resolution: None"
+    };
+    write(
+        &dir,
+        "game.eproject",
+        &format!(
+            r#"(format: 1, name: "Shadows", slug: "shadows", window: (width: 160, height: 90, {canvas}), main_scene: "scenes/main.escene")"#
+        ),
+    );
+    write(
+        &dir,
+        "tiles/walls.etileset",
+        r#"(tile_size: (10.0, 10.0), tiles: [(symbol: '#', name: "wall", color: (0.5, 0.5, 0.5, 1.0))])"#,
+    );
+    let scene = |script: &str| {
+        format!(
+            r##"(
+    format: 1,
+    uid: "uid://shadows_main",
+    nodes: [
+        (name: "Room", class: "Node2D"{script}),
+        (name: "Floor", class: "Shape2D", parent: ".", properties: {{
+            "position": Vec2(80.0, 45.0), "size": Vec2(160.0, 90.0),
+        }}),
+        (name: "Wall", class: "TileMap", parent: ".", properties: {{
+            "cell_size": Vec2(10.0, 10.0), "collision_layer": Int(1),
+            "position": Vec2(50.0, 30.0), "tile_set": String("tiles/walls.etileset"),
+            "rows": Array([String("#"), String("#"), String("#")]),
+        }}),
+        (name: "Box", class: "Shape2D", parent: ".", properties: {{
+            "position": Vec2(105.0, 45.0), "size": Vec2(6.0, 30.0),
+            "color": Color(0.5, 0.5, 0.5, 1.0), "casts_shadow": Bool(true),
+        }}),
+        (name: "Dark", class: "Darkness2D", parent: ".", properties: {{
+            "color": Color(0.0, 0.0, 0.0, 1.0),
+        }}),
+        (name: "Lamp", class: "Light2D", parent: ".", properties: {{
+            "position": Vec2(80.0, 45.0), "radius": Float(75.0), "energy": Float(3.0),
+            "shadows": Bool(true),
+        }}),
+    ],
+)"##
+        )
+    };
+    write(&dir, "scenes/main.escene", &scene(""));
+    write(
+        &dir,
+        "scenes/off.escene",
+        &scene(r#", script: "scripts/off.luau""#),
+    );
+    write(
+        &dir,
+        "scripts/off.luau",
+        "function ready(self)\n  tree.set_shadows(false)\nend\n",
+    );
+    dir
+}
+
+#[test]
+#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+fn walls_and_shapes_cast_shadows_that_can_be_turned_off() {
+    for sharp in [false, true] {
+        let dir = shadow_game(sharp);
+        let shoot = |scene: &str| {
+            let shot = dir.join(format!("{scene}.png"));
+            let out = editor(&[
+                "render",
+                dir.to_str().unwrap(),
+                &format!("scenes/{scene}.escene"),
+                "-o",
+                shot.to_str().unwrap(),
+            ]);
+            assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
+            let (w, _, pixels) = picture(&shot);
+            move |x: u32, y: u32| {
+                let p = pixels[(y * w + x) as usize];
+                u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2])
+            }
+        };
+        let on = shoot("main");
+        let msg = format!("sharp pixels: {sharp}");
+        assert!(on(80, 15) > 600, "lit above the lamp ({msg})");
+        assert!(
+            on(40, 45) < 60,
+            "dark behind the wall ({msg}): {}",
+            on(40, 45)
+        );
+        assert!(
+            on(125, 45) < 60,
+            "dark behind the box ({msg}): {}",
+            on(125, 45)
+        );
+        assert!(
+            on(52, 45) > 150,
+            "the wall's face is lit ({msg}): {}",
+            on(52, 45)
+        );
+        assert!(on(40, 5) > 150, "beside the shadow ({msg}): {}", on(40, 5));
+        let off = shoot("off");
+        assert!(off(40, 45) > 300, "no shadow when turned off ({msg})");
+        assert!(off(125, 45) > 300, "no shadow when turned off ({msg})");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

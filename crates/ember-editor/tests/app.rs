@@ -311,3 +311,50 @@ fn the_panels_follow_the_window_when_it_is_resized() {
         |c| matches!(c, RecordedCall::PushClipRect { rect, .. } if *rect == layout.preview())
     ));
 }
+
+#[test]
+fn the_edit_view_shows_lights_with_their_shadows() {
+    let dir = std::env::temp_dir().join(format!("ember-editor-shadows-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("room.escene");
+    std::fs::write(
+        &path,
+        r#"(
+    format: 1,
+    uid: "uid://edit_view_shadows",
+    nodes: [
+        (name: "Room", class: "Node2D"),
+        (name: "Pillar", class: "Shape2D", parent: ".", properties: {
+            "position": Vec2(60.0, 40.0), "casts_shadow": Bool(true),
+        }),
+        (name: "Dark", class: "Darkness2D", parent: "."),
+        (name: "Lamp", class: "Light2D", parent: ".", properties: {
+            "position": Vec2(20.0, 40.0), "radius": Float(80.0), "shadows": Bool(true),
+        }),
+    ],
+)"#,
+    )
+    .unwrap();
+    let mut renderer = MockRenderer::new();
+    renderer.grant(ember_servers::RenderFeature::Shadows);
+    let mut e = SceneLoop::new(
+        build_tree(Document::open(path, nodes::classes()).unwrap()),
+        renderer,
+        MockAudio::new(),
+        Rect::new(0.0, 0.0, 1100.0, 700.0),
+    );
+    assert!(e.init());
+    e.draw();
+    let shadows = e
+        .rendering()
+        .calls()
+        .iter()
+        .find_map(|c| match c {
+            RecordedCall::DrawLights { shadows, .. } => Some(shadows.clone()),
+            _ => None,
+        })
+        .expect("the darkness is drawn in the edit view");
+    assert_eq!(shadows.len(), 1);
+    assert_eq!(shadows[0].len(), 1, "the pillar stops the lamp");
+    let _ = std::fs::remove_dir_all(&dir);
+}

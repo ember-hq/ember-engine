@@ -1,13 +1,14 @@
 //! `Shape2D`: the procedural look (ADR-069).
 
 use super::canvas::canvas_item;
+use super::light::{CIRCLE_SIDES, rect_occluder, round_occluder};
 use crate::material::{MaterialParams, MaterialRef, MaterialSlot, Shading};
 use crate::{DrawContext, Node, NodeContext};
 use ember_core::math::{Rect, Transform2D};
 use ember_core::{Color, Variant, VariantValue};
 use ember_macros::Node;
-use ember_servers::BlendMode;
-use glam::Vec2;
+use ember_servers::{BlendMode, Light, Outlines};
+use glam::{Affine2, Vec2};
 
 /// Which shape a [`Shape2D`] draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -42,7 +43,8 @@ impl VariantValue for ShapeKind {
 /// the node's origin and drawn through its `transform`: filled in
 /// `color`, or outlined `thickness` wide when `filled` is off. The look
 /// most of the engine's games are drawn in. A `material` draws it
-/// through a shader (v0.4 L2).
+/// through a shader (v0.4 L2). With `casts_shadow`, it stops the light
+/// of a `Light2D` whose `shadows` are on, filled or not (v0.4 L3).
 #[derive(Node, Debug, Clone)]
 #[class_name = "Shape2D"]
 pub struct Shape2D {
@@ -75,6 +77,8 @@ pub struct Shape2D {
     #[export]
     pub material_params: MaterialParams,
     #[export]
+    pub casts_shadow: bool,
+    #[export]
     pub visible: bool,
     #[export]
     pub z: f32,
@@ -96,6 +100,7 @@ impl Default for Shape2D {
             blend: BlendMode::Alpha,
             material: String::new(),
             material_params: MaterialParams::default(),
+            casts_shadow: false,
             visible: true,
             z: 0.0,
             material_slot: MaterialSlot::default(),
@@ -197,6 +202,22 @@ impl Node for Shape2D {
 
     fn blend(&self) -> BlendMode {
         self.blend
+    }
+
+    fn casts_shadow(&self) -> bool {
+        self.casts_shadow
+    }
+
+    fn occluders(&self, space: Affine2, light: &Light, out: &mut Outlines) {
+        let area = light.bounds();
+        match self.shape {
+            ShapeKind::Rect => rect_occluder(space, self.local_rect(), area, out),
+            ShapeKind::Circle => round_occluder(space, self.radius, CIRCLE_SIDES, 0.0, area, out),
+            ShapeKind::Polygon => {
+                let up = -std::f32::consts::FRAC_PI_2;
+                round_occluder(space, self.radius, self.sides, up, area, out);
+            }
+        }
     }
 
     fn local_bounds(&self) -> Option<Rect> {

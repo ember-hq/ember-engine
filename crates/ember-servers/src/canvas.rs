@@ -7,8 +7,9 @@
 //! as the viewport instead.
 
 use crate::{
-    BlendMode, Camera2d, Circle, FontId, Light, Material, Picture, RenderFeature, RenderingServer,
-    ServerError, ShaderCode, ShaderId, SpriteFx, TextMetrics, TextureFilter, TextureId,
+    BlendMode, Camera2d, Circle, FontId, Light, Material, Outlines, Picture, RenderFeature,
+    RenderingServer, ServerError, ShaderCode, ShaderId, SpriteFx, TextMetrics, TextureFilter,
+    TextureId,
 };
 use ember_core::math::Rect;
 use ember_core::{Color, Image};
@@ -181,8 +182,8 @@ impl RenderingServer for Canvas<'_> {
     fn draw_picture(&mut self, picture: Picture, dst: Rect) {
         self.inner.draw_picture(picture, dst);
     }
-    fn draw_lights(&mut self, ambient: Color, lights: &[Light]) {
-        self.inner.draw_lights(ambient, lights);
+    fn draw_lights(&mut self, ambient: Color, lights: &[Light], shadows: &[Outlines]) {
+        self.inner.draw_lights(ambient, lights, shadows);
     }
     fn create_shader(&mut self, code: &ShaderCode) -> Result<ShaderId, ServerError> {
         self.inner.create_shader(code)

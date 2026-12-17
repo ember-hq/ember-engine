@@ -88,6 +88,9 @@ pub enum RenderFeature {
     Pictures,
     /// [`draw_lights`](crate::RenderingServer::draw_lights) (v0.4 L3).
     Lights,
+    /// Shadows in `draw_lights`: without it, lights are drawn as if
+    /// nothing stood in their way (v0.4 L3, ADR-101).
+    Shadows,
 }
 
 /// How a texture is sampled when drawn larger or smaller than its

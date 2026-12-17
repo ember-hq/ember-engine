@@ -98,6 +98,9 @@ impl VariantValue for CollisionShapeKind {
 /// A rectangle (`size`) or circle (`radius`) centred on the node's
 /// origin, given to its parent [`Area2D`] or body. `disabled` takes it
 /// out of every test. Draws nothing in the game; the editor outlines it.
+/// With `casts_shadow`, it stops the light of a `Light2D` whose `shadows`
+/// are on (v0.4 L3), as it stops bodies: scaled, never rotated, and
+/// whether `disabled` or not.
 #[derive(Node, Debug, Clone)]
 #[class_name = "CollisionShape2D"]
 pub struct CollisionShape2D {
@@ -112,6 +115,8 @@ pub struct CollisionShape2D {
     pub radius: f32,
     #[export]
     pub disabled: bool,
+    #[export]
+    pub casts_shadow: bool,
 }
 
 impl Default for CollisionShape2D {
@@ -123,6 +128,7 @@ impl Default for CollisionShape2D {
             size: Vec2::splat(32.0),
             radius: 16.0,
             disabled: false,
+            casts_shadow: false,
         }
     }
 }
@@ -176,6 +182,41 @@ impl CollisionShape2D {
 }
 
 impl Node for CollisionShape2D {
+    fn casts_shadow(&self) -> bool {
+        self.casts_shadow
+    }
+
+    fn occluders(
+        &self,
+        space: Affine2,
+        light: &ember_servers::Light,
+        out: &mut ember_servers::Outlines,
+    ) {
+        let area = light.bounds();
+        let at = Affine2::from_translation(space.translation);
+        match self.world_shape(space).0 {
+            Shape::Aabb { half_size } => {
+                let rect = Rect::new(
+                    -half_size.x,
+                    -half_size.y,
+                    half_size.x * 2.0,
+                    half_size.y * 2.0,
+                );
+                super::light::rect_occluder(at, rect, area, out);
+            }
+            Shape::Circle { radius } => {
+                super::light::round_occluder(
+                    at,
+                    radius,
+                    super::light::CIRCLE_SIDES,
+                    0.0,
+                    area,
+                    out,
+                );
+            }
+        }
+    }
+
     fn local_bounds(&self) -> Option<Rect> {
         Some(match self.shape {
             CollisionShapeKind::Rect => Rect::new(

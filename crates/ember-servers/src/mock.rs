@@ -138,10 +138,11 @@ pub enum RecordedCall {
         picture: Picture,
         dst: Rect,
     },
-    /// Lights in world space, as given.
+    /// Lights in world space, as given, and what stops each one.
     DrawLights {
         ambient: Color,
         lights: Vec<Light>,
+        shadows: Vec<Outlines>,
     },
     DrawText {
         text: String,
@@ -719,11 +720,12 @@ impl RenderingServer for MockRenderer {
         });
     }
 
-    fn draw_lights(&mut self, ambient: Color, lights: &[Light]) {
+    fn draw_lights(&mut self, ambient: Color, lights: &[Light], shadows: &[Outlines]) {
         self.draws += 1;
         self.calls.push(RecordedCall::DrawLights {
             ambient,
             lights: lights.to_vec(),
+            shadows: shadows.to_vec(),
         });
     }
 
