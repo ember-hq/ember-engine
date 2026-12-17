@@ -9,6 +9,8 @@
 //! - every script compiles (its top level runs in the sandbox, as the
 //!   inspector reads its exports); editor scripts, in `tools/`, are
 //!   compiled only;
+//! - no two scenes share a `uid` (a file copied outside the editor
+//!   keeps it, and the two then cannot be placed in each other);
 //! - every scene parses; each node's class is known, its parent comes
 //!   before it, its script and instance exist; each property is one the
 //!   class or the script exports, of a kind the node takes; each file a
@@ -114,6 +116,7 @@ pub fn check(dir: &Path, mut classes: ClassDB) -> Result<Report, String> {
         report: Report::default(),
         scene_roots: HashMap::new(),
         shaders: HashMap::new(),
+        uids: HashMap::new(),
     };
     c.project();
     let (scenes, scripts) = c.files();
@@ -137,6 +140,8 @@ pub fn check(dir: &Path, mut classes: ClassDB) -> Result<Report, String> {
 /// A scene file as the check reads it: the parts it looks at.
 #[derive(Deserialize)]
 struct SceneFile {
+    #[serde(default)]
+    uid: String,
     #[serde(default)]
     nodes: Vec<NodeEntry>,
     #[serde(default)]
@@ -182,6 +187,8 @@ struct Checker {
     scene_roots: HashMap<String, Option<RootInfo>>,
     /// Shader files, read once: their parameters, `None` if broken.
     shaders: HashMap<String, Option<ember_servers::ShaderCode>>,
+    /// Each scene uid seen, and the first scene that has it.
+    uids: HashMap<String, String>,
 }
 
 impl Checker {
@@ -384,6 +391,17 @@ impl Checker {
                 return self.problem(rel, line, format!("does not parse: {}", e.code));
             }
         };
+        if let Some(first) = self.uids.get(&file.uid) {
+            let message = format!(
+                "uid `{}` is also `{first}`'s: a copied scene keeps its uid; give this \
+                 one a new one, such as `{}`",
+                file.uid,
+                crate::files::scene_uid(rel)
+            );
+            self.problem(rel, line_of(&text, "uid:"), message);
+        } else if !file.uid.is_empty() {
+            self.uids.insert(file.uid.clone(), rel.to_string());
+        }
         let before = self.report.problems.len();
         let lines = NodeLines::new(&text);
         // Paths of the nodes seen so far, and their scripts.

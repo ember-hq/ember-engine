@@ -253,6 +253,12 @@ has changed. The decisions are ADR-088 to ADR-103.
 
 ### Fixed
 
+- **A copied scene no longer breaks with a false "instance cycle".** A
+  scene file copied outside the editor (Finder, git, `cp`) kept the
+  original's `uid`, and placing one inside the other failed as if a scene
+  held itself. Now `Document::save_as` gives a copy a new uid,
+  `ember-editor check` reports two scenes with one uid and suggests a new
+  one, and loading names both files (`SceneError::SharedUid`, new).
 - **Web games show their prints and warnings in the browser's console.**
   A script's `print`, a shader that did not compile, a missing file and
   most engine warnings reached no console on the web; only script errors

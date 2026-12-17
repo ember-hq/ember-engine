@@ -411,6 +411,30 @@ fn check_finds_each_kind_of_problem() {
 }
 
 #[test]
+fn check_finds_a_scene_copied_with_its_uid() {
+    let dir = game();
+    // `cp scenes/lamp.escene scenes/lamp_red.escene`: the copy kept the uid.
+    let lamp = r#"(format: 1, uid: "uid://lamp", nodes: [(name: "Lamp", class: "Node2D")])"#;
+    write(&dir, "scenes/lamp.escene", lamp);
+    write(&dir, "scenes/lamp_red.escene", lamp);
+    let report = check(&dir, ClassDB::new()).unwrap();
+    let shared: Vec<_> = report
+        .problems
+        .iter()
+        .filter(|p| p.message.contains("uid://lamp"))
+        .collect();
+    assert_eq!(shared.len(), 1, "{:?}", report.problems);
+    assert_eq!(shared[0].file, "scenes/lamp_red.escene");
+    assert_eq!(shared[0].line, 1);
+    assert!(
+        shared[0].message.contains("`scenes/lamp.escene`")
+            && shared[0].message.contains("uid://lamp_red_"),
+        "{}",
+        shared[0].message
+    );
+}
+
+#[test]
 fn check_opens_the_scene_as_the_editor_does() {
     let dir = game();
     // Each instances the other: only opening finds it.

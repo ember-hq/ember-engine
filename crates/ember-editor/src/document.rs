@@ -1665,10 +1665,23 @@ impl Document {
         self.save_as(path)
     }
 
-    /// Write to `path` and make it the document's file.
+    /// Write to `path` and make it the document's file. Written to
+    /// another file than its own, the scene is a copy and gets a new uid
+    /// there (two files with one uid cannot be placed in each other).
     pub fn save_as(&mut self, path: impl AsRef<Path>) -> Result<(), EditorError> {
         self.end_stroke();
         let path = path.as_ref();
+        if self
+            .path
+            .as_deref()
+            .is_some_and(|own| !same_file(own, path))
+        {
+            let rel = project_root(path)
+                .and_then(|root| path.strip_prefix(&root).ok().map(Path::to_path_buf))
+                .unwrap_or_else(|| path.file_name().map(PathBuf::from).unwrap_or_default());
+            let rel = rel.to_string_lossy().replace('\\', "/");
+            self.base.set_uid(crate::files::scene_uid(&rel));
+        }
         let mut text = self.to_scene()?.to_ron();
         if self.final_newline && !text.ends_with('\n') {
             text.push('\n');
@@ -1847,6 +1860,16 @@ impl Document {
     pub fn classes(&self) -> &ClassDB {
         &self.classes
     }
+}
+
+/// `a` and `b` name one file: the same path, or, when both exist, the
+/// same file once resolved (`./a.escene` and `a.escene`).
+fn same_file(a: &Path, b: &Path) -> bool {
+    a == b
+        || matches!(
+            (std::fs::canonicalize(a), std::fs::canonicalize(b)),
+            (Ok(x), Ok(y)) if x == y
+        )
 }
 
 /// The folder holding `game.eproject` at or above `scene`'s folder: the

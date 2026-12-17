@@ -178,3 +178,34 @@ fn a_document_without_a_file_cannot_save() {
     doc.save_as(&path).unwrap();
     assert_eq!(doc.path(), Some(path.as_path()));
 }
+
+/// The `uid: "…"` line of a saved scene.
+fn uid_of(path: &std::path::Path) -> String {
+    let text = std::fs::read_to_string(path).unwrap();
+    let line = text.lines().find(|l| l.trim_start().starts_with("uid:"));
+    line.unwrap().trim().to_string()
+}
+
+#[test]
+fn saving_as_another_file_gives_the_copy_a_new_uid() {
+    let first = temp_scene();
+    let mut doc = open();
+    doc.save_as(&first).unwrap();
+    let uid = uid_of(&first);
+    assert_ne!(uid, uid_of(&fixture()), "a copy of the fixture");
+
+    // Saving again, under its own name or spelled another way, keeps it.
+    doc.save().unwrap();
+    assert_eq!(uid_of(&first), uid);
+    let dir = first.parent().unwrap();
+    doc.save_as(dir.join(".").join("player.escene")).unwrap();
+    assert_eq!(uid_of(&first), uid);
+
+    // Another file is another copy: a new uid there, named after it.
+    let second = dir.join("enemy.escene");
+    doc.save_as(&second).unwrap();
+    let copy = uid_of(&second);
+    assert_ne!(copy, uid);
+    assert!(copy.contains("uid://enemy_"), "{copy}");
+    assert_eq!(uid_of(&first), uid, "the first file is untouched");
+}

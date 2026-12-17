@@ -310,6 +310,12 @@ impl PackedScene {
         &self.file.uid
     }
 
+    /// Give the scene another uid: a copy of a scene must not keep the
+    /// original's (see [`SceneError::SharedUid`]).
+    pub fn set_uid(&mut self, uid: impl Into<String>) {
+        self.file.uid = uid.into();
+    }
+
     pub fn root_template_class(&self) -> &str {
         &self.file.nodes[0].class
     }
@@ -402,6 +408,7 @@ impl PackedScene {
         self.build(
             classes,
             None,
+            None,
             tree,
             &mut Vec::new(),
             &mut NodeOrigins::new(),
@@ -432,7 +439,7 @@ impl PackedScene {
         tree: &mut NodeTree,
     ) -> Result<TrackedScene, SceneError> {
         let mut origins = NodeOrigins::new();
-        let root = self.build(classes, source, tree, &mut Vec::new(), &mut origins)?;
+        let root = self.build(classes, source, None, tree, &mut Vec::new(), &mut origins)?;
         let id_of = |rel: &str| {
             if rel == "." {
                 Some(root)
@@ -472,6 +479,7 @@ impl PackedScene {
         self.build(
             classes,
             Some(assets),
+            None,
             tree,
             &mut Vec::new(),
             &mut NodeOrigins::new(),
@@ -491,7 +499,7 @@ impl PackedScene {
         tree: &mut NodeTree,
     ) -> Result<TrackedScene, SceneError> {
         let mut origins = NodeOrigins::new();
-        let mut chain = vec![self.file.uid.clone()];
+        let mut chain = vec![(self.file.uid.clone(), None)];
         let (root, instance) =
             Self::build_instance(path, classes, source, tree, &mut chain, &mut origins)?;
         origins.insert(
@@ -516,11 +524,11 @@ impl PackedScene {
         classes: &ClassDB,
         source: &dyn SceneSource,
         tree: &mut NodeTree,
-        chain: &mut Vec<String>,
+        chain: &mut Chain,
         origins: &mut NodeOrigins,
     ) -> Result<(NodeId, InstanceOrigin), SceneError> {
         let nested = source.load_scene(path)?;
-        let root = nested.build(classes, Some(source), tree, chain, origins)?;
+        let root = nested.build(classes, Some(source), Some(path), tree, chain, origins)?;
         let inside: Vec<NodeId> = tree.descendants(root).collect();
         for id in inside {
             origins.entry(id).or_default().owner = Some(root);
@@ -529,24 +537,45 @@ impl PackedScene {
         Ok((root, instance))
     }
 
+    /// `file`: where this scene was loaded from, when it was (an
+    /// `instance:`), to tell a cycle from two files sharing a uid.
     fn build(
         &self,
         classes: &ClassDB,
         assets: Option<&dyn SceneSource>,
+        file: Option<&str>,
         tree: &mut NodeTree,
-        chain: &mut Vec<String>,
+        chain: &mut Chain,
         origins: &mut NodeOrigins,
     ) -> Result<NodeId, SceneError> {
-        if chain.contains(&self.file.uid) {
-            chain.push(self.file.uid.clone());
-            return Err(SceneError::InstanceCycle(chain.join(" -> ")));
+        if let Some(at) = chain.iter().position(|(uid, _)| *uid == self.file.uid) {
+            let first = chain[at].1.clone();
+            if let (Some(first), Some(file)) = (&first, file)
+                && first != file
+            {
+                // Two files, one uid: a copy, not a cycle.
+                return Err(SceneError::SharedUid {
+                    uid: self.file.uid.clone(),
+                    first: first.clone(),
+                    second: file.to_string(),
+                });
+            }
+            chain.push((self.file.uid.clone(), file.map(str::to_string)));
+            let mut text = chain_text(chain);
+            if first.is_none() || file.is_none() {
+                text.push_str(
+                    " (or one of them is a copy of the other with the same uid: \
+                     give the copy a new uid)",
+                );
+            }
+            return Err(SceneError::InstanceCycle(text));
         }
         for n in &self.file.nodes {
             if n.instance.is_empty() && !classes.is_registered(&n.class) {
                 return Err(SceneError::ClassNotRegistered(n.class.clone()));
             }
         }
-        chain.push(self.file.uid.clone());
+        chain.push((self.file.uid.clone(), file.map(str::to_string)));
         let root_path = self.paths[0].as_str();
         let mut ids: HashMap<&str, NodeId> = HashMap::new();
         let mut result = Ok(());
@@ -584,7 +613,7 @@ impl PackedScene {
         classes: &ClassDB,
         assets: Option<&dyn SceneSource>,
         tree: &mut NodeTree,
-        chain: &mut Vec<String>,
+        chain: &mut Chain,
         ids: &HashMap<&str, NodeId>,
         origins: &mut NodeOrigins,
     ) -> Result<NodeId, SceneError> {
@@ -1147,4 +1176,20 @@ impl PackedScene {
             &instance.path,
         );
     }
+}
+
+/// The scenes being built, outermost first: each one's uid and, for an
+/// `instance:`, the file it came from.
+type Chain = Vec<(String, Option<String>)>;
+
+/// `a (a.escene) -> b (b.escene) -> a`, for a cycle error.
+fn chain_text(chain: &Chain) -> String {
+    chain
+        .iter()
+        .map(|(uid, file)| match file {
+            Some(file) => format!("{uid} ({file})"),
+            None => uid.clone(),
+        })
+        .collect::<Vec<_>>()
+        .join(" -> ")
 }
