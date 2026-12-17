@@ -25,6 +25,7 @@
 //! | `files.export(name, text)` / `files.exported()` | a text file to Downloads, or a download |
 //! | `files.pick(accept?)` / `files.opened()` | the web's picker; files dropped or picked |
 //! | `storage.get(key, default?)` / `set(key, value)` / `remove(key)` / `has(key)` | the game's saves (`storage.rs`) |
+//! | `saves.setup` / `write` / `read` / `backup` / `restore` / `erase` / `code` / `import` | the save kit: backups, versions, save codes (`save_kit.rs`) |
 //! | `require("scripts/util")` | another file's result, loaded once; only under `scripts/` |
 //!
 //! Everything but `vec2`, `float`, `int`, `storage` and `require` works only inside a node's
@@ -62,6 +63,7 @@ pub(crate) const GLOBALS: &[&str] = &[
     "clipboard",
     "files",
     "storage",
+    "saves",
     "require",
     "print",
 ];
@@ -95,6 +97,7 @@ pub(crate) fn register(vm: &ScriptVm, shared: &Rc<Shared>) -> crate::Result<()> 
     vm.set_global("clipboard", clipboard(lua, shared)?)?;
     vm.set_global("files", files(lua, shared)?)?;
     vm.set_global("storage", crate::storage::table(lua, &shared.saves)?)?;
+    vm.set_global("saves", crate::save_kit::table(lua, &shared.saves)?)?;
     vm.set_global("require", require(lua, shared)?)?;
     let s = shared.clone();
     vm.set_global(

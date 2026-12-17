@@ -11,6 +11,8 @@ pub mod persistence;
 // A game as a project folder: `game.eproject` (ADR-067).
 pub mod project;
 mod server;
+// Saves with backups, versions and save codes (ADR-094).
+pub mod save_kit;
 // Key/value saves: files on native, localStorage on web (ADR-058).
 pub mod storage;
 mod uid_registry;

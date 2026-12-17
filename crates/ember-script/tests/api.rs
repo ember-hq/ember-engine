@@ -732,6 +732,116 @@ end
 }
 
 #[test]
+fn the_save_kit_keeps_backups_migrates_and_travels_as_a_code() {
+    let dir = SaveDir::new("kit");
+    // Version 1 of the game: two nights, so the first is a backup.
+    let v1 = r#"
+export = { ok = false, code = "" }
+function ready(self)
+  saves.setup({ version = 1, backups = 2 })
+  saves.write("night", { money = 5 })
+  self.ok = saves.write("night", { money = 9 })
+  self.code = saves.code("night")
+end
+"#;
+    let (mut g, id) = saver(v1, dir.store());
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(g.field(id, "ok"), Some(Variant::Bool(true)));
+    let Some(Variant::String(code)) = g.field(id, "code") else {
+        panic!("no code")
+    };
+    assert!(code.starts_with("EMBER1."), "{code}");
+    let text = std::fs::read_to_string(dir.0.join("night.ron")).unwrap();
+    assert!(text.starts_with("// ember save test-game 1 "), "{text}");
+    assert!(dir.0.join("night.1.ron").is_file());
+
+    // Version 2: the wings came; the old save is brought up to it.
+    let v2 = r#"
+export = { money = 0, wings = 0, damaged = true, old = 0, imported = false, why = "", back = 0, refused = "" }
+function ready(self)
+  saves.setup({ version = 2, migrate = {
+    [2] = function(d) d.wings = { "dinosaurs" } end,
+  } })
+  local d, damaged = saves.read("night")
+  self.money, self.wings, self.damaged = d.money, #d.wings, damaged
+  self.old = saves.backup("night", 1).money
+end
+function process(self, dt)
+  if self.imported then return end
+  local ok, why = saves.import("other", CODE)
+  self.imported, self.why = ok, why or ""
+  self.back = saves.read("other").money
+  local no, err = saves.import("other", "EMBER1.nonsense")
+  self.refused = err
+end
+"#
+    .replace("CODE", &format!("{code:?}"));
+    let (mut g, id) = saver(&v2, dir.store());
+    g.frames(2);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(g.field(id, "money"), Some(Variant::Int(9)));
+    assert_eq!(g.field(id, "wings"), Some(Variant::Int(1)));
+    assert_eq!(g.field(id, "damaged"), Some(Variant::Bool(false)));
+    assert_eq!(g.field(id, "old"), Some(Variant::Int(5)));
+    assert_eq!(g.field(id, "imported"), Some(Variant::Bool(true)));
+    assert_eq!(g.field(id, "why"), Some(Variant::String(String::new())));
+    assert_eq!(g.field(id, "back"), Some(Variant::Int(9)));
+    assert_eq!(
+        g.field(id, "refused"),
+        Some(Variant::String("the save is damaged".into()))
+    );
+
+    // A crash cut the slot: the backup is played, the cut one kept aside.
+    let cut = std::fs::read_to_string(dir.0.join("night.ron")).unwrap();
+    std::fs::write(dir.0.join("night.ron"), &cut[..cut.len() - 4]).unwrap();
+    let reader = r#"
+export = { money = 0, damaged = false }
+function ready(self)
+  local d, damaged = saves.read("night")
+  self.money, self.damaged = d.money, damaged
+end
+"#;
+    let (mut g, id) = saver(reader, dir.store());
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(g.field(id, "money"), Some(Variant::Int(5)));
+    assert_eq!(g.field(id, "damaged"), Some(Variant::Bool(true)));
+    assert!(dir.0.join("night.bad.ron").is_file());
+}
+
+#[test]
+fn a_bad_slot_or_setup_is_a_script_error() {
+    let (tree, ids) = tree_of(&[("S", Some("scripts/s.luau"))]);
+    let s = r#"
+function ready(self)
+  saves.write("a.b", 1)
+end
+"#;
+    let mut g = Game::new(tree, &[("scripts/s.luau", s)]);
+    g.frames(1);
+    let errors = g.errors();
+    assert!(
+        errors.len() == 1 && errors[0].contains("is not a slot"),
+        "{errors:?}"
+    );
+    let _ = ids;
+    let (tree, _) = tree_of(&[("S", Some("scripts/s.luau"))]);
+    let s = r#"
+function ready(self)
+  saves.setup({ migrate = { [2] = "not a function" } })
+end
+"#;
+    let mut g = Game::new(tree, &[("scripts/s.luau", s)]);
+    g.frames(1);
+    let errors = g.errors();
+    assert!(
+        errors.len() == 1 && errors[0].contains("`migrate` maps"),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn missing_keys_read_as_the_default_and_nil_or_remove_deletes() {
     let dir = SaveDir::new("defaults");
     let script = r#"

@@ -63,6 +63,14 @@ The first rounds of v0.4. Nothing a v0.3 game uses has changed.
   `files.pick()` opens the browser's picker (there is none on the desktop).
   Files over 4 MB or not text are left out. Rust: `ctx.save_file`,
   `ctx.pick_file`, `Input::files` and `Input::exported`.
+- **The save kit** (ADR-094). `saves.write(slot, data)` seals a save with
+  a checksum and the data's version and keeps the ones before it as
+  rolling backups; `saves.read(slot)` gives the newest whole one, brought
+  up through the game's migration steps (`saves.setup`), and says when it
+  fell back. `saves.code(slot)` is the save as one line to copy or keep
+  as a file, and `saves.import(slot, code)` takes it back in another copy
+  of the game (a demo's save in the full game). Rust:
+  `ember_assets::save_kit::SaveKit`.
 - **`ember_platform.js`**, a new web plugin. `build-web.sh` copies it and
   adds its `<script>` line to a page that lacks it, so v0.3 pages keep
   working; a page that is not built by `build-web.sh` needs the line after

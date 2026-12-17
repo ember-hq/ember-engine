@@ -113,6 +113,10 @@ pub const TABLES: &[(&str, &str)] = &[
         "storage",
         "The game's saves: `localStorage` on the web, a file per key natively (ADR-080). Works outside callbacks too.",
     ),
+    (
+        "saves",
+        "The save kit on the same store (ADR-094): each save checked, with rolling backups, a version and steps from older ones, and a save code to copy or keep as a file. Works outside callbacks too.",
+    ),
 ];
 
 /// Every function a script can call.
@@ -339,6 +343,54 @@ pub const ENTRIES: &[Entry] = &[
         "opened",
         "files.opened() → {{ name, text }}",
         "The text files the player dropped on the window or picked this frame, oldest first. Files over 4 MB or not text are left out.",
+    ),
+    table(
+        "saves",
+        "setup",
+        "saves.setup({ version, backups, every, migrate })",
+        "Once, before the first save: the data's `version` (1), how many `backups` each slot keeps (3, at most 9), how many writes from one backup to the next (`every`, 1; the first write of a session always makes one), and `migrate`, the function that makes each version from the one before: `{ [2] = function(d) d.wings = {} end }`.",
+    ),
+    table(
+        "saves",
+        "write",
+        "saves.write(slot, data) → bool",
+        "Writes `data` (what `storage` carries) to `slot` (1 to 56 letters, digits, `-` or `_`), sealed with a checksum and the version. The save before it rolls back as backup 1 when one is due. `false` when the write failed.",
+    ),
+    table(
+        "saves",
+        "read",
+        "saves.read(slot) → data?, damaged",
+        "The newest save of `slot` that is whole, brought up to the version through `migrate`; else its first whole backup, and `damaged` is `true` (the damaged one is kept as `<slot>.bad`). `nil, false` when there is none. A save made by a newer build is not read, and stays as a backup.",
+    ),
+    table(
+        "saves",
+        "backup",
+        "saves.backup(slot, n) → data?",
+        "Backup `n` of `slot` (1 is the newest), brought up to the version: to show its play time or level before restoring it.",
+    ),
+    table(
+        "saves",
+        "restore",
+        "saves.restore(slot, n) → bool",
+        "Puts backup `n` back in `slot`. What was in the slot becomes backup 1, so nothing is lost.",
+    ),
+    table(
+        "saves",
+        "erase",
+        "saves.erase(slot) → bool",
+        "Removes the slot, its backups and its damaged copy: a \"delete this save\" button.",
+    ),
+    table(
+        "saves",
+        "code",
+        "saves.code(slot) → string?",
+        "The save of `slot` as one line (`EMBER1.…`), to copy (`clipboard.copy`) or keep as a file (`files.export`).",
+    ),
+    table(
+        "saves",
+        "import",
+        "saves.import(slot, code) → bool, error?",
+        "Writes a save code (pasted, or a file's text) into `slot`; spaces and line breaks in it do not matter. The save it replaces becomes backup 1. `false` and why when it is damaged, another game's, or from a newer build.",
     ),
     table(
         "storage",
@@ -614,7 +666,7 @@ the fixed script reloads it: nodes keep their fields, a stopped script
 starts again from `ready`.
 
 Engine tables and node methods work only inside a callback; `vec2`, `float`,
-`int`, `print`, `require` and `storage` work anywhere.
+`int`, `print`, `require`, `storage` and `saves` work anywhere.
 ";
 
 const HANDLES: &str = "\

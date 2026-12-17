@@ -183,6 +183,7 @@ version = "0.3.0"
 dependencies = [
  "ember-core",
  "ember-servers",
+ "miniz_oxide 0.8.9",
  "png",
  "ron",
  "serde",
