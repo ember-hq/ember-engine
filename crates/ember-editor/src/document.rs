@@ -702,6 +702,45 @@ impl Document {
         self.cursor += 1;
     }
 
+    /// Where the undo stack stands, for [`Self::group_since`] and
+    /// [`Self::rollback_to`] (one `editor.*` call, ADR-091).
+    /// Closes any open stroke or gesture first.
+    pub fn history_mark(&mut self) -> usize {
+        self.end_stroke();
+        self.end_gesture();
+        self.cursor
+    }
+
+    /// Make the commands done since `mark` one undo step.
+    pub fn group_since(&mut self, mark: usize) {
+        self.end_stroke();
+        self.end_gesture();
+        if self.cursor <= mark + 1 || mark > self.history.len() {
+            return;
+        }
+        let steps: Vec<Command> = self.history.drain(mark..self.cursor).collect();
+        self.history.insert(mark, Command::Batch(steps));
+        self.cursor = mark + 1;
+        if self.saved_at.is_some_and(|s| s > mark) {
+            self.saved_at = None;
+        }
+    }
+
+    /// Undo the commands done since `mark` and forget them, as if they
+    /// had never run (a call that failed half way).
+    pub fn rollback_to(&mut self, mark: usize) -> Result<(), EditorError> {
+        self.end_stroke();
+        self.end_gesture();
+        while self.cursor > mark {
+            self.undo()?;
+        }
+        self.history.truncate(self.cursor);
+        if self.saved_at.is_some_and(|s| s > self.cursor) {
+            self.saved_at = None;
+        }
+        Ok(())
+    }
+
     /// Undo the last command; `false` if there is none.
     pub fn undo(&mut self) -> Result<bool, EditorError> {
         self.end_stroke();

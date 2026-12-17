@@ -603,6 +603,17 @@ pub fn markdown(classes: &ClassDB) -> String {
     for (name, class, args) in SIGNALS {
         let _ = writeln!(out, "| `{name}` | {class} | {args} |");
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = write!(
+            out,
+            "\n## `editor` (editor scripts only)\n\n{}\n\n| Call | |\n|---|---|\n",
+            crate::editor::ABOUT
+        );
+        for (_, signature, doc) in crate::editor::ENTRIES {
+            let _ = writeln!(out, "| `{signature}` | {doc} |");
+        }
+    }
     out.push_str("\n## Built-in node properties\n\nWhat `h.name` reads and writes on each built-in class, with its kind and default. UI controls (`Label`, `Button`, `Panel`, …) lay out and take input only under a `UiRoot`, placed by `anchors` and `offset`; put the `UiRoot` under a `CanvasLayer` for a HUD the camera does not move. `nil` leaves a colour or size to the theme.\n");
     let mut names = classes.names();
     names.sort_unstable();
@@ -631,7 +642,7 @@ pub fn markdown(classes: &ClassDB) -> String {
 }
 
 /// A property's kind as a script sees it.
-fn kind(v: &Variant) -> &'static str {
+pub fn kind(v: &Variant) -> &'static str {
     match v {
         Variant::Nil => "nil",
         Variant::Bool(_) => "bool",
@@ -656,7 +667,7 @@ fn number(x: f64) -> String {
 }
 
 /// A value as a script writes it.
-fn literal(v: &Variant) -> String {
+pub fn literal(v: &Variant) -> String {
     match v {
         Variant::Nil => "nil".into(),
         Variant::Bool(b) => b.to_string(),

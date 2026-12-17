@@ -1,0 +1,569 @@
+//! `ember-editor check` (ADR-091): what is wrong in a project's files,
+//! as `path:line: message`, before anything runs.
+//!
+//! Loading a scene only warns about a property a node does not take
+//! and skips it; a missing picture shows as nothing. The check makes
+//! them errors, with a near name when there is one:
+//!
+//! - `game.eproject`: its main scene and action file exist;
+//! - every script compiles (its top level runs in the sandbox, as the
+//!   inspector reads its exports);
+//! - every scene parses; each node's class is known, its parent comes
+//!   before it, its script and instance exist; each property is one the
+//!   class or the script exports, of a kind the node takes; each file a
+//!   property names exists; each connection joins two nodes of the
+//!   scene and, on a scripted target, a function the script defines;
+//! - then the scene opens as the editor opens it (instance cycles…).
+
+use crate::scripting::nearest;
+use ember_assets::project::{PROJECT_FILE, Project};
+use ember_core::{ClassDB, Variant};
+use ember_scene::ClassDbNodes;
+use ember_script::LuaHost;
+use serde::Deserialize;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// The extensions of files a property may name.
+const FILE_EXTENSIONS: &[&str] = &[
+    "png", "jpg", "jpeg", "ttf", "otf", "wav", "ogg", "mp3", "esprites", "etiles", "escene",
+    "luau", "ron",
+];
+
+/// One thing found wrong.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Problem {
+    /// From the project folder.
+    pub file: String,
+    /// 1-based; 0 when the whole file is meant.
+    pub line: usize,
+    pub message: String,
+}
+
+impl std::fmt::Display for Problem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.line == 0 {
+            write!(f, "{}: {}", self.file, self.message)
+        } else {
+            write!(f, "{}:{}: {}", self.file, self.line, self.message)
+        }
+    }
+}
+
+/// What the check went through, and what it found.
+#[derive(Debug, Default)]
+pub struct Report {
+    pub scenes: usize,
+    pub scripts: usize,
+    pub problems: Vec<Problem>,
+}
+
+/// `ember-editor check <dir>`: prints the problems and a summary;
+/// returns the exit code.
+pub fn run(dir: &Path, classes: ClassDB) -> i32 {
+    match check(dir, classes) {
+        Err(e) => {
+            eprintln!("ember-editor: {e}");
+            2
+        }
+        Ok(report) => {
+            for p in &report.problems {
+                println!("{p}");
+            }
+            let n = report.problems.len();
+            if n == 0 {
+                println!(
+                    "ok: {} scenes and {} scripts, nothing wrong",
+                    report.scenes, report.scripts
+                );
+                0
+            } else {
+                println!(
+                    "{n} problem{} in {} scenes and {} scripts",
+                    if n == 1 { "" } else { "s" },
+                    report.scenes,
+                    report.scripts
+                );
+                1
+            }
+        }
+    }
+}
+
+/// Check the project folder `dir` with `classes` (the built-in library
+/// is added).
+pub fn check(dir: &Path, mut classes: ClassDB) -> Result<Report, String> {
+    let dir = crate::project::project_dir(dir)
+        .ok_or_else(|| format!("{}: not a game folder (no {PROJECT_FILE})", dir.display()))?;
+    ember_scene::register_builtin(&mut classes);
+    ember_ui::register_classes(&mut classes);
+    let classes = Arc::new(classes);
+    let root = dir.clone();
+    let host = LuaHost::new(move |p| std::fs::read_to_string(root.join(p)).ok())
+        .map_err(|e| e.to_string())?;
+    let mut c = Checker {
+        dir,
+        classes,
+        host,
+        report: Report::default(),
+        scene_roots: HashMap::new(),
+    };
+    c.project();
+    let (scenes, scripts) = c.files();
+    for s in &scripts {
+        c.script(s);
+    }
+    for s in &scenes {
+        c.scene(s);
+    }
+    c.report.scenes = scenes.len();
+    c.report.scripts = scripts.len();
+    c.report.problems.sort();
+    c.report.problems.dedup();
+    Ok(c.report)
+}
+
+/// A scene file as the check reads it: the parts it looks at.
+#[derive(Deserialize)]
+struct SceneFile {
+    #[serde(default)]
+    nodes: Vec<NodeEntry>,
+    #[serde(default)]
+    connections: Vec<Connection>,
+}
+
+#[derive(Deserialize)]
+struct NodeEntry {
+    name: String,
+    #[serde(default)]
+    class: String,
+    #[serde(default)]
+    parent: String,
+    #[serde(default)]
+    instance: String,
+    #[serde(default)]
+    script: String,
+    #[serde(default)]
+    properties: BTreeMap<String, Variant>,
+}
+
+#[derive(Deserialize)]
+struct Connection {
+    signal: String,
+    from: String,
+    to: String,
+    method: String,
+}
+
+/// A scene's root, as an instance of it shows: its class and script.
+#[derive(Clone, Default)]
+struct RootInfo {
+    class: String,
+    script: Option<String>,
+}
+
+struct Checker {
+    dir: PathBuf,
+    classes: Arc<ClassDB>,
+    host: LuaHost,
+    report: Report,
+    /// Scenes' roots, read once (instances of them).
+    scene_roots: HashMap<String, Option<RootInfo>>,
+}
+
+impl Checker {
+    fn problem(&mut self, file: &str, line: usize, message: impl Into<String>) {
+        self.report.problems.push(Problem {
+            file: file.to_string(),
+            line,
+            message: message.into(),
+        });
+    }
+
+    fn exists(&self, rel: &str) -> bool {
+        crate::files::check_rel(rel).is_ok() && self.dir.join(rel).is_file()
+    }
+
+    /// Every scene and script, from the project folder, sorted. Hidden
+    /// folders and `target` are skipped.
+    fn files(&self) -> (Vec<String>, Vec<String>) {
+        fn walk(dir: &Path, prefix: &str, scenes: &mut Vec<String>, scripts: &mut Vec<String>) {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
+            };
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with('.') {
+                    continue;
+                }
+                let rel = if prefix.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{prefix}/{name}")
+                };
+                let path = entry.path();
+                if path.is_dir() {
+                    if name != "target" {
+                        walk(&path, &rel, scenes, scripts);
+                    }
+                } else if name.ends_with(".escene") {
+                    scenes.push(rel);
+                } else if name.ends_with(".luau") {
+                    scripts.push(rel);
+                }
+            }
+        }
+        let (mut scenes, mut scripts) = (Vec::new(), Vec::new());
+        walk(&self.dir, "", &mut scenes, &mut scripts);
+        scenes.sort();
+        scripts.sort();
+        (scenes, scripts)
+    }
+
+    fn project(&mut self) {
+        let text = match std::fs::read_to_string(self.dir.join(PROJECT_FILE)) {
+            Ok(t) => t,
+            Err(e) => return self.problem(PROJECT_FILE, 0, e.to_string()),
+        };
+        let project = match Project::from_ron(&text) {
+            Ok(p) => p,
+            Err(e) => return self.problem(PROJECT_FILE, 0, e.to_string()),
+        };
+        if !self.exists(&project.main_scene) {
+            let line = line_of(&text, "main_scene");
+            self.problem(
+                PROJECT_FILE,
+                line,
+                format!("no main scene `{}`", project.main_scene),
+            );
+        }
+        if let Some(actions) = &project.actions
+            && !self.exists(actions)
+        {
+            let line = line_of(&text, "actions");
+            self.problem(PROJECT_FILE, line, format!("no action file `{actions}`"));
+        }
+    }
+
+    fn script(&mut self, path: &str) {
+        if let Err(e) = self.host.describe(path) {
+            // `path:line: message` already, from the VM.
+            let (line, message) = split_located(path, &e);
+            self.problem(path, line, message);
+        }
+    }
+
+    /// The root of the scene at `rel`, `None` if it cannot be read.
+    fn root_of(&mut self, rel: &str) -> Option<RootInfo> {
+        if let Some(known) = self.scene_roots.get(rel) {
+            return known.clone();
+        }
+        // A placeholder first: a scene that instances itself ends here.
+        self.scene_roots.insert(rel.to_string(), None);
+        let info = std::fs::read_to_string(self.dir.join(rel))
+            .ok()
+            .and_then(|t| ron::from_str::<SceneFile>(&t).ok())
+            .and_then(|f| f.nodes.into_iter().next())
+            .and_then(|root| {
+                if root.class.is_empty() && !root.instance.is_empty() {
+                    let inner = self.root_of(&root.instance)?;
+                    Some(RootInfo {
+                        class: inner.class,
+                        script: (!root.script.is_empty())
+                            .then_some(root.script)
+                            .or(inner.script),
+                    })
+                } else {
+                    Some(RootInfo {
+                        class: root.class,
+                        script: (!root.script.is_empty()).then_some(root.script),
+                    })
+                }
+            });
+        self.scene_roots.insert(rel.to_string(), info.clone());
+        info
+    }
+
+    fn scene(&mut self, rel: &str) {
+        let text = match std::fs::read_to_string(self.dir.join(rel)) {
+            Ok(t) => t,
+            Err(e) => return self.problem(rel, 0, e.to_string()),
+        };
+        let file = match ron::from_str::<SceneFile>(&text) {
+            Ok(f) => f,
+            Err(e) => {
+                let line = e.position.line;
+                return self.problem(rel, line, format!("does not parse: {}", e.code));
+            }
+        };
+        let before = self.report.problems.len();
+        let lines = NodeLines::new(&text);
+        // Paths of the nodes seen so far, and their scripts.
+        let mut paths: BTreeSet<String> = BTreeSet::new();
+        let mut scripts: HashMap<String, Option<String>> = HashMap::new();
+        let mut instances: Vec<String> = Vec::new();
+        for (i, n) in file.nodes.iter().enumerate() {
+            let line = lines.node(i);
+            let path = if i == 0 {
+                ".".to_string()
+            } else if n.parent.is_empty() || n.parent == "." {
+                n.name.clone()
+            } else {
+                format!("{}/{}", n.parent, n.name)
+            };
+            if i > 0 {
+                let parent = if n.parent.is_empty() { "." } else { &n.parent };
+                if !paths.contains(parent) {
+                    self.problem(
+                        rel,
+                        line,
+                        format!("`{}`: no node `{parent}` above it to be its parent", n.name),
+                    );
+                }
+            }
+            // The class and script the entry's properties go to.
+            let (class, script) = if !n.instance.is_empty() {
+                instances.push(path.clone());
+                if !self.exists(&n.instance) {
+                    self.problem(
+                        rel,
+                        line,
+                        format!(
+                            "`{}` instances `{}`, which is not there",
+                            n.name, n.instance
+                        ),
+                    );
+                    paths.insert(path);
+                    continue;
+                }
+                let inner = self.root_of(&n.instance).unwrap_or_default();
+                let script = if n.script.is_empty() {
+                    inner.script
+                } else {
+                    Some(n.script.clone())
+                };
+                (inner.class, script)
+            } else {
+                (
+                    n.class.clone(),
+                    (!n.script.is_empty()).then(|| n.script.clone()),
+                )
+            };
+            let Some(node) = self.classes.instantiate_node(&class) else {
+                if !class.is_empty() || n.instance.is_empty() {
+                    let names = self.classes.names();
+                    let near = nearest(&class, names.iter().copied())
+                        .map(|c| format!(" (did you mean `{c}`?)"))
+                        .unwrap_or_default();
+                    self.problem(
+                        rel,
+                        line,
+                        format!("`{}`: no node class `{class}`{near}", n.name),
+                    );
+                }
+                paths.insert(path);
+                continue;
+            };
+            let mut exports: Option<BTreeMap<String, Variant>> = None;
+            if let Some(s) = &script {
+                if !self.exists(s) {
+                    self.problem(rel, line, format!("`{}`: no script `{s}`", n.name));
+                } else if let Ok(info) = self.host.describe(s) {
+                    exports = Some(info.exports);
+                }
+            }
+            for (key, value) in &n.properties {
+                let at = lines.key(i, key).unwrap_or(line);
+                if let Some(default) = node.get_property(key) {
+                    let mut fresh = self.classes.instantiate_node(&class).expect("built above");
+                    if !fresh.set_property(key, value) {
+                        let options = match node.property_hint(key) {
+                            ember_scene::PropertyHint::Enum(o) => {
+                                format!(": one of {}", o.join(", "))
+                            }
+                            ember_scene::PropertyHint::None => {
+                                format!(": it takes {}", ember_script::reference::kind(&default))
+                            }
+                        };
+                        self.problem(
+                            rel,
+                            at,
+                            format!(
+                                "`{}` ({class}) refuses `{key}` = {}{options}",
+                                n.name,
+                                ember_script::reference::literal(value)
+                            ),
+                        );
+                    }
+                } else if script.is_some() {
+                    // Unknown when the script itself is broken: reported there.
+                    if let Some(ex) = &exports
+                        && !ex.contains_key(key)
+                    {
+                        let mut names: Vec<&str> = node.property_list().to_vec();
+                        names.extend(ex.keys().map(String::as_str));
+                        let near = nearest(key, names)
+                            .map(|c| format!(" (did you mean `{c}`?)"))
+                            .unwrap_or_default();
+                        self.problem(
+                            rel,
+                            at,
+                            format!(
+                                "`{}`: {class} has no property `{key}`, and {} exports none{near}",
+                                n.name,
+                                script.as_deref().unwrap_or_default()
+                            ),
+                        );
+                    }
+                } else {
+                    let near = nearest(key, node.property_list().iter().copied())
+                        .map(|c| format!(" (did you mean `{c}`?)"))
+                        .unwrap_or_default();
+                    self.problem(
+                        rel,
+                        at,
+                        format!("`{}`: {class} has no property `{key}`{near}", n.name),
+                    );
+                }
+                if let Variant::String(s) = value
+                    && names_a_file(s)
+                    && !self.exists(s)
+                {
+                    self.problem(
+                        rel,
+                        at,
+                        format!("`{}`: `{key}` names `{s}`, which is not there", n.name),
+                    );
+                }
+            }
+            scripts.insert(path.clone(), script);
+            paths.insert(path);
+        }
+        // Inside an instance: its own scene is checked on its own.
+        let inside = |p: &str| {
+            instances
+                .iter()
+                .any(|i| p.starts_with(i.as_str()) && p[i.len()..].starts_with('/'))
+        };
+        for c in &file.connections {
+            let line = lines.connection(&c.signal, &c.method).unwrap_or(0);
+            for end in [&c.from, &c.to] {
+                let end = if end.is_empty() { "." } else { end.as_str() };
+                if !paths.contains(end) && !inside(end) {
+                    self.problem(
+                        rel,
+                        line,
+                        format!("connection `{}`: no node `{end}`", c.signal),
+                    );
+                }
+            }
+            let to = if c.to.is_empty() { "." } else { c.to.as_str() };
+            if let Some(Some(script)) = scripts.get(to)
+                && let Ok(info) = self.host.describe(script)
+                && !info.functions.contains(&c.method)
+            {
+                let near = nearest(&c.method, info.functions.iter().map(String::as_str))
+                    .map(|m| format!(" (did you mean `{m}`?)"))
+                    .unwrap_or_default();
+                self.problem(
+                    rel,
+                    line,
+                    format!(
+                        "connection `{}`: {script} has no function `{}`{near}",
+                        c.signal, c.method
+                    ),
+                );
+            }
+        }
+        // Then as the editor opens it, if nothing was found so far.
+        if self.report.problems.len() == before {
+            let assets = match ember_assets::AssetServer::new(&self.dir) {
+                Ok(a) => a,
+                Err(e) => return self.problem(rel, 0, e.to_string()),
+            };
+            if let Err(e) =
+                crate::Document::open_with(self.dir.join(rel), self.classes.clone(), assets)
+            {
+                self.problem(rel, 0, format!("does not open: {e}"));
+            }
+        }
+    }
+}
+
+/// Whether a property's text names a file of the project.
+fn names_a_file(s: &str) -> bool {
+    !s.contains(char::is_whitespace)
+        && s.rsplit_once('.').is_some_and(|(stem, ext)| {
+            !stem.is_empty() && FILE_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str())
+        })
+}
+
+/// The first line holding `word`, 1-based (0 if none).
+fn line_of(text: &str, word: &str) -> usize {
+    text.lines()
+        .position(|l| l.contains(word))
+        .map_or(0, |i| i + 1)
+}
+
+/// `path:line: message` from the VM, as a line and the message.
+fn split_located(path: &str, e: &str) -> (usize, String) {
+    let rest = e.strip_prefix(path).and_then(|r| r.strip_prefix(':'));
+    if let Some(rest) = rest
+        && let Some((line, message)) = rest.split_once(':')
+        && let Ok(line) = line.trim().parse()
+    {
+        return (line, message.trim().to_string());
+    }
+    (0, e.to_string())
+}
+
+/// Where each node entry and connection starts in a scene's text, as
+/// the editor writes it: one `name:` line per node, properties as
+/// `"key":` lines below it.
+struct NodeLines<'a> {
+    lines: Vec<&'a str>,
+    /// 0-based line of each node's `name:`.
+    starts: Vec<usize>,
+}
+
+impl<'a> NodeLines<'a> {
+    fn new(text: &'a str) -> Self {
+        let lines: Vec<&str> = text.lines().collect();
+        let starts = lines
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.trim_start().starts_with("name:"))
+            .map(|(i, _)| i)
+            .collect();
+        Self { lines, starts }
+    }
+
+    /// The node's line, 1-based (0 if not found).
+    fn node(&self, i: usize) -> usize {
+        self.starts.get(i).map_or(0, |l| l + 1)
+    }
+
+    /// The line of the node's `"key":`.
+    fn key(&self, i: usize, key: &str) -> Option<usize> {
+        let from = *self.starts.get(i)?;
+        let to = self.starts.get(i + 1).copied().unwrap_or(self.lines.len());
+        let needle = format!("\"{key}\":");
+        (from..to)
+            .find(|&l| self.lines[l].trim_start().starts_with(&needle))
+            .map(|l| l + 1)
+    }
+
+    /// The line of a connection with `signal` and `method`.
+    fn connection(&self, signal: &str, method: &str) -> Option<usize> {
+        let s = format!("\"{signal}\"");
+        let m = format!("\"{method}\"");
+        let at = self.lines.iter().position(|l| l.contains("connections:"))?;
+        (at..self.lines.len())
+            .find(|&l| {
+                let window = self.lines[l..(l + 6).min(self.lines.len())].join(" ");
+                self.lines[l].contains(&s) && window.contains(&m)
+            })
+            .map(|l| l + 1)
+    }
+}

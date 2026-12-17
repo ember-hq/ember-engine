@@ -16,6 +16,8 @@
 //!   classes (ADR-039).
 
 pub mod app;
+pub mod check;
+pub mod cli;
 pub mod document;
 pub mod export;
 pub mod files;
@@ -26,6 +28,7 @@ pub mod play;
 pub mod project;
 pub mod recent;
 pub mod run;
+pub mod scripting;
 pub mod settings;
 pub mod sprites;
 pub mod tilesets;

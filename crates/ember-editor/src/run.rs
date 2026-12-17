@@ -91,8 +91,12 @@ impl EditorConfig {
     }
 
     /// From `std::env::args()`; prints the usage and exits on error.
+    /// A command (`run`, `classes`, `check`, ADR-091) runs with the
+    /// game's classes, and the process exits with its code.
     pub fn from_args(classes: ClassDB) -> Self {
-        Self::parse(classes, std::env::args().skip(1)).unwrap_or_else(|usage| {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        let classes = run_command(&args, classes);
+        Self::parse(classes, args).unwrap_or_else(|usage| {
             eprintln!("{usage}");
             std::process::exit(2);
         })
@@ -160,7 +164,10 @@ pub enum Launch {
 }
 
 pub const LAUNCH_USAGE: &str =
-    "usage: ember-editor [<game folder> | <game.eproject> | <scene.escene> [--print]]";
+    "usage: ember-editor [<game folder> | <game.eproject> | <scene.escene> [--print]]
+       ember-editor run <game folder> <script.luau>
+       ember-editor classes [--json]
+       ember-editor check [<game folder>]";
 
 impl Launch {
     /// From command-line arguments (without the program name).
@@ -197,8 +204,10 @@ impl Launch {
 /// The `ember-editor` command: the start screen, a project, or a scene
 /// (see [`Launch`]), with `classes` (the built-in library added).
 /// Exits the process on a bad argument.
-pub fn launch(mut classes: ClassDB) {
-    let launch = Launch::parse(std::env::args().skip(1)).unwrap_or_else(|e| {
+pub fn launch(classes: ClassDB) {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut classes = run_command(&args, classes);
+    let launch = Launch::parse(args).unwrap_or_else(|e| {
         eprintln!("ember-editor: {e}");
         std::process::exit(2);
     });
@@ -243,6 +252,19 @@ pub fn launch(mut classes: ClassDB) {
             eprintln!("ember-editor: {}: {e}", dir.display());
             std::process::exit(1);
         }
+    }
+}
+
+/// When `args` start with a command's name (ADR-091), run it and exit
+/// with its code; otherwise give `classes` back.
+fn run_command(args: &[String], classes: ClassDB) -> ClassDB {
+    match crate::cli::Command::parse(args) {
+        None => classes,
+        Some(Err(e)) => {
+            eprintln!("ember-editor: {e}");
+            std::process::exit(2);
+        }
+        Some(Ok(command)) => std::process::exit(command.run(classes)),
     }
 }
 

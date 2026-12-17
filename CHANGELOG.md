@@ -31,6 +31,16 @@ The first rounds of v0.4. Nothing a v0.3 game uses has changed.
   `tree.view_size` and the master volume. See `API.md`.
 - **Music in layers.** A `MusicPlayer`'s `volume` can change while it plays,
   and players with the same `sync` start together.
+- **The editor without a window** (ADR-091). An `editor` table in Luau
+  edits scenes as the editor's panels do, one undo step per call:
+  `editor.add("Sprite", { parent = "Room", texture = "art/bone.png" })`,
+  `instance`, `set`, `move`, `script`, `connect`, `save`… See `API.md`.
+  `ember-editor run <game> <script.luau>` runs such a script,
+  `ember-editor check <game>` finds unknown or refused properties, missing
+  files, scripts that do not compile and broken connections, with the file,
+  the line and a near name, and `ember-editor classes --json` lists every
+  node class with its properties, signals and methods. Make targets:
+  `edit-script`, `game-check`, `classes`.
 - **`ember-player`'s `headless` example** plays a project with no window, for
   a test robot. With `EMBER_EDITOR_PLAY` set, the editor plays the scene it
   opens.

@@ -789,12 +789,12 @@ fn extension(rel: &str) -> Option<String> {
     name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase())
 }
 
-fn stem(name: &str) -> &str {
+pub(crate) fn stem(name: &str) -> &str {
     name.rsplit_once('.').map_or(name, |(s, _)| s)
 }
 
 /// A node name from a file stem: `level_one` → `LevelOne`.
-fn node_name(stem: &str) -> String {
+pub(crate) fn node_name(stem: &str) -> String {
     let name: String = stem
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
@@ -809,7 +809,7 @@ fn node_name(stem: &str) -> String {
 }
 
 /// The UID a new scene at `rel` gets: its stem and a hash of the path.
-fn scene_uid(rel: &str) -> String {
+pub(crate) fn scene_uid(rel: &str) -> String {
     let name = rel.rsplit('/').next().unwrap_or(rel);
     format!(
         "uid://{}_{:08x}",

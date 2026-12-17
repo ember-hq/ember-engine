@@ -185,6 +185,31 @@ Connect a script function to them by name: `self:connect("Start", "clicked", "on
 | `text_submitted` | TextInput | the text (Enter) |
 | `value_changed` | ProgressBar | the value |
 
+## `editor` (editor scripts only)
+
+Only in an **editor script**, run by `ember-editor run <project> <script.luau>` (and later the editor's console), never in a game. It edits scenes as the editor's own panels do: each call is one undo step, checked like an inspector edit. Nodes are named by their path from the root (`"."` is the root, `"Room/Shelves"` below it). `vec2`, `float`, `int`, `print` and Luau's `math`, `string`, `table` and `vector` work as in a game; `os`, `io`, `require` and the game's tables (`input`, `tree`…) do not.
+
+| Call | |
+|---|---|
+| `editor.open(scene)` | Opens a scene (`"scenes/level1.escene"`, from the project folder). Refused while the open one has unsaved changes. |
+| `editor.new(scene, class?)` | Writes a new scene whose root is a `class` (default `Node2D`) named after the file, and opens it. Refused if the file exists. |
+| `editor.save()` | Saves the open scene. Nothing is saved without it. |
+| `editor.scene() -> string?` | The open scene's path. |
+| `editor.scenes() -> { string }` | Every scene of the project, sorted. |
+| `editor.nodes(under?) -> { node }` | The nodes from `under` (default the root) down, in outline order: `{ path, name, class, script?, instance?, locked }`. |
+| `editor.add(class, fields?) -> path` | Adds a node. `fields` may hold `parent` (default `"."`), `name`, `script`, `groups`, then properties and script exports: `editor.add("Sprite", { parent = "Room", texture = "art/bone.png", position = vec2(40, 200) })`. |
+| `editor.instance(scene, fields?) -> path` | Places an instance of another scene, with the same `fields` as `add` (no `script`). |
+| `editor.set(node, key, value) / editor.set(node, { key = value, … })` | Sets properties or script exports. A number takes the kind the property holds. |
+| `editor.get(node, key) -> value` | A property or a script export's value. |
+| `editor.remove(node)` | Removes a node and its children. |
+| `editor.rename(node, name) -> path` | Renames a node; returns its new path. |
+| `editor.move(node, parent, index?) -> path` | Moves a node under `parent`, at `index` (1 is first; default last); returns its new path. |
+| `editor.script(node, path?)` | Attaches a script (`"scripts/door.luau"`), or detaches it with no path. |
+| `editor.group(node, group, on?)` | Puts the node in a group, or takes it out with `on = false`. |
+| `editor.connect(from, signal, to, method)` | Connects a signal of `from` to a function of `to`, saved with the scene. |
+| `editor.undo() -> boolean` | Undoes the last change (one `editor` call is one change); false if there was none. |
+| `editor.redo() -> boolean` | Does again what `undo` undid; false if there was nothing. |
+
 ## Built-in node properties
 
 What `h.name` reads and writes on each built-in class, with its kind and default. UI controls (`Label`, `Button`, `Panel`, …) lay out and take input only under a `UiRoot`, placed by `anchors` and `offset`; put the `UiRoot` under a `CanvasLayer` for a HUD the camera does not move. `nil` leaves a colour or size to the theme.

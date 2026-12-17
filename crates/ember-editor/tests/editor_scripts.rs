@@ -1,0 +1,509 @@
+//! D0 (ADR-091): editor scripts edit a project's scenes through the
+//! `editor` table, one undo step per call; `check` finds what is wrong
+//! in a project's files; the commands parse.
+
+use ember_core::{ClassDB, Variant};
+use ember_editor::check::check;
+use ember_editor::cli::{Command, classes_json, classes_text, json};
+use ember_editor::scripting::{Workspace, coerce, nearest};
+use ember_editor::{Document, EditorError};
+use ember_scene::ClassDbNodes;
+use ember_script::editor::{ENTRIES, RESERVED, SceneEditor, run};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+fn temp(what: &str) -> PathBuf {
+    static N: AtomicU32 = AtomicU32::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "ember-editor-scripts-{what}-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn write(root: &Path, rel: &str, text: &str) {
+    let path = root.join(rel);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+const PROJECT: &str = r#"(
+    format: 1,
+    name: "Test",
+    slug: "test",
+    main_scene: "scenes/main.escene",
+)"#;
+
+const LAMP: &str = r#"(
+    format: 1,
+    uid: "uid://lamp",
+    nodes: [
+        (
+            name: "Lamp",
+            class: "Sprite",
+            properties: {
+                "texture": String("art/lamp.png"),
+            },
+        ),
+    ],
+)"#;
+
+const DOOR: &str = "export = { speed = 120, label = \"door\" }\n\nfunction on_click(self) end\n";
+
+/// A small game: a main scene, a lamp scene, a picture and a script.
+fn game() -> PathBuf {
+    let dir = temp("game");
+    write(&dir, "game.eproject", PROJECT);
+    write(
+        &dir,
+        "scenes/main.escene",
+        "(\n    format: 1,\n    uid: \"uid://main\",\n    nodes: [\n        (\n            name: \"Main\",\n            class: \"Node2D\",\n        ),\n    ],\n)\n",
+    );
+    write(&dir, "scenes/lamp.escene", LAMP);
+    write(&dir, "art/lamp.png", "");
+    write(&dir, "scripts/door.luau", DOOR);
+    dir
+}
+
+fn workspace(dir: &Path) -> Workspace {
+    Workspace::new(dir, ClassDB::new()).unwrap()
+}
+
+/// Run `source` as `edit.luau`; the printed lines, or the error.
+fn script(ws: &mut Workspace, source: &str) -> Result<Vec<String>, String> {
+    let mut lines = Vec::new();
+    let mut out = |l: &str| lines.push(l.to_string());
+    run("edit.luau", source, ws, &mut out).map_err(|e| e.message)?;
+    Ok(lines)
+}
+
+fn open(dir: &Path, rel: &str) -> Document {
+    let assets = ember_assets::AssetServer::new(dir).unwrap();
+    let mut classes = ClassDB::new();
+    ember_scene::register_builtin(&mut classes);
+    ember_ui::register_classes(&mut classes);
+    Document::open_with(dir.join(rel), classes, assets).unwrap()
+}
+
+#[test]
+fn a_script_builds_a_scene_and_saves_it() {
+    let dir = game();
+    let mut ws = workspace(&dir);
+    let out = script(
+        &mut ws,
+        r#"
+        editor.new("scenes/room.escene")
+        local shelves = editor.add("Node2D", { name = "Shelves", position = vec2(10, 20) })
+        for i = 1, 2 do
+          editor.add("Sprite", { parent = shelves, name = "Bone" .. i,
+            texture = "art/lamp.png", position = vec2(40 * i, 200), centered = false })
+        end
+        local door = editor.add("Area2D", { name = "Door", script = "scripts/door.luau",
+          groups = { "doors", "solid" }, speed = 3, label = "front" })
+        editor.add("Button", { name = "Knock" })
+        editor.connect("Knock", "clicked", door, "on_click")
+        local lamp = editor.instance("scenes/lamp.escene", { name = "Light", position = vec2(5, 6) })
+        editor.move("Shelves/Bone2", ".", 1)
+        print(shelves, door, lamp, editor.get(door, "speed"), editor.get(door, "label"))
+        print(editor.scene(), #editor.scenes())
+        editor.save()
+        "#,
+    )
+    .unwrap();
+    assert_eq!(
+        out,
+        ["Shelves\tDoor\tLight\t3\tfront", "scenes/room.escene\t3"]
+    );
+    assert_eq!(ws.unsaved(), None);
+
+    let doc = open(&dir, "scenes/room.escene");
+    let names: Vec<(String, usize)> = doc
+        .outline()
+        .into_iter()
+        .map(|r| (r.name, r.depth))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("Room".to_string(), 0),
+            ("Bone2".into(), 1),
+            ("Shelves".into(), 1),
+            ("Bone1".into(), 2),
+            ("Door".into(), 1),
+            ("Knock".into(), 1),
+            ("Light".into(), 1),
+        ]
+    );
+    let bone = doc.find("Shelves/Bone1").unwrap();
+    let props: std::collections::HashMap<_, _> =
+        doc.properties(bone).unwrap().into_iter().collect();
+    assert_eq!(
+        props["position"],
+        Variant::Vec2(glam::Vec2::new(40.0, 200.0))
+    );
+    assert_eq!(props["centered"], Variant::Bool(false));
+    let door = doc.find("Door").unwrap();
+    let s = doc.script_of(door).unwrap();
+    assert_eq!(s.path, "scripts/door.luau");
+    assert_eq!(s.overrides["speed"], Variant::Int(3));
+    assert_eq!(s.overrides["label"], Variant::String("front".into()));
+    assert_eq!(doc.tree().groups_of(door), ["doors", "solid"]);
+    assert_eq!(doc.connections().len(), 1);
+    let light = doc.find("Light").unwrap();
+    assert_eq!(doc.instance_of(light), Some("scenes/lamp.escene"));
+    // And the project checks clean.
+    let report = check(&dir, ClassDB::new()).unwrap();
+    assert_eq!(report.problems, []);
+    assert_eq!((report.scenes, report.scripts), (3, 1));
+}
+
+#[test]
+fn one_call_is_one_undo_step_and_a_failed_one_leaves_nothing() {
+    let dir = game();
+    let mut ws = workspace(&dir);
+    script(
+        &mut ws,
+        r#"
+        editor.open("scenes/main.escene")
+        editor.add("Sprite", { name = "A", position = vec2(1, 2), z = 4, groups = { "g" } })
+        local ok = pcall(editor.add, "Sprite", { name = "B", position = vec2(1, 2), centered = "no" })
+        assert(not ok)
+        assert(#editor.nodes() == 2, "B was not left behind")
+        editor.set("A", { position = vec2(9, 9), flip_h = true })
+        assert(editor.undo())          -- the two values at once
+        assert(editor.get("A", "flip_h") == false)
+        assert(editor.get("A", "position") == vec2(1, 2))
+        assert(editor.undo())          -- the whole add
+        assert(#editor.nodes() == 1)
+        assert(not editor.undo())
+        assert(editor.redo())
+        assert(editor.get("A", "z") == 4)
+        "#,
+    )
+    .unwrap();
+    let doc = ws.document().unwrap();
+    assert_eq!(doc.undo_stack().len(), 1);
+}
+
+#[test]
+fn errors_name_the_scripts_line_and_a_near_name() {
+    let dir = game();
+    let mut ws = workspace(&dir);
+    let e = script(
+        &mut ws,
+        "editor.open(\"scenes/main.escene\")\n\neditor.add(\"Shape2D\", { colour = 1 })\n",
+    )
+    .unwrap_err();
+    assert!(e.starts_with("edit.luau:3:"), "{e}");
+    assert!(e.contains("(did you mean `color`?)"), "{e}");
+
+    let e = script(&mut ws, "editor.add(\"Sprit\")").unwrap_err();
+    assert!(
+        e.contains("no node class `Sprit` (did you mean `Sprite`?)"),
+        "{e}"
+    );
+    let e = script(&mut ws, "editor.set(\".\", \"position\", \"left\")").unwrap_err();
+    assert!(e.contains("expects a vector"), "{e}");
+    let e = script(&mut ws, "editor.add(\"Sprite\", { filter = \"Blurry\" })").unwrap_err();
+    assert!(e.contains("one of Linear, Nearest"), "{e}");
+    let e = script(&mut ws, "editor.remove(\"Nope\")").unwrap_err();
+    assert!(e.contains("has no node `Nope`"), "{e}");
+}
+
+#[test]
+fn unsaved_changes_are_kept_from_being_lost() {
+    let dir = game();
+    let mut ws = workspace(&dir);
+    let e = script(
+        &mut ws,
+        "editor.open(\"scenes/main.escene\")\neditor.add(\"Node2D\")\neditor.open(\"scenes/lamp.escene\")",
+    )
+    .unwrap_err();
+    assert!(e.contains("unsaved changes"), "{e}");
+    assert_eq!(ws.unsaved(), Some("scenes/main.escene"));
+    // Nothing reached the file.
+    assert!(
+        !std::fs::read_to_string(dir.join("scenes/main.escene"))
+            .unwrap()
+            .contains("Node2D2")
+    );
+    let e = script(&mut ws, "editor.new(\"scenes/lamp.escene\")").unwrap_err();
+    assert!(e.contains("unsaved"), "{e}");
+}
+
+#[test]
+fn scripts_keep_the_sandbox_and_stay_in_the_project() {
+    let dir = game();
+    let mut ws = workspace(&dir);
+    script(
+        &mut ws,
+        "assert(os == nil and io == nil and require == nil and loadstring == nil)",
+    )
+    .unwrap();
+    for bad in [
+        "editor.open(\"../outside.escene\")",
+        "editor.open(\"/etc/hosts\")",
+        "editor.new(\"../made.escene\")",
+    ] {
+        let e = script(&mut ws, bad).unwrap_err();
+        assert!(e.contains("edit.luau:1:"), "{bad}: {e}");
+    }
+    // A script's own globals go to its environment: `editor` stays.
+    script(&mut ws, "editor = nil").unwrap();
+    let e = script(&mut ws, "editor.new(\"scenes/x.escene\", \"NoSuchClass\")").unwrap_err();
+    assert!(e.contains("no node class"), "{e}");
+    assert!(!dir.join("scenes/x.escene").exists());
+}
+
+#[test]
+fn the_editor_table_holds_exactly_the_documented_functions() {
+    let dir = game();
+    let mut ws = workspace(&dir);
+    let mut names = script(&mut ws, "for k in editor do print(k) end").unwrap();
+    names.sort();
+    let mut documented: Vec<String> = ENTRIES.iter().map(|e| e.0.to_string()).collect();
+    documented.sort();
+    assert_eq!(names, documented);
+}
+
+#[test]
+fn reserved_field_names_are_no_built_in_property() {
+    let mut classes = ClassDB::new();
+    ember_scene::register_builtin(&mut classes);
+    ember_ui::register_classes(&mut classes);
+    for class in classes.names() {
+        let Some(node) = classes.instantiate_node(class) else {
+            continue;
+        };
+        for r in RESERVED {
+            assert!(
+                !node.property_list().contains(r),
+                "{class} exports `{r}`, which editor.add reads as a field"
+            );
+        }
+    }
+}
+
+#[test]
+fn values_take_the_kind_the_property_holds() {
+    assert_eq!(
+        coerce(&Variant::Int(3), &Variant::Float(0.0)),
+        Ok(Variant::Float(3.0))
+    );
+    assert_eq!(
+        coerce(&Variant::Float(3.0), &Variant::Int(0)),
+        Ok(Variant::Int(3))
+    );
+    assert!(coerce(&Variant::Float(3.5), &Variant::Int(0)).is_err());
+    assert!(coerce(&Variant::Bool(true), &Variant::String(String::new())).is_err());
+    assert_eq!(nearest("colour", ["color", "z"]), Some("color"));
+    assert_eq!(nearest("speed", ["position", "z"]), None);
+}
+
+#[test]
+fn check_finds_each_kind_of_problem() {
+    let dir = game();
+    write(
+        &dir,
+        "game.eproject",
+        &PROJECT.replace("scenes/main.escene", "scenes/start.escene"),
+    );
+    write(&dir, "scripts/broken.luau", "local x = (\n");
+    write(
+        &dir,
+        "scenes/bad.escene",
+        r#"(
+    format: 1,
+    uid: "uid://bad",
+    nodes: [
+        (
+            name: "Bad",
+            class: "Node2D",
+        ),
+        (
+            name: "Pic",
+            class: "Sprite",
+            parent: ".",
+            properties: {
+                "texture": String("art/missing.png"),
+                "centered": String("no"),
+                "colour": Int(1),
+            },
+        ),
+        (
+            name: "Ghost",
+            class: "Sprit",
+            parent: ".",
+        ),
+        (
+            name: "Lost",
+            class: "Node2D",
+            parent: "Nowhere",
+        ),
+        (
+            name: "Door",
+            class: "Area2D",
+            parent: ".",
+            script: "scripts/door.luau",
+            properties: {
+                "sped": Int(3),
+            },
+        ),
+        (
+            name: "Lamp",
+            parent: ".",
+            instance: "scenes/gone.escene",
+        ),
+    ],
+    connections: [
+        (
+            signal: "body_entered",
+            from: "Door",
+            to: "Door",
+            method: "on_enter",
+        ),
+        (
+            signal: "clicked",
+            from: "Knock",
+            to: "Door",
+            method: "on_click",
+        ),
+    ],
+)"#,
+    );
+    write(
+        &dir,
+        "scenes/torn.escene",
+        "(\n    format: 1,\n    nodes: [\n        (\n            nme: \"X\",\n",
+    );
+    let report = check(&dir, ClassDB::new()).unwrap();
+    let found: Vec<String> = report.problems.iter().map(ToString::to_string).collect();
+    let expect = [
+        "game.eproject:5: no main scene `scenes/start.escene`",
+        "scenes/bad.escene:14: `Pic`: `texture` names `art/missing.png`, which is not there",
+        "scenes/bad.escene:15: `Pic` (Sprite) refuses `centered` = \"no\": it takes bool",
+        "scenes/bad.escene:16: `Pic`: Sprite has no property `colour`",
+        "scenes/bad.escene:20: `Ghost`: no node class `Sprit` (did you mean `Sprite`?)",
+        "scenes/bad.escene:25: `Lost`: no node `Nowhere` above it to be its parent",
+        "scenes/bad.escene:35: `Door`: Area2D has no property `sped`, and scripts/door.luau exports none (did you mean `speed`?)",
+        "scenes/bad.escene:39: `Lamp` instances `scenes/gone.escene`, which is not there",
+        "scenes/bad.escene:46: connection `body_entered`: scripts/door.luau has no function `on_enter`",
+        "scenes/bad.escene:52: connection `clicked`: no node `Knock`",
+        "scripts/broken.luau:2: Expected identifier when parsing expression, got <eof>",
+    ];
+    for e in expect {
+        assert!(
+            found.iter().any(|f| f == e),
+            "missing: {e}\nfound:\n{}",
+            found.join("\n")
+        );
+    }
+    assert!(
+        found
+            .iter()
+            .any(|f| f.starts_with("scenes/torn.escene:") && f.contains("does not parse")),
+        "{found:?}"
+    );
+    assert_eq!(found.len(), expect.len() + 1, "{}", found.join("\n"));
+}
+
+#[test]
+fn check_opens_the_scene_as_the_editor_does() {
+    let dir = game();
+    // Each instances the other: only opening finds it.
+    let a = r#"(format: 1, uid: "uid://a", nodes: [(name: "A", class: "Node2D"), (name: "B", parent: ".", instance: "scenes/b.escene")])"#;
+    let b = r#"(format: 1, uid: "uid://b", nodes: [(name: "B", class: "Node2D"), (name: "A", parent: ".", instance: "scenes/a.escene")])"#;
+    write(&dir, "scenes/a.escene", a);
+    write(&dir, "scenes/b.escene", b);
+    let report = check(&dir, ClassDB::new()).unwrap();
+    assert!(
+        report
+            .problems
+            .iter()
+            .any(|p| p.file == "scenes/a.escene" && p.message.starts_with("does not open")),
+        "{:?}",
+        report.problems
+    );
+}
+
+#[test]
+fn check_wants_a_game_folder() {
+    let dir = temp("empty");
+    assert!(check(&dir, ClassDB::new()).is_err());
+    assert!(matches!(
+        Workspace::new(&dir, ClassDB::new()),
+        Err(EditorError::Io(_))
+    ));
+}
+
+#[test]
+fn commands_parse() {
+    let args = |s: &str| s.split_whitespace().map(String::from).collect::<Vec<_>>();
+    assert_eq!(Command::parse(&args("games/mila")), None);
+    assert_eq!(Command::parse(&args("./run")), None);
+    assert_eq!(
+        Command::parse(&args("run games/mila edit.luau")),
+        Some(Ok(Command::Run {
+            project: "games/mila".into(),
+            script: "edit.luau".into()
+        }))
+    );
+    assert_eq!(
+        Command::parse(&args("classes --json")),
+        Some(Ok(Command::Classes { json: true }))
+    );
+    assert_eq!(
+        Command::parse(&args("check")),
+        Some(Ok(Command::Check {
+            project: ".".into()
+        }))
+    );
+    assert!(matches!(
+        Command::parse(&args("run games/mila")),
+        Some(Err(_))
+    ));
+    assert!(matches!(
+        Command::parse(&args("classes --yaml")),
+        Some(Err(_))
+    ));
+    assert!(matches!(Command::parse(&args("check a b")), Some(Err(_))));
+}
+
+#[test]
+fn classes_list_properties_signals_and_methods() {
+    let mut classes = ClassDB::new();
+    ember_scene::register_builtin(&mut classes);
+    ember_ui::register_classes(&mut classes);
+    let text = classes_text(&classes);
+    assert!(
+        text.contains("Timer (Node)\n  wait_time: number = 1\n"),
+        "{text}"
+    );
+    assert!(text.contains("  filter: string = \"Linear\"  [Linear, Nearest]\n"));
+    assert!(text.contains("  signal timeout → —\n"));
+    assert!(text.contains("  method timer:start(seconds?)\n"));
+    let json_text = classes_json(&classes);
+    assert!(json_text.starts_with("{\n  \"classes\": ["));
+    assert!(json_text.contains("{ \"name\": \"filter\", \"kind\": \"string\", \"default\": \"\\\"Linear\\\"\", \"options\": [\"Linear\", \"Nearest\"] }"));
+    assert_eq!(json("a\"b\\c\n\u{1}"), "\"a\\\"b\\\\c\\n\\u0001\"");
+}
+
+#[test]
+fn a_scene_editor_can_be_driven_from_rust_too() {
+    // The trait the console and the bridge will use.
+    let dir = game();
+    let mut ws = workspace(&dir);
+    ws.open("scenes/main.escene").unwrap();
+    ws.begin_step();
+    let p = ws.add("Sprite", ".", Some("Pic")).unwrap();
+    ws.set(&p, "z", &Variant::Int(2)).unwrap();
+    ws.end_step(true);
+    assert_eq!(ws.get("Pic", "z"), Ok(Variant::Float(2.0)));
+    assert_eq!(ws.nodes(".").unwrap().len(), 2);
+    assert_eq!(ws.nodes("Pic").unwrap()[0].path, "Pic");
+    assert!(ws.undo().unwrap());
+    assert_eq!(ws.nodes(".").unwrap().len(), 1);
+}

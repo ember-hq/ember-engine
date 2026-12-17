@@ -11,6 +11,7 @@ ENGINE_FLAGS := $(addprefix -p ,$(ENGINE))
 
 .DEFAULT_GOAL := help
 .PHONY: help setup setup-wasi hooks build release example ui-demo editor edit \
+        edit-script game-check classes \
         test test-engine test-crate test-count \
         check fix fmt fmt-check layers macroquad gates ci \
         doc player player-web player-serve \
@@ -57,6 +58,17 @@ editor: ## Open a scene in the editor: make editor SCENE=path/to/scene.escene
 
 start: ## Open the editor on its start screen (New Game…, recent games)
 	$(CARGO) run -p ember-editor
+
+edit-script: ## Run an editor script on a game: make edit-script PROJECT=<folder> SCRIPT=<file.luau>
+	@test -n "$(PROJECT)" -a -n "$(SCRIPT)" || { echo "Missing PROJECT=<folder> or SCRIPT=<file.luau>"; exit 1; }
+	@$(CARGO) run -q -p ember-editor -- run $(PROJECT) $(SCRIPT)
+
+game-check: ## Find what is wrong in a game's files: make game-check PROJECT=<folder>
+	@test -n "$(PROJECT)" || { echo "Missing PROJECT=<folder>"; exit 1; }
+	@$(CARGO) run -q -p ember-editor -- check $(PROJECT)
+
+classes: ## Every node class with its properties, signals and methods, as JSON
+	@$(CARGO) run -q -p ember-editor -- classes --json
 
 ## —— Tests ——————————————————————————————————————————————————————————————
 test: ## All tests, no fail-fast (workspace)

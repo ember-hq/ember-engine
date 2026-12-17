@@ -1,0 +1,288 @@
+//! The editor's commands without a window (ADR-091):
+//!
+//! ```text
+//! ember-editor run <project> <script.luau>   edit scenes with a Luau script
+//! ember-editor classes [--json]              every node class: properties, signals, methods
+//! ember-editor check [<project>]             find what is wrong in a project's files
+//! ```
+//!
+//! Each returns the process's exit code: 0 when all went well, 1 when
+//! the script failed or the check found something, 2 for a bad command.
+
+use crate::scripting::Workspace;
+use ember_core::ClassDB;
+use ember_scene::ClassDbNodes;
+use ember_script::reference::{self, Scope};
+use std::fmt::Write;
+use std::path::Path;
+
+/// A command of `ember-editor` that opens no window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    Run { project: String, script: String },
+    Classes { json: bool },
+    Check { project: String },
+}
+
+pub const USAGE: &str = "\
+usage: ember-editor run <game folder> <script.luau>
+       ember-editor classes [--json]
+       ember-editor check [<game folder>]";
+
+/// The words that start a command; any other first argument is a path
+/// to open (`./run` opens a folder named `run`).
+pub const NAMES: &[&str] = &["run", "classes", "check"];
+
+impl Command {
+    /// From the arguments after the program name, when the first one is
+    /// a command's name; `None` otherwise.
+    pub fn parse(args: &[String]) -> Option<Result<Self, String>> {
+        let (first, rest) = args.split_first()?;
+        if !NAMES.contains(&first.as_str()) {
+            return None;
+        }
+        let flags: Vec<&str> = rest
+            .iter()
+            .filter(|a| a.starts_with("--"))
+            .map(String::as_str)
+            .collect();
+        let words: Vec<&String> = rest.iter().filter(|a| !a.starts_with("--")).collect();
+        let bad = |why: String| Some(Err(format!("{why}\n{USAGE}")));
+        Some(Ok(match first.as_str() {
+            "run" => {
+                if let Some(f) = flags.first() {
+                    return bad(format!("unknown option {f}"));
+                }
+                let [project, script] = words[..] else {
+                    return bad("run takes a game folder and a script".into());
+                };
+                Self::Run {
+                    project: project.clone(),
+                    script: script.clone(),
+                }
+            }
+            "classes" => {
+                if let Some(f) = flags.iter().find(|f| **f != "--json") {
+                    return bad(format!("unknown option {f}"));
+                }
+                if !words.is_empty() {
+                    return bad("classes takes no folder".into());
+                }
+                Self::Classes {
+                    json: !flags.is_empty(),
+                }
+            }
+            _ => {
+                if let Some(f) = flags.first() {
+                    return bad(format!("unknown option {f}"));
+                }
+                if words.len() > 1 {
+                    return bad("check takes one game folder".into());
+                }
+                Self::Check {
+                    project: words.first().map_or_else(|| ".".into(), |w| w.to_string()),
+                }
+            }
+        }))
+    }
+
+    /// Run the command with `classes` (the built-in library is added);
+    /// returns the exit code.
+    pub fn run(self, classes: ClassDB) -> i32 {
+        match self {
+            Self::Run { project, script } => run_script(&project, &script, classes),
+            Self::Classes { json } => {
+                let classes = with_library(classes);
+                print!(
+                    "{}",
+                    if json {
+                        classes_json(&classes)
+                    } else {
+                        classes_text(&classes)
+                    }
+                );
+                0
+            }
+            Self::Check { project } => crate::check::run(Path::new(&project), classes),
+        }
+    }
+}
+
+fn with_library(mut classes: ClassDB) -> ClassDB {
+    ember_scene::register_builtin(&mut classes);
+    ember_ui::register_classes(&mut classes);
+    classes
+}
+
+/// `ember-editor run`: the script edits the project's scenes.
+pub fn run_script(project: &str, script: &str, classes: ClassDB) -> i32 {
+    let mut ws = match Workspace::new(project, classes) {
+        Ok(ws) => ws,
+        Err(e) => {
+            eprintln!("ember-editor: {e}");
+            return 2;
+        }
+    };
+    let source = match std::fs::read_to_string(script) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("ember-editor: {script}: {e}");
+            return 2;
+        }
+    };
+    let mut out = |line: &str| println!("{line}");
+    let result = ember_script::editor::run(script, &source, &mut ws, &mut out);
+    let mut code = 0;
+    if let Err(e) = result {
+        eprintln!("{e}");
+        code = 1;
+    }
+    if let Some(scene) = ws.unsaved() {
+        eprintln!("{scene}: changes not saved (the script did not call editor.save())");
+        code = 1;
+    }
+    code
+}
+
+/// One class's properties: name, kind, default as Luau writes it, and
+/// the names an enum property takes.
+type Property = (&'static str, &'static str, String, Vec<&'static str>);
+
+fn properties(classes: &ClassDB, class: &str) -> Vec<Property> {
+    let Some(node) = classes.instantiate_node(class) else {
+        return Vec::new();
+    };
+    node.property_list()
+        .iter()
+        .map(|&p| {
+            let (kind, default) = match node.get_property(p) {
+                Some(v) => (reference::kind(&v), reference::literal(&v)),
+                None => ("—", String::new()),
+            };
+            let options = match node.property_hint(p) {
+                ember_scene::PropertyHint::Enum(o) => o.to_vec(),
+                ember_scene::PropertyHint::None => Vec::new(),
+            };
+            (p, kind, default, options)
+        })
+        .collect()
+}
+
+fn node_classes(classes: &ClassDB) -> Vec<&'static str> {
+    let mut names: Vec<&'static str> = classes
+        .names()
+        .into_iter()
+        .filter(|n| classes.instantiate_node(n).is_some())
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+fn group(classes: &ClassDB, class: &str) -> &'static str {
+    classes.node_group(class).map_or("Game", |g| g.label())
+}
+
+/// `ember-editor classes`: one block per class.
+pub fn classes_text(classes: &ClassDB) -> String {
+    let mut out = String::new();
+    for class in node_classes(classes) {
+        let _ = writeln!(out, "{class} ({})", group(classes, class));
+        for (p, kind, default, options) in properties(classes, class) {
+            let _ = write!(out, "  {p}: {kind} = {default}");
+            if !options.is_empty() {
+                let _ = write!(out, "  [{}]", options.join(", "));
+            }
+            out.push('\n');
+        }
+        for (signal, of, gets) in reference::SIGNALS {
+            if *of == class {
+                let _ = writeln!(out, "  signal {signal} → {gets}");
+            }
+        }
+        for e in reference::ENTRIES {
+            if e.scope == Scope::Class(class) {
+                let _ = writeln!(out, "  method {}", e.signature);
+            }
+        }
+    }
+    out
+}
+
+/// `ember-editor classes --json`.
+pub fn classes_json(classes: &ClassDB) -> String {
+    let mut out = String::from("{\n  \"classes\": [");
+    for (i, class) in node_classes(classes).into_iter().enumerate() {
+        out += if i == 0 { "\n" } else { ",\n" };
+        let _ = write!(
+            out,
+            "    {{\n      \"name\": {},\n      \"group\": {},\n      \"properties\": [",
+            json(class),
+            json(group(classes, class))
+        );
+        for (j, (p, kind, default, options)) in properties(classes, class).into_iter().enumerate() {
+            out += if j == 0 { "\n" } else { ",\n" };
+            let _ = write!(
+                out,
+                "        {{ \"name\": {}, \"kind\": {}, \"default\": {}",
+                json(p),
+                json(kind),
+                json(&default)
+            );
+            if !options.is_empty() {
+                let list: Vec<String> = options.iter().map(|o| json(o)).collect();
+                let _ = write!(out, ", \"options\": [{}]", list.join(", "));
+            }
+            out += " }";
+        }
+        out += "\n      ],\n      \"signals\": [";
+        let signals: Vec<String> = reference::SIGNALS
+            .iter()
+            .filter(|(_, of, _)| *of == class)
+            .map(|(s, _, gets)| {
+                format!(
+                    "{{ \"name\": {}, \"handler_gets\": {} }}",
+                    json(s),
+                    json(gets)
+                )
+            })
+            .collect();
+        out += &signals.join(", ");
+        out += "],\n      \"methods\": [";
+        let methods: Vec<String> = reference::ENTRIES
+            .iter()
+            .filter(|e| e.scope == Scope::Class(class))
+            .map(|e| {
+                format!(
+                    "{{ \"signature\": {}, \"doc\": {} }}",
+                    json(e.signature),
+                    json(e.doc)
+                )
+            })
+            .collect();
+        out += &methods.join(", ");
+        out += "]\n    }";
+    }
+    out += "\n  ]\n}\n";
+    out
+}
+
+/// `s` as a JSON string.
+pub fn json(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out += "\\\"",
+            '\\' => out += "\\\\",
+            '\n' => out += "\\n",
+            '\r' => out += "\\r",
+            '\t' => out += "\\t",
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
