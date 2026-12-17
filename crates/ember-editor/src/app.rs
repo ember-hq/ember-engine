@@ -218,6 +218,9 @@ pub enum EditorCommand {
     ConsoleRun(String),
     /// The Profiler tab of the bottom strip (D3): shows or hides it.
     ToggleProfiler,
+    /// The Pick button over the game view (ADR-106): while playing, a
+    /// click in the game picks the node under it.
+    TogglePick,
     /// Run > Editor Bridge (MCP), or the menu bar's chip: turn the
     /// bridge on or off (D6).
     ToggleBridge,
@@ -3483,6 +3486,7 @@ impl EditorApp {
                 | EditorCommand::ClearConsole
                 | EditorCommand::ConsoleRun(_) => self.console_command(command, ctx),
                 EditorCommand::ToggleBridge => self.toggle_bridge(),
+                EditorCommand::TogglePick => self.set_picking(!self.picking()),
                 EditorCommand::ToggleProfiler => {
                     self.show_profiler = !self.profiler_shown();
                     if self.show_profiler {
@@ -3655,6 +3659,7 @@ impl EditorApp {
             sprites_open: self.sprites.is_some(),
             tile_view: self.tile_view,
             tiles_open: self.tiles.is_some(),
+            picking: self.picking(),
         }
     }
 
@@ -4596,12 +4601,16 @@ impl Node for EditorApp {
             if toggle || escape || close {
                 self.stop("Stopped");
             } else {
-                // Keys typed into the console are not the game's.
-                let input = if consoling {
+                // Keys typed into the console are not the game's, nor a
+                // click that picks a node (ADR-106).
+                let mut input = if consoling {
                     without_keys(&input)
                 } else {
                     input.clone()
                 };
+                if self.pick_frame(&input, ctx.render()) {
+                    input = without_buttons(&input);
+                }
                 self.play_frame(dt, &input, ctx.render());
                 self.live_frame(dt, ctx);
                 // The game's copies and saves go through; going
@@ -4895,6 +4904,9 @@ impl Node for EditorApp {
     fn draw(&self, ctx: &mut DrawContext) {
         if let Some(play) = &self.play {
             preview::draw_play(ctx, play, self.viewport, self.sharp_pixels, &self.layout);
+            if let Some(id) = self.live_selected() {
+                preview::draw_live_selection(ctx, play.tree(), id, self.viewport, &self.layout);
+            }
             self.serve_picture(ctx);
             return;
         }
@@ -4948,6 +4960,7 @@ fn is_strip_command(c: &EditorCommand) -> bool {
             | C::ClearConsole
             | C::ConsoleRun(_)
             | C::ToggleProfiler
+            | C::TogglePick
             | C::ToggleBridge
     )
 }
@@ -4965,6 +4978,23 @@ fn without_keys(input: &Input) -> Input {
     input.gamepad_pressed.clear();
     input.gamepad_down.clear();
     input.gamepad_released.clear();
+    input
+}
+
+/// `input` with no mouse buttons or touches: what the game gets while
+/// the editor picks with the mouse (ADR-106). The pointer still moves.
+fn without_buttons(input: &Input) -> Input {
+    let mut input = input.clone();
+    input.mouse_left_pressed = false;
+    input.mouse_left_down = false;
+    input.mouse_left_released = false;
+    input.mouse_right_pressed = false;
+    input.mouse_right_down = false;
+    input.mouse_right_released = false;
+    input.mouse_middle_pressed = false;
+    input.mouse_middle_down = false;
+    input.mouse_middle_released = false;
+    input.touch_points.clear();
     input
 }
 

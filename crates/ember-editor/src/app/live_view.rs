@@ -101,6 +101,9 @@ pub struct LiveView {
     blur: bool,
     /// The scene's node for the one shown, to select after Stop.
     selected_doc: Option<NodeId>,
+    /// Pick mode (ADR-106): a click in the game view picks the node
+    /// under it instead of reaching the game.
+    picking: bool,
 }
 
 /// What the Keep row says.
@@ -644,6 +647,84 @@ impl ember_scene::Node for LiveInspector {
 // --- The editor's side ------------------------------------------------
 
 impl EditorApp {
+    /// Pick mode is on (ADR-106): clicks in the game view pick a node.
+    pub fn picking(&self) -> bool {
+        self.live.picking && self.play.is_some()
+    }
+
+    /// Turn pick mode on or off (the Pick button over the game view).
+    pub fn set_picking(&mut self, on: bool) {
+        self.live.picking = on && self.play.is_some();
+        self.status = if self.live.picking {
+            "Pick: click a node in the game to inspect it. Pick again to play with the mouse".into()
+        } else if self.play.is_some() {
+            "The mouse is the game's again (Cmd or Ctrl+click still picks)".into()
+        } else {
+            self.status.clone()
+        };
+    }
+
+    /// `screen` (a window point) is on the game, not on a strip over it.
+    pub fn over_game(&self, screen: Vec2) -> bool {
+        let strips = [
+            (self.show_output, super::output_rect(&self.layout)),
+            (
+                self.shell_shown(),
+                super::shell_view::shell_rect(&self.layout),
+            ),
+            (self.console_shown(), super::console_rect(&self.layout)),
+            (self.profiler_shown(), super::profiler_rect(&self.layout)),
+        ];
+        self.layout.preview().contains(screen)
+            && !strips.iter().any(|(on, r)| *on && r.contains(screen))
+    }
+
+    /// Pick the running node under `screen` (a window point) and show
+    /// it in the Game tree and the live inspector, as a click in pick
+    /// mode does. `fonts` measures text a node draws.
+    pub fn pick_live_at(
+        &mut self,
+        screen: Vec2,
+        fonts: &dyn ember_servers::RenderingServer,
+    ) -> Option<NodeId> {
+        let play = self.play.as_ref()?;
+        if !self.over_game(screen) {
+            return None;
+        }
+        let found =
+            super::preview::pick_live(play.tree(), self.viewport, &self.layout, screen, fonts);
+        match found {
+            Some(id) => self.ask_live(LiveAsk::Select(id)),
+            None => self.status = "Nothing to pick there".into(),
+        }
+        found
+    }
+
+    /// Each Play frame, before the game's: a left click on the game in
+    /// pick mode, or with Cmd or Ctrl held (the editor's modifier), picks.
+    /// `true` when the mouse is the editor's this frame (the game gets no
+    /// buttons).
+    pub(super) fn pick_frame(
+        &mut self,
+        input: &ember_input::Input,
+        fonts: &dyn ember_servers::RenderingServer,
+    ) -> bool {
+        use ember_input::Key;
+        let held = [
+            Key::LeftControl,
+            Key::RightControl,
+            Key::LeftSuper,
+            Key::RightSuper,
+        ]
+        .iter()
+        .any(|&k| input.is_key_down(k));
+        let mine = self.picking() || (held && self.over_game(input.mouse_pos));
+        if mine && input.mouse_left_pressed {
+            self.pick_live_at(input.mouse_pos, fonts);
+        }
+        mine
+    }
+
     /// Play runs the editor's copy of the open scene (F6, or F5 on the
     /// main scene), not another file.
     fn plays_open_scene(&self) -> bool {
@@ -854,6 +935,7 @@ impl EditorApp {
             self.live.state = Live::default();
             self.live.session = session;
             self.live.selected_doc = None;
+            self.live.picking = false;
             self.live.shape.clear();
             self.live.dirty = true;
         }

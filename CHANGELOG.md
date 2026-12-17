@@ -161,6 +161,14 @@ has changed. The decisions are ADR-088 to ADR-103.
   made, nodes inside an instance and nodes of another scene can be
   changed but not kept, and the inspector says why. What is not kept is
   gone on Stop, and Output says how many.
+- **Pick a running node in the game view** (ADR-106). The node the live
+  inspector shows is outlined in the game, as the selection is in the
+  scene view, also under the game's camera and in the HUD. **Pick**, over
+  the game view while playing, turns pick mode on: a click in the game
+  picks the node under it, and the game gets no click. Cmd+click (Ctrl+click
+  on Windows and Linux) picks once without it. A plain click still reaches
+  the game. A tile map, or a HUD box that draws nothing, is picked only
+  when nothing else is under the pointer.
 - **A shell in the editor** (ADR-096). Run > Shell opens your own shell
   (`$SHELL`, PowerShell on Windows) in a tab beside Output, in the game's
   folder: colours, 5000 lines to scroll back, full-screen programs such as
@@ -234,6 +242,8 @@ has changed. The decisions are ADR-088 to ADR-103.
   script. `LuaHost` takes it as the export's kind.
 - `EditorApp::live_rows`, `live_node`, `set_live`, `keep` and
   `ember_editor::live`: the live inspector as data (ADR-102).
+- `EditorApp::pick_live_at`, `set_picking` and `preview::pick_live`,
+  `live_box`: pick and outline a running node (ADR-106).
 - **`ember_core::perf`**: a clock that works on the web too (`Instant`
   natively, the page's clock on the web).
 - **`ember_core::log`**: the lines a game prints, warns about or fails

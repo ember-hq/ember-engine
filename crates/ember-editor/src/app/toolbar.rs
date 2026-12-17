@@ -42,6 +42,9 @@ pub struct Toolbar {
     pub sprite_tab: NodeId,
     /// Shown while a tile set is open (F2).
     pub tile_tab: NodeId,
+    /// While playing, picks a running node with a click in the game
+    /// (ADR-106).
+    pub pick: NodeId,
     /// Canvas size and zoom, at the right of the tabs.
     pub view_info: NodeId,
     /// The status bar, its message (left) and summary (right).
@@ -133,6 +136,18 @@ impl Toolbar {
             }
         }
         style::spacer(tree, row);
+        let pick = add(
+            tree,
+            row,
+            Button::new("Pick")
+                .flat()
+                .with_align(Alignment::Center)
+                .with_hint("Click a node in the game to inspect it. Cmd or Ctrl+click picks too")
+                .with_min_size(Vec2::new(56.0, 0.0)),
+        );
+        if let Some(b) = node_mut::<Button>(tree, pick) {
+            b.base_mut().visible = false;
+        }
         let view_info = add(
             tree,
             row,
@@ -179,6 +194,7 @@ impl Toolbar {
             script_tab,
             sprite_tab,
             tile_tab,
+            pick,
             view_info,
             status_bar,
             status,
@@ -271,6 +287,7 @@ impl Toolbar {
             (self.script_tab, C::ViewScript),
             (self.sprite_tab, C::ViewSprites),
             (self.tile_tab, C::ViewTiles),
+            (self.pick, C::TogglePick),
             (self.save_quit, C::SaveAndQuit),
             (self.discard_quit, C::QuitWithoutSaving),
             (self.cancel_quit, C::CancelQuit),
@@ -355,6 +372,10 @@ impl Toolbar {
         if let Some(b) = node_mut::<Button>(tree, self.tile_tab) {
             b.base_mut().visible = text.tiles_open;
         }
+        if let Some(b) = node_mut::<Button>(tree, self.pick) {
+            b.base_mut().visible = playing && !script;
+            b.set_selected(text.picking);
+        }
         if let Some(p) = node_mut::<Panel>(tree, self.status_bar) {
             p.background = Some(if playing {
                 style::STATUS_PLAY_BG
@@ -412,6 +433,8 @@ pub struct ChromeText {
     /// The Tiles tab is in front, and a tile set is open (F2).
     pub tile_view: bool,
     pub tiles_open: bool,
+    /// Pick mode is on while playing (ADR-106).
+    pub picking: bool,
 }
 
 impl ember_scene::Node for Toolbar {

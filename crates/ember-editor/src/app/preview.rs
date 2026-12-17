@@ -6,8 +6,10 @@ use super::EditorLayout;
 use crate::{Document, PlaySession};
 use ember_core::Color;
 use ember_core::math::Rect;
-use ember_scene::{CollisionShape2D, CollisionShapeKind, DrawContext, NodeId, Sprite};
-use ember_servers::{Camera2d, Picture};
+use ember_scene::{
+    CollisionShape2D, CollisionShapeKind, DrawContext, NodeId, NodeTree, Sprite, TileMap,
+};
+use ember_servers::{BoundsRecorder, Camera2d, Picture, RenderingServer};
 use glam::{Affine2, Vec2};
 
 /// Scene origin inside the preview.
@@ -229,8 +231,7 @@ pub fn draw(
     }
     if let Some((to_scene, rect)) = selected.and_then(|id| node_box(doc, id)) {
         // Drawn in the rect's own space, so it turns and scales with it.
-        let gold = Color::new(1.0, 0.8, 0.2, 1.0);
-        outline_box(ctx, view, to_scene, rect, 3.0, 1.5, gold);
+        outline_box(ctx, view, to_scene, rect, 3.0, 1.5, SELECTION);
     }
     let r = ctx.render();
     r.set_camera(camera);
@@ -341,6 +342,170 @@ fn draw_in_canvas(
     let mut rendering = ember_servers::Canvas::new(ctx.render(), canvas);
     let mut inner = DrawContext::new(&mut rendering);
     draw(&mut inner);
+}
+
+/// The outline of the selected node, in the edit view and the game.
+pub const SELECTION: Color = Color::new(1.0, 0.8, 0.2, 1.0);
+
+/// The area a **running** node covers (ADR-106), and the transform from
+/// that rect's space to the game's space (the world, or the screen for a
+/// node in a canvas layer or the UI; see [`live_camera`]). The same
+/// steps as [`node_box`] in the edit view: the node's own bounds, else
+/// what it draws (measured now on a [`BoundsRecorder`], text by
+/// `fonts`), else its `position` and `size`, else a small marker.
+pub fn live_box(
+    tree: &NodeTree,
+    id: NodeId,
+    fonts: &dyn RenderingServer,
+) -> Option<(Affine2, Rect)> {
+    let node = tree.get(id)?;
+    if let Some(bounds) = node.local_bounds() {
+        return Some((tree.global_transform(id), bounds));
+    }
+    let size = node.get_property("size").and_then(|v| v.as_vec2());
+    if size.is_none()
+        && let Some(bounds) = drawn_by(tree, id, fonts)
+    {
+        return Some((tree.global_transform(id), bounds));
+    }
+    let pos = node.get_property("position")?.as_vec2()?;
+    let rect = match size {
+        Some(size) => Rect::new(pos.x, pos.y, size.x, size.y),
+        None => Rect::new(pos.x - MARKER / 2.0, pos.y - MARKER / 2.0, MARKER, MARKER),
+    };
+    Some((tree.parent_transform(id), rect))
+}
+
+/// What running node `id` draws itself, in its own space; `None` if
+/// nothing.
+fn drawn_by(tree: &NodeTree, id: NodeId, fonts: &dyn RenderingServer) -> Option<Rect> {
+    let mut recorder = BoundsRecorder::new(fonts);
+    tree.get(id)?.draw(&mut DrawContext::new(&mut recorder));
+    recorder.bounds()
+}
+
+/// The node or one above it starts screen space: a canvas layer, or UI
+/// (a `UiRoot` and its controls draw on the screen, not the world).
+fn in_screen_space(tree: &NodeTree, id: NodeId) -> bool {
+    std::iter::successors(Some(id), |&n| tree.parent(n))
+        .filter_map(|n| tree.get(n))
+        .any(|n| n.is_ui() || n.canvas_layer().is_some())
+}
+
+/// The canvas layer `id` draws on (the world is 0).
+fn layer_of(tree: &NodeTree, id: NodeId) -> i32 {
+    std::iter::successors(Some(id), |&n| tree.parent(n))
+        .filter_map(|n| tree.get(n)?.canvas_layer())
+        .next()
+        .unwrap_or(0)
+}
+
+/// The camera from the space of [`live_box`] to the window, as the game
+/// was drawn in the preview: the preview's camera, after the game's own
+/// world view (a current `Camera2D`) for a node in the world.
+pub fn live_camera(
+    tree: &NodeTree,
+    id: NodeId,
+    viewport: Option<Vec2>,
+    layout: &EditorLayout,
+) -> Camera2d {
+    let preview = preview_camera(viewport, layout);
+    if in_screen_space(tree, id) {
+        return preview;
+    }
+    match tree.view() {
+        Some(view) => {
+            let canvas = super::game_canvas(viewport, layout);
+            view.camera(Vec2::new(canvas.w, canvas.h)).then(preview)
+        }
+        None => preview,
+    }
+}
+
+/// The running node under the window point `screen` (ADR-106): the
+/// topmost visible one whose box holds it, by canvas layer, then `z`,
+/// then the later in draw order. A `TileMap`, and a node that draws
+/// nothing itself (a layout box of the HUD, a bare `Node2D`), is picked
+/// only when nothing else is under the point, so a click on the player
+/// in front of the ground or under a full-screen HUD picks the player.
+pub fn pick_live(
+    tree: &NodeTree,
+    viewport: Option<Vec2>,
+    layout: &EditorLayout,
+    screen: Vec2,
+    fonts: &dyn RenderingServer,
+) -> Option<NodeId> {
+    if !layout.preview().contains(screen) {
+        return None;
+    }
+    let tops = tree.root().into_iter().chain(
+        tree.persistent_nodes()
+            .iter()
+            .copied()
+            .filter(|&p| tree.parent(p).is_none()),
+    );
+    let mut best: Option<((bool, i32, f32), NodeId)> = None;
+    for top in tops {
+        for id in std::iter::once(top).chain(tree.descendants(top)) {
+            let hidden = std::iter::successors(Some(id), |&n| tree.parent(n))
+                .any(|n| tree.get(n).is_some_and(|n| !n.visible()));
+            if hidden {
+                continue;
+            }
+            let Some((to_space, rect)) = live_box(tree, id, fonts) else {
+                continue;
+            };
+            let at = live_camera(tree, id, viewport, layout).screen_to_world(screen);
+            if !rect.contains(to_space.inverse().transform_point2(at)) {
+                continue;
+            }
+            // A control's bounds are its laid-out rect, drawn or not.
+            let draws = tree.get(id).is_some_and(|n| {
+                (!n.is_ui() && (n.local_bounds().is_some() || n.get_property("size").is_some()))
+                    || drawn_by(tree, id, fonts).is_some()
+            });
+            let solid = draws && tree.get_as::<TileMap>(id).is_none();
+            let rank = (solid, layer_of(tree, id), tree.global_z(id));
+            let wins = best.is_none_or(|(b, _)| {
+                (rank.0, rank.1)
+                    .cmp(&(b.0, b.1))
+                    .then(rank.2.total_cmp(&b.2))
+                    .is_ge()
+            });
+            if wins {
+                best = Some((rank, id));
+            }
+        }
+    }
+    best.map(|(_, id)| id)
+}
+
+/// Outline running node `id` in the game view, as the edit view
+/// outlines the selection: a band of fixed width on screen at any zoom.
+pub fn draw_live_selection(
+    ctx: &mut DrawContext,
+    tree: &NodeTree,
+    id: NodeId,
+    viewport: Option<Vec2>,
+    layout: &EditorLayout,
+) {
+    let Some((to_space, rect)) = live_box(tree, id, ctx.render()) else {
+        return;
+    };
+    let hidden = std::iter::successors(Some(id), |&n| tree.parent(n))
+        .any(|n| tree.get(n).is_some_and(|n| !n.visible()));
+    if hidden {
+        return;
+    }
+    let r = ctx.render();
+    r.push_clip_rect(layout.preview());
+    let camera = r.camera();
+    let view = live_camera(tree, id, viewport, layout);
+    r.set_camera(view);
+    outline_box(ctx, view, to_space, rect, 3.0, 1.5, SELECTION);
+    let r = ctx.render();
+    r.set_camera(camera);
+    r.pop_clip_rect();
 }
 
 /// The frame around the preview while playing.
