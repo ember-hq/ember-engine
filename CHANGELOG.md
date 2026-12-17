@@ -226,6 +226,13 @@ has changed. The decisions are ADR-088 to ADR-103.
 
 #### For Rust code
 
+- **`ctx.wire` and `ctx.relay`** (ADR-107): a root wires its children to
+  each other in `ready`. `ctx.wire(Paddle::obey)` calls `obey` on the
+  root's `Paddle` child with every `Orders` emitted in the tree;
+  `ctx.relay(Hud::point_scored)` does the same and emits the method's
+  answer, when it gives one. Both return the child, or `None` with a
+  warning when there is no child of that type. Pong and Breakout had
+  their own copies of these.
 - `ctx.set_fullscreen`, `ctx.copy_text`, `ctx.save_file`, `ctx.pick_file`,
   and `Input::fullscreen`, `Input::pasted`, `Input::files`,
   `Input::exported` (ADR-093).
