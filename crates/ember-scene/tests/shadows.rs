@@ -6,8 +6,8 @@ use std::sync::Arc;
 use ember_core::math::Rect;
 use ember_core::{Color, Variant};
 use ember_scene::{
-    CollisionShape2D, Darkness2D, DrawContext, Light2D, Node, Node2D, NodeName, NodeTree, Shape2D,
-    Tile, TileMap, TileSet,
+    CollisionShape2D, Darkness2D, DrawContext, Light2D, Node, Node2D, NodeName, NodeTree,
+    Occluder2D, Shape2D, Tile, TileMap, TileSet,
 };
 use ember_servers::{MockRenderer, Outlines, RecordedCall, RenderFeature, RenderingServer};
 use glam::Vec2;
@@ -301,4 +301,78 @@ fn a_tile_that_lets_light_through_casts_nothing_but_still_collides() {
         shaded(&pieces, Vec2::new(2.0, -1.0)),
         "not through the wall"
     );
+}
+
+#[test]
+fn an_occluder_casts_its_polygon_where_its_transform_puts_it() {
+    // A wedge, turned a quarter and doubled, right of the lamp.
+    let mut wedge = Occluder2D::new(vec![
+        Vec2::new(0.0, 0.0),
+        Vec2::new(10.0, 0.0),
+        Vec2::new(0.0, 5.0),
+    ])
+    .at(Vec2::new(40.0, 30.0));
+    wedge.transform.rotation = std::f32::consts::FRAC_PI_2;
+    wedge.transform.scale = Vec2::splat(2.0);
+    let mut tree = room();
+    add(&mut tree, wedge);
+    add(&mut tree, lamp(Vec2::new(10.0, 30.0), 60.0));
+    let (_, shadows) = lit(&tree, true);
+    let outlines: Vec<Vec<Vec2>> = shadows[0].iter().map(<[Vec2]>::to_vec).collect();
+    assert_eq!(outlines.len(), 1, "{outlines:?}");
+    let near = |a: Vec2, b: Vec2| a.distance(b) < 1e-3;
+    // (10, 0) turned a quarter and doubled is (0, 20); (0, 5) is (-10, 0).
+    for corner in [
+        Vec2::new(40.0, 30.0),
+        Vec2::new(40.0, 50.0),
+        Vec2::new(30.0, 30.0),
+    ] {
+        assert!(
+            outlines[0].iter().any(|p| near(*p, corner)),
+            "{corner} in {outlines:?}"
+        );
+    }
+    let pieces = shadows[0].shadows(Vec2::new(10.0, 30.0), 60.0);
+    assert!(shaded(&pieces, Vec2::new(60.0, 36.0)), "behind it");
+    assert!(!shaded(&pieces, Vec2::new(20.0, 36.0)), "before it");
+}
+
+#[test]
+fn an_occluder_hidden_or_with_too_few_points_casts_nothing() {
+    let square = Occluder2D::default();
+    assert_eq!(square.points.len(), 4, "a new one is a square");
+    assert!(square.casts_shadow());
+    assert_eq!(
+        square.local_bounds(),
+        Some(Rect::new(-16.0, -16.0, 32.0, 32.0))
+    );
+    let mut line = Occluder2D::new(vec![Vec2::ZERO, Vec2::X * 10.0]);
+    assert!(!line.casts_shadow(), "two points are not an outline");
+    assert!(line.set_property(
+        "points",
+        &Variant::Array(vec![
+            Variant::Vec2(Vec2::ZERO),
+            Variant::Vec2(Vec2::new(10.0, 0.0)),
+            Variant::Vec2(Vec2::new(5.0, 5.0)),
+        ])
+    ));
+    assert!(line.casts_shadow());
+    // In a line: no area, nothing cast.
+    let mut flat = Occluder2D::new(vec![Vec2::ZERO, Vec2::X, Vec2::X * 2.0]);
+    let mut out = Outlines::new();
+    flat.occluders(glam::Affine2::IDENTITY, &light_at(Vec2::ZERO), &mut out);
+    assert!(out.is_empty());
+    // Hidden, it lets the light through.
+    flat.points = Occluder2D::default().points;
+    let mut tree = room();
+    let mut hidden = flat.at(Vec2::new(40.0, 30.0));
+    assert!(hidden.set_property("visible", &Variant::Bool(false)));
+    add(&mut tree, hidden);
+    add(&mut tree, lamp(Vec2::new(10.0, 30.0), 60.0));
+    assert!(lit(&tree, true).1[0].is_empty());
+    // Out of reach, too.
+    let mut tree = room();
+    add(&mut tree, Occluder2D::default().at(Vec2::new(300.0, 30.0)));
+    add(&mut tree, lamp(Vec2::new(10.0, 30.0), 60.0));
+    assert!(lit(&tree, true).1[0].is_empty());
 }

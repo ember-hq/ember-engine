@@ -1,5 +1,5 @@
-//! `Darkness2D` and `Light2D`: rooms in the dark, and shadows (v0.4 L3,
-//! ADR-090, ADR-101).
+//! `Darkness2D`, `Light2D` and `Occluder2D`: rooms in the dark, and
+//! shadows (v0.4 L3, ADR-090, ADR-101, ADR-105).
 
 use crate::{DrawContext, Node};
 use ember_core::Color;
@@ -72,8 +72,8 @@ impl Node for Darkness2D {
 /// not matter: a light shines on everything the darkness covers.
 ///
 /// With `shadows` on, what casts a shadow stops it (ADR-101): a
-/// `TileMap`'s colliding tiles, and a `Shape2D` or `CollisionShape2D`
-/// with `casts_shadow`. Each costs a little, so it is off until asked
+/// `TileMap`'s colliding tiles, a `Shape2D` or `CollisionShape2D`
+/// with `casts_shadow`, and an [`Occluder2D`] (ADR-105). Each costs a little, so it is off until asked
 /// for; `tree.set_shadows(false)` turns every one off at once.
 #[derive(Node, Debug, Clone)]
 #[class_name = "Light2D"]
@@ -161,6 +161,96 @@ impl Node for Light2D {
 
     fn light(&self, space: Affine2) -> Option<Light> {
         Some(self.shine(space))
+    }
+
+    fn draw(&self, _ctx: &mut DrawContext) {}
+}
+
+/// A shape that only stops light (v0.4 L3b, ADR-105): a closed polygon
+/// of `points` in the node's own space, moved, turned and scaled by its
+/// `transform`. The game does not draw it; the editor shows its outline
+/// and lets its points be dragged. For a shadow no sprite or shape gives:
+/// a roof's edge, a slanted beam, a rock drawn on the background.
+///
+/// The points may go round either way and need not make a convex shape,
+/// but the outline must not cross itself. Fewer than three points, or
+/// points in a line, cast nothing. Like a wall, it is lit on the faces
+/// that look at a light and dark behind; a light inside it casts nothing
+/// from it. Hide it (`visible`) to let the light through.
+#[derive(Node, Debug, Clone)]
+#[class_name = "Occluder2D"]
+pub struct Occluder2D {
+    name: String,
+    #[transform]
+    pub transform: Transform2D,
+    #[export]
+    pub points: Vec<Vec2>,
+    #[export]
+    pub visible: bool,
+}
+
+impl Default for Occluder2D {
+    /// A 32-unit square round its origin, so a new one shows and casts.
+    fn default() -> Self {
+        Self {
+            name: "Occluder2D".into(),
+            transform: Transform2D::IDENTITY,
+            points: vec![
+                Vec2::new(-16.0, -16.0),
+                Vec2::new(16.0, -16.0),
+                Vec2::new(16.0, 16.0),
+                Vec2::new(-16.0, 16.0),
+            ],
+            visible: true,
+        }
+    }
+}
+
+impl Occluder2D {
+    pub fn new(points: Vec<Vec2>) -> Self {
+        Self {
+            points,
+            ..Self::default()
+        }
+    }
+
+    pub fn named(mut self, name: &str) -> Self {
+        self.name = name.into();
+        self
+    }
+
+    pub fn at(mut self, position: Vec2) -> Self {
+        self.transform.position = position;
+        self
+    }
+}
+
+impl Node for Occluder2D {
+    fn visible(&self) -> bool {
+        self.visible
+    }
+
+    fn casts_shadow(&self) -> bool {
+        self.points.len() >= 3
+    }
+
+    fn occluders(&self, space: Affine2, light: &Light, out: &mut Outlines) {
+        let corners: Vec<Vec2> = self
+            .points
+            .iter()
+            .map(|p| space.transform_point2(*p))
+            .collect();
+        push_within(&corners, light.bounds(), out);
+    }
+
+    /// The points' box, for picking and the selection's outline.
+    fn local_bounds(&self) -> Option<Rect> {
+        let first = *self.points.first()?;
+        let (lo, hi) = self
+            .points
+            .iter()
+            .fold((first, first), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+        Some(Rect::new(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y))
     }
 
     fn draw(&self, _ctx: &mut DrawContext) {}

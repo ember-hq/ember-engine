@@ -411,6 +411,48 @@ fn check_finds_each_kind_of_problem() {
 }
 
 #[test]
+fn a_script_places_an_occluder_and_check_reads_it() {
+    // v0.4 L3b (ADR-105): the editor table knows Occluder2D through the
+    // ClassDB, its points as a list of vectors.
+    let dir = game();
+    let mut ws = workspace(&dir);
+    let out = script(
+        &mut ws,
+        r#"
+        editor.new("scenes/cave.escene")
+        local rock = editor.add("Occluder2D", { name = "Rock", position = vec2(50, 60),
+          points = { vec2(0, 0), vec2(20, 0), vec2(10, 15) } })
+        editor.add("Light2D", { name = "Torch", shadows = true })
+        local p = editor.get(rock, "points")
+        print(#p, p[3].x, p[3].y)
+        editor.save()
+        "#,
+    )
+    .unwrap();
+    assert_eq!(out, ["3\t10\t15"]);
+    let text = std::fs::read_to_string(dir.join("scenes/cave.escene")).unwrap();
+    assert!(text.contains("class: \"Occluder2D\""), "{text}");
+    let flat: String = text.split_whitespace().collect();
+    assert!(
+        flat.contains("\"points\":Array([Vec2(0.0,0.0),Vec2(20.0,0.0),Vec2(10.0,15.0),])"),
+        "{text}"
+    );
+    // A typo in its property is found, with the right name.
+    write(
+        &dir,
+        "scenes/cave.escene",
+        &text.replace("\"points\":", "\"point\":"),
+    );
+    let report = check(&dir, ClassDB::new()).unwrap();
+    let found: Vec<String> = report.problems.iter().map(ToString::to_string).collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].contains("Occluder2D has no property `point` (did you mean `points`?)"),
+        "{found:?}"
+    );
+}
+
+#[test]
 fn check_knows_the_fields_of_a_tile_set() {
     let dir = game();
     // A tile that lets light through, written right (v0.4 L3b, ADR-105).

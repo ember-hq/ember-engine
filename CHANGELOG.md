@@ -32,6 +32,12 @@ has changed. The decisions are ADR-088 to ADR-105.
   work in the browser (WebGL 1). Measured: 64 lights with shadows over a
   map of 920 cells cost about 2.2 ms of CPU a frame, natively and in the
   browser.
+- **`Occluder2D`** (ADR-105). A node that only stops light: a closed
+  polygon of `points` in its own space, moved, turned and scaled like any
+  2D node, for a shadow no sprite or shape gives (a roof's edge, a rock
+  painted on the background). The game does not draw it. The editor lists
+  it in Add Node, shows its outline faintly in the scene view and lets its
+  points be dragged, as a `Path2D`'s. The polygon need not be convex.
 - **Tiles that let light through** (ADR-105). A tile in a tile set has
   `casts_shadow` (on by default): turn it off for a tile that stops bodies
   but not light, such as a low fence or glass. The editor's Tiles tab has

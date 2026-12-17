@@ -509,6 +509,16 @@ What `h.name` reads and writes on each built-in class, with its kind and default
 | `visible` | bool | `true` |
 | `z` | number | `0` |
 
+### Occluder2D
+
+| Property | Kind | Default |
+|---|---|---|
+| `position` | vector | `vec2(0, 0)` |
+| `rotation` | number | `0` |
+| `scale` | vector | `vec2(1, 1)` |
+| `points` | array | `Array([Vec2(-16.0,-16.0),Vec2(16.0,-16.0),Vec2(16.0,16.0),Vec2(-16.0,16.0)])` |
+| `visible` | bool | `true` |
+
 ### Panel
 
 | Property | Kind | Default |

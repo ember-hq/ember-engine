@@ -143,11 +143,11 @@ impl Light {
     }
 }
 
-/// Convex outlines in world space: what casts a light's shadows, given
-/// with each light to
-/// [`draw_lights`](crate::RenderingServer::draw_lights), and the shadows
-/// themselves ([`Outlines::shadows`], ADR-101). Kept in one list, so a
-/// map of a thousand tiles is two vectors, not a thousand.
+/// Outlines in world space: what casts a light's shadows, given with
+/// each light to [`draw_lights`](crate::RenderingServer::draw_lights),
+/// and the shadows themselves ([`Outlines::shadows`], ADR-101), which
+/// are always convex. Kept in one list, so a map of a thousand tiles is
+/// two vectors, not a thousand.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Outlines {
     points: Vec<Vec2>,
@@ -160,7 +160,8 @@ impl Outlines {
         Self::default()
     }
 
-    /// Add a convex outline, its corners in order either way round.
+    /// Add a closed outline, its corners in order either way round:
+    /// convex or not (an `Occluder2D`, ADR-105), but not crossing itself.
     /// Fewer than three corners, or no area, adds nothing.
     pub fn push(&mut self, corners: impl IntoIterator<Item = Vec2>) {
         let start = self.points.len();
@@ -217,7 +218,9 @@ impl Outlines {
     /// reaches `radius`: one convex piece behind each edge that faces
     /// away from it, out past `radius`. An outline is lit on the side
     /// that faces the light, as a wall is, and dark behind; one with the
-    /// light inside it casts nothing (a lamp set in a wall).
+    /// light inside it casts nothing (a lamp set in a wall). An outline
+    /// that is not convex casts right too: whatever is behind it is
+    /// behind the last face a ray from the light leaves it through.
     pub fn shadows(&self, center: Vec2, radius: f32) -> Outlines {
         let mut out = Outlines::new();
         if radius <= 0.0 {
@@ -228,11 +231,7 @@ impl Outlines {
             // An edge alone is not closed: it has one side.
             let count = if n == 2 { 1 } else { n };
             let edges = (0..count).map(|i| (outline[i], outline[(i + 1) % n]));
-            if n > 2
-                && edges
-                    .clone()
-                    .all(|(a, b)| (b - a).perp_dot(center - a) > 0.0)
-            {
+            if n > 2 && inside(outline, center) {
                 continue;
             }
             for (a, b) in edges {
@@ -244,6 +243,21 @@ impl Outlines {
         }
         out
     }
+}
+
+/// True if `p` is inside the closed outline, convex or not: a ray
+/// from it crosses the outline an odd number of times.
+fn inside(outline: &[Vec2], p: Vec2) -> bool {
+    let mut odd = false;
+    let mut j = outline.len() - 1;
+    for (i, a) in outline.iter().enumerate() {
+        let b = outline[j];
+        if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) * (b.x - a.x) / (b.y - a.y) {
+            odd = !odd;
+        }
+        j = i;
+    }
+    odd
 }
 
 /// How far `p` is from the segment `a`–`b`.
@@ -370,6 +384,36 @@ mod tests {
         assert!(o.shadows(Vec2::ZERO, 30.0).is_empty(), "a lamp in a wall");
         assert!(o.shadows(Vec2::new(100.0, 0.0), 30.0).is_empty(), "too far");
         assert!(o.shadows(Vec2::new(5.0, 0.0), 0.0).is_empty(), "no light");
+    }
+
+    #[test]
+    fn an_outline_that_is_not_convex_casts_from_its_far_faces() {
+        // An L: the arm along the top, the leg down the left.
+        let l = [
+            Vec2::new(0.0, 0.0),
+            Vec2::new(30.0, 0.0),
+            Vec2::new(30.0, 10.0),
+            Vec2::new(10.0, 10.0),
+            Vec2::new(10.0, 30.0),
+            Vec2::new(0.0, 30.0),
+        ];
+        let mut o = Outlines::new();
+        o.push(l);
+        let first = o.iter().next().unwrap().to_vec();
+        assert_eq!(first.len(), 6, "kept whole");
+        // A lamp in the notch: the arm shades above, the leg to the left.
+        let lamp = Vec2::new(20.0, 20.0);
+        let pieces = o.shadows(lamp, 60.0);
+        assert!(shaded(&pieces, Vec2::new(20.0, -10.0)), "above the arm");
+        assert!(shaded(&pieces, Vec2::new(-10.0, 20.0)), "left of the leg");
+        assert!(!shaded(&pieces, Vec2::new(40.0, 40.0)), "the open side");
+        assert!(!shaded(&pieces, Vec2::new(15.0, 15.0)), "the notch itself");
+        assert!(!shaded(&pieces, Vec2::new(25.0, 5.0)), "the arm's lit face");
+        // A lamp inside the L, in the arm or the leg, casts nothing.
+        assert!(o.shadows(Vec2::new(25.0, 5.0), 60.0).is_empty());
+        assert!(o.shadows(Vec2::new(5.0, 25.0), 60.0).is_empty());
+        // In the notch, it is outside even if the box around it is not.
+        assert!(!inside(&first, lamp));
     }
 
     #[test]

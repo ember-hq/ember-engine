@@ -331,6 +331,10 @@ fn the_edit_view_shows_lights_with_their_shadows() {
         (name: "Lamp", class: "Light2D", parent: ".", properties: {
             "position": Vec2(20.0, 40.0), "radius": Float(80.0), "shadows": Bool(true),
         }),
+        (name: "Roof", class: "Occluder2D", parent: ".", properties: {
+            "position": Vec2(20.0, 0.0),
+            "points": Array([Vec2(-10.0, 0.0), Vec2(10.0, 0.0), Vec2(0.0, 8.0)]),
+        }),
     ],
 )"#,
     )
@@ -355,7 +359,19 @@ fn the_edit_view_shows_lights_with_their_shadows() {
         })
         .expect("the darkness is drawn in the edit view");
     assert_eq!(shadows.len(), 1);
-    assert_eq!(shadows[0].len(), 1, "the pillar stops the lamp");
+    assert_eq!(shadows[0].len(), 2, "the pillar and the roof stop the lamp");
+    // The game does not draw the roof (ADR-105); the edit view outlines
+    // it, faint: one line per side.
+    let lines = e
+        .rendering()
+        .calls()
+        .iter()
+        .filter(|c| {
+            matches!(c, RecordedCall::DrawLine { color, .. }
+                if *color == ember_editor::app::preview::OCCLUDER)
+        })
+        .count();
+    assert_eq!(lines, 3, "the roof's three sides");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

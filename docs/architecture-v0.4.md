@@ -20,7 +20,7 @@ the two backend crates import macroquad (`make macroquad`).
 | L2 | `ember-input` | `Input`, the frame's snapshot; the action map (keys, mouse, buttons, stick and trigger halves with a dead zone) [095]; `StepInput`, which hands each fixed step the presses since the last one [088] |
 | L2 | `ember-render-macroquad` | The renderer, the window and its loop (`run.rs`), shaders as macroquad materials (`shaders.rs`), lights and pictures (`looks.rs`), gamepads (gilrs, or the page's Gamepad API), and the window's requests (`platform.rs`); the web plugin `web/ember_platform.js` |
 | L2 | `ember-audio-macroquad` | Sound; MP3 turned into WAV natively |
-| L3 | `ember-scene` | `NodeTree`, signals, groups, `.escene` (`PackedScene`), the built-in nodes (`library/`: sprites, shapes, tile maps, `Light2D`, `Darkness2D`, `ScreenEffect`…), materials (`material.rs`), the profiler (`profiler.rs`) [099], the player's dev console (`dev_console.rs`) [098], `SceneLoop` |
+| L3 | `ember-scene` | `NodeTree`, signals, groups, `.escene` (`PackedScene`), the built-in nodes (`library/`: sprites, shapes, tile maps, `Light2D`, `Darkness2D`, `Occluder2D`, `ScreenEffect`…), materials (`material.rs`), the profiler (`profiler.rs`) [099], the player's dev console (`dev_console.rs`) [098], `SceneLoop` |
 | L3 | `ember-ui` | UI controls (buttons, labels, text fields, containers), `UiRoot`, themes; the editor is built from them |
 | L3 | `ember-assets` | `AssetServer` (textures, fonts, clips, shaders, hot reload); `Storage` (a file per key, or `localStorage`); the save kit (`save_kit.rs`) [094]; `web/ember_storage.js` |
 | L3 | `ember-script` | Luau through `mlua`, sandboxed (`LuaHost`) [068]: the game's tables (`input`, `tree`, `perf`, `window`, `clipboard`, `files`, `storage`, `saves`…), methods added in v0.4 looked up last (`late.rs`) [089], the console's line runner (`console.rs`) [098], and the editor's `editor` table (`editor.rs`, native only) [091]; `web/wasi_shim.js` |
@@ -65,7 +65,7 @@ copying and the picker are allowed only just after a click or a key, so
 - **Shadows** [101, 105]. The tree gives each light with `shadows` the
   outlines under it (colliding tile faces merged, minus tiles whose
   `casts_shadow` is off; `Shape2D` and `CollisionShape2D` with
-  `casts_shadow`). The CPU turns each face that
+  `casts_shadow`; an `Occluder2D`'s polygon, convex or not). The CPU turns each face that
   looks away from the light into a shadow piece; the GPU cuts those out
   of the light map's alpha before adding that light. No stencil, works in
   WebGL 1. `tree.set_shadows(false)` turns them all off.

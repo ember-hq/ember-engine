@@ -21,6 +21,7 @@
 //! | [`PathFollow2D`] | rides its parent path ([`PathEnded`]) |
 //! | [`Darkness2D`] | darkens what is below its `z` (v0.4 L3) |
 //! | [`Light2D`] | a lamp or a beam in that dark |
+//! | [`Occluder2D`] | a polygon that only stops light (v0.4 L3b) |
 //! | [`Particles2D`] | a pooled emitter: sparks, smoke ([`ParticlesFinished`]) |
 //! | [`ScreenEffect`] | a shader over what is drawn before it: CRT (v0.4 L2) |
 //!
@@ -51,7 +52,7 @@ pub use canvas::CanvasItem;
 pub(crate) use canvas::tint;
 pub use canvas_layer::CanvasLayer;
 pub use label::{Label2D, TextAlign};
-pub use light::{Darkness2D, Light2D};
+pub use light::{Darkness2D, Light2D, Occluder2D};
 pub use particles::{Dot, Particles2D, ParticlesFinished};
 pub use path::{Path2D, PathEnded, PathFollow2D};
 pub use physics::{
