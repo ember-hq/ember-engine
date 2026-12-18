@@ -75,7 +75,7 @@ pub mod zoom_bar;
 pub use add_node::{AddNodeDialog, ClassCard, ClassList};
 pub use alert::{Alert, AlertText, Answer, UnsavedAlert};
 pub use atlas::{AtlasView, CellPicked};
-pub use console_view::{ConsoleInput, ConsolePanel, console_rect};
+pub use console_view::{ConsoleInput, ConsolePanel, ModeChip, console_rect};
 pub use dialog::preview_dialog;
 pub use docks::{BottomTab, DockLayout, DockPlace, DockSide, Docks, LeftTab, RightTab};
 pub use editor_settings::{EditorPage, EditorSettingsPanel};
@@ -5932,6 +5932,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
             .register::<flame::FlameMark>()
             .register::<TerminalView>()
             .register::<ConsoleInput>()
+            .register::<console_view::ModeChip>()
             .register::<profiler_view::FrameGraph>()
             .register::<profiler_view::ShareBar>()
             .register::<shell_view::DockHead>()

@@ -21,7 +21,8 @@ the design notes' v0.4 decisions page; each entry names its own.
   view, floating bars, each dialog, each bottom tab, the Project tab,
   Play, the start screen), cut out with the rects the editor writes under
   the new dev aid `EMBER_EDITOR_PARTS`, with an `index.html` to look
-  through them. Needs Pillow.
+  through them; the Console is also pictured with lines in it (typed with
+  the dev aid `EMBER_EDITOR_CONSOLE`). Needs Pillow.
 
 #### Looks: lights, shadows and shaders
 
@@ -201,6 +202,15 @@ the design notes' v0.4 decisions page; each entry names its own.
   is now its tooltip), the Profiler's frame bars stacked by part in the
   theme's colours with a labelled 16.7 ms line, and the zoom control's
   steps as icons.
+- **The Console in the new look** (v0.4 D7). Empty, the
+  Console says what a line does (on the open scene through the `editor`
+  table, one undo step a line; in the game while it plays) and offers a
+  line or two to try: a click puts one in the line. A small chip in its
+  head says where a line runs, Scene or Game (its tooltip says more),
+  instead of a long note cut with "…". The line to type in belongs to the
+  pane, its `›` inside and a short placeholder; what was typed shows dim
+  after `›` (`▶` in the game), errors after a red `×`, code in the
+  monospace font.
 - **A new look** (v0.4 D7). Neutral dark greys with one ember orange
   accent for selection, focus and the main action (it was blue), rounded
   corners (6 px on fields and buttons, 7 on dock tabs, 8 on tooltips, 10
