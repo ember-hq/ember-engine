@@ -75,12 +75,19 @@ pub enum OutputLine {
     Warning(String),
     /// What the editor did to the running game (a hot reload).
     Info(String),
+    /// A Play started (`Playing main.escene · 14:39`): a muted rule
+    /// across the Output, which keeps the lines of the Plays before.
+    Divider(String),
 }
 
 impl OutputLine {
     pub fn text(&self) -> &str {
         match self {
-            Self::Print(t) | Self::Error(t) | Self::Warning(t) | Self::Info(t) => t,
+            Self::Print(t)
+            | Self::Error(t)
+            | Self::Warning(t)
+            | Self::Info(t)
+            | Self::Divider(t) => t,
         }
     }
 }

@@ -721,7 +721,7 @@ impl super::EditorApp {
     }
 
     /// Save the settings (when there is a folder for them).
-    fn save_prefs(&mut self) {
+    pub(super) fn save_prefs(&mut self) {
         if let Some(dir) = self.prefs_folder()
             && let Err(e) = self.prefs.current.save(&dir)
         {

@@ -212,6 +212,7 @@ impl EditorApp {
                             OutputLine::Error(_) => "error",
                             OutputLine::Warning(_) => "warning",
                             OutputLine::Info(_) => "info",
+                            OutputLine::Divider(_) => "play",
                         };
                         json!({ "kind": kind, "text": l.text() })
                     })

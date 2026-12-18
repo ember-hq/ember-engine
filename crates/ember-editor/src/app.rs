@@ -230,6 +230,9 @@ pub enum EditorCommand {
     PlayCurrent,
     ToggleOutput,
     ClearOutput,
+    /// The Output's Clear on play switch (`general.clear_output_on_play`):
+    /// each Play wipes the lines before it, instead of a divider.
+    ClearOutputOnPlay(bool),
     /// The Shell tab of the bottom strip (D1): shows or hides it.
     ToggleShell,
     /// The Output tab, from the Shell's head.
@@ -973,7 +976,6 @@ impl EditorApp {
         self.hover = None;
         self.quit_armed = false;
         self.placing = None;
-        self.output.clear();
         let unsaved: std::collections::HashMap<String, String> = self
             .scripts
             .iter()
@@ -981,6 +983,8 @@ impl EditorApp {
             .map(|s| (s.path.clone(), s.text.clone()))
             .collect();
         let main = if current { None } else { self.main_scene() };
+        let what = main.clone().unwrap_or_else(|| self.play_name());
+        self.begin_play_output(&what);
         let canvas = game_canvas(self.viewport, &self.layout);
         let rendering = &mut ember_servers::Canvas::new(rendering, canvas);
         let started = match &main {
@@ -1001,10 +1005,6 @@ impl EditorApp {
         };
         match started {
             Ok(mut play) => {
-                self.output.push(OutputLine::Info(match &main {
-                    Some(rel) => format!("Playing the game from {rel}"),
-                    None => format!("Playing {}", self.file_name()),
-                }));
                 self.output.extend(play.take_output());
                 self.play = Some(play);
                 self.status = match &main {
@@ -1126,7 +1126,12 @@ impl EditorApp {
             return;
         };
         self.doc.end_stroke();
-        self.output.clear();
+        let what = if current {
+            self.play_name()
+        } else {
+            self.main_scene().unwrap_or_else(|| "the game".into())
+        };
+        self.begin_play_output(&format!("{what} in a window"));
         let mut saved = Vec::new();
         if self.doc.is_dirty() {
             if !self.save() {
@@ -1167,10 +1172,6 @@ impl EditorApp {
             .unwrap_or_else(|| crate::play_window::player_in(std::path::Path::new(".")));
         match crate::play_window::PlayWindow::start(&player, &dir, scene.as_deref()) {
             Ok(window) => {
-                let from = scene.clone().unwrap_or_else(|| "its main scene".into());
-                self.output.push(OutputLine::Info(format!(
-                    "Playing the game in a window, from {from}"
-                )));
                 self.status = "Playing in a window — F5 or Stop ends it".into();
                 self.play_window = Some(window);
                 self.last_play = Some((crate::prefs::PlayDefault::Window, current));
@@ -1181,6 +1182,44 @@ impl EditorApp {
             }
         }
         self.inspector_stale = true;
+    }
+
+    /// The Output as a Play starts: a divider naming `what` and the
+    /// time (`Playing main.escene · 14:39`) after the lines of the Plays
+    /// before, or a clean slate with `general.clear_output_on_play`.
+    fn begin_play_output(&mut self, what: &str) {
+        if self.prefs.current.clear_output_on_play() {
+            self.output.clear();
+        }
+        let now = crate::clock::now_hms();
+        let hm = now.get(..5).unwrap_or(&now);
+        self.output
+            .push(OutputLine::Divider(format!("Playing {what} · {hm}")));
+    }
+
+    /// The open scene as a Play's divider names it: its file, or "the
+    /// unsaved scene".
+    fn play_name(&self) -> String {
+        if self.doc.path().is_some() {
+            self.file_name()
+        } else {
+            "the unsaved scene".into()
+        }
+    }
+
+    /// Turn the Output's Clear on play on or off, and save it.
+    fn set_clear_output_on_play(&mut self, on: bool) {
+        self.prefs.current.set_clear_output_on_play(on);
+        // Editor Settings' Cancel, if open, keeps it.
+        if let Some(before) = self.prefs.before.as_mut() {
+            before.set_clear_output_on_play(on);
+        }
+        self.save_prefs();
+    }
+
+    /// Clear on play is on (`general.clear_output_on_play`).
+    pub fn clears_output_on_play(&self) -> bool {
+        self.prefs.current.clear_output_on_play()
     }
 
     /// Start a game where `place` says, from the open scene with
@@ -3528,8 +3567,11 @@ impl EditorApp {
         if let Some(sh) = node_mut::<ShellPanel>(tree, p.shell).cloned() {
             sh.set_icons(tree, sheet);
         }
-        if let Some(pr) = node_mut::<ProfilerPanel>(tree, p.profiler).cloned() {
+        if let Some(mut pr) = node_mut::<ProfilerPanel>(tree, p.profiler).cloned() {
             pr.set_icons(tree, sheet);
+            if let Some(slot) = node_mut::<ProfilerPanel>(tree, p.profiler) {
+                *slot = pr;
+            }
         }
         if let Some(z) = node_mut::<ZoomBar>(tree, p.zoom).cloned() {
             z.set_icons(tree, sheet);
@@ -3958,6 +4000,7 @@ impl EditorApp {
                 | EditorCommand::ShellTab(_)
                 | EditorCommand::CloseShell(_) => self.shell_command(command, ctx),
                 EditorCommand::ClearOutput => self.output.clear(),
+                EditorCommand::ClearOutputOnPlay(on) => self.set_clear_output_on_play(on),
                 EditorCommand::OpenSettings
                 | EditorCommand::OpenSettingsPage(_)
                 | EditorCommand::CloseSettings
@@ -4346,7 +4389,8 @@ impl EditorApp {
         });
         let (open, lines) = (self.output_shown(), self.output.clone());
         let errors = self.unseen_errors();
-        with_panel::<OutputPanel>(ctx, p.output, |o, ctx| o.sync(ctx, open, &lines));
+        let clearing = self.clears_output_on_play();
+        with_panel::<OutputPanel>(ctx, p.output, |o, ctx| o.sync(ctx, open, &lines, clearing));
         for id in [p.output, p.shell, p.console, p.profiler] {
             shell_view::badge_output_tab(ctx.tree(), id, errors);
         }
@@ -5542,6 +5586,7 @@ fn is_strip_command(c: &EditorCommand) -> bool {
         C::ToggleOutput
             | C::ShowOutput
             | C::ClearOutput
+            | C::ClearOutputOnPlay(_)
             | C::ToggleShell
             | C::ToggleConsole
             | C::ClearConsole
@@ -5780,6 +5825,9 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
             .register::<TerminalView>()
             .register::<ConsoleInput>()
             .register::<profiler_view::FrameGraph>()
+            .register::<profiler_view::ShareBar>()
+            .register::<shell_view::DockHead>()
+            .register::<shell_view::ClipBox>()
             .register::<AutotileGrid>()
             .register::<FramePreview>()
             .register::<setting_row::SettingRow>()
