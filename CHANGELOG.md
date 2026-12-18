@@ -176,6 +176,15 @@ the design notes' v0.4 decisions page; each entry names its own.
   `art/lmap.png`, "did you mean `art/lamp.png`?". An empty value still
   clears it. `ember-editor check` names the nearest file
   too, and now also finds a missing tile set.
+- **`ember-editor check` reads what a `Tween` moves.** Its `target` must
+  name a node of the scene, as a path from the tween (`..` is its
+  parent), and its `property` one that node has, or its script exports,
+  of a kind a tween moves: a number, a Vec2 or a colour. A bool or a
+  string is told. `material_params/<name>` needs a material on the node
+  whose shader has that parameter, as a float, a vec2 or a colour. Each
+  problem names the nearest node, property or parameter: for `modulte`,
+  "did you mean `modulate`?". What the scene leaves out, a node inside an
+  instance and a tween with its own script are not checked.
 - **`--print` shows more:** each node's script, the values its scene gives
   the script's exports, its groups, and the scene's connections. A scene in
   a game folder now prints with the game's instances.

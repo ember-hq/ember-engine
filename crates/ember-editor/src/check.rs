@@ -16,6 +16,12 @@
 //!   class or the script exports, of a kind the node takes; each file a
 //!   property names exists; each connection joins two nodes of the
 //!   scene and, on a scripted target, a function the script defines;
+//! - each `Tween` a scene sets up names a node of the scene in
+//!   `target` (a path from the tween) and, in `property`, one the node
+//!   has, of a kind a tween moves (a number, a Vec2, a colour), or a
+//!   parameter of its material, `material_params/<name>`, of such a
+//!   kind; a tween with its own script is left alone, as it may set
+//!   them before it starts;
 //! - every shader (`.eshader`, v0.4 L2) parses, and a node's
 //!   `material` names one built in or a file, its `material_params`
 //!   ones the shader has, of their kind (a GPU's own compiler runs only
@@ -193,6 +199,29 @@ struct Connection {
     from: String,
     to: String,
     method: String,
+}
+
+/// A node of the scene a tween may move: what check knows of it.
+struct Known {
+    /// Its entry in the scene's node list.
+    index: usize,
+    class: String,
+    script: Option<String>,
+    /// Its script's exports, when the script is read.
+    exports: Option<BTreeMap<String, Variant>>,
+    instance: bool,
+}
+
+/// A scene's nodes, as the tween check reads them.
+struct SceneNodes<'a> {
+    rel: &'a str,
+    nodes: &'a [NodeEntry],
+    lines: &'a NodeLines<'a>,
+    /// Every node path of the scene.
+    paths: &'a BTreeSet<String>,
+    known: &'a HashMap<String, Known>,
+    /// Paths of the instances: what is inside one is not in the file.
+    instances: &'a [String],
 }
 
 /// A scene's root, as an instance of it shows: its class and script
@@ -499,6 +528,171 @@ impl Checker {
         }
     }
 
+    /// A `Tween`'s `target` and `property`, as the scene sets them: the
+    /// node is there, has the property, and a tween can move it. What
+    /// the scene leaves out (a script may set it) is not checked, nor
+    /// a node inside an instance or above the scene.
+    fn tween(&mut self, s: &SceneNodes, i: usize, path: &str) {
+        let n = &s.nodes[i];
+        let set = |key: &str| match n.properties.get(key) {
+            Some(Variant::String(v)) if !v.trim().is_empty() => Some(v.trim().to_string()),
+            _ => None,
+        };
+        let (target, property) = (set("target"), set("property"));
+        if target.is_none() && property.is_none() {
+            return;
+        }
+        let line = s.lines.node(i);
+        let target_named = target.is_some();
+        let target = target.unwrap_or_else(|| "..".to_string());
+        // Above the scene: its parent where it is placed, unknown here.
+        let Some(to) = resolve(path, &target) else {
+            return;
+        };
+        if inside_instance(s.instances, &to) {
+            return;
+        }
+        if !s.paths.contains(&to) {
+            let at = s.lines.key(i, "target").unwrap_or(line);
+            let near = near_path(path, &target, s.paths)
+                .map(|p| format!(" (did you mean `{p}`?)"))
+                .unwrap_or_default();
+            let from = if target_named {
+                ""
+            } else {
+                " (its default target)"
+            };
+            return self.problem(
+                s.rel,
+                at,
+                format!(
+                    "`{}` (Tween): no node at `{target}`{from}; the path starts at the tween, \
+                     `..` is its parent{near}",
+                    n.name
+                ),
+            );
+        }
+        let Some(property) = property else {
+            return;
+        };
+        // A node whose class is unknown: told above.
+        let Some(k) = s.known.get(&to) else {
+            return;
+        };
+        let at = s.lines.key(i, "property").unwrap_or(line);
+        let name = &s.nodes[k.index].name;
+        let class = &k.class;
+        let Some(mut node) = self.classes.instantiate_node(class) else {
+            return;
+        };
+        let message = if let Some(param) = ember_scene::material::param_of_path(&property) {
+            self.tween_param(s, k, param)
+        } else if let Some(value) = node.get_property(&property) {
+            match tween_sample(&value) {
+                // A property that holds any value: it may take one.
+                None if value == Variant::Nil => None,
+                None => Some(format!(
+                    "`{name}` ({class})'s `{property}` is {}; {TWEEN_KINDS}",
+                    a_kind(&value)
+                )),
+                Some(sample) if !node.set_property(&property, &sample) => Some(format!(
+                    "`{name}` ({class})'s `{property}` is {}, and a tween writes numbers \
+                     with a fraction, which it does not take",
+                    a_kind(&value)
+                )),
+                Some(_) => None,
+            }
+        } else if let Some(script) = &k.script {
+            // Unknown when the script itself is broken: told there.
+            k.exports.as_ref().and_then(|ex| match ex.get(&property) {
+                Some(Variant::Nil) => None,
+                Some(value) if tween_sample(value).is_none() => Some(format!(
+                    "`{name}`'s `{property}` (exported by {}) is {}; {TWEEN_KINDS}",
+                    as_named(&self.root_for(s.rel), script),
+                    a_kind(value)
+                )),
+                Some(_) => None,
+                None => {
+                    let mut names: Vec<&str> = node.property_list().to_vec();
+                    names.extend(ex.keys().map(String::as_str));
+                    let near = nearest(&property, names)
+                        .map(|c| format!(" (did you mean `{c}`?)"))
+                        .unwrap_or_default();
+                    Some(format!(
+                        "`{name}` ({class}) has no property `{property}`, and {} exports \
+                         none{near}",
+                        as_named(&self.root_for(s.rel), script)
+                    ))
+                }
+            })
+        } else {
+            let near = nearest(&property, node.property_list().iter().copied())
+                .map(|c| format!(" (did you mean `{c}`?)"))
+                .unwrap_or_default();
+            Some(format!(
+                "`{name}` ({class}) has no property `{property}`{near}"
+            ))
+        };
+        if let Some(m) = message {
+            self.problem(
+                s.rel,
+                at,
+                format!("`{}` (Tween) moves `{property}`: {m}", n.name),
+            );
+        }
+    }
+
+    /// What is wrong with a tween moving the parameter `param` of the
+    /// material of `k`, if anything.
+    fn tween_param(&mut self, s: &SceneNodes, k: &Known, param: &str) -> Option<String> {
+        use ember_scene::MaterialName;
+        use ember_servers::shader::ParamKind;
+        let entry = &s.nodes[k.index];
+        let (name, class) = (&entry.name, &k.class);
+        let node = self.classes.instantiate_node(class)?;
+        if node.material().is_none() {
+            return Some(format!("`{name}` ({class}) takes no material"));
+        }
+        let material = match entry.properties.get("material") {
+            Some(Variant::String(m)) => m.as_str(),
+            _ => "",
+        };
+        let root = self.root_for(s.rel);
+        let code = match MaterialName::of(material) {
+            // Its scene or its script may give it one.
+            MaterialName::None if k.instance || k.script.is_some() => return None,
+            MaterialName::None => {
+                return Some(format!(
+                    "`{name}` has no material: give it one in `material`"
+                ));
+            }
+            MaterialName::Builtin(b) => b.code().clone(),
+            // A missing or broken file, or a mistaken name: told with
+            // the material.
+            MaterialName::File(path) if !self.exists(&join(&root, path)) => return None,
+            MaterialName::File(path) => self.shader(&join(&root, path))?,
+            MaterialName::Unknown => return None,
+        };
+        let Some(p) = code.param(param) else {
+            let near = nearest(param, code.params.iter().map(|p| p.name.as_str()))
+                .map(|c| format!(" (did you mean `{c}`?)"))
+                .unwrap_or_default();
+            return Some(format!(
+                "{} has no parameter `{param}` (it has: {}){near}",
+                code.label,
+                code.param_names()
+            ));
+        };
+        match p.kind {
+            ParamKind::Int | ParamKind::Bool => Some(format!(
+                "{}'s `{param}` is {}; a tween moves a float, a vec2 or a colour (vec3, vec4)",
+                code.label,
+                p.kind.glsl()
+            )),
+            _ => None,
+        }
+    }
+
     /// The root of the scene at `rel`, `None` if it cannot be read.
     fn root_of(&mut self, rel: &str) -> Option<RootInfo> {
         if let Some(known) = self.scene_roots.get(rel) {
@@ -562,6 +756,8 @@ impl Checker {
         let mut paths: BTreeSet<String> = BTreeSet::new();
         let mut scripts: HashMap<String, Option<String>> = HashMap::new();
         let mut instances: Vec<String> = Vec::new();
+        let mut known: HashMap<String, Known> = HashMap::new();
+        let mut tweens: Vec<(usize, String)> = Vec::new();
         // An instanced scene that is wrong itself: it cannot open either.
         let mut broken_instance = false;
         for (i, n) in file.nodes.iter().enumerate() {
@@ -722,15 +918,35 @@ impl Checker {
                 }
             }
             self.material(rel, n, &lines, i);
+            if class == "Tween" && n.instance.is_empty() && script.is_none() {
+                tweens.push((i, path.clone()));
+            }
+            known.insert(
+                path.clone(),
+                Known {
+                    index: i,
+                    class,
+                    script: script.clone(),
+                    exports,
+                    instance: !n.instance.is_empty(),
+                },
+            );
             scripts.insert(path.clone(), script);
             paths.insert(path);
         }
-        // Inside an instance: its own scene is checked on its own.
-        let inside = |p: &str| {
-            instances
-                .iter()
-                .any(|i| p.starts_with(i.as_str()) && p[i.len()..].starts_with('/'))
+        let nodes = SceneNodes {
+            rel,
+            nodes: &file.nodes,
+            lines: &lines,
+            paths: &paths,
+            known: &known,
+            instances: &instances,
         };
+        for (i, path) in &tweens {
+            self.tween(&nodes, *i, path);
+        }
+        // Inside an instance: its own scene is checked on its own.
+        let inside = |p: &str| inside_instance(&instances, p);
         for c in &file.connections {
             let line = lines.connection(&c.signal, &c.method).unwrap_or(0);
             for end in [&c.from, &c.to] {
@@ -775,6 +991,114 @@ impl Checker {
             }
         }
     }
+}
+
+/// What kinds of value a tween moves, for its problems.
+const TWEEN_KINDS: &str = "a tween moves a number, a Vec2 or a colour";
+
+/// The value a tween would write to a property that holds `v`, `None`
+/// if it cannot move it: it writes an integer as a number.
+fn tween_sample(v: &Variant) -> Option<Variant> {
+    match v {
+        Variant::Float(_) | Variant::Vec2(_) | Variant::Color(_) => Some(v.clone()),
+        Variant::Int(i) => Some(Variant::Float(*i as f64)),
+        _ => None,
+    }
+}
+
+/// `v`'s kind, as a problem names it: "a bool".
+fn a_kind(v: &Variant) -> &'static str {
+    match v {
+        Variant::Nil => "empty",
+        Variant::Bool(_) => "a bool",
+        Variant::Int(_) => "an integer",
+        Variant::Float(_) => "a number",
+        Variant::String(_) => "a string",
+        Variant::Vec2(_) => "a Vec2",
+        Variant::Color(_) => "a colour",
+        Variant::Array(_) => "a list",
+        Variant::Map(_) => "a map",
+        Variant::ObjectRef(_) => "a scene reference",
+        _ => "a value of another kind",
+    }
+}
+
+/// Whether the node path `p` is inside one of the instances at
+/// `instances`: its own scene holds it.
+fn inside_instance(instances: &[String], p: &str) -> bool {
+    instances.iter().any(|i| {
+        p.strip_prefix(i.as_str())
+            .is_some_and(|r| r.starts_with('/'))
+    })
+}
+
+/// The scene path `target` names from the node at `from` (`"."` the
+/// root), as the tree finds it: `..` the parent, `A/B` children by
+/// name. `None` when it goes above the scene's root.
+fn resolve(from: &str, target: &str) -> Option<String> {
+    let mut parts: Vec<&str> = parts(from);
+    for part in target.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            name => parts.push(name),
+        }
+    }
+    Some(if parts.is_empty() {
+        ".".to_string()
+    } else {
+        parts.join("/")
+    })
+}
+
+/// A scene path's names: none for the root.
+fn parts(path: &str) -> Vec<&str> {
+    path.split('/')
+        .filter(|p| !p.is_empty() && *p != ".")
+        .collect()
+}
+
+/// The scene path `to` as a path from the node at `from`.
+fn relative(from: &str, to: &str) -> String {
+    let (from, to) = (parts(from), parts(to));
+    let common = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
+    let mut out: Vec<&str> = vec![".."; from.len() - common];
+    out.extend(&to[common..]);
+    if out.is_empty() {
+        ".".to_string()
+    } else {
+        out.join("/")
+    }
+}
+
+/// A path from the node at `from` to a node of the scene, near
+/// `target`, which names none: the node `target` names from the root
+/// (a path written from the wrong node), else a path a slip away,
+/// else the node of the same or a near name.
+fn near_path(from: &str, target: &str, paths: &BTreeSet<String>) -> Option<String> {
+    let from_root = resolve(".", target).filter(|p| p != "." && paths.contains(p));
+    if let Some(p) = from_root {
+        return Some(relative(from, &p));
+    }
+    let options: Vec<String> = paths
+        .iter()
+        .filter(|p| p.as_str() != from)
+        .map(|p| relative(from, p))
+        .collect();
+    if let Some(near) = nearest(target, options.iter().map(String::as_str)) {
+        return Some(near.to_string());
+    }
+    let last = |p: &str| p.rsplit('/').next().unwrap_or(p).to_string();
+    let names: Vec<String> = paths
+        .iter()
+        .filter(|p| p.as_str() != "." && p.as_str() != from)
+        .map(|p| last(p))
+        .collect();
+    let near = nearest(&last(target), names.iter().map(String::as_str))?;
+    let p = paths.iter().find(|p| last(p) == near)?;
+    Some(relative(from, p))
 }
 
 /// The field names of a RON struct read as a value.
