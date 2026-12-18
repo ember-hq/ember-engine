@@ -367,6 +367,5 @@ included. The engine has no ready-made CI recipe for this yet.
 | macOS says the program "can't be opened" | Gatekeeper: see [What players see](#what-players-see-gatekeeper). |
 | A Terminal window opens with the game | Normal for a bare program on macOS; make an app ([Optional: make it a Mac app](#optional-make-it-a-mac-app)). |
 | "bad CPU type in executable" | The Mac has the other kind of chip; build on that kind of Mac. |
-| `check` says a scene's uid "is also `export/…`'s" | `check` reads the scenes of earlier exports too. Delete the `export/` folder, or ignore the lines that name `export/`. |
 | An old save is gone after an update | The `slug` changed. Saves are kept by slug. |
 | The program will not run after unzipping (Linux, macOS) | The zip lost the "can run" permission: `chmod +x <program>`, and zip with `zip -ry`, `ditto` or `tar` next time. |

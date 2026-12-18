@@ -267,3 +267,24 @@ fn the_main_scene_names_files_from_the_game_folder_as_the_player_reads_it() {
         ]
     );
 }
+
+#[test]
+fn an_export_folder_is_not_read_as_the_game() {
+    let dir = temp("export");
+    write(&dir, "game.eproject", PROJECT);
+    write(&dir, "scenes/main.escene", MAIN);
+    // What File > Export leaves: copies of the game's scenes, same uids.
+    write(&dir, "export/web/scenes/main.escene", MAIN);
+    write(&dir, "export/desktop/test/scenes/main.escene", MAIN);
+    assert_eq!(lines(&dir), Vec::<String>::new());
+    // A folder named `export` deeper in the game is still the game's.
+    write(&dir, "levels/export/copy.escene", MAIN);
+    let found = lines(&dir);
+    assert!(
+        found
+            .iter()
+            .any(|l| l.contains("levels/export/copy.escene")),
+        "{found:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

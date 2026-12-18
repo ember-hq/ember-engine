@@ -368,6 +368,9 @@ has changed. The decisions are ADR-088 to ADR-105.
   shipped the exported binary (7 MB for the demo), the `tools/` folder
   and what `leave_out` keeps home. Export and `ember-player --index` now
   share one list (`ember_assets::project::shipped_files`).
+- **`ember-editor check` leaves the game's `export/` folder alone.** After
+  File > Export it read the exported copies of the game's scenes and
+  reported each uid twice.
 - **A web export opened from a file says to serve it.** Double-clicking
   `index.html` stayed on "Loading…" for ever, since browsers do not
   fetch `file:` URLs; the page now says the game needs a web server.

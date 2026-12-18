@@ -281,7 +281,7 @@ impl Checker {
     /// Every scene, and every other file read on its own (scripts,
     /// shaders, tile sets), from the project folder, sorted, and the
     /// folders below it with their own `uid_registry.ron`. Hidden
-    /// folders and `target` are skipped.
+    /// folders, `target` and the game's `export/` are skipped.
     fn files(&self) -> (Vec<String>, Vec<String>, Vec<String>) {
         fn walk(
             dir: &Path,
@@ -308,7 +308,7 @@ impl Checker {
                 };
                 let path = entry.path();
                 if path.is_dir() {
-                    if name != "target" {
+                    if !skipped_dir(prefix, &name) {
                         walk(&path, &rel, scenes, scripts, roots);
                     }
                 } else if name.ends_with(".escene") {
@@ -800,11 +800,17 @@ pub fn names_a_file(s: &str) -> bool {
         })
 }
 
+/// A folder `check` does not read: build output, and the game's
+/// `export/` folder, which holds copies of its scenes (File > Export).
+fn skipped_dir(prefix: &str, name: &str) -> bool {
+    name == "target" || (prefix.is_empty() && name == "export")
+}
+
 /// The project file nearest to `rel`, a path that is not there, among
 /// those of its extension (any a property may name, if it has none):
 /// one a slip away (`art/bnoe.png` → `art/bone.png`), else one of the
 /// same name in another folder, else one whose name is a slip away.
-/// Hidden folders and `target` are skipped.
+/// Hidden folders, `target` and the game's `export/` are skipped.
 pub fn nearest_file(dir: &Path, rel: &str) -> Option<String> {
     fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -812,7 +818,7 @@ pub fn nearest_file(dir: &Path, rel: &str) -> Option<String> {
         };
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') || name == "target" {
+            if name.starts_with('.') || skipped_dir(prefix, &name) {
                 continue;
             }
             let rel = if prefix.is_empty() {
