@@ -57,6 +57,10 @@ pub struct Toolbar {
     pub cancel_quit: NodeId,
 }
 
+/// The Play button's tooltip, and the one it has while it reads Stop.
+const PLAY_TIP: &str = "Play the game from its main scene (F5). F6 plays this scene.";
+const STOP_TIP: &str = "Stop the game and go back to the scene as it was (F5).";
+
 fn tool_button(text: &str) -> Button {
     Button::new(text)
         .flat()
@@ -85,14 +89,52 @@ impl Toolbar {
                 .with_padding(Margins::new(8.0, 4.0, 8.0, 4.0))
                 .with_anchors(Anchors::FULL_RECT),
         );
-        let open = add(tree, bar, tool_button("Open"));
-        let save = add(tree, bar, tool_button("Save"));
+        let cmd = style::command_key;
+        let tip = |text: &str, tip: String| tool_button(text).with_tooltip(tip);
+        let open = add(
+            tree,
+            bar,
+            tip(
+                "Open",
+                format!("Open another scene of this game ({}).", cmd("O")),
+            ),
+        );
+        let save = add(
+            tree,
+            bar,
+            tip("Save", format!("Save the scene ({}).", cmd("S"))),
+        );
         style::separator(tree, bar, true);
-        let undo = add(tree, bar, tool_button("Undo"));
-        let redo = add(tree, bar, tool_button("Redo"));
+        let undo = add(
+            tree,
+            bar,
+            tip("Undo", format!("Take back the last change ({}).", cmd("Z"))),
+        );
+        let redo = add(
+            tree,
+            bar,
+            tip(
+                "Redo",
+                format!("Make the change again ({}).", style::shift_command_key("Z")),
+            ),
+        );
         style::separator(tree, bar, true);
-        let add_button = add(tree, bar, tool_button("+ Add Node"));
-        let delete = add(tree, bar, tool_button("Delete"));
+        let add_button = add(
+            tree,
+            bar,
+            tip(
+                "+ Add Node",
+                "Add a node under the selected one (A).".into(),
+            ),
+        );
+        let delete = add(
+            tree,
+            bar,
+            tip(
+                "Delete",
+                "Delete the selected node and its children (Del).".into(),
+            ),
+        );
         style::spacer(tree, bar);
         let play = add(
             tree,
@@ -100,7 +142,8 @@ impl Toolbar {
             Button::new("▶  Play")
                 .with_style(ButtonStyle::Accent)
                 .with_tint(PLAY_GREEN)
-                .with_min_size(Vec2::new(96.0, ROW_H + 2.0)),
+                .with_min_size(Vec2::new(96.0, ROW_H + 2.0))
+                .with_tooltip(PLAY_TIP),
         );
 
         let tabs = add(
@@ -332,6 +375,7 @@ impl Toolbar {
         set_button(tree, self.play, if playing { "■  Stop" } else { "▶  Play" });
         if let Some(b) = node_mut::<Button>(tree, self.play) {
             b.tint = Some(if playing { STOP_RED } else { PLAY_GREEN });
+            b.base_mut().tooltip = if playing { STOP_TIP } else { PLAY_TIP }.to_string();
         }
         let (script, sprites, tiles) = (text.script_view, text.sprite_view, text.tile_view);
         for (tab, on) in [

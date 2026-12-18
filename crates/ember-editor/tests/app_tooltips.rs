@@ -7,7 +7,7 @@ use ember_assets::AssetServer;
 use ember_core::math::Rect;
 use ember_core::{MainLoop, Variant};
 use ember_editor::Document;
-use ember_editor::app::{EditorApp, Inspector, panel};
+use ember_editor::app::{EditorApp, Inspector, Toolbar, panel};
 use ember_input::{Input, InputSink};
 use ember_scene::{NodeId, SceneLoop};
 use ember_servers::{MockAudio, MockRenderer};
@@ -235,4 +235,14 @@ fn a_script_comment_is_its_exports_tooltip() {
         tooltip(&e).map(|t| t.text),
         Some("How fast the door opens, in pixels a second.".into())
     );
+}
+
+#[test]
+fn the_toolbar_buttons_say_what_they_do() {
+    let mut e = editor();
+    let play = panel::<Toolbar>(&e.tree).unwrap().play;
+    rest(&mut e, play, TOOLTIP_DELAY * 1.2);
+    let tip = tooltip(&e).expect("shown").text;
+    assert!(tip.starts_with("Play the game"), "{tip}");
+    assert!(tip.contains("F5"), "{tip}");
 }
