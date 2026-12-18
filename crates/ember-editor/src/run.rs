@@ -181,6 +181,7 @@ pub fn run(mut config: EditorConfig) {
         print_outline(&doc);
         return;
     }
+    load_theme();
     // The docks' arrangement comes from the editor's settings (D7.3).
     let app = EditorApp::new(doc)
         .with_viewport(config.viewport)
@@ -260,6 +261,16 @@ impl Launch {
 /// The `ember-editor` command: the start screen, a project, or a scene
 /// (see [`Launch`]), with `classes` (the built-in library added).
 /// Exits the process on a bad argument.
+/// Draw with the theme Editor Settings picked (D7.7), before the first
+/// window is built; its problems are printed (the Output tab names them
+/// again once the editor runs).
+fn load_theme() {
+    let dir = crate::recent::editor_storage().dir().to_path_buf();
+    for problem in crate::app::themes::load_at_start(&dir) {
+        eprintln!("ember-editor: {problem}");
+    }
+}
+
 pub fn launch(classes: ClassDB) {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut classes = run_command(&args, classes);
@@ -267,6 +278,7 @@ pub fn launch(classes: ClassDB) {
         eprintln!("ember-editor: {e}");
         std::process::exit(2);
     });
+    load_theme();
     // A scene inside a game folder opens with its game: its nested
     // scenes and textures are named from the game folder.
     let (dir, on) = match launch {
@@ -316,6 +328,11 @@ pub fn launch(classes: ClassDB) {
             // Dev aid, with `EMBER_SCREENSHOT`: the node at this path
             // (`Player/Sprite`) is selected, for a picture of the
             // inspector.
+            // Dev aid, with `EMBER_SCREENSHOT`: a dialog open at start
+            // (D7.7), for pictures of it.
+            if let Ok(which) = std::env::var("EMBER_EDITOR_DIALOG") {
+                crate::app::preview_dialog(&mut app, &which);
+            }
             if let Some(path) = std::env::var_os("EMBER_EDITOR_SELECT")
                 && let Some(id) = app.doc.find(&path.to_string_lossy())
             {

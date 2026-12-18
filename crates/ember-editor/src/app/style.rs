@@ -486,6 +486,15 @@ impl EditorTheme {
     }
 
     /// A preset by its name in a theme file's `"extends"`.
+    /// The accent `choice`'s preset draws with (Ember Dark's for a
+    /// theme file).
+    pub fn preset_accent(choice: crate::prefs::ThemeChoice) -> Color {
+        match choice {
+            crate::prefs::ThemeChoice::EmberLight => Self::ember_light().accent,
+            _ => Self::ember_dark().accent,
+        }
+    }
+
     pub fn preset(name: &str) -> Option<Self> {
         match name {
             "ember-dark" => Some(Self::ember_dark()),

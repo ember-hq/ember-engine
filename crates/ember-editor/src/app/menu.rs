@@ -83,6 +83,14 @@ fn menus() -> Vec<(&'static str, Vec<Entry>)> {
                 Separator,
                 Item("Rename…", key("F2"), C::FocusRename),
                 Item("Delete", key("Del"), C::Delete),
+                Separator,
+                Item(
+                    "Settings…",
+                    style::command_key(","),
+                    C::OpenEditorSettings {
+                        page: super::EditorPage::General,
+                    },
+                ),
             ],
         ),
         (

@@ -22,6 +22,67 @@ fn ron<T: Serialize>(v: &T) -> String {
     ron::to_string(v).unwrap_or_default()
 }
 
+/// A key's name on a keycap: arrows with their mark ("← Left"), Escape
+/// as "Esc", else its name.
+fn key_cap(k: &ember_input::Key) -> String {
+    let name = ron(k);
+    match name.as_str() {
+        "Left" => "←  Left".into(),
+        "Right" => "→  Right".into(),
+        "Up" => "↑  Up".into(),
+        "Down" => "↓  Down".into(),
+        "Escape" => "Esc".into(),
+        "Enter" => "Return".into(),
+        _ => name,
+    }
+}
+
+/// A pad button's name on a keycap ("D-pad ←", "Pad South").
+fn pad_cap(b: &ember_input::GamepadButton) -> String {
+    let name = ron(b);
+    match name.as_str() {
+        "DPadLeft" => "D-pad ←".into(),
+        "DPadRight" => "D-pad →".into(),
+        "DPadUp" => "D-pad ↑".into(),
+        "DPadDown" => "D-pad ↓".into(),
+        _ => format!("Pad {name}"),
+    }
+}
+
+/// Each of `a`'s bindings as a keycap shows it, keys first, then pad
+/// buttons, pad axes, mouse buttons and swipes (the order [`unbind`]
+/// counts in).
+pub fn binding_caps(a: &Action) -> Vec<String> {
+    let mut caps: Vec<String> = a.keys.iter().map(key_cap).collect();
+    caps.extend(a.gamepad.iter().map(pad_cap));
+    caps.extend(a.axes.iter().map(|x| format!("Pad {}", ron(x))));
+    caps.extend(a.mouse.iter().map(|m| format!("Mouse {}", ron(m))));
+    caps.extend(a.swipe.iter().map(|s| format!("Swipe {}", ron(s))));
+    caps
+}
+
+/// Remove `a`'s binding number `index`, counted as [`binding_caps`]
+/// lists them; `false` when there is none.
+pub fn unbind(a: &mut Action, index: usize) -> bool {
+    let mut i = index;
+    macro_rules! take {
+        ($v:expr) => {
+            if i < $v.len() {
+                $v.remove(i);
+                return true;
+            }
+            i -= $v.len();
+        };
+    }
+    take!(a.keys);
+    take!(a.gamepad);
+    take!(a.axes);
+    take!(a.mouse);
+    take!(a.swipe);
+    let _ = i;
+    false
+}
+
 /// The comment lines a file starts with (its header).
 pub(crate) fn header(text: &str) -> String {
     text.lines()
@@ -369,6 +430,22 @@ fn name_in(line: &str) -> Option<String> {
 mod tests {
     use super::*;
     use ember_input::{GamepadButton, Key};
+
+    #[test]
+    fn bindings_show_as_keycaps_and_unbind_one_by_one() {
+        let mut a = Action {
+            name: "left".into(),
+            keys: vec![Key::Left, Key::A],
+            gamepad: vec![GamepadButton::DPadLeft, GamepadButton::South],
+            ..Action::default()
+        };
+        assert_eq!(binding_caps(&a), ["←  Left", "A", "D-pad ←", "Pad South"]);
+        assert!(unbind(&mut a, 2), "the third: the D-pad");
+        assert_eq!(binding_caps(&a), ["←  Left", "A", "Pad South"]);
+        assert!(unbind(&mut a, 0));
+        assert!(!unbind(&mut a, 2), "only two left");
+        assert_eq!(binding_caps(&a), ["A", "Pad South"]);
+    }
 
     const PROJECT: &str = r#"// A game.
 // Two lines.

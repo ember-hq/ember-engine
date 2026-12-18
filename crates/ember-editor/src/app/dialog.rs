@@ -1,0 +1,1062 @@
+//! The one dialog shell every settings dialog is built on (v0.4 D7.7),
+//! and the builders of its rows.
+//!
+//! ```text
+//! ┌──────────────┬────────────────────────────────────────────┐
+//! │ ▣ Title      │ Page title                               × │  header
+//! │   subtitle   │ one-line hint                              │
+//! │ [Search    ] ├────────────────────────────────────────────┤
+//! │ ▸ Page one 3 │ SECTION                                    │
+//! │   Page two   │ ┌────────────────────────────────────────┐ │  body
+//! │   Later      │ │ Name                        [ field  ] │ │  (scrolls)
+//! │              │ │ what it does                           │ │
+//! │ footnote     │ └────────────────────────────────────────┘ │
+//! │              ├────────────────────────────────────────────┤
+//! │              │ ● 2 changes not saved yet  [Cancel] [Save] │  footer
+//! └──────────────┴────────────────────────────────────────────┘
+//! ```
+//!
+//! A centred card over a dimmed [scrim](Panel::scrim) that keeps the
+//! keyboard inside (Tab never reaches the editor behind) and takes
+//! every click: 920 × 640, shrinking with a small window down to
+//! [`MIN_SIZE`]. The nav lists the pages (a page not built yet shows,
+//! disabled, as "Coming later"); the search field filters the pages and
+//! their rows. The owner decides what Cancel, the primary button and the
+//! keys do ([`ShellAction`]); [`keys`] reads the shared ones (Esc,
+//! Cmd+S, Return).
+//!
+//! Rows are built with [`Shell::section`], [`Shell::card`] and
+//! [`Shell::row`]: a title, a description under it, and the control at
+//! the right, as on the approved board.
+
+use super::style;
+use super::{add, is_shown, node_mut, place, set_label, set_visible};
+use crate::icons::{Icon, IconSheet};
+use ember_core::math::Rect;
+use ember_input::{Input, Key};
+use ember_scene::{NodeId, NodeTree};
+use ember_ui::prelude::*;
+use glam::Vec2;
+
+/// A settings dialog's size, as drawn, and the least it shrinks to.
+pub const SIZE: Vec2 = Vec2::new(920.0, 640.0);
+pub const MIN_SIZE: Vec2 = Vec2::new(720.0, 440.0);
+/// The nav's width, the header's and footer's heights.
+pub const NAV_W: f32 = 220.0;
+pub const HEADER_H: f32 = 60.0;
+pub const FOOTER_H: f32 = 64.0;
+/// The card's corners.
+pub const RADIUS: f32 = 14.0;
+/// The width of a row's control, at its right.
+pub const CONTROL_W: f32 = 300.0;
+/// Room left and right of the page's content.
+const PAGE_PAD: f32 = 28.0;
+/// Characters per line of a row's description, wrapped when built.
+const DESC_CHARS: usize = 46;
+
+/// The type scale of the board (Noto Sans).
+pub mod size {
+    pub const TITLE: f32 = 17.0;
+    pub const NAV_TITLE: f32 = 14.5;
+    pub const ROW: f32 = 13.5;
+    pub const BODY: f32 = 13.0;
+    pub const HINT: f32 = 12.5;
+    pub const SECTION: f32 = 12.0;
+    pub const SMALL: f32 = 11.5;
+}
+
+/// A label for a title. **Weight hook**: the board draws titles in
+/// SemiBold; the editor has one weight today, so they are the strongest
+/// text only. When D7.6's SemiBold font lands, give it to these labels
+/// here (every dialog title, page title and row title comes through).
+pub fn title_label(text: impl Into<String>, size: f32) -> Label {
+    Label::new(text)
+        .with_size(size)
+        .with_color(style::palette().text_strong)
+}
+
+/// `text` cut into lines of at most `max` characters, at spaces.
+pub fn wrap(text: &str, max: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        let fits = line.is_empty() || line.chars().count() + 1 + word.chars().count() <= max;
+        if !fits {
+            lines.push(std::mem::take(&mut line));
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines
+}
+
+/// One page of a shell: its name in the nav, its icon, the hint under
+/// its title, and whether it is built yet (else "Coming later").
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageSpec {
+    pub label: &'static str,
+    pub icon: Icon,
+    pub hint: &'static str,
+    pub ready: bool,
+}
+
+/// What a click in the shell's own controls asks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShellAction {
+    Page(usize),
+    /// The × in the header.
+    Close,
+    Cancel,
+    /// Save, or Done.
+    Primary,
+}
+
+/// The keys every dialog shares, read from one frame's input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Keys {
+    pub escape: bool,
+    /// Cmd+S (Ctrl+S off macOS).
+    pub save: bool,
+    /// Return, when the focus is not in a field or on a button (which
+    /// take it themselves).
+    pub enter: bool,
+    /// Cmd+Backspace: an alert's "Don't save".
+    pub discard: bool,
+}
+
+/// Read [`Keys`] from `input`; `focused` is the UI's focused control.
+pub fn keys(input: &Input, tree: &NodeTree, focused: Option<NodeId>) -> Keys {
+    let down = |keys: &[Key]| keys.iter().any(|&k| input.is_key_down(k));
+    let command = down(&[
+        Key::LeftControl,
+        Key::RightControl,
+        Key::LeftSuper,
+        Key::RightSuper,
+    ]);
+    let takes_enter = focused.is_some_and(|f| {
+        tree.get(f).is_some_and(|n| {
+            let any = n.as_any();
+            any.is::<TextInput>()
+                || any.is::<TextEdit>()
+                || any.is::<Button>()
+                || any.is::<Switch>()
+                || any.is::<Segmented>()
+        })
+    });
+    Keys {
+        escape: input.is_key_pressed(Key::Escape),
+        save: command && input.is_key_pressed(Key::S),
+        enter: input.is_key_pressed(Key::Enter) && !takes_enter,
+        discard: command && input.is_key_pressed(Key::Backspace),
+    }
+}
+
+/// A row of a page, for the search: its widgets and its words.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SearchRow {
+    pub page: usize,
+    pub row: NodeId,
+    /// The line above it in its card, if not the first.
+    pub line: Option<NodeId>,
+    pub card: NodeId,
+    pub section: Option<NodeId>,
+    pub words: String,
+}
+
+/// A card of rows on a page, and the section title above it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Card {
+    pub page: usize,
+    pub panel: NodeId,
+    pub list: NodeId,
+    pub section: Option<NodeId>,
+}
+
+/// The shell's widgets. See the [module docs](self).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shell {
+    pub scrim: NodeId,
+    pub card: NodeId,
+    /// The card's parts, placed by [`place`](Self::place).
+    parts: Parts,
+    pub title_icon: NodeId,
+    /// The line under the title (the game's name).
+    pub subtitle: NodeId,
+    pub icon: Icon,
+    pub search: NodeId,
+    pub nav: Vec<NodeId>,
+    pub specs: Vec<PageSpec>,
+    /// Each page's column of content, in the body.
+    pub pages: Vec<NodeId>,
+    pub header_title: NodeId,
+    pub header_hint: NodeId,
+    pub close: NodeId,
+    pub scroll: NodeId,
+    pub dirty_dot: NodeId,
+    pub footer_hint: NodeId,
+    pub cancel: NodeId,
+    pub primary: NodeId,
+    pub page: usize,
+    pub rows: Vec<SearchRow>,
+    /// The search as last applied.
+    pub query: String,
+    pub icons: Option<IconSheet>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Parts {
+    nav_round: NodeId,
+    nav_square: NodeId,
+    nav_line: NodeId,
+    nav_box: NodeId,
+    header_box: NodeId,
+    header_line: NodeId,
+    footer_a: NodeId,
+    footer_b: NodeId,
+    footer_c: NodeId,
+    footer_line: NodeId,
+    footer_box: NodeId,
+    frame: NodeId,
+}
+
+fn fill(tree: &mut NodeTree, parent: NodeId, color: ember_core::Color, radius: f32) -> NodeId {
+    let mut p = Panel::new().with_background(color).with_border(0.0, None);
+    if radius > 0.0 {
+        p = p.with_corner_radius(radius);
+    }
+    add(tree, parent, p)
+}
+
+/// A field-like button: a text field look that opens a list (a scene,
+/// a picture), its words left and an icon right.
+pub fn field_button(text: &str) -> Button {
+    Button::new(text)
+        .with_align(Alignment::Left)
+        .with_min_size(Vec2::new(0.0, 32.0))
+}
+
+/// What a shell shows: its title tile, its pages, the note at the foot
+/// of its nav and its primary button's word.
+#[derive(Debug, Clone, Copy)]
+pub struct ShellSpec<'a> {
+    pub title: &'a str,
+    pub subtitle: &'a str,
+    pub icon: Icon,
+    pub pages: &'a [PageSpec],
+    pub footnote: &'a str,
+    pub primary: &'a str,
+}
+
+impl Shell {
+    /// Build a hidden shell under `parent` (the `UiRoot`).
+    pub fn build(tree: &mut NodeTree, parent: NodeId, spec: ShellSpec) -> Self {
+        let ShellSpec {
+            title,
+            subtitle,
+            icon,
+            pages: specs,
+            footnote,
+            primary,
+        } = spec;
+        let p = style::palette();
+        let scrim = add(tree, parent, Panel::scrim(p.overlay));
+        let card = add(
+            tree,
+            scrim,
+            Panel::new()
+                .with_background(p.dialog)
+                .with_border(0.0, None)
+                .with_corner_radius(RADIUS)
+                .floating(),
+        );
+        // The nav: rounded at the left, square where it meets the page.
+        let nav_round = fill(tree, card, p.dialog_nav, RADIUS);
+        let nav_square = fill(tree, card, p.dialog_nav, 0.0);
+        let nav_line = fill(tree, card, p.line, 0.0);
+        let nav_box = add(tree, card, VBox::new().with_spacing(2.0));
+        let head = add(
+            tree,
+            nav_box,
+            HBox::new()
+                .with_spacing(10.0)
+                .with_padding(Margins::new(8.0, 0.0, 0.0, 16.0)),
+        );
+        let tile = add(
+            tree,
+            head,
+            Panel::new()
+                .with_background(p.tab_active)
+                .with_border(0.0, None)
+                .with_corner_radius(9.0)
+                .with_min_size(Vec2::new(32.0, 32.0)),
+        );
+        let title_icon = add(
+            tree,
+            tile,
+            Button::new(title)
+                .flat()
+                .disabled()
+                .with_anchors(Anchors::FULL_RECT)
+                .with_padding(Vec2::ZERO),
+        );
+        if let Some(b) = node_mut::<Button>(tree, title_icon) {
+            b.set_text("");
+        }
+        let names = add(tree, head, VBox::new().with_spacing(0.0));
+        add(tree, names, title_label(title, size::NAV_TITLE));
+        let subtitle = add(
+            tree,
+            names,
+            Label::new(subtitle)
+                .with_size(size::SECTION)
+                .with_color(p.text_muted)
+                .with_ellipsis()
+                .with_min_size(Vec2::new(NAV_W - 80.0, 0.0)),
+        );
+        let search = add(
+            tree,
+            nav_box,
+            TextInput::new()
+                .with_placeholder("Search settings")
+                .with_min_size(Vec2::new(0.0, 32.0)),
+        );
+        add(
+            tree,
+            nav_box,
+            Panel::transparent().with_min_size(Vec2::new(0.0, 8.0)),
+        );
+        let mut nav = Vec::new();
+        for spec in specs {
+            let mut b = Button::new(spec.label)
+                .with_style(ButtonStyle::Tab)
+                .with_align(Alignment::Left)
+                .with_size(size::BODY + 0.5)
+                .with_padding(Vec2::new(10.0, 4.0))
+                .with_min_size(Vec2::new(0.0, 34.0));
+            if !spec.ready {
+                b = b.disabled().with_hint("Later").with_tooltip("Coming later");
+            }
+            nav.push(add(tree, nav_box, b));
+        }
+        style::spacer(tree, nav_box);
+        for line in wrap(footnote, 30) {
+            add(
+                tree,
+                nav_box,
+                Label::new(line)
+                    .with_size(size::SECTION)
+                    .with_color(p.text_muted),
+            );
+        }
+        add(
+            tree,
+            nav_box,
+            Panel::transparent().with_min_size(Vec2::new(0.0, 2.0)),
+        );
+
+        // The header.
+        let header_box = add(tree, card, HBox::new().with_spacing(12.0));
+        let words = add(tree, header_box, VBox::new().with_spacing(2.0).expanding());
+        style::spacer(tree, words);
+        let header_title = add(tree, words, title_label("", size::TITLE));
+        let header_hint = add(
+            tree,
+            words,
+            Label::new("")
+                .with_size(size::HINT)
+                .with_color(p.text_muted),
+        );
+        style::spacer(tree, words);
+        let close_col = add(tree, header_box, VBox::new());
+        style::spacer(tree, close_col);
+        let close = add(
+            tree,
+            close_col,
+            Button::new("×")
+                .flat()
+                .with_tooltip("Close (Esc)")
+                .with_padding(Vec2::new(6.0, 4.0))
+                .with_min_size(Vec2::new(28.0, 28.0)),
+        );
+        style::spacer(tree, close_col);
+        let header_line = fill(tree, card, p.line, 0.0);
+
+        // The body: one column per page, one shown.
+        let scroll = add(tree, card, ScrollContainer::new());
+        let body = add(
+            tree,
+            scroll,
+            VBox::new()
+                .with_spacing(0.0)
+                .with_padding(Margins::new(PAGE_PAD, 4.0, PAGE_PAD, 20.0))
+                .collapsing_hidden(),
+        );
+        let pages = specs
+            .iter()
+            .map(|_| {
+                add(
+                    tree,
+                    body,
+                    VBox::new().with_spacing(0.0).collapsing_hidden().hidden(),
+                )
+            })
+            .collect();
+
+        // The footer: square where it meets the nav, rounded at the
+        // card's corner.
+        // The rounded one first: the square ones cover its other
+        // corners (and their soft edges).
+        let footer_b = fill(tree, card, p.card, RADIUS);
+        let footer_a = fill(tree, card, p.card, 0.0);
+        let footer_c = fill(tree, card, p.card, 0.0);
+        let footer_line = fill(tree, card, p.line, 0.0);
+        let footer_box = add(tree, card, HBox::new().with_spacing(10.0));
+        let hint_col = add(tree, footer_box, VBox::new().expanding());
+        style::spacer(tree, hint_col);
+        let hint_row = add(tree, hint_col, HBox::new().with_spacing(8.0));
+        let dot_col = add(tree, hint_row, VBox::new());
+        style::spacer(tree, dot_col);
+        let dirty_dot = add(
+            tree,
+            dot_col,
+            Panel::new()
+                .with_background(p.switch_off)
+                .with_border(0.0, None)
+                .with_corner_radius(3.5)
+                .with_min_size(Vec2::new(7.0, 7.0)),
+        );
+        style::spacer(tree, dot_col);
+        let footer_hint = add(
+            tree,
+            hint_row,
+            Label::new("")
+                .with_size(size::HINT)
+                .with_color(p.text_muted),
+        );
+        style::spacer(tree, hint_col);
+        let buttons = add(tree, footer_box, VBox::new());
+        style::spacer(tree, buttons);
+        let row = add(tree, buttons, HBox::new().with_spacing(10.0));
+        let cancel = add(
+            tree,
+            row,
+            Button::new("Cancel")
+                .with_padding(Vec2::new(14.0, 6.0))
+                .with_min_size(Vec2::new(0.0, 32.0)),
+        );
+        let primary = add(
+            tree,
+            row,
+            Button::new(primary)
+                .with_style(ButtonStyle::Accent)
+                .with_text_color(p.accent_fg)
+                .with_padding(Vec2::new(16.0, 6.0))
+                .with_min_size(Vec2::new(0.0, 32.0)),
+        );
+        style::spacer(tree, buttons);
+        // The edge, over everything in the card.
+        let frame = add(
+            tree,
+            card,
+            Panel::new()
+                .with_background(ember_core::Color::new(0.0, 0.0, 0.0, 0.0))
+                .with_border(1.0, Some(p.dialog_border))
+                .with_corner_radius(RADIUS),
+        );
+        Self {
+            scrim,
+            card,
+            parts: Parts {
+                nav_round,
+                nav_square,
+                nav_line,
+                nav_box,
+                header_box,
+                header_line,
+                footer_a,
+                footer_b,
+                footer_c,
+                footer_line,
+                footer_box,
+                frame,
+            },
+            title_icon,
+            subtitle,
+            icon,
+            search,
+            nav,
+            specs: specs.to_vec(),
+            pages,
+            header_title,
+            header_hint,
+            close,
+            scroll,
+            dirty_dot,
+            footer_hint,
+            cancel,
+            primary,
+            page: 0,
+            rows: Vec::new(),
+            query: String::new(),
+            icons: None,
+        }
+    }
+
+    /// The card's rect in a window of `window`'s size.
+    pub fn rect_for(window: Vec2) -> Rect {
+        let w = SIZE.x.min(window.x - 48.0).max(MIN_SIZE.x);
+        let h = SIZE.y.min(window.y - 48.0).max(MIN_SIZE.y);
+        let x = ((window.x - w) / 2.0).max(0.0).round();
+        let y = ((window.y - h) / 2.0 - 20.0).max(8.0).round();
+        Rect::new(x, y, w, h)
+    }
+
+    /// Centre the card in a window of `window`'s size and lay its parts
+    /// out in it.
+    pub fn place(&self, tree: &mut NodeTree, window: Vec2) {
+        let r = Self::rect_for(window);
+        let (w, h) = (r.w, r.h);
+        place::<Panel>(tree, self.card, Vec2::new(r.x, r.y), Vec2::new(w, h));
+        let at = |tree: &mut NodeTree, id: NodeId, x: f32, y: f32, pw: f32, ph: f32| {
+            let size = Vec2::new(pw.max(0.0), ph.max(0.0));
+            let p = Vec2::new(x, y);
+            if let Some(n) = tree.get_mut(id) {
+                let any = n.as_any_mut();
+                let base = if let Some(c) = any.downcast_mut::<Panel>() {
+                    Some(c.base_mut())
+                } else if let Some(c) = any.downcast_mut::<VBox>() {
+                    Some(c.base_mut())
+                } else if let Some(c) = any.downcast_mut::<HBox>() {
+                    Some(c.base_mut())
+                } else {
+                    any.downcast_mut::<ScrollContainer>().map(|c| c.base_mut())
+                };
+                if let Some(b) = base {
+                    b.offset = p;
+                    b.min_size = size;
+                }
+            }
+        };
+        let q = self.parts;
+        let page_w = w - NAV_W - 1.0;
+        at(tree, q.nav_round, 0.0, 0.0, NAV_W, h);
+        at(tree, q.nav_square, NAV_W - RADIUS, 0.0, RADIUS, h);
+        at(tree, q.nav_line, NAV_W, 0.0, 1.0, h);
+        at(tree, q.nav_box, 12.0, 18.0, NAV_W - 24.0, h - 30.0);
+        at(
+            tree,
+            q.header_box,
+            NAV_W + 1.0 + PAGE_PAD,
+            0.0,
+            page_w - PAGE_PAD - 18.0,
+            HEADER_H,
+        );
+        at(tree, q.header_line, NAV_W + 1.0, HEADER_H, page_w, 1.0);
+        at(
+            tree,
+            self.scroll,
+            NAV_W + 1.0,
+            HEADER_H + 1.0,
+            page_w,
+            h - HEADER_H - 1.0 - FOOTER_H,
+        );
+        let fy = h - FOOTER_H;
+        at(tree, q.footer_a, NAV_W + 1.0, fy, page_w - RADIUS, FOOTER_H);
+        at(
+            tree,
+            q.footer_b,
+            w - 2.0 * RADIUS,
+            fy,
+            2.0 * RADIUS,
+            FOOTER_H,
+        );
+        at(tree, q.footer_c, w - RADIUS, fy, RADIUS, FOOTER_H - RADIUS);
+        at(tree, q.footer_line, NAV_W + 1.0, fy, page_w, 1.0);
+        at(
+            tree,
+            q.footer_box,
+            NAV_W + 1.0 + PAGE_PAD,
+            fy + 1.0,
+            page_w - PAGE_PAD - 20.0,
+            FOOTER_H - 1.0,
+        );
+        at(tree, q.frame, 0.0, 0.0, w, h);
+    }
+
+    pub fn is_open(&self, tree: &NodeTree) -> bool {
+        is_shown(tree, self.scrim)
+    }
+
+    /// Show it on `page`, the search cleared.
+    pub fn open(&mut self, tree: &mut NodeTree, page: usize) {
+        set_visible(tree, self.scrim, true);
+        if let Some(f) = node_mut::<TextInput>(tree, self.search) {
+            f.set_text("");
+        }
+        self.filter(tree, "");
+        self.show_page(tree, page);
+        if let Some(s) = node_mut::<ScrollContainer>(tree, self.scroll) {
+            s.set_scroll(0.0);
+        }
+    }
+
+    pub fn close(&self, tree: &mut NodeTree) {
+        set_visible(tree, self.scrim, false);
+    }
+
+    /// Show page `page` (a page not ready is not shown).
+    pub fn show_page(&mut self, tree: &mut NodeTree, page: usize) {
+        if !self.specs.get(page).is_some_and(|s| s.ready) {
+            return;
+        }
+        if self.page != page
+            && let Some(s) = node_mut::<ScrollContainer>(tree, self.scroll)
+        {
+            s.set_scroll(0.0);
+        }
+        self.page = page;
+        for (i, (&col, &b)) in self.pages.iter().zip(&self.nav).enumerate() {
+            set_visible(tree, col, i == page);
+            if let Some(b) = node_mut::<Button>(tree, b) {
+                b.set_selected(i == page);
+            }
+        }
+        if let Some(spec) = self.specs.get(page) {
+            set_label(tree, self.header_title, spec.label);
+            set_label(tree, self.header_hint, spec.hint);
+        }
+    }
+
+    /// The footer's words, and its dot lit while there is something to
+    /// save.
+    pub fn set_footer(&self, tree: &mut NodeTree, dirty: bool, hint: &str) {
+        set_label(tree, self.footer_hint, hint);
+        let p = style::palette();
+        if let Some(d) = node_mut::<Panel>(tree, self.dirty_dot) {
+            d.background = Some(if dirty { p.accent } else { p.switch_off });
+        }
+    }
+
+    /// Give the nav and the title its icons (D7.2).
+    pub fn set_icons(&mut self, tree: &mut NodeTree, sheet: IconSheet) {
+        self.icons = Some(sheet);
+        let p = style::palette();
+        if let Some(b) = node_mut::<Button>(tree, self.title_icon) {
+            b.set_icon(Some(ButtonIcon {
+                size: 18.0,
+                tint: Some(p.accent_text),
+                only: true,
+                ..ButtonIcon::new(sheet.image(self.icon))
+            }));
+        }
+        for (spec, &b) in self.specs.iter().zip(&self.nav) {
+            if let Some(b) = node_mut::<Button>(tree, b) {
+                b.set_icon(Some(ButtonIcon {
+                    size: 16.0,
+                    ..ButtonIcon::new(sheet.image(spec.icon))
+                }));
+            }
+        }
+        if let Some(b) = node_mut::<Button>(tree, self.close) {
+            b.set_icon(Some(ButtonIcon {
+                size: 16.0,
+                only: true,
+                tint: Some(p.text_muted),
+                ..ButtonIcon::new(sheet.image(Icon::Close))
+            }));
+        }
+    }
+
+    /// What a click on `button` asks, if it is one of the shell's.
+    pub fn click(&self, button: NodeId) -> Option<ShellAction> {
+        if let Some(i) = self.nav.iter().position(|&b| b == button) {
+            return Some(ShellAction::Page(i));
+        }
+        [
+            (self.close, ShellAction::Close),
+            (self.cancel, ShellAction::Cancel),
+            (self.primary, ShellAction::Primary),
+        ]
+        .into_iter()
+        .find(|(b, _)| *b == button)
+        .map(|(_, a)| a)
+    }
+
+    /// A click at `pos` fell on the scrim, outside the card.
+    pub fn outside(&self, tree: &NodeTree, pos: Vec2) -> bool {
+        self.is_open(tree)
+            && tree
+                .get_as::<Panel>(self.card)
+                .is_some_and(|c| !c.rect().contains(pos))
+    }
+
+    // --- Rows -------------------------------------------------------
+
+    /// A section's title on page `page` ("GAME").
+    pub fn section(&self, tree: &mut NodeTree, page: usize, text: &str) -> NodeId {
+        let p = style::palette();
+        let col = add(
+            tree,
+            self.pages[page],
+            VBox::new().with_padding(Margins::new(0.0, 22.0, 0.0, 8.0)),
+        );
+        add(
+            tree,
+            col,
+            Label::new(text.to_uppercase())
+                .with_size(size::SECTION)
+                .with_color(p.text),
+        );
+        col
+    }
+
+    /// A card for rows on page `page`, under `section` (a title made
+    /// with [`section`](Self::section), hidden with it by the search).
+    pub fn card(&self, tree: &mut NodeTree, page: usize, section: Option<NodeId>) -> Card {
+        let p = style::palette();
+        let panel = add(
+            tree,
+            self.pages[page],
+            Panel::new()
+                .with_background(p.card)
+                .with_border(1.0, Some(p.line))
+                .with_corner_radius(10.0),
+        );
+        let list = add(
+            tree,
+            panel,
+            VBox::new()
+                .with_spacing(0.0)
+                .with_anchors(Anchors::FULL_RECT)
+                .collapsing_hidden(),
+        );
+        Card {
+            page,
+            panel,
+            list,
+            section,
+        }
+    }
+
+    /// A gap of `h` on page `page`.
+    pub fn gap(&self, tree: &mut NodeTree, page: usize, h: f32) -> NodeId {
+        add(
+            tree,
+            self.pages[page],
+            Panel::transparent().with_min_size(Vec2::new(0.0, h)),
+        )
+    }
+
+    /// A row in `card`: `title` with `description` under it, and an
+    /// empty box at the right for its control (returned), centred on
+    /// the row, or at its top with `top`.
+    pub fn row(
+        &mut self,
+        tree: &mut NodeTree,
+        card: &Card,
+        title: &str,
+        description: &str,
+        top: bool,
+    ) -> NodeId {
+        let p = style::palette();
+        let first = tree.children(card.list).is_empty();
+        let line = (!first).then(|| fill(tree, card.list, p.line, 0.0));
+        if let Some(l) = line
+            && let Some(panel) = node_mut::<Panel>(tree, l)
+        {
+            panel.base_mut().min_size = Vec2::new(0.0, 1.0);
+        }
+        let row = add(
+            tree,
+            card.list,
+            HBox::new()
+                .with_spacing(24.0)
+                .with_padding(Margins::new(18.0, 14.0, 18.0, 14.0)),
+        );
+        let words = add(tree, row, VBox::new().with_spacing(3.0).expanding());
+        if description.is_empty() {
+            style::spacer(tree, words);
+        }
+        add(tree, words, title_label(title, size::ROW));
+        if description.is_empty() {
+            style::spacer(tree, words);
+        }
+        for l in wrap(description, DESC_CHARS) {
+            add(
+                tree,
+                words,
+                Label::new(l).with_size(size::HINT).with_color(p.text_muted),
+            );
+        }
+        let side = add(
+            tree,
+            row,
+            VBox::new().with_min_size(Vec2::new(CONTROL_W, 0.0)),
+        );
+        if !top {
+            style::spacer(tree, side);
+        }
+        let control = add(tree, side, HBox::new().with_spacing(8.0));
+        if !top {
+            style::spacer(tree, side);
+        }
+        self.rows.push(SearchRow {
+            page: card.page,
+            row,
+            line,
+            card: card.panel,
+            section: card.section,
+            words: format!("{title} {description}").to_lowercase(),
+        });
+        control
+    }
+
+    /// Show only the rows whose words hold `query` (all when empty);
+    /// cards and sections left empty hide; pages with nothing found dim
+    /// in the nav, and the page shown moves to the first that has some.
+    pub fn filter(&mut self, tree: &mut NodeTree, query: &str) {
+        let q = query.trim().to_lowercase();
+        self.query = q.clone();
+        let mut found = vec![0usize; self.pages.len()];
+        let mut cards: Vec<(NodeId, Option<NodeId>, bool)> = Vec::new();
+        for r in &self.rows {
+            let page_named = self
+                .specs
+                .get(r.page)
+                .is_some_and(|s| s.label.to_lowercase().contains(&q));
+            let on = q.is_empty() || r.words.contains(&q) || page_named;
+            set_visible(tree, r.row, on);
+            if let Some(l) = r.line {
+                set_visible(tree, l, on);
+            }
+            if on {
+                found[r.page] += 1;
+            }
+            match cards.iter_mut().find(|(c, _, _)| *c == r.card) {
+                Some(entry) => entry.2 |= on,
+                None => cards.push((r.card, r.section, on)),
+            }
+        }
+        for (card, section, on) in cards {
+            set_visible(tree, card, on);
+            if let Some(s) = section {
+                set_visible(tree, s, on);
+            }
+        }
+        let p = style::palette();
+        for (i, &b) in self.nav.iter().enumerate() {
+            let has_rows = self.rows.iter().any(|r| r.page == i);
+            let dim = !q.is_empty() && has_rows && found[i] == 0;
+            if let Some(b) = node_mut::<Button>(tree, b) {
+                b.text_color = dim.then_some(p.text_disabled);
+            }
+        }
+        if !q.is_empty()
+            && found.get(self.page).is_some_and(|&n| n == 0)
+            && let Some(first) = (0..self.pages.len()).find(|&i| found[i] > 0)
+        {
+            self.show_page(tree, first);
+        }
+    }
+}
+
+/// The height of the shell's fields and buttons.
+pub const FIELD_H: f32 = 32.0;
+
+/// A text field filling the rest of `row`.
+pub fn text_field(tree: &mut NodeTree, row: NodeId, placeholder: &str) -> NodeId {
+    add(
+        tree,
+        row,
+        TextInput::new()
+            .with_placeholder(placeholder)
+            .with_min_size(Vec2::new(0.0, FIELD_H))
+            .expanding(),
+    )
+}
+
+/// A switch at the right of `row`.
+pub fn switch(tree: &mut NodeTree, row: NodeId, on: bool) -> NodeId {
+    style::spacer(tree, row);
+    let col = add(tree, row, VBox::new());
+    style::spacer(tree, col);
+    let id = add(
+        tree,
+        col,
+        Switch::new(on).with_min_size(ember_ui::widgets::SWITCH_SIZE),
+    );
+    style::spacer(tree, col);
+    id
+}
+
+/// A plain button (the board's "ghost" one).
+pub fn ghost(text: &str) -> Button {
+    Button::new(text)
+        .with_padding(Vec2::new(14.0, 6.0))
+        .with_min_size(Vec2::new(0.0, FIELD_H))
+}
+
+/// A card that picks: a framed panel, a button over all of it that
+/// takes the click, and a column for what it shows (drawn over the
+/// button). See [`set_picked`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PickCard {
+    pub panel: NodeId,
+    pub button: NodeId,
+    pub content: NodeId,
+}
+
+impl PickCard {
+    /// `size`: the least it takes (cards side by side with the same
+    /// least share a row evenly).
+    pub fn build(tree: &mut NodeTree, parent: NodeId, size: Vec2, radius: f32) -> Self {
+        let p = style::palette();
+        let panel = add(
+            tree,
+            parent,
+            Panel::new()
+                .with_background(p.field)
+                .with_border(1.0, Some(p.field_border))
+                .with_corner_radius(radius)
+                .with_min_size(size)
+                .expanding(),
+        );
+        let button = add(
+            tree,
+            panel,
+            Button::new("")
+                .flat()
+                .with_anchors(Anchors::FULL_RECT)
+                .with_padding(Vec2::ZERO),
+        );
+        let content = add(
+            tree,
+            panel,
+            VBox::new()
+                .with_spacing(6.0)
+                .with_anchors(Anchors::FULL_RECT)
+                .collapsing_hidden(),
+        );
+        Self {
+            panel,
+            button,
+            content,
+        }
+    }
+
+    /// Show it picked (accent edge) or not; `fill` replaces the
+    /// background, and `labels` take the matching text colour.
+    pub fn set_picked(
+        &self,
+        tree: &mut NodeTree,
+        on: bool,
+        fill: Option<ember_core::Color>,
+        labels: &[NodeId],
+    ) {
+        let p = style::palette();
+        if let Some(panel) = node_mut::<Panel>(tree, self.panel) {
+            panel.border_color = Some(if on { p.accent } else { p.field_border });
+            panel.background = Some(match (fill, on) {
+                (Some(f), _) => f,
+                (None, true) => p.tab_active,
+                (None, false) => p.field,
+            });
+        }
+        for &l in labels {
+            if let Some(l) = node_mut::<Label>(tree, l) {
+                l.color = Some(if on {
+                    p.tab_active_text
+                } else {
+                    p.text_secondary
+                });
+            }
+        }
+    }
+}
+
+/// `child` centred across `row`'s width, in a strip of its own.
+pub fn centred<C: Control + ember_scene::Node>(
+    tree: &mut NodeTree,
+    column: NodeId,
+    child: C,
+) -> NodeId {
+    let strip = add(tree, column, HBox::new());
+    style::spacer(tree, strip);
+    let id = add(tree, strip, child);
+    style::spacer(tree, strip);
+    id
+}
+
+/// Dev aid (`EMBER_EDITOR_DIALOG`): open dialog `which` at start, for
+/// pictures of it: `project-general`, `project-input`,
+/// `editor-general`, `editor-appearance`, `editor-layout` or `unsaved`
+/// (two renames that cancel out make the scene unsaved, then Quit asks).
+pub fn preview_dialog(app: &mut super::EditorApp, which: &str) {
+    use super::{EditorCommand as C, SettingsPage};
+    let command = match which {
+        "project-general" => C::OpenSettingsPage(SettingsPage::General),
+        "project-input" => C::OpenSettingsPage(SettingsPage::Input),
+        "unsaved" => {
+            let root = app.doc.root();
+            let name = app
+                .doc
+                .tree()
+                .get(root)
+                .map(|n| n.name().to_string())
+                .unwrap_or_default();
+            let _ = app.doc.rename_node(root, "Unsaved");
+            let _ = app.doc.rename_node(root, &name);
+            C::Quit
+        }
+        other => match super::editor_settings::page_named(other) {
+            Some(page) => C::OpenEditorSettings { page },
+            None => {
+                eprintln!("ember-editor: EMBER_EDITOR_DIALOG: no dialog {other}");
+                return;
+            }
+        },
+    };
+    app.request(command);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn descriptions_wrap_at_spaces() {
+        assert_eq!(
+            wrap(
+                "The game draws at this size, then scales to the window.",
+                24
+            ),
+            [
+                "The game draws at this",
+                "size, then scales to the",
+                "window."
+            ]
+        );
+        assert!(wrap("", 10).is_empty());
+        assert_eq!(
+            wrap("averyveryverylongword x", 5),
+            ["averyveryverylongword", "x"]
+        );
+    }
+
+    #[test]
+    fn the_card_shrinks_with_the_window_down_to_its_least() {
+        assert_eq!(Shell::rect_for(Vec2::new(1440.0, 900.0)).size(), SIZE);
+        let r = Shell::rect_for(Vec2::new(1100.0, 700.0));
+        assert_eq!((r.w, r.h), (920.0, 640.0));
+        assert_eq!(r.x, 90.0);
+        let small = Shell::rect_for(Vec2::new(800.0, 500.0));
+        assert_eq!((small.w, small.h), (752.0, 452.0));
+        let tiny = Shell::rect_for(Vec2::new(400.0, 300.0));
+        assert_eq!(tiny.size(), MIN_SIZE);
+    }
+}
