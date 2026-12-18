@@ -60,8 +60,10 @@ pub struct UiRoot {
     /// asks), and whether it is sent to the window.
     cursor: CursorIcon,
     drives_cursor: bool,
-    /// Its option buttons' list.
+    /// Its option buttons' list, and the buttons whose list opens on
+    /// the next frame ([`open_option_list`](Self::open_option_list)).
     options: OptionLists,
+    options_asked: Vec<NodeId>,
 }
 
 impl UiRoot {
@@ -79,12 +81,20 @@ impl UiRoot {
             cursor: CursorIcon::Default,
             drives_cursor: true,
             options: OptionLists::default(),
+            options_asked: Vec::new(),
         }
     }
 
     /// The list of one of its option buttons, while it is open.
     pub fn option_list(&self) -> Option<&PopupList> {
         self.options.list()
+    }
+
+    /// Open the list of the option button `control` on the next frame,
+    /// as a click on it would (a gamepad's button, a dev aid); close it
+    /// when it is the one open.
+    pub fn open_option_list(&mut self, control: NodeId) {
+        self.options_asked.push(control);
     }
 
     /// The option button whose list is open.
@@ -305,6 +315,7 @@ impl Node for UiRoot {
             request,
             &mut self.clicks,
         );
+        routed.popups.append(&mut self.options_asked);
         self.options.frame(ListFrame {
             tree,
             render,

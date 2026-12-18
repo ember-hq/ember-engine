@@ -719,6 +719,7 @@ the design notes' v0.4 decisions page; each entry names its own.
   Picking another choice sends `OptionPicked`; scripts hear
   `option_picked` with the index and the name. A game's UI scenes can
   use it: it is a UI class with `options`, `selected` and `disabled`.
+  `UiRoot::open_option_list` opens one from code (a gamepad button).
 - **A shared popup list** (v0.4 D7): `ember_ui::PopupList` with
   `PopupItem` (hint, icon, check, colour, separator, disabled item) and
   `PopupOpen` (under a button, above its end, or at a point), for menus

@@ -268,3 +268,21 @@ fn a_pointer_resting_where_the_list_opens_does_not_take_the_light() {
     ui.mouse(at + Vec2::new(0.0, 1.0), false, false);
     assert_eq!(list(&ui).unwrap().highlight(), Some(2));
 }
+
+#[test]
+fn code_opens_and_closes_the_list_as_a_click_would() {
+    let (mut ui, field, picks) = options(&["a", "b", "c"], 100.0, 40.0);
+    ui.get_mut::<UiRoot>(ui.root).open_option_list(field);
+    ui.frame(Input::default());
+    let l = list(&ui).expect("it opens on the next frame");
+    assert_eq!(l.highlight(), Some(1), "the current choice lit");
+    assert_eq!(ui.get::<UiRoot>(ui.root).option_list_owner(), Some(field));
+    ui.get_mut::<UiRoot>(ui.root).open_option_list(field);
+    ui.frame(Input::default());
+    assert!(list(&ui).is_none(), "asked again, it closes");
+    ui.get_mut::<OptionButton>(field).set_disabled(true);
+    ui.get_mut::<UiRoot>(ui.root).open_option_list(field);
+    ui.frame(Input::default());
+    assert!(list(&ui).is_none(), "not while disabled");
+    assert!(picks.lock().unwrap().is_empty());
+}
