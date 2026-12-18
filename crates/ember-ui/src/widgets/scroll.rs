@@ -7,7 +7,7 @@ use glam::Vec2;
 
 /// Width of the scrollbar, in pixels: what the pointer can grab.
 /// Reserved on the right only while the content is taller than the
-/// container.
+/// container (never with [`ScrollContainer::overlay_bar`]).
 pub const SCROLLBAR_WIDTH: f32 = 10.0;
 /// Pixels scrolled per wheel notch (a trackpad scrolls by what it
 /// moved, point for point).
@@ -34,6 +34,9 @@ pub struct ScrollContainer {
     content_height: f32,
     /// While the thumb is held: where on it the pointer took it.
     grab: Option<f32>,
+    /// The scrollbar floats over the content's right edge instead of
+    /// taking room from it ([`overlay_bar`](Self::overlay_bar)).
+    pub overlay: bool,
 }
 
 impl ScrollContainer {
@@ -44,7 +47,17 @@ impl ScrollContainer {
             scroll: 0.0,
             content_height: 0.0,
             grab: None,
+            overlay: false,
         }
+    }
+
+    /// The scrollbar floats over the content's right edge: the content
+    /// keeps its width whether it scrolls or not, so a padded column
+    /// (a dialog's page) keeps the same margins either way. The content
+    /// should leave the bar's width free at its right.
+    pub fn overlay_bar(mut self) -> Self {
+        self.overlay = true;
+        self
     }
 
     /// The scrollbar's thumb is being dragged.
@@ -88,7 +101,7 @@ impl ScrollContainer {
     /// The visible area, without the scrollbar.
     fn viewport(&self) -> Rect {
         let r = self.rect();
-        let bar = if self.overflows() {
+        let bar = if self.overflows() && !self.overlay {
             SCROLLBAR_WIDTH
         } else {
             0.0
@@ -269,6 +282,16 @@ mod tests {
         assert_eq!(s.thumb(), Some(Rect::new(90.0, 0.0, 10.0, 25.0)));
         s.set_scroll(300.0);
         assert_eq!(s.thumb(), Some(Rect::new(90.0, 75.0, 10.0, 25.0)));
+    }
+
+    #[test]
+    fn an_overlay_bar_leaves_the_content_its_width() {
+        let mut s = sc(100.0, 400.0);
+        assert_eq!(s.content_rect().w, 100.0 - SCROLLBAR_WIDTH);
+        s.overlay = true;
+        assert_eq!(s.content_rect().w, 100.0, "the same as without a bar");
+        assert_eq!(sc(100.0, 50.0).content_rect().w, 100.0);
+        assert_eq!(s.thumb(), Some(Rect::new(90.0, 0.0, 10.0, 25.0)));
     }
 
     #[test]
