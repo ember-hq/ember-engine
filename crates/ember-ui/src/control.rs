@@ -273,6 +273,14 @@ pub trait Control: Node {
     /// holds (e.g. `ScrollContainer`'s content height).
     fn children_arranged(&mut self, _rects: &[Rect]) {}
 
+    /// Hidden children take no room: they are left out when this
+    /// control measures and arranges its children (a `VBox` or `HBox`
+    /// [collapsing hidden](crate::VBox::collapsing_hidden) ones). Off by
+    /// default: a hidden child keeps its place.
+    fn collapses_hidden(&self) -> bool {
+        false
+    }
+
     // --- Input (routed by `UiRoot`, ADR-036) ---
 
     fn focusable(&self) -> bool {

@@ -136,3 +136,38 @@ fn the_default_themes_keep_games_square() {
         assert!(t.knob.a > 0.0 && t.switch_off.a > 0.0);
     }
 }
+
+#[test]
+fn a_box_collapsing_hidden_children_closes_their_gap() {
+    for collapse in [false, true] {
+        let mut ui = Ui::new();
+        let mut column = VBox::new().with_spacing(10.0);
+        if collapse {
+            column = column.collapsing_hidden();
+        }
+        let col = ui.add(column);
+        let kid = |ui: &mut Ui| {
+            let id = ui
+                .tree
+                .insert(Panel::new().with_min_size(Vec2::new(50.0, 20.0)));
+            ui.tree.attach(id, col).unwrap();
+            id
+        };
+        let (a, b, c) = (kid(&mut ui), kid(&mut ui), kid(&mut ui));
+        ui.frame(Input::default());
+        assert_eq!(ui.get::<Panel>(c).rect().y, 60.0);
+        ui.get_mut::<Panel>(b).base_mut().visible = false;
+        ui.frame(Input::default());
+        let y = ui.get::<Panel>(c).rect().y;
+        let h = ui.get::<VBox>(col).rect().h;
+        if collapse {
+            assert_eq!((y, h), (30.0, 50.0), "the hidden one takes no room");
+        } else {
+            assert_eq!((y, h), (60.0, 80.0), "a hidden child keeps its place");
+        }
+        assert_eq!(ui.get::<Panel>(a).rect().y, 0.0);
+        ui.get_mut::<Panel>(b).base_mut().visible = true;
+        ui.frame(Input::default());
+        assert_eq!(ui.get::<Panel>(c).rect().y, 60.0);
+    }
+}
