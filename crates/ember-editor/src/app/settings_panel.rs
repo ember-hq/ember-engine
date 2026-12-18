@@ -284,6 +284,7 @@ pub fn changes_text(n: usize) -> String {
 /// A size row's two fields, the × between, and a hint at the right.
 fn size_fields(tree: &mut NodeTree, row: NodeId) -> (NodeId, NodeId, NodeId) {
     let p = style::palette();
+    dialog::wide(tree, row);
     let field = |tree: &mut NodeTree| {
         add(
             tree,
@@ -467,6 +468,7 @@ impl SettingsPanel {
             "What shows when the window's shape is not the canvas's.",
             false,
         );
+        dialog::wide(tree, row);
         let grid = add(tree, row, VBox::new().with_spacing(8.0).expanding());
         let mut cards = Vec::new();
         let mut labels = Vec::new();
