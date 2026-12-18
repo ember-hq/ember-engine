@@ -11,7 +11,8 @@
 //!   fetches first. Serve it over HTTP, or zip it for itch.io.
 //!
 //! The players are found next to the editor's executable, or in
-//! `EMBER_PLAYER_DIR`. The game's files are every file of the folder
+//! `EMBER_PLAYER_DIR`: `make export-players` builds the release editor
+//! and puts both players beside it. The game's files are every file of the folder
 //! but hidden ones, `export/`, `dist/`, `tools/`, and what the project
 //! file's `export: (leave_out: [...])` names (its notes, a dev menu).
 
@@ -98,8 +99,9 @@ pub fn export(project: &Path, target: Target, players: &Path) -> Result<Exported
             let player = players.join(format!("ember-player{}", std::env::consts::EXE_SUFFIX));
             if !player.is_file() {
                 return Err(EditorError::Io(format!(
-                    "no ember-player next to the editor ({}): build it with \
-                     `cargo build --release -p ember-player`",
+                    "no ember-player next to the editor ({}): `make export-players` \
+                     builds both players, then export from the editor it builds, \
+                     target/release/ember-editor",
                     players.display()
                 )));
             }
@@ -118,8 +120,8 @@ pub fn export(project: &Path, target: Target, players: &Path) -> Result<Exported
             let web = players.join("web-player");
             if !web.join("index.html").is_file() {
                 return Err(EditorError::Io(format!(
-                    "no web player in {}: build one with `scripts/build-player-web.sh` \
-                     and copy its player files there",
+                    "no web player in {}: `make export-players` builds both players, \
+                     then export from the editor it builds, target/release/ember-editor",
                     web.display()
                 )));
             }
