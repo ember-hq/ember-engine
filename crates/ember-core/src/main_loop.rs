@@ -29,6 +29,11 @@ pub enum PlatformRequest {
     /// over its handles and splitters), so a game keeps the system's
     /// arrow.
     Cursor(CursorIcon),
+    /// Draw at most this many frames a second until the next such
+    /// request; `None` goes back to as many as the display shows. The
+    /// editor asks for fewer while nothing moves, to spare the battery.
+    /// Natively only: a browser paces its page itself.
+    FrameCap(Option<u32>),
 }
 
 /// The shape of the mouse pointer ([`PlatformRequest::Cursor`]): the

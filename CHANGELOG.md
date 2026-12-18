@@ -360,7 +360,7 @@ the design notes' v0.4 decisions page; each entry names its own.
   have theirs before the word, and Save turns orange while the scene has
   unsaved changes. Each row of the scene tree, and each class in Add
   Node, shows its class's icon in the colour of its kind (orange: draws,
-  green: collides, violet: moves, grey: the rest). One set of 93 thin
+  green: collides, violet: moves, grey: the rest). One set of 110 thin
   line icons on a 20 px grid, original and under the engine's license:
   SVG sources in `crates/ember-editor/assets/icons/`, drawn into a 1× and
   a 2× sheet by `make icons`, so the editor needs no SVG library; a
@@ -466,6 +466,30 @@ the design notes' v0.4 decisions page; each entry names its own.
   (Cmd+Backspace). Esc no longer quits without saving.
 - **The start screen's New Game and folder browser** use the same
   dialog look (v0.4 D7.7).
+- **A new Project tab** (v0.4 D7). The left dock's files read like a
+  file explorer: folders fold with chevrons, each file has an icon in its
+  kind's colour (the theme's new `file_*` colours, Ember Dark and Light),
+  its name with the extension dimmed, and, where it helps, an image's
+  size or a sound's length at the end. The open scene is bold with
+  "● open". A filter field keeps the files whose name holds the text and
+  their folders, the match lit (Escape clears it). Four icons beside it
+  make a scene, a script or a folder, or import a file or folder, in the
+  selected folder (or the selected file's): the name, or the path to
+  import, is typed in place in a new row, Enter makes it, Escape cancels.
+  A right click opens a row's menu with only what that kind can do and
+  its keys: Open, Place in scene, Play this scene, Play, an image's
+  filter, a sound's loop, Convert to OGG, Project Settings, Rename… (in
+  place), Duplicate, Copy path, Reveal in Finder (Explorer, Show in
+  folder) and Move to Trash, which asks first; a folder's menu makes
+  things in it. Once the list was clicked, ↑ ↓ select, ← → fold, Enter
+  opens, F2 renames, Cmd+D (Ctrl+D) duplicates and Backspace moves to the
+  Trash. A double click opens a scene or a script. The selection shows in
+  a card under the list: an image's preview with its size, filter and
+  path; a sound's player (play and stop, loop, a volume slider in 10 %
+  steps); a scene's node count; the main action or two and ⋯ for the
+  menu. The 16 buttons and the prompt under the list are gone; an image
+  or a sound can now be placed with a click in the scene view, like a
+  scene.
 
 #### Export and the web
 
@@ -628,6 +652,23 @@ the design notes' v0.4 decisions page; each entry names its own.
 
 ### Changed
 
+- **The editor draws 30 frames a second at rest**, half a second after the
+  last thing moved, instead of every frame the display shows (60 or 120).
+  The pointer, a key, the wheel, a dropped file, a bridge call or a new
+  output line brings full speed back for the next frame; a game playing in
+  the editor keeps it. A new `PlatformRequest::FrameCap` (and
+  `NodeContext::set_frame_cap`) asks for it; the web ignores it, and a game
+  playing in the editor cannot change the editor's.
+- **The flame glows from its heart**: each layer is deeper at its tip and
+  hotter at its base, the core almost white, in a warm halo that fades
+  smoothly. In the top bar it breathes while you edit (a slow sway, now and
+  then a golden spark) and flickers while a game plays; it stays still with
+  `appearance.reduce_motion`.
+- **Bodies, areas, collision shapes and paths have `visible`**
+  (`CollisionShape2D`, `Area2D`, `StaticBody2D`, `KinematicBody2D`,
+  `Path2D`, `PathFollow2D`), so the Scene tab's eye hides them and what is
+  under them. They still move and collide. The editor's collision outlines
+  and empty-sprite frames hide with a hidden node above them too.
 - **Escape no longer stops Play in the editor** (v0.4 D7.6), and the
   Scene tab no longer stops it: F5, ⇧F5, F6 and the Stop button do. With
   Pick on, Escape turns it off.
@@ -641,6 +682,8 @@ the design notes' v0.4 decisions page; each entry names its own.
   a default that changes later.
 
 ### Fixed
+- **Removing a game from the start screen's list no longer throws the screen out of shape.** Its message printed the game's whole path, which widened the left column and pushed the list off to the right; the message now names the game, and any long message is cut with "…".
+- **The settings dialogs' title icon sits in the middle of its tile**, not on its left edge.
 - **Esc never quits the editor.** It cancels what is going on (a drag, placing, a brush, a menu, a field). Quit is now ⌘Q (Ctrl+Q elsewhere), as File › Quit shows; it asks first when something is not saved.
 - **Dropdown menus fill their width**: in File, Edit, View and the other menus, the Play ▾ menu and the zoom menu, rows, shortcuts and separators reach the right edge.
 - **The gizmo's tools float in the scene view's corner** as icon buttons (Move W, Rotate E, Scale R), the current one lit, as on the Editing board, instead of a "Move (W)" caption. A tile brush hides them.

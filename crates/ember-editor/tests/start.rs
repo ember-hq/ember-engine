@@ -708,3 +708,37 @@ fn a_scene_path_inside_a_game_opens_with_its_game() {
     std::fs::copy(&level, &alone).unwrap();
     assert_eq!(project_of_scene(&alone), None);
 }
+
+#[test]
+fn removing_a_game_keeps_the_list_in_place_and_names_it() {
+    let home = temp_dir("remove-layout");
+    let store = Storage::in_dir("ember-editor", &home);
+    let mut recent = RecentGames::default();
+    // A long path, as a real one: its message must not widen the column.
+    let deep = home.join("a-long-folder-name/another-long-folder-name/and-one-more");
+    for (i, n) in ["Alpha", "Gone", "Beta"].iter().enumerate() {
+        let p = deep.join(n.to_lowercase());
+        if *n != "Gone" {
+            std::fs::create_dir_all(&p).unwrap();
+            std::fs::write(p.join("game.eproject"), "").unwrap();
+        }
+        recent.touch(n, &p, i as u64);
+    }
+    recent.save(&store);
+    let mut w = open_window(store.clone());
+    let s = screen(&w).unwrap();
+    let x = button(&w, s.rows[0].open).rect().x;
+    let gone = s.rows.iter().find_map(|r| r.remove).unwrap();
+    click(&mut w, gone);
+    idle(&mut w);
+    let s = screen(&w).unwrap();
+    assert_eq!(s.rows.len(), 2);
+    for r in &s.rows {
+        assert_eq!(
+            button(&w, r.open).rect().x,
+            x,
+            "the list stays where it was"
+        );
+    }
+    assert_eq!(s.status, "Removed Gone from the list");
+}

@@ -34,6 +34,8 @@ pub struct Platform {
     /// The pointer's shape now: a request for the same one is not sent
     /// to the window again.
     cursor: CursorIcon,
+    /// The most frames a second asked for, if any.
+    frame_cap: Option<u32>,
 }
 
 impl Platform {
@@ -45,6 +47,7 @@ impl Platform {
             exported: None,
             seen: Vec::new(),
             cursor: CursorIcon::Default,
+            frame_cap: None,
         }
     }
 
@@ -74,8 +77,16 @@ impl Platform {
                         sys::set_cursor(icon);
                     }
                 }
+                PlatformRequest::FrameCap(fps) => self.frame_cap = fps.filter(|&f| f > 0),
             }
         }
+    }
+
+    /// The shortest time a frame may take, from the last
+    /// [`PlatformRequest::FrameCap`]: `None` when frames are not capped.
+    pub fn frame_floor(&self) -> Option<std::time::Duration> {
+        self.frame_cap
+            .map(|fps| std::time::Duration::from_secs_f64(1.0 / f64::from(fps)))
     }
 
     /// The pointer's shape last asked for.
@@ -472,6 +483,22 @@ mod tests {
         assert_eq!(p.cursor(), C::Default);
         p.apply(vec![PlatformRequest::Cursor(C::Default)]);
         assert_eq!(p.cursor(), C::Default);
+    }
+
+    #[test]
+    fn a_frame_cap_holds_until_lifted_and_zero_means_none() {
+        use std::time::Duration;
+        let mut p = Platform::new(false);
+        assert_eq!(p.frame_floor(), None, "uncapped at first");
+        p.apply(vec![PlatformRequest::FrameCap(Some(20))]);
+        assert_eq!(p.frame_floor(), Some(Duration::from_millis(50)));
+        p.apply(vec![PlatformRequest::FrameCap(Some(0))]);
+        assert_eq!(p.frame_floor(), None);
+        p.apply(vec![
+            PlatformRequest::FrameCap(Some(30)),
+            PlatformRequest::FrameCap(None),
+        ]);
+        assert_eq!(p.frame_floor(), None, "the last request wins");
     }
 
     #[test]

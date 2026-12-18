@@ -50,6 +50,7 @@ pub mod live_view;
 pub mod menu;
 pub mod outline;
 pub mod output;
+pub mod pace;
 pub mod palette;
 pub mod preview;
 pub mod profiler_view;
@@ -88,7 +89,7 @@ pub use preview::{
     game_camera, node_box, node_rect, pick, preview_camera, preview_zoom, scene_bounds,
 };
 pub use profiler_view::{ProfilerPanel, profiler_rect};
-pub use project_tab::{FileOp, ProjectTab, Prompt};
+pub use project_tab::{FileOp, InlineEdit, NewKind, ProjectTab};
 pub use prop_row::{PropRow, RowEditor};
 pub use script_view::ScriptPanel;
 pub use settings_panel::{ActionEdit, Listen, SettingsPage, SettingsPanel};
@@ -313,7 +314,8 @@ pub enum EditorCommand {
     /// Open the scene at this path (relative to the scene folder),
     /// asking first with unsaved changes.
     OpenScene(String),
-    /// The next click in the preview places this scene as an instance.
+    /// The next click in the preview places this file: a scene as an
+    /// instance, an image as a `Sprite`, a sound as a player.
     PlaceInstance(String),
     /// A Project-tab operation on the game's files (ADR-072).
     File(FileOp),
@@ -619,6 +621,8 @@ pub struct EditorApp {
     pub gizmo_hover: Option<gizmo::Hover>,
     /// The pointer shape last asked of the window.
     pub cursor: ember_core::CursorIcon,
+    /// How fast the editor draws: slower at rest.
+    pub pace: pace::Pace,
     /// Snap step and grid size, in scene pixels (Shift snaps; G shows).
     pub grid: f32,
     pub show_grid: bool,
@@ -711,6 +715,9 @@ pub struct EditorApp {
     /// Dev aid (`EMBER_EDITOR_PLAY_MENU`): the Play menu opens, for a
     /// picture of it.
     pub dev_play_menu: bool,
+    /// Dev aid: the Project tab shown with this file selected (and its
+    /// menu open), for pictures (`EMBER_EDITOR_PROJECT`).
+    pub dev_project: Option<project_tab::DevProject>,
     /// The Game tree and the live inspector while playing (D4).
     live: live_view::LiveView,
     /// The editor bridge (D6, ADR-103): off unless the user turns it on.
@@ -751,6 +758,7 @@ impl EditorApp {
             gizmo_drag: None,
             gizmo_hover: None,
             cursor: ember_core::CursorIcon::Default,
+            pace: pace::Pace::default(),
             grid: 16.0,
             show_grid: false,
             clipboard: Vec::new(),
@@ -797,6 +805,7 @@ impl EditorApp {
             fps: 0.0,
             dev_pick: None,
             dev_play_menu: false,
+            dev_project: None,
             live: live_view::LiveView::default(),
             bridge: crate::bridge::BridgeSlot::default(),
             view_state: zoom::ViewState::default(),
@@ -3619,28 +3628,28 @@ impl EditorApp {
     }
 
     /// While placing: outline the cell under the pointer; a click in the
-    /// preview places the instance under the root (one undoable
-    /// `AddInstance`) and selects it.
+    /// preview places the file under the root (one undoable edit: an
+    /// instance, a `Sprite`, a sound's player) and selects it.
     fn place_click(&mut self, input: &Input, tree: &mut NodeTree, panels: Panels) {
         let Some(rel) = self.placing.clone() else {
             return;
         };
         let pos = input.mouse_pos;
         let over = self.layout.preview().contains(pos) && !self.covered(tree, panels, pos);
-        let (at, cell) = self.placement_at(pos);
-        self.hover = if over { cell } else { None };
+        let (_, cell) = self.placement_at(pos);
+        let kind_of = FileKind::of_name(&rel);
+        self.hover = if over && kind_of.is_none_or(|k| k == FileKind::Scene) {
+            cell
+        } else {
+            None
+        };
         if !over || !input.mouse_left_pressed {
             return;
         }
         self.placing = None;
         self.hover = None;
-        match self.doc.add_instance(self.doc.root(), &rel, Some(at)) {
-            Ok(id) => {
-                self.report(&format!("Placed {rel} (Ctrl+Z to undo)"), Ok(()));
-                self.select(Some(id));
-            }
-            Err(e) => self.status = format!("Cannot place {rel}: {e}"),
-        }
+        let kind = kind_of.unwrap_or(FileKind::Scene);
+        self.drop_file(&rel, kind, pos);
     }
 
     fn save(&mut self) -> bool {
@@ -4191,6 +4200,7 @@ impl EditorApp {
             }
         }
         self.fit_preview(ctx.tree(), p);
+        self.dev_project_step(ctx);
         let text = self.chrome_text();
         let state = self.menu_state();
         let file = if self.doc.is_dirty() {
@@ -4244,10 +4254,10 @@ impl EditorApp {
             if files {
                 o.project.rebuild(ctx);
             }
-            if std::mem::take(&mut o.project.focus_prompt)
+            if let Some(field) = o.project.take_focus()
                 && let Some(root) = node_mut::<UiRoot>(ctx.tree(), o.ui_root)
             {
-                root.request_focus(Some(o.project.prompt_field));
+                root.request_focus(Some(field));
             }
             if rebuild {
                 o.rebuild(ctx, doc, selected);
@@ -4525,7 +4535,7 @@ impl EditorApp {
         let Some((rel, kind)) = self.dragging.clone() else {
             return false;
         };
-        let (at, cell) = self.placement_at(pos);
+        let (_, cell) = self.placement_at(pos);
         self.hover = if over && kind == FileKind::Scene {
             cell
         } else {
@@ -4542,60 +4552,7 @@ impl EditorApp {
         if !over {
             return false;
         }
-        let root = self.doc.root();
-        // Its import settings (F3): an image's filter, a sound's volume
-        // and whether it loops.
-        let setting = self
-            .files_root()
-            .map(ProjectFiles::new)
-            .and_then(|f| f.imports().get(&rel));
-        // Whole pixels: what a person would type.
-        let canvas = preview_camera(self.viewport, &self.layout)
-            .screen_to_world(pos)
-            .round();
-        let name = sprite_name(&rel);
-        let (result, what) = match (kind, setting) {
-            (FileKind::Scene, _) => (self.doc.add_instance(root, &rel, Some(at)), "Placed"),
-            (FileKind::Image, _) => {
-                let filter = match setting {
-                    Some(crate::imports::ImportSetting::Image { filter }) => filter,
-                    _ => crate::imports::Filter::Nearest,
-                };
-                let props = [
-                    ("texture", Variant::String(rel.clone())),
-                    ("position", Variant::Vec2(canvas)),
-                    ("filter", Variant::String(filter.name().to_string())),
-                ];
-                (
-                    self.doc.add_node_with(root, "Sprite", &name, &props),
-                    "Added",
-                )
-            }
-            (FileKind::Sound, Some(crate::imports::ImportSetting::Sound { volume, looping })) => {
-                // A looping sound is music: `MusicPlayer` loops it.
-                let class = if looping {
-                    "MusicPlayer"
-                } else {
-                    "AudioPlayer"
-                };
-                let props = [
-                    ("stream", Variant::String(rel.clone())),
-                    ("volume", Variant::Float(f64::from(volume))),
-                ];
-                (self.doc.add_node_with(root, class, &name, &props), "Added")
-            }
-            _ => {
-                self.status = format!("Drop a scene, an image or a sound: not {rel}");
-                return true;
-            }
-        };
-        match result {
-            Ok(id) => {
-                self.select(Some(id));
-                self.report(&format!("{what} {rel} (Ctrl+Z to undo)"), Ok(()));
-            }
-            Err(e) => self.status = format!("Cannot drop {rel}: {e}"),
-        }
+        self.drop_file(&rel, kind, pos);
         true
     }
 
@@ -4622,7 +4579,18 @@ impl EditorApp {
             }
         };
         match op {
-            FileOp::Select(rel) => self.show_file(&rel, &files, ctx),
+            FileOp::Select(rel) => self.select_file(&rel, &files, ctx),
+            FileOp::Info(rel) => self.show_file(&rel, &files, ctx),
+            FileOp::AskDelete(rel) => self.ask_delete(&rel, &files, ctx),
+            FileOp::CopyPath(rel) => {
+                ctx.copy_text(rel.clone());
+                self.status = format!("Copied the path {rel}");
+            }
+            FileOp::StopSound => {
+                self.stop_sound(ctx);
+                self.status = "Stopped the sound".into();
+            }
+            FileOp::PlayScene(rel) => self.play_file_scene(&rel, ctx),
             FileOp::NewScene { folder, name } => match files.new_scene(&folder, &name) {
                 Ok(rel) => {
                     select(self, ctx, &rel);
@@ -4697,6 +4665,9 @@ impl EditorApp {
                 Err(e) => self.status = format!("Cannot move {from}: {e}"),
             },
             FileOp::Delete(rel) => {
+                if let Some(p) = self.panels {
+                    hide_alert(ctx.tree(), p);
+                }
                 if current_rel
                     .as_deref()
                     .is_some_and(|cur| cur == rel || cur.starts_with(&format!("{rel}/")))
@@ -4804,69 +4775,8 @@ impl EditorApp {
                     Err(e) => format!("Cannot show it: {e}"),
                 };
             }
-            FileOp::PlaySound(rel) => {
-                let played = self.doc.resource_assets().map(|assets| {
-                    assets
-                        .audio_clip(&rel, ctx.audio())
-                        .map(|clip| clip.get().id)
-                });
-                self.status = match played {
-                    Some(Ok(clip)) => {
-                        let volume = match files.imports().get(&rel) {
-                            Some(crate::imports::ImportSetting::Sound { volume, .. }) => volume,
-                            _ => 1.0,
-                        };
-                        ctx.audio().play(clip, volume, 1.0);
-                        format!("Playing {rel}")
-                    }
-                    Some(Err(e)) => format!("Cannot play {rel}: {e}"),
-                    None => "No asset folder to play from".into(),
-                };
-            }
+            FileOp::PlaySound(rel) => self.play_sound(&rel, &files, ctx),
         }
-    }
-
-    /// The selected file's details, and its image previewed.
-    fn show_file(&mut self, rel: &str, files: &ProjectFiles, ctx: &mut NodeContext) {
-        let path = files.path(rel);
-        let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-        let kind = FileKind::of(&path);
-        let mut details = format!("{rel} · {}", human_size(bytes));
-        let image = if kind == Some(FileKind::Image) {
-            match self
-                .doc
-                .resource_assets()
-                .map(|a| a.texture(rel, ctx.render()))
-            {
-                Some(Ok(tex)) => {
-                    let t = tex.get();
-                    details = format!("{rel} · {}×{} · {}", t.width, t.height, human_size(bytes));
-                    Some((t.id, Vec2::new(t.width as f32, t.height as f32)))
-                }
-                _ => None,
-            }
-        } else {
-            None
-        };
-        let setting = files.imports().get(rel);
-        if let Some(s) = setting
-            && matches!(kind, Some(FileKind::Image | FileKind::Sound))
-        {
-            details = format!("{details} · {}", import_text(s));
-        }
-        if let Some(p) = self.panels {
-            with_panel::<Outline>(ctx, p.outline, |o, ctx| {
-                o.project.setting = setting;
-                o.project.set_details(ctx.tree(), &details);
-                o.project.show_image(ctx, image);
-            });
-        }
-        self.status = match kind {
-            Some(FileKind::Scene) => format!("{rel}: click again, or Open, to edit it"),
-            Some(FileKind::Image) => format!("{rel}: drag it onto the preview to add a Sprite"),
-            Some(FileKind::Sound) => format!("{rel}: ▶ Play to hear it"),
-            _ => rel.to_string(),
-        };
     }
 
     /// List the scene folder again (after files changed).
@@ -5043,6 +4953,11 @@ impl Node for EditorApp {
     }
 
     fn process(&mut self, dt: f32, ctx: &mut NodeContext) {
+        // Draw less while nothing moves; a game playing here keeps it up.
+        let busy = self.play.is_some() || self.backstage.is_some();
+        if let Some(cap) = self.pace.step(dt, ctx.input(), self.output.len(), busy) {
+            ctx.set_frame_cap(cap);
+        }
         let Some(panels) = self.panels else { return };
         self.follow_window(ctx.viewport(), ctx.tree(), panels);
         self.fit_preview(ctx.tree(), panels);
@@ -5218,7 +5133,8 @@ impl Node for EditorApp {
                 self.live_frame(dt, ctx);
                 // The game's copies and saves go through; going
                 // fullscreen would take the editor's window, so that is
-                // dropped (ADR-093), and so is a pointer shape.
+                // dropped (ADR-093), and so are a pointer shape and a
+                // frame cap.
                 for request in self
                     .play
                     .as_mut()
@@ -5232,8 +5148,9 @@ impl Node for EditorApp {
                         R::PickFile { accept } => {
                             ctx.pick_file(accept);
                         }
-                        // The editor's window and pointer stay the editor's.
-                        R::Fullscreen(_) | R::Cursor(_) => {}
+                        // The editor's window, pointer and pace stay the
+                        // editor's.
+                        R::Fullscreen(_) | R::Cursor(_) | R::FrameCap(_) => {}
                     }
                 }
             }
@@ -5412,9 +5329,14 @@ impl Node for EditorApp {
                 }
             }
         }
-        // The Scene tab's keys, while its rows have them (D7.5).
+        // The Project list's keys, while it has them (v0.4 D7), then the
+        // Scene tab's, while its rows have them (D7.5).
+        let project_keys = !typing
+            && self.play.is_none()
+            && self.project_keys(&input, tree, panels.outline, panels.ui_root, ctrl);
         let tree_keys = !typing
             && !ctrl
+            && !project_keys
             && self.play.is_none()
             && self.tree_keys(&input, tree, panels.outline, panels.ui_root);
         if plain && self.play.is_none() {
@@ -5439,7 +5361,7 @@ impl Node for EditorApp {
                 (Key::Up, Vec2::NEG_Y),
                 (Key::Down, Vec2::Y),
             ] {
-                if pressed(key) && self.selected.is_some() && !tree_keys {
+                if pressed(key) && self.selected.is_some() && !tree_keys && !project_keys {
                     self.nudge(dir * step);
                 }
             }
@@ -5451,11 +5373,11 @@ impl Node for EditorApp {
             if pressed(Key::V) {
                 self.paste();
             }
-            if pressed(Key::D) {
+            if pressed(Key::D) && !project_keys {
                 self.duplicate_selected();
             }
         }
-        if plain && pressed(Key::F2) {
+        if plain && pressed(Key::F2) && !project_keys {
             self.pending
                 .push(Request::Command(EditorCommand::FocusRename));
         }
@@ -5477,7 +5399,7 @@ impl Node for EditorApp {
         if redo {
             self.redo();
         }
-        if delete && !typing {
+        if delete && !typing && !project_keys {
             self.delete_selected();
         }
         let keys = zoom::ViewKeys {

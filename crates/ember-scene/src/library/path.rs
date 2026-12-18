@@ -24,6 +24,10 @@ pub struct Path2D {
     name: String,
     #[transform]
     pub transform: Transform2D,
+    /// Off: hidden with everything under it, in the game and the editor.
+    /// It still runs, moves and collides.
+    #[export]
+    pub visible: bool,
     /// The path's points in order, in the node's own space. Followers ride from
     /// the first to the last.
     #[export]
@@ -47,6 +51,7 @@ impl Default for Path2D {
     fn default() -> Self {
         Self {
             name: "Path2D".into(),
+            visible: true,
             transform: Transform2D::IDENTITY,
             points: Vec::new(),
             closed: false,
@@ -117,6 +122,10 @@ impl Path2D {
 }
 
 impl Node for Path2D {
+    fn visible(&self) -> bool {
+        self.visible
+    }
+
     fn local_bounds(&self) -> Option<Rect> {
         let first = *self.points.first()?;
         let (lo, hi) = self
@@ -148,6 +157,10 @@ pub struct PathFollow2D {
     name: String,
     #[transform]
     pub transform: Transform2D,
+    /// Off: hidden with everything under it, in the game and the editor.
+    /// It still runs, moves and collides.
+    #[export]
+    pub visible: bool,
     /// How far along its path it is, in pixels from the first point.
     #[export]
     pub progress: f32,
@@ -169,6 +182,7 @@ impl Default for PathFollow2D {
     fn default() -> Self {
         Self {
             name: "PathFollow2D".into(),
+            visible: true,
             transform: Transform2D::IDENTITY,
             progress: 0.0,
             speed: 0.0,
@@ -258,6 +272,10 @@ impl PathFollow2D {
 }
 
 impl Node for PathFollow2D {
+    fn visible(&self) -> bool {
+        self.visible
+    }
+
     fn ready(&mut self, ctx: &mut NodeContext) {
         self.step(0.0, ctx);
     }

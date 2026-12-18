@@ -335,6 +335,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
 | `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
 | `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `visible` | bool | `true` | Off: hidden with everything under it, in the game and the editor. It still runs, moves and collides. |
 | `collision_layer` | integer | `1` | The layers it is on, as bits: 1 is layer 1, 2 is layer 2, 4 is layer 3, and they add up. Others find it there. |
 | `collision_mask` | integer | `1` | The layers it looks at, as bits: 1 is layer 1, 2 is layer 2, 4 is layer 3, and they add up. It meets what is there. |
 | `monitoring` | bool | `true` | On: it reports bodies coming in and going out. Off: every body counts as gone. |
@@ -399,6 +400,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
 | `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
 | `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `visible` | bool | `true` | Off: hidden with everything under it, in the game and the editor. It still runs, moves and collides. |
 | `shape` | string | `"Rect"` | Rect uses size, Circle uses radius. It gives its parent area or body this shape. |
 | `size` | vector | `vec2(32, 32)` | The rectangle's width and height, in pixels, centred on the node. |
 | `radius` | number | `16` | The circle's radius, in pixels. |
@@ -447,6 +449,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
 | `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
 | `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `visible` | bool | `true` | Off: hidden with everything under it, in the game and the editor. It still runs, moves and collides. |
 | `collision_layer` | integer | `1` | The layers it is on, as bits: 1 is layer 1, 2 is layer 2, 4 is layer 3, and they add up. Others find it there. |
 | `collision_mask` | integer | `1` | The layers it looks at, as bits: 1 is layer 1, 2 is layer 2, 4 is layer 3, and they add up. It meets what is there. |
 | `velocity` | vector | `vec2(0, 0)` | How it moves, in pixels a second. Call move_and_slide each physics step to move by it. |
@@ -583,6 +586,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
 | `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
 | `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `visible` | bool | `true` | Off: hidden with everything under it, in the game and the editor. It still runs, moves and collides. |
 | `points` | array | `{}` | The path's points in order, in the node's own space. Followers ride from the first to the last. |
 | `closed` | bool | `false` | On: the path goes from the last point back to the first. |
 | `draw_in_game` | bool | `false` | On: the line shows in the game too, for testing. The editor always shows it. |
@@ -596,6 +600,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
 | `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
 | `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `visible` | bool | `true` | Off: hidden with everything under it, in the game and the editor. It still runs, moves and collides. |
 | `progress` | number | `0` | How far along its path it is, in pixels from the first point. |
 | `speed` | number | `0` | How fast it moves along the path, in pixels a second. Negative runs back. |
 | `rotates` | bool | `true` | On: it turns to face the way it moves. |
@@ -689,6 +694,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
 | `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
 | `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `visible` | bool | `true` | Off: hidden with everything under it, in the game and the editor. It still runs, moves and collides. |
 | `collision_layer` | integer | `1` | The layers it is on, as bits: 1 is layer 1, 2 is layer 2, 4 is layer 3, and they add up. Others find it there. |
 | `collision_mask` | integer | `0` | The layers it looks at, as bits: 1 is layer 1, 2 is layer 2, 4 is layer 3, and they add up. It meets what is there. |
 

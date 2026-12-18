@@ -392,3 +392,20 @@ fn the_search_filters_rows_and_moves_to_the_page_that_has_them() {
     sp.shell.filter(&mut e.tree, "");
     assert!(shown(&e, "name"));
 }
+
+#[test]
+fn the_title_icon_sits_in_the_middle_of_its_tile() {
+    let (mut e, _dir) = editor();
+    open_settings(&mut e);
+    settle(&mut e);
+    let icon = settings(&e).shell.title_icon;
+    let tile = e.tree.parent(icon).unwrap();
+    let tile = e
+        .tree
+        .get_as::<ember_ui::prelude::Panel>(tile)
+        .unwrap()
+        .rect();
+    let b = e.tree.get_as::<Button>(icon).unwrap();
+    assert_eq!(b.rect(), tile);
+    assert_eq!(b.align, ember_ui::prelude::Alignment::Center);
+}

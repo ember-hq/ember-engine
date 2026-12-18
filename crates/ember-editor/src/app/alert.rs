@@ -208,8 +208,10 @@ impl Alert {
         is_shown(tree, self.scrim)
     }
 
-    /// Show it asking `text`.
+    /// Show it asking `text`, with the Save icon (a question about a
+    /// file may set its own after, [`Self::set_icon`]).
     pub fn show(&self, tree: &mut NodeTree, text: &AlertText) {
+        self.set_icon(tree, Icon::Save, style::palette().accent_fg);
         set_label(tree, self.title, text.title.as_str());
         let lines = wrap(&text.message, LINE_CHARS);
         for (i, &l) in self.lines.iter().enumerate() {
@@ -285,6 +287,26 @@ impl Alert {
             Some(Answer::Primary)
         } else {
             None
+        }
+    }
+
+    /// Draw `icon` in `tint` in the tile, from the sheet it already has
+    /// (nothing before the icons are loaded).
+    pub fn set_icon(&self, tree: &mut NodeTree, icon: Icon, tint: ember_core::Color) {
+        if let Some(b) = node_mut::<Button>(tree, self.icon)
+            && let Some(old) = b.icon
+        {
+            let scale = (old.image.cell.w / crate::icons::CELL as f32)
+                .round()
+                .max(1.0) as u32;
+            let want = ButtonIcon {
+                tint: Some(tint),
+                image: IconImage::new(old.image.texture, crate::icons::cell_rect(icon, scale)),
+                ..old
+            };
+            if b.icon != Some(want) {
+                b.set_icon(Some(want));
+            }
         }
     }
 

@@ -6,11 +6,18 @@
 //! `flame_outer`, `flame_mid`, `flame_core` (each layer's deepest
 //! colour; its top is the next layer's) and `flame_glow`.
 //!
-//! How it moves is [`FlameMotion`]: still in the top bar while editing,
-//! a gentle flicker there while a game plays, and the full animation on
+//! How it moves is [`FlameMotion`]: a slow, faint breath in the top bar
+//! while editing, a gentle flicker there while a game plays, and the full
+//! animation on
 //! the start screen (layers swaying at their own speeds, a breathing
 //! core, a pulsing glow and a spark now and then). With
 //! `appearance.reduce_motion` on in the editor's settings it never moves.
+//!
+//! Moving costs next to nothing: four batches of about 200 triangles in
+//! all, and the editor draws them anyway. What a moving flame could cost
+//! is the frames themselves, and the editor draws fewer while nobody
+//! touches it (`app::pace`): the breath then runs at 30 frames a second,
+//! which its slow curves hide.
 //!
 //! The shapes are the approved logo's paths on a 20-unit grid, flattened
 //! and cut into triangles once ([`layers`]); each frame only moves their
@@ -31,9 +38,12 @@ use std::time::{Duration, Instant};
 /// How the flame moves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FlameMotion {
-    /// At rest: the editing top bar, the app icon.
+    /// Not moving: the app icon, and everywhere with less motion asked.
     #[default]
     Still,
+    /// A slow, faint breath: the top bar while editing. Alive, but never
+    /// pulling the eye from the work.
+    Breath,
     /// A small sway and breath, no sparks: the top bar while a game plays.
     Flicker,
     /// Everything: the start screen.
@@ -327,11 +337,17 @@ pub fn sparks(time: f32) -> Vec<(Vec2, f32, f32)> {
 }
 
 /// The flame's colours, top and bottom of each layer, from the palette.
+/// Each layer is deeper at its tip and hotter at its base, so the flame
+/// glows from its heart: a red-orange rim, a golden middle and a core
+/// that turns almost white where it burns hottest.
 pub fn layer_colors(p: &style::EditorTheme) -> [(Color, Color); 3] {
     [
-        (mix(p.flame_mid, p.flame_core, 0.3), p.flame_outer),
-        (p.flame_core, p.flame_mid),
-        (mix(p.flame_core, Color::WHITE, 0.72), p.flame_core),
+        (p.flame_outer, mix(p.flame_outer, p.flame_mid, 0.75)),
+        (
+            mix(p.flame_mid, p.flame_outer, 0.15),
+            mix(p.flame_mid, p.flame_core, 0.7),
+        ),
+        (p.flame_core, mix(p.flame_core, Color::WHITE, 0.8)),
     ]
 }
 
@@ -355,29 +371,41 @@ pub fn draw_flame(
     );
     let at = |p: Vec2| origin + p * k;
     let p = style::palette();
-    let amount = match motion {
-        FlameMotion::Still => 0.0,
-        FlameMotion::Flicker => 0.45,
-        FlameMotion::Full => 1.0,
+    // How much it moves, and how fast (the breath a little slower).
+    let (amount, speed) = match motion {
+        FlameMotion::Still => (0.0, 1.0),
+        FlameMotion::Breath => (0.4, 0.75),
+        FlameMotion::Flicker => (0.55, 1.0),
+        FlameMotion::Full => (1.0, 1.0),
     };
-    let (poses, glow) = poses(time, amount);
+    let (poses, glow) = poses(time * speed, amount);
 
-    // The glow: a fan whose rim fades to clear.
+    // The glow: a warm halo round the flame's heart, bright in the
+    // middle and fading smoothly to clear (a fan and one ring between).
     let mut tris = Vec::new();
-    let centre = Vec2::new(10.0, 15.0);
-    let radii = Vec2::new(9.5, 7.5);
-    let g = p.flame_glow;
-    let inner = Color::new(g.r, g.g, g.b, (g.a * glow).min(1.0));
-    let rim = Color::new(g.r, g.g, g.b, 0.0);
+    let centre = Vec2::new(10.0, 12.5);
+    let radii = Vec2::new(9.0, 9.0);
+    let g = mix(p.flame_glow, p.flame_outer, 0.25);
+    let alpha = (p.flame_glow.a * glow).min(1.0);
+    let shade = |a: f32| Color::new(g.r, g.g, g.b, a);
+    let (inner, middle, rim) = (shade(alpha), shade(alpha * 0.45), shade(0.0));
     const RING: usize = 32;
+    const MID: f32 = 0.5;
     for i in 0..RING {
         let a0 = std::f32::consts::TAU * i as f32 / RING as f32;
         let a1 = std::f32::consts::TAU * (i + 1) as f32 / RING as f32;
-        let e = |a: f32| centre + Vec2::new(a.cos(), a.sin()) * radii;
+        let e = |a: f32, f: f32| centre + Vec2::new(a.cos(), a.sin()) * radii * f;
+        let (m0, m1, o0, o1) = (e(a0, MID), e(a1, MID), e(a0, 1.0), e(a1, 1.0));
         tris.extend([
             ColorVertex::new(at(centre), inner),
-            ColorVertex::new(at(e(a0)), rim),
-            ColorVertex::new(at(e(a1)), rim),
+            ColorVertex::new(at(m0), middle),
+            ColorVertex::new(at(m1), middle),
+            ColorVertex::new(at(m0), middle),
+            ColorVertex::new(at(o0), rim),
+            ColorVertex::new(at(o1), rim),
+            ColorVertex::new(at(m0), middle),
+            ColorVertex::new(at(o1), rim),
+            ColorVertex::new(at(m1), middle),
         ]);
     }
     r.draw_triangles(&tris);
@@ -403,12 +431,22 @@ pub fn draw_flame(
         r.draw_triangles(&verts);
     }
 
-    if motion == FlameMotion::Full {
-        let spark = p.flame_core;
-        for (c, radius, alpha) in sparks(time) {
-            let color = Color::new(spark.r, spark.g, spark.b, alpha);
-            r.draw_circle(at(c), (radius * k).max(0.5), color);
-        }
+    // Sparks: all of them on the start screen; in the top bar now and
+    // then one, fainter, on the breath's slower clock.
+    let sparks_now = match motion {
+        FlameMotion::Still => Vec::new(),
+        FlameMotion::Full => sparks(time),
+        FlameMotion::Breath | FlameMotion::Flicker => sparks(time * speed)
+            .into_iter()
+            .take(1)
+            .map(|(c, radius, alpha)| (c, radius, alpha * 0.8))
+            .collect(),
+    };
+    // Golden, so a small one reads as an ember and not a stray pixel.
+    let spark = mix(p.flame_core, Color::WHITE, 0.15);
+    for (c, radius, alpha) in sparks_now {
+        let color = Color::new(spark.r, spark.g, spark.b, alpha);
+        r.draw_circle(at(c), (radius * k).max(0.6), color);
     }
 }
 
@@ -576,7 +614,44 @@ mod tests {
     }
 
     #[test]
-    fn the_flame_draws_a_glow_three_layers_and_sparks_only_in_full() {
+    fn the_breath_moves_less_than_the_flicker_and_never_rests_still() {
+        let rect = Rect::new(0.0, 0.0, 40.0, 40.0);
+        let corners = |motion, t| {
+            let mut r = MockRenderer::new();
+            r.begin_frame(Rect::new(0.0, 0.0, 100.0, 100.0));
+            draw_flame(&mut r, rect, motion, t);
+            r.take_calls()
+                .into_iter()
+                .filter_map(|c| match c {
+                    RecordedCall::DrawTriangles { vertices, .. } => Some(vertices),
+                    _ => None,
+                })
+                .skip(1)
+                .flatten()
+                .map(|v| v.pos)
+                .collect::<Vec<_>>()
+        };
+        // The farthest any corner strays from rest over a few seconds.
+        let stray = |motion| {
+            let rest = corners(FlameMotion::Still, 0.0);
+            (0..40)
+                .map(|i| {
+                    let posed = corners(motion, i as f32 * 0.1);
+                    rest.iter()
+                        .zip(&posed)
+                        .map(|(a, b)| a.distance(*b))
+                        .fold(0.0, f32::max)
+                })
+                .fold(0.0, f32::max)
+        };
+        let (breath, flicker) = (stray(FlameMotion::Breath), stray(FlameMotion::Flicker));
+        assert!(breath > 0.1, "it moves: {breath}");
+        assert!(breath < flicker, "{breath} < {flicker}");
+        assert!(breath < 2.5, "gentle at 40 px: {breath}");
+    }
+
+    #[test]
+    fn the_flame_draws_a_glow_three_layers_and_sparks_unless_still() {
         let rect = Rect::new(10.0, 20.0, 40.0, 40.0);
         let calls = |motion| {
             let mut r = MockRenderer::new();
@@ -597,10 +672,16 @@ mod tests {
         for b in &batches[1..] {
             assert!(b.iter().all(|v| rect.contains(v.pos)));
         }
-        // The core is lighter at its top than the outer flame's bottom.
+        // Hot at the heart: each layer's base is lighter than its tip,
+        // and the core's base lightest of all.
         let p = style::palette();
-        let [(_, outer_bottom), _, (core_top, _)] = layer_colors(&p);
-        assert!(core_top.g > outer_bottom.g);
+        let light = |c: Color| c.r + c.g + c.b;
+        let colors = layer_colors(&p);
+        for (top, bottom) in colors {
+            assert!(light(bottom) > light(top));
+        }
+        assert!(light(colors[2].1) > light(colors[1].1));
+        assert!(light(colors[1].1) > light(colors[0].1));
         assert!(
             !still
                 .iter()

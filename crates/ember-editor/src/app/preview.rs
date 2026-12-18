@@ -260,7 +260,8 @@ pub fn draw(
 /// What the game does not draw but the edit view shows: a faint frame
 /// where a `Sprite` with no texture yet sits, so it can be seen and
 /// clicked, each `CollisionShape2D` (ADR-070), outlined, and each
-/// `Occluder2D`'s polygon (ADR-105), faint.
+/// `Occluder2D`'s polygon (ADR-105), faint. A frame or outline hides
+/// with its node, or a hidden node above it.
 fn draw_placeholders(ctx: &mut DrawContext, doc: &Document) {
     let tree = doc.tree();
     for row in doc.outline() {
@@ -285,8 +286,14 @@ fn draw_placeholders(ctx: &mut DrawContext, doc: &Document) {
             r.pop_transform();
             continue;
         }
+        // Hidden with its eye, or under a hidden node: no frame.
+        let hidden = std::iter::successors(Some(row.id), |&id| tree.parent(id))
+            .any(|id| tree.get(id).is_some_and(|n| !n.visible()));
+        if hidden {
+            continue;
+        }
         let colour = if let Some(sprite) = tree.get_as::<Sprite>(row.id) {
-            if sprite.loaded_texture().is_some() || !sprite.visible {
+            if sprite.loaded_texture().is_some() {
                 continue;
             }
             PLACEHOLDER
