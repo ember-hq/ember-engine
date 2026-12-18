@@ -967,6 +967,12 @@ v0.4 decisions page; each entry names its own.
 
 ### Fixed
 
+- **The sprite sheet editor fits beside both docks.** The sheet sits above
+  the clip and its preview, and nothing is drawn past the panel's edge.
+- **Coloured code keeps its spacing.** The script view drew each coloured
+  span where single-letter widths put it, so gaps opened after a bracket
+  and before a string; words are now placed as the font draws them.
+
 - Editor: while playing, a click on the game view gives the game the
   keys back, as Escape does. After a line in the Console (or a value in
   the live inspector), the arrow keys kept going to the console.
