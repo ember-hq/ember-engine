@@ -69,6 +69,11 @@ def states(args):
     yield ("play", "Playing in the editor", {"EMBER_EDITOR_PLAY": "1"},
            ["window", "top-bar", "left-dock", "right-dock"])
     yield ("play-menu", "The Play menu", {"EMBER_EDITOR_PLAY_MENU": "1"}, ["window"])
+    if args.select:
+        yield ("option-list", "Inspector: a dropdown's list (pause setting)",
+               {"EMBER_EDITOR_OPTION_LIST": "process_mode"}, ["window", "right-dock"])
+        yield ("row-menu", "Scene tree: a row's menu", {"EMBER_EDITOR_ROW_MENU": "1"},
+               ["window", "left-dock"])
 
 
 # What the Console's picture with lines types: a value, prints, a chunk,

@@ -34,7 +34,7 @@
 //! [`EditorApp::keep`] are what a tool driving the editor (D6) calls.
 
 use super::inspector::PAD;
-use super::prop_row::{self, Group, Mark, PropRow, RowAct, RowEditor, RowSpec, RowsUi, angle_of};
+use super::prop_row::{self, Group, Mark, PropRow, RowAct, RowSpec, RowsUi, angle_of};
 use super::style::{self, ROW_H, space};
 use super::{
     CommandRequested, Edit, EditorApp, EditorCommand, EditorLayout, Inspector, Outline, TAB_H, add,
@@ -586,13 +586,14 @@ impl LiveInspector {
     /// The popups or a scrub has Escape.
     pub fn takes_escape(tree: &NodeTree, id: NodeId) -> bool {
         tree.get_as::<LiveInspector>(id)
-            .is_some_and(|l| l.ui.busy())
+            .is_some_and(|l| l.ui.busy(tree))
     }
 }
 
-/// Is `editor` a list (it opens the popup rather than asking)?
+/// Is `button` a colour's swatch (it opens the picker rather than
+/// asking)?
 fn opens_popup(f: &PropRow, button: NodeId) -> bool {
-    matches!(&f.editor, Some(RowEditor::Cycle(b, _)) if *b == button) || f.swatch() == Some(button)
+    f.swatch() == Some(button)
 }
 
 impl ember_scene::Node for LiveInspector {
@@ -610,8 +611,7 @@ impl ember_scene::Node for LiveInspector {
                 });
                 return;
             }
-            let popup = l.ui.list.picked(ev.button).is_some()
-                || l.fields.iter().any(|f| opens_popup(f, ev.button));
+            let popup = l.fields.iter().any(|f| opens_popup(f, ev.button));
             let asked = if popup {
                 let rows: Vec<&PropRow> = l.fields.iter().collect();
                 let rows: Vec<PropRow> = rows.into_iter().cloned().collect();
@@ -627,6 +627,17 @@ impl ember_scene::Node for LiveInspector {
                 l.on_click(ev.button)
             };
             if let Some(a) = asked {
+                ask(ctx, a);
+            }
+        });
+        // A pick from an enum's list (the `UiRoot` runs it).
+        ctx.connect::<OptionPicked>(me, |ctx, ev| {
+            let me = ctx.current_id();
+            let Some(l) = node_mut::<LiveInspector>(ctx.tree(), me).cloned() else {
+                return;
+            };
+            let refs: Vec<&PropRow> = l.fields.iter().collect();
+            if let Some(a) = l.ui.picked(&refs, ev).and_then(|a| l.ask_of(a)) {
                 ask(ctx, a);
             }
         });

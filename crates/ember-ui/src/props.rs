@@ -37,6 +37,11 @@ pub fn property_doc(class: &str, key: &str) -> &'static str {
         ("Button", "selected") => "On: it shows as the current one (a list row, a tab, a tool).",
         ("Button", "hint") => "Dim text at the right edge: a shortcut, a detail.",
         ("Button", "tint") => "The colour of an accent button. Empty: the theme's accent.",
+        ("OptionButton", "options") => "The choices its list shows, in order.",
+        ("OptionButton", "selected") => {
+            "The choice it shows, counted from 0. -1: none. Picking another emits option_picked."
+        }
+        ("OptionButton", "disabled") => "On: it is greyed out and does not open.",
         ("TextInput", "placeholder") => "Shown dimmed while the field is empty.",
         ("TextInput", "max_len") => "The most characters it takes. Empty: no limit.",
         ("Image", "texture") => "The picture it shows: an image file from the project.",

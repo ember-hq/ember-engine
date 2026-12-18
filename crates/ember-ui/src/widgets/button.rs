@@ -144,6 +144,9 @@ pub struct Button {
     pub checked: bool,
     /// The sides it meets another button on: square corners there.
     pub joined: Joined,
+    /// Its text asks for no room: cut with "…" where the button is too
+    /// narrow for it (a dropdown in a form's column).
+    pub ellipsis: bool,
     /// Keys and letters pressed on an open dropdown, for its list
     /// ([`take_list_keys`](Self::take_list_keys)).
     list_keys: Vec<Key>,
@@ -201,6 +204,7 @@ impl Button {
             chevron: false,
             checked: false,
             joined: Joined::NONE,
+            ellipsis: false,
             list_keys: Vec::new(),
             list_typed: String::new(),
             glow: 0.0,
@@ -232,6 +236,12 @@ impl Button {
     pub fn dropdown(mut self) -> Self {
         self.chevron = true;
         self.align = Alignment::Left;
+        self
+    }
+
+    /// Cut long text with "…" ([`ellipsis`](Self::ellipsis)).
+    pub fn with_ellipsis(mut self) -> Self {
+        self.ellipsis = true;
         self
     }
 
@@ -564,6 +574,9 @@ impl Control for Button {
         let size = self.size.unwrap_or(theme.font_size);
         let pad = self.padding.unwrap_or(theme.button_padding);
         let mut text = m.text_in(&self.text, size, theme.font(self.font));
+        if self.ellipsis && self.icon.is_none() {
+            text.x = 0.0;
+        }
         if let Some(icon) = &self.icon {
             let shown = self.shown_text();
             let words = if shown.is_empty() { Vec2::ZERO } else { text };
@@ -888,13 +901,24 @@ impl Control for Button {
             return;
         }
         let font = ui.theme().font(self.font);
-        let metrics = ui.render().measure_line(font, &self.text, size);
+        let mut metrics = ui.render().measure_line(font, &self.text, size);
+        let mut text = std::borrow::Cow::Borrowed(self.text.as_str());
+        if self.ellipsis && metrics.width > inner.w {
+            let r = ui.render();
+            let cut =
+                crate::Label::fitted(&self.text, inner.w, |t| r.measure_line(font, t, size).width);
+            metrics = ui.render().measure_line(font, &cut, size);
+            text = std::borrow::Cow::Owned(cut);
+        }
+        if text.is_empty() {
+            return;
+        }
         let top_left = self
             .align
             .place(inner, Vec2::new(metrics.width, metrics.height));
         // `draw_text` takes the baseline.
         let baseline = Vec2::new(top_left.x, top_left.y + metrics.offset_y);
-        ui.draw_text_in(font, &self.text, baseline, size, text_color);
+        ui.draw_text_in(font, &text, baseline, size, text_color);
     }
 }
 

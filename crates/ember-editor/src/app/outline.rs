@@ -246,10 +246,10 @@ pub struct Outline {
     /// The accent line where a dragged row would go.
     pub drop_line: NodeId,
     pub drag: Option<RowDrag>,
-    /// The row menu (a right click) and its `(button, command)` items.
-    pub menu: NodeId,
-    pub menu_list: NodeId,
-    pub menu_items: Vec<(NodeId, EditorCommand)>,
+    /// The row menu (a right click), on the shared popup list, and the
+    /// command of each of its items (separators have none).
+    pub menu: PopupList,
+    pub menu_items: Vec<Option<EditorCommand>>,
     /// The node the open menu is for.
     pub menu_for: Option<NodeId>,
     /// The dock's width, for the rows' class.
@@ -379,22 +379,9 @@ impl Outline {
         let project = ProjectTab::build(tree, panel, ui_root, files_root);
 
         // The row menu: over everything, raised when it opens.
-        let menu = add(
-            tree,
-            ui_root,
-            style::popup()
-                .with_anchors(Anchors::TOP_LEFT)
-                .blocking()
-                .hidden(),
-        );
-        let menu_list = add(
-            tree,
-            menu,
-            VBox::new()
-                .with_spacing(0.0)
-                .with_padding(Margins::all(space::XS))
-                .with_anchors(Anchors::FULL_RECT),
-        );
+        let mut menu = PopupList::build_with(tree, ui_root, style::popup());
+        // A menu shows every item; only a long list of choices scrolls.
+        menu.max_rows = usize::MAX;
 
         let mut outline = Self {
             name: "Outline".into(),
@@ -419,7 +406,6 @@ impl Outline {
             drop_line,
             drag: None,
             menu,
-            menu_list,
             menu_items: Vec::new(),
             menu_for: None,
             width: 0.0,
@@ -904,7 +890,7 @@ impl Outline {
                     o.ui_root,
                     o.filter_field,
                     o.drag.is_some_and(|d| d.active),
-                    o.menu,
+                    o.menu.is_open(),
                     o.project.clone(),
                 )
             })
@@ -912,10 +898,7 @@ impl Outline {
             return false;
         };
         let focused = node_mut::<UiRoot>(tree, ui_root).and_then(|r| r.focused());
-        focused == Some(field)
-            || dragging
-            || tree.get(menu).is_some_and(|n| n.visible())
-            || project.takes_escape(tree)
+        focused == Some(field) || dragging || menu || project.takes_escape(tree)
     }
 
     /// The row menu of the dock `id` shows and covers `pos`.
@@ -925,14 +908,13 @@ impl Outline {
     }
 
     /// The row menu shows.
-    pub fn menu_open(&self, tree: &NodeTree) -> bool {
-        tree.get(self.menu).is_some_and(|n| n.visible())
+    pub fn menu_open(&self, _tree: &NodeTree) -> bool {
+        self.menu.is_open()
     }
 
     /// The row menu (or the Project tab's) shows and covers `pos`.
     pub fn menu_covers(&self, tree: &NodeTree, pos: Vec2) -> bool {
-        (self.menu_open(tree) && rect_of(tree, self.menu).is_some_and(|r| r.contains(pos)))
-            || self.project.menu_covers(tree, pos)
+        self.menu.covers(tree, pos) || self.project.menu_covers(tree, pos)
     }
 
     /// Open the row menu for `entry` at `at` (a window point).
@@ -988,56 +970,37 @@ impl Outline {
             String::new(),
             C::Outline(O::ToggleLock(e.node)),
         )));
-        let mut height = 2.0 * space::XS;
+        let mut list = Vec::new();
         for item in items {
             match item {
                 Some((text, key, command)) => {
-                    let mut b = Button::new(text)
-                        .flat()
-                        .with_hint(key)
-                        .with_min_size(Vec2::new(0.0, ROW_H));
                     let editable = !e.in_instance || matches!(command, C::Copy | C::FocusRename);
                     let root_move = e.parent.is_none()
                         && matches!(command, C::Shift(_) | C::Delete | C::Duplicate);
-                    if !editable || root_move {
-                        b = b.disabled();
-                    }
-                    let id = ctx.spawn_child(self.menu_list, b);
-                    self.menu_items.push((id, command));
-                    height += ROW_H;
+                    let item = PopupItem::new(text).with_hint(key);
+                    list.push(if !editable || root_move {
+                        item.disabled()
+                    } else {
+                        item
+                    });
+                    self.menu_items.push(Some(command));
                 }
                 None => {
-                    let id = ctx.spawn_child(
-                        self.menu_list,
-                        Panel::new()
-                            .with_background(style::palette().line)
-                            .with_border(0.0, None)
-                            .with_min_size(Vec2::new(0.0, 1.0)),
-                    );
-                    self.menu_items.push((id, C::Undo)); // a line, never clicked
-                    height += 1.0;
+                    list.push(PopupItem::separator());
+                    self.menu_items.push(None);
                 }
             }
         }
-        let window = ctx.viewport();
-        let tree = ctx.tree();
-        let x = at.x.min((window.w - MENU_W).max(0.0));
-        let y = at.y.min((window.h - height).max(0.0));
-        place::<Panel>(tree, self.menu, Vec2::new(x, y), Vec2::new(MENU_W, height));
-        // Raise it over the panels built after the dock.
-        let _ = tree.detach(self.menu);
-        let _ = tree.attach(self.menu, self.ui_root);
-        set_visible(tree, self.menu, true);
+        let how = PopupOpen::menu(PopupPlace::At(at), None).with_min_width(MENU_W);
+        self.menu.open_in(ctx, self.ui_root, &list, how);
         self.menu_for = Some(e.node);
     }
 
     /// Close the row menu.
     pub fn close_menu(&mut self, ctx: &mut NodeContext) {
-        for (id, _) in std::mem::take(&mut self.menu_items) {
-            ctx.despawn(id);
-        }
+        self.menu.close(ctx.tree());
+        self.menu_items.clear();
         self.menu_for = None;
-        set_visible(ctx.tree(), self.menu, false);
     }
 
     /// Where a row dragged to `pos` would land, if it may.
@@ -1155,9 +1118,11 @@ impl Outline {
         let input = ctx.input().clone();
         let pos = input.mouse_pos;
         // The row menu: a press outside closes it.
-        if self.menu_open(ctx.tree()) {
-            let inside = self.menu_covers(ctx.tree(), pos);
-            if ((input.mouse_left_pressed || input.mouse_right_pressed) && !inside)
+        if self.menu.is_open() {
+            // The row under a moving pointer lights.
+            let _ = self.menu.frame(ctx.tree(), pos);
+            let outside = self.menu.press_outside(ctx.tree(), pos);
+            if ((input.mouse_left_pressed || input.mouse_right_pressed) && outside)
                 || input.is_key_pressed(Key::Escape)
             {
                 self.close_menu(ctx);
@@ -1656,14 +1621,9 @@ impl ember_scene::Node for Outline {
                 outline.show_tab(ctx.tree(), tab);
             } else if ev.button == outline.running {
                 send = Some(EditorCommand::ToggleRunningTree);
-            } else if let Some(command) = outline
-                .menu_items
-                .iter()
-                .find(|(b, _)| *b == ev.button)
-                .map(|(_, c)| c.clone())
-            {
+            } else if let Some(i) = outline.menu.picked(ev.button) {
+                send = outline.menu_items.get(i).cloned().flatten();
                 outline.close_menu(ctx);
-                send = Some(command);
             } else if let Some(row) = outline.row_of(ev.button).copied() {
                 if row.fold == Some(ev.button) {
                     outline.toggle_fold(ctx, row.entry);

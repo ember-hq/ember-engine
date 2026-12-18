@@ -726,6 +726,13 @@ pub struct EditorApp {
     /// Dev aid (`EMBER_EDITOR_PLAY_MENU`): the Play menu opens, for a
     /// picture of it.
     pub dev_play_menu: bool,
+    /// Dev aid (`EMBER_EDITOR_OPTION_LIST`): the selected node's
+    /// inspector opens the list of this property (`process_mode`), a few
+    /// frames in, for a picture of it; and the frames counted.
+    pub dev_option_list: Option<(String, u32)>,
+    /// Dev aid (`EMBER_EDITOR_ROW_MENU`): the selected node's row menu
+    /// in the scene tree opens a few frames in; the frames counted.
+    pub dev_row_menu: Option<u32>,
     /// Dev aid: the Project tab shown with this file selected (and its
     /// menu open), for pictures (`EMBER_EDITOR_PROJECT`).
     pub dev_project: Option<project_tab::DevProject>,
@@ -823,6 +830,8 @@ impl EditorApp {
             fps: 0.0,
             dev_pick: None,
             dev_play_menu: false,
+            dev_option_list: None,
+            dev_row_menu: None,
             dev_parts: None,
             dev_parts_written: None,
             dev_project: None,
@@ -4333,6 +4342,53 @@ impl EditorApp {
         }
     }
 
+    /// The dev aid's step: open the inspector's list of the property
+    /// once its rows are built.
+    fn dev_option_list_step(&mut self, ctx: &mut NodeContext, inspector: NodeId) {
+        let Some((key, frames)) = self.dev_option_list.as_mut() else {
+            return;
+        };
+        *frames += 1;
+        if *frames < 4 {
+            return;
+        }
+        let key = key.clone();
+        self.dev_option_list = None;
+        let Some((field, ui_root)) = node_mut::<Inspector>(ctx.tree(), inspector)
+            .and_then(|i| Some((i.button(&key)?, i.ui_root)))
+        else {
+            return;
+        };
+        if let Some(r) = node_mut::<UiRoot>(ctx.tree(), ui_root) {
+            r.open_option_list(field);
+        }
+    }
+
+    /// The dev aid's step: open the selected row's menu once the tree
+    /// is laid out.
+    fn dev_row_menu_step(&mut self, ctx: &mut NodeContext, outline: NodeId) {
+        let Some(frames) = self.dev_row_menu.as_mut() else {
+            return;
+        };
+        *frames += 1;
+        if *frames < 4 {
+            return;
+        }
+        self.dev_row_menu = None;
+        let Some(selected) = self.selected else {
+            return;
+        };
+        with_panel::<Outline>(ctx, outline, |o, ctx| {
+            let Some(row) = o.tree_rows.iter().find(|r| r.node == selected).copied() else {
+                return;
+            };
+            if let Some(r) = outline::rect_of(ctx.tree(), row.button) {
+                let at = Vec2::new(r.x + 60.0, r.y + r.h - 4.0);
+                o.open_menu(ctx, row.entry, at);
+            }
+        });
+    }
+
     /// Push document state into the panels.
     fn sync(&mut self, ctx: &mut NodeContext) {
         let Some(p) = self.panels else { return };
@@ -4370,6 +4426,8 @@ impl EditorApp {
         }
         self.fit_preview(ctx.tree(), p);
         self.dev_project_step(ctx);
+        self.dev_option_list_step(ctx, p.inspector);
+        self.dev_row_menu_step(ctx, p.outline);
         let text = self.chrome_text();
         let state = self.menu_state();
         let file = if self.doc.is_dirty() {
@@ -4379,19 +4437,22 @@ impl EditorApp {
         };
         let current = self.current_scene();
         let placing = self.placing.clone();
+        // The Play menu's check follows the default.
+        if let Some(slot) = node_mut::<Toolbar>(ctx.tree(), p.toolbar) {
+            slot.play_default = text.play_default;
+        }
+        if std::mem::take(&mut self.dev_play_menu)
+            && let Some(mut t) = node_mut::<Toolbar>(ctx.tree(), p.toolbar).cloned()
+        {
+            t.set_play_menu(ctx, true);
+            if let Some(slot) = node_mut::<Toolbar>(ctx.tree(), p.toolbar) {
+                *slot = t;
+            }
+        }
         let (doc, selected) = (&self.doc, self.selected);
         let tree = ctx.tree();
         if let Some(t) = node_mut::<Toolbar>(tree, p.toolbar).cloned() {
             t.sync(tree, doc, &text);
-        }
-        if std::mem::take(&mut self.dev_play_menu)
-            && let Some(t) = node_mut::<Toolbar>(tree, p.toolbar)
-        {
-            let mut t = t.clone();
-            t.set_play_menu(tree, true);
-            if let Some(slot) = node_mut::<Toolbar>(tree, p.toolbar) {
-                *slot = t;
-            }
         }
         if let Some(m) = node_mut::<MenuBar>(tree, p.menu).cloned() {
             m.sync(tree, state, &file);

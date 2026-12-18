@@ -379,6 +379,13 @@ pub fn launch(classes: ClassDB) {
             // path is picked, for a picture of the live inspector.
             app.dev_pick = std::env::var("EMBER_EDITOR_PICK").ok();
             app.dev_play_menu = std::env::var_os("EMBER_EDITOR_PLAY_MENU").is_some();
+            // Dev aid, with `EMBER_EDITOR_SELECT`: the inspector's list of
+            // this property opens (`process_mode`).
+            app.dev_option_list = std::env::var("EMBER_EDITOR_OPTION_LIST")
+                .ok()
+                .map(|key| (key, 0));
+            // Dev aid, with `EMBER_EDITOR_SELECT`: its row menu opens.
+            app.dev_row_menu = std::env::var_os("EMBER_EDITOR_ROW_MENU").map(|_| 0);
             // Dev aid, with `EMBER_SCREENSHOT`: the Project tab with this
             // file selected (`art/flame.png`), its menu open with
             // `EMBER_EDITOR_PROJECT_MENU`, a filter typed with

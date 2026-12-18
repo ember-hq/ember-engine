@@ -280,11 +280,10 @@ pub struct ProjectTab {
     pub playing: Option<(String, Option<SoundId>, f64)>,
     /// The volume slider is being dragged (its value while it is).
     pub volume_drag: Option<f32>,
-    /// The row menu (a right click, or ⋯) and its `(button, action)`
-    /// items; separators have no action.
-    pub menu: NodeId,
-    pub menu_list: NodeId,
-    pub menu_items: Vec<(NodeId, Option<Action>)>,
+    /// The row menu (a right click, or ⋯), on the shared popup list,
+    /// and the action of each of its items (separators have none).
+    pub menu: PopupList,
+    pub menu_items: Vec<Option<Action>>,
     pub menu_for: Option<String>,
     /// The list has the keys: the last click was on it.
     pub keys: bool,
@@ -516,22 +515,9 @@ impl ProjectTab {
             )),
         );
         let card = Self::build_card(tree, page);
-        let menu = add(
-            tree,
-            ui_root,
-            style::popup()
-                .with_anchors(Anchors::TOP_LEFT)
-                .blocking()
-                .hidden(),
-        );
-        let menu_list = add(
-            tree,
-            menu,
-            VBox::new()
-                .with_spacing(0.0)
-                .with_padding(Margins::all(space::XS))
-                .with_anchors(Anchors::FULL_RECT),
-        );
+        let mut menu = PopupList::build_with(tree, ui_root, style::popup());
+        // A menu shows every item; only a long list of choices scrolls.
+        menu.max_rows = usize::MAX;
         let expanded = root.as_deref().map(all_folders).unwrap_or_default();
         Self {
             page,
@@ -567,7 +553,6 @@ impl ProjectTab {
             playing: None,
             volume_drag: None,
             menu,
-            menu_list,
             menu_items: Vec::new(),
             menu_for: None,
             keys: false,
@@ -1767,17 +1752,28 @@ impl ProjectTab {
     }
 
     /// The row menu shows.
-    pub fn menu_open(&self, tree: &NodeTree) -> bool {
-        tree.get(self.menu).is_some_and(|n| n.visible())
+    pub fn menu_open(&self, _tree: &NodeTree) -> bool {
+        self.menu.is_open()
     }
 
     /// The row menu shows and covers `pos`.
     pub fn menu_covers(&self, tree: &NodeTree, pos: Vec2) -> bool {
-        self.menu_open(tree) && rect_of(tree, self.menu).is_some_and(|r| r.contains(pos))
+        self.menu.covers(tree, pos)
     }
 
     /// Open the menu of the row of `rel` at `at` (a window point).
     pub fn open_menu(&mut self, ctx: &mut NodeContext, rel: &str, at: Vec2) {
+        self.open_menu_in(ctx, rel, PopupPlace::At(at), None);
+    }
+
+    /// Open the menu of the row of `rel` at `place`, from `opener`.
+    fn open_menu_in(
+        &mut self,
+        ctx: &mut NodeContext,
+        rel: &str,
+        place: PopupPlace,
+        opener: Option<NodeId>,
+    ) {
         self.close_menu(ctx);
         let Some(e) = self
             .rows
@@ -1789,62 +1785,36 @@ impl ProjectTab {
             return;
         };
         let p = style::palette();
-        let mut height = 2.0 * space::XS;
+        let mut items = Vec::new();
         for item in self.menu_for_entry(&e) {
             match item {
                 Some((text, key, action)) => {
-                    let mut b = Button::new(text.as_str())
-                        .flat()
-                        .with_hint(key)
-                        .with_min_size(Vec2::new(0.0, ROW_H));
+                    let mut item = PopupItem::new(text).with_hint(key);
                     if matches!(
                         &action,
                         Action::Send(EditorCommand::File(FileOp::AskDelete(_)))
                     ) {
-                        b = b.with_text_color(p.error);
+                        item = item.with_color(p.error);
                     }
-                    let id = ctx.spawn_child(self.menu_list, b);
-                    self.menu_items.push((id, Some(action)));
-                    height += ROW_H;
+                    items.push(item);
+                    self.menu_items.push(Some(action));
                 }
                 None => {
-                    let col = ctx.spawn_child(
-                        self.menu_list,
-                        VBox::new()
-                            .with_padding(space::xy(space::SM, space::XS))
-                            .with_min_size(Vec2::new(0.0, 2.0 * space::XS + 1.0)),
-                    );
-                    ctx.spawn_child(
-                        col,
-                        Panel::new()
-                            .with_background(p.line)
-                            .with_border(0.0, None)
-                            .with_min_size(Vec2::new(0.0, 1.0)),
-                    );
-                    self.menu_items.push((col, None));
-                    height += 2.0 * space::XS + 1.0;
+                    items.push(PopupItem::separator());
+                    self.menu_items.push(None);
                 }
             }
         }
-        let window = ctx.viewport();
-        let tree = ctx.tree();
-        let x = at.x.min((window.w - MENU_W).max(0.0));
-        let y = at.y.min((window.h - height).max(0.0));
-        place::<Panel>(tree, self.menu, Vec2::new(x, y), Vec2::new(MENU_W, height));
-        // Raise it over the panels built after the dock.
-        let _ = tree.detach(self.menu);
-        let _ = tree.attach(self.menu, self.ui_root);
-        set_visible(tree, self.menu, true);
+        let how = PopupOpen::menu(place, opener).with_min_width(MENU_W);
+        self.menu.open_in(ctx, self.ui_root, &items, how);
         self.menu_for = Some(e.rel);
     }
 
     /// Close the row menu.
     pub fn close_menu(&mut self, ctx: &mut NodeContext) {
-        for (id, _) in std::mem::take(&mut self.menu_items) {
-            ctx.despawn(id);
-        }
+        self.menu.close(ctx.tree());
+        self.menu_items.clear();
         self.menu_for = None;
-        set_visible(ctx.tree(), self.menu, false);
     }
 
     /// Select `rel`; the command to send for it (a file's card).
@@ -1880,12 +1850,8 @@ impl ProjectTab {
     pub fn click(&mut self, ctx: &mut NodeContext, button: NodeId) -> Option<ClickResult> {
         use ClickResult::{Handled, Send};
         let done = |c: Option<EditorCommand>| Some(c.map_or(Handled, Send));
-        if let Some(action) = self
-            .menu_items
-            .iter()
-            .find(|(b, _)| *b == button)
-            .map(|(_, a)| a.clone())
-        {
+        if let Some(i) = self.menu.picked(button) {
+            let action = self.menu_items.get(i).cloned().flatten();
             self.close_menu(ctx);
             return done(action.and_then(|a| self.act(ctx, a)));
         }
@@ -1899,21 +1865,15 @@ impl ProjectTab {
             b if b == self.card.primary => self.primary_action.clone()?,
             b if b == self.card.secondary => self.secondary_action.clone()?,
             b if b == self.card.more => {
-                let rel = self.selected.clone()?;
-                let r = rect_of(ctx.tree(), button).unwrap_or_default();
-                let at = Vec2::new(r.x + r.w - MENU_W, r.y);
-                self.open_menu(ctx, &rel, at);
-                // Above the button when it fits.
-                let h = self
-                    .menu_items
-                    .iter()
-                    .map(|(_, a)| if a.is_some() { ROW_H } else { 9.0 })
-                    .sum::<f32>()
-                    + 8.0;
-                if r.y - h - 4.0 > 0.0 {
-                    let to = Vec2::new(at.x.max(0.0), r.y - h - 4.0);
-                    place::<Panel>(ctx.tree(), self.menu, to, Vec2::new(MENU_W, h));
+                // Again: it closes.
+                if self.menu.is_open() && self.menu.opener == Some(button) {
+                    self.close_menu(ctx);
+                    return Some(Handled);
                 }
+                let rel = self.selected.clone()?;
+                // Above the button, right edges lined up, when it fits.
+                let r = rect_of(ctx.tree(), button).unwrap_or_default();
+                self.open_menu_in(ctx, &rel, PopupPlace::OverEnd(r), Some(button));
                 return Some(Handled);
             }
             b if b == self.card.play => {
@@ -1985,9 +1945,12 @@ impl ProjectTab {
         }
         let input = ctx.input().clone();
         let pos = input.mouse_pos;
-        if self.menu_open(ctx.tree()) {
-            let inside = self.menu_covers(ctx.tree(), pos);
-            if ((input.mouse_left_pressed || input.mouse_right_pressed) && !inside)
+        if self.menu.is_open() {
+            // The row under a moving pointer lights; a press outside, or
+            // Escape, closes it.
+            let _ = self.menu.frame(ctx.tree(), pos);
+            let outside = self.menu.press_outside(ctx.tree(), pos);
+            if ((input.mouse_left_pressed || input.mouse_right_pressed) && outside)
                 || input.is_key_pressed(Key::Escape)
             {
                 self.close_menu(ctx);

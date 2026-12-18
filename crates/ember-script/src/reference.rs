@@ -717,6 +717,11 @@ pub const SIGNALS: &[(&str, &str, &str)] = &[
     ("text_changed", "TextInput", "the text"),
     ("text_submitted", "TextInput", "the text (Enter)"),
     ("value_changed", "ProgressBar", "the value"),
+    (
+        "option_picked",
+        "OptionButton",
+        "the choice's index (from 0) and its name",
+    ),
 ];
 
 /// The functions of `scope`, in [`ENTRIES`] order.

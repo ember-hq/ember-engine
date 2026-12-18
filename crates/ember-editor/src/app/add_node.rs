@@ -251,6 +251,11 @@ pub fn class_info(class: &str) -> ClassInfo {
             "A button with text or an icon. It emits a signal when clicked, or pressed with the keys or a gamepad.",
             CONTROL,
         ),
+        "OptionButton" => (
+            "A dropdown to pick one of a few",
+            "A field that shows one of a few choices and opens a list of them: a difficulty, a language. It emits option_picked when the player picks another.",
+            CONTROL,
+        ),
         "Image" => (
             "A picture on the screen",
             "Draws an image from the project in a UI: a portrait, an icon, a logo.",

@@ -330,6 +330,10 @@ fn escape_turns_pick_off_and_keeps_playing() {
     assert!(app(&e).is_playing());
 }
 
+fn menu(e: &Editor) -> ember_ui::PopupList {
+    toolbar(e).play_menu.clone().unwrap()
+}
+
 #[test]
 fn the_play_menu_checks_the_default_and_its_items_say_where() {
     let (mut e, _dir) = editor_with("\"play_default\": \"window\"");
@@ -337,51 +341,68 @@ fn the_play_menu_checks_the_default_and_its_items_say_where() {
     let t = toolbar(&e);
     click(&mut e, t.play_more);
     assert!(toolbar(&e).play_menu_open);
-    assert!(e.tree.get(t.play_menu).unwrap().visible());
-    let words: Vec<String> = t
-        .play_items
-        .iter()
-        .map(|(b, _)| e.tree.get_as::<Button>(*b).unwrap().text.clone())
-        .collect();
+    assert!(menu(&e).is_open());
+    assert!(e.tree.get(menu(&e).panel).unwrap().visible());
     assert_eq!(
-        words,
+        menu(&e).texts(),
         [
             "Play in the editor",
             "Play in a window",
             "Play this scene",
+            "",
             "Default for the Play button…"
         ]
     );
-    let checked: Vec<bool> = t
-        .play_items
+    let rows: Vec<_> = (0..5).map(|i| menu(&e).row(i)).collect();
+    let checked: Vec<bool> = rows
         .iter()
-        .map(|(b, _)| {
-            let b = e.tree.get_as::<Button>(*b).unwrap();
-            match b.icon {
-                Some(icon) => icon.tint.is_some_and(|c| c.a > 0.0),
-                None => b.selected,
-            }
+        .map(|r| {
+            r.and_then(|b| e.tree.get_as::<Button>(b))
+                .is_some_and(|b| b.checked)
         })
         .collect();
-    assert_eq!(checked, [false, true, false, false]);
+    assert_eq!(checked, [false, true, false, false, false]);
+    let hint = |i: usize| {
+        e.tree
+            .get_as::<Button>(rows[i].unwrap())
+            .unwrap()
+            .hint
+            .clone()
+    };
+    assert_eq!(hint(0), "F5");
+    assert_eq!(hint(2), "F6");
+    // Under Play's group, as wide as before.
+    let group = e.tree.get_as::<Panel>(t.play_group).unwrap().rect();
+    let r = menu(&e).rect(&e.tree).unwrap();
+    assert_eq!(r.x, group.x);
+    assert!(r.y >= group.y + group.h - 8.0 && r.w >= 270.0, "{r:?}");
     assert_eq!(app(&e).play_default(), PlayDefault::Window);
     // "Play in the editor" ignores the default.
-    click(&mut e, t.play_items[0].0);
+    click(&mut e, rows[0].unwrap());
     assert!(!toolbar(&e).play_menu_open);
+    assert!(!menu(&e).is_open());
     assert!(app(&e).game_front(), "{}", app(&e).status);
     key(&mut e, Key::F5);
     assert!(!app(&e).is_playing());
     // "Default for…" opens Editor Settings on General.
     assert!(matches!(
-        t.play_items[3].1,
-        EditorCommand::OpenEditorSettings {
+        t.play_items[4],
+        Some(EditorCommand::OpenEditorSettings {
             page: ember_editor::app::editor_settings::EditorPage::General
-        }
+        })
     ));
     click(&mut e, t.play_more);
-    click(&mut e, t.play_items[3].0);
+    let settings = menu(&e).row(4).unwrap();
+    click(&mut e, settings);
     frames(&mut e, 1);
     assert!(app(&e).prefs.open, "{}", app(&e).status);
+    // A press outside closes it; so does Escape.
+    key(&mut e, Key::Escape);
+    frames(&mut e, 1);
+    click(&mut e, t.play_more);
+    assert!(menu(&e).is_open());
+    key(&mut e, Key::Escape);
+    assert!(!menu(&e).is_open());
 }
 
 #[test]

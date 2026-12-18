@@ -274,12 +274,13 @@ fn the_row_menu_add_child_node_opens_it_for_that_row() {
     );
     idle(&mut e);
     let o = panel::<Outline>(&e.tree).unwrap().clone();
-    let (item, _) = *o
-        .menu_items
-        .iter()
-        .find(|(b, _)| {
+    let item = o
+        .menu
+        .rows()
+        .into_iter()
+        .find(|&b| {
             e.tree
-                .get_as::<Button>(*b)
+                .get_as::<Button>(b)
                 .is_some_and(|x| x.text == "Add Child Node…")
         })
         .expect("the row menu has Add Child Node…");

@@ -109,6 +109,8 @@ pub struct Routed {
     pub cursor: CursorIcon,
     /// Text the focused field gave for the clipboard (Cmd / Ctrl+C or X).
     pub copied: Option<String>,
+    /// Option buttons clicked or activated: their lists open or close.
+    pub popups: Vec<NodeId>,
 }
 
 /// Keys that only modify others: pressing one alone is not "using the
@@ -429,10 +431,14 @@ pub fn route(
             }),
         ));
     }
+    let mut popups = Vec::new();
     for &id in &order {
         if let Some(c) = tree.get_mut(id).and_then(|n| registry.cast_mut(n)) {
             for s in c.base_mut().take_signals() {
                 signals.push((id, s));
+            }
+            if std::mem::take(&mut c.base_mut().popup_request) {
+                popups.push(id);
             }
         }
     }
@@ -441,5 +447,6 @@ pub fn route(
         tooltip,
         cursor,
         copied,
+        popups,
     }
 }
