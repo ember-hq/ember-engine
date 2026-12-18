@@ -207,6 +207,23 @@ pub struct EditorTheme {
     #[serde(with = "hex")]
     pub axis_y: Color,
 
+    // --- Over the scene view (D7.5b) ---
+    /// The selection's shape handles: a size corner, a radius.
+    #[serde(with = "hex")]
+    pub gizmo_shape: Color,
+    /// The points of a path or an occluder, their line, a camera's limits.
+    #[serde(with = "hex")]
+    pub gizmo_point: Color,
+    /// The outline of the other nodes of a multi-selection.
+    #[serde(with = "hex")]
+    pub gizmo_multi: Color,
+    /// A collision shape's outline (distinct from the selection's orange).
+    #[serde(with = "hex")]
+    pub collision: Color,
+    /// An occluder's polygon.
+    #[serde(with = "hex")]
+    pub occluder: Color,
+
     // --- Corners ---
     /// Corners of fields and buttons, in pixels.
     pub radius_field: f32,
@@ -278,6 +295,15 @@ impl EditorTheme {
             axis_x: rgb(0xF0, 0x5A, 0x4E),
             axis_y: rgb(0x5B, 0xC0, 0x7A),
 
+            // Over the scene view: a warm white and a light amber for
+            // handles, the physics teal for collision shapes, the motion
+            // lilac for occluders.
+            gizmo_shape: rgb(0xF1, 0xE6, 0xD8),
+            gizmo_point: rgb(0xFF, 0xC4, 0x8A),
+            gizmo_multi: rgba(0xF2, 0x8C, 0x38, 0x8C),
+            collision: rgba(0x6C, 0xC4, 0xA8, 0xCC),
+            occluder: rgba(0xB9, 0xA3, 0xE8, 0x8C),
+
             // Corners
             radius_field: 6.0,
             radius_tab: 7.0,
@@ -334,6 +360,11 @@ impl EditorTheme {
         "kind_base",
         "axis_x",
         "axis_y",
+        "gizmo_shape",
+        "gizmo_point",
+        "gizmo_multi",
+        "collision",
+        "occluder",
         "radius_field",
         "radius_tab",
         "radius_tooltip",
@@ -506,6 +537,19 @@ pub fn theme() -> Theme {
 /// The current accent at `alpha`.
 pub fn accent_alpha(alpha: f32) -> Color {
     palette().accent_alpha(alpha)
+}
+
+/// `a` moved toward `b` by `t` (0 keeps `a`, 1 is `b`), alpha too: a
+/// hovered handle is its colour toward the strongest text.
+pub fn mix(a: Color, b: Color, t: f32) -> Color {
+    let t = t.clamp(0.0, 1.0);
+    let lerp = |x: f32, y: f32| x + (y - x) * t;
+    Color::new(
+        lerp(a.r, b.r),
+        lerp(a.g, b.g),
+        lerp(a.b, b.b),
+        lerp(a.a, b.a),
+    )
 }
 
 /// A floating panel on the raised surface: a dropdown, a menu, a dialog,

@@ -1,10 +1,11 @@
 //! What a game asks of its window (ADR-093): fullscreen, copying and
-//! taking pasted text, saving a file and taking files in. Natively
+//! taking pasted text, saving a file and taking files in, the mouse
+//! pointer's shape. Natively
 //! through miniquad; on the web through the `ember_platform.js` plugin,
 //! since browsers allow fullscreen, copying and the file picker only
 //! just after a click or a key.
 
-use ember_core::PlatformRequest;
+use ember_core::{CursorIcon, PlatformRequest};
 use ember_input::OpenedFile;
 use std::path::{Path, PathBuf};
 
@@ -30,6 +31,9 @@ pub struct Platform {
     /// Natively, the dropped files already taken (their paths): miniquad
     /// keeps the last drop's list until the next drop.
     seen: Vec<Option<PathBuf>>,
+    /// The pointer's shape now: a request for the same one is not sent
+    /// to the window again.
+    cursor: CursorIcon,
 }
 
 impl Platform {
@@ -40,6 +44,7 @@ impl Platform {
             allow_fullscreen: true,
             exported: None,
             seen: Vec::new(),
+            cursor: CursorIcon::Default,
         }
     }
 
@@ -63,8 +68,19 @@ impl Platform {
                     self.exported = Some(sys::save(&safe_name(&name), &text));
                 }
                 PlatformRequest::PickFile { accept } => sys::pick(accept.as_deref()),
+                PlatformRequest::Cursor(icon) => {
+                    if icon != self.cursor {
+                        self.cursor = icon;
+                        sys::set_cursor(icon);
+                    }
+                }
             }
         }
+    }
+
+    /// The pointer's shape last asked for.
+    pub fn cursor(&self) -> CursorIcon {
+        self.cursor
     }
 
     /// Whether the window is fullscreen: on the web, what the page is.
@@ -86,6 +102,26 @@ impl Platform {
     /// The text files dropped (or picked, on the web) since the last call.
     pub fn files(&mut self) -> Vec<OpenedFile> {
         sys::files(&mut self.seen)
+    }
+}
+
+/// miniquad's pointer shape for `icon` (the same set on every platform
+/// and in browsers).
+pub fn miniquad_cursor(icon: CursorIcon) -> macroquad::miniquad::CursorIcon {
+    use macroquad::miniquad::CursorIcon as Mq;
+    match icon {
+        CursorIcon::Default => Mq::Default,
+        CursorIcon::Pointer => Mq::Pointer,
+        CursorIcon::Text => Mq::Text,
+        CursorIcon::Crosshair => Mq::Crosshair,
+        CursorIcon::Move => Mq::Move,
+        CursorIcon::NotAllowed => Mq::NotAllowed,
+        CursorIcon::ResizeEw => Mq::EWResize,
+        CursorIcon::ResizeNs => Mq::NSResize,
+        CursorIcon::ResizeNesw => Mq::NESWResize,
+        CursorIcon::ResizeNwse => Mq::NWSEResize,
+        CursorIcon::Wait => Mq::Wait,
+        CursorIcon::Help => Mq::Help,
     }
 }
 
@@ -163,6 +199,10 @@ mod sys {
 
     pub fn set_fullscreen(on: bool) {
         window::set_fullscreen(on);
+    }
+
+    pub fn set_cursor(icon: ember_core::CursorIcon) {
+        window::set_mouse_cursor(super::miniquad_cursor(icon));
     }
 
     pub fn is_fullscreen() -> Option<bool> {
@@ -311,6 +351,12 @@ mod sys {
         unsafe { ember_platform_set_fullscreen(on as i32) }
     }
 
+    /// Through miniquad's own loader (`sapp_set_cursor`, in every
+    /// `mq_js_bundle.js`): the plugin needs nothing new.
+    pub fn set_cursor(icon: ember_core::CursorIcon) {
+        macroquad::miniquad::window::set_mouse_cursor(super::miniquad_cursor(icon));
+    }
+
     pub fn is_fullscreen() -> Option<bool> {
         Some(unsafe { ember_platform_is_fullscreen() } == 1)
     }
@@ -392,6 +438,40 @@ mod tests {
                 "web/ember_platform.js must provide {name}"
             );
         }
+    }
+
+    #[test]
+    fn every_pointer_shape_has_its_own_miniquad_shape() {
+        use CursorIcon as C;
+        let all = [
+            C::Default,
+            C::Pointer,
+            C::Text,
+            C::Crosshair,
+            C::Move,
+            C::NotAllowed,
+            C::ResizeEw,
+            C::ResizeNs,
+            C::ResizeNesw,
+            C::ResizeNwse,
+            C::Wait,
+            C::Help,
+        ];
+        let shapes: Vec<_> = all.iter().map(|&c| miniquad_cursor(c)).collect();
+        for (i, a) in shapes.iter().enumerate() {
+            for b in &shapes[i + 1..] {
+                assert_ne!(a, b);
+            }
+        }
+        assert_eq!(
+            miniquad_cursor(C::default()),
+            macroquad::miniquad::CursorIcon::Default
+        );
+        // A window starts with the arrow: asking for it sends nothing.
+        let mut p = Platform::new(false);
+        assert_eq!(p.cursor(), C::Default);
+        p.apply(vec![PlatformRequest::Cursor(C::Default)]);
+        assert_eq!(p.cursor(), C::Default);
     }
 
     #[test]

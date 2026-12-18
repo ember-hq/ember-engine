@@ -24,7 +24,7 @@ pub use error::CoreError;
 pub use grid::Grid;
 pub use hash::{hash_u32, hash_u32_2, hash_u32_3};
 pub use image::Image;
-pub use main_loop::{FrameStepper, MainLoop, PlatformRequest};
+pub use main_loop::{CursorIcon, FrameStepper, MainLoop, PlatformRequest};
 pub use math::{Aabb, Circle, reflect};
 pub use object::Object;
 pub use rng::Rng;

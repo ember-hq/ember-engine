@@ -167,6 +167,26 @@ the design notes' v0.4 decisions page; each entry names its own.
   game is gold. Games look exactly as before. The colours and corners
   are one palette of named tokens (`EditorTheme`, hex strings in JSON),
   ready for themes of your own.
+- **Handles that answer** (v0.4 D7.5b). The handle under the pointer
+  brightens and thickens, a node under it shows its outline, and the
+  pointer takes the drag's shape (four arrows to move, resize arrows
+  along a scale handle or a corner, a hand to turn). While dragging, a
+  small label by the pointer reads out the change in scene units: "+12,
+  −4" and the new position, "35°" (snapped with Shift), "×1.5, ×1.5",
+  "32 × 18", "r 12", "Point 3: 40, 12". A small square between the move
+  arrows moves on both axes. The handles and the collision and occluder
+  outlines take their colours from the palette (new tokens `gizmo_shape`,
+  `gizmo_point`, `gizmo_multi`, `collision`, `occluder`); collision
+  shapes are now teal, apart from the orange selection.
+- **One gizmo for a multi-selection** (v0.4 D7.5b). With two or more
+  nodes selected, one gizmo sits at the centre of their combined box and
+  moves them, turns them about that centre and scales them from it, each
+  node in its own parent's space, as one undo step. Shift moves them by
+  whole grid steps. A node without a position is left as it is and the
+  label says how many moved. Arrow keys nudge every selected node by a
+  scene pixel (a grid step with Shift), even inside a scaled or turned
+  parent, as one step; a child of a selected node goes along with it
+  once.
 - **Tooltips in the inspector** (ADR-108). Resting the pointer on a
   property's name or its field shows what it does after half a second, with
   its unit or range when it has one. Every built-in property has a
@@ -361,6 +381,13 @@ the design notes' v0.4 decisions page; each entry names its own.
 
 #### For Rust code
 
+- **The mouse pointer's shape** (v0.4 D7.5b): `NodeContext::set_cursor`
+  asks the window for a `CursorIcon` (the arrow, a hand, a text beam, a
+  cross, move, not allowed, four resize arrows, busy, help) through the
+  new `PlatformRequest::Cursor`. The macroquad runner sends it to the
+  window only when it changes, natively and in the browser. Nothing asks
+  for one unless a node does, so games keep the system's arrow; the
+  editor's Play drops a game's request.
 - **Icons in the UI** (v0.4 D7.2): `ember_ui::Icon` draws one cell of a
   texture (an icon sheet), tinted, at a size; `Button::with_icon` puts one
   before the text, and `icon_only` in its place, the text kept as the
