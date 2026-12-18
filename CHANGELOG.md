@@ -669,6 +669,11 @@ the design notes' v0.4 decisions page; each entry names its own.
   control leaves; controls sit at the right at their own width, fields
   at 320 points, less on a narrow dialog. Editor Settings › General has
   the sliders icon.
+- Start screen popups: New Game picks its template, resolution and
+  filter in segmented tracks, says what it makes under its title, and
+  ends on a footer with the game's folder beside Cancel and Create. The
+  folder browser's list grows with the window (260 to 520 points). Both
+  sit in the middle of the window by their real height.
 
 - **The editor draws 30 frames a second at rest**, half a second after the
   last thing moved, instead of every frame the display shows (60 or 120).
