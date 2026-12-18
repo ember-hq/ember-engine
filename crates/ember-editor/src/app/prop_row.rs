@@ -973,6 +973,8 @@ pub struct ColorPicker {
 
 /// The picker's size.
 const PICKER: Vec2 = Vec2::new(236.0, 196.0);
+/// The hex field's narrowest width (it grows into the rest of the row).
+const HEX_W: f32 = 120.0;
 
 impl ColorPicker {
     pub fn build(tree: &mut NodeTree, ui_root: NodeId) -> Self {
@@ -1008,7 +1010,9 @@ impl ColorPicker {
             head,
             TextInput::new()
                 .with_placeholder("#RRGGBB")
-                .with_min_size(Vec2::new(0.0, ROW_H))
+                // A width of its own, under the default field's 200: the
+                // picker keeps its size, so it fits by the window's edge.
+                .with_min_size(Vec2::new(HEX_W, ROW_H))
                 .with_tooltip("Type a colour as #RRGGBB or #RRGGBBAA, then Enter")
                 .expanding(),
         );
