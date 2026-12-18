@@ -245,3 +245,56 @@ fn the_guide_names_every_call_and_target_key() {
         assert!(guide.contains(&format!("{key} = ")), "{key}");
     }
 }
+
+#[test]
+fn a_node_target_points_at_the_node_in_the_scene_view() {
+    let game = game();
+    let before = std::fs::read_to_string(game.join("scenes/main.escene")).unwrap();
+    let d = play(
+        &game,
+        r#"
+        local at = demo.find({ node = "Player" })
+        assert(at ~= nil and at.within == "scene view")
+        assert(demo.find({ node = "Demo/Player/Body" }) ~= nil)
+        demo.click({ text = "Player", within = "left dock", exact = true })
+        demo.drag({ node = "Player" }, { dx = 48 })
+        demo.key("cmd+s")
+        demo.wait_gone({ text = "main.escene ●" })
+        demo.click({ node = "Embers" })
+        "#,
+    );
+    // Two nodes are named Embers: the last step says how to pick one.
+    let Status::Failed(message) = d.player.status() else {
+        panic!("{:?}", d.player.status());
+    };
+    assert!(message.contains("t.luau:9:"), "{message}");
+    assert!(message.contains("name a parent too"), "{message}");
+    // The drag moved the player to the right, and nothing else.
+    let after = std::fs::read_to_string(game.join("scenes/main.escene")).unwrap();
+    let x = |scene: &str| -> f32 {
+        let at = scene.find("name: \"Player\"").unwrap();
+        let p = &scene[at..];
+        let v = &p[p.find("Vec2(").unwrap() + 5..];
+        v[..v.find(',').unwrap()].parse().unwrap()
+    };
+    assert!(
+        x(&after) > x(&before) + 20.0,
+        "{} → {}",
+        x(&before),
+        x(&after)
+    );
+    let d = play(
+        &game,
+        r#"
+        demo.click({ tab = "Project" })
+        demo.double_click({ text = "flame.luau", within = "left dock" })
+        demo.wait_for({ text = "Reload" })
+        demo.click({ node = "Player" })
+        "#,
+    );
+    // Behind the script view, no node can be pointed at.
+    let Status::Failed(message) = d.player.status() else {
+        panic!("{:?}", d.player.status());
+    };
+    assert!(message.contains("the scene view is not shown"), "{message}");
+}

@@ -148,6 +148,7 @@ scrolled away), and an exact match wins over a close one.
 | `{ tab = "Console" }` | A tab of a dock, a dialog or the bottom strip |
 | `{ row = "Position" }` | An inspector row's label (drag it to scrub the value) |
 | `{ row = "Position", field = 2 }` | The row's second field (Y); a dropdown row's `field = 1` is its button |
+| `{ node = "Firefly" }` | A node of the open scene, in the scene view: its move gizmo's square while it is selected (drag it to move the node), else its origin. `"Firefly/Glow"` names a child; `fx`/`fy` point into the box it covers |
 | `{ within = "dialog" }` | The middle of a region |
 
 Names match loosely, so a demo survives small changes to the UI: case is
@@ -196,8 +197,8 @@ when it cannot go on; the demo stops there.
 | `demo.hover(target, seconds?)` | Glides to `target` and rests there (default 1.2 s: a tooltip shows) |
 | `demo.drag(from, to, mods?)` | Presses on `from`, moves to `to` and lets go. `to` is a target, or `{ dx = 80, dy = 0 }` from where the drag started. `"cmd"` scrubs a value in big steps, `"shift"` in fine ones |
 | `demo.scroll(target, notches)` | Turns the wheel over `target`: positive scrolls down, negative up |
-| `demo.type(text)` | Types into the focused field, one character at a time. Never into the Shell |
-| `demo.key(chord)` | Presses a key or shortcut: `"enter"`, `"escape"`, `"tab"`, `"cmd+s"`, `"shift+f5"`. `cmd` is Cmd on macOS and Ctrl elsewhere. Shown as a key chip |
+| `demo.type(text)` | Types into the focused field, one character at a time. `\n` presses Enter, `\t` Tab and `\b` Backspace, as a person would: the script view indents a new line itself, and `\b` takes a level back before an `end`. Never into the Shell |
+| `demo.key(chord, seconds?)` | Presses a key or shortcut: `"enter"`, `"escape"`, `"tab"`, `"cmd+s"`, `"shift+f5"`. `cmd` is Cmd on macOS and Ctrl elsewhere. Shown as a key chip. With `seconds`, holds it down that long: a player walks in the game (held in game time, even with `--check`) |
 | `demo.shell(command)` | Types `command` and Enter in the Shell (see below) |
 | `demo.find(target)` | Where `target` is now, or `nil`: `{ text, kind, x, y, w, h, within, count }`. Does not wait |
 | `demo.wait_for(target, seconds?)` | Waits until `target` shows (default 5 s) |

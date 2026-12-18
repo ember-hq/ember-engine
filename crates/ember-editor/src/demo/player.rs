@@ -672,7 +672,23 @@ impl Player {
             DemoCall::Type(text) => {
                 ops.push(ShellFocus(false));
                 for c in text.chars() {
-                    ops.push(Char { c, shell: false });
+                    // A line break is the Enter key, a tab the Tab key
+                    // and `\b` Backspace, as a person types them: a code
+                    // field indents a new line itself, and `\b` takes a
+                    // level back before an `end`.
+                    let key = match c {
+                        '\n' => Some(Key::Enter),
+                        '\t' => Some(Key::Tab),
+                        '\u{8}' => Some(Key::Backspace),
+                        _ => None,
+                    };
+                    match key {
+                        Some(k) => {
+                            ops.push(KeyDown(k));
+                            ops.push(KeyUp(k));
+                        }
+                        None => ops.push(Char { c, shell: false }),
+                    }
                     ops.push(Pause {
                         secs: 0.055,
                         min_frames: 0,
@@ -683,7 +699,7 @@ impl Player {
                     min_frames: 1,
                 });
             }
-            DemoCall::Key(text) => {
+            DemoCall::Key { chord: text, hold } => {
                 let chord = match keys::parse(&text) {
                     Ok(c) => c,
                     Err(e) => return self.fail_call(e),
@@ -699,6 +715,19 @@ impl Player {
                     ops.push(Hold(chord.mods.clone()));
                 }
                 ops.push(KeyDown(key));
+                if let Some(secs) = hold {
+                    // Held in game time even when fast: a player moved
+                    // by it goes as far in a test as on screen.
+                    let frames = if self.opts.fast {
+                        (secs * FAST_FPS).round() as u32
+                    } else {
+                        1
+                    };
+                    ops.push(Pause {
+                        secs,
+                        min_frames: frames,
+                    });
+                }
                 ops.push(KeyUp(key));
                 ops.push(Release);
                 ops.push(settle());
@@ -1033,6 +1062,12 @@ impl Player {
         }
         let clock = self.clock;
         self.ripples.retain(|(_, at)| clock - at < 0.5);
+        // A held key's chip stays while it is down.
+        if !self.held.is_empty()
+            && let Some((_, at)) = &mut self.chip
+        {
+            *at = self.real;
+        }
         if let Some((_, at)) = &self.chip
             && self.real - at > 1.5
         {
