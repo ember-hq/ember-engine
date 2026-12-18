@@ -11,7 +11,8 @@ v0.4, "Play Anywhere": lights and shadows, shaders, gamepads, fullscreen
 and the clipboard, a save kit, and an editor that can be driven without a
 mouse (a Luau API, commands with no window, a console, a profiler, a live
 inspector, a shell and a bridge for MCP clients). Nothing a v0.3 game uses
-has changed. The decisions are ADR-088 to ADR-105.
+has changed. Its decisions start at ADR-088 (ADR-108 so far) and are on
+the design notes' v0.4 decisions page; each entry names its own.
 
 ### Added
 
@@ -134,27 +135,27 @@ has changed. The decisions are ADR-088 to ADR-105.
   field or function of the same name still comes first. See `API.md`.
 - **Music in layers.** A `MusicPlayer`'s `volume` can change while it plays,
   and players with the same `sync` start together.
-- **A comment describes an export.** In an `export` table written over
-  several lines, a `--` comment after a field, or on the lines just above
-  it, is the field's tooltip in the inspector.
+- **A comment describes an export** (ADR-108). In an `export` table written
+  over several lines, a `--` comment after a field, or on the lines just
+  above it, is the field's tooltip in the inspector.
 
 #### The editor
 
-- **Tooltips in the inspector.** Resting the pointer on a property's name
-  or its field shows what it does after half a second, with its unit or
-  range when it has one. Every built-in property has a description (the
-  lights' colour and strength fields will follow). A material parameter
-  shows its shader comment, its range and its default; a script export
-  shows its comment. The toolbar buttons say what they do and their keys.
-  The tooltip never takes a click or a key.
-- **Describe a shader parameter.** A `.eshader` uniform's comment is its
-  description, as before, and `///` lines just above it now count too. A
-  comment that starts with `[min, max]` gives its range:
+- **Tooltips in the inspector** (ADR-108). Resting the pointer on a
+  property's name or its field shows what it does after half a second, with
+  its unit or range when it has one. Every built-in property has a
+  description (the lights' colour and strength fields will follow). A
+  material parameter shows its shader comment, its range and its default; a
+  script export shows its comment. The toolbar buttons say what they do and
+  their keys. The tooltip never takes a click or a key.
+- **Describe a shader parameter** (ADR-108). A `.eshader` uniform's comment
+  is its description, as before, and `///` lines just above it now count
+  too. A comment that starts with `[min, max]` gives its range:
   `uniform float progress = 0.5; // [0, 1] How much has gone`. The range
   is a hint; nothing clamps the value. The five built-ins are described.
-- **`classes` describes each property.** `ember-editor classes` prints a
-  description under each property, and `classes --json` gives every
-  property a `description` (empty when none is known) and lists the
+- **`classes` describes each property** (ADR-108). `ember-editor classes`
+  prints a description under each property, and `classes --json` gives
+  every property a `description` (empty when none is known) and lists the
   built-in shaders with their parameters (`shaders`: kind, default,
   description, range). `API.md`'s property tables have the same text.
 - **The editor without a window** (ADR-091). An `editor` table in Luau
@@ -305,14 +306,14 @@ has changed. The decisions are ADR-088 to ADR-105.
 
 #### For Rust code
 
-- **Tooltips for any control**: `with_tooltip(text)` (or
+- **Tooltips for any control** (ADR-108): `with_tooltip(text)` (or
   `ControlBase::tooltip`) shows the text near the pointer once it rests on
   the control; `UiRoot::tooltip` says what is shown. See
   `ember_ui::tooltip`.
-- **`NodeName::property_doc`**: what a property does. `#[derive(Node)]`
-  takes the first paragraph of an `#[export]` field's `///` comment;
-  `ember_scene::common_property_doc` covers keys many nodes share. Also
-  `ShaderParam::range` and `tooltip`, `ScriptInfo::docs` and
+- **`NodeName::property_doc`** (ADR-108): what a property does.
+  `#[derive(Node)]` takes the first paragraph of an `#[export]` field's
+  `///` comment; `ember_scene::common_property_doc` covers keys many nodes
+  share. Also `ShaderParam::range` and `tooltip`, `ScriptInfo::docs` and
   `ember_script::export_docs`.
 - **`ctx.wire` and `ctx.relay`** (ADR-107): a root wires its children to
   each other in `ready`. `ctx.wire(Paddle::obey)` calls `obey` on the
@@ -353,9 +354,9 @@ has changed. The decisions are ADR-088 to ADR-105.
   (ADR-106).
 - **`ember_core::perf`**: a clock that works on the web too (`Instant`
   natively, the page's clock on the web).
-- **`ember_core::log`**: the lines a game prints, warns about or fails
-  with (`log_info!`, `log_warn!`, `log_error!`): stdout and stderr natively,
-  the browser's console on the web.
+- **`ember_core::log`** (ADR-104): the lines a game prints, warns about or
+  fails with (`log_info!`, `log_warn!`, `log_error!`): stdout and stderr
+  natively, the browser's console on the web.
 
 ### Changed
 
@@ -429,12 +430,12 @@ has changed. The decisions are ADR-088 to ADR-105.
   held itself. Now `Document::save_as` gives a copy a new uid,
   `ember-editor check` reports two scenes with one uid and suggests a new
   one, and loading names both files (`SceneError::SharedUid`, new).
-- **Web games show their prints and warnings in the browser's console.**
-  A script's `print`, a shader that did not compile, a missing file and
-  most engine warnings reached no console on the web; only script errors
-  did. They now all go to the console, at their level (log, warning,
+- **Web games show their prints and warnings in the browser's console**
+  (ADR-104). A script's `print`, a shader that did not compile, a missing
+  file and most engine warnings reached no console on the web; only script
+  errors did. They now all go to the console, at their level (log, warning,
   error).
-- **A clean console when a web game loads.** Every page logged
+- **A clean console when a web game loads** (ADR-104). Every page logged
   `ReferenceError: register_plugin is not defined` (from macroquad's own
   bundle, which `build-web.sh` now patches in its copy), a "No … function
   in gl.js" warning per WASI import and "Plugin ember_wasi_shim … is not
