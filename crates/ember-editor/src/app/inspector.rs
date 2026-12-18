@@ -12,6 +12,10 @@
 //! | `Int`, `Float`, text | one `TextInput` |
 //! | `Vec2` | two `TextInput`s (x, y) |
 //! | `Color` | a swatch and four `TextInput`s (r, g, b, a) |
+//!
+//! Resting the pointer on a row's name or its editor shows what the
+//! property does (its `NodeName::property_doc`), a material parameter's
+//! description, range and default, or a script export's comment.
 
 use super::style::{self, CHROME_BG, ROW_H, SEPARATOR};
 use super::{
@@ -134,7 +138,7 @@ pub struct Extras {
 pub struct MaterialView {
     /// What `material` names.
     pub name: String,
-    /// `(parameter, value shown, set by the scene, what it is)`, in the
+    /// `(parameter, value shown, set by the scene, its tooltip)`, in the
     /// shader's order, then any the scene sets that it does not have.
     pub params: Vec<(String, Variant, bool, String)>,
     /// Why there are none: the shader did not load.
@@ -147,6 +151,8 @@ pub struct ScriptView {
     pub path: String,
     /// `(key, value shown, set by the scene)`, by name.
     pub exports: Vec<(String, Variant, bool)>,
+    /// What each export does, from the script's comments (by key).
+    pub docs: std::collections::BTreeMap<String, String>,
     /// Why the exports could not be read.
     pub error: Option<String>,
 }
@@ -745,7 +751,8 @@ impl Inspector {
             let is_file =
                 RESOURCE_KEYS.iter().any(|(k, _)| *k == key) && matches!(v, Variant::String(_));
             let trailing = usize::from(overridden) + usize::from(is_file);
-            let row = spawn_row(ctx, self.list, key, v, hint, overridden, trailing);
+            let tip = selected.map_or("", |id| doc.property_doc(id, key));
+            let row = spawn_row(ctx, self.list, key, v, hint, overridden, trailing, tip);
             if overridden {
                 let b = ctx.spawn_child(
                     row.row,
@@ -834,13 +841,15 @@ impl Inspector {
                 self.extras.push(l);
             }
             for (key, value, set) in &script.exports {
+                let tip = script.docs.get(key).map_or("", String::as_str);
                 let row = ctx.spawn_child(list, HBox::new().with_spacing(4.0));
                 self.extras.push(row);
                 ctx.spawn_child(
                     row,
                     Label::new(key.clone())
                         .with_color(if *set { theme.text } else { theme.text_dim })
-                        .with_min_size(Vec2::new(KEY_W, ROW_H + 2.0)),
+                        .with_min_size(Vec2::new(KEY_W, ROW_H + 2.0))
+                        .with_tooltip(tip),
                 );
                 if let Variant::Bool(on) = value {
                     let b = ctx.spawn_child(
@@ -848,7 +857,8 @@ impl Inspector {
                         Button::new(toggle_text(&Variant::Bool(*on)))
                             .flat()
                             .with_selected(*on)
-                            .with_min_size(Vec2::new(field_width(1), ROW_H + 2.0)),
+                            .with_min_size(Vec2::new(field_width(1), ROW_H + 2.0))
+                            .with_tooltip(tip),
                     );
                     self.extra_actions
                         .push((b, Action::ToggleExport(key.clone())));
@@ -858,7 +868,8 @@ impl Inspector {
                         row,
                         TextInput::new()
                             .with_text(value::format(value))
-                            .with_min_size(Vec2::new(w, ROW_H + 2.0)),
+                            .with_min_size(Vec2::new(w, ROW_H + 2.0))
+                            .with_tooltip(tip),
                     );
                     self.export_fields.push((f, key.clone(), value.clone()));
                 }
@@ -924,14 +935,15 @@ impl Inspector {
             );
             self.extras.push(l);
         }
-        for (key, value, set, _) in &material.params {
+        for (key, value, set, tip) in &material.params {
             let row = ctx.spawn_child(list, HBox::new().with_spacing(4.0));
             self.extras.push(row);
             ctx.spawn_child(
                 row,
                 Label::new(key.clone())
                     .with_color(if *set { theme.text } else { theme.text_dim })
-                    .with_min_size(Vec2::new(KEY_W, ROW_H + 2.0)),
+                    .with_min_size(Vec2::new(KEY_W, ROW_H + 2.0))
+                    .with_tooltip(tip.clone()),
             );
             if let Variant::Bool(on) = value {
                 let b = ctx.spawn_child(
@@ -939,7 +951,8 @@ impl Inspector {
                     Button::new(toggle_text(&Variant::Bool(*on)))
                         .flat()
                         .with_selected(*on)
-                        .with_min_size(Vec2::new(field_width(1), ROW_H + 2.0)),
+                        .with_min_size(Vec2::new(field_width(1), ROW_H + 2.0))
+                        .with_tooltip(tip.clone()),
                 );
                 self.extra_actions
                     .push((b, Action::ToggleParam(key.clone())));
@@ -949,7 +962,8 @@ impl Inspector {
                     row,
                     TextInput::new()
                         .with_text(value::format(value))
-                        .with_min_size(Vec2::new(w, ROW_H + 2.0)),
+                        .with_min_size(Vec2::new(w, ROW_H + 2.0))
+                        .with_tooltip(tip.clone()),
                 );
                 self.param_fields.push((f, key.clone(), value.clone()));
             }
@@ -1117,6 +1131,9 @@ pub(super) fn field_width(parts: usize) -> f32 {
     }
 }
 
+/// One property's row; `tip` (what the property does) is the tooltip
+/// of its name and its editor.
+#[allow(clippy::too_many_arguments)]
 fn spawn_row(
     ctx: &mut NodeContext,
     list: NodeId,
@@ -1125,6 +1142,7 @@ fn spawn_row(
     hint: PropertyHint,
     overridden: bool,
     trailing: usize,
+    tip: &str,
 ) -> Row {
     // Room for the × and … buttons after the editor.
     let narrow = trailing as f32 * 28.0;
@@ -1144,7 +1162,8 @@ fn spawn_row(
         } else {
             theme.text_dim
         })
-        .with_min_size(Vec2::new(KEY_W, ROW_H + 2.0)),
+        .with_min_size(Vec2::new(KEY_W, ROW_H + 2.0))
+        .with_tooltip(tip),
     );
     let editor = match kind_of(&value, hint) {
         Kind::Toggle => RowEditor::Toggle(
@@ -1153,7 +1172,8 @@ fn spawn_row(
                 Button::new(toggle_text(&value))
                     .flat()
                     .with_selected(value.as_bool() == Some(true))
-                    .with_min_size(Vec2::new(field_width(1), ROW_H + 2.0)),
+                    .with_min_size(Vec2::new(field_width(1), ROW_H + 2.0))
+                    .with_tooltip(tip),
             ),
         ),
         Kind::Cycle => {
@@ -1163,7 +1183,8 @@ fn spawn_row(
             };
             let b = Button::new(cycle_text(&value))
                 .with_align(Alignment::Left)
-                .with_min_size(Vec2::new(field_width(1), ROW_H + 2.0));
+                .with_min_size(Vec2::new(field_width(1), ROW_H + 2.0))
+                .with_tooltip(tip);
             RowEditor::Cycle(ctx.spawn_child(row, b), names)
         }
         Kind::Fields(n) => {
@@ -1183,7 +1204,8 @@ fn spawn_row(
                         row,
                         TextInput::new()
                             .with_text(text)
-                            .with_min_size(Vec2::new(field_width(n), ROW_H + 2.0)),
+                            .with_min_size(Vec2::new(field_width(n), ROW_H + 2.0))
+                            .with_tooltip(tip),
                     )
                 })
                 .collect();
