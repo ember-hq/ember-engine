@@ -465,6 +465,10 @@ the design notes' v0.4 decisions page; each entry names its own.
   own letters, so "new game" sat higher than "help" on a menu. They now
   use a full line's height (`RenderingServer::measure_line`). Text can
   move by a pixel or two. `measure_text` has not changed.
+- **An exported Windows game opens no console window.** The player was a
+  console program, so a black window opened beside the game. A release
+  `ember-player` is now a window program. Started from a terminal, it
+  still prints its lines there; a debug build keeps its own console.
 
 ## [0.3.0] — 2026-12-15
 

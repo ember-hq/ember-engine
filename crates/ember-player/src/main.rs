@@ -15,12 +15,43 @@
 //! On the web there are no arguments: the page serves the project next
 //! to the player, with `project.files` listing its files (written by
 //! `--index`; `scripts/build-player-web.sh` does both).
+//!
+//! On Windows a release build is a window program, so an exported game
+//! opens without a console window. Started from a terminal, it still
+//! prints its log there (`windows_console`). A debug build keeps its
+//! own console.
+
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 fn main() {
+    #[cfg(all(windows, not(debug_assertions)))]
+    windows_console::attach_parent();
     #[cfg(target_arch = "wasm32")]
     ember::ProjectRun::fetched().run();
     #[cfg(not(target_arch = "wasm32"))]
     native(std::env::args().skip(1).collect());
+}
+
+/// A window program has no console, so what it prints is lost. When a
+/// terminal started the player, write to that terminal instead. Opened
+/// by a double-click, there is no parent console and this does nothing.
+#[cfg(all(windows, not(debug_assertions)))]
+mod windows_console {
+    /// `ATTACH_PARENT_PROCESS`: the console of the process that started us.
+    const PARENT: u32 = u32::MAX;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn AttachConsole(process_id: u32) -> i32;
+    }
+
+    pub fn attach_parent() {
+        // SAFETY: AttachConsole takes a plain number and only fails
+        // (returns 0) when there is no console to attach to, which is fine.
+        unsafe {
+            AttachConsole(PARENT);
+        }
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
