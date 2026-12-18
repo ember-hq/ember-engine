@@ -235,3 +235,35 @@ fn a_class_of_the_games_rust_code_is_told_once_with_how_to_check_it() {
     );
     assert!(report.notes[0].contains("-- check <game folder>"));
 }
+
+#[test]
+fn the_main_scene_names_files_from_the_game_folder_as_the_player_reads_it() {
+    // In the scene folder with its own registry, but the player opens it.
+    let dir = scene_folder_game();
+    write(
+        &dir,
+        "scenes/main.escene",
+        r#"(
+    format: 1,
+    uid: "uid://main",
+    nodes: [
+        (
+            name: "Main",
+            class: "Node2D",
+        ),
+        (
+            name: "Lamp",
+            parent: ".",
+            instance: "pieces/lamp.escene",
+        ),
+    ],
+)"#,
+    );
+    assert_eq!(
+        lines(&dir),
+        [
+            "scenes/main.escene:10: `Lamp` instances `pieces/lamp.escene`, which is not there \
+          (did you mean `scenes/pieces/lamp.escene`?)"
+        ]
+    );
+}

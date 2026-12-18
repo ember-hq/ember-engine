@@ -284,8 +284,10 @@ has changed. The decisions are ADR-088 to ADR-103.
   its scene folder (ADR-060), and the scenes in it name their instances,
   tile sets and scripts from there. The check read those paths from the
   game folder and found each of them missing, though the game ran. It now
-  reads them as that editor does, and a missing instance or script also
-  gets a near name (`did you mean …?`), as a missing picture did.
+  reads them as that editor does (the project's main scene, which the
+  player opens, still from the game folder), and a missing instance or
+  script also gets a near name (`did you mean …?`), as a missing picture
+  did.
 - **`ember-editor check` tells a game's Rust classes once.** A class the
   scenes name that nobody registered was reported again on each instance
   of its scene, and the scene holding the instance then failed to open as

@@ -25,7 +25,9 @@
 //! A scene names files from the game folder, as the player reads them
 //! (ADR-067). A folder below it with its own `uid_registry.ron` is one
 //! the game's own editor opened as its scene folder (ADR-060): the
-//! scenes in it name files from there, as that editor reads them.
+//! scenes in it name files from there, as that editor reads them; but
+//! the project's main scene, which the player opens, from the game
+//! folder.
 
 use crate::scripting::nearest;
 use ember_assets::project::{PROJECT_FILE, Project};
@@ -132,6 +134,7 @@ pub fn check(dir: &Path, mut classes: ClassDB) -> Result<Report, String> {
         uids: HashMap::new(),
         roots: Vec::new(),
         unknown_classes: BTreeSet::new(),
+        main_scene: None,
     };
     c.project();
     let (scenes, scripts, roots) = c.files();
@@ -213,6 +216,8 @@ struct Checker {
     roots: Vec<String>,
     /// Classes scenes name that nobody registered.
     unknown_classes: BTreeSet<String>,
+    /// The project's main scene, from the project folder.
+    main_scene: Option<String>,
 }
 
 impl Checker {
@@ -252,8 +257,12 @@ impl Checker {
 
     /// The folder the scene at `rel` names files from, from the project
     /// folder: the deepest scene folder with its own registry that holds
-    /// it, else the project folder (`""`).
+    /// it, else the project folder (`""`). The main scene is the
+    /// player's, which reads it from the project folder.
     fn root_for(&self, rel: &str) -> String {
+        if self.main_scene.as_deref() == Some(rel) {
+            return String::new();
+        }
         self.roots
             .iter()
             .filter(|r| {
@@ -321,6 +330,7 @@ impl Checker {
             Ok(p) => p,
             Err(e) => return self.problem(PROJECT_FILE, 0, e.to_string()),
         };
+        self.main_scene = Some(project.main_scene.clone());
         if !self.exists(&project.main_scene) {
             let line = line_of(&text, "main_scene");
             self.problem(
