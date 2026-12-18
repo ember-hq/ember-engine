@@ -11,10 +11,79 @@ Use it to show what Ember does (a trailer, a release video, a talk), to
 teach a feature, or to check that a whole flow still works: the same
 script plays in tests, with no window and at full speed.
 
-The engine ships one: [`demos/first-scene.luau`](../../demos/first-scene.luau),
-about 40 seconds. It opens a scene, adds a Sprite from the Add Node
-dialog, names it, moves it by typing and by dragging, picks a value in a
-dropdown, runs Luau in the Console and saves.
+The engine ships two:
+
+- [`demos/first-scene.luau`](../../demos/first-scene.luau), about 80
+  seconds, on the sample game. It opens a scene, adds a Sprite from the
+  Add Node dialog, names it, moves it by typing and by dragging, picks a
+  value in a dropdown, runs Luau in the Console and saves.
+- [`demos/tour.luau`](../../demos/tour.luau), **the Grand Tour**, about
+  eight and a half minutes. It starts on the start screen and makes a small game
+  from nothing (see [below](#the-grand-tour)).
+
+## The Grand Tour
+
+The tour makes *Firefly Night*: a firefly that lights its way over a
+rippling pond at night, flown with the arrow keys. Its twelve chapters,
+each started with a `print("chapter …")` line in the terminal (minutes
+at speed 1):
+
+| # | Chapter | From | What it shows |
+| --- | --- | --- | --- |
+| 1 | A new game | 0:00 | The start screen, New Game: name, Empty template, 640×360, Pixel |
+| 2 | The window | 0:29 | The docks; ⌘B hides and shows one; a dock's edge dragged; the zoom bar |
+| 3 | Nodes | 1:02 | Add Node and its search, a KinematicBody2D renamed, moved by its gizmo and by typing; a Shape2D under it |
+| 4 | The inspector | 1:43 | Dropdowns (Shape, Blend), the colour picker; Add Node from a row's menu; a pond and a meadow sized by typing; a Scene tree row dragged to change the drawing order |
+| 5 | Light and water | 3:03 | The water shader from the material list and its parameters, a Tween whose property comes from its target list, Process mode, a Darkness2D, a Light2D, a Particles2D, a Label2D above the dark |
+| 6 | A script | 5:01 | A new script attached, typed in the script view (the editor indents it) and saved |
+| 7 | The input map | 5:38 | Project Settings: the General page, four actions bound to the arrow keys |
+| 8 | Play | 6:07 | Play in the editor, the arrow keys, the Console in the game (`tree.find`, `speed()`), the live inspector and Keep, the Profiler |
+| 9 | The Shell | 7:20 | `ls` and `cat actions.ron` in the game's folder (only if you agree) |
+| 10 | Export | 7:33 | File › Export for Desktop and for Web, shown and explained |
+| 11 | Editor settings | 7:44 | Ember Light, an accent, Put back the defaults, the default layout |
+| 12 | Save | 8:08 | ⌘S and a last caption; it ends at 8:24 |
+
+Steps the viewer has seen once (the pond's and the meadow's values, the
+title's, three of the four actions) go twice as fast, through a
+`quickly` helper; the captions above them keep their reading time.
+
+Play it from the start screen, as it is meant to start:
+
+```sh
+make demo DEMO=demos/tour.luau GAME=              # a window
+make demo-record DEMO=demos/tour.luau GAME=       # target/demo/tour.mp4
+ember-editor demo demos/tour.luau --check         # no window, about 10 s
+```
+
+Given a game (`make demo DEMO=demos/tour.luau` opens the sample game),
+it opens New Game from the File menu instead. Help › "Demo: Make a Game
+from Nothing" plays it in a new window, on the start screen. The game it
+makes stays in the demo's work folder: it is a normal game you can keep
+working on.
+
+A few things to know:
+
+- **The Shell chapter** asks first: the dialog lists `ls` and
+  `cat actions.ron`. Your shell's own prompt shows on screen (your user
+  and computer names, if your prompt has them): mind that before you
+  record a video to share. Skipped, the tour goes on.
+- **Export** is shown, not run: an export needs the prebuilt players
+  (`make export-players`), and the tour should play on any checkout.
+- **Play** runs in the editor's own view, so the recording has it; Play
+  in a Window would open another window the recording does not see.
+- **Pictures**: a new game has none, so the tour draws with Shape2D,
+  lights and particles, and skips picking a texture from the Project tab
+  (the first demo does that with the Console).
+
+To change it, edit `demos/tour.luau` and play it with `--check` until it
+gets to its end, then once in a window. `crates/ember-editor/tests/demo.rs`
+plays it too (`the_tour_makes_firefly_night_from_the_start_screen`) and
+checks the game it saved: the nodes and their values, the script, the
+input map and the value kept from Play. A step that changes what the
+game holds needs the test changed with it. The helpers at the top of
+the script (`add_node`, `pick`, `rename`, `set`, `choose`, `reveal`)
+keep each chapter short; `reveal` scrolls the inspector until a row
+shows, so a step does not depend on how tall the window is.
 
 ## Play one
 
@@ -31,12 +100,20 @@ Or with the editor itself:
 
 ```sh
 ember-editor demo <script.luau> [<game folder>] [--speed X] [--theme dark|light]
-                  [--work <folder>] [--record <folder>] [--check]
+                  [--window max|editor|WxH] [--work <folder>] [--record <folder>]
+                  [--check]
 ```
 
+A demo's window opens as large as the screen allows: below the menu bar
+and beside the Dock, not fullscreen. That works on macOS; on Windows and
+Linux the window keeps the editor's own size (1100×700), as the window
+library cannot read the screen's size there. `--window editor` keeps that
+size on macOS too, so a recording is the same size on every screen, and
+`--window 1280x800` asks for a size.
+
 In the editor, **Help** lists the built-in demos: each opens in a new
-window, on a fresh copy of the sample game, and leaves your window as it
-is.
+window, on a fresh copy of the sample game (or on the start screen, for
+the tour), and leaves your window as it is.
 
 While a demo plays:
 
@@ -45,6 +122,12 @@ While a demo plays:
 | Space | Pauses and resumes |
 | Escape | Stops the demo |
 | `+` and `-` | Faster and slower |
+
+At speed 1 a demo goes at a pace a first-time viewer can follow: each
+caption stays until it has been read, the pointer glides calmly and rests
+on what it clicks, text is typed about ten characters a second, and the
+result of each step shows for a moment before the next. `--speed 2` (or
+`+` while it plays) halves every wait.
 
 The pointer and keyboard are the demo's while it plays. When it ends, a
 caption says so and the editor is yours: the game it made is a normal
@@ -72,8 +155,11 @@ draws. With `ffmpeg` on the `PATH` the frames go straight into an H.264
 mp4 in `target/demo/`; without it, the demo says so and keeps numbered
 PNG files in `target/demo/<name>-frames/` (with the ffmpeg command that
 makes the video later). PNG frames of a Retina window take about 0.6 GB
-a minute. The window closes when the demo ends. On macOS,
-`brew install ffmpeg` installs it.
+a minute at the editor's own size, three times that maximised: add
+`ARGS="--window editor"` for smaller frames, the same size on every
+screen. The recording starts once the window has taken its size, so
+every frame is the same size. The window closes when the demo ends. On
+macOS, `brew install ffmpeg` installs it.
 
 ### In tests
 
@@ -98,7 +184,7 @@ demo.say("Let's add a node.")
 demo.click({ tooltip = "Add a node" })
 demo.type("Sprite")
 demo.key("enter")
-demo.say("Now a name.", 0)
+demo.say("Now a name.")
 demo.click({ tooltip = "The node's name" })
 demo.key("cmd+a")
 demo.type("Hero")
@@ -187,7 +273,7 @@ when it cannot go on; the demo stops there.
 
 | Call | Does |
 | --- | --- |
-| `demo.say(text, seconds?)` | Shows a caption and waits `seconds` (default: long enough to read it; 0 goes on at once). It stays while the next steps play, until the next `say`; `demo.say()` hides it |
+| `demo.say(text, seconds?)` | Shows a caption, and the next steps play under it. It stays until the next `say`, which waits until this one has been read (0.4 s a word and 1.5 s, at least 2.5 s); `demo.say()` hides it. With `seconds`, also waits that long first |
 | `demo.wait(seconds)` | Waits, the editor running as usual |
 | `demo.speed(factor)` | Plays faster (2) or slower (0.5) from here on. The viewer's `+` and `-` multiply it |
 | `demo.timeout(seconds)` | How long a step waits for its target before the demo stops (default 3) |
@@ -212,15 +298,20 @@ what shows.
 
 ### Tips for a good demo
 
-- **Caption, then act.** `demo.say("…", 0)` before a group of steps
-  explains them while they play; a plain `demo.say("…")` waits for the
-  viewer to read it.
+- **Caption, then act.** `demo.say("…")` before a group of steps
+  explains them while they play. One idea a caption, 15 words at most:
+  split a longer one in two. The player keeps each caption up until it
+  has been read, so a short step under a long caption waits for it.
+- **Let the change show.** After a dialog opens, a node is added or a
+  value changes, the player waits about a second before it moves on; a
+  big moment (the game starting, a light turning on) is worth a
+  `demo.wait(2)` more.
 - **Prefer what a person reads.** A tooltip or a label is steadier than
   a position, and reads well in the script.
 - **Wait for things, not for time.** `demo.wait_for` and `demo.wait_gone`
   after a dialog opens or closes keep a demo right on a slow machine.
-- **Keep it short.** 30 to 60 seconds holds attention; one feature a
-  caption.
+- **Keep it short.** A minute or two holds attention; the Grand Tour is
+  the long one.
 - **Check both themes.** `--theme light` plays the same demo in Ember
   Light.
 
