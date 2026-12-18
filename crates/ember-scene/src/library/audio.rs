@@ -18,12 +18,17 @@ use ember_servers::{AudioClipId, SoundId};
 #[class_name = "AudioPlayer"]
 pub struct AudioPlayer {
     name: String,
+    /// The sound file it plays: WAV, Ogg or MP3, from the project.
     #[export]
     pub stream: String,
+    /// How loud it plays: 0 is silent, 1 is the file's own level.
     #[export]
     pub volume: f32,
+    /// How fast and high it plays: 1 is normal, 2 an octave up, 0.5 an octave
+    /// down.
     #[export]
     pub pitch: f32,
+    /// Plays the sound once, as soon as it has loaded.
     #[export]
     pub autoplay: bool,
     clip: Option<AudioClipId>,
@@ -155,16 +160,24 @@ impl Node for AudioPlayer {
 #[class_name = "MusicPlayer"]
 pub struct MusicPlayer {
     name: String,
+    /// The music file it loops: WAV, Ogg or MP3, from the project.
     #[export]
     pub stream: String,
+    /// How loud it plays: 0 is silent, 1 is the file's own level. It can change
+    /// while it plays.
     #[export]
     pub volume: f32,
+    /// Seconds it takes to fade in when it starts. 0 starts at full volume.
     #[export]
     pub fade_in: f32,
+    /// Seconds it takes to fade out when it stops. 0 cuts it at once.
     #[export]
     pub fade_out: f32,
+    /// Starts the music as soon as it has loaded.
     #[export]
     pub autoplay: bool,
+    /// A name shared by the players of one piece. Players with the same name
+    /// start together, so the layers stay in time. Empty: starts alone.
     #[export]
     pub sync: String,
     clip: Option<AudioClipId>,

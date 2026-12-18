@@ -166,6 +166,10 @@ impl NodeName for UiRoot {
             _ => ember_scene::PropertyHint::None,
         }
     }
+
+    fn property_doc(&self, key: &str) -> &'static str {
+        crate::props::property_doc("UiRoot", key)
+    }
 }
 
 impl Node for UiRoot {

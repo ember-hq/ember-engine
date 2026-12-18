@@ -677,6 +677,40 @@ fn classes_carry_each_propertys_description() {
     assert_eq!(json_text.matches("\"description\": ").count(), props);
 }
 
+/// Built-in properties still without a description: the lights', whose
+/// file another round is changing.
+const UNDESCRIBED: &[&str] = &[
+    "Darkness2D.color",
+    "Light2D.color",
+    "Light2D.energy",
+    "Light2D.radius",
+    "Light2D.spread",
+    "Light2D.softness",
+    "Light2D.shadows",
+];
+
+#[test]
+fn every_built_in_property_is_described() {
+    let mut classes = ClassDB::new();
+    ember_scene::register_builtin(&mut classes);
+    ember_ui::register_classes(&mut classes);
+    let mut missing = Vec::new();
+    for class in classes.names() {
+        let Some(node) = classes.instantiate_node(class) else {
+            continue;
+        };
+        for p in node.property_list() {
+            if node.property_doc(p).is_empty() {
+                missing.push(format!("{class}.{p}"));
+            }
+        }
+    }
+    missing.sort();
+    let mut expected: Vec<String> = UNDESCRIBED.iter().map(|s| s.to_string()).collect();
+    expected.sort();
+    assert_eq!(missing, expected);
+}
+
 #[test]
 fn a_scene_editor_can_be_driven_from_rust_too() {
     // The trait the console and the bridge will use.

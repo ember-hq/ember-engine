@@ -61,10 +61,16 @@ pub fn common_property_doc(key: &str) -> &'static str {
              glow, Multiply darkens."
         }
         "collision_layer" => {
-            "The layers this body is on, as bits (1, 2, 4…). Others find it on these."
+            "The layers it is on, as bits: 1 is layer 1, 2 is layer 2, 4 is layer 3, \
+             and they add up. Others find it there."
         }
         "collision_mask" => {
-            "The layers this body looks for, as bits (1, 2, 4…). It meets bodies on them."
+            "The layers it looks at, as bits: 1 is layer 1, 2 is layer 2, 4 is layer 3, \
+             and they add up. It meets what is there."
+        }
+        "casts_shadow" => {
+            "On: it stops the light of a Light2D whose shadows are on, and leaves a \
+             shadow behind it."
         }
         _ => "",
     }

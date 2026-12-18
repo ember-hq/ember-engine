@@ -77,6 +77,9 @@ macro_rules! ui_object {
             fn property_hint(&self, key: &str) -> ::ember_scene::PropertyHint {
                 self.own_hint(key)
             }
+            fn property_doc(&self, key: &str) -> &'static str {
+                $crate::props::property_doc($class, key)
+            }
         }
     };
 }

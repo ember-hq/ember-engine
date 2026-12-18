@@ -71,24 +71,37 @@ impl Running {
 #[class_name = "Tween"]
 pub struct Tween {
     name: String,
+    /// The node it moves, as a path from the tween (.. is its parent).
     #[export]
     pub target: String,
+    /// The property it moves: a number, a Vec2 or a colour.
+    /// material_params/<name> moves a shader parameter.
     #[export]
     pub property: String,
+    /// The value it starts from. Empty (Nil): the property's value when it
+    /// starts.
     #[export]
     pub from: Variant,
+    /// The value it ends at. The same kind as from.
     #[export]
     pub to: Variant,
+    /// Seconds from start to end, after the delay.
     #[export]
     pub duration: f32,
+    /// Seconds it waits before it moves.
     #[export]
     pub delay: f32,
+    /// How the speed changes on the way. Linear is steady; Out ends softly; In
+    /// starts slowly.
     #[export(
         enum = "Linear,QuadIn,QuadOut,QuadInOut,CubicIn,CubicOut,CubicInOut,SineIn,SineOut,SineInOut,Smoothstep,BackOut,ElasticOut,BounceOut"
     )]
     pub ease: Ease,
+    /// Once stops at to. Yoyo goes there and back once. Loop starts over
+    /// forever. PingPong goes back and forth forever.
     #[export(enum = "Once,Yoyo,Loop,PingPong")]
     pub repeat: Repeat,
+    /// Plays as soon as the node enters the tree. Off: a script calls play.
     #[export]
     pub autostart: bool,
     /// `play` was called: the curve is built on the next `process`, where

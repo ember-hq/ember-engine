@@ -107,12 +107,17 @@ pub struct CollisionShape2D {
     name: String,
     #[transform]
     pub transform: Transform2D,
+    /// Rect uses size, Circle uses radius. It gives its parent area or body
+    /// this shape.
     #[export(enum = "Rect,Circle")]
     pub shape: CollisionShapeKind,
+    /// The rectangle's width and height, in pixels, centred on the node.
     #[export]
     pub size: Vec2,
+    /// The circle's radius, in pixels.
     #[export]
     pub radius: f32,
+    /// On: the shape takes no part in collisions or areas.
     #[export]
     pub disabled: bool,
     #[export]
@@ -247,6 +252,8 @@ pub struct Area2D {
     pub collision_layer: u32,
     #[export]
     pub collision_mask: u32,
+    /// On: it reports bodies coming in and going out. Off: every body counts as
+    /// gone.
     #[export]
     pub monitoring: bool,
     overlapping: Vec<NodeId>,
@@ -389,13 +396,18 @@ pub struct KinematicBody2D {
     pub collision_layer: u32,
     #[export]
     pub collision_mask: u32,
+    /// How it moves, in pixels a second. Call move_and_slide each physics step
+    /// to move by it.
     #[export]
     pub velocity: Vec2,
+    /// Which way is up, to tell floors from walls and ceilings. (0, -1) is up
+    /// the screen.
     #[export]
     pub up_direction: Vec2,
-    /// Degrees.
+    /// How steep a slope can be and still count as a floor, in degrees from up.
     #[export]
     pub floor_max_angle: f32,
+    /// How many surfaces it may slide along in one move. 4 is plenty.
     #[export]
     pub max_slides: u32,
     pub(crate) on_floor: bool,
