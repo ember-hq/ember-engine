@@ -248,7 +248,8 @@ fn every_tile_set_opens_in_the_editor() {
     // and every comment line stays when every tile changes.
     let Some(dir) = afterglow() else { return };
     let sets = files_of(&dir, FileKind::TileSet);
-    assert_eq!(sets.len(), 7, "{sets:?}");
+    // At least the sets Afterglow shipped with: the game may gain more.
+    assert!(sets.len() >= 7, "{sets:?}");
     for rel in sets {
         let text = std::fs::read_to_string(dir.join(&rel)).unwrap();
         let set = ember_scene::TileSet::from_ron(&text).unwrap();
@@ -299,7 +300,9 @@ fn every_sprite_sheet_opens_in_the_editor() {
     // changed, and every comment line stays when every clip changes.
     let Some(dir) = afterglow() else { return };
     let sheets = files_of(&dir, FileKind::Sprites);
-    assert_eq!(sheets.len(), 6, "{sheets:?}");
+    // At least the sheets Afterglow shipped with: the title screen
+    // added more since.
+    assert!(sheets.len() >= 6, "{sheets:?}");
     for rel in sheets {
         let text = std::fs::read_to_string(dir.join(&rel)).unwrap();
         let frames = ember_scene::SpriteFrames::from_ron(&text).unwrap();
