@@ -4,6 +4,8 @@
 //!
 //! ```text
 //! ember-player <folder>           play the project in <folder>
+//! ember-player <folder> --scene <path>
+//!                                 … starting on that scene of it
 //! ember-player --index <folder>   print the files a build of it ships
 //! ember-player                    play the game/ folder next to it
 //! ```
@@ -76,13 +78,20 @@ fn native(args: Vec<String>) {
         // A folder named on the command line is a dev run: the dev
         // console (the key under Escape) is on (v0.4 D2).
         [folder] if !folder.starts_with('-') => ember::ProjectRun::new(folder).dev_run(true).run(),
+        // The editor's "Play this scene" in a window (v0.4 D7.6).
+        [folder, flag, scene] if flag == "--scene" && !folder.starts_with('-') => {
+            ember::ProjectRun::new(folder)
+                .dev_run(true)
+                .first_scene(scene.as_str())
+                .run()
+        }
         [] if exported_game().is_some() => {
             if let Some(game) = exported_game() {
                 ember::ProjectRun::new(game).run();
             }
         }
         _ => {
-            eprintln!("usage: ember-player <folder>");
+            eprintln!("usage: ember-player <folder> [--scene <path>]");
             eprintln!("       ember-player --index <folder>");
             std::process::exit(2);
         }

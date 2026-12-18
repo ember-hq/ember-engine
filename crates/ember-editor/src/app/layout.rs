@@ -2,8 +2,7 @@
 //! the editor follows the window when it is resized.
 //!
 //! ```text
-//! ┌─────────────────────── menu bar ──────────────────────────────┐
-//! ├─────────────────────── toolbar ───────────────────────────────┤
+//! ┌── top bar: brand, menus, file actions · Play · scene, docks ──┐
 //! │ left dock    ┃ viewport tabs (Scene / Game)     ┃ right dock   │
 //! │ (or a rail)  ┃ preview (the rest)               ┃ (or a rail)  │
 //! │              ┃ tile palette (while it shows)    ┃              │
@@ -35,12 +34,12 @@ use glam::Vec2;
 pub const MIN_PREVIEW_W: f32 = 240.0;
 /// The preview's height before the bottom dock starts to shrink.
 pub const MIN_PREVIEW_H: f32 = 160.0;
-/// The menu bar strip.
-pub const MENU_H: f32 = 26.0;
-/// The toolbar row under the menu bar.
-pub const TOOLBAR_H: f32 = 36.0;
-/// Menu bar + toolbar.
-pub const TOP_H: f32 = MENU_H + TOOLBAR_H;
+/// The one top bar: the flame, the menus, the file actions, Play in
+/// the middle and the dock toggles (v0.4 D7.6; it was a menu bar of 26
+/// and a toolbar of 36).
+pub const TOP_H: f32 = 44.0;
+/// A menu title's height in the top bar.
+pub const MENU_H: f32 = 30.0;
 /// The status bar at the bottom.
 pub const STATUS_H: f32 = 24.0;
 /// A tab strip (docks, viewport).
@@ -156,12 +155,9 @@ impl EditorLayout {
         }
     }
 
-    pub fn menu(&self) -> Rect {
-        Rect::new(0.0, 0.0, self.window.x, MENU_H.min(self.window.y))
-    }
-
-    pub fn toolbar(&self) -> Rect {
-        Rect::new(0.0, MENU_H, self.window.x, TOOLBAR_H)
+    /// The top bar.
+    pub fn top_bar(&self) -> Rect {
+        Rect::new(0.0, 0.0, self.window.x, TOP_H.min(self.window.y))
     }
 
     pub fn status(&self) -> Rect {
@@ -374,8 +370,7 @@ mod tests {
     fn the_default_window_keeps_the_default_widths() {
         let l = EditorLayout::default();
         let body = 700.0 - TOP_H - STATUS_H;
-        assert_eq!(l.menu(), Rect::new(0.0, 0.0, 1100.0, MENU_H));
-        assert_eq!(l.toolbar(), Rect::new(0.0, MENU_H, 1100.0, TOOLBAR_H));
+        assert_eq!(l.top_bar(), Rect::new(0.0, 0.0, 1100.0, TOP_H));
         assert_eq!(
             l.status(),
             Rect::new(0.0, 700.0 - STATUS_H, 1100.0, STATUS_H)

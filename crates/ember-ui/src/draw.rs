@@ -108,6 +108,24 @@ impl<'a, 'b> UiDrawContext<'a, 'b> {
     pub fn draw_text(&mut self, text: &str, pos: Vec2, size: f32, color: Color) {
         self.inner.render().draw_text(text, pos, size, color);
     }
+
+    /// [`draw_text`](Self::draw_text) in `font` (`None`: the default).
+    pub fn draw_text_in(
+        &mut self,
+        font: Option<ember_servers::FontId>,
+        text: &str,
+        pos: Vec2,
+        size: f32,
+        color: Color,
+    ) {
+        match font {
+            Some(font) => self
+                .inner
+                .render()
+                .draw_text_with_font(font, text, pos, size, color),
+            None => self.inner.render().draw_text(text, pos, size, color),
+        }
+    }
 }
 
 /// How far a shadow falls below what casts it, in pixels.

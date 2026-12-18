@@ -166,6 +166,7 @@ impl OutputPanel {
             ctx.spawn_child(
                 row,
                 Label::new(self.stamps[i].clone())
+                    .with_font(FontRole::Mono)
                     .with_size(theme.font_size_small)
                     .with_color(style::palette().text_disabled)
                     .with_min_size(Vec2::new(STAMP_W, ROW_H - 6.0)),

@@ -103,6 +103,8 @@ fn the_tools_show_icons_and_keep_their_names_and_tooltips() {
         .iter()
         .filter_map(|c| match c {
             RecordedCall::DrawText { text, .. } => Some(text.as_str()),
+            // Play's word is SemiBold (D7.6).
+            RecordedCall::DrawTextWithFont { text, .. } => Some(text.as_str()),
             _ => None,
         })
         .collect();

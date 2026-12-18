@@ -65,12 +65,11 @@ pub mod size {
     pub const SMALL: f32 = 11.5;
 }
 
-/// A label for a title. **Weight hook**: the board draws titles in
-/// SemiBold; the editor has one weight today, so they are the strongest
-/// text only. When D7.6's SemiBold font lands, give it to these labels
-/// here (every dialog title, page title and row title comes through).
+/// A label for a title, in SemiBold as on the boards (D7.6): every
+/// dialog title, page title and row title comes through here.
 pub fn title_label(text: impl Into<String>, size: f32) -> Label {
     Label::new(text)
+        .with_font(FontRole::Strong)
         .with_size(size)
         .with_color(style::palette().text_strong)
 }

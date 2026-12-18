@@ -311,8 +311,10 @@ fn the_script_tab_while_playing_saves_into_the_game() {
     key(&mut e, Key::Escape);
     assert!(app(&e).play_session().is_some(), "{}", app(&e).status);
     assert!(texts(&e).contains(&"fixed".to_string()), "{:?}", texts(&e));
-    // Escape again stops, as before.
+    // Escape again does not stop (v0.4 D7.6); F5 does.
     key(&mut e, Key::Escape);
+    assert!(app(&e).play_session().is_some());
+    key(&mut e, Key::F5);
     assert!(app(&e).play_session().is_none());
 }
 

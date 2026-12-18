@@ -225,6 +225,20 @@ pub trait RenderingServer {
     fn draw_line(&mut self, a: Vec2, b: Vec2, thickness: f32, color: Color);
     fn draw_triangle(&mut self, a: Vec2, b: Vec2, c: Vec2, color: Color);
 
+    /// Filled triangles, every three of `vertices` one, each corner with
+    /// its own colour blended across the triangle (v0.4 D7.6): a
+    /// gradient, a glow that fades to clear, a shape cut into a fan.
+    /// Through the camera and the node transform like `draw_triangle`; a
+    /// trailing vertex or two that make no triangle are left out. The
+    /// default fills each triangle with its corners' average colour; a
+    /// backend blends them.
+    fn draw_triangles(&mut self, vertices: &[crate::ColorVertex]) {
+        for [a, b, c] in vertices.as_chunks::<3>().0 {
+            let color = crate::average_color(&[a.color, b.color, c.color]);
+            self.draw_triangle(a.pos, b.pos, c.pos, color);
+        }
+    }
+
     // --- Sprites ---
 
     /// Draw `texture` into `dst`. `src = None` means "the whole texture".

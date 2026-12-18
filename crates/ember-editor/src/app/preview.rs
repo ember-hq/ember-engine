@@ -343,7 +343,8 @@ pub fn occluder_hidden() -> Color {
 
 /// Draw the running Play (ADR-056) in the preview: the play tree through
 /// the same camera, clipped to the game's viewport when it has one, and
-/// a green frame so Play is not mistaken for the edit view.
+/// a thin frame in the theme's `playing_frame` so Play is not mistaken
+/// for the edit view (D7.6: the frame is all that turns green).
 pub fn draw_play(
     ctx: &mut DrawContext,
     play: &PlaySession,
@@ -385,7 +386,8 @@ pub fn draw_play(
     }
     let r = ctx.render();
     r.set_camera(camera);
-    r.draw_rect_outline(area, 2.0, PLAY_FRAME);
+    let frame = Rect::new(area.x + 1.0, area.y + 1.0, area.w - 2.0, area.h - 2.0);
+    r.draw_rect_outline(frame, 1.5, play_frame());
     r.pop_clip_rect();
 }
 
@@ -574,8 +576,11 @@ pub fn draw_live_selection(
     r.pop_clip_rect();
 }
 
-/// The frame around the preview while playing.
-pub const PLAY_FRAME: Color = Color::new(0.3, 0.85, 0.45, 1.0);
+/// The frame around the preview while playing: the theme's
+/// `playing_frame`.
+pub fn play_frame() -> Color {
+    super::style::palette().playing_frame
+}
 
 /// Outline `rect`, in the space `transform` maps to scene space, in the
 /// preview: the brush's cell, drawn in its map's own space (ADR-064).

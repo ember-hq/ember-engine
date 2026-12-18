@@ -38,6 +38,7 @@ pub mod mcp;
 pub mod ogg;
 pub mod pictures;
 pub mod play;
+pub mod play_window;
 pub mod prefs;
 pub mod project;
 pub mod recent;

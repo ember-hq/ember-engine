@@ -271,7 +271,10 @@ fn the_console_takes_the_keys_from_the_game_until_escape() {
     assert!(app(&e).is_playing(), "Escape in the console does not stop");
     key(&mut e, Key::Space);
     assert_eq!(value(&mut e, "root.jumps"), "1");
+    // Escape no longer stops (v0.4 D7.6): F5 does.
     key(&mut e, Key::Escape);
+    assert!(app(&e).is_playing());
+    key(&mut e, Key::F5);
     assert!(!app(&e).is_playing());
 }
 

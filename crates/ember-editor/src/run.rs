@@ -201,7 +201,10 @@ pub fn run(mut config: EditorConfig) {
         WINDOW_W as i32,
         WINDOW_H as i32,
     )
-    .confirm_close(true);
+    .confirm_close(true)
+    // Sharp text and icons on a Retina screen (v0.4 D7.6); games keep
+    // their own setting.
+    .high_dpi(true);
     run_window_with(window, editor);
 }
 
@@ -345,6 +348,10 @@ pub fn launch(classes: ClassDB) {
             {
                 app.select(Some(id));
             }
+            // Dev aid, with `EMBER_EDITOR_PLAY`: the running node at this
+            // path is picked, for a picture of the live inspector.
+            app.dev_pick = std::env::var("EMBER_EDITOR_PICK").ok();
+            app.dev_play_menu = std::env::var_os("EMBER_EDITOR_PLAY_MENU").is_some();
             open_window(&title, build_app_tree(app));
         }
         Err(e) => {
@@ -376,7 +383,9 @@ fn open_window(title: &str, tree: ember_scene::NodeTree) {
         Rect::new(0.0, 0.0, WINDOW_W, WINDOW_H),
     )
     .with_viewport_following_window();
-    let window = WindowConfig::new(title, WINDOW_W as i32, WINDOW_H as i32).confirm_close(true);
+    let window = WindowConfig::new(title, WINDOW_W as i32, WINDOW_H as i32)
+        .confirm_close(true)
+        .high_dpi(true);
     run_window_with(window, editor);
 }
 
