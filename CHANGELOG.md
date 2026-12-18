@@ -545,7 +545,10 @@ the design notes' v0.4 decisions page; each entry names its own.
   newcomer from the engine's source to a zip on itch.io: what to install,
   each step, what comes out, testing, saves, Gatekeeper and signing on
   macOS, Windows and Linux, the browsers, and what to do when something
-  goes wrong.
+  goes wrong. They also say where the game's name, version, icon and
+  window come from (`game.eproject`, Project Settings) and what each
+  does on the desktop and in a browser, and how to upload a desktop zip
+  to itch.io.
 - **`make export-players`** builds the release editor with both players
   beside it, which File > Export copies; the export's error messages
   name it.
