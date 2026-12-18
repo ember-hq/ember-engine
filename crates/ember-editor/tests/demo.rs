@@ -587,3 +587,51 @@ fn a_caption_fades_in_once_and_then_holds_steady() {
     assert_eq!(seen[swap - 1], ("Hello there.".to_string(), 1.0));
     assert_eq!(seen[swap].1, 1.0);
 }
+
+#[test]
+fn a_demo_window_grows_to_the_screen_unless_told_its_size() {
+    use ember_core::{MainLoop, PlatformRequest};
+    use ember_editor::demo::{DemoArgs, WindowSize};
+    let args = |extra: &[&str]| {
+        let mut v = vec!["t.luau".to_string()];
+        v.extend(extra.iter().map(|s| s.to_string()));
+        DemoArgs::parse(&v)
+    };
+    assert_eq!(args(&[]).unwrap().window, WindowSize::Max);
+    assert_eq!(
+        args(&["--window", "editor"]).unwrap().window,
+        WindowSize::Editor
+    );
+    assert_eq!(
+        args(&["--window", "1280x800"]).unwrap().window,
+        WindowSize::Points(1280, 800)
+    );
+    let err = args(&["--window", "big"]).unwrap_err();
+    assert!(err.contains("max, editor, or a size"), "{err}");
+
+    // A maximised demo asks the window once, at its first frame.
+    let script = DemoScript::new("t.luau", "demo.wait(0.1)").unwrap();
+    let opts = Options {
+        fast: true,
+        shell: ShellPolicy::Skip,
+        ..Options::default()
+    };
+    let opened = ember_editor::project::open_project_on(
+        &game(),
+        None,
+        std::sync::Arc::new(ember_scene::builtin_classes()),
+    )
+    .unwrap();
+    let mut d = demo::headless(
+        build_app_tree(opened.app),
+        Player::new(script, "t.luau", opts),
+    )
+    .maximized();
+    let count = |r: Vec<PlatformRequest>| {
+        r.iter()
+            .filter(|r| matches!(r, PlatformRequest::Maximize))
+            .count()
+    };
+    assert_eq!(count(d.take_requests()), 1);
+    assert_eq!(count(d.take_requests()), 0);
+}

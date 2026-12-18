@@ -34,6 +34,10 @@ pub enum PlatformRequest {
     /// editor asks for fewer while nothing moves, to spare the battery.
     /// Natively only: a browser paces its page itself.
     FrameCap(Option<u32>),
+    /// Make the window as large as the screen's usable area (below the
+    /// menu bar, beside the Dock): not fullscreen. On macOS; elsewhere
+    /// the window keeps its size, as miniquad cannot read the screen's.
+    Maximize,
 }
 
 /// The shape of the mouse pointer ([`PlatformRequest::Cursor`]): the

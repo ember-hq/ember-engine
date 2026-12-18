@@ -78,6 +78,7 @@ impl Platform {
                     }
                 }
                 PlatformRequest::FrameCap(fps) => self.frame_cap = fps.filter(|&f| f > 0),
+                PlatformRequest::Maximize => sys::maximize(),
             }
         }
     }
@@ -220,6 +221,40 @@ mod sys {
         None
     }
 
+    /// The window over its screen's visible frame (below the menu bar,
+    /// beside the Dock), through miniquad's own objc: miniquad has no
+    /// way to read a screen's size.
+    #[cfg(target_os = "macos")]
+    pub fn maximize() {
+        use macroquad::miniquad::native::apple::frameworks::{
+            NSRect, ObjcId, YES, class, msg_send, nil, sel, sel_impl,
+        };
+        unsafe {
+            let view = window::apple_view();
+            if view == nil {
+                return;
+            }
+            let win: ObjcId = msg_send![view, window];
+            if win == nil {
+                return;
+            }
+            let mut screen: ObjcId = msg_send![win, screen];
+            if screen == nil {
+                screen = msg_send![class!(NSScreen), mainScreen];
+            }
+            if screen == nil {
+                return;
+            }
+            let frame: NSRect = msg_send![screen, visibleFrame];
+            let () = msg_send![win, setFrame: frame display: YES];
+        }
+    }
+
+    /// miniquad cannot read the screen's size here: the window keeps
+    /// its own.
+    #[cfg(not(target_os = "macos"))]
+    pub fn maximize() {}
+
     pub fn copy(text: &str) {
         clipboard::set(text);
     }
@@ -361,6 +396,9 @@ mod sys {
     pub fn set_fullscreen(on: bool) {
         unsafe { ember_platform_set_fullscreen(on as i32) }
     }
+
+    /// A page is as big as the browser makes it.
+    pub fn maximize() {}
 
     /// Through miniquad's own loader (`sapp_set_cursor`, in every
     /// `mq_js_bundle.js`): the plugin needs nothing new.

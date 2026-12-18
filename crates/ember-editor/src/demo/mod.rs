@@ -120,6 +120,8 @@ pub struct DemoLoop<R: RenderingServer, A: AudioServer> {
     uncapped: bool,
     recorder: Option<Recorder>,
     quit: bool,
+    /// Ask the window to grow to the screen once, at the start.
+    maximize: bool,
 }
 
 impl<R: RenderingServer, A: AudioServer> DemoLoop<R, A> {
@@ -133,7 +135,14 @@ impl<R: RenderingServer, A: AudioServer> DemoLoop<R, A> {
             uncapped: false,
             recorder: None,
             quit: false,
+            maximize: false,
         }
+    }
+
+    /// Grow the window to the screen's usable area as the demo opens.
+    pub fn maximized(mut self) -> Self {
+        self.maximize = true;
+        self
     }
 
     /// Save every frame (and step the clock 1/30 s a frame).
@@ -179,9 +188,11 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for DemoLoop<R, A> {
         self.inner.rendering_mut().overlay = overlay;
         self.inner.draw();
         self.player.dialog_buttons = self.inner.rendering().overlay.dialog_buttons.clone();
-        // The Shell dialog is not part of the film.
+        // The Shell dialog is not part of the film, nor the first
+        // moments, while the window takes its size.
         if let Some(rec) = self.recorder.as_mut()
             && *self.player.status() != player::Status::Asking
+            && self.player.started()
         {
             let vp = self.inner.rendering().viewport();
             if let Some(image) = self.inner.rendering_mut().read_back(vp) {
@@ -214,6 +225,9 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for DemoLoop<R, A> {
     /// shape; after, the editor's last cap is given back.
     fn take_requests(&mut self) -> Vec<PlatformRequest> {
         let mut out = Vec::new();
+        if std::mem::take(&mut self.maximize) {
+            out.push(PlatformRequest::Maximize);
+        }
         let playing = !self.player.status().over();
         for r in self.inner.take_requests() {
             match r {
@@ -265,13 +279,60 @@ pub struct DemoArgs {
     /// No window: play at full speed on a stand-in renderer and say
     /// whether the demo got to its end (an end-to-end test).
     pub check: bool,
+    /// The window's size.
+    pub window: WindowSize,
+}
+
+/// How big a demo's window is (`--window`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WindowSize {
+    /// As large as the screen's usable area allows (not fullscreen):
+    /// the most room for the viewer and a recording. Where the window
+    /// cannot learn the screen's size (only macOS can), the editor's
+    /// own size.
+    #[default]
+    Max,
+    /// The editor's own window size, the same on every screen: a
+    /// recording the same size each time.
+    Editor,
+    /// This many points wide and high.
+    Points(u32, u32),
+}
+
+impl WindowSize {
+    fn parse(v: &str) -> Result<Self, String> {
+        let bad = || format!("--window {v}: max, editor, or a size like 1280x800");
+        match v {
+            "max" => Ok(Self::Max),
+            "editor" => Ok(Self::Editor),
+            _ => {
+                let (w, h) = v.split_once('x').ok_or_else(bad)?;
+                let n = |t: &str| {
+                    t.parse::<u32>()
+                        .ok()
+                        .filter(|n| (320..=8192).contains(n))
+                        .ok_or_else(bad)
+                };
+                Ok(Self::Points(n(w)?, n(h)?))
+            }
+        }
+    }
+
+    /// The size the window opens at.
+    fn opening(self) -> (i32, i32) {
+        match self {
+            Self::Points(w, h) => (w as i32, h as i32),
+            Self::Max | Self::Editor => (crate::app::WINDOW_W as i32, crate::app::WINDOW_H as i32),
+        }
+    }
 }
 
 /// `speed` is checked finite (0.1 to 10), so equality is total.
 impl Eq for DemoArgs {}
 
 pub const USAGE: &str = "usage: ember-editor demo <script.luau> [<game folder>] [--speed X] \
-     [--theme dark|light] [--work <empty folder>] [--record <folder>] [--check]";
+     [--theme dark|light] [--window max|editor|WxH] [--work <empty folder>] \
+     [--record <folder>] [--check]";
 
 impl DemoArgs {
     pub fn parse(args: &[String]) -> Result<Self, String> {
@@ -279,6 +340,7 @@ impl DemoArgs {
         let mut speed = 1.0;
         let (mut theme, mut work, mut record) = (None, None, None);
         let mut check = false;
+        let mut window = WindowSize::default();
         let mut it = args.iter();
         while let Some(a) = it.next() {
             let mut value = |name: &str| {
@@ -305,6 +367,7 @@ impl DemoArgs {
                 "--work" => work = Some(PathBuf::from(value("--work")?)),
                 "--record" => record = Some(PathBuf::from(value("--record")?)),
                 "--check" => check = true,
+                "--window" => window = WindowSize::parse(&value("--window")?)?,
                 f if f.starts_with('-') => return Err(format!("unknown option {f}")),
                 w => words.push(PathBuf::from(w)),
             }
@@ -323,6 +386,7 @@ impl DemoArgs {
             theme,
             record,
             check,
+            window,
         })
     }
 }
@@ -530,13 +594,13 @@ pub fn play(args: DemoArgs, classes: ClassDB) -> i32 {
     if let Some(dir) = &args.record {
         demo = demo.recording(Recorder::new(dir, &name));
     }
-    let window = ember_render_macroquad::WindowConfig::new(
-        &title,
-        crate::app::WINDOW_W as i32,
-        crate::app::WINDOW_H as i32,
-    )
-    .confirm_close(true)
-    .high_dpi(true);
+    if args.window == WindowSize::Max {
+        demo = demo.maximized();
+    }
+    let (w, h) = args.window.opening();
+    let window = ember_render_macroquad::WindowConfig::new(&title, w, h)
+        .confirm_close(true)
+        .high_dpi(true);
     ember_render_macroquad::run_window_with(window, demo);
     0
 }
