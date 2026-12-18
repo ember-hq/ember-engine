@@ -553,6 +553,10 @@ impl Control for ConsoleInput {
         let size = self.field.measure(available, m);
         Vec2::new(size.x.max(120.0), size.y)
     }
+
+    fn measure_uses_available(&self) -> bool {
+        true
+    }
     fn focusable(&self) -> bool {
         true
     }

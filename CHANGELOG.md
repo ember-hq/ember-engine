@@ -641,6 +641,7 @@ the design notes' v0.4 decisions page; each entry names its own.
   a default that changes later.
 
 ### Fixed
+- **The editor runs about four times faster while a game plays** (18 to 80 frames a second in a debug build). One UI layout pass now measures each control once, instead of once per level of nesting above it (`Control::measure_uses_available` marks the few controls whose size follows the space given). A hidden page of a box that collapses hidden children no longer makes every frame lay out again.
 
 - **A dropdown no longer shows for a frame at the window's top-left**
   before it moves under its title (v0.4 D7.3). The UI lays out again, in

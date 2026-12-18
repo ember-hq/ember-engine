@@ -233,6 +233,15 @@ pub trait Control: Node {
         self.min_size()
     }
 
+    /// [`Control::measure`] depends on the `available` size it is given.
+    /// Default `false`: the size comes from the control's own content, so
+    /// one layout pass measures it once and reuses the result at every
+    /// level (most controls). A control whose size follows the space the
+    /// parent offers returns `true`, and is measured again each time.
+    fn measure_uses_available(&self) -> bool {
+        false
+    }
+
     /// Combine the control's own desired size with its children's
     /// (measured first, bottom-up). Containers override this; the default
     /// ignores children.
