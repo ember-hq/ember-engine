@@ -635,8 +635,11 @@ the design notes' v0.4 decisions page; each entry names its own.
   the editor keeps it. A new `PlatformRequest::FrameCap` (and
   `NodeContext::set_frame_cap`) asks for it; the web ignores it, and a game
   playing in the editor cannot change the editor's.
-- **The top bar's flame breathes while you edit**: a slow, faint sway, still
-  with `appearance.reduce_motion`. It flickers while a game plays, as before.
+- **The flame glows from its heart**: each layer is deeper at its tip and
+  hotter at its base, the core almost white, in a warm halo that fades
+  smoothly. In the top bar it breathes while you edit (a slow sway, now and
+  then a golden spark) and flickers while a game plays; it stays still with
+  `appearance.reduce_motion`.
 - **Bodies, areas, collision shapes and paths have `visible`**
   (`CollisionShape2D`, `Area2D`, `StaticBody2D`, `KinematicBody2D`,
   `Path2D`, `PathFollow2D`), so the Scene tab's eye hides them and what is
