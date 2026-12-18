@@ -1078,7 +1078,7 @@ impl EditorApp {
             Ok(done) => {
                 self.status = format!(
                     "Exported for {label}: {} ({} files)",
-                    done.dir.display(),
+                    short_path(&done.dir, &dir),
                     done.files
                 );
                 self.output.push(OutputLine::Print(format!(
@@ -1089,8 +1089,11 @@ impl EditorApp {
                 self.files_stale = true;
             }
             Err(e) => {
-                self.status = format!("Cannot export for {label}: {e}");
-                self.output.push(OutputLine::Error(self.status.clone()));
+                // The whole message (paths, commands) goes to Output; the
+                // status bar gets its first sentence.
+                let full = format!("Cannot export for {label}: {e}");
+                self.status = format!("{} (details in Output)", status_sentence(&full));
+                self.output.push(OutputLine::Error(full));
             }
         }
     }
@@ -6336,4 +6339,40 @@ fn file_stem_of(name: &str) -> String {
     } else {
         base
     }
+}
+
+/// `path` as the status bar shows it: relative to the game folder `game`
+/// when inside it, else with the home folder written `~`, so a status
+/// line (or a recording of it) never shows the whole home path.
+pub fn short_path(path: &std::path::Path, game: &std::path::Path) -> String {
+    if let Ok(rel) = path.strip_prefix(game) {
+        return rel.display().to_string();
+    }
+    match std::env::var_os("HOME").map(std::path::PathBuf::from) {
+        Some(home) if !home.as_os_str().is_empty() => match path.strip_prefix(&home) {
+            Ok(rel) => format!("~/{}", rel.display()),
+            Err(_) => path.display().to_string(),
+        },
+        _ => path.display().to_string(),
+    }
+}
+
+/// The longest status line, in characters.
+const STATUS_CHARS: usize = 90;
+
+/// A message's first sentence for the status bar: cut at the first ". ",
+/// " (" or line break, then at [`STATUS_CHARS`] with "…". The whole
+/// message belongs in Output.
+pub fn status_sentence(message: &str) -> String {
+    let end = [". ", " (", "\n"]
+        .iter()
+        .filter_map(|sep| message.find(sep))
+        .min()
+        .unwrap_or(message.len());
+    let first = message[..end].trim_end_matches('.');
+    if first.chars().count() <= STATUS_CHARS {
+        return first.to_string();
+    }
+    let cut: String = first.chars().take(STATUS_CHARS - 1).collect();
+    format!("{}…", cut.trim_end())
 }

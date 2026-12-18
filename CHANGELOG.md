@@ -987,6 +987,9 @@ the design notes' v0.4 decisions page; each entry names its own.
   inspector's rows, the Shell and the Profiler's graph used to light and
   take clicks under an open dialog. `UiRoot::reaches` tells whether the
   pointer reaches a control, for code that reads the raw mouse.
+- Editor: an export's status line is short and shows no home path: a
+  failure gives its first sentence there and the whole message in
+  Output, and a finished export names its folder inside the game.
 - Editor: the Profiler tab now profiles a game played in its own window.
   The editor asks the player on its stdin while the tab is open
   (`ember-profile on` / `off`), and the player sends each frame's

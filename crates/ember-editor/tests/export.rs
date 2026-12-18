@@ -126,3 +126,18 @@ fn leave_out_keeps_notes_and_dev_files_home() {
     assert!(!done.dir.join("game/vault").exists());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn the_status_line_keeps_the_first_sentence_and_no_home_path() {
+    use ember_editor::app::{short_path, status_sentence};
+    let long = "Cannot export for Web: no web player next to the editor (in /home/someone/ember/target/debug/web-player). `make export-players` builds it.";
+    assert_eq!(
+        status_sentence(long),
+        "Cannot export for Web: no web player next to the editor"
+    );
+    let words = "word ".repeat(40);
+    let cut = status_sentence(&words);
+    assert!(cut.chars().count() <= 90 && cut.ends_with('…'), "{cut}");
+    let game = std::path::Path::new("/games/coin-run");
+    assert_eq!(short_path(&game.join("export/web"), game), "export/web");
+}

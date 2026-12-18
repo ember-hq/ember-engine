@@ -187,7 +187,7 @@ pub fn export_to(
             let web = players.join("web-player");
             if !web.join("index.html").is_file() {
                 return Err(ExportError::Failed(format!(
-                    "no web player in {}. `make export-players` builds it beside the \
+                    "no web player next to the editor (in {}). `make export-players` builds it beside the \
                      release editor (macOS or Linux, after `make setup-wasi` once); then \
                      export with target/release/ember-editor. On Windows, copy \
                      target/release/web-player/ from such a machine; or set \

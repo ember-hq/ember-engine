@@ -401,7 +401,7 @@ Open the browser's console first: errors are there.
 
 | What you see | What to do |
 |---|---|
-| "Cannot export for Web: no web player in …" | Run `make export-players`, then export from `target/release/ember-editor`, not from `make start`'s editor. |
+| "Cannot export for Web: no web player next to the editor (details in Output)" | Run `make export-players`, then export from `target/release/ember-editor`, not from `make start`'s editor. |
 | `make export-players` stops at the WASI SDK | Run `make setup-wasi` once. |
 | "This game needs a web server." | The page was opened as a file. Serve the folder (step 3). |
 | "Cannot run this game: … not found" on the page | A file the game needs is not in the export: check `leave_out` in `game.eproject`. Also check the case of file names: macOS finds `Art/Tile.png` when a scene says `art/tile.png`, but most web servers do not. |
