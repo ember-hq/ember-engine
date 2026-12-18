@@ -515,3 +515,20 @@ fn a_text_colour_replaces_the_styles_but_not_when_disabled() {
     ));
     assert_eq!(texts(&calls)[0].1, t.button_text_disabled);
 }
+
+#[test]
+fn a_field_border_colour_shows_until_it_is_focused() {
+    let changed = Color::new(0.9, 0.6, 0.2, 1.0);
+    let mut f = TextInput::new().with_border_color(changed);
+    f.set_rect(RECT);
+    f.base_mut().theme = Arc::new(Theme::dark());
+    let calls = draw(&f);
+    let borders: Vec<Color> = calls
+        .iter()
+        .filter_map(|c| match c {
+            RecordedCall::DrawRectOutline { color, .. } => Some(*color),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(borders, vec![changed]);
+}
