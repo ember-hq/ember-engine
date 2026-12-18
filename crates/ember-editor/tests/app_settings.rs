@@ -7,8 +7,10 @@ use ember_assets::AssetServer;
 use ember_core::MainLoop;
 use ember_core::math::Rect;
 use ember_editor::Document;
-use ember_editor::app::dialog::{FIELD_W, MARGIN, MAX_SIZE, MIN_SIZE, PAGE_PAD, Shell, size};
-use ember_editor::app::setting_row::{GAP, LINE_H, PAD_X, PAD_Y, SettingRow};
+use ember_editor::app::dialog::{FIELD_W, MARGIN, MAX_SIZE, MIN_SIZE, PAGE_PAD, Shell};
+use ember_editor::app::setting_row::{
+    DESC_GAP, DESCRIPTION_ROLE, GAP, LINE_H, PAD_X, PAD_Y, SettingRow, TITLE_ROLE,
+};
 use ember_editor::app::{
     EditorApp, MenuBar, SettingsPage, SettingsPanel, UnsavedAlert, build_app_tree, panel,
 };
@@ -533,27 +535,28 @@ fn a_row_s_words_take_all_the_room_its_control_leaves() {
 fn rows_fit_their_words(e: &Editor, s: &SettingsPanel) {
     let r = MockRenderer::new();
     let measure = |t: &str, size: f32| r.measure_line(None, t, size);
+    let theme = ember_editor::app::style::theme();
+    let hint = theme.text_style(DESCRIPTION_ROLE).0;
+    let title_size = theme.text_style(TITLE_ROLE).0;
     for sr in s.shell.rows.iter().filter(|r| r.page == 0) {
         let row = e.tree.get_as::<SettingRow>(sr.row).unwrap();
         let rect = row.rect();
         let control = e.tree.children(sr.row)[0];
         let control = e.tree.get_as::<HBox>(control).unwrap().rect();
-        let space = measure("a a", size::HINT).width - measure("aa", size::HINT).width;
+        let space = measure("a a", hint).width - measure("aa", hint).width;
         let max = SettingRow::text_width(rect.w, control.w);
-        let lines = SettingRow::lines(&row.description, max, space, |w| {
-            measure(w, size::HINT).width
-        });
+        let lines = SettingRow::lines(&row.description, max, space, |w| measure(w, hint).width);
         for l in &lines {
             assert!(
-                measure(l, size::HINT).width <= max || !l.contains(' '),
+                measure(l, hint).width <= max || !l.contains(' '),
                 "{l:?} fits {max}"
             );
         }
-        let title = measure(&row.title, size::ROW).height;
+        let title = measure(&row.title, title_size).height;
         let words = if lines.is_empty() {
             title
         } else {
-            title + 3.0 + lines.len() as f32 * LINE_H
+            title + DESC_GAP + lines.len() as f32 * LINE_H
         };
         assert_eq!(rect.h, words.max(control.h) + 2.0 * PAD_Y, "{}", row.title);
     }

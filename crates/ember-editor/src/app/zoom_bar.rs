@@ -14,7 +14,7 @@
 //! the bottom dock, D7.3). Without the icon sheet the buttons show
 //! words.
 
-use super::style::{self, ROW_H};
+use super::style::{self, CONTROL_H, ROW_H, space};
 use super::zoom::{MENU_ZOOMS, ViewCommand, percent, shift_key};
 use super::{CommandRequested, EditorCommand, add, is_shown, node_mut, place, set_visible};
 use crate::icons::{Icon, IconSheet};
@@ -24,10 +24,12 @@ use ember_scene::{NodeContext, NodeId, NodeTree};
 use ember_ui::prelude::*;
 use glam::Vec2;
 
-/// The control's size and its distance from the view's edges.
+/// The control's size and its distance from the view's edges: its
+/// buttons are controls, XS inside the bar, as the tool strip's, and
+/// it sits PANEL_PAD from the corner as the strip does.
 pub const BAR_W: f32 = 174.0;
-pub const BAR_H: f32 = 30.0;
-const INSET: f32 = 10.0;
+pub const BAR_H: f32 = CONTROL_H + 2.0 * space::XS;
+const INSET: f32 = space::PANEL_PAD;
 const MENU_W: f32 = 110.0;
 
 #[derive(Node, Clone, Debug)]
@@ -50,8 +52,8 @@ fn small_button(text: &str, width: f32, tip: String) -> Button {
     Button::new(text)
         .flat()
         .with_align(Alignment::Center)
-        .with_padding(Vec2::new(4.0, 2.0))
-        .with_min_size(Vec2::new(width, BAR_H - 8.0))
+        .with_padding(Vec2::new(space::XS, space::XXS))
+        .with_min_size(Vec2::new(width, CONTROL_H))
         .with_tooltip(tip)
 }
 
@@ -72,8 +74,8 @@ impl ZoomBar {
             tree,
             panel,
             HBox::new()
-                .with_spacing(2.0)
-                .with_padding(Margins::new(4.0, 4.0, 4.0, 4.0))
+                .with_spacing(space::XXS)
+                .with_padding(Margins::all(space::XS))
                 .with_anchors(Anchors::FULL_RECT),
         );
         let zoom_out = add(
@@ -106,7 +108,7 @@ impl ZoomBar {
             tree,
             ui_root,
             style::popup()
-                .with_padding(Margins::all(4.0))
+                .with_padding(Margins::all(space::XS))
                 .with_min_size(Vec2::new(MENU_W, 0.0))
                 .blocking()
                 .hidden(),
@@ -115,7 +117,7 @@ impl ZoomBar {
             tree,
             menu,
             VBox::new()
-                .with_spacing(1.0)
+                .with_spacing(0.0)
                 .with_anchors(Anchors::FULL_RECT),
         );
         let entries = std::iter::once(("Fit".to_string(), cmd("0"), ViewCommand::Fit)).chain(
@@ -175,7 +177,7 @@ impl ZoomBar {
 
     /// The menu's height with its items.
     fn menu_h(&self) -> f32 {
-        self.items.len() as f32 * (ROW_H + 1.0) + 8.0
+        self.items.len() as f32 * ROW_H + 2.0 * space::XS
     }
 
     /// Where the control goes in `area` (the part of the edit view no
@@ -201,7 +203,7 @@ impl ZoomBar {
         }
         let r = Self::rect_in(area);
         place::<Panel>(tree, self.panel, Vec2::new(r.x, r.y), Vec2::new(r.w, r.h));
-        let menu_at = Vec2::new(r.x + r.w - MENU_W, r.y - self.menu_h() - 4.0);
+        let menu_at = Vec2::new(r.x + r.w - MENU_W, r.y - self.menu_h() - space::XS);
         place::<Panel>(tree, self.menu, menu_at, Vec2::new(MENU_W, 0.0));
         let text = percent(zoom);
         if let Some(b) = node_mut::<Button>(tree, self.level)

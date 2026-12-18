@@ -824,6 +824,21 @@ the design notes' v0.4 decisions page; each entry names its own.
   label gap, inline gap, dialog padding), with the control and row
   heights, in the editor's style module. The inspector and the live
   inspector use it.
+- Editor spacing reaches the rest of the window: the top bar and its
+  Play group, the menus, the left dock, the bottom dock's panels, the
+  scene view's floating bars, the status bar and the script, sprite and
+  tile panels. The left dock, the Inspector and the bottom dock keep
+  their content 12 px in, their tab strips' first chip 4 px in, and the
+  left dock's filter starts on the Inspector's name field's line.
+- Editor dialogs use the spacing scale and the theme's type scale: Project
+  and Editor Settings, Add Node, the alerts, the start screen, New Game and
+  Open Game. Their content sits 24 px in; titles, headings, descriptions and
+  captions take the theme's sizes and colours (descriptions in the secondary
+  text colour), so a theme change reaches them too.
+- Editor Settings › General has Clear the Output on play, the same
+  setting as the Output's head switch (`general.clear_output_on_play`);
+  each follows the other. Reduce motion's description now says the
+  controls change at once too (switches, menus, folds, hover fades).
 - Inspector: rows sit on one grid, a label column then a value column
   that single and paired values share, so Rotation and Z line up with
   Position's X and Y. A vector's coloured X and Y tags are inside its

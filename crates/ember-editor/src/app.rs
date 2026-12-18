@@ -4000,7 +4000,13 @@ impl EditorApp {
                 | EditorCommand::ShellTab(_)
                 | EditorCommand::CloseShell(_) => self.shell_command(command, ctx),
                 EditorCommand::ClearOutput => self.output.clear(),
-                EditorCommand::ClearOutputOnPlay(on) => self.set_clear_output_on_play(on),
+                EditorCommand::ClearOutputOnPlay(on) => {
+                    self.set_clear_output_on_play(on);
+                    // Editor Settings has the same switch.
+                    if self.prefs.open {
+                        self.sync_prefs(ctx.tree(), panels);
+                    }
+                }
                 EditorCommand::OpenSettings
                 | EditorCommand::OpenSettingsPage(_)
                 | EditorCommand::CloseSettings

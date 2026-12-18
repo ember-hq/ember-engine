@@ -17,10 +17,10 @@
 //! asks first when something changed), Cmd+S or Return saves.
 
 use super::dialog::{
-    self, FIELD_H, PageSpec, PickCard, Shell, ShellSpec, centred, size, switch, text_field,
+    self, FIELD_H, PageSpec, PickCard, Shell, ShellSpec, centred, switch, text_field,
 };
 use super::setting_row::PAD_X;
-use super::style;
+use super::style::{self, CONTROL_H, space};
 use super::{
     CommandRequested, EditorCommand, EditorLayout, SettingsDraft, add, node_mut, set_label,
 };
@@ -282,6 +282,18 @@ pub fn changes_text(n: usize) -> String {
     }
 }
 
+/// Room in the input table's head and rows: the setting rows' sides
+/// (the tool buttons at the right reach into it, so their icons sit on
+/// that edge), SM above and below.
+fn table_pad() -> Margins {
+    Margins::new(
+        PAD_X,
+        space::SM,
+        PAD_X - (CONTROL_H - space::ICON) / 2.0,
+        space::SM,
+    )
+}
+
 /// A size row's two fields, the × between, and a hint at the right.
 fn size_fields(tree: &mut NodeTree, row: NodeId) -> (NodeId, NodeId, NodeId) {
     let p = style::palette();
@@ -296,25 +308,13 @@ fn size_fields(tree: &mut NodeTree, row: NodeId) -> (NodeId, NodeId, NodeId) {
     let w = field(tree);
     let col = add(tree, row, VBox::new());
     style::spacer(tree, col);
-    add(
-        tree,
-        col,
-        Label::new("×")
-            .with_size(size::BODY)
-            .with_color(p.text_muted),
-    );
+    add(tree, col, Label::new("×").with_color(p.text_muted));
     style::spacer(tree, col);
     let h = field(tree);
     style::spacer(tree, row);
     let col = add(tree, row, VBox::new());
     style::spacer(tree, col);
-    let hint = add(
-        tree,
-        col,
-        Label::new("")
-            .with_size(size::HINT)
-            .with_color(p.text_muted),
-    );
+    let hint = add(tree, col, Label::new("").with_role(TextRole::Secondary));
     style::spacer(tree, col);
     (w, h, hint)
 }
@@ -470,11 +470,11 @@ impl SettingsPanel {
             false,
         );
         dialog::wide(tree, row);
-        let grid = add(tree, row, VBox::new().with_spacing(8.0).expanding());
+        let grid = add(tree, row, VBox::new().with_spacing(space::SM).expanding());
         let mut cards = Vec::new();
         let mut labels = Vec::new();
         for pair in CanvasFit::ALL.chunks(2) {
-            let line = add(tree, grid, HBox::new().with_spacing(8.0));
+            let line = add(tree, grid, HBox::new().with_spacing(space::SM));
             for &fit in pair {
                 let c = PickCard::build(tree, line, Vec2::new(140.0, 70.0), 8.0);
                 style::spacer(tree, c.content);
@@ -483,7 +483,7 @@ impl SettingsPanel {
                     tree,
                     c.content,
                     Label::new(fit_text(fit))
-                        .with_size(size::SECTION)
+                        .with_role(TextRole::Caption)
                         .with_color(p.text_secondary),
                 );
                 style::spacer(tree, c.content);
@@ -508,8 +508,8 @@ impl SettingsPanel {
             tree,
             shell.pages[1],
             HBox::new()
-                .with_spacing(8.0)
-                .with_padding(Margins::new(0.0, 18.0, 0.0, 12.0)),
+                .with_spacing(space::SM)
+                .with_padding(Margins::new(0.0, space::XL, 0.0, space::MD)),
         );
         let new_action = text_field(tree, top, "New action, like dash");
         let add_action = add(
@@ -518,27 +518,23 @@ impl SettingsPanel {
             Button::new("Add action")
                 .with_style(ButtonStyle::Accent)
                 .with_text_color(p.accent_text)
-                .with_padding(Vec2::new(16.0, 6.0))
+                .with_padding(Vec2::new(space::LG, space::XS))
                 .with_min_size(Vec2::new(0.0, FIELD_H)),
         );
         let table = shell.card(tree, 1, None);
         let head = add(
             tree,
             table.list,
-            HBox::new().with_spacing(16.0).with_padding(Margins::new(
-                PAD_X,
-                10.0,
-                PAD_X - 6.0,
-                10.0,
-            )),
+            HBox::new()
+                .with_spacing(space::LG)
+                .with_padding(table_pad()),
         );
         for (text, w) in [("Action", 150.0), ("Keys and buttons", 0.0)] {
             add(
                 tree,
                 head,
                 Label::new(text)
-                    .with_size(size::SECTION)
-                    .with_color(p.text_muted)
+                    .with_role(TextRole::Caption)
                     .with_min_size(Vec2::new(w, 0.0)),
             );
         }
@@ -547,25 +543,19 @@ impl SettingsPanel {
             table.list,
             VBox::new().with_spacing(0.0).collapsing_hidden(),
         );
-        shell.gap(tree, 1, 12.0);
+        shell.gap(tree, 1, space::MD);
         let note = add(
             tree,
             shell.pages[1],
             VBox::new()
-                .with_spacing(3.0)
-                .with_padding(Margins::new(2.0, 0.0, 0.0, 0.0)),
+                .with_spacing(space::XXS)
+                .with_padding(Margins::new(space::XXS, 0.0, 0.0, 0.0)),
         );
         for line in [
             "Scripts read an action with input.pressed(\"jump\"). Keys are matched",
             "by position, so WASD stays WASD on any keyboard.",
         ] {
-            add(
-                tree,
-                note,
-                Label::new(line)
-                    .with_size(size::HINT)
-                    .with_color(p.text_muted),
-            );
+            add(tree, note, Label::new(line).with_role(TextRole::Secondary));
         }
 
         let fit_cards: [PickCard; 4] = cards.try_into().expect("four shapes");
@@ -750,9 +740,8 @@ impl SettingsPanel {
             let l = ctx.spawn_child(
                 self.list,
                 Label::new("The game has no action map yet: Add action makes actions.ron")
-                    .with_size(size::BODY)
                     .with_color(p.text_muted)
-                    .with_min_size(Vec2::new(0.0, 44.0))
+                    .with_min_size(Vec2::new(0.0, FIELD_H + 2.0 * space::SM))
                     .with_offset(Vec2::new(PAD_X, 0.0)),
             );
             self.entries.push(l);
@@ -769,20 +758,17 @@ impl SettingsPanel {
             );
             self.entries.push(line);
             let listening = d.listening.filter(|(at, _)| *at == i).map(|(_, l)| l);
-            let mut row_box = HBox::new().with_spacing(16.0).with_padding(Margins::new(
-                PAD_X,
-                10.0,
-                PAD_X - 6.0,
-                10.0,
-            ));
-            row_box.base_mut().min_size = Vec2::new(0.0, 48.0);
+            let mut row_box = HBox::new()
+                .with_spacing(space::LG)
+                .with_padding(table_pad());
+            row_box.base_mut().min_size = Vec2::new(0.0, FIELD_H + 2.0 * space::SM);
             let row = ctx.spawn_child(self.list, row_box);
             self.entries.push(row);
             // The name, or a field while renamed.
             let col = ctx.spawn_child(row, VBox::new().with_min_size(Vec2::new(150.0, 0.0)));
             ctx.spawn_child(col, Panel::transparent().expanding());
             let name_field = if d.renaming == Some(i) {
-                let mut f = TextInput::new().with_min_size(Vec2::new(150.0, 28.0));
+                let mut f = TextInput::new().with_min_size(Vec2::new(150.0, CONTROL_H));
                 f.set_text(a.name.as_str());
                 let id = ctx.spawn_child(col, f);
                 // The keyboard goes to it once it is laid out.
@@ -791,9 +777,7 @@ impl SettingsPanel {
             } else {
                 ctx.spawn_child(
                     col,
-                    Label::new(a.name.as_str())
-                        .with_size(size::BODY)
-                        .with_color(p.text_strong),
+                    Label::new(a.name.as_str()).with_role(TextRole::Heading),
                 );
                 None
             };
@@ -801,13 +785,13 @@ impl SettingsPanel {
             // The keycaps.
             let col = ctx.spawn_child(row, VBox::new().expanding());
             ctx.spawn_child(col, Panel::transparent().expanding());
-            let caps_row = ctx.spawn_child(col, HBox::new().with_spacing(6.0));
+            let caps_row = ctx.spawn_child(col, HBox::new().with_spacing(space::XS));
             ctx.spawn_child(col, Panel::transparent().expanding());
             let mut caps = Vec::new();
             for text in binding_caps(a) {
                 let cap = Keycap::new(text)
                     .closable()
-                    .with_size(size::SECTION)
+                    .with_size(style::theme().font_size_small)
                     .with_colors(p.keycap, p.keycap_border, p.text);
                 caps.push(ctx.spawn_child(caps_row, cap));
             }
@@ -821,20 +805,20 @@ impl SettingsPanel {
                     caps_row,
                     Keycap::new(words)
                         .with_dot(p.accent)
-                        .with_size(size::SECTION)
+                        .with_size(style::theme().font_size_small)
                         .with_colors(p.tab_active, p.accent, p.tab_active_text),
                 );
             }
             let mut add_b = Button::new("Add")
                 .flat()
-                .with_size(size::SECTION)
-                .with_padding(Vec2::new(8.0, 2.0))
+                .with_size(style::theme().font_size_small)
+                .with_padding(Vec2::new(space::SM, space::XXS))
                 .with_tooltip("Add a key or a pad button")
-                .with_min_size(Vec2::new(0.0, 24.0));
+                .with_min_size(Vec2::new(0.0, space::XL));
             if let Some(sheet) = icons {
                 add_b = add_b
                     .with_icon(sheet.image(Icon::Plus))
-                    .with_icon_size(12.0);
+                    .with_icon_size(space::MD);
             }
             let key = ctx.spawn_child(caps_row, add_b);
             // Rename and Delete.
@@ -842,11 +826,11 @@ impl SettingsPanel {
                 let mut b = Button::new(text)
                     .flat()
                     .with_tooltip(tip)
-                    .with_padding(Vec2::new(6.0, 4.0))
-                    .with_min_size(Vec2::new(28.0, 28.0));
+                    .with_padding(Vec2::splat(space::XS))
+                    .with_min_size(Vec2::splat(CONTROL_H));
                 if let Some(sheet) = icons {
                     b.set_icon(Some(ButtonIcon {
-                        size: 15.0,
+                        size: space::ICON,
                         only: true,
                         tint: Some(p.text_muted),
                         ..ButtonIcon::new(sheet.image(icon))

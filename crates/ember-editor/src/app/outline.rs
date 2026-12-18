@@ -40,7 +40,7 @@
 //! that running node in the live inspector.
 
 use super::project_tab::{ClickResult, ProjectTab};
-use super::style::{self, ROW_H};
+use super::style::{self, CONTROL_H, ROW_H, space};
 use super::{
     CommandRequested, EditorApp, EditorCommand, EditorLayout, NodeSelected, TAB_H, add, node_mut,
     pin_panel, place, set_visible,
@@ -57,19 +57,22 @@ use glam::Vec2;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::PathBuf;
 
-/// The filter field's strip at the top of the Scene tab.
-pub const FILTER_H: f32 = 36.0;
-/// Indent per tree level.
-pub const INDENT: f32 = 14.0;
+/// The filter field's strip at the top of the Scene tab: the field
+/// [`PANEL_PAD`](space::PANEL_PAD) under the tabs, as the inspector's
+/// name field, and a small gap over the rows.
+pub const FILTER_H: f32 = space::PANEL_PAD + CONTROL_H + space::XS;
+/// Indent per tree level: the fold arrow's width, so a child's arrow
+/// sits under its parent's icon.
+pub const INDENT: f32 = space::LG;
 /// A row's class icon: the grid size, so the 1× sheet draws pixel for pixel.
 const ROW_ICON: f32 = 20.0;
 /// The room above and below a row with an icon.
-const ROW_ICON_PAD: f32 = 3.0;
+const ROW_ICON_PAD: f32 = space::XXS;
 /// The fold arrow's column, and the eye's (or the pause's) and the lock's.
-const FOLD_W: f32 = 16.0;
-const TOGGLE_W: f32 = 22.0;
+const FOLD_W: f32 = space::ICON;
+const TOGGLE_W: f32 = space::XL;
 /// Small icons: the fold arrow, the eye and the lock.
-const SMALL_ICON: f32 = 16.0;
+const SMALL_ICON: f32 = space::ICON;
 /// A dock at least this wide shows every row's class.
 pub const WIDE_DOCK: f32 = 320.0;
 /// How far the pointer moves before a press on a row becomes a drag.
@@ -297,7 +300,7 @@ impl Outline {
             tree,
             strip,
             HBox::new()
-                .with_padding(Margins::new(4.0, 0.0, 4.0, 0.0))
+                .with_padding(space::xy(space::STRIP_PAD, 0.0))
                 .with_anchors(Anchors::FULL_RECT),
         );
         let tab = |text: &str| {
@@ -315,8 +318,13 @@ impl Outline {
             scene_page,
             // The field takes the whole strip until Running shows.
             HBox::new()
-                .with_spacing(6.0)
-                .with_padding(Margins::new(8.0, 5.0, 8.0, 5.0))
+                .with_spacing(space::INLINE_GAP)
+                .with_padding(Margins::new(
+                    space::PANEL_PAD,
+                    space::PANEL_PAD,
+                    space::PANEL_PAD,
+                    space::XS,
+                ))
                 .collapsing_hidden(),
         );
         let filter_field = add(
@@ -325,7 +333,7 @@ impl Outline {
             TextInput::new()
                 .with_placeholder("Filter nodes")
                 // Narrow at least: the Running toggle shares the row (D7.6).
-                .with_min_size(Vec2::new(60.0, ROW_H - 2.0))
+                .with_min_size(Vec2::new(60.0, CONTROL_H))
                 .with_tooltip(
                     "Show the nodes whose name or class holds this text. Escape clears it.",
                 )
@@ -337,9 +345,9 @@ impl Outline {
             filter_bar,
             Button::new("● Running")
                 .with_text_color(p.playing_text)
-                .with_padding(Vec2::new(8.0, 3.0))
+                .with_padding(Vec2::new(space::SM, space::XS))
                 .with_tooltip("Show the running game's nodes; again for the scene's")
-                .with_min_size(Vec2::new(0.0, ROW_H - 2.0))
+                .with_min_size(Vec2::new(0.0, CONTROL_H))
                 .hidden(),
         );
         let scroll = add(tree, scene_page, ScrollContainer::new());
@@ -348,7 +356,14 @@ impl Outline {
             scroll,
             VBox::new()
                 .with_spacing(0.0)
-                .with_padding(Margins::new(4.0, 2.0, 4.0, 4.0))
+                // A row's fill reaches XS past the filter field's edges;
+                // its arrow lines up with them.
+                .with_padding(Margins::new(
+                    space::PANEL_PAD - space::XS,
+                    0.0,
+                    space::PANEL_PAD - space::XS,
+                    space::XS,
+                ))
                 .collapsing_hidden(),
         );
         let drop_line = add(
@@ -377,7 +392,7 @@ impl Outline {
             menu,
             VBox::new()
                 .with_spacing(0.0)
-                .with_padding(Margins::all(4.0))
+                .with_padding(Margins::all(space::XS))
                 .with_anchors(Anchors::FULL_RECT),
         );
 
@@ -695,7 +710,14 @@ impl Outline {
             panel,
             HBox::new()
                 .with_spacing(0.0)
-                .with_padding(Margins::new(e.depth as f32 * INDENT, 0.0, 2.0, 0.0))
+                // XXS: the arrow's stroke sits inside its cell, so it
+                // lines up with the field's edge (as the inspector's).
+                .with_padding(Margins::new(
+                    space::XXS + e.depth as f32 * INDENT,
+                    0.0,
+                    space::XS,
+                    0.0,
+                ))
                 .with_anchors(Anchors::TOP_WIDE)
                 .with_min_size(Vec2::new(0.0, ROW_H)),
         );
@@ -966,7 +988,7 @@ impl Outline {
             String::new(),
             C::Outline(O::ToggleLock(e.node)),
         )));
-        let mut height = 8.0;
+        let mut height = 2.0 * space::XS;
         for item in items {
             match item {
                 Some((text, key, command)) => {
@@ -1091,7 +1113,7 @@ impl Outline {
                 let page = rect_of(tree, self.scene_page);
                 match (row.and_then(|r| rect_of(tree, r.panel)), page) {
                     (Some(r), Some(page)) => {
-                        let depth = self.entries[t].depth as f32 * INDENT + FOLD_W;
+                        let depth = space::XXS + self.entries[t].depth as f32 * INDENT + FOLD_W;
                         let y = if after { r.y + r.h } else { r.y } - 1.0;
                         Some(Rect::new(
                             r.x + depth - page.x,
@@ -1556,10 +1578,11 @@ fn class_icon_for(
 }
 
 /// Put `icon` on a row, with less room above and below so the row
-/// keeps its height with the 20-unit icon.
+/// keeps its height with the 20-unit icon, and XS after the fold
+/// arrow: the icon sits where the Project tab's does.
 fn set_row_icon(b: &mut Button, icon: Option<ButtonIcon>) {
     if icon.is_some() {
-        b.padding = Some(Vec2::new(style::theme().button_padding.x, ROW_ICON_PAD));
+        b.padding = Some(Vec2::new(space::XS, ROW_ICON_PAD));
     }
     b.set_icon(icon);
 }

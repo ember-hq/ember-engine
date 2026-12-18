@@ -413,7 +413,7 @@ impl Inspector {
             tree,
             strip,
             HBox::new()
-                .with_padding(Margins::new(4.0, 0.0, 4.0, 0.0))
+                .with_padding(space::xy(space::STRIP_PAD, 0.0))
                 .with_anchors(Anchors::FULL_RECT),
         );
         let props_tab = add(
@@ -1513,7 +1513,7 @@ impl Inspector {
             self.signal_nodes.push(l);
         }
         for (signal, connections) in &extras.signals {
-            let row = ctx.spawn_child(list, HBox::new().with_spacing(4.0));
+            let row = ctx.spawn_child(list, HBox::new().with_spacing(space::INLINE_GAP));
             self.signal_nodes.push(row);
             ctx.spawn_child(
                 row,
@@ -1530,7 +1530,7 @@ impl Inspector {
                     .push((b, Action::Connect(signal.clone())));
             }
             for (index, text) in connections {
-                let row = ctx.spawn_child(list, HBox::new().with_spacing(4.0));
+                let row = ctx.spawn_child(list, HBox::new().with_spacing(space::INLINE_GAP));
                 self.signal_nodes.push(row);
                 ctx.spawn_child(
                     row,
@@ -1552,7 +1552,7 @@ impl Inspector {
             let c = ctx.spawn_child(list, style::caption("Called by"));
             self.signal_nodes.push(c);
             for (index, text) in &extras.incoming {
-                let row = ctx.spawn_child(list, HBox::new().with_spacing(4.0));
+                let row = ctx.spawn_child(list, HBox::new().with_spacing(space::INLINE_GAP));
                 self.signal_nodes.push(row);
                 ctx.spawn_child(
                     row,

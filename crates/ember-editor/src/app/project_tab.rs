@@ -40,7 +40,7 @@
 //! delete may have to reopen.
 
 use super::outline::{paint_panel, rect_of, set_small_icon};
-use super::style::{self, ROW_H};
+use super::style::{self, CONTROL_H, ROW_H, space};
 use super::{EditorApp, EditorCommand, add, node_mut, place, set_label, set_visible};
 use crate::files::{FileEntry, FileKind, ProjectFiles, all_folders, join, parent_of};
 use crate::icons::{Icon, IconSheet};
@@ -55,35 +55,36 @@ use glam::Vec2;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// The filter and the four add buttons above the list.
-pub const BAR_H: f32 = 38.0;
-/// Indent per folder level.
-const INDENT: f32 = 14.0;
+/// The filter and the four add buttons above the list: as high as the
+/// Scene tab's filter strip, so the two tabs' fields sit alike.
+pub const BAR_H: f32 = super::outline::FILTER_H;
+/// Indent per folder level: the chevron's width, as the Scene tab's.
+const INDENT: f32 = space::LG;
 /// The chevron's column, and its icon.
-const FOLD_W: f32 = 16.0;
-const SMALL_ICON: f32 = 16.0;
+const FOLD_W: f32 = space::ICON;
+const SMALL_ICON: f32 = space::ICON;
 /// A row's file icon: the grid size, as the Scene tab's.
 const ROW_ICON: f32 = 20.0;
 /// The bar's icon buttons.
-const BAR_BUTTON: f32 = 28.0;
+const BAR_BUTTON: f32 = CONTROL_H;
 /// The row menu's width.
 const MENU_W: f32 = 212.0;
 /// The card's image preview, and its parts' heights.
 const PREVIEW: f32 = 56.0;
-const CARD_PAD_TOP: f32 = 10.0;
-const CARD_PAD_BOTTOM: f32 = 12.0;
-const CARD_GAP: f32 = 8.0;
+const CARD_PAD_TOP: f32 = space::PANEL_PAD;
+const CARD_PAD_BOTTOM: f32 = space::PANEL_PAD;
+const CARD_GAP: f32 = space::SECTION_GAP;
 const TITLE_H: f32 = 18.0;
 const META_H: f32 = 16.0;
-const LINE_GAP: f32 = 2.0;
-const PLAYER_H: f32 = 28.0;
+const LINE_GAP: f32 = space::XXS;
+const PLAYER_H: f32 = CONTROL_H;
 const VOLUME_H: f32 = 20.0;
 const KNOB: f32 = 12.0;
 /// A volume step: the slider snaps to it, as the old − / + buttons did.
 pub const VOLUME_STEP: f32 = 0.1;
 /// The room each side of a card button's words: two fit the narrowest
 /// dock beside the ⋯.
-pub const CARD_BUTTON_PAD: f32 = 12.0;
+pub const CARD_BUTTON_PAD: f32 = space::MD;
 /// Two presses on one row within this many seconds open it.
 pub const DOUBLE_CLICK: f64 = 0.4;
 
@@ -473,22 +474,27 @@ impl ProjectTab {
             tree,
             page,
             HBox::new()
-                .with_spacing(2.0)
-                .with_padding(Margins::new(8.0, 5.0, 6.0, 5.0)),
+                .with_spacing(space::XXS)
+                .with_padding(Margins::new(
+                    space::PANEL_PAD,
+                    space::PANEL_PAD,
+                    space::PANEL_PAD - space::XS,
+                    space::XS,
+                )),
         );
         let filter_field = add(
             tree,
             bar,
             TextInput::new()
                 .with_placeholder("Filter files")
-                .with_min_size(Vec2::new(60.0, ROW_H - 2.0))
+                .with_min_size(Vec2::new(60.0, CONTROL_H))
                 .with_tooltip("Show the files whose name holds this text. Escape clears it.")
                 .expanding(),
         );
         add(
             tree,
             bar,
-            Panel::transparent().with_min_size(Vec2::new(2.0, 0.0)),
+            Panel::transparent().with_min_size(Vec2::new(space::XS, 0.0)),
         );
         let new_scene = add(tree, bar, icon_button("New scene", "+S"));
         let new_script = add(tree, bar, icon_button("New script", "+L"));
@@ -502,9 +508,12 @@ impl ProjectTab {
         let list = add(
             tree,
             scroll,
-            VBox::new()
-                .with_spacing(0.0)
-                .with_padding(Margins::new(4.0, 2.0, 4.0, 8.0)),
+            VBox::new().with_spacing(0.0).with_padding(Margins::new(
+                space::PANEL_PAD - space::XS,
+                0.0,
+                space::PANEL_PAD - space::XS,
+                space::SM,
+            )),
         );
         let card = Self::build_card(tree, page);
         let menu = add(
@@ -520,7 +529,7 @@ impl ProjectTab {
             menu,
             VBox::new()
                 .with_spacing(0.0)
-                .with_padding(Margins::all(4.0))
+                .with_padding(Margins::all(space::XS))
                 .with_anchors(Anchors::FULL_RECT),
         );
         let expanded = root.as_deref().map(all_folders).unwrap_or_default();
@@ -589,13 +598,18 @@ impl ProjectTab {
             VBox::new()
                 .with_spacing(CARD_GAP)
                 .collapsing_hidden()
-                .with_padding(Margins::new(12.0, CARD_PAD_TOP, 12.0, CARD_PAD_BOTTOM))
+                .with_padding(Margins::new(
+                    space::PANEL_PAD,
+                    CARD_PAD_TOP,
+                    space::PANEL_PAD,
+                    CARD_PAD_BOTTOM,
+                ))
                 .with_anchors(Anchors::FULL_RECT),
         );
         let head = add(
             tree,
             column,
-            HBox::new().with_spacing(10.0).collapsing_hidden(),
+            HBox::new().with_spacing(space::MD).collapsing_hidden(),
         );
         let preview = add(
             tree,
@@ -632,7 +646,7 @@ impl ProjectTab {
             tree,
             column,
             HBox::new()
-                .with_spacing(8.0)
+                .with_spacing(space::SM)
                 .with_min_size(Vec2::new(0.0, PLAYER_H))
                 .hidden(),
         );
@@ -665,7 +679,7 @@ impl ProjectTab {
             tree,
             column,
             HBox::new()
-                .with_spacing(8.0)
+                .with_spacing(space::SM)
                 .with_min_size(Vec2::new(0.0, VOLUME_H))
                 .hidden(),
         );
@@ -700,7 +714,7 @@ impl ProjectTab {
             tree,
             column,
             HBox::new()
-                .with_spacing(6.0)
+                .with_spacing(space::INLINE_GAP)
                 .collapsing_hidden()
                 .with_min_size(Vec2::new(0.0, ROW_H)),
         );
@@ -999,6 +1013,12 @@ impl ProjectTab {
                 Panel::transparent().with_min_size(Vec2::new(FOLD_W, 0.0)),
             );
         }
+        // XS after the fold column: the icon sits where the Scene
+        // tab's does (its name button's padding).
+        ctx.spawn_child(
+            hbox,
+            Panel::transparent().with_min_size(Vec2::new(space::XS, 0.0)),
+        );
         if let Some(sheet) = self.icons {
             ctx.spawn_child(
                 hbox,
@@ -1010,7 +1030,7 @@ impl ProjectTab {
         }
         ctx.spawn_child(
             hbox,
-            Panel::transparent().with_min_size(Vec2::new(6.0, 0.0)),
+            Panel::transparent().with_min_size(Vec2::new(space::XS, 0.0)),
         );
     }
 
@@ -1030,7 +1050,12 @@ impl ProjectTab {
             panel,
             HBox::new()
                 .with_spacing(0.0)
-                .with_padding(Margins::new(depth as f32 * INDENT, 0.0, 8.0, 0.0))
+                .with_padding(Margins::new(
+                    space::XXS + depth as f32 * INDENT,
+                    0.0,
+                    space::SM,
+                    0.0,
+                ))
                 .with_anchors(Anchors::FULL_RECT),
         );
         (panel, hbox)
@@ -1078,7 +1103,7 @@ impl ProjectTab {
             ctx.spawn_child(col, Panel::transparent().expanding());
             ctx.spawn_child(
                 hbox,
-                Panel::transparent().with_min_size(Vec2::new(6.0, 0.0)),
+                Panel::transparent().with_min_size(Vec2::new(space::XS, 0.0)),
             );
             ctx.spawn_child(
                 hbox,
@@ -1143,7 +1168,7 @@ impl ProjectTab {
         if kind == NewKind::Import {
             ctx.spawn_child(
                 hbox,
-                Panel::transparent().with_min_size(Vec2::new(FOLD_W, 0.0)),
+                Panel::transparent().with_min_size(Vec2::new(FOLD_W + space::XS, 0.0)),
             );
             if let Some(sheet) = self.icons {
                 ctx.spawn_child(
@@ -1156,7 +1181,7 @@ impl ProjectTab {
             }
             ctx.spawn_child(
                 hbox,
-                Panel::transparent().with_min_size(Vec2::new(6.0, 0.0)),
+                Panel::transparent().with_min_size(Vec2::new(space::XS, 0.0)),
             );
         } else {
             self.row_lead(ctx, hbox, file_kind, false);
@@ -1319,8 +1344,8 @@ impl ProjectTab {
             let id = ctx.spawn_child(self.card.preview, widget);
             if let Some(i) = node_mut::<Image>(ctx.tree(), id) {
                 let base = i.base_mut();
-                base.offset = Vec2::splat(6.0);
-                base.min_size = Vec2::splat(PREVIEW - 12.0);
+                base.offset = Vec2::splat(space::SM);
+                base.min_size = Vec2::splat(PREVIEW - 2.0 * space::SM);
             }
             self.image = Some(id);
         }
@@ -1760,7 +1785,7 @@ impl ProjectTab {
             return;
         };
         let p = style::palette();
-        let mut height = 8.0;
+        let mut height = 2.0 * space::XS;
         for item in self.menu_for_entry(&e) {
             match item {
                 Some((text, key, action)) => {
@@ -1782,8 +1807,8 @@ impl ProjectTab {
                     let col = ctx.spawn_child(
                         self.menu_list,
                         VBox::new()
-                            .with_padding(Margins::new(6.0, 4.0, 6.0, 4.0))
-                            .with_min_size(Vec2::new(0.0, 9.0)),
+                            .with_padding(space::xy(space::SM, space::XS))
+                            .with_min_size(Vec2::new(0.0, 2.0 * space::XS + 1.0)),
                     );
                     ctx.spawn_child(
                         col,
@@ -1793,7 +1818,7 @@ impl ProjectTab {
                             .with_min_size(Vec2::new(0.0, 1.0)),
                     );
                     self.menu_items.push((col, None));
-                    height += 9.0;
+                    height += 2.0 * space::XS + 1.0;
                 }
             }
         }

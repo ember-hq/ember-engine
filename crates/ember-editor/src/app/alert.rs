@@ -17,8 +17,8 @@
 //! Project Settings' use it; the start screen builds its own); the
 //! [`UnsavedAlert`] node turns its buttons into editor commands.
 
-use super::dialog::{self, size, title_label, wrap};
-use super::style;
+use super::dialog::{self, FIELD_H, title_label, wrap};
+use super::style::{self, space};
 use super::{
     CommandRequested, EditorCommand, add, is_shown, node_mut, place, set_label, set_visible,
 };
@@ -68,27 +68,20 @@ pub struct Alert {
 }
 
 fn hint(tree: &mut NodeTree, row: NodeId, key: &str, what: &str) -> NodeId {
-    let p = style::palette();
-    let pair = add(tree, row, HBox::new().with_spacing(5.0));
+    let pair = add(tree, row, HBox::new().with_spacing(space::XS));
     let col = add(tree, pair, VBox::new());
     style::spacer(tree, col);
     add(
         tree,
         col,
         Keycap::new(key)
-            .with_size(size::SMALL - 0.5)
+            .with_size(style::theme().font_size_small)
             .with_min_size(Vec2::new(0.0, 18.0)),
     );
     style::spacer(tree, col);
     let col = add(tree, pair, VBox::new());
     style::spacer(tree, col);
-    add(
-        tree,
-        col,
-        Label::new(what)
-            .with_size(size::SMALL)
-            .with_color(p.text_muted),
-    );
+    add(tree, col, Label::new(what).with_role(TextRole::Caption));
     style::spacer(tree, col);
     pair
 }
@@ -103,10 +96,10 @@ impl Alert {
             tree,
             card,
             VBox::new()
-                .with_spacing(16.0)
+                .with_spacing(space::LG)
                 .with_anchors(Anchors::FULL_RECT),
         );
-        let top = add(tree, column, HBox::new().with_spacing(14.0));
+        let top = add(tree, column, HBox::new().with_spacing(space::MD));
         let tile_col = add(tree, top, VBox::new());
         let tile = add(
             tree,
@@ -130,31 +123,23 @@ impl Alert {
             tree,
             top,
             VBox::new()
-                .with_spacing(4.0)
+                .with_spacing(space::STACK_GAP)
                 .collapsing_hidden()
                 .expanding(),
         );
-        let title = add(tree, words, title_label("", 16.0));
+        let title = add(tree, words, title_label(""));
         add(
             tree,
             words,
-            Panel::transparent().with_min_size(Vec2::new(0.0, 2.0)),
+            Panel::transparent().with_min_size(Vec2::new(0.0, space::XXS)),
         );
         let lines = (0..LINES)
-            .map(|_| {
-                add(
-                    tree,
-                    words,
-                    Label::new("")
-                        .with_size(size::BODY)
-                        .with_color(p.text_secondary),
-                )
-            })
+            .map(|_| add(tree, words, Label::new("").with_role(TextRole::Secondary)))
             .collect();
         let row = add(
             tree,
             column,
-            HBox::new().with_spacing(8.0).collapsing_hidden(),
+            HBox::new().with_spacing(space::SM).collapsing_hidden(),
         );
         let danger = add(
             tree,
@@ -163,8 +148,8 @@ impl Alert {
                 .with_style(ButtonStyle::Accent)
                 .with_tint(p.danger_bg)
                 .with_text_color(p.error)
-                .with_padding(Vec2::new(14.0, 6.0))
-                .with_min_size(Vec2::new(0.0, 32.0)),
+                .with_padding(Vec2::new(space::LG, space::XS))
+                .with_min_size(Vec2::new(0.0, FIELD_H)),
         );
         style::spacer(tree, row);
         let cancel = add(tree, row, dialog::ghost("Cancel"));
@@ -172,7 +157,7 @@ impl Alert {
         let hints = add(
             tree,
             column,
-            HBox::new().with_spacing(14.0).collapsing_hidden(),
+            HBox::new().with_spacing(space::MD).collapsing_hidden(),
         );
         // The editor's font has no ↵ or ⌫: the keys' names.
         hint(tree, hints, "Return", "Save");
@@ -199,8 +184,10 @@ impl Alert {
 
     /// Centre the card in a window of `window`'s size.
     pub fn place(&self, tree: &mut NodeTree, window: Vec2) {
-        let x = ((window.x - WIDTH) / 2.0).max(8.0).round();
-        let y = (window.y * 0.26).min((window.y - 220.0).max(8.0)).round();
+        let x = ((window.x - WIDTH) / 2.0).max(space::SM).round();
+        let y = (window.y * 0.26)
+            .min((window.y - 220.0).max(space::SM))
+            .round();
         place::<Panel>(tree, self.card, Vec2::new(x, y), Vec2::new(WIDTH, 0.0));
     }
 

@@ -15,22 +15,25 @@
 //! the dialog gives it, so the row asks for the height its lines take.
 
 use super::atlas::editor_control;
-use super::dialog::size;
-use super::style;
+use super::style::space;
 use ember_core::math::Rect;
 use ember_ui::prelude::*;
 use glam::Vec2;
 use std::sync::Mutex;
 
 /// Room inside the row, left and right, and above and below.
-pub const PAD_X: f32 = 20.0;
-pub const PAD_Y: f32 = 14.0;
+pub const PAD_X: f32 = space::LG;
+pub const PAD_Y: f32 = space::MD;
 /// Between the words and the control.
-pub const GAP: f32 = 32.0;
+pub const GAP: f32 = space::XXL;
 /// Between the title and the description.
-const DESC_GAP: f32 = 3.0;
-/// The description's line height.
+pub const DESC_GAP: f32 = space::STACK_GAP;
+/// The description's line height (a type metric, off the spacing
+/// scale: 13 px text needs more than 16).
 pub const LINE_H: f32 = 18.0;
+/// The title's and the description's steps of the theme's type scale.
+pub const TITLE_ROLE: TextRole = TextRole::Heading;
+pub const DESCRIPTION_ROLE: TextRole = TextRole::Secondary;
 /// The least room the words keep: a wide control gives up width first.
 const MIN_TEXT_W: f32 = 160.0;
 
@@ -156,7 +159,7 @@ impl SettingRow {
         let inner = rect.h - 2.0 * PAD_Y;
         // Beside a tall control (a grid of cards) the words stay at the
         // top; beside a field or a switch, in the middle.
-        if self.top || control_h > text_h + 16.0 {
+        if self.top || control_h > text_h + space::LG {
             rect.y + PAD_Y
         } else {
             rect.y + PAD_Y + ((inner - text_h) * 0.5).max(0.0)
@@ -188,12 +191,13 @@ impl Control for SettingRow {
     /// Measures the words (kept for [`measure_children`](Self::measure_children),
     /// which knows the control's width).
     fn measure(&self, available: Vec2, m: &Measure) -> Vec2 {
-        let strong = m.theme().font(FontRole::Strong);
-        let body = m.theme().font(FontRole::Body);
-        let title_h = m.text_in(&self.title, size::ROW, strong).y;
-        let space = m.text_in("a a", size::HINT, body).x - m.text_in("aa", size::HINT, body).x;
+        let (title_size, title_font, _) = m.theme().text_style(TITLE_ROLE);
+        let (size, font, _) = m.theme().text_style(DESCRIPTION_ROLE);
+        let (strong, body) = (m.theme().font(title_font), m.theme().font(font));
+        let title_h = m.text_in(&self.title, title_size, strong).y;
+        let space = m.text_in("a a", size, body).x - m.text_in("aa", size, body).x;
         let widths = word_spans(&self.description)
-            .map(|(_, w)| m.text_in(w, size::HINT, body).x)
+            .map(|(_, w)| m.text_in(w, size, body).x)
             .collect();
         if let Ok(mut words) = self.words.lock() {
             *words = Words {
@@ -252,10 +256,10 @@ impl Control for SettingRow {
     }
 
     fn draw_control(&self, ui: &mut UiDrawContext) {
-        let p = style::palette();
         let rect = self.rect();
-        let strong = ui.theme().font(FontRole::Strong);
-        let body = ui.theme().font(FontRole::Body);
+        let (title_size, title_font, title_color) = ui.theme().text_style(TITLE_ROLE);
+        let (size, font, color) = ui.theme().text_style(DESCRIPTION_ROLE);
+        let (strong, body) = (ui.theme().font(title_font), ui.theme().font(font));
         let control_w = if self.control.w > 0.0 {
             rect.x + rect.w - PAD_X - self.control.x
         } else {
@@ -263,13 +267,13 @@ impl Control for SettingRow {
         };
         let max = Self::text_width(rect.w, control_w);
         let r = ui.render();
-        let space = r.measure_line(body, "a a", size::HINT).width
-            - r.measure_line(body, "aa", size::HINT).width;
+        let space =
+            r.measure_line(body, "a a", size).width - r.measure_line(body, "aa", size).width;
         let lines = Self::lines(&self.description, max, space, |w| {
-            r.measure_line(body, w, size::HINT).width
+            r.measure_line(body, w, size).width
         });
-        let title = r.measure_line(strong, &self.title, size::ROW);
-        let line = r.measure_line(body, "Mg", size::HINT);
+        let title = r.measure_line(strong, &self.title, title_size);
+        let line = r.measure_line(body, "Mg", size);
         let text_h = Self::text_height(title.height, lines.len());
         let x = rect.x + PAD_X;
         let mut y = self.text_top(rect, text_h, self.control.h);
@@ -277,19 +281,13 @@ impl Control for SettingRow {
             strong,
             &self.title,
             Vec2::new(x, y + title.offset_y),
-            size::ROW,
-            p.text_strong,
+            title_size,
+            title_color,
         );
         y += title.height + DESC_GAP;
         let lead = ((LINE_H - line.height) * 0.5).max(0.0);
         for l in lines {
-            ui.draw_text_in(
-                body,
-                l,
-                Vec2::new(x, y + lead + line.offset_y),
-                size::HINT,
-                p.text_muted,
-            );
+            ui.draw_text_in(body, l, Vec2::new(x, y + lead + line.offset_y), size, color);
             y += LINE_H;
         }
     }
@@ -330,14 +328,14 @@ mod tests {
         assert_eq!(row.control_width(800.0, 44.0), 44.0, "its own width");
         row.control_w = Some(320.0);
         assert_eq!(row.control_width(800.0, 120.0), 320.0);
-        // 500 wide: 500 - 40 - 32 - 160 leaves 268 for the field.
-        assert_eq!(row.control_width(500.0, 120.0), 268.0);
+        // 500 wide: 500 - 32 - 32 - 160 leaves 276 for the field.
+        assert_eq!(row.control_width(500.0, 120.0), 276.0);
         // Never below what it needs.
         assert_eq!(row.control_width(300.0, 120.0), 120.0);
         assert_eq!(
             SettingRow::text_width(800.0, 320.0),
-            800.0 - 40.0 - 32.0 - 320.0
+            800.0 - 32.0 - 32.0 - 320.0
         );
-        assert_eq!(SettingRow::text_width(800.0, 0.0), 760.0);
+        assert_eq!(SettingRow::text_width(800.0, 0.0), 768.0);
     }
 }

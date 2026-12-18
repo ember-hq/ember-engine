@@ -17,7 +17,7 @@ use std::sync::Mutex;
 
 use super::atlas::editor_control;
 use super::docks::{BottomTab, DockPlace};
-use super::style::{self, ROW_H};
+use super::style::{self, ROW_H, space};
 use super::{
     CommandRequested, EditorCommand, EditorLayout, TAB_H, add, is_shown, node_mut, pin_panel,
     set_label, set_visible,
@@ -34,8 +34,8 @@ use glam::Vec2;
 
 /// The terminal's text size.
 pub const SHELL_FONT_SIZE: f32 = 13.0;
-/// Space around the grid.
-const PAD: f32 = 6.0;
+/// Space around the grid, inside its frame.
+const PAD: f32 = space::SM;
 
 /// The panel's area: the bottom dock.
 pub fn shell_rect(layout: &EditorLayout) -> Rect {
@@ -72,7 +72,7 @@ impl ShellPanel {
         let frame = dock_frame(tree, ui_root, BottomTab::Shell);
         let row = frame.tabs_row;
         style::separator(tree, row, true);
-        let tab_row = add(tree, row, HBox::new().with_spacing(2.0));
+        let tab_row = add(tree, row, HBox::new().with_spacing(space::XXS));
         let add_tab = head_button(tree, row, "+", "Start another shell");
         let note = frame.note;
         let hide = frame.hide;
@@ -231,12 +231,24 @@ pub struct DockFrame {
     pub tabs: StripTabs,
 }
 
-/// Room around the strip's row: its ends, above and below.
-const HEAD_PAD: Margins = Margins {
-    left: 6.0,
-    top: 3.0,
-    right: 4.0,
-    bottom: 3.0,
+/// Room around the strip's row: its ends as the docks' tab strips'
+/// ([`space::STRIP_PAD`], so the chips line up with the scene view's
+/// tabs above), above and below.
+pub const HEAD_PAD: Margins = Margins {
+    left: space::STRIP_PAD,
+    top: space::XXS,
+    right: space::STRIP_PAD,
+    bottom: space::XXS,
+};
+
+/// Room around a bottom dock panel's column: [`space::PANEL_PAD`] at
+/// the sides, as the side docks' content, and a smaller gap under the
+/// strip and over the dock's foot.
+pub const BODY_PAD: Margins = Margins {
+    left: space::PANEL_PAD,
+    top: TAB_H + space::SM,
+    right: space::PANEL_PAD,
+    bottom: space::SM,
 };
 
 /// The frame of a bottom dock panel under `ui_root`, `shown` the chip
@@ -264,7 +276,7 @@ pub fn dock_frame(tree: &mut NodeTree, ui_root: NodeId, shown: BottomTab) -> Doc
         tree,
         strip,
         DockHead::new()
-            .with_spacing(4.0)
+            .with_spacing(space::INLINE_GAP)
             .with_padding(HEAD_PAD)
             .with_anchors(Anchors::FULL_RECT),
     );
@@ -274,7 +286,7 @@ pub fn dock_frame(tree: &mut NodeTree, ui_root: NodeId, shown: BottomTab) -> Doc
         tree,
         tabs_box,
         HBox::new()
-            .with_spacing(2.0)
+            .with_spacing(space::XXS)
             .with_anchors(Anchors::new(0.0, 0.0, 0.0, 1.0)),
     );
     let tabs = bottom_tabs(tree, tabs_row, shown);
@@ -291,7 +303,7 @@ pub fn dock_frame(tree: &mut NodeTree, ui_root: NodeId, shown: BottomTab) -> Doc
     let actions = add(
         tree,
         head,
-        HBox::new().with_spacing(2.0).collapsing_hidden(),
+        HBox::new().with_spacing(space::XXS).collapsing_hidden(),
     );
     style::separator(tree, head, true);
     let hide = head_button(tree, head, "×", "Hide the bottom dock (Cmd+J)");
@@ -299,7 +311,7 @@ pub fn dock_frame(tree: &mut NodeTree, ui_root: NodeId, shown: BottomTab) -> Doc
         tree,
         panel,
         Panel::transparent()
-            .with_padding(Margins::new(8.0, TAB_H + 6.0, 8.0, 6.0))
+            .with_padding(BODY_PAD)
             .with_anchors(Anchors::FULL_RECT)
             .clipping(),
     );
@@ -307,7 +319,7 @@ pub fn dock_frame(tree: &mut NodeTree, ui_root: NodeId, shown: BottomTab) -> Doc
         tree,
         body,
         VBox::new()
-            .with_spacing(2.0)
+            .with_spacing(space::ROW_GAP)
             .with_anchors(Anchors::FULL_RECT),
     );
     set_visible(tree, panel, false);
@@ -330,7 +342,7 @@ pub fn bottom_tabs(tree: &mut NodeTree, row: NodeId, shown: BottomTab) -> StripT
         Button::new(t.title())
             .with_style(ButtonStyle::Tab)
             .with_selected(t == shown)
-            .with_padding(Vec2::new(12.0, 0.0))
+            .with_padding(Vec2::new(space::MD, 0.0))
     };
     StripTabs {
         output: add(tree, row, tab(BottomTab::Output)),
@@ -350,8 +362,8 @@ pub fn head_button(tree: &mut NodeTree, head: NodeId, text: &str, tip: &str) -> 
         Button::new(text)
             .flat()
             .with_align(Alignment::Center)
-            .with_padding(Vec2::new(4.0, 2.0))
-            .with_min_size(Vec2::new(26.0, 0.0))
+            .with_padding(Vec2::new(space::XS, space::XXS))
+            .with_min_size(Vec2::new(space::XL, 0.0))
             .with_tooltip(tip),
     )
 }

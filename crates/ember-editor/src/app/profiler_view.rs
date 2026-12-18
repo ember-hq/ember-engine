@@ -31,7 +31,7 @@
 
 use super::atlas::editor_control;
 use super::shell_view::{StripTabs, bottom_rect, dock_frame, head_button, head_icons};
-use super::style::{self, ROW_H};
+use super::style::{self, ROW_H, space};
 use super::{
     BottomTab, CommandRequested, EditorCommand, EditorLayout, add, node_mut, pin_panel, set_button,
     set_label, set_visible,
@@ -56,7 +56,7 @@ const NAME_W: f32 = 64.0;
 const MS_W: f32 = 56.0;
 const CALLS_W: f32 = 44.0;
 /// A table row's height.
-const LINE_H: f32 = ROW_H - 8.0;
+const LINE_H: f32 = ROW_H - space::SM;
 /// Scripts listed.
 pub const SCRIPT_ROWS: usize = 5;
 /// Frames between two refreshes of the numbers.
@@ -463,14 +463,14 @@ fn stat_chip(tree: &mut NodeTree, row: NodeId, caption: &str, tip: &str) -> Node
             .with_background(p.chrome)
             .with_border(1.0, Some(p.line))
             .with_corner_radius(6.0)
-            .with_padding(Margins::new(9.0, 0.0, 9.0, 0.0))
+            .with_padding(space::xy(space::SM, 0.0))
             .with_tooltip(tip),
     );
     let line = add(
         tree,
         chip,
         HBox::new()
-            .with_spacing(5.0)
+            .with_spacing(space::XS)
             .with_anchors(Anchors::FULL_RECT),
     );
     let value = add(
@@ -543,7 +543,7 @@ impl ProfilerPanel {
             tree,
             room,
             VBox::new()
-                .with_spacing(4.0)
+                .with_spacing(space::STACK_GAP)
                 .with_anchors(Anchors::FULL_RECT),
         );
         style::spacer(tree, empty);
@@ -582,8 +582,8 @@ impl ProfilerPanel {
             tree,
             page,
             VBox::new()
-                .with_spacing(8.0)
-                .with_padding(Margins::new(0.0, 2.0, 0.0, 4.0))
+                .with_spacing(space::SECTION_GAP)
+                .with_padding(Margins::new(0.0, 0.0, 0.0, space::XS))
                 .with_min_size(Vec2::new(PAGE_MIN_W, 0.0)),
         );
         // The head: the stat chips, and what is shown at the right.
@@ -591,8 +591,8 @@ impl ProfilerPanel {
             tree,
             sheet,
             HBox::new()
-                .with_spacing(6.0)
-                .with_min_size(Vec2::new(0.0, 24.0)),
+                .with_spacing(space::SM)
+                .with_min_size(Vec2::new(0.0, space::XL)),
         );
         let chips = CHIPS
             .iter()
@@ -615,11 +615,11 @@ impl ProfilerPanel {
             sheet,
             FrameGraph::new().with_min_size(Vec2::new(0.0, GRAPH_H)),
         );
-        let body = add(tree, sheet, HBox::new().with_spacing(24.0));
+        let body = add(tree, sheet, HBox::new().with_spacing(space::XL));
         // The frame's parts: dot, name, time, share.
         let parts_box = add(tree, body, VBox::new().with_spacing(0.0).expanding());
-        let row = add(tree, parts_box, HBox::new().with_spacing(8.0));
-        add(tree, row, heading("", 8.0, Alignment::Left));
+        let row = add(tree, parts_box, HBox::new().with_spacing(space::SM));
+        add(tree, row, heading("", space::SM, Alignment::Left));
         add(tree, row, heading("Part", NAME_W, Alignment::Left));
         add(tree, row, heading("ms", MS_W, Alignment::Right));
         add(
@@ -630,12 +630,12 @@ impl ProfilerPanel {
         let small = theme.font_size_small + 1.0;
         let (mut values, mut bars) = (Vec::new(), Vec::new());
         for (i, (part, colour)) in PARTS.into_iter().zip(part_colours()).enumerate() {
-            let row = add(tree, parts_box, HBox::new().with_spacing(8.0));
+            let row = add(tree, parts_box, HBox::new().with_spacing(space::SM));
             centred(
                 tree,
                 row,
-                8.0,
-                Vec2::splat(8.0),
+                space::SM,
+                Vec2::splat(space::SM),
                 Panel::new()
                     .with_background(colour)
                     .with_border(0.0, None)
@@ -660,7 +660,7 @@ impl ProfilerPanel {
         }
         // The slowest scripts: path, time, calls.
         let scripts_box = add(tree, body, VBox::new().with_spacing(0.0).expanding());
-        let row = add(tree, scripts_box, HBox::new().with_spacing(8.0));
+        let row = add(tree, scripts_box, HBox::new().with_spacing(space::SM));
         add(
             tree,
             row,
@@ -670,7 +670,7 @@ impl ProfilerPanel {
         add(tree, row, heading("Calls", CALLS_W, Alignment::Right));
         let (mut scripts, mut script_ms, mut script_calls) = (Vec::new(), Vec::new(), Vec::new());
         for _ in 0..SCRIPT_ROWS {
-            let row = add(tree, scripts_box, HBox::new().with_spacing(8.0));
+            let row = add(tree, scripts_box, HBox::new().with_spacing(space::SM));
             scripts.push(add(
                 tree,
                 row,

@@ -23,7 +23,7 @@
 //! - **Saved per user** ([`DockLayout`]), in the editor's own
 //!   `settings.json` (`crate::prefs`), never in the game.
 
-use super::style;
+use super::style::{self, space};
 use super::{CommandRequested, EditorCommand, EditorLayout, add, node_mut, pin_panel, set_visible};
 use crate::icons::{Icon, IconSheet};
 use ember_core::math::Rect;
@@ -371,8 +371,8 @@ fn rail_button(title: &str) -> Button {
     Button::new(title)
         .flat()
         .with_align(Alignment::Center)
-        .with_padding(Vec2::new(4.0, 4.0))
-        .with_min_size(Vec2::new(RAIL_W - 8.0, RAIL_W - 12.0))
+        .with_padding(Vec2::splat(space::XS))
+        .with_min_size(Vec2::new(RAIL_W - 2.0 * space::XS, RAIL_W - space::MD))
 }
 
 impl Docks {
@@ -395,8 +395,8 @@ impl Docks {
             tree,
             left_rail,
             VBox::new()
-                .with_spacing(2.0)
-                .with_padding(Margins::new(4.0, 6.0, 4.0, 6.0))
+                .with_spacing(space::XXS)
+                .with_padding(space::xy(space::XS, space::SM))
                 .with_anchors(Anchors::FULL_RECT),
         );
         for t in LeftTab::ALL {
@@ -408,8 +408,8 @@ impl Docks {
             tree,
             right_rail,
             VBox::new()
-                .with_spacing(2.0)
-                .with_padding(Margins::new(4.0, 6.0, 4.0, 6.0))
+                .with_spacing(space::XXS)
+                .with_padding(space::xy(space::XS, space::SM))
                 .with_anchors(Anchors::FULL_RECT),
         );
         for t in RightTab::ALL {
@@ -427,16 +427,16 @@ impl Docks {
             tree,
             bottom_strip,
             HBox::new()
-                .with_spacing(2.0)
-                .with_padding(Margins::new(6.0, 2.0, 6.0, 2.0))
+                .with_spacing(space::XXS)
+                .with_padding(space::xy(space::XS, space::XXS))
                 .with_anchors(Anchors::FULL_RECT),
         );
         for t in BottomTab::ALL {
             let b = Button::new(t.title())
                 .flat()
                 .with_size(style::theme().font_size_small + 1.0)
-                .with_padding(Vec2::new(8.0, 2.0))
-                .with_min_size(Vec2::new(0.0, STRIP_H - 6.0))
+                .with_padding(Vec2::new(space::SM, space::XXS))
+                .with_min_size(Vec2::new(0.0, STRIP_H - 2.0 * space::XXS))
                 .with_tooltip(format!("Open {}", t.title()));
             buttons.push((add(tree, row, b), DockPlace::Bottom(t)));
         }
