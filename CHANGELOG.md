@@ -360,7 +360,7 @@ the design notes' v0.4 decisions page; each entry names its own.
   have theirs before the word, and Save turns orange while the scene has
   unsaved changes. Each row of the scene tree, and each class in Add
   Node, shows its class's icon in the colour of its kind (orange: draws,
-  green: collides, violet: moves, grey: the rest). One set of 93 thin
+  green: collides, violet: moves, grey: the rest). One set of 110 thin
   line icons on a 20 px grid, original and under the engine's license:
   SVG sources in `crates/ember-editor/assets/icons/`, drawn into a 1× and
   a 2× sheet by `make icons`, so the editor needs no SVG library; a
@@ -466,6 +466,30 @@ the design notes' v0.4 decisions page; each entry names its own.
   (Cmd+Backspace). Esc no longer quits without saving.
 - **The start screen's New Game and folder browser** use the same
   dialog look (v0.4 D7.7).
+- **A new Project tab** (v0.4 D7). The left dock's files read like a
+  file explorer: folders fold with chevrons, each file has an icon in its
+  kind's colour (the theme's new `file_*` colours, Ember Dark and Light),
+  its name with the extension dimmed, and, where it helps, an image's
+  size or a sound's length at the end. The open scene is bold with
+  "● open". A filter field keeps the files whose name holds the text and
+  their folders, the match lit (Escape clears it). Four icons beside it
+  make a scene, a script or a folder, or import a file or folder, in the
+  selected folder (or the selected file's): the name, or the path to
+  import, is typed in place in a new row, Enter makes it, Escape cancels.
+  A right click opens a row's menu with only what that kind can do and
+  its keys: Open, Place in scene, Play this scene, Play, an image's
+  filter, a sound's loop, Convert to OGG, Project Settings, Rename… (in
+  place), Duplicate, Copy path, Reveal in Finder (Explorer, Show in
+  folder) and Move to Trash, which asks first; a folder's menu makes
+  things in it. Once the list was clicked, ↑ ↓ select, ← → fold, Enter
+  opens, F2 renames, Cmd+D (Ctrl+D) duplicates and Backspace moves to the
+  Trash. A double click opens a scene or a script. The selection shows in
+  a card under the list: an image's preview with its size, filter and
+  path; a sound's player (play and stop, loop, a volume slider in 10 %
+  steps); a scene's node count; the main action or two and ⋯ for the
+  menu. The 16 buttons and the prompt under the list are gone; an image
+  or a sound can now be placed with a click in the scene view, like a
+  scene.
 
 #### Export and the web
 

@@ -133,32 +133,46 @@ fn click_button(e: &mut Editor, id: NodeId) {
     idle(e);
 }
 
-/// Select `scene` in the Project tab, then click its Open (or Place).
+/// Select `scene` in the Project tab, then click its card's Open (or
+/// Place in scene).
 fn pick(e: &mut Editor, scene: &str, place: bool) {
     let open = toolbar(e).open;
     click_button(e, open);
     assert_eq!(outline(e).tab, DockTab::Project);
     let row = row(e, scene);
-    click_button(e, row);
+    let r = e.tree.get_as::<Panel>(row).unwrap().rect();
+    click_at(e, Vec2::new(r.x + r.w / 2.0, r.y + r.h / 2.0));
+    idle(e);
     let p = outline(e).project;
     assert_eq!(p.selected.as_deref(), Some(scene));
-    click_button(e, if place { p.place } else { p.open });
+    // The open scene's card leads with Play this scene; another's with
+    // Open, then Place in scene.
+    let (primary, secondary) = (p.card.primary, p.card.secondary);
+    let text = |e: &Editor, id| e.tree.get_as::<Button>(id).unwrap().text.clone();
+    let button = if place {
+        [primary, secondary]
+            .into_iter()
+            .find(|&b| text(e, b) == "Place in scene")
+            .unwrap()
+    } else {
+        assert_eq!(text(e, primary), "Open");
+        primary
+    };
+    click_button(e, button);
 }
 
 /// The Project tab's row for `rel`.
 fn row(e: &Editor, rel: &str) -> NodeId {
-    let p = outline(e).project;
-    p.rows.iter().find(|(_, f)| f.rel == rel).unwrap().0
+    outline(e).project.row(rel).unwrap()
 }
 
 /// The Project tab's scene rows, in order.
 fn scene_rows(e: &Editor) -> Vec<String> {
     outline(e)
         .project
-        .rows
-        .iter()
-        .filter(|(_, f)| f.rel.ends_with(".escene"))
-        .map(|(_, f)| f.rel.clone())
+        .rels()
+        .into_iter()
+        .filter(|rel| rel.ends_with(".escene"))
         .collect()
 }
 
@@ -215,8 +229,10 @@ fn the_picker_lists_the_scenes() {
     // The dock's Project tab lists the folder, the open scene marked.
     let o = outline(&e);
     assert_eq!(scene_rows(&e), expected);
-    let marked =
-        |e: &Editor, rel: &str| e.tree.get_as::<Button>(row(e, rel)).unwrap().hint == "● open";
+    let marked = |e: &Editor, rel: &str| {
+        let p = outline(e).project;
+        p.row_texts(&e.tree, rel).iter().any(|t| t == "open")
+    };
     assert!(marked(&e, expected[0]) && !marked(&e, expected[1]));
     // Ctrl+O and the toolbar's Open show it.
     assert_eq!(o.tab, DockTab::Scene);

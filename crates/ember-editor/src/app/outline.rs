@@ -24,10 +24,11 @@
 //!   Hide or Show, Lock or Unlock.
 //! - **Add Node**: the classes the game registers; a click adds one
 //!   under the selection (or the root), then the Scene tab comes back.
-//! - **Project** (E2, ADR-072; it replaces v0.2's Scenes picker): the
-//!   game's folder as a tree, with the selected file's details and
-//!   actions ([`ProjectTab`]). A scene opens (a second click, or Open),
-//!   or is placed as an instance (Place, or dragged onto the preview,
+//! - **Project** (E2, ADR-072; it replaces v0.2's Scenes picker; a file
+//!   explorer since v0.4 D7): the game's folder as a tree with a filter,
+//!   the selection in a card, and each file's actions in its menu
+//!   ([`ProjectTab`]). A scene opens (a double click, or Open), or is
+//!   placed as an instance (Place in scene, or dragged onto the preview,
 //!   ADR-060). Nodes inside an instance show greyed in the Scene tab.
 //!
 //! While playing, the first tab is **Game** on a green strip, as the
@@ -361,7 +362,7 @@ impl Outline {
             }
         }
 
-        let project = ProjectTab::build(tree, panel, files_root);
+        let project = ProjectTab::build(tree, panel, ui_root, files_root);
 
         // The row menu: over everything, raised when it opens.
         let menu = add(
@@ -444,6 +445,7 @@ impl Outline {
                 ..ButtonIcon::new(sheet.image(Icon::Search))
             }));
         }
+        self.project.set_icons(tree, sheet);
     }
 
     /// Fit the dock and its pages to `layout`.
@@ -495,9 +497,7 @@ impl Outline {
         current: Option<&str>,
         placing: Option<&str>,
     ) {
-        self.project.current = current.map(str::to_string);
-        self.project.placing = placing.map(str::to_string);
-        self.project.mark(tree);
+        self.project.mark(tree, current, placing);
     }
 
     /// Read the scene's nodes from `doc` and show them. Ignored while
@@ -790,21 +790,27 @@ impl Outline {
     }
 
     /// The filter field has the keys, the row menu is open or a row is
-    /// being dragged in the dock `id`: Escape is the Scene tab's, not a
-    /// quit.
+    /// being dragged in the dock `id`, or the Project tab's filter, name
+    /// field or menu takes it: Escape is the dock's, not a quit.
     pub fn takes_escape(tree: &mut NodeTree, id: NodeId) -> bool {
-        let Some((ui_root, field, dragging, menu)) = node_mut::<Outline>(tree, id).map(|o| {
-            (
-                o.ui_root,
-                o.filter_field,
-                o.drag.is_some_and(|d| d.active),
-                o.menu,
-            )
-        }) else {
+        let Some((ui_root, field, dragging, menu, project)) =
+            node_mut::<Outline>(tree, id).map(|o| {
+                (
+                    o.ui_root,
+                    o.filter_field,
+                    o.drag.is_some_and(|d| d.active),
+                    o.menu,
+                    o.project.clone(),
+                )
+            })
+        else {
             return false;
         };
         let focused = node_mut::<UiRoot>(tree, ui_root).and_then(|r| r.focused());
-        focused == Some(field) || dragging || tree.get(menu).is_some_and(|n| n.visible())
+        focused == Some(field)
+            || dragging
+            || tree.get(menu).is_some_and(|n| n.visible())
+            || project.takes_escape(tree)
     }
 
     /// The row menu of the dock `id` shows and covers `pos`.
@@ -818,9 +824,10 @@ impl Outline {
         tree.get(self.menu).is_some_and(|n| n.visible())
     }
 
-    /// The row menu shows and covers `pos`.
+    /// The row menu (or the Project tab's) shows and covers `pos`.
     pub fn menu_covers(&self, tree: &NodeTree, pos: Vec2) -> bool {
-        self.menu_open(tree) && rect_of(tree, self.menu).is_some_and(|r| r.contains(pos))
+        (self.menu_open(tree) && rect_of(tree, self.menu).is_some_and(|r| r.contains(pos)))
+            || self.project.menu_covers(tree, pos)
     }
 
     /// Open the row menu for `entry` at `at` (a window point).
@@ -1222,7 +1229,7 @@ pub fn entries(doc: &Document) -> Vec<TreeEntry> {
 
 /// A row's background: the selection, a hover, or a drop target's
 /// accent border.
-fn paint_panel(p: &mut Panel, selected: bool, hovered: bool, target: bool) {
+pub(super) fn paint_panel(p: &mut Panel, selected: bool, hovered: bool, target: bool) {
     let pal = style::palette();
     let bg = if selected {
         Some(pal.selection)
@@ -1276,7 +1283,13 @@ fn paint_lock(b: &mut Button, icons: Option<IconSheet>, locked: bool, hovered: b
 }
 
 /// Give `b` the small `icon` in `tint`, or `text` without a sheet.
-fn set_small_icon(b: &mut Button, icons: Option<IconSheet>, icon: Icon, tint: Color, text: &str) {
+pub(super) fn set_small_icon(
+    b: &mut Button,
+    icons: Option<IconSheet>,
+    icon: Icon,
+    tint: Color,
+    text: &str,
+) {
     match icons {
         Some(sheet) => {
             let want = ButtonIcon {
@@ -1308,7 +1321,7 @@ fn set_small_icon(b: &mut Button, icons: Option<IconSheet>, icon: Icon, tint: Co
 }
 
 /// The laid-out rect of control `id`.
-fn rect_of(tree: &NodeTree, id: NodeId) -> Option<Rect> {
+pub(super) fn rect_of(tree: &NodeTree, id: NodeId) -> Option<Rect> {
     let node = tree.get(id)?.as_any();
     node.downcast_ref::<Button>()
         .map(|b| b.rect())
@@ -1432,10 +1445,13 @@ impl ember_scene::Node for Outline {
             let Some(mut outline) = node_mut::<Outline>(ctx.tree(), me).cloned() else {
                 return;
             };
-            if ev.input != outline.filter_field {
+            if ev.input == outline.filter_field {
+                outline.set_filter(ctx, &ev.text);
+            } else if ev.input == outline.project.filter_field {
+                outline.project.set_filter(ctx, &ev.text);
+            } else {
                 return;
             }
-            outline.set_filter(ctx, &ev.text);
             store(ctx, me, outline);
         });
         ctx.connect::<TextSubmitted>(me, |ctx, ev| {
@@ -1443,7 +1459,7 @@ impl ember_scene::Node for Outline {
             let Some(mut outline) = node_mut::<Outline>(ctx.tree(), me).cloned() else {
                 return;
             };
-            let command = outline.project.submit(ctx.tree(), ev.input);
+            let command = outline.project.submit(ctx, ev.input);
             store(ctx, me, outline);
             if let Some(command) = command {
                 ctx.emit(CommandRequested {
@@ -1458,15 +1474,12 @@ impl ember_scene::Node for Outline {
                 return;
             };
             let ui_root = outline.ui_root;
-            match outline.project.click(ctx.tree(), ui_root, ev.button) {
-                Some(ClickResult::Rebuild) => {
-                    outline.project.rebuild(ctx);
-                    outline.project.mark(ctx.tree());
+            match outline.project.click(ctx, ev.button) {
+                Some(ClickResult::Handled) => {
                     store(ctx, me, outline);
                     return;
                 }
                 Some(ClickResult::Send(command)) => {
-                    outline.project.mark(ctx.tree());
                     store(ctx, me, outline);
                     ctx.emit(CommandRequested {
                         sender: me,
@@ -1537,6 +1550,13 @@ impl ember_scene::Node for Outline {
 
     fn process(&mut self, _dt: f32, ctx: &mut NodeContext) {
         self.frame(ctx);
+        let me = ctx.current_id();
+        for command in self.project.frame(ctx) {
+            ctx.emit(CommandRequested {
+                sender: me,
+                command,
+            });
+        }
     }
 }
 
