@@ -13,7 +13,7 @@
 use super::docks::DockSide;
 use super::gizmo::Mode;
 use super::start::StartMode;
-use super::style::{self, ROW_H};
+use super::style::{self, CONTROL_H, ROW_H, space};
 use super::zoom::{ViewCommand, shift_key};
 use super::{
     CommandRequested, EditorCommand, EditorLayout, MENU_H, TOP_H, Tool, add, is_shown, node_mut,
@@ -282,7 +282,7 @@ impl MenuBar {
                 .with_style(ButtonStyle::Accent)
                 .with_tint(style::palette().accent)
                 .with_align(Alignment::Center)
-                .with_min_size(Vec2::new(0.0, MENU_H - 6.0)),
+                .with_min_size(Vec2::new(0.0, MENU_H - space::XS)),
         );
         set_visible(tree, bridge, false);
         let chip = add(
@@ -292,7 +292,7 @@ impl MenuBar {
                 .with_background(style::palette().field)
                 .with_border(1.0, Some(style::palette().field_border))
                 .with_corner_radius(7.0)
-                .with_padding(Margins::new(10.0, 1.0, 10.0, 1.0)),
+                .with_padding(space::xy(space::MD, 0.0)),
         );
         let file = add(
             tree,
@@ -300,7 +300,7 @@ impl MenuBar {
             Label::new("")
                 .with_size(theme.font_size_small + 1.5)
                 .with_color(style::palette().text_secondary)
-                .with_min_size(Vec2::new(0.0, 28.0)),
+                .with_min_size(Vec2::new(0.0, CONTROL_H)),
         );
         Self {
             name: "MenuBar".into(),
@@ -321,7 +321,7 @@ impl MenuBar {
                 tree,
                 ui_root,
                 style::popup()
-                    .with_padding(Margins::all(4.0))
+                    .with_padding(Margins::all(space::XS))
                     .with_min_size(Vec2::new(DROPDOWN_W, 0.0))
                     .blocking()
                     .hidden(),
@@ -332,7 +332,7 @@ impl MenuBar {
                 tree,
                 menu.panel,
                 VBox::new()
-                    .with_spacing(1.0)
+                    .with_spacing(0.0)
                     .with_anchors(Anchors::FULL_RECT),
             );
             for entry in entries {
@@ -352,7 +352,7 @@ impl MenuBar {
                         let gap = add(
                             tree,
                             list,
-                            VBox::new().with_padding(Margins::new(6.0, 3.0, 6.0, 3.0)),
+                            VBox::new().with_padding(space::xy(space::SM, space::XS)),
                         );
                         style::separator(tree, gap, false);
                     }
@@ -396,7 +396,7 @@ impl MenuBar {
                 place::<Panel>(
                     tree,
                     menu.panel,
-                    Vec2::new(title.x, TOP_H - 3.0),
+                    Vec2::new(title.x, TOP_H - space::XS),
                     Vec2::new(DROPDOWN_W, 0.0),
                 );
             }

@@ -24,7 +24,7 @@
 //! (D7.3, a quieter Play). Run > Output shows or hides it.
 
 use super::shell_view::{StripTabs, bottom_rect, dock_frame, head_button, head_icons};
-use super::style::{self, ROW_H};
+use super::style::{self, ROW_H, space};
 use super::{
     BottomTab, CommandRequested, EditorCommand, EditorLayout, is_shown, pin_panel, set_label,
     set_visible,
@@ -93,14 +93,17 @@ impl OutputPanel {
                 .flat()
                 .with_size(style::theme().font_size_small + 1.0)
                 .with_text_color(style::palette().text_secondary)
-                .with_padding(Vec2::new(6.0, 0.0))
+                .with_padding(Vec2::new(space::XS, 0.0))
                 .with_tooltip(tip),
         );
         let clear_on_play = super::add(
             tree,
             actions,
             Switch::new(false)
-                .with_min_size(Vec2::new(ember_ui::widgets::SWITCH_SIZE.x + 2.0, 0.0))
+                .with_min_size(Vec2::new(
+                    ember_ui::widgets::SWITCH_SIZE.x + space::XXS,
+                    0.0,
+                ))
                 .with_tooltip(tip),
         );
         style::separator(tree, actions, true);
@@ -112,7 +115,7 @@ impl OutputPanel {
             tree,
             room,
             VBox::new()
-                .with_spacing(4.0)
+                .with_spacing(space::STACK_GAP)
                 .with_anchors(Anchors::FULL_RECT),
         );
         style::spacer(tree, empty);
@@ -255,7 +258,7 @@ impl OutputPanel {
                 OutputLine::Info(_) => ("", style::palette().text_secondary),
                 OutputLine::Print(_) | OutputLine::Divider(_) => ("", theme.text),
             };
-            let row = ctx.spawn_child(self.list, HBox::new().with_spacing(6.0));
+            let row = ctx.spawn_child(self.list, HBox::new().with_spacing(space::SM));
             ctx.spawn_child(
                 row,
                 Label::new(self.stamps[i].clone())
@@ -341,7 +344,7 @@ fn divider(ctx: &mut NodeContext, list: NodeId, text: &str) -> NodeId {
     let row = ctx.spawn_child(
         list,
         HBox::new()
-            .with_spacing(8.0)
+            .with_spacing(space::SM)
             .with_min_size(Vec2::new(0.0, ROW_H)),
     );
     let rule = |ctx: &mut NodeContext, w: f32, expand: bool| {
@@ -359,14 +362,14 @@ fn divider(ctx: &mut NodeContext, list: NodeId, text: &str) -> NodeId {
                 .with_min_size(Vec2::new(0.0, 1.0)),
         );
     };
-    rule(ctx, 14.0, false);
+    rule(ctx, space::LG, false);
     ctx.spawn_child(
         row,
         Label::new(format!("▶  {text}"))
             .with_size(theme.font_size_small)
             .with_color(p.text_muted),
     );
-    rule(ctx, 24.0, true);
+    rule(ctx, space::XL, true);
     row
 }
 

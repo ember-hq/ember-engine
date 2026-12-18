@@ -120,6 +120,10 @@ pub mod space {
     pub const DIALOG_PAD: f32 = XL;
     /// A small icon in a row or a header.
     pub const ICON: f32 = LG;
+    /// Between a tab strip's ends and its first and last chip: the
+    /// docks' tabs, the scene view's and the bottom dock's head share
+    /// it, so their chips line up.
+    pub const STRIP_PAD: f32 = XS;
 
     /// [`PANEL_PAD`] on every side.
     pub fn panel() -> Margins {
@@ -1184,6 +1188,7 @@ mod tests {
             space::STACK_GAP,
             space::DIALOG_PAD,
             space::ICON,
+            space::STRIP_PAD,
         ] {
             assert!(scale.contains(&named), "{named} is a step of the scale");
         }

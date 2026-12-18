@@ -1204,18 +1204,18 @@ impl ColorPicker {
             tree,
             panel,
             VBox::new()
-                .with_spacing(6.0)
-                .with_padding(Margins::all(10.0))
+                .with_spacing(space::SM)
+                .with_padding(space::panel())
                 .with_anchors(Anchors::FULL_RECT),
         );
-        let head = add(tree, column, HBox::new().with_spacing(6.0));
+        let head = add(tree, column, HBox::new().with_spacing(space::INLINE_GAP));
         let preview = add(
             tree,
             head,
             Panel::new()
                 .with_background(Color::WHITE)
                 .with_border(1.0, Some(p.raised_border))
-                .with_min_size(Vec2::new(ROW_H + 6.0, ROW_H)),
+                .with_min_size(Vec2::new(ROW_H + space::SM, ROW_H)),
         );
         let hex = add(
             tree,
@@ -1235,14 +1235,14 @@ impl ColorPicker {
             p.text_secondary,
         ];
         for (i, name) in ["R", "G", "B", "A"].into_iter().enumerate() {
-            let row = add(tree, column, HBox::new().with_spacing(6.0));
+            let row = add(tree, column, HBox::new().with_spacing(space::INLINE_GAP));
             add(
                 tree,
                 row,
                 Label::new(name)
                     .with_color(p.text_secondary)
                     .with_size(theme.font_size_small)
-                    .with_min_size(Vec2::new(12.0, 22.0)),
+                    .with_min_size(Vec2::new(space::MD, space::XL)),
             );
             bars[i] = add(
                 tree,
@@ -1250,7 +1250,7 @@ impl ColorPicker {
                 ProgressBar::new(0.0, 1.0)
                     .with_fill(fills[i])
                     .with_background(p.field)
-                    .with_min_size(Vec2::new(0.0, 22.0))
+                    .with_min_size(Vec2::new(0.0, space::XL))
                     .with_tooltip("Drag to change it")
                     .expanding(),
             );
@@ -1261,7 +1261,7 @@ impl ColorPicker {
                     .with_color(p.text_secondary)
                     .with_size(theme.font_size_small)
                     .with_align(Alignment::Right)
-                    .with_min_size(Vec2::new(30.0, 22.0)),
+                    .with_min_size(Vec2::new(space::XXL, space::XL)),
             );
         }
         Self {

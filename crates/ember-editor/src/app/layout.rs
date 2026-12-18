@@ -38,8 +38,9 @@ pub const MIN_PREVIEW_H: f32 = 160.0;
 /// the middle and the dock toggles (v0.4 D7.6; it was a menu bar of 26
 /// and a toolbar of 36).
 pub const TOP_H: f32 = 44.0;
-/// A menu title's height in the top bar.
-pub const MENU_H: f32 = 30.0;
+/// A menu title's height in the top bar: a control's, so the bar's
+/// padding is a step of the spacing scale.
+pub const MENU_H: f32 = super::style::CONTROL_H;
 /// The status bar at the bottom.
 pub const STATUS_H: f32 = 24.0;
 /// A tab strip (docks, viewport).

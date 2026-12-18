@@ -36,7 +36,7 @@
 use super::docks::{DockLayout, DockSide};
 use super::editor_settings::EditorPage;
 use super::flame::{FlameMark, FlameMotion};
-use super::style::{self, ROW_H};
+use super::style::{self, CONTROL_H, ROW_H, space};
 use super::{
     CommandRequested, EditorCommand, EditorLayout, MENU_H, TOP_H, add, is_shown, node_mut,
     pin_panel, place, set_button, set_label, set_visible,
@@ -134,9 +134,10 @@ const STEP_TIP: &str = "One frame, while the game is held (F8)";
 /// The Play button's words, and while it reads Stop.
 const PLAY_TEXT: &str = "Play";
 const STOP_TEXT: &str = "Stop";
-/// A toolbar icon's side, and its button's padding (a 30 × 30 button).
+/// A toolbar icon's side, and its button's padding (a control's
+/// height, [`CONTROL_H`] square).
 const TOOL_ICON: f32 = 20.0;
-const TOOL_PADDING: Vec2 = Vec2::new(5.0, 5.0);
+const TOOL_PADDING: Vec2 = Vec2::splat(space::XS);
 /// Play's icon, the ▾'s, and Pause's and Step's.
 const PLAY_ICON: f32 = 14.0;
 const MORE_ICON: f32 = 12.0;
@@ -146,12 +147,12 @@ const SMALL_ICON: f32 = 16.0;
 const PLAY_W: f32 = 78.0;
 const MORE_W: f32 = 24.0;
 const CREASE_W: f32 = 1.0;
-const SMALL_W: f32 = 28.0;
-pub const GROUP_H: f32 = 26.0;
+const SMALL_W: f32 = CONTROL_H;
+pub const GROUP_H: f32 = CONTROL_H - 2.0 * GROUP_PAD;
 /// Space around the group's parts, inside its rounded track: the track
-/// is the toolbar buttons' height (30).
-const GROUP_PAD: f32 = 2.0;
-const GROUP_GAP: f32 = 2.0;
+/// is the toolbar buttons' height ([`CONTROL_H`]).
+const GROUP_PAD: f32 = space::XXS;
+const GROUP_GAP: f32 = space::XXS;
 /// The track's corners: its parts' (the theme's 6) plus the padding.
 const GROUP_RADIUS: f32 = 8.0;
 /// The group's width: Play, the crease and ▾ joined, then Pause and
@@ -177,7 +178,7 @@ fn tool_button(text: &str) -> Button {
     Button::new(text)
         .flat()
         .with_align(Alignment::Center)
-        .with_min_size(Vec2::new(30.0, ROW_H + 2.0))
+        .with_min_size(Vec2::splat(CONTROL_H))
 }
 
 /// Where the Play group's left edge goes in a top bar `width` wide: the
@@ -186,7 +187,7 @@ fn tool_button(text: &str) -> Button {
 /// between them, with `pill_w` (the playing pill, 0 when hidden) after
 /// it. Never left of `left_end`.
 pub fn group_x(width: f32, left_end: f32, right_start: f32, pill_w: f32) -> f32 {
-    const GAP: f32 = 12.0;
+    const GAP: f32 = space::MD;
     let ideal = (width - GROUP_W) / 2.0;
     let pill = if pill_w > 0.0 { pill_w + GAP } else { 0.0 };
     let min = left_end + GAP;
@@ -214,17 +215,19 @@ impl Toolbar {
             tree,
             strip,
             HBox::new()
-                .with_spacing(4.0)
-                .with_padding(Margins::new(10.0, 7.0, 10.0, 7.0))
+                .with_spacing(space::XS)
+                // The flame's stroke lands near PANEL_PAD with the
+                // brand's XXS: in line with the docks' content under it.
+                .with_padding(space::xy(space::SM, (TOP_H - CONTROL_H) / 2.0))
                 .with_anchors(Anchors::FULL_RECT),
         );
-        let menus_slot = add(tree, bar, HBox::new().with_spacing(2.0));
+        let menus_slot = add(tree, bar, HBox::new().with_spacing(space::XXS));
         let brand = add(
             tree,
             menus_slot,
             HBox::new()
-                .with_spacing(7.0)
-                .with_padding(Margins::new(4.0, 0.0, 8.0, 0.0)),
+                .with_spacing(space::SM)
+                .with_padding(Margins::new(space::XXS, 0.0, space::SM, 0.0)),
         );
         let flame = add(
             tree,
@@ -289,7 +292,7 @@ impl Toolbar {
             ),
         );
         style::spacer(tree, bar);
-        let file_slot = add(tree, bar, HBox::new().with_spacing(6.0));
+        let file_slot = add(tree, bar, HBox::new().with_spacing(space::SM));
         style::separator(tree, bar, true);
         let toggle = |text: &str, tip: String| tool_button(text).with_tooltip(tip);
         let dock_left = add(
@@ -342,7 +345,7 @@ impl Toolbar {
                 .with_style(ButtonStyle::Accent)
                 .with_joined(Joined::RIGHT)
                 .with_font(FontRole::Strong)
-                .with_padding(Vec2::new(10.0, 0.0))
+                .with_padding(Vec2::new(space::MD, 0.0))
                 .with_min_size(Vec2::new(PLAY_W, GROUP_H))
                 .with_tooltip(PLAY_TIP),
         );
@@ -383,7 +386,7 @@ impl Toolbar {
                 .with_background(ember_ui::with_alpha(p.playing_frame, 0.14))
                 .with_border(1.0, Some(ember_ui::with_alpha(p.playing_frame, 0.40)))
                 .with_corner_radius(TRACK_H / 2.0)
-                .with_padding(Margins::new(10.0, 0.0, 12.0, 0.0))
+                .with_padding(Margins::new(space::MD, 0.0, space::MD, 0.0))
                 .with_min_size(Vec2::new(0.0, TRACK_H))
                 .hidden(),
         );
@@ -391,7 +394,7 @@ impl Toolbar {
             tree,
             pill,
             HBox::new()
-                .with_spacing(6.0)
+                .with_spacing(space::SM)
                 .with_min_size(Vec2::new(0.0, TRACK_H)),
         );
         let pill_dot = add(
@@ -422,7 +425,7 @@ impl Toolbar {
             tree,
             tabs,
             HBox::new()
-                .with_padding(Margins::new(4.0, 0.0, 10.0, 0.0))
+                .with_padding(Margins::new(space::STRIP_PAD, 0.0, space::PANEL_PAD, 0.0))
                 .with_anchors(Anchors::FULL_RECT),
         );
         let tab = |text: &str| {
@@ -472,8 +475,8 @@ impl Toolbar {
             tree,
             status_bar,
             HBox::new()
-                .with_spacing(12.0)
-                .with_padding(Margins::new(10.0, 0.0, 10.0, 0.0))
+                .with_spacing(space::MD)
+                .with_padding(space::xy(space::PANEL_PAD, 0.0))
                 .with_anchors(Anchors::FULL_RECT),
         );
         let small_text = theme.font_size_small + 1.0;
@@ -602,7 +605,7 @@ impl Toolbar {
             tree,
             ui_root,
             style::popup()
-                .with_padding(Margins::all(5.0))
+                .with_padding(Margins::all(space::XS))
                 .with_min_size(Vec2::new(PLAY_MENU_W, 0.0))
                 .blocking()
                 .hidden(),
@@ -611,7 +614,7 @@ impl Toolbar {
             tree,
             self.play_menu,
             VBox::new()
-                .with_spacing(1.0)
+                .with_spacing(0.0)
                 .with_anchors(Anchors::FULL_RECT),
         );
         let shift_f5 = if cfg!(target_os = "macos") {
@@ -649,7 +652,7 @@ impl Toolbar {
                     let mut b = Button::new(text)
                         .flat()
                         .with_hint(hint)
-                        .with_min_size(Vec2::new(0.0, ROW_H + 2.0));
+                        .with_min_size(Vec2::new(0.0, ROW_H));
                     if matches!(command, EditorCommand::OpenEditorSettings { .. }) {
                         b = b.with_text_color(p.text_secondary);
                     }
@@ -660,7 +663,7 @@ impl Toolbar {
                     let gap = add(
                         tree,
                         list,
-                        VBox::new().with_padding(Margins::new(6.0, 4.0, 6.0, 4.0)),
+                        VBox::new().with_padding(space::xy(space::SM, space::XS)),
                     );
                     style::separator(tree, gap, false);
                 }
@@ -687,10 +690,10 @@ impl Toolbar {
             .iter()
             .filter(|&&c| is_shown(tree, c))
             .find_map(|&c| rect_of(tree, c).map(|r| r.x))
-            .or_else(|| rect_of(tree, self.dock_left).map(|r| r.x - 9.0))
+            .or_else(|| rect_of(tree, self.dock_left).map(|r| r.x - space::SM))
             .unwrap_or(width);
         let shown = is_shown(tree, self.pill);
-        let room = right_start - (left_end + 12.0 + GROUP_W + 12.0) - 12.0;
+        let room = right_start - (left_end + 3.0 * space::MD + GROUP_W);
         self.pill_compact = room < PILL_W;
         let pill_w = match (shown, self.pill_compact) {
             (false, _) => 0.0,
@@ -708,14 +711,14 @@ impl Toolbar {
         place::<Panel>(
             tree,
             self.pill,
-            Vec2::new(x + GROUP_W + 10.0, y),
+            Vec2::new(x + GROUP_W + space::SM, y),
             Vec2::new(0.0, TRACK_H),
         );
         if self.play_menu != self.strip {
             place::<Panel>(
                 tree,
                 self.play_menu,
-                Vec2::new(x, TOP_H - 3.0),
+                Vec2::new(x, TOP_H - space::XS),
                 Vec2::new(PLAY_MENU_W, 0.0),
             );
         }

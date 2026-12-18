@@ -824,6 +824,12 @@ the design notes' v0.4 decisions page; each entry names its own.
   label gap, inline gap, dialog padding), with the control and row
   heights, in the editor's style module. The inspector and the live
   inspector use it.
+- Editor spacing reaches the rest of the window: the top bar and its
+  Play group, the menus, the left dock, the bottom dock's panels, the
+  scene view's floating bars, the status bar and the script, sprite and
+  tile panels. The left dock, the Inspector and the bottom dock keep
+  their content 12 px in, their tab strips' first chip 4 px in, and the
+  left dock's filter starts on the Inspector's name field's line.
 - Inspector: rows sit on one grid, a label column then a value column
   that single and paired values share, so Rotation and Z line up with
   Position's X and Y. A vector's coloured X and Y tags are inside its
