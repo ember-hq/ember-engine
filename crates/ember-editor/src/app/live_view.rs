@@ -26,7 +26,7 @@
 use super::inspector::{
     KEY_W, Kind, PAD, RowEditor, SWATCH, cycle_text, field_width, kind_of, toggle_text,
 };
-use super::style::{self, BRAND, ROW_H, SEPARATOR, STATUS_PLAY_BG};
+use super::style::{self, ROW_H, SEPARATOR, STATUS_PLAY_BG};
 use super::{
     Edit, EditorApp, EditorLayout, Inspector, Outline, TAB_H, add, node_mut, pin_panel, place,
     set_button, set_field, set_label, set_visible, with_panel,
@@ -369,7 +369,7 @@ impl LiveInspector {
                 "From the scene: Keep writes a change into it",
                 style::theme().text_dim,
             ),
-            Err(why) => (why.reason(), BRAND),
+            Err(why) => (why.reason(), style::ACCENT_FG),
         };
         set_label(tree, self.origin, origin);
         if let Some(l) = node_mut::<Label>(tree, self.origin) {
@@ -513,7 +513,11 @@ fn spawn_field(
         } else {
             key.to_string()
         })
-        .with_color(if v.changed { BRAND } else { theme.text_dim })
+        .with_color(if v.changed {
+            style::ACCENT_FG
+        } else {
+            theme.text_dim
+        })
         .with_min_size(Vec2::new(KEY_W, ROW_H + 2.0)),
     );
     let narrow = if v.changed { 28.0 } else { 0.0 };

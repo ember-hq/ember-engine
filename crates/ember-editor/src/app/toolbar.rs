@@ -2,7 +2,7 @@
 //! Redo · Add Node Delete · Play), the Scene / Game tabs over the
 //! preview, the status bar, and the modal unsaved-changes dialog.
 
-use super::style::{self, CHROME_BG, OVERLAY, PLAY_GREEN, POPUP_BG, ROW_H, SEPARATOR, STOP_RED};
+use super::style::{self, CHROME_BG, MENU_BG, OVERLAY, PLAY_GREEN, ROW_H, SEPARATOR, STOP_RED};
 use super::{
     CommandRequested, EditorCommand, EditorLayout, add, is_shown, node_mut, pin_panel, place,
     set_button, set_label, set_visible,
@@ -81,7 +81,7 @@ impl Toolbar {
             tree,
             ui_root,
             Panel::new()
-                .with_background(CHROME_BG)
+                .with_background(MENU_BG)
                 .with_border(1.0, Some(SEPARATOR)),
         );
         let bar = add(
@@ -267,9 +267,7 @@ impl Toolbar {
         let card = add(
             tree,
             self.dialog,
-            Panel::new()
-                .with_background(POPUP_BG)
-                .with_border(1.0, Some(SEPARATOR))
+            style::popup()
                 .with_padding(Margins::all(18.0))
                 .with_min_size(Vec2::new(DIALOG_W, 0.0)),
         );
@@ -426,6 +424,10 @@ impl Toolbar {
             } else {
                 style::STATUS_BG
             });
+        }
+        // Muted text is too faint on the green bar: body text there.
+        if let Some(l) = node_mut::<Label>(tree, self.summary) {
+            l.color = (!playing).then_some(style::TEXT_MUTED);
         }
         let edit = !playing;
         for (id, on) in [

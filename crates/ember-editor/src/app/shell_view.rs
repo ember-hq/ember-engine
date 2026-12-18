@@ -16,7 +16,7 @@
 use std::sync::Mutex;
 
 use super::atlas::editor_control;
-use super::style::{self, BRAND, CHROME_BG, ROW_H, SEPARATOR};
+use super::style::{self, CHROME_BG, ROW_H, SEPARATOR};
 use super::{
     CommandRequested, EditorCommand, EditorLayout, add, is_shown, pin_panel, set_label, set_visible,
 };
@@ -368,7 +368,7 @@ impl Control for TerminalView {
             rect,
             1.0,
             if focused {
-                Color::new(BRAND.r, BRAND.g, BRAND.b, 0.5)
+                style::accent_alpha(0.5)
             } else {
                 SEPARATOR
             },
@@ -391,8 +391,8 @@ impl Control for TerminalView {
         let Some(screen) = &self.screen else { return };
         ui.push_clip(rect);
         let cols = screen.size.cols;
-        // Blue-grey, light enough under any text colour.
-        let selection = Color::new(0.33, 0.45, 0.66, 0.45);
+        // The accent, faint enough for any text colour over it.
+        let selection = style::accent_alpha(0.35);
         for row in 0..screen.size.rows {
             let y = origin.y + row as f32 * cell.y;
             let cells = &screen.cells[row * cols..(row + 1) * cols];

@@ -15,6 +15,7 @@
 
 use super::EditorLayout;
 use super::preview::{node_box, preview_camera};
+use super::style;
 use crate::Document;
 use ember_core::math::Rect;
 use ember_core::{Color, Variant};
@@ -74,12 +75,13 @@ pub const GRAB: f32 = 7.0;
 /// A press must move this far (screen pixels) before it drags.
 pub const SLOP: f32 = 3.0;
 
-const X_COLOUR: Color = Color::new(0.95, 0.35, 0.35, 1.0);
-const Y_COLOUR: Color = Color::new(0.4, 0.85, 0.4, 1.0);
-const RING_COLOUR: Color = Color::new(0.4, 0.7, 1.0, 1.0);
-const SHAPE_COLOUR: Color = Color::new(1.0, 0.8, 0.2, 1.0);
-const POINT_COLOUR: Color = Color::new(0.4, 0.8, 1.0, 1.0);
-const MULTI_COLOUR: Color = Color::new(1.0, 0.8, 0.2, 0.55);
+const X_COLOUR: Color = style::AXIS_X;
+const Y_COLOUR: Color = style::AXIS_Y;
+const RING_COLOUR: Color = style::ACCENT_FG;
+/// The selected node's shape: the accent, as its outline.
+const SHAPE_COLOUR: Color = style::ACCENT;
+const POINT_COLOUR: Color = style::ACCENT_FG;
+const MULTI_COLOUR: Color = style::accent_alpha(0.55);
 
 /// A node's origin in scene space: its `position`, in its parent's
 /// space. The same as its transform's origin for a node with a

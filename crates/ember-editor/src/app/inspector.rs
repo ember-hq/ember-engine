@@ -391,16 +391,7 @@ impl Inspector {
                 .with_spacing(4.0)
                 .with_padding(Margins::new(PAD, PAD, PAD, PAD)),
         );
-        let sheet = |tree: &mut NodeTree| {
-            add(
-                tree,
-                panel,
-                Panel::new()
-                    .with_background(style::POPUP_BG)
-                    .with_border(1.0, Some(SEPARATOR))
-                    .hidden(),
-            )
-        };
+        let sheet = |tree: &mut NodeTree| add(tree, panel, style::popup().hidden());
         let picker_box = sheet(tree);
         let picker_column = add(
             tree,
@@ -837,7 +828,7 @@ impl Inspector {
         }
         if let Some(script) = &extras.script {
             if let Some(e) = &script.error {
-                let l = ctx.spawn_child(list, Label::new(e.clone()).with_color(style::STOP_RED));
+                let l = ctx.spawn_child(list, Label::new(e.clone()).with_color(style::ERROR));
                 self.extras.push(l);
             }
             for (key, value, set) in &script.exports {
@@ -931,7 +922,7 @@ impl Inspector {
         if let Some(e) = &material.error {
             let l = ctx.spawn_child(
                 list,
-                Label::new(e.chars().take(60).collect::<String>()).with_color(style::STOP_RED),
+                Label::new(e.chars().take(60).collect::<String>()).with_color(style::ERROR),
             );
             self.extras.push(l);
         }
@@ -1158,7 +1149,7 @@ fn spawn_row(
             key.to_string()
         })
         .with_color(if overridden {
-            style::BRAND
+            style::ACCENT_FG
         } else {
             theme.text_dim
         })

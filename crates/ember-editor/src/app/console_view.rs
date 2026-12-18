@@ -24,7 +24,7 @@
 //! the waiting lines. The history keeps such a chunk as one entry.
 
 use super::atlas::editor_control;
-use super::style::{self, BRAND, CHROME_BG, ROW_H, SEPARATOR};
+use super::style::{self, CHROME_BG, ROW_H, SEPARATOR};
 use super::{
     CommandRequested, EditorCommand, EditorLayout, add, pin_panel, set_label, set_visible,
 };
@@ -185,7 +185,7 @@ impl ConsolePanel {
             tree,
             row,
             Label::new("›")
-                .with_color(BRAND)
+                .with_color(style::ACCENT_FG)
                 .with_min_size(Vec2::new(12.0, ROW_H)),
         );
         let input = add(
@@ -609,7 +609,8 @@ impl Control for ConsoleInput {
         self.field.draw_control(ui);
         if ui.is_focused() {
             let r = self.rect();
-            ui.draw_border(r, 1.0, Color::new(BRAND.r, BRAND.g, BRAND.b, 0.6));
+            let radius = ui.theme().corner_radius;
+            ui.draw_border_rounded(r, radius, 1.0, style::accent_alpha(0.6));
         }
     }
 }

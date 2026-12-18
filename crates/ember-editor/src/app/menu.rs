@@ -11,7 +11,7 @@
 
 use super::gizmo::Mode;
 use super::start::StartMode;
-use super::style::{self, MENU_BG, POPUP_BG, ROW_H, SEPARATOR};
+use super::style::{self, MENU_BG, ROW_H};
 use super::{
     CommandRequested, EditorCommand, EditorLayout, MENU_H, Tool, add, is_shown, node_mut,
     pin_panel, place, set_button, set_label, set_visible,
@@ -252,9 +252,7 @@ impl MenuBar {
             menu.panel = add(
                 tree,
                 ui_root,
-                Panel::new()
-                    .with_background(POPUP_BG)
-                    .with_border(1.0, Some(SEPARATOR))
+                style::popup()
                     .with_padding(Margins::all(4.0))
                     .with_min_size(Vec2::new(DROPDOWN_W, 0.0))
                     .blocking()

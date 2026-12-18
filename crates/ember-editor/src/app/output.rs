@@ -22,7 +22,7 @@ pub const OUTPUT_H: f32 = 160.0;
 /// Lines kept; older ones go.
 pub const OUTPUT_KEEP: usize = 500;
 
-const WARNING: Color = Color::new(0.95, 0.75, 0.35, 1.0);
+const WARNING: Color = style::WARNING;
 
 /// The strip's area, over the bottom of the preview.
 pub fn output_rect(layout: &EditorLayout) -> Rect {

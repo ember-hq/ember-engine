@@ -371,8 +371,10 @@ fn draw_in_canvas(
     draw(&mut inner);
 }
 
-/// The outline of the selected node, in the edit view and the game.
-pub const SELECTION: Color = Color::new(1.0, 0.8, 0.2, 1.0);
+/// The outline of the selected node in the edit view: the accent.
+pub const SELECTION: Color = super::style::ACCENT;
+/// The outline of the running node picked in the game.
+pub const PICKED: Color = super::style::PICKED;
 
 /// The area a **running** node covers (ADR-106), and the transform from
 /// that rect's space to the game's space (the world, or the screen for a
@@ -529,7 +531,7 @@ pub fn draw_live_selection(
     let camera = r.camera();
     let view = live_camera(tree, id, viewport, layout);
     r.set_camera(view);
-    outline_box(ctx, view, to_space, rect, 3.0, 1.5, SELECTION);
+    outline_box(ctx, view, to_space, rect, 3.0, 1.5, PICKED);
     let r = ctx.render();
     r.set_camera(camera);
     r.pop_clip_rect();
@@ -552,7 +554,7 @@ pub fn draw_cell_outline(
     let camera = r.camera();
     r.set_camera(preview_camera(viewport, layout));
     r.push_transform(transform);
-    r.draw_rect_outline(rect, 2.0, Color::new(0.4, 0.9, 1.0, 1.0));
+    r.draw_rect_outline(rect, 2.0, super::style::ACCENT_FG);
     r.pop_transform();
     r.set_camera(camera);
     r.pop_clip_rect();
