@@ -665,6 +665,11 @@ fn joined(runs: &[&TextRun]) -> (Vec<Candidate>, Vec<usize>) {
                 break;
             }
             let o = runs[j].rect;
+            // Syntax colours draw `function ` and `ready` apart: the
+            // space between them is part of the label.
+            if runs[at].space_after || runs[j].space_before {
+                label.push(' ');
+            }
             label.push_str(&runs[j].text);
             let top = rect.y.min(o.y);
             let bottom = (rect.y + rect.h).max(o.y + o.h);
@@ -843,5 +848,27 @@ mod tests {
     fn distance_counts_edits() {
         assert_eq!(distance("add nod", "add node"), 1);
         assert_eq!(distance("play", "pause"), 4);
+    }
+
+    fn run(text: &str, x: f32, w: f32) -> TextRun {
+        TextRun {
+            text: text.trim().to_string(),
+            rect: Rect::new(x, 10.0, w, 12.0),
+            order: (0.0, 0),
+            space_before: text.starts_with(' '),
+            space_after: text.ends_with(' '),
+        }
+    }
+
+    #[test]
+    fn touching_pieces_keep_the_space_drawn_between_them() {
+        // `function ` (its width holds the space) then `ready(self)`.
+        let (a, b) = (run("function ", 0.0, 64.0), run("ready(self)", 64.0, 88.0));
+        let (whole, pieces) = joined(&[&a, &b]);
+        assert_eq!(whole[0].label, "function ready(self)");
+        assert_eq!(pieces, [0, 1]);
+        // A file's name and its grey extension join with nothing between.
+        let (a, b) = (run("main", 0.0, 32.0), run(".escene", 32.0, 50.0));
+        assert_eq!(joined(&[&a, &b]).0[0].label, "main.escene");
     }
 }
