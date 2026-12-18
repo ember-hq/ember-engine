@@ -186,6 +186,55 @@ impl EditorSettings {
         }
     }
 
+    // --- Put back the defaults -----------------------------------------
+
+    /// The General page shows its defaults: Play in the editor, pause
+    /// on the Scene tab, the Output's lines kept.
+    pub fn general_is_default(&self) -> bool {
+        self.play_default() == PlayDefault::default()
+            && self.pause_on_scene_tab()
+            && !self.clear_output_on_play()
+    }
+
+    /// The General page's keys taken out of the file, so its settings
+    /// are the defaults again; other keys stay.
+    pub fn reset_general(&mut self) {
+        self.forget("general", &GENERAL_KEYS);
+    }
+
+    /// The Appearance page shows its defaults: Ember Dark with its own
+    /// accent, and all the motion.
+    pub fn appearance_is_default(&self) -> bool {
+        self.theme_choice() == ThemeChoice::default()
+            && self.accent().is_none()
+            && !self.reduce_motion()
+    }
+
+    /// The Appearance page's keys taken out of the file (the theme file
+    /// itself stays on disk); other keys stay.
+    pub fn reset_appearance(&mut self) {
+        self.forget("appearance", &APPEARANCE_KEYS);
+    }
+
+    /// Take `keys` out of `section`, and the section out of the file
+    /// when nothing is left in it (or it was not an object): a default
+    /// is a key the file does not have.
+    fn forget(&mut self, section: &str, keys: &[&str]) {
+        let empty = match self.sections.get_mut(section) {
+            Some(Value::Object(m)) => {
+                for k in keys {
+                    m.remove(*k);
+                }
+                m.is_empty()
+            }
+            Some(_) => true,
+            None => false,
+        };
+        if empty {
+            self.sections.remove(section);
+        }
+    }
+
     /// `layout.remember`: the docks come back as they were left (on
     /// unless turned off).
     pub fn remember_layout(&self) -> bool {
@@ -199,6 +248,12 @@ impl EditorSettings {
 
 /// The key of the docks' "remember the layout" switch, in `layout`.
 const REMEMBER: &str = "remember";
+
+/// The General page's keys, in `general`.
+const GENERAL_KEYS: [&str; 3] = ["play_default", "pause_on_scene_tab", "clear_output_on_play"];
+
+/// The Appearance page's keys, in `appearance`.
+const APPEARANCE_KEYS: [&str; 3] = ["theme", "accent", "reduce_motion"];
 
 /// Where the Play button runs the game (`general.play_default`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -334,6 +389,43 @@ mod tests {
         back.set_accent(None);
         assert_eq!(back.accent(), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn putting_back_a_page_takes_its_keys_out_and_leaves_the_rest() {
+        let mut s = EditorSettings::default();
+        assert!(s.general_is_default() && s.appearance_is_default());
+        s.set_play_default(PlayDefault::Window);
+        s.set_clear_output_on_play(true);
+        s.set("general", "later", "kept");
+        s.set_theme_choice(ThemeChoice::File);
+        s.set_accent(Some("#7C9CFF"));
+        s.set_reduce_motion(true);
+        s.set_remember_layout(false);
+        s.set_layout(&DockLayout::default());
+        assert!(!s.general_is_default() && !s.appearance_is_default());
+
+        s.reset_appearance();
+        assert!(s.appearance_is_default());
+        assert!(!s.sections.contains_key("appearance"), "sparse: no section");
+        assert!(!s.general_is_default(), "General is not touched");
+        assert!(!s.remember_layout(), "Layout is not touched");
+
+        s.reset_general();
+        assert!(s.general_is_default());
+        assert_eq!(
+            s.sections["general"],
+            serde_json::json!({ "later": "kept" }),
+            "a key it does not know stays"
+        );
+        assert!(s.sections.contains_key("layout"));
+        // A default written out in full counts as the default.
+        s.set_pause_on_scene_tab(true);
+        assert!(s.general_is_default());
+        // A broken section goes.
+        s.sections.insert("appearance".into(), Value::from(7));
+        s.reset_appearance();
+        assert!(!s.sections.contains_key("appearance"));
     }
 
     #[test]

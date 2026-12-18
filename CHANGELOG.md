@@ -521,6 +521,10 @@ the design notes' v0.4 decisions page; each entry names its own.
   the colours you see (`{ "extends": "ember-dark", "colors": { … } }`),
   Import… takes a pasted one, Copy gives yours; a changed file is drawn
   with within a second, and a bad colour is named in the Output tab.
+- Editor Settings › General and › Appearance end with **Put back the
+  defaults**: that page's settings go back to how they came (Ember Dark,
+  its accent, all the motion; Play in the editor, pause on the Scene tab),
+  nothing else, and Cancel undoes it like any change.
 - **One question before changes are lost** (v0.4 D7.7). Quitting,
   opening another scene, closing or switching games, or leaving Project
   Settings with changes asks "Save the changes to main.escene?" with
