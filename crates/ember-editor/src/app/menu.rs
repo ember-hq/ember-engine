@@ -1,4 +1,4 @@
-//! The menu bar: File, Edit, Node, Run, Tools, each opening a dropdown
+//! The menu bar: File, Edit, View, Node, Run, Tools, each opening a dropdown
 //! of commands with their shortcuts.
 //!
 //! A click on a title opens its dropdown (a second click closes it);
@@ -12,6 +12,7 @@
 use super::gizmo::Mode;
 use super::start::StartMode;
 use super::style::{self, MENU_BG, POPUP_BG, ROW_H, SEPARATOR};
+use super::zoom::{ViewCommand, shift_key};
 use super::{
     CommandRequested, EditorCommand, EditorLayout, MENU_H, Tool, add, is_shown, node_mut,
     pin_panel, place, set_button, set_label, set_visible,
@@ -84,6 +85,42 @@ fn menus() -> Vec<(&'static str, Vec<Entry>)> {
             ],
         ),
         (
+            "View",
+            vec![
+                Item(
+                    "Zoom In",
+                    style::command_key("="),
+                    C::View(ViewCommand::ZoomIn),
+                ),
+                Item(
+                    "Zoom Out",
+                    style::command_key("-"),
+                    C::View(ViewCommand::ZoomOut),
+                ),
+                Item(
+                    "Fit Screen",
+                    style::command_key("0"),
+                    C::View(ViewCommand::Fit),
+                ),
+                Item(
+                    "Actual Size",
+                    shift_key("1"),
+                    C::View(ViewCommand::ActualSize),
+                ),
+                Separator,
+                Item(
+                    "Frame Selection",
+                    key("F"),
+                    C::View(ViewCommand::FrameSelection),
+                ),
+                Item(
+                    "Frame Whole Scene",
+                    key(""),
+                    C::View(ViewCommand::FrameScene),
+                ),
+            ],
+        ),
+        (
             "Node",
             vec![
                 Item("Add Node…", key("A"), C::ToggleClasses),
@@ -119,7 +156,6 @@ fn menus() -> Vec<(&'static str, Vec<Entry>)> {
                 Item("Rotate", key("E"), C::Mode(Mode::Rotate)),
                 Item("Scale", key("R"), C::Mode(Mode::Scale)),
                 Item("Show Grid", key("G"), C::ToggleGrid),
-                Item("Frame Whole Scene", key("F"), C::ToggleFrame),
                 Separator,
                 Item("Select", key("Esc"), C::Tool(Tool::Select)),
                 Item("Paint", key("B"), C::Tool(Tool::Paint)),
@@ -153,6 +189,8 @@ pub struct MenuState {
     pub mode: Mode,
     pub grid: bool,
     pub tool: Tool,
+    /// The edit view is fitted to the game's screen (D7.4).
+    pub fitted: bool,
 }
 
 #[derive(Node, Clone, Debug)]
@@ -387,6 +425,9 @@ impl MenuBar {
                 }
                 if *command == C::ToggleGrid {
                     button.set_selected(state.grid);
+                }
+                if *command == C::View(ViewCommand::Fit) {
+                    button.set_selected(state.fitted);
                 }
             }
             if *command == C::TogglePlay {

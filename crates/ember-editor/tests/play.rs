@@ -10,7 +10,7 @@ mod nodes;
 use ember_core::math::Rect;
 use ember_core::{ClassDB, MainLoop};
 use ember_editor::app::{
-    EditorApp, EditorLayout, Toolbar, build_app_tree, canvas_input, panel, preview_camera,
+    EditorApp, EditorLayout, Toolbar, build_app_tree, canvas_input, game_camera, panel,
 };
 use ember_editor::{Document, PlaySession};
 use ember_input::{ActionMap, Input, InputSink, Key};
@@ -403,7 +403,7 @@ fn the_pointer_reaches_the_game_in_canvas_units() {
     let mut e = editor_with(EditorApp::new(document(SCENE)).with_viewport(viewport));
     press(&mut e, Key::F5);
     let layout = app(&e).layout;
-    let screen = preview_camera(viewport, &layout).world_to_screen(Vec2::new(100.0, 50.0));
+    let screen = game_camera(viewport, &layout).world_to_screen(Vec2::new(100.0, 50.0));
     step(
         &mut e,
         Input {
@@ -419,7 +419,7 @@ fn the_pointer_reaches_the_game_in_canvas_units() {
 fn canvas_input_maps_touches_too() {
     let layout = EditorLayout::new(Vec2::new(1100.0, 700.0));
     let viewport = Some(Vec2::new(800.0, 600.0));
-    let camera = preview_camera(viewport, &layout);
+    let camera = game_camera(viewport, &layout);
     let mut input = Input {
         mouse_pos: camera.world_to_screen(Vec2::new(10.0, 20.0)),
         ..Input::default()

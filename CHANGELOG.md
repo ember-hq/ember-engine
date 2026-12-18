@@ -113,6 +113,9 @@ the design notes' v0.4 decisions page; each entry names its own.
   window comes in through `files.opened()`, natively and on the web;
   `files.pick()` opens the browser's picker (there is none on the desktop).
   Files over 4 MB or not text are left out.
+- **Keys `Equal` and `Minus`**: the two keys left of Backspace (`=` and
+  `-` on a US layout), physical like the rest, for action maps and
+  `input.is_key_pressed`.
 
 #### Saves
 
@@ -140,6 +143,20 @@ the design notes' v0.4 decisions page; each entry names its own.
   above it, is the field's tooltip in the inspector.
 
 #### The editor
+
+- **Zoom and pan the scene view.** The Scene tab opens with the game's
+  screen fitted to the view, and fits again when the window or a dock
+  changes size until you zoom or pan yourself. Cmd+scroll (Ctrl+scroll on
+  Windows and Linux) zooms about the pointer, scrolling pans (Shift+scroll
+  sideways), and Space+drag or the middle button drags the scene. Cmd/Ctrl+=
+  and Cmd/Ctrl+- step through 10 % to 1600 %, Cmd/Ctrl+0 fits, Shift+1 shows
+  actual size and F frames the selection (the whole scene with nothing
+  selected). A small control in the view's corner (– 150 % + Fit) and the
+  new View menu do the same; the status bar shows the zoom. Picking, the
+  handles, snapping and the tile brush work at any zoom, and the handles
+  keep their size. Each scene keeps its zoom while the editor is open;
+  nothing is saved in the game. The Game tab still shows the running game
+  fitted. F no longer toggles back to the screen: Cmd/Ctrl+0 does.
 
 - **Tooltips in the inspector** (ADR-108). Resting the pointer on a
   property's name or its field shows what it does after half a second, with

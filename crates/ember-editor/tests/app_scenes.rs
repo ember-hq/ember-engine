@@ -377,3 +377,23 @@ fn the_editor_config_finds_the_scene_folder() {
     let c = c.with_scene_root("elsewhere");
     assert_eq!(c.scene_root(), PathBuf::from("elsewhere"));
 }
+
+#[test]
+fn each_scene_keeps_its_zoom_and_pan_for_the_session() {
+    let (mut e, _dir) = editor();
+    assert!(app(&e).layout.view.fit);
+    let command = if cfg!(target_os = "macos") {
+        Key::LeftSuper
+    } else {
+        Key::LeftControl
+    };
+    press(&mut e, &[command, Key::Equal]);
+    let yard = app(&e).layout.view;
+    assert!(!yard.fit);
+    pick(&mut e, "pieces/crate.escene", false);
+    assert_eq!(opened(&e).as_deref(), Some("pieces/crate.escene"));
+    assert!(app(&e).layout.view.fit, "a scene opens fitted");
+    pick(&mut e, "levels/yard.escene", false);
+    assert_eq!(opened(&e).as_deref(), Some("levels/yard.escene"));
+    assert_eq!(app(&e).layout.view, yard, "as it was left");
+}
