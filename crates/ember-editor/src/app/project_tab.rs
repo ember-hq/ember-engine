@@ -1397,7 +1397,11 @@ impl ProjectTab {
         }
         set_label(tree, c.meta, meta.join(" · "));
         set_label(tree, c.path, entry.rel.as_str());
-        set_visible(tree, c.meta, !meta.is_empty());
+        // A file's details come a frame after it is picked: its line
+        // keeps its room meanwhile, so the card does not shrink and grow
+        // back on every click.
+        let loading = info.is_none() && kind != FileKind::Folder;
+        set_visible(tree, c.meta, !meta.is_empty() || loading);
         set_visible(tree, c.preview, image);
         if let Some(i) = self.image
             && let Some(img) = node_mut::<Image>(tree, i)
@@ -1474,7 +1478,7 @@ impl ProjectTab {
         }
         // Its height, as the column lays it out.
         let lines = TITLE_H
-            + if meta.is_empty() {
+            + if meta.is_empty() && !loading {
                 0.0
             } else {
                 LINE_GAP + META_H
