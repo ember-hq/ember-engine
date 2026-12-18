@@ -187,8 +187,8 @@ fn clicking_a_node_fills_the_inspector() {
     let mut e = editor();
     select_sprite(&mut e);
     let header = panel::<Inspector>(&e.tree).unwrap().header;
-    assert_eq!(label(&e, header), "Class  Block");
-    assert_eq!(texts(&e, "size"), ["32.0", "32.0"]);
+    assert_eq!(label(&e, header), "Block · no script");
+    assert_eq!(texts(&e, "size"), ["32", "32"]);
     let _texture = row(&e, "texture");
     let b = outline_button(&e, "Sprite");
     assert!(widget::<Button>(&e, b).selected, "the row is highlighted");
@@ -203,7 +203,7 @@ fn editing_size_updates_the_document_and_the_preview() {
     let a = app(&e);
     assert!(a.doc.is_dirty());
     assert!(a.status.contains("size = 64.0, 64.0"), "{}", a.status);
-    assert_eq!(texts(&e, "size"), ["64.0", "64.0"]);
+    assert_eq!(texts(&e, "size"), ["64", "64"]);
     assert!(drawn_sizes(&e).contains(&Vec2::new(64.0, 64.0)));
     let save = panel::<Toolbar>(&e.tree).unwrap().save;
     assert_eq!(widget::<Button>(&e, save).text, "Save ●");
@@ -216,7 +216,7 @@ fn a_bad_value_is_reported_and_the_field_restored() {
     edit(&mut e, "size", 0, "huge");
     assert!(!app(&e).doc.is_dirty());
     assert!(app(&e).status.contains("a number"), "{}", app(&e).status);
-    assert_eq!(texts(&e, "size"), ["32.0", "32.0"]);
+    assert_eq!(texts(&e, "size"), ["32", "32"]);
 }
 
 #[test]

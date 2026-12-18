@@ -49,6 +49,7 @@ pub mod palette;
 pub mod preview;
 pub mod profiler_view;
 pub mod project_tab;
+pub mod prop_row;
 pub mod script_view;
 pub mod settings_panel;
 pub mod shell_view;
@@ -63,8 +64,8 @@ pub mod zoom_bar;
 pub use atlas::{AtlasView, CellPicked};
 pub use console_view::{CONSOLE_H, ConsoleInput, ConsolePanel, console_rect};
 pub use inspector::{
-    Action, ConnectForm, Extras, Inspector, MaterialView, NEW_SCRIPT, NEW_SHADER, NO_MATERIAL,
-    Page, PickFor, Row, RowEditor, ScriptView,
+    Action, ConnectForm, Extras, InspectCommand, Inspector, MaterialView, NEW_SCRIPT, NEW_SHADER,
+    NO_MATERIAL, Page, PickFor, ScriptView,
 };
 pub use layout::{EditorLayout, MENU_H, STATUS_H, TAB_H, TOOLBAR_H, TOP_H};
 pub use live_view::{KeepSummary, LiveAsk, LiveInspector};
@@ -77,6 +78,7 @@ pub use preview::{
 };
 pub use profiler_view::{PROFILER_H, ProfilerPanel, profiler_rect};
 pub use project_tab::{FileOp, ProjectTab, Prompt};
+pub use prop_row::{PropRow, RowEditor};
 pub use script_view::ScriptPanel;
 pub use settings_panel::{Listen, SettingsPage, SettingsPanel};
 pub use shell_view::{OpenShell, SHELL_H, ShellPanel, ShellTabs, TerminalView, shell_rect};
@@ -322,6 +324,8 @@ pub enum EditorCommand {
     Leave(StartMode),
     /// The Scene tab's eye, lock and row drags (v0.4 D7.5).
     Outline(outline::OutlineCommand),
+    /// The inspector's scrubs, defaults and folds (v0.4 D7.5).
+    Inspect(inspector::InspectCommand),
 }
 
 /// A map and one of its cells `(col, row)`.
@@ -1326,9 +1330,15 @@ impl EditorApp {
             return None;
         }
         let mut params = Vec::new();
+        let mut ranges = std::collections::BTreeMap::new();
+        let mut defaults = std::collections::BTreeMap::new();
         let code = m.code();
         if let Some(code) = &code {
             for p in &code.params {
+                if let Some(r) = p.range {
+                    ranges.insert(p.name.clone(), r);
+                }
+                defaults.insert(p.name.clone(), p.default.clone());
                 let set = m.params.get(&p.name);
                 params.push((
                     p.name.clone(),
@@ -1351,6 +1361,8 @@ impl EditorApp {
         Some(inspector::MaterialView {
             name: m.name.to_string(),
             params,
+            ranges,
+            defaults,
             error,
         })
     }
@@ -3132,7 +3144,11 @@ impl EditorApp {
                 *slot = o;
             }
         }
+        if let Some(i) = node_mut::<Inspector>(tree, p.inspector) {
+            i.set_icons(sheet);
+        }
         self.outline_stale = true;
+        self.inspector_stale = true;
     }
 
     fn ready_doc(&mut self, rendering: &mut dyn ember_servers::RenderingServer) {
@@ -3420,6 +3436,7 @@ impl EditorApp {
                 EditorCommand::Rename(name) => self.rename_selected(&name),
                 EditorCommand::Shift(shift) => self.shift_selected(shift),
                 EditorCommand::Outline(c) => self.outline_command(c),
+                EditorCommand::Inspect(c) => self.inspect_command(c),
                 EditorCommand::ToggleClasses => {
                     self.show_dock(ctx, DockTab::Library);
                     self.status = "Pick a class to add under the selection".into();
@@ -3964,7 +3981,8 @@ impl EditorApp {
         let zoom = node_mut::<ZoomBar>(tree, panels.zoom)
             .cloned()
             .is_some_and(|z| z.covers(tree, pos));
-        let rows = Outline::menu_covers_at(tree, panels.outline, pos);
+        let rows = Outline::menu_covers_at(tree, panels.outline, pos)
+            || Inspector::covers_at(tree, panels.inspector, pos);
         strip || dialog || menu || zoom || rows
     }
 
@@ -4679,7 +4697,8 @@ impl Node for EditorApp {
             self.blur_console(ctx);
         }
         // The Scene tab's filter, row menu or row drag takes Escape (D7.5).
-        let outlining = Outline::takes_escape(ctx.tree(), panels.outline);
+        let outlining = Outline::takes_escape(ctx.tree(), panels.outline)
+            || Inspector::takes_escape(ctx.tree(), panels.inspector);
         let escape = input.is_key_pressed(Key::Escape)
             && !menu_open
             && !shelling

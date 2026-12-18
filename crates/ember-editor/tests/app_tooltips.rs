@@ -157,7 +157,11 @@ fn a_propertys_name_shows_what_it_does_after_a_moment() {
     assert_eq!(tooltip(&e), None, "not yet");
     rest(&mut e, row.label, TOOLTIP_DELAY * 0.7);
     let tip = tooltip(&e).expect("shown after the delay");
-    assert_eq!(tip.text, ember_scene::common_property_doc("z"));
+    // The raw key, then what it does (v0.4 D7.5: the label reads "Z").
+    assert_eq!(
+        tip.text,
+        format!("z: {}", ember_scene::common_property_doc("z"))
+    );
     assert_eq!(tip.owner, row.label);
 
     // Leaving hides it.

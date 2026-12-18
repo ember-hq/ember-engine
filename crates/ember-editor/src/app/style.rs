@@ -473,6 +473,23 @@ mod hex {
     }
 }
 
+/// `c` as `#RRGGBB`, or `#RRGGBBAA` when not opaque (the inspector's
+/// colour field, v0.4 D7.5).
+pub fn hex_text(c: Color) -> String {
+    hex::format(c)
+}
+
+/// A colour typed as `#RGB`, `#RRGGBB` or `#RRGGBBAA` (the `#` may be
+/// left out).
+pub fn parse_hex(text: &str) -> Result<Color, String> {
+    let t = text.trim();
+    if t.starts_with('#') {
+        hex::parse(t)
+    } else {
+        hex::parse(&format!("#{t}"))
+    }
+}
+
 /// The palette the editor draws with now.
 static PALETTE: RwLock<Option<Arc<EditorTheme>>> = RwLock::new(None);
 
