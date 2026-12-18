@@ -5,8 +5,8 @@
 //! ┌──────────── toolbar ─────────────────── [▌][▂][▐] ┐  dock buttons
 //! │ left dock  ┃ scene view                 ┃ right   │
 //! │ Scene      ┃                            ┃ dock    │  ┃ splitters
-//! │ Add Node   ┃                            ┃ Insp.   │
-//! │ Project    ┣━━━━━━━━━━━━━━━━━━━━━━━━━━━━┫ Signals │
+//! │ Project    ┃                            ┃ Insp.   │
+//! │            ┣━━━━━━━━━━━━━━━━━━━━━━━━━━━━┫ Signals │
 //! │            ┃ bottom dock: Output │ Console │ Shell │ Profiler
 //! └──────────────────── status bar ───────────────────┘
 //! ```
