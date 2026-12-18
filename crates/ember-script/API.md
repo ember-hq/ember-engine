@@ -544,6 +544,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `border_color` | nil | `nil` | The border's colour. Empty: the theme's. |
 | `padding` | string | `"0"` | Room kept inside its edges: one number for all sides, or left, top, right, bottom. |
 | `transparent` | bool | `false` | On: it draws nothing, only holds and places its children. |
+| `clip` | bool | `false` | On: its own size only, and its children are cut at its edges (a row that slides open). |
 | `anchors` | string | `"top_left"` | Where it sits in its parent: a preset (top_left, center, full_rect…) or four fractions left, top, right, bottom. Ignored inside a box. |
 | `offset` | vector | `vec2(0, 0)` | Moves it from where its anchors put it, in pixels. |
 | `min_size` | vector | `vec2(0, 0)` | The smallest width and height it may take, in pixels. |

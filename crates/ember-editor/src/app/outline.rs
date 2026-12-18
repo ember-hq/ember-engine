@@ -139,6 +139,33 @@ pub struct TreeRow {
     pub lock: Option<NodeId>,
 }
 
+/// How long a row takes to slide open or shut, in seconds.
+pub const SLIDE_TIME: f32 = 0.14;
+
+/// A row sliding open (`open`) or shut, `t` from 0 to 1 of the way.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Slide {
+    pub panel: NodeId,
+    pub open: bool,
+    pub t: f32,
+}
+
+/// The share of a row's height shown `t` of the way through a slide.
+fn slide_height(open: bool, t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    let eased = t * t * (3.0 - 2.0 * t);
+    if open { eased } else { 1.0 - eased }
+}
+
+/// Show or hide row `panel`, at `share` of its height.
+fn place_row(tree: &mut NodeTree, panel: NodeId, shown: bool, share: f32) {
+    if let Some(p) = node_mut::<Panel>(tree, panel) {
+        let base = p.base_mut();
+        base.visible = shown;
+        base.min_size = Vec2::new(0.0, ROW_H * share);
+    }
+}
+
 /// Where a dragged row would land.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Drop {
@@ -182,6 +209,11 @@ pub struct Outline {
     pub entries: Vec<TreeEntry>,
     /// The widgets of each shown scene row (empty while playing).
     pub tree_rows: Vec<TreeRow>,
+    /// The widgets of every scene row, one per entry, shown or folded
+    /// away: a fold shows and hides rows, it builds none.
+    pub all_rows: Vec<TreeRow>,
+    /// Rows sliding open or shut after a fold.
+    pub sliding: Vec<Slide>,
     /// Folded node paths, per scene file (kept while the editor is open).
     pub folded: BTreeMap<String, BTreeSet<String>>,
     /// The scene the entries are from.
@@ -313,7 +345,8 @@ impl Outline {
             scroll,
             VBox::new()
                 .with_spacing(0.0)
-                .with_padding(Margins::new(4.0, 2.0, 4.0, 4.0)),
+                .with_padding(Margins::new(4.0, 2.0, 4.0, 4.0))
+                .collapsing_hidden(),
         );
         let drop_line = add(
             tree,
@@ -397,6 +430,8 @@ impl Outline {
             rows: Vec::new(),
             entries: Vec::new(),
             tree_rows: Vec::new(),
+            all_rows: Vec::new(),
+            sliding: Vec::new(),
             folded: BTreeMap::new(),
             scene_key: String::new(),
             locked: HashSet::new(),
@@ -522,27 +557,110 @@ impl Outline {
             return;
         }
         self.clear_rows(ctx);
-        let shown = self.shown_entries();
         let wide = self.width >= WIDE_DOCK;
-        for i in shown {
+        for i in 0..self.entries.len() {
             let e = self.entries[i].clone();
             let row = self.spawn_row(ctx, i, &e, wide);
-            self.rows.push((row.button, e.node));
-            self.tree_rows.push(row);
+            self.all_rows.push(row);
         }
         self.hovered = None;
+        self.show_rows(ctx.tree(), false);
+    }
+
+    /// Show the rows the folds and the filter let through and hide the
+    /// others, sliding them open or shut when `slide`; the fold arrows
+    /// follow.
+    pub fn show_rows(&mut self, tree: &mut NodeTree, slide: bool) {
+        let shown = self.shown_entries();
+        let mut wanted = vec![false; self.all_rows.len()];
+        for &i in &shown {
+            if let Some(w) = wanted.get_mut(i) {
+                *w = true;
+            }
+        }
+        let filtering = !self.filter.trim().is_empty();
+        let folded: Vec<bool> = self
+            .entries
+            .iter()
+            .map(|e| !filtering && self.is_folded(&e.path))
+            .collect();
+        let p = style::palette();
+        for (i, row) in self.all_rows.iter().enumerate() {
+            let want = wanted[i];
+            if let Some(fold) = row.fold
+                && let Some(b) = node_mut::<Button>(tree, fold)
+            {
+                let f = folded.get(i).copied().unwrap_or(false);
+                let text = if f { "Unfold" } else { "Fold" };
+                if b.text != text {
+                    b.set_text(text);
+                }
+                let icon = if f {
+                    Icon::ChevronRight
+                } else {
+                    Icon::ChevronDown
+                };
+                set_small_icon(
+                    b,
+                    self.icons,
+                    icon,
+                    p.text_secondary,
+                    if f { ">" } else { "v" },
+                );
+            }
+            let visible = tree.get(row.panel).is_some_and(|n| n.visible());
+            let at = self.sliding.iter().position(|s| s.panel == row.panel);
+            let closing = at.is_some_and(|a| !self.sliding[a].open);
+            if want == (visible && !closing) {
+                continue;
+            }
+            // Turning back mid-slide starts from where the row is.
+            let t = at.map_or(0.0, |a| 1.0 - self.sliding.remove(a).t);
+            if slide {
+                self.sliding.push(Slide {
+                    panel: row.panel,
+                    open: want,
+                    t,
+                });
+                place_row(tree, row.panel, true, slide_height(want, t));
+            } else {
+                place_row(tree, row.panel, want, 1.0);
+            }
+        }
+        self.tree_rows = shown
+            .iter()
+            .filter_map(|&i| self.all_rows.get(i).copied())
+            .collect();
+        self.rows = self.tree_rows.iter().map(|r| (r.button, r.node)).collect();
+    }
+
+    /// Move the sliding rows on by `dt` seconds.
+    pub fn slide(&mut self, tree: &mut NodeTree, dt: f32) {
+        if self.sliding.is_empty() {
+            return;
+        }
+        for s in &mut self.sliding {
+            s.t = (s.t + dt / SLIDE_TIME).min(1.0);
+            let done = s.t >= 1.0;
+            let shown = s.open || !done;
+            let share = if done { 1.0 } else { slide_height(s.open, s.t) };
+            place_row(tree, s.panel, shown, share);
+        }
+        self.sliding.retain(|s| s.t < 1.0);
     }
 
     fn clear_rows(&mut self, ctx: &mut NodeContext) {
-        let panels: HashSet<NodeId> = self.tree_rows.iter().map(|r| r.button).collect();
+        let panels: HashSet<NodeId> = self.all_rows.iter().map(|r| r.button).collect();
         for &(button, _) in &self.rows {
             if !panels.contains(&button) {
                 ctx.despawn(button);
             }
         }
-        for row in std::mem::take(&mut self.tree_rows) {
+        for row in std::mem::take(&mut self.all_rows) {
             ctx.despawn(row.panel);
         }
+        self.tree_rows.clear();
+        self.sliding.clear();
         self.rows.clear();
     }
 
@@ -606,7 +724,7 @@ impl Outline {
         if !set.remove(&e.path) {
             set.insert(e.path.clone());
         }
-        self.respawn(ctx);
+        self.show_rows(ctx.tree(), true);
     }
 
     /// Show the rows matching `text`.
@@ -615,7 +733,7 @@ impl Outline {
             return;
         }
         self.filter = text.to_string();
-        self.respawn(ctx);
+        self.show_rows(ctx.tree(), false);
     }
 
     fn spawn_row(&self, ctx: &mut NodeContext, i: usize, e: &TreeEntry, wide: bool) -> TreeRow {
@@ -625,17 +743,20 @@ impl Outline {
             self.list,
             Panel::new()
                 .with_border(0.0, None)
+                .clipping()
                 .with_min_size(Vec2::new(0.0, ROW_H)),
         );
         if let Some(pn) = node_mut::<Panel>(ctx.tree(), panel) {
             paint_panel(pn, selected, false, false);
         }
+        // Held at the top at full height: a sliding row shows its top.
         let hbox = ctx.spawn_child(
             panel,
             HBox::new()
                 .with_spacing(0.0)
                 .with_padding(Margins::new(e.depth as f32 * INDENT, 0.0, 2.0, 0.0))
-                .with_anchors(Anchors::FULL_RECT),
+                .with_anchors(Anchors::TOP_WIDE)
+                .with_min_size(Vec2::new(0.0, ROW_H)),
         );
         let fold = if e.has_children {
             let folded = self.is_folded(&e.path) && self.filter.trim().is_empty();
@@ -1548,7 +1669,8 @@ impl ember_scene::Node for Outline {
         });
     }
 
-    fn process(&mut self, _dt: f32, ctx: &mut NodeContext) {
+    fn process(&mut self, dt: f32, ctx: &mut NodeContext) {
+        self.slide(ctx.tree(), dt);
         self.frame(ctx);
         let me = ctx.current_id();
         for command in self.project.frame(ctx) {

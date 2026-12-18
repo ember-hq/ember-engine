@@ -559,3 +559,46 @@ fn the_tree_keys_move_select_and_fold_once_a_row_was_clicked() {
         before
     );
 }
+
+#[test]
+fn folding_hides_rows_in_place_and_slides_them() {
+    let (mut e, _d) = editor();
+    let outline = panel::<Outline>(&e.tree).unwrap().clone();
+    let panels: Vec<NodeId> = outline.all_rows.iter().map(|r| r.panel).collect();
+    let look = row(&e, "Player/Look").panel;
+    let fold = row(&e, "Player").fold.unwrap();
+    click(&mut e, fold);
+    // Nothing rebuilt: the same rows, Look sliding shut.
+    let outline = panel::<Outline>(&e.tree).unwrap().clone();
+    assert_eq!(
+        outline.all_rows.iter().map(|r| r.panel).collect::<Vec<_>>(),
+        panels
+    );
+    assert_eq!(shown(&e), ["Level", "Back", "Player", "Coin"]);
+    assert!(outline.sliding.iter().any(|s| s.panel == look && !s.open));
+    let mid = rect(&e, look).h;
+    assert!(mid < ember_editor::app::style::ROW_H, "{mid}");
+    for _ in 0..20 {
+        idle(&mut e);
+    }
+    assert!(!e.tree.get(look).unwrap().visible(), "hidden once shut");
+    assert!(panel::<Outline>(&e.tree).unwrap().sliding.is_empty());
+    let coin = row(&e, "Coin").panel;
+    let player = row(&e, "Player").panel;
+    assert_eq!(
+        rect(&e, coin).y,
+        rect(&e, player).y + ember_editor::app::style::ROW_H,
+        "no gap left"
+    );
+    // Open again: it slides back to full height.
+    click(&mut e, fold);
+    assert!(e.tree.get(look).unwrap().visible());
+    for _ in 0..20 {
+        idle(&mut e);
+    }
+    assert_eq!(rect(&e, look).h, ember_editor::app::style::ROW_H);
+    assert_eq!(
+        shown(&e),
+        ["Level", "Back", "Player", "Look", "Gun", "Coin"]
+    );
+}
