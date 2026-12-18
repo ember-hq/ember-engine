@@ -47,47 +47,66 @@ pub struct Particles2D {
     name: String,
     #[transform]
     pub transform: Transform2D,
+    /// On: it sends out particles. Off: no new ones; those alive finish.
     #[export]
     pub emitting: bool,
+    /// The most particles alive at once. A one-shot burst sends this many.
     #[export]
     pub amount: u32,
+    /// How many particles it sends out a second.
     #[export]
     pub rate: f32,
+    /// On: it sends one burst of amount particles, then stops and emits
+    /// finished.
     #[export]
     pub one_shot: bool,
+    /// How many seconds each particle lives.
     #[export]
     pub lifetime: f32,
+    /// The way particles leave, turned with the node. (0, -1) is up.
     #[export]
     pub direction: Vec2,
+    /// How far particles may stray from direction, in degrees either side.
     #[export]
     pub spread: f32,
+    /// The slowest a particle leaves, in pixels a second.
     #[export]
     pub speed_min: f32,
+    /// The fastest a particle leaves, in pixels a second.
     #[export]
     pub speed_max: f32,
+    /// Pulls every particle, in pixels a second per second. (0, 98) falls down.
     #[export]
     pub gravity: Vec2,
+    /// Slows particles down: the share of speed lost each second. 0 keeps their
+    /// speed.
     #[export]
     pub drag: f32,
+    /// Each particle's radius, in pixels.
     #[export]
     pub size: f32,
+    /// A particle's colour when it is born.
     #[export]
     pub color_start: Color,
+    /// A particle's colour when it dies. It fades there over its lifetime.
     #[export]
     pub color_end: Color,
+    /// Picks the random pattern. The same seed gives the same particles each
+    /// time.
     #[export]
     pub seed: u32,
+    /// On: particles move with the node. Off: they stay in the world, so a
+    /// moving emitter leaves a trail.
     #[export]
     pub local_coords: bool,
     #[export(enum = "Alpha,Add,Multiply")]
     pub blend: BlendMode,
-    /// The shader it is drawn through (v0.4 L2): one built in
-    /// (`outline`, `flash`, `dissolve`, `water`, `crt`), a project file
-    /// (`shaders/glow.eshader`), or empty for none.
+    /// The shader it is drawn through: a built-in (outline, flash, dissolve,
+    /// water, crt) or a project .eshader file. Empty: none.
     #[export]
     pub material: String,
-    /// The values its parameters take, by name; the others keep the
-    /// shader's defaults.
+    /// The values the scene gives the shader's parameters, by name. The others
+    /// keep the shader's defaults.
     #[export]
     pub material_params: MaterialParams,
     #[export]

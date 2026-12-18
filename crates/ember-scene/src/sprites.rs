@@ -750,6 +750,29 @@ impl NodeName for AnimatedSprite {
         }
     }
 
+    fn property_doc(&self, key: &str) -> &'static str {
+        match key {
+            "frames" => "The sprite frames file (.esprites) with its clips.",
+            "clip" => "The clip it shows, by name. A new clip starts at its first frame.",
+            "frame" => "The frame of the clip it shows, from 0.",
+            "playing" => "On: the clip plays. In a scene, it starts as soon as it loads.",
+            "speed_scale" => "How fast the clip plays: 1 is its own speed, 2 twice as fast.",
+            "flip_h" => "Mirrors the frame left to right.",
+            "flip_v" => "Mirrors the frame top to bottom.",
+            "tint" => "Tints the frame: white keeps its colours, and its alpha fades it.",
+            "centered" => {
+                "On: the frame is centred on the node, so it turns about its middle. \
+                 Off: its top-left corner is there."
+            }
+            "offset" => "Moves the frame from the node's place, in pixels.",
+            "flash" => {
+                "Paints the frame in this colour, for a hit. Its alpha is how much: 0 is none."
+            }
+            "outline" => "Draws a one-pixel line of this colour around the frame. Clear: none.",
+            _ => crate::common_property_doc(key),
+        }
+    }
+
     fn transform(&self) -> Option<&Transform2D> {
         Some(&self.transform)
     }

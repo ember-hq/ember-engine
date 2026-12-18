@@ -1592,6 +1592,11 @@ impl Document {
             .map_or(PropertyHint::None, |n| n.property_hint(key))
     }
 
+    /// What `key` does, for the inspector's tooltip (`""`: not known).
+    pub fn property_doc(&self, id: NodeId, key: &str) -> &'static str {
+        self.tree.get(id).map_or("", |n| n.property_doc(key))
+    }
+
     /// Set one component of a `Vec2` (0–1) or `Color` (0–3) from
     /// `text`; other kinds parse the whole value. One `SetProperty`.
     pub fn set_property_component(

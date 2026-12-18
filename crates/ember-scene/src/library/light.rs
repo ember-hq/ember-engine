@@ -19,6 +19,8 @@ use glam::{Affine2, Vec2};
 #[class_name = "Darkness2D"]
 pub struct Darkness2D {
     name: String,
+    /// What no light reaches turns this colour. White changes nothing,
+    /// black hides it.
     #[export]
     pub color: Color,
     #[export]
@@ -85,18 +87,30 @@ pub struct Light2D {
     name: String,
     #[transform]
     pub transform: Transform2D,
+    /// The colour of the light.
     #[export]
     pub color: Color,
+    /// How bright it is. 1 shows things as painted at the centre; more
+    /// makes the bright part wider.
     #[export]
     pub energy: f32,
+    /// How far it reaches, in pixels, fading to nothing at the edge.
     #[export]
     pub radius: f32,
+    /// How wide it shines, in degrees: 360 all around, less for a beam
+    /// along the node's +x. Turn the beam with `rotation`.
     #[export]
     pub spread: f32,
+    /// How much of a beam's width fades at its sides, from 0 (a hard
+    /// edge) to 1.
     #[export]
     pub softness: f32,
+    /// On, walls, shapes and occluders that cast a shadow stop this
+    /// light. Off until asked for: each shadow costs a little.
     #[export]
     pub shadows: bool,
+    /// Softens the shadows' edges: how big the lamp looks, in pixels.
+    /// 0 gives sharp edges.
     #[export]
     pub shadow_blur: f32,
     #[export]
@@ -192,6 +206,8 @@ pub struct Occluder2D {
     name: String,
     #[transform]
     pub transform: Transform2D,
+    /// The corners of the shape that stops light, in the node's own
+    /// space. The outline must not cross itself.
     #[export]
     pub points: Vec<Vec2>,
     #[export]

@@ -53,23 +53,29 @@ pub struct Label2D {
     name: String,
     #[transform]
     pub transform: Transform2D,
+    /// The line of text it draws.
     #[export]
     pub text: String,
+    /// The font file it uses (.ttf or .otf, from the project). Empty: the
+    /// default font.
     #[export]
     pub font: String,
+    /// How tall the letters are, in pixels.
     #[export]
     pub font_size: f32,
+    /// Where the text sits against the node's place: Left starts there, Center
+    /// is centred on it, Right ends there.
     #[export(enum = "Left,Center,Right")]
     pub align: TextAlign,
+    /// The colour of the text.
     #[export]
     pub color: Color,
-    /// The shader it is drawn through (v0.4 L2): one built in
-    /// (`outline`, `flash`, `dissolve`, `water`, `crt`), a project file
-    /// (`shaders/glow.eshader`), or empty for none.
+    /// The shader it is drawn through: a built-in (outline, flash, dissolve,
+    /// water, crt) or a project .eshader file. Empty: none.
     #[export]
     pub material: String,
-    /// The values its parameters take, by name; the others keep the
-    /// shader's defaults.
+    /// The values the scene gives the shader's parameters, by name. The others
+    /// keep the shader's defaults.
     #[export]
     pub material_params: MaterialParams,
     #[export]

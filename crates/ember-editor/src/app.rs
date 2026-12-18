@@ -1246,6 +1246,7 @@ impl EditorApp {
         let script = self.doc.script_of(id).cloned().map(|s| {
             let info = self.script_info(&s.path);
             let mut exports: Vec<(String, Variant, bool)> = Vec::new();
+            let docs = info.as_ref().map(|i| i.docs.clone()).unwrap_or_default();
             let error = match &info {
                 Ok(info) => {
                     for (k, default) in &info.exports {
@@ -1264,6 +1265,7 @@ impl EditorApp {
             inspector::ScriptView {
                 path: s.path.clone(),
                 exports,
+                docs,
                 error,
             }
         });
@@ -1316,13 +1318,14 @@ impl EditorApp {
                     p.name.clone(),
                     set.unwrap_or(&p.default).clone(),
                     set.is_some(),
-                    p.doc.clone(),
+                    p.tooltip(),
                 ));
             }
         }
         for (k, v) in &m.params.0 {
             if !params.iter().any(|(p, ..)| p == k) {
-                params.push((k.clone(), v.clone(), true, String::new()));
+                let tip = "The shader has no parameter by this name. × takes it out of the scene.";
+                params.push((k.clone(), v.clone(), true, tip.to_string()));
             }
         }
         let error = m.slot.error().map(str::to_string).or_else(|| {

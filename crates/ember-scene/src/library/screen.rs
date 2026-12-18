@@ -16,15 +16,19 @@ use ember_macros::Node;
 #[class_name = "ScreenEffect"]
 pub struct ScreenEffect {
     name: String,
-    /// One built in (`crt`, `water`, `dissolve`, `flash`, `outline`) or
-    /// a project file (`shaders/glow.eshader`); empty does nothing.
+    /// The shader everything drawn before it goes through: a built-in (crt,
+    /// water, dissolve, flash, outline) or a project .eshader file. Empty: does
+    /// nothing.
     #[export]
     pub material: String,
-    /// The values its parameters take, by name.
+    /// The values the scene gives the shader's parameters, by name. The others
+    /// keep the shader's defaults.
     #[export]
     pub material_params: MaterialParams,
     #[export]
     pub visible: bool,
+    /// What it covers: everything drawn below this z (and on lower layers) goes
+    /// through the shader. What is drawn above it does not.
     #[export]
     pub z: f32,
     material_slot: MaterialSlot,

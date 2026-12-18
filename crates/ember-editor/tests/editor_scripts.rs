@@ -753,8 +753,87 @@ fn classes_list_properties_signals_and_methods() {
     assert!(text.contains("  method timer:start(seconds?)\n"));
     let json_text = classes_json(&classes);
     assert!(json_text.starts_with("{\n  \"classes\": ["));
-    assert!(json_text.contains("{ \"name\": \"filter\", \"kind\": \"string\", \"default\": \"\\\"Linear\\\"\", \"options\": [\"Linear\", \"Nearest\"] }"));
+    assert!(json_text.contains("{ \"name\": \"filter\", \"kind\": \"string\", \"default\": \"\\\"Linear\\\"\", \"description\": "));
+    assert!(json_text.contains(", \"options\": [\"Linear\", \"Nearest\"] }"));
     assert_eq!(json("a\"b\\c\n\u{1}"), "\"a\\\"b\\\\c\\n\\u0001\"");
+}
+
+#[test]
+fn classes_carry_each_propertys_description() {
+    let mut classes = ClassDB::new();
+    ember_scene::register_builtin(&mut classes);
+    ember_ui::register_classes(&mut classes);
+    let z = ember_scene::common_property_doc("z");
+    let text = classes_text(&classes);
+    assert!(
+        text.contains(&format!("  z: number = 0\n      {z}\n")),
+        "{text}"
+    );
+    let json_text = classes_json(&classes);
+    assert!(
+        json_text.contains(&format!(
+            "{{ \"name\": \"z\", \"kind\": \"number\", \"default\": \"0\", \"description\": {} }}",
+            json(z)
+        )),
+        "{json_text}"
+    );
+    // Every property and shader parameter has the key, described or not.
+    let props = json_text.matches("\"kind\": ").count();
+    assert_eq!(json_text.matches("\"description\": ").count(), props);
+}
+
+#[test]
+fn classes_list_the_built_in_shaders_with_their_parameters() {
+    let classes = ClassDB::new();
+    let text = classes_text(&classes);
+    assert!(
+        text.contains(
+            "shader dissolve: Dissolve (built in): eaten away by noise, with a glowing edge.\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("  progress: float = 0.5\n      How much has gone: 0 whole, 1 gone. Tween it to dissolve. From 0 to 1. Default 0.5.\n"),
+        "{text}"
+    );
+    let json_text = classes_json(&classes);
+    assert!(json_text.contains("\"shaders\": [\n    {\n      \"name\": \"outline\","));
+    assert!(
+        json_text.contains("{ \"name\": \"progress\", \"kind\": \"float\", \"default\": \"0.5\", \"description\": \"How much has gone: 0 whole, 1 gone. Tween it to dissolve\", \"range\": [0, 1] }"),
+        "{json_text}"
+    );
+    assert!(json_text.contains("{ \"name\": \"grain\", \"kind\": \"float\", \"default\": \"6\", \"description\": \"How many holes across the picture. More makes them smaller\" }"));
+    for name in ["outline", "flash", "dissolve", "water", "crt"] {
+        assert!(
+            json_text.contains(&format!("\"name\": \"{name}\",\n      \"about\": ")),
+            "{name}"
+        );
+    }
+}
+
+/// Built-in properties still without a description.
+const UNDESCRIBED: &[&str] = &[];
+
+#[test]
+fn every_built_in_property_is_described() {
+    let mut classes = ClassDB::new();
+    ember_scene::register_builtin(&mut classes);
+    ember_ui::register_classes(&mut classes);
+    let mut missing = Vec::new();
+    for class in classes.names() {
+        let Some(node) = classes.instantiate_node(class) else {
+            continue;
+        };
+        for p in node.property_list() {
+            if node.property_doc(p).is_empty() {
+                missing.push(format!("{class}.{p}"));
+            }
+        }
+    }
+    missing.sort();
+    let mut expected: Vec<String> = UNDESCRIBED.iter().map(|s| s.to_string()).collect();
+    expected.sort();
+    assert_eq!(missing, expected);
 }
 
 #[test]

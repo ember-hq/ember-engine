@@ -257,6 +257,9 @@ fn read_signals(script: &Script) -> Result<Vec<String>, String> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ScriptInfo {
     pub exports: BTreeMap<String, Variant>,
+    /// What each export does, from the comments in `export = { … }`
+    /// ([`export_docs`](crate::export_docs)), by name.
+    pub docs: BTreeMap<String, String>,
     pub signals: Vec<String>,
     pub functions: Vec<String>,
 }
@@ -397,6 +400,7 @@ impl LuaHost {
         let loaded = self.shared.file(path)?;
         Ok(ScriptInfo {
             exports: loaded.exports.clone(),
+            docs: crate::export_docs(&loaded.text),
             signals: loaded.signals.clone(),
             functions: loaded.script.functions(),
         })

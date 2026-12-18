@@ -134,9 +134,29 @@ has changed. The decisions are ADR-088 to ADR-105.
   field or function of the same name still comes first. See `API.md`.
 - **Music in layers.** A `MusicPlayer`'s `volume` can change while it plays,
   and players with the same `sync` start together.
+- **A comment describes an export.** In an `export` table written over
+  several lines, a `--` comment after a field, or on the lines just above
+  it, is the field's tooltip in the inspector.
 
 #### The editor
 
+- **Tooltips in the inspector.** Resting the pointer on a property's name
+  or its field shows what it does after half a second, with its unit or
+  range when it has one. Every built-in property has a description (the
+  lights' colour and strength fields will follow). A material parameter
+  shows its shader comment, its range and its default; a script export
+  shows its comment. The toolbar buttons say what they do and their keys.
+  The tooltip never takes a click or a key.
+- **Describe a shader parameter.** A `.eshader` uniform's comment is its
+  description, as before, and `///` lines just above it now count too. A
+  comment that starts with `[min, max]` gives its range:
+  `uniform float progress = 0.5; // [0, 1] How much has gone`. The range
+  is a hint; nothing clamps the value. The five built-ins are described.
+- **`classes` describes each property.** `ember-editor classes` prints a
+  description under each property, and `classes --json` gives every
+  property a `description` (empty when none is known) and lists the
+  built-in shaders with their parameters (`shaders`: kind, default,
+  description, range). `API.md`'s property tables have the same text.
 - **The editor without a window** (ADR-091). An `editor` table in Luau
   edits scenes as the editor's panels do, one undo step per call:
   `editor.add("Sprite", { parent = "Room", texture = "art/bone.png" })`,
@@ -285,6 +305,15 @@ has changed. The decisions are ADR-088 to ADR-105.
 
 #### For Rust code
 
+- **Tooltips for any control**: `with_tooltip(text)` (or
+  `ControlBase::tooltip`) shows the text near the pointer once it rests on
+  the control; `UiRoot::tooltip` says what is shown. See
+  `ember_ui::tooltip`.
+- **`NodeName::property_doc`**: what a property does. `#[derive(Node)]`
+  takes the first paragraph of an `#[export]` field's `///` comment;
+  `ember_scene::common_property_doc` covers keys many nodes share. Also
+  `ShaderParam::range` and `tooltip`, `ScriptInfo::docs` and
+  `ember_script::export_docs`.
 - **`ctx.wire` and `ctx.relay`** (ADR-107): a root wires its children to
   each other in `ready`. `ctx.wire(Paddle::obey)` calls `obey` on the
   root's `Paddle` child with every `Orders` emitted in the tree;

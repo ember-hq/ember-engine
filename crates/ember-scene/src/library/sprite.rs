@@ -32,39 +32,51 @@ pub struct Sprite {
     name: String,
     #[transform]
     pub transform: Transform2D,
+    /// The picture it draws: an image file from the project.
     #[export]
     pub texture: String,
+    /// On: the picture is centred on the node. Off: its top-left corner is
+    /// there.
     #[export]
     pub centered: bool,
+    /// Moves the picture from the node's place, in pixels.
     #[export]
     pub offset: Vec2,
+    /// The top-left of the part of the picture to draw, in texture pixels.
     #[export]
     pub region_position: Vec2,
+    /// How much of the picture to draw, in texture pixels. (0, 0) draws all of
+    /// it.
     #[export]
     pub region_size: Vec2,
+    /// Mirrors the picture left to right.
     #[export]
     pub flip_h: bool,
+    /// Mirrors the picture top to bottom.
     #[export]
     pub flip_v: bool,
+    /// Tints the picture: white keeps its colours, and its alpha fades it.
     #[export]
     pub modulate: Color,
+    /// Nearest keeps pixel art sharp when it grows. Linear smooths it.
     #[export(enum = "Linear,Nearest")]
     pub filter: TextureFilter,
-    /// Painted over the picture; its alpha is how much (v0.4 L2).
+    /// Paints the picture in this colour, for a hit. Its alpha is how much: 0
+    /// is none.
     #[export]
     pub flash: Color,
-    /// A one-pixel line around the picture; clear: none.
+    /// Draws a one-pixel line of this colour around the picture. Clear: none.
     #[export]
     pub outline: Color,
     #[export(enum = "Alpha,Add,Multiply")]
     pub blend: BlendMode,
-    /// The shader it is drawn through (v0.4 L2): one built in
-    /// (`outline`, `flash`, `dissolve`, `water`, `crt`), a project file
-    /// (`shaders/glow.eshader`), or empty for none.
+    /// The shader it is drawn through: a built-in (outline, flash, dissolve,
+    /// water, crt) or a project .eshader file. Empty: none. It sees the
+    /// texture.
     #[export]
     pub material: String,
-    /// The values its parameters take, by name; the others keep the
-    /// shader's defaults.
+    /// The values the scene gives the shader's parameters, by name. The others
+    /// keep the shader's defaults.
     #[export]
     pub material_params: MaterialParams,
     #[export]

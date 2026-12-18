@@ -54,6 +54,8 @@ pub fn collect_controls(
 /// What a routing pass produced: signals to emit, in order.
 pub struct Routed {
     pub signals: Vec<(NodeId, PendingSignal)>,
+    /// The deepest control under the pointer that has a tooltip.
+    pub tooltip: Option<NodeId>,
 }
 
 /// Route one frame of `input` to the controls under `root`:
@@ -120,6 +122,12 @@ pub fn route(
             }
         }
     }
+
+    let tooltip = order.iter().rev().copied().find(|&id| {
+        tree.get(id)
+            .and_then(|n| registry.cast(n))
+            .is_some_and(|c| c.base().hovered && !c.base().tooltip.is_empty())
+    });
 
     // 2. Buttons
     let buttons = [
@@ -279,5 +287,5 @@ pub fn route(
             }
         }
     }
-    Routed { signals }
+    Routed { signals, tooltip }
 }

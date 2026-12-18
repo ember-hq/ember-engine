@@ -51,29 +51,36 @@ pub struct Shape2D {
     name: String,
     #[transform]
     pub transform: Transform2D,
+    /// What it draws: Rect uses size, Circle uses radius, Polygon uses sides
+    /// and radius.
     #[export(enum = "Rect,Circle,Polygon")]
     pub shape: ShapeKind,
+    /// The rectangle's width and height, in pixels, centred on the node.
     #[export]
     pub size: Vec2,
+    /// The circle's or polygon's radius, in pixels.
     #[export]
     pub radius: f32,
+    /// How many corners the polygon has (3 is a triangle). One points up.
     #[export]
     pub sides: u32,
+    /// On: the shape is filled. Off: only its outline, thickness wide.
     #[export]
     pub filled: bool,
+    /// The outline's width in pixels, when filled is off.
     #[export]
     pub thickness: f32,
+    /// The shape's colour.
     #[export]
     pub color: Color,
     #[export(enum = "Alpha,Add,Multiply")]
     pub blend: BlendMode,
-    /// The shader it is drawn through (v0.4 L2): one built in
-    /// (`outline`, `flash`, `dissolve`, `water`, `crt`), a project file
-    /// (`shaders/glow.eshader`), or empty for none.
+    /// The shader it is drawn through: a built-in (outline, flash, dissolve,
+    /// water, crt) or a project .eshader file. Empty: none.
     #[export]
     pub material: String,
-    /// The values its parameters take, by name; the others keep the
-    /// shader's defaults.
+    /// The values the scene gives the shader's parameters, by name. The others
+    /// keep the shader's defaults.
     #[export]
     pub material_params: MaterialParams,
     #[export]

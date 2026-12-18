@@ -1,8 +1,8 @@
 // Dissolve (built in): eaten away by noise, with a glowing edge.
-uniform float progress = 0.5; // 0: whole, 1: gone
-uniform vec4 edge_color = vec4(1.0, 0.55, 0.1, 1.0); // the burning edge
-uniform float edge_width = 0.08; // how wide the edge is, 0 to 1
-uniform float grain = 6.0; // how many holes across
+uniform float progress = 0.5; // [0, 1] How much has gone: 0 whole, 1 gone. Tween it to dissolve
+uniform vec4 edge_color = vec4(1.0, 0.55, 0.1, 1.0); // The colour of the burning edge
+uniform float edge_width = 0.08; // [0, 1] How wide the burning edge is. 0: no edge
+uniform float grain = 6.0; // How many holes across the picture. More makes them smaller
 
 float hash21(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));

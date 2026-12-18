@@ -966,6 +966,24 @@ impl NodeName for TileMap {
         PropertyHint::None
     }
 
+    fn property_doc(&self, key: &str) -> &'static str {
+        match key {
+            "position" => "Where the map's top-left cell is, in pixels from its parent's origin.",
+            "cell_size" => "The width and height of one cell, in pixels.",
+            "tile_set" => {
+                "The tile set file (.etileset): its symbols and the picture they come from."
+            }
+            "rows" => {
+                "The map, one text per row: each symbol is a tile of the set, a space is empty."
+            }
+            "modulate" => "Tints every tile: white keeps their colours, and its alpha fades them.",
+            "collision_layer" => {
+                "The layers its solid tiles are on, as bits (1, 2, 4…). 0: bodies pass through."
+            }
+            _ => crate::common_property_doc(key),
+        }
+    }
+
     fn transform(&self) -> Option<&Transform2D> {
         Some(&self.transform)
     }
