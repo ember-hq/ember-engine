@@ -13,7 +13,8 @@
 //! …)` (a scripted node, a signal its script declares in `signals`),
 //! `h:connect(source, signal, method)` (`source` a handle or a path
 //! from `h`), `h:free()`, `h:is_valid()`, `h:set_process_mode("always")`
-//! (`"inherit"`, `"pausable"`; v0.3 U3); for a `KinematicBody2D`,
+//! (`"inherit"`, `"pausable"`; v0.3 U3; `"disabled"` stops the node,
+//! v0.4) and `h:process_mode()`; for a `KinematicBody2D`,
 //! `h:move_and_slide()` (with the step's `dt`; whether it hit anything)
 //! and `h:is_on_floor()`, `h:is_on_wall()`, `h:is_on_ceiling()`.
 //!
@@ -413,20 +414,24 @@ pub(crate) fn methods(shared: &Rc<Shared>) -> mlua::Result<Table> {
         "set_process_mode",
         lua.create_function(move |lua, (ud, mode): (AnyUserData, String)| {
             let (id, _) = handle(lua, &ud, "set_process_mode")?;
-            let mode = match mode.as_str() {
-                "inherit" => ProcessMode::Inherit,
-                "pausable" => ProcessMode::Pausable,
-                "always" => ProcessMode::Always,
-                other => {
-                    return Err(located(
-                        lua,
-                        format!(
-                            "`set_process_mode`: {other:?} is not \"inherit\", \"pausable\" or \"always\""
-                        ),
-                    ));
-                }
+            let Some(mode) = ProcessMode::from_name(&mode) else {
+                return Err(located(
+                    lua,
+                    format!(
+                        "`set_process_mode`: {mode:?} is not \"inherit\", \"pausable\", \"always\" or \"disabled\""
+                    ),
+                ));
             };
             s.with_ctx(|ctx, _| ctx.tree().set_process_mode(id, mode))
+        })?,
+    )?;
+
+    let s = shared.clone();
+    t.raw_set(
+        "process_mode",
+        lua.create_function(move |lua, ud: AnyUserData| {
+            let (id, _) = handle(lua, &ud, "process_mode")?;
+            s.with_ctx(|ctx, _| ctx.tree().process_mode(id).name())
         })?,
     )?;
 

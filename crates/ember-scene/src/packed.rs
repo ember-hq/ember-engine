@@ -1,7 +1,7 @@
 //! `PackedScene`: a parsed `.escene` file that instantiates into a
 //! `NodeTree` (ADR-025).
 
-use crate::{ClassDbNodes, NodeId, NodeTree, SceneError};
+use crate::{ClassDbNodes, NodeId, NodeTree, ProcessMode, SceneError};
 use ember_assets::{Asset, AssetError, AssetLoadContext, AssetServer, Handle};
 use ember_core::{ClassDB, Variant};
 use serde::{Deserialize, Serialize};
@@ -67,6 +67,10 @@ struct NodeEntry {
     /// Optional: files without it load as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     groups: Vec<String>,
+    /// The node's [`ProcessMode`] by name (`"disabled"` pauses it, v0.4);
+    /// empty for `inherit`, the default (ADR-092: only what differs).
+    #[serde(default, skip_serializing_if = "is_empty")]
+    process_mode: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -129,6 +133,8 @@ pub struct InstanceOrigin {
     pub script: Option<String>,
     /// The values the nested scene set for that script's exports.
     pub script_values: BTreeMap<String, Variant>,
+    /// The process mode the nested scene gave its root.
+    pub process_mode: ProcessMode,
 }
 
 impl InstanceOrigin {
@@ -155,6 +161,7 @@ impl InstanceOrigin {
                 .script(id)
                 .map(|s| s.overrides.clone())
                 .unwrap_or_default(),
+            process_mode: tree.process_mode(id),
         }
     }
 }
@@ -337,6 +344,12 @@ impl PackedScene {
                 return Err(SceneError::Parse(format!(
                     "node `{}` needs exactly one of `class` and `instance`",
                     n.name
+                )));
+            }
+            if !n.process_mode.is_empty() && ProcessMode::from_name(&n.process_mode).is_none() {
+                return Err(SceneError::Parse(format!(
+                    "node `{}` has process_mode `{}`: not inherit, pausable, always or disabled",
+                    n.name, n.process_mode
                 )));
             }
             for (k, g) in n.groups.iter().enumerate() {
@@ -688,6 +701,10 @@ impl PackedScene {
             for group in &n.groups {
                 tree.add_to_group(id, group);
             }
+            // Over the nested scene's own mode, for an `instance:`.
+            if let Some(mode) = ProcessMode::from_name(&n.process_mode) {
+                tree.set_process_mode(id, mode);
+            }
             Ok(())
         };
         if let Err(e) = finish(tree) {
@@ -779,6 +796,9 @@ pub struct NodeRecord {
     pub groups: Vec<String>,
     /// The attached script (ADR-068); `None` writes no `script:` key.
     pub script: Option<String>,
+    /// The node's process mode; `None` writes no `process_mode:` key
+    /// (the node inherits, or an instance keeps its scene's).
+    pub process_mode: Option<ProcessMode>,
 }
 
 /// Builds an `.escene` file node by node (ADR-037). Nodes are
@@ -828,6 +848,10 @@ impl SceneWriter {
             visible: node.visible,
             z: node.z,
             groups: node.groups,
+            process_mode: node
+                .process_mode
+                .map(|m| m.name().to_string())
+                .unwrap_or_default(),
         });
     }
 
@@ -844,6 +868,10 @@ impl SceneWriter {
             visible: node.visible,
             z: node.z,
             groups: node.groups,
+            process_mode: node
+                .process_mode
+                .map(|m| m.name().to_string())
+                .unwrap_or_default(),
         });
     }
 
@@ -872,8 +900,8 @@ impl PackedScene {
 
     /// Save the subtree under `root` as a scene (ADR-037): every node's
     /// class (looked up in `classes` by Rust type), name, exported
-    /// properties (`NodeName::property_list`), `visible`, `z` and groups
-    /// (ADR-051). Exported
+    /// properties (`NodeName::property_list`), `visible`, `z`, groups
+    /// (ADR-051) and a process mode other than `inherit`. Exported
     /// properties named `visible` or `z` go to those entry fields only.
     ///
     /// Nodes that came from a nested `instance:` are written inline
@@ -1085,6 +1113,7 @@ impl PackedScene {
             z,
             groups: tree.groups_of(id).to_vec(),
             script: script.map(|s| s.path.clone()),
+            process_mode: Some(tree.process_mode(id)).filter(|m| *m != ProcessMode::Inherit),
         });
         // Paths of this node's children, relative to the root.
         let here = match parent {
@@ -1172,6 +1201,7 @@ impl PackedScene {
                 z,
                 groups,
                 script,
+                process_mode: Some(tree.process_mode(id)).filter(|m| *m != instance.process_mode),
             },
             &instance.path,
         );

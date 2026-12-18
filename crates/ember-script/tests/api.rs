@@ -1150,6 +1150,43 @@ function process(self, dt) self.ticks += 1 end
     assert!(g.errors()[0].contains("\"sometimes\" is not"));
 }
 
+#[test]
+fn scripts_read_and_write_a_disabled_mode() {
+    let boss = r#"
+export = { before = "", after = "" }
+function ready(self)
+  local worker = self:get_node("../Worker")
+  self.before = worker:process_mode()
+  worker:set_process_mode("disabled")
+  self.after = worker:process_mode()
+end
+"#;
+    let worker = r#"
+export = { ticks = 0 }
+function process(self, dt) self.ticks += 1 end
+"#;
+    let (tree, ids) = tree_of(&[
+        ("Boss", Some("scripts/boss.luau")),
+        ("Worker", Some("scripts/worker.luau")),
+    ]);
+    let mut g = Game::new(
+        tree,
+        &[("scripts/boss.luau", boss), ("scripts/worker.luau", worker)],
+    );
+    g.frames(3);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(
+        g.field(ids[0], "before"),
+        Some(Variant::String("inherit".into()))
+    );
+    assert_eq!(
+        g.field(ids[0], "after"),
+        Some(Variant::String("disabled".into()))
+    );
+    // Disabled in the boss's `ready`: the worker never processed.
+    assert_eq!(g.field(ids[1], "ticks"), Some(Variant::Int(0)));
+}
+
 // --- Hot reload (v0.3 U2) ---
 
 /// Script files the test edits while the game runs.

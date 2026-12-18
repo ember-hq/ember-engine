@@ -138,6 +138,13 @@ the design notes' v0.4 decisions page; each entry names its own.
   field or function of the same name still comes first. See `API.md`.
 - **Music in layers.** A `MusicPlayer`'s `volume` can change while it plays,
   and players with the same `sync` start together.
+- **Pause one node** (ADR-109). A fourth process mode, `disabled`, stops a
+  node and everything under it, paused tree or not: a `Tween` holds still,
+  a `Timer` stops counting, a player plays nothing until it runs again.
+  `ready` and drawing go on. Scenes save it (`process_mode: "disabled"`,
+  written only when it is not `inherit`), scripts set it with
+  `h:set_process_mode("disabled")` and read it with `h:process_mode()`
+  (Rust: `ProcessMode::Disabled`, `NodeTree::is_process_disabled`).
 - **A comment describes an export** (ADR-108). In an `export` table written
   over several lines, a `--` comment after a field, or on the lines just
   above it, is the field's tooltip in the inspector.
@@ -382,6 +389,24 @@ the design notes' v0.4 decisions page; each entry names its own.
   renames and Backspace deletes. The Node menu's moves are now "Move Into
   Node Above" and "Move Out of Parent". The editor's "…" now sits on the
   baseline (the font's was a centred CJK one).
+- **Pause a node from the tree** (ADR-109). A node that draws nothing (a
+  `Tween`, a `Timer`, a player, a plain `Node`) has no eye: a pause toggle
+  takes its place, dim until hovered. A click stops the node and what is
+  under it, while you edit and in the game, until you switch it back (one
+  undo step, saved in the scene); a paused node's toggle is lit and its
+  name dims, like a hidden one. Its tooltip says what it stops and why
+  there is no eye; the row menu has Pause and Resume.
+- **Every dialog closes with a ×** (v0.4). Add Node, New Game and the
+  folder browser now have the cross Project and Editor Settings had, at
+  the header's right, its × lined up with the content and "Close (Esc)"
+  on hover; Esc does the same. A question that must be answered (save the
+  changes?) keeps its buttons only. The New Game form's fields now reach
+  the card's right edge.
+- **Search fields hold their magnifier** (v0.4). Add Node's search, the
+  Scene tab's and the Project tab's filters draw the magnifier inside the
+  field, centred on the text, instead of a button beside it that sat off
+  centre; the Scene tab's filter takes the whole strip. `ember-ui`:
+  `TextInput::with_icon`.
 - **A new inspector** (v0.4 D7.5). The card shows the class's icon on
   its kind's colour, the name as a field (Enter or leaving it renames,
   Escape puts it back; the Rename button is gone) and "Class · script".
@@ -400,9 +425,19 @@ the design notes' v0.4 decisions page; each entry names its own.
 - **One top bar** (v0.4 D7.6). The menu row and the toolbar are one bar:
   the flame and "Ember", the menus, the file actions, **Play in the
   middle** with its ▾ menu, Pause (F7) and Step (F8) beside it, the
-  scene's name and the dock toggles on the right. Play reads white on a
-  darker green (4.9:1); Stop takes its place while a game runs, and a
-  "● Playing · 60 fps" pill shows the real frames a second.
+  scene's name and the dock toggles on the right. Stop takes Play's
+  place while a game runs, and a "● Playing · 60 fps" chip shows the
+  real frames a second.
+- **One Play control** (v0.4). Play and its ▾ are one split button in
+  the accent (a crease between them, square where they meet), Pause and
+  Step icon buttons beside them, all one height inside a rounded track
+  the toolbar buttons' height. Play takes the accent instead of its own
+  green, so it matches the accent you picked in the dark and the light
+  theme; Stop is red, its ▾ too. While a game runs a soft green chip
+  says "● Playing · 60 fps" (an amber dot and "Paused" while held, Pause
+  lit and showing ▶). Every part's tooltip names its key (F5, ⇧F5, F6,
+  F7, F8). `ember-ui`: `Button::with_joined` squares the corners where
+  buttons meet.
 - **The Play menu** (v0.4 D7.6). Play in the editor (F5), Play in a
   window (⇧F5), Play this scene (F6) and "Default for the Play button…"
   (Editor Settings › General). F5 and the Play button play where

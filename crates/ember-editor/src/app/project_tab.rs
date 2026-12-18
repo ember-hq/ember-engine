@@ -235,7 +235,7 @@ pub struct ProjectTab {
     pub ui_root: NodeId,
     /// The bar: the filter and the four add buttons.
     pub bar: NodeId,
-    pub filter_icon: NodeId,
+    /// The filter field, its magnifier inside it.
     pub filter_field: NodeId,
     /// The filter as typed (names match it ignoring case).
     pub filter: String,
@@ -474,12 +474,7 @@ impl ProjectTab {
             page,
             HBox::new()
                 .with_spacing(2.0)
-                .with_padding(Margins::new(6.0, 5.0, 6.0, 5.0)),
-        );
-        let filter_icon = add(
-            tree,
-            bar,
-            Button::new("").flat().with_min_size(Vec2::new(22.0, 0.0)),
+                .with_padding(Margins::new(8.0, 5.0, 6.0, 5.0)),
         );
         let filter_field = add(
             tree,
@@ -533,7 +528,6 @@ impl ProjectTab {
             page,
             ui_root,
             bar,
-            filter_icon,
             filter_field,
             filter: String::new(),
             new_scene,
@@ -766,7 +760,6 @@ impl ProjectTab {
         self.icons = Some(sheet);
         let p = style::palette();
         for (id, icon, tint) in [
-            (self.filter_icon, Icon::Search, p.text_muted),
             (self.new_scene, Icon::NewScene, p.text_secondary),
             (self.new_script, Icon::NewScript, p.text_secondary),
             (self.new_folder, Icon::NewFolder, p.text_secondary),
@@ -776,6 +769,9 @@ impl ProjectTab {
             if let Some(b) = node_mut::<Button>(tree, id) {
                 set_small_icon(b, Some(sheet), icon, tint, "");
             }
+        }
+        if let Some(f) = node_mut::<TextInput>(tree, self.filter_field) {
+            f.icon = Some(sheet.image(Icon::Search));
         }
         self.stale = true;
     }
@@ -1867,12 +1863,6 @@ impl ProjectTab {
         let folder = self.target_folder();
         let new = |kind| Action::New(kind, folder.clone());
         let action = match button {
-            b if b == self.filter_icon => {
-                if let Some(r) = node_mut::<UiRoot>(ctx.tree(), self.ui_root) {
-                    r.request_focus(Some(self.filter_field));
-                }
-                return Some(Handled);
-            }
             b if b == self.new_scene => new(NewKind::Scene),
             b if b == self.new_script => new(NewKind::Script),
             b if b == self.new_folder => new(NewKind::Folder),

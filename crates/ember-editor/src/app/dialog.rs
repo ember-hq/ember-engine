@@ -378,18 +378,7 @@ impl Shell {
                 .with_color(p.text_muted),
         );
         style::spacer(tree, words);
-        let close_col = add(tree, header_box, VBox::new());
-        style::spacer(tree, close_col);
-        let close = add(
-            tree,
-            close_col,
-            Button::new("×")
-                .flat()
-                .with_tooltip("Close (Esc)")
-                .with_padding(Vec2::new(6.0, 4.0))
-                .with_min_size(Vec2::new(28.0, 28.0)),
-        );
-        style::spacer(tree, close_col);
+        let close = close_centred(tree, header_box);
         let header_line = fill(tree, card, p.line, 0.0);
 
         // The body: one column per page, one shown.
@@ -683,14 +672,7 @@ impl Shell {
                 }));
             }
         }
-        if let Some(b) = node_mut::<Button>(tree, self.close) {
-            b.set_icon(Some(ButtonIcon {
-                size: 16.0,
-                only: true,
-                tint: Some(p.text_muted),
-                ..ButtonIcon::new(sheet.image(Icon::Close))
-            }));
-        }
+        paint_close(tree, self.close, sheet);
     }
 
     /// What a click on `button` asks, if it is one of the shell's.
@@ -870,6 +852,71 @@ pub fn small_card() -> Panel {
         .with_corner_radius(RADIUS)
         .with_padding(Margins::all(24.0))
         .floating()
+}
+
+/// The side of a dialog's close button.
+pub const CLOSE_SIZE: f32 = 28.0;
+
+/// A dialog's close cross (v0.4): a flat square button, dim until
+/// hovered, "Close (Esc)". It reads × until [`paint_close`] gives it the
+/// sheet's icon. Every dialog has one at its header's right, but a
+/// question that must be answered (unsaved changes): there the buttons
+/// are the answer.
+pub fn close_button() -> Button {
+    Button::new("×")
+        .flat()
+        .with_tooltip("Close (Esc)")
+        .with_align(Alignment::Center)
+        .with_text_color(style::palette().text_muted)
+        .with_padding(Vec2::ZERO)
+        .with_min_size(Vec2::splat(CLOSE_SIZE))
+}
+
+/// How far a close button reaches past its box's right edge: its ×
+/// lines up with the content beside it, and its hover square sits in
+/// the padding.
+const CLOSE_BLEED: f32 = (CLOSE_SIZE - 16.0) / 2.0;
+
+/// The column a close button stands in, reaching [`CLOSE_BLEED`] past
+/// `row`'s content.
+fn close_column(tree: &mut NodeTree, row: NodeId) -> NodeId {
+    add(
+        tree,
+        row,
+        VBox::new().with_padding(Margins::new(0.0, 0.0, -CLOSE_BLEED, 0.0)),
+    )
+}
+
+/// [`close_button`] at the right of the box `row`, centred on its
+/// height.
+pub fn close_centred(tree: &mut NodeTree, row: NodeId) -> NodeId {
+    let col = close_column(tree, row);
+    style::spacer(tree, col);
+    let close = add(tree, col, close_button());
+    style::spacer(tree, col);
+    close
+}
+
+/// [`close_button`] at the right of the box `row`, at its top (beside
+/// a title).
+pub fn close_top(tree: &mut NodeTree, row: NodeId) -> NodeId {
+    let col = close_column(tree, row);
+    let close = add(tree, col, close_button());
+    style::spacer(tree, col);
+    close
+}
+
+/// Give the close button `id` the sheet's ×.
+pub fn paint_close(tree: &mut NodeTree, id: NodeId, sheet: IconSheet) {
+    let p = style::palette();
+    if let Some(b) = node_mut::<Button>(tree, id) {
+        b.set_icon(Some(ButtonIcon {
+            size: 16.0,
+            only: true,
+            tint: Some(p.text_muted),
+            ..ButtonIcon::new(sheet.image(Icon::Close))
+        }));
+    }
 }
 
 /// A dialog's main button: the accent, its text in the accent's

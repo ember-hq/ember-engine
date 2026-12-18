@@ -104,7 +104,8 @@ pub struct NodeTree {
     process_modes: std::collections::HashMap<NodeId, ProcessMode>,
 }
 
-/// Whether a node processes while the tree is paused (v0.3 U3).
+/// Whether a node processes while the tree is paused (v0.3 U3), or at
+/// all (`Disabled`, v0.4).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ProcessMode {
     /// As its parent; a top node is `Pausable`.
@@ -114,6 +115,32 @@ pub enum ProcessMode {
     Pausable,
     /// Runs while paused too: menus, overlays, the pause screen itself.
     Always,
+    /// Never processes, paused tree or not, and nor does anything under
+    /// it, whatever their own modes: a `Tween` holds still, a `Timer`
+    /// stops counting, a player plays nothing. `ready` and `draw` still
+    /// run. The editor's pause toggle in the Scene tree sets it.
+    Disabled,
+}
+
+impl ProcessMode {
+    /// Every mode, in the order the docs list them.
+    pub const ALL: [Self; 4] = [Self::Inherit, Self::Pausable, Self::Always, Self::Disabled];
+
+    /// The mode's name in scene files and scripts: `"inherit"`,
+    /// `"pausable"`, `"always"` or `"disabled"`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Inherit => "inherit",
+            Self::Pausable => "pausable",
+            Self::Always => "always",
+            Self::Disabled => "disabled",
+        }
+    }
+
+    /// The mode named `name` (see [`Self::name`]).
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|m| m.name() == name)
+    }
 }
 
 /// The tree's time scale: 1 by default.
@@ -1436,7 +1463,7 @@ impl NodeTree {
             .pass_tops()
             .into_iter()
             .flat_map(|top| self.preorder(top))
-            .filter(|&id| !self.paused || self.runs_while_paused(id))
+            .filter(|&id| self.processes(id))
             .collect();
         for id in order {
             self.with_node(id, servers, delta, hook, &mut call);
@@ -1446,7 +1473,8 @@ impl NodeTree {
     // --- Pause and time scale (v0.3 U3) ---
 
     /// Pause or resume: while paused, `process` and `physics_process`
-    /// run only the nodes whose [`ProcessMode`] comes out `Always`;
+    /// run only the nodes whose [`ProcessMode`] comes out `Always` (and
+    /// none under a `Disabled` node, paused or not);
     /// bodies and areas stand still. `ready`, `draw` and scene changes
     /// go on.
     pub fn set_paused(&mut self, paused: bool) {
@@ -1499,17 +1527,50 @@ impl NodeTree {
     }
 
     /// Whether `id` runs while paused: the first mode that is not
-    /// `Inherit` on the way up, `Pausable` at the top.
+    /// `Inherit` on the way up, `Pausable` at the top. Never under a
+    /// `Disabled` node.
     pub fn runs_while_paused(&self, id: NodeId) -> bool {
+        if self.is_process_disabled(id) {
+            return false;
+        }
         let mut cur = Some(id);
         while let Some(n) = cur {
             match self.process_mode(n) {
                 ProcessMode::Always => return true,
-                ProcessMode::Pausable => return false,
+                ProcessMode::Pausable | ProcessMode::Disabled => return false,
                 ProcessMode::Inherit => cur = self.parent(n),
             }
         }
         false
+    }
+
+    /// `id` or a node above it is `Disabled`: it does not process.
+    pub fn is_process_disabled(&self, id: NodeId) -> bool {
+        if !self
+            .process_modes
+            .values()
+            .any(|m| *m == ProcessMode::Disabled)
+        {
+            return false;
+        }
+        let mut cur = Some(id);
+        while let Some(n) = cur {
+            if self.process_mode(n) == ProcessMode::Disabled {
+                return true;
+            }
+            cur = self.parent(n);
+        }
+        false
+    }
+
+    /// Whether `id`'s `process` and `physics_process` run this pass: not
+    /// disabled, and the tree is not paused or it runs while paused.
+    pub fn processes(&self, id: NodeId) -> bool {
+        if self.paused {
+            self.runs_while_paused(id)
+        } else {
+            !self.is_process_disabled(id)
+        }
     }
 
     /// Check `id`'s node out of its slot, run `call` with a context, then

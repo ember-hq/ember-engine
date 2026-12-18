@@ -385,14 +385,88 @@ fn the_play_menu_checks_the_default_and_its_items_say_where() {
 }
 
 #[test]
-fn the_play_label_reads_white_on_green_at_4_5_to_1() {
-    let (e, _dir) = editor();
+fn play_takes_the_accent_and_stop_the_red_each_label_reading() {
+    let (mut e, _dir) = editor();
     let t = toolbar(&e);
-    let b = e.tree.get_as::<Button>(t.play).unwrap();
     let p = ember_editor::app::style::palette();
-    assert_eq!(b.text_color, Some(Color::WHITE));
-    assert!(ember_ui::contrast(Color::WHITE, p.play) >= 4.5);
+    let ui = ember_editor::app::style::theme();
+    // Play and its ▾ are one split button in the accent: no tint of
+    // their own, the label the accent's text that reads best.
+    for id in [t.play, t.play_more] {
+        let b = e.tree.get_as::<Button>(id).unwrap();
+        assert_eq!(b.style, ButtonStyle::Accent);
+        assert_eq!(b.tint, None, "the accent");
+        assert_eq!(b.text_color, None, "the style picks the label");
+    }
+    let play = e.tree.get_as::<Button>(t.play).unwrap();
+    let more = e.tree.get_as::<Button>(t.play_more).unwrap();
+    assert_eq!(play.joined, Joined::RIGHT);
+    assert_eq!(more.joined, Joined::LEFT);
+    assert!(ember_ui::contrast(ui.accent_text_on(p.accent), p.accent) >= 4.5);
+    // Playing: Stop and its ▾ in the red, white on it.
+    key(&mut e, Key::F5);
+    let t = toolbar(&e);
+    for id in [t.play, t.play_more] {
+        assert_eq!(e.tree.get_as::<Button>(id).unwrap().tint, Some(p.stop));
+    }
+    assert_eq!(ui.accent_text_on(p.stop), Color::WHITE);
     assert!(ember_ui::contrast(Color::WHITE, p.stop) >= 4.5);
+}
+
+#[test]
+fn the_play_groups_parts_share_one_height_and_say_their_keys() {
+    let (mut e, _dir) = editor();
+    let check = |e: &Editor| {
+        let t = toolbar(e);
+        let track = e.tree.get_as::<Panel>(t.play_group).unwrap().rect();
+        let parts = [t.play, t.play_more, t.pause, t.step];
+        let rects: Vec<_> = parts
+            .iter()
+            .map(|&id| e.tree.get_as::<Button>(id).unwrap().rect())
+            .collect();
+        let crease = e.tree.get_as::<Panel>(t.play_crease).unwrap().rect();
+        for r in rects.iter().chain([&crease]) {
+            assert_eq!(r.h, rects[0].h, "{r:?}");
+            assert_eq!(r.y, rects[0].y, "{r:?}");
+            // Inside the track, as far from its top as from its bottom.
+            assert!(track.contains(Vec2::new(r.x, r.y)), "{r:?} in {track:?}");
+            assert_eq!(r.y - track.y, track.y + track.h - (r.y + r.h));
+        }
+        // Play, the crease and ▾ touch: one split button.
+        assert_eq!(rects[0].x + rects[0].w, crease.x);
+        assert_eq!(crease.x + crease.w, rects[1].x);
+        // The track is the toolbar buttons' height.
+        let save = e.tree.get_as::<Button>(t.save).unwrap().rect();
+        assert_eq!(track.h, save.h);
+        // A chip while playing, the track's height and level.
+        if let Some(chip) = e
+            .tree
+            .get_as::<Panel>(t.pill)
+            .filter(|c| c.base().visible)
+            .map(|c| c.rect())
+        {
+            assert_eq!((chip.y, chip.h), (track.y, track.h));
+            assert!(chip.x > track.x + track.w);
+        }
+    };
+    check(&e);
+    let t = toolbar(&e);
+    let tip = |e: &Editor, id| e.tree.get_as::<Button>(id).unwrap().base().tooltip.clone();
+    assert!(tip(&e, t.play).contains("(F5)"));
+    assert!(tip(&e, t.play_more).contains("(F6)"));
+    assert!(tip(&e, t.pause).contains("(F7)"));
+    assert!(tip(&e, t.step).contains("(F8)"));
+    key(&mut e, Key::F5);
+    frames(&mut e, 2);
+    check(&e);
+    // Held: Pause is lit and says how to go on; Step wakes up.
+    key(&mut e, Key::F7);
+    let t = toolbar(&e);
+    let pause = e.tree.get_as::<Button>(t.pause).unwrap();
+    assert!(pause.selected);
+    assert_eq!(pause.base().tooltip, "Go on (F7)");
+    assert!(!e.tree.get_as::<Button>(t.step).unwrap().is_disabled());
+    check(&e);
 }
 
 /// The player found through `EMBER_PLAYER_DIR`, set once for this

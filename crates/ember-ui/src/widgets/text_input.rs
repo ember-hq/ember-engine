@@ -1,6 +1,7 @@
 //! `TextInput`: a single-line text field.
 
 use crate::theme::{CARET_BLINK, mix};
+use crate::widgets::icon::{ICON_GAP, ICON_SIZE, IconImage};
 use crate::{Control, ControlBase, KeyMods, Measure, TextChanged, TextSubmitted, UiDrawContext};
 use ember_core::Color;
 use ember_core::math::Rect;
@@ -32,6 +33,11 @@ const SUFFIX_GAP: f32 = 4.0;
 /// word); Enter emits [`TextSubmitted`]. Every edit emits
 /// [`TextChanged`]. Space types a space (the field
 /// [captures text](Control::captures_text)).
+///
+/// A leading icon ([`with_icon`](Self::with_icon), a search field's
+/// magnifier) sits inside the field at its left, centred on the text's
+/// line, in the placeholder's colour (the text's while focused); the
+/// text starts after it.
 ///
 /// The pointer places the caret, a drag selects, a double click selects
 /// a word. Focused from the keyboard or by its owner
@@ -74,6 +80,8 @@ pub struct TextInput {
     pub prefix_color: Option<Color>,
     /// A unit inside the field's right edge, dimmed (empty: none).
     pub suffix: String,
+    /// A leading icon inside the field, drawn [`ICON_SIZE`] square.
+    pub icon: Option<IconImage>,
     disabled: bool,
     /// Seconds since the caret last moved: it shows, then hides, each
     /// [`CARET_BLINK`].
@@ -98,6 +106,7 @@ impl TextInput {
             prefix: String::new(),
             prefix_color: None,
             suffix: String::new(),
+            icon: None,
             disabled: false,
             blink: 0.0,
             xs: Mutex::new(Vec::new()),
@@ -112,6 +121,22 @@ impl TextInput {
     pub fn with_placeholder(mut self, placeholder: impl Into<String>) -> Self {
         self.placeholder = placeholder.into();
         self
+    }
+
+    /// A leading icon inside the field (a search field's magnifier).
+    pub fn with_icon(mut self, icon: IconImage) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    /// The room the leading icon takes before the text (none without
+    /// one).
+    fn icon_room(&self) -> f32 {
+        if self.icon.is_some() {
+            ICON_SIZE + ICON_GAP
+        } else {
+            0.0
+        }
     }
 
     /// Draw the border in `color` while not focused.
@@ -282,15 +307,15 @@ impl TextInput {
         best.min(self.len())
     }
 
-    /// Where the text goes: inside the padding, after the prefix's
-    /// strip and before a suffix `suffix_w` wide.
+    /// Where the text goes: inside the padding, after the leading icon
+    /// and the prefix's strip, and before a suffix `suffix_w` wide.
     fn inner(&self, suffix_w: f32) -> Rect {
         let r = self.rect();
         let left = if self.prefix.is_empty() {
             TEXT_INPUT_PADDING_H
         } else {
             PREFIX_W
-        };
+        } + self.icon_room();
         let right = if self.suffix.is_empty() {
             TEXT_INPUT_PADDING_H
         } else {
@@ -302,6 +327,18 @@ impl TextInput {
             (r.w - left - right).max(0.0),
             (r.h - 2.0 * TEXT_INPUT_PADDING).max(0.0),
         )
+    }
+
+    /// Where the leading icon is drawn: [`ICON_SIZE`] square, at the
+    /// field's left padding, centred on its height.
+    pub fn icon_rect(&self) -> Option<Rect> {
+        self.icon?;
+        let r = self.rect();
+        let centre = Vec2::new(
+            r.x + TEXT_INPUT_PADDING_H + ICON_SIZE / 2.0,
+            r.y + r.h / 2.0,
+        );
+        Some(IconImage::place(centre, ICON_SIZE))
     }
 }
 
@@ -364,7 +401,11 @@ impl Control for TextInput {
         let line = m.text("Mg", size).y;
         let min = self.min_size();
         // A set `min_size` width replaces the default (narrow fields).
-        let width = if min.x > 0.0 { min.x } else { TEXT_INPUT_WIDTH };
+        let width = if min.x > 0.0 {
+            min.x
+        } else {
+            TEXT_INPUT_WIDTH + self.icon_room()
+        };
         Vec2::new(width, (line + 2.0 * TEXT_INPUT_PADDING).max(min.y))
     }
 
@@ -619,6 +660,15 @@ impl Control for TextInput {
         }
         ui.draw_background_rounded(rect, radius, bg);
         ui.draw_border_rounded(rect, radius, 1.0, border);
+        if let (Some(icon), Some(at)) = (self.icon, self.icon_rect()) {
+            let tint = if focused {
+                theme.text_secondary
+            } else {
+                theme.text_placeholder
+            };
+            let centre = Vec2::new(at.x + at.w / 2.0, at.y + at.h / 2.0);
+            icon.draw(ui, centre, ICON_SIZE, tint);
+        }
 
         let affix_size = theme.font_size_small;
         let suffix_w = if self.suffix.is_empty() {
@@ -709,6 +759,24 @@ crate::control_node!(TextInput);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_leading_icon_sits_inside_centred_and_moves_the_text() {
+        let icon = IconImage::new(
+            ember_servers::TextureId::new(1),
+            Rect::new(0.0, 0.0, 16.0, 16.0),
+        );
+        let mut t = TextInput::new();
+        t.set_rect(Rect::new(10.0, 20.0, 300.0, 36.0));
+        assert_eq!(t.icon_rect(), None);
+        let plain = t.inner(0.0);
+        let mut t = t.with_icon(icon);
+        t.set_rect(Rect::new(10.0, 20.0, 300.0, 36.0));
+        let at = t.icon_rect().unwrap();
+        assert_eq!(at, Rect::new(18.0, 30.0, ICON_SIZE, ICON_SIZE));
+        assert_eq!(t.inner(0.0).x, plain.x + ICON_SIZE + ICON_GAP);
+        assert_eq!(t.inner(0.0).x + t.inner(0.0).w, plain.x + plain.w);
+    }
 
     fn typed(s: &str) -> TextInput {
         let mut t = TextInput::new();

@@ -64,8 +64,9 @@ pub use theme::{
 pub use tooltip::{TOOLTIP_DELAY, Tooltip};
 pub use widgets::{
     Alignment, Button, ButtonIcon, ButtonState, ButtonStyle, FillDirection, Icon, IconImage, Image,
-    ImageMode, Keycap, KeycapClosed, Label, Panel, ProgressBar, ScrollContainer, SegmentPicked,
-    Segmented, Splitter, SplitterEdge, SplitterMoved, Switch, TextEdit, TextInput, Toggled,
+    ImageMode, Joined, Keycap, KeycapClosed, Label, Panel, ProgressBar, ScrollContainer,
+    SegmentPicked, Segmented, Splitter, SplitterEdge, SplitterMoved, Switch, TextEdit, TextInput,
+    Toggled,
 };
 
 /// Draw layer of every UI node: above the game world.
@@ -122,10 +123,10 @@ pub mod prelude {
     pub use crate::{
         Alignment, Anchors, Button, ButtonClicked, ButtonIcon, ButtonState, ButtonStyle,
         ChildLayout, Control, ControlBase, ControlExt, ControlRegistry, FillDirection,
-        FocusChanged, FocusManager, FontRole, HBox, Icon, IconImage, Image, ImageMode, KeyMods,
-        Keycap, KeycapClosed, Label, Margins, Measure, Panel, ProgressBar, ScrollContainer,
-        SegmentPicked, Segmented, Splitter, SplitterEdge, SplitterMoved, Stretch, StretchMode,
-        Switch, TextChanged, TextEdit, TextInput, TextRole, TextSubmitted, Theme, Toggled, UI_Z,
-        UiDrawContext, UiRoot, VBox, ValueChanged, control_node,
+        FocusChanged, FocusManager, FontRole, HBox, Icon, IconImage, Image, ImageMode, Joined,
+        KeyMods, Keycap, KeycapClosed, Label, Margins, Measure, Panel, ProgressBar,
+        ScrollContainer, SegmentPicked, Segmented, Splitter, SplitterEdge, SplitterMoved, Stretch,
+        StretchMode, Switch, TextChanged, TextEdit, TextInput, TextRole, TextSubmitted, Theme,
+        Toggled, UI_Z, UiDrawContext, UiRoot, VBox, ValueChanged, control_node,
     };
 }
