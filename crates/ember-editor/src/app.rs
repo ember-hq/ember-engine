@@ -259,8 +259,9 @@ pub enum EditorCommand {
     /// bridge on or off (D6).
     ToggleBridge,
     /// Help > a built-in demo: play it in a new editor window, on a copy
-    /// of the sample game (`crate::demo::BUILT_IN`'s index). Only the
-    /// menu sends it: the bridge has no way to start a demo.
+    /// of the sample game or on the start screen
+    /// (`crate::demo::BUILT_IN`'s index). Only the menu sends it: the
+    /// bridge has no way to start a demo.
     PlayDemo(usize),
     /// Project Settings (E6).
     OpenSettings,
@@ -5280,6 +5281,15 @@ impl Node for EditorApp {
         // The console's line takes the keys while focused (D2): Escape
         // gives them back (to the game while playing).
         let consoling = self.console_focused(ctx.tree()) || self.live_focused(ctx.tree());
+        // A click on the running game gives it the keys back, as Escape
+        // does: a person clicks what they want to play.
+        if playing
+            && consoling
+            && input.mouse_left_pressed
+            && self.layout.preview().contains(input.mouse_pos)
+        {
+            self.blur_console(ctx);
+        }
         self.console_frame(ctx, &input);
         if consoling && input.is_key_pressed(Key::Escape) && !self.drop_console_lines(ctx.tree()) {
             self.blur_console(ctx);
@@ -5392,7 +5402,7 @@ impl Node for EditorApp {
                         }
                         // The editor's window, pointer and pace stay the
                         // editor's.
-                        R::Fullscreen(_) | R::Cursor(_) | R::FrameCap(_) => {}
+                        R::Fullscreen(_) | R::Cursor(_) | R::FrameCap(_) | R::Maximize => {}
                     }
                 }
             }

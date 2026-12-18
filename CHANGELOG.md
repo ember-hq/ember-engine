@@ -29,6 +29,36 @@ the design notes' v0.4 decisions page; each entry names its own.
   full speed, for tests. Help lists the built-in demo, `demos/first-scene.luau`.
   A demo works on a copy of the game; its Shell commands are listed and
   typed only if the viewer agrees; the bridge cannot start one.
+- **The Grand Tour** (`demos/tour.luau`, Help › "Demo: Make a Game from
+  Nothing"), about eight and a half minutes: from the start screen, New Game makes
+  *Firefly Night*, a firefly you fly over a rippling pond at night. On
+  the way it shows the docks and their shortcuts, Add Node and its
+  search, the gizmo, the inspector (dropdowns, the colour picker, Process
+  mode), a water shader and a Tween picked from its target list, a
+  Light2D in a Darkness2D, particles, a Label2D, a script typed in the
+  script view, Project Settings' input map, Play with the arrow keys, the
+  Console in the game, the live inspector's Keep, the Profiler, the
+  Shell, Export, and Editor Settings' Ember Light, accent and "Put back
+  the defaults". `--check` plays it in about ten seconds, and a test
+  checks the game it saves. Demos gained what it needed: `{ node =
+  "Firefly" }` points at a node in the scene view (drag it to move it),
+  `demo.key("right", 1)` holds a key, and `demo.type` presses Enter for
+  `\n` (the script view indents the code itself). A built-in demo says
+  whether it plays on the sample game or starts on the start screen.
+- Demos play at a pace a first-time viewer can follow. A caption stays
+  until it has been read (0.4 s a word and 1.5 s, at least 2.5 s) while
+  the next steps play under it; the pointer glides calmly and rests on
+  its target before it clicks; text is typed about ten characters a
+  second; each step's result shows for about a second. `--speed` and
+  `+`/`-` still scale it all, and `--check` still skips every wait.
+  Captions are read on the viewer's clock, so a script hurrying through
+  repeated steps with `demo.speed` does not hurry them. The first-scene
+  demo now runs about 80 seconds.
+- A demo's window opens as large as the screen allows (below the menu
+  bar, beside the Dock; not fullscreen), through a new window request,
+  `Maximize` (ADR-093). macOS only: elsewhere the window keeps its size.
+  `--window editor` keeps the editor's own size and `--window WxH` asks
+  for one; a recording starts once the window has its size.
 - `make ui-shots PROJECT=<folder>` (`scripts/ui-shots.py`): pictures of
   every piece of the editor's UI in both themes (the bars, docks, scene
   view, floating bars, each dialog, each bottom tab, the Project tab,
@@ -935,6 +965,23 @@ the design notes' v0.4 decisions page; each entry names its own.
 
 ### Fixed
 
+- Editor: while playing, a click on the game view gives the game the
+  keys back, as Escape does. After a line in the Console (or a value in
+  the live inspector), the arrow keys kept going to the console.
+- Demos: captions no longer flicker. A caption fully shown lost a fade
+  step every other frame and came back, so it pulsed as long as it was
+  up. A caption also moved to the other side of the screen whenever the
+  pointer came near it and back again (about 25 times in the tour); it
+  now moves only when the pointer's target is under it.
+- Editor: the colour picker opened from the inspector stays inside the
+  window; its hex field made it wider than its placement counted, so its
+  bars ran off the right edge.
+- Editor: a new Empty game's camera looks at the middle of its canvas.
+  It sat at (0, 0), so the game showed the corner of what the scene view
+  frames, and nodes placed in the frame landed half off screen.
+- Demos: a target matches a line drawn in coloured pieces with its
+  spaces (`"function ready(self)"` in the script view, not
+  `"functionready(self)"`).
 - Editor: a dialog or popup no longer lets the pointer through to the
   panels under it. The Scene tree, the Project tab's files, the
   inspector's rows, the Shell and the Profiler's graph used to light and

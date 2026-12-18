@@ -157,6 +157,24 @@ fn create_writes_the_template_with_the_games_name_and_window() {
 }
 
 #[test]
+fn an_empty_game_s_camera_looks_at_the_middle_of_its_canvas() {
+    // The scene view frames the canvas from (0, 0); a camera there would
+    // show its top-left corner in the middle of the game's screen.
+    let dir = temp_dir("camera");
+    for ((w, h), at) in [
+        ((320, 180), "Vec2(160.0, 90.0)"),
+        ((960, 540), "Vec2(480.0, 270.0)"),
+    ] {
+        let mut g = game(&dir, &format!("Camera {w}"), "empty");
+        g.resolution = (w, h);
+        let path = g.create().unwrap();
+        let scene = std::fs::read_to_string(path.join("scenes/main.escene")).unwrap();
+        let camera = &scene[scene.find("name: \"Camera2D\"").unwrap()..];
+        assert!(camera.contains(&format!("\"position\": {at}")), "{scene}");
+    }
+}
+
+#[test]
 fn a_smooth_game_gets_linear_tiles_and_a_missing_location_is_made() {
     let dir = temp_dir("smooth").join("not/yet/here");
     let mut g = game(&dir, "Soft", "platformer");

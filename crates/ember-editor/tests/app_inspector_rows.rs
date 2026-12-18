@@ -385,6 +385,12 @@ fn a_hex_colour_sets_the_colour_and_a_picker_bar_drag_is_one_undo_step() {
     let picker = inspector(&e).ui.color;
     assert!(picker.is_open());
     assert_eq!(field_text(&e, picker.hex), "#FF0000");
+    // Opened from the inspector at the window's right edge (1200 wide
+    // here), the picker stays whole on screen: its field, bars, values.
+    for part in [picker.panel, picker.hex, picker.bars[0], picker.values[0]] {
+        let r = rect(&e, part);
+        assert!(r.x + r.w <= 1200.5, "{r:?} runs off the window");
+    }
     let bar = rect(&e, picker.bars[1]);
     let from = Vec2::new(bar.x + 1.0, bar.y + bar.h / 2.0);
     drag(&mut e, from, bar.w - 2.0, &[]);

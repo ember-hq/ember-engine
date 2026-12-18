@@ -16,6 +16,7 @@
 
 use super::tap::{Seen, TextRun};
 use crate::app::EditorApp;
+use crate::app::dev_parts::NodeSpot;
 use ember_core::math::Rect;
 use ember_scene::{NodeId, NodeTree};
 use ember_script::demo::{Name, Target};
@@ -84,6 +85,9 @@ pub struct Screen {
     /// Panels, for a region around a text no named part holds.
     panels: Vec<Rect>,
     pub viewport: Rect,
+    /// The open scene's nodes where the scene view shows them, or why
+    /// none can be pointed at (`node` targets).
+    nodes: Result<Vec<NodeSpot>, String>,
 }
 
 /// Where a target was found.
@@ -126,6 +130,7 @@ fn normal_region(s: &str) -> String {
 impl Screen {
     pub fn read(tree: &NodeTree, seen: &Seen) -> Self {
         let mut regions: Vec<(String, Rect)> = Vec::new();
+        let mut nodes = Err("no scene is open".to_string());
         if let Some(app) = tree
             .root()
             .and_then(|r| tree.get(r))
@@ -134,6 +139,7 @@ impl Screen {
             for (name, rect) in app.ui_parts(tree) {
                 regions.push((region_name(name), rect));
             }
+            nodes = app.nodes_on_screen();
         }
         let mut candidates = Vec::new();
         let mut controls = Vec::new();
@@ -227,6 +233,7 @@ impl Screen {
             controls,
             panels,
             viewport: seen.viewport,
+            nodes,
         };
         for i in 0..screen.candidates.len() {
             let mid = screen.candidates[i].center();
@@ -314,6 +321,7 @@ impl Screen {
                 let label = self.best(target, area)?;
                 self.field(&label, target)?
             }
+            Name::Node(path) => self.node(path, target)?,
             _ => self.best(target, area)?,
         };
         if let Some((fx, fy)) = target.fraction {
@@ -323,6 +331,73 @@ impl Screen {
         Ok(hit)
     }
 
+    /// A node of the open scene in the scene view: its move gizmo's
+    /// square when it is selected, else its origin; or (with `fx`/`fy`,
+    /// applied by the caller) a point of its box. Only where a
+    /// person could reach it: inside the scene view, under no dialog,
+    /// list or floating bar.
+    fn node(&self, path: &str, target: &Target) -> Result<Hit, String> {
+        let nodes = self
+            .nodes
+            .as_ref()
+            .map_err(|why| format!("{target}: {why}"))?;
+        let want: Vec<&str> = path.split('/').map(str::trim).collect();
+        let found: Vec<&NodeSpot> = nodes
+            .iter()
+            .filter(|n| ends_with_names(&n.path, &want))
+            .collect();
+        let spot = match found[..] {
+            [one] => one,
+            [] => {
+                let names: Vec<&str> = nodes
+                    .iter()
+                    .filter_map(|n| n.path.last().map(String::as_str))
+                    .collect();
+                return Err(format!(
+                    "{target}: the scene has no node {path:?} (it has {})",
+                    names.join(", ")
+                ));
+            }
+            _ => {
+                return Err(format!(
+                    "{target}: {} nodes are named {path:?}; name a parent too \
+                     (`node = \"Parent/{}\"`)",
+                    found.len(),
+                    want.last().copied().unwrap_or_default()
+                ));
+            }
+        };
+        let rect = spot
+            .rect
+            .unwrap_or_else(|| Rect::new(spot.origin.x - 4.0, spot.origin.y - 4.0, 8.0, 8.0));
+        // Selected, the move gizmo's square: a drag from there moves the
+        // node, where one from its origin may pick a child drawn on it.
+        let point = if target.fraction.is_some() {
+            center(rect)
+        } else {
+            spot.grab.unwrap_or(spot.origin)
+        };
+        let view = self.regions.iter().find(|(n, _)| n == "scene view");
+        let in_view = view.is_some_and(|(_, r)| r.contains(point));
+        let covered = self
+            .region_at(point)
+            .is_some_and(|(n, _)| n != "scene view");
+        if !in_view || covered {
+            return Err(format!(
+                "{target}: {path:?} is not where a person could reach it in the scene view now \
+                 (out of the view, or under a dialog or a bar)"
+            ));
+        }
+        Ok(Hit {
+            point,
+            rect,
+            label: path.to_string(),
+            kind: Kind::Text,
+            region: Some("scene view".into()),
+            count: 1,
+        })
+    }
+
     /// The best match of `target`'s name inside `area`.
     fn best(&self, target: &Target, area: Option<Rect>) -> Result<Hit, String> {
         let (query, kinds): (&str, &[Kind]) = match &target.name {
@@ -330,6 +405,7 @@ impl Screen {
             Name::Text(s) | Name::Tab(s) | Name::Row(s) => (s, &[Kind::Text]),
             Name::Tooltip(s) => (s, &[Kind::Tooltip]),
             Name::Region => return Err("a region is not a text".into()),
+            Name::Node(_) => return Err("a node is not a text".into()),
         };
         let inside = |c: &Candidate| area.is_none_or(|a| a.contains(c.center()));
         let pool: Vec<&Candidate> = self
@@ -632,6 +708,15 @@ fn text_candidate(run: &TextRun) -> Candidate {
     }
 }
 
+/// A node's names, from the root down, end with `want`'s.
+fn ends_with_names(path: &[String], want: &[&str]) -> bool {
+    path.len() >= want.len()
+        && path[path.len() - want.len()..]
+            .iter()
+            .zip(want)
+            .all(|(a, b)| a == b)
+}
+
 /// Texts drawn in pieces on one line, touching (a file's name and its
 /// grey extension): each as one candidate (`main.escene`), and the
 /// pieces' indices in `runs`.
@@ -665,6 +750,11 @@ fn joined(runs: &[&TextRun]) -> (Vec<Candidate>, Vec<usize>) {
                 break;
             }
             let o = runs[j].rect;
+            // Syntax colours draw `function ` and `ready` apart: the
+            // space between them is part of the label.
+            if runs[at].space_after || runs[j].space_before {
+                label.push(' ');
+            }
             label.push_str(&runs[j].text);
             let top = rect.y.min(o.y);
             let bottom = (rect.y + rect.h).max(o.y + o.h);
@@ -843,5 +933,27 @@ mod tests {
     fn distance_counts_edits() {
         assert_eq!(distance("add nod", "add node"), 1);
         assert_eq!(distance("play", "pause"), 4);
+    }
+
+    fn run(text: &str, x: f32, w: f32) -> TextRun {
+        TextRun {
+            text: text.trim().to_string(),
+            rect: Rect::new(x, 10.0, w, 12.0),
+            order: (0.0, 0),
+            space_before: text.starts_with(' '),
+            space_after: text.ends_with(' '),
+        }
+    }
+
+    #[test]
+    fn touching_pieces_keep_the_space_drawn_between_them() {
+        // `function ` (its width holds the space) then `ready(self)`.
+        let (a, b) = (run("function ", 0.0, 64.0), run("ready(self)", 64.0, 88.0));
+        let (whole, pieces) = joined(&[&a, &b]);
+        assert_eq!(whole[0].label, "function ready(self)");
+        assert_eq!(pieces, [0, 1]);
+        // A file's name and its grey extension join with nothing between.
+        let (a, b) = (run("main", 0.0, 32.0), run(".escene", 32.0, 50.0));
+        assert_eq!(joined(&[&a, &b]).0[0].label, "main.escene");
     }
 }

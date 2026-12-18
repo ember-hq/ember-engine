@@ -30,6 +30,11 @@ pub struct TextRun {
     /// The part of it inside the clip, in window points.
     pub rect: Rect,
     pub order: Order,
+    /// The text as drawn began with a space (trimmed from `text`).
+    pub space_before: bool,
+    /// The text as drawn ended with a space (trimmed from `text`): a
+    /// piece drawn next to it reads after a space (`function` + `ready`).
+    pub space_after: bool,
 }
 
 /// A filled shape that hides what was drawn under it: an opaque fill,
@@ -132,13 +137,21 @@ impl<R: RenderingServer> Tap<R> {
             return;
         };
         let order = self.order();
+        let space_before = text.starts_with(char::is_whitespace);
+        let space_after = text.ends_with(char::is_whitespace);
         let text = text.trim().to_string();
         // Bold text and shadows draw twice, a point or two apart.
         let twin = self.frame.runs.iter().rev().take(4).any(|r| {
             r.text == text && (r.rect.x - rect.x).abs() < 3.0 && (r.rect.y - rect.y).abs() < 3.0
         });
         if !twin {
-            self.frame.runs.push(TextRun { text, rect, order });
+            self.frame.runs.push(TextRun {
+                text,
+                rect,
+                order,
+                space_before,
+                space_after,
+            });
         }
     }
 

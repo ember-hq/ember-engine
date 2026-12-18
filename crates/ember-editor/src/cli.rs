@@ -64,7 +64,7 @@ usage: ember-editor run <game folder> <script.luau>
        ember-editor mcp
        ember-editor export [<game folder>] --desktop|--web [-o folder]
        ember-editor demo <script.luau> [<game folder>] [--speed X] [--theme dark|light]
-                         [--work <empty folder>] [--record <folder>]";
+                         [--window max|editor|WxH] [--work <empty folder>] [--record <folder>]";
 
 /// `ember-editor render --help` and `play --help`: the usage, and how an
 /// input file is written.

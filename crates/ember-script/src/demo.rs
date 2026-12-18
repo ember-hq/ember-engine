@@ -34,7 +34,7 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
     (
         "say",
         "demo.say(text, seconds?)",
-        "Shows a caption and waits `seconds` (default: long enough to read it; 0 goes on at once). It stays while the next steps play, until the next `say`; `demo.say()` hides it.",
+        "Shows a caption, and the next steps play under it. It stays until the next `say`, which waits until this one has been read (0.4 s a word and 1.5 s, at least 2.5 s); `demo.say()` hides it. With `seconds`, also waits that long first.",
     ),
     (
         "wait",
@@ -84,12 +84,12 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
     (
         "type",
         "demo.type(text)",
-        "Types `text` into the focused field, one character at a time. Never into the Shell: that is `demo.shell`.",
+        "Types `text` into the focused field, one character at a time; `\\n` presses Enter, `\\t` Tab and `\\b` Backspace, as a person would (a code field indents new lines itself). Never into the Shell: that is `demo.shell`.",
     ),
     (
         "key",
-        "demo.key(chord)",
-        "Presses a key or a shortcut: `\"enter\"`, `\"escape\"`, `\"tab\"`, `\"cmd+s\"`, `\"shift+f5\"`. `cmd` is Cmd on macOS and Ctrl elsewhere. Shown on screen as a key chip.",
+        "demo.key(chord, seconds?)",
+        "Presses a key or a shortcut: `\"enter\"`, `\"escape\"`, `\"tab\"`, `\"cmd+s\"`, `\"shift+f5\"`. `cmd` is Cmd on macOS and Ctrl elsewhere. Shown on screen as a key chip. With `seconds`, holds it down that long: a player walks in the game.",
     ),
     (
         "shell",
@@ -120,8 +120,8 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
 
 /// What a target table may hold.
 pub const TARGET_KEYS: &[&str] = &[
-    "text", "tooltip", "tab", "row", "field", "within", "in", "index", "exact", "dx", "dy", "fx",
-    "fy",
+    "text", "tooltip", "tab", "row", "node", "field", "within", "in", "index", "exact", "dx", "dy",
+    "fx", "fy",
 ];
 
 /// What names the control a target points at.
@@ -136,6 +136,11 @@ pub enum Name {
     /// A property row, by its label: the label itself, or with
     /// [`Target::field`] a field of the row.
     Row(String),
+    /// A node of the open scene, as the scene view shows it: its name,
+    /// or names joined with `/` (`Firefly/Glow`). The point is its move
+    /// gizmo's square while it is selected (drag it to move the node),
+    /// else its origin; `fx`/`fy` pick a point of the box it covers.
+    Node(String),
     /// No name: a point of the [`Target::within`] region.
     Region,
 }
@@ -195,6 +200,7 @@ impl fmt::Display for Target {
             Name::Tooltip(s) => parts.push(format!("tooltip = {s:?}")),
             Name::Tab(s) => parts.push(format!("tab = {s:?}")),
             Name::Row(s) => parts.push(format!("row = {s:?}")),
+            Name::Node(s) => parts.push(format!("node = {s:?}")),
             Name::Region => {}
         }
         if let Some(n) = self.field {
@@ -240,7 +246,7 @@ pub enum Button {
 /// What a `demo.*` call asks the editor to do.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DemoCall {
-    /// `None`: hide the caption. `seconds`: `None` for reading time.
+    /// `None`: hide the caption. `seconds`: also wait that long.
     Say {
         text: Option<String>,
         seconds: Option<f64>,
@@ -268,7 +274,12 @@ pub enum DemoCall {
         notches: f64,
     },
     Type(String),
-    Key(String),
+    /// A key or chord; `hold`: kept down that many seconds (a player
+    /// moved in the game).
+    Key {
+        chord: String,
+        hold: Option<f64>,
+    },
     Shell(String),
     Find(Target),
     WaitFor {
@@ -579,7 +590,15 @@ fn parse_call(name: &str, args: &[Value]) -> Result<DemoCall, String> {
             notches: number(arg(args, 1), "notches")?,
         },
         "type" => DemoCall::Type(string(arg(args, 0), "the text")?),
-        "key" => DemoCall::Key(string(arg(args, 0), "the key")?),
+        "key" => DemoCall::Key {
+            chord: string(arg(args, 0), "the key")?,
+            hold: match non_negative(opt_number(arg(args, 1), "seconds")?)? {
+                Some(s) if s > 60.0 => {
+                    return Err(format!("{s}: a key is held 60 seconds at most"));
+                }
+                other => other,
+            },
+        },
         "shell" => DemoCall::Shell(string(arg(args, 0), "the command")?),
         "find" => DemoCall::Find(target(arg(args, 0))?),
         "wait_for" | "wait_gone" => DemoCall::WaitFor {
@@ -656,8 +675,11 @@ fn target_table(t: &Table) -> Result<Target, String> {
     if let Some(s) = text("row")? {
         names.push(Name::Row(s));
     }
+    if let Some(s) = text("node")? {
+        names.push(Name::Node(s));
+    }
     if names.len() > 1 {
-        return Err("a target takes one of text, tooltip, tab and row".into());
+        return Err("a target takes one of text, tooltip, tab, row and node".into());
     }
     let within = match (text("within")?, text("in")?) {
         (Some(_), Some(_)) => return Err("give `within` once (`in` is the same)".into()),
@@ -668,7 +690,7 @@ fn target_table(t: &Table) -> Result<Target, String> {
         None if within.is_some() => Name::Region,
         None => {
             return Err(
-                "a target table needs text, tooltip, tab or row (or within, for a point of a region)"
+                "a target table needs text, tooltip, tab, row or node (or within, for a point of a region)"
                     .into(),
             );
         }

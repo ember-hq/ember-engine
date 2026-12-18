@@ -43,13 +43,34 @@ use record::Recorder;
 use std::path::{Path, PathBuf};
 use tap::Tap;
 
-/// The demos built into the editor: `(id, menu title, script)`. The Help
-/// menu lists them; each plays on a copy of [`SAMPLE_GAME`].
-pub const BUILT_IN: &[(&str, &str, &str)] = &[(
-    "first-scene",
-    "Demo: Your First Scene",
-    include_str!("../../../../demos/first-scene.luau"),
-)];
+/// A demo built into the editor, listed in the Help menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BuiltIn {
+    /// Its file name in `demos/`, without `.luau`.
+    pub id: &'static str,
+    /// The Help menu's entry.
+    pub title: &'static str,
+    pub script: &'static str,
+    /// It plays on a fresh copy of [`SAMPLE_GAME`]; `false`: on the
+    /// start screen (it makes its own game with New Game).
+    pub sample_game: bool,
+}
+
+/// The demos built into the editor, in the Help menu's order.
+pub const BUILT_IN: &[BuiltIn] = &[
+    BuiltIn {
+        id: "first-scene",
+        title: "Demo: Your First Scene",
+        script: include_str!("../../../../demos/first-scene.luau"),
+        sample_game: true,
+    },
+    BuiltIn {
+        id: "tour",
+        title: "Demo: Make a Game from Nothing",
+        script: include_str!("../../../../demos/tour.luau"),
+        sample_game: false,
+    },
+];
 
 macro_rules! sample {
     ($($path:literal),* $(,)?) => {
@@ -58,7 +79,7 @@ macro_rules! sample {
 }
 
 /// The player's demo game (`crates/ember-player/demo`), built in so the
-/// Help menu's demos have a game to play on wherever the editor is.
+/// Help menu's demos that need a game have one wherever the editor is.
 pub const SAMPLE_GAME: &[(&str, &[u8])] = sample![
     "actions.ron",
     "art/flame.png",
@@ -99,6 +120,8 @@ pub struct DemoLoop<R: RenderingServer, A: AudioServer> {
     uncapped: bool,
     recorder: Option<Recorder>,
     quit: bool,
+    /// Ask the window to grow to the screen once, at the start.
+    maximize: bool,
 }
 
 impl<R: RenderingServer, A: AudioServer> DemoLoop<R, A> {
@@ -112,7 +135,14 @@ impl<R: RenderingServer, A: AudioServer> DemoLoop<R, A> {
             uncapped: false,
             recorder: None,
             quit: false,
+            maximize: false,
         }
+    }
+
+    /// Grow the window to the screen's usable area as the demo opens.
+    pub fn maximized(mut self) -> Self {
+        self.maximize = true;
+        self
     }
 
     /// Save every frame (and step the clock 1/30 s a frame).
@@ -158,9 +188,11 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for DemoLoop<R, A> {
         self.inner.rendering_mut().overlay = overlay;
         self.inner.draw();
         self.player.dialog_buttons = self.inner.rendering().overlay.dialog_buttons.clone();
-        // The Shell dialog is not part of the film.
+        // The Shell dialog is not part of the film, nor the first
+        // moments, while the window takes its size.
         if let Some(rec) = self.recorder.as_mut()
             && *self.player.status() != player::Status::Asking
+            && self.player.started()
         {
             let vp = self.inner.rendering().viewport();
             if let Some(image) = self.inner.rendering_mut().read_back(vp) {
@@ -193,6 +225,9 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for DemoLoop<R, A> {
     /// shape; after, the editor's last cap is given back.
     fn take_requests(&mut self) -> Vec<PlatformRequest> {
         let mut out = Vec::new();
+        if std::mem::take(&mut self.maximize) {
+            out.push(PlatformRequest::Maximize);
+        }
         let playing = !self.player.status().over();
         for r in self.inner.take_requests() {
             match r {
@@ -244,13 +279,60 @@ pub struct DemoArgs {
     /// No window: play at full speed on a stand-in renderer and say
     /// whether the demo got to its end (an end-to-end test).
     pub check: bool,
+    /// The window's size.
+    pub window: WindowSize,
+}
+
+/// How big a demo's window is (`--window`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WindowSize {
+    /// As large as the screen's usable area allows (not fullscreen):
+    /// the most room for the viewer and a recording. Where the window
+    /// cannot learn the screen's size (only macOS can), the editor's
+    /// own size.
+    #[default]
+    Max,
+    /// The editor's own window size, the same on every screen: a
+    /// recording the same size each time.
+    Editor,
+    /// This many points wide and high.
+    Points(u32, u32),
+}
+
+impl WindowSize {
+    fn parse(v: &str) -> Result<Self, String> {
+        let bad = || format!("--window {v}: max, editor, or a size like 1280x800");
+        match v {
+            "max" => Ok(Self::Max),
+            "editor" => Ok(Self::Editor),
+            _ => {
+                let (w, h) = v.split_once('x').ok_or_else(bad)?;
+                let n = |t: &str| {
+                    t.parse::<u32>()
+                        .ok()
+                        .filter(|n| (320..=8192).contains(n))
+                        .ok_or_else(bad)
+                };
+                Ok(Self::Points(n(w)?, n(h)?))
+            }
+        }
+    }
+
+    /// The size the window opens at.
+    fn opening(self) -> (i32, i32) {
+        match self {
+            Self::Points(w, h) => (w as i32, h as i32),
+            Self::Max | Self::Editor => (crate::app::WINDOW_W as i32, crate::app::WINDOW_H as i32),
+        }
+    }
 }
 
 /// `speed` is checked finite (0.1 to 10), so equality is total.
 impl Eq for DemoArgs {}
 
 pub const USAGE: &str = "usage: ember-editor demo <script.luau> [<game folder>] [--speed X] \
-     [--theme dark|light] [--work <empty folder>] [--record <folder>] [--check]";
+     [--theme dark|light] [--window max|editor|WxH] [--work <empty folder>] \
+     [--record <folder>] [--check]";
 
 impl DemoArgs {
     pub fn parse(args: &[String]) -> Result<Self, String> {
@@ -258,6 +340,7 @@ impl DemoArgs {
         let mut speed = 1.0;
         let (mut theme, mut work, mut record) = (None, None, None);
         let mut check = false;
+        let mut window = WindowSize::default();
         let mut it = args.iter();
         while let Some(a) = it.next() {
             let mut value = |name: &str| {
@@ -284,6 +367,7 @@ impl DemoArgs {
                 "--work" => work = Some(PathBuf::from(value("--work")?)),
                 "--record" => record = Some(PathBuf::from(value("--record")?)),
                 "--check" => check = true,
+                "--window" => window = WindowSize::parse(&value("--window")?)?,
                 f if f.starts_with('-') => return Err(format!("unknown option {f}")),
                 w => words.push(PathBuf::from(w)),
             }
@@ -302,6 +386,7 @@ impl DemoArgs {
             theme,
             record,
             check,
+            window,
         })
     }
 }
@@ -378,15 +463,16 @@ pub fn copy_game(from: &Path, into: &Path) -> Result<PathBuf, String> {
 }
 
 /// The editor tree a demo starts on: the game at `game` opened, or the
-/// start screen (New Game then defaults to `games`). Its window title.
+/// start screen (New Game then defaults to `games`), with its settings
+/// and recent list in `store`. Its window title.
 pub fn start_tree(
     mut classes: ClassDB,
     game: Option<&Path>,
     games: &Path,
+    store: ember_assets::storage::Storage,
 ) -> Result<(NodeTree, String), String> {
     ember_scene::register_builtin(&mut classes);
     ember_ui::register_classes(&mut classes);
-    let store = crate::recent::editor_storage();
     // New Game offers the work folder, never the user's own.
     let mut recent = crate::recent::RecentGames::load(&store);
     recent.last_location = Some(games.to_path_buf());
@@ -470,7 +556,8 @@ pub fn play(args: DemoArgs, classes: ClassDB) -> i32 {
     for problem in crate::app::themes::load_at_start(&work.join("home")) {
         eprintln!("ember-editor: {problem}");
     }
-    let (tree, title) = match start_tree(classes, game.as_deref(), &work.join("games")) {
+    let store = crate::recent::editor_storage();
+    let (tree, title) = match start_tree(classes, game.as_deref(), &work.join("games"), store) {
         Ok(t) => t,
         Err(e) => {
             eprintln!("ember-editor: {e}");
@@ -507,13 +594,13 @@ pub fn play(args: DemoArgs, classes: ClassDB) -> i32 {
     if let Some(dir) = &args.record {
         demo = demo.recording(Recorder::new(dir, &name));
     }
-    let window = ember_render_macroquad::WindowConfig::new(
-        &title,
-        crate::app::WINDOW_W as i32,
-        crate::app::WINDOW_H as i32,
-    )
-    .confirm_close(true)
-    .high_dpi(true);
+    if args.window == WindowSize::Max {
+        demo = demo.maximized();
+    }
+    let (w, h) = args.window.opening();
+    let window = ember_render_macroquad::WindowConfig::new(&title, w, h)
+        .confirm_close(true)
+        .high_dpi(true);
     ember_render_macroquad::run_window_with(window, demo);
     0
 }
@@ -556,26 +643,32 @@ pub fn run_headless(demo: &mut Headless, max: usize) -> bool {
 }
 
 /// Help › a demo: the built-in demo `index` in a new editor window, on
-/// a fresh copy of the sample game (the window open now is left as it
-/// is). Started as `ember-editor demo`, so the Shell dialog and the work
-/// folder are the same as from a terminal.
+/// a fresh copy of the sample game or on the start screen, as the demo
+/// asks (the window open now is left as it is). Started as
+/// `ember-editor demo`, so the Shell dialog and the work folder are the
+/// same as from a terminal.
 pub fn launch_built_in(index: usize) -> Result<(), String> {
-    let (id, _, source) = BUILT_IN
+    let demo = BUILT_IN
         .get(index)
         .ok_or_else(|| format!("no built-in demo {index}"))?;
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let dir = std::env::temp_dir().join(format!("ember-demo-{id}-{stamp}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "ember-demo-{}-{stamp}-{}",
+        demo.id,
+        std::process::id()
+    ));
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let script = dir.join(format!("{id}.luau"));
-    std::fs::write(&script, source).map_err(|e| format!("{}: {e}", script.display()))?;
-    let game = write_sample_game(&dir)?;
+    let script = dir.join(format!("{}.luau", demo.id));
+    std::fs::write(&script, demo.script).map_err(|e| format!("{}: {e}", script.display()))?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    std::process::Command::new(exe)
-        .arg("demo")
-        .arg(&script)
-        .arg(&game)
+    let mut command = std::process::Command::new(exe);
+    command.arg("demo").arg(&script);
+    if demo.sample_game {
+        command.arg(write_sample_game(&dir)?);
+    }
+    command
         .arg("--work")
         .arg(dir.join("work"))
         .spawn()

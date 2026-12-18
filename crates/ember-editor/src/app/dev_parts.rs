@@ -29,6 +29,22 @@ fn shown_rect(tree: &NodeTree, id: NodeId) -> Option<Rect> {
     rect_of(tree, id).filter(|r| r.w > 0.0 && r.h > 0.0 && shown(tree, id))
 }
 
+/// A node of the open scene as the scene view shows it
+/// ([`EditorApp::nodes_on_screen`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct NodeSpot {
+    /// Its name and its parents', from the root down.
+    pub path: Vec<String>,
+    /// Its origin (where the move gizmo sits), in window points.
+    pub origin: glam::Vec2,
+    /// The move gizmo's square, when it is the selected node and the
+    /// Move tool is on: what a person drags to move it.
+    pub grab: Option<glam::Vec2>,
+    /// The box it covers, in window points; `None` for a node with
+    /// nothing to show (a `Node`, a `Timer`).
+    pub rect: Option<Rect>,
+}
+
 impl EditorApp {
     /// The UI's pieces on screen now, by name: the bars, the docks, the
     /// scene view, the floating bars, and the dialog open, if any.
@@ -87,6 +103,56 @@ impl EditorApp {
     }
 
     /// The parts as JSON: `{"window": [w, h], "parts": {"name": [x, y, w, h]}}`.
+    /// Where the scene view shows each node of the open scene, in
+    /// window points: its names from the root down, its origin, and the
+    /// box it covers. For a demo's `node` target. An error when the
+    /// scene view is not shown (the game, a script or a sheet is in
+    /// front).
+    pub fn nodes_on_screen(&self) -> Result<Vec<NodeSpot>, String> {
+        if self.play.is_some() || self.script_view || self.sprite_view || self.tile_view {
+            return Err("the scene view is not shown (the Scene tab is not in front)".into());
+        }
+        let camera = super::preview::preview_camera(self.viewport, &self.layout);
+        let tree = self.doc.tree();
+        let mut out = Vec::new();
+        for row in self.doc.outline() {
+            let mut path: Vec<String> = std::iter::successors(Some(row.id), |&id| tree.parent(id))
+                .filter_map(|id| tree.get(id).map(|n| n.name().to_string()))
+                .collect();
+            path.reverse();
+            let rect = super::preview::node_box(&self.doc, row.id).map(|(to_scene, rect)| {
+                let corners = [
+                    glam::Vec2::new(rect.x, rect.y),
+                    glam::Vec2::new(rect.x + rect.w, rect.y),
+                    glam::Vec2::new(rect.x, rect.y + rect.h),
+                    glam::Vec2::new(rect.x + rect.w, rect.y + rect.h),
+                ]
+                .map(|c| camera.world_to_screen(to_scene.transform_point2(c)));
+                let (lo, hi) = corners
+                    .iter()
+                    .fold((corners[0], corners[0]), |(lo, hi), c| {
+                        (lo.min(*c), hi.max(*c))
+                    });
+                Rect::new(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y)
+            });
+            let grab = (self.selected == Some(row.id) && self.also.is_empty())
+                .then(|| super::gizmo::handles(&self.doc, row.id, self.mode, &camera))
+                .and_then(|handles| {
+                    handles
+                        .into_iter()
+                        .find(|(h, _)| *h == super::gizmo::Handle::MoveBoth)
+                        .map(|(_, at)| at)
+                });
+            out.push(NodeSpot {
+                path,
+                origin: camera.world_to_screen(super::gizmo::pivot(&self.doc, row.id)),
+                grab,
+                rect,
+            });
+        }
+        Ok(out)
+    }
+
     pub fn ui_parts_json(&self, tree: &NodeTree) -> String {
         let parts: serde_json::Map<String, serde_json::Value> = self
             .ui_parts(tree)
