@@ -5,7 +5,7 @@
 //! ├── MenuBar               File Edit Node Run Tools, their dropdowns
 //! ├── Toolbar               toolbar row, Scene / Game tabs, status bar,
 //! │                         the unsaved-changes dialog
-//! ├── Outline               left dock: Scene tree | Add Node tabs
+//! ├── Outline               left dock: Scene tree | Project tabs
 //! ├── Inspector             right dock: the node's name, class, property rows
 //! ├── Palette               brush tools + tiles, while a TileMap is selected
 //! └── UiRoot                every panel's Control subtree
@@ -35,6 +35,7 @@
 //! ([`PlaySession`], ADR-056) drawn in the preview; editing is off until
 //! Stop (F5, Escape, the toolbar, or the game quitting), which drops it.
 
+pub mod add_node;
 pub mod alert;
 pub mod atlas;
 pub mod bridge_view;
@@ -70,6 +71,7 @@ pub mod toolbar;
 pub mod zoom;
 pub mod zoom_bar;
 
+pub use add_node::{AddNodeDialog, ClassCard, ClassList};
 pub use alert::{Alert, AlertText, Answer, UnsavedAlert};
 pub use atlas::{AtlasView, CellPicked};
 pub use console_view::{ConsoleInput, ConsolePanel, console_rect};
@@ -167,8 +169,10 @@ pub enum EditorCommand {
     Undo,
     Redo,
     Delete,
-    /// Show the left dock's Add Node tab (the class list).
-    ToggleClasses,
+    /// Open the Add Node dialog, adding under the selection.
+    OpenAddNode,
+    /// Close it, adding nothing.
+    CloseAddNode,
     Add(&'static str),
     Rename(String),
     Shift(Shift),
@@ -425,6 +429,8 @@ pub struct Panels {
     pub alert: NodeId,
     /// Editor Settings (D7.7).
     pub editor_settings: NodeId,
+    /// The Add Node dialog (D7.8).
+    pub add_node: NodeId,
 }
 
 /// A tile set open in the Tiles tab (F2).
@@ -719,6 +725,9 @@ pub struct EditorApp {
     /// Dev aid: the Project tab shown with this file selected (and its
     /// menu open), for pictures (`EMBER_EDITOR_PROJECT`).
     pub dev_project: Option<project_tab::DevProject>,
+    /// Dev aid (`EMBER_EDITOR_ADD_FILTER`): typed in the Add Node
+    /// search the first time it opens.
+    pub dev_add_filter: Option<String>,
     /// The Game tree and the live inspector while playing (D4).
     live: live_view::LiveView,
     /// The editor bridge (D6, ADR-103): off unless the user turns it on.
@@ -807,6 +816,7 @@ impl EditorApp {
             dev_pick: None,
             dev_play_menu: false,
             dev_project: None,
+            dev_add_filter: None,
             live: live_view::LiveView::default(),
             bridge: crate::bridge::BridgeSlot::default(),
             view_state: zoom::ViewState::default(),
@@ -3506,6 +3516,12 @@ impl EditorApp {
                 *slot = es;
             }
         }
+        if let Some(mut a) = node_mut::<AddNodeDialog>(tree, p.add_node).cloned() {
+            a.set_icons(tree, sheet);
+            if let Some(slot) = node_mut::<AddNodeDialog>(tree, p.add_node) {
+                *slot = a;
+            }
+        }
         if let Some(c) = node_mut::<ConsolePanel>(tree, p.console).cloned() {
             c.set_icons(tree, sheet);
         }
@@ -3815,11 +3831,13 @@ impl EditorApp {
                 EditorCommand::Shift(shift) => self.shift_selected(shift),
                 EditorCommand::Outline(c) => self.outline_command(c),
                 EditorCommand::Inspect(c) => self.inspect_command(c),
-                EditorCommand::ToggleClasses => {
-                    self.show_dock(ctx, DockTab::Library);
-                    self.status = "Pick a class to add under the selection".into();
+                EditorCommand::OpenAddNode => self.open_add_node(ctx.tree(), panels),
+                EditorCommand::CloseAddNode => {
+                    self.close_add_node(ctx.tree(), panels, None);
+                    self.status = "Nothing added".into();
                 }
                 EditorCommand::Add(class) => {
+                    self.close_add_node(ctx.tree(), panels, Some(class));
                     self.show_dock(ctx, DockTab::Scene);
                     self.add_class(class);
                 }
@@ -5077,6 +5095,11 @@ impl Node for EditorApp {
         if prefs_open && !alerting && !modal {
             self.editor_settings_keys(&input, escape, ctx, panels);
         }
+        // The Add Node dialog (D7.8).
+        let adding = !playing && self.add_node_open(ctx.tree(), panels);
+        if adding && !alerting && !modal && !prefs_open {
+            self.add_node_keys(&input, escape, ctx.tree(), panels);
+        }
         self.watch_theme_file(ctx.tree(), panels);
         let command = input.is_key_down(Key::LeftControl)
             || input.is_key_down(Key::RightControl)
@@ -5087,7 +5110,7 @@ impl Node for EditorApp {
                 page: EditorPage::General,
             });
         }
-        let modal = modal || alerting || prefs_open;
+        let modal = modal || alerting || prefs_open || adding;
         let escape = escape && !modal;
         if menu_open && input.is_key_pressed(Key::Escape) {
             close_menu(ctx.tree(), panels);
@@ -5382,9 +5405,10 @@ impl Node for EditorApp {
             self.pending
                 .push(Request::Command(EditorCommand::FocusRename));
         }
-        if plain && pressed(Key::A) {
+        // Ctrl+A (⌘A) as in Godot; a text field keeps it (select all).
+        if ctrl && !shift && !typing && pressed(Key::A) {
             self.pending
-                .push(Request::Command(EditorCommand::ToggleClasses));
+                .push(Request::Command(EditorCommand::OpenAddNode));
         }
 
         if close && !self.request_close(tree, panels) {
@@ -5743,7 +5767,6 @@ pub fn build_app_tree(app: EditorApp) -> NodeTree {
 /// Build the editor for `app` as a floating subtree of `tree` (the
 /// start screen opens a game with a scene change); returns its root.
 pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
-    let classes = app.doc.addable_groups();
     let files_root = app.files_root();
     let layout = app.layout;
     let prefs = app.prefs_dir();
@@ -5759,7 +5782,9 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
             .register::<profiler_view::FrameGraph>()
             .register::<AutotileGrid>()
             .register::<FramePreview>()
-            .register::<setting_row::SettingRow>(),
+            .register::<setting_row::SettingRow>()
+            .register::<ClassList>()
+            .register::<ClassCard>(),
     );
     // The editor picks the pointer itself (`show_cursor`): the UI's
     // shape (a splitter's arrows) and the scene view's.
@@ -5770,7 +5795,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
     let mut menu = MenuBar::build(tree, toolbar.menus_slot, toolbar.file_slot);
     menu.place(tree, &layout);
     toolbar.place(tree, &layout);
-    let outline = Outline::build(tree, ui_root, &classes, files_root, &layout);
+    let outline = Outline::build(tree, ui_root, files_root, &layout);
     let inspector = Inspector::build(tree, ui_root, &layout);
     let palette = Palette::build(tree, ui_root, &layout);
     let script = ScriptPanel::build(tree, ui_root, &layout);
@@ -5790,6 +5815,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
     let settings = SettingsPanel::build(tree, ui_root, &layout);
     // The alert last: it asks over everything, a dialog too.
     let editor_settings = EditorSettingsPanel::build(tree, ui_root, &layout);
+    let add_node = AddNodeDialog::build(tree, ui_root);
     let alert = UnsavedAlert::build(tree, ui_root);
     alert.alert.place(tree, layout.window);
     let panels = Panels {
@@ -5812,6 +5838,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
         docks: add(tree, root, docks),
         alert: add(tree, root, alert),
         editor_settings: add(tree, root, editor_settings),
+        add_node: add(tree, root, add_node),
     };
     let live = add(tree, root, live);
     if let Some(app) = node_mut::<EditorApp>(tree, root) {

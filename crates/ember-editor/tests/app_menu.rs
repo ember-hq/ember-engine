@@ -1,6 +1,6 @@
 //! The menu bar (ADR-061): dropdowns that run editor commands, the
 //! scrim that keeps a click outside from reaching the panels, Escape,
-//! and the F2 / A shortcuts.
+//! and the F2 shortcut (Ctrl+A is in `app_add_node.rs`).
 
 mod nodes;
 
@@ -261,15 +261,6 @@ fn f2_puts_the_keyboard_in_the_name_field() {
     chord(&mut e, &[], Key::F2);
     let field = panel::<Inspector>(&e.tree).unwrap().name_input;
     assert_eq!(focused(&e), Some(field));
-}
-
-#[test]
-fn a_opens_the_add_node_tab() {
-    let mut e = editor_at(&scratch());
-    chord(&mut e, &[], Key::A);
-    let dock = panel::<Outline>(&e.tree).unwrap().clone();
-    assert!(dock.is_library_open());
-    assert!(e.tree.get(dock.library).unwrap().visible());
 }
 
 #[test]

@@ -436,12 +436,13 @@ impl super::EditorApp {
         }
     }
 
-    /// A dialog covers the editor: the alert, or a settings dialog.
+    /// A dialog covers the editor: the alert, a settings dialog or Add
+    /// Node.
     pub(super) fn dialog_open(&self, tree: &mut NodeTree, panels: super::Panels) -> bool {
         let alert = node_mut::<UnsavedAlert>(tree, panels.alert)
             .cloned()
             .is_some_and(|a| a.is_open(tree));
-        alert || self.settings.is_some() || self.prefs.open
+        alert || self.settings.is_some() || self.prefs.open || self.add_node_open(tree, panels)
     }
 
     /// The alert's keys while it is open: Return answers Save, Esc

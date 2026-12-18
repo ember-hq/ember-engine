@@ -5,8 +5,8 @@
 //! ┌──────────── toolbar ─────────────────── [▌][▂][▐] ┐  dock buttons
 //! │ left dock  ┃ scene view                 ┃ right   │
 //! │ Scene      ┃                            ┃ dock    │  ┃ splitters
-//! │ Add Node   ┃                            ┃ Insp.   │
-//! │ Project    ┣━━━━━━━━━━━━━━━━━━━━━━━━━━━━┫ Signals │
+//! │ Project    ┃                            ┃ Insp.   │
+//! │            ┣━━━━━━━━━━━━━━━━━━━━━━━━━━━━┫ Signals │
 //! │            ┃ bottom dock: Output │ Console │ Shell │ Profiler
 //! └──────────────────── status bar ───────────────────┘
 //! ```
@@ -54,7 +54,6 @@ pub const BOTTOM_MAX: f32 = 900.0;
 pub enum LeftTab {
     #[default]
     Scene,
-    AddNode,
     Project,
 }
 
@@ -77,25 +76,22 @@ pub enum BottomTab {
 }
 
 impl LeftTab {
-    pub const ALL: [Self; 3] = [Self::Scene, Self::AddNode, Self::Project];
+    pub const ALL: [Self; 2] = [Self::Scene, Self::Project];
     pub fn name(self) -> &'static str {
         match self {
             Self::Scene => "scene",
-            Self::AddNode => "add_node",
             Self::Project => "project",
         }
     }
     pub fn title(self) -> &'static str {
         match self {
             Self::Scene => "Scene",
-            Self::AddNode => "Add Node",
             Self::Project => "Project",
         }
     }
     pub fn icon(self) -> Icon {
         match self {
             Self::Scene => Icon::SceneTree,
-            Self::AddNode => Icon::AddNode,
             Self::Project => Icon::FolderOpen,
         }
     }
@@ -926,6 +922,7 @@ impl super::EditorApp {
             SettingsPanel => panels.settings,
             UnsavedAlert => panels.alert,
             EditorSettingsPanel => panels.editor_settings,
+            AddNodeDialog => panels.add_node,
             OutputPanel => panels.output,
             ShellPanel => panels.shell,
             ConsolePanel => panels.console,
@@ -1019,7 +1016,6 @@ impl From<super::DockTab> for LeftTab {
     fn from(t: super::DockTab) -> Self {
         match t {
             super::DockTab::Scene => Self::Scene,
-            super::DockTab::Library => Self::AddNode,
             super::DockTab::Project => Self::Project,
         }
     }
@@ -1029,7 +1025,6 @@ impl From<LeftTab> for super::DockTab {
     fn from(t: LeftTab) -> Self {
         match t {
             LeftTab::Scene => Self::Scene,
-            LeftTab::AddNode => Self::Library,
             LeftTab::Project => Self::Project,
         }
     }
