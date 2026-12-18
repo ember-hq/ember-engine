@@ -88,6 +88,9 @@ the design notes' v0.4 decisions page; each entry names its own.
 
 #### Input, devices and the window
 
+- **Alt keys** (v0.4 D7.5): `Key::LeftAlt` and `Key::RightAlt` (Option on
+  a Mac), mapped from macroquad.
+
 - **Gamepads** (ADR-095). Pads now work, natively (gilrs: macOS,
   Windows, Linux, Steam Deck) and on the web (the Gamepad API, in
   `ember_platform.js`), plugged in or out while playing; every pad drives
@@ -319,6 +322,23 @@ the design notes' v0.4 decisions page; each entry names its own.
   SVG sources in `crates/ember-editor/assets/icons/`, drawn into a 1× and
   a 2× sheet by `make icons`, so the editor needs no SVG library; a
   high-DPI window gets the 2× sheet.
+- **A new scene tree** (v0.4 D7.5). A filter field at the top keeps the
+  nodes whose name or class matches, and their parents (Escape clears
+  it). Nodes with children fold, and each scene keeps its folds while the
+  editor is open. Each row has an eye that hides or shows the node (one
+  undo step; a hidden node's name dims) and a lock, shown on hover or
+  while set: a locked node is not picked or dragged in the scene view, the
+  tree still selects it. Locks are the editor's, kept per scene in its
+  settings folder, never in the scene. The class shows on hover, or always
+  in a wide dock. The Move strip under the tree is gone: drag a row onto
+  another to put it under that node, or between rows to move it there; a
+  right click opens a menu (Rename, Duplicate, Delete, Copy, Paste, Add
+  Child Node, the moves, Hide, Lock). Once a row was clicked, ⌥↑ and ⌥↓
+  (Alt on Windows and Linux) move the node, Tab and ⇧Tab move it into the
+  node above and out of its parent, ↑ and ↓ select, ← and → fold, Enter
+  renames and Backspace deletes. The Node menu's moves are now "Move Into
+  Node Above" and "Move Out of Parent". The editor's "…" now sits on the
+  baseline (the font's was a centred CJK one).
 
 #### Export and the web
 
@@ -361,6 +381,10 @@ the design notes' v0.4 decisions page; each entry names its own.
 
 #### For Rust code
 
+- **Button text colour and held keys** (v0.4 D7.5): `Button::text_color`
+  (`with_text_color`) draws the label in a colour of its own, as a
+  dimmed tree row; `UiRoot::hold_keys` keeps keys the app handled from the
+  controls for one frame (a tree's Tab moves a node, not the focus).
 - **Icons in the UI** (v0.4 D7.2): `ember_ui::Icon` draws one cell of a
   texture (an icon sheet), tinted, at a size; `Button::with_icon` puts one
   before the text, and `icon_only` in its place, the text kept as the

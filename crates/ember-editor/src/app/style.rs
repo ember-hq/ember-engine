@@ -566,6 +566,16 @@ pub fn shift_command_key(key: &str) -> String {
     }
 }
 
+/// The shortcut text for `key` with Option / Alt ("⌥↑" on macOS,
+/// "Alt+↑" elsewhere).
+pub fn alt_key(key: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!("⌥{key}")
+    } else {
+        format!("Alt+{key}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

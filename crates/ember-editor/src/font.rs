@@ -6,7 +6,12 @@
 //! of Noto Sans SC (Google / Adobe, SIL Open Font License 1.1) made with
 //! `pyftsubset`: Basic Latin, Latin-1 and Extended-A/B, Greek, general
 //! punctuation, arrows, geometric shapes (`▶ ■ ●`), `⌘ ⇧ ✓`
-//! (`assets/NotoSans-EditorSubset.ttf`, ≈ 110 KB). It becomes the
+//! (`assets/NotoSans-EditorSubset.ttf`, ≈ 110 KB). The SC font's `…`
+//! is a full-width, centred CJK ellipsis; the subset's `ellipsis` glyph
+//! is rebuilt as three of its periods on the baseline (v0.4 D7.5), so
+//! "Attach…" reads as in a Latin font, and an Option sign (`⌥`, U+2325,
+//! for shortcuts such as ⌥↑) is drawn into it from straight strokes.
+//! It becomes the
 //! renderer's default font in `EditorApp::ready`, before the scene's own
 //! `ready`, so a previewed node that installs its own default font still
 //! wins.

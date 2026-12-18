@@ -320,6 +320,8 @@ pub enum EditorCommand {
     /// start screen as this mode asks: File › New Game…, Open Game…,
     /// Close Game (ADR-071).
     Leave(StartMode),
+    /// The Scene tab's eye, lock and row drags (v0.4 D7.5).
+    Outline(outline::OutlineCommand),
 }
 
 /// A map and one of its cells `(col, row)`.
@@ -533,6 +535,8 @@ pub struct EditorApp {
     /// Where the start screen keeps its recent list; the editor's config
     /// folder when `None`.
     pub storage: Option<Storage>,
+    /// Nodes locked in the scene view, per scene (editor-only, D7.5).
+    pub locks: crate::locks::SceneLocks,
     /// The Project tab lists the files again on the next sync.
     files_stale: bool,
     /// A scene or image row being dragged towards the preview.
@@ -645,6 +649,7 @@ impl EditorApp {
             pending_leave: None,
             project: None,
             storage: None,
+            locks: Default::default(),
             files_stale: true,
             dragging: None,
             mode: gizmo::Mode::Move,
@@ -730,6 +735,7 @@ impl EditorApp {
 
     /// Keep the recent list in `store` (tests use a temp folder).
     pub fn with_storage(mut self, store: Storage) -> Self {
+        self.locks = crate::locks::SceneLocks::load(&store);
         self.storage = Some(store);
         self
     }
@@ -3413,6 +3419,7 @@ impl EditorApp {
                 }
                 EditorCommand::Rename(name) => self.rename_selected(&name),
                 EditorCommand::Shift(shift) => self.shift_selected(shift),
+                EditorCommand::Outline(c) => self.outline_command(c),
                 EditorCommand::ToggleClasses => {
                     self.show_dock(ctx, DockTab::Library);
                     self.status = "Pick a class to add under the selection".into();
@@ -3815,7 +3822,9 @@ impl EditorApp {
         }
         let rebuild = std::mem::take(&mut self.outline_stale);
         let files = std::mem::take(&mut self.files_stale);
+        let locked = self.locked_nodes();
         with_panel::<Outline>(ctx, p.outline, |o, ctx| {
+            o.locked = locked;
             if files {
                 o.project.rebuild(ctx);
             }
@@ -3829,7 +3838,6 @@ impl EditorApp {
             } else {
                 o.refresh(ctx.tree(), doc, selected);
             }
-            o.set_moves_enabled(ctx.tree(), selected.is_some() && !playing);
             o.mark_scenes(ctx.tree(), current.as_deref(), placing.as_deref());
         });
         let (map, tool, tile) = (self.palette_map(), self.tool, self.tile);
@@ -3956,7 +3964,8 @@ impl EditorApp {
         let zoom = node_mut::<ZoomBar>(tree, panels.zoom)
             .cloned()
             .is_some_and(|z| z.covers(tree, pos));
-        strip || dialog || menu || zoom
+        let rows = Outline::menu_covers_at(tree, panels.outline, pos);
+        strip || dialog || menu || zoom || rows
     }
 
     /// The map the tile palette shows for: the selected one, unless the
@@ -4549,7 +4558,8 @@ impl EditorApp {
         if self.covered(tree, panels, at) {
             return;
         }
-        if let Some(id) = self.selected
+        // A node locked in the scene view is neither picked nor dragged.
+        if let Some(id) = self.selected.filter(|&id| !self.is_edit_locked(id))
             && let Some(handle) = gizmo::hit(&self.doc, id, self.mode, &camera, at)
         {
             let ids = match handle {
@@ -4558,7 +4568,7 @@ impl EditorApp {
                 | gizmo::Handle::Ring
                 | gizmo::Handle::ScaleX
                 | gizmo::Handle::ScaleY
-                | gizmo::Handle::ScaleBoth => self.selection(),
+                | gizmo::Handle::ScaleBoth => self.unlocked_selection(),
                 _ => vec![id],
             };
             self.gizmo_drag = Some(gizmo::Drag::new(
@@ -4566,7 +4576,10 @@ impl EditorApp {
             ));
             return;
         }
-        let hit = pick(&self.doc, self.viewport, &self.layout, at);
+        let locked = self.locked_nodes();
+        let hit = preview::pick_unless(&self.doc, self.viewport, &self.layout, at, |id| {
+            locked.contains(&id)
+        });
         // Shift on a selected node: drag it snapped, or (no drag) take
         // it out; Shift on another adds it.
         let mut unselect = None;
@@ -4582,8 +4595,8 @@ impl EditorApp {
                 };
             }
         }
-        if hit.is_some() {
-            let ids = self.selection();
+        let ids = self.unlocked_selection();
+        if hit.is_some() && !ids.is_empty() {
             let mut drag =
                 gizmo::Drag::new(&self.doc, gizmo::Handle::Body, self.mode, &ids, &camera, at);
             drag.unselect = unselect;
@@ -4665,7 +4678,13 @@ impl Node for EditorApp {
         if consoling && input.is_key_pressed(Key::Escape) && !self.drop_console_lines(ctx.tree()) {
             self.blur_console(ctx);
         }
-        let escape = input.is_key_pressed(Key::Escape) && !menu_open && !shelling && !consoling;
+        // The Scene tab's filter, row menu or row drag takes Escape (D7.5).
+        let outlining = Outline::takes_escape(ctx.tree(), panels.outline);
+        let escape = input.is_key_pressed(Key::Escape)
+            && !menu_open
+            && !shelling
+            && !consoling
+            && !outlining;
         // Project Settings takes the keys while open: a press for the
         // listening action row; Escape stops listening, then closes.
         let modal = self.settings.is_some() && !playing;
@@ -4878,6 +4897,11 @@ impl Node for EditorApp {
                 }
             }
         }
+        // The Scene tab's keys, while its rows have them (D7.5).
+        let tree_keys = !typing
+            && !ctrl
+            && self.play.is_none()
+            && self.tree_keys(&input, tree, panels.outline, panels.ui_root);
         if plain && self.play.is_none() {
             use gizmo::Mode;
             if pressed(Key::W) {
@@ -4900,7 +4924,7 @@ impl Node for EditorApp {
                 (Key::Up, Vec2::NEG_Y),
                 (Key::Down, Vec2::Y),
             ] {
-                if pressed(key) && self.selected.is_some() {
+                if pressed(key) && self.selected.is_some() && !tree_keys {
                     self.nudge(dir * step);
                 }
             }
