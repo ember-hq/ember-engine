@@ -22,6 +22,10 @@ pub struct Clicks {
     /// When and where the last left press was; cleared by a double
     /// click so a third press starts over.
     pub last: Option<(f64, Vec2)>,
+    /// The modifiers held this frame even when the root keeps the keys
+    /// from its controls (a game has them): Shift still turns the wheel
+    /// sideways.
+    pub wheel_mods: KeyMods,
 }
 
 impl Clicks {
@@ -293,7 +297,13 @@ pub fn route(
 
     // 3. Wheel
     if input.wheel_moved() {
-        let (delta, mods) = (input.wheel_points(), KeyMods::of(input));
+        let held = KeyMods::of(input);
+        let mods = KeyMods {
+            shift: held.shift || clicks.wheel_mods.shift,
+            command: held.command || clicks.wheel_mods.command,
+            alt: held.alt || clicks.wheel_mods.alt,
+        };
+        let delta = input.wheel_points();
         for &id in &order {
             if let Some(c) = tree.get_mut(id).and_then(|n| registry.cast_mut(n))
                 && c.base().hovered
