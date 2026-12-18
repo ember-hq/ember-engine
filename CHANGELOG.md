@@ -713,6 +713,21 @@ the design notes' v0.4 decisions page; each entry names its own.
 - **`ember_core::log`** (ADR-104): the lines a game prints, warns about or
   fails with (`log_info!`, `log_warn!`, `log_error!`): stdout and stderr
   natively, the browser's console on the web.
+- **A dropdown** (v0.4 D7): `ember_ui::OptionButton` shows the current
+  choice with a chevron and opens a list of its `options` under it (above
+  it near the bottom of the window), with keys, letters and scrolling.
+  Picking another choice sends `OptionPicked`; scripts hear
+  `option_picked` with the index and the name. A game's UI scenes can
+  use it: it is a UI class with `options`, `selected` and `disabled`.
+- **A shared popup list** (v0.4 D7): `ember_ui::PopupList` with
+  `PopupItem` (hint, icon, check, colour, separator, disabled item) and
+  `PopupOpen` (under a button, above its end, or at a point), for menus
+  an app drives itself. Theme colours `popup_bg`, `popup_border`,
+  `separator` and a list `row_height`.
+- Inspector: a **Node** section on every node sets how it pauses: "As its
+  parent", "Pauses with the game", "Always runs" or "Off", with a tooltip
+  for each. One undo step; the scene tree's pause toggle and the list
+  stay in step, and the reset button puts back "As its parent".
 
 ### Changed
 
@@ -879,6 +894,9 @@ the design notes' v0.4 decisions page; each entry names its own.
   (`TextInput::with_prefix`) and a dimmed unit after it
   (`TextInput::with_suffix`); any control can ask for another pointer
   than its own (`ControlExt::with_cursor`, `ControlBase::cursor`).
+- Inspector: the lists of choices (a button's style, a label's align…) use the
+  shared `OptionButton`; they look and work as before. A long choice is
+  cut with "…" instead of pushing the row wider (`Button::ellipsis`).
 
 ### Fixed
 

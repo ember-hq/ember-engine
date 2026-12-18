@@ -2,14 +2,15 @@
 //! eye flipping `visible` (undoable), the editor-only lock (scene view
 //! picks pass over a locked node, the tree still selects it, the scene
 //! file never holds it), drags that reparent and reorder (one undo step
-//! each) and the row menu.
+//! each), the row menu, and the pause toggle kept in step with the
+//! inspector's process mode list.
 
 use ember_assets::AssetServer;
 use ember_assets::storage::Storage;
 use ember_core::math::Rect;
 use ember_core::{MainLoop, Variant};
 use ember_editor::Document;
-use ember_editor::app::{EditorApp, Outline, build_app_tree, panel, preview_camera};
+use ember_editor::app::{EditorApp, Inspector, Outline, build_app_tree, panel, preview_camera};
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{NodeId, SceneLoop};
 use ember_servers::{MockAudio, MockRenderer};
@@ -123,6 +124,7 @@ fn rect(e: &Editor, id: NodeId) -> Rect {
     let n = e.tree.get(id).unwrap().as_any();
     n.downcast_ref::<Button>()
         .map(|b| b.rect())
+        .or_else(|| n.downcast_ref::<OptionButton>().map(|o| o.rect()))
         .or_else(|| n.downcast_ref::<Panel>().map(|p| p.rect()))
         .or_else(|| n.downcast_ref::<TextInput>().map(|p| p.rect()))
         .unwrap()
@@ -687,4 +689,134 @@ fn the_pause_toggle_stops_the_node_as_one_undo_step_and_saves() {
         .get_as::<Button>(row(&e, "Moon/Glow").button)
         .unwrap();
     assert_eq!(b.text_color, None);
+}
+
+fn inspector(e: &Editor) -> Inspector {
+    panel::<Inspector>(&e.tree).unwrap().clone()
+}
+
+fn select(e: &mut Editor, path: &str) {
+    let node = id(e, path);
+    app_mut(e).select(Some(node));
+    idle(e);
+    idle(e);
+}
+
+/// The open option list (the `UiRoot`'s).
+fn option_list(e: &Editor) -> Option<PopupList> {
+    e.tree
+        .get_as::<UiRoot>(inspector(e).ui_root)?
+        .option_list()
+        .cloned()
+}
+
+#[test]
+fn the_inspector_s_process_mode_list_sets_the_mode_in_one_undo_step_with_the_tree() {
+    use ember_scene::ProcessMode;
+    let (mut e, dir) = quiet_editor();
+    let clock = id(&e, "Clock");
+    let mode = |e: &Editor| app(e).doc.tree().process_mode(clock);
+    select(&mut e, "Clock");
+    let field = inspector(&e)
+        .button("process_mode")
+        .expect("a process mode row");
+    let o = e.tree.get_as::<OptionButton>(field).unwrap();
+    assert_eq!(
+        o.options(),
+        [
+            "As its parent",
+            "Pauses with the game",
+            "Always runs",
+            "Off"
+        ]
+    );
+    assert_eq!(o.selected_text(), Some("As its parent"));
+    assert!(
+        o.tips().iter().all(|t| !t.is_empty()),
+        "a tooltip per choice"
+    );
+    // Off: the node pauses, in one undo step; the tree's toggle shows it.
+    click(&mut e, field);
+    let l = option_list(&e).expect("its list opens");
+    assert_eq!(l.texts()[3], "Off");
+    let off = l.row(3).unwrap();
+    let tip = &e.tree.get_as::<Button>(off).unwrap().base().tooltip;
+    assert!(tip.starts_with("Never runs"), "{tip}");
+    click(&mut e, off);
+    assert_eq!(mode(&e), ProcessMode::Disabled);
+    assert_eq!(app(&e).doc.undo_stack().len(), 1);
+    let pause = row(&e, "Clock").pause.unwrap();
+    let p = e.tree.get_as::<Button>(pause).unwrap();
+    assert!(
+        p.base()
+            .tooltip
+            .starts_with("Paused: click to run it again")
+    );
+    // Saved in the scene.
+    key(&mut e, &[Key::LeftControl], Key::S);
+    let text = std::fs::read_to_string(dir.join("level.escene")).unwrap();
+    assert!(text.contains("process_mode: \"disabled\""), "{text}");
+    // The tree's toggle runs it again: the list follows.
+    click(&mut e, pause);
+    assert_eq!(mode(&e), ProcessMode::Inherit);
+    let field = inspector(&e).button("process_mode").unwrap();
+    let o = e.tree.get_as::<OptionButton>(field).unwrap();
+    assert_eq!(o.selected_text(), Some("As its parent"));
+    // Always runs, then undo puts Inherit back.
+    click(&mut e, field);
+    let always = option_list(&e).unwrap().row(2).unwrap();
+    click(&mut e, always);
+    assert_eq!(mode(&e), ProcessMode::Always);
+    undo(&mut e);
+    assert_eq!(mode(&e), ProcessMode::Inherit);
+    let field = inspector(&e).button("process_mode").unwrap();
+    assert_eq!(
+        e.tree.get_as::<OptionButton>(field).unwrap().selected(),
+        Some(0)
+    );
+}
+
+#[test]
+fn the_process_mode_reset_button_puts_back_as_its_parent() {
+    use ember_scene::ProcessMode;
+    let (mut e, _) = quiet_editor();
+    let clock = id(&e, "Clock");
+    select(&mut e, "Clock");
+    let reset = inspector(&e)
+        .mode_row
+        .unwrap()
+        .reset
+        .expect("a reset button");
+    assert!(
+        !e.tree.get(reset).unwrap().visible(),
+        "nothing to put back yet"
+    );
+    let field = inspector(&e).button("process_mode").unwrap();
+    click(&mut e, field);
+    let pausable = option_list(&e).unwrap().row(1).unwrap();
+    click(&mut e, pausable);
+    assert_eq!(
+        app(&e).doc.tree().process_mode(clock),
+        ProcessMode::Pausable
+    );
+    let row = inspector(&e).mode_row.unwrap();
+    assert_eq!(row.value, Variant::String("pausable".into()));
+    let tip = &e
+        .tree
+        .get_as::<Button>(row.reset.unwrap())
+        .unwrap()
+        .base()
+        .tooltip;
+    assert_eq!(tip, "Back to default: As its parent");
+    // The reset shows while the pointer is on the row; a click resets.
+    let r = rect(&e, row.reset.unwrap());
+    assert!(
+        r.x + r.w <= 1100.0,
+        "a long choice stays in its column: {r:?}"
+    );
+    let at = Vec2::new(r.x + r.w / 2.0, r.y + r.h / 2.0);
+    step(&mut e, mouse(at, false, false, false));
+    step(&mut e, mouse(at, false, false, false));
+    click_at(&mut e, at);
+    assert_eq!(app(&e).doc.tree().process_mode(clock), ProcessMode::Inherit);
 }

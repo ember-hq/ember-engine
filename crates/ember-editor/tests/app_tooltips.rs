@@ -74,7 +74,7 @@ fn editor() -> Editor {
         tree,
         MockRenderer::new(),
         MockAudio::new(),
-        Rect::new(0.0, 0.0, 1100.0, 900.0),
+        Rect::new(0.0, 0.0, 1100.0, 1000.0),
     );
     assert!(e.init());
     e.draw();
