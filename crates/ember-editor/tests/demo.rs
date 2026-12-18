@@ -234,3 +234,14 @@ fn the_help_menu_lists_the_built_in_demos() {
     );
     assert_eq!(*d.player.status(), Status::Finished);
 }
+
+#[test]
+fn the_guide_names_every_call_and_target_key() {
+    let guide = std::fs::read_to_string(engine().join("docs/guides/demos.md")).unwrap();
+    for (name, _, _) in ember_script::demo::ENTRIES {
+        assert!(guide.contains(&format!("`demo.{name}(")), "demo.{name}");
+    }
+    for key in ember_script::demo::TARGET_KEYS {
+        assert!(guide.contains(&format!("{key} = ")), "{key}");
+    }
+}
