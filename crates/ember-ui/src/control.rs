@@ -43,6 +43,11 @@ pub struct ControlBase {
     /// tree order, outside its subtree) do not see it while it is over
     /// this control. For popups, menus and dialogs.
     pub blocks_pointer: bool,
+    /// Keyboard focus stays in this control's subtree while it shows:
+    /// Tab and the arrows only move among its controls, a click outside
+    /// does not take the focus, and a control outside that had it loses
+    /// it. For a modal dialog. With several, the last in tree order wins.
+    pub traps_focus: bool,
     /// Shown near the pointer once it rests on the control (empty: no
     /// tooltip). See [`crate::tooltip`].
     pub tooltip: String,
@@ -78,6 +83,7 @@ impl Default for ControlBase {
             theme: Arc::new(Theme::dark()),
             expand: false,
             blocks_pointer: false,
+            traps_focus: false,
             tooltip: String::new(),
             laid_out: None,
             outbox: Vec::new(),
@@ -100,6 +106,7 @@ impl Clone for ControlBase {
             theme: Arc::clone(&self.theme),
             expand: self.expand,
             blocks_pointer: self.blocks_pointer,
+            traps_focus: self.traps_focus,
             tooltip: self.tooltip.clone(),
             laid_out: self.laid_out,
             outbox: Vec::new(),
@@ -368,6 +375,13 @@ pub trait ControlExt: Control + Sized {
     /// ([`ControlBase::blocks_pointer`]).
     fn blocking(mut self) -> Self {
         self.base_mut().blocks_pointer = true;
+        self
+    }
+
+    /// Keep the keyboard focus inside this control's subtree while it
+    /// shows ([`ControlBase::traps_focus`]): a modal dialog.
+    fn trapping_focus(mut self) -> Self {
+        self.base_mut().traps_focus = true;
         self
     }
 

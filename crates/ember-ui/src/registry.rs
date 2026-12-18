@@ -56,7 +56,10 @@ impl ControlRegistry {
             .register::<crate::VBox>()
             .register::<crate::HBox>()
             .register::<crate::Stretch>()
-            .register::<crate::Splitter>();
+            .register::<crate::Splitter>()
+            .register::<crate::Switch>()
+            .register::<crate::Segmented>()
+            .register::<crate::Keycap>();
         r
     }
 

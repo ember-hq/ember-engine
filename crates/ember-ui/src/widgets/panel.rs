@@ -80,6 +80,20 @@ impl Panel {
         self
     }
 
+    /// A scrim: a full-window veil of `color` behind a modal dialog
+    /// (v0.4 D7.7). It covers its parent, takes every pointer event
+    /// over what is below and [keeps the focus](crate::ControlBase::traps_focus)
+    /// among its children (the dialog it holds). Hidden until shown.
+    pub fn scrim(color: Color) -> Self {
+        let mut p = Self::new().with_background(color).with_border(0.0, None);
+        let base = &mut p.base;
+        base.anchors = crate::Anchors::FULL_RECT;
+        base.blocks_pointer = true;
+        base.traps_focus = true;
+        base.visible = false;
+        p
+    }
+
     /// The corner radius it is drawn with under `theme`.
     pub fn radius(&self, theme: &crate::Theme) -> f32 {
         match (self.corner_radius, self.floating) {
