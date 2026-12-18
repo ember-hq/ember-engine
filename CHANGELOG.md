@@ -16,6 +16,19 @@ the design notes' v0.4 decisions page; each entry names its own.
 
 ### Added
 
+- **Demos of the editor** (`docs/guides/demos.md`). A short Luau script
+  plays the editor by itself, on its real UI: a pointer glides to each
+  button, fields fill one character at a time, shortcuts show as key
+  chips and captions explain, in both themes. Targets are named by what a
+  person sees (`"Play"`, `{ tooltip = "Add a node" }`, `{ tab = "Console" }`,
+  `{ row = "Position", field = 2 }`), and a missing or doubtful one stops
+  the demo with its line and the closest texts. `ember-editor demo
+  <script> [game]` or `make demo` plays one in a window (Space pauses,
+  Escape stops, `+`/`-` change the speed); `make demo-record` saves it as
+  an mp4 (with ffmpeg) or PNG frames; `--check` plays it with no window at
+  full speed, for tests. Help lists the built-in demo, `demos/first-scene.luau`.
+  A demo works on a copy of the game; its Shell commands are listed and
+  typed only if the viewer agrees; the bridge cannot start one.
 - `make ui-shots PROJECT=<folder>` (`scripts/ui-shots.py`): pictures of
   every piece of the editor's UI in both themes (the bars, docks, scene
   view, floating bars, each dialog, each bottom tab, the Project tab,

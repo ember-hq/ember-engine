@@ -102,12 +102,13 @@ Around it:
 | Piece | Where | What |
 |---|---|---|
 | Luau API | `ember-script/src/editor.rs`, `ember-editor/src/scripting.rs` | The `editor` table over a `SceneEditor` trait: one undo step per call, checked like an inspector edit [091] |
-| Commands | `ember-editor/src/cli.rs` | `run`, `check`, `classes`, `render`, `play`, `mcp`, `export` (File > Export's `export::export_to`, for CI; desktop for the OS it runs on [077]); no window, exit codes 0, 1, 2 [091]. Those that only read (`check`, `render`, `play`, `--print`) write nothing, not even a new uid (`AssetServer::read_only`). `check` reads a game's own scene folder (one with its own `uid_registry.ron`) as that folder's editor does [060] |
+| Commands | `ember-editor/src/cli.rs` | `run`, `check`, `classes`, `render`, `play`, `mcp`, `export`, `demo` (File > Export's `export::export_to`, for CI; desktop for the OS it runs on [077]); no window, exit codes 0, 1, 2 [091]. Those that only read (`check`, `render`, `play`, `--print`) write nothing, not even a new uid (`AssetServer::read_only`). `check` reads a game's own scene folder (one with its own `uid_registry.ron`) as that folder's editor does [060] |
 | Console | `console.rs`, `app/console_view.rs`, `ember-script/src/console.rs`, `ember-script/src/complete.rs` | A line of Luau in the running game's VM, or on the open scene through `editor`; the same in the player's dev console [098]. In the editor, Tab completes from what the VM reaches without running anything, and an open chunk waits for more lines [106] |
 | Profiler | `ember-scene/src/profiler.rs`, the Profiler tab (`app/profiler_view.rs`) | Each frame's time by part and by script, `perf` in Luau; off until asked [099]. The tab graphs the last 300 frames by part, with hover, pick and pause, kept by the editor only while it is open [106] |
 | Live inspector | `live.rs`, `app/live_view.rs`, `app/preview.rs` | While playing: the running tree and a node's values, changed at once, and **Keep** into the scene [102]; the node outlined in the game view, and picked there with **Pick** or Cmd/Ctrl+click [106] |
 | Pictures | `pictures.rs` | `render` and `play`: the player's drawing on an off-screen picture, in a window nobody sees on macOS, the same every run [100] |
 | Shell | `shell.rs`, `app/shell_view.rs` | The user's own shell in a PTY (`alacritty_terminal`) [096] |
+| Demos | `demo/`, `ember-script/src/demo.rs`, `demos/` | `ember-editor demo` and the Help menu play a Luau script on the editor's own UI: a `DemoLoop` wraps the `SceneLoop` and feeds it made-up `Input` (the real path, after the window's), a `Tap` around the renderer notes what text is drawn where and what covers it, so targets are found by their visible text or tooltip; the pointer, ripples, key chips and captions are drawn over the frame. With no window and at full speed for tests (`--check`), or recorded to an mp4 / PNG frames. Shell steps are declared in the script, listed and agreed to before it starts. How to: [`docs/guides/demos.md`](guides/demos.md) |
 | Bridge | `bridge.rs`, `mcp.rs`, `app/bridge_view.rs` | An MCP client works in the open window: `ember-editor mcp` on stdio, forwarding to the editor over loopback TCP [103] |
 | Descriptions | `Document::property_doc`, `app/inspector.rs`, `ember-script/src/export_docs.rs` | What each property does, written once: a Rust field's `///` comment, a shader `uniform`'s comment, a script export's `--` comment. The inspector shows it as a tooltip, `classes` and `classes --json` print it, `API.md`'s tables have it [108] |
 | Icons | `assets/icons/`, `icons.rs`, `icons_table.rs`, `xtask/src/icons.rs`, `ember-ui/src/widgets/icon.rs` | 93 SVG line icons (20 px grid, white, tinted when drawn), one per node class grouped by kind. `make icons` draws them with resvg (in xtask only) into `icons@1x.png` and `icons@2x.png` and writes the `Icon` table; `cargo test -p xtask` fails while they are stale. The editor loads the sheet for `RenderingServer::pixel_density` with a linear filter; ember-ui's `Icon` and `Button::with_icon` take a texture and a cell, not the editor's names (D7.2) |
@@ -144,7 +145,14 @@ Chromium, Firefox and WebKit.
 - **The shell is editor-only.** Only `ember-editor` depends on
   `alacritty_terminal`; no player, export or web build has it. Only the
   user types in it: nothing in a project, a script or the bridge can
-  start a command or write to it.
+  start a command or write to it. The one exception is a demo the user
+  starts: its `demo.shell("…")` commands are plain strings read from the
+  script before it plays, listed in a dialog, and typed only if the user
+  agrees (else skipped).
+- **Only the user starts a demo** (`ember-editor demo`, the Help menu).
+  The bridge has no operation for it and the editor's Luau no `demo`
+  table. A demo works on a copy of the game in its own work folder, with
+  the editor's settings for the run kept there too.
 - **The bridge is off by default**, on for one window and one game at a
   time, until turned off or the game closes. It listens on `127.0.0.1`
   only, with a new 100-bit token each session (shown on screen, written to

@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! EditorApp                 root: owns the Document, draws the preview
-//! ├── MenuBar               File Edit Node Run Tools, their dropdowns
+//! ├── MenuBar               File Edit Node Run Tools Help, their dropdowns
 //! ├── Toolbar               toolbar row, Scene / Game tabs, status bar,
 //! │                         the unsaved-changes dialog
 //! ├── Outline               left dock: Scene tree | Project tabs
@@ -258,6 +258,10 @@ pub enum EditorCommand {
     /// Run > Editor Bridge (MCP), or the menu bar's chip: turn the
     /// bridge on or off (D6).
     ToggleBridge,
+    /// Help > a built-in demo: play it in a new editor window, on a copy
+    /// of the sample game (`crate::demo::BUILT_IN`'s index). Only the
+    /// menu sends it: the bridge has no way to start a demo.
+    PlayDemo(usize),
     /// Project Settings (E6).
     OpenSettings,
     /// Project Settings on a page (D7.7).
@@ -4099,6 +4103,7 @@ impl EditorApp {
                 | EditorCommand::ClearConsole
                 | EditorCommand::ConsoleRun(_) => self.console_command(command, ctx),
                 EditorCommand::ToggleBridge => self.toggle_bridge(),
+                EditorCommand::PlayDemo(index) => self.play_demo(index),
                 EditorCommand::TogglePick => self.set_picking(!self.picking()),
                 EditorCommand::PauseProfiler => {
                     self.pause_profiler(!self.profile_history.paused);
@@ -5765,6 +5770,7 @@ fn is_strip_command(c: &EditorCommand) -> bool {
             | C::PauseProfiler
             | C::PickProfilerFrame(_)
             | C::ToggleBridge
+            | C::PlayDemo(_)
             | C::ToggleDock(_)
             | C::OpenDock(_)
             | C::ResizeDock(..)

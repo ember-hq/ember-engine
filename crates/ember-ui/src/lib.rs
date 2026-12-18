@@ -53,7 +53,7 @@ pub use layout::{Anchors, HBox, Margins, Stretch, StretchMode, VBox};
 pub use measure::Measure;
 pub use registry::ControlRegistry;
 pub use root::UiRoot;
-pub use route::{DOUBLE_CLICK_SLOP, DOUBLE_CLICK_TIME};
+pub use route::{DOUBLE_CLICK_SLOP, DOUBLE_CLICK_TIME, collect_controls};
 pub use signals::{
     ButtonClicked, FocusChanged, TextChanged, TextSubmitted, ValueChanged, register_script_signals,
 };

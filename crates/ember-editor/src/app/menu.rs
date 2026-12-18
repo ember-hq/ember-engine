@@ -1,4 +1,4 @@
-//! The menu bar: File, Edit, View, Node, Run, Tools, each opening a dropdown
+//! The menu bar: File, Edit, View, Node, Run, Tools, Help, each opening a dropdown
 //! of commands with their shortcuts. Its titles sit in the one top bar,
 //! after the flame, in the slot the toolbar leaves for them (v0.4 D7.6).
 //!
@@ -194,6 +194,14 @@ fn menus() -> Vec<(&'static str, Vec<Entry>)> {
                 Item("Erase", key("E"), C::Tool(Tool::Erase)),
                 Item("Pick", key("I"), C::Tool(Tool::Pick)),
             ],
+        ),
+        (
+            "Help",
+            crate::demo::BUILT_IN
+                .iter()
+                .enumerate()
+                .map(|(i, (_, title, _))| Item(title, key(""), C::PlayDemo(i)))
+                .collect(),
         ),
     ]
 }
@@ -439,6 +447,7 @@ impl MenuBar {
             use EditorCommand as C;
             let enabled = match command {
                 C::TogglePlay | C::ToggleBridge | C::PlayIn(_) | C::PlayCurrent => true,
+                C::PlayDemo(_) => true,
                 C::RestartGame => state.running,
                 C::PauseGame => state.playing,
                 C::StepGame => state.playing && state.paused,
