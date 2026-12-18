@@ -708,6 +708,7 @@ impl super::EditorApp {
     pub(super) fn apply_theme(&mut self, tree: &mut NodeTree, panels: super::Panels) {
         let dir = self.prefs_folder().unwrap_or_default();
         let (theme, problems) = themes::resolve(&self.prefs.current, &dir);
+        style::set_reduce_motion(self.prefs.current.reduce_motion());
         let old = (*style::palette()).clone();
         style::set_palette(theme.clone());
         themes::restyle(tree, panels.ui_root, &old, &theme);
@@ -767,6 +768,7 @@ impl super::EditorApp {
         let theme_before = (
             self.prefs.current.theme_choice(),
             self.prefs.current.accent().map(str::to_string),
+            self.prefs.current.reduce_motion(),
         );
         self.prefs.note.clear();
         match change {
@@ -832,6 +834,7 @@ impl super::EditorApp {
         let theme_after = (
             self.prefs.current.theme_choice(),
             self.prefs.current.accent().map(str::to_string),
+            self.prefs.current.reduce_motion(),
         );
         if theme_after != theme_before {
             self.apply_theme(ctx.tree(), panels);
