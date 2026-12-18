@@ -26,6 +26,7 @@ pub mod check;
 pub mod cli;
 pub mod clock;
 pub mod console;
+pub mod demo;
 pub mod document;
 pub mod export;
 pub mod files;

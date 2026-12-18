@@ -1,0 +1,223 @@
+//! Demos (v0.4), headless and at full speed: the sample demo plays on a
+//! copy of the player's demo game through the real UI and saves what it
+//! made; a missing target stops a demo with an error naming its line and
+//! the closest texts; Shell steps are skipped without consent; the
+//! bridge has no way to start one.
+
+use ember_editor::app::build_app_tree;
+use ember_editor::demo::player::{Options, Player, ShellPolicy, Status};
+use ember_editor::demo::{self, Headless};
+use ember_script::demo::DemoScript;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+fn engine() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// A fresh copy of the player's demo game.
+fn game() -> PathBuf {
+    static N: AtomicU32 = AtomicU32::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "ember-editor-demo-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    demo::copy_game(&engine().join("crates/ember-player/demo"), &dir).unwrap()
+}
+
+/// The editor on `game`'s main scene, `source` playing on it, with no
+/// window and no editor settings of the user's.
+fn demo_on(game: &Path, source: &str, shell: ShellPolicy) -> Headless {
+    let opened = ember_editor::project::open_project_on(
+        game,
+        None,
+        std::sync::Arc::new(ember_scene::builtin_classes()),
+    )
+    .unwrap();
+    let script = DemoScript::new("t.luau", source).unwrap();
+    let opts = Options {
+        fast: true,
+        shell,
+        ..Options::default()
+    };
+    demo::headless(
+        build_app_tree(opened.app),
+        Player::new(script, "t.luau", opts),
+    )
+}
+
+fn play(game: &Path, source: &str) -> Headless {
+    let mut d = demo_on(game, source, ShellPolicy::Skip);
+    demo::run_headless(&mut d, 20_000);
+    d
+}
+
+#[test]
+fn the_first_scene_demo_plays_to_its_end_and_saves_its_sprite() {
+    let game = game();
+    let original =
+        std::fs::read_to_string(engine().join("crates/ember-player/demo/scenes/main.escene"))
+            .unwrap();
+    let source = std::fs::read_to_string(engine().join("demos/first-scene.luau")).unwrap();
+    let d = play(&game, &source);
+    assert_eq!(*d.player.status(), Status::Finished);
+    let saved = std::fs::read_to_string(game.join("scenes/main.escene")).unwrap();
+    let at = saved
+        .find("name: \"Hero\"")
+        .expect("the demo's sprite was saved");
+    let hero = &saved[at..];
+    assert!(hero.contains("class: \"Sprite\""), "{hero}");
+    assert!(hero.contains("\"filter\": String(\"Nearest\")"), "{hero}");
+    assert!(
+        hero.contains("\"texture\": String(\"art/flame.png\")"),
+        "{hero}"
+    );
+    // Y typed, X dragged with Cmd held (one point a pixel).
+    assert!(hero.contains("\"position\": Vec2(75.0, 148.0)"), "{hero}");
+    // The game it was copied from is as it was.
+    let after =
+        std::fs::read_to_string(engine().join("crates/ember-player/demo/scenes/main.escene"))
+            .unwrap();
+    assert_eq!(original, after);
+}
+
+#[test]
+fn the_built_in_demo_is_the_sample() {
+    let source = std::fs::read_to_string(engine().join("demos/first-scene.luau")).unwrap();
+    assert_eq!(demo::BUILT_IN[0].2, source);
+}
+
+#[test]
+fn a_missing_target_names_the_line_and_the_closest_texts() {
+    let d = play(&game(), "demo.wait(0.1)\ndemo.click(\"Add Nod\")\n");
+    let Status::Failed(message) = d.player.status() else {
+        panic!("{:?}", d.player.status());
+    };
+    assert!(
+        message.starts_with("t.luau:2: no control shows \"Add Nod\""),
+        "{message}"
+    );
+    assert!(message.contains("Closest:"), "{message}");
+}
+
+#[test]
+fn two_equal_matches_are_an_error_that_lists_them() {
+    let d = play(&game(), "demo.click(\"Scene\")");
+    let Status::Failed(message) = d.player.status() else {
+        panic!("{:?}", d.player.status());
+    };
+    assert!(message.contains("matches 2 places"), "{message}");
+    assert!(
+        message.contains("left dock") && message.contains("scene view"),
+        "{message}"
+    );
+}
+
+#[test]
+fn find_and_wait_for_see_what_shows() {
+    let d = play(
+        &game(),
+        r#"
+        assert(demo.find("Inspector").kind == "text")
+        assert(demo.find({ tooltip = "Save the scene" }) ~= nil)
+        assert(demo.find("Nothing like this") == nil)
+        demo.click({ tab = "Console" })
+        demo.wait_for({ text = "Type Luau, Enter runs it" }, 1)
+        demo.click({ text = "Hide the bottom dock", within = "bottom dock" })
+        "#,
+    );
+    // A tooltip is named by `tooltip`, not `text`: the last click fails.
+    let Status::Failed(message) = d.player.status() else {
+        panic!("{:?}", d.player.status());
+    };
+    assert!(message.contains("t.luau:7:"), "{message}");
+    let d = play(
+        &game(),
+        r#"
+        demo.click({ tab = "Console" })
+        demo.click({ tooltip = "Hide the bottom dock" })
+        demo.wait_gone({ text = "Type Luau, Enter runs it" }, 1)
+        "#,
+    );
+    assert_eq!(*d.player.status(), Status::Finished);
+}
+
+#[test]
+fn shell_steps_are_skipped_without_consent() {
+    let mut d = demo_on(
+        &game(),
+        "demo.shell(\"echo hello\")\ndemo.wait(0.1)",
+        ShellPolicy::Skip,
+    );
+    assert_eq!(d.player.shell_commands(), ["echo hello"]);
+    assert!(demo::run_headless(&mut d, 2_000));
+    // Asked in a window: nothing plays until the viewer answers.
+    let mut d = demo_on(&game(), "demo.shell(\"echo hello\")", ShellPolicy::Ask);
+    demo::run_headless(&mut d, 30);
+    assert_eq!(*d.player.status(), Status::Asking);
+}
+
+#[test]
+fn typing_never_reaches_the_shell_and_shell_needs_its_keys() {
+    // The Shell does not have the keys here: demo.shell says how to
+    // give them, and does not type.
+    let mut d = demo_on(&game(), "demo.shell(\"ls\")", ShellPolicy::Allow);
+    demo::run_headless(&mut d, 2_000);
+    let Status::Failed(message) = d.player.status() else {
+        panic!("{:?}", d.player.status());
+    };
+    assert!(
+        message.contains("the Shell does not have the keys"),
+        "{message}"
+    );
+}
+
+#[test]
+fn the_bridge_cannot_start_a_demo() {
+    for op in ember_editor::bridge::OPS {
+        assert!(!op.contains("demo"), "{op}");
+    }
+    // The editor's own Luau (scripts, the console, the bridge's
+    // run_luau) has no `demo` table.
+    let game = game();
+    let mut ws = ember_editor::scripting::Workspace::new(
+        game.to_str().unwrap(),
+        ember_scene::builtin_classes(),
+    )
+    .unwrap();
+    let mut out = |_: &str| {};
+    ember_script::editor::run("t.luau", "assert(demo == nil)", &mut ws, &mut out).unwrap();
+    let mut console = ember_script::editor::EditorConsole::new().unwrap();
+    let reply = console.run("return demo == nil", &mut ws);
+    assert_eq!(reply.value.as_deref(), Some("true"), "{reply:?}");
+}
+
+#[test]
+fn the_built_in_sample_game_is_the_whole_demo_game() {
+    let root = engine().join("crates/ember-player/demo");
+    let mut files = Vec::new();
+    let mut dirs = vec![root.clone()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else {
+                let rel = path.strip_prefix(&root).unwrap();
+                files.push(rel.to_str().unwrap().replace('\\', "/"));
+            }
+        }
+    }
+    files.sort();
+    let built_in: Vec<&str> = demo::SAMPLE_GAME.iter().map(|(p, _)| *p).collect();
+    assert_eq!(files, built_in);
+    let out = std::env::temp_dir().join(format!("ember-editor-sample-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&out);
+    let game = demo::write_sample_game(&out).unwrap();
+    for (path, bytes) in demo::SAMPLE_GAME {
+        assert_eq!(std::fs::read(game.join(path)).unwrap(), *bytes, "{path}");
+    }
+}

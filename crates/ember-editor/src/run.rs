@@ -227,7 +227,8 @@ pub const LAUNCH_USAGE: &str =
        ember-editor render <game folder> [<scene>] [-o shot.png] [--size WxH] [--frames N]
        ember-editor play <game folder> [<scene>] [--frames N] [--snap A,B,…]
                          [--input file] [-o folder] [--size WxH] [--seed N]
-       ember-editor mcp";
+       ember-editor mcp
+       ember-editor demo <script.luau> [<game folder>] [--speed X] [--record folder]";
 
 impl Launch {
     /// From command-line arguments (without the program name).

@@ -11,7 +11,7 @@ ENGINE_FLAGS := $(addprefix -p ,$(ENGINE))
 
 .DEFAULT_GOAL := help
 .PHONY: help setup setup-wasi hooks build release example ui-demo editor edit \
-        edit-script game-check classes shot \
+        edit-script game-check classes shot demo demo-record \
         test test-engine test-pictures test-crate test-count \
         check fix fmt fmt-check layers macroquad gates ci \
         doc icons player player-web player-serve web-check export-players \
@@ -79,6 +79,14 @@ ui-shots: ## Pictures of every piece of the editor's UI, both themes: make ui-sh
 	@test -n "$(PROJECT)" || { echo "Missing PROJECT=<folder>"; exit 1; }
 	@$(CARGO) build -q -p ember-editor
 	@$(PYTHON) scripts/ui-shots.py $(PROJECT) $(ARGS)
+
+DEMO ?= demos/first-scene.luau
+GAME ?= $(PROJECT)
+demo: ## Play a demo of the editor in a window: make demo [DEMO=demos/….luau] [GAME=<folder>, empty: start screen] [ARGS="--speed 2 --theme light"]
+	@$(CARGO) run -q -p ember-editor -- demo $(DEMO) $(GAME) $(ARGS)
+
+demo-record: ## The same, saved to target/demo: an mp4 with ffmpeg on the PATH, else PNG frames
+	@$(CARGO) run -q --release -p ember-editor -- demo $(DEMO) $(GAME) --record target/demo $(ARGS)
 
 ## —— Tests ——————————————————————————————————————————————————————————————
 test: ## All tests, no fail-fast (workspace)
