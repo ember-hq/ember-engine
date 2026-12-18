@@ -237,6 +237,11 @@ pub fn restyle(tree: &mut NodeTree, root: NodeId, old: &EditorTheme, new: &Edito
             k.border.iter_mut().for_each(&mut swap);
             k.text_color.iter_mut().for_each(&mut swap);
             k.dot.iter_mut().for_each(&mut swap);
+        } else if let Some(i) = any.downcast_mut::<ember_ui::Icon>() {
+            swap(&mut i.tint);
+        } else if let Some(b) = any.downcast_mut::<ProgressBar>() {
+            b.fill.iter_mut().for_each(&mut swap);
+            b.background.iter_mut().for_each(&mut swap);
         } else if let Some(s) = any.downcast_mut::<Splitter>() {
             s.line.iter_mut().for_each(&mut swap);
         } else if let Some(r) = any.downcast_mut::<UiRoot>() {
