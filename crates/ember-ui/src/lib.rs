@@ -46,7 +46,7 @@ pub use classes::{UI_CLASSES, register_classes};
 pub use control::{
     ChildLayout, Control, ControlBase, ControlExt, draw_control_after_children, draw_control_node,
 };
-pub use draw::UiDrawContext;
+pub use draw::{SHADOW_DROP, SHADOW_SPREAD, UiDrawContext, draw_shadow};
 pub use focus::FocusManager;
 pub use layout::{Anchors, HBox, Margins, Stretch, StretchMode, VBox};
 pub use measure::Measure;
@@ -55,7 +55,7 @@ pub use root::UiRoot;
 pub use signals::{
     ButtonClicked, FocusChanged, TextChanged, TextSubmitted, ValueChanged, register_script_signals,
 };
-pub use theme::Theme;
+pub use theme::{Theme, contrast};
 pub use tooltip::{TOOLTIP_DELAY, Tooltip};
 pub use widgets::{
     Alignment, Button, ButtonState, ButtonStyle, FillDirection, Image, ImageMode, Label, Panel,

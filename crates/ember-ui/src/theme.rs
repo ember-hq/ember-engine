@@ -31,6 +31,11 @@ pub struct Theme {
     pub accent: Color,
     pub accent_hover: Color,
     pub accent_text: Color,
+    /// The other label colour for an accent fill: a tinted accent
+    /// button takes it when it reads better on the tint than
+    /// `accent_text` ([`accent_text_on`](Self::accent_text_on)). The
+    /// default themes set it to `accent_text`.
+    pub accent_text_alt: Color,
     /// A selected flat button (a list row, a current tool).
     pub selection_bg: Color,
     /// A `TextInput`'s background.
@@ -39,6 +44,28 @@ pub struct Theme {
     /// where every clicked button would otherwise keep a ring; text
     /// inputs always show theirs.
     pub button_focus_ring: bool,
+    /// The border of a `TextInput` or `TextEdit` that is not focused.
+    pub field_border: Color,
+    /// The text of a selected flat button (a list row).
+    pub selection_text: Color,
+    /// A selected [`ButtonStyle::Tab`](crate::ButtonStyle): its fill and
+    /// its text.
+    pub tab_selected_bg: Color,
+    pub tab_selected_text: Color,
+    /// Under a tooltip and a floating [`Panel`](crate::Panel): a soft
+    /// shadow of this colour, when a radius rounds them. Clear: none.
+    pub shadow: Color,
+    /// Corner radius of buttons, fields, scroll bars and progress bars,
+    /// in pixels. 0: square, as before v0.4's editor look.
+    pub corner_radius: f32,
+    /// Corner radius of a tab. Above 0 a tab is a chip a little inside
+    /// its strip, with no underline.
+    pub tab_radius: f32,
+    /// Corner radius of a tooltip. Above 0 it is drawn over a soft
+    /// shadow.
+    pub tooltip_radius: f32,
+    /// Corner radius of a floating `Panel` (a popup, a menu, a dialog).
+    pub popup_radius: f32,
 }
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color {
@@ -68,9 +95,19 @@ impl Theme {
             accent: rgb(0x2F, 0x6F, 0xDB),
             accent_hover: rgb(0x3D, 0x7F, 0xEB),
             accent_text: rgb(0xFF, 0xFF, 0xFF),
+            accent_text_alt: rgb(0xFF, 0xFF, 0xFF),
             selection_bg: rgb(0x2C, 0x45, 0x6E),
             field_bg: rgb(0x1E, 0x23, 0x2D),
             button_focus_ring: true,
+            field_border: rgb(0x3B, 0x42, 0x52),
+            selection_text: rgb(0xEC, 0xEF, 0xF4),
+            tab_selected_bg: rgb(0x1E, 0x23, 0x2D),
+            tab_selected_text: rgb(0xEC, 0xEF, 0xF4),
+            shadow: Color::new(0.0, 0.0, 0.0, 0.35),
+            corner_radius: 0.0,
+            tab_radius: 0.0,
+            tooltip_radius: 0.0,
+            popup_radius: 0.0,
         }
     }
 
@@ -96,9 +133,19 @@ impl Theme {
             accent: rgb(0x25, 0x63, 0xEB),
             accent_hover: rgb(0x1D, 0x4E, 0xD8),
             accent_text: rgb(0xFF, 0xFF, 0xFF),
+            accent_text_alt: rgb(0xFF, 0xFF, 0xFF),
             selection_bg: rgb(0xC7, 0xD8, 0xF8),
             field_bg: rgb(0xF4, 0xF5, 0xF7),
             button_focus_ring: true,
+            field_border: rgb(0xC9, 0xCE, 0xD6),
+            selection_text: rgb(0x1F, 0x24, 0x2E),
+            tab_selected_bg: rgb(0xF4, 0xF5, 0xF7),
+            tab_selected_text: rgb(0x1F, 0x24, 0x2E),
+            shadow: Color::new(0.0, 0.0, 0.0, 0.35),
+            corner_radius: 0.0,
+            tab_radius: 0.0,
+            tooltip_radius: 0.0,
+            popup_radius: 0.0,
         }
     }
 
@@ -112,6 +159,16 @@ impl Theme {
         }
     }
 
+    /// The label on an accent `fill`: `accent_text`, or
+    /// `accent_text_alt` when it contrasts more with `fill`.
+    pub fn accent_text_on(&self, fill: Color) -> Color {
+        if contrast(self.accent_text_alt, fill) > contrast(self.accent_text, fill) {
+            self.accent_text_alt
+        } else {
+            self.accent_text
+        }
+    }
+
     /// Button label colour for `state`.
     pub fn button_text(&self, state: ButtonState) -> Color {
         match state {
@@ -119,6 +176,25 @@ impl Theme {
             _ => self.button_text_normal,
         }
     }
+}
+
+/// WCAG relative luminance of `c`.
+fn luminance(c: Color) -> f32 {
+    let f = |v: f32| {
+        if v <= 0.03928 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b)
+}
+
+/// The WCAG contrast ratio of two colours, 1 to 21 (alpha ignored):
+/// body text wants 4.5 or more.
+pub fn contrast(a: Color, b: Color) -> f32 {
+    let (la, lb) = (luminance(a), luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
 }
 
 impl Default for Theme {
@@ -131,21 +207,14 @@ impl Default for Theme {
 mod tests {
     use super::*;
 
-    /// WCAG relative luminance, enough to check text stays readable.
-    fn luminance(c: Color) -> f32 {
-        let f = |v: f32| {
-            if v <= 0.03928 {
-                v / 12.92
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b)
-    }
-
-    fn contrast(a: Color, b: Color) -> f32 {
-        let (la, lb) = (luminance(a), luminance(b));
-        (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    #[test]
+    fn an_accent_label_takes_the_colour_that_reads_better() {
+        let mut t = Theme::dark();
+        t.accent_text = rgb(0x1A, 0x12, 0x08);
+        t.accent_text_alt = Color::WHITE;
+        assert_eq!(t.accent_text_on(rgb(0xF2, 0x8C, 0x38)), t.accent_text);
+        assert_eq!(t.accent_text_on(rgb(0xC2, 0x44, 0x3C)), Color::WHITE);
+        assert!(contrast(Color::WHITE, Color::BLACK) > 20.9);
     }
 
     #[test]
@@ -157,6 +226,22 @@ mod tests {
     fn fields_keep_the_panel_colour_in_the_default_themes() {
         for t in [Theme::dark(), Theme::light()] {
             assert_eq!(t.field_bg, t.panel_bg);
+        }
+    }
+
+    #[test]
+    fn the_default_themes_keep_the_square_look() {
+        for t in [Theme::dark(), Theme::light()] {
+            assert_eq!(t.corner_radius, 0.0);
+            assert_eq!(t.tab_radius, 0.0);
+            assert_eq!(t.tooltip_radius, 0.0);
+            assert_eq!(t.popup_radius, 0.0);
+            assert_eq!(t.field_border, t.panel_border);
+            assert_eq!(t.selection_text, t.button_text_normal);
+            assert_eq!(t.tab_selected_bg, t.panel_bg);
+            assert_eq!(t.tab_selected_text, t.button_text_normal);
+            assert_eq!(t.accent_text_alt, t.accent_text);
+            assert_eq!(t.accent_text_on(rgb(0x2E, 0x9E, 0x5B)), t.accent_text);
         }
     }
 

@@ -20,6 +20,13 @@ pub struct Panel {
     /// Draws nothing (no fill, no border): a layout box, a spacer, or an
     /// invisible area that [blocks the pointer](crate::ControlBase::blocks_pointer).
     pub transparent: bool,
+    /// Corner radius in pixels. `None`: square, or
+    /// `Theme::popup_radius` when [`floating`](Self::floating).
+    pub corner_radius: Option<f32>,
+    /// A popup, a menu or a dialog: rounded by `Theme::popup_radius`
+    /// (unless `corner_radius` says otherwise) and, when rounded, drawn
+    /// over the theme's soft shadow.
+    pub floating: bool,
 }
 
 impl Panel {
@@ -32,6 +39,8 @@ impl Panel {
             border_color: None,
             padding: Margins::ZERO,
             transparent: false,
+            corner_radius: None,
+            floating: false,
         }
     }
 
@@ -57,6 +66,27 @@ impl Panel {
     pub fn with_padding(mut self, padding: Margins) -> Self {
         self.padding = padding;
         self
+    }
+
+    /// Corners rounded to `radius` pixels.
+    pub fn with_corner_radius(mut self, radius: f32) -> Self {
+        self.corner_radius = Some(radius);
+        self
+    }
+
+    /// A [floating](Self::floating) panel: a popup, a menu, a dialog.
+    pub fn floating(mut self) -> Self {
+        self.floating = true;
+        self
+    }
+
+    /// The corner radius it is drawn with under `theme`.
+    pub fn radius(&self, theme: &crate::Theme) -> f32 {
+        match (self.corner_radius, self.floating) {
+            (Some(r), _) => r.max(0.0),
+            (None, true) => theme.popup_radius,
+            (None, false) => 0.0,
+        }
     }
 }
 
@@ -129,11 +159,15 @@ impl Control for Panel {
             return;
         }
         let rect = self.rect();
+        let radius = self.radius(ui.theme());
+        if self.floating && radius > 0.0 {
+            ui.draw_shadow(rect, radius);
+        }
         let bg = self.background.unwrap_or(ui.theme().panel_bg);
-        ui.draw_background(rect, bg);
+        ui.draw_background_rounded(rect, radius, bg);
         if self.border_width > 0.0 {
             let color = self.border_color.unwrap_or(ui.theme().panel_border);
-            ui.draw_border(rect, self.border_width, color);
+            ui.draw_border_rounded(rect, radius, self.border_width, color);
         }
     }
 }

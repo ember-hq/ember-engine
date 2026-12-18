@@ -239,8 +239,9 @@ impl Control for TextInput {
         let (border_width, border) = if ui.is_focused() {
             (2.0, theme.focus_border)
         } else {
-            (1.0, theme.panel_border)
+            (1.0, theme.field_border)
         };
+        let radius = theme.corner_radius;
         let size = self.size.unwrap_or(theme.font_size);
         let (shown, color) = if self.text.is_empty() {
             (self.placeholder.as_str(), theme.text_dim)
@@ -248,8 +249,8 @@ impl Control for TextInput {
             (self.text.as_str(), theme.text)
         };
         let text_color = theme.text;
-        ui.draw_background(rect, bg);
-        ui.draw_border(rect, border_width, border);
+        ui.draw_background_rounded(rect, radius, bg);
+        ui.draw_border_rounded(rect, radius, border_width, border);
 
         let inner = self.inner();
         let full = ui.render().measure_line(None, shown, size);

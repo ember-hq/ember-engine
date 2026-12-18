@@ -303,3 +303,191 @@ fn the_button_focus_ring_can_be_turned_off() {
     assert!(!r.take_calls().iter().any(|c| matches!(c,
         RecordedCall::DrawRectOutline { color, .. } if *color == focus)));
 }
+
+/// `Theme::dark` with the rounded editor look's radii and colours.
+fn rounded() -> Theme {
+    let mut t = Theme::dark();
+    t.corner_radius = 6.0;
+    t.tab_radius = 7.0;
+    t.popup_radius = 10.0;
+    t.tooltip_radius = 8.0;
+    t.selection_text = Color::new(1.0, 0.9, 0.8, 1.0);
+    t.tab_selected_bg = Color::new(0.16, 0.14, 0.12, 1.0);
+    t.tab_selected_text = Color::new(1.0, 0.83, 0.66, 1.0);
+    t.field_border = Color::new(0.17, 0.18, 0.2, 1.0);
+    t
+}
+
+fn with_theme(mut b: Button, t: &Theme) -> Button {
+    b.base_mut().theme = Arc::new(t.clone());
+    b
+}
+
+fn rounded_fills(calls: &[RecordedCall]) -> Vec<(Rect, f32, Option<f32>, Color)> {
+    calls
+        .iter()
+        .filter_map(|c| match c {
+            RecordedCall::DrawRectRounded {
+                rect,
+                radius,
+                thickness,
+                color,
+                ..
+            } => Some((*rect, *radius, *thickness, *color)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_rounded_theme_rounds_a_button_and_its_border() {
+    let t = rounded();
+    let calls = draw(&with_theme(placed(Button::new("Save"), RECT), &t));
+    assert_eq!(
+        rounded_fills(&calls),
+        vec![
+            (RECT, 6.0, None, t.button_bg_normal),
+            (RECT, 6.0, Some(1.0), t.panel_border),
+        ]
+    );
+    assert!(fills(&calls).is_empty());
+    assert_eq!(outlines(&calls), 0);
+}
+
+#[test]
+fn a_rounded_selected_row_uses_the_selection_text() {
+    let t = rounded();
+    let calls = draw(&with_theme(
+        placed(Button::new("Spirit").flat().with_selected(true), RECT),
+        &t,
+    ));
+    assert_eq!(
+        rounded_fills(&calls),
+        vec![(RECT, 6.0, None, t.selection_bg)]
+    );
+    assert_eq!(texts(&calls)[0].1, t.selection_text);
+}
+
+#[test]
+fn a_rounded_selected_tab_is_a_chip_with_no_underline() {
+    let t = rounded();
+    let calls = draw(&with_theme(
+        placed(
+            Button::new("Scene")
+                .with_style(ButtonStyle::Tab)
+                .with_selected(true),
+            RECT,
+        ),
+        &t,
+    ));
+    let chip = Rect::new(RECT.x, RECT.y + 4.0, RECT.w, RECT.h - 8.0);
+    assert_eq!(
+        rounded_fills(&calls),
+        vec![(chip, 7.0, None, t.tab_selected_bg)]
+    );
+    assert!(fills(&calls).is_empty(), "no underline");
+    assert_eq!(texts(&calls)[0].1, t.tab_selected_text);
+}
+
+#[test]
+fn a_floating_panel_is_rounded_over_a_soft_shadow() {
+    let t = rounded();
+    let mut p = Panel::new().floating();
+    p.set_rect(RECT);
+    p.base_mut().theme = Arc::new(t.clone());
+    let calls = draw(&p);
+    let RecordedCall::DrawRectSoft { color, rect, .. } = &calls
+        .iter()
+        .find(|c| !matches!(c, RecordedCall::SetZ(_)))
+        .unwrap()
+    else {
+        panic!("the shadow comes first: {calls:?}");
+    };
+    assert_eq!(*color, t.shadow);
+    assert!(rect.y > RECT.y - ember_ui::SHADOW_SPREAD, "it falls down");
+    assert_eq!(
+        rounded_fills(&calls),
+        vec![
+            (RECT, 10.0, None, t.panel_bg),
+            (RECT, 10.0, Some(1.0), t.panel_border),
+        ]
+    );
+    // Not floating, or under a square theme: square, with no shadow.
+    for (floating, theme) in [(false, t.clone()), (true, Theme::dark())] {
+        let mut p = Panel::new();
+        p.floating = floating;
+        p.set_rect(RECT);
+        p.base_mut().theme = Arc::new(theme);
+        let calls = draw(&p);
+        assert!(rounded_fills(&calls).is_empty());
+        assert!(
+            !calls
+                .iter()
+                .any(|c| matches!(c, RecordedCall::DrawRectSoft { .. }))
+        );
+        assert_eq!(fills(&calls).len(), 1);
+    }
+    // Its own radius wins over the theme's.
+    let p = Panel::new().floating().with_corner_radius(3.0);
+    assert_eq!(p.radius(&t), 3.0);
+}
+
+#[test]
+fn a_rounded_field_keeps_its_focus_ring_on_the_rounded_edge() {
+    let mut ui = Ui::new();
+    let input = ui.add(
+        TextInput::new()
+            .with_offset(Vec2::new(10.0, 10.0))
+            .with_min_size(Vec2::new(120.0, 28.0)),
+    );
+    ui.get_mut::<UiRoot>(ui.root).set_theme(rounded());
+    ui.frame(Input::default());
+    let draw_all = |ui: &mut Ui| {
+        let mut r = MockRenderer::new();
+        r.begin_frame(SCREEN);
+        ui.tree.draw(&mut DrawContext::new(&mut r));
+        r.take_calls()
+    };
+    let t = rounded();
+    let idle = draw_all(&mut ui);
+    assert!(rounded_fills(&idle).contains(&(
+        ui.get_mut::<TextInput>(input).rect(),
+        6.0,
+        Some(1.0),
+        t.field_border
+    )));
+    ui.keys(&[ember_input::Key::Tab]);
+    assert_eq!(ui.focused(), Some(input));
+    let focused = draw_all(&mut ui);
+    assert!(
+        rounded_fills(&focused)
+            .iter()
+            .any(|(_, r, th, c)| *r == 6.0 && *th == Some(2.0) && *c == t.focus_border)
+    );
+}
+
+#[test]
+fn a_tinted_accent_button_takes_the_label_that_reads_better() {
+    let mut t = Theme::dark();
+    t.accent_text = Color::new(0.1, 0.07, 0.03, 1.0);
+    t.accent_text_alt = Color::WHITE;
+    let red = Color::new(0.76, 0.27, 0.24, 1.0);
+    let calls = draw(&with_theme(
+        placed(
+            Button::new("Stop")
+                .with_style(ButtonStyle::Accent)
+                .with_tint(red),
+            RECT,
+        ),
+        &t,
+    ));
+    assert_eq!(texts(&calls)[0].1, Color::WHITE);
+    // The default theme's alternative is its accent text: unchanged.
+    let calls = draw(&placed(
+        Button::new("Stop")
+            .with_style(ButtonStyle::Accent)
+            .with_tint(red),
+        RECT,
+    ));
+    assert_eq!(texts(&calls)[0].1, Theme::dark().accent_text);
+}
