@@ -365,6 +365,38 @@ the design notes' v0.4 decisions page; each entry names its own.
   SVG sources in `crates/ember-editor/assets/icons/`, drawn into a 1× and
   a 2× sheet by `make icons`, so the editor needs no SVG library; a
   high-DPI window gets the 2× sheet.
+- **A new scene tree** (v0.4 D7.5). A filter field at the top keeps the
+  nodes whose name or class matches, and their parents (Escape clears
+  it). Nodes with children fold, and each scene keeps its folds while the
+  editor is open. Each row has an eye that hides or shows the node (one
+  undo step; a hidden node's name dims) and a lock, shown on hover or
+  while set: a locked node is not picked or dragged in the scene view, the
+  tree still selects it. Locks are the editor's, kept per scene in its
+  settings folder, never in the scene. The class shows on hover, or always
+  in a wide dock. The Move strip under the tree is gone: drag a row onto
+  another to put it under that node, or between rows to move it there; a
+  right click opens a menu (Rename, Duplicate, Delete, Copy, Paste, Add
+  Child Node, the moves, Hide, Lock). Once a row was clicked, ⌥↑ and ⌥↓
+  (Alt on Windows and Linux) move the node, Tab and ⇧Tab move it into the
+  node above and out of its parent, ↑ and ↓ select, ← and → fold, Enter
+  renames and Backspace deletes. The Node menu's moves are now "Move Into
+  Node Above" and "Move Out of Parent". The editor's "…" now sits on the
+  baseline (the font's was a centred CJK one).
+- **A new inspector** (v0.4 D7.5). The card shows the class's icon on
+  its kind's colour, the name as a field (Enter or leaving it renames,
+  Escape puts it back; the Rename button is gone) and "Class · script".
+  Values sit in sections that fold (Transform, the class, the material's
+  shader, Script, Groups), each class keeping its folds while the editor
+  is open. Names read as words ("Floor max angle"; the key and what it
+  does in the tooltip), numbers show three decimals at most, `rotation`
+  shows degrees. A bool is a checkbox, an enum opens a list, a colour is
+  a swatch (it opens a picker with red, green, blue and alpha bars) and a
+  hex field (`#CCC2DB`, `#RRGGBBAA` with alpha), a file has a folder
+  button. Dragging a number's name (or a vector's X or Y) changes it,
+  Shift for fine steps, Cmd or Ctrl for big ones, within a shader's
+  range, as one undo step; a reset button on hover puts back the class's
+  default. The live inspector uses the same rows, a changed value's field
+  has an orange border, and it says in one line what Keep will do.
 
 #### Export and the web
 
@@ -407,6 +439,12 @@ the design notes' v0.4 decisions page; each entry names its own.
 
 #### For Rust code
 
+- **Text field border colour** (v0.4 D7.5): `TextInput::border_color`
+  (`with_border_color`), drawn while the field is not focused.
+- **Button text colour and held keys** (v0.4 D7.5): `Button::text_color`
+  (`with_text_color`) draws the label in a colour of its own, as a
+  dimmed tree row; `UiRoot::hold_keys` keeps keys the app handled from the
+  controls for one frame (a tree's Tab moves a node, not the focus).
 - **The mouse pointer's shape** (v0.4 D7.5b): `NodeContext::set_cursor`
   asks the window for a `CursorIcon` (the arrow, a hand, a text beam, a
   cross, move, not allowed, four resize arrows, busy, help) through the

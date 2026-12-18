@@ -144,14 +144,10 @@ fn menus() -> Vec<(&'static str, Vec<Entry>)> {
             vec![
                 Item("Add Node…", key("A"), C::ToggleClasses),
                 Separator,
-                Item("Move Up", key(""), C::Shift(Shift::Up)),
-                Item("Move Down", key(""), C::Shift(Shift::Down)),
-                Item("Indent (into the node above)", key(""), C::Shift(Shift::In)),
-                Item(
-                    "Outdent (to the parent's level)",
-                    key(""),
-                    C::Shift(Shift::Out),
-                ),
+                Item("Move Up", style::alt_key("↑"), C::Shift(Shift::Up)),
+                Item("Move Down", style::alt_key("↓"), C::Shift(Shift::Down)),
+                Item("Move Into Node Above", key("Tab"), C::Shift(Shift::In)),
+                Item("Move Out of Parent", shift_key("Tab"), C::Shift(Shift::Out)),
             ],
         ),
         (

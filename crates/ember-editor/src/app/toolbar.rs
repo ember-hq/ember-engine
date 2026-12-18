@@ -236,7 +236,7 @@ impl Toolbar {
             Button::new("Pick")
                 .flat()
                 .with_align(Alignment::Center)
-                .with_hint("Click a node in the game to inspect it. Cmd or Ctrl+click picks too")
+                .with_tooltip("Click a node in the game to inspect it. Cmd or Ctrl+click picks too")
                 .with_min_size(Vec2::new(56.0, 0.0)),
         );
         if let Some(b) = node_mut::<Button>(tree, pick) {

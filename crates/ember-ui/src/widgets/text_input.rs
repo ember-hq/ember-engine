@@ -1,6 +1,7 @@
 //! `TextInput`: a single-line text field.
 
 use crate::{Control, ControlBase, Measure, TextChanged, TextSubmitted, UiDrawContext};
+use ember_core::Color;
 use ember_core::math::Rect;
 use ember_input::Key;
 use glam::Vec2;
@@ -30,6 +31,9 @@ pub struct TextInput {
     pub max_len: Option<usize>,
     /// `None` = `Theme::font_size`.
     pub size: Option<f32>,
+    /// The border's colour when not focused, instead of the theme's (a
+    /// value changed while a game plays). `None` = `Theme::field_border`.
+    pub border_color: Option<Color>,
 }
 
 impl TextInput {
@@ -42,6 +46,7 @@ impl TextInput {
             placeholder: String::new(),
             max_len: None,
             size: None,
+            border_color: None,
         }
     }
 
@@ -52,6 +57,12 @@ impl TextInput {
 
     pub fn with_placeholder(mut self, placeholder: impl Into<String>) -> Self {
         self.placeholder = placeholder.into();
+        self
+    }
+
+    /// Draw the border in `color` while not focused.
+    pub fn with_border_color(mut self, color: Color) -> Self {
+        self.border_color = Some(color);
         self
     }
 
@@ -239,7 +250,7 @@ impl Control for TextInput {
         let (border_width, border) = if ui.is_focused() {
             (2.0, theme.focus_border)
         } else {
-            (1.0, theme.field_border)
+            (1.0, self.border_color.unwrap_or(theme.field_border))
         };
         let radius = theme.corner_radius;
         let size = self.size.unwrap_or(theme.font_size);

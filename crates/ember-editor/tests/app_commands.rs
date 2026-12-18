@@ -197,26 +197,65 @@ fn add_picks_a_class_and_puts_it_under_the_selection() {
     assert_eq!(app(&e).selected, None, "an undone add drops the selection");
 }
 
+/// Click the middle of a text field (it takes the keys).
+fn click_field(e: &mut Editor, id: NodeId) {
+    let r = widget::<TextInput>(e, id).rect();
+    let pos = Vec2::new(r.x + r.w * 0.5, r.y + r.h * 0.5);
+    for (pressed, down, released) in [(true, true, false), (false, false, true)] {
+        step(
+            e,
+            Input {
+                mouse_pos: pos,
+                mouse_left_pressed: pressed,
+                mouse_left_down: down,
+                mouse_left_released: released,
+                ..Input::default()
+            },
+        );
+    }
+    idle(e);
+}
+
+fn set_text(e: &mut Editor, id: NodeId, text: &str) {
+    e.tree
+        .get_mut(id)
+        .unwrap()
+        .as_any_mut()
+        .downcast_mut::<TextInput>()
+        .unwrap()
+        .set_text(text);
+}
+
 #[test]
 fn the_name_field_renames_the_selection() {
     let mut e = editor_at(&scratch());
     select(&mut e, "Hitbox");
     let w = panel::<Inspector>(&e.tree).unwrap().clone();
     assert_eq!(widget::<TextInput>(&e, w.name_input).text(), "Hitbox");
-    e.tree
-        .get_mut(w.name_input)
-        .unwrap()
-        .as_any_mut()
-        .downcast_mut::<TextInput>()
-        .unwrap()
-        .set_text("Hurtbox");
-    click_button(&mut e, w.rename);
+    // Enter renames.
+    click_field(&mut e, w.name_input);
+    set_text(&mut e, w.name_input, "Hurtbox");
+    chord(&mut e, &[], Key::Enter);
     assert_eq!(outline_names(&e), ["Player", "Sprite", "Gun", "Hurtbox"]);
     let text = app(&e).doc.to_scene().unwrap().to_ron();
     assert!(
         text.contains(r#"from: "Hurtbox""#),
         "the connection follows"
     );
+    // Escape puts the name back, and does not quit.
+    click_field(&mut e, w.name_input);
+    set_text(&mut e, w.name_input, "Nope");
+    assert!(chord(&mut e, &[], Key::Escape), "Escape is the field's");
+    assert_eq!(widget::<TextInput>(&e, w.name_input).text(), "Hurtbox");
+    assert_eq!(outline_names(&e), ["Player", "Sprite", "Gun", "Hurtbox"]);
+    // Leaving the field renames too.
+    click_field(&mut e, w.name_input);
+    set_text(&mut e, w.name_input, "Shield");
+    let gun = panel::<Outline>(&e.tree).unwrap().rows[2].0;
+    click_button(&mut e, gun);
+    idle(&mut e);
+    assert_eq!(outline_names(&e), ["Player", "Sprite", "Gun", "Shield"]);
+    assert_eq!(app(&e).doc.undo_stack().len(), 2, "one step per rename");
 }
 
 #[test]

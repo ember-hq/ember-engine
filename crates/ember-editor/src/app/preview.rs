@@ -149,6 +149,18 @@ pub fn pick(
     layout: &EditorLayout,
     screen: Vec2,
 ) -> Option<NodeId> {
+    pick_unless(doc, viewport, layout, screen, |_| false)
+}
+
+/// [`pick`], passing over the nodes `skip` names (locked in the scene
+/// view, v0.4 D7.5): the click reaches what is under them.
+pub fn pick_unless(
+    doc: &Document,
+    viewport: Option<Vec2>,
+    layout: &EditorLayout,
+    screen: Vec2,
+    skip: impl Fn(NodeId) -> bool,
+) -> Option<NodeId> {
     let p = preview_camera(viewport, layout).screen_to_world(screen);
     let tree = doc.tree();
     // `(not a map, z)`: anything else beats a map, then the higher z.
@@ -156,7 +168,7 @@ pub fn pick(
     for row in doc.outline() {
         let hidden = std::iter::successors(Some(row.id), |&id| tree.parent(id))
             .any(|id| tree.get(id).is_some_and(|n| !n.visible()));
-        if hidden {
+        if hidden || skip(row.id) || doc.owner_of(row.id).is_some_and(&skip) {
             continue;
         }
         // The click in the space the node's rect lives in.

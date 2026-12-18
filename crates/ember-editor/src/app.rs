@@ -50,6 +50,7 @@ pub mod palette;
 pub mod preview;
 pub mod profiler_view;
 pub mod project_tab;
+pub mod prop_row;
 pub mod script_view;
 pub mod settings_panel;
 pub mod shell_view;
@@ -65,8 +66,8 @@ pub use atlas::{AtlasView, CellPicked};
 pub use console_view::{ConsoleInput, ConsolePanel, console_rect};
 pub use docks::{BottomTab, DockLayout, DockPlace, DockSide, Docks, LeftTab, RightTab};
 pub use inspector::{
-    Action, ConnectForm, Extras, Inspector, MaterialView, NEW_SCRIPT, NEW_SHADER, NO_MATERIAL,
-    Page, PickFor, Row, RowEditor, ScriptView,
+    Action, ConnectForm, Extras, InspectCommand, Inspector, MaterialView, NEW_SCRIPT, NEW_SHADER,
+    NO_MATERIAL, Page, PickFor, ScriptView,
 };
 pub use layout::{
     EditorLayout, MENU_H, MIN_PREVIEW_H, MIN_PREVIEW_W, STATUS_H, TAB_H, TOOLBAR_H, TOP_H,
@@ -81,6 +82,7 @@ pub use preview::{
 };
 pub use profiler_view::{ProfilerPanel, profiler_rect};
 pub use project_tab::{FileOp, ProjectTab, Prompt};
+pub use prop_row::{PropRow, RowEditor};
 pub use script_view::ScriptPanel;
 pub use settings_panel::{Listen, SettingsPage, SettingsPanel};
 pub use shell_view::{OpenShell, ShellPanel, ShellTabs, TerminalView, shell_rect};
@@ -334,6 +336,10 @@ pub enum EditorCommand {
     /// start screen as this mode asks: File › New Game…, Open Game…,
     /// Close Game (ADR-071).
     Leave(StartMode),
+    /// The Scene tab's eye, lock and row drags (v0.4 D7.5).
+    Outline(outline::OutlineCommand),
+    /// The inspector's scrubs, defaults and folds (v0.4 D7.5).
+    Inspect(inspector::InspectCommand),
 }
 
 /// A map and one of its cells `(col, row)`.
@@ -549,6 +555,8 @@ pub struct EditorApp {
     /// Where the start screen keeps its recent list; the editor's config
     /// folder when `None`.
     pub storage: Option<Storage>,
+    /// Nodes locked in the scene view, per scene (editor-only, D7.5).
+    pub locks: crate::locks::SceneLocks,
     /// The Project tab lists the files again on the next sync.
     files_stale: bool,
     /// A scene or image row being dragged towards the preview.
@@ -664,6 +672,7 @@ impl EditorApp {
             pending_leave: None,
             project: None,
             storage: None,
+            locks: Default::default(),
             files_stale: true,
             dragging: None,
             mode: gizmo::Mode::Move,
@@ -753,6 +762,7 @@ impl EditorApp {
     /// arrangement, D7.3) in `store`'s folder; the docks are read from
     /// there now.
     pub fn with_storage(mut self, store: Storage) -> Self {
+        self.locks = crate::locks::SceneLocks::load(&store);
         self.storage = Some(store);
         self.load_layout();
         self
@@ -1331,9 +1341,15 @@ impl EditorApp {
             return None;
         }
         let mut params = Vec::new();
+        let mut ranges = std::collections::BTreeMap::new();
+        let mut defaults = std::collections::BTreeMap::new();
         let code = m.code();
         if let Some(code) = &code {
             for p in &code.params {
+                if let Some(r) = p.range {
+                    ranges.insert(p.name.clone(), r);
+                }
+                defaults.insert(p.name.clone(), p.default.clone());
                 let set = m.params.get(&p.name);
                 params.push((
                     p.name.clone(),
@@ -1356,6 +1372,8 @@ impl EditorApp {
         Some(inspector::MaterialView {
             name: m.name.to_string(),
             params,
+            ranges,
+            defaults,
             error,
         })
     }
@@ -3147,7 +3165,11 @@ impl EditorApp {
         if let Some(z) = node_mut::<ZoomBar>(tree, p.zoom).cloned() {
             z.set_icons(tree, sheet);
         }
+        if let Some(i) = node_mut::<Inspector>(tree, p.inspector) {
+            i.set_icons(sheet);
+        }
         self.outline_stale = true;
+        self.inspector_stale = true;
     }
 
     fn ready_doc(&mut self, rendering: &mut dyn ember_servers::RenderingServer) {
@@ -3436,6 +3458,8 @@ impl EditorApp {
                 }
                 EditorCommand::Rename(name) => self.rename_selected(&name),
                 EditorCommand::Shift(shift) => self.shift_selected(shift),
+                EditorCommand::Outline(c) => self.outline_command(c),
+                EditorCommand::Inspect(c) => self.inspect_command(c),
                 EditorCommand::ToggleClasses => {
                     self.show_dock(ctx, DockTab::Library);
                     self.status = "Pick a class to add under the selection".into();
@@ -3839,7 +3863,9 @@ impl EditorApp {
         }
         let rebuild = std::mem::take(&mut self.outline_stale);
         let files = std::mem::take(&mut self.files_stale);
+        let locked = self.locked_nodes();
         with_panel::<Outline>(ctx, p.outline, |o, ctx| {
+            o.locked = locked;
             if files {
                 o.project.rebuild(ctx);
             }
@@ -3853,7 +3879,6 @@ impl EditorApp {
             } else {
                 o.refresh(ctx.tree(), doc, selected);
             }
-            o.set_moves_enabled(ctx.tree(), selected.is_some() && !playing);
             o.mark_scenes(ctx.tree(), current.as_deref(), placing.as_deref());
         });
         let (map, tool, tile) = (self.palette_map(), self.tool, self.tile);
@@ -3988,7 +4013,9 @@ impl EditorApp {
         let zoom = node_mut::<ZoomBar>(tree, panels.zoom)
             .cloned()
             .is_some_and(|z| z.covers(tree, pos));
-        dialog || menu || zoom
+        let rows = Outline::menu_covers_at(tree, panels.outline, pos)
+            || Inspector::covers_at(tree, panels.inspector, pos);
+        dialog || menu || zoom || rows
     }
 
     /// The map the tile palette shows for: the selected one, unless the
@@ -4548,12 +4575,13 @@ impl EditorApp {
         if !input.mouse_left_pressed || !inside {
             return;
         }
-        if let Some(id) = self.selected
+        // A node locked in the scene view is neither picked nor dragged.
+        if let Some(id) = self.selected.filter(|&id| !self.is_edit_locked(id))
             && let Some(gizmo::Hover::Handle(handle)) = self.gizmo_hover
         {
             // A group's gizmo moves every node; a shape handle, one.
             let ids = if handle.moves_selection() {
-                selection
+                self.unlocked_selection()
             } else {
                 vec![id]
             };
@@ -4562,7 +4590,10 @@ impl EditorApp {
             ));
             return;
         }
-        let hit = pick(&self.doc, self.viewport, &self.layout, at);
+        let locked = self.locked_nodes();
+        let hit = preview::pick_unless(&self.doc, self.viewport, &self.layout, at, |id| {
+            locked.contains(&id)
+        });
         // Shift on a selected node: drag it snapped, or (no drag) take
         // it out; Shift on another adds it.
         let mut unselect = None;
@@ -4578,8 +4609,8 @@ impl EditorApp {
                 };
             }
         }
-        if hit.is_some() {
-            let ids = self.selection();
+        let ids = self.unlocked_selection();
+        if hit.is_some() && !ids.is_empty() {
             let mut drag =
                 gizmo::Drag::new(&self.doc, gizmo::Handle::Body, self.mode, &ids, &camera, at);
             drag.unselect = unselect;
@@ -4666,7 +4697,19 @@ impl Node for EditorApp {
         for command in self.dock_keys(&input, shelling) {
             self.pending.push(Request::Command(command));
         }
-        let escape = input.is_key_pressed(Key::Escape) && !menu_open && !shelling && !consoling;
+        // The Scene tab's filter, row menu or row drag, and the
+        // inspector's name field, popups or scrub, take Escape (D7.5).
+        let outlining = Outline::takes_escape(ctx.tree(), panels.outline)
+            || Inspector::takes_escape(ctx.tree(), panels.inspector)
+            || self
+                .live
+                .panel
+                .is_some_and(|id| LiveInspector::takes_escape(ctx.tree(), id));
+        let escape = input.is_key_pressed(Key::Escape)
+            && !menu_open
+            && !shelling
+            && !consoling
+            && !outlining;
         // Project Settings takes the keys while open: a press for the
         // listening action row; Escape stops listening, then closes.
         let modal = self.settings.is_some() && !playing;
@@ -4881,6 +4924,11 @@ impl Node for EditorApp {
                 }
             }
         }
+        // The Scene tab's keys, while its rows have them (D7.5).
+        let tree_keys = !typing
+            && !ctrl
+            && self.play.is_none()
+            && self.tree_keys(&input, tree, panels.outline, panels.ui_root);
         if plain && self.play.is_none() {
             use gizmo::Mode;
             if pressed(Key::W) {
@@ -4903,7 +4951,7 @@ impl Node for EditorApp {
                 (Key::Up, Vec2::NEG_Y),
                 (Key::Down, Vec2::Y),
             ] {
-                if pressed(key) && self.selected.is_some() {
+                if pressed(key) && self.selected.is_some() && !tree_keys {
                     self.nudge(dir * step);
                 }
             }

@@ -539,6 +539,23 @@ mod hex {
     }
 }
 
+/// `c` as `#RRGGBB`, or `#RRGGBBAA` when not opaque (the inspector's
+/// colour field, v0.4 D7.5).
+pub fn hex_text(c: Color) -> String {
+    hex::format(c)
+}
+
+/// A colour typed as `#RGB`, `#RRGGBB` or `#RRGGBBAA` (the `#` may be
+/// left out).
+pub fn parse_hex(text: &str) -> Result<Color, String> {
+    let t = text.trim();
+    if t.starts_with('#') {
+        hex::parse(t)
+    } else {
+        hex::parse(&format!("#{t}"))
+    }
+}
+
 /// The palette the editor draws with now.
 static PALETTE: RwLock<Option<Arc<EditorTheme>>> = RwLock::new(None);
 
@@ -645,11 +662,21 @@ pub fn shift_command_key(key: &str) -> String {
     }
 }
 
-/// [`command_key`] with Option (Alt off macOS). The editor's font has
-/// no ⌥, so Option is written out.
+/// The shortcut text for `key` with Option / Alt ("⌥↑" on macOS,
+/// "Alt+↑" elsewhere).
+pub fn alt_key(key: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!("⌥{key}")
+    } else {
+        format!("Alt+{key}")
+    }
+}
+
+/// [`command_key`] with Option (Alt off macOS): "⌥⌘B". The editor's
+/// font has a ⌥ since v0.4 D7.5.
 pub fn alt_command_key(key: &str) -> String {
     if cfg!(target_os = "macos") {
-        format!("Opt+⌘{key}")
+        format!("⌥⌘{key}")
     } else {
         format!("Ctrl+Alt+{key}")
     }

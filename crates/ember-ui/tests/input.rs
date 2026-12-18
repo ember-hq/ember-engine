@@ -457,3 +457,21 @@ fn button_measures_its_text_plus_padding() {
     );
     assert!(button.base().focused);
 }
+
+#[test]
+fn held_keys_skip_one_routing_pass() {
+    let mut ui = Ui::with_root(UiRoot::default());
+    let play = ui.button("Play", 10.0, 10.0);
+    let quit = ui.button("Quit", 10.0, 110.0);
+    ui.keys(&[Key::Tab]);
+    assert_eq!(ui.focused(), Some(play));
+    let root = ui.root;
+    ui.tree
+        .get_as_mut::<UiRoot>(root)
+        .unwrap()
+        .hold_keys(&[Key::Tab]);
+    ui.keys(&[Key::Tab]);
+    assert_eq!(ui.focused(), Some(play), "the app took this Tab");
+    ui.keys(&[Key::Tab]);
+    assert_eq!(ui.focused(), Some(quit), "only for one frame");
+}

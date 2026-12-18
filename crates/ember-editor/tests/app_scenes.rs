@@ -367,7 +367,9 @@ fn locked_rows_are_greyed_in_the_outline() {
     };
     assert!(button(lid).is_disabled());
     assert!(!button(crate_).is_disabled());
-    assert_eq!(button(crate_).hint, "crate.escene");
+    // Its scene file is the row's dim hint, shown on hover (D7.5).
+    let entry = o.entries.iter().find(|en| en.node == crate_).unwrap();
+    assert_eq!(entry.instance.as_deref(), Some("pieces/crate.escene"));
 }
 
 #[test]

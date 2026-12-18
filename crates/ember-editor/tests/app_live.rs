@@ -283,6 +283,16 @@ fn keep_writes_a_changed_value_into_the_scene_as_one_undo_step() {
     // The row is marked changed, with × and Keep on.
     let p = live_panel(&e);
     assert!(p.revert_of("position").is_some());
+    // The changed value's fields have the `changed` border (v0.4 D7.5).
+    for f in p.fields_of("position") {
+        let field = e.tree.get_as::<TextInput>(f).unwrap();
+        assert_eq!(
+            field.border_color,
+            Some(ember_editor::app::style::palette().changed)
+        );
+    }
+    let origin = e.tree.get_as::<Label>(p.origin).unwrap().text.clone();
+    assert_eq!(origin, "1 change, not in the scene until Keep.");
     assert!(!e.tree.get_as::<Button>(p.keep).unwrap().is_disabled());
     assert_eq!(
         e.tree.get_as::<Button>(p.keep_all).unwrap().text,
