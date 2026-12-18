@@ -36,6 +36,7 @@ use ember_scene::{NodeId, NodeTree};
 use ember_ui::prelude::*;
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color {
@@ -804,8 +805,14 @@ impl EditorTheme {
     }
 
     /// The ember-ui theme for these colours: `Theme::dark` made compact,
-    /// neutral and rounded.
+    /// neutral and rounded, keeping still when the editor asks for less
+    /// motion ([`set_reduce_motion`]).
     pub fn ui_theme(&self) -> Theme {
+        self.ui_theme_with(reduce_motion())
+    }
+
+    /// [`ui_theme`](Self::ui_theme) with `reduce_motion` given.
+    pub fn ui_theme_with(&self, reduce_motion: bool) -> Theme {
         let mut t = Theme::dark();
         t.font_size = 13.0;
         t.font_size_large = 15.0;
@@ -844,6 +851,20 @@ impl EditorTheme {
         t.switch_off = self.switch_off;
         t.keycap_bg = self.keycap;
         t.keycap_border = self.keycap_border;
+        // Controls (v0.4 controls round): a soft accent ring outside a
+        // focused control, a border that lightens under the pointer, a
+        // placeholder in the caption grey, an accent caret over an
+        // accent-tinted selection.
+        t.focus_ring = Color::new(self.focus.r, self.focus.g, self.focus.b, 0.5);
+        t.field_border_hover = mix(self.field_border, self.text_muted, 0.4);
+        t.text_placeholder = self.text_muted;
+        t.text_selection = Color::new(self.accent.r, self.accent.g, self.accent.b, 0.32);
+        t.caret = self.accent_fg;
+        t.accent_fg = self.accent_fg;
+        // The type scale's colours (`TextRole`).
+        t.text_strong = self.text_strong;
+        t.text_secondary = self.text_secondary;
+        t.reduce_motion = reduce_motion;
         t
     }
 }
@@ -942,6 +963,21 @@ pub fn palette() -> Arc<EditorTheme> {
 /// they were given until they are built again.
 pub fn set_palette(theme: EditorTheme) {
     *PALETTE.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(theme));
+}
+
+/// `appearance.reduce_motion`, as the controls see it.
+static REDUCE_MOTION: AtomicBool = AtomicBool::new(false);
+
+/// Whether the controls keep still ([`set_reduce_motion`]).
+pub fn reduce_motion() -> bool {
+    REDUCE_MOTION.load(Ordering::Relaxed)
+}
+
+/// Fewer moving things from now on (Editor Settings › Reduce motion):
+/// every ember-ui theme made after this has `reduce_motion` set, so a
+/// switch's knob and a caret keep still.
+pub fn set_reduce_motion(on: bool) {
+    REDUCE_MOTION.store(on, Ordering::Relaxed);
 }
 
 /// The editor's ember-ui theme, from the current palette.
@@ -1202,6 +1238,27 @@ mod tests {
         assert_eq!(t.accent, rgb(0xF2, 0x8C, 0x38));
         assert_eq!(t.focus_border, t.accent);
         assert_eq!(popup().radius(&theme()), 10.0);
+    }
+
+    #[test]
+    fn the_controls_take_a_soft_accent_ring_and_reduce_motion() {
+        let p = EditorTheme::ember_dark().with_accent(parse_hex("#4FB6A0").unwrap());
+        let t = p.ui_theme_with(false);
+        assert_eq!(
+            (t.focus_ring.r, t.focus_ring.g, t.focus_ring.b),
+            (p.focus.r, p.focus.g, p.focus.b)
+        );
+        assert!(t.focus_ring.a < 1.0, "see-through");
+        assert_eq!(t.caret, p.accent_fg);
+        assert_eq!(t.text_strong, p.text_strong);
+        assert_eq!(t.text_secondary, p.text_secondary);
+        assert_eq!(t.text_placeholder, p.text_muted);
+        assert!(
+            ember_ui::contrast(t.field_border_hover, p.field)
+                > ember_ui::contrast(t.field_border, p.field)
+        );
+        assert!(!t.reduce_motion);
+        assert!(p.ui_theme_with(true).reduce_motion);
     }
 
     #[test]

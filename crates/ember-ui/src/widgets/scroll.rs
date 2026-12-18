@@ -37,6 +37,9 @@ pub struct ScrollContainer {
     /// The scrollbar floats over the content's right edge instead of
     /// taking room from it ([`overlay_bar`](Self::overlay_bar)).
     pub overlay: bool,
+    /// A band of the content to bring into view at the next layout
+    /// ([`reveal`](Self::reveal)): its top and height.
+    reveal: Option<(f32, f32)>,
 }
 
 impl ScrollContainer {
@@ -48,6 +51,7 @@ impl ScrollContainer {
             content_height: 0.0,
             grab: None,
             overlay: false,
+            reveal: None,
         }
     }
 
@@ -58,6 +62,30 @@ impl ScrollContainer {
     pub fn overlay_bar(mut self) -> Self {
         self.overlay = true;
         self
+    }
+
+    /// Scroll the least that shows the content from `top` to
+    /// `top + height` (pixels from the content's top): a row picked from
+    /// the keyboard. Done now, and again at the next layout, so it holds
+    /// for content that is not laid out yet (a list that just opened).
+    pub fn reveal(&mut self, top: f32, height: f32) {
+        self.reveal = Some((top, height));
+        self.apply_reveal();
+    }
+
+    fn apply_reveal(&mut self) {
+        let Some((top, height)) = self.reveal else {
+            return;
+        };
+        let view = self.rect().h;
+        let mut y = self.scroll;
+        if top + height > y + view {
+            y = top + height - view;
+        }
+        if top < y {
+            y = top;
+        }
+        self.set_scroll(y);
     }
 
     /// The scrollbar's thumb is being dragged.
@@ -175,6 +203,8 @@ impl Control for ScrollContainer {
         let top = self.content_rect().y;
         self.content_height = rects.iter().map(|r| r.y + r.h - top).fold(0.0, f32::max);
         self.scroll = self.scroll.clamp(0.0, self.max_scroll());
+        self.apply_reveal();
+        self.reveal = None;
     }
 
     fn clip_children(&self) -> Option<Rect> {
@@ -246,6 +276,26 @@ crate::control_node!(ScrollContainer);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reveal_scrolls_the_least_to_show_a_band() {
+        let mut s = sc(100.0, 400.0);
+        s.reveal(150.0, 28.0);
+        assert_eq!(s.scroll(), 78.0, "down until its bottom shows");
+        s.reveal(160.0, 28.0);
+        assert_eq!(s.scroll(), 88.0);
+        s.reveal(120.0, 28.0);
+        assert_eq!(s.scroll(), 88.0, "already shown: it stays");
+        s.reveal(20.0, 28.0);
+        assert_eq!(s.scroll(), 20.0, "up until its top shows");
+        // Asked before the content is laid out: done at the layout.
+        let mut s = sc(100.0, 0.0);
+        s.reveal(300.0, 28.0);
+        assert_eq!(s.scroll(), 0.0);
+        let top = s.content_rect().y;
+        s.children_arranged(&[Rect::new(0.0, top, 100.0, 400.0)]);
+        assert_eq!(s.scroll(), 228.0);
+    }
 
     fn sc(h: f32, content: f32) -> ScrollContainer {
         let mut s = ScrollContainer::new();

@@ -58,6 +58,10 @@ pub struct Label {
     pub ellipsis: bool,
     /// Which of the theme's fonts the text is in.
     pub font: crate::FontRole,
+    /// A step of the theme's type scale: the size, font and colour
+    /// unless `size`, `font` or `color` say otherwise. Read at each
+    /// layout and draw, so it follows a theme change.
+    pub role: Option<crate::TextRole>,
 }
 
 impl Label {
@@ -71,7 +75,32 @@ impl Label {
             align: Alignment::Left,
             ellipsis: false,
             font: crate::FontRole::Body,
+            role: None,
         }
+    }
+
+    /// Text in the theme's `role` ([`role`](Self::role)).
+    pub fn with_role(mut self, role: crate::TextRole) -> Self {
+        self.role = Some(role);
+        self
+    }
+
+    /// The size, font and colour it is drawn in under `theme`.
+    pub fn style(&self, theme: &crate::Theme) -> (f32, Option<ember_servers::FontId>, Color) {
+        let (size, font, color) = match self.role {
+            Some(role) => theme.text_style(role),
+            None => (theme.font_size, crate::FontRole::Body, theme.text),
+        };
+        let font = if self.font == crate::FontRole::Body {
+            font
+        } else {
+            self.font
+        };
+        (
+            self.size.unwrap_or(size),
+            theme.font(font),
+            self.color.unwrap_or(color),
+        )
     }
 
     /// Cut long text with "…" ([`ellipsis`](Self::ellipsis)).
@@ -188,8 +217,8 @@ impl Control for Label {
     }
 
     fn measure(&self, _available: Vec2, m: &Measure) -> Vec2 {
-        let size = self.size.unwrap_or(m.theme().font_size);
-        let text = m.text_in(&self.text, size, m.theme().font(self.font));
+        let (size, font, _) = self.style(m.theme());
+        let text = m.text_in(&self.text, size, font);
         if self.ellipsis {
             return Vec2::new(0.0, text.y).max(self.min_size());
         }
@@ -200,9 +229,7 @@ impl Control for Label {
         if self.text.is_empty() {
             return;
         }
-        let size = self.size.unwrap_or(ui.theme().font_size);
-        let color = self.color.unwrap_or(ui.theme().text);
-        let font = ui.theme().font(self.font);
+        let (size, font, color) = self.style(ui.theme());
         let mut metrics = ui.render().measure_line(font, &self.text, size);
         let shown = if self.ellipsis && metrics.width > self.rect().w {
             let r = ui.render();
@@ -241,6 +268,21 @@ mod tests {
         assert_eq!(Label::fitted("16.4 ms · 61 fps", 60.0, w), "16.4…");
         assert_eq!(Label::fitted("abc", 10.0, w), "…");
         assert_eq!(Label::fitted("abc", 5.0, w), "");
+    }
+
+    #[test]
+    fn a_role_takes_the_themes_style_unless_the_label_says_otherwise() {
+        let t = crate::Theme::dark();
+        let title = Label::new("Settings").with_role(crate::TextRole::Title);
+        assert_eq!(
+            title.style(&t),
+            (t.font_size_large, t.font_strong, t.text_strong)
+        );
+        let own = Label::new("x")
+            .with_role(crate::TextRole::Caption)
+            .with_color(Color::RED);
+        assert_eq!(own.style(&t), (t.font_size_small, None, Color::RED));
+        assert_eq!(Label::new("y").style(&t), (t.font_size, None, t.text));
     }
 
     #[test]

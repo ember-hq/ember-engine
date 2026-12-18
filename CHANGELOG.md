@@ -668,6 +668,43 @@ the design notes' v0.4 decisions page; each entry names its own.
   Project); the Add Node dialog takes its place. A saved layout that had
   it in front opens on Scene. The A key alone no longer opens it:
   Cmd+A (Ctrl+A) does.
+- UI controls: a switch's knob slides across in 0.14 s, eased, while
+  its track fades to the accent (lighter under the pointer, the knob
+  stretched while pressed); a segmented control's pill slides to the
+  picked segment. Both jump instead with the new `Theme::reduce_motion`,
+  which the editor sets from Editor Settings › Reduce motion. Controls
+  get `Control::animate`, called once a frame while they show.
+- UI focus: keyboard focus (Tab, the arrows, a gamepad) rings buttons,
+  switches and segmented controls with a soft ring just outside them,
+  even where `Theme::button_focus_ring` is off; a click puts the rings
+  away (`ControlBase::focus_visible`). A focused text field takes the
+  focus colour's border and the same ring. New theme tokens:
+  `focus_ring`, `field_border_hover`, `text_placeholder`,
+  `text_selection`, `caret`, `accent_fg`.
+- Text fields: the pointer places the caret, a drag selects and a
+  double click selects a word; Shift with the arrows, Home or End
+  selects, Alt jumps words, Cmd or Ctrl+A selects all; typing or a paste
+  replaces the selection; Cmd or Ctrl+C copies it and +X cuts it. Focus
+  from the keyboard (or `request_focus`) selects the whole text. The
+  caret blinks in the accent (still with Reduce motion), the border
+  lightens under the pointer, the text shows from its start when not
+  focused, and a field can be disabled (`TextInput::set_disabled`).
+- Dropdowns: `Button::dropdown` draws a field with a chevron (pointing up
+  while open). The inspector's lists open under their field (above it
+  near the window's bottom), at least as wide, laid out on their first
+  frame; the current name has a check, the row under the pointer or
+  moved to with ↑ ↓ Home End is lit, Enter or Space picks, a letter
+  jumps, Escape or Tab closes; past ten names they scroll
+  (`ScrollContainer::reveal`). A checkbox draws its check
+  (`Button::checked`).
+- UI buttons fade their hover colour in and out instead of snapping
+  (`Button::glow`; at once with Reduce motion). Labels can take a step
+  of a type scale from the theme, `Label::with_role(TextRole::…)`
+  (Title, Heading, Body, Secondary, Caption, Section), with new theme
+  colours `text_strong` and `text_secondary`; a label's own size or
+  colour still wins.
+- `cargo run -p ember-editor --example controls_gallery` draws every
+  basic control in each state, in the editor's theme.
 - Editor: folding a node in the Scene tab shows and hides its rows in
   place, sliding them open or shut in 0.14 s, instead of building every
   row again. `Panel` gains `clip`: its own size only, its children cut

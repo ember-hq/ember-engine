@@ -6,7 +6,7 @@ use super::icon::{ICON_GAP, ICON_SIZE, IconImage};
 use crate::{Alignment, ButtonClicked, Control, ControlBase, Measure, UiDrawContext};
 use ember_core::Color;
 use ember_core::math::Rect;
-use ember_input::MouseButton;
+use ember_input::{Key, MouseButton};
 use glam::Vec2;
 
 /// Horizontal padding around the text in the default themes, in pixels
@@ -21,6 +21,14 @@ pub const HINT_GAP: f32 = 24.0;
 /// How far a rounded tab's chip sits inside the top and bottom of its
 /// box (`Theme::tab_radius` above 0).
 const TAB_INSET: f32 = 4.0;
+/// The room a [dropdown](Button::chevron)'s chevron takes at the right,
+/// inside the padding.
+pub const CHEVRON_W: f32 = 14.0;
+/// The side of a chevron or a check mark.
+pub const MARK_SIZE: f32 = 10.0;
+/// The indent that leaves room for a [check mark](Button::checked) at
+/// the left of a list row: give it to every row of the list.
+pub const CHECK_INDENT: f32 = 20.0;
 
 /// How a button is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -84,6 +92,24 @@ pub struct Button {
     /// Which of the theme's fonts the text is in (the hint keeps the
     /// default font).
     pub font: crate::FontRole,
+    /// A dropdown field: drawn as a field (the field colour and border,
+    /// lighter under the pointer) with a chevron at the right; its text
+    /// is the current choice. `selected` draws it open (the focus
+    /// colour's border).
+    pub chevron: bool,
+    /// A check mark at the left, in the [indent](Self::indent): the
+    /// current item of a list. Give every row of the list
+    /// [`CHECK_INDENT`] so the texts line up. On a button with no text
+    /// and no indent the check sits in its middle, in the text's colour:
+    /// a checkbox.
+    pub checked: bool,
+    /// Keys and letters pressed on an open dropdown, for its list
+    /// ([`take_list_keys`](Self::take_list_keys)).
+    list_keys: Vec<Key>,
+    list_typed: String,
+    /// How lit by the pointer it is, 0 to 1: the hover colour fades in
+    /// and out instead of snapping ([`Control::animate`]).
+    glow: f32,
 }
 
 /// A button's icon: a cell of an icon sheet, drawn before the text or,
@@ -131,7 +157,46 @@ impl Button {
             state: ButtonState::Normal,
             icon: None,
             font: crate::FontRole::Body,
+            chevron: false,
+            checked: false,
+            list_keys: Vec::new(),
+            list_typed: String::new(),
+            glow: 0.0,
         }
+    }
+
+    /// How far the hover colour has faded in, 0 to 1.
+    pub fn glow(&self) -> f32 {
+        self.glow
+    }
+
+    /// An open dropdown (a [`chevron`](Self::chevron) button that is
+    /// `selected`) keeps the keys while focused: ↑ ↓ Home End Enter
+    /// Space Escape Tab, and typed letters, are its list's. Its owner
+    /// takes them each frame: the keys, then the letters.
+    pub fn take_list_keys(&mut self) -> (Vec<Key>, String) {
+        (
+            std::mem::take(&mut self.list_keys),
+            std::mem::take(&mut self.list_typed),
+        )
+    }
+
+    fn list_open(&self) -> bool {
+        self.chevron && self.selected && !self.disabled
+    }
+
+    /// A dropdown field ([`chevron`](Self::chevron)): text on the left,
+    /// a chevron on the right.
+    pub fn dropdown(mut self) -> Self {
+        self.chevron = true;
+        self.align = Alignment::Left;
+        self
+    }
+
+    /// Mark it with a check ([`checked`](Self::checked)).
+    pub fn with_checked(mut self, checked: bool) -> Self {
+        self.checked = checked;
+        self
     }
 
     pub fn with_size(mut self, size: f32) -> Self {
@@ -415,6 +480,9 @@ impl Control for Button {
             };
             text.x += HINT_GAP + hint.x + pill;
         }
+        if self.chevron {
+            text.x += CHEVRON_W + ICON_GAP;
+        }
         let padded = Vec2::new(text.x + self.indent + pad.x * 2.0, text.y + pad.y * 2.0);
         padded.max(self.min_size())
     }
@@ -468,21 +536,92 @@ impl Control for Button {
         }
     }
 
+    fn captures_keys(&self) -> bool {
+        self.list_open()
+    }
+
+    /// The hover colour fades in quickly and out a little slower.
+    fn animate(&mut self, dt: f32) {
+        let lit = matches!(self.state, ButtonState::Hover | ButtonState::Pressed);
+        let target = if lit { 1.0 } else { 0.0 };
+        if self.glow != target {
+            let speed = if lit { 2.0 } else { 1.0 };
+            let still = self.base.theme.reduce_motion;
+            self.glow = crate::theme::step_toward(self.glow, target, dt * speed, still);
+        }
+    }
+
+    fn on_key_press(&mut self, key: Key) {
+        if self.list_open() {
+            self.list_keys.push(key);
+        }
+    }
+
+    fn on_text_input(&mut self, ch: char) {
+        if self.list_open() && !ch.is_whitespace() {
+            self.list_typed.push(ch);
+        }
+    }
+
+    fn on_blur(&mut self) {
+        self.list_keys.clear();
+        self.list_typed.clear();
+    }
+
     fn draw_control(&self, ui: &mut UiDrawContext) {
         let rect = self.rect();
         let theme = ui.theme().clone();
-        let focused = ui.is_focused() && ui.theme().button_focus_ring;
+        let ring = ui.shows_focus_ring();
         let state = self.state;
         let disabled = state == ButtonState::Disabled;
+        let hovered = matches!(state, ButtonState::Hover | ButtonState::Pressed);
+        // The hover colours fade in and out ([`Button::glow`]).
+        let glow = crate::theme::ease(self.glow);
+        let fade = |from: Color, to: Color| crate::theme::mix(from, to, glow);
         let mut text_color = theme.button_text(state);
         // Fill and border for the style.
         let (bg, border) = match self.style {
-            ButtonStyle::Normal => (Some(theme.button_bg(state)), Some(theme.panel_border)),
-            ButtonStyle::Flat => {
+            ButtonStyle::Normal if self.chevron => {
+                let border = if disabled {
+                    theme.field_border
+                } else if self.selected {
+                    theme.focus_border
+                } else {
+                    fade(theme.field_border, theme.field_border_hover)
+                };
                 let bg = match state {
-                    ButtonState::Hover => Some(theme.button_bg_hover),
+                    ButtonState::Disabled => theme.button_bg_disabled,
+                    ButtonState::Pressed => {
+                        crate::theme::mix(theme.field_bg, theme.button_bg_hover, 0.6)
+                    }
+                    _ => theme.field_bg,
+                };
+                (Some(bg), Some(border))
+            }
+            ButtonStyle::Normal => {
+                let lit_border = crate::theme::mix(theme.panel_border, theme.text, 0.12);
+                let bg = match state {
+                    ButtonState::Normal | ButtonState::Hover => {
+                        fade(theme.button_bg_normal, theme.button_bg_hover)
+                    }
+                    _ => theme.button_bg(state),
+                };
+                let border = if disabled {
+                    theme.panel_border
+                } else {
+                    fade(theme.panel_border, lit_border)
+                };
+                (Some(bg), Some(border))
+            }
+            ButtonStyle::Flat => {
+                // Keyboard focus lights a row as the pointer does.
+                let focus = ui.is_focus_visible() && !disabled;
+                let bg = match state {
                     ButtonState::Pressed => Some(theme.button_bg_pressed),
-                    _ if self.selected => Some(theme.selection_bg),
+                    _ if focus => Some(theme.button_bg_hover),
+                    _ if glow > 0.0 && !disabled => {
+                        Some(crate::theme::with_alpha(theme.button_bg_hover, glow))
+                    }
                     _ => None,
                 };
                 let bg = if self.selected && !disabled {
@@ -497,9 +636,10 @@ impl Control for Button {
                 let base = self.tint.unwrap_or(theme.accent);
                 let bg = match state {
                     ButtonState::Disabled => theme.button_bg_disabled,
-                    ButtonState::Hover => lighten(base, theme.accent_hover, self.tint.is_some()),
                     ButtonState::Pressed => darken(base),
-                    ButtonState::Normal => base,
+                    ButtonState::Normal | ButtonState::Hover => {
+                        fade(base, lighten(base, theme.accent_hover, self.tint.is_some()))
+                    }
                 };
                 if !disabled {
                     text_color = theme.accent_text_on(bg);
@@ -509,8 +649,8 @@ impl Control for Button {
             ButtonStyle::Tab => {
                 let bg = if self.selected {
                     Some(theme.tab_selected_bg)
-                } else if state == ButtonState::Hover {
-                    Some(theme.button_bg_hover)
+                } else if glow > 0.0 && !disabled {
+                    Some(crate::theme::with_alpha(theme.button_bg_hover, glow))
                 } else {
                     None
                 };
@@ -537,6 +677,11 @@ impl Control for Button {
             ButtonStyle::Tab => (rect, 0.0),
             _ => (rect, theme.corner_radius),
         };
+        // A flat row shows keyboard focus by its fill, not a ring.
+        let ring = ring && (self.style != ButtonStyle::Flat || theme.button_focus_ring);
+        if ring {
+            ui.draw_focus_ring(shape, radius);
+        }
         if let Some(bg) = bg {
             ui.draw_background_rounded(shape, radius, bg);
         }
@@ -544,9 +689,7 @@ impl Control for Button {
             let line = Rect::new(rect.x, rect.y + rect.h - 2.0, rect.w, 2.0);
             ui.draw_background(line, theme.accent);
         }
-        if focused {
-            ui.draw_border_rounded(shape, radius, 2.0, theme.focus_border);
-        } else if let Some(border) = border {
+        if let Some(border) = border {
             ui.draw_border_rounded(shape, radius, 1.0, border);
         }
         let size = self.size.unwrap_or(theme.font_size);
@@ -557,6 +700,34 @@ impl Control for Button {
             (rect.w - 2.0 * pad.x - self.indent).max(0.0),
             rect.h,
         );
+        let mid_y = rect.y + rect.h / 2.0;
+        let boxed = self.text.is_empty() && self.indent <= 0.0 && self.icon.is_none();
+        if self.checked && boxed {
+            let centre = Vec2::new(rect.x + rect.w / 2.0, mid_y);
+            let side = (rect.w.min(rect.h) * 0.62).min(MARK_SIZE + 2.0);
+            ui.draw_check(centre, side, text_color);
+        } else if self.checked {
+            let slot = self.indent.max(MARK_SIZE + 4.0);
+            let at = Vec2::new(rect.x + pad.x + slot / 2.0 - 2.0, mid_y);
+            let color = if disabled {
+                theme.button_text_disabled
+            } else {
+                theme.accent_fg
+            };
+            ui.draw_check(at, MARK_SIZE, color);
+        }
+        if self.chevron {
+            let at = Vec2::new(inner.x + inner.w - CHEVRON_W / 2.0, mid_y);
+            let color = if disabled {
+                theme.button_text_disabled
+            } else if hovered || self.selected {
+                theme.text
+            } else {
+                theme.text_dim
+            };
+            ui.draw_chevron(at, MARK_SIZE, color, !self.selected);
+            inner.w = (inner.w - CHEVRON_W - ICON_GAP).max(0.0);
+        }
         if !self.hint.is_empty() {
             let hint_size = theme.font_size_small.min(size);
             let m = ui.render().measure_line(None, &self.hint, hint_size);
@@ -649,6 +820,50 @@ mod tests {
         b.disabled = true;
         b.on_activate();
         assert_eq!(b.base().queued_signals(), 1);
+    }
+
+    #[test]
+    fn the_hover_colour_fades_in_and_out() {
+        let mut b = Button::new("Play");
+        b.on_mouse_enter();
+        assert_eq!(b.glow(), 0.0);
+        b.animate(crate::MOTION_TIME / 4.0);
+        assert!((b.glow() - 0.5).abs() < 1e-4, "in at twice the pace");
+        b.animate(1.0);
+        assert_eq!(b.glow(), 1.0);
+        b.on_mouse_leave();
+        b.animate(crate::MOTION_TIME / 4.0);
+        assert!((b.glow() - 0.75).abs() < 1e-4);
+        let mut t = crate::Theme::dark();
+        t.reduce_motion = true;
+        b.base_mut().theme = std::sync::Arc::new(t);
+        b.on_mouse_enter();
+        b.animate(0.001);
+        assert_eq!(b.glow(), 1.0, "at once with reduce motion");
+    }
+
+    #[test]
+    fn an_open_dropdown_keeps_its_keys_for_the_list() {
+        let mut b = Button::new("Center").dropdown();
+        assert!(!b.captures_keys(), "closed: keys move the focus");
+        b.on_key_press(Key::Down);
+        assert_eq!(b.take_list_keys(), (vec![], String::new()));
+        b.set_selected(true);
+        assert!(b.captures_keys());
+        b.on_key_press(Key::Down);
+        b.on_key_press(Key::Enter);
+        b.on_text_input('r');
+        b.on_text_input(' ');
+        assert_eq!(
+            b.take_list_keys(),
+            (vec![Key::Down, Key::Enter], "r".into())
+        );
+        assert_eq!(b.take_list_keys(), (vec![], String::new()), "taken");
+        // A plain button never does.
+        let mut p = Button::new("Play").with_selected(true);
+        p.on_key_press(Key::Down);
+        assert!(!p.captures_keys());
+        assert_eq!(p.take_list_keys().0, vec![]);
     }
 
     #[test]

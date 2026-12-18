@@ -44,9 +44,10 @@ pub mod widgets;
 
 pub use classes::{UI_CLASSES, register_classes};
 pub use control::{
-    ChildLayout, Control, ControlBase, ControlExt, draw_control_after_children, draw_control_node,
+    ChildLayout, Control, ControlBase, ControlExt, KeyMods, draw_control_after_children,
+    draw_control_node,
 };
-pub use draw::{SHADOW_DROP, SHADOW_SPREAD, UiDrawContext, draw_shadow};
+pub use draw::{FOCUS_RING, SHADOW_DROP, SHADOW_SPREAD, UiDrawContext, draw_shadow};
 pub use focus::FocusManager;
 pub use layout::{Anchors, HBox, Margins, Stretch, StretchMode, VBox};
 pub use measure::Measure;
@@ -56,7 +57,10 @@ pub use route::{DOUBLE_CLICK_SLOP, DOUBLE_CLICK_TIME};
 pub use signals::{
     ButtonClicked, FocusChanged, TextChanged, TextSubmitted, ValueChanged, register_script_signals,
 };
-pub use theme::{FontRole, Theme, contrast};
+pub use theme::{
+    CARET_BLINK, FontRole, MOTION_TIME, TextRole, Theme, contrast, ease, mix, step_toward,
+    with_alpha,
+};
 pub use tooltip::{TOOLTIP_DELAY, Tooltip};
 pub use widgets::{
     Alignment, Button, ButtonIcon, ButtonState, ButtonStyle, FillDirection, Icon, IconImage, Image,
@@ -118,10 +122,10 @@ pub mod prelude {
     pub use crate::{
         Alignment, Anchors, Button, ButtonClicked, ButtonIcon, ButtonState, ButtonStyle,
         ChildLayout, Control, ControlBase, ControlExt, ControlRegistry, FillDirection,
-        FocusChanged, FocusManager, FontRole, HBox, Icon, IconImage, Image, ImageMode, Keycap,
-        KeycapClosed, Label, Margins, Measure, Panel, ProgressBar, ScrollContainer, SegmentPicked,
-        Segmented, Splitter, SplitterEdge, SplitterMoved, Stretch, StretchMode, Switch,
-        TextChanged, TextEdit, TextInput, TextSubmitted, Theme, Toggled, UI_Z, UiDrawContext,
-        UiRoot, VBox, ValueChanged, control_node,
+        FocusChanged, FocusManager, FontRole, HBox, Icon, IconImage, Image, ImageMode, KeyMods,
+        Keycap, KeycapClosed, Label, Margins, Measure, Panel, ProgressBar, ScrollContainer,
+        SegmentPicked, Segmented, Splitter, SplitterEdge, SplitterMoved, Stretch, StretchMode,
+        Switch, TextChanged, TextEdit, TextInput, TextRole, TextSubmitted, Theme, Toggled, UI_Z,
+        UiDrawContext, UiRoot, VBox, ValueChanged, control_node,
     };
 }

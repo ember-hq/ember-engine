@@ -32,6 +32,7 @@ use ember_core::math::Rect;
 use ember_core::{Color, Variant};
 use ember_scene::{NodeContext, NodeId, NodeTree, PropertyHint};
 use ember_ui::prelude::*;
+use ember_ui::widgets::{CHECK_INDENT, SCROLLBAR_WIDTH};
 use glam::Vec2;
 
 /// The label column at the default dock width.
@@ -488,8 +489,7 @@ pub fn spawn_row(ctx: &mut NodeContext, list: NodeId, spec: &RowSpec) -> PropRow
                     PropertyHint::None => &[],
                 };
                 let b = Button::new(spec.value.as_str().unwrap_or(""))
-                    .with_align(Alignment::Left)
-                    .with_hint("▼")
+                    .dropdown()
                     .with_min_size(Vec2::new(24.0, ROW_H))
                     .with_tooltip(spec.doc)
                     .expanding();
@@ -602,14 +602,14 @@ pub fn spawn_row(ctx: &mut NodeContext, list: NodeId, spec: &RowSpec) -> PropRow
     }
 }
 
-/// The checkbox: an accent fill and a tick when on, an empty field
-/// when off.
+/// The checkbox: an accent fill and a drawn check when on, an empty
+/// box when off.
 fn paint_check(b: &mut Button, on: bool) {
     let p = style::palette();
-    let (style, text) = if on {
-        (ButtonStyle::Accent, "✓")
+    let style = if on {
+        ButtonStyle::Accent
     } else {
-        (ButtonStyle::Normal, "")
+        ButtonStyle::Normal
     };
     if b.style != style {
         b.style = style;
@@ -617,8 +617,11 @@ fn paint_check(b: &mut Button, on: bool) {
     if b.tint != Some(p.accent) {
         b.tint = Some(p.accent);
     }
-    if b.text != text {
-        b.set_text(text);
+    if !b.text.is_empty() {
+        b.set_text("");
+    }
+    if b.checked != on {
+        b.checked = on;
     }
     if b.selected != on {
         b.set_selected(on);
@@ -824,16 +827,54 @@ impl Scrub {
 
 // --- The list popup (an enum) -----------------------------------------
 
-/// The names of an enum, under its button: a click picks one.
+/// Rows a list shows before it scrolls.
+pub const LIST_ROWS: usize = 10;
+/// Room inside the list's edge, around its rows.
+const LIST_PAD: f32 = 4.0;
+/// Between the button and the list, and the list and the window's edge.
+const LIST_GAP: f32 = 4.0;
+
+/// Where a popup of `size` goes for the field at `at` in `window`: under
+/// it, or above it when it does not fit below and there is more room
+/// above; kept inside the window.
+pub fn popup_place(at: Rect, size: Vec2, window: Rect) -> Vec2 {
+    let below = at.y + at.h + LIST_GAP;
+    let room_below = window.y + window.h - LIST_GAP - below;
+    let room_above = at.y - LIST_GAP - (window.y + LIST_GAP);
+    let y = if size.y > room_below && room_above > room_below {
+        (at.y - LIST_GAP - size.y).max(window.y + LIST_GAP)
+    } else {
+        below.min(window.y + window.h - LIST_GAP - size.y)
+    };
+    let x =
+        at.x.min(window.x + window.w - LIST_GAP - size.x)
+            .max(window.x + LIST_GAP);
+    Vec2::new(x, y)
+}
+
+/// The names of an enum, under its button (above it near the window's
+/// bottom), at least as wide: a click picks one. The current one has a
+/// check; the highlighted one (under the pointer, or moved to with the
+/// keys) is lit. While it is open its button keeps the keys: ↑ ↓ Home
+/// End move the highlight, Enter or Space picks, a letter jumps to the
+/// next name starting with it, Escape or Tab closes. Past
+/// [`LIST_ROWS`] names it scrolls.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ListPopup {
     pub panel: NodeId,
+    pub scroll: NodeId,
     pub list: NodeId,
     pub items: Vec<(NodeId, String)>,
     /// The row it is open for.
     pub key: Option<String>,
     /// The button it opened from.
     pub opener: Option<NodeId>,
+    /// The lit row.
+    pub highlight: usize,
+    /// Where the pointer was last frame: only a pointer that moves
+    /// lights the row under it (one resting there as the list opens
+    /// does not take the light from the current name).
+    pub pointer: Option<Vec2>,
 }
 
 impl ListPopup {
@@ -846,20 +887,27 @@ impl ListPopup {
                 .blocking()
                 .hidden(),
         );
-        let list = add(
+        let scroll = add(
             tree,
             panel,
+            ScrollContainer::new().with_anchors(Anchors::FULL_RECT),
+        );
+        let list = add(
+            tree,
+            scroll,
             VBox::new()
                 .with_spacing(0.0)
-                .with_padding(Margins::all(4.0))
-                .with_anchors(Anchors::FULL_RECT),
+                .with_padding(Margins::all(LIST_PAD)),
         );
         Self {
             panel,
+            scroll,
             list,
             items: Vec::new(),
             key: None,
             opener: None,
+            highlight: 0,
+            pointer: None,
         }
     }
 
@@ -867,7 +915,11 @@ impl ListPopup {
         self.key.is_some()
     }
 
-    /// Open under `opener` with `names`, `current` marked.
+    /// Open under `opener` with `names`, `current` checked and lit.
+    ///
+    /// The rows go into the tree at once (not at the end of the frame),
+    /// so the list is laid out before it is first drawn: it never shows
+    /// a frame empty or at its old place.
     pub fn open(
         &mut self,
         ctx: &mut NodeContext,
@@ -878,48 +930,157 @@ impl ListPopup {
         current: &str,
     ) {
         self.close(ctx);
-        for &n in names {
-            let b = ctx.spawn_child(
+        let theme = style::theme();
+        let widest = names
+            .iter()
+            .map(|n| ctx.render().measure_text(n, theme.font_size).width)
+            .fold(0.0, f32::max);
+        let window = ctx.viewport();
+        let tree = ctx.tree();
+        self.highlight = names.iter().position(|&n| n == current).unwrap_or(0);
+        for (i, &n) in names.iter().enumerate() {
+            let b = add(
+                tree,
                 self.list,
                 Button::new(n)
                     .flat()
-                    .with_selected(n == current)
+                    .with_indent(CHECK_INDENT)
+                    .with_checked(n == current)
+                    .with_selected(i == self.highlight)
                     .with_min_size(Vec2::new(0.0, ROW_H)),
             );
             self.items.push((b, n.to_string()));
         }
-        let window = ctx.viewport();
-        let tree = ctx.tree();
         let at = rect_of(tree, opener).unwrap_or_default();
-        let h = names.len() as f32 * ROW_H + 8.0;
-        let w = at.w.max(120.0);
-        let below = at.y + at.h + 2.0;
-        let y = if below + h > window.h {
-            (at.y - h - 2.0).max(0.0)
-        } else {
-            below
-        };
-        let x = at.x.min((window.w - w).max(0.0));
-        place::<Panel>(tree, self.panel, Vec2::new(x, y), Vec2::new(w, h));
+        let shown = names.len().min(LIST_ROWS);
+        let scrolls = names.len() > LIST_ROWS;
+        let h = shown as f32 * ROW_H + 2.0 * LIST_PAD;
+        let bar = if scrolls { SCROLLBAR_WIDTH } else { 0.0 };
+        let inner = widest + CHECK_INDENT + 2.0 * theme.button_padding.x + 2.0 * LIST_PAD;
+        let w = at.w.max(inner + bar).max(120.0);
+        let size = Vec2::new(w, h);
+        let pos = popup_place(at, size, window);
+        place::<Panel>(tree, self.panel, pos, size);
+        if let Some(s) = node_mut::<ScrollContainer>(tree, self.scroll) {
+            s.set_scroll(0.0);
+        }
         raise(tree, self.panel, ui_root);
         set_visible(tree, self.panel, true);
+        if let Some(b) = node_mut::<Button>(tree, opener) {
+            b.set_selected(true);
+        }
+        if let Some(r) = node_mut::<UiRoot>(tree, ui_root) {
+            r.request_focus(Some(opener));
+        }
         self.key = Some(key.to_string());
         self.opener = Some(opener);
+        self.pointer = None;
+        self.reveal(tree);
     }
 
     pub fn close(&mut self, ctx: &mut NodeContext) {
+        let tree = ctx.tree();
         for (b, _) in std::mem::take(&mut self.items) {
-            ctx.despawn(b);
+            let _ = tree.remove(b);
+        }
+        if let Some(b) = self.opener.and_then(|o| node_mut::<Button>(tree, o)) {
+            b.set_selected(false);
+            let _ = b.take_list_keys();
         }
         self.key = None;
         self.opener = None;
-        set_visible(ctx.tree(), self.panel, false);
+        set_visible(tree, self.panel, false);
     }
 
     /// The name a click on `button` picks.
     pub fn picked(&self, button: NodeId) -> Option<(String, String)> {
         let (_, name) = self.items.iter().find(|(b, _)| *b == button)?;
         Some((self.key.clone()?, name.clone()))
+    }
+
+    /// The lit row's pick.
+    pub fn highlighted(&self) -> Option<(String, String)> {
+        let (_, name) = self.items.get(self.highlight)?;
+        Some((self.key.clone()?, name.clone()))
+    }
+
+    /// Light row `index` (and scroll it into view).
+    pub fn light(&mut self, tree: &mut NodeTree, index: usize) {
+        let index = index.min(self.items.len().saturating_sub(1));
+        if index == self.highlight {
+            return;
+        }
+        self.highlight = index;
+        for (i, (b, _)) in self.items.iter().enumerate() {
+            if let Some(b) = node_mut::<Button>(tree, *b)
+                && b.selected != (i == index)
+            {
+                b.set_selected(i == index);
+            }
+        }
+        self.reveal(tree);
+    }
+
+    /// Scroll the lit row into view.
+    fn reveal(&self, tree: &mut NodeTree) {
+        if let Some(s) = node_mut::<ScrollContainer>(tree, self.scroll) {
+            let top = LIST_PAD + self.highlight as f32 * ROW_H;
+            s.reveal(top - LIST_PAD, ROW_H + 2.0 * LIST_PAD);
+        }
+    }
+
+    /// The row a letter `ch` jumps to: the next one after the lit row
+    /// whose name starts with it, round to the top.
+    pub fn row_for_letter(&self, ch: char) -> Option<usize> {
+        let n = self.items.len();
+        let lower = ch.to_lowercase().next()?;
+        (1..=n).map(|k| (self.highlight + k) % n).find(|&i| {
+            self.items[i]
+                .1
+                .chars()
+                .next()
+                .and_then(|c| c.to_lowercase().next())
+                == Some(lower)
+        })
+    }
+
+    /// One frame of an open list: the pointer lights the row under it;
+    /// the keys its button kept move the light. `Some(pick)` for Enter
+    /// or Space; `close` is set for Escape or Tab.
+    pub fn frame(&mut self, tree: &mut NodeTree, pos: Vec2) -> ListFrame {
+        let mut out = ListFrame::default();
+        if !self.is_open() {
+            return out;
+        }
+        let moved = self.pointer.is_some_and(|p| p != pos);
+        self.pointer = Some(pos);
+        if moved && let Some(i) = self.items.iter().position(|(b, _)| hovered(tree, *b)) {
+            self.light(tree, i);
+        }
+        let (keys, typed) = self
+            .opener
+            .and_then(|o| node_mut::<Button>(tree, o))
+            .map(|b| b.take_list_keys())
+            .unwrap_or_default();
+        let last = self.items.len().saturating_sub(1);
+        for key in keys {
+            use ember_input::Key as K;
+            match key {
+                K::Down => self.light(tree, (self.highlight + 1).min(last)),
+                K::Up => self.light(tree, self.highlight.saturating_sub(1)),
+                K::Home | K::PageUp => self.light(tree, 0),
+                K::End | K::PageDown => self.light(tree, last),
+                K::Enter | K::Space => out.pick = self.highlighted(),
+                K::Escape | K::Tab => out.close = true,
+                _ => {}
+            }
+        }
+        for ch in typed.chars() {
+            if let Some(i) = self.row_for_letter(ch) {
+                self.light(tree, i);
+            }
+        }
+        out
     }
 
     /// A press at `pos` outside the list and its button closes it.
@@ -931,6 +1092,15 @@ impl ListPopup {
                 .and_then(|o| rect_of(tree, o))
                 .is_some_and(|r| r.contains(pos))
     }
+}
+
+/// What an open list asked for this frame ([`ListPopup::frame`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ListFrame {
+    /// Enter or Space: the row's key and the lit name.
+    pub pick: Option<(String, String)>,
+    /// Escape or Tab.
+    pub close: bool,
 }
 
 // --- The colour picker ------------------------------------------------
@@ -1340,6 +1510,17 @@ impl RowsUi {
         {
             self.list.close(ctx);
         }
+        let asked = self.list.frame(ctx.tree(), pos);
+        if let Some((key, name)) = asked.pick {
+            self.list.close(ctx);
+            out.push(RowAct::Edit {
+                group: self.list_group,
+                key,
+                edit: super::Edit::Set(Variant::String(name)),
+            });
+        } else if asked.close {
+            self.list.close(ctx);
+        }
         if self.color.is_open() && escape {
             self.color.close(ctx.tree());
             self.color_row = None;
@@ -1421,6 +1602,25 @@ impl RowsUi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_popup_opens_under_its_field_or_above_it_near_the_bottom() {
+        let window = Rect::new(0.0, 0.0, 800.0, 600.0);
+        let size = Vec2::new(160.0, 120.0);
+        // Room below: under the field, 4 apart.
+        let at = Rect::new(100.0, 100.0, 140.0, 28.0);
+        assert_eq!(popup_place(at, size, window), Vec2::new(100.0, 132.0));
+        // Near the bottom: above it.
+        let at = Rect::new(100.0, 520.0, 140.0, 28.0);
+        assert_eq!(popup_place(at, size, window), Vec2::new(100.0, 396.0));
+        // Near the right edge: moved in.
+        let at = Rect::new(700.0, 100.0, 90.0, 28.0);
+        assert_eq!(popup_place(at, size, window).x, 800.0 - 4.0 - 160.0);
+        // Too tall for either side: below, kept inside the window.
+        let tall = Vec2::new(160.0, 590.0);
+        let at = Rect::new(100.0, 10.0, 140.0, 28.0);
+        assert_eq!(popup_place(at, tall, window).y, 6.0);
+    }
 
     #[test]
     fn keys_read_as_words() {

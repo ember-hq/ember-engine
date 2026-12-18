@@ -34,6 +34,11 @@ pub struct ControlBase {
     /// The left mouse button went down on this control and has not been
     /// released yet; it still gets `on_mouse_up` if the pointer left.
     pub pressed: bool,
+    /// Focused, and the focus came from the keyboard (Tab, the arrows, a
+    /// gamepad) rather than a click: the control shows its focus ring
+    /// even where the theme hides rings after a click (the web's
+    /// `:focus-visible`). Written by the UI root.
+    pub focus_visible: bool,
     /// The UI root's theme, handed down during layout.
     pub theme: Arc<Theme>,
     /// In a `VBox` / `HBox`: take a share of the room left on the main
@@ -80,6 +85,7 @@ impl Default for ControlBase {
             focused: false,
             hovered: false,
             pressed: false,
+            focus_visible: false,
             theme: Arc::new(Theme::dark()),
             expand: false,
             blocks_pointer: false,
@@ -103,6 +109,7 @@ impl Clone for ControlBase {
             focused: self.focused,
             hovered: self.hovered,
             pressed: self.pressed,
+            focus_visible: self.focus_visible,
             theme: Arc::clone(&self.theme),
             expand: self.expand,
             blocks_pointer: self.blocks_pointer,
@@ -331,6 +338,23 @@ pub trait Control: Node {
     /// a notch.
     fn on_mouse_wheel(&mut self, _delta: f32) {}
     fn on_key_press(&mut self, _key: Key) {}
+    /// A key pressed while focused, with the modifiers held. Default:
+    /// [`on_key_press`](Self::on_key_press), which most controls
+    /// implement; a text field overrides this one for Shift to select
+    /// and Cmd / Ctrl+A to select everything.
+    fn on_key(&mut self, key: Key, _mods: KeyMods) {
+        self.on_key_press(key);
+    }
+    /// Cmd / Ctrl+C (`cut` false) or +X (`cut` true) while focused: the
+    /// text to put on the clipboard, if there is a selection (a cut also
+    /// removes it). Default: nothing.
+    fn copy_selection(&mut self, _cut: bool) -> Option<String> {
+        None
+    }
+    /// Once a frame while the control shows, before input is routed:
+    /// `dt` seconds passed. For small motions (a switch's knob sliding,
+    /// a caret blinking); read `base().theme.reduce_motion` to skip them.
+    fn animate(&mut self, _dt: f32) {}
     /// A typed character (from `Input::chars_typed`, control characters
     /// removed) while focused.
     fn on_text_input(&mut self, _ch: char) {}
@@ -355,6 +379,32 @@ pub trait Control: Node {
     fn on_activate(&mut self) {}
     fn on_focus(&mut self) {}
     fn on_blur(&mut self) {}
+}
+
+/// The modifier keys held with a key press. `command` is Cmd on macOS
+/// or Ctrl elsewhere (either counts on every platform).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct KeyMods {
+    pub shift: bool,
+    pub command: bool,
+    pub alt: bool,
+}
+
+impl KeyMods {
+    /// The modifiers `input` holds down.
+    pub fn of(input: &ember_input::Input) -> Self {
+        let down = |keys: &[Key]| keys.iter().any(|&k| input.is_key_down(k));
+        Self {
+            shift: down(&[Key::LeftShift, Key::RightShift]),
+            command: down(&[
+                Key::LeftSuper,
+                Key::RightSuper,
+                Key::LeftControl,
+                Key::RightControl,
+            ]),
+            alt: down(&[Key::LeftAlt, Key::RightAlt]),
+        }
+    }
 }
 
 /// Builder helpers available on every control:
@@ -424,7 +474,8 @@ pub fn draw_control_node<C: Control>(control: &C, ctx: &mut DrawContext<'_>) {
     let base = control.base();
     let theme = Arc::clone(&base.theme);
     {
-        let mut ui = UiDrawContext::new(ctx, &theme, base.focused, base.hovered);
+        let mut ui = UiDrawContext::new(ctx, &theme, base.focused, base.hovered)
+            .with_focus_visible(base.focus_visible);
         control.draw_control(&mut ui);
     }
     // Pushed on the raw server: `UiDrawContext` pops its own clips on drop.
@@ -442,6 +493,7 @@ pub fn draw_control_after_children<C: Control>(control: &C, ctx: &mut DrawContex
     }
     let base = control.base();
     let theme = Arc::clone(&base.theme);
-    let mut ui = UiDrawContext::new(ctx, &theme, base.focused, base.hovered);
+    let mut ui = UiDrawContext::new(ctx, &theme, base.focused, base.hovered)
+        .with_focus_visible(base.focus_visible);
     control.draw_overlay(&mut ui);
 }
