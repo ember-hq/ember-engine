@@ -5,7 +5,7 @@ All notable changes to the Ember engine and its editor. Entries up to
 (ADR-nnn) are kept in the project's design notes, with a public digest in
 the starter kit.
 
-## [0.4.0] — 2026-12-18
+## [0.4.0] — 2026-12-19
 
 v0.4, "Play Anywhere": lights and shadows, shaders, gamepads, fullscreen
 and the clipboard, a save kit, and an editor that can be driven without a
