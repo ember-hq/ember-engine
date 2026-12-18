@@ -877,15 +877,17 @@ impl Toolbar {
         for (b, command) in &self.play_items {
             let on = *command == EditorCommand::PlayIn(text.play_default);
             if let Some(b) = node_mut::<Button>(tree, *b) {
-                if let Some(icon) = &mut b.icon {
-                    icon.tint = Some(if on {
-                        p.accent_fg
-                    } else {
-                        Color::new(0.0, 0.0, 0.0, 0.0)
-                    });
-                }
-                if b.selected != on {
-                    b.set_selected(on);
+                // The check mark; without the icon sheet, the row lit.
+                match &mut b.icon {
+                    Some(icon) => {
+                        icon.tint = Some(if on {
+                            p.accent_fg
+                        } else {
+                            Color::new(0.0, 0.0, 0.0, 0.0)
+                        });
+                    }
+                    None if b.selected != on => b.set_selected(on),
+                    None => {}
                 }
             }
         }

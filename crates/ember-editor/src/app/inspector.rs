@@ -690,6 +690,7 @@ impl Inspector {
         let mut b = Button::new(title.to_uppercase())
             .flat()
             .with_align(Alignment::Left)
+            .with_font(FontRole::Strong)
             .with_text_color(p.text_secondary)
             .with_size(style::theme().font_size_small)
             .with_min_size(Vec2::new(0.0, SECTION_H))

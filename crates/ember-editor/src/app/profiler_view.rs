@@ -332,6 +332,7 @@ impl ProfilerPanel {
             tree,
             head,
             Label::new("")
+                .with_font(FontRole::Mono)
                 .with_size(theme.font_size_small + 1.0)
                 .with_color(theme.text_dim)
                 .with_ellipsis()
@@ -372,6 +373,7 @@ impl ProfilerPanel {
                 tree,
                 row,
                 Label::new("")
+                    .with_font(FontRole::Mono)
                     .with_size(small)
                     .with_color(theme.text_dim)
                     .with_min_size(Vec2::new(72.0, ROW_H - 6.0)),

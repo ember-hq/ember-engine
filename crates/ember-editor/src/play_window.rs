@@ -20,6 +20,8 @@ pub struct PlayWindow {
     child: Child,
     /// In a lock only so the editor's node stays `Sync`.
     lines: Mutex<Receiver<OutputLine>>,
+    /// The threads reading its stdout and stderr.
+    readers: Vec<std::thread::JoinHandle<()>>,
     /// The scene it started from (project-relative), when not the main.
     pub scene: Option<String>,
 }
@@ -61,15 +63,17 @@ impl PlayWindow {
             .spawn()
             .map_err(|e| format!("cannot start {}: {e}", player.display()))?;
         let (send, lines) = channel();
+        let mut readers = Vec::new();
         if let Some(out) = child.stdout.take() {
-            read_lines(out, send.clone(), OutputLine::Print);
+            readers.push(read_lines(out, send.clone(), OutputLine::Print));
         }
         if let Some(err) = child.stderr.take() {
-            read_lines(err, send, stderr_line);
+            readers.push(read_lines(err, send, stderr_line));
         }
         Ok(Self {
             child,
             lines: Mutex::new(lines),
+            readers,
             scene: scene.map(str::to_string),
         })
     }
@@ -80,6 +84,16 @@ impl PlayWindow {
             Ok(lines) => lines.try_iter().collect(),
             Err(_) => Vec::new(),
         }
+    }
+
+    /// Once it ended: the lines still on their way (the readers get a
+    /// moment to reach the end of its output).
+    pub fn finish(&mut self) -> Vec<OutputLine> {
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(500);
+        while self.readers.iter().any(|r| !r.is_finished()) && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        self.take_output()
     }
 
     /// Whether the game still runs.
@@ -95,7 +109,7 @@ impl PlayWindow {
     pub fn stop(mut self) -> Vec<OutputLine> {
         let _ = self.child.kill();
         let _ = self.child.wait();
-        self.take_output()
+        self.finish()
     }
 
     /// The process id, for tests and tools.
@@ -137,7 +151,7 @@ fn read_lines(
     from: impl Read + Send + 'static,
     to: Sender<OutputLine>,
     kind: fn(String) -> OutputLine,
-) {
+) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         for line in BufReader::new(from).lines() {
             let Ok(line) = line else { break };
@@ -146,7 +160,7 @@ fn read_lines(
                 break;
             }
         }
-    });
+    })
 }
 
 #[cfg(test)]
@@ -198,8 +212,7 @@ mod tests {
                 done => break done,
             }
         };
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        lines.extend(w.take_output());
+        lines.extend(w.finish());
         assert_eq!(state, WindowState::Exited(Some(3)));
         let texts: Vec<&str> = lines.iter().map(OutputLine::text).collect();
         assert!(

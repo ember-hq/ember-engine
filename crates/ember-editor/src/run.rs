@@ -327,6 +327,7 @@ pub fn launch(classes: ClassDB) {
             // Dev aid, with `EMBER_EDITOR_PLAY`: the running node at this
             // path is picked, for a picture of the live inspector.
             app.dev_pick = std::env::var("EMBER_EDITOR_PICK").ok();
+            app.dev_play_menu = std::env::var_os("EMBER_EDITOR_PLAY_MENU").is_some();
             open_window(&title, build_app_tree(app));
         }
         Err(e) => {

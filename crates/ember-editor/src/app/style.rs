@@ -670,10 +670,11 @@ pub fn spacer(tree: &mut NodeTree, parent: NodeId) -> NodeId {
     add(tree, parent, Panel::transparent().expanding())
 }
 
-/// A small, dim caption ("PROPERTIES").
+/// A small, dim caption ("PROPERTIES"), in SemiBold (D7.6).
 pub fn caption(text: &str) -> Label {
     let t = theme();
     Label::new(text.to_uppercase())
+        .with_font(FontRole::Strong)
         .with_size(t.font_size_small)
         .with_color(t.text_dim)
 }

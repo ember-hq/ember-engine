@@ -196,10 +196,10 @@ fn play_is_quiet_and_escape_does_not_stop() {
     assert_eq!(e.tree.get_as::<Button>(t.play).unwrap().text, "Stop");
     assert!(e.tree.get(t.pill).unwrap().visible());
     let pill = e.tree.get_as::<Label>(t.pill_text).unwrap().text.clone();
-    assert!(
-        pill.starts_with("Playing · ") && pill.ends_with(" fps"),
-        "{pill}"
-    );
+    // "Playing · 60 fps", or "60 fps" when the bar is short of room.
+    assert!(pill.ends_with("60 fps"), "{pill}");
+    let compact = toolbar(&e).pill_compact;
+    assert_eq!(pill.starts_with("Playing · "), !compact, "{pill}");
     assert!(matches!(
         app(&e).chrome_text().run,
         RunState::InEditor { paused: false, fps } if fps > 50.0
@@ -355,7 +355,13 @@ fn the_play_menu_checks_the_default_and_its_items_say_where() {
     let checked: Vec<bool> = t
         .play_items
         .iter()
-        .map(|(b, _)| e.tree.get_as::<Button>(*b).unwrap().selected)
+        .map(|(b, _)| {
+            let b = e.tree.get_as::<Button>(*b).unwrap();
+            match b.icon {
+                Some(icon) => icon.tint.is_some_and(|c| c.a > 0.0),
+                None => b.selected,
+            }
+        })
         .collect();
     assert_eq!(checked, [false, true, false, false]);
     assert_eq!(app(&e).play_default(), PlayPlace::Window);

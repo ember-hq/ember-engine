@@ -681,6 +681,9 @@ pub struct EditorApp {
     /// Dev aid (`EMBER_EDITOR_PICK`): the running node at this path is
     /// picked once Play starts, for a picture of the live inspector.
     pub dev_pick: Option<String>,
+    /// Dev aid (`EMBER_EDITOR_PLAY_MENU`): the Play menu opens, for a
+    /// picture of it.
+    pub dev_play_menu: bool,
     /// The Game tree and the live inspector while playing (D4).
     live: live_view::LiveView,
     /// The editor bridge (D6, ADR-103): off unless the user turns it on.
@@ -767,6 +770,7 @@ impl EditorApp {
             play_default: crate::prefs::PlayPlace::Editor,
             play_default_in: 0.0,
             dev_pick: None,
+            dev_play_menu: false,
             live: live_view::LiveView::default(),
             bridge: crate::bridge::BridgeSlot::default(),
             view_state: zoom::ViewState::default(),
@@ -1159,7 +1163,7 @@ impl EditorApp {
         self.output.extend(lines);
         if let crate::play_window::WindowState::Exited(code) = state {
             let mut window = self.play_window.take().expect("polled");
-            self.output.extend(window.take_output());
+            self.output.extend(window.finish());
             match code {
                 Some(0) => {
                     self.output
@@ -4153,6 +4157,15 @@ impl EditorApp {
         let tree = ctx.tree();
         if let Some(t) = node_mut::<Toolbar>(tree, p.toolbar).cloned() {
             t.sync(tree, doc, &text);
+        }
+        if std::mem::take(&mut self.dev_play_menu)
+            && let Some(t) = node_mut::<Toolbar>(tree, p.toolbar)
+        {
+            let mut t = t.clone();
+            t.set_play_menu(tree, true);
+            if let Some(slot) = node_mut::<Toolbar>(tree, p.toolbar) {
+                *slot = t;
+            }
         }
         if let Some(m) = node_mut::<MenuBar>(tree, p.menu).cloned() {
             m.sync(tree, state, &file);
