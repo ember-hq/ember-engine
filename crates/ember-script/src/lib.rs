@@ -29,6 +29,7 @@ pub mod console;
 /// The editor's Luau API (ADR-091): native only, as the editor is.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod editor;
+mod export_docs;
 mod host;
 mod late;
 mod node;
@@ -36,6 +37,7 @@ pub mod reference;
 mod save_kit;
 mod storage;
 
+pub use export_docs::export_docs;
 pub use host::{LuaHost, LuauSource, ScriptInfo};
 
 use mlua::{Function, IntoLuaMulti, Lua, LuaOptions, StdLib, Table};
