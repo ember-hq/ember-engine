@@ -354,6 +354,7 @@ impl Inspector {
             tree,
             names,
             Label::new("")
+                .with_ellipsis()
                 .with_size(theme.font_size_small)
                 .with_color(p.text_muted),
         );
@@ -1061,6 +1062,7 @@ impl Inspector {
                     ctx.spawn_child(
                         row,
                         Label::new(path)
+                            .with_ellipsis()
                             .with_color(p.text)
                             .with_tooltip(path)
                             .with_min_size(Vec2::new(0.0, ROW_H))
@@ -1131,6 +1133,7 @@ impl Inspector {
                 ctx.spawn_child(
                     row,
                     Label::new(g.clone())
+                        .with_ellipsis()
                         .with_min_size(Vec2::new(0.0, ROW_H))
                         .expanding(),
                 );

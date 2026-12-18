@@ -434,6 +434,7 @@ pub fn spawn_row(ctx: &mut NodeContext, list: NodeId, spec: &RowSpec) -> PropRow
     let label = ctx.spawn_child(
         row,
         Label::new(humanise(spec.key))
+            .with_ellipsis()
             .with_color(label_colour)
             .with_size(theme.font_size_small + 1.0)
             .with_min_size(Vec2::new(LABEL_W, ROW_H))
@@ -456,6 +457,7 @@ pub fn spawn_row(ctx: &mut NodeContext, list: NodeId, spec: &RowSpec) -> PropRow
         let t = ctx.spawn_child(
             row,
             Label::new(value::format(spec.value))
+                .with_ellipsis()
                 .with_color(p.text_muted)
                 .with_min_size(Vec2::new(24.0, ROW_H))
                 .expanding(),

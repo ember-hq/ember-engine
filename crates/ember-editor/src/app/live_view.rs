@@ -53,6 +53,17 @@ pub const MAX_LIVE_ROWS: usize = 300;
 /// The node card: name, class, the Keep row and its line.
 const CARD_H: f32 = 112.0;
 
+/// What the live inspector says with no node, in two short lines.
+const EMPTY_LINES: (&str, &str) = (
+    "Pick a node in the Game tree:",
+    "its values follow the game.",
+);
+/// … and once the game freed the node shown.
+const GONE_LINES: (&str, &str) = (
+    "The game freed this node.",
+    "Keep all can still keep its changes.",
+);
+
 /// What the Game tree and the live inspector ask of the editor.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LiveAsk {
@@ -140,7 +151,9 @@ pub struct LiveInspector {
     pub origin: NodeId,
     /// Shown with nothing selected, or the node gone.
     pub empty: NodeId,
+    /// Two lines: the dock is narrow and a label does not wrap.
     pub empty_text: NodeId,
+    pub empty_more: NodeId,
     pub scroll: NodeId,
     pub list: NodeId,
     /// The running node the rows show.
@@ -192,11 +205,18 @@ impl LiveInspector {
                 .with_padding(Margins::new(PAD, PAD, PAD, 0.0))
                 .with_offset(Vec2::new(0.0, TAB_H)),
         );
-        let node_name = add(tree, card, Label::new("").with_size(theme.font_size_large));
+        let node_name = add(
+            tree,
+            card,
+            Label::new("")
+                .with_ellipsis()
+                .with_size(theme.font_size_large),
+        );
         let header = add(
             tree,
             card,
             Label::new("")
+                .with_ellipsis()
                 .with_size(theme.font_size_small)
                 .with_color(style::palette().text_muted),
         );
@@ -220,6 +240,7 @@ impl LiveInspector {
             tree,
             card,
             Label::new("")
+                .with_ellipsis()
                 .with_size(theme.font_size_small)
                 .with_color(style::palette().text_muted),
         );
@@ -239,8 +260,12 @@ impl LiveInspector {
         let empty_text = add(
             tree,
             empty,
-            Label::new("Pick a node in the Game tree: its values follow the game.")
-                .with_color(theme.text_dim),
+            Label::new(EMPTY_LINES.0).with_color(theme.text_dim),
+        );
+        let empty_more = add(
+            tree,
+            empty,
+            Label::new(EMPTY_LINES.1).with_color(theme.text_dim),
         );
         let scroll = add(
             tree,
@@ -268,6 +293,7 @@ impl LiveInspector {
             origin,
             empty,
             empty_text,
+            empty_more,
             scroll,
             list,
             node: None,
@@ -332,15 +358,13 @@ impl LiveInspector {
         set_visible(tree, self.card, node.is_some());
         set_visible(tree, self.scroll, node.is_some());
         set_visible(tree, self.empty, node.is_none());
-        set_label(
-            tree,
-            self.empty_text,
-            if summary.gone {
-                "The game freed this node. Its changes can still be kept with Keep all."
-            } else {
-                "Pick a node in the Game tree: its values follow the game."
-            },
-        );
+        let (first, second) = if summary.gone {
+            GONE_LINES
+        } else {
+            EMPTY_LINES
+        };
+        set_label(tree, self.empty_text, first);
+        set_label(tree, self.empty_more, second);
         set_button(
             tree,
             self.keep_all,
@@ -372,9 +396,13 @@ impl LiveInspector {
             (Ok(_), 1) => ("1 change, not in the scene until Keep.".to_string(), p.text),
             (Ok(_), n) => (format!("{n} changes, not in the scene until Keep."), p.text),
         };
-        set_label(tree, self.origin, line);
+        set_label(tree, self.origin, line.clone());
         if let Some(l) = node_mut::<Label>(tree, self.origin) {
             l.color = Some(colour);
+            // Cut short in a narrow dock: whole in the tooltip.
+            if l.base().tooltip != line {
+                l.base_mut().tooltip = line;
+            }
         }
         let shape = |key: &str, v: &Variant, hint, editable: bool, changed: bool| {
             (
