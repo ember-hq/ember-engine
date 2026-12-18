@@ -259,8 +259,9 @@ pub enum EditorCommand {
     /// bridge on or off (D6).
     ToggleBridge,
     /// Help > a built-in demo: play it in a new editor window, on a copy
-    /// of the sample game (`crate::demo::BUILT_IN`'s index). Only the
-    /// menu sends it: the bridge has no way to start a demo.
+    /// of the sample game or on the start screen
+    /// (`crate::demo::BUILT_IN`'s index). Only the menu sends it: the
+    /// bridge has no way to start a demo.
     PlayDemo(usize),
     /// Project Settings (E6).
     OpenSettings,

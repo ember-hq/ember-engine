@@ -200,7 +200,7 @@ fn menus() -> Vec<(&'static str, Vec<Entry>)> {
             crate::demo::BUILT_IN
                 .iter()
                 .enumerate()
-                .map(|(i, (_, title, _))| Item(title, key(""), C::PlayDemo(i)))
+                .map(|(i, d)| Item(d.title, key(""), C::PlayDemo(i)))
                 .collect(),
         ),
     ]

@@ -43,13 +43,34 @@ use record::Recorder;
 use std::path::{Path, PathBuf};
 use tap::Tap;
 
-/// The demos built into the editor: `(id, menu title, script)`. The Help
-/// menu lists them; each plays on a copy of [`SAMPLE_GAME`].
-pub const BUILT_IN: &[(&str, &str, &str)] = &[(
-    "first-scene",
-    "Demo: Your First Scene",
-    include_str!("../../../../demos/first-scene.luau"),
-)];
+/// A demo built into the editor, listed in the Help menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BuiltIn {
+    /// Its file name in `demos/`, without `.luau`.
+    pub id: &'static str,
+    /// The Help menu's entry.
+    pub title: &'static str,
+    pub script: &'static str,
+    /// It plays on a fresh copy of [`SAMPLE_GAME`]; `false`: on the
+    /// start screen (it makes its own game with New Game).
+    pub sample_game: bool,
+}
+
+/// The demos built into the editor, in the Help menu's order.
+pub const BUILT_IN: &[BuiltIn] = &[
+    BuiltIn {
+        id: "first-scene",
+        title: "Demo: Your First Scene",
+        script: include_str!("../../../../demos/first-scene.luau"),
+        sample_game: true,
+    },
+    BuiltIn {
+        id: "tour",
+        title: "Demo: Make a Game from Nothing",
+        script: include_str!("../../../../demos/tour.luau"),
+        sample_game: false,
+    },
+];
 
 macro_rules! sample {
     ($($path:literal),* $(,)?) => {
@@ -58,7 +79,7 @@ macro_rules! sample {
 }
 
 /// The player's demo game (`crates/ember-player/demo`), built in so the
-/// Help menu's demos have a game to play on wherever the editor is.
+/// Help menu's demos that need a game have one wherever the editor is.
 pub const SAMPLE_GAME: &[(&str, &[u8])] = sample![
     "actions.ron",
     "art/flame.png",
@@ -378,15 +399,16 @@ pub fn copy_game(from: &Path, into: &Path) -> Result<PathBuf, String> {
 }
 
 /// The editor tree a demo starts on: the game at `game` opened, or the
-/// start screen (New Game then defaults to `games`). Its window title.
+/// start screen (New Game then defaults to `games`), with its settings
+/// and recent list in `store`. Its window title.
 pub fn start_tree(
     mut classes: ClassDB,
     game: Option<&Path>,
     games: &Path,
+    store: ember_assets::storage::Storage,
 ) -> Result<(NodeTree, String), String> {
     ember_scene::register_builtin(&mut classes);
     ember_ui::register_classes(&mut classes);
-    let store = crate::recent::editor_storage();
     // New Game offers the work folder, never the user's own.
     let mut recent = crate::recent::RecentGames::load(&store);
     recent.last_location = Some(games.to_path_buf());
@@ -470,7 +492,8 @@ pub fn play(args: DemoArgs, classes: ClassDB) -> i32 {
     for problem in crate::app::themes::load_at_start(&work.join("home")) {
         eprintln!("ember-editor: {problem}");
     }
-    let (tree, title) = match start_tree(classes, game.as_deref(), &work.join("games")) {
+    let store = crate::recent::editor_storage();
+    let (tree, title) = match start_tree(classes, game.as_deref(), &work.join("games"), store) {
         Ok(t) => t,
         Err(e) => {
             eprintln!("ember-editor: {e}");
@@ -556,26 +579,32 @@ pub fn run_headless(demo: &mut Headless, max: usize) -> bool {
 }
 
 /// Help › a demo: the built-in demo `index` in a new editor window, on
-/// a fresh copy of the sample game (the window open now is left as it
-/// is). Started as `ember-editor demo`, so the Shell dialog and the work
-/// folder are the same as from a terminal.
+/// a fresh copy of the sample game or on the start screen, as the demo
+/// asks (the window open now is left as it is). Started as
+/// `ember-editor demo`, so the Shell dialog and the work folder are the
+/// same as from a terminal.
 pub fn launch_built_in(index: usize) -> Result<(), String> {
-    let (id, _, source) = BUILT_IN
+    let demo = BUILT_IN
         .get(index)
         .ok_or_else(|| format!("no built-in demo {index}"))?;
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let dir = std::env::temp_dir().join(format!("ember-demo-{id}-{stamp}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "ember-demo-{}-{stamp}-{}",
+        demo.id,
+        std::process::id()
+    ));
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let script = dir.join(format!("{id}.luau"));
-    std::fs::write(&script, source).map_err(|e| format!("{}: {e}", script.display()))?;
-    let game = write_sample_game(&dir)?;
+    let script = dir.join(format!("{}.luau", demo.id));
+    std::fs::write(&script, demo.script).map_err(|e| format!("{}: {e}", script.display()))?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    std::process::Command::new(exe)
-        .arg("demo")
-        .arg(&script)
-        .arg(&game)
+    let mut command = std::process::Command::new(exe);
+    command.arg("demo").arg(&script);
+    if demo.sample_game {
+        command.arg(write_sample_game(&dir)?);
+    }
+    command
         .arg("--work")
         .arg(dir.join("work"))
         .spawn()

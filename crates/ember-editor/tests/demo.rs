@@ -85,9 +85,14 @@ fn the_first_scene_demo_plays_to_its_end_and_saves_its_sprite() {
 }
 
 #[test]
-fn the_built_in_demo_is_the_sample() {
-    let source = std::fs::read_to_string(engine().join("demos/first-scene.luau")).unwrap();
-    assert_eq!(demo::BUILT_IN[0].2, source);
+fn the_built_in_demos_are_the_files() {
+    for d in demo::BUILT_IN {
+        let path = engine().join(format!("demos/{}.luau", d.id));
+        assert_eq!(d.script, std::fs::read_to_string(path).unwrap(), "{}", d.id);
+    }
+    // The first plays on the sample game, the tour makes its own.
+    assert!(demo::BUILT_IN[0].sample_game);
+    assert!(!demo::BUILT_IN[1].sample_game);
 }
 
 #[test]
@@ -229,6 +234,7 @@ fn the_help_menu_lists_the_built_in_demos() {
         r#"
         demo.click("Help")
         assert(demo.find("Demo: Your First Scene") ~= nil)
+        assert(demo.find("Demo: Make a Game from Nothing") ~= nil)
         demo.key("escape")
         "#,
     );
@@ -244,6 +250,33 @@ fn the_guide_names_every_call_and_target_key() {
     for key in ember_script::demo::TARGET_KEYS {
         assert!(guide.contains(&format!("{key} = ")), "{key}");
     }
+}
+
+#[test]
+fn a_held_key_plays_the_game_and_a_line_break_presses_enter() {
+    // The sample game's flame walks right while the arrow is held; the
+    // console's `\n` runs each line as Enter would.
+    let d = play(
+        &game(),
+        r#"
+        demo.click({ tooltip = "Play the game from its main scene" })
+        demo.wait_for({ text = "Stop" })
+        demo.click({ tab = "Console" })
+        demo.click({ text = "Type Luau, Enter runs it" })
+        demo.type("x0 = tree.find(\"Player\").position.x\n")
+        demo.click({ within = "scene view" })
+        demo.key("right", 1)
+        demo.click({ text = "Type Luau, Enter runs it" })
+        demo.type("tree.find(\"Player\").position.x - x0 > 40\n")
+        demo.wait_for({ text = "true", within = "bottom dock", exact = true }, 2)
+        "#,
+    );
+    assert_eq!(
+        *d.player.status(),
+        Status::Finished,
+        "{:?}",
+        d.player.status()
+    );
 }
 
 #[test]
@@ -299,30 +332,140 @@ fn a_node_target_points_at_the_node_in_the_scene_view() {
     assert!(message.contains("the scene view is not shown"), "{message}");
 }
 
+/// The Grand Tour, from the start screen: a work folder with the
+/// editor's settings in `home/` and New Game's games in `games/`.
+fn tour() -> (Headless, PathBuf) {
+    static N: AtomicU32 = AtomicU32::new(0);
+    let work = std::env::temp_dir().join(format!(
+        "ember-editor-tour-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&work);
+    let games = work.join("games");
+    std::fs::create_dir_all(&games).unwrap();
+    let store = ember_assets::storage::Storage::in_dir("ember-editor", work.join("home"));
+    let (tree, _) = demo::start_tree(ember_scene::builtin_classes(), None, &games, store).unwrap();
+    let source = std::fs::read_to_string(engine().join("demos/tour.luau")).unwrap();
+    let script = DemoScript::new("tour.luau", &source).unwrap();
+    let opts = Options {
+        fast: true,
+        shell: ShellPolicy::Skip,
+        ..Options::default()
+    };
+    let mut d = demo::headless(tree, Player::new(script, "tour.luau", opts));
+    demo::run_headless(&mut d, demo::HEADLESS_FRAMES);
+    (d, work)
+}
+
 #[test]
-fn a_held_key_plays_the_game_and_a_line_break_presses_enter() {
-    // The sample game's flame walks right while the arrow is held; the
-    // console's `\n` runs each line as Enter would.
-    let d = play(
-        &game(),
-        r#"
-        demo.click({ tooltip = "Play the game from its main scene" })
-        demo.wait_for({ text = "Stop" })
-        demo.click({ tab = "Console" })
-        demo.click({ text = "Type Luau, Enter runs it" })
-        demo.type("x0 = tree.find(\"Player\").position.x\n")
-        demo.click({ within = "scene view" })
-        demo.key("right", 1)
-        demo.click({ text = "Type Luau, Enter runs it" })
-        demo.type("tree.find(\"Player\").position.x - x0 > 40\n")
-        demo.wait_for({ text = "true", within = "bottom dock", exact = true }, 2)
-        "#,
-    );
+fn the_tour_makes_firefly_night_from_the_start_screen() {
+    let started = std::time::Instant::now();
+    let (d, work) = tour();
     assert_eq!(
         *d.player.status(),
         Status::Finished,
         "{:?}",
         d.player.status()
+    );
+    let game = work.join("games/firefly-night");
+    let project = std::fs::read_to_string(game.join("game.eproject")).unwrap();
+    assert!(project.contains("name: \"Firefly Night\""), "{project}");
+    assert!(
+        project.contains("virtual_resolution: Some((640, 360))"),
+        "{project}"
+    );
+    // The input map: four actions, each on its arrow key.
+    let actions = std::fs::read_to_string(game.join("actions.ron")).unwrap();
+    for (name, key) in [
+        ("left", "Left"),
+        ("right", "Right"),
+        ("up", "Up"),
+        ("down", "Down"),
+    ] {
+        assert!(
+            actions.contains(&format!("(name: \"{name}\", keys: [{key}])")),
+            "{actions}"
+        );
+    }
+    // The script, typed in the script view and saved, indented by the
+    // editor itself.
+    let script = std::fs::read_to_string(game.join("scripts/firefly.luau")).unwrap();
+    assert!(
+        script.contains(
+            "export = { speed = 120 }\n\nfunction physics_process(self, dt)\n  \
+             local move = input.vector(\"left\", \"right\", \"up\", \"down\")\n  \
+             self.velocity = move * self.speed\n  self:move_and_slide()\nend"
+        ),
+        "{script}"
+    );
+    // The scene: every node in its place, and the speed kept from Play.
+    let scene = std::fs::read_to_string(game.join("scenes/main.escene")).unwrap();
+    let node = |name: &str| -> &str {
+        let at = scene
+            .find(&format!("name: \"{name}\""))
+            .unwrap_or_else(|| panic!("no {name} in\n{scene}"));
+        let rest = &scene[at..];
+        &rest[..rest[1..].find("name: ").map_or(rest.len(), |n| n + 1)]
+    };
+    let firefly = node("Firefly");
+    assert!(firefly.contains("class: \"KinematicBody2D\""), "{firefly}");
+    assert!(
+        firefly.contains("script: \"scripts/firefly.luau\""),
+        "{firefly}"
+    );
+    assert!(
+        firefly.contains("\"position\": Vec2(160.0, 180.0)"),
+        "{firefly}"
+    );
+    assert!(firefly.contains("\"speed\": Int(240)"), "{firefly}");
+    let glow = node("Glow");
+    assert!(glow.contains("parent: \"Firefly\""), "{glow}");
+    assert!(glow.contains("\"shape\": String(\"Circle\")"), "{glow}");
+    assert!(glow.contains("\"blend\": String(\"Add\")"), "{glow}");
+    assert!(
+        glow.contains("\"color\": Color(1.0, 0.8784314, 0.4, 1.0)"),
+        "{glow}"
+    );
+    let light = node("Light2D");
+    assert!(light.contains("parent: \"Firefly\""), "{light}");
+    assert!(light.contains("\"radius\": Float(110.0)"), "{light}");
+    assert!(node("Particles2D").contains("parent: \"Firefly\""));
+    let pond = node("Pond");
+    assert!(pond.contains("\"material\": String(\"water\")"), "{pond}");
+    assert!(pond.contains("\"amplitude\": Float(2.0)"), "{pond}");
+    assert!(pond.contains("\"size\": Vec2(640.0, 60.0)"), "{pond}");
+    let waves = node("Waves");
+    assert!(waves.contains("class: \"Tween\""), "{waves}");
+    assert!(waves.contains("parent: \"Pond\""), "{waves}");
+    assert!(
+        waves.contains("\"property\": String(\"material_params/amplitude\")"),
+        "{waves}"
+    );
+    assert!(
+        waves.contains("\"repeat\": String(\"PingPong\")"),
+        "{waves}"
+    );
+    assert!(waves.contains("process_mode: \"always\""), "{waves}");
+    assert!(node("Night").contains("class: \"Darkness2D\""));
+    let title = node("Title");
+    assert!(
+        title.contains("\"text\": String(\"Firefly Night\")"),
+        "{title}"
+    );
+    assert!(title.contains("z: 60.0"), "{title}");
+    // The meadow, dragged to the top of the Scene tree, draws first.
+    let meadow = node("Meadow");
+    assert!(meadow.contains("\"size\": Vec2(640.0, 360.0)"), "{meadow}");
+    assert!(scene.find("name: \"Meadow\"") < scene.find("name: \"Firefly\""));
+    // Editor Settings put back as they came: the theme, the accent and
+    // the docks.
+    let settings = std::fs::read_to_string(work.join("home/settings.json")).unwrap_or_default();
+    assert!(!settings.contains("ember-light"), "{settings}");
+    assert!(!settings.contains("4FB6A0"), "{settings}");
+    eprintln!(
+        "the tour played in {:.1} s",
+        started.elapsed().as_secs_f32()
     );
 }
 
