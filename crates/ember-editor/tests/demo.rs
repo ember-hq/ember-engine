@@ -388,6 +388,10 @@ fn a_caption_stays_until_it_is_read_while_the_next_steps_play() {
     // --speed 2 is twice as fast.
     let (two, _) = paced(source, "Two", 2.0);
     assert!((at(two) - 3.15).abs() < 0.1, "{}", at(two));
+    // A script hurrying through steps (demo.speed) does not hurry the
+    // captions: the wait goes by in 1 s, the caption still takes 6.3.
+    let (two, _) = paced(&format!("demo.speed(4)\n{source}"), "Two", 1.0);
+    assert!((at(two) - 6.3).abs() < 0.1, "{}", at(two));
     // A short caption is up 2.5 s at least.
     let (two, _) = paced("demo.say(\"Hi.\")\ndemo.say(\"Two\")\n", "Two", 1.0);
     assert!((at(two) - 2.5).abs() < 0.1, "{}", at(two));

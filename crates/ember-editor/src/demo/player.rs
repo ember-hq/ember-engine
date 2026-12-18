@@ -31,17 +31,19 @@ const END_CAPTION: f64 = 4.0;
 // skips every wait).
 /// A pointer move, shortest and longest, in seconds (eased).
 const GLIDE: (f64, f64) = (0.6, 0.9);
+/// Moves shorter than this many points glide quicker than [`GLIDE`].
+const SHORT_MOVE: f64 = 80.0;
 /// The rest on a target before the click.
 const REST: f64 = 0.25;
 /// After a click: a menu, a field or a tab shows.
-const AFTER_CLICK: f64 = 0.8;
+const AFTER_CLICK: f64 = 0.7;
 /// After a key, a drag: a value set, a node moved.
 const AFTER_CHANGE: f64 = 1.1;
 /// After a scroll.
-const AFTER_SCROLL: f64 = 0.5;
-/// A character typed: 10 a second, code 8.
-const TYPE_CHAR: f64 = 0.1;
-const TYPE_CODE: f64 = 0.125;
+const AFTER_SCROLL: f64 = 0.35;
+/// A character typed: 12 a second, code 10.
+const TYPE_CHAR: f64 = 0.085;
+const TYPE_CODE: f64 = 0.1;
 
 /// What a demo may do with its Shell steps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -198,6 +200,10 @@ pub struct Player {
     clock: f64,
     /// Real seconds.
     real: f64,
+    /// Seconds at the viewer's speed (`--speed`, `+` and `-`) but not
+    /// the script's own `demo.speed`: captions are read on it, so a
+    /// script hurrying through repeated steps does not hurry them.
+    read_clock: f64,
     script_speed: f64,
     live_speed: f64,
     timeout: f64,
@@ -253,6 +259,7 @@ impl Player {
             held: Vec::new(),
             clock: 0.0,
             real: 0.0,
+            read_clock: 0.0,
             script_speed: 1.0,
             live_speed: 1.0,
             timeout: 3.0,
@@ -284,6 +291,12 @@ impl Player {
         &self.status
     }
 
+    /// The script has begun: the editor is laid out and the window has
+    /// its size.
+    pub fn started(&self) -> bool {
+        self.started
+    }
+
     /// The commands the demo types in the Shell.
     pub fn shell_commands(&self) -> &[String] {
         self.script.shell_commands()
@@ -312,7 +325,7 @@ impl Player {
         if self.opts.fast || self.caption.is_none() {
             return 0.0;
         }
-        (self.caption_read - (self.clock - self.caption_since)).max(0.0)
+        (self.caption_read - (self.read_clock - self.caption_since)).max(0.0)
     }
 
     fn show_hint(&mut self) {
@@ -385,6 +398,11 @@ impl Player {
             real_dt * self.speed()
         };
         self.clock += demo_dt;
+        self.read_clock += if self.opts.fast {
+            demo_dt
+        } else {
+            real_dt * self.opts.speed * self.live_speed
+        };
         // The editor's first frames lay it out and open the scene.
         if !self.started
             && (self.real < if self.opts.fast { 0.1 } else { 0.8 } || seen.runs.is_empty())
@@ -449,7 +467,7 @@ impl Player {
             Ok(Step::Done) => {
                 // The last caption is read to the end before the demo
                 // says it is over.
-                let left = self.reading_left();
+                let left = self.reading_left() * self.script_speed;
                 if left > 0.0 {
                     self.ending = true;
                     self.ops.push_back(Op::Pause {
@@ -882,7 +900,7 @@ impl Player {
                 let waited = self.running.waited;
                 let out = match found {
                     Ok(hit) => {
-                        self.aim(&hit);
+                        self.aim(hit.point);
                         self.hit = Some(hit);
                         Done::Next
                     }
@@ -980,10 +998,13 @@ impl Player {
                 // A new caption comes up on the side the pointer leaves
                 // free at once, rather than showing and then moving.
                 if text.is_some() {
+                    if self.pointer_shown {
+                        self.aim(self.pointer);
+                    }
                     self.caption_top = self.want_top;
                 }
                 self.caption = text.clone().map(|t| (t, *tone));
-                self.caption_since = self.clock;
+                self.caption_since = self.read_clock;
                 self.caption_read = text.as_deref().map_or(0.0, reading_time);
                 Done::Next
             }
@@ -1041,8 +1062,9 @@ impl Player {
         }
     }
 
-    /// Keep the caption out of the way of where the pointer works.
-    fn aim(&mut self, hit: &Hit) {
+    /// Keep the caption out of the way of where the pointer works
+    /// (`point`: where it goes, or where it is).
+    fn aim(&mut self, point: Vec2) {
         let vp = ember_core::math::Rect::new(
             self.viewport.x,
             self.viewport.y,
@@ -1052,20 +1074,25 @@ impl Player {
         let bottom = Overlay::caption_band(vp, false);
         let top = Overlay::caption_band(vp, true);
         let near = |band: ember_core::math::Rect| {
+            // Where the pointer goes, with room for the pointer itself
+            // and a small target around it.
             let grown = ember_core::math::Rect::new(
-                band.x - 40.0,
-                band.y - 60.0,
-                band.w + 80.0,
-                band.h + 120.0,
+                band.x - 24.0,
+                band.y - 24.0,
+                band.w + 48.0,
+                band.h + 48.0,
             );
-            grown.contains(hit.point) || grown.intersect(&hit.rect).is_some()
+            grown.contains(point)
         };
-        // Out of the pointer's way; back to the bottom once it works
-        // near the top, or high on the screen.
-        if near(bottom) {
-            self.want_top = true;
-        } else if near(top) || hit.point.y < vp.y + vp.h * 0.4 {
-            self.want_top = false;
+        // Out of the pointer's way: it moves only when the pointer
+        // works where it is, and never back and forth on its own.
+        let (here, there) = if self.want_top {
+            (top, bottom)
+        } else {
+            (bottom, top)
+        };
+        if near(here) && !near(there) {
+            self.want_top = !self.want_top;
         }
     }
 
@@ -1083,10 +1110,14 @@ impl Player {
             Some((from, _, _)) => from,
             None => {
                 let d = (dest - self.pointer).length();
+                let d = f64::from(d);
                 let secs = if d < 1.0 {
                     0.0
+                } else if d < SHORT_MOVE {
+                    // A nudge (the next notch, the field beside) is quick.
+                    GLIDE.0 * (0.4 + 0.6 * d / SHORT_MOVE)
                 } else {
-                    (GLIDE.0 + f64::from(d) / 2000.0).clamp(GLIDE.0, GLIDE.1)
+                    (GLIDE.0 + d / 2000.0).clamp(GLIDE.0, GLIDE.1)
                 };
                 self.running.glide = Some((self.pointer, dest, secs));
                 self.pointer
@@ -1121,6 +1152,11 @@ impl Player {
     fn tick_overlay(&mut self, dt: f64) {
         let rate = (dt * 7.0) as f32;
         let target = if self.caption.is_some() { 1.0 } else { 0.0 };
+        // A caption only just up moves at once: it looks as if it came
+        // up there; one being read fades out and comes back there.
+        if self.caption_top != self.want_top && self.read_clock - self.caption_since < 0.3 {
+            self.caption_top = self.want_top;
+        }
         if self.caption_top != self.want_top && !self.status.over() {
             self.caption_alpha = (self.caption_alpha - rate * 1.5).max(0.0);
             if self.caption_alpha <= 0.02 {
