@@ -786,6 +786,7 @@ impl super::EditorApp {
         self.doc.end_stroke();
         let classes = self.doc.shared_classes();
         let scene = self.doc.path().and_then(|p| crate::scene_rel_path(&dir, p));
+        let from = self.doc.path().map(std::path::Path::to_path_buf);
         let doc = std::mem::replace(&mut self.doc, crate::console::stand_in(classes.clone()));
         let run = crate::console::run_on_document(&dir, classes, doc, scene, line);
         self.doc = run.doc;
@@ -795,7 +796,7 @@ impl super::EditorApp {
             self.placing = None;
             self.hover = None;
             self.last_cell = None;
-            self.layout = self.layout.with_view(None);
+            self.swap_scene_view(from);
             self.status = format!(
                 "Opened {}",
                 self.doc

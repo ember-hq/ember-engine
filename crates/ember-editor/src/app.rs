@@ -57,6 +57,8 @@ pub mod start;
 pub mod style;
 pub mod tile_view;
 pub mod toolbar;
+pub mod zoom;
+pub mod zoom_bar;
 
 pub use atlas::{AtlasView, CellPicked};
 pub use console_view::{CONSOLE_H, ConsoleInput, ConsolePanel, console_rect};
@@ -70,7 +72,9 @@ pub use menu::{Menu, MenuBar, MenuState};
 pub use outline::{DockTab, Outline};
 pub use output::{OUTPUT_H, OutputPanel, output_rect};
 pub use palette::{PALETTE_H, Palette, Tool, palette_rect};
-pub use preview::{node_box, node_rect, pick, preview_camera, preview_zoom, scene_bounds};
+pub use preview::{
+    game_camera, node_box, node_rect, pick, preview_camera, preview_zoom, scene_bounds,
+};
 pub use profiler_view::{PROFILER_H, ProfilerPanel, profiler_rect};
 pub use project_tab::{FileOp, ProjectTab, Prompt};
 pub use script_view::ScriptPanel;
@@ -79,6 +83,8 @@ pub use shell_view::{OpenShell, SHELL_H, ShellPanel, ShellTabs, TerminalView, sh
 pub use sprite_view::{FramePreview, SpriteField, SpritePanel, SpriteShow};
 pub use tile_view::{AutotileGrid, SlotPicked, TileField, TilePanel, TileShow};
 pub use toolbar::{ChromeText, Toolbar};
+pub use zoom::{SceneView, ViewCommand};
+pub use zoom_bar::ZoomBar;
 
 use crate::files::{FileKind, ProjectFiles};
 use crate::play::OutputLine;
@@ -276,9 +282,8 @@ pub enum EditorCommand {
     Duplicate,
     Mode(gizmo::Mode),
     ToggleGrid,
-    /// Tools › Frame Whole Scene: the edit view shows every node, or
-    /// the game's screen again.
-    ToggleFrame,
+    /// The View menu and the zoom control: zoom, fit, frame (D7.4).
+    View(zoom::ViewCommand),
     /// The inspector's E4 requests on the selection: reset an instance
     /// override; open the picker; set a file property; attach (`Some`)
     /// or detach a script; make a new script and attach it; open the
@@ -349,6 +354,8 @@ pub struct Panels {
     pub profiler: NodeId,
     pub sprites: NodeId,
     pub tiles: NodeId,
+    /// The zoom control over the edit view (D7.4).
+    pub zoom: NodeId,
 }
 
 /// A tile set open in the Tiles tab (F2).
@@ -611,6 +618,8 @@ pub struct EditorApp {
     live: live_view::LiveView,
     /// The editor bridge (D6, ADR-103): off unless the user turns it on.
     pub bridge: crate::bridge::BridgeSlot,
+    /// A drag that pans the edit view, and each scene's view (D7.4).
+    pub view_state: zoom::ViewState,
     script_infos: std::collections::HashMap<
         String,
         (
@@ -681,6 +690,7 @@ impl EditorApp {
             playing_scene: None,
             live: live_view::LiveView::default(),
             bridge: crate::bridge::BridgeSlot::default(),
+            view_state: zoom::ViewState::default(),
             script_infos: std::collections::HashMap::new(),
             name: "Editor".into(),
             doc,
@@ -2925,24 +2935,6 @@ impl EditorApp {
         );
     }
 
-    /// F: frame the whole scene in the edit view, or go back to the
-    /// game's screen. A level larger than the screen is edited this way.
-    pub fn toggle_frame(&mut self) {
-        let view = match self.layout.view {
-            Some(_) => None,
-            None => scene_bounds(&self.doc, self.viewport),
-        };
-        self.layout = self.layout.with_view(view);
-        let zoom = (preview_zoom(self.viewport, &self.layout) * 100.0).round();
-        self.status = match self.layout.view {
-            Some(r) => format!(
-                "Whole scene framed: {} × {} at {zoom}% (F: the screen again)",
-                r.w, r.h
-            ),
-            None => "The game's screen framed (F: the whole scene)".into(),
-        };
-    }
-
     /// Move the selection by `by` scene pixels: one undo step.
     pub fn nudge(&mut self, by: Vec2) {
         let edits: Vec<_> = self
@@ -3160,9 +3152,10 @@ impl EditorApp {
                 return;
             }
         };
+        let from = self.doc.path().map(Path::to_path_buf);
         self.doc = doc;
         self.ready_doc(ctx.render());
-        self.layout = self.layout.with_view(None);
+        self.swap_scene_view(from);
         self.selected = None;
         self.placing = None;
         self.pending_open = None;
@@ -3385,7 +3378,13 @@ impl EditorApp {
                 | EditorCommand::Connect { .. }
                 | EditorCommand::Disconnect(_) => self.node_extra(command, ctx),
                 EditorCommand::ToggleGrid => self.toggle_grid(),
-                EditorCommand::ToggleFrame => self.toggle_frame(),
+                EditorCommand::View(command) => {
+                    self.view_command(command);
+                    // The control's buttons keep no focus: Space pans.
+                    if let Some(root) = node_mut::<UiRoot>(ctx.tree(), panels.ui_root) {
+                        root.request_focus(None);
+                    }
+                }
                 EditorCommand::Rename(name) => self.rename_selected(&name),
                 EditorCommand::Shift(shift) => self.shift_selected(shift),
                 EditorCommand::ToggleClasses => {
@@ -3674,10 +3673,22 @@ impl EditorApp {
             },
             None => count,
         };
-        let zoom = (preview_zoom(self.viewport, &self.layout) * 100.0).round();
-        let view_info = match self.viewport {
-            Some(v) => format!("{} × {} · {zoom}%", v.x, v.y),
-            None => format!("{zoom}%"),
+        // The edit view's zoom shows in its control and the status bar;
+        // the game's, over the Game tab.
+        let view_info = match (self.viewport, self.play.is_some()) {
+            (Some(v), true) => format!(
+                "{} × {} · {}",
+                v.x,
+                v.y,
+                zoom::percent(preview::game_zoom(self.viewport, &self.layout))
+            ),
+            (Some(v), false) => format!("{} × {}", v.x, v.y),
+            (None, _) => String::new(),
+        };
+        let summary = if self.play.is_some() {
+            summary
+        } else {
+            format!("{summary} · {}", zoom::percent(self.scene_zoom()))
         };
         ChromeText {
             status: self.status.clone(),
@@ -3707,6 +3718,7 @@ impl EditorApp {
             tool: self.tool,
             mode: self.mode,
             grid: self.show_grid,
+            fitted: self.layout.view.fit,
         }
     }
 
@@ -3761,6 +3773,19 @@ impl EditorApp {
         }
         if let Some(m) = node_mut::<MenuBar>(tree, p.menu).cloned() {
             m.sync(tree, state, &file);
+        }
+        let scene_front = self.play.is_none()
+            && self.settings.is_none()
+            && !text.script_view
+            && !text.sprite_view
+            && !text.tile_view;
+        let (area, zoom, fitted) = (
+            self.scene_open_area(),
+            self.scene_zoom(),
+            self.layout.view.fit,
+        );
+        if let Some(z) = node_mut::<ZoomBar>(tree, p.zoom).cloned() {
+            z.sync(tree, scene_front, area, zoom, fitted);
         }
         let rebuild = std::mem::take(&mut self.outline_stale);
         let files = std::mem::take(&mut self.files_stale);
@@ -3902,7 +3927,10 @@ impl EditorApp {
             .cloned()
             .is_some_and(|t| t.popup_open(tree));
         let menu = node_mut::<MenuBar>(tree, panels.menu).is_some_and(|m| m.is_open());
-        strip || dialog || menu
+        let zoom = node_mut::<ZoomBar>(tree, panels.zoom)
+            .cloned()
+            .is_some_and(|z| z.covers(tree, pos));
+        strip || dialog || menu || zoom
     }
 
     /// The map the tile palette shows for: the selected one, unless the
@@ -4838,9 +4866,6 @@ impl Node for EditorApp {
             if pressed(Key::G) {
                 self.toggle_grid();
             }
-            if pressed(Key::F) {
-                self.toggle_frame();
-            }
             let step = if shift { self.grid } else { 1.0 };
             for (key, dir) in [
                 (Key::Left, Vec2::NEG_X),
@@ -4889,9 +4914,16 @@ impl Node for EditorApp {
         if delete && !typing {
             self.delete_selected();
         }
+        let keys = zoom::ViewKeys {
+            command: ctrl,
+            shift,
+            typing,
+        };
         if scripting || modal || spriting || tiling {
             // The script or sprite view covers the preview; a dialog
             // takes it.
+        } else if self.scene_view_input(&input, keys, tree, panels) {
+            // The pointer pans the edit view (Space or the middle button).
         } else if self.drag(&input, tree, panels) {
             // A row dragged from the Project tab owns the pointer.
         } else if self.placing.is_some() {
@@ -5228,6 +5260,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
     let console = ConsolePanel::build(tree, ui_root, &layout);
     let profiler = ProfilerPanel::build(tree, ui_root, &layout);
     let live = LiveInspector::build(tree, ui_root, &layout);
+    let zoom = ZoomBar::build(tree, ui_root);
     // Popups go last so they draw (and take the pointer) over the panels.
     menu.build_dropdowns(tree, ui_root, &layout);
     let settings = SettingsPanel::build(tree, ui_root, &layout);
@@ -5247,6 +5280,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
         profiler: add(tree, root, profiler),
         sprites: add(tree, root, sprites),
         tiles: add(tree, root, tiles),
+        zoom: add(tree, root, zoom),
     };
     let live = add(tree, root, live);
     if let Some(app) = node_mut::<EditorApp>(tree, root) {
@@ -5260,7 +5294,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
 /// window into canvas units through the preview camera (as a virtual
 /// resolution maps them in a game, ADR-041).
 pub fn canvas_input(input: &Input, viewport: Option<Vec2>, layout: &EditorLayout) -> Input {
-    let camera = preview_camera(viewport, layout);
+    let camera = game_camera(viewport, layout);
     let mut input = input.clone();
     input.mouse_pos = camera.screen_to_world(input.mouse_pos);
     for touch in &mut input.touch_points {

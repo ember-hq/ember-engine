@@ -17,6 +17,7 @@
 //! The docks keep their widths while the preview has at least
 //! [`MIN_PREVIEW_W`]; in a narrower window both shrink by the same ratio.
 
+use super::zoom::SceneView;
 use super::{INSPECTOR_W, OUTLINE_W, PALETTE_H, WINDOW_H, WINDOW_W};
 use ember_core::math::Rect;
 use glam::Vec2;
@@ -40,9 +41,9 @@ pub struct EditorLayout {
     pub window: Vec2,
     /// The tile palette shows under the preview.
     pub palette: bool,
-    /// The scene rect the edit view frames (Tools › Frame Whole Scene):
-    /// `None` shows the game's screen, as the game starts.
-    pub view: Option<Rect>,
+    /// How the edit view frames the scene (v0.4 D7.4): fitted to the
+    /// game's screen, or a zoom and pan.
+    pub view: SceneView,
 }
 
 impl Default for EditorLayout {
@@ -57,14 +58,13 @@ impl EditorLayout {
         Self {
             window: window.max(Vec2::ZERO),
             palette: false,
-            view: None,
+            view: SceneView::fitted(),
         }
     }
 
-    /// The same layout framing `view` in the edit view (`None`: the
-    /// game's screen).
-    pub fn with_view(mut self, view: Option<Rect>) -> Self {
-        self.view = view.filter(|r| r.w > 0.0 && r.h > 0.0);
+    /// The same layout with the edit view framed by `view`.
+    pub fn with_view(mut self, view: SceneView) -> Self {
+        self.view = view;
         self
     }
 

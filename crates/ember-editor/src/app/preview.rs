@@ -13,46 +13,57 @@ use ember_scene::{
 use ember_servers::{BoundsRecorder, Camera2d, Picture, RenderingServer};
 use glam::{Affine2, Vec2};
 
-/// Scene origin inside the preview.
+/// The Game tab's margin around the game's canvas.
 const PREVIEW_MARGIN: f32 = 20.0;
 /// The square a node with a `position` but no `size` covers.
 const MARKER: f32 = 12.0;
 
-/// The camera that fits a scene into the preview (ADR-040). With a
-/// framed rect (Tools › Frame Whole Scene), that rect is fitted and
-/// centred. With the game's `viewport`, the whole resolution is scaled
-/// down to fit (never up) and centred; without, the scene's origin sits
-/// near the top-left at zoom 1.
+/// The edit view's camera (ADR-040): the layout's [`SceneView`](super::zoom::SceneView)
+/// in the preview, fitted to the game's `viewport` or zoomed and panned
+/// (v0.4 D7.4). Every screen ↔ scene conversion of the edit view goes
+/// through it: picking, the gizmo, the brush, placing.
 pub fn preview_camera(viewport: Option<Vec2>, layout: &EditorLayout) -> Camera2d {
+    layout.view.camera(viewport, layout.preview())
+}
+
+/// The edit view's scale: window points per scene pixel.
+pub fn preview_zoom(viewport: Option<Vec2>, layout: &EditorLayout) -> f32 {
+    layout.view.zoom(viewport, layout.preview())
+}
+
+/// The Game tab's camera: the running game's resolution scaled down to
+/// fit the preview (never up) and centred; without one, the canvas's
+/// origin near the top-left at 1. The edit view's zoom does not apply.
+pub fn game_camera(viewport: Option<Vec2>, layout: &EditorLayout) -> Camera2d {
     let area = layout.preview();
     let corner = Vec2::new(area.x, area.y);
-    if let Some(frame) = layout.view {
-        let zoom = preview_zoom(viewport, layout);
-        let centre = Vec2::new(area.x + area.w / 2.0, area.y + area.h / 2.0);
-        let middle = Vec2::new(frame.x + frame.w / 2.0, frame.y + frame.h / 2.0);
-        return Camera2d::placing_origin_at(centre - middle * zoom, zoom);
-    }
     let Some(size) = viewport.filter(|s| s.x > 0.0 && s.y > 0.0) else {
         return Camera2d::placing_origin_at(corner + Vec2::splat(PREVIEW_MARGIN), 1.0);
     };
-    let zoom = preview_zoom(Some(size), layout);
+    let zoom = game_zoom(Some(size), layout);
     let origin = corner + (Vec2::new(area.w, area.h) - size * zoom) / 2.0;
     Camera2d::placing_origin_at(origin, zoom)
 }
 
-/// The preview's scale: a framed rect fitted into the preview (never
-/// above 4), the game's resolution fitted (never enlarged), or 1
-/// without either.
-pub fn preview_zoom(viewport: Option<Vec2>, layout: &EditorLayout) -> f32 {
+/// The Game tab's scale (see [`game_camera`]).
+pub fn game_zoom(viewport: Option<Vec2>, layout: &EditorLayout) -> f32 {
     let area = layout.preview();
     let room = Vec2::new(area.w, area.h) - Vec2::splat(2.0 * PREVIEW_MARGIN);
-    if let Some(frame) = layout.view {
-        return (room.x / frame.w).min(room.y / frame.h).clamp(0.0, 4.0);
-    }
     let Some(size) = viewport.filter(|s| s.x > 0.0 && s.y > 0.0) else {
         return 1.0;
     };
     (room.x / size.x).min(room.y / size.y).clamp(0.0, 1.0)
+}
+
+/// One window point in the space `to_scene` maps to scene space, seen
+/// through `camera`: a line this wide looks the same at any zoom.
+pub fn screen_unit(camera: Camera2d, to_scene: Affine2) -> f32 {
+    let scale = camera.zoom * to_scene.matrix2.determinant().abs().sqrt();
+    if scale.is_finite() && scale > 0.0 {
+        1.0 / scale
+    } else {
+        1.0
+    }
 }
 
 /// What the whole scene covers, in scene space: every node's box (see
@@ -181,12 +192,7 @@ pub fn outline_box(
     width: f32,
     colour: Color,
 ) {
-    let scale = camera.zoom * to_scene.matrix2.determinant().abs().sqrt();
-    let unit = if scale.is_finite() && scale > 0.0 {
-        1.0 / scale
-    } else {
-        1.0
-    };
+    let unit = screen_unit(camera, to_scene);
     let (gap, width) = (gap * unit, width * unit);
     let out = gap + width;
     let r = ctx.render();
@@ -252,12 +258,7 @@ fn draw_placeholders(ctx: &mut DrawContext, doc: &Document) {
             let to_scene = tree.global_transform(row.id);
             let r = ctx.render();
             // One window point wide at any zoom, as `outline_box`.
-            let scale = r.camera().zoom * to_scene.matrix2.determinant().abs().sqrt();
-            let width = if scale.is_finite() && scale > 0.0 {
-                1.0 / scale
-            } else {
-                1.0
-            };
+            let width = screen_unit(r.camera(), to_scene);
             r.push_transform(to_scene);
             for (i, &a) in points.iter().enumerate() {
                 let b = points[(i + 1) % points.len()];
@@ -289,12 +290,14 @@ fn draw_placeholders(ctx: &mut DrawContext, doc: &Document) {
             .get_as::<CollisionShape2D>(row.id)
             .is_some_and(|s| s.shape == CollisionShapeKind::Circle);
         let r = ctx.render();
+        // The same width on screen at any zoom.
+        let width = screen_unit(r.camera(), to_scene);
         r.push_transform(to_scene);
         if circle {
             let c = Vec2::new(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
-            r.draw_circle_outline(c, rect.w / 2.0, 1.0, colour);
+            r.draw_circle_outline(c, rect.w / 2.0, width, colour);
         } else {
-            r.draw_rect_outline(rect, 1.0, colour);
+            r.draw_rect_outline(rect, width, colour);
         }
         r.pop_transform();
     }
@@ -324,7 +327,7 @@ pub fn draw_play(
     r.draw_rect(area, super::style::VIEWPORT_BG);
     r.push_clip_rect(area);
     let camera = r.camera();
-    let preview = preview_camera(viewport, layout);
+    let preview = game_camera(viewport, layout);
     r.set_camera(preview);
     if let Some(size) = viewport {
         r.draw_rect(Rect::new(0.0, 0.0, size.x, size.y), Color::BLACK);
@@ -436,7 +439,7 @@ pub fn live_camera(
     viewport: Option<Vec2>,
     layout: &EditorLayout,
 ) -> Camera2d {
-    let preview = preview_camera(viewport, layout);
+    let preview = game_camera(viewport, layout);
     if in_screen_space(tree, id) {
         return preview;
     }
@@ -550,9 +553,12 @@ pub fn draw_cell_outline(
     let r = ctx.render();
     r.push_clip_rect(layout.preview());
     let camera = r.camera();
-    r.set_camera(preview_camera(viewport, layout));
+    let view = preview_camera(viewport, layout);
+    r.set_camera(view);
     r.push_transform(transform);
-    r.draw_rect_outline(rect, 2.0, Color::new(0.4, 0.9, 1.0, 1.0));
+    // Two window points wide at any zoom.
+    let width = 2.0 * screen_unit(view, transform);
+    r.draw_rect_outline(rect, width, Color::new(0.4, 0.9, 1.0, 1.0));
     r.pop_transform();
     r.set_camera(camera);
     r.pop_clip_rect();

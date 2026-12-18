@@ -160,7 +160,7 @@ fn live(e: &Editor, path: &str) -> NodeId {
 /// Where the game point `game` is in the window, through the preview.
 fn on_screen(e: &Editor, game: Vec2) -> Vec2 {
     let a = app(e);
-    preview::preview_camera(a.viewport, &a.layout).world_to_screen(game)
+    preview::game_camera(a.viewport, &a.layout).world_to_screen(game)
 }
 
 fn clicks(e: &Editor) -> i64 {
