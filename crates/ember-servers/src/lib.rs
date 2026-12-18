@@ -43,6 +43,6 @@ pub use shader::{
 };
 pub use transform::TransformStack;
 pub use types::{
-    AudioClipId, AudioFeature, Circle, CursorShape, FontId, RenderFeature, SoundId, TextMetrics,
-    TextureFilter, TextureId,
+    AudioClipId, AudioFeature, Circle, FontId, RenderFeature, SoundId, TextMetrics, TextureFilter,
+    TextureId,
 };

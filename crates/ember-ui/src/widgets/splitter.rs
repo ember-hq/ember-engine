@@ -17,10 +17,10 @@
 
 use crate::{Control, ControlBase, UiDrawContext};
 use ember_core::Color;
+use ember_core::CursorIcon;
 use ember_core::math::Rect;
 use ember_input::MouseButton;
 use ember_scene::NodeId;
-use ember_servers::CursorShape;
 use glam::Vec2;
 
 /// The grab area's thickness across the edge, in pixels.
@@ -226,11 +226,11 @@ impl Control for Splitter {
         self.change(self.default_size);
     }
 
-    fn cursor(&self) -> CursorShape {
+    fn cursor(&self) -> CursorIcon {
         if self.edge.is_vertical() {
-            CursorShape::ResizeHorizontal
+            CursorIcon::ResizeEw
         } else {
-            CursorShape::ResizeVertical
+            CursorIcon::ResizeNs
         }
     }
 

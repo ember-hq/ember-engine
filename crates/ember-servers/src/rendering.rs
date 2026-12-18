@@ -19,9 +19,8 @@
 //!   as they fall.
 
 use crate::{
-    BlendMode, Camera2d, Circle, CursorShape, FontId, Light, Material, Outlines, Picture,
-    RenderFeature, ServerError, ShaderCode, ShaderId, SpriteFx, TextMetrics, TextureFilter,
-    TextureId,
+    BlendMode, Camera2d, Circle, FontId, Light, Material, Outlines, Picture, RenderFeature,
+    ServerError, ShaderCode, ShaderId, SpriteFx, TextMetrics, TextureFilter, TextureId,
 };
 use ember_core::math::Rect;
 use ember_core::{Color, Image};
@@ -409,15 +408,6 @@ pub trait RenderingServer {
     fn read_back(&mut self, _area: Rect) -> Option<Image> {
         None
     }
-
-    // --- The window ---
-
-    /// Show the mouse pointer as `cursor` over the window until the next
-    /// call. A `UiRoot` calls it only when a control under the pointer
-    /// asks for another look, and once more to put `Default` back, so a
-    /// game whose controls ask for none never calls it. Ignored by a
-    /// server without a pointer (the default).
-    fn set_cursor(&mut self, _cursor: CursorShape) {}
 }
 
 /// The default rounded rect: hard-edged triangles, with as many pieces

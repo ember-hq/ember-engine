@@ -611,3 +611,45 @@ fn play_and_stop_are_stamped_lines_of_the_output() {
         assert!(s.len() == 8 && b[2] == b':' && b[5] == b':', "{s}");
     }
 }
+
+#[test]
+fn a_splitter_shows_the_resize_arrows_over_the_scene_views_pointer() {
+    use ember_core::{CursorIcon, PlatformRequest as R};
+    let mut e = editor();
+    let _ = e.take_requests();
+    let hover = |at: Vec2| Input {
+        mouse_pos: at,
+        ..Input::default()
+    };
+    let left = centre(rect_of::<Splitter>(&e, dock_nodes(&e).left_split));
+    step(&mut e, hover(left));
+    idle_at(&mut e, left);
+    assert_eq!(app(&e).cursor, CursorIcon::ResizeEw);
+    let asked: Vec<_> = e
+        .take_requests()
+        .into_iter()
+        .filter(|r| matches!(r, R::Cursor(_)))
+        .collect();
+    assert_eq!(asked, [R::Cursor(CursorIcon::ResizeEw)], "asked once");
+    keys(&mut e, &[CMD], Key::J);
+    let bottom = centre(rect_of::<Splitter>(&e, dock_nodes(&e).bottom_split));
+    step(&mut e, hover(bottom));
+    idle_at(&mut e, bottom);
+    assert_eq!(app(&e).cursor, CursorIcon::ResizeNs);
+    // Away from it, in the docks: the arrow.
+    let away = centre(layout(&e).inspector());
+    step(&mut e, hover(away));
+    idle_at(&mut e, away);
+    assert_eq!(app(&e).cursor, CursorIcon::Default);
+}
+
+/// A frame with the pointer resting at `at`.
+fn idle_at(e: &mut Editor, at: Vec2) {
+    step(
+        e,
+        Input {
+            mouse_pos: at,
+            ..Input::default()
+        },
+    );
+}

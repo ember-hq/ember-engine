@@ -4,8 +4,8 @@
 
 mod common;
 use common::*;
+use ember_core::{CursorIcon, PlatformRequest};
 use ember_input::Input;
-use ember_servers::CursorShape;
 use ember_ui::prelude::*;
 use glam::Vec2;
 use std::sync::{Arc, Mutex};
@@ -151,32 +151,65 @@ fn presses_far_apart_in_time_or_place_are_not_a_double_click() {
     assert_eq!(ui.get::<Splitter>(id).size(), 200.0, "60 px away");
 }
 
+/// The pointer shapes the UI asked the window for since the last call.
+fn cursors(ui: &mut Ui) -> Vec<CursorIcon> {
+    ui.tree
+        .take_platform_requests()
+        .into_iter()
+        .filter_map(|r| match r {
+            PlatformRequest::Cursor(c) => Some(c),
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
 fn the_pointer_shows_the_resize_arrows_on_it_and_while_dragging() {
     let (mut ui, _, _) = setup(SplitterEdge::Right);
-    assert_eq!(ui.render.cursor_sets, 0, "nothing asked yet");
-    ui.frame(Input {
-        mouse_pos: Vec2::new(200.0, 100.0),
+    assert_eq!(cursors(&mut ui), [], "nothing asked yet");
+    let hover = |x: f32| Input {
+        mouse_pos: Vec2::new(x, 100.0),
         ..Input::default()
-    });
-    assert_eq!(ui.render.cursor, CursorShape::ResizeHorizontal);
+    };
+    ui.frame(hover(200.0));
+    assert_eq!(cursors(&mut ui), [CursorIcon::ResizeEw]);
     ui.frame(press(Vec2::new(200.0, 100.0)));
     ui.frame(held(Vec2::new(320.0, 100.0)));
-    assert_eq!(ui.render.cursor, CursorShape::ResizeHorizontal, "dragging");
+    assert_eq!(cursors(&mut ui), [], "still the arrows while dragging");
+    let root = ui.root;
+    let ui_root = ui.tree.get_as::<UiRoot>(root).unwrap();
+    assert_eq!(ui_root.cursor(), CursorIcon::ResizeEw);
     ui.frame(release(Vec2::new(320.0, 100.0)));
-    ui.frame(Input {
-        mouse_pos: Vec2::new(320.0, 100.0),
-        ..Input::default()
-    });
-    assert_eq!(ui.render.cursor, CursorShape::Default);
-    assert_eq!(ui.render.cursor_sets, 2, "set only when it changes");
+    ui.frame(hover(320.0));
+    assert_eq!(
+        cursors(&mut ui),
+        [CursorIcon::Default],
+        "asked only when it changes"
+    );
 
     let (mut ui, _, _) = setup(SplitterEdge::Top);
     ui.frame(Input {
         mouse_pos: Vec2::new(300.0, 300.0),
         ..Input::default()
     });
-    assert_eq!(ui.render.cursor, CursorShape::ResizeVertical);
+    assert_eq!(cursors(&mut ui), [CursorIcon::ResizeNs]);
+}
+
+#[test]
+fn an_app_that_picks_the_pointer_reads_it_from_the_ui_root() {
+    let (mut ui, _, _) = setup(SplitterEdge::Right);
+    let root = ui.root;
+    ui.tree
+        .get_as_mut::<UiRoot>(root)
+        .unwrap()
+        .set_drives_cursor(false);
+    ui.frame(Input {
+        mouse_pos: Vec2::new(200.0, 100.0),
+        ..Input::default()
+    });
+    assert_eq!(cursors(&mut ui), [], "left to the app");
+    let ui_root = ui.tree.get_as::<UiRoot>(root).unwrap();
+    assert_eq!(ui_root.cursor(), CursorIcon::ResizeEw);
 }
 
 #[test]
@@ -187,7 +220,7 @@ fn a_ui_without_splitters_never_sets_the_pointer() {
     ui.mouse(Vec2::new(20.0, 20.0), true, false);
     ui.mouse(Vec2::new(20.0, 20.0), false, true);
     assert_eq!(ui.clicks(), vec![b]);
-    assert_eq!(ui.render.cursor_sets, 0);
+    assert_eq!(cursors(&mut ui), []);
 }
 
 #[test]

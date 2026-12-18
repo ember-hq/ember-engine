@@ -122,30 +122,6 @@ impl ember_core::VariantValue for TextureFilter {
     }
 }
 
-/// The mouse pointer's look over the window
-/// ([`RenderingServer::set_cursor`](crate::RenderingServer::set_cursor)).
-/// A UI control asks for one while the pointer is on it (a splitter
-/// shows the resize arrows); everything else keeps `Default`.
-#[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum CursorShape {
-    /// The system's arrow.
-    #[default]
-    Default,
-    /// A hand: something to click.
-    Pointer,
-    /// The text beam.
-    Text,
-    /// Four arrows: something to drag anywhere.
-    Move,
-    /// Left and right arrows: drag sideways (a vertical splitter).
-    ResizeHorizontal,
-    /// Up and down arrows: drag up or down (a horizontal splitter).
-    ResizeVertical,
-    /// Not allowed here.
-    NotAllowed,
-}
-
 /// Audio capability flags, probed with `AudioServer::supports`.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -7,9 +7,9 @@
 //! as the viewport instead.
 
 use crate::{
-    BlendMode, Camera2d, Circle, CursorShape, FontId, Light, Material, Outlines, Picture,
-    RenderFeature, RenderingServer, ServerError, ShaderCode, ShaderId, SpriteFx, TextMetrics,
-    TextureFilter, TextureId,
+    BlendMode, Camera2d, Circle, FontId, Light, Material, Outlines, Picture, RenderFeature,
+    RenderingServer, ServerError, ShaderCode, ShaderId, SpriteFx, TextMetrics, TextureFilter,
+    TextureId,
 };
 use ember_core::math::Rect;
 use ember_core::{Color, Image};
@@ -45,9 +45,6 @@ impl RenderingServer for Canvas<'_> {
     }
     fn read_back(&mut self, area: Rect) -> Option<Image> {
         self.inner.read_back(area)
-    }
-    fn set_cursor(&mut self, cursor: CursorShape) {
-        self.inner.set_cursor(cursor);
     }
     fn viewport(&self) -> Rect {
         self.canvas

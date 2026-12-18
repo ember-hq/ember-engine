@@ -252,10 +252,6 @@ pub struct MockRenderer {
     /// What `pixel_density` reports: 1 (`new`), or 2 to stand for a
     /// Retina window. Zero or less reads as 1.
     pub pixel_density: f32,
-    /// The pointer's look, as `set_cursor` last asked.
-    pub cursor: CursorShape,
-    /// How many times `set_cursor` was called.
-    pub cursor_sets: usize,
 }
 
 impl MockRenderer {
@@ -902,11 +898,6 @@ impl RenderingServer for MockRenderer {
         } else {
             1.0
         }
-    }
-
-    fn set_cursor(&mut self, cursor: CursorShape) {
-        self.cursor = cursor;
-        self.cursor_sets += 1;
     }
 
     /// An opaque black picture of `area`'s size: there are no pixels.

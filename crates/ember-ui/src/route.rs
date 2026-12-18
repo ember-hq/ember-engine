@@ -1,10 +1,10 @@
 //! Input routing for one `UiRoot` (ADR-036).
 
 use crate::{ControlRegistry, FocusChanged, FocusManager, control::PendingSignal};
+use ember_core::CursorIcon;
 use ember_core::math::Rect;
 use ember_input::{GamepadButton, Input, Key, MouseButton};
 use ember_scene::{NodeId, NodeTree};
-use ember_servers::CursorShape;
 use glam::Vec2;
 
 /// Two left presses this close in time (seconds) make a double click.
@@ -88,7 +88,7 @@ pub struct Routed {
     pub tooltip: Option<NodeId>,
     /// The pointer's look: what the control being dragged from asks,
     /// else the topmost control under the pointer.
-    pub cursor: CursorShape,
+    pub cursor: CursorIcon,
 }
 
 /// Route one frame of `input` to the controls under `root`:
@@ -229,7 +229,7 @@ pub fn route(
     let dragged = order
         .iter()
         .filter_map(cast)
-        .find(|c| c.base().pressed && c.cursor() != CursorShape::Default)
+        .find(|c| c.base().pressed && c.cursor() != CursorIcon::Default)
         .map(|c| c.cursor());
     let hovered = order
         .iter()

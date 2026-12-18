@@ -1,10 +1,10 @@
 //! The `Control` trait and the state every control embeds.
 
 use crate::{Anchors, Measure, Theme, UiDrawContext};
+use ember_core::CursorIcon;
 use ember_core::math::Rect;
 use ember_input::{Key, MouseButton};
 use ember_scene::{DrawContext, Node, NodeContext, NodeId, Signal};
-use ember_servers::CursorShape;
 use glam::Vec2;
 use std::sync::Arc;
 
@@ -297,9 +297,9 @@ pub trait Control: Node {
     /// pointer is over this control; sent after its `on_mouse_down`.
     fn on_double_click(&mut self, _pos: Vec2) {}
     /// The pointer's look while it is over this control, or dragging
-    /// from it ([`CursorShape::Default`] for most).
-    fn cursor(&self) -> CursorShape {
-        CursorShape::Default
+    /// from it ([`CursorIcon::Default`] for most).
+    fn cursor(&self) -> CursorIcon {
+        CursorIcon::Default
     }
     fn on_mouse_wheel(&mut self, _delta: f32) {}
     fn on_key_press(&mut self, _key: Key) {}

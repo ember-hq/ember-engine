@@ -559,6 +559,10 @@ pub struct EditorApp {
     pub also: Vec<NodeId>,
     /// A drag of the selection or one of its handles.
     pub gizmo_drag: Option<gizmo::Drag>,
+    /// What the pointer is over in the scene view (D7.5b).
+    pub gizmo_hover: Option<gizmo::Hover>,
+    /// The pointer shape last asked of the window.
+    pub cursor: ember_core::CursorIcon,
     /// Snap step and grid size, in scene pixels (Shift snaps; G shows).
     pub grid: f32,
     pub show_grid: bool,
@@ -665,6 +669,8 @@ impl EditorApp {
             mode: gizmo::Mode::Move,
             also: Vec::new(),
             gizmo_drag: None,
+            gizmo_hover: None,
+            cursor: ember_core::CursorIcon::Default,
             grid: 16.0,
             show_grid: false,
             clipboard: Vec::new(),
@@ -2941,20 +2947,9 @@ impl EditorApp {
     }
 
     /// Move the selection by `by` scene pixels: one undo step.
+    /// Each node moves in its own parent's space (D7.5b).
     pub fn nudge(&mut self, by: Vec2) {
-        let edits: Vec<_> = self
-            .selection()
-            .into_iter()
-            .filter_map(|id| {
-                let p = self
-                    .doc
-                    .tree()
-                    .get(id)?
-                    .get_property("position")?
-                    .as_vec2()?;
-                Some((id, "position", Variant::Vec2(p + by)))
-            })
-            .collect();
+        let edits = gizmo::nudge_edits(&self.doc, &self.selection(), by);
         if edits.is_empty() {
             self.status = "Select a node with a position to nudge it".into();
             return;
@@ -3779,6 +3774,7 @@ impl EditorApp {
     /// Push document state into the panels.
     fn sync(&mut self, ctx: &mut NodeContext) {
         let Some(p) = self.panels else { return };
+        self.show_cursor(ctx);
         // The scene's UI, laid out on the game's canvas (U4).
         let canvas = match self.viewport {
             Some(v) => Rect::new(0.0, 0.0, v.x, v.y),
@@ -4487,6 +4483,38 @@ impl EditorApp {
             .unwrap_or_default();
     }
 
+    /// Ask the window for the pointer shape wanted: the UI's when a
+    /// control asks for one (a dock's splitter hovered or dragged, D7.3),
+    /// else the scene view's: the gizmo's over a handle or while
+    /// dragging, the arrow elsewhere and while playing. Asked only when
+    /// it changes.
+    fn show_cursor(&mut self, ctx: &mut NodeContext) {
+        let ui = self
+            .panels
+            .and_then(|p| node_mut::<UiRoot>(ctx.tree(), p.ui_root).map(|r| r.cursor()))
+            .filter(|c| *c != ember_core::CursorIcon::Default);
+        let want = if let Some(ui) = ui {
+            ui
+        } else if self.play.is_some() {
+            ember_core::CursorIcon::Default
+        } else {
+            let camera = preview_camera(self.viewport, &self.layout);
+            let (hover, drag) = (self.gizmo_hover, self.gizmo_drag.as_ref());
+            gizmo::cursor(
+                &self.doc,
+                &self.selection(),
+                self.mode,
+                &camera,
+                hover,
+                drag,
+            )
+        };
+        if want != self.cursor {
+            self.cursor = want;
+            ctx.set_cursor(want);
+        }
+    }
+
     /// A press in the preview: on a handle of the selection, drag it;
     /// on a node, select it (Shift adds it to the selection) and drag
     /// the selection; on nothing, clear the selection. A drag lands as
@@ -4505,37 +4533,29 @@ impl EditorApp {
                 }
             } else if self.doc.end_gesture() {
                 self.inspector_stale = true;
-                let what = match drag.handle {
-                    gizmo::Handle::Size | gizmo::Handle::Radius => "Resized",
-                    gizmo::Handle::Point(_) => "Moved the point",
-                    gizmo::Handle::LimitMin | gizmo::Handle::LimitMax => "Moved the limit",
-                    _ => match drag.mode {
-                        gizmo::Mode::Move => "Moved",
-                        gizmo::Mode::Rotate => "Turned",
-                        gizmo::Mode::Scale => "Scaled",
-                    },
-                };
-                self.status = format!("{what} (Ctrl+Z to undo)");
+                self.status = format!("{} (Ctrl+Z to undo)", drag.done_text());
             }
             return;
         }
-        if !input.mouse_left_pressed || !self.layout.preview().contains(at) {
-            return;
-        }
-        if self.covered(tree, panels, at) {
+        let inside = self.layout.preview().contains(at) && !self.covered(tree, panels, at);
+        let selection = self.selection();
+        self.gizmo_hover = inside
+            .then(|| {
+                let (doc, mode) = (&self.doc, self.mode);
+                gizmo::hover_at(doc, &selection, mode, self.viewport, &self.layout, at)
+            })
+            .flatten();
+        if !input.mouse_left_pressed || !inside {
             return;
         }
         if let Some(id) = self.selected
-            && let Some(handle) = gizmo::hit(&self.doc, id, self.mode, &camera, at)
+            && let Some(gizmo::Hover::Handle(handle)) = self.gizmo_hover
         {
-            let ids = match handle {
-                gizmo::Handle::AxisX
-                | gizmo::Handle::AxisY
-                | gizmo::Handle::Ring
-                | gizmo::Handle::ScaleX
-                | gizmo::Handle::ScaleY
-                | gizmo::Handle::ScaleBoth => self.selection(),
-                _ => vec![id],
+            // A group's gizmo moves every node; a shape handle, one.
+            let ids = if handle.moves_selection() {
+                selection
+            } else {
+                vec![id]
             };
             self.gizmo_drag = Some(gizmo::Drag::new(
                 &self.doc, handle, self.mode, &ids, &camera, at,
@@ -4592,6 +4612,8 @@ impl NodeName for EditorApp {
 impl Node for EditorApp {
     fn ready(&mut self, ctx: &mut NodeContext) {
         crate::font::install_default_font(ctx.render());
+        // The monospace font: the shell's, and the gizmo's readout values.
+        self.shell_font = crate::font::create_mono_font(ctx.render());
         self.install_icons(ctx);
         let me = ctx.current_id();
         ctx.connect::<NodeSelected>(me, |ctx, ev| {
@@ -4690,7 +4712,7 @@ impl Node for EditorApp {
                 self.live_frame(dt, ctx);
                 // The game's copies and saves go through; going
                 // fullscreen would take the editor's window, so that is
-                // dropped (ADR-093).
+                // dropped (ADR-093), and so is a pointer shape.
                 for request in self
                     .play
                     .as_mut()
@@ -4704,7 +4726,8 @@ impl Node for EditorApp {
                         R::PickFile { accept } => {
                             ctx.pick_file(accept);
                         }
-                        R::Fullscreen(_) => {}
+                        // The editor's window and pointer stay the editor's.
+                        R::Fullscreen(_) | R::Cursor(_) => {}
                     }
                 }
             }
@@ -4926,6 +4949,7 @@ impl Node for EditorApp {
             shift,
             typing,
         };
+        self.gizmo_hover = None;
         if scripting || modal || spriting || tiling {
             // The script or sprite view covers the preview; a dialog
             // takes it.
@@ -4996,15 +5020,15 @@ impl Node for EditorApp {
         }
         preview::draw(ctx, &self.doc, self.selected, self.viewport, &self.layout);
         if !self.brushing() && self.placing.is_none() {
-            gizmo::draw(
-                ctx,
-                &self.doc,
-                self.selected,
-                &self.also,
-                self.mode,
-                self.viewport,
-                &self.layout,
-            );
+            let selection = self.selection();
+            let view = gizmo::View {
+                selection: &selection,
+                mode: self.mode,
+                hover: self.gizmo_hover,
+                drag: self.gizmo_drag.as_ref(),
+                font: self.shell_font,
+            };
+            gizmo::draw(ctx, &self.doc, &view, self.viewport, &self.layout);
         }
         if let Some((map, rect)) = self
             .hover
@@ -5258,6 +5282,11 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
             .register::<AutotileGrid>()
             .register::<FramePreview>(),
     );
+    // The editor picks the pointer itself (`show_cursor`): the UI's
+    // shape (a splitter's arrows) and the scene view's.
+    if let Some(r) = node_mut::<UiRoot>(tree, ui_root) {
+        r.set_drives_cursor(false);
+    }
     let mut menu = MenuBar::build(tree, ui_root, &layout);
     let mut toolbar = Toolbar::build(tree, ui_root);
     toolbar.place(tree, &layout);
