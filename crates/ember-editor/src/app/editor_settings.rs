@@ -3,7 +3,9 @@
 //! never in a game. On the dialog shell, three pages:
 //!
 //! * **General**: what the Play button does by default (in the editor
-//!   or in a window) and whether the game pauses on the Scene tab.
+//!   or in a window), whether the game pauses on the Scene tab, and
+//!   whether each Play clears the Output (the Output's own switch,
+//!   `general.clear_output_on_play`, shows the same setting).
 //! * **Appearance**: Ember Dark, Ember Light or your own `theme.json`;
 //!   an accent; Reduce motion; the theme file (Open file, Import… from
 //!   the clipboard, Copy).
@@ -63,6 +65,8 @@ pub fn page_named(name: &str) -> Option<EditorPage> {
 pub enum Change {
     PlayDefault(PlayDefault),
     PauseOnSceneTab(bool),
+    /// Each Play starts with an empty Output (`general.clear_output_on_play`).
+    ClearOutputOnPlay(bool),
     ReduceMotion(bool),
     Theme(ThemeChoice),
     Accent(String),
@@ -132,6 +136,8 @@ pub struct EditorSettingsPanel {
     pub shell: Shell,
     pub play: NodeId,
     pub pause: NodeId,
+    /// Clear on play: the same setting as the Output's switch.
+    pub clear_output: NodeId,
     pub themes: [ThemeCard; 3],
     /// The accent swatches: their ring and their button.
     pub accents: Vec<(NodeId, NodeId)>,
@@ -283,6 +289,14 @@ impl EditorSettingsPanel {
             false,
         );
         let pause = switch(tree, row, true);
+        let row = shell.row(
+            tree,
+            &card,
+            "Clear the Output on play",
+            "Each Play starts with an empty Output. Off, the lines stay and each Play adds a divider.",
+            false,
+        );
+        let clear_output = switch(tree, row, false);
 
         // Appearance.
         shell.section(tree, 1, "Theme");
@@ -329,7 +343,7 @@ impl EditorSettingsPanel {
             tree,
             &card,
             "Reduce motion",
-            "Fewer moving things: the flame and the panels keep still.",
+            "The flame keeps still; panels, switches, menus, folds and hover fades change at once.",
             false,
         );
         let reduce_motion = switch(tree, row, false);
@@ -419,6 +433,7 @@ impl EditorSettingsPanel {
             shell,
             play,
             pause,
+            clear_output,
             themes,
             accents,
             reduce_motion,
@@ -467,6 +482,7 @@ impl EditorSettingsPanel {
         }
         for (id, on) in [
             (self.pause, s.pause_on_scene_tab()),
+            (self.clear_output, s.clear_output_on_play()),
             (self.reduce_motion, s.reduce_motion()),
             (self.remember, s.remember_layout()),
         ] {
@@ -590,6 +606,8 @@ impl EditorSettingsPanel {
     fn on_toggle(&self, switch: NodeId, on: bool) -> Option<EditorCommand> {
         let change = if switch == self.pause {
             Change::PauseOnSceneTab(on)
+        } else if switch == self.clear_output {
+            Change::ClearOutputOnPlay(on)
         } else if switch == self.reduce_motion {
             Change::ReduceMotion(on)
         } else if switch == self.remember {
@@ -687,7 +705,7 @@ impl super::EditorApp {
     }
 
     /// Show the dialog's state.
-    fn sync_prefs(&mut self, tree: &mut NodeTree, panels: super::Panels) {
+    pub(super) fn sync_prefs(&mut self, tree: &mut NodeTree, panels: super::Panels) {
         let file = self.theme_file();
         let (s, note) = (self.prefs.current.clone(), self.prefs.note.clone());
         if let Some(panel) =
@@ -768,6 +786,7 @@ impl super::EditorApp {
         match change {
             Change::PlayDefault(play) => self.prefs.current.set_play_default(play),
             Change::PauseOnSceneTab(on) => self.prefs.current.set_pause_on_scene_tab(on),
+            Change::ClearOutputOnPlay(on) => self.prefs.current.set_clear_output_on_play(on),
             Change::ReduceMotion(on) => self.prefs.current.set_reduce_motion(on),
             Change::Theme(t) => self.prefs.current.set_theme_choice(t),
             Change::Accent(hex) => {

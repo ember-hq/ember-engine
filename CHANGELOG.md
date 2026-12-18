@@ -835,6 +835,10 @@ the design notes' v0.4 decisions page; each entry names its own.
   Open Game. Their content sits 24 px in; titles, headings, descriptions and
   captions take the theme's sizes and colours (descriptions in the secondary
   text colour), so a theme change reaches them too.
+- Editor Settings › General has Clear the Output on play, the same
+  setting as the Output's head switch (`general.clear_output_on_play`);
+  each follows the other. Reduce motion's description now says the
+  controls change at once too (switches, menus, folds, hover fades).
 - Inspector: rows sit on one grid, a label column then a value column
   that single and paired values share, so Rotation and Z line up with
   Position's X and Y. A vector's coloured X and Y tags are inside its

@@ -13,8 +13,8 @@ use ember_editor::Document;
 use ember_editor::app::docks::{BOTTOM_MIN, DockSide};
 use ember_editor::app::shell_view::dock_head_widths;
 use ember_editor::app::{
-    BottomTab, ConsolePanel, DockPlace, EditorApp, EditorCommand, OutputPanel, ProfilerPanel,
-    ShellPanel, build_app_tree, panel,
+    BottomTab, ConsolePanel, DockPlace, EditorApp, EditorCommand, EditorPage, EditorSettingsPanel,
+    OutputPanel, ProfilerPanel, ShellPanel, build_app_tree, panel,
 };
 use ember_editor::play::OutputLine;
 use ember_input::{Input, InputSink, Key};
@@ -472,4 +472,48 @@ fn clear_on_play_wipes_the_output_and_is_remembered() {
     assert!(!app(&e).clears_output_on_play());
     assert!(!ember_editor::prefs::EditorSettings::load(&settings).clear_output_on_play());
     let _ = std::fs::remove_dir_all(&settings);
+}
+
+#[test]
+fn clear_on_play_is_also_an_editor_setting_kept_in_step() {
+    let mut e = editor();
+    request(
+        &mut e,
+        EditorCommand::OpenDock(DockPlace::Bottom(BottomTab::Output)),
+    );
+    request(
+        &mut e,
+        EditorCommand::OpenEditorSettings {
+            page: EditorPage::General,
+        },
+    );
+    let s = panel::<EditorSettingsPanel>(&e.tree).unwrap().clone();
+    let o = panel::<OutputPanel>(&e.tree).unwrap().clone();
+    let is_on = |e: &Editor, id: NodeId| e.tree.get_as::<Switch>(id).unwrap().is_on();
+    assert!(!is_on(&e, s.clear_output) && !is_on(&e, o.clear_on_play));
+    // Flipped in Editor Settings: the Output's switch follows.
+    let r = e
+        .tree
+        .get_as::<Switch>(s.clear_output)
+        .unwrap()
+        .track_rect();
+    let at = Vec2::new(r.x + r.w / 2.0, r.y + r.h / 2.0);
+    for (pressed, down, released) in [(true, true, false), (false, false, true)] {
+        step(
+            &mut e,
+            Input {
+                mouse_pos: at,
+                mouse_left_pressed: pressed,
+                mouse_left_down: down,
+                mouse_left_released: released,
+                ..Input::default()
+            },
+        );
+    }
+    frames(&mut e, 3);
+    assert!(app(&e).clears_output_on_play());
+    assert!(is_on(&e, s.clear_output) && is_on(&e, o.clear_on_play));
+    // Flipped from the Output: the setting's row follows.
+    request(&mut e, EditorCommand::ClearOutputOnPlay(false));
+    assert!(!is_on(&e, s.clear_output) && !is_on(&e, o.clear_on_play));
 }
