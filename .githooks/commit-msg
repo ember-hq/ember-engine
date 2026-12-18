@@ -1,6 +1,27 @@
 #!/usr/bin/env bash
-# Enforce: <type>(<scope>): <Description>  
+# Enforce: <type>(<scope>): <Description>, and no AI or sign-off lines.
 header=$(grep -v '^#' "$1" | head -n1)
+
+# No AI or sign-off lines: no "Co-Authored-By: Claude", no "Generated with
+# Claude Code", no anthropic.com address, no "Signed-off-by". A human
+# co-author ("Co-authored-by: Name <their noreply address>") is fine.
+body=$(awk '/^# -+ >8 -+$/ { exit } !/^#/' "$1")
+bad=$(printf '%s\n' "$body" | grep -inE \
+  -e '^co-authored-by:.*(claude|anthropic|openai|copilot|chatgpt)' \
+  -e 'noreply@anthropic\.com' \
+  -e '(generated|written|created) (with|by)[^.]*(claude|anthropic|copilot|chatgpt|gpt|[^a-z]ai([^a-z]|$))' \
+  -e '🤖' \
+  -e '^signed-off-by:')
+if [ -n "$bad" ]; then
+  cat >&2 <<MSG
+✗ Commit message rejected: no AI or sign-off lines.
+$(printf '%s\n' "$bad" | sed 's/^/    line /')
+
+  Remove the line(s) above: no "Co-Authored-By: Claude …", no
+  "Generated with Claude Code", no "Signed-off-by:".
+MSG
+  exit 1
+fi
 case "$header" in
   'Revert "'*|fixup!*|squash!*|amend!*) exit 0 ;;
 esac
