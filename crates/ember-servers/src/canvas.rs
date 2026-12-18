@@ -85,6 +85,16 @@ impl RenderingServer for Canvas<'_> {
     fn draw_rect_outline(&mut self, rect: Rect, thickness: f32, color: Color) {
         self.inner.draw_rect_outline(rect, thickness, color);
     }
+    fn draw_rect_rounded(&mut self, rect: Rect, radius: f32, color: Color) {
+        self.inner.draw_rect_rounded(rect, radius, color);
+    }
+    fn draw_rect_rounded_outline(&mut self, rect: Rect, radius: f32, thickness: f32, color: Color) {
+        self.inner
+            .draw_rect_rounded_outline(rect, radius, thickness, color);
+    }
+    fn draw_rect_soft(&mut self, rect: Rect, radius: f32, softness: f32, color: Color) {
+        self.inner.draw_rect_soft(rect, radius, softness, color);
+    }
     fn draw_rect_rotated(&mut self, rect: Rect, rotation_radians: f32, color: Color) {
         self.inner.draw_rect_rotated(rect, rotation_radians, color);
     }
