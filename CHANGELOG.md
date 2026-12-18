@@ -5,14 +5,15 @@ All notable changes to the Ember engine and its editor. Entries up to
 (ADR-nnn) are kept in the project's design notes, with a public digest in
 the starter kit.
 
-## [Unreleased]
+## [0.4.0] — 2026-12-18
 
 v0.4, "Play Anywhere": lights and shadows, shaders, gamepads, fullscreen
 and the clipboard, a save kit, and an editor that can be driven without a
 mouse (a Luau API, commands with no window, a console, a profiler, a live
-inspector, a shell and a bridge for MCP clients). Nothing a v0.3 game uses
-has changed. Its decisions start at ADR-088 (ADR-108 so far) and are on
-the design notes' v0.4 decisions page; each entry names its own.
+inspector, a shell and a bridge for MCP clients), in a new editor look,
+with demos the editor plays by itself. Nothing a v0.3 game uses has
+changed. Its decisions are ADR-088 to ADR-109, on the design notes'
+v0.4 decisions page; each entry names its own.
 
 ### Added
 
@@ -26,7 +27,8 @@ the design notes' v0.4 decisions page; each entry names its own.
   <script> [game]` or `make demo` plays one in a window (Space pauses,
   Escape stops, `+`/`-` change the speed); `make demo-record` saves it as
   an mp4 (with ffmpeg) or PNG frames; `--check` plays it with no window at
-  full speed, for tests. Help lists the built-in demo, `demos/first-scene.luau`.
+  full speed, for tests. The start screen offers the built-in demos under
+  "Watch a demo", with their length, and Help lists them too.
   A demo works on a copy of the game; its Shell commands are listed and
   typed only if the viewer agrees; the bridge cannot start one.
 - **The Grand Tour** (`demos/tour.luau`, Help › "Demo: Make a Game from
