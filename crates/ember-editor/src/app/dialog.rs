@@ -297,8 +297,10 @@ impl Shell {
         let title_icon = add(
             tree,
             tile,
+            // Flat, but centred: `flat` puts its content on the left.
             Button::new(title)
                 .flat()
+                .with_align(Alignment::Center)
                 .disabled()
                 .with_anchors(Anchors::FULL_RECT)
                 .with_padding(Vec2::ZERO),
