@@ -760,7 +760,7 @@ fn point(v: &Value) -> Result<Point, String> {
 
 /// The commands `source` types in the Shell: the argument of each
 /// `demo.shell(…)`, which must be one plain string (`"ls -la"`,
-/// `'make'`, `[[cargo run]]`) so it can be read without running the
+/// `'make'`, or a long bracket string) so it can be read without running the
 /// script. Any other use of `demo.shell` (a variable, a joined string,
 /// `local s = demo.shell`) is an error naming its line. Comments and
 /// strings are skipped, so a `demo.shell` inside them is not counted.
