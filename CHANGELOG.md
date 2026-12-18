@@ -159,6 +159,13 @@ has changed. The decisions are ADR-088 to ADR-103.
   and `tree.profile()`. Off by default, when it costs nothing you can
   measure; on, about 13% with 2000 scripted nodes. Times are the CPU's.
   On the web they are to the millisecond.
+- **The profiler's last five seconds** (ADR-106). The Profiler tab draws
+  the last 300 frames as bars, each stacked by part in the colours of the
+  rows beside it, with the 16.7 ms line, and gives the slowest frame kept.
+  Hovering a bar shows that frame's numbers and scripts; a click picks it
+  and pauses the graph so a spike stays to be read; **Pause** and
+  **Resume** hold and free it. The frames are kept only while the tab is
+  open, so the profiler still costs nothing when it is off.
 - **A live inspector** (ADR-102). While the game plays in the editor, the
   outline's first tab becomes **Game**, on a green strip like the status
   bar: the running tree, with the nodes the game made (marked `new`) and
@@ -258,6 +265,9 @@ has changed. The decisions are ADR-088 to ADR-103.
   `ember_scene::Completion`, `EditorApp::complete_console` and
   `ember_script::console::needs_more`: the console's Tab and its open
   chunks (ADR-106).
+- `EditorApp::profiler_history`, `pause_profiler`, `pick_profiler_frame`
+  and `profiler_view::FrameHistory`: the profiler's graph as data
+  (ADR-106).
 - **`ember_core::perf`**: a clock that works on the web too (`Instant`
   natively, the page's clock on the web).
 - **`ember_core::log`**: the lines a game prints, warns about or fails

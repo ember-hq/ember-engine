@@ -221,6 +221,10 @@ pub enum EditorCommand {
     /// The Pick button over the game view (ADR-106): while playing, a
     /// click in the game picks the node under it.
     TogglePick,
+    /// The Profiler's Pause / Resume: hold its graph still (ADR-106).
+    PauseProfiler,
+    /// Show a frame of the Profiler's graph (`None`: the latest).
+    PickProfilerFrame(Option<u64>),
     /// Run > Editor Bridge (MCP), or the menu bar's chip: turn the
     /// bridge on or off (D6).
     ToggleBridge,
@@ -573,6 +577,8 @@ pub struct EditorApp {
     pub show_profiler: bool,
     /// The Profiler tab turned the game's profiling on (D3).
     profiling_by_tab: bool,
+    /// The last frames, for the Profiler tab's graph (ADR-106).
+    profile_history: profiler_view::FrameHistory,
     /// The shells, in tab order, and the one shown.
     pub shells: Vec<OpenShell>,
     pub shell_current: usize,
@@ -654,6 +660,7 @@ impl EditorApp {
             console_focus_pending: 0,
             show_profiler: false,
             profiling_by_tab: false,
+            profile_history: profiler_view::FrameHistory::default(),
             shells: Vec::new(),
             shell_current: 0,
             shell_count: 0,
@@ -1050,6 +1057,7 @@ impl EditorApp {
         );
         let scene = play.watch(dt, rendering);
         let lines = play.take_output();
+        self.record_profile();
         if lines.iter().any(|l| matches!(l, OutputLine::Error(_))) {
             self.show_output = true;
         }
@@ -3487,6 +3495,10 @@ impl EditorApp {
                 | EditorCommand::ConsoleRun(_) => self.console_command(command, ctx),
                 EditorCommand::ToggleBridge => self.toggle_bridge(),
                 EditorCommand::TogglePick => self.set_picking(!self.picking()),
+                EditorCommand::PauseProfiler => {
+                    self.pause_profiler(!self.profile_history.paused);
+                }
+                EditorCommand::PickProfilerFrame(frame) => self.pick_profiler_frame(frame),
                 EditorCommand::ToggleProfiler => {
                     self.show_profiler = !self.profiler_shown();
                     if self.show_profiler {
@@ -3826,11 +3838,18 @@ impl EditorApp {
         with_panel::<ConsolePanel>(ctx, p.console, |c, ctx| {
             c.sync(ctx, shown, game, &lines, &history)
         });
-        let shown = self.profiler_shown();
-        let profile = self.play.as_ref().map(|p| p.profile().clone());
+        let (shown, playing) = (self.profiler_shown(), self.play.is_some());
+        let history = &self.profile_history;
         with_panel::<ProfilerPanel>(ctx, p.profiler, |panel, ctx| {
-            panel.sync(ctx, shown, profile.as_ref())
+            panel.sync(ctx, shown, playing, history)
         });
+        let clicked =
+            node_mut::<ProfilerPanel>(ctx.tree(), p.profiler).and_then(|pp| pp.clicked.take());
+        if clicked.is_some() {
+            // As `pick_profiler_frame`: a picked frame holds the graph.
+            self.profile_history.picked = clicked;
+            self.profile_history.paused = true;
+        }
         if let Some(d) = &self.settings {
             let (window, actions, listening, note) = (
                 d.project.window.clone(),
@@ -4962,6 +4981,8 @@ fn is_strip_command(c: &EditorCommand) -> bool {
             | C::ConsoleRun(_)
             | C::ToggleProfiler
             | C::TogglePick
+            | C::PauseProfiler
+            | C::PickProfilerFrame(_)
             | C::ToggleBridge
     )
 }
@@ -5167,6 +5188,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
             .register::<AtlasView>()
             .register::<TerminalView>()
             .register::<ConsoleInput>()
+            .register::<profiler_view::FrameGraph>()
             .register::<AutotileGrid>()
             .register::<FramePreview>(),
     );
