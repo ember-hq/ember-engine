@@ -2,6 +2,7 @@
 
 use crate::layout::layout_children;
 use crate::route::route;
+use crate::tooltip::{Tooltip, TooltipFrame, TooltipState};
 use crate::{Control, ControlRegistry, FocusManager, Theme, UI_Z};
 use ember_core::Object;
 use ember_scene::{DrawContext, Node, NodeContext, NodeId, NodeName};
@@ -14,9 +15,11 @@ use std::sync::Arc;
 ///    and hands the theme to every control;
 /// 2. routes the frame's input to its controls and moves focus;
 /// 3. emits the signals controls queued, such as
-///    [`ButtonClicked`](crate::ButtonClicked) (ADR-036).
+///    [`ButtonClicked`](crate::ButtonClicked) (ADR-036);
+/// 4. shows the tooltip of the control the pointer rests on
+///    ([`crate::tooltip`]), drawn after every control.
 ///
-/// Draws nothing itself; sits at [`UI_Z`] so the UI is above the world,
+/// Draws nothing else itself; sits at [`UI_Z`] so the UI is above the world,
 /// and in screen space: a `Camera2D` moving the world does not move it
 /// (ADR-069).
 ///
@@ -32,6 +35,7 @@ pub struct UiRoot {
     focus: FocusManager,
     focus_request: Option<Option<NodeId>>,
     keyboard: bool,
+    tooltip: TooltipState,
 }
 
 impl UiRoot {
@@ -43,6 +47,7 @@ impl UiRoot {
             focus: FocusManager::new(),
             focus_request: None,
             keyboard: true,
+            tooltip: TooltipState::default(),
         }
     }
 
@@ -84,6 +89,11 @@ impl UiRoot {
     /// Ignored if `id` is not a visible, focusable control by then.
     pub fn request_focus(&mut self, id: Option<NodeId>) {
         self.focus_request = Some(id);
+    }
+
+    /// The tooltip on screen, if one is.
+    pub fn tooltip(&self) -> Option<&Tooltip> {
+        self.tooltip.shown()
     }
 
     /// Replace the theme; controls pick it up at the next layout.
@@ -172,6 +182,7 @@ impl Node for UiRoot {
     }
 
     fn draw_after_children(&self, ctx: &mut DrawContext) {
+        self.tooltip.draw(ctx.render(), &self.theme);
         ctx.leave_screen_space();
     }
 
@@ -179,7 +190,7 @@ impl Node for UiRoot {
         true
     }
 
-    fn process(&mut self, _dt: f32, ctx: &mut NodeContext) {
+    fn process(&mut self, dt: f32, ctx: &mut NodeContext) {
         let viewport = ctx.render().viewport();
         let me = ctx.current_id();
         let mut input = ctx.input().clone();
@@ -196,6 +207,23 @@ impl Node for UiRoot {
         layout_children(tree, &self.registry, render, me, viewport, &self.theme);
         let request = self.focus_request.take();
         let routed = route(tree, &self.registry, &mut self.focus, me, &input, request);
+        let target = routed.tooltip.and_then(|id| {
+            let c = tree.get(id).and_then(|n| self.registry.cast(n))?;
+            Some((id, c.base().tooltip.as_str()))
+        });
+        let pressed = input.mouse_left_pressed
+            || input.mouse_right_pressed
+            || input.mouse_middle_pressed
+            || input.wheel_moved()
+            || !input.keys_pressed.is_empty();
+        let frame = TooltipFrame {
+            target,
+            pointer: input.mouse_pos,
+            pressed,
+            dt,
+            viewport,
+        };
+        self.tooltip.update(frame, render, &self.theme);
         for (id, signal) in routed.signals {
             signal(ctx, id);
         }
