@@ -157,6 +157,11 @@ fn action(e: &mut Editor, a: Action) {
 /// Scroll the inspector so `id` shows (a row far down the list).
 fn reveal(e: &mut Editor, id: NodeId) {
     let scroll = inspector(e).scroll;
+    reveal_in(e, scroll, id);
+}
+
+/// Scroll `scroll` so `id` shows.
+fn reveal_in(e: &mut Editor, scroll: NodeId, id: NodeId) {
     let view = e.tree.get_as::<ScrollContainer>(scroll).unwrap().rect();
     let Some(r) = e.tree.get_as::<Button>(id).map(|b| b.rect()) else {
         return;
@@ -458,4 +463,97 @@ fn reveal_field(e: &mut Editor, field: NodeId) {
     s.set_scroll(at);
     idle(e);
     idle(e);
+}
+
+#[test]
+fn a_tweens_property_is_chosen_from_what_its_target_can_move() {
+    // A Tween's `property` has a list button: its target's properties of
+    // a kind a tween moves, its script's, then its material's parameters.
+    let (mut e, dir) = editor();
+    std::fs::create_dir_all(dir.join("shaders")).unwrap();
+    std::fs::write(
+        dir.join("shaders/glow.eshader"),
+        "uniform float strength = 0.5;\nuniform int steps = 3;\nuniform bool pulse;\n\
+         uniform vec4 tint = vec4(1.0);\nvec4 fragment() { return pick(UV); }\n",
+    )
+    .unwrap();
+    let (sky, door) = (id(&e, "Sky"), id(&e, "Door"));
+    let root = e.tree.root().unwrap();
+    let doc = &mut e.tree.get_as_mut::<EditorApp>(root).unwrap().doc;
+    doc.set_property(
+        sky,
+        "material",
+        &Variant::String("shaders/glow.eshader".into()),
+    )
+    .unwrap();
+    let fade = doc.add_node(sky, "Tween").unwrap();
+    doc.rename_node(fade, "Fade").unwrap();
+    let open = doc.add_node(door, "Tween").unwrap();
+    doc.rename_node(open, "Open").unwrap();
+    let lost = doc.add_node(door, "Tween").unwrap();
+    doc.rename_node(lost, "Lost").unwrap();
+    doc.set_property(lost, "target", &Variant::String("../Nowhere".into()))
+        .unwrap();
+    idle(&mut e);
+
+    select(&mut e, "Sky/Fade");
+    action(&mut e, Action::Pick("property"));
+    let i = inspector(&e);
+    let names: Vec<_> = i.picker_items.iter().map(|(_, r)| r.as_str()).collect();
+    for moves in ["position", "rotation", "scale", "modulate"] {
+        assert!(names.contains(&moves), "{moves} in {names:?}");
+    }
+    for stays in ["visible", "texture", "material", "flip_h"] {
+        assert!(!names.contains(&stays), "{stays} in {names:?}");
+    }
+    let params: Vec<_> = names
+        .iter()
+        .filter(|n| n.starts_with("material_params/"))
+        .copied()
+        .collect();
+    assert_eq!(
+        params,
+        ["material_params/strength", "material_params/tint"],
+        "an int and a bool do not tween"
+    );
+    let at = names
+        .iter()
+        .position(|n| *n == "material_params/strength")
+        .unwrap();
+    reveal_in(&mut e, i.picker_scroll, i.picker_items[at].0);
+    click(&mut e, i.picker_items[at].0);
+    let fade = id(&e, "Sky/Fade");
+    assert_eq!(
+        app(&e).doc.property_text(fade, "property").unwrap(),
+        "material_params/strength"
+    );
+
+    // A scripted target: its exports of a kind a tween moves.
+    select(&mut e, "Door/Open");
+    action(&mut e, Action::Pick("property"));
+    let i = inspector(&e);
+    let names: Vec<_> = i.picker_items.iter().map(|(_, r)| r.as_str()).collect();
+    assert!(names.contains(&"speed"), "{names:?}");
+    assert!(!names.contains(&"open"), "a bool export: {names:?}");
+    assert!(!names.iter().any(|n| n.starts_with("material_params/")));
+    let cancel = i.picker_cancel;
+    click(&mut e, cancel);
+
+    // A target that names no node: nothing to choose, and why.
+    select(&mut e, "Door/Lost");
+    action(&mut e, Action::Pick("property"));
+    assert!(inspector(&e).picker_items.is_empty());
+    assert!(
+        app(&e).status.contains("`../Nowhere` names no node"),
+        "{}",
+        app(&e).status
+    );
+
+    // Other nodes' text properties have no list button.
+    select(&mut e, "Timer");
+    assert!(
+        inspector(&e)
+            .action_button(&Action::Pick("property"))
+            .is_none()
+    );
 }

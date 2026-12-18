@@ -59,7 +59,9 @@ copying and the picker are allowed only just after a click or a key, so
   shader the first time it is drawn with, at most 16 at once (macroquad
   has 32 pipelines). One that does not compile is reported once as
   `file:line: message` and the node draws plainly. A `Tween` moves one
-  parameter when its `property` is `material_params/<name>`. A
+  parameter when its `property` is `material_params/<name>`; the
+  inspector's list button on `property` offers them with the target's
+  other tweenable properties. A
   `uniform`'s comment is its description, and `[min, max]` at its start a
   range the inspector shows but never enforces [108].
 - **Lights** [090]. `Darkness2D` multiplies what is drawn below its `z` on

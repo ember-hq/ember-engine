@@ -75,7 +75,11 @@ the design notes' v0.4 decisions page; each entry names its own.
   running when the shader reloads. The same path works in the scene file,
   in the inspector's `property` field and from Luau
   (`tween.property = "material_params/progress"`); in Rust,
-  `Tween::to("", 1.0, 0.5).material_param("progress")`.
+  `Tween::to("", 1.0, 0.5).material_param("progress")`. In the
+  inspector, the list button beside a tween's `property` offers what its
+  target can move: its properties that are numbers, Vec2s or colours, its
+  script's such exports, then its material's parameters
+  (`material_params/…`), so no path needs typing.
 - **Looks for sprites and shapes** (ADR-090). `blend` (`Alpha`, `Add`,
   `Multiply`) on `Sprite`, `AnimatedSprite`, `Shape2D` and `Particles2D`;
   `flash` and a one-pixel `outline` on the two sprites.
