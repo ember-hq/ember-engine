@@ -137,8 +137,21 @@ def cut(png, parts_json, wanted, out_dir, stem):
     return saved
 
 
-def page(sections, out_dir, label):
-    """index.html: each state, its parts, dark and light side by side."""
+def embedded(path):
+    """A picture as a WebP data: URI, for a page that must carry its own
+    pictures (a Claude artifact loads no picture by path)."""
+    import base64
+    import io
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.open(path).save(buf, "WEBP", quality=90, method=6)
+    return "data:image/webp;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def page(sections, out_dir, label, inline=False):
+    """index.html: each state, its parts, dark and light side by side.
+    `inline` puts the pictures in the page, so it works on its own."""
+    src = (lambda f: embedded(out_dir / f)) if inline else html.escape
     nav = "".join(f'<a href="#{n}">{html.escape(t)}</a>' for n, t, _ in sections)
     body = []
     for name, title, shots in sections:
@@ -148,7 +161,7 @@ def page(sections, out_dir, label):
             figs = "".join(
                 f'<figure data-theme-shot="{t}"><button type="button" class="zoom" '
                 f'aria-label="Enlarge {html.escape(title)}, {html.escape(part)}, {t}">'
-                f'<img src="{html.escape(f)}" loading="lazy" alt="{html.escape(title)}, '
+                f'<img src="{src(f)}" loading="lazy" alt="{html.escape(title)}, '
                 f'{html.escape(part)}, {t} theme"></button><figcaption>{t}</figcaption></figure>'
                 for t in THEMES for p, f in shots.get(t, []) if p == part)
             heading = "" if part == "window" else f"<h3>{html.escape(part.replace('-', ' '))}</h3>"
@@ -230,6 +243,9 @@ def main():
     ap.add_argument("--out", default=str(ROOT / "target" / "ui-shots"))
     ap.add_argument("--frame", type=int, default=30, help="the frame pictured (default 30)")
     ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--inline", action="store_true",
+                    help="put the pictures in index.html (WebP), so the page works alone, "
+                         "e.g. as a Claude artifact")
     args = ap.parse_args()
 
     exe = editor_binary()
@@ -270,7 +286,7 @@ def main():
             titles[name] = title
             results.setdefault(name, {})[t] = saved
     order = [n for n, *_ in states(args)] + [n for n, *_ in START_STATES]
-    page([(n, titles[n], results.get(n, {})) for n in order if n in titles], out, git_label())
+    page([(n, titles[n], results.get(n, {})) for n in order if n in titles], out, git_label(), args.inline)
     failed = sum(1 for n in results.values() for t in THEMES if not n.get(t))
     print(f"ui-shots: {out / 'index.html'}" + (f" ({failed} failed)" if failed else ""))
     sys.exit(1 if failed else 0)
