@@ -1,11 +1,16 @@
 //! The live inspector (D4, ADR-102): while the game plays, the right
-//! dock shows the running node picked in the outline's Game tree, its
-//! values following the game, and changes typed into it go to the
-//! running game. **Keep** writes the selected node's changes into the
-//! open scene, **Keep all** every change, each as one undo step.
+//! dock can show a running node, picked in the game (Pick) or in the
+//! Scene tab's running tree (its "Running" toggle), its values following
+//! the game; changes typed into it go to the running game. **Keep**
+//! writes the selected node's changes into the open scene, **Keep all**
+//! every change, each as one undo step.
+//!
+//! Play is quiet (v0.4 D7.6): nothing shows by itself when a game
+//! starts. The live inspector comes after a pick, and **Back to scene**
+//! gives the dock the scene's inspector again.
 //!
 //! ```text
-//!  ● Game · live values                    (green strip, as the status bar)
+//!  ● Live                    [Back to scene]   (the dock's own colours)
 //!  Player
 //!  Sprite · Player
 //!  [Keep] [Keep all (3)]
@@ -32,13 +37,13 @@ use super::inspector::PAD;
 use super::prop_row::{self, Group, Mark, PropRow, RowAct, RowEditor, RowSpec, RowsUi, angle_of};
 use super::style::{self, ROW_H};
 use super::{
-    Edit, EditorApp, EditorLayout, Inspector, Outline, TAB_H, add, node_mut, pin_panel, place,
-    set_button, set_label, set_visible, with_panel,
+    CommandRequested, Edit, EditorApp, EditorCommand, EditorLayout, Inspector, Outline, TAB_H, add,
+    node_mut, pin_panel, place, set_button, set_label, set_visible, with_panel,
 };
 use crate::live::{KeepReport, Live, LiveChange, LiveKey, LiveNode, LiveRow};
 use crate::play::OutputLine;
 use crate::value;
-use ember_core::{Color, Variant};
+use ember_core::Variant;
 use ember_macros::Node;
 use ember_scene::{NodeContext, NodeId, NodeTree};
 use ember_ui::prelude::*;
@@ -55,8 +60,8 @@ const CARD_H: f32 = 112.0;
 
 /// What the live inspector says with no node, in two short lines.
 const EMPTY_LINES: (&str, &str) = (
-    "Pick a node in the Game tree:",
-    "its values follow the game.",
+    "Pick a node in the game or the",
+    "running tree: its values follow.",
 );
 /// … and once the game freed the node shown.
 const GONE_LINES: (&str, &str) = (
@@ -119,6 +124,14 @@ pub struct LiveView {
     /// Pick mode (ADR-106): a click in the game view picks the node
     /// under it instead of reaching the game.
     picking: bool,
+    /// The Scene tab shows the running tree (its "Running" toggle).
+    tree_on: bool,
+    /// The right dock shows the live inspector (after a pick, until
+    /// "Back to scene").
+    inspect: bool,
+    /// What the panels show now: the running tree, the live inspector,
+    /// and the Running toggle.
+    shown: (bool, bool, bool),
 }
 
 /// What the Keep row says.
@@ -140,6 +153,8 @@ pub struct LiveInspector {
     pub panel: NodeId,
     pub ui_root: NodeId,
     pub title: NodeId,
+    /// Gives the dock the scene's inspector again.
+    pub back: NodeId,
     pub card: NodeId,
     /// The running node's name, and its class and path.
     pub node_name: NodeId,
@@ -174,11 +189,12 @@ impl LiveInspector {
                 .with_border(1.0, Some(style::palette().line))
                 .hidden(),
         );
+        let p = style::palette();
         let strip = add(
             tree,
             panel,
             Panel::new()
-                .with_background(style::palette().playing_bar)
+                .with_background(p.chrome)
                 .with_border(0.0, None)
                 .with_anchors(Anchors::TOP_WIDE)
                 .with_min_size(Vec2::new(0.0, TAB_H)),
@@ -187,15 +203,34 @@ impl LiveInspector {
             tree,
             strip,
             HBox::new()
-                .with_padding(Margins::new(PAD, 0.0, PAD, 0.0))
+                .with_spacing(6.0)
+                .with_padding(Margins::new(PAD, 0.0, 4.0, 0.0))
                 .with_anchors(Anchors::FULL_RECT),
+        );
+        add(
+            tree,
+            row,
+            Label::new("●")
+                .with_size(9.0)
+                .with_color(p.playing_frame)
+                .with_min_size(Vec2::new(0.0, TAB_H)),
         );
         let title = add(
             tree,
             row,
-            Label::new("●  Game · live values")
-                .with_color(Color::WHITE)
+            Label::new("Live")
+                .with_font(FontRole::Strong)
+                .with_color(p.playing_text)
                 .with_min_size(Vec2::new(0.0, TAB_H)),
+        );
+        style::spacer(tree, row);
+        let back = add(
+            tree,
+            row,
+            Button::new("Back to scene")
+                .flat()
+                .with_tooltip("Show the scene's inspector again; the game plays on")
+                .with_min_size(Vec2::new(0.0, ROW_H)),
         );
         let card = add(
             tree,
@@ -285,6 +320,7 @@ impl LiveInspector {
             panel,
             ui_root,
             title,
+            back,
             card,
             node_name,
             header,
@@ -564,6 +600,13 @@ impl ember_scene::Node for LiveInspector {
             let Some(mut l) = node_mut::<LiveInspector>(ctx.tree(), me).cloned() else {
                 return;
             };
+            if ev.button == l.back {
+                ctx.emit(CommandRequested {
+                    sender: me,
+                    command: EditorCommand::BackToScene,
+                });
+                return;
+            }
             let popup = l.ui.list.picked(ev.button).is_some()
                 || l.fields.iter().any(|f| opens_popup(f, ev.button));
             let asked = if popup {
@@ -625,9 +668,10 @@ impl ember_scene::Node for LiveInspector {
 // --- The editor's side ------------------------------------------------
 
 impl LiveView {
-    /// The live inspector shows (a game plays and its tree is read).
+    /// The live inspector shows in the right dock: a game plays with its
+    /// picture in front and a running node was picked (D7.6).
     pub fn is_on(&self) -> bool {
-        self.on
+        self.on && self.inspect
     }
 }
 
@@ -714,9 +758,38 @@ impl EditorApp {
         self.playing_scene.is_none()
     }
 
-    /// The live panels show: the game plays (D4).
+    /// The running game is read for the live panels: its picture is in
+    /// front (D4; D7.6: on the Scene tab it is held aside, not read).
     pub fn shows_live(&self) -> bool {
         self.live.on
+    }
+
+    /// The right dock shows the live inspector (after a pick, D7.6).
+    pub fn shows_live_inspector(&self) -> bool {
+        self.live.on && self.live.inspect
+    }
+
+    /// The Scene tab shows the running tree (its "Running" toggle).
+    pub fn live_tree_on(&self) -> bool {
+        self.live.tree_on
+    }
+
+    /// Show the running tree in the Scene tab, or the scene's again.
+    pub fn live_tree(&mut self, on: bool) {
+        self.live.tree_on = on && self.play.is_some();
+        self.live.dirty = true;
+        self.status = if self.live.tree_on {
+            "The running tree: click a node to see its values as it runs".into()
+        } else {
+            "The scene's nodes again".into()
+        };
+    }
+
+    /// "Back to scene": the scene's inspector again, the game plays on.
+    pub fn back_to_scene(&mut self) {
+        self.live.inspect = false;
+        self.inspector_stale = true;
+        self.status = "The scene's inspector again: Pick shows a running node".into();
     }
 
     /// The running tree, depth first (empty when not playing).
@@ -840,6 +913,7 @@ impl EditorApp {
         match ask {
             LiveAsk::Select(id) => {
                 self.select_live(Some(id));
+                self.live.inspect = true;
                 let name = self
                     .play
                     .as_ref()
@@ -896,10 +970,12 @@ impl EditorApp {
     pub(super) fn sync_live(&mut self, ctx: &mut NodeContext) {
         let Some(p) = self.panels else { return };
         let Some(panel) = self.live.panel else { return };
-        let serial = self.play.as_ref().map(|p| p.serial());
-        let want = serial.is_some();
+        // The game held aside on the Scene tab still runs: its changes
+        // wait for the Game tab (D7.6).
+        let serial = self.play_session_any().map(|p| p.serial());
+        let running = serial.is_some();
         // Stop, or a new Play: what was not kept is gone.
-        if (!want && self.live.on) || serial.is_some_and(|s| s != self.live.session) {
+        if (!running && self.live.session != 0) || serial.is_some_and(|s| s != self.live.session) {
             let unkept = self.live.state.changes.len();
             if unkept > 0 {
                 let what = if unkept == 1 {
@@ -911,7 +987,7 @@ impl EditorApp {
                     "{what} not kept (Keep writes one into the scene)"
                 )));
             }
-            if !want && let Some(d) = self.live.selected_doc.filter(|&d| self.doc.is_live(d)) {
+            if !running && let Some(d) = self.live.selected_doc.filter(|&d| self.doc.is_live(d)) {
                 self.select(Some(d));
             }
             let session = serial.unwrap_or(0);
@@ -919,27 +995,13 @@ impl EditorApp {
             self.live.session = session;
             self.live.selected_doc = None;
             self.live.picking = false;
+            self.live.tree_on = false;
+            self.live.inspect = false;
             self.live.shape.clear();
             self.live.dirty = true;
-        }
-        if want != self.live.on {
-            self.live.on = want;
-            let (doc, selected) = (&self.doc, self.selected);
-            with_panel::<Outline>(ctx, p.outline, |o, ctx| {
-                o.set_live(ctx.tree(), want);
-                if !want {
-                    o.rebuild(ctx, doc, selected);
-                }
-            });
-            let tree = ctx.tree();
-            if let Some(i) = node_mut::<Inspector>(tree, p.inspector).map(|i| i.panel) {
-                set_visible(tree, i, !want);
-            }
-            if let Some(l) = node_mut::<LiveInspector>(tree, panel).map(|l| l.panel) {
-                set_visible(tree, l, want);
-            }
-            // Playing the open scene: show the selection as it runs.
-            if want && self.live.state.selected.is_none() {
+            // Playing the open scene: the selection as it runs, ready
+            // for the live inspector once it is asked for.
+            if running && self.play.is_some() {
                 let path = self.selected.map(|id| self.node_path(id));
                 let found = path.and_then(|path| self.live_find(&path));
                 let maps = found
@@ -948,9 +1010,46 @@ impl EditorApp {
                 if maps {
                     self.live.state.selected = found;
                 }
+                if let Some(id) = self.dev_pick.take().and_then(|p| self.live_find(&p)) {
+                    self.ask_live(LiveAsk::Select(id));
+                }
             }
         }
-        if !want {
+        let front = self.play.is_some();
+        self.live.on = front;
+        let want = (
+            front && self.live.tree_on,
+            front && self.live.inspect,
+            front,
+        );
+        if want != self.live.shown {
+            let was_tree = self.live.shown.0;
+            self.live.shown = want;
+            let (tree_live, inspect_live, toggle) = want;
+            if tree_live {
+                self.live.dirty = true;
+                self.live.shape.clear();
+            }
+            let (doc, selected) = (&self.doc, self.selected);
+            with_panel::<Outline>(ctx, p.outline, |o, ctx| {
+                o.set_live(ctx.tree(), tree_live);
+                o.set_running_toggle(ctx.tree(), toggle, tree_live);
+                if !tree_live && was_tree {
+                    o.rebuild(ctx, doc, selected);
+                }
+            });
+            let tree = ctx.tree();
+            if let Some(i) = node_mut::<Inspector>(tree, p.inspector).map(|i| i.panel) {
+                set_visible(tree, i, !inspect_live);
+            }
+            if let Some(l) = node_mut::<LiveInspector>(tree, panel).map(|l| l.panel) {
+                set_visible(tree, l, inspect_live);
+            }
+            if !inspect_live {
+                self.inspector_stale = true;
+            }
+        }
+        if !front {
             return;
         }
         let layout = self.layout;
@@ -958,11 +1057,11 @@ impl EditorApp {
             l.place(ctx.tree(), &layout);
         }
         let dirty = std::mem::take(&mut self.live.dirty);
-        if dirty || self.live.tree_in <= 0.0 {
+        if self.live.shown.0 && (dirty || self.live.tree_in <= 0.0) {
             self.live.tree_in = TREE_EVERY;
             self.refresh_live_tree(ctx);
         }
-        if dirty || self.live.values_in <= 0.0 {
+        if self.live.shown.1 && (dirty || self.live.values_in <= 0.0) {
             self.live.values_in = LIVE_EVERY;
             self.refresh_live_node(ctx);
         }

@@ -174,9 +174,16 @@ pub struct EditorTheme {
     /// The Stop button.
     #[serde(with = "hex")]
     pub stop: Color,
-    /// The status bar and strips while playing.
+    /// The status bar and strips while playing (unused since the quiet
+    /// Play of D7.6; kept for theme files that set it).
     #[serde(with = "hex")]
     pub playing_bar: Color,
+    /// The thin frame around the running game and the "Playing" dot.
+    #[serde(with = "hex")]
+    pub playing_frame: Color,
+    /// The "Playing · 60 fps" words and the inspector's "Live".
+    #[serde(with = "hex")]
+    pub playing_text: Color,
     /// Warnings, as text.
     #[serde(with = "hex")]
     pub warning: Color,
@@ -243,6 +250,18 @@ pub struct EditorTheme {
     #[serde(with = "hex")]
     pub console_value: Color,
 
+    // --- The logo (D7.6) ---
+    /// The flame's layers, each its deepest colour (a layer's top is the
+    /// next one's): outer, middle and core, and the glow under them.
+    #[serde(with = "hex")]
+    pub flame_outer: Color,
+    #[serde(with = "hex")]
+    pub flame_mid: Color,
+    #[serde(with = "hex")]
+    pub flame_core: Color,
+    #[serde(with = "hex")]
+    pub flame_glow: Color,
+
     // --- Corners ---
     /// Corners of fields and buttons, in pixels.
     pub radius_field: f32,
@@ -299,9 +318,12 @@ impl EditorTheme {
             picked: rgb(0xF2, 0xC1, 0x4E),
 
             // States
-            play: rgb(0x2E, 0x9E, 0x5B),
+            // White reads at 4.9:1 on it (the proposal's #2E9E5B: 3.4:1).
+            play: rgb(0x23, 0x80, 0x49),
             stop: rgb(0xC2, 0x44, 0x3C),
             playing_bar: rgb(0x1D, 0x5A, 0x38),
+            playing_frame: rgb(0x2E, 0x9E, 0x5B),
+            playing_text: rgb(0x8F, 0xE0, 0xAE),
             warning: rgb(0xE8, 0xB0, 0x4E),
             error: rgb(0xF8, 0x62, 0x56),
             success: rgb(0x5B, 0xC0, 0x7A),
@@ -331,6 +353,12 @@ impl EditorTheme {
             profile_draw: rgb(0xB9, 0xA3, 0xE8),
             profile_other: rgba(0x8C, 0x91, 0x9A, 0xB3),
             console_value: rgb(0x9E, 0xD1, 0xFA),
+
+            // The logo
+            flame_outer: rgb(0xD9, 0x48, 0x1F),
+            flame_mid: rgb(0xF2, 0x8C, 0x38),
+            flame_core: rgb(0xFF, 0xC7, 0x5A),
+            flame_glow: rgba(0xF2, 0x8C, 0x38, 0x8C),
 
             // Corners
             radius_field: 6.0,
@@ -379,6 +407,8 @@ impl EditorTheme {
         "play",
         "stop",
         "playing_bar",
+        "playing_frame",
+        "playing_text",
         "warning",
         "error",
         "success",
@@ -400,6 +430,10 @@ impl EditorTheme {
         "profile_draw",
         "profile_other",
         "console_value",
+        "flame_outer",
+        "flame_mid",
+        "flame_core",
+        "flame_glow",
         "radius_field",
         "radius_tab",
         "radius_tooltip",
@@ -763,11 +797,22 @@ mod tests {
             &[("accent", p.accent), ("accent_hover", p.accent_hover)],
         );
         // Play and Stop are tinted accent buttons: each gets the label
-        // that reads best.
+        // that reads best, white on both (D7.6).
         let t = p.ui_theme();
         for tint in [p.play, p.stop] {
             check(&[("label", t.accent_text_on(tint))], &[("tint", tint)]);
+            assert_eq!(t.accent_text_on(tint), Color::WHITE);
+            assert!(ember_ui::contrast(Color::WHITE, tint) >= 4.5);
         }
+        // The playing words read on the top bar and the docks.
+        check(
+            &[("playing_text", p.playing_text)],
+            &[
+                ("top bar", p.top_bar),
+                ("dock", p.dock),
+                ("button", p.button),
+            ],
+        );
     }
 
     #[test]

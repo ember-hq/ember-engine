@@ -216,8 +216,11 @@ pub struct Outline {
     pub project: ProjectTab,
     pub ui_root: NodeId,
     pub tab: DockTab,
-    /// The tab strip, green while it shows the running game.
+    /// The tab strip.
     pub strip: NodeId,
+    /// "Running", at the strip's right while a game plays (D7.6): the
+    /// rows show the running tree, or the scene's again.
+    pub running: NodeId,
     /// The rows are the running game's nodes (D4).
     pub live: bool,
     /// The icon sheet, once loaded (D7.2).
@@ -285,11 +288,23 @@ impl Outline {
             filter_bar,
             TextInput::new()
                 .with_placeholder("Filter nodes")
-                .with_min_size(Vec2::new(0.0, ROW_H - 2.0))
+                // Narrow at least: the Running toggle shares the row (D7.6).
+                .with_min_size(Vec2::new(60.0, ROW_H - 2.0))
                 .with_tooltip(
                     "Show the nodes whose name or class holds this text. Escape clears it.",
                 )
                 .expanding(),
+        );
+        // While a game plays here (D7.6): the running tree, or the scene's.
+        let running = add(
+            tree,
+            filter_bar,
+            Button::new("● Running")
+                .with_text_color(p.playing_text)
+                .with_padding(Vec2::new(8.0, 3.0))
+                .with_tooltip("Show the running game's nodes; again for the scene's")
+                .with_min_size(Vec2::new(0.0, ROW_H - 2.0))
+                .hidden(),
         );
         let scroll = add(tree, scene_page, ScrollContainer::new());
         let list = add(
@@ -404,6 +419,7 @@ impl Outline {
             ui_root,
             tab: DockTab::Scene,
             strip,
+            running,
             live: false,
             icons: None,
         };
@@ -1301,20 +1317,23 @@ fn rect_of(tree: &NodeTree, id: NodeId) -> Option<Rect> {
 }
 
 impl Outline {
-    /// Show the running game (`true`: the Game tab on a green strip) or
-    /// the scene again. The caller fills the rows after.
+    /// Show the running tree (`true`) or the scene's nodes again; the
+    /// tab keeps its name and colours (D7.6). The caller fills the rows
+    /// after.
     pub fn set_live(&mut self, tree: &mut NodeTree, live: bool) {
         self.live = live;
         self.drag = None;
-        super::set_button(tree, self.scene_tab, if live { "Game" } else { "Scene" });
-        if let Some(p) = node_mut::<Panel>(tree, self.strip) {
-            p.background = Some(if live {
-                style::palette().playing_bar
-            } else {
-                style::palette().chrome
-            });
+        set_visible(tree, self.filter_icon, !live);
+        set_visible(tree, self.filter_field, !live);
+    }
+
+    /// The "Running" toggle: `shown` while a game plays here, lit while
+    /// the rows are the running tree.
+    pub fn set_running_toggle(&self, tree: &mut NodeTree, shown: bool, on: bool) {
+        if let Some(b) = node_mut::<Button>(tree, self.running) {
+            b.base_mut().visible = shown;
+            b.set_selected(on);
         }
-        set_visible(tree, self.filter_bar, !live);
     }
 
     /// Replace the rows with the running tree's (`rows`), `more` rows
@@ -1467,6 +1486,8 @@ impl ember_scene::Node for Outline {
             let mut send = None;
             if let Some((_, tab)) = tab {
                 outline.show_tab(ctx.tree(), tab);
+            } else if ev.button == outline.running {
+                send = Some(EditorCommand::ToggleRunningTree);
             } else if ev.button == outline.filter_icon {
                 if let Some(r) = node_mut::<UiRoot>(ctx.tree(), ui_root) {
                     r.request_focus(Some(outline.filter_field));

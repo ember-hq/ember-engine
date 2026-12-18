@@ -675,6 +675,12 @@ impl Node for StartScreen {
     fn ready(&mut self, ctx: &mut NodeContext) {
         crate::font::install_default_font(ctx.render());
         let me = ctx.current_id();
+        // The logo's name in SemiBold (D7.6).
+        crate::font::install_ui_fonts(ctx.render());
+        let ui_root = ctx.tree().children(me).first().copied();
+        if let Some(root) = ui_root.and_then(|id| node_mut::<UiRoot>(ctx.tree(), id)) {
+            root.set_theme(style::theme());
+        }
         ctx.connect::<ButtonClicked>(me, |ctx, ev| queue(ctx, Event::Click(ev.button)));
         ctx.connect::<TextChanged>(me, |ctx, ev| {
             queue(ctx, Event::Text(ev.input, ev.text.clone()));
@@ -772,8 +778,13 @@ pub fn build_start_tree(screen: StartScreen) -> NodeTree {
 /// change); returns its root.
 pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
     let theme = style::theme();
+    let prefs = Some(screen.store.dir().to_path_buf());
     let root = tree.insert(screen);
-    let ui_root = add(tree, root, UiRoot::new(theme.clone()));
+    let ui_root = add(
+        tree,
+        root,
+        UiRoot::new(theme.clone()).register::<super::flame::FlameMark>(),
+    );
 
     // Home: two columns.
     let home = add(
@@ -799,12 +810,24 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
             .with_spacing(10.0)
             .with_min_size(Vec2::new(LEFT_W, 0.0)),
     );
+    // The logo: the flame, fully animated (D7.6), and the name.
+    let brand = add(tree, left, HBox::new().with_spacing(10.0));
     add(
         tree,
-        left,
+        brand,
+        super::flame::FlameMark::new(48.0)
+            .with_motion(super::flame::FlameMotion::Full)
+            .with_prefs(prefs)
+            .with_min_size(Vec2::new(48.0, 56.0)),
+    );
+    add(
+        tree,
+        brand,
         Label::new("Ember")
+            .with_font(FontRole::Strong)
             .with_size(40.0)
-            .with_color(style::palette().accent),
+            .with_color(style::palette().text_strong)
+            .with_min_size(Vec2::new(0.0, 56.0)),
     );
     add(
         tree,

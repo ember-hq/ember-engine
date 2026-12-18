@@ -693,7 +693,7 @@ impl super::EditorApp {
     pub(super) fn blur_console(&mut self, ctx: &mut NodeContext) {
         self.focus_console(ctx, false);
         if self.play.is_some() {
-            self.status = "The keys are the game's again — F5 or Escape to stop".into();
+            self.status = "The keys are the game's again — F5 stops".into();
         }
     }
 

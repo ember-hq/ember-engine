@@ -397,6 +397,45 @@ the design notes' v0.4 decisions page; each entry names its own.
   range, as one undo step; a reset button on hover puts back the class's
   default. The live inspector uses the same rows, a changed value's field
   has an orange border, and it says in one line what Keep will do.
+- **One top bar** (v0.4 D7.6). The menu row and the toolbar are one bar:
+  the flame and "Ember", the menus, the file actions, **Play in the
+  middle** with its ▾ menu, Pause (F7) and Step (F8) beside it, the
+  scene's name and the dock toggles on the right. Play reads white on a
+  darker green (4.9:1); Stop takes its place while a game runs, and a
+  "● Playing · 60 fps" pill shows the real frames a second.
+- **The Play menu** (v0.4 D7.6). Play in the editor (F5), Play in a
+  window (⇧F5), Play this scene (F6) and "Default for the Play button…"
+  (Cmd+,). F5 and the Play button play where `general.play_default` in
+  the editor's settings says (`"editor"` unless set to `"window"`); F6
+  plays the open scene there; the menu's items say where, and the
+  default's carries the check mark.
+- **Play in a window** (v0.4 D7.6). The game runs in its own
+  `ember-player` window, found where Export finds the players; the scene
+  and scripts are saved first. What it prints comes to the Output tab,
+  stamped like the rest; Stop ends it, and a non-zero exit code is said.
+  Without a player, Output says how to build one.
+- **Quiet Play** (v0.4 D7.6). Nothing in the layout moves: the docks stay
+  as they were, the Scene tab keeps the scene with a "Running" toggle for
+  the running tree, and the scene's inspector stays until a node is
+  picked (Pick, or a running row); the live inspector then has "Back to
+  scene". No green strips or status bar: a thin green frame around the
+  game says it runs.
+- **Edit while playing** (v0.4 D7.6). The Scene tab no longer stops the
+  game: the game holds (`general.pause_on_scene_tab`, on unless set to
+  `false`) and the scene is edited as when stopped, with undo; nothing
+  done there reaches the running game. The Game tab goes back to it, and
+  Run › Restart (Cmd+R) plays again from the scene as it is now.
+- **An animated flame** (v0.4 D7.6) in place of the ◆: drawn from shapes
+  in the theme's `flame_outer`, `flame_mid`, `flame_core` and
+  `flame_glow`. Still in the top bar while editing, flickering while a
+  game plays, fully alive on the start screen (sway, breathing core,
+  sparks). `appearance.reduce_motion: true` in the editor's settings
+  stops every animation.
+- **SemiBold and Mono faces** (v0.4 D7.6): subsets of Noto Sans SemiBold
+  and Noto Sans Mono (OFL) beside the editor's font, for the brand, titles
+  and main buttons, and for numbers. The editor's faces gained − ▾ and ⌥.
+- **Sharp on a Retina screen** (v0.4 D7.6): the editor's window is
+  high-DPI; games keep their own setting.
 
 #### Export and the web
 
@@ -438,6 +477,19 @@ the design notes' v0.4 decisions page; each entry names its own.
   opens.
 
 #### For Rust code
+
+- **Blended triangles** (v0.4 D7.6): `RenderingServer::draw_triangles`
+  draws a list of `ColorVertex` triangles with a colour per corner,
+  blended across each triangle by the macroquad renderer (the default
+  fills each with its corners' average, `average_color`). Nothing draws
+  with it unless asked.
+- **Font roles** (v0.4 D7.6): `ember_ui::FontRole` (`Body`, `Strong`,
+  `Mono`) on `Label` and `Button` (`with_font`), with `Theme::font_strong`
+  and `font_mono`; unset, every role draws in the default font.
+- **`Key::Comma`** (v0.4 D7.6), mapped by the macroquad runner.
+- **Another first scene** (v0.4 D7.6): `ProjectRun::first_scene` runs a
+  project from another of its scenes; `ember-player <folder> --scene
+  <path>` does the same from the command line.
 
 - **Text field border colour** (v0.4 D7.5): `TextInput::border_color`
   (`with_border_color`), drawn while the field is not focused.
@@ -539,6 +591,9 @@ the design notes' v0.4 decisions page; each entry names its own.
 
 ### Changed
 
+- **Escape no longer stops Play in the editor** (v0.4 D7.6), and the
+  Scene tab no longer stops it: F5, ⇧F5, F6 and the Stop button do. With
+  Pick on, Escape turns it off.
 - **A press is never lost between two fixed steps**, or seen twice
   (ADR-088): `physics_process` reads the input collected since its last
   step.

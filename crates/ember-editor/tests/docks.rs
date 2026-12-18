@@ -592,7 +592,7 @@ fn play_and_stop_are_stamped_lines_of_the_output() {
     keys(&mut e, &[CMD], Key::J);
     keys(&mut e, &[], Key::F6);
     assert!(app(&e).play_session().is_some());
-    keys(&mut e, &[], Key::Escape);
+    keys(&mut e, &[], Key::F5);
     assert!(app(&e).play_session().is_none());
     idle(&mut e);
     let out = app(&e).output.clone();

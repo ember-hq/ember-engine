@@ -104,8 +104,7 @@ mod ui_font_tests {
             ("semibold", STRONG_BYTES),
             ("mono", MONO_UI_BYTES),
         ] {
-            let face =
-                ttf_parser::Face::parse(bytes, 0).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let face = ttf_parser::Face::parse(bytes, 0).unwrap_or_else(|e| panic!("{name}: {e}"));
             let signs: &[char] = if name == "mono" {
                 &['0', '9', '.', '−', '×', '·', 'm', 's']
             } else {
