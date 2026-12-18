@@ -325,6 +325,10 @@ pub trait Control: Node {
     fn cursor(&self) -> CursorIcon {
         CursorIcon::Default
     }
+    /// The wheel moved over this control: `delta` screen points, up
+    /// (away from the user) positive. A trackpad sends a little every
+    /// frame, a mouse wheel [`NOTCH_POINTS`](ember_input::NOTCH_POINTS)
+    /// a notch.
     fn on_mouse_wheel(&mut self, _delta: f32) {}
     fn on_key_press(&mut self, _key: Key) {}
     /// A typed character (from `Input::chars_typed`, control characters

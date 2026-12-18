@@ -81,9 +81,10 @@ pub struct Input {
     /// Backspace and Escape are left out (they are keys). The editor's
     /// shell sends them (D1, ADR-096); a game reads `keys_pressed`.
     pub ctrl_chars: Vec<char>,
-    /// Mouse-wheel movement this frame, in the backend's notches/lines.
-    /// `y > 0` means the wheel moved up (away from the user); `x` is
-    /// horizontal scrolling. `Vec2::ZERO` when the wheel did not move.
+    /// Mouse-wheel movement this frame (every event of the frame added
+    /// up), in the backend's own units: see [`wheel_points`] for screen
+    /// points. `y > 0` means the wheel moved up (away from the user); `x`
+    /// is horizontal scrolling. `Vec2::ZERO` when the wheel did not move.
     pub mouse_wheel: Vec2,
     /// The window's close button was pressed this frame. Only reported
     /// when the window was opened with `WindowConfig::confirm_close`;
@@ -201,6 +202,12 @@ impl Input {
         self.mouse_wheel != Vec2::ZERO
     }
 
+    /// The wheel's movement this frame in screen points
+    /// ([`wheel_points`]): what a list scrolls by.
+    pub fn wheel_points(&self) -> Vec2 {
+        wheel_points(self.mouse_wheel)
+    }
+
     // --- Touch queries ---
 
     /// Iterate every touch point that started **this frame**.
@@ -307,4 +314,21 @@ impl Input {
 /// once per frame, before `process`.
 pub trait InputSink {
     fn set_input(&mut self, input: Input);
+}
+
+/// Points one wheel notch moves: three lines of text.
+pub const NOTCH_POINTS: f32 = 40.0;
+
+/// The wheel's movement `wheel` (in the backend's units) in screen
+/// points. macOS and the web report points already (a trackpad exactly,
+/// a macOS mouse wheel as lines × 10), Windows 120ths of a notch, X11
+/// whole notches.
+pub fn wheel_points(wheel: Vec2) -> Vec2 {
+    if cfg!(any(target_os = "macos", target_arch = "wasm32")) {
+        wheel
+    } else if cfg!(windows) {
+        wheel / 120.0 * NOTCH_POINTS
+    } else {
+        wheel * NOTCH_POINTS
+    }
 }

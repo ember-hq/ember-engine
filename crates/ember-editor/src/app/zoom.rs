@@ -217,18 +217,7 @@ pub fn percent(zoom: f32) -> String {
     }
 }
 
-/// The wheel's movement in window points. The backends report it in
-/// their own units: macOS in points (a trackpad exactly, a mouse wheel
-/// in lines × 10), Windows in 120ths of a notch, X11 in notches.
-pub fn wheel_points(wheel: Vec2) -> Vec2 {
-    if cfg!(target_os = "macos") {
-        wheel
-    } else if cfg!(windows) {
-        wheel / 120.0 * 40.0
-    } else {
-        wheel * 40.0
-    }
-}
+pub use ember_input::wheel_points;
 
 /// The zoom factor for `points` of Cmd+scroll (up zooms in).
 pub fn wheel_factor(points: f32) -> f32 {

@@ -27,10 +27,13 @@ fn scroll_list(ui: &mut Ui) -> (NodeId, Vec<NodeId>) {
     (sc, rows)
 }
 
+/// The wheel moved `y` screen points over `at` (sent in this platform's
+/// own wheel units).
 fn wheel(ui: &mut Ui, at: Vec2, y: f32) {
+    let unit = ember_input::wheel_points(Vec2::new(0.0, 1.0)).y;
     ui.frame(Input {
         mouse_pos: at,
-        mouse_wheel: Vec2::new(0.0, y),
+        mouse_wheel: Vec2::new(0.0, y / unit),
         ..Input::default()
     });
 }
@@ -63,19 +66,19 @@ fn wheel_over_the_container_scrolls_its_children_next_layout() {
     let mut ui = Ui::new();
     let (sc, rows) = scroll_list(&mut ui);
     ui.frame(Input::default());
-    wheel(&mut ui, Vec2::new(50.0, 50.0), -2.0);
+    wheel(&mut ui, Vec2::new(50.0, 50.0), -80.0);
     assert_eq!(ui.get::<ScrollContainer>(sc).scroll(), 80.0);
     ui.frame(Input::default());
     assert_eq!(ui.get::<Swatch>(rows[0]).rect().y, -80.0);
     assert_eq!(ui.get::<Swatch>(rows[2]).rect().y, 0.0);
 
-    wheel(&mut ui, Vec2::new(500.0, 400.0), -2.0);
+    wheel(&mut ui, Vec2::new(500.0, 400.0), -80.0);
     assert_eq!(
         ui.get::<ScrollContainer>(sc).scroll(),
         80.0,
         "the wheel elsewhere does nothing"
     );
-    wheel(&mut ui, Vec2::new(50.0, 50.0), -100.0);
+    wheel(&mut ui, Vec2::new(50.0, 50.0), -4000.0);
     assert_eq!(ui.get::<ScrollContainer>(sc).scroll(), 300.0, "clamped");
 }
 
@@ -107,11 +110,13 @@ fn children_draw_inside_the_clip_and_the_scrollbar_after_it() {
         .filter(|c| matches!(c, RecordedCall::DrawRect { .. }))
         .count();
     assert_eq!(rects_between, 10, "every swatch draws inside the clip");
-    let thumb = Rect::new(192.0, 0.0, 8.0, 25.0);
+    // A pill in the 10-wide grab area, 2 in from the thumb's ends (its
+    // width follows the pointer).
+    let pill = |r: &Rect| r.x >= 190.0 && r.x + r.w <= 200.0 && r.y == 2.0 && r.h == 21.0;
     assert!(
         calls[pop..]
             .iter()
-            .any(|c| matches!(c, RecordedCall::DrawRect { rect, .. } if *rect == thumb)),
+            .any(|c| matches!(c, RecordedCall::DrawRectRounded { rect, .. } if pill(rect))),
         "scrollbar thumb drawn after the clip closes"
     );
     assert_eq!(

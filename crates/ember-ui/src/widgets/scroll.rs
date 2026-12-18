@@ -2,27 +2,38 @@
 
 use crate::{ChildLayout, Control, ControlBase, UiDrawContext};
 use ember_core::math::Rect;
+use ember_input::MouseButton;
 use glam::Vec2;
 
-/// Width of the scrollbar, in pixels. Reserved on the right only while
-/// the content is taller than the container.
-pub const SCROLLBAR_WIDTH: f32 = 8.0;
-/// Pixels scrolled per wheel notch.
-pub const SCROLL_STEP: f32 = 40.0;
+/// Width of the scrollbar, in pixels: what the pointer can grab.
+/// Reserved on the right only while the content is taller than the
+/// container.
+pub const SCROLLBAR_WIDTH: f32 = 10.0;
+/// Pixels scrolled per wheel notch (a trackpad scrolls by what it
+/// moved, point for point).
+pub const SCROLL_STEP: f32 = ember_input::NOTCH_POINTS;
 /// Smallest scrollbar thumb, in pixels.
-const MIN_THUMB: f32 = 16.0;
+const MIN_THUMB: f32 = 24.0;
+/// The thumb's drawn width at rest, under the pointer and held.
+const THUMB_REST: f32 = 4.0;
+const THUMB_NEAR: f32 = 6.0;
+const THUMB_HELD: f32 = 8.0;
 
 /// Children are laid out at the container's width and their desired
 /// height, from the top of the content, then shifted by the scroll
 /// offset. Their drawing and the pointer are clipped to the container
 /// (ADR-035). Usually holds a single `VBox`.
 ///
-/// Vertical only in v0.1. The wheel scrolls while the pointer is over it.
+/// Vertical only. The wheel or a trackpad scrolls while the pointer is
+/// over it; the scrollbar's thumb can be dragged, and a press on its
+/// track brings the thumb there and drags it from its middle.
 pub struct ScrollContainer {
     name: String,
     base: ControlBase,
     scroll: f32,
     content_height: f32,
+    /// While the thumb is held: where on it the pointer took it.
+    grab: Option<f32>,
 }
 
 impl ScrollContainer {
@@ -32,6 +43,22 @@ impl ScrollContainer {
             base: ControlBase::new(),
             scroll: 0.0,
             content_height: 0.0,
+            grab: None,
+        }
+    }
+
+    /// The scrollbar's thumb is being dragged.
+    pub fn dragging(&self) -> bool {
+        self.grab.is_some()
+    }
+
+    /// Scroll so the thumb's top sits at `top` (screen y).
+    fn thumb_to(&mut self, top: f32) {
+        let Some(thumb) = self.thumb() else { return };
+        let r = self.rect();
+        let travel = r.h - thumb.h;
+        if travel > 0.0 {
+            self.set_scroll((top - r.y) / travel * self.max_scroll());
         }
     }
 
@@ -141,20 +168,63 @@ impl Control for ScrollContainer {
         Some(self.viewport())
     }
 
-    /// Wheel up (positive y) scrolls towards the top.
+    /// Wheel up (positive y, in points) scrolls towards the top.
     fn on_mouse_wheel(&mut self, delta: f32) {
-        self.set_scroll(self.scroll - delta * SCROLL_STEP);
+        self.set_scroll(self.scroll - delta);
+    }
+
+    fn on_mouse_down(&mut self, button: MouseButton, pos: Vec2) {
+        if button != MouseButton::Left {
+            return;
+        }
+        let Some(thumb) = self.thumb() else { return };
+        if pos.x < thumb.x {
+            return;
+        }
+        if (thumb.y..thumb.y + thumb.h).contains(&pos.y) {
+            self.grab = Some(pos.y - thumb.y);
+        } else {
+            let grab = thumb.h * 0.5;
+            self.grab = Some(grab);
+            self.thumb_to(pos.y - grab);
+        }
+    }
+
+    fn on_mouse_drag(&mut self, pos: Vec2) {
+        if let Some(grab) = self.grab {
+            self.thumb_to(pos.y - grab);
+        }
+    }
+
+    fn on_mouse_up(&mut self, _button: MouseButton, _pos: Vec2) {
+        self.grab = None;
     }
 
     fn draw_control(&self, _ui: &mut UiDrawContext) {}
 
+    /// A slim pill at rest that widens under the pointer and while held,
+    /// over a faint track while it can be grabbed.
     fn draw_overlay(&self, ui: &mut UiDrawContext) {
-        if let Some(thumb) = self.thumb() {
-            let color = ui.theme().scrollbar;
-            // Kept to half its width: a rounded theme gives a pill.
-            let radius = ui.theme().corner_radius;
-            ui.draw_background_rounded(thumb, radius, color);
+        let Some(thumb) = self.thumb() else { return };
+        let color = ui.theme().scrollbar;
+        let (near, held) = (self.base.hovered, self.grab.is_some());
+        let r = self.rect();
+        if near || held {
+            let track = Rect::new(thumb.x + 1.0, r.y + 1.0, thumb.w - 2.0, r.h - 2.0);
+            ui.draw_background_rounded(track, track.w * 0.5, color.with_alpha(0.12));
         }
+        let (w, alpha) = match (held, near) {
+            (true, _) => (THUMB_HELD, 1.0),
+            (false, true) => (THUMB_NEAR, 0.85),
+            (false, false) => (THUMB_REST, 0.6),
+        };
+        let pill = Rect::new(
+            thumb.x + (thumb.w - w) * 0.5,
+            thumb.y + 2.0,
+            w,
+            (thumb.h - 4.0).max(w),
+        );
+        ui.draw_background_rounded(pill, w * 0.5, color.with_alpha(color.a * alpha));
     }
 }
 
@@ -182,11 +252,13 @@ mod tests {
     }
 
     #[test]
-    fn wheel_up_scrolls_towards_the_top() {
+    fn the_wheel_scrolls_point_for_point_up_towards_the_top() {
         let mut s = sc(100.0, 400.0);
-        s.on_mouse_wheel(-1.0);
+        s.on_mouse_wheel(-SCROLL_STEP);
         assert_eq!(s.scroll(), SCROLL_STEP);
-        s.on_mouse_wheel(1.0);
+        s.on_mouse_wheel(3.0);
+        assert_eq!(s.scroll(), SCROLL_STEP - 3.0, "a trackpad's few points");
+        s.on_mouse_wheel(100.0);
         assert_eq!(s.scroll(), 0.0);
     }
 
@@ -194,8 +266,36 @@ mod tests {
     fn thumb_only_when_overflowing_and_tracks_the_scroll() {
         assert_eq!(sc(100.0, 100.0).thumb(), None);
         let mut s = sc(100.0, 400.0);
-        assert_eq!(s.thumb(), Some(Rect::new(92.0, 0.0, 8.0, 25.0)));
+        assert_eq!(s.thumb(), Some(Rect::new(90.0, 0.0, 10.0, 25.0)));
         s.set_scroll(300.0);
-        assert_eq!(s.thumb(), Some(Rect::new(92.0, 75.0, 8.0, 25.0)));
+        assert_eq!(s.thumb(), Some(Rect::new(90.0, 75.0, 10.0, 25.0)));
+    }
+
+    #[test]
+    fn dragging_the_thumb_scrolls_with_it() {
+        let mut s = sc(100.0, 400.0);
+        // Taken 5 points into the thumb, moved down half its travel.
+        s.on_mouse_down(MouseButton::Left, Vec2::new(95.0, 5.0));
+        assert!(s.dragging());
+        s.on_mouse_drag(Vec2::new(95.0, 5.0 + 37.5));
+        assert_eq!(s.scroll(), 150.0);
+        s.on_mouse_drag(Vec2::new(95.0, 500.0));
+        assert_eq!(s.scroll(), 300.0, "held at the end");
+        s.on_mouse_up(MouseButton::Left, Vec2::new(95.0, 500.0));
+        assert!(!s.dragging());
+        s.on_mouse_drag(Vec2::new(95.0, 0.0));
+        assert_eq!(s.scroll(), 300.0, "let go");
+    }
+
+    #[test]
+    fn a_press_on_the_track_brings_the_thumb_and_a_press_on_the_list_does_not() {
+        let mut s = sc(100.0, 400.0);
+        s.on_mouse_down(MouseButton::Left, Vec2::new(40.0, 80.0));
+        assert!(!s.dragging());
+        assert_eq!(s.scroll(), 0.0);
+        // The thumb (25 high) centred on y 50: its top at 37.5, half way.
+        s.on_mouse_down(MouseButton::Left, Vec2::new(95.0, 50.0));
+        assert_eq!(s.scroll(), 150.0);
+        assert!(s.dragging());
     }
 }

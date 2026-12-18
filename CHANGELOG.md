@@ -652,6 +652,16 @@ the design notes' v0.4 decisions page; each entry names its own.
 
 ### Changed
 
+- Editor: folding a node in the Scene tab shows and hides its rows in
+  place, sliding them open or shut in 0.14 s, instead of building every
+  row again. `Panel` gains `clip`: its own size only, its children cut
+  at its edges.
+- Scrolling: a trackpad scrolls point for point and a wheel notch 40
+  points on every platform (`ember_input::wheel_points`); every wheel
+  event of a frame counts, not only the last. The scrollbar's thumb can
+  be dragged, a press on its track brings it there, and it widens under
+  the pointer.
+
 - **The editor draws 30 frames a second at rest**, half a second after the
   last thing moved, instead of every frame the display shows (60 or 120).
   The pointer, a key, the wheel, a dropped file, a bridge call or a new

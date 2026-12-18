@@ -760,7 +760,8 @@ impl super::EditorApp {
         }
         let over = rect.contains(input.mouse_pos);
         if over && input.mouse_wheel.y != 0.0 {
-            self.shell_wheel += input.mouse_wheel.y * WHEEL_LINES;
+            let notches = input.wheel_points().y / ember_input::NOTCH_POINTS;
+            self.shell_wheel += notches * WHEEL_LINES;
             let lines = self.shell_wheel.trunc();
             self.shell_wheel -= lines;
             shell.scroll(lines as i32);
