@@ -1754,6 +1754,76 @@ impl EditorApp {
         })
     }
 
+    /// What the `Tween` `id` can move, for its `property`'s list: its
+    /// target's properties of a kind a tween moves (a number, a Vec2, a
+    /// colour), then the target's script exports of such a kind, then its
+    /// material's parameters as `material_params/<name>` (a float, a vec2
+    /// or a colour). `Err` says why there is nothing to choose from.
+    fn tween_choices(&mut self, id: NodeId) -> Result<Vec<String>, String> {
+        use ember_scene::ClassDbNodes;
+        use ember_servers::ParamKind;
+        let tree = self.doc.tree();
+        let target = tree
+            .get(id)
+            .and_then(|n| n.get_property("target"))
+            .and_then(|v| v.as_str().map(str::to_string))
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| "..".to_string());
+        let Some(to) = tree.find(id, target.trim()) else {
+            return Err(format!(
+                "The tween's target `{target}` names no node: set its target first                  (a path from the tween, `..` is its parent)"
+            ));
+        };
+        let class = self.doc.class_of(to).unwrap_or("");
+        // A fresh node of the class says whether an integer takes the
+        // numbers with a fraction a tween writes.
+        let mut fresh = self.doc.classes().instantiate_node(class);
+        let mut items: Vec<String> = Vec::new();
+        for (key, value) in self.doc.properties(to).unwrap_or_default() {
+            let moves = match value {
+                Variant::Float(_) | Variant::Vec2(_) | Variant::Color(_) => true,
+                Variant::Int(i) => fresh
+                    .as_mut()
+                    .is_some_and(|n| n.set_property(key, &Variant::Float(i as f64))),
+                _ => false,
+            };
+            if moves {
+                items.push(key.to_string());
+            }
+        }
+        if let Some(path) = self.doc.script_of(to).map(|s| s.path.clone())
+            && let Ok(info) = self.script_info(&path)
+        {
+            for (key, value) in &info.exports {
+                let moves = matches!(
+                    value,
+                    Variant::Float(_) | Variant::Int(_) | Variant::Vec2(_) | Variant::Color(_)
+                );
+                if moves && !items.contains(key) {
+                    items.push(key.clone());
+                }
+            }
+        }
+        if let Some(code) = self
+            .doc
+            .tree()
+            .get(to)
+            .and_then(|n| n.material())
+            .and_then(|m| m.code())
+        {
+            for p in &code.params {
+                if !matches!(p.kind, ParamKind::Int | ParamKind::Bool) {
+                    items.push(format!("{}{}", ember_scene::material::PARAM_PATH, p.name));
+                }
+            }
+        }
+        if items.is_empty() {
+            let name = self.doc.tree().get(to).map_or("", |n| n.name());
+            return Err(format!("`{name}` ({class}) has nothing a tween can move"));
+        }
+        Ok(items)
+    }
+
     /// Apply one of the inspector's E4 requests on the selection.
     fn node_extra(&mut self, command: EditorCommand, ctx: &mut NodeContext) {
         use EditorCommand as C;
@@ -1766,6 +1836,27 @@ impl EditorApp {
             C::ResetOverride(key) => {
                 let r = self.doc.reset_override(id, key);
                 self.report(&format!("{key} follows its scene again"), r);
+            }
+            C::Pick(inspector::PickFor::Property(key))
+                if (self.doc.class_of(id).unwrap_or(""), key) == inspector::TWEEN_PROPERTY =>
+            {
+                match self.tween_choices(id) {
+                    Ok(items) => {
+                        if let Some(p) = self.panels {
+                            let layout = self.layout;
+                            with_panel::<Inspector>(ctx, p.inspector, |i, ctx| {
+                                i.open_picker(
+                                    ctx,
+                                    &layout,
+                                    inspector::PickFor::Property(key),
+                                    "Choose what it moves",
+                                    items,
+                                )
+                            });
+                        }
+                    }
+                    Err(why) => self.status = why,
+                }
             }
             C::Pick(what) => {
                 let Some(root) = self.files_root() else {

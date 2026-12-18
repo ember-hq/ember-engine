@@ -81,6 +81,11 @@ pub const RESOURCE_KEYS: &[(&str, crate::files::FileKind)] = &[
     ("material", crate::files::FileKind::Shader),
 ];
 
+/// The property whose list button offers what its node can move: a
+/// `Tween`'s `property` (its target's properties and material
+/// parameters).
+pub const TWEEN_PROPERTY: (&str, &str) = ("Tween", "property");
+
 /// Properties shown in a section of their own, not as a row: a
 /// material's parameters (v0.4 L2).
 const SECTION_KEYS: &[&str] = &["material_params"];
@@ -1131,6 +1136,8 @@ impl Inspector {
                 },
                 angle: angle_of(key, doc_text, &v),
                 file: is_file,
+                choose: ((class, key) == TWEEN_PROPERTY)
+                    .then_some("Choose what it moves from its target's properties"),
                 reset: true,
                 reset_always: overridden,
                 default: if overridden { None } else { default_of(key) },

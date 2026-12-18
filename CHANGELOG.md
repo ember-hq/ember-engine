@@ -82,7 +82,11 @@ the design notes' v0.4 decisions page; each entry names its own.
   running when the shader reloads. The same path works in the scene file,
   in the inspector's `property` field and from Luau
   (`tween.property = "material_params/progress"`); in Rust,
-  `Tween::to("", 1.0, 0.5).material_param("progress")`.
+  `Tween::to("", 1.0, 0.5).material_param("progress")`. In the
+  inspector, the list button beside a tween's `property` offers what its
+  target can move: its properties that are numbers, Vec2s or colours, its
+  script's such exports, then its material's parameters
+  (`material_params/…`), so no path needs typing.
 - **Looks for sprites and shapes** (ADR-090). `blend` (`Alpha`, `Add`,
   `Multiply`) on `Sprite`, `AnimatedSprite`, `Shape2D` and `Particles2D`;
   `flash` and a one-pixel `outline` on the two sprites.
@@ -239,6 +243,9 @@ the design notes' v0.4 decisions page; each entry names its own.
   too. A comment that starts with `[min, max]` gives its range:
   `uniform float progress = 0.5; // [0, 1] How much has gone`. The range
   is a hint; nothing clamps the value. The five built-ins are described.
+  A range is for a float, an int or a vec2. One written wrong (`[0 1]`,
+  `[1, 0]`, or a range on a bool or a colour) stays plain text, and
+  `ember-editor check` tells it at its line.
 - **`classes` describes each property** (ADR-108). `ember-editor classes`
   prints a description under each property, and `classes --json` gives
   every property a `description` (empty when none is known) and lists the
