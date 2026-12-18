@@ -87,13 +87,11 @@ fn row(tree: &mut NodeTree, parent: NodeId, caption: &str) -> NodeId {
             .with_spacing(12.0)
             .with_min_size(Vec2::new(0.0, 36.0)),
     );
-    let t = style::theme();
     add(
         tree,
         r,
         Label::new(caption)
-            .with_color(t.text_dim)
-            .with_size(t.font_size_small)
+            .with_role(TextRole::Caption)
             .with_min_size(Vec2::new(110.0, 28.0)),
     );
     r
@@ -102,7 +100,6 @@ fn row(tree: &mut NodeTree, parent: NodeId, caption: &str) -> NodeId {
 impl Gallery {
     fn build(&mut self, tree: &mut NodeTree) {
         let p = style::palette();
-        let t = style::theme();
         let page = add(
             tree,
             self.ui_root,
@@ -119,30 +116,18 @@ impl Gallery {
                 .with_padding(Margins::all(24.0))
                 .with_anchors(Anchors::FULL_RECT),
         );
-        // Type scale.
+        // Type scale: the theme's text roles.
         let r = row(tree, col, "Type");
-        add(
-            tree,
-            r,
-            Label::new("Title")
-                .with_font(FontRole::Strong)
-                .with_size(t.font_size_large)
-                .with_color(p.text_strong),
-        );
-        add(tree, r, Label::new("Body text").with_color(p.text));
-        add(
-            tree,
-            r,
-            Label::new("Secondary text").with_color(p.text_secondary),
-        );
-        add(
-            tree,
-            r,
-            Label::new("Caption")
-                .with_size(t.font_size_small)
-                .with_color(p.text_muted),
-        );
-        add(tree, r, style::caption("Section"));
+        for (text, role) in [
+            ("Title", TextRole::Title),
+            ("Heading", TextRole::Heading),
+            ("Body text", TextRole::Body),
+            ("Secondary text", TextRole::Secondary),
+            ("Caption", TextRole::Caption),
+            ("SECTION", TextRole::Section),
+        ] {
+            add(tree, r, Label::new(text).with_role(role));
+        }
 
         // Buttons, one row a style.
         for (caption, style_) in [

@@ -681,6 +681,12 @@ the design notes' v0.4 decisions page; each entry names its own.
   jumps, Escape or Tab closes; past ten names they scroll
   (`ScrollContainer::reveal`). A checkbox draws its check
   (`Button::checked`).
+- UI buttons fade their hover colour in and out instead of snapping
+  (`Button::glow`; at once with Reduce motion). Labels can take a step
+  of a type scale from the theme, `Label::with_role(TextRole::…)`
+  (Title, Heading, Body, Secondary, Caption, Section), with new theme
+  colours `text_strong` and `text_secondary`; a label's own size or
+  colour still wins.
 - `cargo run -p ember-editor --example controls_gallery` draws every
   basic control in each state, in the editor's theme.
 - Editor: folding a node in the Scene tab shows and hides its rows in

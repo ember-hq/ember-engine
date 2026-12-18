@@ -107,6 +107,9 @@ pub struct Button {
     /// ([`take_list_keys`](Self::take_list_keys)).
     list_keys: Vec<Key>,
     list_typed: String,
+    /// How lit by the pointer it is, 0 to 1: the hover colour fades in
+    /// and out instead of snapping ([`Control::animate`]).
+    glow: f32,
 }
 
 /// A button's icon: a cell of an icon sheet, drawn before the text or,
@@ -158,7 +161,13 @@ impl Button {
             checked: false,
             list_keys: Vec::new(),
             list_typed: String::new(),
+            glow: 0.0,
         }
+    }
+
+    /// How far the hover colour has faded in, 0 to 1.
+    pub fn glow(&self) -> f32 {
+        self.glow
     }
 
     /// An open dropdown (a [`chevron`](Self::chevron) button that is
@@ -531,6 +540,17 @@ impl Control for Button {
         self.list_open()
     }
 
+    /// The hover colour fades in quickly and out a little slower.
+    fn animate(&mut self, dt: f32) {
+        let lit = matches!(self.state, ButtonState::Hover | ButtonState::Pressed);
+        let target = if lit { 1.0 } else { 0.0 };
+        if self.glow != target {
+            let speed = if lit { 2.0 } else { 1.0 };
+            let still = self.base.theme.reduce_motion;
+            self.glow = crate::theme::step_toward(self.glow, target, dt * speed, still);
+        }
+    }
+
     fn on_key_press(&mut self, key: Key) {
         if self.list_open() {
             self.list_keys.push(key);
@@ -555,6 +575,9 @@ impl Control for Button {
         let state = self.state;
         let disabled = state == ButtonState::Disabled;
         let hovered = matches!(state, ButtonState::Hover | ButtonState::Pressed);
+        // The hover colours fade in and out ([`Button::glow`]).
+        let glow = crate::theme::ease(self.glow);
+        let fade = |from: Color, to: Color| crate::theme::mix(from, to, glow);
         let mut text_color = theme.button_text(state);
         // Fill and border for the style.
         let (bg, border) = match self.style {
@@ -563,10 +586,8 @@ impl Control for Button {
                     theme.field_border
                 } else if self.selected {
                     theme.focus_border
-                } else if hovered {
-                    theme.field_border_hover
                 } else {
-                    theme.field_border
+                    fade(theme.field_border, theme.field_border_hover)
                 };
                 let bg = match state {
                     ButtonState::Disabled => theme.button_bg_disabled,
@@ -578,20 +599,29 @@ impl Control for Button {
                 (Some(bg), Some(border))
             }
             ButtonStyle::Normal => {
-                let border = if hovered {
-                    crate::theme::mix(theme.panel_border, theme.text, 0.12)
-                } else {
-                    theme.panel_border
+                let lit_border = crate::theme::mix(theme.panel_border, theme.text, 0.12);
+                let bg = match state {
+                    ButtonState::Normal | ButtonState::Hover => {
+                        fade(theme.button_bg_normal, theme.button_bg_hover)
+                    }
+                    _ => theme.button_bg(state),
                 };
-                (Some(theme.button_bg(state)), Some(border))
+                let border = if disabled {
+                    theme.panel_border
+                } else {
+                    fade(theme.panel_border, lit_border)
+                };
+                (Some(bg), Some(border))
             }
             ButtonStyle::Flat => {
                 // Keyboard focus lights a row as the pointer does.
-                let lit = state == ButtonState::Hover || (ui.is_focus_visible() && !disabled);
+                let focus = ui.is_focus_visible() && !disabled;
                 let bg = match state {
                     ButtonState::Pressed => Some(theme.button_bg_pressed),
-                    _ if lit => Some(theme.button_bg_hover),
-                    _ if self.selected => Some(theme.selection_bg),
+                    _ if focus => Some(theme.button_bg_hover),
+                    _ if glow > 0.0 && !disabled => {
+                        Some(crate::theme::with_alpha(theme.button_bg_hover, glow))
+                    }
                     _ => None,
                 };
                 let bg = if self.selected && !disabled {
@@ -606,9 +636,10 @@ impl Control for Button {
                 let base = self.tint.unwrap_or(theme.accent);
                 let bg = match state {
                     ButtonState::Disabled => theme.button_bg_disabled,
-                    ButtonState::Hover => lighten(base, theme.accent_hover, self.tint.is_some()),
                     ButtonState::Pressed => darken(base),
-                    ButtonState::Normal => base,
+                    ButtonState::Normal | ButtonState::Hover => {
+                        fade(base, lighten(base, theme.accent_hover, self.tint.is_some()))
+                    }
                 };
                 if !disabled {
                     text_color = theme.accent_text_on(bg);
@@ -618,8 +649,8 @@ impl Control for Button {
             ButtonStyle::Tab => {
                 let bg = if self.selected {
                     Some(theme.tab_selected_bg)
-                } else if state == ButtonState::Hover {
-                    Some(theme.button_bg_hover)
+                } else if glow > 0.0 && !disabled {
+                    Some(crate::theme::with_alpha(theme.button_bg_hover, glow))
                 } else {
                     None
                 };
@@ -789,6 +820,26 @@ mod tests {
         b.disabled = true;
         b.on_activate();
         assert_eq!(b.base().queued_signals(), 1);
+    }
+
+    #[test]
+    fn the_hover_colour_fades_in_and_out() {
+        let mut b = Button::new("Play");
+        b.on_mouse_enter();
+        assert_eq!(b.glow(), 0.0);
+        b.animate(crate::MOTION_TIME / 4.0);
+        assert!((b.glow() - 0.5).abs() < 1e-4, "in at twice the pace");
+        b.animate(1.0);
+        assert_eq!(b.glow(), 1.0);
+        b.on_mouse_leave();
+        b.animate(crate::MOTION_TIME / 4.0);
+        assert!((b.glow() - 0.75).abs() < 1e-4);
+        let mut t = crate::Theme::dark();
+        t.reduce_motion = true;
+        b.base_mut().theme = std::sync::Arc::new(t);
+        b.on_mouse_enter();
+        b.animate(0.001);
+        assert_eq!(b.glow(), 1.0, "at once with reduce motion");
     }
 
     #[test]

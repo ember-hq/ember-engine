@@ -58,7 +58,8 @@ pub use signals::{
     ButtonClicked, FocusChanged, TextChanged, TextSubmitted, ValueChanged, register_script_signals,
 };
 pub use theme::{
-    CARET_BLINK, FontRole, MOTION_TIME, Theme, contrast, ease, mix, step_toward, with_alpha,
+    CARET_BLINK, FontRole, MOTION_TIME, TextRole, Theme, contrast, ease, mix, step_toward,
+    with_alpha,
 };
 pub use tooltip::{TOOLTIP_DELAY, Tooltip};
 pub use widgets::{
@@ -124,7 +125,7 @@ pub mod prelude {
         FocusChanged, FocusManager, FontRole, HBox, Icon, IconImage, Image, ImageMode, KeyMods,
         Keycap, KeycapClosed, Label, Margins, Measure, Panel, ProgressBar, ScrollContainer,
         SegmentPicked, Segmented, Splitter, SplitterEdge, SplitterMoved, Stretch, StretchMode,
-        Switch, TextChanged, TextEdit, TextInput, TextSubmitted, Theme, Toggled, UI_Z,
+        Switch, TextChanged, TextEdit, TextInput, TextRole, TextSubmitted, Theme, Toggled, UI_Z,
         UiDrawContext, UiRoot, VBox, ValueChanged, control_node,
     };
 }

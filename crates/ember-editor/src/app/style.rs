@@ -861,6 +861,9 @@ impl EditorTheme {
         t.text_selection = Color::new(self.accent.r, self.accent.g, self.accent.b, 0.32);
         t.caret = self.accent_fg;
         t.accent_fg = self.accent_fg;
+        // The type scale's colours (`TextRole`).
+        t.text_strong = self.text_strong;
+        t.text_secondary = self.text_secondary;
         t.reduce_motion = reduce_motion;
         t
     }
@@ -1247,6 +1250,8 @@ mod tests {
         );
         assert!(t.focus_ring.a < 1.0, "see-through");
         assert_eq!(t.caret, p.accent_fg);
+        assert_eq!(t.text_strong, p.text_strong);
+        assert_eq!(t.text_secondary, p.text_secondary);
         assert_eq!(t.text_placeholder, p.text_muted);
         assert!(
             ember_ui::contrast(t.field_border_hover, p.field)

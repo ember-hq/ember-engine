@@ -19,6 +19,26 @@ pub enum FontRole {
     Mono,
 }
 
+/// A step of the type scale: the size, weight and colour a label takes
+/// from the theme ([`Theme::text_style`]), so text stays consistent and
+/// follows a theme change. A label's own size or colour, when set, wins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextRole {
+    /// A dialog's or a page's title: large, strong, the strongest colour.
+    Title,
+    /// A row's or a group's name: body size, strong, the strongest colour.
+    Heading,
+    /// Body text.
+    Body,
+    /// What explains a heading: body size, the secondary colour.
+    Secondary,
+    /// Hints and small print: small, dim.
+    Caption,
+    /// A section's title over a group of rows: small, strong, dim
+    /// (written in capitals by its maker).
+    Section,
+}
+
 /// `Theme::default()` is [`Theme::dark`]. Loading a theme from
 /// RON is deferred (ADR-034): `Color` has no serde support yet.
 #[derive(Debug, Clone, PartialEq)]
@@ -106,6 +126,10 @@ pub struct Theme {
     pub text_selection: Color,
     /// A field's caret.
     pub caret: Color,
+    /// Titles and headings ([`TextRole::Title`], [`TextRole::Heading`]).
+    pub text_strong: Color,
+    /// Text that explains other text ([`TextRole::Secondary`]).
+    pub text_secondary: Color,
     /// The accent as a mark or text on a surface (a list's check mark):
     /// the accent itself in the default themes, a lighter or darker one
     /// where the accent would not read.
@@ -218,6 +242,8 @@ impl Theme {
             text_selection: Color::new(0.18, 0.44, 0.86, 0.45),
             caret: rgb(0xEC, 0xEF, 0xF4),
             accent_fg: rgb(0x2F, 0x6F, 0xDB),
+            text_strong: rgb(0xFF, 0xFF, 0xFF),
+            text_secondary: rgb(0xB8, 0xBF, 0xCC),
             reduce_motion: false,
         }
     }
@@ -269,6 +295,8 @@ impl Theme {
             text_selection: Color::new(0.15, 0.39, 0.92, 0.28),
             caret: rgb(0x1F, 0x24, 0x2E),
             accent_fg: rgb(0x25, 0x63, 0xEB),
+            text_strong: rgb(0x0F, 0x12, 0x18),
+            text_secondary: rgb(0x3E, 0x45, 0x52),
             reduce_motion: false,
         }
     }
@@ -280,6 +308,18 @@ impl Theme {
             FontRole::Body => None,
             FontRole::Strong => self.font_strong,
             FontRole::Mono => self.font_mono,
+        }
+    }
+
+    /// The size, font and colour of `role` in this theme.
+    pub fn text_style(&self, role: TextRole) -> (f32, FontRole, Color) {
+        match role {
+            TextRole::Title => (self.font_size_large, FontRole::Strong, self.text_strong),
+            TextRole::Heading => (self.font_size, FontRole::Strong, self.text_strong),
+            TextRole::Body => (self.font_size, FontRole::Body, self.text),
+            TextRole::Secondary => (self.font_size, FontRole::Body, self.text_secondary),
+            TextRole::Caption => (self.font_size_small, FontRole::Body, self.text_dim),
+            TextRole::Section => (self.font_size_small, FontRole::Strong, self.text_dim),
         }
     }
 
@@ -414,6 +454,25 @@ mod tests {
             assert!(
                 contrast(t.field_border_hover, t.panel_bg) > contrast(t.field_border, t.panel_bg)
             );
+        }
+    }
+
+    #[test]
+    fn the_type_scale_steps_down_and_reads() {
+        for t in [Theme::dark(), Theme::light()] {
+            let size = |r| t.text_style(r).0;
+            assert!(size(TextRole::Title) > size(TextRole::Body));
+            assert_eq!(size(TextRole::Heading), size(TextRole::Body));
+            assert!(size(TextRole::Caption) < size(TextRole::Body));
+            for r in [
+                TextRole::Title,
+                TextRole::Heading,
+                TextRole::Body,
+                TextRole::Secondary,
+                TextRole::Caption,
+            ] {
+                assert!(contrast(t.text_style(r).2, t.panel_bg) >= 4.5, "{r:?}");
+            }
         }
     }
 
