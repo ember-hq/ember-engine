@@ -14,6 +14,8 @@ use glam::Vec2;
 pub const BUTTON_PADDING_H: f32 = 16.0;
 /// Vertical padding around the text in the default themes, in pixels.
 pub const BUTTON_PADDING_V: f32 = 8.0;
+/// Room left and right of a badge hint's text, inside its pill.
+pub const BADGE_PAD: f32 = 5.0;
 /// Room between the text and the [hint](Button::hint).
 pub const HINT_GAP: f32 = 24.0;
 /// How far a rounded tab's chip sits inside the top and bottom of its
@@ -62,6 +64,10 @@ pub struct Button {
     /// Secondary text drawn dim at the right edge (a menu item's
     /// shortcut, a row's class). Counts in the measured width.
     pub hint: String,
+    /// The hint drawn as a pill of this colour (a count badge: unread
+    /// errors on a tab), its text in black or white, whichever reads.
+    /// `None`: dim text.
+    pub hint_badge: Option<Color>,
     /// Extra room before the text (a tree row's depth).
     pub indent: f32,
     /// Room around the text. `None` = `Theme::button_padding`.
@@ -110,6 +116,7 @@ impl Button {
             style: ButtonStyle::Normal,
             selected: false,
             hint: String::new(),
+            hint_badge: None,
             indent: 0.0,
             padding: None,
             tint: None,
@@ -379,7 +386,12 @@ impl Control for Button {
         }
         if !self.hint.is_empty() {
             let hint = m.text(&self.hint, theme.font_size_small.min(size));
-            text.x += HINT_GAP + hint.x;
+            let pill = if self.hint_badge.is_some() {
+                2.0 * BADGE_PAD
+            } else {
+                0.0
+            };
+            text.x += HINT_GAP + hint.x + pill;
         }
         let padded = Vec2::new(text.x + self.indent + pad.x * 2.0, text.y + pad.y * 2.0);
         padded.max(self.min_size())
@@ -523,15 +535,36 @@ impl Control for Button {
         if !self.hint.is_empty() {
             let hint_size = theme.font_size_small.min(size);
             let m = ui.render().measure_line(None, &self.hint, hint_size);
-            let x = inner.x + inner.w - m.width;
+            let pill = if self.hint_badge.is_some() {
+                BADGE_PAD
+            } else {
+                0.0
+            };
+            let x = inner.x + inner.w - m.width - pill;
             let y = rect.y + (rect.h - m.height) / 2.0 + m.offset_y;
-            let color = if disabled {
+            let mut color = if disabled {
                 theme.button_text_disabled
             } else {
                 theme.text_dim
             };
+            if let Some(fill) = self.hint_badge {
+                let h = m.height + 4.0;
+                let badge = Rect::new(
+                    x - BADGE_PAD,
+                    rect.y + (rect.h - h) / 2.0,
+                    m.width + 2.0 * BADGE_PAD,
+                    h,
+                );
+                ui.draw_background_rounded(badge, h / 2.0, fill);
+                let (black, white) = (Color::BLACK, Color::WHITE);
+                color = if crate::contrast(fill, black) >= crate::contrast(fill, white) {
+                    black
+                } else {
+                    white
+                };
+            }
             ui.draw_text(&self.hint, Vec2::new(x, y), hint_size, color);
-            inner.w = (inner.w - m.width - HINT_GAP).max(0.0);
+            inner.w = (inner.w - m.width - 2.0 * pill - HINT_GAP).max(0.0);
         }
         if let Some(icon) = &self.icon {
             self.draw_icon_and_text(ui, icon, inner, size, text_color);
