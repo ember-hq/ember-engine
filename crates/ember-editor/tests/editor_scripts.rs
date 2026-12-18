@@ -648,8 +648,33 @@ fn classes_list_properties_signals_and_methods() {
     assert!(text.contains("  method timer:start(seconds?)\n"));
     let json_text = classes_json(&classes);
     assert!(json_text.starts_with("{\n  \"classes\": ["));
-    assert!(json_text.contains("{ \"name\": \"filter\", \"kind\": \"string\", \"default\": \"\\\"Linear\\\"\", \"options\": [\"Linear\", \"Nearest\"] }"));
+    assert!(json_text.contains("{ \"name\": \"filter\", \"kind\": \"string\", \"default\": \"\\\"Linear\\\"\", \"description\": "));
+    assert!(json_text.contains(", \"options\": [\"Linear\", \"Nearest\"] }"));
     assert_eq!(json("a\"b\\c\n\u{1}"), "\"a\\\"b\\\\c\\n\\u0001\"");
+}
+
+#[test]
+fn classes_carry_each_propertys_description() {
+    let mut classes = ClassDB::new();
+    ember_scene::register_builtin(&mut classes);
+    ember_ui::register_classes(&mut classes);
+    let z = ember_scene::common_property_doc("z");
+    let text = classes_text(&classes);
+    assert!(
+        text.contains(&format!("  z: number = 0\n      {z}\n")),
+        "{text}"
+    );
+    let json_text = classes_json(&classes);
+    assert!(
+        json_text.contains(&format!(
+            "{{ \"name\": \"z\", \"kind\": \"number\", \"default\": \"0\", \"description\": {} }}",
+            json(z)
+        )),
+        "{json_text}"
+    );
+    // Every property has the key, described or not.
+    let props = json_text.matches("\"kind\": ").count();
+    assert_eq!(json_text.matches("\"description\": ").count(), props);
 }
 
 #[test]

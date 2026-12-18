@@ -56,7 +56,7 @@ pub use library::{
     StaticBody2D, TextAlign, Timeout, Timer, Tween, TweenFinished, WorldView, load_texture_by_path,
 };
 pub use material::{MaterialName, MaterialParams, MaterialRef, MaterialSlot, Shading};
-pub use node::{Node, NodeId, NodeName, PropertyHint};
+pub use node::{Node, NodeId, NodeName, PropertyHint, common_property_doc};
 pub use node2d::Node2D;
 pub use packed::{
     InstanceOrigin, NodeOrigin, NodeOrigins, PackedScene, SceneAssets, SceneConnection, SceneSet,

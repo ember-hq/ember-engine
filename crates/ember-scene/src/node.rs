@@ -35,6 +35,41 @@ pub enum PropertyHint {
     Enum(&'static [&'static str]),
 }
 
+/// What a property that many nodes share does (`position`, `z`,
+/// `material`…), for a node that does not say it itself; `""` for any
+/// other key.
+pub fn common_property_doc(key: &str) -> &'static str {
+    match key {
+        "position" => "Where the node is, in pixels from its parent's origin.",
+        "rotation" => "How far the node is turned, in radians. Positive turns clockwise.",
+        "scale" => "How big the node is drawn on each axis: 1 is its own size, -1 flips it.",
+        "z" => {
+            "Draw order: higher draws on top. It adds to the parent's z; \
+             nodes with the same z draw in tree order."
+        }
+        "visible" => "Off hides the node and its children. They still run.",
+        "material" => {
+            "The shader it is drawn through: a built-in (outline, flash, dissolve, \
+             water, crt) or a project .eshader file. Empty: none."
+        }
+        "material_params" => {
+            "The values the scene gives the shader's parameters. The others keep \
+             the shader's defaults."
+        }
+        "blend" => {
+            "How it mixes with what is under it: Alpha lays it over, Add makes it \
+             glow, Multiply darkens."
+        }
+        "collision_layer" => {
+            "The layers this body is on, as bits (1, 2, 4…). Others find it on these."
+        }
+        "collision_mask" => {
+            "The layers this body looks for, as bits (1, 2, 4…). It meets bodies on them."
+        }
+        _ => "",
+    }
+}
+
 pub trait NodeName {
     /// The instance's name, used by `NodeTree::find` and `.escene`
     /// serialization.
@@ -65,6 +100,15 @@ pub trait NodeName {
     /// How an editor should offer `key` (`#[export(enum)]`, ADR-049).
     fn property_hint(&self, _key: &str) -> PropertyHint {
         PropertyHint::None
+    }
+
+    /// What `key` does, in a sentence or two for the person editing the
+    /// scene: the inspector's tooltip and `ember-editor classes` show it.
+    /// `#[derive(Node)]` takes the first paragraph of the field's `///`
+    /// comment. The default, and a field without a comment, use
+    /// [`common_property_doc`]; `""` when nothing is known.
+    fn property_doc(&self, key: &str) -> &'static str {
+        common_property_doc(key)
     }
 
     /// The node's place relative to its parent (ADR-064); `None` for a

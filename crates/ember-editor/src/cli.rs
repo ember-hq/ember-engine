@@ -224,9 +224,15 @@ pub fn run_script(project: &str, script: &str, classes: ClassDB) -> i32 {
     code
 }
 
-/// One class's properties: name, kind, default as Luau writes it, and
-/// the names an enum property takes.
-type Property = (&'static str, &'static str, String, Vec<&'static str>);
+/// One class's property: name, kind, default as Luau writes it, the
+/// names an enum property takes, and what it does.
+struct Property {
+    name: &'static str,
+    kind: &'static str,
+    default: String,
+    options: Vec<&'static str>,
+    doc: &'static str,
+}
 
 fn properties(classes: &ClassDB, class: &str) -> Vec<Property> {
     let Some(node) = classes.instantiate_node(class) else {
@@ -243,7 +249,13 @@ fn properties(classes: &ClassDB, class: &str) -> Vec<Property> {
                 ember_scene::PropertyHint::Enum(o) => o.to_vec(),
                 ember_scene::PropertyHint::None => Vec::new(),
             };
-            (p, kind, default, options)
+            Property {
+                name: p,
+                kind,
+                default,
+                options,
+                doc: node.property_doc(p),
+            }
         })
         .collect()
 }
@@ -267,12 +279,15 @@ pub fn classes_text(classes: &ClassDB) -> String {
     let mut out = String::new();
     for class in node_classes(classes) {
         let _ = writeln!(out, "{class} ({})", group(classes, class));
-        for (p, kind, default, options) in properties(classes, class) {
-            let _ = write!(out, "  {p}: {kind} = {default}");
-            if !options.is_empty() {
-                let _ = write!(out, "  [{}]", options.join(", "));
+        for p in properties(classes, class) {
+            let _ = write!(out, "  {}: {} = {}", p.name, p.kind, p.default);
+            if !p.options.is_empty() {
+                let _ = write!(out, "  [{}]", p.options.join(", "));
             }
             out.push('\n');
+            if !p.doc.is_empty() {
+                let _ = writeln!(out, "      {}", p.doc);
+            }
         }
         for (signal, of, gets) in reference::SIGNALS {
             if *of == class {
@@ -299,17 +314,18 @@ pub fn classes_json(classes: &ClassDB) -> String {
             json(class),
             json(group(classes, class))
         );
-        for (j, (p, kind, default, options)) in properties(classes, class).into_iter().enumerate() {
+        for (j, p) in properties(classes, class).into_iter().enumerate() {
             out += if j == 0 { "\n" } else { ",\n" };
             let _ = write!(
                 out,
-                "        {{ \"name\": {}, \"kind\": {}, \"default\": {}",
-                json(p),
-                json(kind),
-                json(&default)
+                "        {{ \"name\": {}, \"kind\": {}, \"default\": {}, \"description\": {}",
+                json(p.name),
+                json(p.kind),
+                json(&p.default),
+                json(p.doc)
             );
-            if !options.is_empty() {
-                let list: Vec<String> = options.iter().map(|o| json(o)).collect();
+            if !p.options.is_empty() {
+                let list: Vec<String> = p.options.iter().map(|o| json(o)).collect();
                 let _ = write!(out, ", \"options\": [{}]", list.join(", "));
             }
             out += " }";
