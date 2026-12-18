@@ -4,6 +4,11 @@ This guide turns a game made in the Ember editor (a folder with a
 `game.eproject` file) into something a player can download and run: a
 folder with one program and the game's files, ready to zip.
 
+**An export is built for the system the editor runs on.** A Mac makes a
+Mac program, Windows a Windows one, Linux a Linux one; no system makes
+another's. To ship for all three, export on each (a CI machine can do
+it: see [Windows and Linux](#windows-and-linux)).
+
 It was written by doing every step on macOS (Apple Silicon). The Windows
 and Linux parts follow the same code, but were not tried for this guide.
 
@@ -100,6 +105,55 @@ When all is well it says so:
 ok: 1 scenes and 2 scripts, nothing wrong
 ```
 
+### The game's name, version, icon and window
+
+What players see comes from `game.eproject`. Export copies the file as it
+is on disk, so set these before you export. **File > Project Settings…**
+(its **General** page) edits the name, the version and the window; the
+rest you write in the file with any text editor.
+
+| In `game.eproject` | In Project Settings | What it does in the export |
+|---|---|---|
+| `name: "My Game"` | Game > Name | The title bar, unless `window` has a `title`. |
+| `version: "1.0.0"` | Game > Version | For you and your download page: the program does not show it. Put it in the zip's name (`my-game-1.0.0-macos.zip`), and in `Info.plist` if you [make a Mac app](#optional-make-it-a-mac-app). |
+| `slug: "my-game"` | (file only) | The program's name and the folder of the saves. Lowercase letters, digits and `-`. Keep it in every update. |
+| `icon: Some("art/icon.png")` | (file only) | The window's icon: in the title bar and the taskbar on Windows, in the Dock while the game runs on macOS. A square PNG, 64 × 64 or bigger (it is scaled to 16, 32 and 64 pixels). Linux shows its default icon. It is not the icon of the file in Finder or Explorer. |
+| `window: (title: Some("My Game - Demo"))` | (file only) | A title bar other than `name`. |
+| `width`, `height` in `window` | Window > Size | The window's size when the game opens. |
+| `resizable` in `window` | Window > Resizable | Whether players can resize the window. |
+| `fullscreen` in `window` | Window > Open fullscreen | The game opens fullscreen. |
+| `virtual_resolution`, `sharp_pixels`, `fit`, `backdrop` in `window` | the Canvas card | How the game's picture fits a window of any size. |
+| `dev_console: true` | (file only) | The dev console in the export (off by default). |
+| `export: (leave_out: [...])` | (file only) | Files that stay home: see [What comes out](#what-comes-out). |
+
+The demo with all of these set:
+
+```ron
+(
+    format: 1,
+    name: "My Game",
+    slug: "my-game",
+    version: "1.0.0",
+    window: (
+        title: Some("My Game - Demo"),
+        width: 960,
+        height: 540,
+        virtual_resolution: Some((320, 180)),
+    ),
+    main_scene: "scenes/main.escene",
+    actions: Some("actions.ron"),
+    icon: Some("art/flame.png"),
+)
+```
+
+With this file the export is `export/desktop/my-game/my-game`, and the
+window's title is "My Game - Demo". (The demo has no icon of its own, so
+this borrows its 16 × 16 flame.) The rest of this guide keeps the
+demo's own file, whose slug is `ember-player-demo`.
+
+Run `ember-editor check` again after editing the file by hand: it says
+what is wrong, and where (`game.eproject: 5:14: Expected string`).
+
 ## 3. Export
 
 Choose **File > Export for Desktop**.
@@ -130,11 +184,11 @@ my-game/
           art/…
 ```
 
-- **The program** is the player, about 7 MB. On macOS it runs on Macs
+- **The program** is the player, about 7.4 MB. On macOS it runs on Macs
   with the same kind of chip as yours (Apple Silicon here), macOS 11 or
   newer.
 - **`game/`** holds your files as they are: scenes, scripts and art. The
-  demo's are 48 KB.
+  demo's are 10 KB.
 - **Left out:** hidden files (like `.git`), the `export/`, `dist/`,
   `target/`, `tools/` and `node_modules/` folders, and whatever your
   `game.eproject` names in `export: (leave_out: [...])`, for notes or a
@@ -191,8 +245,30 @@ zip -ry my-game-macos.zip ember-player-demo
 
 The demo's zip is 2.7 MB. `zip` keeps the program's "can run" permission;
 Finder's **Compress** and `ditto -c -k --keepParent ember-player-demo
-my-game-macos.zip` keep it too. Upload this zip to itch.io (kind
-"Executable", platform macOS) or wherever you share your game.
+my-game-macos.zip` keep it too.
+
+Before you share it, unzip it in another folder and run the program
+from there once: that is what players will do.
+
+### Upload it to itch.io
+
+1. On itch.io, choose **Upload new project** (in the menu under your
+   name, or from your dashboard).
+2. Fill in the title. Under **Kind of project**, keep **Downloadable**.
+3. Under **Uploads**, upload `my-game-macos.zip`. Beside the file, keep
+   its kind as **Executable** and tick the **macOS** platform. A Windows
+   zip or a Linux `.tar.gz` (see [Windows and Linux](#windows-and-linux))
+   goes in the same list, each with its own platform.
+4. In the description, say which Macs it runs on (Apple Silicon or
+   Intel) and how to open it the first time (the next section).
+5. Keep the project a **Draft** (under **Visibility & access**), save,
+   download your own zip from its page and try it before you make the
+   page public.
+
+itch.io's labels may differ a little from these as its site changes. A
+web build can go on the same page: choose **HTML** as the kind of
+project, and tick **This file will be played in the browser** on the web
+zip only (see [the web guide](export-web.md#4-put-it-on-itchio)).
 
 ### What players see: Gatekeeper
 
@@ -244,8 +320,9 @@ cp -R ember-player-demo/game "My Game.app/Contents/Resources/game"
 ```
 
 Then save this as `My Game.app/Contents/Info.plist`, with your game's
-name, an identifier of your own, its version, and the program's name
-after `CFBundleExecutable`:
+`name`, an identifier of your own, its `version` (both from
+`game.eproject`), and the program's name (the slug) after
+`CFBundleExecutable`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -280,8 +357,9 @@ open "My Game.app"
 ```
 
 Zip it with `ditto -c -k --keepParent "My Game.app" my-game-macos.zip`.
-An unsigned app meets Gatekeeper the same way as above. The app has the
-default icon; an icon of your own is an `.icns` file in
+An unsigned app meets Gatekeeper the same way as above. In Finder the
+app has the default icon (your `icon` shows in the Dock only once the
+game runs); an icon of your own is an `.icns` file in
 `Contents/Resources/` named by `CFBundleIconFile` (Apple's `iconutil`
 makes one from PNG files). Export does not make the app for you yet.
 
@@ -369,9 +447,9 @@ target/release/ember-editor export ~/my-game --desktop
 
 ```text
 exported for Desktop: /Users/you/my-game/export/desktop/ember-player-demo
-  player: ember-player-demo, 7.1 MB
+  player: ember-player-demo, 7.4 MB
   game: 11 files in game/, 10 KB
-  total: 12 files, 7.1 MB
+  total: 12 files, 7.4 MB
 next: run /Users/you/my-game/export/desktop/ember-player-demo/ember-player-demo
 ```
 
@@ -470,5 +548,7 @@ jobs:
 | A Terminal window opens with the game | Normal for a bare program on macOS; make an app ([Optional: make it a Mac app](#optional-make-it-a-mac-app)). |
 | A Windows game shows nothing when something is wrong | It has no console window. Start it from a terminal to see its lines, or `.\<slug>.exe 2> log.txt` to keep them ([Windows and Linux](#windows-and-linux)). |
 | "bad CPU type in executable" | The Mac has the other kind of chip; build on that kind of Mac. |
+| The export fails with `…game.eproject: asset parse error: …` | The project file has a mistake, at the line and column it names. `ember-editor check` says the same. |
+| The window has the wrong title or no icon | Set `name`, `window: (title: …)` and `icon` in `game.eproject` ([The game's name, version, icon and window](#the-games-name-version-icon-and-window)), then export again. Linux shows its default icon, and Finder shows the program's own: make a Mac app with an `.icns` for that. |
 | An old save is gone after an update | The `slug` changed. Saves are kept by slug. |
 | The program will not run after unzipping (Linux, macOS) | The zip lost the "can run" permission: `chmod +x <program>`, and zip with `zip -ry`, `ditto` or `tar` next time. |

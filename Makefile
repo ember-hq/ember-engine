@@ -75,6 +75,11 @@ shot: ## A picture of a game's scene, no window: make shot PROJECT=<folder> [SCE
 	@test -n "$(PROJECT)" || { echo "Missing PROJECT=<folder>"; exit 1; }
 	@$(CARGO) run -q -p ember-editor -- render $(PROJECT) $(if $(filter command line,$(origin SCENE)),$(SCENE)) -o $(SHOT)
 
+ui-shots: ## Pictures of every piece of the editor's UI, both themes: make ui-shots PROJECT=<folder> [ARGS="--select Player --file art/hero.png"]
+	@test -n "$(PROJECT)" || { echo "Missing PROJECT=<folder>"; exit 1; }
+	@$(CARGO) build -q -p ember-editor
+	@$(PYTHON) scripts/ui-shots.py $(PROJECT) $(ARGS)
+
 ## —— Tests ——————————————————————————————————————————————————————————————
 test: ## All tests, no fail-fast (workspace)
 	$(CARGO) test --workspace --no-fail-fast

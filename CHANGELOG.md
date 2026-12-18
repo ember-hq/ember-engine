@@ -16,6 +16,13 @@ the design notes' v0.4 decisions page; each entry names its own.
 
 ### Added
 
+- `make ui-shots PROJECT=<folder>` (`scripts/ui-shots.py`): pictures of
+  every piece of the editor's UI in both themes (the bars, docks, scene
+  view, floating bars, each dialog, each bottom tab, the Project tab,
+  Play, the start screen), cut out with the rects the editor writes under
+  the new dev aid `EMBER_EDITOR_PARTS`, with an `index.html` to look
+  through them. Needs Pillow.
+
 #### Looks: lights, shadows and shaders
 
 - **Lights** (ADR-090). `Darkness2D` makes a room dark and `Light2D` lights
@@ -75,7 +82,11 @@ the design notes' v0.4 decisions page; each entry names its own.
   running when the shader reloads. The same path works in the scene file,
   in the inspector's `property` field and from Luau
   (`tween.property = "material_params/progress"`); in Rust,
-  `Tween::to("", 1.0, 0.5).material_param("progress")`.
+  `Tween::to("", 1.0, 0.5).material_param("progress")`. In the
+  inspector, the list button beside a tween's `property` offers what its
+  target can move: its properties that are numbers, Vec2s or colours, its
+  script's such exports, then its material's parameters
+  (`material_params/…`), so no path needs typing.
 - **Looks for sprites and shapes** (ADR-090). `blend` (`Alpha`, `Add`,
   `Multiply`) on `Sprite`, `AnimatedSprite`, `Shape2D` and `Particles2D`;
   `flash` and a one-pixel `outline` on the two sprites.
@@ -232,6 +243,9 @@ the design notes' v0.4 decisions page; each entry names its own.
   too. A comment that starts with `[min, max]` gives its range:
   `uniform float progress = 0.5; // [0, 1] How much has gone`. The range
   is a hint; nothing clamps the value. The five built-ins are described.
+  A range is for a float, an int or a vec2. One written wrong (`[0 1]`,
+  `[1, 0]`, or a range on a bool or a colour) stays plain text, and
+  `ember-editor check` tells it at its line.
 - **`classes` describes each property** (ADR-108). `ember-editor classes`
   prints a description under each property, and `classes --json` gives
   every property a `description` (empty when none is known) and lists the
@@ -545,7 +559,10 @@ the design notes' v0.4 decisions page; each entry names its own.
   newcomer from the engine's source to a zip on itch.io: what to install,
   each step, what comes out, testing, saves, Gatekeeper and signing on
   macOS, Windows and Linux, the browsers, and what to do when something
-  goes wrong.
+  goes wrong. They also say where the game's name, version, icon and
+  window come from (`game.eproject`, Project Settings) and what each
+  does on the desktop and in a browser, and how to upload a desktop zip
+  to itch.io.
 - **`make export-players`** builds the release editor with both players
   beside it, which File > Export copies; the export's error messages
   name it.
@@ -913,8 +930,11 @@ the design notes' v0.4 decisions page; each entry names its own.
   scenes name that nobody registered was reported again on each instance
   of its scene, and the scene holding the instance then failed to open as
   well. It is now reported in its own scene only. When the game folder is
-  a Rust crate, one note after the problems names those classes and says
-  how to check with the game's own editor, which knows them.
+  a Rust crate, one note after the problems names those classes and gives
+  the command that checks with the game's own editor, which knows them:
+  its package and edit example are read from its `Cargo.toml`
+  (`cargo run -p moon-gate --example moon-gate-edit -- check
+  games/moon-gate`).
 - **A game's edit example runs the editor's commands.** `cargo run -p
   <game> --example <game>-edit -- check <game folder>` opened a scene named
   `check` when the example built its settings with `EditorConfig::parse`.

@@ -9,7 +9,7 @@ in headless Chromium and WebKit (Safari's engine). The itch.io part was
 tried with a local page that frames the game the way itch.io does, not
 with a real upload.
 
-**What you will have at the end:** a folder of about 4.6 MB (a 1.4 MB
+**What you will have at the end:** a folder of about 4.8 MB (a 1.4 MB
 zip) that any web server can serve.
 
 ## What you need
@@ -69,8 +69,32 @@ runs lives in `target/debug/`, and has no players next to it.
 target/release/ember-editor ~/my-game
 ```
 
-(Or start `target/release/ember-editor` and choose **File > Open
-Game…**.) Then choose **File > Export for Web**.
+Or start `target/release/ember-editor` and choose **File > Open
+Game…**.
+
+### The game's name and window on the web
+
+The web export reads the same `game.eproject` as the desktop one
+(**File > Project Settings…** edits most of it; see
+[the desktop guide](export-desktop.md#the-games-name-version-icon-and-window)
+for every field). In a browser:
+
+- **`name`** is the page's title, in the browser's tab.
+- **`width` and `height`** of `window` do not size anything: the game
+  fills the page, or the frame itch.io gives it. Use them for itch.io's
+  viewport (step 4).
+- **The canvas settings** (`virtual_resolution`, `sharp_pixels`, `fit`,
+  `backdrop`) work as on the desktop.
+- **`fullscreen: true`** does not apply: the game starts in the page, and
+  a script can ask for fullscreen (see
+  [What players get](#what-players-get-in-the-browser)).
+- **`icon`** is not used: the page has no icon of its own. On itch.io
+  the project's cover picture stands for the game.
+- **`version`** is not shown, as on the desktop.
+
+### Export
+
+Choose **File > Export for Web**.
 
 The editor saves the open scene and scripts first, then writes the
 export in a few milliseconds. The status bar says:
@@ -119,10 +143,10 @@ Measured with the demo:
 
 | | Size |
 |---|---|
-| `ember-player.wasm` | 4.6 MB |
+| `ember-player.wasm` | 4.7 MB |
 | the page and its JavaScript | 62 KB |
-| the demo's own files | 48 KB |
-| the whole folder | 4.6 MB |
+| the demo's own files | 10 KB |
+| the whole folder | 4.8 MB |
 | zipped | 1.4 MB |
 
 - The page reads `project.files` first, then downloads each file it
@@ -186,10 +210,18 @@ line.
 
 ```sh
 cd ~/my-game/export/web
-zip -r ../my-game-web.zip .
+zip -r -X ../my-game-web.zip . -x '.*' '*/.*'
 ```
 
 This makes `~/my-game/export/my-game-web.zip` (1.4 MB for the demo).
+`-x` leaves out hidden files such as the `.DS_Store` Finder makes,
+and `-X` the macOS extras. Check that `index.html` is at the top:
+
+```sh
+unzip -l ../my-game-web.zip | grep index.html
+```
+
+It must show `index.html`, not `web/index.html`.
 
 ### Upload it
 
@@ -198,19 +230,19 @@ This makes `~/my-game/export/my-game-web.zip` (1.4 MB for the demo).
 2. Fill in the title. Under **Kind of project**, choose **HTML**.
 3. Under **Uploads**, upload `my-game-web.zip`, and tick **This file will
    be played in the browser**.
-4. Under **Embed options**, set the **Viewport dimensions** to your
+4. Under **Embed options**, choose how the game shows on its page:
+   **Embed in page**, with the **Viewport dimensions** set to your
    game's window size (`window:` in `game.eproject`; 960 × 540 for the
-   demo). The game scales itself to any size, so this only sets the
-   frame on the page.
-5. Tick **Fullscreen button**, so players can make the game fill the
-   screen.
-6. Choose **Click to launch in fullscreen** if you prefer the game to
-   open on its own page. Either way, the player's first click also lets
-   the browser start the sound.
-7. Leave **SharedArrayBuffer support** off: Ember does not use it.
-8. Tick **Mobile friendly** only if you tried your game on a phone.
+   demo), or **Click to launch in fullscreen**, which needs no size. The
+   game scales itself to any size, so the viewport only sets the frame
+   on the page. Either way, the player's first click also lets the
+   browser start the sound.
+5. Under **Frame options**, tick **Fullscreen button**, so players can
+   make the game fill the screen.
+6. Leave **SharedArrayBuffer support** off: Ember does not use it.
+7. Tick **Mobile friendly** only if you tried your game on a phone.
    Phones are not a target of this version.
-9. Keep the project a **Draft** (under **Visibility & access**), save,
+8. Keep the project a **Draft** (under **Visibility & access**), save,
    and open its page to play it yourself before you make it public.
 
 itch.io's labels may differ a little from these as its site changes.
@@ -233,9 +265,9 @@ target/release/ember-editor export ~/my-game --web -o ~/my-game-web
 
 ```text
 exported for Web: /Users/you/my-game-web
-  player: 6 files, 4.7 MB
+  player: 6 files, 4.8 MB
   game: 11 files and project.files, 10 KB
-  total: 18 files, 4.7 MB
+  total: 18 files, 4.8 MB
 next: serve /Users/you/my-game-web over HTTP and open index.html
 ```
 
@@ -294,7 +326,7 @@ jobs:
       - name: Export
         run: ember-engine/target/release/ember-editor export game --web -o out/web
       - name: Zip for itch.io
-        run: cd out/web && zip -r ../../my-game-web.zip .
+        run: cd out/web && zip -r -X ../../my-game-web.zip . -x '.*' '*/.*'
       - uses: actions/upload-artifact@v4
         with:
           name: my-game-web
@@ -341,10 +373,11 @@ Save codes help players keep a save safe or carry it to another browser:
 `saves.code` gives the save as one line of text to copy, and
 `saves.import` takes it back.
 
-**Fullscreen.** A game can ask for fullscreen (`window.set_fullscreen`
-in a script, or `fullscreen: true` in `game.eproject`). Browsers only
-allow it right after a click or a key, so the game goes fullscreen on
-the player's next click or key if it asked at another time. Escape
+**Fullscreen.** A script can ask for fullscreen
+(`window.set_fullscreen(true)`); `fullscreen: true` in `game.eproject`
+only applies on the desktop. Browsers only allow fullscreen right after
+a click or a key, so the game goes fullscreen on the player's next click
+or key if it asked at another time. Escape
 leaves it, and the game sees that. Inside a frame, as on itch.io, the
 host page must allow it: in a local test made like itch.io's frame
 (`allowfullscreen`), fullscreen worked in Chromium and WebKit; in a

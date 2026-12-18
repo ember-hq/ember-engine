@@ -237,6 +237,49 @@ fn a_class_of_the_games_rust_code_is_told_once_with_how_to_check_it() {
 }
 
 #[test]
+fn the_note_names_the_command_that_checks_with_the_games_own_editor() {
+    let dir = temp("edit-command");
+    write(&dir, "game.eproject", PROJECT);
+    write(&dir, "scenes/main.escene", MAIN);
+    write(&dir, "scenes/piece.escene", PIECE);
+    let note = |dir: &Path| {
+        let report = check(dir, ClassDB::new()).unwrap();
+        assert_eq!(report.notes.len(), 1, "{:?}", report.notes);
+        report.notes[0].clone()
+    };
+    // An editor example cargo finds by itself is named `edit`.
+    write(&dir, "examples/edit.rs", "fn main() {}\n");
+    write(
+        &dir,
+        "Cargo.toml",
+        "[package]\nname = \"test\"\nversion.workspace = true\n\n[dependencies]\nname = \"not this\"\n",
+    );
+    let folder = dir.display();
+    assert!(
+        note(&dir).ends_with(&format!(
+            "`cargo run -p test --example edit -- check {folder}`"
+        )),
+        "{}",
+        note(&dir)
+    );
+    // One named in the manifest, as each game names its own (`make edit`
+    // runs <game>-edit), by that name.
+    write(
+        &dir,
+        "Cargo.toml",
+        "[package]\nname = \"test\"\n\n[[example]]\nname = \"other\"\npath = \"examples/other.rs\"\n\n\
+         [[example]]\nname = \"test-edit\" # the editor\npath = \"examples/edit.rs\"\n",
+    );
+    assert!(
+        note(&dir).ends_with(&format!(
+            "`cargo run -p test --example test-edit -- check {folder}`"
+        )),
+        "{}",
+        note(&dir)
+    );
+}
+
+#[test]
 fn the_main_scene_names_files_from_the_game_folder_as_the_player_reads_it() {
     // In the scene folder with its own registry, but the player opens it.
     let dir = scene_folder_game();
@@ -474,5 +517,29 @@ fn right_tweens_leave_nothing_to_tell() {
     let dir = tween_game("tween-right", &nodes);
     write(&dir, "pieces/lamp.escene", lamp_scene);
     assert_eq!(lines(&dir), Vec::<String>::new());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn check_tells_a_shader_range_written_wrong() {
+    let dir = temp("shader-range");
+    write(&dir, "game.eproject", PROJECT);
+    write(&dir, "scenes/main.escene", MAIN);
+    write(
+        &dir,
+        "shaders/glow.eshader",
+        "uniform float strength = 0.5; // [0 2] how bright\n\
+         uniform float speed = 1.0; // [0, 4] how fast\n\
+         uniform bool on; // [0, 1] lit\n\
+         vec4 fragment() { return pick(UV) * strength; }\n",
+    );
+    assert_eq!(
+        lines(&dir),
+        [
+            "shaders/glow.eshader:1: `[0 2]` is not a range: write `[min, max]` at the start \
+             of the comment, for example `[0, 1]`",
+            "shaders/glow.eshader:3: `on` is a bool: a range does nothing for it",
+        ]
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

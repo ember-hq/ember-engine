@@ -354,6 +354,9 @@ pub fn launch(classes: ClassDB) {
             // `add-node` opens the Add Node dialog (D7.8), its search
             // typed with `EMBER_EDITOR_ADD_FILTER`.
             app.dev_add_filter = std::env::var("EMBER_EDITOR_ADD_FILTER").ok();
+            // Dev aid: where each piece of the UI sits, as JSON, for a
+            // script that cuts screenshots into parts.
+            app.dev_parts = std::env::var_os("EMBER_EDITOR_PARTS").map(Into::into);
             match std::env::var("EMBER_EDITOR_DIALOG").as_deref() {
                 Ok("add-node") => app.request(crate::app::EditorCommand::OpenAddNode),
                 Ok(which) => crate::app::preview_dialog(&mut app, which),

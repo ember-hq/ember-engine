@@ -270,6 +270,9 @@ pub struct RowSpec<'a> {
     pub angle: Option<Angle>,
     /// It names a file: a folder button picks one.
     pub file: bool,
+    /// It names one of a list the editor works out (what a `Tween`
+    /// moves): a list button, with this tooltip, picks one.
+    pub choose: Option<&'static str>,
     /// A reset button (on hover, or always with `reset_always`).
     pub reset: bool,
     pub reset_always: bool,
@@ -293,6 +296,7 @@ impl<'a> RowSpec<'a> {
             editable: true,
             angle: None,
             file: false,
+            choose: None,
             reset: false,
             reset_always: false,
             default: None,
@@ -316,7 +320,7 @@ pub struct PropRow {
     /// A vector's X and Y letters (each scrubs its part).
     pub axes: Vec<NodeId>,
     pub reset: Option<NodeId>,
-    /// The folder button of a file.
+    /// The folder button of a file, or the list button of a choice.
     pub pick: Option<NodeId>,
     pub value: Variant,
     /// The texts the fields show (a field left as shown sets nothing).
@@ -602,19 +606,23 @@ pub fn spawn_row(ctx: &mut NodeContext, list: NodeId, spec: &RowSpec) -> PropRow
                         ),
                     );
                 }
-                if spec.file {
+                let picker = match spec.choose {
+                    Some(tip) => Some((tip, Icon::More)),
+                    None => spec.file.then_some(("Pick a file", Icon::FolderOpen)),
+                };
+                if let Some((tip, icon)) = picker {
                     let mut b = Button::new("…")
                         .flat()
                         .with_align(Alignment::Center)
                         .with_padding(Vec2::ZERO)
                         .with_min_size(Vec2::new(CONTROL_H, CONTROL_H))
-                        .with_tooltip("Pick a file");
+                        .with_tooltip(tip);
                     if let Some(sheet) = spec.icons {
                         b.set_icon(Some(ButtonIcon {
                             size: ROW_ICON,
                             only: true,
                             tint: Some(p.text_secondary),
-                            ..ButtonIcon::new(sheet.image(Icon::FolderOpen))
+                            ..ButtonIcon::new(sheet.image(icon))
                         }));
                     }
                     pick = Some(ctx.spawn_child(values, b));
