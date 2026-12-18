@@ -5,12 +5,11 @@
 //! Open button that shows that line in the script view (U2). It opens by itself when an
 //! error comes; Run > Output shows or hides it.
 
-use super::style::{self, CHROME_BG, ROW_H, SEPARATOR};
+use super::style::{self, ROW_H};
 use super::{
     CommandRequested, EditorCommand, EditorLayout, add, is_shown, pin_panel, set_label, set_visible,
 };
 use crate::play::OutputLine;
-use ember_core::Color;
 use ember_core::math::Rect;
 use ember_macros::Node;
 use ember_scene::{NodeContext, NodeId, NodeTree};
@@ -21,8 +20,6 @@ use glam::Vec2;
 pub const OUTPUT_H: f32 = 160.0;
 /// Lines kept; older ones go.
 pub const OUTPUT_KEEP: usize = 500;
-
-const WARNING: Color = style::WARNING;
 
 /// The strip's area, over the bottom of the preview.
 pub fn output_rect(layout: &EditorLayout) -> Rect {
@@ -63,8 +60,8 @@ impl OutputPanel {
             tree,
             ui_root,
             Panel::new()
-                .with_background(CHROME_BG)
-                .with_border(1.0, Some(SEPARATOR))
+                .with_background(style::palette().chrome)
+                .with_border(1.0, Some(style::palette().line))
                 .with_padding(Margins::new(8.0, 4.0, 8.0, 6.0)),
         );
         let column = add(
@@ -156,8 +153,8 @@ impl OutputPanel {
         for line in &lines[self.shown.len()..] {
             let (prefix, color) = match line {
                 OutputLine::Print(_) => ("", theme.text),
-                OutputLine::Error(_) => ("× ", style::ERROR),
-                OutputLine::Warning(_) => ("△ ", WARNING),
+                OutputLine::Error(_) => ("× ", style::palette().error),
+                OutputLine::Warning(_) => ("△ ", style::palette().warning),
                 OutputLine::Info(_) => ("→ ", theme.text_dim),
             };
             let label = Label::new(format!("{prefix}{}", line.text()))

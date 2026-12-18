@@ -26,7 +26,7 @@
 use super::inspector::{
     KEY_W, Kind, PAD, RowEditor, SWATCH, cycle_text, field_width, kind_of, toggle_text,
 };
-use super::style::{self, ROW_H, SEPARATOR, STATUS_PLAY_BG};
+use super::style::{self, ROW_H};
 use super::{
     Edit, EditorApp, EditorLayout, Inspector, Outline, TAB_H, add, node_mut, pin_panel, place,
     set_button, set_field, set_label, set_visible, with_panel,
@@ -165,13 +165,15 @@ impl LiveInspector {
         let panel = add(
             tree,
             ui_root,
-            Panel::new().with_border(1.0, Some(SEPARATOR)).hidden(),
+            Panel::new()
+                .with_border(1.0, Some(style::palette().line))
+                .hidden(),
         );
         let strip = add(
             tree,
             panel,
             Panel::new()
-                .with_background(STATUS_PLAY_BG)
+                .with_background(style::palette().playing_bar)
                 .with_border(0.0, None)
                 .with_anchors(Anchors::TOP_WIDE)
                 .with_min_size(Vec2::new(0.0, TAB_H)),
@@ -369,7 +371,7 @@ impl LiveInspector {
                 "From the scene: Keep writes a change into it",
                 style::theme().text_dim,
             ),
-            Err(why) => (why.reason(), style::ACCENT_FG),
+            Err(why) => (why.reason(), style::palette().accent_fg),
         };
         set_label(tree, self.origin, origin);
         if let Some(l) = node_mut::<Label>(tree, self.origin) {
@@ -514,7 +516,7 @@ fn spawn_field(
             key.to_string()
         })
         .with_color(if v.changed {
-            style::ACCENT_FG
+            style::palette().accent_fg
         } else {
             theme.text_dim
         })

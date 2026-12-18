@@ -187,7 +187,7 @@ fn outlines(e: &mut Editor) -> Vec<Rect> {
         .calls()
         .iter()
         .filter_map(|c| match c {
-            RecordedCall::DrawRectOutline { rect, color, .. } if *color == preview::PICKED => {
+            RecordedCall::DrawRectOutline { rect, color, .. } if *color == preview::picked() => {
                 Some(*rect)
             }
             _ => None,

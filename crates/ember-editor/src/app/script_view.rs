@@ -8,7 +8,7 @@
 //! themselves are held by `EditorApp` (`scripts`); this panel shows
 //! them and turns clicks into `CommandRequested`.
 
-use super::style::{self, CHROME_BG, ROW_H, SEPARATOR};
+use super::style::{self, ROW_H};
 use super::{
     CommandRequested, EditorCommand, EditorLayout, add, is_shown, node_mut, pin_panel, set_label,
     set_visible,
@@ -65,8 +65,8 @@ impl ScriptPanel {
             tree,
             ui_root,
             Panel::new()
-                .with_background(CHROME_BG)
-                .with_border(1.0, Some(SEPARATOR))
+                .with_background(style::palette().chrome)
+                .with_border(1.0, Some(style::palette().line))
                 .with_padding(Margins::new(6.0, 4.0, 6.0, 6.0)),
         );
         let column = add(
@@ -106,7 +106,7 @@ impl ScriptPanel {
             column,
             Label::new("")
                 .with_size(theme.font_size_small + 1.0)
-                .with_color(style::ERROR)
+                .with_color(style::palette().error)
                 .with_min_size(Vec2::new(0.0, ROW_H)),
         );
         set_visible(tree, panel, false);

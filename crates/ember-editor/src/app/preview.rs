@@ -215,7 +215,7 @@ pub fn draw(
 ) {
     let area = layout.preview();
     let r = ctx.render();
-    r.draw_rect(area, super::style::VIEWPORT_BG);
+    r.draw_rect(area, super::style::palette().scene_view);
     r.push_clip_rect(area);
     let camera = r.camera();
     let view = preview_camera(viewport, layout);
@@ -232,7 +232,7 @@ pub fn draw(
     }
     if let Some((to_scene, rect)) = selected.and_then(|id| node_box(doc, id)) {
         // Drawn in the rect's own space, so it turns and scales with it.
-        outline_box(ctx, view, to_scene, rect, 3.0, 1.5, SELECTION);
+        outline_box(ctx, view, to_scene, rect, 3.0, 1.5, selection());
     }
     let r = ctx.render();
     r.set_camera(camera);
@@ -321,7 +321,7 @@ pub fn draw_play(
 ) {
     let area = layout.preview();
     let r = ctx.render();
-    r.draw_rect(area, super::style::VIEWPORT_BG);
+    r.draw_rect(area, super::style::palette().scene_view);
     r.push_clip_rect(area);
     let camera = r.camera();
     let preview = preview_camera(viewport, layout);
@@ -372,9 +372,14 @@ fn draw_in_canvas(
 }
 
 /// The outline of the selected node in the edit view: the accent.
-pub const SELECTION: Color = super::style::ACCENT;
+pub fn selection() -> Color {
+    super::style::palette().accent
+}
+
 /// The outline of the running node picked in the game.
-pub const PICKED: Color = super::style::PICKED;
+pub fn picked() -> Color {
+    super::style::palette().picked
+}
 
 /// The area a **running** node covers (ADR-106), and the transform from
 /// that rect's space to the game's space (the world, or the screen for a
@@ -531,7 +536,7 @@ pub fn draw_live_selection(
     let camera = r.camera();
     let view = live_camera(tree, id, viewport, layout);
     r.set_camera(view);
-    outline_box(ctx, view, to_space, rect, 3.0, 1.5, PICKED);
+    outline_box(ctx, view, to_space, rect, 3.0, 1.5, picked());
     let r = ctx.render();
     r.set_camera(camera);
     r.pop_clip_rect();
@@ -554,7 +559,7 @@ pub fn draw_cell_outline(
     let camera = r.camera();
     r.set_camera(preview_camera(viewport, layout));
     r.push_transform(transform);
-    r.draw_rect_outline(rect, 2.0, super::style::ACCENT_FG);
+    r.draw_rect_outline(rect, 2.0, super::style::palette().accent_fg);
     r.pop_transform();
     r.set_camera(camera);
     r.pop_clip_rect();

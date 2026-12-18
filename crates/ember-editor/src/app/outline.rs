@@ -18,7 +18,7 @@
 //! that running node in the live inspector.
 
 use super::project_tab::{ClickResult, ProjectTab};
-use super::style::{self, CHROME_BG, ROW_H, SEPARATOR};
+use super::style::{self, ROW_H};
 use super::{
     CommandRequested, EditorCommand, EditorLayout, NodeSelected, TAB_H, add, node_mut, pin_panel,
     place, set_visible,
@@ -91,14 +91,14 @@ impl Outline {
         let panel = add(
             tree,
             ui_root,
-            Panel::new().with_border(1.0, Some(SEPARATOR)),
+            Panel::new().with_border(1.0, Some(style::palette().line)),
         );
         // Tab strip.
         let strip = add(
             tree,
             panel,
             Panel::new()
-                .with_background(CHROME_BG)
+                .with_background(style::palette().chrome)
                 .with_border(0.0, None)
                 .with_anchors(Anchors::TOP_WIDE)
                 .with_min_size(Vec2::new(0.0, TAB_H)),
@@ -133,8 +133,8 @@ impl Outline {
             tree,
             scene_page,
             Panel::new()
-                .with_background(CHROME_BG)
-                .with_border(1.0, Some(SEPARATOR)),
+                .with_background(style::palette().chrome)
+                .with_border(1.0, Some(style::palette().line)),
         );
         let bar = add(
             tree,
@@ -356,9 +356,9 @@ impl Outline {
         super::set_button(tree, self.scene_tab, if live { "Game" } else { "Scene" });
         if let Some(p) = node_mut::<Panel>(tree, self.strip) {
             p.background = Some(if live {
-                style::STATUS_PLAY_BG
+                style::palette().playing_bar
             } else {
-                CHROME_BG
+                style::palette().chrome
             });
         }
     }

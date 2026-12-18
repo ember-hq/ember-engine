@@ -19,7 +19,7 @@
 //! it and turns clicks into `CommandRequested`.
 
 use super::atlas::{AtlasView, CellPicked, editor_control, fit};
-use super::style::{self, CHROME_BG, ROW_H, SEPARATOR};
+use super::style::{self, ROW_H};
 use super::{
     CommandRequested, EditorCommand, EditorLayout, add, is_shown, node_mut, pin_panel, set_label,
     set_visible,
@@ -91,8 +91,8 @@ impl Control for FramePreview {
 
     fn draw_control(&self, ui: &mut UiDrawContext) {
         let rect = self.rect();
-        ui.draw_background(rect, style::VIEWPORT_BG);
-        ui.draw_border(rect, 1.0, SEPARATOR);
+        ui.draw_background(rect, style::palette().scene_view);
+        ui.draw_border(rect, 1.0, style::palette().line);
         let (Some(texture), Some(frame)) = (self.texture, self.frame) else {
             return;
         };
@@ -159,8 +159,8 @@ impl SpritePanel {
             tree,
             ui_root,
             Panel::new()
-                .with_background(CHROME_BG)
-                .with_border(1.0, Some(SEPARATOR))
+                .with_background(style::palette().chrome)
+                .with_border(1.0, Some(style::palette().line))
                 .with_padding(Margins::new(8.0, 6.0, 8.0, 6.0)),
         );
         let column = add(

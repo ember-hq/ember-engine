@@ -14,7 +14,7 @@
 //! kept (`crate::settings`). `EditorApp` holds the draft; this panel
 //! shows it and turns clicks into `CommandRequested`.
 
-use super::style::{self, OVERLAY, ROW_H};
+use super::style::{self, ROW_H};
 use super::{
     CommandRequested, EditorCommand, EditorLayout, add, is_shown, node_mut, place, set_label,
     set_visible,
@@ -147,7 +147,7 @@ impl SettingsPanel {
             tree,
             ui_root,
             Panel::new()
-                .with_background(OVERLAY)
+                .with_background(style::palette().overlay)
                 .with_border(0.0, None)
                 .with_anchors(Anchors::FULL_RECT)
                 .blocking()

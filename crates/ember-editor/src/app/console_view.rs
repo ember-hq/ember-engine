@@ -24,7 +24,7 @@
 //! the waiting lines. The history keeps such a chunk as one entry.
 
 use super::atlas::editor_control;
-use super::style::{self, CHROME_BG, ROW_H, SEPARATOR};
+use super::style::{self, ROW_H};
 use super::{
     CommandRequested, EditorCommand, EditorLayout, add, pin_panel, set_label, set_visible,
 };
@@ -142,8 +142,8 @@ impl ConsolePanel {
             tree,
             ui_root,
             Panel::new()
-                .with_background(CHROME_BG)
-                .with_border(1.0, Some(SEPARATOR))
+                .with_background(style::palette().chrome)
+                .with_border(1.0, Some(style::palette().line))
                 .with_padding(Margins::new(8.0, 4.0, 8.0, 6.0)),
         );
         let column = add(
@@ -185,7 +185,7 @@ impl ConsolePanel {
             tree,
             row,
             Label::new("›")
-                .with_color(style::ACCENT_FG)
+                .with_color(style::palette().accent_fg)
                 .with_min_size(Vec2::new(12.0, ROW_H)),
         );
         let input = add(
@@ -297,7 +297,7 @@ impl ConsolePanel {
                 ),
                 ConsoleLine::Print(t) => (format!("  {t}"), theme.text_dim),
                 ConsoleLine::Value(t) => (format!("  {t}"), VALUE),
-                ConsoleLine::Error(t) => (format!("  × {t}"), style::ERROR),
+                ConsoleLine::Error(t) => (format!("  × {t}"), style::palette().error),
                 ConsoleLine::Choices(t) => (format!("  {t}"), theme.text_dim),
             };
             let rows: Vec<String> = text.split('\n').flat_map(|l| wrap(l, cols)).collect();

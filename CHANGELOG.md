@@ -148,7 +148,9 @@ the design notes' v0.4 decisions page; each entry names its own.
   current dock tab as a warm chip, and 28 px rows. Every text colour reads
   at 4.5:1 or more on every surface it sits on. The selected node's
   outline in the scene view is orange; the running node picked in the
-  game is gold. Games look exactly as before.
+  game is gold. Games look exactly as before. The colours and corners
+  are one palette of named tokens (`EditorTheme`, hex strings in JSON),
+  ready for themes of your own.
 - **Tooltips in the inspector** (ADR-108). Resting the pointer on a
   property's name or its field shows what it does after half a second, with
   its unit or range when it has one. Every built-in property has a

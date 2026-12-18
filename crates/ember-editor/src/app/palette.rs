@@ -7,7 +7,7 @@
 //! `CommandRequested(Tool | Tile | TerrainBrush)`; the painting itself
 //! is done by `EditorApp` on the preview.
 
-use super::style::{self, CHROME_BG, ROW_H, SEPARATOR};
+use super::style::{self, ROW_H};
 use super::{
     CommandRequested, EditorCommand, EditorLayout, add, is_shown, node_mut, pin_panel, set_visible,
 };
@@ -104,8 +104,8 @@ impl Palette {
             tree,
             ui_root,
             Panel::new()
-                .with_background(CHROME_BG)
-                .with_border(1.0, Some(SEPARATOR))
+                .with_background(style::palette().chrome)
+                .with_border(1.0, Some(style::palette().line))
                 .with_padding(Margins::new(8.0, 6.0, 8.0, 6.0)),
         );
         // The column fills the strip, so the tile rows get its width.
