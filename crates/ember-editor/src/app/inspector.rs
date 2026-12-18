@@ -52,7 +52,7 @@ use std::collections::BTreeSet;
 /// Between the dock's edge and its content.
 pub(super) const PAD: f32 = space::PANEL_PAD;
 /// The line under the name: class and script chip.
-const META_H: f32 = 16.0;
+const META_H: f32 = 20.0;
 /// The kind tile's side: as tall as the name field and the line under
 /// it.
 const TILE: f32 = CONTROL_H + space::STACK_GAP + META_H;
