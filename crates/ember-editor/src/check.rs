@@ -1016,7 +1016,6 @@ fn tween_sample(v: &Variant) -> Option<Variant> {
     }
 }
 
-/// `v`'s kind, as a problem names it: "a bool".
 /// A game crate's editor, from its folder (ADR-039).
 const EDIT_EXAMPLE: &str = "examples/edit.rs";
 
@@ -1079,6 +1078,7 @@ fn edit_example(manifest: &str, has_edit: bool) -> Option<(String, String)> {
     Some((package?, example))
 }
 
+/// `v`'s kind, as a problem names it: "a bool".
 fn a_kind(v: &Variant) -> &'static str {
     match v {
         Variant::Nil => "empty",
