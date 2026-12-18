@@ -369,6 +369,12 @@ fn affine_to_mat4(m: Affine2) -> Mat4 {
 
 /// A logical clip rect as the GL scissor box `(x, y, w, h)` in physical
 /// pixels, grown outward to whole pixels.
+/// A DPI scale as `pixel_density` reports it: a missing (zero, NaN)
+/// one reads as 1.
+fn density(dpi: f32) -> f32 {
+    if dpi > 0.0 { dpi } else { 1.0 }
+}
+
 fn scissor_box(r: Rect, dpi: f32) -> (i32, i32, i32, i32) {
     let x0 = (r.x * dpi).floor();
     let y0 = (r.y * dpi).floor();
@@ -1214,6 +1220,17 @@ impl RenderingServer for MacroquadRenderer {
         self.draws
     }
 
+    /// The window's DPI scale (1 unless the window is high-DPI); 1 in
+    /// an off-screen picture (D5), which has a pixel per unit.
+    fn pixel_density(&self) -> f32 {
+        let screen = if self.offscreen.is_some() {
+            1.0
+        } else {
+            macroquad::window::screen_dpi_scale()
+        };
+        density(screen)
+    }
+
     fn read_back(&mut self, area: Rect) -> Option<Image> {
         if self.offscreen.is_some() {
             // One pixel per unit, top row first already.
@@ -1283,6 +1300,14 @@ mod scissor_tests {
             scissor_box(Rect::new(10.5, 20.0, 100.2, 50.0), 1.0),
             (10, 20, 101, 50)
         );
+    }
+
+    #[test]
+    fn the_pixel_density_is_the_dpi_scale_or_one() {
+        assert_eq!(density(2.0), 2.0);
+        assert_eq!(density(1.0), 1.0);
+        assert_eq!(density(0.0), 1.0);
+        assert_eq!(density(f32::NAN), 1.0);
     }
 
     #[test]
