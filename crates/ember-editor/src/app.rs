@@ -1771,7 +1771,8 @@ impl EditorApp {
             .unwrap_or_else(|| "..".to_string());
         let Some(to) = tree.find(id, target.trim()) else {
             return Err(format!(
-                "The tween's target `{target}` names no node: set its target first                  (a path from the tween, `..` is its parent)"
+                "The tween's target `{target}` names no node: set its target first \
+                 (a path from the tween, `..` is its parent)"
             ));
         };
         let class = self.doc.class_of(to).unwrap_or("");
