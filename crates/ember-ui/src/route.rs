@@ -1,6 +1,6 @@
 //! Input routing for one `UiRoot` (ADR-036).
 
-use crate::{ControlRegistry, FocusChanged, FocusManager, control::PendingSignal};
+use crate::{ControlRegistry, FocusChanged, FocusManager, KeyMods, control::PendingSignal};
 use ember_core::CursorIcon;
 use ember_core::math::Rect;
 use ember_input::{GamepadButton, Input, Key, MouseButton};
@@ -17,6 +17,8 @@ pub const DOUBLE_CLICK_SLOP: f32 = 4.0;
 pub struct Clicks {
     /// Seconds since the root started.
     pub now: f64,
+    /// Seconds this frame lasted: how far controls' motions step.
+    pub dt: f32,
     /// When and where the last left press was; cleared by a double
     /// click so a third press starts over.
     pub last: Option<(f64, Vec2)>,
@@ -101,10 +103,27 @@ pub struct Routed {
     /// The pointer's look: what the control being dragged from asks,
     /// else the topmost control under the pointer.
     pub cursor: CursorIcon,
+    /// Text the focused field gave for the clipboard (Cmd / Ctrl+C or X).
+    pub copied: Option<String>,
 }
+
+/// Keys that only modify others: pressing one alone is not "using the
+/// keyboard" for focus rings.
+const MODIFIERS: [Key; 8] = [
+    Key::LeftShift,
+    Key::RightShift,
+    Key::LeftControl,
+    Key::RightControl,
+    Key::LeftSuper,
+    Key::RightSuper,
+    Key::LeftAlt,
+    Key::RightAlt,
+];
 
 /// Route one frame of `input` to the controls under `root`:
 ///
+/// 0. motion: [`animate`](crate::Control::animate) on every visible
+///    control, with the clock's `dt`;
 /// 1. hover: `on_mouse_enter` / `on_mouse_leave` as the pointer moves;
 /// 2. mouse buttons: `on_mouse_down` to every hovered control (a left
 ///    press also focuses the deepest hovered focusable control and marks
@@ -115,7 +134,12 @@ pub struct Routed {
 /// 5. Enter / Space / gamepad South: `on_activate` on the focused control
 ///    (not Space if it [captures text](crate::Control::captures_text));
 ///    typed characters: `on_text_input`; pasted text: `on_paste`; then
-///    every other pressed key: `on_key_press`.
+///    every other pressed key: [`on_key`](crate::Control::on_key) (which
+///    defaults to `on_key_press`), and Cmd / Ctrl+C or X asks a text
+///    field for its selection ([`Routed::copied`]).
+///
+/// A press of the pointer puts focus rings away; a key or a gamepad
+/// button brings them back ([`ControlBase::focus_visible`](crate::ControlBase::focus_visible)).
 ///
 /// While the left button is held after a press on a control, that
 /// control gets `on_mouse_drag` each frame; a second press close to the
@@ -140,6 +164,21 @@ pub fn route(
     let order: Vec<NodeId> = visible.iter().map(|&(id, _)| id).collect();
     let before = focus.focused();
     let pos = input.mouse_pos;
+
+    // 0. Motion
+    for &id in &order {
+        if let Some(c) = tree.get_mut(id).and_then(|n| registry.cast_mut(n)) {
+            c.animate(clicks.dt);
+        }
+    }
+    if input.mouse_left_pressed || input.mouse_right_pressed || input.mouse_middle_pressed {
+        focus.set_keyboard(false);
+    }
+    if input.keys_pressed.iter().any(|k| !MODIFIERS.contains(k))
+        || !input.gamepad_pressed.is_empty()
+    {
+        focus.set_keyboard(true);
+    }
 
     // 1. Hover. The last control in draw order that blocks the pointer
     // and is under it hides the pointer from every control before it.
@@ -331,9 +370,12 @@ pub fn route(
     }
 
     // 5. Activation and keys for the focused control
+    let mut copied = None;
     if let Some(id) = focus.focused()
         && let Some(c) = tree.get_mut(id).and_then(|n| registry.cast_mut(n))
     {
+        c.base_mut().focus_visible = focus.keyboard();
+        let mods = KeyMods::of(input);
         // A text field types Space instead of activating on it.
         let captures = c.captures_text();
         let activates = |k: &Key| {
@@ -352,7 +394,10 @@ pub fn route(
             c.on_paste(text);
         }
         for key in keys_for_control.iter().filter(|k| !activates(k)) {
-            c.on_key_press(*key);
+            if mods.command && captures && matches!(key, Key::C | Key::X) {
+                copied = c.copy_selection(*key == Key::X).or(copied);
+            }
+            c.on_key(*key, mods);
         }
     }
 
@@ -381,5 +426,6 @@ pub fn route(
         signals,
         tooltip,
         cursor,
+        copied,
     }
 }

@@ -1,30 +1,50 @@
 //! `TextInput`: a single-line text field.
 
-use crate::{Control, ControlBase, Measure, TextChanged, TextSubmitted, UiDrawContext};
+use crate::theme::{CARET_BLINK, mix};
+use crate::{Control, ControlBase, KeyMods, Measure, TextChanged, TextSubmitted, UiDrawContext};
 use ember_core::Color;
 use ember_core::math::Rect;
-use ember_input::Key;
+use ember_input::{Key, MouseButton};
 use glam::Vec2;
+use std::sync::Mutex;
 
-/// Padding inside the field, in pixels.
+/// Padding inside the field, in pixels (above and below the text).
 pub const TEXT_INPUT_PADDING: f32 = 6.0;
+/// Padding left and right of the text, in pixels.
+pub const TEXT_INPUT_PADDING_H: f32 = 8.0;
 /// Default width when no `min_size` is set.
 pub const TEXT_INPUT_WIDTH: f32 = 200.0;
+/// The caret's width.
+const CARET_W: f32 = 1.5;
 
 /// Focus it (click, Tab, `request_focus`), then type. Left / Right /
-/// Home / End move the caret; Backspace / Delete erase; Enter emits
-/// [`TextSubmitted`]. Every edit emits [`TextChanged`]. Space types a
-/// space (the field [captures text](Control::captures_text)).
+/// Home / End move the caret (Alt: a word; Cmd on macOS, Ctrl elsewhere:
+/// the whole line on macOS, a word elsewhere), with Shift they select;
+/// Cmd / Ctrl+A selects everything. Backspace / Delete erase (Alt: a
+/// word); Enter emits [`TextSubmitted`]. Every edit emits
+/// [`TextChanged`]. Space types a space (the field
+/// [captures text](Control::captures_text)).
+///
+/// The pointer places the caret, a drag selects, a double click selects
+/// a word. Focused from the keyboard or by its owner
+/// (`UiRoot::request_focus`), the whole text is selected, so typing
+/// replaces it; a click keeps the caret where it lands. Typing or a
+/// paste replaces the selection; Cmd / Ctrl+C copies it and +X cuts it
+/// (the `UiRoot` puts it on the clipboard).
 ///
 /// Pasted text (Cmd or Ctrl+V, ADR-093) goes in at the caret as one
 /// edit, without its line breaks and other control characters.
 ///
-/// The caret is a character index. No selection, copy or IME.
+/// The caret is a character index and blinks (not with
+/// `Theme::reduce_motion`). No IME.
 pub struct TextInput {
     name: String,
     base: ControlBase,
     text: String,
     caret: usize,
+    /// The other end of the selection (the caret is one end); `None` or
+    /// equal to the caret: nothing selected.
+    anchor: Option<usize>,
     /// Shown dimmed while the text is empty.
     pub placeholder: String,
     /// Maximum number of characters; `None` = unlimited.
@@ -34,6 +54,13 @@ pub struct TextInput {
     /// The border's colour when not focused, instead of the theme's (a
     /// value changed while a game plays). `None` = `Theme::field_border`.
     pub border_color: Option<Color>,
+    disabled: bool,
+    /// Seconds since the caret last moved: it shows, then hides, each
+    /// [`CARET_BLINK`].
+    blink: f32,
+    /// Where each character boundary was drawn last frame (screen x),
+    /// for the pointer to place the caret.
+    xs: Mutex<Vec<f32>>,
 }
 
 impl TextInput {
@@ -43,10 +70,14 @@ impl TextInput {
             base: ControlBase::new(),
             text: String::new(),
             caret: 0,
+            anchor: None,
             placeholder: String::new(),
             max_len: None,
             size: None,
             border_color: None,
+            disabled: false,
+            blink: 0.0,
+            xs: Mutex::new(Vec::new()),
         }
     }
 
@@ -75,18 +106,56 @@ impl TextInput {
         &self.text
     }
 
-    /// Replace the text and put the caret at the end. Emits nothing.
+    /// Replace the text and put the caret at the end (nothing selected).
+    /// Emits nothing.
     pub fn set_text(&mut self, text: impl Into<String>) {
         self.text = text.into();
         if let Some(max) = self.max_len {
             self.text = self.text.chars().take(max).collect();
         }
         self.caret = self.len();
+        self.anchor = None;
     }
 
     /// Caret position, in characters from the start.
     pub fn caret(&self) -> usize {
         self.caret
+    }
+
+    /// The selected characters, start to end; `None`: nothing selected.
+    pub fn selection(&self) -> Option<std::ops::Range<usize>> {
+        let a = self.anchor?;
+        (a != self.caret).then(|| a.min(self.caret)..a.max(self.caret))
+    }
+
+    /// The selected text ("" when nothing is).
+    pub fn selected_text(&self) -> &str {
+        match self.selection() {
+            Some(r) => &self.text[self.byte(r.start)..self.byte(r.end)],
+            None => "",
+        }
+    }
+
+    /// Select everything, the caret at the end.
+    pub fn select_all(&mut self) {
+        self.anchor = Some(0);
+        self.caret = self.len();
+        self.blink = 0.0;
+    }
+
+    pub fn is_disabled(&self) -> bool {
+        self.disabled
+    }
+
+    /// A disabled field is drawn faded, cannot take focus and ignores
+    /// typing.
+    pub fn set_disabled(&mut self, disabled: bool) {
+        self.disabled = disabled;
+    }
+
+    pub fn disabled(mut self) -> Self {
+        self.disabled = true;
+        self
     }
 
     fn len(&self) -> usize {
@@ -102,16 +171,86 @@ impl TextInput {
     }
 
     fn changed(&mut self) {
+        self.blink = 0.0;
         let text = self.text.clone();
         self.base.emit(move |input| TextChanged { input, text });
+    }
+
+    /// Remove the selection, if any; the caret goes where it was.
+    /// `true` when something was removed (nothing is emitted).
+    fn erase_selection(&mut self) -> bool {
+        let Some(r) = self.selection() else {
+            self.anchor = None;
+            return false;
+        };
+        let (a, b) = (self.byte(r.start), self.byte(r.end));
+        self.text.replace_range(a..b, "");
+        self.caret = r.start;
+        self.anchor = None;
+        true
+    }
+
+    /// Put the caret at `to`; with `extend` the selection grows from
+    /// where it started, else it goes.
+    fn move_to(&mut self, to: usize, extend: bool) {
+        if extend {
+            self.anchor.get_or_insert(self.caret);
+        } else {
+            self.anchor = None;
+        }
+        self.caret = to.min(self.len());
+        self.blink = 0.0;
+    }
+
+    /// The start of the word before character `i` (or of the spaces
+    /// before it).
+    fn word_left(&self, i: usize) -> usize {
+        let chars: Vec<char> = self.text.chars().collect();
+        let mut at = i.min(chars.len());
+        while at > 0 && chars[at - 1].is_whitespace() {
+            at -= 1;
+        }
+        while at > 0 && !chars[at - 1].is_whitespace() {
+            at -= 1;
+        }
+        at
+    }
+
+    /// The end of the word after character `i`.
+    fn word_right(&self, i: usize) -> usize {
+        let chars: Vec<char> = self.text.chars().collect();
+        let mut at = i.min(chars.len());
+        while at < chars.len() && chars[at].is_whitespace() {
+            at += 1;
+        }
+        while at < chars.len() && !chars[at].is_whitespace() {
+            at += 1;
+        }
+        at
+    }
+
+    /// The character boundary nearest screen `x`, from where the text was
+    /// drawn last; the end when it was never drawn.
+    fn index_at(&self, x: f32) -> usize {
+        let xs = self.xs.lock().unwrap_or_else(|e| e.into_inner());
+        if xs.is_empty() {
+            return self.len();
+        }
+        let mut best = 0;
+        for (i, &bx) in xs.iter().enumerate() {
+            if (bx - x).abs() < (xs[best] - x).abs() {
+                best = i;
+            }
+        }
+        best.min(self.len())
     }
 
     fn inner(&self) -> Rect {
         let r = self.rect();
         Rect::new(
-            r.x + TEXT_INPUT_PADDING,
+            r.x + TEXT_INPUT_PADDING_H,
             r.y + TEXT_INPUT_PADDING,
-            (r.w - 2.0 * TEXT_INPUT_PADDING).max(0.0),
+            (r.w - 2.0 * TEXT_INPUT_PADDING_H).max(0.0),
             (r.h - 2.0 * TEXT_INPUT_PADDING).max(0.0),
         )
     }
@@ -181,15 +320,30 @@ impl Control for TextInput {
     }
 
     fn focusable(&self) -> bool {
-        true
+        !self.disabled
     }
 
     fn captures_text(&self) -> bool {
         true
     }
 
+    fn cursor(&self) -> ember_core::CursorIcon {
+        if self.disabled {
+            ember_core::CursorIcon::Default
+        } else {
+            ember_core::CursorIcon::Text
+        }
+    }
+
     fn on_text_input(&mut self, ch: char) {
+        if self.disabled {
+            return;
+        }
+        let erased = self.erase_selection();
         if self.max_len.is_some_and(|max| self.len() >= max) {
+            if erased {
+                self.changed();
+            }
             return;
         }
         let at = self.byte(self.caret);
@@ -199,6 +353,10 @@ impl Control for TextInput {
     }
 
     fn on_paste(&mut self, text: &str) {
+        if self.disabled {
+            return;
+        }
+        let erased = self.erase_selection();
         let room = self
             .max_len
             .map_or(usize::MAX, |max| max.saturating_sub(self.len()));
@@ -208,6 +366,9 @@ impl Control for TextInput {
             .take(room)
             .collect();
         if text.is_empty() {
+            if erased {
+                self.changed();
+            }
             return;
         }
         let at = self.byte(self.caret);
@@ -217,24 +378,86 @@ impl Control for TextInput {
     }
 
     fn on_key_press(&mut self, key: Key) {
+        self.on_key(key, KeyMods::default());
+    }
+
+    fn on_key(&mut self, key: Key, mods: KeyMods) {
+        if self.disabled {
+            return;
+        }
+        let mac = cfg!(target_os = "macos");
+        // Alt jumps a word; Cmd the whole line on macOS, Ctrl a word
+        // elsewhere.
+        let word = mods.alt || (mods.command && !mac);
+        let line = mods.command && mac;
+        let sel = self.selection();
+        let extend = mods.shift;
         match key {
-            Key::Left => self.caret = self.caret.saturating_sub(1),
-            Key::Right => self.caret = (self.caret + 1).min(self.len()),
-            Key::Home => self.caret = 0,
-            Key::End => self.caret = self.len(),
-            Key::Backspace if self.caret > 0 => {
-                self.caret -= 1;
-                let at = self.byte(self.caret);
-                self.text.remove(at);
-                self.changed();
+            Key::A if mods.command => self.select_all(),
+            Key::Left => {
+                let to = match (&sel, extend) {
+                    (Some(r), false) if !word && !line => r.start,
+                    _ if line => 0,
+                    _ if word => self.word_left(self.caret),
+                    _ => self.caret.saturating_sub(1),
+                };
+                self.move_to(to, extend);
             }
-            Key::Delete if self.caret < self.len() => {
-                let at = self.byte(self.caret);
-                self.text.remove(at);
-                self.changed();
+            Key::Right => {
+                let to = match (&sel, extend) {
+                    (Some(r), false) if !word && !line => r.end,
+                    _ if line => self.len(),
+                    _ if word => self.word_right(self.caret),
+                    _ => self.caret + 1,
+                };
+                self.move_to(to, extend);
+            }
+            Key::Home => self.move_to(0, extend),
+            Key::End => self.move_to(self.len(), extend),
+            Key::Backspace => {
+                if self.erase_selection() {
+                    self.changed();
+                } else if self.caret > 0 {
+                    let from = if line {
+                        0
+                    } else if word {
+                        self.word_left(self.caret)
+                    } else {
+                        self.caret - 1
+                    };
+                    let (a, b) = (self.byte(from), self.byte(self.caret));
+                    self.text.replace_range(a..b, "");
+                    self.caret = from;
+                    self.changed();
+                }
+            }
+            Key::Delete => {
+                if self.erase_selection() {
+                    self.changed();
+                } else if self.caret < self.len() {
+                    let to = if word {
+                        self.word_right(self.caret)
+                    } else {
+                        self.caret + 1
+                    };
+                    let (a, b) = (self.byte(self.caret), self.byte(to));
+                    self.text.replace_range(a..b, "");
+                    self.changed();
+                }
             }
             _ => {}
         }
+    }
+
+    fn copy_selection(&mut self, cut: bool) -> Option<String> {
+        let text = self.selected_text().to_string();
+        if text.is_empty() {
+            return None;
+        }
+        if cut && !self.disabled && self.erase_selection() {
+            self.changed();
+        }
+        Some(text)
     }
 
     /// Enter (Space types instead, see `captures_text`).
@@ -243,46 +466,153 @@ impl Control for TextInput {
         self.base.emit(move |input| TextSubmitted { input, text });
     }
 
+    fn on_mouse_down(&mut self, button: MouseButton, pos: Vec2) {
+        if button != MouseButton::Left || self.disabled {
+            return;
+        }
+        let at = self.index_at(pos.x);
+        self.caret = at;
+        self.anchor = Some(at);
+        self.blink = 0.0;
+    }
+
+    fn on_mouse_drag(&mut self, pos: Vec2) {
+        if self.disabled || self.anchor.is_none() {
+            return;
+        }
+        let at = self.index_at(pos.x);
+        if at != self.caret {
+            self.caret = at;
+            self.blink = 0.0;
+        }
+    }
+
+    fn on_mouse_up(&mut self, button: MouseButton, _pos: Vec2) {
+        if button == MouseButton::Left && self.selection().is_none() {
+            self.anchor = None;
+        }
+    }
+
+    /// A double click selects the word under the pointer.
+    fn on_double_click(&mut self, pos: Vec2) {
+        if self.disabled {
+            return;
+        }
+        let at = self.index_at(pos.x);
+        let chars: Vec<char> = self.text.chars().collect();
+        let on_space = chars.get(at).is_some_and(|c| c.is_whitespace());
+        let (from, to) = if on_space {
+            (at, at)
+        } else {
+            let start = if at > 0 && !chars[at - 1].is_whitespace() {
+                self.word_left(at)
+            } else {
+                at
+            };
+            (start, self.word_right(at))
+        };
+        self.anchor = Some(from);
+        self.caret = to;
+    }
+
+    /// Focus from the keyboard or the owner selects the whole text; a
+    /// click (the button is down) leaves the caret where it landed.
+    fn on_focus(&mut self) {
+        if !self.base.pressed {
+            self.select_all();
+        }
+        self.blink = 0.0;
+    }
+
+    fn on_blur(&mut self) {
+        self.anchor = None;
+    }
+
+    fn animate(&mut self, dt: f32) {
+        if self.base.focused {
+            self.blink = (self.blink + dt.max(0.0)) % (2.0 * CARET_BLINK);
+        }
+    }
+
+    /// The field colour inside a border that lightens under the pointer;
+    /// focused, the border takes the focus colour with a soft ring just
+    /// outside. The selection is drawn behind the text, the caret after
+    /// it.
     fn draw_control(&self, ui: &mut UiDrawContext) {
         let rect = self.rect();
-        let theme = ui.theme();
-        let bg = theme.field_bg;
-        let (border_width, border) = if ui.is_focused() {
-            (2.0, theme.focus_border)
-        } else {
-            (1.0, self.border_color.unwrap_or(theme.field_border))
-        };
+        let theme = ui.theme().clone();
+        let focused = ui.is_focused() && !self.disabled;
         let radius = theme.corner_radius;
+        let border = if focused {
+            theme.focus_border
+        } else if let Some(c) = self.border_color {
+            c
+        } else if ui.is_hovered() && !self.disabled {
+            theme.field_border_hover
+        } else {
+            theme.field_border
+        };
+        let bg = if self.disabled {
+            mix(theme.field_bg, theme.button_bg_disabled, 0.6)
+        } else {
+            theme.field_bg
+        };
         let size = self.size.unwrap_or(theme.font_size);
         let (shown, color) = if self.text.is_empty() {
-            (self.placeholder.as_str(), theme.text_dim)
+            (self.placeholder.as_str(), theme.text_placeholder)
+        } else if self.disabled {
+            (self.text.as_str(), theme.button_text_disabled)
         } else {
             (self.text.as_str(), theme.text)
         };
-        let text_color = theme.text;
+        if focused {
+            ui.draw_focus_ring(rect, radius);
+        }
         ui.draw_background_rounded(rect, radius, bg);
-        ui.draw_border_rounded(rect, radius, border_width, border);
+        ui.draw_border_rounded(rect, radius, 1.0, border);
 
         let inner = self.inner();
         let full = ui.render().measure_line(None, shown, size);
-        // Scroll the text left so the caret stays inside the field.
-        let caret_x = if self.text.is_empty() {
-            0.0
+        // Each character boundary's x from the text's start.
+        let mut xs = Vec::with_capacity(self.len() + 1);
+        xs.push(0.0);
+        for (b, ch) in self.text.char_indices() {
+            let end = b + ch.len_utf8();
+            xs.push(ui.render().measure_text(&self.text[..end], size).width);
+        }
+        let caret_x = xs.get(self.caret).copied().unwrap_or(0.0);
+        // Scroll the text left so the caret stays inside the field; not
+        // focused, it shows from its start.
+        let shift = if focused {
+            (caret_x - inner.w + CARET_W).max(0.0)
         } else {
-            ui.render()
-                .measure_text(&self.text[..self.byte(self.caret)], size)
-                .width
+            0.0
         };
-        let shift = (caret_x - inner.w).max(0.0);
+        let left = inner.x - shift;
+        *self.xs.lock().unwrap_or_else(|e| e.into_inner()) = xs.iter().map(|x| left + x).collect();
         let top = inner.y + (inner.h - full.height) * 0.5;
-        ui.push_clip(inner);
+        let line_h = full.height.max(size);
+        ui.push_clip(Rect::new(
+            rect.x + 1.0,
+            rect.y,
+            (rect.w - 2.0).max(0.0),
+            rect.h,
+        ));
+        if focused && let Some(r) = self.selection() {
+            let (a, b) = (xs[r.start], xs[r.end]);
+            let band = Rect::new(left + a, top - 1.0, b - a, line_h + 2.0);
+            ui.draw_background_rounded(band, 2.0, theme.text_selection);
+        }
         if !shown.is_empty() {
-            let baseline = Vec2::new(inner.x - shift, top + full.offset_y);
+            let baseline = Vec2::new(left, top + full.offset_y);
             ui.draw_text(shown, baseline, size, color);
         }
-        if ui.is_focused() {
-            let x = inner.x + caret_x - shift;
-            ui.draw_background(Rect::new(x, top, 1.0, full.height.max(size)), text_color);
+        let lit = theme.reduce_motion || self.blink < CARET_BLINK;
+        if focused && lit && self.selection().is_none() {
+            // On a half unit, so its edges stay sharp on a 2x screen.
+            let x = ((left + caret_x) * 2.0).round() / 2.0;
+            let caret = Rect::new(x, top - 1.0, CARET_W, line_h + 2.0);
+            ui.draw_background(caret, theme.caret);
         }
     }
 }
@@ -336,6 +666,137 @@ mod tests {
         t.on_key_press(Key::Left);
         t.on_key_press(Key::Backspace);
         assert_eq!((t.caret(), t.text()), (0, "ab"));
+    }
+
+    const SHIFT: KeyMods = KeyMods {
+        shift: true,
+        command: false,
+        alt: false,
+    };
+    const COMMAND: KeyMods = KeyMods {
+        shift: false,
+        command: true,
+        alt: false,
+    };
+    const ALT: KeyMods = KeyMods {
+        shift: false,
+        command: false,
+        alt: true,
+    };
+
+    #[test]
+    fn shift_selects_and_typing_replaces_the_selection() {
+        let mut t = typed("hello world");
+        t.on_key(Key::Left, SHIFT);
+        t.on_key(Key::Left, SHIFT);
+        assert_eq!(t.selected_text(), "ld");
+        assert_eq!(t.selection(), Some(9..11));
+        t.on_text_input('X');
+        assert_eq!(t.text(), "hello worX");
+        assert_eq!(t.selection(), None);
+        // Left with a selection goes to its start.
+        t.on_key(Key::Home, SHIFT);
+        t.on_key(Key::Right, KeyMods::default());
+        assert_eq!(t.caret(), 10);
+        t.on_key(Key::Home, KeyMods::default());
+        t.on_key(Key::End, SHIFT);
+        t.on_key(Key::Left, KeyMods::default());
+        assert_eq!((t.caret(), t.selection()), (0, None));
+    }
+
+    #[test]
+    fn select_all_then_backspace_clears_in_one_edit() {
+        let mut t = typed("abc");
+        let before = t.base().queued_signals();
+        t.on_key(Key::A, COMMAND);
+        assert_eq!(t.selected_text(), "abc");
+        t.on_key(Key::Backspace, KeyMods::default());
+        assert_eq!(t.text(), "");
+        assert_eq!(t.base().queued_signals(), before + 1);
+    }
+
+    #[test]
+    fn alt_jumps_and_erases_words() {
+        let mut t = typed("one two  three");
+        t.on_key(Key::Left, ALT);
+        assert_eq!(t.caret(), 9);
+        t.on_key(Key::Left, ALT);
+        assert_eq!(t.caret(), 4);
+        t.on_key(Key::Right, ALT);
+        assert_eq!(t.caret(), 7);
+        t.on_key(Key::End, KeyMods::default());
+        t.on_key(Key::Backspace, ALT);
+        assert_eq!(t.text(), "one two  ");
+    }
+
+    #[test]
+    fn copy_gives_the_selection_and_cut_removes_it() {
+        let mut t = typed("copy me");
+        assert_eq!(t.copy_selection(false), None, "nothing selected");
+        t.on_key(Key::Left, SHIFT);
+        t.on_key(Key::Left, SHIFT);
+        assert_eq!(t.copy_selection(false).as_deref(), Some("me"));
+        assert_eq!(t.text(), "copy me");
+        assert_eq!(t.copy_selection(true).as_deref(), Some("me"));
+        assert_eq!(t.text(), "copy ");
+    }
+
+    #[test]
+    fn a_paste_replaces_the_selection() {
+        let mut t = typed("red car");
+        t.on_key(Key::Home, KeyMods::default());
+        t.on_key(Key::Right, SHIFT);
+        t.on_key(Key::Right, SHIFT);
+        t.on_key(Key::Right, SHIFT);
+        t.on_paste("blue");
+        assert_eq!(t.text(), "blue car");
+        assert_eq!(t.caret(), 4);
+    }
+
+    #[test]
+    fn the_pointer_places_the_caret_drags_a_selection_and_double_clicks_a_word() {
+        let mut t = typed("ab cd");
+        // As drawn: each character 10 wide from x = 100.
+        *t.xs.lock().unwrap() = (0..=5).map(|i| 100.0 + 10.0 * i as f32).collect();
+        t.on_mouse_down(MouseButton::Left, Vec2::new(112.0, 5.0));
+        assert_eq!((t.caret(), t.selection()), (1, None));
+        t.on_mouse_drag(Vec2::new(139.0, 5.0));
+        assert_eq!(t.selected_text(), "b c");
+        t.on_mouse_up(MouseButton::Left, Vec2::new(139.0, 5.0));
+        assert_eq!(t.selected_text(), "b c", "kept after the release");
+        t.on_double_click(Vec2::new(141.0, 5.0));
+        assert_eq!(t.selected_text(), "cd");
+    }
+
+    #[test]
+    fn focus_from_the_keyboard_selects_all_but_a_click_does_not() {
+        let mut t = TextInput::new().with_text("name");
+        t.on_focus();
+        assert_eq!(t.selected_text(), "name");
+        t.on_blur();
+        assert_eq!(t.selection(), None);
+        t.base_mut().pressed = true;
+        t.on_focus();
+        assert_eq!(t.selection(), None);
+    }
+
+    #[test]
+    fn a_disabled_field_takes_no_focus_and_no_typing() {
+        let mut t = TextInput::new().with_text("fixed").disabled();
+        assert!(!t.focusable());
+        t.on_text_input('x');
+        t.on_key(Key::Backspace, KeyMods::default());
+        assert_eq!(t.text(), "fixed");
+    }
+
+    #[test]
+    fn the_caret_blinks_while_focused() {
+        let mut t = TextInput::new();
+        t.base_mut().focused = true;
+        t.animate(CARET_BLINK + 0.01);
+        assert!(t.blink >= CARET_BLINK, "hidden half");
+        t.on_text_input('a');
+        assert_eq!(t.blink, 0.0, "typing shows it again");
     }
 
     #[test]

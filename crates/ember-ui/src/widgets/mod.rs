@@ -16,7 +16,7 @@ mod text_input;
 
 pub use button::{
     BADGE_PAD, BUTTON_PADDING_H, BUTTON_PADDING_V, Button, ButtonIcon, ButtonState, ButtonStyle,
-    HINT_GAP,
+    CHECK_INDENT, CHEVRON_W, HINT_GAP, MARK_SIZE,
 };
 pub use icon::{ICON_GAP, ICON_SIZE, Icon, IconImage};
 pub use image::{Image, ImageMode};

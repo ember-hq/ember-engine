@@ -306,23 +306,46 @@ fn a_transparent_panel_draws_nothing() {
 }
 
 #[test]
-fn the_button_focus_ring_can_be_turned_off() {
+fn with_the_button_ring_off_only_keyboard_focus_shows_it() {
     let mut ui = Ui::new();
     let b = ui.button("B", 10.0, 10.0);
-    ui.keys(&[ember_input::Key::Tab]);
-    assert_eq!(ui.focused(), Some(b));
-    // Focused, with the ring off in the theme: no focus outline drawn.
     let mut t = Theme::dark();
     assert!(t.button_focus_ring);
     t.button_focus_ring = false;
+    t.focus_ring = Color::new(0.1, 0.8, 0.6, 0.5);
+    let ring = t.focus_ring;
     ui.get_mut::<UiRoot>(ui.root).set_theme(t);
     ui.frame(Input::default());
-    let mut r = MockRenderer::new();
-    r.begin_frame(SCREEN);
-    ui.tree.draw(&mut DrawContext::new(&mut r));
-    let focus = Theme::dark().focus_border;
-    assert!(!r.take_calls().iter().any(|c| matches!(c,
-        RecordedCall::DrawRectOutline { color, .. } if *color == focus)));
+    let rings = |ui: &mut Ui| {
+        let mut r = MockRenderer::new();
+        r.begin_frame(SCREEN);
+        ui.tree.draw(&mut DrawContext::new(&mut r));
+        r.take_calls()
+            .iter()
+            .filter_map(|c| match c {
+                RecordedCall::DrawRect { rect, color, .. } if *color == ring => Some(*rect),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    // Focused with Tab: the ring shows, just outside the button.
+    ui.keys(&[ember_input::Key::Tab]);
+    assert_eq!(ui.focused(), Some(b));
+    let r = ui.get::<Button>(b).rect();
+    let g = ember_ui::FOCUS_RING;
+    assert_eq!(
+        rings(&mut ui),
+        vec![Rect::new(r.x - g, r.y - g, r.w + 2.0 * g, r.h + 2.0 * g)]
+    );
+    // A click (the focus stays): no ring.
+    let p = Vec2::new(r.x + 2.0, r.y + 2.0);
+    ui.mouse(p, true, false);
+    ui.mouse(p, false, true);
+    assert_eq!(ui.focused(), Some(b));
+    assert!(rings(&mut ui).is_empty());
+    // A key brings it back.
+    ui.keys(&[ember_input::Key::Right]);
+    assert_eq!(rings(&mut ui).len(), 1);
 }
 
 /// `Theme::dark` with the rounded editor look's radii and colours.
@@ -480,11 +503,23 @@ fn a_rounded_field_keeps_its_focus_ring_on_the_rounded_edge() {
     ui.keys(&[ember_input::Key::Tab]);
     assert_eq!(ui.focused(), Some(input));
     let focused = draw_all(&mut ui);
+    // The border takes the focus colour; the ring sits just outside it,
+    // rounded 2 px more.
+    let fills = rounded_fills(&focused);
     assert!(
-        rounded_fills(&focused)
+        fills
             .iter()
-            .any(|(_, r, th, c)| *r == 6.0 && *th == Some(2.0) && *c == t.focus_border)
+            .any(|(_, r, th, c)| *r == 6.0 && *th == Some(1.0) && *c == t.focus_border)
     );
+    let field = ui.get_mut::<TextInput>(input).rect();
+    let g = ember_ui::FOCUS_RING;
+    let ring = Rect::new(
+        field.x - g,
+        field.y - g,
+        field.w + 2.0 * g,
+        field.h + 2.0 * g,
+    );
+    assert!(fills.contains(&(ring, 8.0, None, t.focus_ring)));
 }
 
 #[test]

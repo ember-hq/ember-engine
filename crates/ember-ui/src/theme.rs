@@ -93,6 +93,77 @@ pub struct Theme {
     /// at the bottom).
     pub keycap_bg: Color,
     pub keycap_border: Color,
+    /// The ring drawn just outside a focused control (2 px). The default
+    /// themes keep it opaque, as their focus border was; the editor's is
+    /// a soft, see-through accent.
+    pub focus_ring: Color,
+    /// The border of a field (a `TextInput`, a dropdown, a `Segmented`)
+    /// under the pointer.
+    pub field_border_hover: Color,
+    /// A field's placeholder text, shown while it is empty.
+    pub text_placeholder: Color,
+    /// Behind selected text in a field.
+    pub text_selection: Color,
+    /// A field's caret.
+    pub caret: Color,
+    /// The accent as a mark or text on a surface (a list's check mark):
+    /// the accent itself in the default themes, a lighter or darker one
+    /// where the accent would not read.
+    pub accent_fg: Color,
+    /// Fewer moving things: a control that would slide or fade (a
+    /// switch's knob, a segmented pill, a caret's blink) jumps to where
+    /// it goes. Off by default; the editor sets it from its Reduce
+    /// motion setting.
+    pub reduce_motion: bool,
+}
+
+/// How long a control's small motions take, in seconds: a switch's knob
+/// sliding, a segmented pill moving, a colour fading between states.
+pub const MOTION_TIME: f32 = 0.14;
+
+/// How long a field's caret shows, then hides, in seconds.
+pub const CARET_BLINK: f32 = 0.53;
+
+/// `current` stepped toward `target` (both 0 to 1) by `dt` seconds of a
+/// [`MOTION_TIME`] motion: there at once with `reduce_motion`.
+pub fn step_toward(current: f32, target: f32, dt: f32, reduce_motion: bool) -> f32 {
+    if reduce_motion || dt >= MOTION_TIME {
+        return target;
+    }
+    let step = dt.max(0.0) / MOTION_TIME;
+    if current < target {
+        (current + step).min(target)
+    } else {
+        (current - step).max(target)
+    }
+}
+
+/// A motion `t` of the way through (0 to 1), eased in and out (a cubic):
+/// slow to start, quick in the middle, soft to land.
+pub fn ease(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    if t < 0.5 {
+        4.0 * t * t * t
+    } else {
+        1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
+    }
+}
+
+/// `a` moved toward `b` by `t` (0 keeps `a`, 1 is `b`), alpha too.
+pub fn mix(a: Color, b: Color, t: f32) -> Color {
+    let t = t.clamp(0.0, 1.0);
+    let lerp = |x: f32, y: f32| x + (y - x) * t;
+    Color::new(
+        lerp(a.r, b.r),
+        lerp(a.g, b.g),
+        lerp(a.b, b.b),
+        lerp(a.a, b.a),
+    )
+}
+
+/// `c` at `alpha` (its own alpha times it).
+pub fn with_alpha(c: Color, alpha: f32) -> Color {
+    Color::new(c.r, c.g, c.b, c.a * alpha)
 }
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color {
@@ -141,6 +212,13 @@ impl Theme {
             switch_off: rgb(0x4A, 0x52, 0x63),
             keycap_bg: rgb(0x34, 0x3B, 0x4A),
             keycap_border: rgb(0x4A, 0x52, 0x63),
+            focus_ring: rgb(0xF2, 0xB1, 0x34),
+            field_border_hover: rgb(0x5E, 0x67, 0x79),
+            text_placeholder: rgb(0x8F, 0x98, 0xA8),
+            text_selection: Color::new(0.18, 0.44, 0.86, 0.45),
+            caret: rgb(0xEC, 0xEF, 0xF4),
+            accent_fg: rgb(0x2F, 0x6F, 0xDB),
+            reduce_motion: false,
         }
     }
 
@@ -185,6 +263,13 @@ impl Theme {
             switch_off: rgb(0xA8, 0xB0, 0xBD),
             keycap_bg: rgb(0xFF, 0xFF, 0xFF),
             keycap_border: rgb(0xC9, 0xCE, 0xD6),
+            focus_ring: rgb(0x25, 0x63, 0xEB),
+            field_border_hover: rgb(0xA8, 0xB0, 0xBD),
+            text_placeholder: rgb(0x5C, 0x64, 0x73),
+            text_selection: Color::new(0.15, 0.39, 0.92, 0.28),
+            caret: rgb(0x1F, 0x24, 0x2E),
+            accent_fg: rgb(0x25, 0x63, 0xEB),
+            reduce_motion: false,
         }
     }
 
@@ -302,6 +387,33 @@ mod tests {
             assert!(contrast(t.focus_border, t.panel_bg) >= 3.0);
             assert!(contrast(t.accent_text, t.accent) >= 4.5);
             assert!(contrast(t.text, t.selection_bg) >= 4.5);
+        }
+    }
+
+    #[test]
+    fn a_motion_steps_toward_its_end_and_jumps_with_reduce_motion() {
+        let half = step_toward(0.0, 1.0, MOTION_TIME / 2.0, false);
+        assert!((half - 0.5).abs() < 1e-5);
+        assert_eq!(step_toward(half, 1.0, MOTION_TIME, false), 1.0);
+        assert_eq!(step_toward(1.0, 0.0, MOTION_TIME / 4.0, false), 0.75);
+        assert_eq!(step_toward(0.0, 1.0, 0.001, true), 1.0);
+        assert_eq!(step_toward(0.3, 0.3, 0.1, false), 0.3);
+        assert_eq!(ease(0.0), 0.0);
+        assert_eq!(ease(1.0), 1.0);
+        assert_eq!(ease(0.5), 0.5);
+        assert!(ease(0.1) < 0.1 && ease(0.9) > 0.9, "slow at both ends");
+    }
+
+    #[test]
+    fn the_default_themes_keep_their_focus_colour_and_full_motion() {
+        for t in [Theme::dark(), Theme::light()] {
+            assert_eq!(t.focus_ring, t.focus_border);
+            assert_eq!(t.text_placeholder, t.text_dim);
+            assert_eq!(t.accent_fg, t.accent);
+            assert!(!t.reduce_motion);
+            assert!(
+                contrast(t.field_border_hover, t.panel_bg) > contrast(t.field_border, t.panel_bg)
+            );
         }
     }
 
