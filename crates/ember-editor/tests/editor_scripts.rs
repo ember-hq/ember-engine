@@ -548,6 +548,111 @@ fn check_finds_each_kind_of_problem() {
 }
 
 #[test]
+fn a_script_places_an_occluder_and_check_reads_it() {
+    // v0.4 L3b (ADR-105): the editor table knows Occluder2D through the
+    // ClassDB, its points as a list of vectors.
+    let dir = game();
+    let mut ws = workspace(&dir);
+    let out = script(
+        &mut ws,
+        r#"
+        editor.new("scenes/cave.escene")
+        local rock = editor.add("Occluder2D", { name = "Rock", position = vec2(50, 60),
+          points = { vec2(0, 0), vec2(20, 0), vec2(10, 15) } })
+        editor.add("Light2D", { name = "Torch", shadows = true })
+        local p = editor.get(rock, "points")
+        print(#p, p[3].x, p[3].y)
+        editor.save()
+        "#,
+    )
+    .unwrap();
+    assert_eq!(out, ["3\t10\t15"]);
+    let text = std::fs::read_to_string(dir.join("scenes/cave.escene")).unwrap();
+    assert!(text.contains("class: \"Occluder2D\""), "{text}");
+    let flat: String = text.split_whitespace().collect();
+    assert!(
+        flat.contains("\"points\":Array([Vec2(0.0,0.0),Vec2(20.0,0.0),Vec2(10.0,15.0),])"),
+        "{text}"
+    );
+    // A typo in its property is found, with the right name.
+    write(
+        &dir,
+        "scenes/cave.escene",
+        &text.replace("\"points\":", "\"point\":"),
+    );
+    let report = check(&dir, ClassDB::new()).unwrap();
+    let found: Vec<String> = report.problems.iter().map(ToString::to_string).collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].contains("Occluder2D has no property `point` (did you mean `points`?)"),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn check_knows_the_fields_of_a_tile_set() {
+    let dir = game();
+    // A tile that lets light through, written right (v0.4 L3b, ADR-105).
+    write(
+        &dir,
+        "tiles/good.etileset",
+        "(tile_size: (8.0, 8.0), tiles: [\n    (symbol: '-', name: \"glass\", casts_shadow: false),\n])\n",
+    );
+    // Mistyped, and a set whose symbols clash.
+    write(
+        &dir,
+        "tiles/typo.etileset",
+        "(\n    tile_size: (8.0, 8.0),\n    tile: 3,\n    tiles: [\n        (symbol: '-', name: \"glass\", cast_shadow: false),\n    ],\n)\n",
+    );
+    write(
+        &dir,
+        "tiles/twice.etileset",
+        "(tiles: [(symbol: '#', name: \"a\"), (symbol: '#', name: \"b\")])",
+    );
+    write(&dir, "tiles/torn.etileset", "(\n    tiles: [\n");
+    // A scene naming a tile set that is not there.
+    write(
+        &dir,
+        "scenes/map.escene",
+        r#"(
+    format: 1,
+    uid: "uid://map",
+    nodes: [
+        (
+            name: "Map",
+            class: "TileMap",
+            properties: {
+                "tile_set": String("tiles/gone.etileset"),
+            },
+        ),
+    ],
+)"#,
+    );
+    let report = check(&dir, ClassDB::new()).unwrap();
+    let found: Vec<String> = report.problems.iter().map(ToString::to_string).collect();
+    let expect = [
+        "scenes/map.escene:9: `Map`: `tile_set` names `tiles/gone.etileset`, which is not there (did you mean `tiles/good.etileset`?)",
+        "tiles/twice.etileset: tile symbol `#` is used twice",
+        "tiles/typo.etileset:3: a tile set has no field `tile` (did you mean `tiles`?)",
+        "tiles/typo.etileset:5: a tile has no field `cast_shadow` (did you mean `casts_shadow`?)",
+    ];
+    for e in expect {
+        assert!(
+            found.iter().any(|f| f == e),
+            "missing: {e}\nfound:\n{}",
+            found.join("\n")
+        );
+    }
+    assert!(
+        found
+            .iter()
+            .any(|f| f.starts_with("tiles/torn.etileset:") && f.contains("does not parse")),
+        "{found:?}"
+    );
+    assert_eq!(found.len(), expect.len() + 1, "{}", found.join("\n"));
+}
+
+#[test]
 fn check_finds_a_scene_copied_with_its_uid() {
     let dir = game();
     // `cp scenes/lamp.escene scenes/lamp_red.escene`: the copy kept the uid.

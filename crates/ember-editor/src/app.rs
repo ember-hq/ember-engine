@@ -191,6 +191,8 @@ pub enum EditorCommand {
     SelectTile(usize),
     RemoveTile,
     ToggleCollides,
+    /// The selected tile stops light, or lets it through (ADR-105).
+    ToggleTileShadow,
     ClearAtlas,
     ToggleAutotile,
     SelectSlot(usize),
@@ -2290,6 +2292,21 @@ impl EditorApp {
                 t.collides = !t.collides;
                 Ok(String::new())
             }),
+            C::ToggleTileShadow => self.edit_tiles(|d| {
+                let t = d
+                    .tile
+                    .and_then(|i| d.set.tiles.get_mut(i))
+                    .ok_or("Select a tile first")?;
+                if !t.collides {
+                    return Err("Only a tile that collides casts a shadow".into());
+                }
+                t.casts_shadow = !t.casts_shadow;
+                Ok(if t.casts_shadow {
+                    format!("{} stops light", t.symbol)
+                } else {
+                    format!("{} lets light through", t.symbol)
+                })
+            }),
             C::ClearAtlas => self.edit_tiles(|d| {
                 let t = d
                     .tile
@@ -3461,6 +3478,7 @@ impl EditorApp {
                 | EditorCommand::SelectTile(_)
                 | EditorCommand::RemoveTile
                 | EditorCommand::ToggleCollides
+                | EditorCommand::ToggleTileShadow
                 | EditorCommand::ClearAtlas
                 | EditorCommand::ToggleAutotile
                 | EditorCommand::SelectSlot(_)

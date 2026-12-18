@@ -56,6 +56,16 @@ const SCENE: &str = r#"(
             properties: {"position": Vec2(0.0, 300.0), "points": Array([Vec2(0.0, 0.0), Vec2(100.0, 0.0)])},
         ),
         (name: "Crate", parent: ".", instance: "crate.escene", properties: {"position": Vec2(400.0, 50.0)}),
+        (
+            name: "Roof",
+            class: "Occluder2D",
+            parent: ".",
+            properties: {
+                "position": Vec2(440.0, 180.0),
+                "scale": Vec2(2.0, 2.0),
+                "points": Array([Vec2(0.0, 0.0), Vec2(40.0, 0.0), Vec2(20.0, 20.0)]),
+            },
+        ),
     ],
 )"#;
 
@@ -393,6 +403,29 @@ fn shape_path_and_collision_handles() {
     drag(&mut e, point, to, &[Key::LeftShift]);
     assert_eq!(text(&e, "Rail", "points"), "0.0, 0.0; 112.0, -16.0");
     assert_eq!(steps(&e), 3);
+
+    // An occluder's corner (ADR-105): clicked inside, then dragged, in
+    // its own space (it is scaled twice).
+    let inside = at(&e, Vec2::new(480.0, 190.0));
+    drag(&mut e, inside, inside, &[]);
+    let roof = id(&e, "Roof");
+    assert_eq!(app(&e).selected, Some(roof));
+    let corner = at(&e, Vec2::new(480.0, 220.0));
+    let to = at(&e, Vec2::new(490.0, 240.0));
+    drag(&mut e, corner, to, &[]);
+    assert_eq!(
+        text(&e, "Roof", "points"),
+        "0.0, 0.0; 40.0, 0.0; 25.0, 30.0"
+    );
+    assert_eq!(steps(&e), 4, "one undo step");
+    // The handles sit on its three corners, its outline closed.
+    let handles = gizmo::handles(&app(&e).doc, roof, gizmo::Mode::Move, &camera(&e));
+    let points: Vec<_> = handles
+        .iter()
+        .filter(|(h, _)| matches!(h, gizmo::Handle::Point(_)))
+        .collect();
+    assert_eq!(points.len(), 3);
+    assert_eq!(points[2].1, at(&e, Vec2::new(490.0, 240.0)));
 }
 
 #[test]

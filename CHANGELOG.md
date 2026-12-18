@@ -11,7 +11,7 @@ v0.4, "Play Anywhere": lights and shadows, shaders, gamepads, fullscreen
 and the clipboard, a save kit, and an editor that can be driven without a
 mouse (a Luau API, commands with no window, a console, a profiler, a live
 inspector, a shell and a bridge for MCP clients). Nothing a v0.3 game uses
-has changed. The decisions are ADR-088 to ADR-103.
+has changed. The decisions are ADR-088 to ADR-105.
 
 ### Added
 
@@ -32,6 +32,25 @@ has changed. The decisions are ADR-088 to ADR-103.
   work in the browser (WebGL 1). Measured: 64 lights with shadows over a
   map of 920 cells cost about 2.2 ms of CPU a frame, natively and in the
   browser.
+- **`Occluder2D`** (ADR-105). A node that only stops light: a closed
+  polygon of `points` in its own space, moved, turned and scaled like any
+  2D node, for a shadow no sprite or shape gives (a roof's edge, a rock
+  painted on the background). The game does not draw it. The editor lists
+  it in Add Node, shows its outline faintly in the scene view and lets its
+  points be dragged, as a `Path2D`'s. The polygon need not be convex.
+- **Soft shadow edges** (ADR-105). `shadow_blur` on a `Light2D` is how
+  big the lamp looks to what casts its shadows, in units: 0 (the default)
+  keeps edges sharp, more gives each edge a soft band that widens away
+  from the caster. It costs no extra pass or picture, one more shader made
+  on first use, and works in the browser (WebGL 1). Measured with 64
+  shadowed lights over 920 cells: about 0.7 ms more CPU a frame than sharp
+  ones.
+- **Tiles that let light through** (ADR-105). A tile in a tile set has
+  `casts_shadow` (on by default): turn it off for a tile that stops bodies
+  but not light, such as a low fence or glass. The editor's Tiles tab has
+  a Casts shadow button beside Collides. `ember-editor check` now reads
+  every `.etileset`, says which field it does not know (a mistyped
+  `casts_shadow`), and finds a `tile_set` that names a missing file.
 - **Shaders** (ADR-097). `material` on `Sprite`, `AnimatedSprite`,
   `Shape2D`, `Label2D`, `Particles2D` and `TileMap` draws the node through a
   shader: one of five built in (`outline`, `flash`, `dissolve`, `water`,

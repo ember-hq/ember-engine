@@ -38,6 +38,11 @@ pub struct Tile {
     /// (ADR-070). On by default; turn it off for decoration (grass,
     /// background).
     pub collides: bool,
+    /// Whether it stops the light of a `Light2D` with `shadows` when it
+    /// collides (v0.4 L3b, ADR-105). On by default; turn it off for a
+    /// tile that stops bodies but lets light through (a low fence,
+    /// glass). A tile that does not collide never casts.
+    pub casts_shadow: bool,
 }
 
 impl Tile {
@@ -49,6 +54,7 @@ impl Tile {
             atlas: None,
             color,
             collides: true,
+            casts_shadow: true,
         }
     }
 
@@ -60,7 +66,13 @@ impl Tile {
             atlas: Some((col, row)),
             color: Color::WHITE,
             collides: true,
+            casts_shadow: true,
         }
+    }
+
+    /// True if it stops light: it collides and `casts_shadow` (ADR-105).
+    pub fn casts(&self) -> bool {
+        self.collides && self.casts_shadow
     }
 }
 
@@ -156,6 +168,27 @@ fn is_zero(v: &f32) -> bool {
     *v == 0.0
 }
 
+/// The fields a tile takes in a `.etileset` file, in the order written.
+pub const TILE_FIELDS: &[&str] = &[
+    "symbol",
+    "name",
+    "atlas",
+    "color",
+    "collides",
+    "casts_shadow",
+];
+
+/// The fields of a `.etileset` file itself.
+pub const TILE_SET_FIELDS: &[&str] = &[
+    "texture",
+    "filter",
+    "tile_size",
+    "spacing",
+    "margin",
+    "autotile",
+    "tiles",
+];
+
 #[derive(Serialize, Deserialize)]
 struct TileWire {
     symbol: char,
@@ -167,6 +200,8 @@ struct TileWire {
     color: (f32, f32, f32, f32),
     #[serde(default = "yes", skip_serializing_if = "is_yes")]
     collides: bool,
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    casts_shadow: bool,
 }
 
 fn yes() -> bool {
@@ -322,6 +357,7 @@ impl TileSet {
                     atlas: t.atlas,
                     color: Color::new(t.color.0, t.color.1, t.color.2, t.color.3),
                     collides: t.collides,
+                    casts_shadow: t.casts_shadow,
                 })
                 .collect(),
             texture_id: None,
@@ -350,6 +386,7 @@ impl TileSet {
                     atlas: t.atlas,
                     color: (t.color.r, t.color.g, t.color.b, t.color.a),
                     collides: t.collides,
+                    casts_shadow: t.casts_shadow,
                 })
                 .collect(),
         };
@@ -965,6 +1002,7 @@ impl Node for TileMap {
     /// along a row or a column, so a wall is lit evenly on its face and
     /// light that comes in goes on through it (ADR-101). A cell the light
     /// stands in counts as open: a lamp set in a wall shines out of it.
+    /// A tile whose `casts_shadow` is off counts as open too (ADR-105).
     fn occluders(&self, space: Affine2, light: &Light, out: &mut Outlines) {
         let Some(set) = self.tile_set() else { return };
         if self.cell_size.x <= 0.0 || self.cell_size.y <= 0.0 {
@@ -984,7 +1022,7 @@ impl Node for TileMap {
             }
             self.cell(col as usize, row as usize)
                 .and_then(|c| set.tile(c))
-                .is_some_and(|t| t.collides)
+                .is_some_and(Tile::casts)
         };
         // Solid on the right of a to b, as `Outlines::push_edge` wants;
         // a mirrored map turns it the other way.

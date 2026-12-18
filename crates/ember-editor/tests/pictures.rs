@@ -600,7 +600,7 @@ fn shadow_game(sharp: bool) -> PathBuf {
         "tiles/walls.etileset",
         r#"(tile_size: (10.0, 10.0), tiles: [(symbol: '#', name: "wall", color: (0.5, 0.5, 0.5, 1.0))])"#,
     );
-    let scene = |script: &str| {
+    let scene = |script: &str, blur: f32| {
         format!(
             r##"(
     format: 1,
@@ -624,18 +624,19 @@ fn shadow_game(sharp: bool) -> PathBuf {
         }}),
         (name: "Lamp", class: "Light2D", parent: ".", properties: {{
             "position": Vec2(80.0, 45.0), "radius": Float(75.0), "energy": Float(3.0),
-            "shadows": Bool(true),
+            "shadows": Bool(true), "shadow_blur": Float({blur:?}),
         }}),
     ],
 )"##
         )
     };
-    write(&dir, "scenes/main.escene", &scene(""));
+    write(&dir, "scenes/main.escene", &scene("", 0.0));
     write(
         &dir,
         "scenes/off.escene",
-        &scene(r#", script: "scripts/off.luau""#),
+        &scene(r#", script: "scripts/off.luau""#, 0.0),
     );
+    write(&dir, "scenes/soft.escene", &scene("", 6.0));
     write(
         &dir,
         "scripts/off.luau",
@@ -687,6 +688,70 @@ fn walls_and_shapes_cast_shadows_that_can_be_turned_off() {
         let off = shoot("off");
         assert!(off(40, 45) > 300, "no shadow when turned off ({msg})");
         assert!(off(125, 45) > 300, "no shadow when turned off ({msg})");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+fn a_blurred_light_softens_its_shadows_edges() {
+    // v0.4 L3b (ADR-105): the box's shadow, crossed above its upper edge,
+    // goes from dark to lit over more pixels with `shadow_blur`; its core
+    // stays dark and the light beside it stays lit.
+    for sharp in [false, true] {
+        let dir = shadow_game(sharp);
+        let shoot = |scene: &str| {
+            let shot = dir.join(format!("{scene}.png"));
+            let out = editor(&[
+                "render",
+                dir.to_str().unwrap(),
+                &format!("scenes/{scene}.escene"),
+                "-o",
+                shot.to_str().unwrap(),
+            ]);
+            assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
+            let (w, h, pixels) = picture(&shot);
+            (w, h, pixels)
+        };
+        let msg = format!("sharp pixels: {sharp}");
+        // Down the column x = 120 (of 160) from the top to the middle:
+        // lit, then the shadow's upper edge, then dark. The steepest step
+        // between two pixels is the edge: much gentler when blurred.
+        let column = |(w, h, pixels): &(u32, u32, Vec<[u8; 4]>)| {
+            let x = 120 * w / 160;
+            (0..h / 2)
+                .map(|y| {
+                    let p = pixels[(y * w + x) as usize];
+                    u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2])
+                })
+                .collect::<Vec<u32>>()
+        };
+        let steepest = |v: &[u32]| v.windows(2).map(|p| p[0].abs_diff(p[1])).max().unwrap();
+        let hard = shoot("main");
+        let soft = shoot("soft");
+        let (hard_values, soft_values) = (column(&hard), column(&soft));
+        let both = format!("{hard_values:?}\n{soft_values:?}");
+        assert!(soft_values[0] > 150, "lit above ({msg}): {both}");
+        assert!(
+            soft_values[0].abs_diff(hard_values[0]) < 30,
+            "the same far from the edge ({msg}): {both}"
+        );
+        assert!(
+            steepest(&soft_values) * 2 < steepest(&hard_values),
+            "a softer edge ({msg}): {both}"
+        );
+        assert_eq!(
+            soft_values.last(),
+            Some(&0),
+            "dark behind the box ({msg}): {both}"
+        );
+        let at = |(w, _, pixels): &(u32, u32, Vec<[u8; 4]>), x: u32, y: u32| {
+            let p = pixels[((y * w / 160) * w + x * w / 160) as usize];
+            u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2])
+        };
+        assert!(at(&soft, 125, 45) < 60, "its core is dark ({msg})");
+        assert!(at(&soft, 40, 45) < 60, "the wall's too ({msg})");
+        assert!(at(&soft, 80, 15) > 600, "lit above the lamp ({msg})");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

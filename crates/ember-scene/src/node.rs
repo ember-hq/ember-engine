@@ -157,12 +157,13 @@ pub trait Node: Object + NodeName {
 
     /// `true` for a node that stops the light of a `Light2D` whose
     /// `shadows` are on (v0.4 L3, ADR-101): a `TileMap`'s colliding
-    /// tiles, a `Shape2D` or a `CollisionShape2D` with `casts_shadow`.
+    /// tiles, a `Shape2D` or a `CollisionShape2D` with `casts_shadow`,
+    /// an `Occluder2D` (ADR-105).
     fn casts_shadow(&self) -> bool {
         false
     }
 
-    /// The convex outlines (or edges) it stops `light` with, in world
+    /// The outlines (or edges) it stops `light` with, in world
     /// space, that may reach into its [`bounds`](ember_servers::Light::bounds);
     /// `space` maps the node's own to the world. Only asked of a node
     /// that [`casts_shadow`](Self::casts_shadow).

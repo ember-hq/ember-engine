@@ -51,8 +51,8 @@ pub use error::SceneError;
 pub use library::{
     Area2D, AudioPlayer, BodyEntered, BodyExited, Camera2D, CanvasItem, CanvasLayer,
     CollisionObject2D, CollisionShape2D, CollisionShapeKind, Darkness2D, KinematicBody2D, Label2D,
-    Light2D, LoadedTexture, MusicPlayer, Particles2D, ParticlesFinished, Path2D, PathEnded,
-    PathFollow2D, PlainNode, ScreenEffect, Shape2D, ShapeKind, SlideCollision, Sprite,
+    Light2D, LoadedTexture, MusicPlayer, Occluder2D, Particles2D, ParticlesFinished, Path2D,
+    PathEnded, PathFollow2D, PlainNode, ScreenEffect, Shape2D, ShapeKind, SlideCollision, Sprite,
     StaticBody2D, TextAlign, Timeout, Timer, Tween, TweenFinished, WorldView, load_texture_by_path,
 };
 pub use material::{MaterialName, MaterialParams, MaterialRef, MaterialSlot, Shading};
@@ -73,7 +73,7 @@ pub use script::{
 };
 pub use signal::{Handler, ScopedConnection, Signal, SignalTable};
 pub use sprites::{AnimatedSprite, AnimationFinished, SpriteClip, SpriteFrames};
-pub use tiles::{Autotile, Tile, TileMap, TileSet};
+pub use tiles::{Autotile, TILE_FIELDS, TILE_SET_FIELDS, Tile, TileMap, TileSet};
 pub use tree::{NodeTree, ProcessMode};
 
 pub mod prelude {

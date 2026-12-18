@@ -97,6 +97,10 @@ pub struct Light {
     pub softness: f32,
     /// Whether what casts a shadow stops it (ADR-101).
     pub shadows: bool,
+    /// How big the light looks to what casts its shadows, in world
+    /// units: 0 gives sharp edges, more a soft edge that widens away
+    /// from the caster ([`Outlines::penumbrae`], ADR-105).
+    pub blur: f32,
 }
 
 impl Light {
@@ -143,11 +147,11 @@ impl Light {
     }
 }
 
-/// Convex outlines in world space: what casts a light's shadows, given
-/// with each light to
-/// [`draw_lights`](crate::RenderingServer::draw_lights), and the shadows
-/// themselves ([`Outlines::shadows`], ADR-101). Kept in one list, so a
-/// map of a thousand tiles is two vectors, not a thousand.
+/// Outlines in world space: what casts a light's shadows, given with
+/// each light to [`draw_lights`](crate::RenderingServer::draw_lights),
+/// and the shadows themselves ([`Outlines::shadows`], ADR-101), which
+/// are always convex. Kept in one list, so a map of a thousand tiles is
+/// two vectors, not a thousand.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Outlines {
     points: Vec<Vec2>,
@@ -160,7 +164,8 @@ impl Outlines {
         Self::default()
     }
 
-    /// Add a convex outline, its corners in order either way round.
+    /// Add a closed outline, its corners in order either way round:
+    /// convex or not (an `Occluder2D`, ADR-105), but not crossing itself.
     /// Fewer than three corners, or no area, adds nothing.
     pub fn push(&mut self, corners: impl IntoIterator<Item = Vec2>) {
         let start = self.points.len();
@@ -217,7 +222,9 @@ impl Outlines {
     /// reaches `radius`: one convex piece behind each edge that faces
     /// away from it, out past `radius`. An outline is lit on the side
     /// that faces the light, as a wall is, and dark behind; one with the
-    /// light inside it casts nothing (a lamp set in a wall).
+    /// light inside it casts nothing (a lamp set in a wall). An outline
+    /// that is not convex casts right too: whatever is behind it is
+    /// behind the last face a ray from the light leaves it through.
     pub fn shadows(&self, center: Vec2, radius: f32) -> Outlines {
         let mut out = Outlines::new();
         if radius <= 0.0 {
@@ -228,11 +235,7 @@ impl Outlines {
             // An edge alone is not closed: it has one side.
             let count = if n == 2 { 1 } else { n };
             let edges = (0..count).map(|i| (outline[i], outline[(i + 1) % n]));
-            if n > 2
-                && edges
-                    .clone()
-                    .all(|(a, b)| (b - a).perp_dot(center - a) > 0.0)
-            {
+            if n > 2 && inside(outline, center) {
                 continue;
             }
             for (a, b) in edges {
@@ -244,6 +247,104 @@ impl Outlines {
         }
         out
     }
+}
+
+/// The widest a shadow's soft edge opens, in radians (about 34°).
+pub const MAX_BLUR: f32 = 0.6;
+
+impl Outlines {
+    /// The soft edges of the shadows from a light at `center` that
+    /// reaches `radius` and looks `size` units big (ADR-105): one thin
+    /// wedge outside each side of a shadow, from the corner that casts
+    /// it, `[corner, on the hard edge, out in the light]`. Across a
+    /// wedge the light goes from none at the hard edge to all at the
+    /// outer side, so the edge widens with distance from the caster, as
+    /// under a lamp that is not a point. A wedge's angle is
+    /// `atan(size / distance)` from the light to the corner, at most
+    /// [`MAX_BLUR`].
+    ///
+    /// A closed outline gives wedges only at its silhouette, the corners
+    /// between a face that casts and one that does not; an edge alone
+    /// (a wall's face) gives one at each end, and where it meets another
+    /// face that casts, that face's shadow covers it. Empty for a sharp
+    /// light.
+    pub fn penumbrae(&self, center: Vec2, radius: f32, size: f32) -> Vec<[Vec2; 3]> {
+        let mut out = Vec::new();
+        if radius <= 0.0 || size.is_nan() || size <= 0.0 {
+            return out;
+        }
+        // The light is on the face's inner side: the face turns away
+        // from it, as in `shadows`.
+        let away = |a: Vec2, b: Vec2| (b - a).perp_dot(center - a) > 0.0;
+        let casts = |a: Vec2, b: Vec2| away(a, b) && segment_distance(center, a, b) < radius;
+        for outline in self.iter() {
+            let n = outline.len();
+            if n == 2 {
+                let (a, b) = (outline[0], outline[1]);
+                if casts(a, b) {
+                    wedges(center, radius, size, (a, true), (b, true), &mut out);
+                }
+                continue;
+            }
+            if inside(outline, center) {
+                continue;
+            }
+            for i in 0..n {
+                let (a, b) = (outline[i], outline[(i + 1) % n]);
+                if !casts(a, b) {
+                    continue;
+                }
+                let before = outline[(i + n - 1) % n];
+                let after = outline[(i + 2) % n];
+                let ends = ((a, !away(before, a)), (b, !away(b, after)));
+                wedges(center, radius, size, ends.0, ends.1, &mut out);
+            }
+        }
+        out
+    }
+}
+
+/// The wedges at the ends of the casting edge `a`–`b` that are asked
+/// for, each turned away from the edge's shadow.
+fn wedges(
+    center: Vec2,
+    radius: f32,
+    size: f32,
+    (a, at_a): (Vec2, bool),
+    (b, at_b): (Vec2, bool),
+    out: &mut Vec<[Vec2; 3]>,
+) {
+    let (da, db) = (a - center, b - center);
+    // Turning from a's ray towards b's goes into the shadow.
+    let into = if da.perp_dot(db) >= 0.0 { 1.0 } else { -1.0 };
+    for (corner, ray, turn, wanted) in [(a, da, -into, at_a), (b, db, into, at_b)] {
+        let distance = ray.length();
+        if !wanted || distance <= 1e-6 {
+            continue;
+        }
+        let angle = (size / distance).atan().min(MAX_BLUR);
+        // Every lit point is within `radius + distance` of the corner:
+        // the wedge's far side is out past that, even at its middle.
+        let far = (radius + distance) / (angle / 2.0).cos() + 1.0;
+        let dir = ray / distance;
+        let outer = Vec2::from_angle(turn * angle).rotate(dir);
+        out.push([corner, corner + dir * far, corner + outer * far]);
+    }
+}
+
+/// True if `p` is inside the closed outline, convex or not: a ray
+/// from it crosses the outline an odd number of times.
+fn inside(outline: &[Vec2], p: Vec2) -> bool {
+    let mut odd = false;
+    let mut j = outline.len() - 1;
+    for (i, a) in outline.iter().enumerate() {
+        let b = outline[j];
+        if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) * (b.x - a.x) / (b.y - a.y) {
+            odd = !odd;
+        }
+        j = i;
+    }
+    odd
 }
 
 /// How far `p` is from the segment `a`–`b`.
@@ -284,6 +385,7 @@ mod tests {
             spread,
             softness,
             shadows: false,
+            blur: 0.0,
         }
     }
 
@@ -370,6 +472,104 @@ mod tests {
         assert!(o.shadows(Vec2::ZERO, 30.0).is_empty(), "a lamp in a wall");
         assert!(o.shadows(Vec2::new(100.0, 0.0), 30.0).is_empty(), "too far");
         assert!(o.shadows(Vec2::new(5.0, 0.0), 0.0).is_empty(), "no light");
+    }
+
+    #[test]
+    fn an_outline_that_is_not_convex_casts_from_its_far_faces() {
+        // An L: the arm along the top, the leg down the left.
+        let l = [
+            Vec2::new(0.0, 0.0),
+            Vec2::new(30.0, 0.0),
+            Vec2::new(30.0, 10.0),
+            Vec2::new(10.0, 10.0),
+            Vec2::new(10.0, 30.0),
+            Vec2::new(0.0, 30.0),
+        ];
+        let mut o = Outlines::new();
+        o.push(l);
+        let first = o.iter().next().unwrap().to_vec();
+        assert_eq!(first.len(), 6, "kept whole");
+        // A lamp in the notch: the arm shades above, the leg to the left.
+        let lamp = Vec2::new(20.0, 20.0);
+        let pieces = o.shadows(lamp, 60.0);
+        assert!(shaded(&pieces, Vec2::new(20.0, -10.0)), "above the arm");
+        assert!(shaded(&pieces, Vec2::new(-10.0, 20.0)), "left of the leg");
+        assert!(!shaded(&pieces, Vec2::new(40.0, 40.0)), "the open side");
+        assert!(!shaded(&pieces, Vec2::new(15.0, 15.0)), "the notch itself");
+        assert!(!shaded(&pieces, Vec2::new(25.0, 5.0)), "the arm's lit face");
+        // A lamp inside the L, in the arm or the leg, casts nothing.
+        assert!(o.shadows(Vec2::new(25.0, 5.0), 60.0).is_empty());
+        assert!(o.shadows(Vec2::new(5.0, 25.0), 60.0).is_empty());
+        // In the notch, it is outside even if the box around it is not.
+        assert!(!inside(&first, lamp));
+    }
+
+    /// How much light the wedge lets through at `p`, as the renderer
+    /// works it out: its uv is (0, 0) at the corner, (0, 1) on the hard
+    /// edge and (1, 1) out in the light, and the light is `u / v`.
+    fn through(w: &[Vec2; 3], p: Vec2) -> Option<f32> {
+        let [c, hard, soft] = *w;
+        let det = (hard - c).perp_dot(soft - c);
+        let s = (p - c).perp_dot(soft - c) / det;
+        let t = (hard - c).perp_dot(p - c) / det;
+        (s >= 0.0 && t >= 0.0 && s + t <= 1.0).then(|| t / (s + t))
+    }
+
+    #[test]
+    fn a_box_gets_a_soft_edge_outside_each_side_of_its_shadow() {
+        let mut o = Outlines::new();
+        o.push(square(10.0, -1.0, 2.0));
+        let center = Vec2::ZERO;
+        let wedges = o.penumbrae(center, 30.0, 2.0);
+        assert_eq!(wedges.len(), 2, "one each side: {wedges:?}");
+        let hard = o.shadows(center, 30.0);
+        for w in &wedges {
+            // From a corner of the box, along the hard edge, out of it.
+            assert!(o.iter().next().unwrap().contains(&w[0]));
+            assert!((w[1] - w[0]).perp_dot(w[0] - center).abs() < 1e-3);
+            let mid_out = w[0] + (w[2] - w[0]) * 0.5;
+            assert!(!shaded(&hard, mid_out), "the soft side is in the light");
+            // Just across its hard side, the hard shadow goes on.
+            let mid_hard = w[0] + (w[1] - w[0]) * 0.5;
+            let across = mid_hard + (mid_hard - mid_out).normalize() * 0.5;
+            assert!(shaded(&hard, across), "{w:?}");
+            // None of the light on the hard side, all on the soft one.
+            let near = |a: Vec2, b: Vec2| w[0] + (a - w[0]) * 0.5 * 0.99 + (b - w[0]) * 0.5 * 0.01;
+            assert!(through(w, near(w[1], w[2])).unwrap() < 0.02);
+            assert!(through(w, near(w[2], w[1])).unwrap() > 0.98);
+            // It reaches past the light, and its angle is atan(2 / 10).
+            assert!(w[1].distance(center) > 30.0 && w[2].distance(center) > 30.0);
+            let angle = (w[1] - w[0]).angle_between(w[2] - w[0]).abs();
+            let expect = (2.0 / w[0].length()).atan();
+            assert!((angle - expect).abs() < 1e-3, "{angle} {expect}");
+        }
+        // The two wedges turn opposite ways, away from each other.
+        assert!(wedges[0][2].y * wedges[1][2].y < 0.0);
+        assert!(o.penumbrae(center, 30.0, 0.0).is_empty(), "a sharp light");
+        assert!(
+            o.penumbrae(Vec2::new(11.0, 0.0), 30.0, 2.0).is_empty(),
+            "inside"
+        );
+    }
+
+    #[test]
+    fn a_soft_edge_opens_no_wider_than_its_limit_and_walls_get_both_ends() {
+        let mut o = Outlines::new();
+        o.push_edge(Vec2::new(5.0, 1.0), Vec2::new(-5.0, 1.0));
+        let wedges = o.penumbrae(Vec2::ZERO, 30.0, 100.0);
+        assert_eq!(wedges.len(), 2, "both ends of a lone face");
+        for w in &wedges {
+            let angle = (w[1] - w[0]).angle_between(w[2] - w[0]).abs();
+            assert!((angle - MAX_BLUR).abs() < 1e-4, "{angle}");
+        }
+        assert!(
+            o.penumbrae(Vec2::new(0.0, 5.0), 30.0, 2.0).is_empty(),
+            "its open side"
+        );
+        assert!(
+            o.penumbrae(Vec2::new(0.0, -100.0), 30.0, 2.0).is_empty(),
+            "too far"
+        );
     }
 
     #[test]

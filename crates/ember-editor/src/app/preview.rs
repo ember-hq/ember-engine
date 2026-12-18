@@ -7,7 +7,8 @@ use crate::{Document, PlaySession};
 use ember_core::Color;
 use ember_core::math::Rect;
 use ember_scene::{
-    CollisionShape2D, CollisionShapeKind, DrawContext, NodeId, NodeTree, Sprite, TileMap,
+    CollisionShape2D, CollisionShapeKind, DrawContext, NodeId, NodeTree, Occluder2D, Sprite,
+    TileMap,
 };
 use ember_servers::{BoundsRecorder, Camera2d, Picture, RenderingServer};
 use glam::{Affine2, Vec2};
@@ -240,10 +241,33 @@ pub fn draw(
 
 /// What the game does not draw but the edit view shows: a faint frame
 /// where a `Sprite` with no texture yet sits, so it can be seen and
-/// clicked, and each `CollisionShape2D` (ADR-070), outlined.
+/// clicked, each `CollisionShape2D` (ADR-070), outlined, and each
+/// `Occluder2D`'s polygon (ADR-105), faint.
 fn draw_placeholders(ctx: &mut DrawContext, doc: &Document) {
     let tree = doc.tree();
     for row in doc.outline() {
+        if let Some(o) = tree.get_as::<Occluder2D>(row.id) {
+            let colour = if o.visible { OCCLUDER } else { OCCLUDER_HIDDEN };
+            let points = &o.points;
+            let to_scene = tree.global_transform(row.id);
+            let r = ctx.render();
+            // One window point wide at any zoom, as `outline_box`.
+            let scale = r.camera().zoom * to_scene.matrix2.determinant().abs().sqrt();
+            let width = if scale.is_finite() && scale > 0.0 {
+                1.0 / scale
+            } else {
+                1.0
+            };
+            r.push_transform(to_scene);
+            for (i, &a) in points.iter().enumerate() {
+                let b = points[(i + 1) % points.len()];
+                if points.len() > 2 || i + 1 < points.len() {
+                    r.draw_line(a, b, width, colour);
+                }
+            }
+            r.pop_transform();
+            continue;
+        }
         let colour = if let Some(sprite) = tree.get_as::<Sprite>(row.id) {
             if sprite.loaded_texture().is_some() || !sprite.visible {
                 continue;
@@ -281,6 +305,9 @@ pub const PLACEHOLDER: Color = Color::new(1.0, 1.0, 1.0, 0.35);
 /// A `CollisionShape2D` in the edit view, and a disabled one.
 pub const COLLISION: Color = Color::new(0.3, 0.75, 1.0, 0.8);
 pub const COLLISION_DISABLED: Color = Color::new(0.5, 0.5, 0.5, 0.5);
+/// An `Occluder2D`'s polygon in the edit view, and a hidden one.
+pub const OCCLUDER: Color = Color::new(0.85, 0.7, 1.0, 0.55);
+pub const OCCLUDER_HIDDEN: Color = Color::new(0.5, 0.5, 0.5, 0.35);
 
 /// Draw the running Play (ADR-056) in the preview: the play tree through
 /// the same camera, clipped to the game's viewport when it has one, and

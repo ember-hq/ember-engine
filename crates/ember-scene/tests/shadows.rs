@@ -6,8 +6,8 @@ use std::sync::Arc;
 use ember_core::math::Rect;
 use ember_core::{Color, Variant};
 use ember_scene::{
-    CollisionShape2D, Darkness2D, DrawContext, Light2D, Node, Node2D, NodeName, NodeTree, Shape2D,
-    Tile, TileMap, TileSet,
+    CollisionShape2D, Darkness2D, DrawContext, Light2D, Node, Node2D, NodeName, NodeTree,
+    Occluder2D, Shape2D, Tile, TileMap, TileSet,
 };
 use ember_servers::{MockRenderer, Outlines, RecordedCall, RenderFeature, RenderingServer};
 use glam::Vec2;
@@ -167,6 +167,7 @@ fn light_at(center: Vec2) -> ember_servers::Light {
         spread: std::f32::consts::TAU,
         softness: 0.0,
         shadows: true,
+        blur: 0.0,
     };
     l.center = center;
     l
@@ -240,4 +241,164 @@ fn the_new_properties_are_off_by_default_and_set_by_name() {
     assert!(!body.casts_shadow());
     assert!(body.set_property("casts_shadow", &Variant::Bool(true)));
     assert!(body.casts_shadow());
+}
+
+#[test]
+fn a_tile_that_lets_light_through_casts_nothing_but_still_collides() {
+    // `-` is glass: it collides, but light goes through it (ADR-105).
+    let set = TileSet::from_ron(
+        r#"(tile_size: (10.0, 10.0), tiles: [
+            (symbol: '#', name: "wall"),
+            (symbol: '-', name: "glass", casts_shadow: false),
+            (symbol: '~', name: "grass", collides: false, casts_shadow: true),
+        ])"#,
+    )
+    .unwrap();
+    assert!(set.tile('#').unwrap().casts(), "the default casts");
+    let glass = set.tile('-').unwrap();
+    assert!(glass.collides && !glass.casts_shadow && !glass.casts());
+    assert!(
+        !set.tile('~').unwrap().casts(),
+        "what does not collide never casts"
+    );
+    let text = set.to_ron();
+    assert_eq!(
+        text.matches("casts_shadow").count(),
+        1,
+        "only the glass: {text}"
+    );
+    assert_eq!(TileSet::from_ron(&text).unwrap(), set);
+
+    let mut map = TileMap::from_rows(&["-~#"], Vec2::splat(10.0)).with_tile_set(Arc::new(set));
+    map.collision_layer = 1;
+    let mut out = Outlines::new();
+    map.occluders(
+        glam::Affine2::IDENTITY,
+        &light_at(Vec2::new(15.0, 20.0)),
+        &mut out,
+    );
+    assert_eq!(out.len(), 4, "the wall's four faces only: {:?}", out);
+    assert!(out.iter().flatten().all(|p| p.x >= 20.0), "{out:?}");
+    // A glass tile in a wall makes the wall's faces stop at it.
+    let set = Arc::new(
+        TileSet::new()
+            .with_tile(Tile::solid('#', "wall", Color::WHITE))
+            .with_tile(Tile {
+                casts_shadow: false,
+                ..Tile::solid('-', "glass", Color::WHITE)
+            }),
+    );
+    let mut wall = TileMap::from_rows(&["#-#"], Vec2::splat(10.0)).with_tile_set(set);
+    wall.collision_layer = 1;
+    let mut out = Outlines::new();
+    wall.occluders(
+        glam::Affine2::IDENTITY,
+        &light_at(Vec2::new(15.0, 20.0)),
+        &mut out,
+    );
+    let pieces = out.shadows(Vec2::new(15.0, 20.0), 30.0);
+    assert!(!shaded(&pieces, Vec2::new(15.0, -5.0)), "through the glass");
+    assert!(
+        shaded(&pieces, Vec2::new(2.0, -1.0)),
+        "not through the wall"
+    );
+}
+
+#[test]
+fn an_occluder_casts_its_polygon_where_its_transform_puts_it() {
+    // A wedge, turned a quarter and doubled, right of the lamp.
+    let mut wedge = Occluder2D::new(vec![
+        Vec2::new(0.0, 0.0),
+        Vec2::new(10.0, 0.0),
+        Vec2::new(0.0, 5.0),
+    ])
+    .at(Vec2::new(40.0, 30.0));
+    wedge.transform.rotation = std::f32::consts::FRAC_PI_2;
+    wedge.transform.scale = Vec2::splat(2.0);
+    let mut tree = room();
+    add(&mut tree, wedge);
+    add(&mut tree, lamp(Vec2::new(10.0, 30.0), 60.0));
+    let (_, shadows) = lit(&tree, true);
+    let outlines: Vec<Vec<Vec2>> = shadows[0].iter().map(<[Vec2]>::to_vec).collect();
+    assert_eq!(outlines.len(), 1, "{outlines:?}");
+    let near = |a: Vec2, b: Vec2| a.distance(b) < 1e-3;
+    // (10, 0) turned a quarter and doubled is (0, 20); (0, 5) is (-10, 0).
+    for corner in [
+        Vec2::new(40.0, 30.0),
+        Vec2::new(40.0, 50.0),
+        Vec2::new(30.0, 30.0),
+    ] {
+        assert!(
+            outlines[0].iter().any(|p| near(*p, corner)),
+            "{corner} in {outlines:?}"
+        );
+    }
+    let pieces = shadows[0].shadows(Vec2::new(10.0, 30.0), 60.0);
+    assert!(shaded(&pieces, Vec2::new(60.0, 36.0)), "behind it");
+    assert!(!shaded(&pieces, Vec2::new(20.0, 36.0)), "before it");
+}
+
+#[test]
+fn an_occluder_hidden_or_with_too_few_points_casts_nothing() {
+    let square = Occluder2D::default();
+    assert_eq!(square.points.len(), 4, "a new one is a square");
+    assert!(square.casts_shadow());
+    assert_eq!(
+        square.local_bounds(),
+        Some(Rect::new(-16.0, -16.0, 32.0, 32.0))
+    );
+    let mut line = Occluder2D::new(vec![Vec2::ZERO, Vec2::X * 10.0]);
+    assert!(!line.casts_shadow(), "two points are not an outline");
+    assert!(line.set_property(
+        "points",
+        &Variant::Array(vec![
+            Variant::Vec2(Vec2::ZERO),
+            Variant::Vec2(Vec2::new(10.0, 0.0)),
+            Variant::Vec2(Vec2::new(5.0, 5.0)),
+        ])
+    ));
+    assert!(line.casts_shadow());
+    // In a line: no area, nothing cast.
+    let mut flat = Occluder2D::new(vec![Vec2::ZERO, Vec2::X, Vec2::X * 2.0]);
+    let mut out = Outlines::new();
+    flat.occluders(glam::Affine2::IDENTITY, &light_at(Vec2::ZERO), &mut out);
+    assert!(out.is_empty());
+    // Hidden, it lets the light through.
+    flat.points = Occluder2D::default().points;
+    let mut tree = room();
+    let mut hidden = flat.at(Vec2::new(40.0, 30.0));
+    assert!(hidden.set_property("visible", &Variant::Bool(false)));
+    add(&mut tree, hidden);
+    add(&mut tree, lamp(Vec2::new(10.0, 30.0), 60.0));
+    assert!(lit(&tree, true).1[0].is_empty());
+    // Out of reach, too.
+    let mut tree = room();
+    add(&mut tree, Occluder2D::default().at(Vec2::new(300.0, 30.0)));
+    add(&mut tree, lamp(Vec2::new(10.0, 30.0), 60.0));
+    assert!(lit(&tree, true).1[0].is_empty());
+}
+
+#[test]
+fn a_light_s_shadow_blur_reaches_the_renderer_scaled_with_it() {
+    let mut light = Light2D::default();
+    assert_eq!(light.shadow_blur, 0.0, "sharp by default");
+    assert!(light.set_property("shadow_blur", &Variant::Float(3.0)));
+    assert_eq!(light.get_property("shadow_blur"), Some(Variant::Float(3.0)));
+    light.shadows = true;
+    light.transform.position = Vec2::new(10.0, 30.0);
+    light.transform.scale = Vec2::splat(2.0);
+    let mut tree = room();
+    add(&mut tree, light);
+    let mut box_ = Shape2D::rect(Vec2::splat(4.0), Color::WHITE).at(Vec2::new(40.0, 30.0));
+    box_.casts_shadow = true;
+    add(&mut tree, box_);
+    let (lights, shadows) = lit(&tree, true);
+    assert_eq!(lights[0].blur, 6.0, "twice as big, as its radius");
+    assert_eq!(lights[0].radius, 128.0);
+    let wedges = shadows[0].penumbrae(lights[0].center, lights[0].radius, lights[0].blur);
+    assert_eq!(wedges.len(), 2, "a soft edge each side of the box's shadow");
+    // A negative blur is no blur.
+    let mut sharp = Light2D::default();
+    sharp.shadow_blur = -1.0;
+    assert_eq!(sharp.light(glam::Affine2::IDENTITY).unwrap().blur, 0.0);
 }
