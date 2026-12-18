@@ -1,8 +1,8 @@
 // Water (built in): waves that move with time.
-uniform float amplitude = 1.5; // how far the waves push, in pixels (up to 4)
-uniform float wavelength = 24.0; // pixels from one crest to the next
-uniform float speed = 2.0; // how fast they move
-uniform vec4 tint = vec4(0.85, 0.95, 1.0, 1.0); // the water's colour
+uniform float amplitude = 1.5; // [0, 4] How far the waves push the picture, in pixels
+uniform float wavelength = 24.0; // How long a wave is: pixels from one crest to the next
+uniform float speed = 2.0; // How fast the waves move. Negative moves them the other way
+uniform vec4 tint = vec4(0.85, 0.95, 1.0, 1.0); // The water's colour, multiplied with the picture
 
 vec4 fragment() {
     vec2 px = LOCAL * SIZE;

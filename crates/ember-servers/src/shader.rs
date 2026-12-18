@@ -22,6 +22,21 @@
 //! | `uv_at(local)` | the `UV` of a place in the box |
 //!
 //! A pixel is a texture pixel on a sprite, and a canvas unit elsewhere.
+//!
+//! ## Describing a parameter
+//!
+//! A comment says what a parameter does; the inspector shows it when the
+//! pointer rests on the parameter, and `ember-editor classes` lists it.
+//! Write it after the `uniform` on its line, or on `///` lines just above
+//! it (both together are joined, the lines above first). A comment that
+//! starts with `[min, max]` gives the range the value is meant to stay
+//! in; the inspector shows it, and nothing clamps the value.
+//!
+//! ```glsl
+//! /// How far it has burnt away.
+//! uniform float progress = 0.5; // [0, 1] 0: whole, 1: gone
+//! uniform vec4 edge_color = vec4(1.0, 0.55, 0.1, 1.0); // the burning edge
+//! ```
 
 use crate::ServerError;
 use ember_core::{Color, Variant};
@@ -229,8 +244,51 @@ pub struct ShaderParam {
     pub kind: ParamKind,
     /// The value it has when the scene sets none.
     pub default: Variant,
-    /// The comment after it on its line, if any: what it does.
+    /// What it does: its `///` lines above and the comment after it on
+    /// its line, the range taken out ("" without any).
     pub doc: String,
+    /// The range its value is meant to stay in, from a comment that
+    /// starts with `[min, max]`. Only a hint: nothing clamps the value.
+    pub range: Option<[f32; 2]>,
+}
+
+impl ShaderParam {
+    /// What the inspector's tooltip says: the description, the range and
+    /// the default, each a sentence ("From 0 to 1. Default 0.5.").
+    pub fn tooltip(&self) -> String {
+        let mut chars = self.doc.chars();
+        let mut out: String = match chars.next() {
+            Some(first) => first.to_uppercase().chain(chars).collect(),
+            None => String::new(),
+        };
+        if !out.is_empty() && !out.ends_with(['.', '!', '?']) {
+            out.push('.');
+        }
+        let mut add = |sentence: String| {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(&sentence);
+        };
+        if let Some([lo, hi]) = self.range {
+            add(format!("From {lo} to {hi}."));
+        }
+        add(format!("Default {}.", default_text(&self.default)));
+        out
+    }
+}
+
+/// A default as the tooltip writes it: `0.5`, `true`, `(1, 2)`,
+/// `rgba(1, 0.8, 0.2, 1)`.
+fn default_text(v: &Variant) -> String {
+    match v {
+        Variant::Float(f) => format!("{f}"),
+        Variant::Int(i) => i.to_string(),
+        Variant::Bool(b) => b.to_string(),
+        Variant::Vec2(v) => format!("({}, {})", v.x, v.y),
+        Variant::Color(c) => format!("rgba({}, {}, {}, {})", c.r, c.g, c.b, c.a),
+        other => format!("{other:?}"),
+    }
 }
 
 /// A shader that does not parse or compile.
@@ -326,16 +384,26 @@ impl ShaderCode {
         let mut params: Vec<ShaderParam> = Vec::new();
         let mut body = String::with_capacity(text.len());
         let mut depth = 0i32;
+        // `///` lines since the last line of code: the next uniform's.
+        let mut above: Vec<&str> = Vec::new();
         for (i, raw) in text.lines().enumerate() {
             let (code, comment) = split_comment(raw);
             let trimmed = code.trim();
+            if trimmed.is_empty() && raw.trim_start().starts_with("///") {
+                above.push(raw.trim_start()[3..].trim());
+                body.push_str(raw);
+                body.push('\n');
+                continue;
+            }
+            let above_doc = std::mem::take(&mut above).join(" ");
             if trimmed.starts_with("#version") {
                 // The engine writes its own; the line stays, empty.
                 body.push('\n');
                 continue;
             }
             if depth == 0 && starts_with_word(trimmed, "uniform") {
-                let (param, line) = parse_uniform(trimmed, comment).map_err(|m| error(i, m))?;
+                let (param, line) =
+                    parse_uniform(trimmed, &above_doc, comment).map_err(|m| error(i, m))?;
                 if params.iter().any(|p| p.name == param.name) {
                     return Err(error(i, format!("`{}` is declared twice", param.name)));
                 }
@@ -536,8 +604,25 @@ fn is_name(word: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// One `uniform` line: the parameter, and the line as GLSL takes it.
-fn parse_uniform(code: &str, comment: &str) -> Result<(ShaderParam, String), String> {
+/// A description, and the range at the start of the comment it came
+/// from: `"[0, 1] how much"` is `("how much", Some([0, 1]))`.
+fn split_range(comment: &str) -> (&str, Option<[f32; 2]>) {
+    let range = comment.strip_prefix('[').and_then(|rest| {
+        let (inside, after) = rest.split_once(']')?;
+        let (lo, hi) = inside.split_once(',')?;
+        let lo: f32 = lo.trim().parse().ok()?;
+        let hi: f32 = hi.trim().parse().ok()?;
+        Some(([lo, hi], after.trim()))
+    });
+    match range {
+        Some((range, after)) => (after, Some(range)),
+        None => (comment, None),
+    }
+}
+
+/// One `uniform` line, with the `///` lines above it and its own
+/// comment: the parameter, and the line as GLSL takes it.
+fn parse_uniform(code: &str, above: &str, comment: &str) -> Result<(ShaderParam, String), String> {
     let Some(decl) = code.strip_suffix(';').map(str::trim) else {
         return Err("a `uniform` ends with `;` on its own line".into());
     };
@@ -573,11 +658,19 @@ fn parse_uniform(code: &str, comment: &str) -> Result<(ShaderParam, String), Str
             .ok_or_else(|| format!("`{text}` is not {} for `{name}`", kind.expected()))?,
         None => kind.zero(),
     };
+    let (above, range_above) = split_range(above);
+    let (after, range_after) = split_range(comment);
+    let doc = match (above.is_empty(), after.is_empty()) {
+        (false, false) => format!("{above} {after}"),
+        (false, true) => above.to_string(),
+        _ => after.to_string(),
+    };
     let param = ShaderParam {
         name: name.to_string(),
         kind,
         default,
-        doc: comment.to_string(),
+        doc,
+        range: range_after.or(range_above),
     };
     Ok((param, format!("uniform {} {name};", kind.glsl())))
 }
@@ -710,6 +803,67 @@ vec4 fragment() {
             Variant::Color(Color::rgba(1.0, 0.8, 0.2, 1.0))
         );
         assert_eq!(code.params[2].default, Variant::Bool(false));
+    }
+
+    #[test]
+    fn a_comment_above_and_a_range_describe_a_parameter() {
+        let text = "/// How far it has burnt away.
+/// Tween it from 0 to 1.
+uniform float progress = 0.5; // [0, 1] 0: whole, 1: gone
+uniform float edge = 0.1; // [0, 0.5]
+/// Not a parameter's: code follows.
+float k = 1.0;
+uniform bool on;
+vec4 fragment() { return pick(UV); }
+";
+        let code = ShaderCode::parse("burn", text).unwrap();
+        let p = &code.params[0];
+        assert_eq!(
+            p.doc,
+            "How far it has burnt away. Tween it from 0 to 1. 0: whole, 1: gone"
+        );
+        assert_eq!(p.range, Some([0.0, 1.0]));
+        assert_eq!(
+            p.tooltip(),
+            "How far it has burnt away. Tween it from 0 to 1. 0: whole, 1: gone. \
+             From 0 to 1. Default 0.5."
+        );
+        assert_eq!(code.params[1].doc, "");
+        assert_eq!(code.params[1].range, Some([0.0, 0.5]));
+        assert_eq!(code.params[1].tooltip(), "From 0 to 0.5. Default 0.1.");
+        assert_eq!(code.params[2].doc, "", "the comment above went to the code");
+        assert_eq!(code.params[2].tooltip(), "Default false.");
+        // A comment that only looks like a range stays as written.
+        let code = ShaderCode::parse(
+            "x",
+            "uniform float a; // [not a range] text\nvec4 fragment() { return pick(UV); }",
+        )
+        .unwrap();
+        assert_eq!(code.params[0].doc, "[not a range] text");
+        assert_eq!(code.params[0].range, None);
+        // The lines are kept for the compiler's messages.
+        let glsl = ShaderCode::parse("burn", text)
+            .unwrap()
+            .glsl(ShaderTarget::Picture);
+        let prelude = ShaderCode::prelude(ShaderTarget::Picture).lines().count();
+        assert_eq!(
+            glsl.lines().nth(prelude + 2),
+            Some("uniform float progress;")
+        );
+    }
+
+    #[test]
+    fn every_built_in_parameter_is_described() {
+        for b in Builtin::ALL {
+            for p in &b.code().params {
+                assert!(
+                    !p.doc.is_empty(),
+                    "{}.{} has no description",
+                    b.name(),
+                    p.name
+                );
+            }
+        }
     }
 
     #[test]

@@ -359,8 +359,9 @@ impl ProjectFiles {
         let text = format!(
             "// {}: a shader. Give it to a node with `material` in the inspector.
 // Each `uniform` is a parameter, with its default; the inspector shows it.
-uniform vec4 tint = vec4(1.0, 0.8, 0.4, 1.0); // the colour it leans to
-uniform float amount = 0.5; // how far, 0 to 1
+// The comment after it is its tooltip; `[min, max]` first gives its range.
+uniform vec4 tint = vec4(1.0, 0.8, 0.4, 1.0); // The colour it leans to
+uniform float amount = 0.5; // [0, 1] How far it leans: 0 not at all, 1 all the way
 
 // The colour of one pixel. pick(UV) is the node's own colour there;
 // TIME is the scene's clock in seconds, SIZE the node's size in pixels.

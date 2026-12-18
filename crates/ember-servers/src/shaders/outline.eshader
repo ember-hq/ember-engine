@@ -1,6 +1,6 @@
 // Outline (built in): a line around the picture.
-uniform vec4 color = vec4(1.0, 1.0, 1.0, 1.0); // the line; its alpha is how strong
-uniform float width = 1.0; // in pixels, 1 to 4
+uniform vec4 color = vec4(1.0, 1.0, 1.0, 1.0); // The line's colour. Its alpha is how strong it is
+uniform float width = 1.0; // [1, 4] How thick the line is, in pixels
 
 vec4 fragment() {
     vec4 c = pick(UV);
