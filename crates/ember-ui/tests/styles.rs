@@ -491,3 +491,27 @@ fn a_tinted_accent_button_takes_the_label_that_reads_better() {
     ));
     assert_eq!(texts(&calls)[0].1, Theme::dark().accent_text);
 }
+
+#[test]
+fn a_text_colour_replaces_the_styles_but_not_when_disabled() {
+    let dim = Color::new(0.4, 0.4, 0.4, 1.0);
+    let calls = draw(&placed(
+        Button::new("Hidden").flat().with_text_color(dim),
+        RECT,
+    ));
+    assert_eq!(texts(&calls), vec![("Hidden".to_string(), dim)]);
+    let calls = draw(&placed(
+        Button::new("Picked")
+            .flat()
+            .with_selected(true)
+            .with_text_color(dim),
+        RECT,
+    ));
+    assert_eq!(texts(&calls)[0].1, dim, "over the selection's text too");
+    let t = Theme::dark();
+    let calls = draw(&placed(
+        Button::new("Off").with_text_color(dim).disabled(),
+        RECT,
+    ));
+    assert_eq!(texts(&calls)[0].1, t.button_text_disabled);
+}

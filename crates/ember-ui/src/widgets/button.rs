@@ -68,6 +68,9 @@ pub struct Button {
     pub padding: Option<Vec2>,
     /// The accent colour of an `Accent` button, instead of the theme's.
     pub tint: Option<Color>,
+    /// The text's colour instead of the style's (a dimmed tree row);
+    /// not on a disabled button. `None` = the style's.
+    pub text_color: Option<Color>,
     disabled: bool,
     state: ButtonState,
     /// A picture before the text, or instead of it (v0.4 D7.2).
@@ -113,6 +116,7 @@ impl Button {
             indent: 0.0,
             padding: None,
             tint: None,
+            text_color: None,
             disabled: false,
             state: ButtonState::Normal,
             icon: None,
@@ -158,6 +162,13 @@ impl Button {
 
     pub fn with_tint(mut self, tint: Color) -> Self {
         self.tint = Some(tint);
+        self
+    }
+
+    /// Draw the text (and an untinted icon) in `color`, whatever the
+    /// style says, unless disabled.
+    pub fn with_text_color(mut self, color: Color) -> Self {
+        self.text_color = Some(color);
         self
     }
 
@@ -490,6 +501,9 @@ impl Control for Button {
                 (bg, None)
             }
         };
+        if !disabled && let Some(c) = self.text_color {
+            text_color = c;
+        }
         // A rounded tab is a chip a little inside its strip.
         let (shape, radius) = match self.style {
             ButtonStyle::Tab if theme.tab_radius > 0.0 => {

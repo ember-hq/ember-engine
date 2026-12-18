@@ -35,6 +35,8 @@ pub struct UiRoot {
     focus: FocusManager,
     focus_request: Option<Option<NodeId>>,
     keyboard: bool,
+    /// Keys the app took this frame: not routed at the next `process`.
+    held: Vec<ember_input::Key>,
     tooltip: TooltipState,
 }
 
@@ -47,6 +49,7 @@ impl UiRoot {
             focus: FocusManager::new(),
             focus_request: None,
             keyboard: true,
+            held: Vec::new(),
             tooltip: TooltipState::default(),
         }
     }
@@ -59,6 +62,13 @@ impl UiRoot {
 
     pub fn keyboard(&self) -> bool {
         self.keyboard
+    }
+
+    /// Keep `keys` from the controls at the next `process` only: the app
+    /// handled them itself this frame (a tree's Tab moves a node instead
+    /// of the focus).
+    pub fn hold_keys(&mut self, keys: &[ember_input::Key]) {
+        self.held.extend_from_slice(keys);
     }
 
     /// Make a custom control type visible to layout and input. Built-in
@@ -206,6 +216,11 @@ impl Node for UiRoot {
             input.gamepad_pressed.clear();
             input.gamepad_down.clear();
             input.gamepad_released.clear();
+        }
+        let held = std::mem::take(&mut self.held);
+        if !held.is_empty() {
+            input.keys_pressed.retain(|k| !held.contains(k));
+            input.keys_down.retain(|k| !held.contains(k));
         }
         let (tree, render) = ctx.tree_and_render();
         layout_children(tree, &self.registry, render, me, viewport, &self.theme);
