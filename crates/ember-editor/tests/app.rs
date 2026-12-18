@@ -187,8 +187,8 @@ fn clicking_a_node_fills_the_inspector() {
     let mut e = editor();
     select_sprite(&mut e);
     let header = panel::<Inspector>(&e.tree).unwrap().header;
-    assert_eq!(label(&e, header), "Class  Block");
-    assert_eq!(texts(&e, "size"), ["32.0", "32.0"]);
+    assert_eq!(label(&e, header), "Block · no script");
+    assert_eq!(texts(&e, "size"), ["32", "32"]);
     let _texture = row(&e, "texture");
     let b = outline_button(&e, "Sprite");
     assert!(widget::<Button>(&e, b).selected, "the row is highlighted");
@@ -203,7 +203,7 @@ fn editing_size_updates_the_document_and_the_preview() {
     let a = app(&e);
     assert!(a.doc.is_dirty());
     assert!(a.status.contains("size = 64.0, 64.0"), "{}", a.status);
-    assert_eq!(texts(&e, "size"), ["64.0", "64.0"]);
+    assert_eq!(texts(&e, "size"), ["64", "64"]);
     assert!(drawn_sizes(&e).contains(&Vec2::new(64.0, 64.0)));
     let save = panel::<Toolbar>(&e.tree).unwrap().save;
     assert_eq!(widget::<Button>(&e, save).text, "Save ●");
@@ -216,7 +216,7 @@ fn a_bad_value_is_reported_and_the_field_restored() {
     edit(&mut e, "size", 0, "huge");
     assert!(!app(&e).doc.is_dirty());
     assert!(app(&e).status.contains("a number"), "{}", app(&e).status);
-    assert_eq!(texts(&e, "size"), ["32.0", "32.0"]);
+    assert_eq!(texts(&e, "size"), ["32", "32"]);
 }
 
 #[test]
@@ -247,13 +247,25 @@ fn the_preview_is_clipped_to_its_area() {
 }
 
 #[test]
-fn escape_quits_but_asks_twice_with_unsaved_changes() {
+fn escape_asks_with_unsaved_changes_and_never_drops_them() {
     let mut e = editor();
     select_sprite(&mut e);
     edit(&mut e, "size", 0, "64");
-    assert!(press(&mut e, Key::Escape), "first Escape only warns");
-    assert!(app(&e).status.contains("Escape again"));
-    assert!(!press(&mut e, Key::Escape), "second Escape quits");
+    assert!(press(&mut e, Key::Escape), "Escape only asks");
+    assert!(app(&e).status.contains("save them before quitting"));
+    // In the alert Escape is Cancel (D7.7): the editor stays.
+    assert!(press(&mut e, Key::Escape));
+    assert!(step(&mut e, Input::default()));
+    assert!(app(&e).doc.is_dirty());
+    // Asked again, Cmd+Backspace is Don't save: it quits.
+    assert!(press(&mut e, Key::Escape));
+    let discard = Input {
+        keys_pressed: vec![Key::Backspace],
+        keys_down: vec![Key::LeftSuper, Key::Backspace],
+        ..Input::default()
+    };
+    let running = step(&mut e, discard) && step(&mut e, Input::default());
+    assert!(!running, "Don't save quits");
 }
 
 #[test]
@@ -368,7 +380,7 @@ fn the_edit_view_shows_lights_with_their_shadows() {
         .iter()
         .filter(|c| {
             matches!(c, RecordedCall::DrawLine { color, .. }
-                if *color == ember_editor::app::preview::OCCLUDER)
+                if *color == ember_editor::app::preview::occluder())
         })
         .count();
     assert_eq!(lines, 3, "the roof's three sides");

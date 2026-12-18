@@ -1,9 +1,9 @@
-//! The Console panel (D2, ADR-098): a tab of the bottom strip beside
+//! The Console panel (D2, ADR-098): a tab of the bottom dock beside
 //! Output and Shell, with the lines typed and what they gave, and a
 //! line to type into.
 //!
 //! ```text
-//!  [Output] [Shell] [Console] │ Game: the running game's Luau   [Clear] [×]
+//!  [Output] [Console] [Shell] [Profiler]  Game: the running game's Luau  🗑 ×
 //!  › tree.find("Player").position
 //!    vec2(40, 200)
 //!  › speed(0.5)
@@ -24,12 +24,14 @@
 //! the waiting lines. The history keeps such a chunk as one entry.
 
 use super::atlas::editor_control;
-use super::style::{self, BRAND, CHROME_BG, ROW_H, SEPARATOR};
+use super::shell_view::{StripTabs, bottom_rect, dock_frame, head_button, head_icons};
+use super::style::{self, ROW_H};
 use super::{
-    CommandRequested, EditorCommand, EditorLayout, add, pin_panel, set_label, set_visible,
+    BottomTab, CommandRequested, EditorCommand, EditorLayout, add, pin_panel, set_label,
+    set_visible,
 };
 use crate::console::ConsoleLine;
-use ember_core::Color;
+use crate::icons::{Icon, IconSheet};
 use ember_core::math::Rect;
 use ember_input::Key;
 use ember_macros::Node;
@@ -37,12 +39,6 @@ use ember_scene::{NodeContext, NodeId, NodeTree};
 use ember_ui::prelude::*;
 use glam::Vec2;
 
-/// The strip's height.
-pub const CONSOLE_H: f32 = 220.0;
-
-const VALUE: Color = Color::new(0.62, 0.82, 0.98, 1.0);
-
-/// The strip's area, over the bottom of the preview.
 /// About how many characters of the transcript's font fit in the strip
 /// (its padding taken off), erring short.
 pub fn columns(layout: &EditorLayout) -> usize {
@@ -100,10 +96,9 @@ pub fn wrap(text: &str, cols: usize) -> Vec<String> {
     rows
 }
 
+/// The panel's area: the bottom dock.
 pub fn console_rect(layout: &EditorLayout) -> Rect {
-    let preview = layout.preview();
-    let h = CONSOLE_H.min(preview.h * 0.6);
-    Rect::new(preview.x, preview.y + preview.h - h, preview.w, h)
+    bottom_rect(layout)
 }
 
 #[derive(Node, Clone, Debug)]
@@ -111,9 +106,8 @@ pub fn console_rect(layout: &EditorLayout) -> Rect {
 pub struct ConsolePanel {
     pub name: String,
     pub panel: NodeId,
-    pub to_output: NodeId,
-    pub to_shell: NodeId,
-    pub to_profiler: NodeId,
+    /// The dock's chips.
+    pub tabs: StripTabs,
     pub mode: NodeId,
     pub clear: NodeId,
     pub hide: NodeId,
@@ -138,39 +132,20 @@ pub struct ConsolePanel {
 impl ConsolePanel {
     pub fn build(tree: &mut NodeTree, ui_root: NodeId, layout: &EditorLayout) -> Self {
         let theme = style::theme();
-        let panel = add(
-            tree,
-            ui_root,
-            Panel::new()
-                .with_background(CHROME_BG)
-                .with_border(1.0, Some(SEPARATOR))
-                .with_padding(Margins::new(8.0, 4.0, 8.0, 6.0)),
-        );
-        let column = add(
-            tree,
-            panel,
-            VBox::new()
-                .with_spacing(2.0)
-                .with_anchors(Anchors::FULL_RECT),
-        );
-        let head = add(tree, column, HBox::new().with_spacing(6.0));
-        let tabs = super::shell_view::bottom_tabs(tree, head, super::shell_view::StripTab::Console);
+        let frame = dock_frame(tree, ui_root, BottomTab::Console);
+        let (panel, head, column) = (frame.panel, frame.head, frame.column);
         let mode = add(
             tree,
             head,
             Label::new("")
                 .with_size(theme.font_size_small + 1.0)
                 .with_color(theme.text_dim)
+                .with_ellipsis()
                 .with_min_size(Vec2::new(0.0, ROW_H))
                 .expanding(),
         );
-        let small = |text: &str| {
-            Button::new(text)
-                .flat()
-                .with_min_size(Vec2::new(0.0, ROW_H))
-        };
-        let clear = add(tree, head, small("Clear"));
-        let hide = add(tree, head, small("×"));
+        let clear = head_button(tree, head, "Clear", "Clear the console");
+        let hide = head_button(tree, head, "×", "Hide the bottom dock (Cmd+J)");
         let scroll = add(
             tree,
             column,
@@ -185,7 +160,7 @@ impl ConsolePanel {
             tree,
             row,
             Label::new("›")
-                .with_color(BRAND)
+                .with_color(style::palette().accent_fg)
                 .with_min_size(Vec2::new(12.0, ROW_H)),
         );
         let input = add(
@@ -197,13 +172,10 @@ impl ConsolePanel {
                 )
                 .expanding(),
         );
-        set_visible(tree, panel, false);
         let mut out = Self {
             name: "Console".into(),
             panel,
-            to_output: tabs.output,
-            to_shell: tabs.shell,
-            to_profiler: tabs.profiler,
+            tabs: frame.tabs,
             mode,
             clear,
             hide,
@@ -227,6 +199,15 @@ impl ConsolePanel {
 
     pub fn place(&self, tree: &mut NodeTree, layout: &EditorLayout) {
         pin_panel(tree, self.panel, console_rect(layout), layout.window);
+    }
+
+    /// The head buttons' icons.
+    pub fn set_icons(&self, tree: &mut NodeTree, sheet: IconSheet) {
+        head_icons(
+            tree,
+            sheet,
+            &[(self.clear, Icon::Delete), (self.hide, Icon::Close)],
+        );
     }
 
     /// Show or hide the strip, say where a line runs, give the input the
@@ -296,8 +277,8 @@ impl ConsolePanel {
                     theme.text,
                 ),
                 ConsoleLine::Print(t) => (format!("  {t}"), theme.text_dim),
-                ConsoleLine::Value(t) => (format!("  {t}"), VALUE),
-                ConsoleLine::Error(t) => (format!("  × {t}"), style::ERROR),
+                ConsoleLine::Value(t) => (format!("  {t}"), style::palette().console_value),
+                ConsoleLine::Error(t) => (format!("  × {t}"), style::palette().error),
                 ConsoleLine::Choices(t) => (format!("  {t}"), theme.text_dim),
             };
             let rows: Vec<String> = text.split('\n').flat_map(|l| wrap(l, cols)).collect();
@@ -344,12 +325,12 @@ impl ConsolePanel {
 
     pub fn on_click(&self, button: NodeId) -> Option<EditorCommand> {
         use EditorCommand as C;
+        if let Some(c) = self.tabs.command(button) {
+            return Some(c);
+        }
         [
-            (self.to_output, C::ShowOutput),
-            (self.to_shell, C::ToggleShell),
-            (self.to_profiler, C::ToggleProfiler),
             (self.clear, C::ClearConsole),
-            (self.hide, C::ToggleConsole),
+            (self.hide, C::ToggleDock(super::DockSide::Bottom)),
         ]
         .into_iter()
         .find(|(b, _)| *b == button)
@@ -572,6 +553,10 @@ impl Control for ConsoleInput {
         let size = self.field.measure(available, m);
         Vec2::new(size.x.max(120.0), size.y)
     }
+
+    fn measure_uses_available(&self) -> bool {
+        true
+    }
     fn focusable(&self) -> bool {
         true
     }
@@ -609,7 +594,8 @@ impl Control for ConsoleInput {
         self.field.draw_control(ui);
         if ui.is_focused() {
             let r = self.rect();
-            ui.draw_border(r, 1.0, Color::new(BRAND.r, BRAND.g, BRAND.b, 0.6));
+            let radius = ui.theme().corner_radius;
+            ui.draw_border_rounded(r, radius, 1.0, style::accent_alpha(0.6));
         }
     }
 }
@@ -619,7 +605,7 @@ ember_ui::control_node!(ConsoleInput);
 impl super::EditorApp {
     /// The console strip is on screen.
     pub fn console_shown(&self) -> bool {
-        self.show_console && !self.show_output && !self.show_profiler
+        self.layout.docks.bottom_on(super::BottomTab::Console)
     }
 
     /// The console's line has focus (its keys are the console's).
@@ -636,7 +622,7 @@ impl super::EditorApp {
     }
 
     /// Typing goes to the console's line (`true`) or nowhere.
-    fn focus_console(&mut self, ctx: &mut NodeContext, on: bool) {
+    pub(super) fn focus_console(&mut self, ctx: &mut NodeContext, on: bool) {
         self.console_focus_pending = if on { 2 } else { 0 };
         let Some(panels) = self.panels else { return };
         let tree = ctx.tree();
@@ -711,7 +697,7 @@ impl super::EditorApp {
     pub(super) fn blur_console(&mut self, ctx: &mut NodeContext) {
         self.focus_console(ctx, false);
         if self.play.is_some() {
-            self.status = "The keys are the game's again — F5 or Escape to stop".into();
+            self.status = "The keys are the game's again — F5 stops".into();
         }
     }
 
@@ -719,15 +705,11 @@ impl super::EditorApp {
         use EditorCommand as C;
         match command {
             C::ToggleConsole if self.console_shown() => {
-                self.show_console = false;
+                self.layout.docks.set_shown(super::DockSide::Bottom, false);
                 self.focus_console(ctx, false);
             }
             C::ToggleConsole => {
-                self.show_console = true;
-                self.show_output = false;
-                self.show_shell = false;
-                self.show_profiler = false;
-                self.focus_console(ctx, true);
+                self.open_dock(super::DockPlace::Bottom(super::BottomTab::Console), ctx);
             }
             C::ClearConsole => self.console.lines.clear(),
             C::ConsoleRun(line) => {
@@ -786,6 +768,7 @@ impl super::EditorApp {
         self.doc.end_stroke();
         let classes = self.doc.shared_classes();
         let scene = self.doc.path().and_then(|p| crate::scene_rel_path(&dir, p));
+        let from = self.doc.path().map(std::path::Path::to_path_buf);
         let doc = std::mem::replace(&mut self.doc, crate::console::stand_in(classes.clone()));
         let run = crate::console::run_on_document(&dir, classes, doc, scene, line);
         self.doc = run.doc;
@@ -795,7 +778,7 @@ impl super::EditorApp {
             self.placing = None;
             self.hover = None;
             self.last_cell = None;
-            self.layout = self.layout.with_view(None);
+            self.swap_scene_view(from);
             self.status = format!(
                 "Opened {}",
                 self.doc

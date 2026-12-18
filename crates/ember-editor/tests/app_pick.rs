@@ -160,7 +160,7 @@ fn live(e: &Editor, path: &str) -> NodeId {
 /// Where the game point `game` is in the window, through the preview.
 fn on_screen(e: &Editor, game: Vec2) -> Vec2 {
     let a = app(e);
-    preview::preview_camera(a.viewport, &a.layout).world_to_screen(game)
+    preview::game_camera(a.viewport, &a.layout).world_to_screen(game)
 }
 
 fn clicks(e: &Editor) -> i64 {
@@ -179,7 +179,7 @@ fn clicks(e: &Editor) -> i64 {
     }
 }
 
-/// The selection outlines a frame draws.
+/// The outlines of the picked running node a frame draws.
 fn outlines(e: &mut Editor) -> Vec<Rect> {
     e.rendering_mut().clear_calls();
     e.draw();
@@ -187,7 +187,7 @@ fn outlines(e: &mut Editor) -> Vec<Rect> {
         .calls()
         .iter()
         .filter_map(|c| match c {
-            RecordedCall::DrawRectOutline { rect, color, .. } if *color == preview::SELECTION => {
+            RecordedCall::DrawRectOutline { rect, color, .. } if *color == preview::picked() => {
                 Some(*rect)
             }
             _ => None,

@@ -654,12 +654,18 @@ fn closing_a_dirty_game_asks_first() {
         .unwrap();
     assert!(editor(&w).unwrap().doc.is_dirty());
     press(&mut w, &[Key::LeftSuper, Key::LeftShift], Key::N);
-    let toolbar = panel::<ember_editor::app::Toolbar>(&w.tree)
+    let alert = panel::<ember_editor::app::UnsavedAlert>(&w.tree)
         .unwrap()
+        .alert
         .clone();
-    assert!(toolbar.popup_open(&w.tree), "the unsaved-changes dialog");
-    assert_eq!(button(&w, toolbar.save_quit).text, "Save and close");
-    click(&mut w, toolbar.save_quit);
+    assert!(alert.is_open(&w.tree), "the unsaved-changes alert");
+    assert_eq!(label(&w, alert.title), "Save the changes to main.escene?");
+    assert_eq!(
+        label(&w, alert.lines[0]),
+        "You are making a new game. Without saving, your"
+    );
+    assert_eq!(button(&w, alert.primary).text, "Save");
+    click(&mut w, alert.primary);
     idle(&mut w);
     let s = screen(&w).expect("on the start screen");
     assert!(s.form.is_some(), "New Game… opened the form");

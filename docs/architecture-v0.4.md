@@ -14,15 +14,15 @@ the two backend crates import macroquad (`make macroquad`).
 
 | Layer | Crate | Owns |
 |---|---|---|
-| L1 | `ember-core` | Maths, colour, time, `Object`, `Variant`, `MainLoop` and the requests a game makes of its window (`PlatformRequest`); `perf`, the profiler's clock; `log`, the lines a game prints or warns (stdout and stderr natively, the page's console on the web) |
-| L1 | `ember-macros` | `#[derive(Node)]`, `#[export]`, `#[signal]` |
-| L2 | `ember-servers` | The `RenderingServer` and `AudioServer` traits, with a plain default for every v0.4 look (`looks.rs`) [090]; the `.eshader` language and its five built-ins (`shader.rs`, `shaders/`) [097]; shadow outlines (`Outlines`) [101]; physics shapes and queries; `MockRenderer` and `MockAudio` for tests |
+| L1 | `ember-core` | Maths, colour, time, `Object`, `Variant`, `MainLoop` and the requests a game makes of its window (`PlatformRequest`); `perf`, the profiler's clock; `log`, the lines a game prints or warns (stdout and stderr natively, the page's console on the web) [104] |
+| L1 | `ember-macros` | `#[derive(Node)]`, `#[export]` (its `///` comment is the property's description, `property_doc` [108]), `#[signal]` |
+| L2 | `ember-servers` | The `RenderingServer` and `AudioServer` traits, with a plain default for every v0.4 look (`looks.rs`) [090]; the `.eshader` language and its five built-ins (`shader.rs`, `shaders/`) [097]; shadow outlines (`Outlines`) [101]; rounded and soft rects (`rounded.rs`); physics shapes and queries; `MockRenderer` and `MockAudio` for tests |
 | L2 | `ember-input` | `Input`, the frame's snapshot; the action map (keys, mouse, buttons, stick and trigger halves with a dead zone) [095]; `StepInput`, which hands each fixed step the presses since the last one [088] |
 | L2 | `ember-render-macroquad` | The renderer, the window and its loop (`run.rs`), shaders as macroquad materials (`shaders.rs`), lights and pictures (`looks.rs`), gamepads (gilrs, or the page's Gamepad API), and the window's requests (`platform.rs`); the web plugin `web/ember_platform.js` |
 | L2 | `ember-audio-macroquad` | Sound; MP3 turned into WAV natively |
 | L3 | `ember-scene` | `NodeTree`, signals (and `ctx.wire` / `ctx.relay`, how a root joins its children [107]), groups, `.escene` (`PackedScene`), the built-in nodes (`library/`: sprites, shapes, tile maps, `Light2D`, `Darkness2D`, `Occluder2D`, `ScreenEffect`…), materials (`material.rs`), the profiler (`profiler.rs`) [099], the player's dev console (`dev_console.rs`) [098], `SceneLoop` |
-| L3 | `ember-ui` | UI controls (buttons, labels, text fields, containers), `UiRoot`, themes; the editor is built from them |
-| L3 | `ember-assets` | `AssetServer` (textures, fonts, clips, shaders, hot reload); `Storage` (a file per key, or `localStorage`); the save kit (`save_kit.rs`) [094]; `web/ember_storage.js` |
+| L3 | `ember-ui` | UI controls (buttons, labels, text fields, containers), `UiRoot`, themes (square by default, rounded corners and soft shadows when a theme asks), a tooltip for any control (`tooltip.rs`) [108]; the editor is built from them, with its own look in `ember-editor/src/app/style.rs` |
+| L3 | `ember-assets` | `AssetServer` (textures, fonts, clips, shaders, hot reload); `Storage` (a file per key, or `localStorage`); the save kit (`save_kit.rs`) [094]; `shipped_files`, the files an export ships; `web/ember_storage.js` |
 | L3 | `ember-script` | Luau through `mlua`, sandboxed (`LuaHost`) [068]: the game's tables (`input`, `tree`, `perf`, `window`, `clipboard`, `files`, `storage`, `saves`…), methods added in v0.4 looked up last (`late.rs`) [089], the console's line runner (`console.rs`) [098], and the editor's `editor` table (`editor.rs`, native only) [091]; `web/wasi_shim.js` |
 | L4 | `ember` | The facade a game depends on; `ProjectRun`, which loads a project folder (or the files the web page fetched) into a `SceneLoop` |
 | L4 | `ember-player` | Plays any project folder, natively and in the browser; `webcheck/`, the game `make web-check` plays |
@@ -59,7 +59,9 @@ copying and the picker are allowed only just after a click or a key, so
   shader the first time it is drawn with, at most 16 at once (macroquad
   has 32 pipelines). One that does not compile is reported once as
   `file:line: message` and the node draws plainly. A `Tween` moves one
-  parameter when its `property` is `material_params/<name>`.
+  parameter when its `property` is `material_params/<name>`. A
+  `uniform`'s comment is its description, and `[min, max]` at its start a
+  range the inspector shows but never enforces [108].
 - **Lights** [090]. `Darkness2D` multiplies what is drawn below its `z` on
   its layer by a light map. `Light2D`s are added into that map (one pixel
   per canvas pixel in a picture, half the window's otherwise).
@@ -98,13 +100,17 @@ Around it:
 | Piece | Where | What |
 |---|---|---|
 | Luau API | `ember-script/src/editor.rs`, `ember-editor/src/scripting.rs` | The `editor` table over a `SceneEditor` trait: one undo step per call, checked like an inspector edit [091] |
-| Commands | `ember-editor/src/cli.rs` | `run`, `check`, `classes`, `render`, `play`, `mcp`; no window, exit codes 0, 1, 2 [091]. Those that only read (`check`, `render`, `play`, `--print`) write nothing, not even a new uid (`AssetServer::read_only`) |
+| Commands | `ember-editor/src/cli.rs` | `run`, `check`, `classes`, `render`, `play`, `mcp`, `export` (File > Export's `export::export_to`, for CI; desktop for the OS it runs on [077]); no window, exit codes 0, 1, 2 [091]. Those that only read (`check`, `render`, `play`, `--print`) write nothing, not even a new uid (`AssetServer::read_only`). `check` reads a game's own scene folder (one with its own `uid_registry.ron`) as that folder's editor does [060] |
 | Console | `console.rs`, `app/console_view.rs`, `ember-script/src/console.rs`, `ember-script/src/complete.rs` | A line of Luau in the running game's VM, or on the open scene through `editor`; the same in the player's dev console [098]. In the editor, Tab completes from what the VM reaches without running anything, and an open chunk waits for more lines [106] |
 | Profiler | `ember-scene/src/profiler.rs`, the Profiler tab (`app/profiler_view.rs`) | Each frame's time by part and by script, `perf` in Luau; off until asked [099]. The tab graphs the last 300 frames by part, with hover, pick and pause, kept by the editor only while it is open [106] |
 | Live inspector | `live.rs`, `app/live_view.rs`, `app/preview.rs` | While playing: the running tree and a node's values, changed at once, and **Keep** into the scene [102]; the node outlined in the game view, and picked there with **Pick** or Cmd/Ctrl+click [106] |
 | Pictures | `pictures.rs` | `render` and `play`: the player's drawing on an off-screen picture, in a window nobody sees on macOS, the same every run [100] |
 | Shell | `shell.rs`, `app/shell_view.rs` | The user's own shell in a PTY (`alacritty_terminal`) [096] |
 | Bridge | `bridge.rs`, `mcp.rs`, `app/bridge_view.rs` | An MCP client works in the open window: `ember-editor mcp` on stdio, forwarding to the editor over loopback TCP [103] |
+| Descriptions | `Document::property_doc`, `app/inspector.rs`, `ember-script/src/export_docs.rs` | What each property does, written once: a Rust field's `///` comment, a shader `uniform`'s comment, a script export's `--` comment. The inspector shows it as a tooltip, `classes` and `classes --json` print it, `API.md`'s tables have it [108] |
+| Icons | `assets/icons/`, `icons.rs`, `icons_table.rs`, `xtask/src/icons.rs`, `ember-ui/src/widgets/icon.rs` | 93 SVG line icons (20 px grid, white, tinted when drawn), one per node class grouped by kind. `make icons` draws them with resvg (in xtask only) into `icons@1x.png` and `icons@2x.png` and writes the `Icon` table; `cargo test -p xtask` fails while they are stale. The editor loads the sheet for `RenderingServer::pixel_density` with a linear filter; ember-ui's `Icon` and `Button::with_icon` take a texture and a cell, not the editor's names (D7.2) |
+| Docks | `app/docks.rs`, `app/layout.rs`, `prefs.rs`, `ember-ui/src/widgets/splitter.rs` | Left, right and bottom docks: `DockLayout` (sizes, shown, tabs) drives `EditorLayout`, whose rects never overlap and keep `MIN_PREVIEW_W`; `Splitter`s resize, rails and the bottom strip stand in for hidden docks. Saved per user under `"layout"` in the editor's `settings.json` (`config_dir`, ADR-058), written atomically and read leniently, other keys kept. A splitter's resize arrows come from `Control::cursor`; the editor's `UiRoot` does not send them itself (`set_drives_cursor(false)`): `EditorApp::show_cursor` lets them win over the scene view's gizmo shape and asks `NodeContext::set_cursor` once per change (D7.3) |
+| Export | `export.rs` | File > Export copies the release players found beside the editor (`make export-players` builds them) with the game's files, for the desktop or the web. The web build and `ember-player --index` use the same list (`shipped_files`): no `tools/`, earlier exports or what `leave_out` names. How to ship: [`docs/guides/export-desktop.md`](guides/export-desktop.md), [`docs/guides/export-web.md`](guides/export-web.md) |
 
 ## Native and web
 
@@ -115,7 +121,7 @@ Around it:
 | Gamepads | gilrs | the Gamepad API (a pad shows after its first press) |
 | Fullscreen, copy, file picker | at once | after a click or a key |
 | Profiler clock | `Instant` | the page's `Date.now()`, to the millisecond |
-| `print`, warnings, errors | stdout, stderr | the browser's console (`ember_core::log`) |
+| `print`, warnings, errors | stdout, stderr | the browser's console (`ember_core::log`) [104] |
 | MP3 | decoded to WAV | the browser decodes |
 | Dev console | `ember-player <folder>` | off unless `dev_console: true` |
 | The editor, its shell, bridge, commands and pictures | yes | none |

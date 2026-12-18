@@ -288,3 +288,191 @@ fn an_export_folder_is_not_read_as_the_game() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// One node entry of a scene: `props` as `"key": Value,` lines.
+fn node(name: &str, class: &str, parent: &str, extra: &str, props: &str) -> String {
+    format!(
+        "        (\n            name: \"{name}\",\n            class: \"{class}\",\n            \
+         parent: \"{parent}\",{extra}\n            properties: {{{props}}},\n        ),\n"
+    )
+}
+
+fn tween(name: &str, parent: &str, target: Option<&str>, property: &str) -> String {
+    let target = target
+        .map(|t| format!("\n                \"target\": String(\"{t}\"),"))
+        .unwrap_or_default();
+    let props =
+        format!("{target}\n                \"property\": String(\"{property}\"),\n            ");
+    node(name, "Tween", parent, "", &props)
+}
+
+fn scene(nodes: &[String]) -> String {
+    format!(
+        "(\n    format: 1,\n    uid: \"uid://main\",\n    nodes: [\n        (\n            \
+         name: \"Main\",\n            class: \"Node2D\",\n        ),\n{}    ],\n)",
+        nodes.concat()
+    )
+}
+
+/// A game whose scene sets up tweens, each `(name, problem)`: `None`
+/// for one that is right.
+fn tween_game(what: &str, nodes: &[String]) -> PathBuf {
+    let dir = temp(what);
+    write(&dir, "game.eproject", PROJECT);
+    write(
+        &dir,
+        "shaders/glow.eshader",
+        "uniform float strength = 0.5;\nuniform int steps = 3;\n\
+         vec4 fragment() { return pick(UV) * strength; }\n",
+    );
+    write(
+        &dir,
+        "logic/mover.luau",
+        "export = { speed = 2, label = \"a\", pace = 1.5 }\n",
+    );
+    write(&dir, "scenes/main.escene", &scene(nodes));
+    dir
+}
+
+#[test]
+fn check_reads_what_a_tween_moves() {
+    let lamp = r#"
+                "material": String("dissolve"),
+            "#;
+    let glow = r#"
+                "material": String("shaders/glow.eshader"),
+            "#;
+    let nodes = [
+        node("Lamp", "Sprite", ".", "", lamp),
+        tween("Fade", "Lamp", None, "modulate"),
+        tween("Fadee", "Lamp", Some(".."), "modulte"),
+        tween("Flip", "Lamp", None, "flip_h"),
+        tween("Burn", "Lamp", None, "material_params/progress"),
+        tween("Burnt", "Lamp", None, "material_params/progres"),
+        node("Sky", "Node2D", ".", "", ""),
+        tween("Lost", "Sky", Some("../Lamp"), "position"),
+        tween("Rooted", "Sky", Some("Lamp"), "position"),
+        tween("Plain", "Sky", None, "material_params/progress"),
+        node("Frames", "AnimatedSprite", ".", "", ""),
+        tween("Count", "Frames", None, "frame"),
+        node("Glow", "Sprite", ".", "", glow),
+        tween("Steps", "Glow", None, "material_params/steps"),
+        tween("Shine", "Glow", None, "material_params/strength"),
+        node("Bare", "Sprite", ".", "", ""),
+        tween("Melt", "Bare", None, "material_params/progress"),
+        node(
+            "Mover",
+            "Node2D",
+            ".",
+            "\n            script: \"logic/mover.luau\",",
+            "",
+        ),
+        tween("Speed", "Mover", None, "speed"),
+        tween("Pace", "Mover", None, "pace"),
+        tween("Name", "Mover", None, "label"),
+        tween("Typo", "Mover", None, "sped"),
+        // Above the scene: its parent where it is placed.
+        tween("Out", ".", Some("../.."), "position"),
+        tween("Up", ".", None, "position"),
+        // Its own script may set what it moves before it starts.
+        node(
+            "Scripted",
+            "Tween",
+            ".",
+            "\n            script: \"logic/mover.luau\",",
+            "\n                \"property\": String(\"nope\"),\n            ",
+        ),
+        // Set from a script at run time: nothing in the file.
+        node("Later", "Tween", "Sky", "", ""),
+    ];
+    let dir = tween_game("tween", &nodes);
+    let kinds = "a tween moves a number, a Vec2 or a colour";
+    let starts = "the path starts at the tween, `..` is its parent";
+    assert_eq!(
+        lines(&dir),
+        [
+            "scenes/main.escene:31: `Fadee` (Tween) moves `modulte`: `Lamp` (Sprite) has no \
+             property `modulte` (did you mean `modulate`?)"
+                .to_string(),
+            format!(
+                "scenes/main.escene:39: `Flip` (Tween) moves `flip_h`: `Lamp` (Sprite)'s \
+                 `flip_h` is a bool; {kinds}"
+            ),
+            "scenes/main.escene:55: `Burnt` (Tween) moves `material_params/progres`: dissolve \
+             has no parameter `progres` (it has: progress, edge_color, edge_width, grain) (did \
+             you mean `progress`?)"
+                .to_string(),
+            format!(
+                "scenes/main.escene:69: `Lost` (Tween): no node at `../Lamp`; {starts} (did you \
+                 mean `../../Lamp`?)"
+            ),
+            format!(
+                "scenes/main.escene:78: `Rooted` (Tween): no node at `Lamp`; {starts} (did you \
+                 mean `../../Lamp`?)"
+            ),
+            "scenes/main.escene:87: `Plain` (Tween) moves `material_params/progress`: `Sky` \
+             (Node2D) takes no material"
+                .to_string(),
+            "scenes/main.escene:101: `Count` (Tween) moves `frame`: `Frames` (AnimatedSprite)'s \
+             `frame` is an integer, and a tween writes numbers with a fraction, which it does \
+             not take"
+                .to_string(),
+            "scenes/main.escene:117: `Steps` (Tween) moves `material_params/steps`: \
+             shaders/glow.eshader's `steps` is int; a tween moves a float, a vec2 or a colour \
+             (vec3, vec4)"
+                .to_string(),
+            "scenes/main.escene:139: `Melt` (Tween) moves `material_params/progress`: `Bare` has \
+             no material: give it one in `material`"
+                .to_string(),
+            format!(
+                "scenes/main.escene:170: `Name` (Tween) moves `label`: `Mover`'s `label` \
+                 (exported by logic/mover.luau) is a string; {kinds}"
+            ),
+            "scenes/main.escene:178: `Typo` (Tween) moves `sped`: `Mover` (Node2D) has no \
+             property `sped`, and logic/mover.luau exports none (did you mean `speed`?)"
+                .to_string(),
+        ]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn right_tweens_leave_nothing_to_tell() {
+    // Inside an instance, its own scene is checked on its own.
+    let lamp_scene = r#"(
+    format: 1,
+    uid: "uid://lamp",
+    nodes: [
+        (
+            name: "Lamp",
+            class: "Sprite",
+        ),
+        (
+            name: "Flame",
+            class: "Light2D",
+            parent: ".",
+        ),
+    ],
+)"#;
+    let nodes = [
+        node("Sky", "Node2D", ".", "", ""),
+        tween("Drift", "Sky", None, "position"),
+        tween("Spin", "Sky", Some("./.."), "rotation"),
+        tween("Root", "Sky", Some("../.."), "scale"),
+        node(
+            "Lamp",
+            ".",
+            ".",
+            "\n            instance: \"pieces/lamp.escene\",",
+            "",
+        )
+        .replace("            class: \".\",\n", ""),
+        tween("Tint", ".", Some("../Lamp"), "modulate"),
+        tween("Glow", ".", Some("../Lamp/Flame"), "radius"),
+        tween("Hidden", ".", Some("../Lamp/Wick"), "nothing"),
+    ];
+    let dir = tween_game("tween-right", &nodes);
+    write(&dir, "pieces/lamp.escene", lamp_scene);
+    assert_eq!(lines(&dir), Vec::<String>::new());
+    let _ = std::fs::remove_dir_all(&dir);
+}

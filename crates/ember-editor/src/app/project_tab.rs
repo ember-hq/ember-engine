@@ -21,7 +21,7 @@
 //! delete may have to reopen. A scene or an image row dragged onto the
 //! preview is dropped there by `EditorApp` too ([`Self::file_at`]).
 
-use super::style::{self, CHROME_BG, ROW_H, SEPARATOR};
+use super::style::{self, ROW_H};
 use super::{EditorCommand, add, node_mut, place, set_label, set_visible};
 use crate::files::{FileEntry, FileKind, ProjectFiles, all_folders, join, parent_of};
 use crate::imports::{Filter, ImportSetting};
@@ -187,8 +187,8 @@ impl ProjectTab {
             tree,
             page,
             Panel::new()
-                .with_background(CHROME_BG)
-                .with_border(1.0, Some(SEPARATOR)),
+                .with_background(style::palette().chrome)
+                .with_border(1.0, Some(style::palette().line)),
         );
         let column = add(
             tree,
@@ -213,8 +213,8 @@ impl ProjectTab {
             tree,
             page,
             Panel::new()
-                .with_background(style::VIEWPORT_BG)
-                .with_border(1.0, Some(SEPARATOR))
+                .with_background(style::palette().scene_view)
+                .with_border(1.0, Some(style::palette().line))
                 .hidden(),
         );
         let row = add(tree, column, HBox::new().with_spacing(2.0));
@@ -242,8 +242,8 @@ impl ProjectTab {
             tree,
             page,
             Panel::new()
-                .with_background(CHROME_BG)
-                .with_border(1.0, Some(SEPARATOR))
+                .with_background(style::palette().chrome)
+                .with_border(1.0, Some(style::palette().line))
                 .hidden(),
         );
         let prompt_column = add(

@@ -10,7 +10,8 @@ use ember_assets::AssetServer;
 use ember_core::math::Rect;
 use ember_core::{ClassDB, MainLoop};
 use ember_editor::app::{
-    DockTab, EditorApp, EditorLayout, Outline, Toolbar, build_tree, panel, preview_camera,
+    Alert, DockTab, EditorApp, EditorLayout, Outline, Toolbar, UnsavedAlert, build_tree, panel,
+    preview_camera,
 };
 use ember_editor::{Document, default_scene_root, list_scenes};
 use ember_input::{Input, InputSink, Key};
@@ -162,7 +163,22 @@ fn scene_rows(e: &Editor) -> Vec<String> {
 }
 
 fn dialog_open(e: &Editor) -> bool {
-    toolbar(e).popup_open(&e.tree)
+    alert(e).is_open(&e.tree)
+}
+
+fn alert(e: &Editor) -> Alert {
+    panel::<UnsavedAlert>(&e.tree).unwrap().alert.clone()
+}
+
+/// The alert's message, its lines joined.
+fn alert_message(e: &Editor) -> String {
+    let a = alert(e);
+    a.lines
+        .iter()
+        .map(|&l| e.tree.get_as::<Label>(l).unwrap().text.clone())
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn opened(e: &Editor) -> Option<String> {
@@ -229,17 +245,15 @@ fn a_dirty_switch_prompts() {
     pick(&mut e, "pieces/crate.escene", false);
     assert!(dialog_open(&e), "asks first");
     assert_eq!(opened(&e).as_deref(), Some("levels/yard.escene"));
-    let save_label = |e: &Editor| {
-        e.tree
-            .get_as::<Button>(toolbar(e).save_quit)
-            .unwrap()
-            .text
-            .clone()
-    };
-    assert_eq!(save_label(&e), "Save and open");
+    let title = |e: &Editor| e.tree.get_as::<Label>(alert(e).title).unwrap().text.clone();
+    assert_eq!(title(&e), "Save the changes to yard.escene?");
+    assert_eq!(
+        alert_message(&e),
+        "You are opening crate.escene. Without saving, your change is lost."
+    );
 
     // Cancel: nothing changes.
-    let b = toolbar(&e).cancel_quit;
+    let b = alert(&e).cancel;
     click_button(&mut e, b);
     assert!(!dialog_open(&e));
     assert!(app(&e).doc.is_dirty());
@@ -247,7 +261,7 @@ fn a_dirty_switch_prompts() {
 
     // Don't save: the other scene opens, the file is as it was.
     pick(&mut e, "pieces/crate.escene", false);
-    let b = toolbar(&e).discard_quit;
+    let b = alert(&e).danger;
     click_button(&mut e, b);
     assert!(!dialog_open(&e));
     assert_eq!(opened(&e).as_deref(), Some("pieces/crate.escene"));
@@ -263,7 +277,7 @@ fn a_dirty_switch_prompts() {
     assert_eq!(opened(&e).as_deref(), Some("levels/yard.escene"));
     dirty(&mut e);
     pick(&mut e, "pieces/crate.escene", false);
-    let b = toolbar(&e).save_quit;
+    let b = alert(&e).primary;
     click_button(&mut e, b);
     assert_eq!(opened(&e).as_deref(), Some("pieces/crate.escene"));
     let saved = std::fs::read_to_string(dir.join("levels/yard.escene")).unwrap();
@@ -273,7 +287,8 @@ fn a_dirty_switch_prompts() {
     dirty_crate(&mut e);
     assert!(press(&mut e, &[Key::Escape]));
     assert!(dialog_open(&e));
-    assert_eq!(save_label(&e), "Save and quit");
+    assert_eq!(title(&e), "Save the changes to crate.escene?");
+    assert!(alert_message(&e).starts_with("You are quitting the editor."));
 }
 
 fn dirty_crate(e: &mut Editor) {
@@ -367,7 +382,9 @@ fn locked_rows_are_greyed_in_the_outline() {
     };
     assert!(button(lid).is_disabled());
     assert!(!button(crate_).is_disabled());
-    assert_eq!(button(crate_).hint, "crate.escene");
+    // Its scene file is the row's dim hint, shown on hover (D7.5).
+    let entry = o.entries.iter().find(|en| en.node == crate_).unwrap();
+    assert_eq!(entry.instance.as_deref(), Some("pieces/crate.escene"));
 }
 
 #[test]
@@ -376,4 +393,24 @@ fn the_editor_config_finds_the_scene_folder() {
     assert_eq!(c.scene_root(), PathBuf::from("games/x/scenes"));
     let c = c.with_scene_root("elsewhere");
     assert_eq!(c.scene_root(), PathBuf::from("elsewhere"));
+}
+
+#[test]
+fn each_scene_keeps_its_zoom_and_pan_for_the_session() {
+    let (mut e, _dir) = editor();
+    assert!(app(&e).layout.view.fit);
+    let command = if cfg!(target_os = "macos") {
+        Key::LeftSuper
+    } else {
+        Key::LeftControl
+    };
+    press(&mut e, &[command, Key::Equal]);
+    let yard = app(&e).layout.view;
+    assert!(!yard.fit);
+    pick(&mut e, "pieces/crate.escene", false);
+    assert_eq!(opened(&e).as_deref(), Some("pieces/crate.escene"));
+    assert!(app(&e).layout.view.fit, "a scene opens fitted");
+    pick(&mut e, "levels/yard.escene", false);
+    assert_eq!(opened(&e).as_deref(), Some("levels/yard.escene"));
+    assert_eq!(app(&e).layout.view, yard, "as it was left");
 }

@@ -11,7 +11,8 @@ v0.4, "Play Anywhere": lights and shadows, shaders, gamepads, fullscreen
 and the clipboard, a save kit, and an editor that can be driven without a
 mouse (a Luau API, commands with no window, a console, a profiler, a live
 inspector, a shell and a bridge for MCP clients). Nothing a v0.3 game uses
-has changed. The decisions are ADR-088 to ADR-105.
+has changed. Its decisions start at ADR-088 (ADR-108 so far) and are on
+the design notes' v0.4 decisions page; each entry names its own.
 
 ### Added
 
@@ -112,6 +113,9 @@ has changed. The decisions are ADR-088 to ADR-105.
   window comes in through `files.opened()`, natively and on the web;
   `files.pick()` opens the browser's picker (there is none on the desktop).
   Files over 4 MB or not text are left out.
+- **Keys `Equal` and `Minus`**: the two keys left of Backspace (`=` and
+  `-` on a US layout), physical like the rest, for action maps and
+  `input.is_key_pressed`.
 
 #### Saves
 
@@ -134,27 +138,96 @@ has changed. The decisions are ADR-088 to ADR-105.
   field or function of the same name still comes first. See `API.md`.
 - **Music in layers.** A `MusicPlayer`'s `volume` can change while it plays,
   and players with the same `sync` start together.
-- **A comment describes an export.** In an `export` table written over
-  several lines, a `--` comment after a field, or on the lines just above
-  it, is the field's tooltip in the inspector.
+- **A comment describes an export** (ADR-108). In an `export` table written
+  over several lines, a `--` comment after a field, or on the lines just
+  above it, is the field's tooltip in the inspector.
 
 #### The editor
 
-- **Tooltips in the inspector.** Resting the pointer on a property's name
-  or its field shows what it does after half a second, with its unit or
-  range when it has one. Every built-in property has a description (the
-  lights' colour and strength fields will follow). A material parameter
-  shows its shader comment, its range and its default; a script export
-  shows its comment. The toolbar buttons say what they do and their keys.
-  The tooltip never takes a click or a key.
-- **Describe a shader parameter.** A `.eshader` uniform's comment is its
-  description, as before, and `///` lines just above it now count too. A
-  comment that starts with `[min, max]` gives its range:
+- **Zoom and pan the scene view.** The Scene tab opens with the game's
+  screen fitted to the view, and fits again when the window or a dock
+  changes size until you zoom or pan yourself. Cmd+scroll (Ctrl+scroll on
+  Windows and Linux) zooms about the pointer, scrolling pans (Shift+scroll
+  sideways), and Space+drag or the middle button drags the scene. Cmd/Ctrl+=
+  and Cmd/Ctrl+- step through 10 % to 1600 %, Cmd/Ctrl+0 fits, Shift+1 shows
+  actual size and F frames the selection (the whole scene with nothing
+  selected). A small control in the view's corner (– 150 % + Fit) and the
+  new View menu do the same; the status bar shows the zoom. Picking, the
+  handles, snapping and the tile brush work at any zoom, and the handles
+  keep their size. Each scene keeps its zoom while the editor is open;
+  nothing is saved in the game. The Game tab still shows the running game
+  fitted. F no longer toggles back to the screen: Cmd/Ctrl+0 does.
+- **Docks you can resize and hide** (v0.4 D7.3). The left dock (Scene,
+  Add Node, Project), the right dock (Inspector, Signals) and a new bottom
+  dock (Output, Console, Shell, Profiler as tabs of one panel) resize by
+  dragging their inner edge; a double click puts an edge back. The
+  toolbar's three dock buttons (lit while their dock shows), Cmd+B (left),
+  Opt+Cmd+B (right), Cmd+J (bottom) and the View menu show and hide them
+  (Ctrl for Cmd on Windows and Linux); Shift+Cmd+F shows the scene alone
+  and again brings the docks back. A hidden side dock leaves a thin rail
+  of its tabs' icons, the hidden bottom dock a strip of its tabs' names: a
+  click shows the dock on that tab. The scene view takes the rest, and
+  the bottom dock sits under it instead of over it, so the zoom control
+  stays in sight. In a small window the docks shrink to their minimums
+  before the scene view does, and nothing overlaps. Sizes, docks shown
+  and each dock's tab are saved for you in the editor's `settings.json`
+  (never in a game); View > Reset Layout puts them back. Run > Output,
+  Shell, Console and Profiler and their keys still open each tab.
+- **A quieter Play** (v0.4 D7.3). Errors no longer open the Output panel:
+  they are counted on its tab until you look. The Output panel also
+  lists, dim and stamped with the time, what the editor did: Play, Stop,
+  a node picked in the game, a save.
+- **The bottom dock's new look** (v0.4 D7.3). Tab chips on a header
+  strip, Clear and close as icon buttons at the right of each tab, a long
+  header cut with "…" instead of running into its buttons (Pause's hint
+  is now its tooltip), the Profiler's frame bars stacked by part in the
+  theme's colours with a labelled 16.7 ms line, and the zoom control's
+  steps as icons.
+- **A new look** (v0.4 D7). Neutral dark greys with one ember orange
+  accent for selection, focus and the main action (it was blue), rounded
+  corners (6 px on fields and buttons, 7 on dock tabs, 8 on tooltips, 10
+  on menus, popups and dialogs, which also get a soft shadow), the
+  current dock tab as a warm chip, and 28 px rows. Every text colour reads
+  at 4.5:1 or more on every surface it sits on. The selected node's
+  outline in the scene view is orange; the running node picked in the
+  game is gold. Games look exactly as before. The colours and corners
+  are one palette of named tokens (`EditorTheme`, hex strings in JSON),
+  ready for themes of your own.
+- **Handles that answer** (v0.4 D7.5b). The handle under the pointer
+  brightens and thickens, a node under it shows its outline, and the
+  pointer takes the drag's shape (four arrows to move, resize arrows
+  along a scale handle or a corner, a hand to turn). While dragging, a
+  small label by the pointer reads out the change in scene units: "+12,
+  −4" and the new position, "35°" (snapped with Shift), "×1.5, ×1.5",
+  "32 × 18", "r 12", "Point 3: 40, 12". A small square between the move
+  arrows moves on both axes. The handles and the collision and occluder
+  outlines take their colours from the palette (new tokens `gizmo_shape`,
+  `gizmo_point`, `gizmo_multi`, `collision`, `occluder`); collision
+  shapes are now teal, apart from the orange selection.
+- **One gizmo for a multi-selection** (v0.4 D7.5b). With two or more
+  nodes selected, one gizmo sits at the centre of their combined box and
+  moves them, turns them about that centre and scales them from it, each
+  node in its own parent's space, as one undo step. Shift moves them by
+  whole grid steps. A node without a position is left as it is and the
+  label says how many moved. Arrow keys nudge every selected node by a
+  scene pixel (a grid step with Shift), even inside a scaled or turned
+  parent, as one step; a child of a selected node goes along with it
+  once.
+- **Tooltips in the inspector** (ADR-108). Resting the pointer on a
+  property's name or its field shows what it does after half a second, with
+  its unit or range when it has one. Every built-in property has a
+  description (the lights' colour and strength fields will follow). A
+  material parameter shows its shader comment, its range and its default; a
+  script export shows its comment. The toolbar buttons say what they do and
+  their keys. The tooltip never takes a click or a key.
+- **Describe a shader parameter** (ADR-108). A `.eshader` uniform's comment
+  is its description, as before, and `///` lines just above it now count
+  too. A comment that starts with `[min, max]` gives its range:
   `uniform float progress = 0.5; // [0, 1] How much has gone`. The range
   is a hint; nothing clamps the value. The five built-ins are described.
-- **`classes` describes each property.** `ember-editor classes` prints a
-  description under each property, and `classes --json` gives every
-  property a `description` (empty when none is known) and lists the
+- **`classes` describes each property** (ADR-108). `ember-editor classes`
+  prints a description under each property, and `classes --json` gives
+  every property a `description` (empty when none is known) and lists the
   built-in shaders with their parameters (`shaders`: kind, default,
   description, range). `API.md`'s property tables have the same text.
 - **The editor without a window** (ADR-091). An `editor` table in Luau
@@ -175,6 +248,15 @@ has changed. The decisions are ADR-088 to ADR-105.
   `art/lmap.png`, "did you mean `art/lamp.png`?". An empty value still
   clears it. `ember-editor check` names the nearest file
   too, and now also finds a missing tile set.
+- **`ember-editor check` reads what a `Tween` moves.** Its `target` must
+  name a node of the scene, as a path from the tween (`..` is its
+  parent), and its `property` one that node has, or its script exports,
+  of a kind a tween moves: a number, a Vec2 or a colour. A bool or a
+  string is told. `material_params/<name>` needs a material on the node
+  whose shader has that parameter, as a float, a vec2 or a colour. Each
+  problem names the nearest node, property or parameter: for `modulte`,
+  "did you mean `modulate`?". What the scene leaves out, a node inside an
+  instance and a tween with its own script are not checked.
 - **`--print` shows more:** each node's script, the values its scene gives
   the script's exports, its groups, and the scene's connections. A scene in
   a game folder now prints with the game's instances.
@@ -273,6 +355,117 @@ has changed. The decisions are ADR-088 to ADR-105.
   shell, no file outside the game, no script a file names. MCP `2026-07-28`
   and the `initialize` revisions back to `2024-11-05`. Setup:
   [`crates/ember-editor/BRIDGE.md`](crates/ember-editor/BRIDGE.md).
+- **Icons** (v0.4 D7.2). The toolbar's Open, Save, Undo, Redo, Add Node
+  and Delete are icons, with the same tooltips and keys; Play and Stop
+  have theirs before the word, and Save turns orange while the scene has
+  unsaved changes. Each row of the scene tree, and each class in Add
+  Node, shows its class's icon in the colour of its kind (orange: draws,
+  green: collides, violet: moves, grey: the rest). One set of 93 thin
+  line icons on a 20 px grid, original and under the engine's license:
+  SVG sources in `crates/ember-editor/assets/icons/`, drawn into a 1× and
+  a 2× sheet by `make icons`, so the editor needs no SVG library; a
+  high-DPI window gets the 2× sheet.
+- **A new scene tree** (v0.4 D7.5). A filter field at the top keeps the
+  nodes whose name or class matches, and their parents (Escape clears
+  it). Nodes with children fold, and each scene keeps its folds while the
+  editor is open. Each row has an eye that hides or shows the node (one
+  undo step; a hidden node's name dims) and a lock, shown on hover or
+  while set: a locked node is not picked or dragged in the scene view, the
+  tree still selects it. Locks are the editor's, kept per scene in its
+  settings folder, never in the scene. The class shows on hover, or always
+  in a wide dock. The Move strip under the tree is gone: drag a row onto
+  another to put it under that node, or between rows to move it there; a
+  right click opens a menu (Rename, Duplicate, Delete, Copy, Paste, Add
+  Child Node, the moves, Hide, Lock). Once a row was clicked, ⌥↑ and ⌥↓
+  (Alt on Windows and Linux) move the node, Tab and ⇧Tab move it into the
+  node above and out of its parent, ↑ and ↓ select, ← and → fold, Enter
+  renames and Backspace deletes. The Node menu's moves are now "Move Into
+  Node Above" and "Move Out of Parent". The editor's "…" now sits on the
+  baseline (the font's was a centred CJK one).
+- **A new inspector** (v0.4 D7.5). The card shows the class's icon on
+  its kind's colour, the name as a field (Enter or leaving it renames,
+  Escape puts it back; the Rename button is gone) and "Class · script".
+  Values sit in sections that fold (Transform, the class, the material's
+  shader, Script, Groups), each class keeping its folds while the editor
+  is open. Names read as words ("Floor max angle"; the key and what it
+  does in the tooltip), numbers show three decimals at most, `rotation`
+  shows degrees. A bool is a checkbox, an enum opens a list, a colour is
+  a swatch (it opens a picker with red, green, blue and alpha bars) and a
+  hex field (`#CCC2DB`, `#RRGGBBAA` with alpha), a file has a folder
+  button. Dragging a number's name (or a vector's X or Y) changes it,
+  Shift for fine steps, Cmd or Ctrl for big ones, within a shader's
+  range, as one undo step; a reset button on hover puts back the class's
+  default. The live inspector uses the same rows, a changed value's field
+  has an orange border, and it says in one line what Keep will do.
+- **One top bar** (v0.4 D7.6). The menu row and the toolbar are one bar:
+  the flame and "Ember", the menus, the file actions, **Play in the
+  middle** with its ▾ menu, Pause (F7) and Step (F8) beside it, the
+  scene's name and the dock toggles on the right. Play reads white on a
+  darker green (4.9:1); Stop takes its place while a game runs, and a
+  "● Playing · 60 fps" pill shows the real frames a second.
+- **The Play menu** (v0.4 D7.6). Play in the editor (F5), Play in a
+  window (⇧F5), Play this scene (F6) and "Default for the Play button…"
+  (Editor Settings › General). F5 and the Play button play where
+  `general.play_default` in the editor's settings says (`"editor"` unless set to `"window"`); F6
+  plays the open scene there; the menu's items say where, and the
+  default's carries the check mark.
+- **Play in a window** (v0.4 D7.6). The game runs in its own
+  `ember-player` window, found where Export finds the players; the scene
+  and scripts are saved first. What it prints comes to the Output tab,
+  stamped like the rest; Stop ends it, and a non-zero exit code is said.
+  Without a player, Output says how to build one.
+- **Quiet Play** (v0.4 D7.6). Nothing in the layout moves: the docks stay
+  as they were, the Scene tab keeps the scene with a "Running" toggle for
+  the running tree, and the scene's inspector stays until a node is
+  picked (Pick, or a running row); the live inspector then has "Back to
+  scene". No green strips or status bar: a thin green frame around the
+  game says it runs.
+- **Edit while playing** (v0.4 D7.6). The Scene tab no longer stops the
+  game: the game holds (`general.pause_on_scene_tab`, on unless set to
+  `false`) and the scene is edited as when stopped, with undo; nothing
+  done there reaches the running game. The Game tab goes back to it, and
+  Run › Restart (Cmd+R) plays again from the scene as it is now.
+- **An animated flame** (v0.4 D7.6) in place of the ◆: drawn from shapes
+  in the theme's `flame_outer`, `flame_mid`, `flame_core` and
+  `flame_glow`. Still in the top bar while editing, flickering while a
+  game plays, fully alive on the start screen (sway, breathing core,
+  sparks). `appearance.reduce_motion: true` in the editor's settings
+  stops every animation.
+- **SemiBold and Mono faces** (v0.4 D7.6): subsets of Noto Sans SemiBold
+  and Noto Sans Mono (OFL) beside the editor's font, for the brand, titles
+  and main buttons, and for numbers. The editor's faces gained − ▾ and ⌥.
+- **Sharp on a Retina screen** (v0.4 D7.6): the editor's window is
+  high-DPI; games keep their own setting.
+- **One dialog for every setting** (v0.4 D7.7). Project Settings and the
+  new Editor Settings share one dialog: pages on the left with a search
+  that filters pages and rows, a title and a hint at the top, a footer
+  that counts what is not saved yet. Esc cancels (asking first when
+  something changed), Cmd+S or Return saves, and the keyboard stays in
+  the dialog.
+- **Project Settings, rebuilt** (v0.4 D7.7). Every setting says what it
+  does under its name; switches for Resizable, Open fullscreen and Sharp
+  pixels; the shape of the window as 16:9 and the canvas's scale as ×3
+  beside the sizes; four pictures for what a window of another shape
+  shows. The Input map lists each action's keys and buttons as keycaps
+  (× unbinds one), Add listens in place for a key or a pad button, and
+  each action can be renamed or deleted. Export and Physics layers show
+  as coming later.
+- **Editor Settings** (v0.4 D7.7, Cmd+, or Edit › Settings…), saved for
+  you, never in a game: what Play does by default (in the editor or in a
+  window), whether the game pauses on the Scene tab, Ember Dark or the
+  new Ember Light or your own `theme.json`, an accent of six, Reduce
+  motion, whether the docks remember their sizes, Reset, and the dock
+  shortcuts. Colours change at once. Open file makes `theme.json` from
+  the colours you see (`{ "extends": "ember-dark", "colors": { … } }`),
+  Import… takes a pasted one, Copy gives yours; a changed file is drawn
+  with within a second, and a bad colour is named in the Output tab.
+- **One question before changes are lost** (v0.4 D7.7). Quitting,
+  opening another scene, closing or switching games, or leaving Project
+  Settings with changes asks "Save the changes to main.escene?" with
+  what happens otherwise: Save (Return), Cancel (Esc) or Don't save
+  (Cmd+Backspace). Esc no longer quits without saving.
+- **The start screen's New Game and folder browser** use the same
+  dialog look (v0.4 D7.7).
 
 #### Export and the web
 
@@ -285,6 +478,16 @@ has changed. The decisions are ADR-088 to ADR-105.
 - **`make export-players`** builds the release editor with both players
   beside it, which File > Export copies; the export's error messages
   name it.
+- **Export from the command line** (ADR-077). `ember-editor export <game>
+  --desktop` (or `--web`) does what File > Export does, with no window, so
+  a CI machine can build a game's Windows and Linux exports. `-o folder`
+  names the folder made; an earlier export there is replaced, and a folder
+  with other files, or one the next export would ship, is refused. It
+  prints the folder, its files and their size, and exits with 0, 1 when
+  the export failed (a missing player says how to build it) or 2 for a bad
+  command. The desktop export is for the system the command runs on. Both
+  export guides have a "From the command line (CI)" section with a GitHub
+  Actions example.
 - **What export leaves out.** `export: (leave_out: ["vault", "scripts/dev"])`
   in `game.eproject` keeps files and folders beside the game (its notes, a
   dev menu) that Export, desktop and web, never copies. What the game needs
@@ -305,14 +508,80 @@ has changed. The decisions are ADR-088 to ADR-105.
 
 #### For Rust code
 
-- **Tooltips for any control**: `with_tooltip(text)` (or
+- **Blended triangles** (v0.4 D7.6): `RenderingServer::draw_triangles`
+  draws a list of `ColorVertex` triangles with a colour per corner,
+  blended across each triangle by the macroquad renderer (the default
+  fills each with its corners' average, `average_color`). Nothing draws
+  with it unless asked.
+- **Font roles** (v0.4 D7.6): `ember_ui::FontRole` (`Body`, `Strong`,
+  `Mono`) on `Label` and `Button` (`with_font`), with `Theme::font_strong`
+  and `font_mono`; unset, every role draws in the default font.
+- **Another first scene** (v0.4 D7.6): `ProjectRun::first_scene` runs a
+  project from another of its scenes; `ember-player <folder> --scene
+  <path>` does the same from the command line.
+- **Dialog widgets** (v0.4 D7.7): `Switch` (`Toggled`), `Segmented`
+  (`SegmentPicked`), `Keycap` (closable: `KeycapClosed`), `Panel::scrim`
+  and `ControlBase::traps_focus` (Tab and clicks keep the focus inside
+  the last trap that shows), with theme colours (`knob`, `switch_off`,
+  `keycap_bg`, `keycap_border`). Registered for Rust code; the classes a
+  game's scenes see, and the default look, are unchanged.
+- **Boxes that close up** (v0.4 D7.7): `VBox`/`HBox::collapsing_hidden`
+  leaves hidden children out of the layout. Off by default.
+- **The comma key** (v0.4 D7.7): `Key::Comma`.
+- **Text field border colour** (v0.4 D7.5): `TextInput::border_color`
+  (`with_border_color`), drawn while the field is not focused.
+- **Button text colour and held keys** (v0.4 D7.5): `Button::text_color`
+  (`with_text_color`) draws the label in a colour of its own, as a
+  dimmed tree row; `UiRoot::hold_keys` keeps keys the app handled from the
+  controls for one frame (a tree's Tab moves a node, not the focus).
+- **The mouse pointer's shape** (v0.4 D7.5b): `NodeContext::set_cursor`
+  asks the window for a `CursorIcon` (the arrow, a hand, a text beam, a
+  cross, move, not allowed, four resize arrows, busy, help) through the
+  new `PlatformRequest::Cursor`. The macroquad runner sends it to the
+  window only when it changes, natively and in the browser. Nothing asks
+  for one unless a node does, so games keep the system's arrow; the
+  editor's Play drops a game's request.
+- **Icons in the UI** (v0.4 D7.2): `ember_ui::Icon` draws one cell of a
+  texture (an icon sheet), tinted, at a size; `Button::with_icon` puts one
+  before the text, and `icon_only` in its place, the text kept as the
+  button's name. ember-ui takes a texture and a cell (`IconImage`), so a
+  game brings its own sheet.
+- **`RenderingServer::pixel_density`**: screen pixels per window unit (2
+  on a high-DPI window, else 1), for art drawn finer than the window's
+  units.
+- **Splitters, drags, double clicks and the mouse pointer in the UI**
+  (v0.4 D7.3): `ember_ui::Splitter` (a 1 px line with a 6 px grab area and
+  a grip, min and max, double click for its default size, `SplitterMoved`);
+  `Control::on_mouse_drag`, `on_double_click` and `cursor` (a
+  `CursorIcon`), which `UiRoot` asks the window for with
+  `NodeContext::set_cursor` only when it changes, so a UI with no
+  splitter never touches the pointer; `UiRoot::set_drives_cursor(false)`
+  and `UiRoot::cursor` leave the choice to an app (the editor mixes it
+  with the scene view's). `Label::with_ellipsis` cuts long text with "…"; a button's
+  `hint_badge` draws its hint as a count pill. `Key::LeftAlt` and
+  `RightAlt` are read.
+- **Rounded and soft rects** (v0.4 D7): `RenderingServer::draw_rect_rounded`,
+  `draw_rect_rounded_outline` and `draw_rect_soft` (a rounded rect whose
+  edge fades out: a shadow in one draw, no blur). A radius of 0 is the
+  plain rect. On macroquad the corners are smooth without multisampling;
+  `ember_servers::rounded` builds the triangles for other backends.
+- **Rounded themes** (v0.4 D7): `Theme` has `corner_radius`, `tab_radius`,
+  `tooltip_radius` and `popup_radius` (all 0 in `Theme::dark` and
+  `Theme::light`, which look as before), `field_border`, `selection_text`,
+  `tab_selected_bg` and `tab_selected_text`, `shadow`, and
+  `accent_text_alt` (a tinted accent button takes whichever label reads
+  better, `Theme::accent_text_on`). Controls use them; `Panel::floating()`
+  is a popup with the theme's radius and shadow; `ember_ui::draw_shadow`,
+  `ember_ui::contrast` and `UiDrawContext::draw_background_rounded`,
+  `draw_border_rounded` and `draw_shadow` are there for your own controls.
+- **Tooltips for any control** (ADR-108): `with_tooltip(text)` (or
   `ControlBase::tooltip`) shows the text near the pointer once it rests on
   the control; `UiRoot::tooltip` says what is shown. See
   `ember_ui::tooltip`.
-- **`NodeName::property_doc`**: what a property does. `#[derive(Node)]`
-  takes the first paragraph of an `#[export]` field's `///` comment;
-  `ember_scene::common_property_doc` covers keys many nodes share. Also
-  `ShaderParam::range` and `tooltip`, `ScriptInfo::docs` and
+- **`NodeName::property_doc`** (ADR-108): what a property does.
+  `#[derive(Node)]` takes the first paragraph of an `#[export]` field's
+  `///` comment; `ember_scene::common_property_doc` covers keys many nodes
+  share. Also `ShaderParam::range` and `tooltip`, `ScriptInfo::docs` and
   `ember_script::export_docs`.
 - **`ctx.wire` and `ctx.relay`** (ADR-107): a root wires its children to
   each other in `ready`. `ctx.wire(Paddle::obey)` calls `obey` on the
@@ -353,12 +622,15 @@ has changed. The decisions are ADR-088 to ADR-105.
   (ADR-106).
 - **`ember_core::perf`**: a clock that works on the web too (`Instant`
   natively, the page's clock on the web).
-- **`ember_core::log`**: the lines a game prints, warns about or fails
-  with (`log_info!`, `log_warn!`, `log_error!`): stdout and stderr natively,
-  the browser's console on the web.
+- **`ember_core::log`** (ADR-104): the lines a game prints, warns about or
+  fails with (`log_info!`, `log_warn!`, `log_error!`): stdout and stderr
+  natively, the browser's console on the web.
 
 ### Changed
 
+- **Escape no longer stops Play in the editor** (v0.4 D7.6), and the
+  Scene tab no longer stops it: F5, ⇧F5, F6 and the Stop button do. With
+  Pick on, Escape turns it off.
 - **A press is never lost between two fixed steps**, or seen twice
   (ADR-088): `physics_process` reads the input collected since its last
   step.
@@ -369,7 +641,12 @@ has changed. The decisions are ADR-088 to ADR-105.
   a default that changes later.
 
 ### Fixed
+- **The editor runs about four times faster while a game plays** (18 to 80 frames a second in a debug build). One UI layout pass now measures each control once, instead of once per level of nesting above it (`Control::measure_uses_available` marks the few controls whose size follows the space given). A hidden page of a box that collapses hidden children no longer makes every frame lay out again.
 
+- **A dropdown no longer shows for a frame at the window's top-left**
+  before it moves under its title (v0.4 D7.3). The UI lays out again, in
+  the same frame, a control shown or moved after its layout, so every
+  popup benefits.
 - **`ember-editor check` reads a game's own scene folder.** A folder of the
   game with its own `uid_registry.ron` is one the game's editor opened as
   its scene folder (ADR-060), and the scenes in it name their instances,
@@ -410,6 +687,12 @@ has changed. The decisions are ADR-088 to ADR-105.
   those uids in memory; the editor that opens a scene to edit it still
   records them. In Rust: `AssetServer::read_only` and
   `ember_editor::run::open_read_only`.
+- **Playing a game writes nothing into its folder.** `ember-player
+  <folder>` and an exported game wrote a new uid into the game's
+  `uid_registry.ron` for each file seen for the first time (a tile set,
+  an instanced scene, a scene a script changes to). An exported game
+  could change the folder its players own. `ProjectRun::load` now gives
+  a read-only `AssetServer`, so those uids stay in memory.
 - **The editor outlines what a node shows.** A node that gives no bounds
   and no `size` (a HUD drawing its text) was outlined as a small square
   at its `position`. The editor now outlines what it drew in the last
@@ -429,12 +712,12 @@ has changed. The decisions are ADR-088 to ADR-105.
   held itself. Now `Document::save_as` gives a copy a new uid,
   `ember-editor check` reports two scenes with one uid and suggests a new
   one, and loading names both files (`SceneError::SharedUid`, new).
-- **Web games show their prints and warnings in the browser's console.**
-  A script's `print`, a shader that did not compile, a missing file and
-  most engine warnings reached no console on the web; only script errors
-  did. They now all go to the console, at their level (log, warning,
+- **Web games show their prints and warnings in the browser's console**
+  (ADR-104). A script's `print`, a shader that did not compile, a missing
+  file and most engine warnings reached no console on the web; only script
+  errors did. They now all go to the console, at their level (log, warning,
   error).
-- **A clean console when a web game loads.** Every page logged
+- **A clean console when a web game loads** (ADR-104). Every page logged
   `ReferenceError: register_plugin is not defined` (from macroquad's own
   bundle, which `build-web.sh` now patches in its copy), a "No … function
   in gl.js" warning per WASI import and "Plugin ember_wasi_shim … is not
@@ -464,6 +747,10 @@ has changed. The decisions are ADR-088 to ADR-105.
   own letters, so "new game" sat higher than "help" on a menu. They now
   use a full line's height (`RenderingServer::measure_line`). Text can
   move by a pixel or two. `measure_text` has not changed.
+- **An exported Windows game opens no console window.** The player was a
+  console program, so a black window opened beside the game. A release
+  `ember-player` is now a window program. Started from a terminal, it
+  still prints its lines there; a debug build keeps its own console.
 
 ## [0.3.0] — 2026-12-15
 

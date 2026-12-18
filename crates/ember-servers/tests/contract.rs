@@ -293,6 +293,20 @@ fn every_recorded_variant_is_constructible() {
     let _ = RecordedCall::SetCamera(Camera2d::IDENTITY);
     let _ = RecordedCall::SetZ(0.0);
     let _ = RecordedCall::SetDefaultFont(None);
+    let _ = RecordedCall::DrawRectRounded {
+        rect: Rect::default(),
+        radius: 6.0,
+        thickness: None,
+        color: Color::WHITE,
+        z: 0.0,
+    };
+    let _ = RecordedCall::DrawRectSoft {
+        rect: Rect::default(),
+        radius: 6.0,
+        softness: 4.0,
+        color: Color::WHITE,
+        z: 0.0,
+    };
     let _ = RecordedCall::DrawRect {
         rect: Rect::default(),
         color: Color::WHITE,

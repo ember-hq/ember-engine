@@ -40,6 +40,9 @@ impl RenderingServer for Canvas<'_> {
     fn draw_count(&self) -> u64 {
         self.inner.draw_count()
     }
+    fn pixel_density(&self) -> f32 {
+        self.inner.pixel_density()
+    }
     fn read_back(&mut self, area: Rect) -> Option<Image> {
         self.inner.read_back(area)
     }
@@ -84,6 +87,16 @@ impl RenderingServer for Canvas<'_> {
     }
     fn draw_rect_outline(&mut self, rect: Rect, thickness: f32, color: Color) {
         self.inner.draw_rect_outline(rect, thickness, color);
+    }
+    fn draw_rect_rounded(&mut self, rect: Rect, radius: f32, color: Color) {
+        self.inner.draw_rect_rounded(rect, radius, color);
+    }
+    fn draw_rect_rounded_outline(&mut self, rect: Rect, radius: f32, thickness: f32, color: Color) {
+        self.inner
+            .draw_rect_rounded_outline(rect, radius, thickness, color);
+    }
+    fn draw_rect_soft(&mut self, rect: Rect, radius: f32, softness: f32, color: Color) {
+        self.inner.draw_rect_soft(rect, radius, softness, color);
     }
     fn draw_rect_rotated(&mut self, rect: Rect, rotation_radians: f32, color: Color) {
         self.inner.draw_rect_rotated(rect, rotation_radians, color);
@@ -153,6 +166,9 @@ impl RenderingServer for Canvas<'_> {
     }
     fn draw_triangle(&mut self, a: Vec2, b: Vec2, c: Vec2, color: Color) {
         self.inner.draw_triangle(a, b, c, color);
+    }
+    fn draw_triangles(&mut self, vertices: &[crate::ColorVertex]) {
+        self.inner.draw_triangles(vertices);
     }
     fn draw_sprite(&mut self, texture: TextureId, dst: Rect, src: Option<Rect>, tint: Color) {
         self.inner.draw_sprite(texture, dst, src, tint);
@@ -267,5 +283,19 @@ mod tests {
         canvas.draw_rect(Rect::new(1.0, 2.0, 3.0, 4.0), Color::WHITE);
         assert_eq!(mock.viewport(), Rect::new(0.0, 0.0, 1100.0, 728.0));
         assert_eq!(mock.calls().len(), 1);
+    }
+
+    #[test]
+    fn the_pixel_density_is_the_screens() {
+        let mut mock = MockRenderer::new();
+        assert_eq!(mock.pixel_density(), 1.0);
+        mock.pixel_density = 2.0;
+        let canvas = Canvas::new(&mut mock, Rect::new(0.0, 0.0, 320.0, 180.0));
+        assert_eq!(canvas.pixel_density(), 2.0);
+        // A server that does not know says 1; so does a zero.
+        let mut unset = MockRenderer::default();
+        assert_eq!(unset.pixel_density(), 1.0);
+        unset.pixel_density = 0.0;
+        assert_eq!(unset.pixel_density(), 1.0);
     }
 }

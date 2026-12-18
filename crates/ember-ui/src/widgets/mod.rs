@@ -1,20 +1,35 @@
 //! Built-in widgets. `UiRoot::new` registers all of them.
 
 mod button;
+mod icon;
 mod image;
+mod keycap;
 mod label;
 mod panel;
 mod progress;
 mod scroll;
+mod segmented;
+mod splitter;
+mod switch;
 mod text_edit;
 mod text_input;
 
-pub use button::{BUTTON_PADDING_H, BUTTON_PADDING_V, Button, ButtonState, ButtonStyle, HINT_GAP};
+pub use button::{
+    BADGE_PAD, BUTTON_PADDING_H, BUTTON_PADDING_V, Button, ButtonIcon, ButtonState, ButtonStyle,
+    HINT_GAP,
+};
+pub use icon::{ICON_GAP, ICON_SIZE, Icon, IconImage};
 pub use image::{Image, ImageMode};
+pub use keycap::{KEYCAP_H, Keycap, KeycapClosed};
 pub use label::{Alignment, Label};
 pub use panel::Panel;
 pub use progress::{FillDirection, PROGRESS_SIZE, ProgressBar};
 pub use scroll::{SCROLL_STEP, SCROLLBAR_WIDTH, ScrollContainer};
+pub use segmented::{SegmentPicked, Segmented};
+pub use splitter::{
+    GRIP_LENGTH, GRIP_THICKNESS, SPLITTER_GRAB, Splitter, SplitterEdge, SplitterMoved,
+};
+pub use switch::{SWITCH_SIZE, Switch, Toggled};
 pub use text_edit::{INDENT, TEXT_EDIT_PADDING, TextEdit, Token, next_indent, tokens};
 pub use text_input::{TEXT_INPUT_PADDING, TEXT_INPUT_WIDTH, TextInput};
 

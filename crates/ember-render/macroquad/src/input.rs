@@ -75,12 +75,17 @@ const KEYS: &[(KeyCode, Key)] = &[
     (KeyCode::F12, Key::F12),
     (KeyCode::Semicolon, Key::Semicolon),
     (KeyCode::GraveAccent, Key::Backquote),
+    (KeyCode::Equal, Key::Equal),
+    (KeyCode::Minus, Key::Minus),
+    (KeyCode::Comma, Key::Comma),
     (KeyCode::LeftShift, Key::LeftShift),
     (KeyCode::RightShift, Key::RightShift),
     (KeyCode::LeftControl, Key::LeftControl),
     (KeyCode::RightControl, Key::RightControl),
     (KeyCode::LeftSuper, Key::LeftSuper),
     (KeyCode::RightSuper, Key::RightSuper),
+    (KeyCode::LeftAlt, Key::LeftAlt),
+    (KeyCode::RightAlt, Key::RightAlt),
 ];
 
 /// Build this frame's `Input` from macroquad. macroquad has no gamepad
@@ -199,5 +204,24 @@ mod tests {
         assert_eq!(logical(Vec2::new(40.0, 80.0), 1.0), Vec2::new(40.0, 80.0));
         // A scale not known yet never turns it into infinity.
         assert_eq!(logical(Vec2::new(40.0, 80.0), 0.0), Vec2::new(40.0, 80.0));
+    }
+
+    #[test]
+    fn each_key_is_mapped_once_with_equal_minus_comma_and_alt_among_them() {
+        for key in [
+            Key::Equal,
+            Key::Minus,
+            Key::Comma,
+            Key::LeftAlt,
+            Key::RightAlt,
+        ] {
+            assert_eq!(KEYS.iter().filter(|(_, k)| *k == key).count(), 1, "{key:?}");
+        }
+        for (i, (code, key)) in KEYS.iter().enumerate() {
+            assert!(
+                KEYS[i + 1..].iter().all(|(c, k)| c != code && k != key),
+                "{key:?} twice"
+            );
+        }
     }
 }

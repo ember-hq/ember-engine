@@ -120,6 +120,25 @@ fn frames(e: &mut Editor, n: usize) {
     }
 }
 
+/// Click button `id` at its middle (press, then release).
+fn click(e: &mut Editor, id: NodeId) {
+    let r = e.tree.get_as::<Button>(id).unwrap().rect();
+    let pos = Vec2::new(r.x + r.w * 0.5, r.y + r.h * 0.5);
+    for (pressed, released) in [(true, false), (false, true)] {
+        step(
+            e,
+            Input {
+                mouse_pos: pos,
+                mouse_left_pressed: pressed,
+                mouse_left_down: pressed,
+                mouse_left_released: released,
+                ..Input::default()
+            },
+        );
+    }
+    settle(e);
+}
+
 fn key(e: &mut Editor, k: Key) {
     step(
         e,
@@ -197,22 +216,41 @@ fn the_game_tab_lists_the_running_tree() {
     assert!(rows[0].origin.is_ok() && rows[1].origin.is_ok());
     assert_eq!(rows[2].origin, Err(NotKept::Spawned));
     assert_eq!(rows[2].depth, 1);
-    // The outline shows them, on the Game tab's green strip.
+    // Quiet Play (D7.6): nothing moves by itself. The Scene tab keeps
+    // the scene's rows, with a "Running" toggle; the scene's inspector
+    // stays.
+    let outline = panel::<Outline>(&e.tree).unwrap().clone();
+    assert!(!outline.live);
+    assert!(shown(&e, outline.running));
+    let inspector = panel::<Inspector>(&e.tree).unwrap().panel;
+    assert!(shown(&e, inspector));
+    assert!(!shown(&e, live_panel(&e).panel));
+    // The toggle shows the running tree, the tab keeps its name.
+    click(&mut e, outline.running);
     let outline = panel::<Outline>(&e.tree).unwrap().clone();
     assert!(outline.live);
     let ids: Vec<NodeId> = outline.rows.iter().map(|(_, n)| *n).collect();
     assert_eq!(ids, rows.iter().map(|r| r.id).collect::<Vec<_>>());
     let tab = e.tree.get_as::<Button>(outline.scene_tab).unwrap();
-    assert_eq!(tab.text, "Game");
+    assert_eq!(tab.text, "Scene");
     let bat_row = outline.rows[2].0;
     assert_eq!(
         e.tree.get_as::<Button>(bat_row).unwrap().hint,
         "Node2D · new"
     );
-    // The scene's inspector gives way to the live one.
-    let inspector = panel::<Inspector>(&e.tree).unwrap().panel;
+    // A running row picked: the scene's inspector gives way to the
+    // live one, until "Back to scene".
+    click(&mut e, bat_row);
     assert!(!shown(&e, inspector));
     assert!(shown(&e, live_panel(&e).panel));
+    let back = live_panel(&e).back;
+    click(&mut e, back);
+    assert!(shown(&e, inspector));
+    assert!(!shown(&e, live_panel(&e).panel));
+    assert!(app(&e).is_playing());
+    // Again: the scene's rows.
+    click(&mut e, outline.running);
+    assert!(!panel::<Outline>(&e.tree).unwrap().live);
     // Stop: the scene's tree and inspector again.
     key(&mut e, Key::F6);
     assert!(!app(&e).is_playing());
@@ -283,6 +321,16 @@ fn keep_writes_a_changed_value_into_the_scene_as_one_undo_step() {
     // The row is marked changed, with × and Keep on.
     let p = live_panel(&e);
     assert!(p.revert_of("position").is_some());
+    // The changed value's fields have the `changed` border (v0.4 D7.5).
+    for f in p.fields_of("position") {
+        let field = e.tree.get_as::<TextInput>(f).unwrap();
+        assert_eq!(
+            field.border_color,
+            Some(ember_editor::app::style::palette().changed)
+        );
+    }
+    let origin = e.tree.get_as::<Label>(p.origin).unwrap().text.clone();
+    assert_eq!(origin, "1 change, not in the scene until Keep.");
     assert!(!e.tree.get_as::<Button>(p.keep).unwrap().is_disabled());
     assert_eq!(
         e.tree.get_as::<Button>(p.keep_all).unwrap().text,
@@ -519,6 +567,7 @@ fn another_scene_is_not_kept_into_the_open_one() {
 fn a_big_running_tree_is_cut_and_counted() {
     let (mut e, _dir) = editor();
     key(&mut e, Key::F6);
+    app_mut(&mut e).request(EditorCommand::ToggleRunningTree);
     app_mut(&mut e).request(EditorCommand::ConsoleRun(
         "for i = 1, 400 do spawn(\"Node2D\") end".into(),
     ));

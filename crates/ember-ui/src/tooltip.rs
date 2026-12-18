@@ -120,12 +120,19 @@ impl TooltipState {
     pub fn draw(&self, render: &mut dyn RenderingServer, theme: &Theme) {
         let Some(t) = &self.shown else { return };
         let r = t.rect;
-        render.draw_rect(
-            Rect::new(r.x + 2.0, r.y + 2.0, r.w, r.h),
-            Color::new(0.0, 0.0, 0.0, 0.35),
-        );
-        render.draw_rect(r, theme.button_bg_normal);
-        render.draw_rect_outline(r, 1.0, theme.panel_border);
+        let radius = theme.tooltip_radius;
+        if radius > 0.0 {
+            crate::draw_shadow(render, r, radius, theme.shadow);
+            render.draw_rect_rounded(r, radius, theme.button_bg_normal);
+            render.draw_rect_rounded_outline(r, radius, 1.0, theme.panel_border);
+        } else {
+            render.draw_rect(
+                Rect::new(r.x + 2.0, r.y + 2.0, r.w, r.h),
+                Color::new(0.0, 0.0, 0.0, 0.35),
+            );
+            render.draw_rect(r, theme.button_bg_normal);
+            render.draw_rect_outline(r, 1.0, theme.panel_border);
+        }
         for (i, line) in t.lines.iter().enumerate() {
             let y = r.y + PADDING.y + i as f32 * t.line_height + t.offset_y;
             render.draw_text(line, Vec2::new(r.x + PADDING.x, y), t.size, theme.text);
@@ -212,6 +219,55 @@ fn wrap(text: &str, max: f32, width: impl Fn(&str) -> f32) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ember_servers::{MockRenderer, RecordedCall};
+
+    fn drawn(theme: &Theme) -> Vec<RecordedCall> {
+        let rect = Rect::new(10.0, 10.0, 80.0, 24.0);
+        let state = TooltipState {
+            shown: Some(Tooltip {
+                owner: NodeId::default(),
+                text: "Hi".into(),
+                lines: vec!["Hi".into()],
+                rect,
+                size: 12.0,
+                line_height: 14.0,
+                offset_y: 10.0,
+            }),
+            ..TooltipState::default()
+        };
+        let mut r = MockRenderer::new();
+        r.begin_frame(Rect::new(0.0, 0.0, 200.0, 200.0));
+        state.draw(&mut r, theme);
+        r.take_calls()
+    }
+
+    #[test]
+    fn a_square_theme_draws_the_tooltip_as_before_and_a_rounded_one_softly() {
+        let square = drawn(&Theme::dark());
+        assert!(matches!(square[0], RecordedCall::DrawRect { .. }));
+        assert!(matches!(square[1], RecordedCall::DrawRect { .. }));
+        assert!(matches!(square[2], RecordedCall::DrawRectOutline { .. }));
+        let mut t = Theme::dark();
+        t.tooltip_radius = 8.0;
+        let round = drawn(&t);
+        assert!(matches!(round[0], RecordedCall::DrawRectSoft { .. }));
+        assert!(matches!(
+            round[1],
+            RecordedCall::DrawRectRounded {
+                radius: 8.0,
+                thickness: None,
+                ..
+            }
+        ));
+        assert!(matches!(
+            round[2],
+            RecordedCall::DrawRectRounded {
+                radius: 8.0,
+                thickness: Some(_),
+                ..
+            }
+        ));
+    }
 
     #[test]
     fn text_wraps_at_the_width_and_at_line_breaks() {

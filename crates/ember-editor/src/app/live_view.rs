@@ -1,18 +1,28 @@
 //! The live inspector (D4, ADR-102): while the game plays, the right
-//! dock shows the running node picked in the outline's Game tree, its
-//! values following the game, and changes typed into it go to the
-//! running game. **Keep** writes the selected node's changes into the
-//! open scene, **Keep all** every change, each as one undo step.
+//! dock can show a running node, picked in the game (Pick) or in the
+//! Scene tab's running tree (its "Running" toggle), its values following
+//! the game; changes typed into it go to the running game. **Keep**
+//! writes the selected node's changes into the open scene, **Keep all**
+//! every change, each as one undo step.
+//!
+//! Play is quiet (v0.4 D7.6): nothing shows by itself when a game
+//! starts. The live inspector comes after a pick, and **Back to scene**
+//! gives the dock the scene's inspector again.
 //!
 //! ```text
-//!  ● Game · live values                    (green strip, as the status bar)
+//!  ● Live                    [Back to scene]   (the dock's own colours)
 //!  Player
-//!  Sprite · Player · from the scene
-//!  [Keep] [Keep all (3)]   2 changed, not in the scene until Keep
+//!  Sprite · Player
+//!  [Keep] [Keep all (3)]
+//!  2 changes, not in the scene until Keep.   (one line: why not, when not)
 //!  ─ PROPERTIES
-//!  position •  [ 120 ] [ 64 ]  ×         (changed: accent, × puts it back)
-//!  speed     [ 300 ]                      (the script's export)
+//!  Position   X [ 120 ]  Y [ 64 ]  ↺       (changed: the field's border
+//!  Speed        [ 300          ]            in the `changed` colour, ↺
+//!                                            puts it back)
 //! ```
+//!
+//! The rows are the inspector's ([`super::prop_row`], v0.4 D7.5): a
+//! label drag scrubs, a list opens, a swatch opens the colour picker.
 //!
 //! Values are read again ten times a second and the tree four times a
 //! second, never in a field being typed into. A field once clicked
@@ -23,18 +33,17 @@
 //! [`crate::live`], headless; [`EditorApp`]'s `live_*` methods and
 //! [`EditorApp::keep`] are what a tool driving the editor (D6) calls.
 
-use super::inspector::{
-    KEY_W, Kind, PAD, RowEditor, SWATCH, cycle_text, field_width, kind_of, toggle_text,
-};
-use super::style::{self, BRAND, ROW_H, SEPARATOR, STATUS_PLAY_BG};
+use super::inspector::PAD;
+use super::prop_row::{self, Group, Mark, PropRow, RowAct, RowEditor, RowSpec, RowsUi, angle_of};
+use super::style::{self, ROW_H};
 use super::{
-    Edit, EditorApp, EditorLayout, Inspector, Outline, TAB_H, add, node_mut, pin_panel, place,
-    set_button, set_field, set_label, set_visible, with_panel,
+    CommandRequested, Edit, EditorApp, EditorCommand, EditorLayout, Inspector, Outline, TAB_H, add,
+    node_mut, pin_panel, place, set_button, set_label, set_visible, with_panel,
 };
 use crate::live::{KeepReport, Live, LiveChange, LiveKey, LiveNode, LiveRow};
 use crate::play::OutputLine;
 use crate::value;
-use ember_core::{Color, Variant};
+use ember_core::Variant;
 use ember_macros::Node;
 use ember_scene::{NodeContext, NodeId, NodeTree};
 use ember_ui::prelude::*;
@@ -46,8 +55,19 @@ pub const LIVE_EVERY: f32 = 0.1;
 pub const TREE_EVERY: f32 = 0.25;
 /// Rows the Game tree shows at most; the rest is counted.
 pub const MAX_LIVE_ROWS: usize = 300;
-/// The node card: name, class and origin, the Keep row.
-const CARD_H: f32 = 118.0;
+/// The node card: name, class, the Keep row and its line.
+const CARD_H: f32 = 112.0;
+
+/// What the live inspector says with no node, in two short lines.
+const EMPTY_LINES: (&str, &str) = (
+    "Pick a node in the game or the",
+    "running tree: its values follow.",
+);
+/// … and once the game freed the node shown.
+const GONE_LINES: (&str, &str) = (
+    "The game freed this node.",
+    "Keep all can still keep its changes.",
+);
 
 /// What the Game tree and the live inspector ask of the editor.
 #[derive(Debug, Clone, PartialEq)]
@@ -104,6 +124,14 @@ pub struct LiveView {
     /// Pick mode (ADR-106): a click in the game view picks the node
     /// under it instead of reaching the game.
     picking: bool,
+    /// The Scene tab shows the running tree (its "Running" toggle).
+    tree_on: bool,
+    /// The right dock shows the live inspector (after a pick, until
+    /// "Back to scene").
+    inspect: bool,
+    /// What the panels show now: the running tree, the live inspector,
+    /// and the Running toggle.
+    shown: (bool, bool, bool),
 }
 
 /// What the Keep row says.
@@ -118,45 +146,37 @@ pub struct KeepSummary {
     pub gone: bool,
 }
 
-/// One value's row.
-#[derive(Clone, Debug, PartialEq)]
-pub struct LiveField {
-    pub key: String,
-    pub row: NodeId,
-    pub label: NodeId,
-    /// `None`: shown, not changed (a file a node loads).
-    pub editor: Option<RowEditor>,
-    /// The value's text when it has no editor.
-    pub text: Option<NodeId>,
-    /// × to put a changed value back.
-    pub revert: Option<NodeId>,
-    pub value: Variant,
-    pub changed: bool,
-}
-
 #[derive(Node, Clone, Debug)]
 #[class_name = "EditorLiveInspector"]
 pub struct LiveInspector {
     pub name: String,
     pub panel: NodeId,
+    pub ui_root: NodeId,
     pub title: NodeId,
+    /// Gives the dock the scene's inspector again.
+    pub back: NodeId,
     pub card: NodeId,
-    /// The running node's name, and its class, path and origin.
+    /// The running node's name, and its class and path.
     pub node_name: NodeId,
     pub header: NodeId,
-    pub origin: NodeId,
     pub keep: NodeId,
     pub keep_all: NodeId,
-    pub note: NodeId,
+    /// One line under Keep: why the node's changes cannot be kept, or
+    /// how many wait for Keep.
+    pub origin: NodeId,
     /// Shown with nothing selected, or the node gone.
     pub empty: NodeId,
+    /// Two lines: the dock is narrow and a label does not wrap.
     pub empty_text: NodeId,
+    pub empty_more: NodeId,
     pub scroll: NodeId,
     pub list: NodeId,
     /// The running node the rows show.
     pub node: Option<NodeId>,
-    pub fields: Vec<LiveField>,
+    pub fields: Vec<PropRow>,
     pub captions: Vec<NodeId>,
+    /// The enum list, the colour picker, scrubs and hover.
+    pub ui: RowsUi,
 }
 
 impl LiveInspector {
@@ -165,13 +185,16 @@ impl LiveInspector {
         let panel = add(
             tree,
             ui_root,
-            Panel::new().with_border(1.0, Some(SEPARATOR)).hidden(),
+            Panel::new()
+                .with_border(1.0, Some(style::palette().line))
+                .hidden(),
         );
+        let p = style::palette();
         let strip = add(
             tree,
             panel,
             Panel::new()
-                .with_background(STATUS_PLAY_BG)
+                .with_background(p.chrome)
                 .with_border(0.0, None)
                 .with_anchors(Anchors::TOP_WIDE)
                 .with_min_size(Vec2::new(0.0, TAB_H)),
@@ -180,15 +203,34 @@ impl LiveInspector {
             tree,
             strip,
             HBox::new()
-                .with_padding(Margins::new(PAD, 0.0, PAD, 0.0))
+                .with_spacing(6.0)
+                .with_padding(Margins::new(PAD, 0.0, 4.0, 0.0))
                 .with_anchors(Anchors::FULL_RECT),
+        );
+        add(
+            tree,
+            row,
+            Label::new("●")
+                .with_size(9.0)
+                .with_color(p.playing_frame)
+                .with_min_size(Vec2::new(0.0, TAB_H)),
         );
         let title = add(
             tree,
             row,
-            Label::new("●  Game · live values")
-                .with_color(Color::WHITE)
+            Label::new("Live")
+                .with_font(FontRole::Strong)
+                .with_color(p.playing_text)
                 .with_min_size(Vec2::new(0.0, TAB_H)),
+        );
+        style::spacer(tree, row);
+        let back = add(
+            tree,
+            row,
+            Button::new("Back to scene")
+                .flat()
+                .with_tooltip("Show the scene's inspector again; the game plays on")
+                .with_min_size(Vec2::new(0.0, ROW_H)),
         );
         let card = add(
             tree,
@@ -198,18 +240,20 @@ impl LiveInspector {
                 .with_padding(Margins::new(PAD, PAD, PAD, 0.0))
                 .with_offset(Vec2::new(0.0, TAB_H)),
         );
-        let node_name = add(tree, card, Label::new("").with_size(theme.font_size_large));
+        let node_name = add(
+            tree,
+            card,
+            Label::new("")
+                .with_ellipsis()
+                .with_size(theme.font_size_large),
+        );
         let header = add(
             tree,
             card,
             Label::new("")
-                .with_size(theme.font_size_small + 1.0)
-                .with_color(theme.text_dim),
-        );
-        let origin = add(
-            tree,
-            card,
-            Label::new("").with_size(theme.font_size_small + 1.0),
+                .with_ellipsis()
+                .with_size(theme.font_size_small)
+                .with_color(style::palette().text_muted),
         );
         let keep_row = add(tree, card, HBox::new().with_spacing(4.0));
         let keep = add(
@@ -217,19 +261,23 @@ impl LiveInspector {
             keep_row,
             Button::new("Keep")
                 .with_style(ButtonStyle::Accent)
-                .with_min_size(Vec2::new(0.0, ROW_H + 2.0)),
+                .with_tooltip("Write this node's changes into the scene")
+                .with_min_size(Vec2::new(0.0, ROW_H)),
         );
         let keep_all = add(
             tree,
             keep_row,
-            Button::new("Keep all").with_min_size(Vec2::new(0.0, ROW_H + 2.0)),
+            Button::new("Keep all")
+                .with_tooltip("Write every change into the scene")
+                .with_min_size(Vec2::new(0.0, ROW_H)),
         );
-        let note = add(
+        let origin = add(
             tree,
             card,
             Label::new("")
+                .with_ellipsis()
                 .with_size(theme.font_size_small)
-                .with_color(theme.text_dim),
+                .with_color(style::palette().text_muted),
         );
         let empty = add(
             tree,
@@ -247,8 +295,12 @@ impl LiveInspector {
         let empty_text = add(
             tree,
             empty,
-            Label::new("Pick a node in the Game tree: its values follow the game.")
-                .with_color(theme.text_dim),
+            Label::new(EMPTY_LINES.0).with_color(theme.text_dim),
+        );
+        let empty_more = add(
+            tree,
+            empty,
+            Label::new(EMPTY_LINES.1).with_color(theme.text_dim),
         );
         let scroll = add(
             tree,
@@ -259,27 +311,31 @@ impl LiveInspector {
             tree,
             scroll,
             VBox::new()
-                .with_spacing(4.0)
+                .with_spacing(2.0)
                 .with_padding(Margins::new(PAD, 2.0, PAD, PAD)),
         );
+        let ui = RowsUi::build(tree, ui_root);
         let me = Self {
             name: "LiveInspector".into(),
             panel,
+            ui_root,
             title,
+            back,
             card,
             node_name,
             header,
-            origin,
             keep,
             keep_all,
-            note,
+            origin,
             empty,
             empty_text,
+            empty_more,
             scroll,
             list,
             node: None,
             fields: Vec::new(),
             captions: Vec::new(),
+            ui,
         };
         me.place(tree, layout);
         me
@@ -299,33 +355,29 @@ impl LiveInspector {
         );
     }
 
+    fn field(&self, key: &str) -> Option<&PropRow> {
+        self.fields.iter().find(|f| f.key == key)
+    }
+
     /// The text fields of `key` (one, or one per part).
     pub fn fields_of(&self, key: &str) -> Vec<NodeId> {
-        match self.fields.iter().find(|f| f.key == key).map(|f| &f.editor) {
-            Some(Some(RowEditor::Fields { fields, .. })) => fields.clone(),
-            _ => Vec::new(),
-        }
+        self.field(key).map(PropRow::fields).unwrap_or_default()
     }
 
-    /// The toggle or cycle button of `key`.
+    /// The checkbox or list button of `key`.
     pub fn button_of(&self, key: &str) -> Option<NodeId> {
-        match self.fields.iter().find(|f| f.key == key)?.editor {
-            Some(RowEditor::Toggle(b) | RowEditor::Cycle(b, _)) => Some(b),
-            _ => None,
-        }
+        self.field(key)?.button()
     }
 
-    /// The × of a changed `key`.
+    /// The reset button of a changed `key` (it puts the value back).
     pub fn revert_of(&self, key: &str) -> Option<NodeId> {
-        self.fields.iter().find(|f| f.key == key)?.revert
+        let f = self.field(key)?;
+        f.reset.filter(|_| f.mark == Mark::Changed)
     }
 
     /// Is `id` one of the value fields (typing in it takes the keys)?
     pub fn owns_field(&self, id: NodeId) -> bool {
-        self.fields.iter().any(|f| match &f.editor {
-            Some(RowEditor::Fields { fields, .. }) => fields.contains(&id),
-            _ => false,
-        })
+        id == self.ui.color.hex || self.fields.iter().any(|f| f.fields().contains(&id))
     }
 
     /// Show `node` (`None`: nothing, or `gone`), rebuilding the rows
@@ -342,16 +394,21 @@ impl LiveInspector {
         set_visible(tree, self.card, node.is_some());
         set_visible(tree, self.scroll, node.is_some());
         set_visible(tree, self.empty, node.is_none());
-        set_label(
+        let (first, second) = if summary.gone {
+            GONE_LINES
+        } else {
+            EMPTY_LINES
+        };
+        set_label(tree, self.empty_text, first);
+        set_label(tree, self.empty_more, second);
+        set_button(
             tree,
-            self.empty_text,
-            if summary.gone {
-                "The game freed this node. Its changes can still be kept with Keep all."
-            } else {
-                "Pick a node in the Game tree: its values follow the game."
+            self.keep_all,
+            match summary.all {
+                0 => "Keep all".to_string(),
+                n => format!("Keep all ({n})"),
             },
         );
-        set_button(tree, self.keep_all, format!("Keep all ({})", summary.all));
         if let Some(b) = node_mut::<Button>(tree, self.keep_all) {
             b.set_disabled(summary.all == 0);
         }
@@ -364,44 +421,55 @@ impl LiveInspector {
         };
         set_label(tree, self.node_name, node.name.clone());
         set_label(tree, self.header, format!("{} · {}", node.class, node.path));
-        let (origin, colour) = match node.origin {
-            Ok(_) => (
-                "From the scene: Keep writes a change into it",
-                style::theme().text_dim,
+        // One line: why not, or how many wait.
+        let p = style::palette();
+        let (line, colour) = match (&node.origin, summary.node) {
+            (Err(why), _) => (why.reason().to_string(), p.accent_fg),
+            (Ok(_), 0) => (
+                "Changes go to the game until Keep.".to_string(),
+                p.text_muted,
             ),
-            Err(why) => (why.reason(), BRAND),
+            (Ok(_), 1) => ("1 change, not in the scene until Keep.".to_string(), p.text),
+            (Ok(_), n) => (format!("{n} changes, not in the scene until Keep."), p.text),
         };
-        set_label(tree, self.origin, origin);
+        set_label(tree, self.origin, line.clone());
         if let Some(l) = node_mut::<Label>(tree, self.origin) {
             l.color = Some(colour);
+            // Cut short in a narrow dock: whole in the tooltip.
+            if l.base().tooltip != line {
+                l.base_mut().tooltip = line;
+            }
         }
-        set_label(
-            tree,
-            self.note,
-            match summary.node {
-                0 => "A change goes to the game; Keep writes it into the scene.".to_string(),
-                1 => "1 change, not in the scene until Keep.".to_string(),
-                n => format!("{n} changes, not in the scene until Keep."),
-            },
-        );
         let shape = |key: &str, v: &Variant, hint, editable: bool, changed: bool| {
-            (key.to_string(), editable.then(|| kind_of(v, hint)), changed)
+            (
+                key.to_string(),
+                editable.then(|| prop_row::kind_of(v, hint)),
+                changed,
+            )
         };
         let same = self.node == Some(node.id)
             && self.fields.len() == node.values.len()
             && self.fields.iter().zip(&node.values).all(|(f, v)| {
-                let old = (f.key.clone(), f.editor.as_ref().map(editor_kind), f.changed);
+                let old = (
+                    f.key.clone(),
+                    f.editor.as_ref().map(prop_row::editor_kind),
+                    f.mark == Mark::Changed,
+                );
                 old == shape(v.key.name(), &v.value, v.hint, v.editable, v.changed)
             });
         if same {
             let tree = ctx.tree();
             for (f, v) in self.fields.iter_mut().zip(&node.values) {
                 f.value = v.value.clone();
-                refresh(tree, f, focused);
+                prop_row::refresh(tree, f, focused);
             }
             return;
         }
+        let before = self.node;
         self.clear(ctx);
+        if before != Some(node.id) {
+            self.ui.close(ctx);
+        }
         self.node = Some(node.id);
         let mut section = None;
         for v in &node.values {
@@ -417,10 +485,30 @@ impl LiveInspector {
                 self.captions.push(c);
                 section = Some(here);
             }
-            let field = spawn_field(ctx, self.list, v.key.name(), v);
+            let key = v.key.name();
+            let spec = RowSpec {
+                group: match v.key {
+                    LiveKey::Property(_) => Group::Property,
+                    LiveKey::Export(_) => Group::Export,
+                },
+                hint: v.hint,
+                mark: if v.changed {
+                    Mark::Changed
+                } else {
+                    Mark::Plain
+                },
+                editable: v.editable,
+                angle: angle_of(key, "", &v.value),
+                reset: v.changed,
+                reset_always: v.changed,
+                ..RowSpec::new(key, &v.value)
+            };
+            let field = prop_row::spawn_row(ctx, self.list, &spec);
             self.fields.push(field);
         }
-        if let Some(scroll) = node_mut::<ScrollContainer>(ctx.tree(), self.scroll) {
+        if let Some(scroll) = node_mut::<ScrollContainer>(ctx.tree(), self.scroll)
+            && before != Some(node.id)
+        {
             scroll.set_scroll(0.0);
         }
     }
@@ -435,7 +523,8 @@ impl LiveInspector {
         self.node = None;
     }
 
-    /// What a click on `button` asks for, if it is one of ours.
+    /// What a click on `button` asks for, if it is one of ours (Keep,
+    /// Keep all, a reset, a checkbox; a list item picked).
     pub fn on_click(&self, button: NodeId) -> Option<LiveAsk> {
         if button == self.keep_all {
             return Some(LiveAsk::Keep(None));
@@ -445,23 +534,13 @@ impl LiveInspector {
             return Some(LiveAsk::Keep(Some(node)));
         }
         self.fields.iter().find_map(|f| {
-            if f.revert == Some(button) {
+            if f.reset == Some(button) {
                 return Some(LiveAsk::Revert {
                     node,
                     key: f.key.clone(),
                 });
             }
-            let edit = match &f.editor {
-                Some(RowEditor::Toggle(b)) if *b == button => {
-                    Edit::Set(Variant::Bool(!f.value.as_bool().unwrap_or(false)))
-                }
-                Some(RowEditor::Cycle(b, names)) if *b == button && !names.is_empty() => {
-                    let at = names.iter().position(|n| Some(*n) == f.value.as_str());
-                    let next = names[at.map_or(0, |i| (i + 1) % names.len())];
-                    Edit::Set(Variant::String(next.into()))
-                }
-                _ => return None,
-            };
+            let edit = f.click(button)?;
             Some(LiveAsk::Set {
                 node,
                 key: f.key.clone(),
@@ -473,153 +552,44 @@ impl LiveInspector {
     /// What Enter in `input` asks for, if it is one of our fields.
     pub fn on_submit(&self, input: NodeId, text: &str) -> Option<LiveAsk> {
         let node = self.node?;
-        self.fields.iter().find_map(|f| match &f.editor {
-            Some(RowEditor::Fields { fields, .. }) => {
-                let index = fields.iter().position(|&x| x == input)?;
-                Some(LiveAsk::Set {
-                    node,
-                    key: f.key.clone(),
-                    edit: Edit::Part {
-                        index,
-                        text: text.to_string(),
-                    },
-                })
-            }
-            _ => None,
+        self.fields.iter().find_map(|f| {
+            let edit = f.submit(input, text)?.unwrap_or(Edit::Part {
+                index: f.fields().iter().position(|&x| x == input)?,
+                text: text.to_string(),
+            });
+            Some(LiveAsk::Set {
+                node,
+                key: f.key.clone(),
+                edit,
+            })
         })
     }
-}
 
-fn editor_kind(editor: &RowEditor) -> Kind {
-    match editor {
-        RowEditor::Toggle(_) => Kind::Toggle,
-        RowEditor::Cycle(..) => Kind::Cycle,
-        RowEditor::Fields { fields, .. } => Kind::Fields(fields.len()),
-    }
-}
-
-fn spawn_field(
-    ctx: &mut NodeContext,
-    list: NodeId,
-    key: &str,
-    v: &crate::live::LiveValue,
-) -> LiveField {
-    let theme = style::theme();
-    let row = ctx.spawn_child(list, HBox::new().with_spacing(4.0));
-    let label = ctx.spawn_child(
-        row,
-        Label::new(if v.changed {
-            format!("{key} •")
-        } else {
-            key.to_string()
+    /// A row's ask as a live one.
+    fn ask_of(&self, act: RowAct) -> Option<LiveAsk> {
+        let node = self.node?;
+        Some(match act {
+            RowAct::Edit { key, edit, .. } => LiveAsk::Set { node, key, edit },
+            RowAct::Drag { key, value, .. } => LiveAsk::Set {
+                node,
+                key,
+                edit: Edit::Set(value),
+            },
+            RowAct::Reset { key, .. } => LiveAsk::Revert { node, key },
+            RowAct::Pick { .. } => return None,
         })
-        .with_color(if v.changed { BRAND } else { theme.text_dim })
-        .with_min_size(Vec2::new(KEY_W, ROW_H + 2.0)),
-    );
-    let narrow = if v.changed { 28.0 } else { 0.0 };
-    let width = |n: usize| (field_width(n) - narrow / n as f32).max(24.0);
-    let (editor, text) = if !v.editable {
-        let t = ctx.spawn_child(
-            row,
-            Label::new(value::format(&v.value))
-                .with_color(theme.text_dim)
-                .with_min_size(Vec2::new(field_width(1), ROW_H + 2.0)),
-        );
-        (None, Some(t))
-    } else {
-        let editor = match kind_of(&v.value, v.hint) {
-            Kind::Toggle => RowEditor::Toggle(
-                ctx.spawn_child(
-                    row,
-                    Button::new(toggle_text(&v.value))
-                        .flat()
-                        .with_selected(v.value.as_bool() == Some(true))
-                        .with_min_size(Vec2::new(width(1), ROW_H + 2.0)),
-                ),
-            ),
-            Kind::Cycle => {
-                let names = match v.hint {
-                    ember_scene::PropertyHint::Enum(names) => names,
-                    ember_scene::PropertyHint::None => &[],
-                };
-                let b = Button::new(cycle_text(&v.value))
-                    .with_align(Alignment::Left)
-                    .with_min_size(Vec2::new(width(1), ROW_H + 2.0));
-                RowEditor::Cycle(ctx.spawn_child(row, b), names)
-            }
-            Kind::Fields(n) => {
-                let swatch = v.value.as_color().map(|c| {
-                    ctx.spawn_child(
-                        row,
-                        Panel::new()
-                            .with_background(c)
-                            .with_border(1.0, Some(Color::new(1.0, 1.0, 1.0, 0.5)))
-                            .with_min_size(Vec2::splat(SWATCH)),
-                    )
-                });
-                let fields = value::components(&v.value)
-                    .into_iter()
-                    .map(|text| {
-                        ctx.spawn_child(
-                            row,
-                            TextInput::new()
-                                .with_text(text)
-                                .with_min_size(Vec2::new(width(n), ROW_H + 2.0)),
-                        )
-                    })
-                    .collect();
-                RowEditor::Fields { fields, swatch }
-            }
-        };
-        (Some(editor), None)
-    };
-    let revert = v.changed.then(|| {
-        ctx.spawn_child(
-            row,
-            Button::new("×")
-                .flat()
-                .with_min_size(Vec2::new(22.0, ROW_H + 2.0)),
-        )
-    });
-    LiveField {
-        key: key.to_string(),
-        row,
-        label,
-        editor,
-        text,
-        revert,
-        value: v.value.clone(),
-        changed: v.changed,
+    }
+
+    /// The popups or a scrub has Escape.
+    pub fn takes_escape(tree: &NodeTree, id: NodeId) -> bool {
+        tree.get_as::<LiveInspector>(id)
+            .is_some_and(|l| l.ui.busy())
     }
 }
 
-/// Show `f.value` in its widgets, all but the `focused` field.
-fn refresh(tree: &mut NodeTree, f: &LiveField, focused: Option<NodeId>) {
-    if let Some(t) = f.text {
-        set_label(tree, t, value::format(&f.value));
-    }
-    match &f.editor {
-        None => {}
-        Some(RowEditor::Toggle(b)) => {
-            set_button(tree, *b, toggle_text(&f.value));
-            if let Some(b) = node_mut::<Button>(tree, *b) {
-                b.set_selected(f.value.as_bool() == Some(true));
-            }
-        }
-        Some(RowEditor::Cycle(b, _)) => set_button(tree, *b, cycle_text(&f.value)),
-        Some(RowEditor::Fields { fields, swatch }) => {
-            for (&field, text) in fields.iter().zip(value::components(&f.value)) {
-                if Some(field) != focused {
-                    set_field(tree, field, text);
-                }
-            }
-            if let (Some(s), Some(c)) = (swatch, f.value.as_color())
-                && let Some(panel) = node_mut::<Panel>(tree, *s)
-            {
-                panel.background = Some(c);
-            }
-        }
-    }
+/// Is `editor` a list (it opens the popup rather than asking)?
+fn opens_popup(f: &PropRow, button: NodeId) -> bool {
+    matches!(&f.editor, Some(RowEditor::Cycle(b, _)) if *b == button) || f.swatch() == Some(button)
 }
 
 impl ember_scene::Node for LiveInspector {
@@ -627,24 +597,83 @@ impl ember_scene::Node for LiveInspector {
         let me = ctx.current_id();
         ctx.connect::<ButtonClicked>(me, |ctx, ev| {
             let me = ctx.current_id();
-            let asked =
-                node_mut::<LiveInspector>(ctx.tree(), me).and_then(|l| l.on_click(ev.button));
+            let Some(mut l) = node_mut::<LiveInspector>(ctx.tree(), me).cloned() else {
+                return;
+            };
+            if ev.button == l.back {
+                ctx.emit(CommandRequested {
+                    sender: me,
+                    command: EditorCommand::BackToScene,
+                });
+                return;
+            }
+            let popup = l.ui.list.picked(ev.button).is_some()
+                || l.fields.iter().any(|f| opens_popup(f, ev.button));
+            let asked = if popup {
+                let rows: Vec<&PropRow> = l.fields.iter().collect();
+                let rows: Vec<PropRow> = rows.into_iter().cloned().collect();
+                let refs: Vec<&PropRow> = rows.iter().collect();
+                let ui_root = l.ui_root;
+                let act = l.ui.click(ctx, ui_root, &refs, ev.button).flatten();
+                let asked = act.and_then(|a| l.ask_of(a));
+                if let Some(slot) = node_mut::<LiveInspector>(ctx.tree(), me) {
+                    *slot = l;
+                }
+                asked
+            } else {
+                l.on_click(ev.button)
+            };
             if let Some(a) = asked {
                 ask(ctx, a);
             }
         });
         ctx.connect::<TextSubmitted>(me, |ctx, ev| {
             let me = ctx.current_id();
-            let asked = node_mut::<LiveInspector>(ctx.tree(), me)
-                .and_then(|l| l.on_submit(ev.input, &ev.text));
+            let Some(mut l) = node_mut::<LiveInspector>(ctx.tree(), me).cloned() else {
+                return;
+            };
+            let asked = if ev.input == l.ui.color.hex {
+                let rows: Vec<PropRow> = l.fields.clone();
+                let refs: Vec<&PropRow> = rows.iter().collect();
+                let act = l.ui.submit(ctx.tree(), &refs, ev.input, &ev.text).flatten();
+                let asked = act.and_then(|a| l.ask_of(a));
+                if let Some(slot) = node_mut::<LiveInspector>(ctx.tree(), me) {
+                    *slot = l;
+                }
+                asked
+            } else {
+                l.on_submit(ev.input, &ev.text)
+            };
             if let Some(a) = asked {
                 ask(ctx, a);
             }
         });
     }
+
+    fn process(&mut self, _dt: f32, ctx: &mut NodeContext) {
+        if self.node.is_none() {
+            return;
+        }
+        let area = prop_row::rect_of(ctx.tree(), self.scroll).unwrap_or_default();
+        let rows: Vec<PropRow> = self.fields.clone();
+        let refs: Vec<&PropRow> = rows.iter().collect();
+        for act in self.ui.frame(ctx, &refs, area, None) {
+            if let Some(a) = self.ask_of(act) {
+                ask(ctx, a);
+            }
+        }
+    }
 }
 
 // --- The editor's side ------------------------------------------------
+
+impl LiveView {
+    /// The live inspector shows in the right dock: a game plays with its
+    /// picture in front and a running node was picked (D7.6).
+    pub fn is_on(&self) -> bool {
+        self.on && self.inspect
+    }
+}
 
 impl EditorApp {
     /// Pick mode is on (ADR-106): clicks in the game view pick a node.
@@ -666,17 +695,8 @@ impl EditorApp {
 
     /// `screen` (a window point) is on the game, not on a strip over it.
     pub fn over_game(&self, screen: Vec2) -> bool {
-        let strips = [
-            (self.show_output, super::output_rect(&self.layout)),
-            (
-                self.shell_shown(),
-                super::shell_view::shell_rect(&self.layout),
-            ),
-            (self.console_shown(), super::console_rect(&self.layout)),
-            (self.profiler_shown(), super::profiler_rect(&self.layout)),
-        ];
+        // The bottom dock sits under the game view, not over it (D7.3).
         self.layout.preview().contains(screen)
-            && !strips.iter().any(|(on, r)| *on && r.contains(screen))
     }
 
     /// Pick the running node under `screen` (a window point) and show
@@ -694,7 +714,14 @@ impl EditorApp {
         let found =
             super::preview::pick_live(play.tree(), self.viewport, &self.layout, screen, fonts);
         match found {
-            Some(id) => self.ask_live(LiveAsk::Select(id)),
+            Some(id) => {
+                let name = play.tree().get(id).map(|n| n.name().to_string());
+                if let Some(name) = name {
+                    self.output
+                        .push(OutputLine::Info(format!("Picked {name} in the game")));
+                }
+                self.ask_live(LiveAsk::Select(id));
+            }
             None => self.status = "Nothing to pick there".into(),
         }
         found
@@ -731,9 +758,38 @@ impl EditorApp {
         self.playing_scene.is_none()
     }
 
-    /// The live panels show: the game plays (D4).
+    /// The running game is read for the live panels: its picture is in
+    /// front (D4; D7.6: on the Scene tab it is held aside, not read).
     pub fn shows_live(&self) -> bool {
         self.live.on
+    }
+
+    /// The right dock shows the live inspector (after a pick, D7.6).
+    pub fn shows_live_inspector(&self) -> bool {
+        self.live.on && self.live.inspect
+    }
+
+    /// The Scene tab shows the running tree (its "Running" toggle).
+    pub fn live_tree_on(&self) -> bool {
+        self.live.tree_on
+    }
+
+    /// Show the running tree in the Scene tab, or the scene's again.
+    pub fn live_tree(&mut self, on: bool) {
+        self.live.tree_on = on && self.play.is_some();
+        self.live.dirty = true;
+        self.status = if self.live.tree_on {
+            "The running tree: click a node to see its values as it runs".into()
+        } else {
+            "The scene's nodes again".into()
+        };
+    }
+
+    /// "Back to scene": the scene's inspector again, the game plays on.
+    pub fn back_to_scene(&mut self) {
+        self.live.inspect = false;
+        self.inspector_stale = true;
+        self.status = "The scene's inspector again: Pick shows a running node".into();
     }
 
     /// The running tree, depth first (empty when not playing).
@@ -857,6 +913,7 @@ impl EditorApp {
         match ask {
             LiveAsk::Select(id) => {
                 self.select_live(Some(id));
+                self.live.inspect = true;
                 let name = self
                     .play
                     .as_ref()
@@ -913,10 +970,12 @@ impl EditorApp {
     pub(super) fn sync_live(&mut self, ctx: &mut NodeContext) {
         let Some(p) = self.panels else { return };
         let Some(panel) = self.live.panel else { return };
-        let serial = self.play.as_ref().map(|p| p.serial());
-        let want = serial.is_some();
+        // The game held aside on the Scene tab still runs: its changes
+        // wait for the Game tab (D7.6).
+        let serial = self.play_session_any().map(|p| p.serial());
+        let running = serial.is_some();
         // Stop, or a new Play: what was not kept is gone.
-        if (!want && self.live.on) || serial.is_some_and(|s| s != self.live.session) {
+        if (!running && self.live.session != 0) || serial.is_some_and(|s| s != self.live.session) {
             let unkept = self.live.state.changes.len();
             if unkept > 0 {
                 let what = if unkept == 1 {
@@ -928,7 +987,7 @@ impl EditorApp {
                     "{what} not kept (Keep writes one into the scene)"
                 )));
             }
-            if !want && let Some(d) = self.live.selected_doc.filter(|&d| self.doc.is_live(d)) {
+            if !running && let Some(d) = self.live.selected_doc.filter(|&d| self.doc.is_live(d)) {
                 self.select(Some(d));
             }
             let session = serial.unwrap_or(0);
@@ -936,27 +995,13 @@ impl EditorApp {
             self.live.session = session;
             self.live.selected_doc = None;
             self.live.picking = false;
+            self.live.tree_on = false;
+            self.live.inspect = false;
             self.live.shape.clear();
             self.live.dirty = true;
-        }
-        if want != self.live.on {
-            self.live.on = want;
-            let (doc, selected) = (&self.doc, self.selected);
-            with_panel::<Outline>(ctx, p.outline, |o, ctx| {
-                o.set_live(ctx.tree(), want);
-                if !want {
-                    o.rebuild(ctx, doc, selected);
-                }
-            });
-            let tree = ctx.tree();
-            if let Some(i) = node_mut::<Inspector>(tree, p.inspector).map(|i| i.panel) {
-                set_visible(tree, i, !want);
-            }
-            if let Some(l) = node_mut::<LiveInspector>(tree, panel).map(|l| l.panel) {
-                set_visible(tree, l, want);
-            }
-            // Playing the open scene: show the selection as it runs.
-            if want && self.live.state.selected.is_none() {
+            // Playing the open scene: the selection as it runs, ready
+            // for the live inspector once it is asked for.
+            if running && self.play.is_some() {
                 let path = self.selected.map(|id| self.node_path(id));
                 let found = path.and_then(|path| self.live_find(&path));
                 let maps = found
@@ -965,9 +1010,46 @@ impl EditorApp {
                 if maps {
                     self.live.state.selected = found;
                 }
+                if let Some(id) = self.dev_pick.take().and_then(|p| self.live_find(&p)) {
+                    self.ask_live(LiveAsk::Select(id));
+                }
             }
         }
-        if !want {
+        let front = self.play.is_some();
+        self.live.on = front;
+        let want = (
+            front && self.live.tree_on,
+            front && self.live.inspect,
+            front,
+        );
+        if want != self.live.shown {
+            let was_tree = self.live.shown.0;
+            self.live.shown = want;
+            let (tree_live, inspect_live, toggle) = want;
+            if tree_live {
+                self.live.dirty = true;
+                self.live.shape.clear();
+            }
+            let (doc, selected) = (&self.doc, self.selected);
+            with_panel::<Outline>(ctx, p.outline, |o, ctx| {
+                o.set_live(ctx.tree(), tree_live);
+                o.set_running_toggle(ctx.tree(), toggle, tree_live);
+                if !tree_live && was_tree {
+                    o.rebuild(ctx, doc, selected);
+                }
+            });
+            let tree = ctx.tree();
+            if let Some(i) = node_mut::<Inspector>(tree, p.inspector).map(|i| i.panel) {
+                set_visible(tree, i, !inspect_live);
+            }
+            if let Some(l) = node_mut::<LiveInspector>(tree, panel).map(|l| l.panel) {
+                set_visible(tree, l, inspect_live);
+            }
+            if !inspect_live {
+                self.inspector_stale = true;
+            }
+        }
+        if !front {
             return;
         }
         let layout = self.layout;
@@ -975,11 +1057,11 @@ impl EditorApp {
             l.place(ctx.tree(), &layout);
         }
         let dirty = std::mem::take(&mut self.live.dirty);
-        if dirty || self.live.tree_in <= 0.0 {
+        if self.live.shown.0 && (dirty || self.live.tree_in <= 0.0) {
             self.live.tree_in = TREE_EVERY;
             self.refresh_live_tree(ctx);
         }
-        if dirty || self.live.values_in <= 0.0 {
+        if self.live.shown.1 && (dirty || self.live.values_in <= 0.0) {
             self.live.values_in = LIVE_EVERY;
             self.refresh_live_node(ctx);
         }

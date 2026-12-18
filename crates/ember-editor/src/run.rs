@@ -181,9 +181,12 @@ pub fn run(mut config: EditorConfig) {
         print_outline(&doc);
         return;
     }
+    load_theme();
+    // The docks' arrangement comes from the editor's settings (D7.3).
     let app = EditorApp::new(doc)
         .with_viewport(config.viewport)
-        .with_action_map(config.action_map);
+        .with_action_map(config.action_map)
+        .with_storage(crate::recent::editor_storage());
     let editor = SceneLoop::new(
         build_app_tree(app),
         MacroquadRenderer::new(),
@@ -198,7 +201,10 @@ pub fn run(mut config: EditorConfig) {
         WINDOW_W as i32,
         WINDOW_H as i32,
     )
-    .confirm_close(true);
+    .confirm_close(true)
+    // Sharp text and icons on a Retina screen (v0.4 D7.6); games keep
+    // their own setting.
+    .high_dpi(true);
     run_window_with(window, editor);
 }
 
@@ -258,6 +264,16 @@ impl Launch {
 /// The `ember-editor` command: the start screen, a project, or a scene
 /// (see [`Launch`]), with `classes` (the built-in library added).
 /// Exits the process on a bad argument.
+/// Draw with the theme Editor Settings picked (D7.7), before the first
+/// window is built; its problems are printed (the Output tab names them
+/// again once the editor runs).
+fn load_theme() {
+    let dir = crate::recent::editor_storage().dir().to_path_buf();
+    for problem in crate::app::themes::load_at_start(&dir) {
+        eprintln!("ember-editor: {problem}");
+    }
+}
+
 pub fn launch(classes: ClassDB) {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut classes = run_command(&args, classes);
@@ -265,6 +281,7 @@ pub fn launch(classes: ClassDB) {
         eprintln!("ember-editor: {e}");
         std::process::exit(2);
     });
+    load_theme();
     // A scene inside a game folder opens with its game: its nested
     // scenes and textures are named from the game folder.
     let (dir, on) = match launch {
@@ -293,7 +310,14 @@ pub fn launch(classes: ClassDB) {
         Launch::Start => {
             ember_scene::register_builtin(&mut classes);
             ember_ui::register_classes(&mut classes);
-            let screen = StartScreen::new(classes, crate::recent::editor_storage());
+            let mut screen = StartScreen::new(classes, crate::recent::editor_storage());
+            // Dev aid, with `EMBER_SCREENSHOT`: the New Game form or the
+            // folder browser open (D7.7).
+            match std::env::var("EMBER_EDITOR_DIALOG").as_deref() {
+                Ok("new-game") => screen = screen.with_mode(start::StartMode::NewGame),
+                Ok("open-game") => screen = screen.with_mode(start::StartMode::OpenGame),
+                _ => {}
+            }
             open_window("Ember Editor", start::build_start_tree(screen));
             return;
         }
@@ -311,6 +335,23 @@ pub fn launch(classes: ClassDB) {
             if std::env::var_os("EMBER_EDITOR_PLAY").is_some() {
                 app.request(crate::app::EditorCommand::PlayCurrent);
             }
+            // Dev aid, with `EMBER_SCREENSHOT`: the node at this path
+            // (`Player/Sprite`) is selected, for a picture of the
+            // inspector.
+            // Dev aid, with `EMBER_SCREENSHOT`: a dialog open at start
+            // (D7.7), for pictures of it.
+            if let Ok(which) = std::env::var("EMBER_EDITOR_DIALOG") {
+                crate::app::preview_dialog(&mut app, &which);
+            }
+            if let Some(path) = std::env::var_os("EMBER_EDITOR_SELECT")
+                && let Some(id) = app.doc.find(&path.to_string_lossy())
+            {
+                app.select(Some(id));
+            }
+            // Dev aid, with `EMBER_EDITOR_PLAY`: the running node at this
+            // path is picked, for a picture of the live inspector.
+            app.dev_pick = std::env::var("EMBER_EDITOR_PICK").ok();
+            app.dev_play_menu = std::env::var_os("EMBER_EDITOR_PLAY_MENU").is_some();
             open_window(&title, build_app_tree(app));
         }
         Err(e) => {
@@ -342,7 +383,9 @@ fn open_window(title: &str, tree: ember_scene::NodeTree) {
         Rect::new(0.0, 0.0, WINDOW_W, WINDOW_H),
     )
     .with_viewport_following_window();
-    let window = WindowConfig::new(title, WINDOW_W as i32, WINDOW_H as i32).confirm_close(true);
+    let window = WindowConfig::new(title, WINDOW_W as i32, WINDOW_H as i32)
+        .confirm_close(true)
+        .high_dpi(true);
     run_window_with(window, editor);
 }
 

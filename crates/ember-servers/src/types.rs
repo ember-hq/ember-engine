@@ -131,6 +131,34 @@ pub enum AudioFeature {
     PositionalAudio,
 }
 
+/// One corner of a [`draw_triangles`](crate::RenderingServer::draw_triangles)
+/// triangle: where it is and its colour. The colour blends across the
+/// triangle from corner to corner (a gradient, a glow that fades out).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ColorVertex {
+    pub pos: glam::Vec2,
+    pub color: ember_core::Color,
+}
+
+impl ColorVertex {
+    pub fn new(pos: glam::Vec2, color: ember_core::Color) -> Self {
+        Self { pos, color }
+    }
+}
+
+/// The plain average of `colors` (alpha too): what a backend without
+/// blended corners fills a triangle with.
+pub fn average_color(colors: &[ember_core::Color]) -> ember_core::Color {
+    if colors.is_empty() {
+        return ember_core::Color::new(0.0, 0.0, 0.0, 0.0);
+    }
+    let n = colors.len() as f32;
+    let sum = colors.iter().fold([0.0f32; 4], |s, c| {
+        [s[0] + c.r, s[1] + c.g, s[2] + c.b, s[3] + c.a]
+    });
+    ember_core::Color::new(sum[0] / n, sum[1] / n, sum[2] / n, sum[3] / n)
+}
+
 /// One filled circle of a [`draw_circles`](crate::RenderingServer::draw_circles)
 /// batch: particles, sparks, dots.
 #[derive(Clone, Copy, Debug, PartialEq)]

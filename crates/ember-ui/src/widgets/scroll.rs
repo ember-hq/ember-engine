@@ -151,7 +151,9 @@ impl Control for ScrollContainer {
     fn draw_overlay(&self, ui: &mut UiDrawContext) {
         if let Some(thumb) = self.thumb() {
             let color = ui.theme().scrollbar;
-            ui.draw_background(thumb, color);
+            // Kept to half its width: a rounded theme gives a pill.
+            let radius = ui.theme().corner_radius;
+            ui.draw_background_rounded(thumb, radius, color);
         }
     }
 }

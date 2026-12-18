@@ -12,6 +12,7 @@ use ember_editor::play::OutputLine;
 use ember_input::{Input, InputSink, Key};
 use ember_scene::SceneLoop;
 use ember_servers::{MockAudio, MockRenderer};
+use ember_ui::prelude::Button;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -110,8 +111,20 @@ fn app_mut(e: &mut Editor) -> &mut EditorApp {
     e.tree.get_as_mut::<EditorApp>(root).unwrap()
 }
 
+/// The game's lines in the Output panel (the editor's own dim lines,
+/// Playing and Stopped, left out).
 fn texts(e: &Editor) -> Vec<String> {
-    app(e).output.iter().map(|l| l.text().to_string()).collect()
+    app(e)
+        .output
+        .iter()
+        .filter(|l| !is_editors(l))
+        .map(|l| l.text().to_string())
+        .collect()
+}
+
+/// A line the editor wrote itself (D7.3): Playing…, Stopped, Saved…
+fn is_editors(l: &OutputLine) -> bool {
+    matches!(l, OutputLine::Info(m) if m.starts_with("Playing") || m.starts_with("Saved") || m.starts_with("Stopped") || m.starts_with("Picked"))
 }
 
 #[test]
@@ -121,17 +134,35 @@ fn f6_plays_the_open_scene_with_its_script_and_output() {
     assert!(app(&e).play_session().is_some(), "{}", app(&e).status);
     assert!(app(&e).play_session().unwrap().runs_scripts());
     let out = app(&e).output.clone();
-    assert_eq!(out[0], OutputLine::Print("level ready".into()));
+    // The editor's own line first (D7.3), then the script's.
+    assert!(
+        matches!(&out[0], OutputLine::Info(m) if m.starts_with("Playing")),
+        "{out:?}"
+    );
+    assert_eq!(out[1], OutputLine::Print("level ready".into()));
     assert!(
         out.iter()
             .any(|l| matches!(l, OutputLine::Error(m) if m.contains("boom"))),
         "{out:?}"
     );
-    // An error opens the panel, which lists the lines.
-    assert!(app(&e).show_output);
+    // An error does not open the panel (a quieter Play, D7.3): it is
+    // counted on the Output tab until seen.
+    assert!(!app(&e).output_shown());
+    assert_eq!(app(&e).unseen_errors(), 1);
+    let o = panel::<OutputPanel>(&e.tree).unwrap().clone();
+    assert!(!o.is_open(&e.tree));
+    let badge = e.tree.get_as::<Button>(o.tabs.output).unwrap();
+    assert_eq!(badge.hint, "1");
+    assert!(badge.hint_badge.is_some());
+    // Shown, it lists the lines and the count goes.
+    app_mut(&mut e).request(EditorCommand::ToggleOutput);
+    settle(&mut e);
     let o = panel::<OutputPanel>(&e.tree).unwrap().clone();
     assert!(o.is_open(&e.tree));
     assert_eq!(o.labels.len(), app(&e).output.len());
+    assert_eq!(app(&e).unseen_errors(), 0);
+    let badge = e.tree.get_as::<Button>(o.tabs.output).unwrap();
+    assert!(badge.hint.is_empty() && badge.hint_badge.is_none());
     // The script stopped after its error: one error, not one a frame.
     let errors = |e: &Editor| {
         app(e)
@@ -238,7 +269,8 @@ fn a_broken_save_keeps_the_game_running_on_the_old_code() {
         .collect();
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(errors[0].starts_with("scripts/level.luau:"), "{errors:?}");
-    assert!(app(&e).show_output, "the error opens the panel");
+    assert!(!app(&e).output_shown(), "the error does not open the panel");
+    assert_eq!(app(&e).unseen_errors(), 1, "it is counted on the tab");
 }
 
 #[test]
@@ -279,8 +311,10 @@ fn the_script_tab_while_playing_saves_into_the_game() {
     key(&mut e, Key::Escape);
     assert!(app(&e).play_session().is_some(), "{}", app(&e).status);
     assert!(texts(&e).contains(&"fixed".to_string()), "{:?}", texts(&e));
-    // Escape again stops, as before.
+    // Escape again does not stop (v0.4 D7.6); F5 does.
     key(&mut e, Key::Escape);
+    assert!(app(&e).play_session().is_some());
+    key(&mut e, Key::F5);
     assert!(app(&e).play_session().is_none());
 }
 
@@ -352,7 +386,12 @@ fn a_hidden_export_is_a_warning_in_the_output() {
     )
     .unwrap();
     key(&mut e, Key::F6);
-    let out = &app(&e).output;
+    let out: Vec<_> = app(&e)
+        .output
+        .iter()
+        .filter(|l| !is_editors(l))
+        .cloned()
+        .collect();
     assert!(
         matches!(&out[..], [OutputLine::Warning(m)] if m.contains("`visible`") && m.contains("Node2D")),
         "{out:?}"

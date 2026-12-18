@@ -119,6 +119,64 @@ pub trait RenderingServer {
         }
     }
 
+    // --- Rounded rects (v0.4 D7.1) ---
+
+    /// `rect` filled with corners rounded to `radius` (kept to half the
+    /// shorter side). A radius of 0 or less is exactly
+    /// [`draw_rect`](Self::draw_rect). Goes through the camera and the
+    /// node transform like `draw_rect`; a translucent colour is laid
+    /// down once everywhere. The default cuts it into
+    /// [`draw_triangle`](Self::draw_triangle)s with hard edges; a backend
+    /// smooths the corners ([`crate::rounded`]).
+    fn draw_rect_rounded(&mut self, rect: Rect, radius: f32, color: Color) {
+        if crate::rounded::clamp_radius(rect, radius) <= 0.0 {
+            self.draw_rect(rect, color);
+            return;
+        }
+        rounded_by_triangles(self, rect, radius, None, color);
+    }
+
+    /// The edge of [`draw_rect_rounded`](Self::draw_rect_rounded)'s
+    /// shape, inside `rect`, drawn as thick as this backend draws a
+    /// [`draw_rect_outline`](Self::draw_rect_outline) of `thickness`. A
+    /// radius of 0 or less is exactly `draw_rect_outline`.
+    fn draw_rect_rounded_outline(&mut self, rect: Rect, radius: f32, thickness: f32, color: Color) {
+        if crate::rounded::clamp_radius(rect, radius) <= 0.0 {
+            self.draw_rect_outline(rect, thickness, color);
+            return;
+        }
+        rounded_by_triangles(self, rect, radius, Some(thickness), color);
+    }
+
+    /// [`draw_rect_rounded`](Self::draw_rect_rounded) with an edge that
+    /// fades out over `softness` (half inside `rect`, half outside): a
+    /// soft shadow or glow in one draw, with no blur pass. A softness of
+    /// 0 or less is `draw_rect_rounded`. The default lays a few
+    /// translucent rounded rects over each other, growing outward.
+    fn draw_rect_soft(&mut self, rect: Rect, radius: f32, softness: f32, color: Color) {
+        if softness.is_nan() || softness <= 0.0 {
+            self.draw_rect_rounded(rect, radius, color);
+            return;
+        }
+        // Layers from the outermost in; together they reach `color`'s
+        // alpha in the middle.
+        const LAYERS: usize = 4;
+        let alpha = 1.0 - (1.0 - color.a).powf(1.0 / LAYERS as f32);
+        let layer = Color::new(color.r, color.g, color.b, alpha);
+        for i in 0..LAYERS {
+            let by = softness * (0.5 - (i as f32 + 0.5) / LAYERS as f32);
+            let r = Rect::new(
+                rect.x - by,
+                rect.y - by,
+                rect.w + 2.0 * by,
+                rect.h + 2.0 * by,
+            );
+            if r.w > 0.0 && r.h > 0.0 {
+                self.draw_rect_rounded(r, (radius + by).max(0.0), layer);
+            }
+        }
+    }
+
     // --- Shapes (ADR-042). Angles in radians, clockwise on screen. ---
 
     /// A filled regular polygon with `sides` corners on a circle of
@@ -166,6 +224,20 @@ pub trait RenderingServer {
     );
     fn draw_line(&mut self, a: Vec2, b: Vec2, thickness: f32, color: Color);
     fn draw_triangle(&mut self, a: Vec2, b: Vec2, c: Vec2, color: Color);
+
+    /// Filled triangles, every three of `vertices` one, each corner with
+    /// its own colour blended across the triangle (v0.4 D7.6): a
+    /// gradient, a glow that fades to clear, a shape cut into a fan.
+    /// Through the camera and the node transform like `draw_triangle`; a
+    /// trailing vertex or two that make no triangle are left out. The
+    /// default fills each triangle with its corners' average colour; a
+    /// backend blends them.
+    fn draw_triangles(&mut self, vertices: &[crate::ColorVertex]) {
+        for [a, b, c] in vertices.as_chunks::<3>().0 {
+            let color = crate::average_color(&[a.color, b.color, c.color]);
+            self.draw_triangle(a.pos, b.pos, c.pos, color);
+        }
+    }
 
     // --- Sprites ---
 
@@ -334,6 +406,14 @@ pub trait RenderingServer {
         0
     }
 
+    /// Screen pixels per window unit: 2 on a Retina (high-DPI) window,
+    /// 1 on others and in an off-screen picture. Art drawn finer than
+    /// the window's units picks its size with it (the editor's 1× or 2×
+    /// icon sheet, v0.4 D7.2). `1.0` for a server that does not know.
+    fn pixel_density(&self) -> f32 {
+        1.0
+    }
+
     /// What was drawn so far this frame inside `area` (window units),
     /// top row first, every pixel opaque, at the screen's own pixels (a
     /// Retina window gives twice the size). The editor's bridge reads
@@ -341,5 +421,23 @@ pub trait RenderingServer {
     /// read back.
     fn read_back(&mut self, _area: Rect) -> Option<Image> {
         None
+    }
+}
+
+/// The default rounded rect: hard-edged triangles, with as many pieces
+/// per corner as the camera's zoom asks for.
+fn rounded_by_triangles<R: RenderingServer + ?Sized>(
+    r: &mut R,
+    rect: Rect,
+    radius: f32,
+    stroke: Option<f32>,
+    color: Color,
+) {
+    use crate::rounded::{RoundedMesh, corner_segments};
+    let zoom = r.camera().zoom.abs();
+    let segments = corner_segments(radius * zoom);
+    let mesh = RoundedMesh::new(rect, radius, stroke, 0.0, segments);
+    for ([a, b, c], _) in mesh.triangles() {
+        r.draw_triangle(a, b, c, color);
     }
 }

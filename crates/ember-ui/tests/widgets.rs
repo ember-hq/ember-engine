@@ -181,7 +181,11 @@ fn ui_root_registers_every_builtin() {
     assert!(reg.is_registered::<ScrollContainer>());
     assert!(reg.is_registered::<ProgressBar>());
     assert!(reg.is_registered::<TextEdit>());
-    assert_eq!(reg.len(), 11);
+    assert!(reg.is_registered::<Splitter>());
+    assert!(reg.is_registered::<Switch>());
+    assert!(reg.is_registered::<Segmented>());
+    assert!(reg.is_registered::<Keycap>());
+    assert_eq!(reg.len(), 16);
 }
 
 #[test]
@@ -290,4 +294,41 @@ fn a_progress_bar_draws_from_the_theme_unless_told() {
             .iter()
             .any(|c| matches!(c, RecordedCall::DrawText { text, .. } if text == "0%"))
     );
+}
+
+#[test]
+fn a_font_role_draws_in_the_themes_font_and_body_keeps_the_default() {
+    let font = ember_servers::FontId::new(7);
+    let mut theme = Theme::dark();
+    theme.font_strong = Some(font);
+    let rect = Rect::new(0.0, 0.0, 100.0, 40.0);
+    let strong = placed(
+        Label::new("Play").with_font(FontRole::Strong),
+        rect,
+        theme.clone(),
+    );
+    assert!(matches!(
+        draw(&strong).as_slice(),
+        [RecordedCall::DrawTextWithFont { font: f, text, .. }] if *f == font && text == "Play"
+    ));
+    // Mono has no font in this theme: the default one, as Body.
+    for role in [FontRole::Body, FontRole::Mono] {
+        let plain = placed(Label::new("Play").with_font(role), rect, theme.clone());
+        assert!(
+            matches!(draw(&plain).as_slice(), [RecordedCall::DrawText { .. }]),
+            "{role:?}"
+        );
+    }
+    let button = placed(
+        Button::new("Stop").with_font(FontRole::Strong),
+        rect,
+        theme.clone(),
+    );
+    assert!(
+        draw(&button).iter().any(
+            |c| matches!(c, RecordedCall::DrawTextWithFont { font: f, text, .. } if *f == font && text == "Stop")
+        )
+    );
+    assert_eq!(theme.font(FontRole::Body), None);
+    assert_eq!(Theme::dark().font(FontRole::Strong), None);
 }

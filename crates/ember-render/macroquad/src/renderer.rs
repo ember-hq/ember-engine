@@ -21,9 +21,9 @@ use std::collections::HashMap;
 use ember_core::math::Rect;
 use ember_core::{Color, Image};
 use ember_servers::{
-    BlendMode, Camera2d, Circle, ClipStack, FontId, Light, Material, Outlines, Picture,
-    RenderFeature, RenderingServer, ServerError, ShaderCode, ShaderId, ShaderTarget, SpriteFx,
-    TextMetrics, TextureFilter, TextureId, TransformStack, shader,
+    BlendMode, Camera2d, Circle, ClipStack, ColorVertex, FontId, Light, Material, Outlines,
+    Picture, RenderFeature, RenderingServer, RoundedMesh, ServerError, ShaderCode, ShaderId,
+    ShaderTarget, SpriteFx, TextMetrics, TextureFilter, TextureId, TransformStack, rounded, shader,
 };
 use glam::{Affine2, Vec2};
 use macroquad::prelude::*;
@@ -60,6 +60,8 @@ pub struct MacroquadRenderer {
     /// Reused by `draw_circles` (U5).
     circle_buffers: (Vec<batch::Point>, Vec<u16>),
     circle_vertices: Vec<Vertex>,
+    /// Reused by the rounded rects (D7.1).
+    rounded_mesh: RoundedMesh,
     blend: BlendMode,
     looks: Looks,
     /// The canvas at one pixel per unit, and grown to a whole number.
@@ -139,6 +141,7 @@ impl MacroquadRenderer {
             clip: ClipStack::new(),
             circle_buffers: Default::default(),
             circle_vertices: Vec::new(),
+            rounded_mesh: RoundedMesh::default(),
             blend: BlendMode::Alpha,
             looks: Looks::default(),
             canvas: Target::default(),
@@ -311,6 +314,76 @@ impl MacroquadRenderer {
         }
     }
 
+    /// Screen pixels (physical ones) one unit covers now: through the
+    /// draw camera, or the model matrix while one is pushed.
+    fn pixels_per_unit(&self) -> f32 {
+        let units = if self.model_pushed {
+            let m = (self.camera.to_affine() * self.transforms.current()).matrix2;
+            m.x_axis.length().max(m.y_axis.length())
+        } else {
+            self.draw_cam.length(1.0)
+        };
+        units * self.surface().scale
+    }
+
+    /// A rounded rect (filled, or a band `stroke` thick inside its edge)
+    /// as one mesh. Its edge fades over one physical pixel, so corners
+    /// are smooth without multisampling and an edge on a pixel boundary
+    /// is as sharp as `draw_rectangle`'s; `fade` (units, each side of the
+    /// edge) widens that for a soft rect. A sharp picture's pixels get
+    /// no fade.
+    fn draw_rounded(
+        &mut self,
+        rect: Rect,
+        radius: f32,
+        stroke: Option<f32>,
+        fade: Option<f32>,
+        color: Color,
+    ) {
+        self.draws += 1;
+        let pixels = self.pixels_per_unit();
+        if !(pixels.is_finite() && pixels > 0.0) {
+            return;
+        }
+        let edge = if self.surface().sharp {
+            0.0
+        } else {
+            0.5 / pixels
+        };
+        let feather = fade.map_or(edge, |f| f.max(edge));
+        let segments = rounded::corner_segments(rounded::clamp_radius(rect, radius) * pixels);
+        let mut mesh = std::mem::take(&mut self.rounded_mesh);
+        mesh.build(rect, radius, stroke, feather, segments);
+        let mq = color_to_mq(color);
+        let cam = self.draw_cam;
+        let mut verts = std::mem::take(&mut self.circle_vertices);
+        verts.clear();
+        verts.extend(mesh.points.iter().zip(&mesh.alphas).map(|(p, a)| {
+            let p = cam.world_to_screen(*p);
+            Vertex {
+                position: vec3(p.x, p.y, 0.0),
+                uv: vec2(0.0, 0.0),
+                color: [
+                    (mq.r * 255.0) as u8,
+                    (mq.g * 255.0) as u8,
+                    (mq.b * 255.0) as u8,
+                    (mq.a * a * 255.0) as u8,
+                ],
+                normal: vec4(0.0, 0.0, 0.0, 0.0),
+            }
+        }));
+        if !mesh.indices.is_empty() {
+            // SAFETY: as in `apply_scissor`: main thread, between draw
+            // calls, the reference is not held past this call.
+            let gl = unsafe { get_internal_gl() };
+            gl.quad_gl.texture(None);
+            gl.quad_gl.draw_mode(DrawMode::Triangles);
+            gl.quad_gl.geometry(&verts, &mesh.indices);
+        }
+        self.circle_vertices = verts;
+        self.rounded_mesh = mesh;
+    }
+
     /// Push `m` as macroquad's model matrix, or pop the one pushed.
     fn model_matrix(m: Option<Affine2>) {
         // SAFETY: as in `apply_scissor`: main thread, between draw calls,
@@ -367,8 +440,18 @@ fn affine_to_mat4(m: Affine2) -> Mat4 {
     )
 }
 
+/// Vertices of one `draw_triangles` batch: whole triangles, far under
+/// macroquad's per-draw vertex cap.
+const TRIANGLE_BATCH: usize = 3 * 1000;
+
 /// A logical clip rect as the GL scissor box `(x, y, w, h)` in physical
 /// pixels, grown outward to whole pixels.
+/// A DPI scale as `pixel_density` reports it: a missing (zero, NaN)
+/// one reads as 1.
+fn density(dpi: f32) -> f32 {
+    if dpi > 0.0 { dpi } else { 1.0 }
+}
+
 fn scissor_box(r: Rect, dpi: f32) -> (i32, i32, i32, i32) {
     let x0 = (r.x * dpi).floor();
     let y0 = (r.y * dpi).floor();
@@ -495,6 +578,33 @@ impl RenderingServer for MacroquadRenderer {
         let r = self.draw_cam.rect_to_screen(rect);
         let t = self.draw_cam.length(thickness);
         draw_rectangle_lines(r.x, r.y, r.w, r.h, t, color_to_mq(color));
+    }
+
+    fn draw_rect_rounded(&mut self, rect: Rect, radius: f32, color: Color) {
+        if rounded::clamp_radius(rect, radius) <= 0.0 {
+            self.draw_rect(rect, color);
+            return;
+        }
+        self.draw_rounded(rect, radius, None, None, color);
+    }
+
+    fn draw_rect_rounded_outline(&mut self, rect: Rect, radius: f32, thickness: f32, color: Color) {
+        if rounded::clamp_radius(rect, radius) <= 0.0 {
+            self.draw_rect_outline(rect, thickness, color);
+            return;
+        }
+        // macroquad's `draw_rectangle_lines` lays half the thickness
+        // inside the rect: the same here, so a rounded border is as heavy
+        // as a square one beside it.
+        self.draw_rounded(rect, radius, Some(thickness / 2.0), None, color);
+    }
+
+    fn draw_rect_soft(&mut self, rect: Rect, radius: f32, softness: f32, color: Color) {
+        if softness.is_nan() || softness <= 0.0 {
+            self.draw_rect_rounded(rect, radius, color);
+            return;
+        }
+        self.draw_rounded(rect, radius, None, Some(softness / 2.0), color);
     }
 
     fn draw_rect_rotated(&mut self, rect: Rect, rotation_radians: f32, color: Color) {
@@ -686,6 +796,43 @@ impl RenderingServer for MacroquadRenderer {
             cam.world_to_screen(c),
             color_to_mq(color),
         );
+    }
+
+    fn draw_triangles(&mut self, vertices: &[ColorVertex]) {
+        self.draws += 1;
+        let whole = vertices.len() / 3 * 3;
+        if whole == 0 {
+            return;
+        }
+        let cam = self.draw_cam;
+        let mut verts = std::mem::take(&mut self.circle_vertices);
+        // Whole triangles per batch, well under macroquad's vertex cap.
+        for chunk in vertices[..whole].chunks(TRIANGLE_BATCH) {
+            verts.clear();
+            verts.extend(chunk.iter().map(|v| {
+                let p = cam.world_to_screen(v.pos);
+                let mq = color_to_mq(v.color);
+                Vertex {
+                    position: vec3(p.x, p.y, 0.0),
+                    uv: vec2(0.0, 0.0),
+                    color: [
+                        (mq.r * 255.0) as u8,
+                        (mq.g * 255.0) as u8,
+                        (mq.b * 255.0) as u8,
+                        (mq.a * 255.0) as u8,
+                    ],
+                    normal: vec4(0.0, 0.0, 0.0, 0.0),
+                }
+            }));
+            let indices: Vec<u16> = (0..chunk.len() as u16).collect();
+            // SAFETY: as in `apply_scissor`: main thread, between draw
+            // calls, the reference is not held past this call.
+            let gl = unsafe { get_internal_gl() };
+            gl.quad_gl.texture(None);
+            gl.quad_gl.draw_mode(DrawMode::Triangles);
+            gl.quad_gl.geometry(&verts, &indices);
+        }
+        self.circle_vertices = verts;
     }
 
     fn draw_sprite(&mut self, texture: TextureId, dst: Rect, src: Option<Rect>, tint: Color) {
@@ -1214,6 +1361,17 @@ impl RenderingServer for MacroquadRenderer {
         self.draws
     }
 
+    /// The window's DPI scale (1 unless the window is high-DPI); 1 in
+    /// an off-screen picture (D5), which has a pixel per unit.
+    fn pixel_density(&self) -> f32 {
+        let screen = if self.offscreen.is_some() {
+            1.0
+        } else {
+            macroquad::window::screen_dpi_scale()
+        };
+        density(screen)
+    }
+
     fn read_back(&mut self, area: Rect) -> Option<Image> {
         if self.offscreen.is_some() {
             // One pixel per unit, top row first already.
@@ -1283,6 +1441,14 @@ mod scissor_tests {
             scissor_box(Rect::new(10.5, 20.0, 100.2, 50.0), 1.0),
             (10, 20, 101, 50)
         );
+    }
+
+    #[test]
+    fn the_pixel_density_is_the_dpi_scale_or_one() {
+        assert_eq!(density(2.0), 2.0);
+        assert_eq!(density(1.0), 1.0);
+        assert_eq!(density(0.0), 1.0);
+        assert_eq!(density(f32::NAN), 1.0);
     }
 
     #[test]

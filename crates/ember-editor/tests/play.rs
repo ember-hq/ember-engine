@@ -10,7 +10,7 @@ mod nodes;
 use ember_core::math::Rect;
 use ember_core::{ClassDB, MainLoop};
 use ember_editor::app::{
-    EditorApp, EditorLayout, Toolbar, build_app_tree, canvas_input, panel, preview_camera,
+    EditorApp, EditorLayout, Toolbar, build_app_tree, canvas_input, game_camera, panel,
 };
 use ember_editor::{Document, PlaySession};
 use ember_input::{ActionMap, Input, InputSink, Key};
@@ -261,10 +261,10 @@ fn play_builds_from_the_unsaved_document() {
 fn the_toolbar_button_plays_and_stops() {
     let mut e = editor();
     let (id, text) = play_button(&e);
-    assert_eq!(text, "▶  Play");
+    assert_eq!(text, "Play");
     click_button(&mut e, id);
     assert!(app(&e).is_playing(), "{}", app(&e).status);
-    assert_eq!(play_button(&e).1, "■  Stop");
+    assert_eq!(play_button(&e).1, "Stop");
     // Editing buttons are greyed while playing.
     let toolbar = panel::<Toolbar>(&e.tree).unwrap().clone();
     for b in [toolbar.save, toolbar.add, toolbar.delete] {
@@ -273,11 +273,11 @@ fn the_toolbar_button_plays_and_stops() {
     }
     click_button(&mut e, id);
     assert!(!app(&e).is_playing());
-    assert_eq!(play_button(&e).1, "▶  Play");
+    assert_eq!(play_button(&e).1, "Play");
 }
 
 #[test]
-fn the_game_tab_plays_and_the_scene_tab_stops() {
+fn the_game_tab_plays_and_the_scene_tab_edits_while_the_game_holds() {
     let mut e = editor();
     let toolbar = panel::<Toolbar>(&e.tree).unwrap().clone();
     let tab = |e: &Editor, id| {
@@ -293,9 +293,25 @@ fn the_game_tab_plays_and_the_scene_tab_stops() {
     assert!(!tab(&e, toolbar.scene_tab) && tab(&e, toolbar.game_tab));
     click_button(&mut e, toolbar.game_tab);
     assert!(app(&e).is_playing(), "the Game tab again keeps playing");
+    // The Scene tab no longer stops (D7.6): the game holds aside and
+    // the scene is edited.
     click_button(&mut e, toolbar.scene_tab);
+    assert!(app(&e).is_playing());
+    assert!(!app(&e).game_front());
+    assert!(tab(&e, toolbar.scene_tab) && !tab(&e, toolbar.game_tab));
+    let save: &Button = e
+        .tree
+        .get(toolbar.save)
+        .unwrap()
+        .as_any()
+        .downcast_ref()
+        .unwrap();
+    assert!(!save.is_disabled(), "editing is on");
+    assert_eq!(play_button(&e).1, "Stop");
+    click_button(&mut e, toolbar.game_tab);
+    assert!(app(&e).game_front());
+    press(&mut e, Key::F5);
     assert!(!app(&e).is_playing());
-    assert!(tab(&e, toolbar.scene_tab));
 }
 
 #[test]
@@ -345,7 +361,7 @@ fn the_game_keys_do_not_drive_the_editor_panels() {
 }
 
 #[test]
-fn escape_stops_play_before_it_means_quit() {
+fn escape_no_longer_stops_play_and_quits_only_once_stopped() {
     let mut e = editor();
     let walker = app(&e).doc.root();
     app_mut(&mut e)
@@ -354,6 +370,8 @@ fn escape_stops_play_before_it_means_quit() {
         .unwrap();
     press(&mut e, Key::F5);
     assert!(press(&mut e, Key::Escape), "the editor keeps running");
+    assert!(app(&e).is_playing(), "Escape is not Stop (D7.6)");
+    press(&mut e, Key::F5);
     assert!(!app(&e).is_playing());
     // The next Escape is the editor's again: dirty, so it asks first.
     assert!(press(&mut e, Key::Escape));
@@ -403,7 +421,7 @@ fn the_pointer_reaches_the_game_in_canvas_units() {
     let mut e = editor_with(EditorApp::new(document(SCENE)).with_viewport(viewport));
     press(&mut e, Key::F5);
     let layout = app(&e).layout;
-    let screen = preview_camera(viewport, &layout).world_to_screen(Vec2::new(100.0, 50.0));
+    let screen = game_camera(viewport, &layout).world_to_screen(Vec2::new(100.0, 50.0));
     step(
         &mut e,
         Input {
@@ -419,7 +437,7 @@ fn the_pointer_reaches_the_game_in_canvas_units() {
 fn canvas_input_maps_touches_too() {
     let layout = EditorLayout::new(Vec2::new(1100.0, 700.0));
     let viewport = Some(Vec2::new(800.0, 600.0));
-    let camera = preview_camera(viewport, &layout);
+    let camera = game_camera(viewport, &layout);
     let mut input = Input {
         mouse_pos: camera.world_to_screen(Vec2::new(10.0, 20.0)),
         ..Input::default()

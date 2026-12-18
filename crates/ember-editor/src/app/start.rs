@@ -17,7 +17,8 @@
 //! changes the window's scene to it (`NodeContext::change_scene`); File
 //! › Close Game in the editor comes back here the same way.
 
-use super::style::{self, BRAND, OVERLAY, POPUP_BG, ROW_H, SEPARATOR, STOP_RED};
+use super::dialog::{self, ghost, primary, small_card, title_label};
+use super::style::{self, ROW_H};
 use super::{
     add, attach_editor, is_shown, node_mut, place, set_button, set_field, set_label, set_visible,
 };
@@ -546,9 +547,9 @@ impl StartScreen {
         set_label(tree, ui.status, self.status.as_str());
         if let Some(form) = &self.form {
             let (slug, color) = match form.slug_state() {
-                SlugState::Ok => ("✓", style::PLAY_GREEN),
-                SlugState::Invalid => ("a-z 0-9 -", STOP_RED),
-                SlugState::Exists => ("already exists", STOP_RED),
+                SlugState::Ok => ("✓", style::palette().success),
+                SlugState::Invalid => ("a-z 0-9 -", style::palette().error),
+                SlugState::Exists => ("already exists", style::palette().error),
             };
             set_label(tree, ui.slug_state, slug);
             if let Some(l) = node_mut::<Label>(tree, ui.slug_state) {
@@ -675,6 +676,12 @@ impl Node for StartScreen {
     fn ready(&mut self, ctx: &mut NodeContext) {
         crate::font::install_default_font(ctx.render());
         let me = ctx.current_id();
+        // The logo's name in SemiBold (D7.6).
+        crate::font::install_ui_fonts(ctx.render());
+        let ui_root = ctx.tree().children(me).first().copied();
+        if let Some(root) = ui_root.and_then(|id| node_mut::<UiRoot>(ctx.tree(), id)) {
+            root.set_theme(style::theme());
+        }
         ctx.connect::<ButtonClicked>(me, |ctx, ev| queue(ctx, Event::Click(ev.button)));
         ctx.connect::<TextChanged>(me, |ctx, ev| {
             queue(ctx, Event::Text(ev.input, ev.text.clone()));
@@ -747,7 +754,8 @@ fn field_row(tree: &mut NodeTree, column: NodeId, label: &str) -> NodeId {
         tree,
         row,
         Label::new(label)
-            .with_color(style::theme().text_dim)
+            .with_size(dialog::size::ROW)
+            .with_color(style::palette().text_secondary)
             .with_min_size(Vec2::new(FIELD_LABEL_W, ROW_H)),
     );
     row
@@ -772,15 +780,20 @@ pub fn build_start_tree(screen: StartScreen) -> NodeTree {
 /// change); returns its root.
 pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
     let theme = style::theme();
+    let prefs = Some(screen.store.dir().to_path_buf());
     let root = tree.insert(screen);
-    let ui_root = add(tree, root, UiRoot::new(theme.clone()));
+    let ui_root = add(
+        tree,
+        root,
+        UiRoot::new(theme.clone()).register::<super::flame::FlameMark>(),
+    );
 
     // Home: two columns.
     let home = add(
         tree,
         ui_root,
         Panel::new()
-            .with_background(style::VIEWPORT_BG)
+            .with_background(style::palette().scene_view)
             .with_border(0.0, None)
             .with_anchors(Anchors::FULL_RECT),
     );
@@ -799,10 +812,24 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
             .with_spacing(10.0)
             .with_min_size(Vec2::new(LEFT_W, 0.0)),
     );
+    // The logo: the flame, fully animated (D7.6), and the name.
+    let brand = add(tree, left, HBox::new().with_spacing(10.0));
     add(
         tree,
-        left,
-        Label::new("Ember").with_size(40.0).with_color(BRAND),
+        brand,
+        super::flame::FlameMark::new(48.0)
+            .with_motion(super::flame::FlameMotion::Full)
+            .with_prefs(prefs)
+            .with_min_size(Vec2::new(48.0, 56.0)),
+    );
+    add(
+        tree,
+        brand,
+        Label::new("Ember")
+            .with_font(FontRole::Strong)
+            .with_size(40.0)
+            .with_color(style::palette().text_strong)
+            .with_min_size(Vec2::new(0.0, 56.0)),
     );
     add(
         tree,
@@ -854,28 +881,16 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
     let modal = add(
         tree,
         ui_root,
-        Panel::new()
-            .with_background(OVERLAY)
-            .with_border(0.0, None)
-            .with_anchors(Anchors::FULL_RECT)
-            .blocking()
-            .hidden(),
+        // Dims the screen, takes every click and keeps the keyboard.
+        Panel::scrim(style::palette().overlay),
     );
     let card = add(
         tree,
         modal,
-        Panel::new()
-            .with_background(POPUP_BG)
-            .with_border(1.0, Some(SEPARATOR))
-            .with_padding(Margins::all(18.0))
-            .with_min_size(Vec2::new(MODAL_W, 0.0)),
+        small_card().with_min_size(Vec2::new(MODAL_W, 0.0)),
     );
     let column = add(tree, card, VBox::new().with_spacing(10.0));
-    add(
-        tree,
-        column,
-        Label::new("New Game").with_size(theme.font_size_large + 2.0),
-    );
+    add(tree, column, title_label("New Game", dialog::size::TITLE));
     let row = field_row(tree, column, "Name");
     let name_field = add(
         tree,
@@ -977,7 +992,7 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
         tree,
         column,
         Panel::new()
-            .with_background(SEPARATOR)
+            .with_background(style::palette().line)
             .with_border(0.0, None)
             .with_min_size(Vec2::new(0.0, 1.0)),
     );
@@ -993,43 +1008,27 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
         column,
         Label::new("")
             .with_size(theme.font_size_small + 1.0)
-            .with_color(STOP_RED),
+            .with_color(style::palette().error),
     );
     let row = add(tree, column, HBox::new().with_spacing(8.0));
     style::spacer(tree, row);
-    let cancel = add(tree, row, Button::new("Cancel"));
-    let create = add(
-        tree,
-        row,
-        Button::new("Create").with_style(ButtonStyle::Accent),
-    );
+    let cancel = add(tree, row, ghost("Cancel"));
+    let create = add(tree, row, primary("Create"));
 
     // The folder browser, over the form.
     let browser = add(
         tree,
         ui_root,
-        Panel::new()
-            .with_background(OVERLAY)
-            .with_border(0.0, None)
-            .with_anchors(Anchors::FULL_RECT)
-            .blocking()
-            .hidden(),
+        // Dims the screen, takes every click and keeps the keyboard.
+        Panel::scrim(style::palette().overlay),
     );
     let browser_card = add(
         tree,
         browser,
-        Panel::new()
-            .with_background(POPUP_BG)
-            .with_border(1.0, Some(SEPARATOR))
-            .with_padding(Margins::all(18.0))
-            .with_min_size(Vec2::new(BROWSER_W, 0.0)),
+        small_card().with_min_size(Vec2::new(BROWSER_W, 0.0)),
     );
     let column = add(tree, browser_card, VBox::new().with_spacing(8.0));
-    let browser_title = add(
-        tree,
-        column,
-        Label::new("").with_size(theme.font_size_large + 2.0),
-    );
+    let browser_title = add(tree, column, title_label("", dialog::size::TITLE));
     let row = add(tree, column, HBox::new().with_spacing(8.0));
     let up = add(
         tree,
@@ -1048,8 +1047,8 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
         tree,
         column,
         Panel::new()
-            .with_background(style::VIEWPORT_BG)
-            .with_border(1.0, Some(SEPARATOR)),
+            .with_background(style::palette().scene_view)
+            .with_border(1.0, Some(style::palette().line)),
     );
     let browser_scroll = add(tree, list_panel, ScrollContainer::new());
     let browser_list = add(
@@ -1068,12 +1067,8 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
     );
     let row = add(tree, column, HBox::new().with_spacing(8.0));
     style::spacer(tree, row);
-    let browser_cancel = add(tree, row, Button::new("Cancel"));
-    let choose = add(
-        tree,
-        row,
-        Button::new("Open").with_style(ButtonStyle::Accent),
-    );
+    let browser_cancel = add(tree, row, ghost("Cancel"));
+    let choose = add(tree, row, primary("Open"));
 
     let ui = StartUi {
         ui_root,

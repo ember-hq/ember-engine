@@ -1,8 +1,8 @@
-//! The Profiler panel (D3, ADR-099): a tab of the bottom strip that
+//! The Profiler panel (D3, ADR-099): a tab of the bottom dock that
 //! shows, while the game plays, where its frames' time goes.
 //!
 //! ```text
-//!  [Output] [Shell] [Console] [Profiler] │ 16.4 ms · 61 fps · 42 draws · 120 nodes   [Pause] [×]
+//!  [Output] [Console] [Shell] [Profiler]  16.4 ms · 61 fps · 42 draws…   [Pause] ×
 //!  ▁▁▂▁▁▁▁▁█▁▁▁▂▁▁▁▁▁▁▁▁▁▁▁▁▁▂▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁ - - 16.7 ms   (the last 5 s)
 //!  Scripts   3.10 ms ▕█████      ▏    Slowest scripts
 //!  Physics   0.40 ms ▕█          ▏    scripts/slow.luau      2.80 ms ×1
@@ -24,11 +24,13 @@
 //! only while the tab is open: the profiler's cost when off is unchanged.
 
 use super::atlas::editor_control;
-use super::style::{self, CHROME_BG, ROW_H, SEPARATOR};
+use super::shell_view::{StripTabs, bottom_rect, dock_frame, head_button, head_icons};
+use super::style::{self, ROW_H};
 use super::{
-    CommandRequested, EditorCommand, EditorLayout, add, pin_panel, set_button, set_label,
-    set_visible,
+    BottomTab, CommandRequested, EditorCommand, EditorLayout, add, pin_panel, set_button,
+    set_label, set_visible,
 };
+use crate::icons::{Icon, IconSheet};
 use ember_core::Color;
 use ember_core::math::Rect;
 use ember_macros::Node;
@@ -37,8 +39,6 @@ use ember_ui::prelude::*;
 use glam::Vec2;
 use std::collections::VecDeque;
 
-/// The strip's height.
-pub const PROFILER_H: f32 = 250.0;
 /// Frames the history keeps: about five seconds at 60 fps.
 pub const HISTORY_FRAMES: usize = 300;
 /// The graph's height.
@@ -50,28 +50,41 @@ const REFRESH: u8 = 15;
 /// A 60 fps frame, in milliseconds: the bars' scale.
 const FRAME_MS: f64 = 1000.0 / 60.0;
 
-/// The strip's area, over the bottom of the preview.
+/// The panel's area: the bottom dock.
 pub fn profiler_rect(layout: &EditorLayout) -> Rect {
-    let preview = layout.preview();
-    let h = PROFILER_H.min(preview.h * 0.6);
-    Rect::new(preview.x, preview.y + preview.h - h, preview.w, h)
+    bottom_rect(layout)
 }
 
 /// The parts of a frame, as the rows name them.
 pub const PARTS: [&str; 5] = ["Scripts", "Physics", "Process", "UI", "Draw"];
 
-/// Each part's colour, in the graph and the legend.
-pub const PART_COLOURS: [Color; 5] = [
-    Color::new(0.95, 0.55, 0.22, 1.0),
-    Color::new(0.35, 0.70, 0.98, 1.0),
-    Color::new(0.55, 0.82, 0.38, 1.0),
-    Color::new(0.78, 0.56, 0.95, 1.0),
-    Color::new(0.95, 0.82, 0.32, 1.0),
-];
-/// The rest of a frame (the time no part names), on top of a bar.
-const OTHER: Color = Color::new(0.55, 0.57, 0.62, 0.7);
-/// The 16.7 ms line.
-const BUDGET_LINE: Color = Color::new(1.0, 1.0, 1.0, 0.35);
+/// Each part's colour, in the graph and the legend: the theme's
+/// `profile_*` tokens (D7.3).
+pub fn part_colours() -> [Color; 5] {
+    let p = style::palette();
+    [
+        p.profile_scripts,
+        p.profile_physics,
+        p.profile_process,
+        p.profile_ui,
+        p.profile_draw,
+    ]
+}
+
+/// The rest of a frame (the time no part names: in the editor mostly
+/// the wait for the screen), a faint ghost on top of a bar so the parts
+/// stand out.
+fn other_colour() -> Color {
+    let o = style::palette().profile_other;
+    Color::new(o.r, o.g, o.b, o.a * 0.22)
+}
+
+/// The budget line's name.
+pub const BUDGET_LABEL: &str = "16.7 ms · 60 fps";
+
+/// A part's bar this short still shows (two pixels), so a frame's
+/// parts never vanish into the ghost.
+const MIN_PART_PX: f32 = 2.0;
 
 fn parts(f: &FrameProfile) -> [f64; 5] {
     [f.scripts_ms, f.physics_ms, f.process_ms, f.ui_ms, f.draw_ms]
@@ -208,8 +221,8 @@ impl Control for FrameGraph {
     }
     fn draw_control(&self, ui: &mut UiDrawContext) {
         let r = self.rect();
-        ui.draw_background(r, style::VIEWPORT_BG);
-        ui.draw_border(r, 1.0, SEPARATOR);
+        ui.draw_background(r, style::palette().scene_view);
+        ui.draw_border(r, 1.0, style::palette().line);
         if r.w <= 0.0 || r.h <= 0.0 {
             return;
         }
@@ -221,8 +234,13 @@ impl Control for FrameGraph {
             let x = r.x + r.w - (n - i) as f32 * slot;
             let mut y = r.y + r.h;
             let mut sum = 0.0;
-            for (ms, colour) in parts.iter().zip(PART_COLOURS) {
-                let h = (ms * px).min(y - r.y);
+            for (ms, colour) in parts.iter().zip(part_colours()) {
+                let h = if *ms > 0.0 {
+                    (ms * px).max(MIN_PART_PX)
+                } else {
+                    0.0
+                }
+                .min(y - r.y);
                 if h > 0.0 {
                     y -= h;
                     ui.draw_background(Rect::new(x, y, w, h), colour);
@@ -232,26 +250,41 @@ impl Control for FrameGraph {
             let h = ((total - sum).max(0.0) * px).min(y - r.y);
             if h > 0.0 {
                 y -= h;
-                ui.draw_background(Rect::new(x, y, w, h), OTHER);
+                ui.draw_background(Rect::new(x, y, w, h), other_colour());
             }
             if self.lit == Some(i) {
                 let top = (r.y + r.h - total * px).max(r.y);
                 ui.draw_border(
                     Rect::new(x - 1.0, top - 1.0, w + 2.0, r.y + r.h - top + 1.0),
                     1.0,
-                    Color::WHITE,
+                    style::palette().text,
                 );
             }
         }
+        // The 60 fps budget: a line, and its name in a small chip at the
+        // right so it reads over the bars.
         let line = r.y + r.h - FRAME_MS as f32 * px;
         if line > r.y {
-            ui.draw_background(Rect::new(r.x, line, r.w, 1.0), BUDGET_LINE);
-            let size = style::theme().font_size_small;
+            let warn = style::palette().changed;
+            ui.draw_background(
+                Rect::new(r.x, line, r.w, 1.0),
+                Color::new(warn.r, warn.g, warn.b, 0.6),
+            );
+            let size = style::theme().font_size_small - 1.0;
+            let text = BUDGET_LABEL;
+            let m = ui.render().measure_line(None, text, size);
+            let chip = Rect::new(
+                r.x + r.w - m.width - 12.0,
+                (line - m.height - 4.0).max(r.y + 1.0),
+                m.width + 8.0,
+                m.height + 2.0,
+            );
+            ui.draw_background_rounded(chip, 3.0, style::palette().scene_view);
             ui.draw_text(
-                "16.7 ms",
-                Vec2::new(r.x + 4.0, line - 3.0),
+                text,
+                Vec2::new(chip.x + 4.0, chip.y + 1.0 + m.offset_y),
                 size,
-                BUDGET_LINE,
+                warn,
             );
         }
     }
@@ -264,9 +297,8 @@ ember_ui::control_node!(FrameGraph);
 pub struct ProfilerPanel {
     pub name: String,
     pub panel: NodeId,
-    pub to_output: NodeId,
-    pub to_shell: NodeId,
-    pub to_console: NodeId,
+    /// The dock's chips.
+    pub tabs: StripTabs,
     pub summary: NodeId,
     /// Pause, or Resume while the graph holds still (ADR-106).
     pub pause: NodeId,
@@ -292,30 +324,18 @@ pub struct ProfilerPanel {
 impl ProfilerPanel {
     pub fn build(tree: &mut NodeTree, ui_root: NodeId, layout: &EditorLayout) -> Self {
         let theme = style::theme();
-        let panel = add(
-            tree,
-            ui_root,
-            Panel::new()
-                .with_background(CHROME_BG)
-                .with_border(1.0, Some(SEPARATOR))
-                .with_padding(Margins::new(8.0, 4.0, 8.0, 6.0)),
-        );
-        let column = add(
-            tree,
-            panel,
-            VBox::new()
-                .with_spacing(2.0)
-                .with_anchors(Anchors::FULL_RECT),
-        );
-        let head = add(tree, column, HBox::new().with_spacing(6.0));
-        let tabs =
-            super::shell_view::bottom_tabs(tree, head, super::shell_view::StripTab::Profiler);
+        let frame = dock_frame(tree, ui_root, BottomTab::Profiler);
+        let (panel, head, column) = (frame.panel, frame.head, frame.column);
+        // Cut short with "…" when the dock is narrow: it never runs into
+        // Pause.
         let summary = add(
             tree,
             head,
             Label::new("")
+                .with_font(FontRole::Mono)
                 .with_size(theme.font_size_small + 1.0)
                 .with_color(theme.text_dim)
+                .with_ellipsis()
                 .with_min_size(Vec2::new(0.0, ROW_H))
                 .expanding(),
         );
@@ -324,14 +344,10 @@ impl ProfilerPanel {
             head,
             Button::new("Pause")
                 .flat()
-                .with_hint("Hold the graph still to read a frame")
-                .with_min_size(Vec2::new(64.0, ROW_H)),
+                .with_tooltip("Hold the graph still to read a frame")
+                .with_min_size(Vec2::new(64.0, ROW_H - 4.0)),
         );
-        let hide = add(
-            tree,
-            head,
-            Button::new("×").flat().with_min_size(Vec2::new(0.0, ROW_H)),
-        );
+        let hide = head_button(tree, head, "×", "Hide the bottom dock (Cmd+J)");
         let graph = add(
             tree,
             column,
@@ -342,7 +358,7 @@ impl ProfilerPanel {
         let right = add(tree, body, VBox::new().with_spacing(2.0).expanding());
         let small = theme.font_size_small + 1.0;
         let (mut values, mut bars) = (Vec::new(), Vec::new());
-        for (part, colour) in PARTS.into_iter().zip(PART_COLOURS) {
+        for (part, colour) in PARTS.into_iter().zip(part_colours()) {
             let row = add(tree, left, HBox::new().with_spacing(8.0));
             // Named in its colour in the graph: the legend.
             add(
@@ -357,6 +373,7 @@ impl ProfilerPanel {
                 tree,
                 row,
                 Label::new("")
+                    .with_font(FontRole::Mono)
                     .with_size(small)
                     .with_color(theme.text_dim)
                     .with_min_size(Vec2::new(72.0, ROW_H - 6.0)),
@@ -390,13 +407,10 @@ impl ProfilerPanel {
                 )
             })
             .collect();
-        set_visible(tree, panel, false);
         let out = Self {
             name: "Profiler".into(),
             panel,
-            to_output: tabs.output,
-            to_shell: tabs.shell,
-            to_console: tabs.console,
+            tabs: frame.tabs,
             summary,
             pause,
             hide,
@@ -416,6 +430,11 @@ impl ProfilerPanel {
 
     pub fn place(&self, tree: &mut NodeTree, layout: &EditorLayout) {
         pin_panel(tree, self.panel, profiler_rect(layout), layout.window);
+    }
+
+    /// The head buttons' icons.
+    pub fn set_icons(&self, tree: &mut NodeTree, sheet: IconSheet) {
+        head_icons(tree, sheet, &[(self.hide, Icon::Close)]);
     }
 
     /// Show or hide the strip; draw the graph of `history` and read the
@@ -552,12 +571,12 @@ impl ProfilerPanel {
 
     pub fn on_click(&self, button: NodeId) -> Option<EditorCommand> {
         use EditorCommand as C;
+        if let Some(c) = self.tabs.command(button) {
+            return Some(c);
+        }
         [
-            (self.to_output, C::ShowOutput),
-            (self.to_shell, C::ToggleShell),
-            (self.to_console, C::ToggleConsole),
             (self.pause, C::PauseProfiler),
-            (self.hide, C::ToggleProfiler),
+            (self.hide, C::ToggleDock(super::DockSide::Bottom)),
         ]
         .into_iter()
         .find(|(b, _)| *b == button)
@@ -637,7 +656,7 @@ impl super::EditorApp {
 
     /// The profiler strip is on screen.
     pub fn profiler_shown(&self) -> bool {
-        self.show_profiler && !self.show_output
+        self.layout.docks.bottom_on(super::BottomTab::Profiler)
     }
 
     /// While the Profiler tab is open, the game is profiled; closing it

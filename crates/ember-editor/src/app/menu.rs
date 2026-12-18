@@ -1,5 +1,6 @@
-//! The menu bar: File, Edit, Node, Run, Tools, each opening a dropdown
-//! of commands with their shortcuts.
+//! The menu bar: File, Edit, View, Node, Run, Tools, each opening a dropdown
+//! of commands with their shortcuts. Its titles sit in the one top bar,
+//! after the flame, in the slot the toolbar leaves for them (v0.4 D7.6).
 //!
 //! A click on a title opens its dropdown (a second click closes it);
 //! while one is open, hovering another title switches to it. A click on
@@ -9,11 +10,13 @@
 //! (`ControlBase::blocks_pointer`), so that click doesn't also reach a
 //! panel or the preview.
 
+use super::docks::DockSide;
 use super::gizmo::Mode;
 use super::start::StartMode;
-use super::style::{self, MENU_BG, POPUP_BG, ROW_H, SEPARATOR};
+use super::style::{self, ROW_H};
+use super::zoom::{ViewCommand, shift_key};
 use super::{
-    CommandRequested, EditorCommand, EditorLayout, MENU_H, Tool, add, is_shown, node_mut,
+    CommandRequested, EditorCommand, EditorLayout, MENU_H, TOP_H, Tool, add, is_shown, node_mut,
     pin_panel, place, set_button, set_label, set_visible,
 };
 use crate::Shift;
@@ -81,6 +84,68 @@ fn menus() -> Vec<(&'static str, Vec<Entry>)> {
                 Separator,
                 Item("Rename…", key("F2"), C::FocusRename),
                 Item("Delete", key("Del"), C::Delete),
+                Separator,
+                Item(
+                    "Settings…",
+                    style::command_key(","),
+                    C::OpenEditorSettings {
+                        page: super::EditorPage::General,
+                    },
+                ),
+            ],
+        ),
+        (
+            "View",
+            vec![
+                Item(
+                    "Zoom In",
+                    style::command_key("="),
+                    C::View(ViewCommand::ZoomIn),
+                ),
+                Item(
+                    "Zoom Out",
+                    style::command_key("-"),
+                    C::View(ViewCommand::ZoomOut),
+                ),
+                Item(
+                    "Fit Screen",
+                    style::command_key("0"),
+                    C::View(ViewCommand::Fit),
+                ),
+                Item(
+                    "Actual Size",
+                    shift_key("1"),
+                    C::View(ViewCommand::ActualSize),
+                ),
+                Separator,
+                Item(
+                    "Frame Selection",
+                    key("F"),
+                    C::View(ViewCommand::FrameSelection),
+                ),
+                Item(
+                    "Frame Whole Scene",
+                    key(""),
+                    C::View(ViewCommand::FrameScene),
+                ),
+                Separator,
+                Item(
+                    "Left Dock",
+                    style::command_key("B"),
+                    C::ToggleDock(DockSide::Left),
+                ),
+                Item(
+                    "Right Dock",
+                    style::alt_command_key("B"),
+                    C::ToggleDock(DockSide::Right),
+                ),
+                Item(
+                    "Bottom Dock",
+                    style::command_key("J"),
+                    C::ToggleDock(DockSide::Bottom),
+                ),
+                Item("Scene Only", style::shift_command_key("F"), C::SceneOnly),
+                Item("Reset Layout", key(""), C::ResetLayout),
             ],
         ),
         (
@@ -88,21 +153,25 @@ fn menus() -> Vec<(&'static str, Vec<Entry>)> {
             vec![
                 Item("Add Node…", key("A"), C::ToggleClasses),
                 Separator,
-                Item("Move Up", key(""), C::Shift(Shift::Up)),
-                Item("Move Down", key(""), C::Shift(Shift::Down)),
-                Item("Indent (into the node above)", key(""), C::Shift(Shift::In)),
-                Item(
-                    "Outdent (to the parent's level)",
-                    key(""),
-                    C::Shift(Shift::Out),
-                ),
+                Item("Move Up", style::alt_key("↑"), C::Shift(Shift::Up)),
+                Item("Move Down", style::alt_key("↓"), C::Shift(Shift::Down)),
+                Item("Move Into Node Above", key("Tab"), C::Shift(Shift::In)),
+                Item("Move Out of Parent", shift_key("Tab"), C::Shift(Shift::Out)),
             ],
         ),
         (
             "Run",
             vec![
                 Item("Play", key("F5"), C::TogglePlay),
+                Item(
+                    "Play in a Window",
+                    shift_key("F5"),
+                    C::PlayIn(crate::prefs::PlayDefault::Window),
+                ),
                 Item("Play This Scene", key("F6"), C::PlayCurrent),
+                Item("Restart", style::command_key("R"), C::RestartGame),
+                Item("Pause", key("F7"), C::PauseGame),
+                Item("Step One Frame", key("F8"), C::StepGame),
                 Separator,
                 Item("Output", key(""), C::ToggleOutput),
                 Item("Shell", key(""), C::ToggleShell),
@@ -119,7 +188,6 @@ fn menus() -> Vec<(&'static str, Vec<Entry>)> {
                 Item("Rotate", key("E"), C::Mode(Mode::Rotate)),
                 Item("Scale", key("R"), C::Mode(Mode::Scale)),
                 Item("Show Grid", key("G"), C::ToggleGrid),
-                Item("Frame Whole Scene", key("F"), C::ToggleFrame),
                 Separator,
                 Item("Select", key("Esc"), C::Tool(Tool::Select)),
                 Item("Paint", key("B"), C::Tool(Tool::Paint)),
@@ -146,19 +214,30 @@ pub struct MenuState {
     pub can_undo: bool,
     pub can_redo: bool,
     pub has_selection: bool,
+    /// A game plays in the editor with its picture in front: editing is
+    /// off (D7.6: on the Scene tab it is on while the game holds).
     pub playing: bool,
+    /// A game runs, in the editor or a window; and in the editor, held.
+    pub running: bool,
+    pub paused: bool,
     /// A `TileMap` is selected: the brush tools apply.
     pub map_selected: bool,
     /// What dragging the selection does, and the grid shown (E3).
     pub mode: Mode,
     pub grid: bool,
     pub tool: Tool,
+    /// The edit view is fitted to the game's screen (D7.4).
+    pub fitted: bool,
+    /// Left, right and bottom docks shown, and the scene alone (D7.3).
+    pub docks: [bool; 3],
+    pub scene_only: bool,
 }
 
 #[derive(Node, Clone, Debug)]
 #[class_name = "EditorMenuBar"]
 pub struct MenuBar {
     pub name: String,
+    /// The top bar's slot the titles are in (the toolbar's).
     pub strip: NodeId,
     /// The file name and dirty mark at the right of the strip.
     pub file: NodeId,
@@ -173,30 +252,13 @@ pub struct MenuBar {
 }
 
 impl MenuBar {
-    /// The strip under `ui_root`. Dropdowns come later
-    /// ([`build_dropdowns`](Self::build_dropdowns)) so they draw on top.
-    pub fn build(tree: &mut NodeTree, ui_root: NodeId, layout: &EditorLayout) -> Self {
+    /// The titles in the top bar's `slot`, the bridge's chip and the
+    /// file name in its `file_slot` (the toolbar's, D7.6). Dropdowns come
+    /// later ([`build_dropdowns`](Self::build_dropdowns)) so they draw on
+    /// top.
+    pub fn build(tree: &mut NodeTree, slot: NodeId, file_slot: NodeId) -> Self {
         let theme = style::theme();
-        let strip = add(
-            tree,
-            ui_root,
-            Panel::new().with_background(MENU_BG).with_border(0.0, None),
-        );
-        let row = add(
-            tree,
-            strip,
-            HBox::new()
-                .with_spacing(2.0)
-                .with_padding(Margins::new(10.0, 0.0, 10.0, 0.0))
-                .with_anchors(Anchors::FULL_RECT),
-        );
-        add(
-            tree,
-            row,
-            Label::new("◆ Ember")
-                .with_color(style::BRAND)
-                .with_min_size(Vec2::new(74.0, MENU_H)),
-        );
+        let (strip, row) = (slot, slot);
         let menus = menus()
             .into_iter()
             .map(|(title, _)| Menu {
@@ -213,26 +275,34 @@ impl MenuBar {
                 items: Vec::new(),
             })
             .collect();
-        style::spacer(tree, row);
         let bridge = add(
             tree,
-            row,
+            file_slot,
             Button::new("")
                 .with_style(ButtonStyle::Accent)
-                .with_tint(style::BRAND)
+                .with_tint(style::palette().accent)
                 .with_align(Alignment::Center)
                 .with_min_size(Vec2::new(0.0, MENU_H - 6.0)),
         );
         set_visible(tree, bridge, false);
+        let chip = add(
+            tree,
+            file_slot,
+            Panel::new()
+                .with_background(style::palette().field)
+                .with_border(1.0, Some(style::palette().field_border))
+                .with_corner_radius(7.0)
+                .with_padding(Margins::new(10.0, 1.0, 10.0, 1.0)),
+        );
         let file = add(
             tree,
-            row,
+            chip,
             Label::new("")
-                .with_size(theme.font_size_small + 1.0)
-                .with_color(theme.text_dim)
-                .with_min_size(Vec2::new(0.0, MENU_H)),
+                .with_size(theme.font_size_small + 1.5)
+                .with_color(style::palette().text_secondary)
+                .with_min_size(Vec2::new(0.0, 28.0)),
         );
-        let bar = Self {
+        Self {
             name: "MenuBar".into(),
             strip,
             file,
@@ -240,9 +310,7 @@ impl MenuBar {
             menus,
             scrim: strip,
             open: None,
-        };
-        bar.place(tree, layout);
-        bar
+        }
     }
 
     /// The scrim and one hidden dropdown per menu, last under `ui_root`.
@@ -252,9 +320,7 @@ impl MenuBar {
             menu.panel = add(
                 tree,
                 ui_root,
-                Panel::new()
-                    .with_background(POPUP_BG)
-                    .with_border(1.0, Some(SEPARATOR))
+                style::popup()
                     .with_padding(Margins::all(4.0))
                     .with_min_size(Vec2::new(DROPDOWN_W, 0.0))
                     .blocking()
@@ -288,14 +354,13 @@ impl MenuBar {
         self.place(tree, layout);
     }
 
-    /// Fit the strip and the scrim to `layout`.
+    /// Fit the scrim to `layout` (the toolbar places the titles).
     pub fn place(&self, tree: &mut NodeTree, layout: &EditorLayout) {
-        pin_panel(tree, self.strip, layout.menu(), layout.window);
         let below = Rect::new(
             0.0,
-            MENU_H,
+            TOP_H,
             layout.window.x,
-            (layout.window.y - MENU_H).max(0.0),
+            (layout.window.y - TOP_H).max(0.0),
         );
         if self.scrim != self.strip {
             pin_panel(tree, self.scrim, below, layout.window);
@@ -323,7 +388,7 @@ impl MenuBar {
                 place::<Panel>(
                     tree,
                     menu.panel,
-                    Vec2::new(title.x, MENU_H),
+                    Vec2::new(title.x, TOP_H - 3.0),
                     Vec2::new(DROPDOWN_W, 0.0),
                 );
             }
@@ -365,7 +430,11 @@ impl MenuBar {
         for (b, command) in self.menus.iter().flat_map(|m| &m.items) {
             use EditorCommand as C;
             let enabled = match command {
-                C::TogglePlay | C::ToggleBridge => true,
+                C::TogglePlay | C::ToggleBridge | C::PlayIn(_) | C::PlayCurrent => true,
+                C::RestartGame => state.running,
+                C::PauseGame => state.playing,
+                C::StepGame => state.playing && state.paused,
+                C::ToggleDock(_) | C::SceneOnly | C::ResetLayout => true,
                 C::Quit => true,
                 C::Undo => editing && state.can_undo,
                 C::Redo => editing && state.can_redo,
@@ -388,9 +457,26 @@ impl MenuBar {
                 if *command == C::ToggleGrid {
                     button.set_selected(state.grid);
                 }
+                if *command == C::View(ViewCommand::Fit) {
+                    button.set_selected(state.fitted);
+                }
+                if let C::ToggleDock(side) = command {
+                    let i = match side {
+                        DockSide::Left => 0,
+                        DockSide::Right => 1,
+                        DockSide::Bottom => 2,
+                    };
+                    button.set_selected(state.docks[i]);
+                }
+                if *command == C::SceneOnly {
+                    button.set_selected(state.scene_only);
+                }
             }
             if *command == C::TogglePlay {
-                set_button(tree, *b, if state.playing { "Stop" } else { "Play" });
+                set_button(tree, *b, if state.running { "Stop" } else { "Play" });
+            }
+            if *command == C::PauseGame {
+                set_button(tree, *b, if state.paused { "Go On" } else { "Pause" });
             }
         }
     }

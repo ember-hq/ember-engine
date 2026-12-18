@@ -8,6 +8,7 @@
 //! ember-editor render <project> [<scene>]     a picture of a scene (D5, ADR-100)
 //! ember-editor play <project> [<scene>]       play frames, with pictures and logs
 //! ember-editor mcp                            the MCP server of the editor bridge (D6, ADR-103)
+//! ember-editor export <project> --desktop|--web  File > Export, for CI (ADR-077)
 //! ```
 //!
 //! Each returns the process's exit code: 0 when all went well, 1 when
@@ -40,6 +41,13 @@ pub enum Command {
     /// `mcp`: MCP on stdin and stdout, to the editor window whose bridge
     /// is on (D6, ADR-103).
     Mcp,
+    /// `export`: what File > Export does, with no window (ADR-077).
+    Export {
+        project: String,
+        target: crate::export::Target,
+        /// `-o`: the folder made, instead of the game's `export/…`.
+        out: Option<String>,
+    },
 }
 
 pub const USAGE: &str = "\
@@ -49,7 +57,8 @@ usage: ember-editor run <game folder> <script.luau>
        ember-editor render <game folder> [<scene>] [-o shot.png] [--size WxH] [--frames N]
        ember-editor play <game folder> [<scene>] [--frames N] [--snap A,B,…]
                          [--input file] [-o folder] [--size WxH] [--seed N]
-       ember-editor mcp";
+       ember-editor mcp
+       ember-editor export [<game folder>] --desktop|--web [-o folder]";
 
 /// `ember-editor render --help` and `play --help`: the usage, and how an
 /// input file is written.
@@ -83,9 +92,39 @@ Names: an action of the game, else a key (Space, Left, A, Enter…);
 key:Space, pad:South, mouse:Right and axis:LeftStickLeft name a control.
 # starts a comment.";
 
+/// `ember-editor export --help`.
+pub const EXPORT_HELP: &str = "\
+export makes the game ready to ship, as File > Export does, with no window.
+It needs no screen, so it runs on a CI machine.
+
+  --desktop   a folder with the player, named after the game's slug, and the
+              game's files in game/. It runs on this computer's system only:
+              export on Windows for Windows, on Linux for Linux, on macOS for
+              macOS. There is no export for another system.
+  --web       a folder to serve over HTTP, or to zip for itch.io: the web
+              player's page and files, the game's files and project.files.
+  -o folder   the folder to make (default: export/desktop/<slug> or
+              export/web in the game folder). An earlier export there is
+              replaced; a folder with other files in it is refused.
+
+export copies prebuilt players. It looks for them in the folder this program
+is in, or in EMBER_PLAYER_DIR. In the engine's folder, `make export-players`
+builds the release editor with both players beside it, in target/release/.
+For the desktop player alone (Windows, or no web tools):
+  cargo build --release -p ember-editor -p ember-player
+
+The game's files are those `ember-player --index` lists: not hidden files,
+not the export/, dist/, target/, tools/ or node_modules/ folders, and not
+what the game's leave_out names.
+
+It prints the folder it made, its files and their size.
+Exit code: 0 exported, 1 the export failed (the game's project file, a
+missing player, a file not written), 2 a bad command (an unknown option, not
+a game folder, an -o folder it will not replace).";
+
 /// The words that start a command; any other first argument is a path
 /// to open (`./run` opens a folder named `run`).
-pub const NAMES: &[&str] = &["run", "classes", "check", "render", "play", "mcp"];
+pub const NAMES: &[&str] = &["run", "classes", "check", "render", "play", "mcp", "export"];
 
 impl Command {
     /// From the arguments after the program name, when the first one is
@@ -103,6 +142,15 @@ impl Command {
                 crate::pictures::Shoot::parse(first == "render", rest)
                     .map(Self::Pictures)
                     .map_err(|e| format!("{e}\n{USAGE}\n(more: ember-editor {first} --help)")),
+            );
+        }
+        if first == "export" {
+            if rest.iter().any(|a| a == "--help" || a == "-h") {
+                return Some(Ok(Self::Help(EXPORT_HELP)));
+            }
+            return Some(
+                parse_export(rest)
+                    .map_err(|e| format!("{e}\n{USAGE}\n(more: ember-editor export --help)")),
             );
         }
         let flags: Vec<&str> = rest
@@ -185,8 +233,53 @@ impl Command {
                 0
             }
             Self::Mcp => crate::mcp::run(),
+            Self::Export {
+                project,
+                target,
+                out,
+            } => crate::export::run(Path::new(&project), target, out.as_deref().map(Path::new)),
         }
     }
+}
+
+/// `export`'s arguments: a folder (default `.`), one target, `-o folder`.
+fn parse_export(args: &[String]) -> Result<Command, String> {
+    use crate::export::Target;
+    let (mut project, mut target, mut out) = (None, None, None);
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let chosen = match arg.as_str() {
+            "--desktop" => Target::Desktop,
+            "--web" => Target::Web,
+            "-o" => {
+                let Some(dir) = args.next() else {
+                    return Err("-o needs a folder".into());
+                };
+                if out.replace(dir.clone()).is_some() {
+                    return Err("-o comes once".into());
+                }
+                continue;
+            }
+            a if a.starts_with('-') => return Err(format!("unknown option {a}")),
+            a => {
+                if project.replace(a.to_string()).is_some() {
+                    return Err("export takes one game folder".into());
+                }
+                continue;
+            }
+        };
+        if target.replace(chosen).is_some_and(|t| t != chosen) {
+            return Err("export makes one kind at a time: --desktop or --web".into());
+        }
+    }
+    let Some(target) = target else {
+        return Err("export needs --desktop or --web".into());
+    };
+    Ok(Command::Export {
+        project: project.unwrap_or_else(|| ".".into()),
+        target,
+        out,
+    })
 }
 
 fn with_library(mut classes: ClassDB) -> ClassDB {

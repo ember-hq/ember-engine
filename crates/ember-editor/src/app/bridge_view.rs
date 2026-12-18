@@ -14,8 +14,8 @@ use ember_scene::{DrawContext, NodeContext, NodeId};
 use ember_ui::prelude::*;
 use serde_json::{Map, Value, json};
 
-/// The chip's colour while waiting, and while a client is connected.
-const WAITING: ember_core::Color = super::style::BRAND;
+/// The chip's colour while a client is connected; the accent while
+/// waiting.
 const CONNECTED: ember_core::Color = ember_core::Color::new(0.49, 0.36, 0.88, 1.0);
 
 /// The most Output lines `output` gives.
@@ -29,7 +29,6 @@ impl EditorApp {
         } else if let Err(e) = self.bridge_on() {
             self.output
                 .push(OutputLine::Error(format!("The bridge cannot start: {e}")));
-            self.show_output = true;
             self.status = format!("The bridge cannot start: {e}");
         }
     }
@@ -113,7 +112,6 @@ impl EditorApp {
                 "Bridge off: five connections came with a wrong token. Turn it on again \
                  for a new token (Run > Editor Bridge (MCP))",
             );
-            self.show_output = true;
         }
         self.sync_bridge_chip(ctx);
     }
@@ -144,7 +142,11 @@ impl EditorApp {
         if let Some((text, connected)) = &chip {
             set_button(tree, menu.bridge, text);
             if let Some(b) = node_mut::<Button>(tree, menu.bridge) {
-                b.tint = Some(if *connected { CONNECTED } else { WAITING });
+                b.tint = Some(if *connected {
+                    CONNECTED
+                } else {
+                    super::style::palette().accent
+                });
             }
         }
         for (b, command) in menu.menus.iter().flat_map(|m| &m.items) {

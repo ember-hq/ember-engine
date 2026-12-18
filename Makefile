@@ -14,7 +14,7 @@ ENGINE_FLAGS := $(addprefix -p ,$(ENGINE))
         edit-script game-check classes shot \
         test test-engine test-pictures test-crate test-count \
         check fix fmt fmt-check layers macroquad gates ci \
-        doc player player-web player-serve web-check export-players \
+        doc icons player player-web player-serve web-check export-players \
         status branches stats outdated clean
 
 ## —— Help ———————————————————————————————————————————————————————————————
@@ -120,6 +120,10 @@ doc: ## Build and open rustdoc for the engine crates
 
 script-api: ## Write the Luau API reference again (crates/ember-script/API.md)
 	EMBER_BLESS=1 cargo test -q -p ember --features script --test script_api
+
+# `make test` fails while the sheets are stale (xtask's icons test).
+icons: ## Draw the editor's icon sheets and table again from its SVGs
+	$(CARGO) run -q -p xtask -- icons
 
 player: ## Play a project folder with ember-player: make player PROJECT=<folder>
 	$(CARGO) run -p ember-player -- $(PROJECT)

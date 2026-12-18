@@ -1,9 +1,27 @@
-//! The left dock, with two tabs:
+//! The left dock, with three tabs:
 //!
-//! - **Scene**: the node tree, one flat row per node (indented by
-//!   depth, its class dim on the right, the selection highlighted),
-//!   rebuilt after structural edits. A footer moves the selection
-//!   (`Document::shift`, one undoable `Reparent` each).
+//! - **Scene**: a filter field ("Filter nodes": typing keeps the rows
+//!   whose name or class matches, and their ancestors; Escape clears it),
+//!   then the node tree, one 28 px row per node (v0.4 D7.5):
+//!
+//!   ```text
+//!   ▾ [icon] Player              KinematicBody2D  👁  🔒
+//!   ```
+//!
+//!   a fold arrow on a node with children (folds are kept per scene
+//!   while the editor is open), the class's icon in its kind's colour,
+//!   the name, the class dim on the right (on hover, or always in a wide
+//!   dock), an **eye** that flips the node's `visible` (an undoable
+//!   edit, dim until hovered, a closed eye while hidden; a hidden node's
+//!   name dims) and a **lock**, shown on hover or while set: an
+//!   editor-only flag ([`crate::locks`]) that keeps the node from being
+//!   picked or dragged in the scene view (the tree still selects it).
+//!
+//!   Drag a row onto another to put it under that node, or between two
+//!   rows (an accent line shows where) to move it there: one undoable
+//!   `Reparent` each. A right click opens the row's menu: Rename,
+//!   Duplicate, Delete, Copy, Paste, Add Child Node, the four moves,
+//!   Hide or Show, Lock or Unlock.
 //! - **Add Node**: the classes the game registers; a click adds one
 //!   under the selection (or the root), then the Scene tab comes back.
 //! - **Project** (E2, ADR-072; it replaces v0.2's Scenes picker): the
@@ -18,22 +36,42 @@
 //! that running node in the live inspector.
 
 use super::project_tab::{ClickResult, ProjectTab};
-use super::style::{self, CHROME_BG, ROW_H, SEPARATOR};
+use super::style::{self, ROW_H};
 use super::{
-    CommandRequested, EditorCommand, EditorLayout, NodeSelected, TAB_H, add, node_mut, pin_panel,
-    place, set_visible,
+    CommandRequested, EditorApp, EditorCommand, EditorLayout, NodeSelected, TAB_H, add, node_mut,
+    pin_panel, place, set_visible,
 };
+use crate::icons::{Icon, IconSheet, class_icon};
 use crate::{Document, Shift};
+use ember_core::Color;
+use ember_core::math::Rect;
+use ember_input::Key;
 use ember_macros::Node;
 use ember_scene::{NodeContext, NodeId, NodeTree};
 use ember_ui::prelude::*;
 use glam::Vec2;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::PathBuf;
 
-/// The move buttons' strip at the bottom of the Scene tab.
-const FOOTER_H: f32 = 34.0;
+/// The filter field's strip at the top of the Scene tab.
+pub const FILTER_H: f32 = 36.0;
 /// Indent per tree level.
-const INDENT: f32 = 14.0;
+pub const INDENT: f32 = 14.0;
+/// A row's class icon: the grid size, so the 1× sheet draws pixel for pixel.
+const ROW_ICON: f32 = 20.0;
+/// The room above and below a row with an icon.
+const ROW_ICON_PAD: f32 = 3.0;
+/// The fold arrow's column, and the eye's and the lock's.
+const FOLD_W: f32 = 16.0;
+const TOGGLE_W: f32 = 22.0;
+/// Small icons: the fold arrow, the eye and the lock.
+const SMALL_ICON: f32 = 16.0;
+/// A dock at least this wide shows every row's class.
+pub const WIDE_DOCK: f32 = 320.0;
+/// How far the pointer moves before a press on a row becomes a drag.
+const DRAG_START: f32 = 6.0;
+/// The row menu's width.
+const MENU_W: f32 = 210.0;
 
 /// The left dock's tabs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -44,6 +82,82 @@ pub enum DockTab {
     Project,
 }
 
+/// What the Scene tab asks of the editor (v0.4 D7.5).
+#[derive(Debug, Clone, PartialEq)]
+pub enum OutlineCommand {
+    /// Flip the node's `visible` (one undoable edit).
+    ToggleVisible(NodeId),
+    /// Lock or unlock the node in the scene view (editor-only).
+    ToggleLock(NodeId),
+    /// Put `node` under `parent` at `index` among its other children
+    /// (`None`: last): one undoable `Reparent`.
+    Move {
+        node: NodeId,
+        parent: NodeId,
+        index: Option<usize>,
+    },
+}
+
+/// One scene node as the tree lists it, read from the document at the
+/// last rebuild.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TreeEntry {
+    pub node: NodeId,
+    pub name: String,
+    pub class: &'static str,
+    /// The instance's scene file for an instance root.
+    pub instance: Option<String>,
+    pub depth: usize,
+    /// Its parent and its place among the parent's children.
+    pub parent: Option<NodeId>,
+    pub index: usize,
+    pub has_children: bool,
+    /// `Player/Gun`, for the fold memory.
+    pub path: String,
+    /// It has a position (for a class without its own icon).
+    pub placed: bool,
+    /// Inside an instance (ADR-060): greyed, not editable.
+    pub in_instance: bool,
+    /// Its `visible`, if it has one.
+    pub visible: Option<bool>,
+}
+
+/// The widgets of one shown scene row.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TreeRow {
+    pub node: NodeId,
+    /// Index in [`Outline::entries`].
+    pub entry: usize,
+    /// The row's background (selection, hover, drop target).
+    pub panel: NodeId,
+    /// The fold arrow (`None` without children).
+    pub fold: Option<NodeId>,
+    /// The name button (icon, name, class).
+    pub button: NodeId,
+    pub eye: Option<NodeId>,
+    pub lock: Option<NodeId>,
+}
+
+/// Where a dragged row would land.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Drop {
+    /// Before or after the row of this entry, in its parent.
+    Before(usize),
+    After(usize),
+    /// Under this entry's node, last.
+    Into(usize),
+}
+
+/// A press on a row, and the drag it may become.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RowDrag {
+    /// The entry pressed.
+    pub entry: usize,
+    pub from: Vec2,
+    pub active: bool,
+    pub drop: Option<Drop>,
+}
+
 #[derive(Node, Clone, Debug)]
 #[class_name = "EditorOutline"]
 pub struct Outline {
@@ -51,16 +165,47 @@ pub struct Outline {
     pub panel: NodeId,
     pub scene_tab: NodeId,
     pub library_tab: NodeId,
-    /// The Scene tab's page: the scroll list and the move footer.
+    /// The Scene tab's page: the filter strip and the scroll list.
     pub scene_page: NodeId,
+    pub filter_bar: NodeId,
+    pub filter_icon: NodeId,
+    pub filter_field: NodeId,
+    /// The filter as typed (rows match it ignoring case).
+    pub filter: String,
     pub scroll: NodeId,
     /// The row list, rebuilt after structural edits.
     pub list: NodeId,
-    /// `(button, scene node)` per row, in outline order.
+    /// `(name button, scene node)` per shown row, in outline order.
     pub rows: Vec<(NodeId, NodeId)>,
-    pub footer: NodeId,
-    /// `(button, move)`: Up, Down, In, Out.
-    pub moves: Vec<(NodeId, Shift)>,
+    /// The scene's nodes as read at the last rebuild.
+    pub entries: Vec<TreeEntry>,
+    /// The widgets of each shown scene row (empty while playing).
+    pub tree_rows: Vec<TreeRow>,
+    /// Folded node paths, per scene file (kept while the editor is open).
+    pub folded: BTreeMap<String, BTreeSet<String>>,
+    /// The scene the entries are from.
+    pub scene_key: String,
+    /// Nodes locked in the scene view (from the editor's lock store).
+    pub locked: HashSet<NodeId>,
+    pub selected: Option<NodeId>,
+    /// The row under the pointer.
+    pub hovered: Option<NodeId>,
+    /// The accent line where a dragged row would go.
+    pub drop_line: NodeId,
+    pub drag: Option<RowDrag>,
+    /// The row menu (a right click) and its `(button, command)` items.
+    pub menu: NodeId,
+    pub menu_list: NodeId,
+    pub menu_items: Vec<(NodeId, EditorCommand)>,
+    /// The node the open menu is for.
+    pub menu_for: Option<NodeId>,
+    /// The dock's width, for the rows' class.
+    pub width: f32,
+    /// The tree has the keys: the last click was on its rows (Alt+↑ ↓
+    /// move, Tab / Shift+Tab in and out, ↑ ↓ select, ← → fold).
+    pub keys: bool,
+    /// Fold (`true`) or unfold this node at the next frame (← →).
+    pub fold_request: Option<(NodeId, bool)>,
     /// The Add Node tab's page and its `(button, class)` list.
     pub library: NodeId,
     pub library_scroll: NodeId,
@@ -71,10 +216,15 @@ pub struct Outline {
     pub project: ProjectTab,
     pub ui_root: NodeId,
     pub tab: DockTab,
-    /// The tab strip, green while it shows the running game.
+    /// The tab strip.
     pub strip: NodeId,
+    /// "Running", at the strip's right while a game plays (D7.6): the
+    /// rows show the running tree, or the scene's again.
+    pub running: NodeId,
     /// The rows are the running game's nodes (D4).
     pub live: bool,
+    /// The icon sheet, once loaded (D7.2).
+    pub icons: Option<IconSheet>,
 }
 
 impl Outline {
@@ -88,17 +238,14 @@ impl Outline {
         layout: &EditorLayout,
     ) -> Self {
         let theme = style::theme();
-        let panel = add(
-            tree,
-            ui_root,
-            Panel::new().with_border(1.0, Some(SEPARATOR)),
-        );
+        let p = style::palette();
+        let panel = add(tree, ui_root, Panel::new().with_border(1.0, Some(p.line)));
         // Tab strip.
         let strip = add(
             tree,
             panel,
             Panel::new()
-                .with_background(CHROME_BG)
+                .with_background(p.chrome)
                 .with_border(0.0, None)
                 .with_anchors(Anchors::TOP_WIDE)
                 .with_min_size(Vec2::new(0.0, TAB_H)),
@@ -119,51 +266,63 @@ impl Outline {
         let library_tab = add(tree, tabs, tab("Add Node"));
         let project_tab = add(tree, tabs, tab("Project"));
 
-        // Scene page.
+        // Scene page: the filter, the rows, the drop line over them.
         let scene_page = add(tree, panel, Panel::transparent());
+        let filter_bar = add(
+            tree,
+            scene_page,
+            HBox::new()
+                .with_spacing(4.0)
+                .with_padding(Margins::new(6.0, 5.0, 6.0, 5.0)),
+        );
+        // The search icon once the sheet is loaded; a click focuses the field.
+        let filter_icon = add(
+            tree,
+            filter_bar,
+            Button::new("")
+                .flat()
+                .with_min_size(Vec2::new(TOGGLE_W, 0.0)),
+        );
+        let filter_field = add(
+            tree,
+            filter_bar,
+            TextInput::new()
+                .with_placeholder("Filter nodes")
+                // Narrow at least: the Running toggle shares the row (D7.6).
+                .with_min_size(Vec2::new(60.0, ROW_H - 2.0))
+                .with_tooltip(
+                    "Show the nodes whose name or class holds this text. Escape clears it.",
+                )
+                .expanding(),
+        );
+        // While a game plays here (D7.6): the running tree, or the scene's.
+        let running = add(
+            tree,
+            filter_bar,
+            Button::new("● Running")
+                .with_text_color(p.playing_text)
+                .with_padding(Vec2::new(8.0, 3.0))
+                .with_tooltip("Show the running game's nodes; again for the scene's")
+                .with_min_size(Vec2::new(0.0, ROW_H - 2.0))
+                .hidden(),
+        );
         let scroll = add(tree, scene_page, ScrollContainer::new());
         let list = add(
             tree,
             scroll,
             VBox::new()
                 .with_spacing(0.0)
-                .with_padding(Margins::new(4.0, 4.0, 4.0, 4.0)),
+                .with_padding(Margins::new(4.0, 2.0, 4.0, 4.0)),
         );
-        let footer = add(
+        let drop_line = add(
             tree,
             scene_page,
             Panel::new()
-                .with_background(CHROME_BG)
-                .with_border(1.0, Some(SEPARATOR)),
+                .with_background(p.accent)
+                .with_border(0.0, None)
+                .with_corner_radius(1.0)
+                .hidden(),
         );
-        let bar = add(
-            tree,
-            footer,
-            HBox::new()
-                .with_spacing(2.0)
-                .with_padding(Margins::new(6.0, 4.0, 6.0, 4.0))
-                .with_anchors(Anchors::FULL_RECT),
-        );
-        add(
-            tree,
-            bar,
-            style::caption("Move").with_min_size(Vec2::new(42.0, 0.0)),
-        );
-        let moves = [
-            ("↑", Shift::Up),
-            ("↓", Shift::Down),
-            ("→ In", Shift::In),
-            ("← Out", Shift::Out),
-        ]
-        .into_iter()
-        .map(|(text, shift)| {
-            let b = Button::new(text)
-                .flat()
-                .with_align(Alignment::Center)
-                .with_min_size(Vec2::new(32.0, 0.0));
-            (add(tree, bar, b), shift)
-        })
-        .collect();
 
         // Add Node page: the classes by group (ADR-069), scrolled.
         let library = add(tree, panel, Panel::transparent().hidden());
@@ -204,17 +363,53 @@ impl Outline {
 
         let project = ProjectTab::build(tree, panel, files_root);
 
-        let outline = Self {
+        // The row menu: over everything, raised when it opens.
+        let menu = add(
+            tree,
+            ui_root,
+            style::popup()
+                .with_anchors(Anchors::TOP_LEFT)
+                .blocking()
+                .hidden(),
+        );
+        let menu_list = add(
+            tree,
+            menu,
+            VBox::new()
+                .with_spacing(0.0)
+                .with_padding(Margins::all(4.0))
+                .with_anchors(Anchors::FULL_RECT),
+        );
+
+        let mut outline = Self {
             name: "Outline".into(),
             panel,
             scene_tab,
             library_tab,
             scene_page,
+            filter_bar,
+            filter_icon,
+            filter_field,
+            filter: String::new(),
             scroll,
             list,
             rows: Vec::new(),
-            footer,
-            moves,
+            entries: Vec::new(),
+            tree_rows: Vec::new(),
+            folded: BTreeMap::new(),
+            scene_key: String::new(),
+            locked: HashSet::new(),
+            selected: None,
+            hovered: None,
+            drop_line,
+            drag: None,
+            menu,
+            menu_list,
+            menu_items: Vec::new(),
+            menu_for: None,
+            width: 0.0,
+            keys: false,
+            fold_request: None,
             library,
             library_scroll,
             classes: class_column,
@@ -224,30 +419,51 @@ impl Outline {
             ui_root,
             tab: DockTab::Scene,
             strip,
+            running,
             live: false,
+            icons: None,
         };
-        let mut outline = outline;
         outline.place(tree, layout);
         outline
+    }
+
+    /// Show class icons from `sheet` on the Add Node list now, and on
+    /// the rows from the next rebuild.
+    pub fn set_icons(&mut self, tree: &mut NodeTree, sheet: IconSheet) {
+        self.icons = Some(sheet);
+        for &(id, class) in &self.class_buttons {
+            if let Some(b) = node_mut::<Button>(tree, id) {
+                set_row_icon(b, class_icon_for(Some(sheet), class, false, true));
+            }
+        }
+        if let Some(b) = node_mut::<Button>(tree, self.filter_icon) {
+            b.set_icon(Some(ButtonIcon {
+                size: SMALL_ICON,
+                only: true,
+                tint: Some(style::palette().text_muted),
+                ..ButtonIcon::new(sheet.image(Icon::Search))
+            }));
+        }
     }
 
     /// Fit the dock and its pages to `layout`.
     pub fn place(&mut self, tree: &mut NodeTree, layout: &EditorLayout) {
         let r = layout.outline();
+        self.width = r.w;
         pin_panel(tree, self.panel, r, layout.window);
         let page = Vec2::new(r.w, (r.h - TAB_H).max(0.0));
         place::<Panel>(tree, self.scene_page, Vec2::new(0.0, TAB_H), page);
         place::<Panel>(tree, self.library, Vec2::new(0.0, TAB_H), page);
         self.project.place(tree, TAB_H, page);
         place::<ScrollContainer>(tree, self.library_scroll, Vec2::ZERO, page);
-        let list = Vec2::new(page.x, (page.y - FOOTER_H).max(0.0));
-        place::<ScrollContainer>(tree, self.scroll, Vec2::ZERO, list);
-        place::<Panel>(
+        place::<HBox>(
             tree,
-            self.footer,
-            Vec2::new(0.0, list.y),
-            Vec2::new(page.x, FOOTER_H),
+            self.filter_bar,
+            Vec2::ZERO,
+            Vec2::new(page.x, FILTER_H),
         );
+        let list = Vec2::new(page.x, (page.y - FILTER_H).max(0.0));
+        place::<ScrollContainer>(tree, self.scroll, Vec2::new(0.0, FILTER_H), list);
     }
 
     /// Show the Scene or the Add Node tab.
@@ -284,82 +500,839 @@ impl Outline {
         self.project.mark(tree);
     }
 
-    /// Replace the rows with one per live node. Ignored while the rows
-    /// are the running game's.
+    /// Read the scene's nodes from `doc` and show them. Ignored while
+    /// the rows are the running game's.
     pub fn rebuild(&mut self, ctx: &mut NodeContext, doc: &Document, selected: Option<NodeId>) {
         if self.live {
             return;
         }
-        for &(button, _) in &self.rows {
-            ctx.despawn(button);
-        }
-        self.rows = doc
-            .outline()
-            .iter()
-            .map(|row| {
-                let name = doc.tree().get(row.id).map_or("?", |n| n.name());
-                // An instance root shows its scene's file; what is inside
-                // an instance is greyed (locked, ADR-060).
-                let hint = match &row.instance {
-                    Some(path) => path.rsplit('/').next().unwrap_or(path).to_string(),
-                    None => doc.class_of(row.id).unwrap_or("").to_string(),
-                };
-                let b = Button::new(name)
-                    .flat()
-                    .with_hint(hint)
-                    .with_indent(row.depth as f32 * INDENT)
-                    .with_selected(selected == Some(row.id))
-                    .with_min_size(Vec2::new(0.0, ROW_H));
-                let b = if row.locked { b.disabled() } else { b };
-                (ctx.spawn_child(self.list, b), row.id)
-            })
-            .collect();
+        self.selected = selected;
+        self.scene_key = doc
+            .path()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
+        self.entries = entries(doc);
+        self.respawn(ctx);
     }
 
-    /// Update the selection and names in place. Ignored while the rows
-    /// are the running game's.
-    pub fn refresh(&self, tree: &mut NodeTree, doc: &Document, selected: Option<NodeId>) {
+    /// Show the rows of [`Self::entries`] the folds and the filter let
+    /// through, replacing the ones shown.
+    pub fn respawn(&mut self, ctx: &mut NodeContext) {
         if self.live {
             return;
         }
-        for &(button, node) in &self.rows {
-            let name = doc
-                .tree()
-                .get(node)
-                .map_or_else(String::new, |n| n.name().to_string());
-            if let Some(b) = node_mut::<Button>(tree, button) {
+        self.clear_rows(ctx);
+        let shown = self.shown_entries();
+        let wide = self.width >= WIDE_DOCK;
+        for i in shown {
+            let e = self.entries[i].clone();
+            let row = self.spawn_row(ctx, i, &e, wide);
+            self.rows.push((row.button, e.node));
+            self.tree_rows.push(row);
+        }
+        self.hovered = None;
+    }
+
+    fn clear_rows(&mut self, ctx: &mut NodeContext) {
+        let panels: HashSet<NodeId> = self.tree_rows.iter().map(|r| r.button).collect();
+        for &(button, _) in &self.rows {
+            if !panels.contains(&button) {
+                ctx.despawn(button);
+            }
+        }
+        for row in std::mem::take(&mut self.tree_rows) {
+            ctx.despawn(row.panel);
+        }
+        self.rows.clear();
+    }
+
+    /// The entries shown: every one under no folded node, or, with a
+    /// filter, the ones that match and their ancestors.
+    pub fn shown_entries(&self) -> Vec<usize> {
+        let filter = self.filter.trim().to_lowercase();
+        if !filter.is_empty() {
+            let mut keep = vec![false; self.entries.len()];
+            // Ancestors of entry i are the nearest earlier entries with a
+            // smaller depth, one per level.
+            for (i, e) in self.entries.iter().enumerate() {
+                let hit = e.name.to_lowercase().contains(&filter)
+                    || e.class.to_lowercase().contains(&filter);
+                if !hit {
+                    continue;
+                }
+                keep[i] = true;
+                let mut depth = e.depth;
+                for j in (0..i).rev() {
+                    if depth == 0 {
+                        break;
+                    }
+                    if self.entries[j].depth < depth {
+                        keep[j] = true;
+                        depth = self.entries[j].depth;
+                    }
+                }
+            }
+            return (0..self.entries.len()).filter(|&i| keep[i]).collect();
+        }
+        let folded = self.folded.get(&self.scene_key);
+        let mut out = Vec::new();
+        let mut hide_below: Option<usize> = None;
+        for (i, e) in self.entries.iter().enumerate() {
+            if let Some(d) = hide_below {
+                if e.depth > d {
+                    continue;
+                }
+                hide_below = None;
+            }
+            out.push(i);
+            if e.has_children && folded.is_some_and(|f| f.contains(&e.path)) {
+                hide_below = Some(e.depth);
+            }
+        }
+        out
+    }
+
+    /// The node at `path` is folded in this scene.
+    pub fn is_folded(&self, path: &str) -> bool {
+        self.folded
+            .get(&self.scene_key)
+            .is_some_and(|f| f.contains(path))
+    }
+
+    /// Fold or unfold the node of entry `i`.
+    pub fn toggle_fold(&mut self, ctx: &mut NodeContext, i: usize) {
+        let Some(e) = self.entries.get(i) else { return };
+        let set = self.folded.entry(self.scene_key.clone()).or_default();
+        if !set.remove(&e.path) {
+            set.insert(e.path.clone());
+        }
+        self.respawn(ctx);
+    }
+
+    /// Show the rows matching `text`.
+    pub fn set_filter(&mut self, ctx: &mut NodeContext, text: &str) {
+        if self.filter == text {
+            return;
+        }
+        self.filter = text.to_string();
+        self.respawn(ctx);
+    }
+
+    fn spawn_row(&self, ctx: &mut NodeContext, i: usize, e: &TreeEntry, wide: bool) -> TreeRow {
+        let p = style::palette();
+        let selected = self.selected == Some(e.node);
+        let panel = ctx.spawn_child(
+            self.list,
+            Panel::new()
+                .with_border(0.0, None)
+                .with_min_size(Vec2::new(0.0, ROW_H)),
+        );
+        if let Some(pn) = node_mut::<Panel>(ctx.tree(), panel) {
+            paint_panel(pn, selected, false, false);
+        }
+        let hbox = ctx.spawn_child(
+            panel,
+            HBox::new()
+                .with_spacing(0.0)
+                .with_padding(Margins::new(e.depth as f32 * INDENT, 0.0, 2.0, 0.0))
+                .with_anchors(Anchors::FULL_RECT),
+        );
+        let fold = if e.has_children {
+            let folded = self.is_folded(&e.path) && self.filter.trim().is_empty();
+            let mut b = Button::new(if folded { "Unfold" } else { "Fold" })
+                .flat()
+                .with_padding(Vec2::ZERO)
+                .with_min_size(Vec2::new(FOLD_W, ROW_H));
+            set_small_icon(
+                &mut b,
+                self.icons,
+                if folded {
+                    Icon::ChevronRight
+                } else {
+                    Icon::ChevronDown
+                },
+                p.text_secondary,
+                if folded { ">" } else { "v" },
+            );
+            Some(ctx.spawn_child(hbox, b))
+        } else {
+            ctx.spawn_child(
+                hbox,
+                Panel::transparent().with_min_size(Vec2::new(FOLD_W, ROW_H)),
+            );
+            None
+        };
+        // An instance root shows its scene's file; what is inside an
+        // instance is greyed (locked, ADR-060).
+        let hint = match &e.instance {
+            Some(path) => path.rsplit('/').next().unwrap_or(path).to_string(),
+            None => e.class.to_string(),
+        };
+        let mut b = Button::new(e.name.as_str())
+            .flat()
+            .with_hint(if wide { hint } else { String::new() })
+            .with_selected(selected)
+            .with_min_size(Vec2::new(0.0, ROW_H))
+            .expanding();
+        if e.visible == Some(false) {
+            b.text_color = Some(p.text_disabled);
+        }
+        set_row_icon(
+            &mut b,
+            class_icon_for(self.icons, e.class, e.placed, !e.in_instance),
+        );
+        let b = if e.in_instance { b.disabled() } else { b };
+        let button = ctx.spawn_child(hbox, b);
+        let eye = (e.visible.is_some() && !e.in_instance).then(|| {
+            let mut b = Button::new("Visible")
+                .flat()
+                .with_padding(Vec2::ZERO)
+                .with_min_size(Vec2::new(TOGGLE_W, ROW_H))
+                .with_tooltip("Show or hide the node (H)");
+            paint_eye(&mut b, self.icons, e.visible == Some(true), false);
+            ctx.spawn_child(hbox, b)
+        });
+        let lock = (e.parent.is_some() || e.visible.is_some()).then(|| {
+            let mut b = Button::new("Lock")
+                .flat()
+                .with_padding(Vec2::ZERO)
+                .with_min_size(Vec2::new(TOGGLE_W, ROW_H))
+                .with_tooltip("Lock: the scene view cannot pick or drag the node");
+            paint_lock(&mut b, self.icons, self.locked.contains(&e.node), false);
+            ctx.spawn_child(hbox, b)
+        });
+        TreeRow {
+            node: e.node,
+            entry: i,
+            panel,
+            fold,
+            button,
+            eye,
+            lock,
+        }
+    }
+
+    /// Update the selection, names, eyes and locks in place. Ignored
+    /// while the rows are the running game's.
+    pub fn refresh(&mut self, tree: &mut NodeTree, doc: &Document, selected: Option<NodeId>) {
+        if self.live {
+            return;
+        }
+        self.selected = selected;
+        let p = style::palette();
+        let hovered = self.hovered;
+        for row in &self.tree_rows {
+            let node = doc.tree().get(row.node);
+            let name = node.map_or_else(String::new, |n| n.name().to_string());
+            let visible = node.and_then(|n| n.get_property("visible")?.as_bool());
+            if let Some(e) = self.entries.get_mut(row.entry) {
+                e.visible = visible;
+                e.name.clone_from(&name);
+            }
+            let is_selected = selected == Some(row.node);
+            let is_hovered = hovered == Some(row.node);
+            if let Some(b) = node_mut::<Button>(tree, row.button) {
                 if b.text != name {
                     b.set_text(name);
                 }
-                b.set_selected(selected == Some(node));
+                b.set_selected(is_selected);
+                let colour = (visible == Some(false)).then_some(p.text_disabled);
+                if b.text_color != colour {
+                    b.text_color = colour;
+                }
+            }
+            if let Some(eye) = row.eye
+                && let Some(b) = node_mut::<Button>(tree, eye)
+            {
+                paint_eye(b, self.icons, visible != Some(false), is_hovered);
+            }
+            if let Some(lock) = row.lock
+                && let Some(b) = node_mut::<Button>(tree, lock)
+            {
+                paint_lock(b, self.icons, self.locked.contains(&row.node), is_hovered);
+            }
+            let target = self
+                .drag
+                .and_then(|d| d.drop)
+                .is_some_and(|d| d == Drop::Into(row.entry));
+            if let Some(pn) = node_mut::<Panel>(tree, row.panel) {
+                paint_panel(pn, is_selected, is_hovered, target);
             }
         }
     }
 
-    /// Grey the move buttons without a selection or while playing.
-    pub fn set_moves_enabled(&self, tree: &mut NodeTree, on: bool) {
-        for &(b, _) in &self.moves {
-            if let Some(b) = node_mut::<Button>(tree, b)
-                && b.is_disabled() == on
+    /// The row whose name button, eye, lock or fold arrow is `button`.
+    fn row_of(&self, button: NodeId) -> Option<&TreeRow> {
+        self.tree_rows.iter().find(|r| {
+            r.button == button
+                || r.eye == Some(button)
+                || r.lock == Some(button)
+                || r.fold == Some(button)
+        })
+    }
+
+    /// `pos` is on the Scene tab's list.
+    fn row_area(&self, tree: &NodeTree, pos: Vec2) -> bool {
+        tree.get(self.scene_page).is_some_and(|n| n.visible())
+            && rect_of(tree, self.scroll).is_some_and(|r| r.contains(pos))
+    }
+
+    /// The shown row under `pos` (its background's rect).
+    fn row_at(&self, tree: &NodeTree, pos: Vec2) -> Option<TreeRow> {
+        let view = tree.get_as::<ScrollContainer>(self.scroll)?.rect();
+        if !view.contains(pos) || !tree.get(self.scene_page).is_some_and(|n| n.visible()) {
+            return None;
+        }
+        self.tree_rows
+            .iter()
+            .find(|r| rect_of(tree, r.panel).is_some_and(|rect| rect.contains(pos)))
+            .copied()
+    }
+
+    /// The filter field has the keys, the row menu is open or a row is
+    /// being dragged in the dock `id`: Escape is the Scene tab's, not a
+    /// quit.
+    pub fn takes_escape(tree: &mut NodeTree, id: NodeId) -> bool {
+        let Some((ui_root, field, dragging, menu)) = node_mut::<Outline>(tree, id).map(|o| {
+            (
+                o.ui_root,
+                o.filter_field,
+                o.drag.is_some_and(|d| d.active),
+                o.menu,
+            )
+        }) else {
+            return false;
+        };
+        let focused = node_mut::<UiRoot>(tree, ui_root).and_then(|r| r.focused());
+        focused == Some(field) || dragging || tree.get(menu).is_some_and(|n| n.visible())
+    }
+
+    /// The row menu of the dock `id` shows and covers `pos`.
+    pub fn menu_covers_at(tree: &NodeTree, id: NodeId, pos: Vec2) -> bool {
+        tree.get_as::<Outline>(id)
+            .is_some_and(|o| o.menu_covers(tree, pos))
+    }
+
+    /// The row menu shows.
+    pub fn menu_open(&self, tree: &NodeTree) -> bool {
+        tree.get(self.menu).is_some_and(|n| n.visible())
+    }
+
+    /// The row menu shows and covers `pos`.
+    pub fn menu_covers(&self, tree: &NodeTree, pos: Vec2) -> bool {
+        self.menu_open(tree) && rect_of(tree, self.menu).is_some_and(|r| r.contains(pos))
+    }
+
+    /// Open the row menu for `entry` at `at` (a window point).
+    pub fn open_menu(&mut self, ctx: &mut NodeContext, entry: usize, at: Vec2) {
+        self.close_menu(ctx);
+        let Some(e) = self.entries.get(entry).cloned() else {
+            return;
+        };
+        use EditorCommand as C;
+        use OutlineCommand as O;
+        let mut items: Vec<Option<(&str, String, EditorCommand)>> = vec![
+            Some(("Rename", "F2".into(), C::FocusRename)),
+            Some(("Duplicate", style::command_key("D"), C::Duplicate)),
+            Some(("Delete", "Del".into(), C::Delete)),
+            None,
+            Some(("Copy", style::command_key("C"), C::Copy)),
+            Some(("Paste", style::command_key("V"), C::Paste)),
+            Some(("Add Child Node…", "A".into(), C::ToggleClasses)),
+            None,
+            Some(("Move Up", style::alt_key("↑"), C::Shift(Shift::Up))),
+            Some(("Move Down", style::alt_key("↓"), C::Shift(Shift::Down))),
+            Some(("Move Into Node Above", "Tab".into(), C::Shift(Shift::In))),
+            Some((
+                "Move Out of Parent",
+                super::zoom::shift_key("Tab"),
+                C::Shift(Shift::Out),
+            )),
+            None,
+        ];
+        if let Some(v) = e.visible {
+            let text = if v { "Hide" } else { "Show" };
+            items.push(Some((
+                text,
+                String::new(),
+                C::Outline(O::ToggleVisible(e.node)),
+            )));
+        }
+        let text = if self.locked.contains(&e.node) {
+            "Unlock"
+        } else {
+            "Lock"
+        };
+        items.push(Some((
+            text,
+            String::new(),
+            C::Outline(O::ToggleLock(e.node)),
+        )));
+        let mut height = 8.0;
+        for item in items {
+            match item {
+                Some((text, key, command)) => {
+                    let mut b = Button::new(text)
+                        .flat()
+                        .with_hint(key)
+                        .with_min_size(Vec2::new(0.0, ROW_H));
+                    let editable = !e.in_instance || matches!(command, C::Copy | C::FocusRename);
+                    let root_move = e.parent.is_none()
+                        && matches!(command, C::Shift(_) | C::Delete | C::Duplicate);
+                    if !editable || root_move {
+                        b = b.disabled();
+                    }
+                    let id = ctx.spawn_child(self.menu_list, b);
+                    self.menu_items.push((id, command));
+                    height += ROW_H;
+                }
+                None => {
+                    let id = ctx.spawn_child(
+                        self.menu_list,
+                        Panel::new()
+                            .with_background(style::palette().line)
+                            .with_border(0.0, None)
+                            .with_min_size(Vec2::new(0.0, 1.0)),
+                    );
+                    self.menu_items.push((id, C::Undo)); // a line, never clicked
+                    height += 1.0;
+                }
+            }
+        }
+        let window = ctx.viewport();
+        let tree = ctx.tree();
+        let x = at.x.min((window.w - MENU_W).max(0.0));
+        let y = at.y.min((window.h - height).max(0.0));
+        place::<Panel>(tree, self.menu, Vec2::new(x, y), Vec2::new(MENU_W, height));
+        // Raise it over the panels built after the dock.
+        let _ = tree.detach(self.menu);
+        let _ = tree.attach(self.menu, self.ui_root);
+        set_visible(tree, self.menu, true);
+        self.menu_for = Some(e.node);
+    }
+
+    /// Close the row menu.
+    pub fn close_menu(&mut self, ctx: &mut NodeContext) {
+        for (id, _) in std::mem::take(&mut self.menu_items) {
+            ctx.despawn(id);
+        }
+        self.menu_for = None;
+        set_visible(ctx.tree(), self.menu, false);
+    }
+
+    /// Where a row dragged to `pos` would land, if it may.
+    fn drop_at(&self, tree: &NodeTree, from: usize, pos: Vec2) -> Option<Drop> {
+        let row = self.row_at(tree, pos)?;
+        let r = rect_of(tree, row.panel)?;
+        let t = row.entry;
+        let target = self.entries.get(t)?;
+        // Never onto itself or under its own subtree.
+        if self.is_within(t, from) || target.in_instance {
+            return None;
+        }
+        let at = (pos.y - r.y) / r.h.max(1.0);
+        let shown_children =
+            target.has_children && !(self.is_folded(&target.path) && self.filter.trim().is_empty());
+        let drop = if target.parent.is_none() {
+            Drop::Into(t)
+        } else if at < 0.3 {
+            Drop::Before(t)
+        } else if at > 0.7 && !shown_children {
+            Drop::After(t)
+        } else {
+            Drop::Into(t)
+        };
+        Some(drop)
+    }
+
+    /// Entry `i` is entry `of` or under it.
+    fn is_within(&self, i: usize, of: usize) -> bool {
+        let Some(base) = self.entries.get(of) else {
+            return false;
+        };
+        if i == of {
+            return true;
+        }
+        i > of
+            && self.entries[of + 1..=i]
+                .iter()
+                .all(|e| e.depth > base.depth)
+    }
+
+    /// The `Move` a drop of entry `from` asks for.
+    pub fn move_for(&self, from: usize, drop: Drop) -> Option<OutlineCommand> {
+        let source = self.entries.get(from)?;
+        let (parent, index) = match drop {
+            Drop::Into(t) => (self.entries.get(t)?.node, None),
+            Drop::Before(t) | Drop::After(t) => {
+                let target = self.entries.get(t)?;
+                let parent = target.parent?;
+                let mut index = target.index + usize::from(matches!(drop, Drop::After(_)));
+                // Counted among the other children: the moved node leaves
+                // its place first.
+                if source.parent == Some(parent) && source.index < index {
+                    index -= 1;
+                }
+                (parent, Some(index))
+            }
+        };
+        Some(OutlineCommand::Move {
+            node: source.node,
+            parent,
+            index,
+        })
+    }
+
+    /// Show where the drag would land: a line between rows, or the
+    /// target row outlined.
+    fn show_drop(&self, tree: &mut NodeTree, drop: Option<Drop>) {
+        let line = match drop {
+            Some(Drop::Before(t) | Drop::After(t)) => {
+                let after = matches!(drop, Some(Drop::After(_)));
+                let row = self.tree_rows.iter().find(|r| r.entry == t);
+                let page = rect_of(tree, self.scene_page);
+                match (row.and_then(|r| rect_of(tree, r.panel)), page) {
+                    (Some(r), Some(page)) => {
+                        let depth = self.entries[t].depth as f32 * INDENT + FOLD_W;
+                        let y = if after { r.y + r.h } else { r.y } - 1.0;
+                        Some(Rect::new(
+                            r.x + depth - page.x,
+                            y - page.y,
+                            (r.w - depth).max(8.0),
+                            2.0,
+                        ))
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        match line {
+            Some(r) => {
+                place::<Panel>(
+                    tree,
+                    self.drop_line,
+                    Vec2::new(r.x, r.y),
+                    Vec2::new(r.w, r.h),
+                );
+                set_visible(tree, self.drop_line, true);
+            }
+            None => set_visible(tree, self.drop_line, false),
+        }
+        for row in &self.tree_rows {
+            let target = drop == Some(Drop::Into(row.entry));
+            let selected = self.selected == Some(row.node);
+            let hovered = self.hovered == Some(row.node) && drop.is_none();
+            if let Some(pn) = node_mut::<Panel>(tree, row.panel) {
+                paint_panel(pn, selected, hovered, target);
+            }
+        }
+    }
+
+    /// Each frame: hover, drags, the row menu, Escape in the filter.
+    fn frame(&mut self, ctx: &mut NodeContext) {
+        let me = ctx.current_id();
+        let input = ctx.input().clone();
+        let pos = input.mouse_pos;
+        // The row menu: a press outside closes it.
+        if self.menu_open(ctx.tree()) {
+            let inside = self.menu_covers(ctx.tree(), pos);
+            if ((input.mouse_left_pressed || input.mouse_right_pressed) && !inside)
+                || input.is_key_pressed(Key::Escape)
             {
-                b.set_disabled(!on);
+                self.close_menu(ctx);
+            }
+            return;
+        }
+        if self.live {
+            self.keys = false;
+            return;
+        }
+        if input.mouse_left_pressed || input.mouse_right_pressed {
+            self.keys = self.row_area(ctx.tree(), pos);
+        }
+        if let Some((node, fold)) = self.fold_request.take()
+            && let Some(i) = self.entries.iter().position(|e| e.node == node)
+            && self.entries[i].has_children
+            && self.is_folded(&self.entries[i].path) != fold
+        {
+            self.toggle_fold(ctx, i);
+        }
+        // Escape in the filter clears it.
+        let focused = node_mut::<UiRoot>(ctx.tree(), self.ui_root).and_then(|r| r.focused());
+        if focused == Some(self.filter_field) && input.is_key_pressed(Key::Escape) {
+            if let Some(f) = node_mut::<TextInput>(ctx.tree(), self.filter_field) {
+                f.set_text("");
+            }
+            if let Some(r) = node_mut::<UiRoot>(ctx.tree(), self.ui_root) {
+                r.request_focus(None);
+            }
+            self.set_filter(ctx, "");
+            return;
+        }
+        // Hover: the row under the pointer shows its class and lock.
+        let under = self.row_at(ctx.tree(), pos).map(|r| r.node);
+        if under != self.hovered {
+            self.hovered = under;
+            self.paint_hover(ctx.tree());
+        }
+        // A right click: select the row and open its menu.
+        if input.mouse_right_pressed
+            && let Some(row) = self.row_at(ctx.tree(), pos)
+        {
+            ctx.emit(NodeSelected {
+                sender: me,
+                node: row.node,
+            });
+            self.open_menu(ctx, row.entry, pos);
+            return;
+        }
+        // Drags.
+        if input.mouse_left_pressed {
+            self.drag = self
+                .tree_rows
+                .iter()
+                .find(|r| rect_of(ctx.tree(), r.button).is_some_and(|b| b.contains(pos)))
+                .filter(|r| {
+                    self.entries
+                        .get(r.entry)
+                        .is_some_and(|e| e.parent.is_some() && !e.in_instance)
+                })
+                .map(|r| RowDrag {
+                    entry: r.entry,
+                    from: pos,
+                    active: false,
+                    drop: None,
+                });
+            return;
+        }
+        let Some(mut drag) = self.drag else { return };
+        if input.is_key_pressed(Key::Escape) {
+            self.drag = None;
+            self.show_drop(ctx.tree(), None);
+            return;
+        }
+        if input.mouse_left_down {
+            if !drag.active && pos.distance(drag.from) >= DRAG_START {
+                drag.active = true;
+            }
+            if drag.active {
+                drag.drop = self.drop_at(ctx.tree(), drag.entry, pos);
+                self.show_drop(ctx.tree(), drag.drop);
+            }
+            self.drag = Some(drag);
+            return;
+        }
+        // Released.
+        self.drag = None;
+        self.show_drop(ctx.tree(), None);
+        if let (true, Some(drop)) = (drag.active, drag.drop)
+            && let Some(command) = self.move_for(drag.entry, drop)
+        {
+            ctx.emit(CommandRequested {
+                sender: me,
+                command: EditorCommand::Outline(command),
+            });
+        }
+    }
+
+    /// Show the hovered row's class, lock and bright eye; the others'
+    /// back to rest.
+    fn paint_hover(&self, tree: &mut NodeTree) {
+        let wide = self.width >= WIDE_DOCK;
+        for row in &self.tree_rows {
+            let Some(e) = self.entries.get(row.entry) else {
+                continue;
+            };
+            let on = self.hovered == Some(row.node);
+            if let Some(b) = node_mut::<Button>(tree, row.button) {
+                let hint = if on || wide {
+                    match &e.instance {
+                        Some(path) => path.rsplit('/').next().unwrap_or(path).to_string(),
+                        None => e.class.to_string(),
+                    }
+                } else {
+                    String::new()
+                };
+                if b.hint != hint {
+                    b.set_hint(hint);
+                }
+            }
+            if let Some(eye) = row.eye
+                && let Some(b) = node_mut::<Button>(tree, eye)
+            {
+                paint_eye(b, self.icons, e.visible != Some(false), on);
+            }
+            if let Some(lock) = row.lock
+                && let Some(b) = node_mut::<Button>(tree, lock)
+            {
+                paint_lock(b, self.icons, self.locked.contains(&row.node), on);
+            }
+            let selected = self.selected == Some(row.node);
+            if let Some(pn) = node_mut::<Panel>(tree, row.panel) {
+                paint_panel(pn, selected, on, false);
             }
         }
     }
 }
 
+/// The scene's nodes, depth first, with what the tree shows of each.
+pub fn entries(doc: &Document) -> Vec<TreeEntry> {
+    let tree = doc.tree();
+    let mut names: Vec<String> = Vec::new();
+    doc.outline()
+        .into_iter()
+        .map(|row| {
+            names.truncate(row.depth);
+            if row.depth > 0 {
+                names.push(row.name.clone());
+            }
+            let parent = tree.parent(row.id);
+            let index = parent.map_or(0, |p| {
+                tree.children(p)
+                    .iter()
+                    .position(|&c| c == row.id)
+                    .unwrap_or(0)
+            });
+            let node = tree.get(row.id);
+            let visible = node
+                .filter(|n| n.property_list().contains(&"visible"))
+                .and_then(|n| n.get_property("visible")?.as_bool());
+            TreeEntry {
+                node: row.id,
+                name: row.name.clone(),
+                class: row.class,
+                instance: row.instance.clone(),
+                depth: row.depth,
+                parent,
+                index,
+                has_children: !tree.children(row.id).is_empty(),
+                path: if names.is_empty() {
+                    ".".into()
+                } else {
+                    names.join("/")
+                },
+                placed: node.is_some_and(|n| n.transform().is_some()),
+                in_instance: row.locked,
+                visible,
+            }
+        })
+        .collect()
+}
+
+/// A row's background: the selection, a hover, or a drop target's
+/// accent border.
+fn paint_panel(p: &mut Panel, selected: bool, hovered: bool, target: bool) {
+    let pal = style::palette();
+    let bg = if selected {
+        Some(pal.selection)
+    } else if hovered {
+        Some(pal.button_hover)
+    } else {
+        None
+    };
+    let transparent = bg.is_none() && !target;
+    let border = if target { 1.0 } else { 0.0 };
+    if p.transparent != transparent
+        || p.background != bg
+        || p.border_width != border
+        || p.border_color != Some(pal.accent)
+    {
+        p.transparent = transparent;
+        p.background = Some(bg.unwrap_or(Color::new(0.0, 0.0, 0.0, 0.0)));
+        p.border_width = border;
+        p.border_color = Some(pal.accent);
+    }
+}
+
+/// The eye: open and dim while visible (bright when hovered), closed
+/// and clear while hidden.
+fn paint_eye(b: &mut Button, icons: Option<IconSheet>, visible: bool, hovered: bool) {
+    let p = style::palette();
+    let (icon, tint, text, tip) = if visible {
+        // Dim at rest, but always there to see.
+        let tint = if hovered { p.text } else { p.text_muted };
+        (Icon::Eye, tint, "o", "Visible: click to hide it")
+    } else {
+        (Icon::EyeClosed, p.text, "-", "Hidden: click to show it")
+    };
+    set_small_icon(b, icons, icon, tint, text);
+    if b.base().tooltip != tip {
+        b.base_mut().tooltip = tip.to_string();
+    }
+}
+
+/// The lock: shown while set, else only on the hovered row.
+fn paint_lock(b: &mut Button, icons: Option<IconSheet>, locked: bool, hovered: bool) {
+    let p = style::palette();
+    let (icon, tint, text) = if locked {
+        (Icon::Lock, p.accent_fg, "L")
+    } else if hovered {
+        (Icon::LockOpen, p.text_muted, "l")
+    } else {
+        (Icon::LockOpen, Color::new(0.0, 0.0, 0.0, 0.0), "")
+    };
+    set_small_icon(b, icons, icon, tint, text);
+}
+
+/// Give `b` the small `icon` in `tint`, or `text` without a sheet.
+fn set_small_icon(b: &mut Button, icons: Option<IconSheet>, icon: Icon, tint: Color, text: &str) {
+    match icons {
+        Some(sheet) => {
+            let want = ButtonIcon {
+                size: SMALL_ICON,
+                only: true,
+                tint: Some(tint),
+                ..ButtonIcon::new(sheet.image(icon))
+            };
+            if b.icon != Some(want) {
+                b.set_icon(Some(want));
+            }
+            if b.align != Alignment::Center {
+                b.align = Alignment::Center;
+            }
+        }
+        None => {
+            if b.text != text {
+                b.set_text(text);
+            }
+            if b.align != Alignment::Center {
+                b.align = Alignment::Center;
+            }
+            let colour = Some(tint);
+            if b.text_color != colour {
+                b.text_color = colour;
+            }
+        }
+    }
+}
+
+/// The laid-out rect of control `id`.
+fn rect_of(tree: &NodeTree, id: NodeId) -> Option<Rect> {
+    let node = tree.get(id)?.as_any();
+    node.downcast_ref::<Button>()
+        .map(|b| b.rect())
+        .or_else(|| node.downcast_ref::<Panel>().map(|p| p.rect()))
+        .or_else(|| node.downcast_ref::<ScrollContainer>().map(|p| p.rect()))
+}
+
 impl Outline {
-    /// Show the running game (`true`: the Game tab on a green strip) or
-    /// the scene again. The caller fills the rows after.
+    /// Show the running tree (`true`) or the scene's nodes again; the
+    /// tab keeps its name and colours (D7.6). The caller fills the rows
+    /// after.
     pub fn set_live(&mut self, tree: &mut NodeTree, live: bool) {
         self.live = live;
-        super::set_button(tree, self.scene_tab, if live { "Game" } else { "Scene" });
-        if let Some(p) = node_mut::<Panel>(tree, self.strip) {
-            p.background = Some(if live {
-                style::STATUS_PLAY_BG
-            } else {
-                CHROME_BG
-            });
+        self.drag = None;
+        set_visible(tree, self.filter_icon, !live);
+        set_visible(tree, self.filter_field, !live);
+    }
+
+    /// The "Running" toggle: `shown` while a game plays here, lit while
+    /// the rows are the running tree.
+    pub fn set_running_toggle(&self, tree: &mut NodeTree, shown: bool, on: bool) {
+        if let Some(b) = node_mut::<Button>(tree, self.running) {
+            b.base_mut().visible = shown;
+            b.set_selected(on);
         }
     }
 
@@ -372,9 +1345,7 @@ impl Outline {
         selected: Option<NodeId>,
         more: usize,
     ) {
-        for &(button, _) in &self.rows {
-            ctx.despawn(button);
-        }
+        self.clear_rows(ctx);
         self.rows = rows
             .iter()
             .map(|row| {
@@ -382,12 +1353,13 @@ impl Outline {
                     Err(crate::live::NotKept::Spawned) => format!("{} · new", row.class),
                     _ => row.class.to_string(),
                 };
-                let b = Button::new(row.name.as_str())
+                let mut b = Button::new(row.name.as_str())
                     .flat()
                     .with_hint(hint)
                     .with_indent(row.depth as f32 * INDENT)
                     .with_selected(selected == Some(row.id))
                     .with_min_size(Vec2::new(0.0, ROW_H));
+                set_row_icon(&mut b, class_icon_for(self.icons, row.class, false, true));
                 (ctx.spawn_child(self.list, b), row.id)
             })
             .collect();
@@ -419,6 +1391,32 @@ impl Outline {
     }
 }
 
+/// A row's icon for `class` (`placed`: it has a position, for a class
+/// without its own icon), in its kind's colour when `tinted`, else in
+/// the row's text colour. `None` without a sheet.
+fn class_icon_for(
+    sheet: Option<IconSheet>,
+    class: &str,
+    placed: bool,
+    tinted: bool,
+) -> Option<ButtonIcon> {
+    let icon = class_icon(class, placed);
+    Some(ButtonIcon {
+        size: ROW_ICON,
+        tint: icon.kind().filter(|_| tinted).map(|k| k.color()),
+        ..ButtonIcon::new(sheet?.image(icon))
+    })
+}
+
+/// Put `icon` on a row, with less room above and below so the row
+/// keeps its height with the 20-unit icon.
+fn set_row_icon(b: &mut Button, icon: Option<ButtonIcon>) {
+    if icon.is_some() {
+        b.padding = Some(Vec2::new(style::theme().button_padding.x, ROW_ICON_PAD));
+    }
+    b.set_icon(icon);
+}
+
 /// Store `outline` back as the dock node `me`.
 fn store(ctx: &mut NodeContext, me: NodeId, outline: Outline) {
     if let Some(slot) = node_mut::<Outline>(ctx.tree(), me) {
@@ -429,6 +1427,17 @@ fn store(ctx: &mut NodeContext, me: NodeId, outline: Outline) {
 impl ember_scene::Node for Outline {
     fn ready(&mut self, ctx: &mut NodeContext) {
         let me = ctx.current_id();
+        ctx.connect::<TextChanged>(me, |ctx, ev| {
+            let me = ctx.current_id();
+            let Some(mut outline) = node_mut::<Outline>(ctx.tree(), me).cloned() else {
+                return;
+            };
+            if ev.input != outline.filter_field {
+                return;
+            }
+            outline.set_filter(ctx, &ev.text);
+            store(ctx, me, outline);
+        });
         ctx.connect::<TextSubmitted>(me, |ctx, ev| {
             let me = ctx.current_id();
             let Some(mut outline) = node_mut::<Outline>(ctx.tree(), me).cloned() else {
@@ -465,7 +1474,7 @@ impl ember_scene::Node for Outline {
                     });
                     return;
                 }
-                None => store(ctx, me, outline.clone()),
+                None => {}
             }
             let tab = [
                 (outline.scene_tab, DockTab::Scene),
@@ -474,32 +1483,245 @@ impl ember_scene::Node for Outline {
             ]
             .into_iter()
             .find(|(b, _)| *b == ev.button);
+            let mut send = None;
             if let Some((_, tab)) = tab {
                 outline.show_tab(ctx.tree(), tab);
-                if let Some(slot) = node_mut::<Outline>(ctx.tree(), me) {
-                    slot.tab = outline.tab;
+            } else if ev.button == outline.running {
+                send = Some(EditorCommand::ToggleRunningTree);
+            } else if ev.button == outline.filter_icon {
+                if let Some(r) = node_mut::<UiRoot>(ctx.tree(), ui_root) {
+                    r.request_focus(Some(outline.filter_field));
+                }
+            } else if let Some(command) = outline
+                .menu_items
+                .iter()
+                .find(|(b, _)| *b == ev.button)
+                .map(|(_, c)| c.clone())
+            {
+                outline.close_menu(ctx);
+                send = Some(command);
+            } else if let Some(row) = outline.row_of(ev.button).copied() {
+                if row.fold == Some(ev.button) {
+                    outline.toggle_fold(ctx, row.entry);
+                } else if row.eye == Some(ev.button) {
+                    send = Some(EditorCommand::Outline(OutlineCommand::ToggleVisible(
+                        row.node,
+                    )));
+                } else if row.lock == Some(ev.button) {
+                    send = Some(EditorCommand::Outline(OutlineCommand::ToggleLock(row.node)));
+                } else if outline.drag.is_none_or(|d| !d.active) {
+                    ctx.emit(NodeSelected {
+                        sender: me,
+                        node: row.node,
+                    });
                 }
             } else if let Some(&(_, node)) = outline.rows.iter().find(|(b, _)| *b == ev.button) {
-                if outline.live {
-                    if !node.is_null() {
-                        super::live_view::ask(ctx, super::live_view::LiveAsk::Select(node));
-                    }
-                } else {
-                    ctx.emit(NodeSelected { sender: me, node });
+                // A running node (D4).
+                if outline.live && !node.is_null() {
+                    super::live_view::ask(ctx, super::live_view::LiveAsk::Select(node));
                 }
-            } else if let Some(&(_, shift)) = outline.moves.iter().find(|(b, _)| *b == ev.button) {
-                ctx.emit(CommandRequested {
-                    sender: me,
-                    command: EditorCommand::Shift(shift),
-                });
             } else if let Some(&(_, class)) =
                 outline.class_buttons.iter().find(|(b, _)| *b == ev.button)
             {
+                send = Some(EditorCommand::Add(class));
+            }
+            store(ctx, me, outline);
+            if let Some(command) = send {
                 ctx.emit(CommandRequested {
                     sender: me,
-                    command: EditorCommand::Add(class),
+                    command,
                 });
             }
         });
+    }
+
+    fn process(&mut self, _dt: f32, ctx: &mut NodeContext) {
+        self.frame(ctx);
+    }
+}
+
+// --- The editor's side ------------------------------------------------
+
+impl EditorApp {
+    /// Do what the Scene tab asked (v0.4 D7.5).
+    pub fn outline_command(&mut self, command: OutlineCommand) {
+        match command {
+            OutlineCommand::ToggleVisible(id) => {
+                let Some(on) = self
+                    .doc
+                    .tree()
+                    .get(id)
+                    .and_then(|n| n.get_property("visible")?.as_bool())
+                else {
+                    self.status = "This node has no visible".into();
+                    return;
+                };
+                let r = self
+                    .doc
+                    .set_property(id, "visible", &ember_core::Variant::Bool(!on));
+                let name = self.node_path(id);
+                let what = if on { "Hid" } else { "Showed" };
+                self.report(&format!("{what} {name} (Ctrl+Z to undo)"), r);
+                self.inspector_stale = true;
+            }
+            OutlineCommand::ToggleLock(id) => {
+                let on = self.toggle_lock(id);
+                let name = self.node_path(id);
+                self.status = if on {
+                    format!("Locked {name}: the scene view will not pick or drag it")
+                } else {
+                    format!("Unlocked {name}")
+                };
+            }
+            OutlineCommand::Move {
+                node,
+                parent,
+                index,
+            } => {
+                let r = self.doc.reparent(node, parent, index);
+                self.report("Moved (Ctrl+Z to undo)", r);
+                self.outline_stale = true;
+            }
+        }
+    }
+
+    /// The tree's keys, while it has them (the last click was on its
+    /// rows and nothing takes typing): ⌥↑ / ⌥↓ (Alt) move the selection
+    /// up and down, Tab / ⇧Tab into the node above and out of its
+    /// parent, ↑ / ↓ select the row above or below, ← / → fold and
+    /// unfold, Enter renames, Backspace deletes. The keys used are kept
+    /// from the panels' focus. `true` while the tree has the keys (the
+    /// arrows do not nudge the selection then).
+    pub(super) fn tree_keys(
+        &mut self,
+        input: &ember_input::Input,
+        tree: &mut NodeTree,
+        outline: NodeId,
+        ui_root: NodeId,
+    ) -> bool {
+        let Some((on, shown)) = node_mut::<Outline>(tree, outline).map(|o| {
+            let shown: Vec<NodeId> = o.tree_rows.iter().map(|r| r.node).collect();
+            (o.keys && !o.live, shown)
+        }) else {
+            return false;
+        };
+        let focused = node_mut::<UiRoot>(tree, ui_root).and_then(|r| r.focused());
+        let typing = focused.is_some_and(|f| {
+            tree.get(f)
+                .is_some_and(|n| n.as_any().is::<TextInput>() || n.as_any().is::<TextEdit>())
+        });
+        if !on || typing {
+            return false;
+        }
+        let down = |keys: &[Key]| keys.iter().any(|&k| input.is_key_down(k));
+        let alt = down(&[Key::LeftAlt, Key::RightAlt]);
+        let shift = down(&[Key::LeftShift, Key::RightShift]);
+        let pressed = |k| input.is_key_pressed(k);
+        let mut held = Vec::new();
+        let mut take = |k: Key| {
+            let p = pressed(k);
+            if p {
+                held.push(k);
+            }
+            p
+        };
+        let (up, dn, tab, left, right, enter) = (
+            take(Key::Up),
+            take(Key::Down),
+            take(Key::Tab),
+            take(Key::Left),
+            take(Key::Right),
+            take(Key::Enter),
+        );
+        if alt && up {
+            self.shift_selected(Shift::Up);
+        } else if alt && dn {
+            self.shift_selected(Shift::Down);
+        } else if up || dn {
+            let at = self
+                .selected
+                .and_then(|s| shown.iter().position(|&n| n == s));
+            let next = match (at, up) {
+                (Some(i), true) => i.checked_sub(1),
+                (Some(i), false) => (i + 1 < shown.len()).then_some(i + 1),
+                (None, _) => (!shown.is_empty()).then_some(0),
+            };
+            if let Some(i) = next {
+                self.select(Some(shown[i]));
+            }
+        }
+        if tab {
+            self.shift_selected(if shift { Shift::Out } else { Shift::In });
+        }
+        if (left || right)
+            && let Some(id) = self.selected
+            && let Some(o) = node_mut::<Outline>(tree, outline)
+        {
+            o.fold_request = Some((id, left));
+        }
+        if enter {
+            self.pending
+                .push(super::Request::Command(EditorCommand::FocusRename));
+        }
+        if pressed(Key::Backspace) {
+            self.delete_selected();
+        }
+        if !held.is_empty()
+            && let Some(r) = node_mut::<UiRoot>(tree, ui_root)
+        {
+            r.hold_keys(&held);
+        }
+        true
+    }
+
+    /// The scene file the locks are kept for.
+    fn lock_scene(&self) -> String {
+        self.doc
+            .path()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default()
+    }
+
+    /// The node is locked in the scene view (editor-only).
+    pub fn is_edit_locked(&self, id: NodeId) -> bool {
+        let scene = self.lock_scene();
+        self.locks.is_locked(&scene, &self.node_path(id))
+    }
+
+    /// Lock or unlock `id` in the scene view, kept in the editor's
+    /// data (never in the scene). `true` when it is locked now.
+    pub fn toggle_lock(&mut self, id: NodeId) -> bool {
+        let scene = self.lock_scene();
+        let path = self.node_path(id);
+        let on = self.locks.toggle(&scene, &path);
+        if let Some(store) = &self.storage {
+            self.locks.save(store);
+        }
+        on
+    }
+
+    /// The selection without the nodes locked in the scene view: what a
+    /// drag there moves.
+    pub fn unlocked_selection(&self) -> Vec<NodeId> {
+        let locked = self.locked_nodes();
+        self.selection()
+            .into_iter()
+            .filter(|id| !locked.contains(id))
+            .collect()
+    }
+
+    /// The nodes of the open scene locked in the scene view.
+    pub fn locked_nodes(&self) -> HashSet<NodeId> {
+        let scene = self.lock_scene();
+        self.locks
+            .paths(&scene)
+            .filter_map(|p| {
+                if p == "." {
+                    Some(self.doc.root())
+                } else {
+                    self.doc.find(p)
+                }
+            })
+            .collect()
     }
 }

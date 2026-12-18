@@ -1,9 +1,39 @@
 //! Input routing for one `UiRoot` (ADR-036).
 
 use crate::{ControlRegistry, FocusChanged, FocusManager, control::PendingSignal};
+use ember_core::CursorIcon;
 use ember_core::math::Rect;
 use ember_input::{GamepadButton, Input, Key, MouseButton};
 use ember_scene::{NodeId, NodeTree};
+use glam::Vec2;
+
+/// Two left presses this close in time (seconds) make a double click.
+pub const DOUBLE_CLICK_TIME: f64 = 0.4;
+/// … and this close in place (pixels, each way).
+pub const DOUBLE_CLICK_SLOP: f32 = 4.0;
+
+/// The UI root's clock and its last left press, to spot double clicks.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Clicks {
+    /// Seconds since the root started.
+    pub now: f64,
+    /// When and where the last left press was; cleared by a double
+    /// click so a third press starts over.
+    pub last: Option<(f64, Vec2)>,
+}
+
+impl Clicks {
+    /// A left press at `pos` now: `true` when it makes a double click.
+    pub fn press(&mut self, pos: Vec2) -> bool {
+        let double = self.last.is_some_and(|(t, at)| {
+            self.now - t <= DOUBLE_CLICK_TIME
+                && (pos.x - at.x).abs() <= DOUBLE_CLICK_SLOP
+                && (pos.y - at.y).abs() <= DOUBLE_CLICK_SLOP
+        });
+        self.last = if double { None } else { Some((self.now, pos)) };
+        double
+    }
+}
 
 /// Keys that move focus instead of reaching the focused control.
 const NEXT_KEYS: [Key; 2] = [Key::Tab, Key::Down];
@@ -51,11 +81,26 @@ pub fn collect_controls(
     out
 }
 
+/// `id` is `ancestor` or under it.
+fn is_within(tree: &NodeTree, id: NodeId, ancestor: NodeId) -> bool {
+    let mut at = Some(id);
+    while let Some(n) = at {
+        if n == ancestor {
+            return true;
+        }
+        at = tree.parent(n);
+    }
+    false
+}
+
 /// What a routing pass produced: signals to emit, in order.
 pub struct Routed {
     pub signals: Vec<(NodeId, PendingSignal)>,
     /// The deepest control under the pointer that has a tooltip.
     pub tooltip: Option<NodeId>,
+    /// The pointer's look: what the control being dragged from asks,
+    /// else the topmost control under the pointer.
+    pub cursor: CursorIcon,
 }
 
 /// Route one frame of `input` to the controls under `root`:
@@ -72,6 +117,10 @@ pub struct Routed {
 ///    typed characters: `on_text_input`; pasted text: `on_paste`; then
 ///    every other pressed key: `on_key_press`.
 ///
+/// While the left button is held after a press on a control, that
+/// control gets `on_mouse_drag` each frame; a second press close to the
+/// first (`clicks`) is also an `on_double_click` to the hovered controls.
+///
 /// The pointer only reaches a control inside its ancestors'
 /// `clip_children` rects (a `ScrollContainer` hides what is scrolled out),
 /// and not a control below one that [blocks it](crate::ControlBase::blocks_pointer).
@@ -85,6 +134,7 @@ pub fn route(
     root: NodeId,
     input: &Input,
     request: Option<Option<NodeId>>,
+    clicks: &mut Clicks,
 ) -> Routed {
     let visible = collect_controls(tree, registry, root);
     let order: Vec<NodeId> = visible.iter().map(|&(id, _)| id).collect();
@@ -148,6 +198,7 @@ pub fn route(
         ),
     ];
     let mut click_focus = None;
+    let double = input.mouse_left_pressed && clicks.press(pos);
     for (button, pressed, released) in buttons {
         let left = button == MouseButton::Left;
         for &id in &order {
@@ -163,6 +214,9 @@ pub fn route(
                     }
                 }
                 c.on_mouse_down(button, pos);
+                if left && double {
+                    c.on_double_click(pos);
+                }
             }
             if released && (hovered || (left && c.base().pressed)) {
                 c.on_mouse_up(button, pos);
@@ -172,6 +226,30 @@ pub fn route(
             }
         }
     }
+
+    // Drags: the controls the left button went down on follow it.
+    if input.mouse_left_down {
+        for &id in &order {
+            if let Some(c) = tree.get_mut(id).and_then(|n| registry.cast_mut(n))
+                && c.base().pressed
+            {
+                c.on_mouse_drag(pos);
+            }
+        }
+    }
+    let cast = |id: &NodeId| tree.get(*id).and_then(|n| registry.cast(n));
+    let dragged = order
+        .iter()
+        .filter_map(cast)
+        .find(|c| c.base().pressed && c.cursor() != CursorIcon::Default)
+        .map(|c| c.cursor());
+    let hovered = order
+        .iter()
+        .rev()
+        .filter_map(cast)
+        .find(|c| c.base().hovered)
+        .map(|c| c.cursor());
+    let cursor = dragged.or(hovered).unwrap_or_default();
 
     // 3. Wheel
     if input.wheel_moved() {
@@ -184,14 +262,26 @@ pub fn route(
         }
     }
 
-    // 4. Focus
+    // 4. Focus, kept inside the last control that traps it (a modal
+    // dialog), if one shows.
+    let trap = order.iter().rev().copied().find(|&id| {
+        tree.get(id)
+            .and_then(|n| registry.cast(n))
+            .is_some_and(|c| c.base().traps_focus)
+    });
+    let inside = |id: NodeId| trap.is_none_or(|t| is_within(tree, id, t));
+    if click_focus.is_some_and(|id| !inside(id)) {
+        click_focus = None;
+    }
     let focusables: Vec<NodeId> = order
         .iter()
         .copied()
         .filter(|&id| {
-            tree.get(id)
-                .and_then(|n| registry.cast(n))
-                .is_some_and(|c| c.focusable())
+            inside(id)
+                && tree
+                    .get(id)
+                    .and_then(|n| registry.cast(n))
+                    .is_some_and(|c| c.focusable())
         })
         .collect();
     focus.validate(&focusables);
@@ -287,5 +377,9 @@ pub fn route(
             }
         }
     }
-    Routed { signals, tooltip }
+    Routed {
+        signals,
+        tooltip,
+        cursor,
+    }
 }

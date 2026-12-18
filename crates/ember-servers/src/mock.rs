@@ -42,6 +42,24 @@ pub enum RecordedCall {
         color: Color,
         z: f32,
     },
+    /// `draw_rect_rounded` (`thickness: None`) or
+    /// `draw_rect_rounded_outline`, with a radius above 0 (0 records a
+    /// `DrawRect` / `DrawRectOutline`). `radius` as requested.
+    DrawRectRounded {
+        rect: Rect,
+        radius: f32,
+        thickness: Option<f32>,
+        color: Color,
+        z: f32,
+    },
+    /// `draw_rect_soft` with a softness above 0.
+    DrawRectSoft {
+        rect: Rect,
+        radius: f32,
+        softness: f32,
+        color: Color,
+        z: f32,
+    },
     DrawRectRotated {
         rect: Rect,
         rotation: f32,
@@ -108,6 +126,12 @@ pub enum RecordedCall {
         b: Vec2,
         c: Vec2,
         color: Color,
+        z: f32,
+    },
+    /// One [`draw_triangles`](RenderingServer::draw_triangles) call, its
+    /// corners in screen space (whole triangles only).
+    DrawTriangles {
+        vertices: Vec<crate::ColorVertex>,
         z: f32,
     },
     DrawSprite {
@@ -231,6 +255,9 @@ pub struct MockRenderer {
     /// `measure_text` gives the ink's height, as a real font does: less
     /// without tall letters, more with one below the baseline.
     pub text_ink: bool,
+    /// What `pixel_density` reports: 1 (`new`), or 2 to stand for a
+    /// Retina window. Zero or less reads as 1.
+    pub pixel_density: f32,
 }
 
 impl MockRenderer {
@@ -238,6 +265,7 @@ impl MockRenderer {
         Self {
             text_width_per_size: 0.6,
             text_height_per_size: 1.0,
+            pixel_density: 1.0,
             capabilities: HashSet::from([RenderFeature::AlphaBlending]),
             ..Default::default()
         }
@@ -269,6 +297,26 @@ impl MockRenderer {
         Camera2d::IDENTITY
             .folded(self.transforms.current())
             .unwrap_or(Camera2d::IDENTITY)
+    }
+
+    /// A rounded rect or its outline; a square one as the plain call.
+    fn rounded(&mut self, rect: Rect, radius: f32, thickness: Option<f32>, color: Color) {
+        if crate::rounded::clamp_radius(rect, radius) <= 0.0 {
+            match thickness {
+                None => self.draw_rect(rect, color),
+                Some(t) => self.draw_rect_outline(rect, t, color),
+            }
+            return;
+        }
+        self.draws += 1;
+        let m = self.local_map();
+        self.calls.push(RecordedCall::DrawRectRounded {
+            rect: m.rect_to_screen(rect),
+            radius: m.length(radius),
+            thickness: thickness.map(|t| m.length(t)),
+            color,
+            z: self.current_z,
+        });
     }
 
     fn folds(&self) -> bool {
@@ -377,6 +425,30 @@ impl RenderingServer for MockRenderer {
         self.calls.push(RecordedCall::DrawRectOutline {
             rect,
             thickness,
+            color,
+            z: self.current_z,
+        });
+    }
+
+    fn draw_rect_rounded(&mut self, rect: Rect, radius: f32, color: Color) {
+        self.rounded(rect, radius, None, color);
+    }
+
+    fn draw_rect_rounded_outline(&mut self, rect: Rect, radius: f32, thickness: f32, color: Color) {
+        self.rounded(rect, radius, Some(thickness), color);
+    }
+
+    fn draw_rect_soft(&mut self, rect: Rect, radius: f32, softness: f32, color: Color) {
+        if softness.is_nan() || softness <= 0.0 {
+            self.draw_rect_rounded(rect, radius, color);
+            return;
+        }
+        self.draws += 1;
+        let m = self.local_map();
+        self.calls.push(RecordedCall::DrawRectSoft {
+            rect: m.rect_to_screen(rect),
+            radius: m.length(radius),
+            softness: m.length(softness),
             color,
             z: self.current_z,
         });
@@ -566,6 +638,20 @@ impl RenderingServer for MockRenderer {
             b,
             thickness,
             color,
+            z: self.current_z,
+        });
+    }
+
+    fn draw_triangles(&mut self, vertices: &[crate::ColorVertex]) {
+        self.draws += 1;
+        let m = self.local_map();
+        let whole = vertices.len() / 3 * 3;
+        let vertices = vertices[..whole]
+            .iter()
+            .map(|v| crate::ColorVertex::new(m.world_to_screen(v.pos), v.color))
+            .collect();
+        self.calls.push(RecordedCall::DrawTriangles {
+            vertices,
             z: self.current_z,
         });
     }
@@ -824,6 +910,14 @@ impl RenderingServer for MockRenderer {
 
     fn draw_count(&self) -> u64 {
         self.draws
+    }
+
+    fn pixel_density(&self) -> f32 {
+        if self.pixel_density > 0.0 {
+            self.pixel_density
+        } else {
+            1.0
+        }
     }
 
     /// An opaque black picture of `area`'s size: there are no pixels.
