@@ -371,6 +371,13 @@ impl<'a> NodeContext<'a> {
             .request_platform(ember_core::PlatformRequest::Cursor(icon));
     }
 
+    /// Draw at most `fps` frames a second from the next frame, or as many
+    /// as the display shows (`None`). Ask when it changes, not every frame.
+    pub fn set_frame_cap(&mut self, fps: Option<u32>) {
+        self.tree
+            .request_platform(ember_core::PlatformRequest::FrameCap(fps));
+    }
+
     // --- Signals ---
 
     /// Call every `T` handler now, in connection order. Inside a handler

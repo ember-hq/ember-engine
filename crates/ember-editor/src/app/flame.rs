@@ -6,11 +6,18 @@
 //! `flame_outer`, `flame_mid`, `flame_core` (each layer's deepest
 //! colour; its top is the next layer's) and `flame_glow`.
 //!
-//! How it moves is [`FlameMotion`]: still in the top bar while editing,
-//! a gentle flicker there while a game plays, and the full animation on
+//! How it moves is [`FlameMotion`]: a slow, faint breath in the top bar
+//! while editing, a gentle flicker there while a game plays, and the full
+//! animation on
 //! the start screen (layers swaying at their own speeds, a breathing
 //! core, a pulsing glow and a spark now and then). With
 //! `appearance.reduce_motion` on in the editor's settings it never moves.
+//!
+//! Moving costs next to nothing: four batches of about 200 triangles in
+//! all, and the editor draws them anyway. What a moving flame could cost
+//! is the frames themselves, and the editor draws fewer while nobody
+//! touches it (`app::pace`): the breath then runs at 30 frames a second,
+//! which its slow curves hide.
 //!
 //! The shapes are the approved logo's paths on a 20-unit grid, flattened
 //! and cut into triangles once ([`layers`]); each frame only moves their
@@ -31,9 +38,12 @@ use std::time::{Duration, Instant};
 /// How the flame moves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FlameMotion {
-    /// At rest: the editing top bar, the app icon.
+    /// Not moving: the app icon, and everywhere with less motion asked.
     #[default]
     Still,
+    /// A slow, faint breath: the top bar while editing. Alive, but never
+    /// pulling the eye from the work.
+    Breath,
     /// A small sway and breath, no sparks: the top bar while a game plays.
     Flicker,
     /// Everything: the start screen.
@@ -355,12 +365,14 @@ pub fn draw_flame(
     );
     let at = |p: Vec2| origin + p * k;
     let p = style::palette();
-    let amount = match motion {
-        FlameMotion::Still => 0.0,
-        FlameMotion::Flicker => 0.45,
-        FlameMotion::Full => 1.0,
+    // How much it moves, and how fast (the breath at 60 % speed).
+    let (amount, speed) = match motion {
+        FlameMotion::Still => (0.0, 1.0),
+        FlameMotion::Breath => (0.25, 0.6),
+        FlameMotion::Flicker => (0.45, 1.0),
+        FlameMotion::Full => (1.0, 1.0),
     };
-    let (poses, glow) = poses(time, amount);
+    let (poses, glow) = poses(time * speed, amount);
 
     // The glow: a fan whose rim fades to clear.
     let mut tris = Vec::new();
@@ -573,6 +585,43 @@ mod tests {
                 .iter()
                 .all(|(c, _, a)| c.y < 7.0 && (0.0..=1.0).contains(a))
         );
+    }
+
+    #[test]
+    fn the_breath_moves_less_than_the_flicker_and_never_rests_still() {
+        let rect = Rect::new(0.0, 0.0, 40.0, 40.0);
+        let corners = |motion, t| {
+            let mut r = MockRenderer::new();
+            r.begin_frame(Rect::new(0.0, 0.0, 100.0, 100.0));
+            draw_flame(&mut r, rect, motion, t);
+            r.take_calls()
+                .into_iter()
+                .filter_map(|c| match c {
+                    RecordedCall::DrawTriangles { vertices, .. } => Some(vertices),
+                    _ => None,
+                })
+                .skip(1)
+                .flatten()
+                .map(|v| v.pos)
+                .collect::<Vec<_>>()
+        };
+        // The farthest any corner strays from rest over a few seconds.
+        let stray = |motion| {
+            let rest = corners(FlameMotion::Still, 0.0);
+            (0..40)
+                .map(|i| {
+                    let posed = corners(motion, i as f32 * 0.1);
+                    rest.iter()
+                        .zip(&posed)
+                        .map(|(a, b)| a.distance(*b))
+                        .fold(0.0, f32::max)
+                })
+                .fold(0.0, f32::max)
+        };
+        let (breath, flicker) = (stray(FlameMotion::Breath), stray(FlameMotion::Flicker));
+        assert!(breath > 0.1, "it moves: {breath}");
+        assert!(breath < flicker, "{breath} < {flicker}");
+        assert!(breath < 1.5, "faint at 40 px: {breath}");
     }
 
     #[test]

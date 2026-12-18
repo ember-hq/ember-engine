@@ -56,6 +56,8 @@ async fn run_inner<L: MainLoop + InputSink>(
     let mut frames = 0u32;
     let mut pads = crate::gamepad::Gamepads::new();
     loop {
+        #[cfg(not(target_arch = "wasm32"))]
+        let started = std::time::Instant::now();
         let size = (screen_width(), screen_height());
         if size != window {
             window = size;
@@ -80,6 +82,15 @@ async fn run_inner<L: MainLoop + InputSink>(
             get_screen_data().export_png(&shot.path);
             eprintln!("screenshot: {}", shot.path);
             break;
+        }
+        // A capped frame rate (the editor at rest): wait out the rest of
+        // the frame before handing it to the display.
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(floor) = platform.frame_floor() {
+            let spent = started.elapsed();
+            if spent < floor {
+                std::thread::sleep(floor - spent);
+            }
         }
         next_frame().await;
     }

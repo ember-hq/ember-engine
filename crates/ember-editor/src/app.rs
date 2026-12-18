@@ -50,6 +50,7 @@ pub mod live_view;
 pub mod menu;
 pub mod outline;
 pub mod output;
+pub mod pace;
 pub mod palette;
 pub mod preview;
 pub mod profiler_view;
@@ -619,6 +620,8 @@ pub struct EditorApp {
     pub gizmo_hover: Option<gizmo::Hover>,
     /// The pointer shape last asked of the window.
     pub cursor: ember_core::CursorIcon,
+    /// How fast the editor draws: slower at rest.
+    pub pace: pace::Pace,
     /// Snap step and grid size, in scene pixels (Shift snaps; G shows).
     pub grid: f32,
     pub show_grid: bool,
@@ -751,6 +754,7 @@ impl EditorApp {
             gizmo_drag: None,
             gizmo_hover: None,
             cursor: ember_core::CursorIcon::Default,
+            pace: pace::Pace::default(),
             grid: 16.0,
             show_grid: false,
             clipboard: Vec::new(),
@@ -5043,6 +5047,11 @@ impl Node for EditorApp {
     }
 
     fn process(&mut self, dt: f32, ctx: &mut NodeContext) {
+        // Draw less while nothing moves; a game playing here keeps it up.
+        let busy = self.play.is_some() || self.backstage.is_some();
+        if let Some(cap) = self.pace.step(dt, ctx.input(), self.output.len(), busy) {
+            ctx.set_frame_cap(cap);
+        }
         let Some(panels) = self.panels else { return };
         self.follow_window(ctx.viewport(), ctx.tree(), panels);
         self.fit_preview(ctx.tree(), panels);
@@ -5218,7 +5227,8 @@ impl Node for EditorApp {
                 self.live_frame(dt, ctx);
                 // The game's copies and saves go through; going
                 // fullscreen would take the editor's window, so that is
-                // dropped (ADR-093), and so is a pointer shape.
+                // dropped (ADR-093), and so are a pointer shape and a
+                // frame cap.
                 for request in self
                     .play
                     .as_mut()
@@ -5232,8 +5242,9 @@ impl Node for EditorApp {
                         R::PickFile { accept } => {
                             ctx.pick_file(accept);
                         }
-                        // The editor's window and pointer stay the editor's.
-                        R::Fullscreen(_) | R::Cursor(_) => {}
+                        // The editor's window, pointer and pace stay the
+                        // editor's.
+                        R::Fullscreen(_) | R::Cursor(_) | R::FrameCap(_) => {}
                     }
                 }
             }

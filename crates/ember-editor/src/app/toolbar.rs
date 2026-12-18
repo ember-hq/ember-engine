@@ -760,12 +760,12 @@ impl Toolbar {
             RunState::Window => "Playing in a window".to_string(),
         };
         set_label(tree, self.pill_text, words);
-        // The flame flickers while a game plays (and is still otherwise).
+        // The flame flickers while a game plays and breathes otherwise.
         if let Some(f) = node_mut::<FlameMark>(tree, self.flame) {
             f.motion = if running && !paused {
                 FlameMotion::Flicker
             } else {
-                FlameMotion::Still
+                FlameMotion::Breath
             };
         }
         // The Play menu's check: the Play button's default.

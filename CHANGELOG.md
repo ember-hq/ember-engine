@@ -628,6 +628,20 @@ the design notes' v0.4 decisions page; each entry names its own.
 
 ### Changed
 
+- **The editor draws 30 frames a second at rest**, half a second after the
+  last thing moved, instead of every frame the display shows (60 or 120).
+  The pointer, a key, the wheel, a dropped file, a bridge call or a new
+  output line brings full speed back for the next frame; a game playing in
+  the editor keeps it. A new `PlatformRequest::FrameCap` (and
+  `NodeContext::set_frame_cap`) asks for it; the web ignores it, and a game
+  playing in the editor cannot change the editor's.
+- **The top bar's flame breathes while you edit**: a slow, faint sway, still
+  with `appearance.reduce_motion`. It flickers while a game plays, as before.
+- **Bodies, areas, collision shapes and paths have `visible`**
+  (`CollisionShape2D`, `Area2D`, `StaticBody2D`, `KinematicBody2D`,
+  `Path2D`, `PathFollow2D`), so the Scene tab's eye hides them and what is
+  under them. They still move and collide. The editor's collision outlines
+  and empty-sprite frames hide with a hidden node above them too.
 - **Escape no longer stops Play in the editor** (v0.4 D7.6), and the
   Scene tab no longer stops it: F5, ⇧F5, F6 and the Stop button do. With
   Pick on, Escape turns it off.
@@ -641,6 +655,7 @@ the design notes' v0.4 decisions page; each entry names its own.
   a default that changes later.
 
 ### Fixed
+- **The settings dialogs' title icon sits in the middle of its tile**, not on its left edge.
 - **Esc never quits the editor.** It cancels what is going on (a drag, placing, a brush, a menu, a field). Quit is now ⌘Q (Ctrl+Q elsewhere), as File › Quit shows; it asks first when something is not saved.
 - **Dropdown menus fill their width**: in File, Edit, View and the other menus, the Play ▾ menu and the zoom menu, rows, shortcuts and separators reach the right edge.
 - **The gizmo's tools float in the scene view's corner** as icon buttons (Move W, Rotate E, Scale R), the current one lit, as on the Editing board, instead of a "Move (W)" caption. A tile brush hides them.

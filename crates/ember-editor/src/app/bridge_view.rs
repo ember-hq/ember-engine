@@ -84,6 +84,9 @@ impl EditorApp {
             Some(b) => (b.events(), b.calls(), b.locked()),
             None => (Vec::new(), Vec::new(), false),
         };
+        if !events.is_empty() || !calls.is_empty() {
+            self.pace.poke();
+        }
         for event in events {
             match event {
                 Event::Connected(who) => {
