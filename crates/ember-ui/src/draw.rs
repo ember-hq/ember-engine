@@ -193,29 +193,43 @@ impl<'a, 'b> UiDrawContext<'a, 'b> {
 /// The focus ring's width, drawn just outside the control.
 pub const FOCUS_RING: f32 = 2.0;
 
-/// How far a shadow falls below what casts it, in pixels.
-pub const SHADOW_DROP: f32 = 4.0;
-/// How far a shadow spreads past its edge, in pixels.
-pub const SHADOW_SPREAD: f32 = 10.0;
+/// How far a shadow's wide layer falls below what casts it, in pixels.
+pub const SHADOW_DROP: f32 = 6.0;
+/// How far a shadow's wide layer spreads past its edge, in pixels.
+pub const SHADOW_SPREAD: f32 = 18.0;
+/// The wide layer's share of the shadow colour's alpha: a faint haze.
+const SHADOW_AMBIENT: f32 = 0.55;
+/// The contact layer, hugging the edge: its drop, spread and share.
+const CONTACT_DROP: f32 = 1.0;
+const CONTACT_SPREAD: f32 = 3.0;
+const CONTACT_ALPHA: f32 = 0.45;
 
-/// A soft shadow of `color` under `rect` (corners of `radius`): it falls
-/// [`SHADOW_DROP`] pixels down and fades out over [`SHADOW_SPREAD`]
-/// pixels past the edge, in one draw. Draw it before the box it is
-/// under. Nothing when `color` is clear.
+/// A soft shadow of `color` under `rect` (corners of `radius`), in two
+/// draws: a faint wide layer that falls [`SHADOW_DROP`] pixels down and
+/// fades out over [`SHADOW_SPREAD`] pixels, and a thin contact layer
+/// along the edge. A single strong layer reads as a grey band. Draw it
+/// before the box it is under. Nothing when `color` is clear.
 pub fn draw_shadow(render: &mut dyn RenderingServer, rect: Rect, radius: f32, color: Color) {
     if color.a <= 0.0 || !(rect.w > 0.0 && rect.h > 0.0) {
         return;
     }
-    // The fade runs half inside the rect given and half outside: grown
-    // by half the spread, it starts at the box's edge.
-    let grow = SHADOW_SPREAD / 2.0;
-    let r = Rect::new(
-        rect.x - grow,
-        rect.y - grow + SHADOW_DROP,
-        rect.w + 2.0 * grow,
-        rect.h + 2.0 * grow,
-    );
-    render.draw_rect_soft(r, radius.max(0.0) + grow, SHADOW_SPREAD, color);
+    let layers = [
+        (SHADOW_DROP, SHADOW_SPREAD, SHADOW_AMBIENT),
+        (CONTACT_DROP, CONTACT_SPREAD, CONTACT_ALPHA),
+    ];
+    for (drop, spread, share) in layers {
+        // The fade runs half inside the rect given and half outside:
+        // grown by half the spread, it starts at the box's edge.
+        let grow = spread / 2.0;
+        let r = Rect::new(
+            rect.x - grow,
+            rect.y - grow + drop,
+            rect.w + 2.0 * grow,
+            rect.h + 2.0 * grow,
+        );
+        let c = color.with_alpha(color.a * share);
+        render.draw_rect_soft(r, radius.max(0.0) + grow, spread, c);
+    }
 }
 
 impl Drop for UiDrawContext<'_, '_> {

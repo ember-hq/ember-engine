@@ -278,7 +278,7 @@ impl Theme {
             selection_text: rgb(0x1F, 0x24, 0x2E),
             tab_selected_bg: rgb(0xF4, 0xF5, 0xF7),
             tab_selected_text: rgb(0x1F, 0x24, 0x2E),
-            shadow: Color::new(0.0, 0.0, 0.0, 0.35),
+            shadow: Color::new(0.0, 0.0, 0.0, 0.15),
             corner_radius: 0.0,
             tab_radius: 0.0,
             tooltip_radius: 0.0,

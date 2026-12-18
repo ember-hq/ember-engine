@@ -699,6 +699,11 @@ the design notes' v0.4 decisions page; each entry names its own.
 
 ### Changed
 
+- UI shadows come in two layers, a faint wide haze and a thin contact
+  line along the edge, instead of one strong band: floating bars, menus,
+  dialogs and tooltips look lighter. The editor's light theme shadow is
+  softer still.
+
 - Editor: the left dock's Add Node tab is gone (the dock keeps Scene and
   Project); the Add Node dialog takes its place. A saved layout that had
   it in front opens on Scene. The A key alone no longer opens it:

@@ -447,8 +447,17 @@ fn a_floating_panel_is_rounded_over_a_soft_shadow() {
     else {
         panic!("the shadow comes first: {calls:?}");
     };
-    assert_eq!(*color, t.shadow);
+    assert_eq!(
+        *color,
+        t.shadow.with_alpha(t.shadow.a * 0.55),
+        "a faint wide haze"
+    );
     assert!(rect.y > RECT.y - ember_ui::SHADOW_SPREAD, "it falls down");
+    let soft = calls
+        .iter()
+        .filter(|c| matches!(c, RecordedCall::DrawRectSoft { .. }))
+        .count();
+    assert_eq!(soft, 2, "a wide layer and a contact layer");
     assert_eq!(
         rounded_fills(&calls),
         vec![

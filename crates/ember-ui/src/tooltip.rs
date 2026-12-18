@@ -251,8 +251,9 @@ mod tests {
         t.tooltip_radius = 8.0;
         let round = drawn(&t);
         assert!(matches!(round[0], RecordedCall::DrawRectSoft { .. }));
+        assert!(matches!(round[1], RecordedCall::DrawRectSoft { .. }));
         assert!(matches!(
-            round[1],
+            round[2],
             RecordedCall::DrawRectRounded {
                 radius: 8.0,
                 thickness: None,
@@ -260,7 +261,7 @@ mod tests {
             }
         ));
         assert!(matches!(
-            round[2],
+            round[3],
             RecordedCall::DrawRectRounded {
                 radius: 8.0,
                 thickness: Some(_),
