@@ -56,7 +56,7 @@ pub use route::{DOUBLE_CLICK_SLOP, DOUBLE_CLICK_TIME};
 pub use signals::{
     ButtonClicked, FocusChanged, TextChanged, TextSubmitted, ValueChanged, register_script_signals,
 };
-pub use theme::{Theme, contrast};
+pub use theme::{FontRole, Theme, contrast};
 pub use tooltip::{TOOLTIP_DELAY, Tooltip};
 pub use widgets::{
     Alignment, Button, ButtonIcon, ButtonState, ButtonStyle, FillDirection, Icon, IconImage, Image,
@@ -118,9 +118,9 @@ pub mod prelude {
     pub use crate::{
         Alignment, Anchors, Button, ButtonClicked, ButtonIcon, ButtonState, ButtonStyle,
         ChildLayout, Control, ControlBase, ControlExt, ControlRegistry, FillDirection,
-        FocusChanged, FocusManager, HBox, Icon, IconImage, Image, ImageMode, Label, Margins,
-        Measure, Panel, ProgressBar, ScrollContainer, Splitter, SplitterEdge, SplitterMoved,
-        Stretch, StretchMode, TextChanged, TextEdit, TextInput, TextSubmitted, Theme, UI_Z,
-        UiDrawContext, UiRoot, VBox, ValueChanged, control_node,
+        FocusChanged, FocusManager, FontRole, HBox, Icon, IconImage, Image, ImageMode, Label,
+        Margins, Measure, Panel, ProgressBar, ScrollContainer, Splitter, SplitterEdge,
+        SplitterMoved, Stretch, StretchMode, TextChanged, TextEdit, TextInput, TextSubmitted,
+        Theme, UI_Z, UiDrawContext, UiRoot, VBox, ValueChanged, control_node,
     };
 }

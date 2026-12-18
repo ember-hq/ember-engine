@@ -128,6 +128,12 @@ pub enum RecordedCall {
         color: Color,
         z: f32,
     },
+    /// One [`draw_triangles`](RenderingServer::draw_triangles) call, its
+    /// corners in screen space (whole triangles only).
+    DrawTriangles {
+        vertices: Vec<crate::ColorVertex>,
+        z: f32,
+    },
     DrawSprite {
         texture: TextureId,
         dst: Rect,
@@ -632,6 +638,20 @@ impl RenderingServer for MockRenderer {
             b,
             thickness,
             color,
+            z: self.current_z,
+        });
+    }
+
+    fn draw_triangles(&mut self, vertices: &[crate::ColorVertex]) {
+        self.draws += 1;
+        let m = self.local_map();
+        let whole = vertices.len() / 3 * 3;
+        let vertices = vertices[..whole]
+            .iter()
+            .map(|v| crate::ColorVertex::new(m.world_to_screen(v.pos), v.color))
+            .collect();
+        self.calls.push(RecordedCall::DrawTriangles {
+            vertices,
             z: self.current_z,
         });
     }

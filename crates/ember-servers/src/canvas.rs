@@ -167,6 +167,9 @@ impl RenderingServer for Canvas<'_> {
     fn draw_triangle(&mut self, a: Vec2, b: Vec2, c: Vec2, color: Color) {
         self.inner.draw_triangle(a, b, c, color);
     }
+    fn draw_triangles(&mut self, vertices: &[crate::ColorVertex]) {
+        self.inner.draw_triangles(vertices);
+    }
     fn draw_sprite(&mut self, texture: TextureId, dst: Rect, src: Option<Rect>, tint: Color) {
         self.inner.draw_sprite(texture, dst, src, tint);
     }

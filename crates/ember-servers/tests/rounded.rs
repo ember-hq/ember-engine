@@ -294,3 +294,78 @@ fn canvas_passes_rounded_rects_through_and_bounds_hold_them() {
     b.draw_rect_soft(rect, 4.0, 4.0, Color::RED);
     assert_eq!(b.bounds(), Some(Rect::new(3.0, 3.0, 24.0, 14.0)));
 }
+
+// --- Triangles with a colour per corner (v0.4 D7.6) ----------------------
+
+fn corner(x: f32, y: f32, color: Color) -> ColorVertex {
+    ColorVertex::new(Vec2::new(x, y), color)
+}
+
+#[test]
+fn the_default_fills_each_triangle_with_its_corners_average() {
+    let mut p = plain();
+    let clear = Color::new(1.0, 0.0, 0.0, 0.0);
+    p.draw_triangles(&[
+        corner(0.0, 0.0, Color::RED),
+        corner(10.0, 0.0, Color::RED),
+        corner(0.0, 10.0, clear),
+        // Two corners of a triangle never finished: left out.
+        corner(5.0, 5.0, Color::RED),
+        corner(6.0, 6.0, Color::RED),
+    ]);
+    let calls = p.0.take_calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    match &calls[0] {
+        RecordedCall::DrawTriangle { a, b, c, color, .. } => {
+            assert_eq!(
+                (*a, *b, *c),
+                (Vec2::ZERO, Vec2::new(10.0, 0.0), Vec2::new(0.0, 10.0))
+            );
+            assert_eq!((color.r, color.g), (1.0, 0.0));
+            assert!((color.a - 2.0 / 3.0).abs() < 1e-6);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(average_color(&[]).a, 0.0);
+}
+
+#[test]
+fn the_mock_records_triangles_in_screen_space_and_canvas_passes_them() {
+    let mut m = mock();
+    m.push_transform(Affine2::from_translation(Vec2::new(100.0, 50.0)));
+    m.draw_triangles(&[
+        corner(0.0, 0.0, Color::RED),
+        corner(10.0, 0.0, Color::WHITE),
+        corner(0.0, 10.0, Color::BLACK),
+        corner(1.0, 1.0, Color::RED),
+    ]);
+    m.pop_transform();
+    {
+        let mut c = Canvas::new(&mut m, Rect::new(0.0, 0.0, 100.0, 100.0));
+        c.draw_triangles(&[
+            corner(0.0, 0.0, Color::RED),
+            corner(1.0, 0.0, Color::RED),
+            corner(0.0, 1.0, Color::RED),
+        ]);
+    }
+    let calls = m.take_calls();
+    let batches: Vec<&Vec<ColorVertex>> = calls
+        .iter()
+        .filter_map(|c| match c {
+            RecordedCall::DrawTriangles { vertices, .. } => Some(vertices),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(batches.len(), 2);
+    assert_eq!(batches[0].len(), 3, "whole triangles only");
+    assert_eq!(batches[0][1].pos, Vec2::new(110.0, 50.0));
+    assert_eq!(batches[0][2].color, Color::BLACK);
+    let fonts = MockRenderer::new();
+    let mut b = BoundsRecorder::new(&fonts);
+    b.draw_triangles(&[
+        corner(2.0, 3.0, Color::RED),
+        corner(12.0, 3.0, Color::RED),
+        corner(2.0, 8.0, Color::RED),
+    ]);
+    assert_eq!(b.bounds(), Some(Rect::new(2.0, 3.0, 10.0, 5.0)));
+}

@@ -2,7 +2,22 @@
 
 use crate::ButtonState;
 use ember_core::Color;
+use ember_servers::FontId;
 use glam::Vec2;
+
+/// Which of the theme's fonts a label or button draws its text in.
+/// [`Body`](Self::Body), the default, is the renderer's default font, as
+/// before there were roles; the others fall back to it while the theme
+/// has no font for them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FontRole {
+    #[default]
+    Body,
+    /// A heavier weight: titles, section headers, a main button.
+    Strong,
+    /// Fixed width: numbers that change in place, readouts.
+    Mono,
+}
 
 /// `Theme::default()` is [`Theme::dark`]. Loading a theme from
 /// RON is deferred (ADR-034): `Color` has no serde support yet.
@@ -66,6 +81,10 @@ pub struct Theme {
     pub tooltip_radius: f32,
     /// Corner radius of a floating `Panel` (a popup, a menu, a dialog).
     pub popup_radius: f32,
+    /// The font of [`FontRole::Strong`] text; `None`: the default font.
+    pub font_strong: Option<FontId>,
+    /// The font of [`FontRole::Mono`] text; `None`: the default font.
+    pub font_mono: Option<FontId>,
 }
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color {
@@ -108,6 +127,8 @@ impl Theme {
             tab_radius: 0.0,
             tooltip_radius: 0.0,
             popup_radius: 0.0,
+            font_strong: None,
+            font_mono: None,
         }
     }
 
@@ -146,10 +167,21 @@ impl Theme {
             tab_radius: 0.0,
             tooltip_radius: 0.0,
             popup_radius: 0.0,
+            font_strong: None,
+            font_mono: None,
         }
     }
 
     /// Button background for `state`.
+    /// The font `role` draws in (`None`: the renderer's default).
+    pub fn font(&self, role: FontRole) -> Option<FontId> {
+        match role {
+            FontRole::Body => None,
+            FontRole::Strong => self.font_strong,
+            FontRole::Mono => self.font_mono,
+        }
+    }
+
     pub fn button_bg(&self, state: ButtonState) -> Color {
         match state {
             ButtonState::Normal => self.button_bg_normal,

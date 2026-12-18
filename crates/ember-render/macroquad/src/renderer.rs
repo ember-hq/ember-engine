@@ -21,9 +21,9 @@ use std::collections::HashMap;
 use ember_core::math::Rect;
 use ember_core::{Color, Image};
 use ember_servers::{
-    BlendMode, Camera2d, Circle, ClipStack, FontId, Light, Material, Outlines, Picture,
-    RenderFeature, RenderingServer, RoundedMesh, ServerError, ShaderCode, ShaderId, ShaderTarget,
-    SpriteFx, TextMetrics, TextureFilter, TextureId, TransformStack, rounded, shader,
+    BlendMode, Camera2d, Circle, ClipStack, ColorVertex, FontId, Light, Material, Outlines,
+    Picture, RenderFeature, RenderingServer, RoundedMesh, ServerError, ShaderCode, ShaderId,
+    ShaderTarget, SpriteFx, TextMetrics, TextureFilter, TextureId, TransformStack, rounded, shader,
 };
 use glam::{Affine2, Vec2};
 use macroquad::prelude::*;
@@ -440,6 +440,10 @@ fn affine_to_mat4(m: Affine2) -> Mat4 {
     )
 }
 
+/// Vertices of one `draw_triangles` batch: whole triangles, far under
+/// macroquad's per-draw vertex cap.
+const TRIANGLE_BATCH: usize = 3 * 1000;
+
 /// A logical clip rect as the GL scissor box `(x, y, w, h)` in physical
 /// pixels, grown outward to whole pixels.
 /// A DPI scale as `pixel_density` reports it: a missing (zero, NaN)
@@ -792,6 +796,43 @@ impl RenderingServer for MacroquadRenderer {
             cam.world_to_screen(c),
             color_to_mq(color),
         );
+    }
+
+    fn draw_triangles(&mut self, vertices: &[ColorVertex]) {
+        self.draws += 1;
+        let whole = vertices.len() / 3 * 3;
+        if whole == 0 {
+            return;
+        }
+        let cam = self.draw_cam;
+        let mut verts = std::mem::take(&mut self.circle_vertices);
+        // Whole triangles per batch, well under macroquad's vertex cap.
+        for chunk in vertices[..whole].chunks(TRIANGLE_BATCH) {
+            verts.clear();
+            verts.extend(chunk.iter().map(|v| {
+                let p = cam.world_to_screen(v.pos);
+                let mq = color_to_mq(v.color);
+                Vertex {
+                    position: vec3(p.x, p.y, 0.0),
+                    uv: vec2(0.0, 0.0),
+                    color: [
+                        (mq.r * 255.0) as u8,
+                        (mq.g * 255.0) as u8,
+                        (mq.b * 255.0) as u8,
+                        (mq.a * 255.0) as u8,
+                    ],
+                    normal: vec4(0.0, 0.0, 0.0, 0.0),
+                }
+            }));
+            let indices: Vec<u16> = (0..chunk.len() as u16).collect();
+            // SAFETY: as in `apply_scissor`: main thread, between draw
+            // calls, the reference is not held past this call.
+            let gl = unsafe { get_internal_gl() };
+            gl.quad_gl.texture(None);
+            gl.quad_gl.draw_mode(DrawMode::Triangles);
+            gl.quad_gl.geometry(&verts, &indices);
+        }
+        self.circle_vertices = verts;
     }
 
     fn draw_sprite(&mut self, texture: TextureId, dst: Rect, src: Option<Rect>, tint: Color) {

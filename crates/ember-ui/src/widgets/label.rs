@@ -56,6 +56,8 @@ pub struct Label {
     /// does not ask for its text's width (only its minimum): a status
     /// line in a row that must not push its neighbours.
     pub ellipsis: bool,
+    /// Which of the theme's fonts the text is in.
+    pub font: crate::FontRole,
 }
 
 impl Label {
@@ -68,6 +70,7 @@ impl Label {
             color: None,
             align: Alignment::Left,
             ellipsis: false,
+            font: crate::FontRole::Body,
         }
     }
 
@@ -128,6 +131,12 @@ impl Label {
         self
     }
 
+    /// Draw the text in the theme's font for `role`.
+    pub fn with_font(mut self, role: crate::FontRole) -> Self {
+        self.font = role;
+        self
+    }
+
     pub fn set_text(&mut self, text: impl Into<String>) {
         self.text = text.into();
     }
@@ -180,7 +189,7 @@ impl Control for Label {
 
     fn measure(&self, _available: Vec2, m: &Measure) -> Vec2 {
         let size = self.size.unwrap_or(m.theme().font_size);
-        let text = m.text(&self.text, size);
+        let text = m.text_in(&self.text, size, m.theme().font(self.font));
         if self.ellipsis {
             return Vec2::new(0.0, text.y).max(self.min_size());
         }
@@ -193,13 +202,14 @@ impl Control for Label {
         }
         let size = self.size.unwrap_or(ui.theme().font_size);
         let color = self.color.unwrap_or(ui.theme().text);
-        let mut metrics = ui.render().measure_line(None, &self.text, size);
+        let font = ui.theme().font(self.font);
+        let mut metrics = ui.render().measure_line(font, &self.text, size);
         let shown = if self.ellipsis && metrics.width > self.rect().w {
             let r = ui.render();
             let cut = Self::fitted(&self.text, self.rect().w, |t| {
-                r.measure_line(None, t, size).width
+                r.measure_line(font, t, size).width
             });
-            metrics = ui.render().measure_line(None, &cut, size);
+            metrics = ui.render().measure_line(font, &cut, size);
             cut
         } else {
             self.text.clone()
@@ -213,7 +223,7 @@ impl Control for Label {
         // `draw_text` takes the baseline; `offset_y` is its distance from
         // the top of the text box.
         let baseline = Vec2::new(top_left.x, top_left.y + metrics.offset_y);
-        ui.draw_text(&shown, baseline, size, color);
+        ui.draw_text_in(font, &shown, baseline, size, color);
     }
 }
 

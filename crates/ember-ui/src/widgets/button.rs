@@ -81,6 +81,9 @@ pub struct Button {
     state: ButtonState,
     /// A picture before the text, or instead of it (v0.4 D7.2).
     pub icon: Option<ButtonIcon>,
+    /// Which of the theme's fonts the text is in (the hint keeps the
+    /// default font).
+    pub font: crate::FontRole,
 }
 
 /// A button's icon: a cell of an icon sheet, drawn before the text or,
@@ -127,11 +130,18 @@ impl Button {
             disabled: false,
             state: ButtonState::Normal,
             icon: None,
+            font: crate::FontRole::Body,
         }
     }
 
     pub fn with_size(mut self, size: f32) -> Self {
         self.size = Some(size);
+        self
+    }
+
+    /// Draw the text in the theme's font for `role`.
+    pub fn with_font(mut self, role: crate::FontRole) -> Self {
+        self.font = role;
         self
     }
 
@@ -292,7 +302,8 @@ impl Button {
         text_color: Color,
     ) {
         let text = self.shown_text();
-        let metrics = (!text.is_empty()).then(|| ui.render().measure_line(None, text, size));
+        let font = ui.theme().font(self.font);
+        let metrics = (!text.is_empty()).then(|| ui.render().measure_line(font, text, size));
         let text_size = metrics.map_or(Vec2::ZERO, |m| Vec2::new(m.width, m.height));
         let block = self.icon_block(icon, text_size);
         // Too narrow for its padding (a small icon-only button): place it
@@ -312,7 +323,7 @@ impl Button {
         if let Some(m) = metrics {
             let x = top_left.x + icon.size + ICON_GAP;
             let baseline = Vec2::new(x, mid_y - m.height / 2.0 + m.offset_y);
-            ui.draw_text(text, baseline, size, text_color);
+            ui.draw_text_in(font, text, baseline, size, text_color);
         }
     }
 }
@@ -389,7 +400,7 @@ impl Control for Button {
         let theme = m.theme();
         let size = self.size.unwrap_or(theme.font_size);
         let pad = self.padding.unwrap_or(theme.button_padding);
-        let mut text = m.text(&self.text, size);
+        let mut text = m.text_in(&self.text, size, theme.font(self.font));
         if let Some(icon) = &self.icon {
             let shown = self.shown_text();
             let words = if shown.is_empty() { Vec2::ZERO } else { text };
@@ -587,13 +598,14 @@ impl Control for Button {
         if self.text.is_empty() {
             return;
         }
-        let metrics = ui.render().measure_line(None, &self.text, size);
+        let font = ui.theme().font(self.font);
+        let metrics = ui.render().measure_line(font, &self.text, size);
         let top_left = self
             .align
             .place(inner, Vec2::new(metrics.width, metrics.height));
         // `draw_text` takes the baseline.
         let baseline = Vec2::new(top_left.x, top_left.y + metrics.offset_y);
-        ui.draw_text(&self.text, baseline, size, text_color);
+        ui.draw_text_in(font, &self.text, baseline, size, text_color);
     }
 }
 
