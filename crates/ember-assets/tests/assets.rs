@@ -16,6 +16,9 @@ fn root() -> PathBuf {
         std::process::id(),
         N.fetch_add(1, Ordering::Relaxed)
     ));
+    // Process ids come back: an older run may have left this very folder,
+    // with its `uid_registry.ron`. Start empty.
+    let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("sprites")).unwrap();
     std::fs::write(dir.join("sprites/pixel.png"), PIXEL).unwrap();
     std::fs::write(dir.join("data.ron"), "(speed: 4.5)").unwrap();
