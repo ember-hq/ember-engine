@@ -151,7 +151,7 @@ fn pages() -> [PageSpec; 3] {
     [
         PageSpec {
             label: "General",
-            icon: Icon::Play,
+            icon: Icon::Inspector,
             hint: "How the editor plays and moves around",
             ready: true,
         },

@@ -19,6 +19,7 @@
 use super::dialog::{
     self, FIELD_H, PageSpec, PickCard, Shell, ShellSpec, centred, size, switch, text_field,
 };
+use super::setting_row::PAD_X;
 use super::style;
 use super::{
     CommandRequested, EditorCommand, EditorLayout, SettingsDraft, add, node_mut, set_label,
@@ -284,6 +285,7 @@ pub fn changes_text(n: usize) -> String {
 /// A size row's two fields, the × between, and a hint at the right.
 fn size_fields(tree: &mut NodeTree, row: NodeId) -> (NodeId, NodeId, NodeId) {
     let p = style::palette();
+    dialog::wide(tree, row);
     let field = |tree: &mut NodeTree| {
         add(
             tree,
@@ -467,6 +469,7 @@ impl SettingsPanel {
             "What shows when the window's shape is not the canvas's.",
             false,
         );
+        dialog::wide(tree, row);
         let grid = add(tree, row, VBox::new().with_spacing(8.0).expanding());
         let mut cards = Vec::new();
         let mut labels = Vec::new();
@@ -522,9 +525,12 @@ impl SettingsPanel {
         let head = add(
             tree,
             table.list,
-            HBox::new()
-                .with_spacing(16.0)
-                .with_padding(Margins::new(18.0, 10.0, 18.0, 10.0)),
+            HBox::new().with_spacing(16.0).with_padding(Margins::new(
+                PAD_X,
+                10.0,
+                PAD_X - 6.0,
+                10.0,
+            )),
         );
         for (text, w) in [("Action", 150.0), ("Keys and buttons", 0.0)] {
             add(
@@ -542,13 +548,20 @@ impl SettingsPanel {
             VBox::new().with_spacing(0.0).collapsing_hidden(),
         );
         shell.gap(tree, 1, 12.0);
+        let note = add(
+            tree,
+            shell.pages[1],
+            VBox::new()
+                .with_spacing(3.0)
+                .with_padding(Margins::new(2.0, 0.0, 0.0, 0.0)),
+        );
         for line in [
             "Scripts read an action with input.pressed(\"jump\"). Keys are matched",
             "by position, so WASD stays WASD on any keyboard.",
         ] {
             add(
                 tree,
-                shell.pages[1],
+                note,
                 Label::new(line)
                     .with_size(size::HINT)
                     .with_color(p.text_muted),
@@ -740,7 +753,7 @@ impl SettingsPanel {
                     .with_size(size::BODY)
                     .with_color(p.text_muted)
                     .with_min_size(Vec2::new(0.0, 44.0))
-                    .with_offset(Vec2::new(18.0, 0.0)),
+                    .with_offset(Vec2::new(PAD_X, 0.0)),
             );
             self.entries.push(l);
             return;
@@ -756,9 +769,12 @@ impl SettingsPanel {
             );
             self.entries.push(line);
             let listening = d.listening.filter(|(at, _)| *at == i).map(|(_, l)| l);
-            let mut row_box = HBox::new()
-                .with_spacing(16.0)
-                .with_padding(Margins::new(18.0, 10.0, 18.0, 10.0));
+            let mut row_box = HBox::new().with_spacing(16.0).with_padding(Margins::new(
+                PAD_X,
+                10.0,
+                PAD_X - 6.0,
+                10.0,
+            ));
             row_box.base_mut().min_size = Vec2::new(0.0, 48.0);
             let row = ctx.spawn_child(self.list, row_box);
             self.entries.push(row);

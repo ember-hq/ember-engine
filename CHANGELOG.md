@@ -661,6 +661,19 @@ the design notes' v0.4 decisions page; each entry names its own.
   event of a frame counts, not only the last. The scrollbar's thumb can
   be dragged, a press on its track brings it there, and it widens under
   the pointer.
+- Editor dialogs: Project Settings and Editor Settings grow with the
+  window (32 points from its edges, up to 1080 × 780) and keep the same
+  page margins whether the page scrolls or not
+  (`ScrollContainer::overlay_bar`: the bar floats over the content's
+  right edge). A setting's description wraps to all the room its
+  control leaves; controls sit at the right at their own width, fields
+  at 320 points, less on a narrow dialog. Editor Settings › General has
+  the sliders icon.
+- Start screen popups: New Game picks its template, resolution and
+  filter in segmented tracks, says what it makes under its title, and
+  ends on a footer with the game's folder beside Cancel and Create. The
+  folder browser's list grows with the window (260 to 520 points). Both
+  sit in the middle of the window by their real height.
 
 - **The editor draws 30 frames a second at rest**, half a second after the
   last thing moved, instead of every frame the display shows (60 or 120).

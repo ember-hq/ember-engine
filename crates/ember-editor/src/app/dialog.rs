@@ -18,8 +18,10 @@
 //!
 //! A centred card over a dimmed [scrim](Panel::scrim) that keeps the
 //! keyboard inside (Tab never reaches the editor behind) and takes
-//! every click: 920 × 640, shrinking with a small window down to
-//! [`MIN_SIZE`]. The nav lists the pages (a page not built yet shows,
+//! every click. It grows with the window, [`MARGIN`] from its edges, up
+//! to [`MAX_SIZE`], and never shrinks below [`MIN_SIZE`]; the page keeps
+//! the same margins whether it scrolls or not (the scrollbar floats in
+//! the right margin). The nav lists the pages (a page not built yet shows,
 //! disabled, as "Coming later"); the search field filters the pages and
 //! their rows. The owner decides what Cancel, the primary button and the
 //! keys do ([`ShellAction`]); [`keys`] reads the shared ones (Esc,
@@ -27,8 +29,10 @@
 //!
 //! Rows are built with [`Shell::section`], [`Shell::card`] and
 //! [`Shell::row`]: a title, a description under it, and the control at
-//! the right, as on the approved board.
+//! the right, as on the approved board. A row is a [`SettingRow`]: its
+//! words take all the room the control leaves, and wrap to it.
 
+use super::setting_row::SettingRow;
 use super::style;
 use super::{add, is_shown, node_mut, place, set_label, set_visible};
 use crate::icons::{Icon, IconSheet};
@@ -38,21 +42,22 @@ use ember_scene::{NodeId, NodeTree};
 use ember_ui::prelude::*;
 use glam::Vec2;
 
-/// A settings dialog's size, as drawn, and the least it shrinks to.
-pub const SIZE: Vec2 = Vec2::new(920.0, 640.0);
+/// The most a settings dialog grows to, and the least it shrinks to.
+pub const MAX_SIZE: Vec2 = Vec2::new(1080.0, 780.0);
 pub const MIN_SIZE: Vec2 = Vec2::new(720.0, 440.0);
+/// The room it leaves around it, in a window too small for its most.
+pub const MARGIN: f32 = 32.0;
 /// The nav's width, the header's and footer's heights.
-pub const NAV_W: f32 = 220.0;
-pub const HEADER_H: f32 = 60.0;
-pub const FOOTER_H: f32 = 64.0;
+pub const NAV_W: f32 = 224.0;
+pub const HEADER_H: f32 = 64.0;
+pub const FOOTER_H: f32 = 60.0;
 /// The card's corners.
 pub const RADIUS: f32 = 14.0;
-/// The width of a row's control, at its right.
-pub const CONTROL_W: f32 = 300.0;
-/// Room left and right of the page's content.
-const PAGE_PAD: f32 = 28.0;
-/// Characters per line of a row's description, wrapped when built.
-const DESC_CHARS: usize = 46;
+/// The width of a field in a row (less on a narrow dialog).
+pub const FIELD_W: f32 = 320.0;
+/// Room left and right of the page's content, the header's and the
+/// footer's: the scrollbar floats in the right one.
+pub const PAGE_PAD: f32 = 28.0;
 
 /// The type scale of the board (Noto Sans).
 pub mod size {
@@ -388,13 +393,13 @@ impl Shell {
         let header_line = fill(tree, card, p.line, 0.0);
 
         // The body: one column per page, one shown.
-        let scroll = add(tree, card, ScrollContainer::new());
+        let scroll = add(tree, card, ScrollContainer::new().overlay_bar());
         let body = add(
             tree,
             scroll,
             VBox::new()
                 .with_spacing(0.0)
-                .with_padding(Margins::new(PAGE_PAD, 4.0, PAGE_PAD, 20.0))
+                .with_padding(Margins::new(PAGE_PAD, 4.0, PAGE_PAD, 24.0))
                 .collapsing_hidden(),
         );
         let pages = specs
@@ -508,13 +513,19 @@ impl Shell {
         }
     }
 
-    /// The card's rect in a window of `window`'s size.
+    /// The card's rect in a window of `window`'s size: [`MARGIN`] from
+    /// its edges up to [`MAX_SIZE`], never below [`MIN_SIZE`], centred.
     pub fn rect_for(window: Vec2) -> Rect {
-        let w = SIZE.x.min(window.x - 48.0).max(MIN_SIZE.x);
-        let h = SIZE.y.min(window.y - 48.0).max(MIN_SIZE.y);
-        let x = ((window.x - w) / 2.0).max(0.0).round();
-        let y = ((window.y - h) / 2.0 - 20.0).max(8.0).round();
-        Rect::new(x, y, w, h)
+        let fit = (window - 2.0 * MARGIN).min(MAX_SIZE).max(MIN_SIZE).round();
+        let x = ((window.x - fit.x) / 2.0).max(0.0).round();
+        let y = ((window.y - fit.y) / 2.0).max(0.0).round();
+        Rect::new(x, y, fit.x, fit.y)
+    }
+
+    /// The width of the page's column (its cards and rows) in a card
+    /// `card_w` wide: the same whether the page scrolls or not.
+    pub fn content_width(card_w: f32) -> f32 {
+        (card_w - NAV_W - 1.0 - 2.0 * PAGE_PAD).max(0.0)
     }
 
     /// Centre the card in a window of `window`'s size and lay its parts
@@ -549,12 +560,14 @@ impl Shell {
         at(tree, q.nav_square, NAV_W - RADIUS, 0.0, RADIUS, h);
         at(tree, q.nav_line, NAV_W, 0.0, 1.0, h);
         at(tree, q.nav_box, 12.0, 18.0, NAV_W - 24.0, h - 30.0);
+        // The × reaches 6 points past the column: its icon lines up
+        // with the cards' edge.
         at(
             tree,
             q.header_box,
             NAV_W + 1.0 + PAGE_PAD,
             0.0,
-            page_w - PAGE_PAD - 18.0,
+            page_w - 2.0 * PAGE_PAD + 6.0,
             HEADER_H,
         );
         at(tree, q.header_line, NAV_W + 1.0, HEADER_H, page_w, 1.0);
@@ -583,10 +596,17 @@ impl Shell {
             q.footer_box,
             NAV_W + 1.0 + PAGE_PAD,
             fy + 1.0,
-            page_w - PAGE_PAD - 20.0,
+            page_w - 2.0 * PAGE_PAD,
             FOOTER_H - 1.0,
         );
         at(tree, q.frame, 0.0, 0.0, w, h);
+        // The rows wrap their words to the column's width.
+        let row_w = Self::content_width(w);
+        for r in &self.rows {
+            if let Some(row) = node_mut::<SettingRow>(tree, r.row) {
+                row.width = row_w;
+            }
+        }
     }
 
     pub fn is_open(&self, tree: &NodeTree) -> bool {
@@ -704,14 +724,15 @@ impl Shell {
         let col = add(
             tree,
             self.pages[page],
-            VBox::new().with_padding(Margins::new(0.0, 22.0, 0.0, 8.0)),
+            VBox::new().with_padding(Margins::new(2.0, 24.0, 0.0, 10.0)),
         );
         add(
             tree,
             col,
             Label::new(text.to_uppercase())
-                .with_size(size::SECTION)
-                .with_color(p.text),
+                .with_font(FontRole::Strong)
+                .with_size(size::SMALL)
+                .with_color(p.text_muted),
         );
         col
     }
@@ -755,7 +776,9 @@ impl Shell {
 
     /// A row in `card`: `title` with `description` under it, and an
     /// empty box at the right for its control (returned), centred on
-    /// the row, or at its top with `top`.
+    /// the row, or at its top with `top`. The box takes its content's
+    /// width ([`text_field`] makes it a field's); the words take the
+    /// rest of the row.
     pub fn row(
         &mut self,
         tree: &mut NodeTree,
@@ -772,40 +795,10 @@ impl Shell {
         {
             panel.base_mut().min_size = Vec2::new(0.0, 1.0);
         }
-        let row = add(
-            tree,
-            card.list,
-            HBox::new()
-                .with_spacing(24.0)
-                .with_padding(Margins::new(18.0, 14.0, 18.0, 14.0)),
-        );
-        let words = add(tree, row, VBox::new().with_spacing(3.0).expanding());
-        if description.is_empty() {
-            style::spacer(tree, words);
-        }
-        add(tree, words, title_label(title, size::ROW));
-        if description.is_empty() {
-            style::spacer(tree, words);
-        }
-        for l in wrap(description, DESC_CHARS) {
-            add(
-                tree,
-                words,
-                Label::new(l).with_size(size::HINT).with_color(p.text_muted),
-            );
-        }
-        let side = add(
-            tree,
-            row,
-            VBox::new().with_min_size(Vec2::new(CONTROL_W, 0.0)),
-        );
-        if !top {
-            style::spacer(tree, side);
-        }
-        let control = add(tree, side, HBox::new().with_spacing(8.0));
-        if !top {
-            style::spacer(tree, side);
-        }
+        let mut setting = SettingRow::new(title, description);
+        setting.top = top;
+        let row = add(tree, card.list, setting);
+        let control = add(tree, row, HBox::new().with_spacing(8.0));
         self.rows.push(SearchRow {
             page: card.page,
             row,
@@ -892,30 +885,41 @@ pub fn primary(text: &str) -> Button {
 /// The height of the shell's fields and buttons.
 pub const FIELD_H: f32 = 32.0;
 
-/// A text field filling the rest of `row`.
+/// A text field filling the rest of `row`: in a [`Shell::row`]'s box,
+/// [`FIELD_W`] wide (see [`wide`]).
 pub fn text_field(tree: &mut NodeTree, row: NodeId, placeholder: &str) -> NodeId {
+    wide(tree, row);
     add(
         tree,
         row,
         TextInput::new()
             .with_placeholder(placeholder)
-            .with_min_size(Vec2::new(0.0, FIELD_H))
+            .with_min_size(Vec2::new(MIN_FIELD_W, FIELD_H))
             .expanding(),
     )
 }
 
+/// The least a field in a row shrinks to.
+pub const MIN_FIELD_W: f32 = 120.0;
+
+/// Give a [`Shell::row`]'s control box (`control`) a field's width,
+/// [`FIELD_W`], so fields line up down the card (it shrinks when the
+/// dialog is narrow). Nothing for another box.
+pub fn wide(tree: &mut NodeTree, control: NodeId) {
+    if let Some(parent) = tree.parent(control)
+        && let Some(row) = node_mut::<SettingRow>(tree, parent)
+    {
+        row.control_w = Some(FIELD_W);
+    }
+}
+
 /// A switch at the right of `row`.
 pub fn switch(tree: &mut NodeTree, row: NodeId, on: bool) -> NodeId {
-    style::spacer(tree, row);
-    let col = add(tree, row, VBox::new());
-    style::spacer(tree, col);
-    let id = add(
+    add(
         tree,
-        col,
+        row,
         Switch::new(on).with_min_size(ember_ui::widgets::SWITCH_SIZE),
-    );
-    style::spacer(tree, col);
-    id
+    )
 }
 
 /// A plain button (the board's "ghost" one).
@@ -1073,14 +1077,30 @@ mod tests {
     }
 
     #[test]
-    fn the_card_shrinks_with_the_window_down_to_its_least() {
-        assert_eq!(Shell::rect_for(Vec2::new(1440.0, 900.0)).size(), SIZE);
+    fn the_card_grows_with_the_window_between_its_least_and_its_most() {
+        // A big window: the most, centred.
+        let big = Shell::rect_for(Vec2::new(1920.0, 1200.0));
+        assert_eq!(big.size(), MAX_SIZE);
+        assert_eq!((big.x, big.y), (420.0, 210.0));
+        // The usual window: all of it but the margin.
         let r = Shell::rect_for(Vec2::new(1100.0, 700.0));
-        assert_eq!((r.w, r.h), (920.0, 640.0));
-        assert_eq!(r.x, 90.0);
+        assert_eq!((r.w, r.h), (1036.0, 636.0));
+        assert_eq!((r.x, r.y), (MARGIN, MARGIN));
+        let wider = Shell::rect_for(Vec2::new(1300.0, 700.0));
+        assert!(wider.w > r.w, "grows with the window");
         let small = Shell::rect_for(Vec2::new(800.0, 500.0));
-        assert_eq!((small.w, small.h), (752.0, 452.0));
+        assert_eq!((small.w, small.h), (736.0, 440.0));
         let tiny = Shell::rect_for(Vec2::new(400.0, 300.0));
         assert_eq!(tiny.size(), MIN_SIZE);
+        assert_eq!((tiny.x, tiny.y), (0.0, 0.0));
+    }
+
+    #[test]
+    fn the_column_is_the_card_less_the_nav_and_the_margins() {
+        assert_eq!(
+            Shell::content_width(1036.0),
+            1036.0 - NAV_W - 1.0 - 2.0 * PAGE_PAD
+        );
+        assert_eq!(Shell::content_width(10.0), 0.0);
     }
 }

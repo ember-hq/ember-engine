@@ -57,6 +57,7 @@ pub mod profiler_view;
 pub mod project_tab;
 pub mod prop_row;
 pub mod script_view;
+pub mod setting_row;
 pub mod settings_panel;
 pub mod shell_view;
 pub mod sprite_view;
@@ -5661,6 +5662,9 @@ pub(crate) fn set_visible(tree: &mut NodeTree, id: NodeId, visible: bool) {
         any.downcast_mut::<Button>().map(|c| c.base_mut())
     } else if any.is::<TextInput>() {
         any.downcast_mut::<TextInput>().map(|c| c.base_mut())
+    } else if any.is::<setting_row::SettingRow>() {
+        any.downcast_mut::<setting_row::SettingRow>()
+            .map(|c| c.base_mut())
     } else {
         any.downcast_mut::<Panel>().map(|c| c.base_mut())
     };
@@ -5754,7 +5758,8 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
             .register::<ConsoleInput>()
             .register::<profiler_view::FrameGraph>()
             .register::<AutotileGrid>()
-            .register::<FramePreview>(),
+            .register::<FramePreview>()
+            .register::<setting_row::SettingRow>(),
     );
     // The editor picks the pointer itself (`show_cursor`): the UI's
     // shape (a splitter's arrows) and the scene view's.
