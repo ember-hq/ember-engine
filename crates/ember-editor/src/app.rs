@@ -4379,19 +4379,22 @@ impl EditorApp {
         };
         let current = self.current_scene();
         let placing = self.placing.clone();
+        // The Play menu's check follows the default.
+        if let Some(slot) = node_mut::<Toolbar>(ctx.tree(), p.toolbar) {
+            slot.play_default = text.play_default;
+        }
+        if std::mem::take(&mut self.dev_play_menu)
+            && let Some(mut t) = node_mut::<Toolbar>(ctx.tree(), p.toolbar).cloned()
+        {
+            t.set_play_menu(ctx, true);
+            if let Some(slot) = node_mut::<Toolbar>(ctx.tree(), p.toolbar) {
+                *slot = t;
+            }
+        }
         let (doc, selected) = (&self.doc, self.selected);
         let tree = ctx.tree();
         if let Some(t) = node_mut::<Toolbar>(tree, p.toolbar).cloned() {
             t.sync(tree, doc, &text);
-        }
-        if std::mem::take(&mut self.dev_play_menu)
-            && let Some(t) = node_mut::<Toolbar>(tree, p.toolbar)
-        {
-            let mut t = t.clone();
-            t.set_play_menu(tree, true);
-            if let Some(slot) = node_mut::<Toolbar>(tree, p.toolbar) {
-                *slot = t;
-            }
         }
         if let Some(m) = node_mut::<MenuBar>(tree, p.menu).cloned() {
             m.sync(tree, state, &file);

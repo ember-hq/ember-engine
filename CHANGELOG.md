@@ -897,6 +897,10 @@ the design notes' v0.4 decisions page; each entry names its own.
 - Inspector: the lists of choices (a button's style, a label's align…) use the
   shared `OptionButton`; they look and work as before. A long choice is
   cut with "…" instead of pushing the row wider (`Button::ellipsis`).
+- Editor: the Play menu, the scene tree's row menu and the Project tab's
+  file menu use the shared popup list, so every menu and list looks the
+  same. The row under the pointer lights, a menu never scrolls, and a
+  second click on the file card's ⋯ closes its menu.
 
 ### Fixed
 

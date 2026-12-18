@@ -164,13 +164,24 @@ fn menu(e: &mut Editor, rel: &str) -> Vec<(String, String)> {
     let t = tab(e);
     assert!(t.menu_open(&e.tree), "the menu of {rel} shows");
     assert_eq!(t.menu_for.as_deref(), Some(rel));
-    t.menu_items
-        .iter()
-        .filter(|(_, a)| a.is_some())
-        .map(|(id, _)| {
-            let b = e.tree.get_as::<Button>(*id).unwrap();
+    assert_eq!(t.menu_items.len(), t.menu.rows().len());
+    menu_buttons(&t)
+        .into_iter()
+        .map(|id| {
+            let b = e.tree.get_as::<Button>(id).unwrap();
             (b.text.clone(), b.hint.clone())
         })
+        .collect()
+}
+
+/// The open menu's item rows (not its separators).
+fn menu_buttons(t: &ProjectTab) -> Vec<NodeId> {
+    t.menu
+        .rows()
+        .into_iter()
+        .zip(&t.menu_items)
+        .filter(|(_, a)| a.is_some())
+        .map(|(id, _)| id)
         .collect()
 }
 
@@ -183,13 +194,7 @@ fn choose(e: &mut Editor, rel: &str, item: &str) {
         .iter()
         .position(|(text, _)| text == item)
         .unwrap_or_else(|| panic!("no {item} in {items:?}"));
-    let id = t
-        .menu_items
-        .iter()
-        .filter(|(_, a)| a.is_some())
-        .nth(at)
-        .unwrap()
-        .0;
+    let id = menu_buttons(&t)[at];
     click(e, id);
     assert!(!tab(e).menu_open(&e.tree), "picking closes the menu");
 }
@@ -489,6 +494,33 @@ fn each_kind_has_its_own_menu() {
     assert!(press(&mut e, &[Key::Escape]), "Escape closes the menu");
     assert!(!tab(&e).menu_open(&e.tree));
     assert!(!alert_open(&e));
+    // The card's ⋯ opens the same menu above it; again closes it.
+    let more = tab(&e).card.more;
+    click(&mut e, more);
+    let t = tab(&e);
+    assert!(t.menu_open(&e.tree));
+    assert_eq!(t.menu_for.as_deref(), Some("scenes/main.escene"));
+    let (m, b) = (
+        t.menu.rect(&e.tree).unwrap(),
+        e.tree.get_as::<Button>(more).unwrap().rect(),
+    );
+    assert!(m.y + m.h <= b.y, "above the ⋯: {m:?} {b:?}");
+    // Right edges lined up, unless that would push it out at the left.
+    let lined_up = (m.x + m.w - (b.x + b.w)).abs() < 0.5;
+    assert!(lined_up || m.x <= 4.0, "{m:?} {b:?}");
+    assert!(
+        e.tree.get_as::<Button>(more).unwrap().selected,
+        "shown open"
+    );
+    // The delete item reads in red.
+    let delete = *menu_buttons(&t).last().unwrap();
+    let red = ember_editor::app::style::palette().error;
+    assert_eq!(
+        e.tree.get_as::<Button>(delete).unwrap().text_color,
+        Some(red)
+    );
+    click(&mut e, more);
+    assert!(!tab(&e).menu_open(&e.tree), "the ⋯ again closes it");
     // A folder makes things in it; nothing to open or duplicate.
     assert_eq!(
         words(&menu(&mut e, "scenes")),

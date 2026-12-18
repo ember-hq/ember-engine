@@ -36,7 +36,7 @@
 use super::docks::{DockLayout, DockSide};
 use super::editor_settings::EditorPage;
 use super::flame::{FlameMark, FlameMotion};
-use super::style::{self, CONTROL_H, ROW_H, space};
+use super::style::{self, CONTROL_H, space};
 use super::{
     CommandRequested, EditorCommand, EditorLayout, MENU_H, TOP_H, add, is_shown, node_mut,
     pin_panel, place, set_button, set_label, set_visible,
@@ -80,10 +80,17 @@ pub struct Toolbar {
     pub pill: NodeId,
     pub pill_dot: NodeId,
     pub pill_text: NodeId,
-    /// The Play menu: its panel, and `(button, command)` per item.
-    pub play_menu: NodeId,
-    pub play_items: Vec<(NodeId, EditorCommand)>,
+    /// The Play menu, on the shared popup list (built after the
+    /// panels, [`build_play_menu`](Self::build_play_menu)), and the
+    /// command of each of its items (`None`: the separator).
+    pub play_menu: Option<PopupList>,
+    pub play_items: Vec<Option<EditorCommand>>,
     pub play_menu_open: bool,
+    /// Where the Play button plays: the menu's check (set by the app
+    /// each frame).
+    pub play_default: PlayDefault,
+    /// The UI root it opens under.
+    pub ui_root: NodeId,
     /// The bar is too narrow for the pill's words: it shows the frames
     /// a second alone.
     pub pill_compact: bool,
@@ -163,6 +170,24 @@ pub const GROUP_W: f32 =
 pub const TRACK_H: f32 = GROUP_H + 2.0 * GROUP_PAD;
 /// The Play menu's width.
 const PLAY_MENU_W: f32 = 270.0;
+/// The Play menu's items: words, key (`⇧F5` reads Shift+F5 off macOS,
+/// `⌘,` the platform's command key), command (`None`: a separator).
+type PlayItem = (&'static str, &'static str, fn() -> Option<EditorCommand>);
+const PLAY_ITEMS: [PlayItem; 5] = [
+    ("Play in the editor", "F5", || {
+        Some(EditorCommand::PlayIn(PlayDefault::Editor))
+    }),
+    ("Play in a window", "⇧F5", || {
+        Some(EditorCommand::PlayIn(PlayDefault::Window))
+    }),
+    ("Play this scene", "F6", || Some(EditorCommand::PlayCurrent)),
+    ("", "", || None),
+    ("Default for the Play button…", "⌘,", || {
+        Some(EditorCommand::OpenEditorSettings {
+            page: EditorPage::General,
+        })
+    }),
+];
 /// The flame in the top bar.
 const FLAME_SIZE: f32 = 16.0;
 /// Room for "● Playing · 60 fps", and for "● 60 fps".
@@ -503,9 +528,11 @@ impl Toolbar {
             pill,
             pill_dot,
             pill_text,
-            play_menu: strip,
+            play_menu: None,
             play_items: Vec::new(),
             play_menu_open: false,
+            play_default: PlayDefault::default(),
+            ui_root,
             pill_compact: false,
             open,
             save,
@@ -558,16 +585,6 @@ impl Toolbar {
                 b.padding = Some(padding);
             }
         }
-        for &(id, ref command) in &self.play_items {
-            let _ = command;
-            if let Some(b) = node_mut::<Button>(tree, id) {
-                b.set_icon(Some(ButtonIcon {
-                    size: 16.0,
-                    tint: Some(Color::new(0.0, 0.0, 0.0, 0.0)),
-                    ..ButtonIcon::new(sheet.image(Icon::Keep))
-                }));
-            }
-        }
         self.set_play_icon(tree, false);
     }
 
@@ -600,75 +617,38 @@ impl Toolbar {
     /// The Play menu, hidden; built after the panels so it draws over
     /// them.
     pub fn build_play_menu(&mut self, tree: &mut NodeTree, ui_root: NodeId) {
+        self.ui_root = ui_root;
+        let mut menu = PopupList::build_with(tree, ui_root, style::popup());
+        menu.max_rows = usize::MAX;
+        self.play_menu = Some(menu);
+        self.play_items = PLAY_ITEMS.iter().map(|(_, _, c)| c()).collect();
+    }
+
+    /// The Play menu's items: the Play button's default checked, the
+    /// settings item dimmed.
+    pub fn play_menu_items(&self) -> Vec<PopupItem> {
         let p = style::palette();
-        self.play_menu = add(
-            tree,
-            ui_root,
-            style::popup()
-                .with_padding(Margins::all(space::XS))
-                .with_min_size(Vec2::new(PLAY_MENU_W, 0.0))
-                .blocking()
-                .hidden(),
-        );
-        let list = add(
-            tree,
-            self.play_menu,
-            VBox::new()
-                .with_spacing(0.0)
-                .with_anchors(Anchors::FULL_RECT),
-        );
-        let shift_f5 = if cfg!(target_os = "macos") {
-            "⇧F5"
-        } else {
-            "Shift+F5"
-        };
-        for entry in [
-            Some((
-                "Play in the editor",
-                "F5".to_string(),
-                EditorCommand::PlayIn(PlayDefault::Editor),
-            )),
-            Some((
-                "Play in a window",
-                shift_f5.to_string(),
-                EditorCommand::PlayIn(PlayDefault::Window),
-            )),
-            Some((
-                "Play this scene",
-                "F6".to_string(),
-                EditorCommand::PlayCurrent,
-            )),
-            None,
-            Some((
-                "Default for the Play button…",
-                style::command_key(","),
-                EditorCommand::OpenEditorSettings {
-                    page: EditorPage::General,
-                },
-            )),
-        ] {
-            match entry {
-                Some((text, hint, command)) => {
-                    let mut b = Button::new(text)
-                        .flat()
-                        .with_hint(hint)
-                        .with_min_size(Vec2::new(0.0, ROW_H));
-                    if matches!(command, EditorCommand::OpenEditorSettings { .. }) {
-                        b = b.with_text_color(p.text_secondary);
-                    }
-                    let b = add(tree, list, b);
-                    self.play_items.push((b, command));
+        PLAY_ITEMS
+            .iter()
+            .map(|&(text, hint, command)| {
+                let Some(command) = command() else {
+                    return PopupItem::separator();
+                };
+                let hint = match hint {
+                    "⇧F5" if !cfg!(target_os = "macos") => "Shift+F5".to_string(),
+                    "⌘," => style::command_key(","),
+                    h => h.to_string(),
+                };
+                let item = PopupItem::new(text)
+                    .with_hint(hint)
+                    .with_checked(command == EditorCommand::PlayIn(self.play_default));
+                if matches!(command, EditorCommand::OpenEditorSettings { .. }) {
+                    item.with_color(p.text_secondary)
+                } else {
+                    item
                 }
-                None => {
-                    let gap = add(
-                        tree,
-                        list,
-                        VBox::new().with_padding(space::xy(space::SM, space::XS)),
-                    );
-                    style::separator(tree, gap, false);
-                }
-            }
-        }
+            })
+            .collect()
     }
 
     /// Pin the strips to `layout`.
@@ -680,7 +660,7 @@ impl Toolbar {
     }
 
     /// Put Play's group in the middle of the bar (or as near as fits),
-    /// the pill after it and the Play menu under it; the pill is short
+    /// the pill after it and the open Play menu under it; the pill is short
     /// when its words would not fit.
     fn place_group(&mut self, tree: &mut NodeTree, width: f32) {
         let right = |id| rect_of(tree, id).map(|r| r.x + r.w);
@@ -714,37 +694,55 @@ impl Toolbar {
             Vec2::new(x + GROUP_W + space::SM, y),
             Vec2::new(0.0, TRACK_H),
         );
-        if self.play_menu != self.strip {
-            place::<Panel>(
-                tree,
-                self.play_menu,
-                Vec2::new(x, TOP_H - space::XS),
-                Vec2::new(PLAY_MENU_W, 0.0),
-            );
+        // The open Play menu stays under the group as it moves.
+        if let Some(menu) = self.play_menu.as_ref().filter(|_| self.play_menu_open)
+            && let Some(p) = node_mut::<Panel>(tree, menu.panel)
+        {
+            let at = Vec2::new(x, TOP_H - space::XS);
+            if p.base().offset != at {
+                p.base_mut().offset = at;
+            }
         }
     }
 
-    /// Open or close the Play menu.
-    pub fn set_play_menu(&mut self, tree: &mut NodeTree, open: bool) {
-        self.play_menu_open = open && self.play_menu != self.strip;
-        set_visible(tree, self.play_menu, self.play_menu_open);
-        if let Some(b) = node_mut::<Button>(tree, self.play_more) {
-            b.set_selected(self.play_menu_open);
+    /// Open or close the Play menu, under Play's group.
+    pub fn set_play_menu(&mut self, ctx: &mut NodeContext, open: bool) {
+        let Some(mut menu) = self.play_menu.take() else {
+            return;
+        };
+        menu.close(ctx.tree());
+        self.play_menu_open = false;
+        let x = rect_of(ctx.tree(), self.play_group).map_or(0.0, |r| r.x);
+        if open {
+            let at = PopupPlace::At(Vec2::new(x, TOP_H - space::XS));
+            let how = PopupOpen {
+                checks: true,
+                ..PopupOpen::menu(at, Some(self.play_more))
+            }
+            .with_min_width(PLAY_MENU_W);
+            menu.open_in(ctx, self.ui_root, &self.play_menu_items(), how);
+            self.play_menu_open = true;
         }
+        self.play_menu = Some(menu);
     }
 
     /// The Play menu's rect while open (the preview must not take
     /// clicks there).
     pub fn play_menu_rect(&self, tree: &NodeTree) -> Option<Rect> {
-        (self.play_menu_open && is_shown(tree, self.play_menu))
-            .then(|| rect_of(tree, self.play_menu))?
+        self.play_menu.as_ref()?.rect(tree)
+    }
+
+    /// The command the Play menu's row `button` runs.
+    pub fn play_pick(&self, button: NodeId) -> Option<EditorCommand> {
+        let i = self.play_menu.as_ref()?.picked(button)?;
+        self.play_items.get(i).cloned().flatten()
     }
 
     /// The command a click on `button` asks for, if it is one of ours.
     pub fn on_click(&self, button: NodeId) -> Option<EditorCommand> {
         use EditorCommand as C;
-        if let Some((_, c)) = self.play_items.iter().find(|(b, _)| *b == button) {
-            return Some(c.clone());
+        if let Some(c) = self.play_pick(button) {
+            return Some(c);
         }
         [
             (self.play, C::TogglePlay),
@@ -842,24 +840,6 @@ impl Toolbar {
             } else {
                 FlameMotion::Breath
             };
-        }
-        // The Play menu's check: the Play button's default.
-        for (b, command) in &self.play_items {
-            let on = *command == EditorCommand::PlayIn(text.play_default);
-            if let Some(b) = node_mut::<Button>(tree, *b) {
-                // The check mark; without the icon sheet, the row lit.
-                match &mut b.icon {
-                    Some(icon) => {
-                        icon.tint = Some(if on {
-                            p.accent_fg
-                        } else {
-                            Color::new(0.0, 0.0, 0.0, 0.0)
-                        });
-                    }
-                    None if b.selected != on => b.set_selected(on),
-                    None => {}
-                }
-            }
         }
         let (script, sprites, tiles) = (text.script_view, text.sprite_view, text.tile_view);
         let game = in_editor && text.game_front;
@@ -1014,19 +994,21 @@ impl ember_scene::Node for Toolbar {
             let Some(mut t) = node_mut::<Toolbar>(ctx.tree(), me).cloned() else {
                 return;
             };
-            if ev.button == t.play_more {
-                t.set_play_menu(ctx.tree(), !t.play_menu_open);
+            let store = |ctx: &mut NodeContext, t: &Toolbar| {
                 if let Some(slot) = node_mut::<Toolbar>(ctx.tree(), me) {
+                    slot.play_menu = t.play_menu.clone();
                     slot.play_menu_open = t.play_menu_open;
                 }
+            };
+            if ev.button == t.play_more {
+                t.set_play_menu(ctx, !t.play_menu_open);
+                store(ctx, &t);
                 return;
             }
             let command = t.on_click(ev.button);
-            if t.play_items.iter().any(|(b, _)| *b == ev.button) {
-                t.set_play_menu(ctx.tree(), false);
-                if let Some(slot) = node_mut::<Toolbar>(ctx.tree(), me) {
-                    slot.play_menu_open = false;
-                }
+            if t.play_pick(ev.button).is_some() {
+                t.set_play_menu(ctx, false);
+                store(ctx, &t);
             }
             if let Some(command) = command {
                 ctx.emit(CommandRequested {
@@ -1049,16 +1031,18 @@ impl ember_scene::Node for Toolbar {
             return;
         }
         let input = ctx.input().clone();
-        let tree = ctx.tree();
+        let pos = input.mouse_pos;
+        let Some(menu) = self.play_menu.as_mut() else {
+            return;
+        };
+        // The row under a moving pointer lights.
+        let _ = menu.frame(ctx.tree(), pos);
         // A press outside the menu and its ▾, or Escape, closes it.
-        let on_more = rect_of(tree, self.play_more).is_some_and(|r| r.contains(input.mouse_pos));
-        let inside = self
-            .play_menu_rect(tree)
-            .is_some_and(|r| r.contains(input.mouse_pos));
-        if ((input.mouse_left_pressed || input.mouse_right_pressed) && !inside && !on_more)
+        let outside = menu.press_outside(ctx.tree(), pos);
+        if ((input.mouse_left_pressed || input.mouse_right_pressed) && outside)
             || input.is_key_pressed(Key::Escape)
         {
-            self.set_play_menu(tree, false);
+            self.set_play_menu(ctx, false);
         }
     }
 }

@@ -418,12 +418,12 @@ fn a_right_click_opens_the_row_menu_and_its_items_act() {
     let gun = id(&e, "Player/Gun");
     assert_eq!(app(&e).selected, Some(gun), "a right click selects");
     let o = outline(&e);
-    assert!(e.tree.get(o.menu).unwrap().visible());
+    assert!(o.menu.is_open());
     let item = |e: &Editor, text: &str| {
         let o = outline(e);
-        o.menu_items
-            .iter()
-            .map(|(b, _)| *b)
+        o.menu
+            .rows()
+            .into_iter()
             .find(|&b| e.tree.get_as::<Button>(b).is_some_and(|x| x.text == text))
             .unwrap_or_else(|| panic!("no {text}"))
     };
@@ -448,7 +448,7 @@ fn a_right_click_opens_the_row_menu_and_its_items_act() {
         names(&e),
         ["Level", "Back", "Player", "Gun", "Look", "Coin"]
     );
-    assert!(!e.tree.get(outline(&e).menu).unwrap().visible(), "closed");
+    assert!(!outline(&e).menu.is_open(), "closed");
     // Escape closes it without quitting.
     step(
         &mut e,
@@ -460,9 +460,9 @@ fn a_right_click_opens_the_row_menu_and_its_items_act() {
         },
     );
     idle(&mut e);
-    assert!(e.tree.get(outline(&e).menu).unwrap().visible());
+    assert!(outline(&e).menu.is_open());
     assert!(key(&mut e, &[], Key::Escape), "still running");
-    assert!(!e.tree.get(outline(&e).menu).unwrap().visible());
+    assert!(!outline(&e).menu.is_open());
     // Hide from the menu is the eye's edit.
     step(
         &mut e,
