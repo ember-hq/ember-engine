@@ -277,17 +277,19 @@ pub fn route(
         }
     }
     let cast = |id: &NodeId| tree.get(*id).and_then(|n| registry.cast(n));
+    let look = |c: &dyn crate::Control| c.base().cursor.unwrap_or_else(|| c.cursor());
     let dragged = order
         .iter()
         .filter_map(cast)
-        .find(|c| c.base().pressed && c.cursor() != CursorIcon::Default)
-        .map(|c| c.cursor());
+        .map(|c| (c.base().pressed, look(c)))
+        .find(|&(pressed, icon)| pressed && icon != CursorIcon::Default)
+        .map(|(_, icon)| icon);
     let hovered = order
         .iter()
         .rev()
         .filter_map(cast)
         .find(|c| c.base().hovered)
-        .map(|c| c.cursor());
+        .map(look);
     let cursor = dragged.or(hovered).unwrap_or_default();
 
     // 3. Wheel

@@ -16,6 +16,14 @@ pub const TEXT_INPUT_PADDING_H: f32 = 8.0;
 pub const TEXT_INPUT_WIDTH: f32 = 200.0;
 /// The caret's width.
 const CARET_W: f32 = 1.5;
+/// The room a [prefix](TextInput::prefix) takes at the field's left
+/// edge: its tag is centred in it and the text starts after it. A
+/// control laid over that strip (a handle that scrubs the value) can
+/// count on it.
+pub const PREFIX_W: f32 = 20.0;
+/// Between a [suffix](TextInput::suffix) and the field's right edge,
+/// and between the text and the suffix.
+const SUFFIX_GAP: f32 = 4.0;
 
 /// Focus it (click, Tab, `request_focus`), then type. Left / Right /
 /// Home / End move the caret (Alt: a word; Cmd on macOS, Ctrl elsewhere:
@@ -37,6 +45,12 @@ const CARET_W: f32 = 1.5;
 ///
 /// The caret is a character index and blinks (not with
 /// `Theme::reduce_motion`). No IME.
+///
+/// A [prefix](Self::prefix) is a short tag drawn inside the field
+/// before the text, in its own colour (a vector's coloured `X`), in a
+/// strip [`PREFIX_W`] wide; a [suffix](Self::suffix) is a unit drawn
+/// dimmed inside its right edge (`°`, `px`). Neither is part of the
+/// text: they show the same while it is typed in.
 pub struct TextInput {
     name: String,
     base: ControlBase,
@@ -54,6 +68,12 @@ pub struct TextInput {
     /// The border's colour when not focused, instead of the theme's (a
     /// value changed while a game plays). `None` = `Theme::field_border`.
     pub border_color: Option<Color>,
+    /// A tag inside the field before the text (empty: none).
+    pub prefix: String,
+    /// The prefix's colour. `None` = `Theme::text_secondary`.
+    pub prefix_color: Option<Color>,
+    /// A unit inside the field's right edge, dimmed (empty: none).
+    pub suffix: String,
     disabled: bool,
     /// Seconds since the caret last moved: it shows, then hides, each
     /// [`CARET_BLINK`].
@@ -75,6 +95,9 @@ impl TextInput {
             max_len: None,
             size: None,
             border_color: None,
+            prefix: String::new(),
+            prefix_color: None,
+            suffix: String::new(),
             disabled: false,
             blink: 0.0,
             xs: Mutex::new(Vec::new()),
@@ -94,6 +117,20 @@ impl TextInput {
     /// Draw the border in `color` while not focused.
     pub fn with_border_color(mut self, color: Color) -> Self {
         self.border_color = Some(color);
+        self
+    }
+
+    /// Show `tag` inside the field before the text, in `color`
+    /// (`None`: the theme's secondary text colour).
+    pub fn with_prefix(mut self, tag: impl Into<String>, color: Option<Color>) -> Self {
+        self.prefix = tag.into();
+        self.prefix_color = color;
+        self
+    }
+
+    /// Show `unit` dimmed inside the field's right edge.
+    pub fn with_suffix(mut self, unit: impl Into<String>) -> Self {
+        self.suffix = unit.into();
         self
     }
 
@@ -245,12 +282,24 @@ impl TextInput {
         best.min(self.len())
     }
 
-    fn inner(&self) -> Rect {
+    /// Where the text goes: inside the padding, after the prefix's
+    /// strip and before a suffix `suffix_w` wide.
+    fn inner(&self, suffix_w: f32) -> Rect {
         let r = self.rect();
+        let left = if self.prefix.is_empty() {
+            TEXT_INPUT_PADDING_H
+        } else {
+            PREFIX_W
+        };
+        let right = if self.suffix.is_empty() {
+            TEXT_INPUT_PADDING_H
+        } else {
+            SUFFIX_GAP + suffix_w + TEXT_INPUT_PADDING_H
+        };
         Rect::new(
-            r.x + TEXT_INPUT_PADDING_H,
+            r.x + left,
             r.y + TEXT_INPUT_PADDING,
-            (r.w - 2.0 * TEXT_INPUT_PADDING_H).max(0.0),
+            (r.w - left - right).max(0.0),
             (r.h - 2.0 * TEXT_INPUT_PADDING).max(0.0),
         )
     }
@@ -571,7 +620,13 @@ impl Control for TextInput {
         ui.draw_background_rounded(rect, radius, bg);
         ui.draw_border_rounded(rect, radius, 1.0, border);
 
-        let inner = self.inner();
+        let affix_size = theme.font_size_small;
+        let suffix_w = if self.suffix.is_empty() {
+            0.0
+        } else {
+            ui.render().measure_text(&self.suffix, affix_size).width
+        };
+        let inner = self.inner(suffix_w);
         let full = ui.render().measure_line(None, shown, size);
         // Each character boundary's x from the text's start.
         let mut xs = Vec::with_capacity(self.len() + 1);
@@ -613,6 +668,38 @@ impl Control for TextInput {
             let x = ((left + caret_x) * 2.0).round() / 2.0;
             let caret = Rect::new(x, top - 1.0, CARET_W, line_h + 2.0);
             ui.draw_background(caret, theme.caret);
+        }
+        ui.pop_clip();
+        // The tag and the unit, outside the text's clip.
+        if !self.prefix.is_empty() {
+            let m = ui
+                .render()
+                .measure_line(theme.font_strong, &self.prefix, affix_size);
+            let x = rect.x + (PREFIX_W - m.width) * 0.5;
+            let y = rect.y + (rect.h - m.height) * 0.5 + m.offset_y;
+            let colour = if self.disabled {
+                theme.button_text_disabled
+            } else {
+                self.prefix_color.unwrap_or(theme.text_secondary)
+            };
+            ui.draw_text_in(
+                theme.font_strong,
+                &self.prefix,
+                Vec2::new(x, y),
+                affix_size,
+                colour,
+            );
+        }
+        if !self.suffix.is_empty() {
+            let m = ui.render().measure_line(None, &self.suffix, affix_size);
+            let x = rect.x + rect.w - TEXT_INPUT_PADDING_H - suffix_w;
+            let y = rect.y + (rect.h - m.height) * 0.5 + m.offset_y;
+            ui.draw_text(
+                &self.suffix,
+                Vec2::new(x, y),
+                affix_size,
+                theme.text_placeholder,
+            );
         }
     }
 }

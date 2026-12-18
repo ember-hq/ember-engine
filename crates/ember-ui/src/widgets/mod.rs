@@ -31,7 +31,9 @@ pub use splitter::{
 };
 pub use switch::{SWITCH_SIZE, Switch, Toggled};
 pub use text_edit::{INDENT, TEXT_EDIT_PADDING, TextEdit, Token, next_indent, tokens};
-pub use text_input::{TEXT_INPUT_PADDING, TEXT_INPUT_WIDTH, TextInput};
+pub use text_input::{
+    PREFIX_W, TEXT_INPUT_PADDING, TEXT_INPUT_PADDING_H, TEXT_INPUT_WIDTH, TextInput,
+};
 
 /// `Object` + `NodeName` for a built-in control with `name: String`
 /// and `base: ControlBase` fields. `ember-ui` cannot use
