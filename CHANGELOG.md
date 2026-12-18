@@ -658,6 +658,7 @@ the design notes' v0.4 decisions page; each entry names its own.
   a default that changes later.
 
 ### Fixed
+- **Removing a game from the start screen's list no longer throws the screen out of shape.** Its message printed the game's whole path, which widened the left column and pushed the list off to the right; the message now names the game, and any long message is cut with "…".
 - **The settings dialogs' title icon sits in the middle of its tile**, not on its left edge.
 - **Esc never quits the editor.** It cancels what is going on (a drag, placing, a brush, a menu, a field). Quit is now ⌘Q (Ctrl+Q elsewhere), as File › Quit shows; it asks first when something is not saved.
 - **Dropdown menus fill their width**: in File, Edit, View and the other menus, the Play ▾ menu and the zoom menu, rows, shortcuts and separators reach the right edge.

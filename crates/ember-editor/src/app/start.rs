@@ -274,7 +274,7 @@ impl StartScreen {
                     },
                 ));
             }
-            Err(e) => self.status = format!("Cannot open {}: {e}", path.display()),
+            Err(e) => self.status = format!("Cannot open {}: {e}", short_path(path, 28)),
         }
     }
 
@@ -452,10 +452,19 @@ impl StartScreen {
         } else if let Some(row) = self.rows.iter().find(|r| r.open == b).cloned() {
             self.open_game(&row.path, ctx, None);
         } else if let Some(row) = self.rows.iter().find(|r| r.remove == Some(b)).cloned() {
+            let name = self
+                .recent
+                .games
+                .iter()
+                .find(|g| g.path == row.path)
+                .map(|g| g.name.clone());
             self.recent.remove(&row.path);
             self.recent.save(&self.store);
             self.rows_stale = true;
-            self.status = format!("Removed {} from the list", row.path.display());
+            self.status = format!(
+                "Removed {} from the list",
+                name.unwrap_or_else(|| short_path(&row.path, 28))
+            );
         } else if b == ui.browser_cancel {
             self.close_browser(ctx.tree());
         } else if b == ui.up {
@@ -861,12 +870,16 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
         left,
         Panel::transparent().with_min_size(Vec2::new(0.0, 12.0)),
     );
+    // Cut with "…" at the column's width: a long message (a path) must
+    // never widen the column and push the recent games off the screen.
     let status = add(
         tree,
         left,
         Label::new("")
             .with_size(theme.font_size_small + 1.0)
-            .with_color(theme.text_dim),
+            .with_color(theme.text_dim)
+            .with_ellipsis()
+            .with_min_size(Vec2::new(LEFT_W, 0.0)),
     );
     let right = add(tree, columns, VBox::new().with_spacing(8.0).expanding());
     add(
