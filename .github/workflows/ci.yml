@@ -1,0 +1,73 @@
+name: CI
+
+# What `make ci` runs, on the three desktop systems, plus a web build of
+# the player. A change only one system breaks shows up here, before a tag.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fmt:
+    name: rustfmt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all -- --check
+
+  check:
+    name: clippy, gates, tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      # Windows, OpenGL and sound for macroquad; udev for gamepads (gilrs).
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev
+      - uses: Swatinem/rust-cache@v2
+      - name: clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: layer gate
+        run: cargo run -q --locked -p xtask -- check-layers
+      - name: macroquad gate
+        run: cargo run -q --locked -p xtask -- check-macroquad
+      - name: tests
+        run: cargo test --workspace --locked --no-fail-fast
+
+  web:
+    name: web build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      # For the native player, which lists a game's files.
+      - name: Linux libraries
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev
+      - name: WASI SDK (Luau's C++)
+        run: scripts/setup-wasi.sh
+      - name: web build of the player
+        run: scripts/build-player-web.sh crates/ember-player/webcheck --no-opt
+      # Code only native builds use is dead on the web: clippy for wasm too.
+      - name: clippy for the web
+        run: |
+          source crates/ember-script/web/wasi-env.sh
+          cargo clippy --locked --target wasm32-unknown-unknown -p ember-player -- -D warnings
