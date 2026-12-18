@@ -332,3 +332,56 @@ fn a_font_role_draws_in_the_themes_font_and_body_keeps_the_default() {
     assert_eq!(theme.font(FontRole::Body), None);
     assert_eq!(Theme::dark().font(FontRole::Strong), None);
 }
+
+/// `(text, x, color)` of every text call.
+fn text_calls(calls: &[RecordedCall]) -> Vec<(String, f32, Color)> {
+    calls
+        .iter()
+        .filter_map(|c| match c {
+            RecordedCall::DrawText {
+                text, pos, color, ..
+            }
+            | RecordedCall::DrawTextWithFont {
+                text, pos, color, ..
+            } => Some((text.clone(), pos.x, *color)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_text_input_draws_its_prefix_tag_and_its_suffix_unit_inside() {
+    use ember_ui::widgets::{PREFIX_W, TEXT_INPUT_PADDING_H};
+    let red = Color::new(1.0, 0.0, 0.0, 1.0);
+    let theme = Theme::dark();
+    let rect = Rect::new(100.0, 10.0, 160.0, 28.0);
+    // The mock measures 0.6 × size per character.
+    let unit_w = 0.6 * theme.font_size_small;
+    let field = placed(
+        TextInput::new()
+            .with_text("90")
+            .with_prefix("X", Some(red))
+            .with_suffix("°"),
+        rect,
+        theme.clone(),
+    );
+    let texts = text_calls(&draw(&field));
+    let find = |t: &str| texts.iter().find(|(s, ..)| s == t).cloned().unwrap();
+    let (_, tag_x, tag_colour) = find("X");
+    assert_eq!(tag_colour, red);
+    let tag_w = 0.6 * theme.font_size_small;
+    assert!(
+        (tag_x - (rect.x + (PREFIX_W - tag_w) / 2.0)).abs() < 0.01,
+        "centred in its strip: {tag_x}"
+    );
+    let (_, text_x, _) = find("90");
+    assert_eq!(text_x, rect.x + PREFIX_W, "the text starts after the tag");
+    let (_, unit_x, unit_colour) = find("°");
+    assert_eq!(unit_x, rect.x + rect.w - TEXT_INPUT_PADDING_H - unit_w);
+    assert_eq!(unit_colour, theme.text_placeholder, "dimmed");
+    // Without them the text keeps its padding and nothing else is drawn.
+    let plain = placed(TextInput::new().with_text("90"), rect, theme);
+    let texts = text_calls(&draw(&plain));
+    assert_eq!(texts.len(), 1);
+    assert_eq!(texts[0].1, rect.x + TEXT_INPUT_PADDING_H);
+}

@@ -56,6 +56,10 @@ pub struct ControlBase {
     /// Shown near the pointer once it rests on the control (empty: no
     /// tooltip). See [`crate::tooltip`].
     pub tooltip: String,
+    /// The pointer's look over this control (and while dragging from
+    /// it) instead of its own [`Control::cursor`]: a label that scrubs
+    /// a number shows the left–right arrows. `None`: the control's own.
+    pub cursor: Option<CursorIcon>,
     /// What the last layout pass placed it with ([`LayoutKey`]): a
     /// control moved or shown after it is laid out again before the
     /// frame is drawn.
@@ -91,6 +95,7 @@ impl Default for ControlBase {
             blocks_pointer: false,
             traps_focus: false,
             tooltip: String::new(),
+            cursor: None,
             laid_out: None,
             outbox: Vec::new(),
         }
@@ -115,6 +120,7 @@ impl Clone for ControlBase {
             blocks_pointer: self.blocks_pointer,
             traps_focus: self.traps_focus,
             tooltip: self.tooltip.clone(),
+            cursor: self.cursor,
             laid_out: self.laid_out,
             outbox: Vec::new(),
         }
@@ -133,6 +139,7 @@ impl std::fmt::Debug for ControlBase {
             .field("hovered", &self.hovered)
             .field("pressed", &self.pressed)
             .field("tooltip", &self.tooltip)
+            .field("cursor", &self.cursor)
             .field("queued_signals", &self.outbox.len())
             .finish()
     }
@@ -460,6 +467,13 @@ pub trait ControlExt: Control + Sized {
     /// ([`ControlBase::tooltip`]).
     fn with_tooltip(mut self, text: impl Into<String>) -> Self {
         self.base_mut().tooltip = text.into();
+        self
+    }
+
+    /// Show the `icon` pointer over the control instead of its own
+    /// ([`ControlBase::cursor`]).
+    fn with_cursor(mut self, icon: CursorIcon) -> Self {
+        self.base_mut().cursor = Some(icon);
         self
     }
 }

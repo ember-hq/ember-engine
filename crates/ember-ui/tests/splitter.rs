@@ -250,3 +250,36 @@ fn it_draws_a_line_and_a_grip_lit_while_dragging() {
 
 const GRIP_THICKNESS_: f32 = ember_ui::widgets::GRIP_THICKNESS;
 const GRIP_LENGTH_: f32 = ember_ui::widgets::GRIP_LENGTH;
+
+#[test]
+fn a_control_can_ask_for_another_pointer_than_its_own() {
+    let mut ui = Ui::new();
+    let label = ui.add(
+        Label::new("Speed")
+            .with_offset(Vec2::new(10.0, 10.0))
+            .with_min_size(Vec2::new(80.0, 24.0))
+            .with_cursor(CursorIcon::ResizeEw),
+    );
+    let field = ui.add(
+        TextInput::new()
+            .with_offset(Vec2::new(10.0, 50.0))
+            .with_min_size(Vec2::new(80.0, 24.0)),
+    );
+    ui.frame(Input::default());
+    let r = ui.get::<Label>(label).rect();
+    ui.frame(Input {
+        mouse_pos: Vec2::new(r.x + 5.0, r.y + 5.0),
+        ..Input::default()
+    });
+    assert_eq!(cursors(&mut ui), [CursorIcon::ResizeEw], "the label's own");
+    let r = ui.get::<TextInput>(field).rect();
+    ui.frame(Input {
+        mouse_pos: Vec2::new(r.x + 5.0, r.y + 5.0),
+        ..Input::default()
+    });
+    assert_eq!(
+        cursors(&mut ui),
+        [CursorIcon::Text],
+        "the field keeps its I-beam"
+    );
+}
