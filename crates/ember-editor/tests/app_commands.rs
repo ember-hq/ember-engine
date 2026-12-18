@@ -7,7 +7,7 @@ use ember_core::MainLoop;
 use ember_core::math::Rect;
 use ember_editor::Document;
 use ember_editor::app::{
-    Alert, EditorApp, Inspector, Outline, Toolbar, UnsavedAlert, build_tree, panel,
+    AddNodeDialog, Alert, EditorApp, Inspector, Outline, Toolbar, UnsavedAlert, build_tree, panel,
 };
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{NodeId, SceneLoop};
@@ -173,25 +173,19 @@ fn add_picks_a_class_and_puts_it_under_the_selection() {
     let mut e = editor_at(&scratch());
     select(&mut e, "Sprite");
     let w = ui(&e);
-    let dock = panel::<Outline>(&e.tree).unwrap().clone();
-    assert!(!e.tree.get(dock.library).unwrap().visible());
     click_button(&mut e, w.add);
-    assert!(
-        e.tree.get(dock.library).unwrap().visible(),
-        "the dock's Add Node tab opens"
+    let dialog = panel::<AddNodeDialog>(&e.tree).unwrap().clone();
+    assert!(dialog.is_open(&e.tree), "the Add Node dialog opens");
+    step(
+        &mut e,
+        Input {
+            chars_typed: "sprite".chars().collect(),
+            ..Input::default()
+        },
     );
-    assert!(!e.tree.get(dock.scene_page).unwrap().visible());
-    let (sprite_button, _) = *dock
-        .class_buttons
-        .iter()
-        .find(|(_, c)| *c == "Sprite")
-        .unwrap();
-    click_button(&mut e, sprite_button);
-    assert!(!e.tree.get(dock.library).unwrap().visible());
-    assert!(
-        e.tree.get(dock.scene_page).unwrap().visible(),
-        "back to the Scene tab"
-    );
+    idle(&mut e);
+    chord(&mut e, &[], Key::Enter);
+    assert!(!dialog.is_open(&e.tree), "Return adds and closes");
     let rows = app(&e).doc.outline();
     // `Sprite` is free among the selected Sprite's children.
     let added = rows

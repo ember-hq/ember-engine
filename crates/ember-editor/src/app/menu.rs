@@ -151,7 +151,7 @@ fn menus() -> Vec<(&'static str, Vec<Entry>)> {
         (
             "Node",
             vec![
-                Item("Add Node…", key("A"), C::ToggleClasses),
+                Item("Add Node…", style::command_key("A"), C::OpenAddNode),
                 Separator,
                 Item("Move Up", style::alt_key("↑"), C::Shift(Shift::Up)),
                 Item("Move Down", style::alt_key("↓"), C::Shift(Shift::Down)),

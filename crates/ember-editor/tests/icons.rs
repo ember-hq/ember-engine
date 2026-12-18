@@ -1,14 +1,14 @@
 //! The editor's icons (v0.4 D7.2), headless: the toolbar's tools show
 //! icons alone and keep their words as names; Play has its icon and
-//! turns to Stop's; outline rows and Add Node show their class's icon
-//! in its kind's colour.
+//! turns to Stop's; outline rows and the Add Node dialog show their
+//! class's icon in its kind's colour.
 
 mod nodes;
 
 use ember_core::MainLoop;
 use ember_core::math::Rect;
 use ember_editor::Document;
-use ember_editor::app::{Outline, Toolbar, build_tree, panel};
+use ember_editor::app::{AddNodeDialog, Outline, Toolbar, build_tree, panel};
 use ember_editor::icons::{Icon, IconSheet, NodeKind, cell_rect};
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{NodeId, SceneLoop};
@@ -141,26 +141,34 @@ fn outline_rows_and_classes_show_their_kind_in_colour() {
         shows(&e, first),
         Some(Icon::Node2D) | Some(Icon::Node)
     ));
-    // Add Node lists the built-in classes with their own icons.
-    let (sprite, _) = *outline
-        .class_buttons
-        .iter()
-        .find(|(_, c)| *c == "Sprite")
-        .unwrap();
-    assert_eq!(shows(&e, sprite), Some(Icon::Sprite));
-    assert_eq!(
-        button(&e, sprite).icon.unwrap().tint,
-        Some(NodeKind::Visual.color())
+    // The Add Node dialog draws each class's icon in its kind's
+    // colour (D7.8).
+    let mut e = e;
+    let t = toolbar(&e);
+    let sheet = t.icons.unwrap();
+    step(
+        &mut e,
+        Input {
+            keys_pressed: vec![Key::A],
+            keys_down: vec![Key::LeftControl, Key::LeftSuper, Key::A],
+            ..Input::default()
+        },
     );
-    let (area, _) = *outline
-        .class_buttons
-        .iter()
-        .find(|(_, c)| *c == "Area2D")
-        .unwrap();
-    assert_eq!(
-        button(&e, area).icon.unwrap().tint,
-        Some(NodeKind::Physics.color())
-    );
+    step(&mut e, Input::default());
+    let dialog = panel::<AddNodeDialog>(&e.tree).unwrap().clone();
+    assert!(dialog.is_open(&e.tree));
+    e.rendering_mut().clear_calls();
+    e.draw();
+    let tinted = |icon: Icon, kind: NodeKind| {
+        e.rendering().calls().iter().any(|c| {
+            matches!(c, RecordedCall::DrawSprite { texture, src, tint, .. }
+                if *texture == sheet.texture
+                    && *src == Some(cell_rect(icon, sheet.scale))
+                    && *tint == kind.color())
+        })
+    };
+    assert!(tinted(Icon::Sprite, NodeKind::Visual));
+    assert!(tinted(Icon::Timer, NodeKind::Base) || tinted(Icon::Timer, NodeKind::Motion));
 }
 
 #[test]

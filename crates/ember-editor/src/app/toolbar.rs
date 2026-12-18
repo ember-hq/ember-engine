@@ -243,7 +243,7 @@ impl Toolbar {
             bar,
             tip(
                 "+ Add Node",
-                "Add a node under the selected one (A).".into(),
+                format!("Add a node under the selected one ({}).", cmd("A")),
             ),
         );
         let delete = add(
@@ -687,7 +687,7 @@ impl Toolbar {
             (self.undo, C::Undo),
             (self.redo, C::Redo),
             (self.delete, C::Delete),
-            (self.add, C::ToggleClasses),
+            (self.add, C::OpenAddNode),
             (self.scene_tab, C::ViewScene),
             (self.game_tab, C::ViewGame),
             (self.script_tab, C::ViewScript),

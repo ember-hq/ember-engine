@@ -1,4 +1,4 @@
-//! The left dock, with three tabs:
+//! The left dock, with two tabs:
 //!
 //! - **Scene**: a filter field ("Filter nodes": typing keeps the rows
 //!   whose name or class matches, and their ancestors; Escape clears it),
@@ -20,10 +20,9 @@
 //!   Drag a row onto another to put it under that node, or between two
 //!   rows (an accent line shows where) to move it there: one undoable
 //!   `Reparent` each. A right click opens the row's menu: Rename,
-//!   Duplicate, Delete, Copy, Paste, Add Child Node, the four moves,
-//!   Hide or Show, Lock or Unlock.
-//! - **Add Node**: the classes the game registers; a click adds one
-//!   under the selection (or the root), then the Scene tab comes back.
+//!   Duplicate, Delete, Copy, Paste, Add Child Node (the Add Node
+//!   dialog, [`super::add_node`]), the four moves, Hide or Show, Lock
+//!   or Unlock.
 //! - **Project** (E2, ADR-072; it replaces v0.2's Scenes picker; a file
 //!   explorer since v0.4 D7): the game's folder as a tree with a filter,
 //!   the selection in a card, and each file's actions in its menu
@@ -79,7 +78,6 @@ const MENU_W: f32 = 210.0;
 pub enum DockTab {
     #[default]
     Scene,
-    Library,
     Project,
 }
 
@@ -192,7 +190,6 @@ pub struct Outline {
     pub name: String,
     pub panel: NodeId,
     pub scene_tab: NodeId,
-    pub library_tab: NodeId,
     /// The Scene tab's page: the filter strip and the scroll list.
     pub scene_page: NodeId,
     pub filter_bar: NodeId,
@@ -239,11 +236,6 @@ pub struct Outline {
     pub keys: bool,
     /// Fold (`true`) or unfold this node at the next frame (← →).
     pub fold_request: Option<(NodeId, bool)>,
-    /// The Add Node tab's page and its `(button, class)` list.
-    pub library: NodeId,
-    pub library_scroll: NodeId,
-    pub classes: NodeId,
-    pub class_buttons: Vec<(NodeId, &'static str)>,
     /// The Project tab's button and page.
     pub project_tab: NodeId,
     pub project: ProjectTab,
@@ -266,11 +258,9 @@ impl Outline {
     pub fn build(
         tree: &mut NodeTree,
         ui_root: NodeId,
-        classes: &[(&'static str, Vec<&'static str>)],
         files_root: Option<PathBuf>,
         layout: &EditorLayout,
     ) -> Self {
-        let theme = style::theme();
         let p = style::palette();
         let panel = add(tree, ui_root, Panel::new().with_border(1.0, Some(p.line)));
         // Tab strip.
@@ -296,7 +286,6 @@ impl Outline {
                 .with_min_size(Vec2::new(84.0, 0.0))
         };
         let scene_tab = add(tree, tabs, tab("Scene").with_selected(true));
-        let library_tab = add(tree, tabs, tab("Add Node"));
         let project_tab = add(tree, tabs, tab("Project"));
 
         // Scene page: the filter, the rows, the drop line over them.
@@ -358,43 +347,6 @@ impl Outline {
                 .hidden(),
         );
 
-        // Add Node page: the classes by group (ADR-069), scrolled.
-        let library = add(tree, panel, Panel::transparent().hidden());
-        let library_scroll = add(tree, library, ScrollContainer::new());
-        let class_column = add(
-            tree,
-            library_scroll,
-            VBox::new()
-                .with_spacing(0.0)
-                .with_padding(Margins::new(4.0, 8.0, 4.0, 4.0)),
-        );
-        add(
-            tree,
-            class_column,
-            Label::new("Add under the selected node")
-                .with_size(theme.font_size_small + 1.0)
-                .with_color(theme.text_dim)
-                .with_min_size(Vec2::new(0.0, 22.0)),
-        );
-        let mut class_buttons = Vec::new();
-        for (group, names) in classes {
-            add(
-                tree,
-                class_column,
-                Label::new(*group)
-                    .with_size(theme.font_size_small)
-                    .with_color(theme.text_dim)
-                    .with_min_size(Vec2::new(0.0, 20.0)),
-            );
-            for &c in names {
-                let b = Button::new(c)
-                    .flat()
-                    .with_hint("+")
-                    .with_min_size(Vec2::new(0.0, ROW_H));
-                class_buttons.push((add(tree, class_column, b), c));
-            }
-        }
-
         let project = ProjectTab::build(tree, panel, ui_root, files_root);
 
         // The row menu: over everything, raised when it opens.
@@ -419,7 +371,6 @@ impl Outline {
             name: "Outline".into(),
             panel,
             scene_tab,
-            library_tab,
             scene_page,
             filter_bar,
             filter_icon,
@@ -446,10 +397,6 @@ impl Outline {
             width: 0.0,
             keys: false,
             fold_request: None,
-            library,
-            library_scroll,
-            classes: class_column,
-            class_buttons,
             project_tab,
             project,
             ui_root,
@@ -463,15 +410,9 @@ impl Outline {
         outline
     }
 
-    /// Show class icons from `sheet` on the Add Node list now, and on
-    /// the rows from the next rebuild.
+    /// Show class icons from `sheet` on the rows from the next rebuild.
     pub fn set_icons(&mut self, tree: &mut NodeTree, sheet: IconSheet) {
         self.icons = Some(sheet);
-        for &(id, class) in &self.class_buttons {
-            if let Some(b) = node_mut::<Button>(tree, id) {
-                set_row_icon(b, class_icon_for(Some(sheet), class, false, true));
-            }
-        }
         if let Some(b) = node_mut::<Button>(tree, self.filter_icon) {
             b.set_icon(Some(ButtonIcon {
                 size: SMALL_ICON,
@@ -490,9 +431,7 @@ impl Outline {
         pin_panel(tree, self.panel, r, layout.window);
         let page = Vec2::new(r.w, (r.h - TAB_H).max(0.0));
         place::<Panel>(tree, self.scene_page, Vec2::new(0.0, TAB_H), page);
-        place::<Panel>(tree, self.library, Vec2::new(0.0, TAB_H), page);
         self.project.place(tree, TAB_H, page);
-        place::<ScrollContainer>(tree, self.library_scroll, Vec2::ZERO, page);
         place::<HBox>(
             tree,
             self.filter_bar,
@@ -503,25 +442,19 @@ impl Outline {
         place::<ScrollContainer>(tree, self.scroll, Vec2::new(0.0, FILTER_H), list);
     }
 
-    /// Show the Scene or the Add Node tab.
+    /// Show the Scene or the Project tab.
     pub fn show_tab(&mut self, tree: &mut NodeTree, tab: DockTab) {
         self.tab = tab;
         set_visible(tree, self.scene_page, tab == DockTab::Scene);
-        set_visible(tree, self.library, tab == DockTab::Library);
         set_visible(tree, self.project.page, tab == DockTab::Project);
         for (b, on) in [
             (self.scene_tab, tab == DockTab::Scene),
-            (self.library_tab, tab == DockTab::Library),
             (self.project_tab, tab == DockTab::Project),
         ] {
             if let Some(b) = node_mut::<Button>(tree, b) {
                 b.set_selected(on);
             }
         }
-    }
-
-    pub fn is_library_open(&self) -> bool {
-        self.tab == DockTab::Library
     }
 
     /// Mark the scene being edited and the one armed for placing in
@@ -966,7 +899,7 @@ impl Outline {
             None,
             Some(("Copy", style::command_key("C"), C::Copy)),
             Some(("Paste", style::command_key("V"), C::Paste)),
-            Some(("Add Child Node…", "A".into(), C::ToggleClasses)),
+            Some(("Add Child Node…", style::command_key("A"), C::OpenAddNode)),
             None,
             Some(("Move Up", style::alt_key("↑"), C::Shift(Shift::Up))),
             Some(("Move Down", style::alt_key("↓"), C::Shift(Shift::Down))),
@@ -1612,7 +1545,6 @@ impl ember_scene::Node for Outline {
             }
             let tab = [
                 (outline.scene_tab, DockTab::Scene),
-                (outline.library_tab, DockTab::Library),
                 (outline.project_tab, DockTab::Project),
             ]
             .into_iter()
@@ -1654,10 +1586,6 @@ impl ember_scene::Node for Outline {
                 if outline.live && !node.is_null() {
                     super::live_view::ask(ctx, super::live_view::LiveAsk::Select(node));
                 }
-            } else if let Some(&(_, class)) =
-                outline.class_buttons.iter().find(|(b, _)| *b == ev.button)
-            {
-                send = Some(EditorCommand::Add(class));
             }
             store(ctx, me, outline);
             if let Some(command) = send {

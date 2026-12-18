@@ -158,7 +158,7 @@ the design notes' v0.4 decisions page; each entry names its own.
   nothing is saved in the game. The Game tab still shows the running game
   fitted. F no longer toggles back to the screen: Cmd/Ctrl+0 does.
 - **Docks you can resize and hide** (v0.4 D7.3). The left dock (Scene,
-  Add Node, Project), the right dock (Inspector, Signals) and a new bottom
+  Project), the right dock (Inspector, Signals) and a new bottom
   dock (Output, Console, Shell, Profiler as tabs of one panel) resize by
   dragging their inner edge; a double click puts an edge back. The
   toolbar's three dock buttons (lit while their dock shows), Cmd+B (left),
@@ -490,6 +490,18 @@ the design notes' v0.4 decisions page; each entry names its own.
   menu. The 16 buttons and the prompt under the list are gone; an image
   or a sound can now be placed with a click in the scene view, like a
   scene.
+- **Add Node is a search dialog** (v0.4 D7.8). The toolbar's ⊕, Node >
+  Add Node…, Cmd+A (Ctrl+A on Windows and Linux; a text field keeps it
+  for select all) and a scene row's Add Child Node… open it over the
+  editor. Typing finds a node by its name, letters in order (`kb` finds
+  `KinematicBody2D`), or by words of what it does ("counts down" finds
+  `Timer`); the best match comes first, its letters lit. With nothing
+  typed it lists the nodes by group under Recent, the ones added this
+  session. Each row shows the node's icon in its kind's colour and a line
+  on what it does; a panel beside tells more, what it is based on, the
+  signals it emits and where it will go ("Adds under Player"). ↑ ↓ move,
+  Return or a double click adds (one undo step), Esc or a click beside
+  closes.
 
 #### Export and the web
 
@@ -652,6 +664,10 @@ the design notes' v0.4 decisions page; each entry names its own.
 
 ### Changed
 
+- Editor: the left dock's Add Node tab is gone (the dock keeps Scene and
+  Project); the Add Node dialog takes its place. A saved layout that had
+  it in front opens on Scene. The A key alone no longer opens it:
+  Cmd+A (Ctrl+A) does.
 - Editor: folding a node in the Scene tab shows and hides its rows in
   place, sliding them open or shut in 0.14 s, instead of building every
   row again. `Panel` gains `clip`: its own size only, its children cut
