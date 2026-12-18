@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! ember-player <folder>           play the project in <folder>
-//! ember-player --index <folder>   print the folder's file list
+//! ember-player --index <folder>   print the files a build of it ships
 //! ember-player                    play the game/ folder next to it
 //! ```
 //!
@@ -27,18 +27,21 @@ fn main() {
 fn native(args: Vec<String>) {
     use std::path::Path;
     match args.as_slice() {
-        [flag, folder] if flag == "--index" => match ember::project::index_files(Path::new(folder))
-        {
-            Ok(files) => {
-                for file in files {
-                    println!("{file}");
+        // What a web build lists in `project.files`: no earlier
+        // exports, no tools, nothing `leave_out` keeps home.
+        [flag, folder] if flag == "--index" => {
+            match ember::project::shipped_files(Path::new(folder)) {
+                Ok(files) => {
+                    for file in files {
+                        println!("{file}");
+                    }
+                }
+                Err(e) => {
+                    eprintln!("ember-player: {e}");
+                    std::process::exit(1);
                 }
             }
-            Err(e) => {
-                eprintln!("ember-player: {e}");
-                std::process::exit(1);
-            }
-        },
+        }
         // A folder named on the command line is a dev run: the dev
         // console (the key under Escape) is on (v0.4 D2).
         [folder] if !folder.starts_with('-') => ember::ProjectRun::new(folder).dev_run(true).run(),

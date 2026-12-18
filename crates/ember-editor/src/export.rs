@@ -16,7 +16,7 @@
 //! file's `export: (leave_out: [...])` names (its notes, a dev menu).
 
 use crate::EditorError;
-use ember_assets::project::{PROJECT_INDEX, Project, index_files};
+use ember_assets::project::{PROJECT_INDEX, Project, shipped_files};
 use std::path::{Path, PathBuf};
 
 /// Where an export goes.
@@ -57,21 +57,10 @@ pub fn player_dir() -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// The game's files, as project paths: what an export copies.
+/// The game's files, as project paths: what an export copies
+/// ([`shipped_files`], which `ember-player --index` lists too).
 pub fn game_files(project: &Path) -> Result<Vec<String>, EditorError> {
-    let file = project.join(ember_assets::project::PROJECT_FILE);
-    let text = std::fs::read_to_string(&file).map_err(|e| io(&file, e))?;
-    let game = Project::from_ron(&text).map_err(|e| EditorError::Io(e.to_string()))?;
-    let all = index_files(project).map_err(|e| EditorError::Io(e.to_string()))?;
-    Ok(all
-        .into_iter()
-        .filter(|f| {
-            !["export/", "dist/", "target/", "tools/", "node_modules/"]
-                .iter()
-                .any(|dir| f.starts_with(dir))
-                && !game.export.leaves_out(f)
-        })
-        .collect())
+    shipped_files(project).map_err(|e| EditorError::Io(e.to_string()))
 }
 
 fn io(what: &Path, e: std::io::Error) -> EditorError {

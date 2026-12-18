@@ -393,6 +393,25 @@ pub fn index_files(root: &Path) -> Result<Vec<String>, AssetError> {
     Ok(out)
 }
 
+/// Folders a build of a game never ships: earlier exports and builds,
+/// the game's editor tools, Rust and Node outputs.
+pub const NOT_SHIPPED: [&str; 5] = ["export/", "dist/", "target/", "tools/", "node_modules/"];
+
+/// The files a build of the game in `root` ships (the editor's Export,
+/// `ember-player --index`, so `scripts/build-player-web.sh`): its
+/// [`index_files`] without the [`NOT_SHIPPED`] folders and what its
+/// project file's `export: (leave_out: [...])` names.
+pub fn shipped_files(root: &Path) -> Result<Vec<String>, AssetError> {
+    let file = root.join(PROJECT_FILE);
+    let text = std::fs::read_to_string(&file)
+        .map_err(|e| AssetError::Io(format!("{}: {e}", file.display())))?;
+    let game = Project::from_ron(&text)?;
+    Ok(index_files(root)?
+        .into_iter()
+        .filter(|f| !NOT_SHIPPED.iter().any(|dir| f.starts_with(dir)) && !game.export.leaves_out(f))
+        .collect())
+}
+
 /// The paths in an index's text: one per line, blank lines and `#`
 /// comments skipped, each checked like a project path.
 pub fn parse_index(text: &str) -> Result<Vec<String>, AssetError> {
@@ -733,6 +752,40 @@ mod tests {
         assert_eq!(parse_index(&text).unwrap(), files);
         assert!(parse_index("../secret").is_err());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A web build listed `export/` too, so it shipped the desktop
+    /// export's binary and the files `leave_out` keeps home.
+    #[test]
+    fn a_build_ships_no_exports_tools_or_left_out_files() {
+        let dir = std::env::temp_dir().join(format!("ember-shipped-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for sub in ["scenes", "export/desktop/g", "tools", "notes", "dist/web"] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+        }
+        std::fs::write(
+            dir.join(PROJECT_FILE),
+            r#"(name: "G", slug: "g", main_scene: "scenes/main.escene",
+                export: (leave_out: ["notes", "README.md"]))"#,
+        )
+        .unwrap();
+        for f in [
+            "scenes/main.escene",
+            "export/desktop/g/g",
+            "tools/make.luau",
+            "notes/plan.md",
+            "dist/web/index.html",
+            "README.md",
+            "exported.txt",
+        ] {
+            std::fs::write(dir.join(f), "x").unwrap();
+        }
+        assert_eq!(
+            shipped_files(&dir).unwrap(),
+            ["exported.txt", PROJECT_FILE, "scenes/main.escene"]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(shipped_files(&dir).is_err(), "no project file");
     }
 
     #[test]
