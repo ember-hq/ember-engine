@@ -65,6 +65,8 @@ pub struct ShellPanel {
     pub shell_tabs: Vec<(NodeId, NodeId)>,
     entries: Vec<NodeId>,
     shown: ShellTabs,
+    /// The current shell's tab is to be scrolled into view.
+    reveal: bool,
 }
 
 impl ShellPanel {
@@ -89,6 +91,7 @@ impl ShellPanel {
             shell_tabs: Vec::new(),
             entries: Vec::new(),
             shown: ShellTabs::default(),
+            reveal: false,
         };
         out.place(tree, layout);
         out
@@ -124,6 +127,7 @@ impl ShellPanel {
             v.screen = screen;
             v.font = font;
         }
+        self.reveal_current(ctx.tree());
         if *tabs == self.shown {
             return;
         }
@@ -142,17 +146,52 @@ impl ShellPanel {
                     .with_padding(Vec2::new(space::MD, 0.0)),
             );
             // As tall as the row the dock's chips sit in.
-            let close = ctx.spawn_child(
+            let slot = ctx.spawn_child(
                 entry,
-                Button::new("×")
-                    .flat()
-                    .with_align(Alignment::Center)
-                    .with_min_size(Vec2::new(20.0, 0.0)),
+                Panel::transparent().with_min_size(Vec2::new(CLOSE + space::XS, 0.0)),
             );
+            let mut x = Button::new("×")
+                .flat()
+                .with_size(style::theme().font_size_small)
+                .with_align(Alignment::Center)
+                .with_padding(Vec2::ZERO)
+                .with_anchors(Anchors::CENTER)
+                .with_min_size(Vec2::splat(CLOSE))
+                .with_tooltip("Close this shell");
+            x.base_mut().offset = -Vec2::splat(CLOSE) / 2.0;
+            let close = ctx.spawn_child(slot, x);
             self.entries.push(entry);
             self.shell_tabs.push((tab, close));
         }
         self.shown = tabs.clone();
+        self.reveal = true;
+    }
+
+    /// Once the shells' tabs are laid out after a change, scroll the
+    /// head so the current one shows whole, its × too.
+    fn reveal_current(&mut self, tree: &mut NodeTree) {
+        if !self.reveal {
+            return;
+        }
+        let Some(&(tab, close)) = self.shell_tabs.get(self.shown.current) else {
+            self.reveal = false;
+            return;
+        };
+        let rect = |id| tree.get_as::<Button>(id).map(|b| b.rect());
+        let (Some(t), Some(c)) = (rect(tab), rect(close)) else {
+            return;
+        };
+        if t.w <= 0.0 {
+            return; // not laid out yet
+        }
+        if let Some(clip) = tree
+            .parent(self.tab_row)
+            .and_then(|r| tree.parent(r))
+            .and_then(|b| tree.get_as_mut::<ClipBox>(b))
+        {
+            clip.show_span(t.x, c.x + c.w);
+        }
+        self.reveal = false;
     }
 
     /// The command a click on `button` asks for, if it is ours.
@@ -236,6 +275,9 @@ pub struct DockFrame {
 /// Room around the strip's row: its ends as the docks' tab strips'
 /// ([`space::STRIP_PAD`], so the chips line up with the scene view's
 /// tabs above), above and below.
+/// A shell tab's ×: a small square, not the strip's height.
+const CLOSE: f32 = 18.0;
+
 pub const HEAD_PAD: Margins = Margins {
     left: space::STRIP_PAD,
     top: space::XXS,
@@ -490,11 +532,18 @@ ember_ui::control_node!(DockHead);
 
 /// As wide as its children want, which are cut at its edges when it is
 /// given less, the cut fading into the strip: the dock head's tab chips.
+/// Cut, it scrolls sideways under the wheel (either way it turns) or a
+/// trackpad's swipe.
 pub struct ClipBox {
     name: String,
     base: ControlBase,
-    /// Its children were given less than they want.
+    /// Its children were given less than they want: the right edge cuts
+    /// them.
     pub cut: bool,
+    /// Points scrolled from the left; the left edge cuts them when not 0.
+    scroll: f32,
+    /// How wide its children are, at the last layout.
+    content_w: f32,
 }
 
 /// The fade over a [`ClipBox`]'s cut edge.
@@ -506,6 +555,35 @@ impl ClipBox {
             name: "ClipBox".into(),
             base: ControlBase::new(),
             cut: false,
+            scroll: 0.0,
+            content_w: 0.0,
+        }
+    }
+
+    /// Points scrolled from the left.
+    pub fn scroll(&self) -> f32 {
+        self.scroll
+    }
+
+    /// How far it can scroll: what its children want past its width.
+    pub fn max_scroll(&self) -> f32 {
+        (self.content_w - self.rect().w).max(0.0)
+    }
+
+    /// Scroll to `x` points from the left, kept to its children.
+    pub fn set_scroll(&mut self, x: f32) {
+        self.scroll = x.clamp(0.0, self.max_scroll());
+    }
+
+    /// Scroll just enough for the span `left..right` (screen points, at
+    /// the last layout) to show whole, clear of the fades.
+    pub fn show_span(&mut self, left: f32, right: f32) {
+        let r = self.rect();
+        let room = FADE_W.min(r.w / 4.0);
+        if right > r.x + r.w - room {
+            self.set_scroll(self.scroll + right - (r.x + r.w - room));
+        } else if left < r.x + room && self.scroll > 0.0 {
+            self.set_scroll(self.scroll - (r.x + room - left));
         }
     }
 }
@@ -525,8 +603,9 @@ impl Control for ClipBox {
     fn base_mut(&mut self) -> &mut ControlBase {
         &mut self.base
     }
+    /// Hovered for the wheel; its chips under it still get the pointer.
     fn wants_mouse(&self) -> bool {
-        false
+        true
     }
     fn draw_control(&self, _ui: &mut UiDrawContext) {}
 
@@ -538,30 +617,62 @@ impl Control for ClipBox {
         Some(self.rect())
     }
 
+    /// Each child at its own width and the full height, moved left by
+    /// the scroll.
+    fn arrange_children(&self, content: Rect, children: &[ChildLayout]) -> Option<Vec<Rect>> {
+        Some(
+            children
+                .iter()
+                .map(|c| {
+                    let w = c.desired.x.max(c.min_size.x);
+                    Rect::new(content.x - self.scroll, content.y, w, content.h)
+                })
+                .collect(),
+        )
+    }
+
     fn children_arranged(&mut self, rects: &[Rect]) {
         let r = self.rect();
-        // The row's own children decide: it is laid out at this width.
-        self.cut = rects.iter().any(|c| c.x + c.w > r.x + r.w + 0.5);
+        let right = rects.iter().fold(r.x, |a, c| a.max(c.x + c.w));
+        self.content_w = right + self.scroll - r.x;
+        // Kept to the children (fewer of them, or a wider dock): the
+        // next layout places them there.
+        self.scroll = self.scroll.clamp(0.0, self.max_scroll());
+        self.cut = right > r.x + r.w + 0.5;
+    }
+
+    /// Sideways: a trackpad's swipe as it goes, a wheel's turn (down
+    /// goes right), so a plain mouse reaches every chip.
+    fn on_mouse_wheel_2d(&mut self, delta: Vec2, _mods: KeyMods) {
+        let d = if delta.x != 0.0 { delta.x } else { delta.y };
+        self.set_scroll(self.scroll - d);
     }
 
     /// A cut edge fades into the strip, so a chip cut short reads as
     /// "more this way" rather than broken.
     fn draw_overlay(&self, ui: &mut UiDrawContext) {
-        if !self.cut {
-            return;
-        }
         let r = self.rect();
         let steps = FADE_W.min(r.w).floor() as usize;
-        let end = (r.x + r.w).ceil();
         let strip = style::palette().chrome;
-        // One point wide bands, side by side, each a little more opaque.
-        for i in 0..steps {
+        // One point wide bands, side by side, more opaque at the edge.
+        let band = |ui: &mut UiDrawContext, x: f32, i: usize| {
             let t = ((i + 1) as f32 / steps as f32).powf(1.5);
-            let x = end - (steps - i) as f32;
             ui.draw_background(
                 Rect::new(x, r.y, 1.0, r.h),
                 Color::new(strip.r, strip.g, strip.b, t),
             );
+        };
+        if self.cut {
+            let end = (r.x + r.w).ceil();
+            for i in 0..steps {
+                band(ui, end - (steps - i) as f32, i);
+            }
+        }
+        if self.scroll > 0.5 {
+            let start = r.x.floor();
+            for i in 0..steps {
+                band(ui, start + (steps - 1 - i) as f32, i);
+            }
         }
     }
 }

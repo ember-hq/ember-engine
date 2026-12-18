@@ -865,6 +865,11 @@ the design notes' v0.4 decisions page; each entry names its own.
 
 ### Fixed
 
+- Editor: a shell tab's × is a small button, not one as tall as the
+  bottom dock's head. With more shells than the head holds, the chips
+  scroll sideways under the wheel or a trackpad swipe, fade at a cut
+  edge, and a new shell's tab scrolls into view.
+
 - Editor: starting a shell no longer makes the bottom dock's head taller.
   The head is cut to its height, and a shell's tab is a chip like Output
   or Profiler.

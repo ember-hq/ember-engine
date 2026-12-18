@@ -11,7 +11,7 @@ use ember_core::MainLoop;
 use ember_core::math::Rect;
 use ember_editor::Document;
 use ember_editor::app::docks::{BOTTOM_MIN, DockSide};
-use ember_editor::app::shell_view::dock_head_widths;
+use ember_editor::app::shell_view::{ClipBox, dock_head_widths};
 use ember_editor::app::{
     BottomTab, ConsolePanel, DockPlace, EditorApp, EditorCommand, EditorPage, EditorSettingsPanel,
     OutputPanel, ProfilerPanel, ShellPanel, build_app_tree, panel,
@@ -544,4 +544,88 @@ fn a_shell_tab_never_makes_the_dock_head_taller() {
     e.tree.attach(tall, row).unwrap();
     frames(&mut e, 10);
     assert_eq!(rect_of(&e, strip).h, before, "the head keeps its height");
+}
+
+#[test]
+fn many_shell_tabs_scroll_sideways_under_the_wheel() {
+    let mut e = editor();
+    request(
+        &mut e,
+        EditorCommand::OpenDock(DockPlace::Bottom(BottomTab::Shell)),
+    );
+    frames(&mut e, 10);
+    let row = panel::<ShellPanel>(&e.tree).unwrap().tab_row;
+    let clip = e.tree.parent(e.tree.parent(row).unwrap()).unwrap();
+    // More shells than the head holds.
+    let mut last = None;
+    for i in 0..30 {
+        let tab = e
+            .tree
+            .insert(Button::new(format!("{i} zsh")).with_min_size(Vec2::new(80.0, 0.0)));
+        e.tree.attach(tab, row).unwrap();
+        last = Some(tab);
+    }
+    frames(&mut e, 5);
+    let last = last.unwrap();
+    let box_rect = rect_of(&e, clip);
+    let scroll = |e: &Editor| e.tree.get_as::<ClipBox>(clip).unwrap().scroll();
+    assert_eq!(scroll(&e), 0.0);
+    assert!(
+        rect_of(&e, last).x > box_rect.x + box_rect.w,
+        "cut off at first"
+    );
+    let at = Vec2::new(box_rect.x + 40.0, box_rect.y + box_rect.h / 2.0);
+    // A plain wheel turned down goes right…
+    wheel(&mut e, at, Vec2::new(0.0, -120.0), false);
+    let moved = scroll(&e);
+    assert!(moved > 0.0, "the wheel scrolls the chips");
+    // …and as far as the last shell, never past it.
+    for _ in 0..200 {
+        wheel(&mut e, at, Vec2::new(0.0, -120.0), false);
+    }
+    let r = rect_of(&e, last);
+    assert!(
+        r.x + r.w <= box_rect.x + box_rect.w + 0.5 && r.x >= box_rect.x,
+        "the last shell shows: {r:?} in {box_rect:?}"
+    );
+    let end = scroll(&e);
+    // A sideways swipe comes back.
+    wheel(&mut e, at, Vec2::new(200.0, 0.0), false);
+    assert!(scroll(&e) < end);
+    for _ in 0..200 {
+        wheel(&mut e, at, Vec2::new(0.0, 120.0), false);
+    }
+    assert_eq!(scroll(&e), 0.0, "back at the start");
+}
+
+#[test]
+fn a_new_shell_scrolls_its_tab_into_view() {
+    let mut e = open(Vec2::new(700.0, 600.0), None);
+    request(
+        &mut e,
+        EditorCommand::OpenDock(DockPlace::Bottom(BottomTab::Shell)),
+    );
+    frames(&mut e, 10);
+    for _ in 0..12 {
+        request(&mut e, EditorCommand::NewShell);
+        frames(&mut e, 4);
+    }
+    frames(&mut e, 10);
+    let p = panel::<ShellPanel>(&e.tree).unwrap().clone();
+    assert!(p.shell_tabs.len() >= 12, "{} shells", p.shell_tabs.len());
+    let row = p.tab_row;
+    let clip = e.tree.parent(e.tree.parent(row).unwrap()).unwrap();
+    let b = rect_of(&e, clip);
+    let &(tab, close) = p.shell_tabs.last().unwrap();
+    let (t, c) = (rect_of(&e, tab), rect_of(&e, close));
+    assert!(e.tree.get_as::<ClipBox>(clip).unwrap().scroll() > 0.0);
+    assert!(
+        t.x >= b.x && c.x + c.w <= b.x + b.w + 0.5,
+        "{t:?} {c:?} in {b:?}"
+    );
+    assert!(c.w <= 18.0 && c.h <= 18.0, "a small ×: {c:?}");
+    for _ in 0..12 {
+        request(&mut e, EditorCommand::CloseShell(0));
+        frames(&mut e, 2);
+    }
 }
