@@ -491,3 +491,51 @@ fn a_persistent_node_made_in_play_lives_in_the_play_tree_only() {
     }
     assert!(doc.tree().persistent_nodes().is_empty());
 }
+
+/// A shape with a dissolve and a tween that waits to be told what to move.
+const FADE: &str = r#"(
+    format: 1,
+    uid: "uid://fade",
+    nodes: [
+        (
+            name: "Toy",
+            class: "Shape2D",
+            properties: {
+                "material": String("dissolve"),
+            },
+        ),
+        (
+            name: "Fade",
+            class: "Tween",
+            parent: ".",
+        ),
+    ],
+)"#;
+
+#[test]
+fn a_tween_set_in_the_inspector_moves_a_materials_parameter_in_play() {
+    let mut doc = document(FADE);
+    let fade = doc.find("Fade").unwrap();
+    // As typed in the inspector's fields.
+    doc.set_property_text(fade, "property", "material_params/progress")
+        .unwrap();
+    doc.set_property_text(fade, "from", "0").unwrap();
+    doc.set_property_text(fade, "to", "1").unwrap();
+    doc.set_property_text(fade, "duration", "1").unwrap();
+    let mut r = MockRenderer::new();
+    let mut play = PlaySession::start(&doc, None, &mut r).unwrap();
+    for _ in 0..30 {
+        play.frame(1.0 / 60.0, &mut r, doc.classes());
+    }
+    let tree = play.tree();
+    let toy = tree.get(tree.root().unwrap()).unwrap();
+    let Some(ember_core::Variant::Float(p)) =
+        toy.material().unwrap().params.get("progress").cloned()
+    else {
+        panic!("not tweened");
+    };
+    assert!((0.45..0.55).contains(&p), "{p}");
+    // The document keeps no parameter of its own.
+    let doc_toy = doc.tree().get(doc.root()).unwrap();
+    assert!(doc_toy.material().unwrap().params.is_empty());
+}

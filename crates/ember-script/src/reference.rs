@@ -608,7 +608,7 @@ pub const ENTRIES: &[Entry] = &[
         "Tween",
         "play",
         "tween:play()",
-        "Plays it from the start. A `from` left empty starts where the property is now.",
+        "Plays it from the start. A `from` left empty starts where the property is now. Its `property` may name a material's parameter: `tween.property = \"material_params/progress\"`.",
     ),
     class(
         "Tween",

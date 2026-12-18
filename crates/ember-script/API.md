@@ -215,7 +215,7 @@ On a node of that class only. A script's own field or function of the same name 
 | Timer | `timer:start(seconds?)` | Counts down from the start: `seconds` (kept as its `wait_time`), or its `wait_time`. |
 | Timer | `timer:stop()` | Stops it; no `timeout`. |
 | Timer | `timer:time_left() → number` | Seconds to the next `timeout`; 0 when stopped. |
-| Tween | `tween:play()` | Plays it from the start. A `from` left empty starts where the property is now. |
+| Tween | `tween:play()` | Plays it from the start. A `from` left empty starts where the property is now. Its `property` may name a material's parameter: `tween.property = "material_params/progress"`. |
 | Tween | `tween:stop()` | Stops it where it is; no `tween_finished`. |
 | Tween | `tween:is_playing() → bool` | Whether it is moving (or about to). |
 | AnimatedSprite | `sprite:play(clip?)` | Plays a clip: another one from its start, the one playing goes on undisturbed. An error for a clip it does not have. |
@@ -263,7 +263,7 @@ Only in an **editor script**, run by `ember-editor run <project> <script.luau>`,
 | `editor.nodes(under?) -> { node }` | The nodes from `under` (default the root) down, in outline order: `{ path, name, class, script?, instance?, locked }`. |
 | `editor.add(class, fields?) -> path` | Adds a node. `fields` may hold `parent` (default `"."`), `name`, `script`, `groups`, then properties and script exports: `editor.add("Sprite", { parent = "Room", texture = "art/bone.png", position = vec2(40, 200) })`. |
 | `editor.instance(scene, fields?) -> path` | Places an instance of another scene, with the same `fields` as `add` (no `script`). |
-| `editor.set(node, key, value) / editor.set(node, { key = value, … })` | Sets properties or script exports. A number takes the kind the property holds. |
+| `editor.set(node, key, value) / editor.set(node, { key = value, … })` | Sets properties or script exports. A number takes the kind the property holds. A file it names (a texture, a tile set, a shader, a scene…) must be in the project: an error names the nearest one; `""` clears it. |
 | `editor.get(node, key) -> value` | A property or a script export's value. |
 | `editor.remove(node)` | Removes a node and its children. |
 | `editor.rename(node, name) -> path` | Renames a node; returns its new path. |

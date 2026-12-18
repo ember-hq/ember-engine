@@ -30,6 +30,71 @@ pub const MATERIAL: &str = "material";
 /// The property that holds its parameters' values.
 pub const MATERIAL_PARAMS: &str = "material_params";
 
+/// How a property path names one parameter of a node's material:
+/// `material_params/progress`. A [`Tween`](crate::Tween) takes it as its
+/// `property`.
+pub const PARAM_PATH: &str = "material_params/";
+
+/// The parameter a property path names: `Some("progress")` for
+/// `material_params/progress`, `None` for a plain property.
+pub fn param_of_path(property: &str) -> Option<&str> {
+    property.strip_prefix(PARAM_PATH)
+}
+
+/// A parameter of `node`'s material: the value the scene set, else the
+/// shader's default. `Ok(Variant::Nil)` while the shader is not known
+/// yet (a file still to load). `Err` says why not: the node has no
+/// material, or the shader has no parameter of that name.
+pub fn material_param(node: &dyn crate::Node, name: &str) -> Result<Variant, String> {
+    let Some(m) = node.material() else {
+        return Err(format!("`{}` takes no material", node.name()));
+    };
+    if m.name.trim().is_empty() {
+        return Err(format!("`{}` has no material", node.name()));
+    }
+    if let Some(v) = m.params.get(name) {
+        return Ok(v.clone());
+    }
+    match m.code() {
+        Some(code) => match code.param(name) {
+            Some(p) => Ok(p.default.clone()),
+            None => code.check(name, &Variant::Nil).map(|_| Variant::Nil),
+        },
+        None => Ok(Variant::Nil),
+    }
+}
+
+/// Set a parameter of `node`'s material, checked against the shader
+/// when it is known (kept as given while its file is still to load);
+/// `Nil` puts back the shader's default. `Err` says why not.
+pub fn set_material_param(
+    node: &mut dyn crate::Node,
+    name: &str,
+    value: &Variant,
+) -> Result<(), String> {
+    let code = match node.material() {
+        None => return Err(format!("`{}` takes no material", node.name())),
+        Some(m) if m.name.trim().is_empty() => {
+            return Err(format!("`{}` has no material", node.name()));
+        }
+        Some(m) => m.code(),
+    };
+    let value = match (value, code) {
+        (Variant::Nil, _) => Variant::Nil,
+        (v, Some(code)) => code.check(name, v)?,
+        (v, None) => v.clone(),
+    };
+    let params = node
+        .material_params_mut()
+        .ok_or_else(|| "that node keeps no material parameters".to_string())?;
+    if value == Variant::Nil {
+        params.reset(name);
+    } else {
+        params.set(name, value);
+    }
+    Ok(())
+}
+
 /// The values a scene gives a shader's parameters, by name
 /// (`material_params`). Saved as a map: `{"progress": Float(0.5)}`.
 #[derive(Debug, Clone, PartialEq, Default)]

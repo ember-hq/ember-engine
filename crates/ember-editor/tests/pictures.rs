@@ -405,6 +405,48 @@ fn a_missing_game_or_scene_fails_before_any_window() {
 
 #[test]
 #[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+fn render_and_play_leave_the_game_as_it_was() {
+    // No registry yet: the scene's files get uids in memory only.
+    let dir = lit_game();
+    let _ = std::fs::remove_file(dir.join("uid_registry.ron"));
+    let out_dir = temp("out");
+    let snapshot = |dir: &Path| {
+        let mut all = Vec::new();
+        let mut stack = vec![dir.to_path_buf()];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(&d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else {
+                    all.push((p.clone(), std::fs::read(&p).unwrap()));
+                }
+            }
+        }
+        all.sort();
+        all
+    };
+    let before = snapshot(&dir);
+    let game = dir.to_str().unwrap();
+    let shot = out_dir.join("shot.png");
+    let out = editor(&["render", game, "-o", shot.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
+    let out = editor(&[
+        "play",
+        game,
+        "--frames",
+        "5",
+        "-o",
+        out_dir.to_str().unwrap(),
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
+    assert_eq!(snapshot(&dir), before);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&out_dir);
+}
+
+#[test]
+#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
 fn render_draws_the_scene_as_the_player_does() {
     let dir = lit_game();
     let shot = dir.join("shot.png");

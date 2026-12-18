@@ -76,6 +76,9 @@ pub struct AssetServer {
     root: PathBuf,
     source: Box<dyn ProjectSource>,
     state: Mutex<State>,
+    /// Keep the uids of assets loaded for the first time in memory, and
+    /// write no `uid_registry.ron` ([`Self::read_only`]).
+    read_only: bool,
 }
 
 fn fnv1a(bytes: &[u8]) -> u64 {
@@ -125,7 +128,23 @@ impl AssetServer {
                 cache: HashMap::new(),
                 next_id: 1,
             }),
+            read_only: false,
         })
+    }
+
+    /// The same server, writing nothing: an asset loaded for the first
+    /// time gets its uid in memory only, and `uid_registry.ron` is left
+    /// as it is. For what only reads a project (`--print`, `check`, a
+    /// picture of a scene); the editor that opens and saves a scene
+    /// records the uids.
+    pub fn read_only(mut self) -> Self {
+        self.read_only = true;
+        self
+    }
+
+    /// Whether it writes nothing ([`Self::read_only`]).
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
     }
 
     pub fn root(&self) -> &Path {
@@ -303,7 +322,7 @@ impl AssetServer {
                 .map(|a| a as &mut dyn AudioServer),
         };
         let value = T::load(&bytes, &mut ctx)?;
-        if !known {
+        if !known && !self.read_only {
             self.source
                 .write(REGISTRY_FILE, state.registry.to_ron().as_bytes())?;
         }

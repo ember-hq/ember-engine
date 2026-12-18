@@ -416,6 +416,74 @@ impl<'a> NodeContext<'a> {
         self.tree.disconnect::<T>(target);
     }
 
+    // --- Wiring a root (ADR-107) ---
+
+    /// Call `method` on the current node's first child of type `N` with
+    /// every `S` emitted anywhere in the tree. Made for a root's `ready`,
+    /// where the root only wires its children to each other:
+    ///
+    /// ```ignore
+    /// fn ready(&mut self, ctx: &mut NodeContext) {
+    ///     ctx.wire(Paddle::obey); // fn obey(&mut self, orders: &Orders)
+    ///     ctx.wire(Ball::obey);
+    /// }
+    /// ```
+    ///
+    /// Returns the child, or `None` with a warning when the current node
+    /// has no child of type `N` (nothing is connected then). The
+    /// connection targets the child, so it goes when the child is freed.
+    /// A child does not hear what is emitted during its own callback
+    /// (it is out of the tree until the callback returns): a node that
+    /// should hear the answer to its own signal emits it with
+    /// [`emit_deferred`](Self::emit_deferred).
+    pub fn wire<S: Signal, N: Node>(
+        &mut self,
+        method: impl Fn(&mut N, &S) + Send + Sync + 'static,
+    ) -> Option<NodeId> {
+        self.relay(move |n: &mut N, s: &S| {
+            method(n, s);
+            None::<()>
+        })
+    }
+
+    /// [`wire`](Self::wire) for a method that answers: its answer, when
+    /// it gives one, is emitted in turn, as any `ctx.emit` would.
+    ///
+    /// ```ignore
+    /// // fn point_scored(&mut self, p: &PointScored) -> Option<Orders>
+    /// ctx.relay(Hud::point_scored);
+    /// ```
+    pub fn relay<S: Signal, N: Node, A: Signal>(
+        &mut self,
+        method: impl Fn(&mut N, &S) -> Option<A> + Send + Sync + 'static,
+    ) -> Option<NodeId> {
+        let Some((child, _)) = self.children_of::<N>().next() else {
+            let class = std::any::type_name::<N>()
+                .rsplit("::")
+                .next()
+                .unwrap_or("?");
+            ember_core::log_warn!(
+                "⚠️  wire: the node has no child of type {class}, so it hears no {}",
+                std::any::type_name::<S>()
+                    .rsplit("::")
+                    .next()
+                    .unwrap_or("?")
+            );
+            return None;
+        };
+        self.connect::<S>(child, move |ctx, signal| {
+            let me = ctx.current_id();
+            let answer = ctx
+                .tree()
+                .get_as_mut::<N>(me)
+                .and_then(|n| method(n, signal));
+            if let Some(answer) = answer {
+                ctx.emit(answer);
+            }
+        });
+        Some(child)
+    }
+
     // --- Scripts (ADR-068) ---
 
     /// Run `target`'s script function `method` with `args`, now: what a

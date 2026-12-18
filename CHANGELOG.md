@@ -47,6 +47,15 @@ has changed. The decisions are ADR-088 to ADR-103.
   Output (and in the browser's console), with its file and line, and the
   node draws as it would without it. `ember-editor check` reads shader
   files and material names.
+- **A tween moves a shader's parameter.** A `Tween` whose `property` is
+  `material_params/progress` moves the `progress` of its target's
+  material: a toy that dissolves when found, a glow that pulses, with no
+  script. It takes floats, `vec2`s and colours, starts from the value the
+  scene set (else the shader's default) when `from` is empty, and keeps
+  running when the shader reloads. The same path works in the scene file,
+  in the inspector's `property` field and from Luau
+  (`tween.property = "material_params/progress"`); in Rust,
+  `Tween::to("", 1.0, 0.5).material_param("progress")`.
 - **Looks for sprites and shapes** (ADR-090). `blend` (`Alpha`, `Add`,
   `Multiply`) on `Sprite`, `AnimatedSprite`, `Shape2D` and `Particles2D`;
   `flash` and a one-pixel `outline` on the two sprites.
@@ -121,6 +130,12 @@ has changed. The decisions are ADR-088 to ADR-103.
   a game's `tools/` folder, which exports leave out; `check` compiles them
   without running them. Make targets: `edit-script`, `game-check`,
   `classes`.
+- **The editor table checks the files it is given.** `editor.set` and
+  `editor.add` refuse a texture, tile set, shader, scene or other file
+  that is not in the project, and name the nearest one: for
+  `art/lmap.png`, "did you mean `art/lamp.png`?". An empty value still
+  clears it. `ember-editor check` names the nearest file
+  too, and now also finds a missing tile set.
 - **`--print` shows more:** each node's script, the values its scene gives
   the script's exports, its groups, and the scene's connections. A scene in
   a game folder now prints with the game's instances.
@@ -217,6 +232,17 @@ has changed. The decisions are ADR-088 to ADR-103.
 
 #### For Rust code
 
+- **`ctx.wire` and `ctx.relay`** (ADR-107): a root wires its children to
+  each other in `ready`. `ctx.wire(Paddle::obey)` calls `obey` on the
+  root's `Paddle` child with every `Orders` emitted in the tree;
+  `ctx.relay(Hud::point_scored)` does the same and emits the method's
+  answer, when it gives one. Both return the child, or `None` with a
+  warning when there is no child of that type. Pong and Breakout had
+  their own copies of these.
+- **`EditorConfig::from_args_or(classes, scene)`**: a game's `edit`
+  example opens its own scene unless the command line names another;
+  `--print` and the commands (`check`, `run`, `render`…) work as with
+  `from_args`. `EditorConfig::parse_or` is the same over given arguments.
 - `ctx.set_fullscreen`, `ctx.copy_text`, `ctx.save_file`, `ctx.pick_file`,
   and `Input::fullscreen`, `Input::pasted`, `Input::files`,
   `Input::exported` (ADR-093).
@@ -253,6 +279,13 @@ has changed. The decisions are ADR-088 to ADR-103.
 
 ### Fixed
 
+- **Commands that only read a game write nothing.** Opening a scene with
+  `--print`, `ember-editor check` and the `render` and `play` pictures
+  wrote a new uid into the game's `uid_registry.ron` for each file seen
+  for the first time (a tile set, an instanced scene). They now keep
+  those uids in memory; the editor that opens a scene to edit it still
+  records them. In Rust: `AssetServer::read_only` and
+  `ember_editor::run::open_read_only`.
 - **The editor outlines what a node shows.** A node that gives no bounds
   and no `size` (a HUD drawing its text) was outlined as a small square
   at its `position`. The editor now outlines what it drew in the last

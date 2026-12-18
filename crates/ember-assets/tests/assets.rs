@@ -131,6 +131,38 @@ fn uid_registry_survives_a_restart() {
 }
 
 #[test]
+fn a_read_only_server_keeps_new_uids_in_memory() {
+    let dir = root();
+    let server = AssetServer::new(&dir).unwrap().read_only();
+    assert!(server.is_read_only());
+    let mut r = MockRenderer::new();
+    let h = server.load::<RonAsset<Stats>>("data.ron").unwrap();
+    server.texture("sprites/pixel.png", &mut r).unwrap();
+    assert_eq!(server.uid_of("data.ron").as_ref(), Some(h.uid()));
+    assert_eq!(
+        server
+            .load_by_uid::<RonAsset<Stats>>(h.uid())
+            .unwrap()
+            .uid(),
+        h.uid()
+    );
+    assert!(!dir.join("uid_registry.ron").exists());
+    // A uid already written is read as before, and the file stays.
+    let writer = AssetServer::new(&dir).unwrap();
+    let known = writer
+        .load::<RonAsset<Stats>>("data.ron")
+        .unwrap()
+        .uid()
+        .clone();
+    let before = std::fs::read(dir.join("uid_registry.ron")).unwrap();
+    let server = AssetServer::new(&dir).unwrap().read_only();
+    assert_eq!(server.uid_of("data.ron"), Some(known));
+    server.texture("sprites/pixel.png", &mut r).unwrap();
+    assert!(server.uid_of("sprites/pixel.png").is_some());
+    assert_eq!(std::fs::read(dir.join("uid_registry.ron")).unwrap(), before);
+}
+
+#[test]
 fn poll_drops_unreferenced_assets() {
     let server = AssetServer::new(root()).unwrap();
     let h = server.load::<RonAsset<Stats>>("data.ron").unwrap();

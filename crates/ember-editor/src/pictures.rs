@@ -831,7 +831,10 @@ impl Session {
     /// The scene, built and readied as `ember-player` does it.
     fn build(&mut self) -> Result<Game, String> {
         let plan = &self.plan;
-        let assets = AssetServer::new(&plan.dir).map_err(|e| e.to_string())?;
+        // Pictures only read the project: a new uid stays in memory.
+        let assets = AssetServer::new(&plan.dir)
+            .map_err(|e| e.to_string())?
+            .read_only();
         let mut tree = NodeTree::new();
         let root = plan
             .packed

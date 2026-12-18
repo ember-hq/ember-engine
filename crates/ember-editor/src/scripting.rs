@@ -179,6 +179,40 @@ impl Workspace {
         }
     }
 
+    /// A file that `key` names must be in the project: `Err` says so,
+    /// with the nearest file when one is a slip away. A text names a file
+    /// when the key is one the inspector picks a file for (`texture`,
+    /// `tile_set`…) or when it ends in a file's extension (a scene, a
+    /// script, a shader…). Empty clears it, and is always allowed.
+    fn check_file(&self, key: &str, value: &Variant) -> Result<(), String> {
+        let Variant::String(s) = value else {
+            return Ok(());
+        };
+        if s.is_empty() || s.starts_with("uid://") {
+            return Ok(());
+        }
+        // `material` also takes a built-in's name, which is no file.
+        let picked = key != ember_scene::material::MATERIAL
+            && crate::app::inspector::RESOURCE_KEYS
+                .iter()
+                .any(|(k, _)| *k == key);
+        if !picked && !crate::check::names_a_file(s) {
+            return Ok(());
+        }
+        if let Err(e) = crate::files::check_rel(s) {
+            return Err(e.to_string());
+        }
+        if self.dir.join(s).is_file() {
+            return Ok(());
+        }
+        let near = crate::check::nearest_file(&self.dir, s)
+            .map(|f| format!(" (did you mean `{f}`?)"))
+            .unwrap_or_default();
+        Err(format!(
+            "no file `{s}` in the project{near}; \"\" clears it"
+        ))
+    }
+
     /// Why `key` is not on the node, with a near name when there is one.
     fn unknown_key(&self, id: NodeId, key: &str) -> String {
         let doc = self.doc.as_ref();
@@ -446,6 +480,8 @@ impl SceneEditor for Workspace {
         let doc = self.doc()?;
         if let Some(like) = doc.tree().get(id).and_then(|n| n.get_property(key)) {
             let v = coerce(value, &like)?;
+            self.check_file(key, &v)?;
+            let doc = self.doc()?;
             let hint = doc.property_hint(id, key);
             return self
                 .doc_mut()?
@@ -462,6 +498,7 @@ impl SceneEditor for Workspace {
             return Err(self.unknown_key(id, key));
         };
         let v = coerce(value, &like)?;
+        self.check_file(key, &v)?;
         self.doc_mut()?
             .set_script_export(id, key, Some(v))
             .map_err(text)

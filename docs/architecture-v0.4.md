@@ -20,7 +20,7 @@ the two backend crates import macroquad (`make macroquad`).
 | L2 | `ember-input` | `Input`, the frame's snapshot; the action map (keys, mouse, buttons, stick and trigger halves with a dead zone) [095]; `StepInput`, which hands each fixed step the presses since the last one [088] |
 | L2 | `ember-render-macroquad` | The renderer, the window and its loop (`run.rs`), shaders as macroquad materials (`shaders.rs`), lights and pictures (`looks.rs`), gamepads (gilrs, or the page's Gamepad API), and the window's requests (`platform.rs`); the web plugin `web/ember_platform.js` |
 | L2 | `ember-audio-macroquad` | Sound; MP3 turned into WAV natively |
-| L3 | `ember-scene` | `NodeTree`, signals, groups, `.escene` (`PackedScene`), the built-in nodes (`library/`: sprites, shapes, tile maps, `Light2D`, `Darkness2D`, `ScreenEffect`…), materials (`material.rs`), the profiler (`profiler.rs`) [099], the player's dev console (`dev_console.rs`) [098], `SceneLoop` |
+| L3 | `ember-scene` | `NodeTree`, signals (and `ctx.wire` / `ctx.relay`, how a root joins its children [107]), groups, `.escene` (`PackedScene`), the built-in nodes (`library/`: sprites, shapes, tile maps, `Light2D`, `Darkness2D`, `ScreenEffect`…), materials (`material.rs`), the profiler (`profiler.rs`) [099], the player's dev console (`dev_console.rs`) [098], `SceneLoop` |
 | L3 | `ember-ui` | UI controls (buttons, labels, text fields, containers), `UiRoot`, themes; the editor is built from them |
 | L3 | `ember-assets` | `AssetServer` (textures, fonts, clips, shaders, hot reload); `Storage` (a file per key, or `localStorage`); the save kit (`save_kit.rs`) [094]; `web/ember_storage.js` |
 | L3 | `ember-script` | Luau through `mlua`, sandboxed (`LuaHost`) [068]: the game's tables (`input`, `tree`, `perf`, `window`, `clipboard`, `files`, `storage`, `saves`…), methods added in v0.4 looked up last (`late.rs`) [089], the console's line runner (`console.rs`) [098], and the editor's `editor` table (`editor.rs`, native only) [091]; `web/wasi_shim.js` |
@@ -58,7 +58,8 @@ copying and the picker are allowed only just after a click or a key, so
   `ScreenEffect` shades a copy of the screen. The backend compiles a
   shader the first time it is drawn with, at most 16 at once (macroquad
   has 32 pipelines). One that does not compile is reported once as
-  `file:line: message` and the node draws plainly.
+  `file:line: message` and the node draws plainly. A `Tween` moves one
+  parameter when its `property` is `material_params/<name>`.
 - **Lights** [090]. `Darkness2D` multiplies what is drawn below its `z` on
   its layer by a light map. `Light2D`s are added into that map (one pixel
   per canvas pixel in a picture, half the window's otherwise).
@@ -93,7 +94,7 @@ Around it:
 | Piece | Where | What |
 |---|---|---|
 | Luau API | `ember-script/src/editor.rs`, `ember-editor/src/scripting.rs` | The `editor` table over a `SceneEditor` trait: one undo step per call, checked like an inspector edit [091] |
-| Commands | `ember-editor/src/cli.rs` | `run`, `check`, `classes`, `render`, `play`, `mcp`; no window, exit codes 0, 1, 2 [091] |
+| Commands | `ember-editor/src/cli.rs` | `run`, `check`, `classes`, `render`, `play`, `mcp`; no window, exit codes 0, 1, 2 [091]. Those that only read (`check`, `render`, `play`, `--print`) write nothing, not even a new uid (`AssetServer::read_only`) |
 | Console | `console.rs`, `ember-script/src/console.rs` | A line of Luau in the running game's VM, or on the open scene through `editor`; the same in the player's dev console [098] |
 | Profiler | `ember-scene/src/profiler.rs`, the Profiler tab | Each frame's time by part and by script, `perf` in Luau; off until asked [099] |
 | Live inspector | `live.rs` | While playing: the running tree and a node's values, changed at once, and **Keep** into the scene [102] |
