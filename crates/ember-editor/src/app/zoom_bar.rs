@@ -2,18 +2,22 @@
 //! (v0.4 D7.4):
 //!
 //! ```text
-//!   ┌─────────────────────────────┐
-//!   │ −  │ 150 %  ▼ │  +  │  Fit  │
-//!   └─────────────────────────────┘
+//!   ┌────────────────────────────┐
+//!   │ (-) │ 150 % (v) │ (+) │ [ ] │
+//!   └────────────────────────────┘
 //! ```
 //!
-//! − and + step the zoom, Fit fits the game's screen (lit while fit
-//! mode is on), and the percentage opens a short menu: Fit, 50 %, 100 %,
-//! 200 %, 400 %. It shows only while the Scene tab is in front.
+//! The zoom-out and zoom-in icons step the zoom, the fit icon fits the
+//! game's screen (lit while fit mode is on), and the percentage or its
+//! chevron opens a short menu: Fit, 50 %, 100 %, 200 %, 400 %. It shows
+//! only while the Scene tab is in front, inside the edit view (above
+//! the bottom dock, D7.3). Without the icon sheet the buttons show
+//! words.
 
 use super::style::{self, ROW_H};
 use super::zoom::{MENU_ZOOMS, ViewCommand, percent, shift_key};
 use super::{CommandRequested, EditorCommand, add, is_shown, node_mut, place, set_visible};
+use crate::icons::{Icon, IconSheet};
 use ember_core::math::Rect;
 use ember_macros::Node;
 use ember_scene::{NodeContext, NodeId, NodeTree};
@@ -21,7 +25,7 @@ use ember_ui::prelude::*;
 use glam::Vec2;
 
 /// The control's size and its distance from the view's edges.
-pub const BAR_W: f32 = 196.0;
+pub const BAR_W: f32 = 174.0;
 pub const BAR_H: f32 = 30.0;
 const INSET: f32 = 10.0;
 const MENU_W: f32 = 110.0;
@@ -32,8 +36,9 @@ pub struct ZoomBar {
     pub name: String,
     pub panel: NodeId,
     pub zoom_out: NodeId,
-    /// The percentage: opens the menu.
+    /// The percentage and its chevron: open the menu.
     pub level: NodeId,
+    pub chevron: NodeId,
     pub zoom_in: NodeId,
     pub fit: NodeId,
     /// The percentage's menu and its items.
@@ -76,15 +81,9 @@ impl ZoomBar {
             row,
             small_button("–", 26.0, format!("Zoom out ({}).", cmd("-"))),
         );
-        let level = add(
-            tree,
-            row,
-            small_button(
-                "100 %  ▼",
-                72.0,
-                "Pick a zoom. Cmd or Ctrl+scroll zooms about the pointer.".into(),
-            ),
-        );
+        let pick = "Pick a zoom. Cmd or Ctrl+scroll zooms about the pointer.";
+        let level = add(tree, row, small_button("100 %", 54.0, pick.into()));
+        let chevron = add(tree, row, small_button("▼", 18.0, pick.into()));
         let zoom_in = add(
             tree,
             row,
@@ -96,7 +95,7 @@ impl ZoomBar {
             row,
             small_button(
                 "Fit",
-                44.0,
+                30.0,
                 format!(
                     "Fit the game's screen in the view ({}); it follows the view's size.",
                     cmd("0")
@@ -141,10 +140,30 @@ impl ZoomBar {
             panel,
             zoom_out,
             level,
+            chevron,
             zoom_in,
             fit,
             menu,
             items,
+        }
+    }
+
+    /// The buttons' icons from `sheet`: zoom out, the chevron, zoom in,
+    /// fit; the percentage stays words.
+    pub fn set_icons(&self, tree: &mut NodeTree, sheet: IconSheet) {
+        for (id, icon, size) in [
+            (self.zoom_out, Icon::ZoomOut, 16.0),
+            (self.chevron, Icon::ChevronDown, 12.0),
+            (self.zoom_in, Icon::ZoomIn, 16.0),
+            (self.fit, Icon::Fit, 16.0),
+        ] {
+            if let Some(b) = node_mut::<Button>(tree, id) {
+                b.set_icon(Some(ButtonIcon {
+                    size,
+                    only: true,
+                    ..ButtonIcon::new(sheet.image(icon))
+                }));
+            }
         }
     }
 
@@ -178,7 +197,7 @@ impl ZoomBar {
         place::<Panel>(tree, self.panel, Vec2::new(r.x, r.y), Vec2::new(r.w, r.h));
         let menu_at = Vec2::new(r.x + r.w - MENU_W, r.y - self.menu_h() - 4.0);
         place::<Panel>(tree, self.menu, menu_at, Vec2::new(MENU_W, 0.0));
-        let text = format!("{}  ▼", percent(zoom));
+        let text = percent(zoom);
         if let Some(b) = node_mut::<Button>(tree, self.level)
             && b.text != text
         {
@@ -218,7 +237,7 @@ impl ZoomBar {
     /// What a click on `button` does: open or close the menu (`None`),
     /// or a view command (the menu closes).
     pub fn on_click(&self, tree: &mut NodeTree, button: NodeId) -> Option<ViewCommand> {
-        if button == self.level {
+        if button == self.level || button == self.chevron {
             let open = !self.menu_open(tree);
             set_visible(tree, self.menu, open);
             return None;

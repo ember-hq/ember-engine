@@ -1,11 +1,13 @@
 //! The window chrome around the docks: the toolbar row (Open Save ·
-//! Undo Redo · Add Node Delete · Play), the Scene / Game tabs over the
-//! preview, the status bar, and the modal unsaved-changes dialog.
+//! Undo Redo · Add Node Delete · Play · the three dock toggles), the
+//! Scene / Game tabs over the preview, the status bar, and the modal
+//! unsaved-changes dialog.
 //!
 //! The toolbar's buttons show icons once the sheet is loaded
 //! ([`Toolbar::set_icons`], v0.4 D7.2), their words kept as their names
 //! and tooltips; without the sheet they show the words.
 
+use super::docks::{DockLayout, DockSide};
 use super::style::{self, ROW_H};
 use super::{
     CommandRequested, EditorCommand, EditorLayout, add, is_shown, node_mut, pin_panel, place,
@@ -63,6 +65,11 @@ pub struct Toolbar {
     pub save_quit: NodeId,
     pub discard_quit: NodeId,
     pub cancel_quit: NodeId,
+    /// The toolbar's dock toggles, left, bottom, right (D7.3): lit
+    /// while their dock shows.
+    pub dock_left: NodeId,
+    pub dock_bottom: NodeId,
+    pub dock_right: NodeId,
     /// The icon sheet, once loaded (D7.2).
     pub icons: Option<IconSheet>,
 }
@@ -163,6 +170,35 @@ impl Toolbar {
                 .with_min_size(Vec2::new(96.0, ROW_H + 2.0))
                 .with_tooltip(PLAY_TIP),
         );
+        style::separator(tree, bar, true);
+        let toggle = |text: &str, tip: String| tool_button(text).with_tooltip(tip);
+        let dock_left = add(
+            tree,
+            bar,
+            toggle(
+                "Left",
+                format!("Show or hide the left dock ({}).", cmd("B")),
+            ),
+        );
+        let dock_bottom = add(
+            tree,
+            bar,
+            toggle(
+                "Bottom",
+                format!("Show or hide the bottom dock ({}).", cmd("J")),
+            ),
+        );
+        let dock_right = add(
+            tree,
+            bar,
+            toggle(
+                "Right",
+                format!(
+                    "Show or hide the right dock ({}).",
+                    style::alt_command_key("B")
+                ),
+            ),
+        );
 
         let tabs = add(
             tree,
@@ -262,6 +298,9 @@ impl Toolbar {
             save_quit: strip,
             discard_quit: strip,
             cancel_quit: strip,
+            dock_left,
+            dock_bottom,
+            dock_right,
             icons: None,
         }
     }
@@ -277,6 +316,9 @@ impl Toolbar {
             (self.redo, Icon::Redo),
             (self.add, Icon::AddNode),
             (self.delete, Icon::Delete),
+            (self.dock_left, Icon::DockLeft),
+            (self.dock_bottom, Icon::DockBottom),
+            (self.dock_right, Icon::DockRight),
         ] {
             if let Some(b) = node_mut::<Button>(tree, id) {
                 b.set_icon(Some(ButtonIcon {
@@ -384,6 +426,9 @@ impl Toolbar {
             (self.sprite_tab, C::ViewSprites),
             (self.tile_tab, C::ViewTiles),
             (self.pick, C::TogglePick),
+            (self.dock_left, C::ToggleDock(DockSide::Left)),
+            (self.dock_bottom, C::ToggleDock(DockSide::Bottom)),
+            (self.dock_right, C::ToggleDock(DockSide::Right)),
             (self.save_quit, C::SaveAndQuit),
             (self.discard_quit, C::QuitWithoutSaving),
             (self.cancel_quit, C::CancelQuit),
@@ -514,6 +559,31 @@ impl Toolbar {
             && let Some(icon) = &mut b.icon
         {
             icon.tint = (doc.is_dirty() && edit).then_some(style::palette().accent);
+        }
+    }
+
+    /// Light each dock toggle whose dock shows (its icon in the
+    /// accent).
+    pub fn sync_docks(&self, tree: &mut NodeTree, d: &DockLayout) {
+        for (id, on) in [
+            (self.dock_left, d.left_shown),
+            (self.dock_bottom, d.bottom_shown),
+            (self.dock_right, d.right_shown),
+        ] {
+            if let Some(b) = node_mut::<Button>(tree, id) {
+                // Lit: the icon in the accent, dim when hidden; without
+                // the sheet the word is selected instead.
+                let tint = Some(if on {
+                    style::palette().accent
+                } else {
+                    style::palette().text_muted
+                });
+                match &mut b.icon {
+                    Some(icon) => icon.tint = tint,
+                    None if b.selected != on => b.set_selected(on),
+                    None => {}
+                }
+            }
         }
     }
 

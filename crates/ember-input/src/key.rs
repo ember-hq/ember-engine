@@ -93,6 +93,9 @@ pub enum Key {
     /// Cmd on macOS, the Windows key elsewhere (ADR-045).
     LeftSuper,
     RightSuper,
+    /// Option on macOS, Alt elsewhere.
+    LeftAlt,
+    RightAlt,
 
     /// Punctuation. `Semicolon` is the physical key right of `L` on a
     /// US layout (where `M` sits on AZERTY).

@@ -325,6 +325,7 @@ dependencies = [
  "getrandom",
  "glam",
  "hound",
+ "libc",
  "png 0.17.16",
  "ron",
  "serde",

@@ -1,9 +1,10 @@
 //! `UiRoot`: the node every UI subtree hangs from.
 
-use crate::layout::layout_children;
-use crate::route::route;
+use crate::layout::{layout_children, needs_layout};
+use crate::route::{Clicks, route};
 use crate::tooltip::{Tooltip, TooltipFrame, TooltipState};
 use crate::{Control, ControlRegistry, FocusManager, Theme, UI_Z};
+use ember_core::CursorIcon;
 use ember_core::Object;
 use ember_scene::{DrawContext, Node, NodeContext, NodeId, NodeName};
 use std::any::Any;
@@ -17,7 +18,16 @@ use std::sync::Arc;
 /// 3. emits the signals controls queued, such as
 ///    [`ButtonClicked`](crate::ButtonClicked) (ADR-036);
 /// 4. shows the tooltip of the control the pointer rests on
-///    ([`crate::tooltip`]), drawn after every control.
+///    ([`crate::tooltip`]), drawn after every control;
+/// 5. at the end of the pass, after every node's `process`, lays out
+///    again if a control was moved or shown since step 1 (a dropdown
+///    opened by a click), so nothing is drawn a frame at its old place;
+/// 6. asks for the pointer's shape ([`Control::cursor`]) with
+///    `NodeContext::set_cursor`, only when it changes: a UI whose
+///    controls never ask for another shape never asks. An app that
+///    picks the pointer itself turns this off
+///    ([`set_drives_cursor`](Self::set_drives_cursor)) and reads
+///    [`cursor`](Self::cursor) instead.
 ///
 /// Draws nothing else itself; sits at [`UI_Z`] so the UI is above the world,
 /// and in screen space: a `Camera2D` moving the world does not move it
@@ -36,6 +46,12 @@ pub struct UiRoot {
     focus_request: Option<Option<NodeId>>,
     keyboard: bool,
     tooltip: TooltipState,
+    /// The clock and last press, for double clicks.
+    clicks: Clicks,
+    /// The shape the controls want this frame (`Default` until one
+    /// asks), and whether it is sent to the window.
+    cursor: CursorIcon,
+    drives_cursor: bool,
 }
 
 impl UiRoot {
@@ -48,7 +64,24 @@ impl UiRoot {
             focus_request: None,
             keyboard: true,
             tooltip: TooltipState::default(),
+            clicks: Clicks::default(),
+            cursor: CursorIcon::Default,
+            drives_cursor: true,
         }
+    }
+
+    /// The pointer's shape the controls want now: a pressed control's
+    /// (a splitter being dragged), else the hovered one's.
+    pub fn cursor(&self) -> CursorIcon {
+        self.cursor
+    }
+
+    /// Send the controls' pointer shape to the window (`true`, the
+    /// default) or leave it to the app, which reads
+    /// [`cursor`](Self::cursor) and decides (the editor, whose scene view
+    /// has shapes of its own).
+    pub fn set_drives_cursor(&mut self, on: bool) {
+        self.drives_cursor = on;
     }
 
     /// Let keys, typed text and gamepad buttons reach the controls
@@ -210,7 +243,18 @@ impl Node for UiRoot {
         let (tree, render) = ctx.tree_and_render();
         layout_children(tree, &self.registry, render, me, viewport, &self.theme);
         let request = self.focus_request.take();
-        let routed = route(tree, &self.registry, &mut self.focus, me, &input, request);
+        self.clicks.now += f64::from(dt.max(0.0));
+        let routed = route(
+            tree,
+            &self.registry,
+            &mut self.focus,
+            me,
+            &input,
+            request,
+            &mut self.clicks,
+        );
+        let new_cursor = (routed.cursor != self.cursor).then_some(routed.cursor);
+        self.cursor = routed.cursor;
         let target = routed.tooltip.and_then(|id| {
             let c = tree.get(id).and_then(|n| self.registry.cast(n))?;
             Some((id, c.base().tooltip.as_str()))
@@ -228,8 +272,44 @@ impl Node for UiRoot {
             viewport,
         };
         self.tooltip.update(frame, render, &self.theme);
+        if let Some(icon) = new_cursor.filter(|_| self.drives_cursor) {
+            ctx.set_cursor(icon);
+        }
         for (id, signal) in routed.signals {
             signal(ctx, id);
         }
+        // After every node's `process`: lay out again if a control was
+        // moved or shown since (a menu opened by a click), so it is never
+        // drawn for a frame at its old place.
+        ctx.emit_deferred(LayoutCheck { root: me });
     }
+
+    fn ready(&mut self, ctx: &mut NodeContext) {
+        let me = ctx.current_id();
+        ctx.connect::<LayoutCheck>(me, |ctx, ev| {
+            let me = ctx.current_id();
+            if ev.root != me {
+                return;
+            }
+            let Some((registry, theme)) = ctx
+                .tree()
+                .get_as_mut::<UiRoot>(me)
+                .map(|r| (r.registry.clone(), Arc::clone(&r.theme)))
+            else {
+                return;
+            };
+            let viewport = ctx.render().viewport();
+            let (tree, render) = ctx.tree_and_render();
+            if needs_layout(tree, &registry, me) {
+                layout_children(tree, &registry, render, me, viewport, &theme);
+            }
+        });
+    }
+}
+
+/// Sent by a `UiRoot` to itself for the end of the pass: lay out again
+/// if a control moved since its `process`.
+#[derive(Debug, Clone, Copy)]
+struct LayoutCheck {
+    root: NodeId,
 }

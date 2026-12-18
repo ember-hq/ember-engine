@@ -31,6 +31,10 @@ alacritty_terminal.workspace = true
 serde_json.workspace = true
 getrandom.workspace = true
 
+# The Output panel's timestamps in local time (D7.3).
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
 [[bin]]
 name = "ember-editor"
 path = "src/main.rs"

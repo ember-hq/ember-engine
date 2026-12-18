@@ -7,11 +7,13 @@ mod label;
 mod panel;
 mod progress;
 mod scroll;
+mod splitter;
 mod text_edit;
 mod text_input;
 
 pub use button::{
-    BUTTON_PADDING_H, BUTTON_PADDING_V, Button, ButtonIcon, ButtonState, ButtonStyle, HINT_GAP,
+    BADGE_PAD, BUTTON_PADDING_H, BUTTON_PADDING_V, Button, ButtonIcon, ButtonState, ButtonStyle,
+    HINT_GAP,
 };
 pub use icon::{ICON_GAP, ICON_SIZE, Icon, IconImage};
 pub use image::{Image, ImageMode};
@@ -19,6 +21,9 @@ pub use label::{Alignment, Label};
 pub use panel::Panel;
 pub use progress::{FillDirection, PROGRESS_SIZE, ProgressBar};
 pub use scroll::{SCROLL_STEP, SCROLLBAR_WIDTH, ScrollContainer};
+pub use splitter::{
+    GRIP_LENGTH, GRIP_THICKNESS, SPLITTER_GRAB, Splitter, SplitterEdge, SplitterMoved,
+};
 pub use text_edit::{INDENT, TEXT_EDIT_PADDING, TextEdit, Token, next_indent, tokens};
 pub use text_input::{TEXT_INPUT_PADDING, TEXT_INPUT_WIDTH, TextInput};
 

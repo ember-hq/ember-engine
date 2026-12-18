@@ -29,7 +29,6 @@ impl EditorApp {
         } else if let Err(e) = self.bridge_on() {
             self.output
                 .push(OutputLine::Error(format!("The bridge cannot start: {e}")));
-            self.show_output = true;
             self.status = format!("The bridge cannot start: {e}");
         }
     }
@@ -113,7 +112,6 @@ impl EditorApp {
                 "Bridge off: five connections came with a wrong token. Turn it on again \
                  for a new token (Run > Editor Bridge (MCP))",
             );
-            self.show_output = true;
         }
         self.sync_bridge_chip(ctx);
     }

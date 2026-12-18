@@ -144,6 +144,27 @@ fn a_hint_is_drawn_dim_at_the_right_edge_and_widens_the_button() {
 }
 
 #[test]
+fn a_badge_hint_is_a_pill_with_readable_text() {
+    let r = MockRenderer::new();
+    let theme = Theme::dark();
+    let m = Measure::new(&r, &theme);
+    let mut b = Button::new("Output").with_hint("3");
+    let plain = b.measure(SCREEN.size(), &m);
+    let red = Color::new(0.97, 0.38, 0.34, 1.0);
+    b.hint_badge = Some(red);
+    let badged = b.measure(SCREEN.size(), &m);
+    assert_eq!(badged.x, plain.x + 2.0 * ember_ui::widgets::BADGE_PAD);
+    let calls = draw(&placed(b.with_style(ButtonStyle::Tab), RECT));
+    let pill = calls.iter().any(|c| {
+        matches!(c, RecordedCall::DrawRectRounded { color, .. } if *color == red)
+            || matches!(c, RecordedCall::DrawRect { color, .. } if *color == red)
+    });
+    assert!(pill, "{calls:?}");
+    let t = texts(&calls);
+    assert_eq!(t[0], ("3".to_string(), Color::BLACK));
+}
+
+#[test]
 fn indent_and_the_theme_padding_move_the_text() {
     let mut theme = Theme::dark();
     theme.button_padding = Vec2::new(6.0, 3.0);
