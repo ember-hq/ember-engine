@@ -828,3 +828,21 @@ fn the_new_game_form_and_the_folder_browser_close_with_their_cross() {
     assert!(screen(&w).unwrap().browse.is_none());
     assert!(!screen(&w).unwrap().popup_open(&w.tree));
 }
+
+#[test]
+fn the_start_screen_offers_every_built_in_demo_with_its_length() {
+    let home = temp_dir("demos");
+    let store = Storage::in_dir("ember-editor", home.join("config"));
+    std::fs::create_dir_all(home.join("config")).unwrap();
+    let w = open_window(store);
+    let ui = screen(&w).unwrap().ui.clone().unwrap();
+    let demos = ember_editor::demo::BUILT_IN;
+    assert_eq!(ui.demos.len(), demos.len());
+    for (&id, demo) in ui.demos.iter().zip(demos) {
+        let b = button(&w, id);
+        let name = demo.title.strip_prefix("Demo: ").unwrap();
+        assert!(b.text.ends_with(name), "{:?} for {:?}", b.text, demo.title);
+        assert_eq!(b.hint, demo.length);
+    }
+    let _ = std::fs::remove_dir_all(home);
+}

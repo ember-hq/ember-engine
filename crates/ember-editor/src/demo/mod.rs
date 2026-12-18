@@ -54,6 +54,8 @@ pub struct BuiltIn {
     /// It plays on a fresh copy of [`SAMPLE_GAME`]; `false`: on the
     /// start screen (it makes its own game with New Game).
     pub sample_game: bool,
+    /// How long it plays at speed 1, as the start screen shows it.
+    pub length: &'static str,
 }
 
 /// The demos built into the editor, in the Help menu's order.
@@ -63,12 +65,14 @@ pub const BUILT_IN: &[BuiltIn] = &[
         title: "Demo: Your First Scene",
         script: include_str!("../../../../demos/first-scene.luau"),
         sample_game: true,
+        length: "1 min",
     },
     BuiltIn {
         id: "tour",
         title: "Demo: Make a Game from Nothing",
         script: include_str!("../../../../demos/tour.luau"),
         sample_game: false,
+        length: "8 min",
     },
 ];
 
