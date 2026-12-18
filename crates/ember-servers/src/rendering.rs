@@ -334,6 +334,14 @@ pub trait RenderingServer {
         0
     }
 
+    /// Screen pixels per window unit: 2 on a Retina (high-DPI) window,
+    /// 1 on others and in an off-screen picture. Art drawn finer than
+    /// the window's units picks its size with it (the editor's 1× or 2×
+    /// icon sheet, v0.4 D7.2). `1.0` for a server that does not know.
+    fn pixel_density(&self) -> f32 {
+        1.0
+    }
+
     /// What was drawn so far this frame inside `area` (window units),
     /// top row first, every pixel opaque, at the screen's own pixels (a
     /// Retina window gives twice the size). The editor's bridge reads

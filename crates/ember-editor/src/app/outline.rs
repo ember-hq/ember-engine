@@ -12,6 +12,9 @@
 //!   or is placed as an instance (Place, or dragged onto the preview,
 //!   ADR-060). Nodes inside an instance show greyed in the Scene tab.
 //!
+//! Rows and classes show their class's icon in its kind's colour once
+//! the sheet is loaded ([`Outline::set_icons`], v0.4 D7.2).
+//!
 //! While playing, the first tab is **Game** on a green strip, as the
 //! status bar: the running tree, nodes the game made included and
 //! freed ones gone ([`Outline::show_live`], D4). A click on a row shows
@@ -23,6 +26,7 @@ use super::{
     CommandRequested, EditorCommand, EditorLayout, NodeSelected, TAB_H, add, node_mut, pin_panel,
     place, set_visible,
 };
+use crate::icons::{IconSheet, class_icon};
 use crate::{Document, Shift};
 use ember_macros::Node;
 use ember_scene::{NodeContext, NodeId, NodeTree};
@@ -34,6 +38,10 @@ use std::path::PathBuf;
 const FOOTER_H: f32 = 34.0;
 /// Indent per tree level.
 const INDENT: f32 = 14.0;
+/// A row's class icon: the grid size, so the 1× sheet draws pixel for pixel.
+const ROW_ICON: f32 = 20.0;
+/// The room above and below a row with an icon.
+const ROW_ICON_PAD: f32 = 3.0;
 
 /// The left dock's tabs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -75,6 +83,8 @@ pub struct Outline {
     pub strip: NodeId,
     /// The rows are the running game's nodes (D4).
     pub live: bool,
+    /// The icon sheet, once loaded (D7.2).
+    pub icons: Option<IconSheet>,
 }
 
 impl Outline {
@@ -225,10 +235,22 @@ impl Outline {
             tab: DockTab::Scene,
             strip,
             live: false,
+            icons: None,
         };
         let mut outline = outline;
         outline.place(tree, layout);
         outline
+    }
+
+    /// Show class icons from `sheet` on the Add Node list now, and on
+    /// the rows from the next rebuild.
+    pub fn set_icons(&mut self, tree: &mut NodeTree, sheet: IconSheet) {
+        self.icons = Some(sheet);
+        for &(id, class) in &self.class_buttons {
+            if let Some(b) = node_mut::<Button>(tree, id) {
+                set_row_icon(b, class_icon_for(Some(sheet), class, false, true));
+            }
+        }
     }
 
     /// Fit the dock and its pages to `layout`.
@@ -304,12 +326,22 @@ impl Outline {
                     Some(path) => path.rsplit('/').next().unwrap_or(path).to_string(),
                     None => doc.class_of(row.id).unwrap_or("").to_string(),
                 };
-                let b = Button::new(name)
+                let class = doc.class_of(row.id).unwrap_or("");
+                let placed = doc
+                    .tree()
+                    .get(row.id)
+                    .is_some_and(|n| n.transform().is_some());
+                let mut b = Button::new(name)
                     .flat()
                     .with_hint(hint)
                     .with_indent(row.depth as f32 * INDENT)
                     .with_selected(selected == Some(row.id))
                     .with_min_size(Vec2::new(0.0, ROW_H));
+                // Greyed with its text inside an instance.
+                set_row_icon(
+                    &mut b,
+                    class_icon_for(self.icons, class, placed, !row.locked),
+                );
                 let b = if row.locked { b.disabled() } else { b };
                 (ctx.spawn_child(self.list, b), row.id)
             })
@@ -382,12 +414,13 @@ impl Outline {
                     Err(crate::live::NotKept::Spawned) => format!("{} · new", row.class),
                     _ => row.class.to_string(),
                 };
-                let b = Button::new(row.name.as_str())
+                let mut b = Button::new(row.name.as_str())
                     .flat()
                     .with_hint(hint)
                     .with_indent(row.depth as f32 * INDENT)
                     .with_selected(selected == Some(row.id))
                     .with_min_size(Vec2::new(0.0, ROW_H));
+                set_row_icon(&mut b, class_icon_for(self.icons, row.class, false, true));
                 (ctx.spawn_child(self.list, b), row.id)
             })
             .collect();
@@ -417,6 +450,32 @@ impl Outline {
             }
         }
     }
+}
+
+/// A row's icon for `class` (`placed`: it has a position, for a class
+/// without its own icon), in its kind's colour when `tinted`, else in
+/// the row's text colour. `None` without a sheet.
+fn class_icon_for(
+    sheet: Option<IconSheet>,
+    class: &str,
+    placed: bool,
+    tinted: bool,
+) -> Option<ButtonIcon> {
+    let icon = class_icon(class, placed);
+    Some(ButtonIcon {
+        size: ROW_ICON,
+        tint: icon.kind().filter(|_| tinted).map(|k| k.color()),
+        ..ButtonIcon::new(sheet?.image(icon))
+    })
+}
+
+/// Put `icon` on a row, with less room above and below so the row
+/// keeps its height with the 20-unit icon.
+fn set_row_icon(b: &mut Button, icon: Option<ButtonIcon>) {
+    if icon.is_some() {
+        b.padding = Some(Vec2::new(style::theme().button_padding.x, ROW_ICON_PAD));
+    }
+    b.set_icon(icon);
 }
 
 /// Store `outline` back as the dock node `me`.

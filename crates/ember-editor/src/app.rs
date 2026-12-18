@@ -3103,6 +3103,32 @@ impl EditorApp {
     /// Run the document's pending `ready` calls against the preview's
     /// muted servers (the nodes load their files through the
     /// document's own `AssetServer`).
+    /// Load the icon sheet for the screen (D7.2) and give it to the
+    /// toolbar and the left dock. Once: a second `ready` keeps it.
+    fn install_icons(&mut self, ctx: &mut NodeContext) {
+        let Some(p) = self.panels else { return };
+        if node_mut::<Toolbar>(ctx.tree(), p.toolbar).is_none_or(|t| t.icons.is_some()) {
+            return;
+        }
+        let Some(sheet) = crate::icons::IconSheet::load(ctx.render()) else {
+            return;
+        };
+        let tree = ctx.tree();
+        if let Some(mut t) = node_mut::<Toolbar>(tree, p.toolbar).cloned() {
+            t.set_icons(tree, sheet);
+            if let Some(slot) = node_mut::<Toolbar>(tree, p.toolbar) {
+                *slot = t;
+            }
+        }
+        if let Some(mut o) = node_mut::<Outline>(tree, p.outline).cloned() {
+            o.set_icons(tree, sheet);
+            if let Some(slot) = node_mut::<Outline>(tree, p.outline) {
+                *slot = o;
+            }
+        }
+        self.outline_stale = true;
+    }
+
     fn ready_doc(&mut self, rendering: &mut dyn ember_servers::RenderingServer) {
         let mut servers = Servers {
             rendering,
@@ -4590,6 +4616,7 @@ impl NodeName for EditorApp {
 impl Node for EditorApp {
     fn ready(&mut self, ctx: &mut NodeContext) {
         crate::font::install_default_font(ctx.render());
+        self.install_icons(ctx);
         let me = ctx.current_id();
         ctx.connect::<NodeSelected>(me, |ctx, ev| {
             queue(ctx, Request::Select(ev.node));

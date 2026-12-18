@@ -1,6 +1,10 @@
-//! The window chrome around the docks: the toolbar row (Save · Undo
-//! Redo · Add Node Delete · Play), the Scene / Game tabs over the
+//! The window chrome around the docks: the toolbar row (Open Save ·
+//! Undo Redo · Add Node Delete · Play), the Scene / Game tabs over the
 //! preview, the status bar, and the modal unsaved-changes dialog.
+//!
+//! The toolbar's buttons show icons once the sheet is loaded
+//! ([`Toolbar::set_icons`], v0.4 D7.2), their words kept as their names
+//! and tooltips; without the sheet they show the words.
 
 use super::style::{self, CHROME_BG, OVERLAY, PLAY_GREEN, POPUP_BG, ROW_H, SEPARATOR, STOP_RED};
 use super::{
@@ -8,6 +12,7 @@ use super::{
     set_button, set_label, set_visible,
 };
 use crate::Document;
+use crate::icons::{Icon, IconSheet};
 use ember_core::math::Rect;
 use ember_macros::Node;
 use ember_scene::{NodeContext, NodeId, NodeTree};
@@ -58,11 +63,21 @@ pub struct Toolbar {
     pub save_quit: NodeId,
     pub discard_quit: NodeId,
     pub cancel_quit: NodeId,
+    /// The icon sheet, once loaded (D7.2).
+    pub icons: Option<IconSheet>,
 }
 
 /// The Play button's tooltip, and the one it has while it reads Stop.
 const PLAY_TIP: &str = "Play the game from its main scene (F5). F6 plays this scene.";
 const STOP_TIP: &str = "Stop the game and go back to the scene as it was (F5).";
+/// The Play button's words, and while it reads Stop.
+const PLAY_TEXT: &str = "Play";
+const STOP_TEXT: &str = "Stop";
+/// A toolbar icon's side, and its button's padding (a 30 × 26 button).
+const TOOL_ICON: f32 = 20.0;
+const TOOL_PADDING: Vec2 = Vec2::new(5.0, 3.0);
+/// The Play button's icon (the grid size, as the tools).
+const PLAY_ICON: f32 = 20.0;
 
 fn tool_button(text: &str) -> Button {
     Button::new(text)
@@ -142,7 +157,7 @@ impl Toolbar {
         let play = add(
             tree,
             bar,
-            Button::new("▶  Play")
+            Button::new(PLAY_TEXT)
                 .with_style(ButtonStyle::Accent)
                 .with_tint(PLAY_GREEN)
                 .with_min_size(Vec2::new(96.0, ROW_H + 2.0))
@@ -247,6 +262,46 @@ impl Toolbar {
             save_quit: strip,
             discard_quit: strip,
             cancel_quit: strip,
+            icons: None,
+        }
+    }
+
+    /// Show icons from `sheet`: the tools as icons alone (their words
+    /// stay their names), Play with its icon before the word.
+    pub fn set_icons(&mut self, tree: &mut NodeTree, sheet: IconSheet) {
+        self.icons = Some(sheet);
+        for (id, icon) in [
+            (self.open, Icon::Open),
+            (self.save, Icon::Save),
+            (self.undo, Icon::Undo),
+            (self.redo, Icon::Redo),
+            (self.add, Icon::AddNode),
+            (self.delete, Icon::Delete),
+        ] {
+            if let Some(b) = node_mut::<Button>(tree, id) {
+                b.set_icon(Some(ButtonIcon {
+                    size: TOOL_ICON,
+                    only: true,
+                    ..ButtonIcon::new(sheet.image(icon))
+                }));
+                b.padding = Some(TOOL_PADDING);
+            }
+        }
+        self.set_play_icon(tree, false);
+    }
+
+    /// Play's icon, or Stop's while playing.
+    fn set_play_icon(&self, tree: &mut NodeTree, playing: bool) {
+        let Some(sheet) = self.icons else { return };
+        let icon = if playing { Icon::Stop } else { Icon::Play };
+        if let Some(b) = node_mut::<Button>(tree, self.play) {
+            let image = sheet.image(icon);
+            if b.icon.map(|i| i.image) != Some(image) {
+                b.set_icon(Some(ButtonIcon {
+                    size: PLAY_ICON,
+                    ..ButtonIcon::new(image)
+                }));
+            }
         }
     }
 
@@ -389,7 +444,8 @@ impl Toolbar {
         set_label(tree, self.status, text.status.as_str());
         set_label(tree, self.summary, text.summary.as_str());
         set_label(tree, self.view_info, text.view_info.as_str());
-        set_button(tree, self.play, if playing { "■  Stop" } else { "▶  Play" });
+        set_button(tree, self.play, if playing { STOP_TEXT } else { PLAY_TEXT });
+        self.set_play_icon(tree, playing);
         if let Some(b) = node_mut::<Button>(tree, self.play) {
             b.tint = Some(if playing { STOP_RED } else { PLAY_GREEN });
             b.base_mut().tooltip = if playing { STOP_TIP } else { PLAY_TIP }.to_string();
@@ -447,6 +503,12 @@ impl Toolbar {
             self.save,
             if doc.is_dirty() { "Save ●" } else { "Save" },
         );
+        // The icon alone hides the dot: unsaved changes colour it.
+        if let Some(b) = node_mut::<Button>(tree, self.save)
+            && let Some(icon) = &mut b.icon
+        {
+            icon.tint = (doc.is_dirty() && edit).then_some(style::BRAND);
+        }
     }
 
     /// The status bar's rect, for tests and tools.

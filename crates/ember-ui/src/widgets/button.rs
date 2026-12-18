@@ -1,6 +1,8 @@
-//! `Button`: a clickable text label. Emits
-//! [`ButtonClicked`](crate::ButtonClicked) through `UiRoot` (ADR-036).
+//! `Button`: a clickable text label, with an optional icon before it or
+//! in its place (v0.4 D7.2). Emits [`ButtonClicked`](crate::ButtonClicked)
+//! through `UiRoot` (ADR-036).
 
+use super::icon::{ICON_GAP, ICON_SIZE, IconImage};
 use crate::{Alignment, ButtonClicked, Control, ControlBase, Measure, UiDrawContext};
 use ember_core::Color;
 use ember_core::math::Rect;
@@ -65,6 +67,33 @@ pub struct Button {
     pub tint: Option<Color>,
     disabled: bool,
     state: ButtonState,
+    /// A picture before the text, or instead of it (v0.4 D7.2).
+    pub icon: Option<ButtonIcon>,
+}
+
+/// A button's icon: a cell of an icon sheet, drawn before the text or,
+/// with `only`, in its place. An icon-only button keeps its `text`: what
+/// tests and tools find it by, and a name for its tooltip.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ButtonIcon {
+    pub image: IconImage,
+    /// The side it is drawn at, in window units.
+    pub size: f32,
+    /// Its colour; `None` = the text's colour (greyed when disabled).
+    pub tint: Option<Color>,
+    /// Only the icon is drawn, not the text.
+    pub only: bool,
+}
+
+impl ButtonIcon {
+    pub fn new(image: IconImage) -> Self {
+        Self {
+            image,
+            size: ICON_SIZE,
+            tint: None,
+            only: false,
+        }
+    }
 }
 
 impl Button {
@@ -83,6 +112,7 @@ impl Button {
             tint: None,
             disabled: false,
             state: ButtonState::Normal,
+            icon: None,
         }
     }
 
@@ -181,6 +211,91 @@ impl Default for Button {
     }
 }
 
+/// The icon (v0.4 D7.2).
+impl Button {
+    /// Show `image` before the text, at [`ICON_SIZE`].
+    pub fn with_icon(mut self, image: IconImage) -> Self {
+        self.icon = Some(ButtonIcon::new(image));
+        self
+    }
+
+    /// Draw only the icon (set one first); the text stays the button's
+    /// name.
+    pub fn icon_only(mut self) -> Self {
+        if let Some(icon) = &mut self.icon {
+            icon.only = true;
+        }
+        self
+    }
+
+    pub fn with_icon_size(mut self, size: f32) -> Self {
+        if let Some(icon) = &mut self.icon {
+            icon.size = size;
+        }
+        self
+    }
+
+    pub fn with_icon_tint(mut self, tint: Color) -> Self {
+        if let Some(icon) = &mut self.icon {
+            icon.tint = Some(tint);
+        }
+        self
+    }
+
+    pub fn set_icon(&mut self, icon: Option<ButtonIcon>) {
+        self.icon = icon;
+    }
+
+    /// The text drawn: none for an icon-only button.
+    fn shown_text(&self) -> &str {
+        match self.icon {
+            Some(ButtonIcon { only: true, .. }) => "",
+            _ => &self.text,
+        }
+    }
+
+    /// The icon and the text drawn after it, as one block (`size` the
+    /// text's): width, and height.
+    fn icon_block(&self, icon: &ButtonIcon, text: Vec2) -> Vec2 {
+        let text_w = if text.x > 0.0 { ICON_GAP + text.x } else { 0.0 };
+        Vec2::new(icon.size + text_w, icon.size.max(text.y))
+    }
+
+    /// Draw the icon and the text after it, placed by `align` in `inner`.
+    fn draw_icon_and_text(
+        &self,
+        ui: &mut UiDrawContext,
+        icon: &ButtonIcon,
+        inner: Rect,
+        size: f32,
+        text_color: Color,
+    ) {
+        let text = self.shown_text();
+        let metrics = (!text.is_empty()).then(|| ui.render().measure_line(None, text, size));
+        let text_size = metrics.map_or(Vec2::ZERO, |m| Vec2::new(m.width, m.height));
+        let block = self.icon_block(icon, text_size);
+        // Too narrow for its padding (a small icon-only button): place it
+        // in the whole width instead.
+        let inner = if inner.w < block.x {
+            let r = self.rect();
+            let w = (r.w - self.indent).max(0.0);
+            Rect::new(r.x + self.indent, inner.y, w, inner.h)
+        } else {
+            inner
+        };
+        let top_left = self.align.place(inner, block);
+        let mid_y = top_left.y + block.y / 2.0;
+        let centre = Vec2::new(top_left.x + icon.size / 2.0, mid_y);
+        let tint = icon.tint.unwrap_or(text_color);
+        icon.image.draw(ui, centre, icon.size, tint);
+        if let Some(m) = metrics {
+            let x = top_left.x + icon.size + ICON_GAP;
+            let baseline = Vec2::new(x, mid_y - m.height / 2.0 + m.offset_y);
+            ui.draw_text(text, baseline, size, text_color);
+        }
+    }
+}
+
 crate::widgets::ui_object!(
     Button,
     "Button",
@@ -254,6 +369,11 @@ impl Control for Button {
         let size = self.size.unwrap_or(theme.font_size);
         let pad = self.padding.unwrap_or(theme.button_padding);
         let mut text = m.text(&self.text, size);
+        if let Some(icon) = &self.icon {
+            let shown = self.shown_text();
+            let words = if shown.is_empty() { Vec2::ZERO } else { text };
+            text = self.icon_block(icon, words);
+        }
         if !self.hint.is_empty() {
             let hint = m.text(&self.hint, theme.font_size_small.min(size));
             text.x += HINT_GAP + hint.x;
@@ -394,6 +514,10 @@ impl Control for Button {
             };
             ui.draw_text(&self.hint, Vec2::new(x, y), hint_size, color);
             inner.w = (inner.w - m.width - HINT_GAP).max(0.0);
+        }
+        if let Some(icon) = &self.icon {
+            self.draw_icon_and_text(ui, icon, inner, size, text_color);
+            return;
         }
         if self.text.is_empty() {
             return;

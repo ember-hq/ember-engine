@@ -300,6 +300,16 @@ the design notes' v0.4 decisions page; each entry names its own.
   shell, no file outside the game, no script a file names. MCP `2026-07-28`
   and the `initialize` revisions back to `2024-11-05`. Setup:
   [`crates/ember-editor/BRIDGE.md`](crates/ember-editor/BRIDGE.md).
+- **Icons** (v0.4 D7.2). The toolbar's Open, Save, Undo, Redo, Add Node
+  and Delete are icons, with the same tooltips and keys; Play and Stop
+  have theirs before the word, and Save turns orange while the scene has
+  unsaved changes. Each row of the scene tree, and each class in Add
+  Node, shows its class's icon in the colour of its kind (orange: draws,
+  green: collides, violet: moves, grey: the rest). One set of 93 thin
+  line icons on a 20 px grid, original and under the engine's license:
+  SVG sources in `crates/ember-editor/assets/icons/`, drawn into a 1× and
+  a 2× sheet by `make icons`, so the editor needs no SVG library; a
+  high-DPI window gets the 2× sheet.
 
 #### Export and the web
 
@@ -342,6 +352,14 @@ the design notes' v0.4 decisions page; each entry names its own.
 
 #### For Rust code
 
+- **Icons in the UI** (v0.4 D7.2): `ember_ui::Icon` draws one cell of a
+  texture (an icon sheet), tinted, at a size; `Button::with_icon` puts one
+  before the text, and `icon_only` in its place, the text kept as the
+  button's name. ember-ui takes a texture and a cell (`IconImage`), so a
+  game brings its own sheet.
+- **`RenderingServer::pixel_density`**: screen pixels per window unit (2
+  on a high-DPI window, else 1), for art drawn finer than the window's
+  units.
 - **Tooltips for any control** (ADR-108): `with_tooltip(text)` (or
   `ControlBase::tooltip`) shows the text near the pointer once it rests on
   the control; `UiRoot::tooltip` says what is shown. See

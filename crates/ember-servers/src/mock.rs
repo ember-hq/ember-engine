@@ -231,6 +231,9 @@ pub struct MockRenderer {
     /// `measure_text` gives the ink's height, as a real font does: less
     /// without tall letters, more with one below the baseline.
     pub text_ink: bool,
+    /// What `pixel_density` reports: 1 (`new`), or 2 to stand for a
+    /// Retina window. Zero or less reads as 1.
+    pub pixel_density: f32,
 }
 
 impl MockRenderer {
@@ -238,6 +241,7 @@ impl MockRenderer {
         Self {
             text_width_per_size: 0.6,
             text_height_per_size: 1.0,
+            pixel_density: 1.0,
             capabilities: HashSet::from([RenderFeature::AlphaBlending]),
             ..Default::default()
         }
@@ -824,6 +828,14 @@ impl RenderingServer for MockRenderer {
 
     fn draw_count(&self) -> u64 {
         self.draws
+    }
+
+    fn pixel_density(&self) -> f32 {
+        if self.pixel_density > 0.0 {
+            self.pixel_density
+        } else {
+            1.0
+        }
     }
 
     /// An opaque black picture of `area`'s size: there are no pixels.

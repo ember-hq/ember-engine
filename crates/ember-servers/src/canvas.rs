@@ -40,6 +40,9 @@ impl RenderingServer for Canvas<'_> {
     fn draw_count(&self) -> u64 {
         self.inner.draw_count()
     }
+    fn pixel_density(&self) -> f32 {
+        self.inner.pixel_density()
+    }
     fn read_back(&mut self, area: Rect) -> Option<Image> {
         self.inner.read_back(area)
     }
@@ -267,5 +270,19 @@ mod tests {
         canvas.draw_rect(Rect::new(1.0, 2.0, 3.0, 4.0), Color::WHITE);
         assert_eq!(mock.viewport(), Rect::new(0.0, 0.0, 1100.0, 728.0));
         assert_eq!(mock.calls().len(), 1);
+    }
+
+    #[test]
+    fn the_pixel_density_is_the_screens() {
+        let mut mock = MockRenderer::new();
+        assert_eq!(mock.pixel_density(), 1.0);
+        mock.pixel_density = 2.0;
+        let canvas = Canvas::new(&mut mock, Rect::new(0.0, 0.0, 320.0, 180.0));
+        assert_eq!(canvas.pixel_density(), 2.0);
+        // A server that does not know says 1; so does a zero.
+        let mut unset = MockRenderer::default();
+        assert_eq!(unset.pixel_density(), 1.0);
+        unset.pixel_density = 0.0;
+        assert_eq!(unset.pixel_density(), 1.0);
     }
 }

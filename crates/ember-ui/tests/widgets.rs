@@ -181,7 +181,7 @@ fn ui_root_registers_every_builtin() {
     assert!(reg.is_registered::<ScrollContainer>());
     assert!(reg.is_registered::<ProgressBar>());
     assert!(reg.is_registered::<TextEdit>());
-    assert_eq!(reg.len(), 11);
+    assert_eq!(reg.len(), 12);
 }
 
 #[test]
