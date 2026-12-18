@@ -350,10 +350,107 @@ then **File > Export for Desktop**.
   desktop Linux has. Build on an older distribution to run on more of
   them. On X11, a game that goes fullscreen cannot leave it.
 
-No Windows or Linux machine? Without the editor, an export is only the
-player renamed with the game's files in `game/` beside it, so any
-machine that can build `ember-player` can make one, a CI runner
-included. The engine has no ready-made CI recipe for this yet.
+No Windows or Linux machine? A CI runner can make the export for you,
+with no window: see [From the command line (CI)](#from-the-command-line-ci).
+
+## From the command line (CI)
+
+`ember-editor export` does what **File > Export for Desktop** does, with
+no window and no screen:
+
+```sh
+target/release/ember-editor export ~/my-game --desktop
+```
+
+```text
+exported for Desktop: /Users/you/my-game/export/desktop/ember-player-demo
+  player: ember-player-demo, 7.1 MB
+  game: 11 files in game/, 10 KB
+  total: 12 files, 7.1 MB
+next: run /Users/you/my-game/export/desktop/ember-player-demo/ember-player-demo
+```
+
+- **It builds for the system it runs on**, as the editor does: run it on
+  Windows for Windows, on Linux for Linux. On Windows, write
+  `target\release\ember-editor.exe` in PowerShell or `cmd`.
+- **`-o folder`** names the folder to make, instead of
+  `export/desktop/<slug>` in the game: `-o dist/my-game-windows`. An
+  earlier export there is replaced. The command refuses a folder that
+  holds other files, the game's own folder, and a folder inside the game
+  that the next export would ship (use its `export/` or `dist/`).
+- **The player comes from beside the editor**, as for File > Export, or
+  from the folder `EMBER_PLAYER_DIR` names. The desktop player alone
+  is enough:
+  `cargo build --release -p ember-editor -p ember-player`.
+- **It copies the same files** as File > Export: `leave_out` applies.
+- **Exit code**: 0 when the export is made, 1 when it failed (no player,
+  a file not written), 2 for a bad command (not a game folder, an unknown
+  option, an `-o` folder it will not replace). Errors go to stderr and
+  say what to do. `ember-editor export --help` shows it all.
+
+### A CI job
+
+An example for GitHub Actions, in the game's own repository, with
+`game.eproject` at its top. It builds the editor and the desktop player
+on Windows and on Linux, exports, and keeps a zip (Windows) and a
+`.tar.gz` (Linux) as the run's artifacts. It is an example to adapt:
+the engine does not ship it, and it has not been run as written.
+
+```yaml
+# .github/workflows/export.yml
+name: Export
+on: workflow_dispatch
+
+jobs:
+  desktop:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: game
+      - uses: actions/checkout@v4
+        with:
+          repository: ember-hq/ember-engine
+          path: ember-engine
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev
+      - name: Build the editor and the desktop player
+        working-directory: ember-engine
+        run: cargo build --release -p ember-editor -p ember-player
+      - name: Export
+        shell: bash
+        run: ember-engine/target/release/ember-editor export game --desktop -o out/my-game
+      - name: Pack
+        shell: bash
+        run: |
+          cd out
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z a ../my-game-windows.zip my-game
+          else
+            tar -czf ../my-game-linux.tar.gz my-game
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: my-game-${{ runner.os }}
+          path: my-game-*.*
+```
+
+- The Linux program is packed as a `.tar.gz` because an artifact's zip
+  loses the "can run" permission.
+- The build takes a few minutes on each runner. A cache action for Rust
+  (such as `Swatinem/rust-cache`, with `workspaces: ember-engine`) makes
+  later runs faster.
+- A macOS job is the same on `macos-latest`, without the Linux step; the
+  [macOS notes](#5-ship-it-macos) still apply to what it makes.
+- For the web build, see
+  [the web guide](export-web.md#from-the-command-line-ci).
 
 ## When something goes wrong
 

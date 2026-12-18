@@ -285,6 +285,16 @@ has changed. The decisions are ADR-088 to ADR-105.
 - **`make export-players`** builds the release editor with both players
   beside it, which File > Export copies; the export's error messages
   name it.
+- **Export from the command line** (ADR-077). `ember-editor export <game>
+  --desktop` (or `--web`) does what File > Export does, with no window, so
+  a CI machine can build a game's Windows and Linux exports. `-o folder`
+  names the folder made; an earlier export there is replaced, and a folder
+  with other files, or one the next export would ship, is refused. It
+  prints the folder, its files and their size, and exits with 0, 1 when
+  the export failed (a missing player says how to build it) or 2 for a bad
+  command. The desktop export is for the system the command runs on. Both
+  export guides have a "From the command line (CI)" section with a GitHub
+  Actions example.
 - **What export leaves out.** `export: (leave_out: ["vault", "scripts/dev"])`
   in `game.eproject` keeps files and folders beside the game (its notes, a
   dev menu) that Export, desktop and web, never copies. What the game needs

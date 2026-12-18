@@ -81,14 +81,19 @@ Exported for Web: ~/my-game/export/web (11 files)
 
 ### From the command line
 
-The same build, without the editor:
+The same export, with no window:
 
 ```sh
-make player-web PROJECT=$HOME/my-game
+target/release/ember-editor export ~/my-game --web
 ```
 
-It writes the same files to `target/player-web/my-game/`, building the
-web player first.
+It writes the same `export/web` folder and says what is in it. See
+[From the command line (CI)](#from-the-command-line-ci) for its options
+and a CI job.
+
+`make player-web PROJECT=$HOME/my-game` also makes one, without the
+editor: it writes the same files to `target/player-web/my-game/`,
+building the web player first.
 
 ## What comes out
 
@@ -216,6 +221,89 @@ The folder is a plain static site: any web server or static host can
 serve it, for example GitHub Pages or Netlify. Upload the folder's
 contents. The server must send `.wasm` files as `application/wasm`
 (most do; Python's server does).
+
+## From the command line (CI)
+
+`ember-editor export --web` does what **File > Export for Web** does,
+with no window and no screen:
+
+```sh
+target/release/ember-editor export ~/my-game --web -o ~/my-game-web
+```
+
+```text
+exported for Web: /Users/you/my-game-web
+  player: 6 files, 4.7 MB
+  game: 11 files and project.files, 10 KB
+  total: 18 files, 4.7 MB
+next: serve /Users/you/my-game-web over HTTP and open index.html
+```
+
+- **The web player is the same for every system**, so one machine
+  builds it for all. It comes from `web-player/` beside the editor, or
+  in the folder `EMBER_PLAYER_DIR` names.
+- **`-o folder`** names the folder to make, instead of `export/web` in
+  the game. An earlier web export there is replaced. The command refuses
+  a folder that holds other files, the game's own folder, and a folder
+  inside the game that the next export would ship (use its `export/` or
+  `dist/`).
+- **It copies the same files** as File > Export, `leave_out` applied,
+  and writes `project.files`.
+- **Exit code**: 0 when the export is made, 1 when it failed (no web
+  player, a file not written), 2 for a bad command (not a game folder,
+  an unknown option, an `-o` folder it will not replace).
+  `ember-editor export --help` shows it all.
+
+### A CI job
+
+An example for GitHub Actions on `ubuntu-latest`, in the game's own
+repository, with `game.eproject` at its top. The web player needs the
+WASI SDK, which builds on Linux and macOS only. It is an example to
+adapt: the engine does not ship it, and it has not been run as written.
+The [desktop guide](export-desktop.md#a-ci-job) has the Windows and
+Linux desktop jobs.
+
+```yaml
+# .github/workflows/export-web.yml
+name: Export for the web
+on: workflow_dispatch
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: game
+      - uses: actions/checkout@v4
+        with:
+          repository: ember-hq/ember-engine
+          path: ember-engine
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Linux libraries (for the editor)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev
+      - name: Build the editor and both players
+        working-directory: ember-engine
+        run: |
+          make setup-wasi
+          make export-players
+      - name: Export
+        run: ember-engine/target/release/ember-editor export game --web -o out/web
+      - name: Zip for itch.io
+        run: cd out/web && zip -r ../../my-game-web.zip .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: my-game-web
+          path: my-game-web.zip
+```
+
+The zip has `index.html` at its top, as itch.io wants (step 4). The job
+does not upload it to itch.io; itch.io's `butler` tool can, with an API
+key kept in the repository's secrets.
 
 ## What players get in the browser
 
