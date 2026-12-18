@@ -542,7 +542,13 @@ impl Toolbar {
                 .blocking()
                 .hidden(),
         );
-        let list = add(tree, self.play_menu, VBox::new().with_spacing(1.0));
+        let list = add(
+            tree,
+            self.play_menu,
+            VBox::new()
+                .with_spacing(1.0)
+                .with_anchors(Anchors::FULL_RECT),
+        );
         let shift_f5 = if cfg!(target_os = "macos") {
             "⇧F5"
         } else {

@@ -308,7 +308,9 @@ fn closing_with_changes_opens_the_dialog_and_cancel_keeps_editing() {
     assert!(step(&mut e, close));
     assert!(chord(&mut e, &[], Key::Escape), "Esc cancels");
     assert!(!e.tree.get(w.scrim).unwrap().visible());
-    assert!(chord(&mut e, &[], Key::Escape), "Esc asks again");
+    assert!(chord(&mut e, &[], Key::Escape), "Esc never asks");
+    assert!(!e.tree.get(w.scrim).unwrap().visible());
+    assert!(chord(&mut e, &[Key::LeftSuper], Key::Q), "Cmd+Q asks again");
     assert!(e.tree.get(w.scrim).unwrap().visible());
     assert!(chord(&mut e, &[], Key::Escape));
     assert!(app(&e).doc.is_dirty());
@@ -323,7 +325,7 @@ fn save_and_quit_writes_the_file_then_quits() {
         let b = ui(&e).delete;
         click_button(&mut e, b)
     };
-    chord(&mut e, &[], Key::Escape);
+    chord(&mut e, &[Key::LeftSuper], Key::Q);
     let w = alert(&e);
     assert!(!click_button(&mut e, w.primary), "quits");
     let back = Document::open(&path, nodes::classes()).unwrap();
@@ -339,7 +341,7 @@ fn return_in_the_alert_saves_and_quits() {
         let b = ui(&e).delete;
         click_button(&mut e, b)
     };
-    chord(&mut e, &[], Key::Escape);
+    chord(&mut e, &[Key::LeftSuper], Key::Q);
     assert!(e.tree.get(alert(&e).scrim).unwrap().visible());
     assert!(!chord(&mut e, &[], Key::Enter), "Return is Save");
     let back = Document::open(&path, nodes::classes()).unwrap();
@@ -356,7 +358,7 @@ fn command_backspace_in_the_alert_quits_without_saving() {
         let b = ui(&e).delete;
         click_button(&mut e, b)
     };
-    chord(&mut e, &[], Key::Escape);
+    chord(&mut e, &[Key::LeftSuper], Key::Q);
     assert!(!chord(&mut e, &[Key::LeftSuper], Key::Backspace));
     assert_eq!(std::fs::read(&path).unwrap(), before);
 }
@@ -371,7 +373,7 @@ fn quit_without_saving_leaves_the_file() {
         let b = ui(&e).delete;
         click_button(&mut e, b)
     };
-    chord(&mut e, &[], Key::Escape);
+    chord(&mut e, &[Key::LeftSuper], Key::Q);
     assert!(!{
         let b = alert(&e).danger;
         click_button(&mut e, b)

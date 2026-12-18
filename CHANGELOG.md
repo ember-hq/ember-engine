@@ -641,6 +641,9 @@ the design notes' v0.4 decisions page; each entry names its own.
   a default that changes later.
 
 ### Fixed
+- **Esc never quits the editor.** It cancels what is going on (a drag, placing, a brush, a menu, a field). Quit is now ⌘Q (Ctrl+Q elsewhere), as File › Quit shows; it asks first when something is not saved.
+- **Dropdown menus fill their width**: in File, Edit, View and the other menus, the Play ▾ menu and the zoom menu, rows, shortcuts and separators reach the right edge.
+- **The gizmo's tools float in the scene view's corner** as icon buttons (Move W, Rotate E, Scale R), the current one lit, as on the Editing board, instead of a "Move (W)" caption. A tile brush hides them.
 - **The editor runs about four times faster while a game plays** (18 to 80 frames a second in a debug build). One UI layout pass now measures each control once, instead of once per level of nesting above it (`Control::measure_uses_available` marks the few controls whose size follows the space given). A hidden page of a box that collapses hidden children no longer makes every frame lay out again.
 
 - **A dropdown no longer shows for a frame at the window's top-left**

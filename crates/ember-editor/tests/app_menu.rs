@@ -197,12 +197,46 @@ fn a_click_outside_closes_the_menu_without_reaching_the_panels() {
 }
 
 #[test]
-fn escape_closes_an_open_menu_before_it_means_quit() {
+fn escape_closes_an_open_menu_and_never_quits() {
     let mut e = editor_at(&scratch());
     open_menu(&mut e, "Node");
     assert!(chord(&mut e, &[], Key::Escape), "still running");
     assert_eq!(menu(&e).open, None);
-    assert!(!chord(&mut e, &[], Key::Escape), "a clean document quits");
+    assert!(chord(&mut e, &[], Key::Escape), "Escape never quits");
+}
+
+#[test]
+fn command_q_quits_a_clean_document() {
+    let mut e = editor_at(&scratch());
+    assert!(!chord(&mut e, &[Key::LeftSuper], Key::Q), "Cmd+Q quits");
+    let mut e = editor_at(&scratch());
+    assert!(!chord(&mut e, &[Key::LeftControl], Key::Q), "Ctrl+Q quits");
+}
+
+#[test]
+fn the_file_menu_rows_and_separators_fill_the_dropdown() {
+    let mut e = editor_at(&scratch());
+    open_menu(&mut e, "File");
+    let m = menu(&e);
+    let panel = m.menus[0].panel;
+    let pr = e
+        .tree
+        .get(panel)
+        .and_then(|n| n.as_any().downcast_ref::<Panel>())
+        .unwrap()
+        .rect();
+    for &(b, _) in &m.menus[0].items {
+        let r = e
+            .tree
+            .get(b)
+            .and_then(|n| n.as_any().downcast_ref::<Button>())
+            .unwrap()
+            .rect();
+        assert!(
+            (r.x + r.w - (pr.x + pr.w - 4.0)).abs() < 0.5,
+            "a row ends at the dropdown's padding: {r:?} in {pr:?}"
+        );
+    }
 }
 
 #[test]

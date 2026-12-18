@@ -69,7 +69,7 @@ fn menus() -> Vec<(&'static str, Vec<Entry>)> {
                 ),
                 Separator,
                 Item("Close Game", key(""), C::Leave(StartMode::Home)),
-                Item("Quit", key("Esc"), C::Quit),
+                Item("Quit", style::command_key("Q"), C::Quit),
             ],
         ),
         (
@@ -326,7 +326,15 @@ impl MenuBar {
                     .blocking()
                     .hidden(),
             );
-            let list = add(tree, menu.panel, VBox::new().with_spacing(1.0));
+            // The list fills the dropdown, so its rows, hints and
+            // separators reach the right edge.
+            let list = add(
+                tree,
+                menu.panel,
+                VBox::new()
+                    .with_spacing(1.0)
+                    .with_anchors(Anchors::FULL_RECT),
+            );
             for entry in entries {
                 match entry {
                     Entry::Item(text, hint, command) => {
