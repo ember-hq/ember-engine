@@ -4,6 +4,7 @@ use crate::{Anchors, Measure, Theme, UiDrawContext};
 use ember_core::math::Rect;
 use ember_input::{Key, MouseButton};
 use ember_scene::{DrawContext, Node, NodeContext, NodeId, Signal};
+use ember_servers::CursorShape;
 use glam::Vec2;
 use std::sync::Arc;
 
@@ -269,6 +270,20 @@ pub trait Control: Node {
     fn on_mouse_leave(&mut self) {}
     fn on_mouse_down(&mut self, _button: MouseButton, _pos: Vec2) {}
     fn on_mouse_up(&mut self, _button: MouseButton, _pos: Vec2) {}
+    /// The left button went down on this control and is still held:
+    /// called every frame of the drag with the pointer's position
+    /// (screen pixels), wherever it went, the frame of the press
+    /// included. A splitter follows it.
+    fn on_mouse_drag(&mut self, _pos: Vec2) {}
+    /// A second left press close to the first one (in time and place,
+    /// [`DOUBLE_CLICK_TIME`](crate::DOUBLE_CLICK_TIME)) while the
+    /// pointer is over this control; sent after its `on_mouse_down`.
+    fn on_double_click(&mut self, _pos: Vec2) {}
+    /// The pointer's look while it is over this control, or dragging
+    /// from it ([`CursorShape::Default`] for most).
+    fn cursor(&self) -> CursorShape {
+        CursorShape::Default
+    }
     fn on_mouse_wheel(&mut self, _delta: f32) {}
     fn on_key_press(&mut self, _key: Key) {}
     /// A typed character (from `Input::chars_typed`, control characters

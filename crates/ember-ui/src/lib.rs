@@ -52,6 +52,7 @@ pub use layout::{Anchors, HBox, Margins, Stretch, StretchMode, VBox};
 pub use measure::Measure;
 pub use registry::ControlRegistry;
 pub use root::UiRoot;
+pub use route::{DOUBLE_CLICK_SLOP, DOUBLE_CLICK_TIME};
 pub use signals::{
     ButtonClicked, FocusChanged, TextChanged, TextSubmitted, ValueChanged, register_script_signals,
 };
@@ -59,7 +60,8 @@ pub use theme::{Theme, contrast};
 pub use tooltip::{TOOLTIP_DELAY, Tooltip};
 pub use widgets::{
     Alignment, Button, ButtonIcon, ButtonState, ButtonStyle, FillDirection, Icon, IconImage, Image,
-    ImageMode, Label, Panel, ProgressBar, ScrollContainer, TextEdit, TextInput,
+    ImageMode, Label, Panel, ProgressBar, ScrollContainer, Splitter, SplitterEdge, SplitterMoved,
+    TextEdit, TextInput,
 };
 
 /// Draw layer of every UI node: above the game world.
@@ -117,8 +119,8 @@ pub mod prelude {
         Alignment, Anchors, Button, ButtonClicked, ButtonIcon, ButtonState, ButtonStyle,
         ChildLayout, Control, ControlBase, ControlExt, ControlRegistry, FillDirection,
         FocusChanged, FocusManager, HBox, Icon, IconImage, Image, ImageMode, Label, Margins,
-        Measure, Panel, ProgressBar, ScrollContainer, Stretch, StretchMode, TextChanged, TextEdit,
-        TextInput, TextSubmitted, Theme, UI_Z, UiDrawContext, UiRoot, VBox, ValueChanged,
-        control_node,
+        Measure, Panel, ProgressBar, ScrollContainer, Splitter, SplitterEdge, SplitterMoved,
+        Stretch, StretchMode, TextChanged, TextEdit, TextInput, TextSubmitted, Theme, UI_Z,
+        UiDrawContext, UiRoot, VBox, ValueChanged, control_node,
     };
 }

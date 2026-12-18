@@ -21,9 +21,9 @@ use std::collections::HashMap;
 use ember_core::math::Rect;
 use ember_core::{Color, Image};
 use ember_servers::{
-    BlendMode, Camera2d, Circle, ClipStack, FontId, Light, Material, Outlines, Picture,
-    RenderFeature, RenderingServer, RoundedMesh, ServerError, ShaderCode, ShaderId, ShaderTarget,
-    SpriteFx, TextMetrics, TextureFilter, TextureId, TransformStack, rounded, shader,
+    BlendMode, Camera2d, Circle, ClipStack, CursorShape, FontId, Light, Material, Outlines,
+    Picture, RenderFeature, RenderingServer, RoundedMesh, ServerError, ShaderCode, ShaderId,
+    ShaderTarget, SpriteFx, TextMetrics, TextureFilter, TextureId, TransformStack, rounded, shader,
 };
 use glam::{Affine2, Vec2};
 use macroquad::prelude::*;
@@ -1320,6 +1320,10 @@ impl RenderingServer for MacroquadRenderer {
         self.draws
     }
 
+    fn set_cursor(&mut self, cursor: CursorShape) {
+        macroquad::miniquad::window::set_mouse_cursor(cursor_icon(cursor));
+    }
+
     /// The window's DPI scale (1 unless the window is high-DPI); 1 in
     /// an off-screen picture (D5), which has a pixel per unit.
     fn pixel_density(&self) -> f32 {
@@ -1375,6 +1379,20 @@ fn crop(bytes: &[u8], w: usize, h: usize, area: Rect, scale: f32, flip: bool) ->
     Image::from_rgba8((x1 - x0) as u32, (y1 - y0) as u32, out)
 }
 
+/// miniquad's pointer for `cursor`.
+fn cursor_icon(cursor: CursorShape) -> macroquad::miniquad::CursorIcon {
+    use macroquad::miniquad::CursorIcon as I;
+    match cursor {
+        CursorShape::Pointer => I::Pointer,
+        CursorShape::Text => I::Text,
+        CursorShape::Move => I::Move,
+        CursorShape::ResizeHorizontal => I::EWResize,
+        CursorShape::ResizeVertical => I::NSResize,
+        CursorShape::NotAllowed => I::NotAllowed,
+        _ => I::Default,
+    }
+}
+
 #[cfg(test)]
 mod transform_tests {
     use super::*;
@@ -1416,5 +1434,20 @@ mod scissor_tests {
             scissor_box(Rect::new(10.0, 20.0, 100.0, 50.0), 2.0),
             (20, 40, 200, 100)
         );
+    }
+}
+
+#[cfg(test)]
+mod cursor_tests {
+    use super::*;
+    use macroquad::miniquad::CursorIcon as I;
+
+    #[test]
+    fn each_cursor_shape_has_its_own_pointer() {
+        assert_eq!(cursor_icon(CursorShape::Default), I::Default);
+        assert_eq!(cursor_icon(CursorShape::ResizeHorizontal), I::EWResize);
+        assert_eq!(cursor_icon(CursorShape::ResizeVertical), I::NSResize);
+        assert_eq!(cursor_icon(CursorShape::Text), I::Text);
+        assert_eq!(cursor_icon(CursorShape::Pointer), I::Pointer);
     }
 }

@@ -1,11 +1,12 @@
 //! `UiRoot`: the node every UI subtree hangs from.
 
 use crate::layout::layout_children;
-use crate::route::route;
+use crate::route::{Clicks, route};
 use crate::tooltip::{Tooltip, TooltipFrame, TooltipState};
 use crate::{Control, ControlRegistry, FocusManager, Theme, UI_Z};
 use ember_core::Object;
 use ember_scene::{DrawContext, Node, NodeContext, NodeId, NodeName};
+use ember_servers::CursorShape;
 use std::any::Any;
 use std::sync::Arc;
 
@@ -17,7 +18,10 @@ use std::sync::Arc;
 /// 3. emits the signals controls queued, such as
 ///    [`ButtonClicked`](crate::ButtonClicked) (ADR-036);
 /// 4. shows the tooltip of the control the pointer rests on
-///    ([`crate::tooltip`]), drawn after every control.
+///    ([`crate::tooltip`]), drawn after every control;
+/// 5. sets the pointer's look ([`Control::cursor`]) through
+///    `RenderingServer::set_cursor`, only when it changes: a UI whose
+///    controls never ask for another look never calls it.
 ///
 /// Draws nothing else itself; sits at [`UI_Z`] so the UI is above the world,
 /// and in screen space: a `Camera2D` moving the world does not move it
@@ -36,6 +40,10 @@ pub struct UiRoot {
     focus_request: Option<Option<NodeId>>,
     keyboard: bool,
     tooltip: TooltipState,
+    /// The clock and last press, for double clicks.
+    clicks: Clicks,
+    /// The pointer's look as last set (`Default` until a control asks).
+    cursor: CursorShape,
 }
 
 impl UiRoot {
@@ -48,6 +56,8 @@ impl UiRoot {
             focus_request: None,
             keyboard: true,
             tooltip: TooltipState::default(),
+            clicks: Clicks::default(),
+            cursor: CursorShape::Default,
         }
     }
 
@@ -210,7 +220,20 @@ impl Node for UiRoot {
         let (tree, render) = ctx.tree_and_render();
         layout_children(tree, &self.registry, render, me, viewport, &self.theme);
         let request = self.focus_request.take();
-        let routed = route(tree, &self.registry, &mut self.focus, me, &input, request);
+        self.clicks.now += f64::from(dt.max(0.0));
+        let routed = route(
+            tree,
+            &self.registry,
+            &mut self.focus,
+            me,
+            &input,
+            request,
+            &mut self.clicks,
+        );
+        if routed.cursor != self.cursor {
+            self.cursor = routed.cursor;
+            render.set_cursor(routed.cursor);
+        }
         let target = routed.tooltip.and_then(|id| {
             let c = tree.get(id).and_then(|n| self.registry.cast(n))?;
             Some((id, c.base().tooltip.as_str()))
