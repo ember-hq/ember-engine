@@ -30,7 +30,10 @@
 //! Write it after the `uniform` on its line, or on `///` lines just above
 //! it (both together are joined, the lines above first). A comment that
 //! starts with `[min, max]` gives the range the value is meant to stay
-//! in; the inspector shows it, and nothing clamps the value.
+//! in; the inspector shows it, keeps a drag inside it, and nothing else
+//! clamps the value. A range is for a float, an int or a vec2; one written
+//! wrong (`[0 1]`, `[1, 0]`) stays plain text and `ember-editor check`
+//! says so.
 //!
 //! ```glsl
 //! /// How far it has burnt away.
@@ -347,6 +350,10 @@ pub struct ShaderCode {
     /// The file or the built-in's name, for errors.
     pub label: String,
     pub params: Vec<ShaderParam>,
+    /// Descriptions that could not be read as meant: a range written
+    /// wrong, or one on a parameter it does nothing for. The shader works
+    /// (the comment stays plain text); `ember-editor check` tells them.
+    pub warnings: Vec<ShaderError>,
     /// The code as written, defaults taken out, line for line.
     body: String,
 }
@@ -382,6 +389,7 @@ impl ShaderCode {
             message,
         };
         let mut params: Vec<ShaderParam> = Vec::new();
+        let mut warnings = Vec::new();
         let mut body = String::with_capacity(text.len());
         let mut depth = 0i32;
         // `///` lines since the last line of code: the next uniform's.
@@ -402,8 +410,9 @@ impl ShaderCode {
                 continue;
             }
             if depth == 0 && starts_with_word(trimmed, "uniform") {
-                let (param, line) =
+                let (param, line, notes) =
                     parse_uniform(trimmed, &above_doc, comment).map_err(|m| error(i, m))?;
+                warnings.extend(notes.into_iter().map(|m| error(i, m)));
                 if params.iter().any(|p| p.name == param.name) {
                     return Err(error(i, format!("`{}` is declared twice", param.name)));
                 }
@@ -434,6 +443,7 @@ impl ShaderCode {
         Ok(Self {
             label: label.to_string(),
             params,
+            warnings,
             body,
         })
     }
@@ -620,9 +630,36 @@ fn split_range(comment: &str) -> (&str, Option<[f32; 2]>) {
     }
 }
 
+/// Why a comment that starts like a range is not one: `[0 1]`,
+/// `[0, 1, 2]`, `[0, 1` (only digits, signs, points and commas inside the
+/// brackets; `[not a range]` is plain text).
+fn malformed_range(comment: &str) -> Option<String> {
+    let rest = comment.strip_prefix('[')?;
+    let numberish = |c: char| c.is_ascii_digit() || " \t.,-+eE".contains(c);
+    // Without a `]`, the numbers it starts with.
+    let (inside, closed) = match rest.split_once(']') {
+        Some((inside, _)) => (inside, true),
+        None => (rest.split(|c| !numberish(c)).next().unwrap_or(""), false),
+    };
+    let numeric = inside.chars().any(|c| c.is_ascii_digit()) && inside.chars().all(numberish);
+    if !numeric || split_range(comment).1.is_some() {
+        return None;
+    }
+    let shown = format!("[{}{}", inside.trim_end(), if closed { "]" } else { "" });
+    Some(format!(
+        "`{shown}` is not a range: write `[min, max]` at the start of the comment, \
+         for example `[0, 1]`"
+    ))
+}
+
 /// One `uniform` line, with the `///` lines above it and its own
-/// comment: the parameter, and the line as GLSL takes it.
-fn parse_uniform(code: &str, above: &str, comment: &str) -> Result<(ShaderParam, String), String> {
+/// comment: the parameter, the line as GLSL takes it, and what is wrong
+/// with its description (see [`ShaderCode::warnings`]).
+fn parse_uniform(
+    code: &str,
+    above: &str,
+    comment: &str,
+) -> Result<(ShaderParam, String, Vec<String>), String> {
     let Some(decl) = code.strip_suffix(';').map(str::trim) else {
         return Err("a `uniform` ends with `;` on its own line".into());
     };
@@ -658,8 +695,28 @@ fn parse_uniform(code: &str, above: &str, comment: &str) -> Result<(ShaderParam,
             .ok_or_else(|| format!("`{text}` is not {} for `{name}`", kind.expected()))?,
         None => kind.zero(),
     };
+    let mut notes: Vec<String> = [above, comment]
+        .into_iter()
+        .filter_map(malformed_range)
+        .collect();
     let (above, range_above) = split_range(above);
     let (after, range_after) = split_range(comment);
+    let range = range_after.or(range_above);
+    if let Some([lo, hi]) = range {
+        if matches!(kind, ParamKind::Bool | ParamKind::Vec3 | ParamKind::Vec4) {
+            notes.push(format!(
+                "`{name}` is a {}: a range does nothing for it",
+                match kind {
+                    ParamKind::Bool => "bool",
+                    _ => "colour",
+                }
+            ));
+        } else if lo.partial_cmp(&hi) != Some(std::cmp::Ordering::Less) {
+            notes.push(format!(
+                "the range `[{lo}, {hi}]` of `{name}` must go up: write the smaller end first"
+            ));
+        }
+    }
     let doc = match (above.is_empty(), after.is_empty()) {
         (false, false) => format!("{above} {after}"),
         (false, true) => above.to_string(),
@@ -670,9 +727,9 @@ fn parse_uniform(code: &str, above: &str, comment: &str) -> Result<(ShaderParam,
         kind,
         default,
         doc,
-        range: range_after.or(range_above),
+        range,
     };
-    Ok((param, format!("uniform {} {name};", kind.glsl())))
+    Ok((param, format!("uniform {} {name};", kind.glsl()), notes))
 }
 
 /// A default as written in GLSL: `0.5`, `3`, `true`, `vec2(1.0, 2.0)`,
@@ -850,6 +907,54 @@ vec4 fragment() { return pick(UV); }
             glsl.lines().nth(prelude + 2),
             Some("uniform float progress;")
         );
+    }
+
+    #[test]
+    fn a_range_written_wrong_is_a_warning_and_stays_text() {
+        let text = "uniform float a = 0.5; // [0 1] how much
+/// [0, 1, 2] how far
+uniform float b;
+uniform float c; // [1, 0] backwards
+uniform float d; // [2, 2] no room
+uniform bool on; // [0, 1] a switch
+uniform vec4 tint = vec4(1.0); // [0, 1] a colour
+uniform float e; // [0, 1 how far
+uniform float f; // [not a range] fine
+uniform int g; // [-2, 3] fine
+uniform vec2 h; // [0, 10] fine
+vec4 fragment() { return pick(UV); }
+";
+        let code = ShaderCode::parse("shaders/odd.eshader", text).unwrap();
+        let said: Vec<String> = code.warnings.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            said,
+            [
+                "shaders/odd.eshader:1: `[0 1]` is not a range: write `[min, max]` at the \
+                 start of the comment, for example `[0, 1]`",
+                "shaders/odd.eshader:3: `[0, 1, 2]` is not a range: write `[min, max]` at \
+                 the start of the comment, for example `[0, 1]`",
+                "shaders/odd.eshader:4: the range `[1, 0]` of `c` must go up: write the \
+                 smaller end first",
+                "shaders/odd.eshader:5: the range `[2, 2]` of `d` must go up: write the \
+                 smaller end first",
+                "shaders/odd.eshader:6: `on` is a bool: a range does nothing for it",
+                "shaders/odd.eshader:7: `tint` is a colour: a range does nothing for it",
+                "shaders/odd.eshader:8: `[0, 1` is not a range: write `[min, max]` at the \
+                 start of the comment, for example `[0, 1]`",
+            ]
+        );
+        // The shader still works; the comments stay as written.
+        assert_eq!(code.params[0].doc, "[0 1] how much");
+        assert_eq!(code.params[0].range, None);
+        assert_eq!(code.params[1].doc, "[0, 1, 2] how far");
+        assert_eq!(code.params[8].range, Some([-2.0, 3.0]));
+    }
+
+    #[test]
+    fn the_built_ins_have_no_warnings() {
+        for b in Builtin::ALL {
+            assert_eq!(b.code().warnings, [], "{}", b.name());
+        }
     }
 
     #[test]

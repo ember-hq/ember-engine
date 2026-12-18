@@ -476,3 +476,27 @@ fn right_tweens_leave_nothing_to_tell() {
     assert_eq!(lines(&dir), Vec::<String>::new());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn check_tells_a_shader_range_written_wrong() {
+    let dir = temp("shader-range");
+    write(&dir, "game.eproject", PROJECT);
+    write(&dir, "scenes/main.escene", MAIN);
+    write(
+        &dir,
+        "shaders/glow.eshader",
+        "uniform float strength = 0.5; // [0 2] how bright\n\
+         uniform float speed = 1.0; // [0, 4] how fast\n\
+         uniform bool on; // [0, 1] lit\n\
+         vec4 fragment() { return pick(UV) * strength; }\n",
+    );
+    assert_eq!(
+        lines(&dir),
+        [
+            "shaders/glow.eshader:1: `[0 2]` is not a range: write `[min, max]` at the start \
+             of the comment, for example `[0, 1]`",
+            "shaders/glow.eshader:3: `on` is a bool: a range does nothing for it",
+        ]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

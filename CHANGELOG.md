@@ -232,6 +232,9 @@ the design notes' v0.4 decisions page; each entry names its own.
   too. A comment that starts with `[min, max]` gives its range:
   `uniform float progress = 0.5; // [0, 1] How much has gone`. The range
   is a hint; nothing clamps the value. The five built-ins are described.
+  A range is for a float, an int or a vec2. One written wrong (`[0 1]`,
+  `[1, 0]`, or a range on a bool or a colour) stays plain text, and
+  `ember-editor check` tells it at its line.
 - **`classes` describes each property** (ADR-108). `ember-editor classes`
   prints a description under each property, and `classes --json` gives
   every property a `description` (empty when none is known) and lists the

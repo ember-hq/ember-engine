@@ -22,7 +22,8 @@
 //!   parameter of its material, `material_params/<name>`, of such a
 //!   kind; a tween with its own script is left alone, as it may set
 //!   them before it starts;
-//! - every shader (`.eshader`, v0.4 L2) parses, and a node's
+//! - every shader (`.eshader`, v0.4 L2) parses, with its parameters'
+//!   ranges written as `[min, max]`, and a node's
 //!   `material` names one built in or a file, its `material_params`
 //!   ones the shader has, of their kind (a GPU's own compiler runs only
 //!   when the game draws);
@@ -409,7 +410,13 @@ impl Checker {
         }
         let code = match std::fs::read_to_string(self.dir.join(path)) {
             Ok(text) => match ember_servers::ShaderCode::parse(path, &text) {
-                Ok(code) => Some(code),
+                Ok(code) => {
+                    for w in &code.warnings {
+                        let line = w.line.map_or(0, |l| l as usize);
+                        self.problem(path, line, w.message.clone());
+                    }
+                    Some(code)
+                }
                 Err(e) => {
                     let line = e.line.map_or(0, |l| l as usize);
                     self.problem(path, line, e.message);
