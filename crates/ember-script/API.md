@@ -263,7 +263,7 @@ Only in an **editor script**, run by `ember-editor run <project> <script.luau>`,
 | `editor.nodes(under?) -> { node }` | The nodes from `under` (default the root) down, in outline order: `{ path, name, class, script?, instance?, locked }`. |
 | `editor.add(class, fields?) -> path` | Adds a node. `fields` may hold `parent` (default `"."`), `name`, `script`, `groups`, then properties and script exports: `editor.add("Sprite", { parent = "Room", texture = "art/bone.png", position = vec2(40, 200) })`. |
 | `editor.instance(scene, fields?) -> path` | Places an instance of another scene, with the same `fields` as `add` (no `script`). |
-| `editor.set(node, key, value) / editor.set(node, { key = value, … })` | Sets properties or script exports. A number takes the kind the property holds. |
+| `editor.set(node, key, value) / editor.set(node, { key = value, … })` | Sets properties or script exports. A number takes the kind the property holds. A file it names (a texture, a tile set, a shader, a scene…) must be in the project: an error names the nearest one; `""` clears it. |
 | `editor.get(node, key) -> value` | A property or a script export's value. |
 | `editor.remove(node)` | Removes a node and its children. |
 | `editor.rename(node, name) -> path` | Renames a node; returns its new path. |

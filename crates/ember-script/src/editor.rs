@@ -136,7 +136,7 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
     (
         "set",
         "editor.set(node, key, value) / editor.set(node, { key = value, … })",
-        "Sets properties or script exports. A number takes the kind the property holds.",
+        "Sets properties or script exports. A number takes the kind the property holds. A file it names (a texture, a tile set, a shader, a scene…) must be in the project: an error names the nearest one; `\"\"` clears it.",
     ),
     (
         "get",

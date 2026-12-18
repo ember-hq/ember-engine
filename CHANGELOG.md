@@ -130,6 +130,12 @@ has changed. The decisions are ADR-088 to ADR-103.
   a game's `tools/` folder, which exports leave out; `check` compiles them
   without running them. Make targets: `edit-script`, `game-check`,
   `classes`.
+- **The editor table checks the files it is given.** `editor.set` and
+  `editor.add` refuse a texture, tile set, shader, scene or other file
+  that is not in the project, and name the nearest one: for
+  `art/lmap.png`, "did you mean `art/lamp.png`?". An empty value still
+  clears it. `ember-editor check` names the nearest file
+  too, and now also finds a missing tile set.
 - **`--print` shows more:** each node's script, the values its scene gives
   the script's exports, its groups, and the scene's connections. A scene in
   a game folder now prints with the game's instances.

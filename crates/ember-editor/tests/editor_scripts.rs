@@ -288,6 +288,143 @@ fn reserved_field_names_are_no_built_in_property() {
 }
 
 #[test]
+fn a_file_set_by_the_editor_table_must_be_there() {
+    let dir = game();
+    write(&dir, "tiles/court.etileset", "(tiles: [])\n");
+    write(
+        &dir,
+        "shaders/glow.eshader",
+        "vec4 fragment() { return pick(UV); }\n",
+    );
+    write(&dir, "art/props/bone.png", "");
+    let mut ws = workspace(&dir);
+    script(
+        &mut ws,
+        r#"
+        editor.open("scenes/main.escene")
+        editor.add("Sprite", { name = "Pic" })
+        editor.add("TileMap", { name = "Map" })
+        editor.add("Area2D", { name = "Door", script = "scripts/door.luau" })
+        "#,
+    )
+    .unwrap();
+    // A refused value changes nothing.
+    let fails = |ws: &mut Workspace, line: &str| -> String {
+        let e = script(ws, line).unwrap_err();
+        let doc = ws.document().unwrap();
+        let pic = doc.find("Pic").unwrap();
+        assert_eq!(
+            doc.tree().get(pic).unwrap().get_property("texture"),
+            Some(Variant::String(String::new()))
+        );
+        e
+    };
+    // A slip: the nearest file is named.
+    let e = fails(&mut ws, r#"editor.set("Pic", "texture", "art/lmap.png")"#);
+    assert!(
+        e.contains(
+            "`texture`: no file `art/lmap.png` in the project (did you mean `art/lamp.png`?)"
+        ),
+        "{e}"
+    );
+    // In another folder: the file of the same name.
+    let e = fails(
+        &mut ws,
+        r#"editor.set("Pic", { texture = "art/bone.png" })"#,
+    );
+    assert!(e.contains("(did you mean `art/props/bone.png`?)"), "{e}");
+    // A tile set, a shader, a scene named in a script's export.
+    let e = fails(
+        &mut ws,
+        r#"editor.set("Map", "tile_set", "tiles/cuort.etileset")"#,
+    );
+    assert!(e.contains("did you mean `tiles/court.etileset`?"), "{e}");
+    let e = fails(
+        &mut ws,
+        r#"editor.set("Pic", "material", "shaders/glwo.eshader")"#,
+    );
+    assert!(e.contains("did you mean `shaders/glow.eshader`?"), "{e}");
+    let e = fails(
+        &mut ws,
+        r#"editor.set("Door", "label", "scenes/lmap.escene")"#,
+    );
+    assert!(e.contains("did you mean `scenes/lamp.escene`?"), "{e}");
+    // Nothing near: said plainly. Outside the project: refused.
+    let e = fails(
+        &mut ws,
+        r#"editor.set("Pic", "texture", "art/zzzzzzzz.png")"#,
+    );
+    assert!(
+        e.contains("no file `art/zzzzzzzz.png` in the project; \"\" clears it"),
+        "{e}"
+    );
+    let e = fails(
+        &mut ws,
+        r#"editor.add("Sprite", { texture = "../secret.png" })"#,
+    );
+    assert!(e.contains("no empty, `.` or `..` parts"), "{e}");
+    // Files that are there, a built-in material, plain text and clearing all pass.
+    script(
+        &mut ws,
+        r#"
+        editor.set("Pic", { texture = "art/props/bone.png", material = "dissolve" })
+        editor.set("Pic", "material", "shaders/glow.eshader")
+        editor.set("Map", "tile_set", "tiles/court.etileset")
+        editor.set("Door", "label", "front door")
+        editor.set("Pic", "texture", "")
+        editor.set("Pic", "material", "")
+        "#,
+    )
+    .unwrap();
+    let doc = ws.document().unwrap();
+    let pic = doc.find("Pic").unwrap();
+    assert_eq!(
+        doc.tree().get(pic).unwrap().get_property("texture"),
+        Some(Variant::String(String::new()))
+    );
+}
+
+#[test]
+fn check_names_the_nearest_file_and_reads_tile_sets() {
+    let dir = game();
+    write(
+        &dir,
+        "scenes/bad.escene",
+        r#"(
+    format: 1,
+    uid: "uid://bad",
+    nodes: [
+        (
+            name: "Pic",
+            class: "Sprite",
+            properties: {
+                "texture": String("art/lmap.png"),
+            },
+        ),
+        (
+            name: "Map",
+            class: "TileMap",
+            parent: ".",
+            properties: {
+                "tile_set": String("tiles/none.etileset"),
+            },
+        ),
+    ],
+)"#,
+    );
+    let report = check(&dir, ClassDB::new()).unwrap();
+    let lines: Vec<String> = report.problems.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        lines,
+        [
+            "scenes/bad.escene:9: `Pic`: `texture` names `art/lmap.png`, which is not there \
+             (did you mean `art/lamp.png`?)",
+            "scenes/bad.escene:17: `Map`: `tile_set` names `tiles/none.etileset`, which is not there",
+        ]
+    );
+}
+
+#[test]
 fn values_take_the_kind_the_property_holds() {
     assert_eq!(
         coerce(&Variant::Int(3), &Variant::Float(0.0)),

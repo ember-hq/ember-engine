@@ -34,7 +34,7 @@ use std::sync::Arc;
 
 /// The extensions of files a property may name.
 const FILE_EXTENSIONS: &[&str] = &[
-    "png", "jpg", "jpeg", "ttf", "otf", "wav", "ogg", "mp3", "esprites", "etiles", "escene",
+    "png", "jpg", "jpeg", "ttf", "otf", "wav", "ogg", "mp3", "esprites", "etileset", "escene",
     "luau", "ron", "eshader",
 ];
 
@@ -535,10 +535,16 @@ impl Checker {
                     && names_a_file(s)
                     && !self.exists(s)
                 {
+                    let near = nearest_file(&self.dir, s)
+                        .map(|f| format!(" (did you mean `{f}`?)"))
+                        .unwrap_or_default();
                     self.problem(
                         rel,
                         at,
-                        format!("`{}`: `{key}` names `{s}`, which is not there", n.name),
+                        format!(
+                            "`{}`: `{key}` names `{s}`, which is not there{near}",
+                            n.name
+                        ),
                     );
                 }
             }
@@ -598,12 +604,70 @@ impl Checker {
     }
 }
 
-/// Whether a property's text names a file of the project.
-fn names_a_file(s: &str) -> bool {
+/// Whether a property's text names a file of the project: a path
+/// ending in the extension of a file a node loads.
+pub fn names_a_file(s: &str) -> bool {
     !s.contains(char::is_whitespace)
         && s.rsplit_once('.').is_some_and(|(stem, ext)| {
             !stem.is_empty() && FILE_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str())
         })
+}
+
+/// The project file nearest to `rel`, a path that is not there, among
+/// those of its extension (any a property may name, if it has none):
+/// one a slip away (`art/bnoe.png` → `art/bone.png`), else one of the
+/// same name in another folder, else one whose name is a slip away.
+/// Hidden folders and `target` are skipped.
+pub fn nearest_file(dir: &Path, rel: &str) -> Option<String> {
+    fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') || name == "target" {
+                continue;
+            }
+            let rel = if prefix.is_empty() {
+                name
+            } else {
+                format!("{prefix}/{name}")
+            };
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, &rel, out);
+            } else {
+                out.push(rel);
+            }
+        }
+    }
+    let ext = |p: &str| {
+        let name = p.rsplit('/').next().unwrap_or(p);
+        name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase())
+    };
+    let wanted = ext(rel).filter(|e| FILE_EXTENSIONS.contains(&e.as_str()));
+    let mut files = Vec::new();
+    walk(dir, "", &mut files);
+    files.retain(|f| match (&wanted, ext(f)) {
+        (Some(w), Some(e)) => *w == e,
+        (None, Some(e)) => FILE_EXTENSIONS.contains(&e.as_str()),
+        (_, None) => false,
+    });
+    files.sort();
+    if let Some(near) = nearest(rel, files.iter().map(String::as_str)) {
+        return Some(near.to_string());
+    }
+    let name_of = |p: &str| p.rsplit('/').next().unwrap_or(p).to_string();
+    let name = name_of(rel);
+    if let Some(same) = files
+        .iter()
+        .find(|f| name_of(f).eq_ignore_ascii_case(&name))
+    {
+        return Some(same.clone());
+    }
+    let names: Vec<String> = files.iter().map(|f| name_of(f)).collect();
+    let near = nearest(&name, names.iter().map(String::as_str))?;
+    files.iter().find(|f| name_of(f) == near).cloned()
 }
 
 /// The first line holding `word`, 1-based (0 if none).
