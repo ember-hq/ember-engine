@@ -6,7 +6,7 @@
 //! ([`Toolbar::set_icons`], v0.4 D7.2), their words kept as their names
 //! and tooltips; without the sheet they show the words.
 
-use super::style::{self, CHROME_BG, OVERLAY, PLAY_GREEN, POPUP_BG, ROW_H, SEPARATOR, STOP_RED};
+use super::style::{self, ROW_H};
 use super::{
     CommandRequested, EditorCommand, EditorLayout, add, is_shown, node_mut, pin_panel, place,
     set_button, set_label, set_visible,
@@ -96,8 +96,8 @@ impl Toolbar {
             tree,
             ui_root,
             Panel::new()
-                .with_background(CHROME_BG)
-                .with_border(1.0, Some(SEPARATOR)),
+                .with_background(style::palette().top_bar)
+                .with_border(1.0, Some(style::palette().line)),
         );
         let bar = add(
             tree,
@@ -159,7 +159,7 @@ impl Toolbar {
             bar,
             Button::new(PLAY_TEXT)
                 .with_style(ButtonStyle::Accent)
-                .with_tint(PLAY_GREEN)
+                .with_tint(style::palette().play)
                 .with_min_size(Vec2::new(96.0, ROW_H + 2.0))
                 .with_tooltip(PLAY_TIP),
         );
@@ -168,7 +168,7 @@ impl Toolbar {
             tree,
             ui_root,
             Panel::new()
-                .with_background(CHROME_BG)
+                .with_background(style::palette().chrome)
                 .with_border(0.0, None),
         );
         let row = add(
@@ -218,8 +218,8 @@ impl Toolbar {
             tree,
             ui_root,
             Panel::new()
-                .with_background(style::STATUS_BG)
-                .with_border(1.0, Some(SEPARATOR)),
+                .with_background(style::palette().status_bar)
+                .with_border(1.0, Some(style::palette().line)),
         );
         let line = add(
             tree,
@@ -313,7 +313,7 @@ impl Toolbar {
             tree,
             ui_root,
             Panel::new()
-                .with_background(OVERLAY)
+                .with_background(style::palette().overlay)
                 .with_border(0.0, None)
                 .with_anchors(Anchors::FULL_RECT)
                 .blocking()
@@ -322,9 +322,7 @@ impl Toolbar {
         let card = add(
             tree,
             self.dialog,
-            Panel::new()
-                .with_background(POPUP_BG)
-                .with_border(1.0, Some(SEPARATOR))
+            style::popup()
                 .with_padding(Margins::all(18.0))
                 .with_min_size(Vec2::new(DIALOG_W, 0.0)),
         );
@@ -447,7 +445,11 @@ impl Toolbar {
         set_button(tree, self.play, if playing { STOP_TEXT } else { PLAY_TEXT });
         self.set_play_icon(tree, playing);
         if let Some(b) = node_mut::<Button>(tree, self.play) {
-            b.tint = Some(if playing { STOP_RED } else { PLAY_GREEN });
+            b.tint = Some(if playing {
+                style::palette().stop
+            } else {
+                style::palette().play
+            });
             b.base_mut().tooltip = if playing { STOP_TIP } else { PLAY_TIP }.to_string();
         }
         let (script, sprites, tiles) = (text.script_view, text.sprite_view, text.tile_view);
@@ -478,10 +480,14 @@ impl Toolbar {
         }
         if let Some(p) = node_mut::<Panel>(tree, self.status_bar) {
             p.background = Some(if playing {
-                style::STATUS_PLAY_BG
+                style::palette().playing_bar
             } else {
-                style::STATUS_BG
+                style::palette().status_bar
             });
+        }
+        // Muted text is too faint on the green bar: body text there.
+        if let Some(l) = node_mut::<Label>(tree, self.summary) {
+            l.color = (!playing).then_some(style::palette().text_muted);
         }
         let edit = !playing;
         for (id, on) in [
@@ -507,7 +513,7 @@ impl Toolbar {
         if let Some(b) = node_mut::<Button>(tree, self.save)
             && let Some(icon) = &mut b.icon
         {
-            icon.tint = (doc.is_dirty() && edit).then_some(style::BRAND);
+            icon.tint = (doc.is_dirty() && edit).then_some(style::palette().accent);
         }
     }
 

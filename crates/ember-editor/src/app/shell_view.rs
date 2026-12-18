@@ -16,7 +16,7 @@
 use std::sync::Mutex;
 
 use super::atlas::editor_control;
-use super::style::{self, BRAND, CHROME_BG, ROW_H, SEPARATOR};
+use super::style::{self, ROW_H};
 use super::{
     CommandRequested, EditorCommand, EditorLayout, add, is_shown, pin_panel, set_label, set_visible,
 };
@@ -76,8 +76,8 @@ impl ShellPanel {
             tree,
             ui_root,
             Panel::new()
-                .with_background(CHROME_BG)
-                .with_border(1.0, Some(SEPARATOR))
+                .with_background(style::palette().chrome)
+                .with_border(1.0, Some(style::palette().line))
                 .with_padding(Margins::new(6.0, 4.0, 6.0, 6.0)),
         );
         let column = add(
@@ -368,9 +368,9 @@ impl Control for TerminalView {
             rect,
             1.0,
             if focused {
-                Color::new(BRAND.r, BRAND.g, BRAND.b, 0.5)
+                style::accent_alpha(0.5)
             } else {
-                SEPARATOR
+                style::palette().line
             },
         );
         let Some(font) = self.font else { return };
@@ -391,8 +391,8 @@ impl Control for TerminalView {
         let Some(screen) = &self.screen else { return };
         ui.push_clip(rect);
         let cols = screen.size.cols;
-        // Blue-grey, light enough under any text colour.
-        let selection = Color::new(0.33, 0.45, 0.66, 0.45);
+        // The accent, faint enough for any text colour over it.
+        let selection = style::accent_alpha(0.35);
         for row in 0..screen.size.rows {
             let y = origin.y + row as f32 * cell.y;
             let cells = &screen.cells[row * cols..(row + 1) * cols];
@@ -479,7 +479,7 @@ impl Control for TerminalView {
             let w = ui.render().measure_text(&text, theme.font_size_small).width;
             ui.draw_background(
                 Rect::new(rect.x + rect.w - w - 18.0, rect.y + 4.0, w + 12.0, 18.0),
-                CHROME_BG,
+                style::palette().chrome,
             );
             ui.draw_text(
                 &text,

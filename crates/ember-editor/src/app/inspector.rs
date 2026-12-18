@@ -17,7 +17,7 @@
 //! property does (its `NodeName::property_doc`), a material parameter's
 //! description, range and default, or a script export's comment.
 
-use super::style::{self, CHROME_BG, ROW_H, SEPARATOR};
+use super::style::{self, ROW_H};
 use super::{
     CommandRequested, Edit, EditorCommand, EditorLayout, PropertyEdited, TAB_H, add, node_mut,
     pin_panel, place, set_button, set_field, set_label, set_visible,
@@ -280,13 +280,13 @@ impl Inspector {
         let panel = add(
             tree,
             ui_root,
-            Panel::new().with_border(1.0, Some(SEPARATOR)),
+            Panel::new().with_border(1.0, Some(style::palette().line)),
         );
         let strip = add(
             tree,
             panel,
             Panel::new()
-                .with_background(CHROME_BG)
+                .with_background(style::palette().chrome)
                 .with_border(0.0, None)
                 .with_anchors(Anchors::TOP_WIDE)
                 .with_min_size(Vec2::new(0.0, TAB_H)),
@@ -391,16 +391,7 @@ impl Inspector {
                 .with_spacing(4.0)
                 .with_padding(Margins::new(PAD, PAD, PAD, PAD)),
         );
-        let sheet = |tree: &mut NodeTree| {
-            add(
-                tree,
-                panel,
-                Panel::new()
-                    .with_background(style::POPUP_BG)
-                    .with_border(1.0, Some(SEPARATOR))
-                    .hidden(),
-            )
-        };
+        let sheet = |tree: &mut NodeTree| add(tree, panel, style::popup().hidden());
         let picker_box = sheet(tree);
         let picker_column = add(
             tree,
@@ -837,7 +828,10 @@ impl Inspector {
         }
         if let Some(script) = &extras.script {
             if let Some(e) = &script.error {
-                let l = ctx.spawn_child(list, Label::new(e.clone()).with_color(style::STOP_RED));
+                let l = ctx.spawn_child(
+                    list,
+                    Label::new(e.clone()).with_color(style::palette().error),
+                );
                 self.extras.push(l);
             }
             for (key, value, set) in &script.exports {
@@ -931,7 +925,8 @@ impl Inspector {
         if let Some(e) = &material.error {
             let l = ctx.spawn_child(
                 list,
-                Label::new(e.chars().take(60).collect::<String>()).with_color(style::STOP_RED),
+                Label::new(e.chars().take(60).collect::<String>())
+                    .with_color(style::palette().error),
             );
             self.extras.push(l);
         }
@@ -1158,7 +1153,7 @@ fn spawn_row(
             key.to_string()
         })
         .with_color(if overridden {
-            style::BRAND
+            style::palette().accent_fg
         } else {
             theme.text_dim
         })

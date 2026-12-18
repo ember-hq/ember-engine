@@ -179,7 +179,7 @@ fn clicks(e: &Editor) -> i64 {
     }
 }
 
-/// The selection outlines a frame draws.
+/// The outlines of the picked running node a frame draws.
 fn outlines(e: &mut Editor) -> Vec<Rect> {
     e.rendering_mut().clear_calls();
     e.draw();
@@ -187,7 +187,7 @@ fn outlines(e: &mut Editor) -> Vec<Rect> {
         .calls()
         .iter()
         .filter_map(|c| match c {
-            RecordedCall::DrawRectOutline { rect, color, .. } if *color == preview::SELECTION => {
+            RecordedCall::DrawRectOutline { rect, color, .. } if *color == preview::picked() => {
                 Some(*rect)
             }
             _ => None,

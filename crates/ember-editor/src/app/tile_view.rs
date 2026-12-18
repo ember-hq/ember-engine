@@ -19,7 +19,7 @@
 //! file (`TileDraft`).
 
 use super::atlas::{AtlasView, CellPicked, editor_control};
-use super::style::{self, BRAND, CHROME_BG, ROW_H, SEPARATOR};
+use super::style::{self, ROW_H};
 use super::{
     CommandRequested, EditorCommand, EditorLayout, add, is_shown, node_mut, pin_panel, set_label,
     set_visible,
@@ -135,7 +135,7 @@ impl Control for AutotileGrid {
         let small = theme.font_size_small;
         for i in 0..16 {
             let r = self.slot_rect(i);
-            ui.draw_background(r, style::VIEWPORT_BG);
+            ui.draw_background(r, style::palette().scene_view);
             let inner = Rect::new(r.x + 8.0, r.y + 8.0, r.w - 16.0, r.h - 16.0);
             match (self.texture, self.regions[i]) {
                 (Some(t), Some(src)) => ui.render().draw_sprite(t, inner, Some(src), Color::WHITE),
@@ -147,7 +147,12 @@ impl Control for AutotileGrid {
                 ),
             }
             // A bar on each side whose neighbour is terrain.
-            let bar = Color::new(BRAND.r, BRAND.g, BRAND.b, 0.85);
+            let bar = Color::new(
+                style::palette().accent.r,
+                style::palette().accent.g,
+                style::palette().accent.b,
+                0.85,
+            );
             if i & 1 != 0 {
                 ui.draw_background(Rect::new(r.x + 8.0, r.y + 1.0, r.w - 16.0, 4.0), bar);
             }
@@ -164,7 +169,11 @@ impl Control for AutotileGrid {
             ui.draw_border(
                 r,
                 if on { 2.0 } else { 1.0 },
-                if on { BRAND } else { SEPARATOR },
+                if on {
+                    style::palette().accent
+                } else {
+                    style::palette().line
+                },
             );
             ui.draw_text(
                 &format!("{i}"),
@@ -228,8 +237,8 @@ impl TilePanel {
             tree,
             ui_root,
             Panel::new()
-                .with_background(CHROME_BG)
-                .with_border(1.0, Some(SEPARATOR))
+                .with_background(style::palette().chrome)
+                .with_border(1.0, Some(style::palette().line))
                 .with_padding(Margins::new(8.0, 6.0, 8.0, 6.0)),
         );
         let column = add(

@@ -11,7 +11,7 @@
 //! mode is on), and the percentage opens a short menu: Fit, 50 %, 100 %,
 //! 200 %, 400 %. It shows only while the Scene tab is in front.
 
-use super::style::{self, POPUP_BG, ROW_H, SEPARATOR};
+use super::style::{self, ROW_H};
 use super::zoom::{MENU_ZOOMS, ViewCommand, percent, shift_key};
 use super::{CommandRequested, EditorCommand, add, is_shown, node_mut, place, set_visible};
 use ember_core::math::Rect;
@@ -58,9 +58,7 @@ impl ZoomBar {
         let panel = add(
             tree,
             ui_root,
-            Panel::new()
-                .with_background(POPUP_BG)
-                .with_border(1.0, Some(SEPARATOR))
+            style::popup()
                 .with_min_size(Vec2::new(BAR_W, BAR_H))
                 .blocking()
                 .hidden(),
@@ -108,9 +106,7 @@ impl ZoomBar {
         let menu = add(
             tree,
             ui_root,
-            Panel::new()
-                .with_background(POPUP_BG)
-                .with_border(1.0, Some(SEPARATOR))
+            style::popup()
                 .with_padding(Margins::all(4.0))
                 .with_min_size(Vec2::new(MENU_W, 0.0))
                 .blocking()

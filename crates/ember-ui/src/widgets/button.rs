@@ -16,6 +16,9 @@ pub const BUTTON_PADDING_H: f32 = 16.0;
 pub const BUTTON_PADDING_V: f32 = 8.0;
 /// Room between the text and the [hint](Button::hint).
 pub const HINT_GAP: f32 = 24.0;
+/// How far a rounded tab's chip sits inside the top and bottom of its
+/// box (`Theme::tab_radius` above 0).
+const TAB_INSET: f32 = 4.0;
 
 /// How a button is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -449,6 +452,7 @@ impl Control for Button {
                     _ => None,
                 };
                 let bg = if self.selected && !disabled {
+                    text_color = theme.selection_text;
                     Some(theme.selection_bg)
                 } else {
                     bg
@@ -464,35 +468,49 @@ impl Control for Button {
                     ButtonState::Normal => base,
                 };
                 if !disabled {
-                    text_color = theme.accent_text;
+                    text_color = theme.accent_text_on(bg);
                 }
                 (Some(bg), None)
             }
             ButtonStyle::Tab => {
                 let bg = if self.selected {
-                    Some(theme.panel_bg)
+                    Some(theme.tab_selected_bg)
                 } else if state == ButtonState::Hover {
                     Some(theme.button_bg_hover)
                 } else {
                     None
                 };
-                if !self.selected && !disabled {
-                    text_color = theme.text_dim;
+                if !disabled {
+                    text_color = if self.selected {
+                        theme.tab_selected_text
+                    } else {
+                        theme.text_dim
+                    };
                 }
                 (bg, None)
             }
         };
+        // A rounded tab is a chip a little inside its strip.
+        let (shape, radius) = match self.style {
+            ButtonStyle::Tab if theme.tab_radius > 0.0 => {
+                let inset = (rect.h / 4.0).min(TAB_INSET);
+                let chip = Rect::new(rect.x, rect.y + inset, rect.w, rect.h - 2.0 * inset);
+                (chip, theme.tab_radius)
+            }
+            ButtonStyle::Tab => (rect, 0.0),
+            _ => (rect, theme.corner_radius),
+        };
         if let Some(bg) = bg {
-            ui.draw_background(rect, bg);
+            ui.draw_background_rounded(shape, radius, bg);
         }
-        if self.style == ButtonStyle::Tab && self.selected {
+        if self.style == ButtonStyle::Tab && self.selected && radius <= 0.0 {
             let line = Rect::new(rect.x, rect.y + rect.h - 2.0, rect.w, 2.0);
             ui.draw_background(line, theme.accent);
         }
         if focused {
-            ui.draw_border(rect, 2.0, theme.focus_border);
+            ui.draw_border_rounded(shape, radius, 2.0, theme.focus_border);
         } else if let Some(border) = border {
-            ui.draw_border(rect, 1.0, border);
+            ui.draw_border_rounded(shape, radius, 1.0, border);
         }
         let size = self.size.unwrap_or(theme.font_size);
         let pad = self.padding.unwrap_or(theme.button_padding);

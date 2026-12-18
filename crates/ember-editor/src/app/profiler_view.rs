@@ -24,7 +24,7 @@
 //! only while the tab is open: the profiler's cost when off is unchanged.
 
 use super::atlas::editor_control;
-use super::style::{self, CHROME_BG, ROW_H, SEPARATOR};
+use super::style::{self, ROW_H};
 use super::{
     CommandRequested, EditorCommand, EditorLayout, add, pin_panel, set_button, set_label,
     set_visible,
@@ -208,8 +208,8 @@ impl Control for FrameGraph {
     }
     fn draw_control(&self, ui: &mut UiDrawContext) {
         let r = self.rect();
-        ui.draw_background(r, style::VIEWPORT_BG);
-        ui.draw_border(r, 1.0, SEPARATOR);
+        ui.draw_background(r, style::palette().scene_view);
+        ui.draw_border(r, 1.0, style::palette().line);
         if r.w <= 0.0 || r.h <= 0.0 {
             return;
         }
@@ -296,8 +296,8 @@ impl ProfilerPanel {
             tree,
             ui_root,
             Panel::new()
-                .with_background(CHROME_BG)
-                .with_border(1.0, Some(SEPARATOR))
+                .with_background(style::palette().chrome)
+                .with_border(1.0, Some(style::palette().line))
                 .with_padding(Margins::new(8.0, 4.0, 8.0, 6.0)),
         );
         let column = add(

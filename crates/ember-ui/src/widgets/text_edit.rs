@@ -597,15 +597,17 @@ impl Control for TextEdit {
         let rect = self.rect();
         let theme = ui.theme().clone();
         let size = self.size.unwrap_or(theme.font_size);
-        ui.draw_background(rect, theme.field_bg);
+        let radius = theme.corner_radius;
+        ui.draw_background_rounded(rect, radius, theme.field_bg);
         let focused = ui.is_focused();
-        ui.draw_border(
+        ui.draw_border_rounded(
             rect,
+            radius,
             if focused { 2.0 } else { 1.0 },
             if focused {
                 theme.focus_border
             } else {
-                theme.panel_border
+                theme.field_border
             },
         );
         let m = ui.render().measure_text("Mg", size);
@@ -618,8 +620,10 @@ impl Control for TextEdit {
         *self.visible_lines.lock().unwrap_or_else(|e| e.into_inner()) = shown;
         let text_x = rect.x + gutter + TEXT_EDIT_PADDING;
         let text_y = rect.y + TEXT_EDIT_PADDING;
-        ui.draw_background(
+        // Inside the border, so rounded with what is left of its corner.
+        ui.draw_background_rounded(
             Rect::new(rect.x + 1.0, rect.y + 1.0, gutter, (rect.h - 2.0).max(0.0)),
+            (radius - 1.0).max(0.0),
             Color::new(0.0, 0.0, 0.0, 0.18),
         );
         ui.push_clip(Rect::new(rect.x, rect.y, rect.w, rect.h));

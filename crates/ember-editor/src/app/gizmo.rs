@@ -15,6 +15,7 @@
 
 use super::EditorLayout;
 use super::preview::{node_box, preview_camera};
+use super::style;
 use crate::Document;
 use ember_core::math::Rect;
 use ember_core::{Color, Variant};
@@ -74,12 +75,26 @@ pub const GRAB: f32 = 7.0;
 /// A press must move this far (screen pixels) before it drags.
 pub const SLOP: f32 = 3.0;
 
-const X_COLOUR: Color = Color::new(0.95, 0.35, 0.35, 1.0);
-const Y_COLOUR: Color = Color::new(0.4, 0.85, 0.4, 1.0);
-const RING_COLOUR: Color = Color::new(0.4, 0.7, 1.0, 1.0);
-const SHAPE_COLOUR: Color = Color::new(1.0, 0.8, 0.2, 1.0);
-const POINT_COLOUR: Color = Color::new(0.4, 0.8, 1.0, 1.0);
-const MULTI_COLOUR: Color = Color::new(1.0, 0.8, 0.2, 0.55);
+// Read from the palette each draw: the user's theme may change them.
+fn x_colour() -> Color {
+    style::palette().axis_x
+}
+fn y_colour() -> Color {
+    style::palette().axis_y
+}
+fn ring_colour() -> Color {
+    style::palette().accent_fg
+}
+/// The selected node's shape: the accent, as its outline.
+fn shape_colour() -> Color {
+    style::palette().accent
+}
+fn point_colour() -> Color {
+    style::palette().accent_fg
+}
+fn multi_colour() -> Color {
+    style::accent_alpha(0.55)
+}
 
 /// A node's origin in scene space: its `position`, in its parent's
 /// space. The same as its transform's origin for a node with a
@@ -437,7 +452,7 @@ pub fn draw(
     r.set_camera(camera);
     for &id in others {
         if let Some((to_scene, rect)) = node_box(doc, id) {
-            super::preview::outline_box(ctx, camera, to_scene, rect, 3.0, 1.0, MULTI_COLOUR);
+            super::preview::outline_box(ctx, camera, to_scene, rect, 3.0, 1.0, multi_colour());
         }
     }
     let r = ctx.render();
@@ -455,20 +470,20 @@ pub fn draw(
             line.push(line[0]);
         }
         for pair in line.windows(2) {
-            r.draw_line(pair[0], pair[1], 1.0, POINT_COLOUR);
+            r.draw_line(pair[0], pair[1], 1.0, point_colour());
         }
         let has_position = has(doc, id, "position") && !doc.is_locked(id);
         let p = camera.world_to_screen(pivot(doc, id));
         if has_position && mode == Mode::Rotate {
-            r.draw_circle_outline(p, RING, 2.0, RING_COLOUR);
+            r.draw_circle_outline(p, RING, 2.0, ring_colour());
         }
         for (handle, at) in handles(doc, id, mode, &camera) {
             match handle {
                 Handle::AxisX | Handle::AxisY => {
                     let c = if handle == Handle::AxisX {
-                        X_COLOUR
+                        x_colour()
                     } else {
-                        Y_COLOUR
+                        y_colour()
                     };
                     r.draw_line(p, at, 2.0, c);
                     let d = (at - p).normalize_or_zero();
@@ -477,9 +492,9 @@ pub fn draw(
                 }
                 Handle::ScaleX | Handle::ScaleY => {
                     let c = if handle == Handle::ScaleX {
-                        X_COLOUR
+                        x_colour()
                     } else {
-                        Y_COLOUR
+                        y_colour()
                     };
                     r.draw_line(p, at, 2.0, c);
                     r.draw_rect(Rect::new(at.x - 4.0, at.y - 4.0, 8.0, 8.0), c);
@@ -492,14 +507,14 @@ pub fn draw(
                     );
                 }
                 Handle::Size | Handle::Radius => {
-                    r.draw_rect(Rect::new(at.x - 4.0, at.y - 4.0, 8.0, 8.0), SHAPE_COLOUR);
+                    r.draw_rect(Rect::new(at.x - 4.0, at.y - 4.0, 8.0, 8.0), shape_colour());
                 }
-                Handle::Point(_) => r.draw_circle(at, 4.0, POINT_COLOUR),
+                Handle::Point(_) => r.draw_circle(at, 4.0, point_colour()),
                 Handle::LimitMin | Handle::LimitMax => {
                     r.draw_rect_outline(
                         Rect::new(at.x - 5.0, at.y - 5.0, 10.0, 10.0),
                         2.0,
-                        POINT_COLOUR,
+                        point_colour(),
                     );
                 }
                 Handle::Body | Handle::Ring => {}

@@ -221,7 +221,7 @@ pub fn draw(
 ) {
     let area = layout.preview();
     let r = ctx.render();
-    r.draw_rect(area, super::style::VIEWPORT_BG);
+    r.draw_rect(area, super::style::palette().scene_view);
     r.push_clip_rect(area);
     let camera = r.camera();
     let view = preview_camera(viewport, layout);
@@ -238,7 +238,7 @@ pub fn draw(
     }
     if let Some((to_scene, rect)) = selected.and_then(|id| node_box(doc, id)) {
         // Drawn in the rect's own space, so it turns and scales with it.
-        outline_box(ctx, view, to_scene, rect, 3.0, 1.5, SELECTION);
+        outline_box(ctx, view, to_scene, rect, 3.0, 1.5, selection());
     }
     let r = ctx.render();
     r.set_camera(camera);
@@ -324,7 +324,7 @@ pub fn draw_play(
 ) {
     let area = layout.preview();
     let r = ctx.render();
-    r.draw_rect(area, super::style::VIEWPORT_BG);
+    r.draw_rect(area, super::style::palette().scene_view);
     r.push_clip_rect(area);
     let camera = r.camera();
     let preview = game_camera(viewport, layout);
@@ -374,8 +374,15 @@ fn draw_in_canvas(
     draw(&mut inner);
 }
 
-/// The outline of the selected node, in the edit view and the game.
-pub const SELECTION: Color = Color::new(1.0, 0.8, 0.2, 1.0);
+/// The outline of the selected node in the edit view: the accent.
+pub fn selection() -> Color {
+    super::style::palette().accent
+}
+
+/// The outline of the running node picked in the game.
+pub fn picked() -> Color {
+    super::style::palette().picked
+}
 
 /// The area a **running** node covers (ADR-106), and the transform from
 /// that rect's space to the game's space (the world, or the screen for a
@@ -532,7 +539,7 @@ pub fn draw_live_selection(
     let camera = r.camera();
     let view = live_camera(tree, id, viewport, layout);
     r.set_camera(view);
-    outline_box(ctx, view, to_space, rect, 3.0, 1.5, SELECTION);
+    outline_box(ctx, view, to_space, rect, 3.0, 1.5, picked());
     let r = ctx.render();
     r.set_camera(camera);
     r.pop_clip_rect();
@@ -558,7 +565,7 @@ pub fn draw_cell_outline(
     r.push_transform(transform);
     // Two window points wide at any zoom.
     let width = 2.0 * screen_unit(view, transform);
-    r.draw_rect_outline(rect, width, Color::new(0.4, 0.9, 1.0, 1.0));
+    r.draw_rect_outline(rect, width, super::style::palette().accent_fg);
     r.pop_transform();
     r.set_camera(camera);
     r.pop_clip_rect();

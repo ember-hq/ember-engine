@@ -24,7 +24,7 @@
 //! the waiting lines. The history keeps such a chunk as one entry.
 
 use super::atlas::editor_control;
-use super::style::{self, BRAND, CHROME_BG, ROW_H, SEPARATOR};
+use super::style::{self, ROW_H};
 use super::{
     CommandRequested, EditorCommand, EditorLayout, add, pin_panel, set_label, set_visible,
 };
@@ -142,8 +142,8 @@ impl ConsolePanel {
             tree,
             ui_root,
             Panel::new()
-                .with_background(CHROME_BG)
-                .with_border(1.0, Some(SEPARATOR))
+                .with_background(style::palette().chrome)
+                .with_border(1.0, Some(style::palette().line))
                 .with_padding(Margins::new(8.0, 4.0, 8.0, 6.0)),
         );
         let column = add(
@@ -185,7 +185,7 @@ impl ConsolePanel {
             tree,
             row,
             Label::new("›")
-                .with_color(BRAND)
+                .with_color(style::palette().accent_fg)
                 .with_min_size(Vec2::new(12.0, ROW_H)),
         );
         let input = add(
@@ -297,7 +297,7 @@ impl ConsolePanel {
                 ),
                 ConsoleLine::Print(t) => (format!("  {t}"), theme.text_dim),
                 ConsoleLine::Value(t) => (format!("  {t}"), VALUE),
-                ConsoleLine::Error(t) => (format!("  × {t}"), style::ERROR),
+                ConsoleLine::Error(t) => (format!("  × {t}"), style::palette().error),
                 ConsoleLine::Choices(t) => (format!("  {t}"), theme.text_dim),
             };
             let rows: Vec<String> = text.split('\n').flat_map(|l| wrap(l, cols)).collect();
@@ -609,7 +609,8 @@ impl Control for ConsoleInput {
         self.field.draw_control(ui);
         if ui.is_focused() {
             let r = self.rect();
-            ui.draw_border(r, 1.0, Color::new(BRAND.r, BRAND.g, BRAND.b, 0.6));
+            let radius = ui.theme().corner_radius;
+            ui.draw_border_rounded(r, radius, 1.0, style::accent_alpha(0.6));
         }
     }
 }

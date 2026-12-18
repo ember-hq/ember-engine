@@ -21,6 +21,7 @@ pub mod looks;
 pub mod mock;
 pub mod physics;
 pub mod rendering;
+pub mod rounded;
 pub mod shader;
 pub mod transform;
 pub mod types;
@@ -35,6 +36,7 @@ pub use looks::{BlendMode, Light, Outlines, Picture, SpriteFx};
 pub use mock::{MockAudio, MockRenderer, RecordedAudioCall, RecordedCall};
 pub use physics::{CollisionMask, LinearPhysics, PhysicsServer, RayHit, Shape as PhysicsShape};
 pub use rendering::RenderingServer;
+pub use rounded::RoundedMesh;
 pub use shader::{
     Builtin, Material, ParamKind, ShaderCode, ShaderError, ShaderId, ShaderParam, ShaderRef,
     ShaderTarget,

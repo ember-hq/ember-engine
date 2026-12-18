@@ -157,7 +157,16 @@ the design notes' v0.4 decisions page; each entry names its own.
   keep their size. Each scene keeps its zoom while the editor is open;
   nothing is saved in the game. The Game tab still shows the running game
   fitted. F no longer toggles back to the screen: Cmd/Ctrl+0 does.
-
+- **A new look** (v0.4 D7). Neutral dark greys with one ember orange
+  accent for selection, focus and the main action (it was blue), rounded
+  corners (6 px on fields and buttons, 7 on dock tabs, 8 on tooltips, 10
+  on menus, popups and dialogs, which also get a soft shadow), the
+  current dock tab as a warm chip, and 28 px rows. Every text colour reads
+  at 4.5:1 or more on every surface it sits on. The selected node's
+  outline in the scene view is orange; the running node picked in the
+  game is gold. Games look exactly as before. The colours and corners
+  are one palette of named tokens (`EditorTheme`, hex strings in JSON),
+  ready for themes of your own.
 - **Tooltips in the inspector** (ADR-108). Resting the pointer on a
   property's name or its field shows what it does after half a second, with
   its unit or range when it has one. Every built-in property has a
@@ -360,6 +369,20 @@ the design notes' v0.4 decisions page; each entry names its own.
 - **`RenderingServer::pixel_density`**: screen pixels per window unit (2
   on a high-DPI window, else 1), for art drawn finer than the window's
   units.
+- **Rounded and soft rects** (v0.4 D7): `RenderingServer::draw_rect_rounded`,
+  `draw_rect_rounded_outline` and `draw_rect_soft` (a rounded rect whose
+  edge fades out: a shadow in one draw, no blur). A radius of 0 is the
+  plain rect. On macroquad the corners are smooth without multisampling;
+  `ember_servers::rounded` builds the triangles for other backends.
+- **Rounded themes** (v0.4 D7): `Theme` has `corner_radius`, `tab_radius`,
+  `tooltip_radius` and `popup_radius` (all 0 in `Theme::dark` and
+  `Theme::light`, which look as before), `field_border`, `selection_text`,
+  `tab_selected_bg` and `tab_selected_text`, `shadow`, and
+  `accent_text_alt` (a tinted accent button takes whichever label reads
+  better, `Theme::accent_text_on`). Controls use them; `Panel::floating()`
+  is a popup with the theme's radius and shadow; `ember_ui::draw_shadow`,
+  `ember_ui::contrast` and `UiDrawContext::draw_background_rounded`,
+  `draw_border_rounded` and `draw_shadow` are there for your own controls.
 - **Tooltips for any control** (ADR-108): `with_tooltip(text)` (or
   `ControlBase::tooltip`) shows the text near the pointer once it rests on
   the control; `UiRoot::tooltip` says what is shown. See

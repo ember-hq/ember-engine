@@ -42,18 +42,16 @@ pub enum NodeKind {
     Motion,
 }
 
-const fn rgb(r: u8, g: u8, b: u8) -> Color {
-    Color::new(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0)
-}
-
 impl NodeKind {
-    /// Its icon colour in the outline and Add Node.
-    pub const fn color(self) -> Color {
+    /// Its icon colour in the outline and Add Node: the theme's
+    /// `kind_*` token.
+    pub fn color(self) -> Color {
+        let p = crate::app::style::palette();
         match self {
-            Self::Visual => rgb(0xE9, 0xA6, 0x6B),
-            Self::Physics => rgb(0x6C, 0xC4, 0xA8),
-            Self::Motion => rgb(0xB9, 0xA3, 0xE8),
-            Self::Base => rgb(0xA8, 0xAD, 0xB8),
+            Self::Visual => p.kind_visual,
+            Self::Physics => p.kind_physics,
+            Self::Motion => p.kind_motion,
+            Self::Base => p.kind_base,
         }
     }
 }

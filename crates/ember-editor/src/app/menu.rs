@@ -11,7 +11,7 @@
 
 use super::gizmo::Mode;
 use super::start::StartMode;
-use super::style::{self, MENU_BG, POPUP_BG, ROW_H, SEPARATOR};
+use super::style::{self, ROW_H};
 use super::zoom::{ViewCommand, shift_key};
 use super::{
     CommandRequested, EditorCommand, EditorLayout, MENU_H, Tool, add, is_shown, node_mut,
@@ -218,7 +218,9 @@ impl MenuBar {
         let strip = add(
             tree,
             ui_root,
-            Panel::new().with_background(MENU_BG).with_border(0.0, None),
+            Panel::new()
+                .with_background(style::palette().top_bar)
+                .with_border(0.0, None),
         );
         let row = add(
             tree,
@@ -232,7 +234,7 @@ impl MenuBar {
             tree,
             row,
             Label::new("◆ Ember")
-                .with_color(style::BRAND)
+                .with_color(style::palette().accent)
                 .with_min_size(Vec2::new(74.0, MENU_H)),
         );
         let menus = menus()
@@ -257,7 +259,7 @@ impl MenuBar {
             row,
             Button::new("")
                 .with_style(ButtonStyle::Accent)
-                .with_tint(style::BRAND)
+                .with_tint(style::palette().accent)
                 .with_align(Alignment::Center)
                 .with_min_size(Vec2::new(0.0, MENU_H - 6.0)),
         );
@@ -290,9 +292,7 @@ impl MenuBar {
             menu.panel = add(
                 tree,
                 ui_root,
-                Panel::new()
-                    .with_background(POPUP_BG)
-                    .with_border(1.0, Some(SEPARATOR))
+                style::popup()
                     .with_padding(Margins::all(4.0))
                     .with_min_size(Vec2::new(DROPDOWN_W, 0.0))
                     .blocking()

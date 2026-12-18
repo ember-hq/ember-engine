@@ -203,6 +203,21 @@ impl RenderingServer for BoundsRecorder<'_> {
             self.rect(Rect::new(p.x - h, p.y - h, thickness, thickness));
         }
     }
+    fn draw_rect_rounded(&mut self, rect: Rect, _radius: f32, _color: Color) {
+        self.rect(rect);
+    }
+    fn draw_rect_rounded_outline(&mut self, rect: Rect, _radius: f32, _t: f32, _color: Color) {
+        self.rect(rect);
+    }
+    fn draw_rect_soft(&mut self, rect: Rect, _radius: f32, softness: f32, _color: Color) {
+        let h = if softness > 0.0 { softness / 2.0 } else { 0.0 };
+        self.rect(Rect::new(
+            rect.x - h,
+            rect.y - h,
+            rect.w + softness.max(0.0),
+            rect.h + softness.max(0.0),
+        ));
+    }
     fn draw_triangle(&mut self, a: Vec2, b: Vec2, c: Vec2, _color: Color) {
         for p in [a, b, c] {
             self.point(p);

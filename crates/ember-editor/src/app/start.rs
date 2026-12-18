@@ -17,7 +17,7 @@
 //! changes the window's scene to it (`NodeContext::change_scene`); File
 //! › Close Game in the editor comes back here the same way.
 
-use super::style::{self, BRAND, OVERLAY, POPUP_BG, ROW_H, SEPARATOR, STOP_RED};
+use super::style::{self, ROW_H};
 use super::{
     add, attach_editor, is_shown, node_mut, place, set_button, set_field, set_label, set_visible,
 };
@@ -546,9 +546,9 @@ impl StartScreen {
         set_label(tree, ui.status, self.status.as_str());
         if let Some(form) = &self.form {
             let (slug, color) = match form.slug_state() {
-                SlugState::Ok => ("✓", style::PLAY_GREEN),
-                SlugState::Invalid => ("a-z 0-9 -", STOP_RED),
-                SlugState::Exists => ("already exists", STOP_RED),
+                SlugState::Ok => ("✓", style::palette().success),
+                SlugState::Invalid => ("a-z 0-9 -", style::palette().error),
+                SlugState::Exists => ("already exists", style::palette().error),
             };
             set_label(tree, ui.slug_state, slug);
             if let Some(l) = node_mut::<Label>(tree, ui.slug_state) {
@@ -780,7 +780,7 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
         tree,
         ui_root,
         Panel::new()
-            .with_background(style::VIEWPORT_BG)
+            .with_background(style::palette().scene_view)
             .with_border(0.0, None)
             .with_anchors(Anchors::FULL_RECT),
     );
@@ -802,7 +802,9 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
     add(
         tree,
         left,
-        Label::new("Ember").with_size(40.0).with_color(BRAND),
+        Label::new("Ember")
+            .with_size(40.0)
+            .with_color(style::palette().accent),
     );
     add(
         tree,
@@ -855,7 +857,7 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
         tree,
         ui_root,
         Panel::new()
-            .with_background(OVERLAY)
+            .with_background(style::palette().overlay)
             .with_border(0.0, None)
             .with_anchors(Anchors::FULL_RECT)
             .blocking()
@@ -864,9 +866,7 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
     let card = add(
         tree,
         modal,
-        Panel::new()
-            .with_background(POPUP_BG)
-            .with_border(1.0, Some(SEPARATOR))
+        style::popup()
             .with_padding(Margins::all(18.0))
             .with_min_size(Vec2::new(MODAL_W, 0.0)),
     );
@@ -977,7 +977,7 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
         tree,
         column,
         Panel::new()
-            .with_background(SEPARATOR)
+            .with_background(style::palette().line)
             .with_border(0.0, None)
             .with_min_size(Vec2::new(0.0, 1.0)),
     );
@@ -993,7 +993,7 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
         column,
         Label::new("")
             .with_size(theme.font_size_small + 1.0)
-            .with_color(STOP_RED),
+            .with_color(style::palette().error),
     );
     let row = add(tree, column, HBox::new().with_spacing(8.0));
     style::spacer(tree, row);
@@ -1009,7 +1009,7 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
         tree,
         ui_root,
         Panel::new()
-            .with_background(OVERLAY)
+            .with_background(style::palette().overlay)
             .with_border(0.0, None)
             .with_anchors(Anchors::FULL_RECT)
             .blocking()
@@ -1018,9 +1018,7 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
     let browser_card = add(
         tree,
         browser,
-        Panel::new()
-            .with_background(POPUP_BG)
-            .with_border(1.0, Some(SEPARATOR))
+        style::popup()
             .with_padding(Margins::all(18.0))
             .with_min_size(Vec2::new(BROWSER_W, 0.0)),
     );
@@ -1048,8 +1046,8 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
         tree,
         column,
         Panel::new()
-            .with_background(style::VIEWPORT_BG)
-            .with_border(1.0, Some(SEPARATOR)),
+            .with_background(style::palette().scene_view)
+            .with_border(1.0, Some(style::palette().line)),
     );
     let browser_scroll = add(tree, list_panel, ScrollContainer::new());
     let browser_list = add(

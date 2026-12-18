@@ -77,9 +77,62 @@ impl<'a, 'b> UiDrawContext<'a, 'b> {
             .draw_rect_outline(rect, thickness, color);
     }
 
+    /// [`draw_background`](Self::draw_background) with corners rounded
+    /// to `radius`; square at 0.
+    pub fn draw_background_rounded(&mut self, rect: Rect, radius: f32, color: Color) {
+        if radius > 0.0 {
+            self.inner.render().draw_rect_rounded(rect, radius, color);
+        } else {
+            self.draw_background(rect, color);
+        }
+    }
+
+    /// [`draw_border`](Self::draw_border) with corners rounded to
+    /// `radius`; square at 0.
+    pub fn draw_border_rounded(&mut self, rect: Rect, radius: f32, thickness: f32, color: Color) {
+        if radius > 0.0 {
+            self.inner
+                .render()
+                .draw_rect_rounded_outline(rect, radius, thickness, color);
+        } else {
+            self.draw_border(rect, thickness, color);
+        }
+    }
+
+    /// The theme's soft shadow under `rect` ([`draw_shadow`]).
+    pub fn draw_shadow(&mut self, rect: Rect, radius: f32) {
+        let color = self.theme.shadow;
+        draw_shadow(self.inner.render(), rect, radius, color);
+    }
+
     pub fn draw_text(&mut self, text: &str, pos: Vec2, size: f32, color: Color) {
         self.inner.render().draw_text(text, pos, size, color);
     }
+}
+
+/// How far a shadow falls below what casts it, in pixels.
+pub const SHADOW_DROP: f32 = 4.0;
+/// How far a shadow spreads past its edge, in pixels.
+pub const SHADOW_SPREAD: f32 = 10.0;
+
+/// A soft shadow of `color` under `rect` (corners of `radius`): it falls
+/// [`SHADOW_DROP`] pixels down and fades out over [`SHADOW_SPREAD`]
+/// pixels past the edge, in one draw. Draw it before the box it is
+/// under. Nothing when `color` is clear.
+pub fn draw_shadow(render: &mut dyn RenderingServer, rect: Rect, radius: f32, color: Color) {
+    if color.a <= 0.0 || !(rect.w > 0.0 && rect.h > 0.0) {
+        return;
+    }
+    // The fade runs half inside the rect given and half outside: grown
+    // by half the spread, it starts at the box's edge.
+    let grow = SHADOW_SPREAD / 2.0;
+    let r = Rect::new(
+        rect.x - grow,
+        rect.y - grow + SHADOW_DROP,
+        rect.w + 2.0 * grow,
+        rect.h + 2.0 * grow,
+    );
+    render.draw_rect_soft(r, radius.max(0.0) + grow, SHADOW_SPREAD, color);
 }
 
 impl Drop for UiDrawContext<'_, '_> {

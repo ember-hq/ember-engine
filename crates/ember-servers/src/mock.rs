@@ -42,6 +42,24 @@ pub enum RecordedCall {
         color: Color,
         z: f32,
     },
+    /// `draw_rect_rounded` (`thickness: None`) or
+    /// `draw_rect_rounded_outline`, with a radius above 0 (0 records a
+    /// `DrawRect` / `DrawRectOutline`). `radius` as requested.
+    DrawRectRounded {
+        rect: Rect,
+        radius: f32,
+        thickness: Option<f32>,
+        color: Color,
+        z: f32,
+    },
+    /// `draw_rect_soft` with a softness above 0.
+    DrawRectSoft {
+        rect: Rect,
+        radius: f32,
+        softness: f32,
+        color: Color,
+        z: f32,
+    },
     DrawRectRotated {
         rect: Rect,
         rotation: f32,
@@ -275,6 +293,26 @@ impl MockRenderer {
             .unwrap_or(Camera2d::IDENTITY)
     }
 
+    /// A rounded rect or its outline; a square one as the plain call.
+    fn rounded(&mut self, rect: Rect, radius: f32, thickness: Option<f32>, color: Color) {
+        if crate::rounded::clamp_radius(rect, radius) <= 0.0 {
+            match thickness {
+                None => self.draw_rect(rect, color),
+                Some(t) => self.draw_rect_outline(rect, t, color),
+            }
+            return;
+        }
+        self.draws += 1;
+        let m = self.local_map();
+        self.calls.push(RecordedCall::DrawRectRounded {
+            rect: m.rect_to_screen(rect),
+            radius: m.length(radius),
+            thickness: thickness.map(|t| m.length(t)),
+            color,
+            z: self.current_z,
+        });
+    }
+
     fn folds(&self) -> bool {
         Camera2d::IDENTITY
             .folded(self.transforms.current())
@@ -381,6 +419,30 @@ impl RenderingServer for MockRenderer {
         self.calls.push(RecordedCall::DrawRectOutline {
             rect,
             thickness,
+            color,
+            z: self.current_z,
+        });
+    }
+
+    fn draw_rect_rounded(&mut self, rect: Rect, radius: f32, color: Color) {
+        self.rounded(rect, radius, None, color);
+    }
+
+    fn draw_rect_rounded_outline(&mut self, rect: Rect, radius: f32, thickness: f32, color: Color) {
+        self.rounded(rect, radius, Some(thickness), color);
+    }
+
+    fn draw_rect_soft(&mut self, rect: Rect, radius: f32, softness: f32, color: Color) {
+        if softness.is_nan() || softness <= 0.0 {
+            self.draw_rect_rounded(rect, radius, color);
+            return;
+        }
+        self.draws += 1;
+        let m = self.local_map();
+        self.calls.push(RecordedCall::DrawRectSoft {
+            rect: m.rect_to_screen(rect),
+            radius: m.length(radius),
+            softness: m.length(softness),
             color,
             z: self.current_z,
         });

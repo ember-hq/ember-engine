@@ -22,8 +22,8 @@ use ember_core::math::Rect;
 use ember_core::{Color, Image};
 use ember_servers::{
     BlendMode, Camera2d, Circle, ClipStack, FontId, Light, Material, Outlines, Picture,
-    RenderFeature, RenderingServer, ServerError, ShaderCode, ShaderId, ShaderTarget, SpriteFx,
-    TextMetrics, TextureFilter, TextureId, TransformStack, shader,
+    RenderFeature, RenderingServer, RoundedMesh, ServerError, ShaderCode, ShaderId, ShaderTarget,
+    SpriteFx, TextMetrics, TextureFilter, TextureId, TransformStack, rounded, shader,
 };
 use glam::{Affine2, Vec2};
 use macroquad::prelude::*;
@@ -60,6 +60,8 @@ pub struct MacroquadRenderer {
     /// Reused by `draw_circles` (U5).
     circle_buffers: (Vec<batch::Point>, Vec<u16>),
     circle_vertices: Vec<Vertex>,
+    /// Reused by the rounded rects (D7.1).
+    rounded_mesh: RoundedMesh,
     blend: BlendMode,
     looks: Looks,
     /// The canvas at one pixel per unit, and grown to a whole number.
@@ -139,6 +141,7 @@ impl MacroquadRenderer {
             clip: ClipStack::new(),
             circle_buffers: Default::default(),
             circle_vertices: Vec::new(),
+            rounded_mesh: RoundedMesh::default(),
             blend: BlendMode::Alpha,
             looks: Looks::default(),
             canvas: Target::default(),
@@ -309,6 +312,76 @@ impl MacroquadRenderer {
                 self.model_pushed = true;
             }
         }
+    }
+
+    /// Screen pixels (physical ones) one unit covers now: through the
+    /// draw camera, or the model matrix while one is pushed.
+    fn pixels_per_unit(&self) -> f32 {
+        let units = if self.model_pushed {
+            let m = (self.camera.to_affine() * self.transforms.current()).matrix2;
+            m.x_axis.length().max(m.y_axis.length())
+        } else {
+            self.draw_cam.length(1.0)
+        };
+        units * self.surface().scale
+    }
+
+    /// A rounded rect (filled, or a band `stroke` thick inside its edge)
+    /// as one mesh. Its edge fades over one physical pixel, so corners
+    /// are smooth without multisampling and an edge on a pixel boundary
+    /// is as sharp as `draw_rectangle`'s; `fade` (units, each side of the
+    /// edge) widens that for a soft rect. A sharp picture's pixels get
+    /// no fade.
+    fn draw_rounded(
+        &mut self,
+        rect: Rect,
+        radius: f32,
+        stroke: Option<f32>,
+        fade: Option<f32>,
+        color: Color,
+    ) {
+        self.draws += 1;
+        let pixels = self.pixels_per_unit();
+        if !(pixels.is_finite() && pixels > 0.0) {
+            return;
+        }
+        let edge = if self.surface().sharp {
+            0.0
+        } else {
+            0.5 / pixels
+        };
+        let feather = fade.map_or(edge, |f| f.max(edge));
+        let segments = rounded::corner_segments(rounded::clamp_radius(rect, radius) * pixels);
+        let mut mesh = std::mem::take(&mut self.rounded_mesh);
+        mesh.build(rect, radius, stroke, feather, segments);
+        let mq = color_to_mq(color);
+        let cam = self.draw_cam;
+        let mut verts = std::mem::take(&mut self.circle_vertices);
+        verts.clear();
+        verts.extend(mesh.points.iter().zip(&mesh.alphas).map(|(p, a)| {
+            let p = cam.world_to_screen(*p);
+            Vertex {
+                position: vec3(p.x, p.y, 0.0),
+                uv: vec2(0.0, 0.0),
+                color: [
+                    (mq.r * 255.0) as u8,
+                    (mq.g * 255.0) as u8,
+                    (mq.b * 255.0) as u8,
+                    (mq.a * a * 255.0) as u8,
+                ],
+                normal: vec4(0.0, 0.0, 0.0, 0.0),
+            }
+        }));
+        if !mesh.indices.is_empty() {
+            // SAFETY: as in `apply_scissor`: main thread, between draw
+            // calls, the reference is not held past this call.
+            let gl = unsafe { get_internal_gl() };
+            gl.quad_gl.texture(None);
+            gl.quad_gl.draw_mode(DrawMode::Triangles);
+            gl.quad_gl.geometry(&verts, &mesh.indices);
+        }
+        self.circle_vertices = verts;
+        self.rounded_mesh = mesh;
     }
 
     /// Push `m` as macroquad's model matrix, or pop the one pushed.
@@ -501,6 +574,33 @@ impl RenderingServer for MacroquadRenderer {
         let r = self.draw_cam.rect_to_screen(rect);
         let t = self.draw_cam.length(thickness);
         draw_rectangle_lines(r.x, r.y, r.w, r.h, t, color_to_mq(color));
+    }
+
+    fn draw_rect_rounded(&mut self, rect: Rect, radius: f32, color: Color) {
+        if rounded::clamp_radius(rect, radius) <= 0.0 {
+            self.draw_rect(rect, color);
+            return;
+        }
+        self.draw_rounded(rect, radius, None, None, color);
+    }
+
+    fn draw_rect_rounded_outline(&mut self, rect: Rect, radius: f32, thickness: f32, color: Color) {
+        if rounded::clamp_radius(rect, radius) <= 0.0 {
+            self.draw_rect_outline(rect, thickness, color);
+            return;
+        }
+        // macroquad's `draw_rectangle_lines` lays half the thickness
+        // inside the rect: the same here, so a rounded border is as heavy
+        // as a square one beside it.
+        self.draw_rounded(rect, radius, Some(thickness / 2.0), None, color);
+    }
+
+    fn draw_rect_soft(&mut self, rect: Rect, radius: f32, softness: f32, color: Color) {
+        if softness.is_nan() || softness <= 0.0 {
+            self.draw_rect_rounded(rect, radius, color);
+            return;
+        }
+        self.draw_rounded(rect, radius, None, Some(softness / 2.0), color);
     }
 
     fn draw_rect_rotated(&mut self, rect: Rect, rotation_radians: f32, color: Color) {
