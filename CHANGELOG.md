@@ -88,9 +88,6 @@ the design notes' v0.4 decisions page; each entry names its own.
 
 #### Input, devices and the window
 
-- **Alt keys** (v0.4 D7.5): `Key::LeftAlt` and `Key::RightAlt` (Option on
-  a Mac), mapped from macroquad.
-
 - **Gamepads** (ADR-095). Pads now work, natively (gilrs: macOS,
   Windows, Linux, Steam Deck) and on the web (the Gamepad API, in
   `ember_platform.js`), plugged in or out while playing; every pad drives
@@ -160,6 +157,32 @@ the design notes' v0.4 decisions page; each entry names its own.
   keep their size. Each scene keeps its zoom while the editor is open;
   nothing is saved in the game. The Game tab still shows the running game
   fitted. F no longer toggles back to the screen: Cmd/Ctrl+0 does.
+- **Docks you can resize and hide** (v0.4 D7.3). The left dock (Scene,
+  Add Node, Project), the right dock (Inspector, Signals) and a new bottom
+  dock (Output, Console, Shell, Profiler as tabs of one panel) resize by
+  dragging their inner edge; a double click puts an edge back. The
+  toolbar's three dock buttons (lit while their dock shows), Cmd+B (left),
+  Opt+Cmd+B (right), Cmd+J (bottom) and the View menu show and hide them
+  (Ctrl for Cmd on Windows and Linux); Shift+Cmd+F shows the scene alone
+  and again brings the docks back. A hidden side dock leaves a thin rail
+  of its tabs' icons, the hidden bottom dock a strip of its tabs' names: a
+  click shows the dock on that tab. The scene view takes the rest, and
+  the bottom dock sits under it instead of over it, so the zoom control
+  stays in sight. In a small window the docks shrink to their minimums
+  before the scene view does, and nothing overlaps. Sizes, docks shown
+  and each dock's tab are saved for you in the editor's `settings.json`
+  (never in a game); View > Reset Layout puts them back. Run > Output,
+  Shell, Console and Profiler and their keys still open each tab.
+- **A quieter Play** (v0.4 D7.3). Errors no longer open the Output panel:
+  they are counted on its tab until you look. The Output panel also
+  lists, dim and stamped with the time, what the editor did: Play, Stop,
+  a node picked in the game, a save.
+- **The bottom dock's new look** (v0.4 D7.3). Tab chips on a header
+  strip, Clear and close as icon buttons at the right of each tab, a long
+  header cut with "…" instead of running into its buttons (Pause's hint
+  is now its tooltip), the Profiler's frame bars stacked by part in the
+  theme's colours with a labelled 16.7 ms line, and the zoom control's
+  steps as icons.
 - **A new look** (v0.4 D7). Neutral dark greys with one ember orange
   accent for selection, focus and the main action (it was blue), rounded
   corners (6 px on fields and buttons, 7 on dock tabs, 8 on tooltips, 10
@@ -170,6 +193,26 @@ the design notes' v0.4 decisions page; each entry names its own.
   game is gold. Games look exactly as before. The colours and corners
   are one palette of named tokens (`EditorTheme`, hex strings in JSON),
   ready for themes of your own.
+- **Handles that answer** (v0.4 D7.5b). The handle under the pointer
+  brightens and thickens, a node under it shows its outline, and the
+  pointer takes the drag's shape (four arrows to move, resize arrows
+  along a scale handle or a corner, a hand to turn). While dragging, a
+  small label by the pointer reads out the change in scene units: "+12,
+  −4" and the new position, "35°" (snapped with Shift), "×1.5, ×1.5",
+  "32 × 18", "r 12", "Point 3: 40, 12". A small square between the move
+  arrows moves on both axes. The handles and the collision and occluder
+  outlines take their colours from the palette (new tokens `gizmo_shape`,
+  `gizmo_point`, `gizmo_multi`, `collision`, `occluder`); collision
+  shapes are now teal, apart from the orange selection.
+- **One gizmo for a multi-selection** (v0.4 D7.5b). With two or more
+  nodes selected, one gizmo sits at the centre of their combined box and
+  moves them, turns them about that centre and scales them from it, each
+  node in its own parent's space, as one undo step. Shift moves them by
+  whole grid steps. A node without a position is left as it is and the
+  label says how many moved. Arrow keys nudge every selected node by a
+  scene pixel (a grid step with Shift), even inside a scaled or turned
+  parent, as one step; a child of a selected node goes along with it
+  once.
 - **Tooltips in the inspector** (ADR-108). Resting the pointer on a
   property's name or its field shows what it does after half a second, with
   its unit or range when it has one. Every built-in property has a
@@ -402,6 +445,13 @@ the design notes' v0.4 decisions page; each entry names its own.
   (`with_text_color`) draws the label in a colour of its own, as a
   dimmed tree row; `UiRoot::hold_keys` keeps keys the app handled from the
   controls for one frame (a tree's Tab moves a node, not the focus).
+- **The mouse pointer's shape** (v0.4 D7.5b): `NodeContext::set_cursor`
+  asks the window for a `CursorIcon` (the arrow, a hand, a text beam, a
+  cross, move, not allowed, four resize arrows, busy, help) through the
+  new `PlatformRequest::Cursor`. The macroquad runner sends it to the
+  window only when it changes, natively and in the browser. Nothing asks
+  for one unless a node does, so games keep the system's arrow; the
+  editor's Play drops a game's request.
 - **Icons in the UI** (v0.4 D7.2): `ember_ui::Icon` draws one cell of a
   texture (an icon sheet), tinted, at a size; `Button::with_icon` puts one
   before the text, and `icon_only` in its place, the text kept as the
@@ -410,6 +460,17 @@ the design notes' v0.4 decisions page; each entry names its own.
 - **`RenderingServer::pixel_density`**: screen pixels per window unit (2
   on a high-DPI window, else 1), for art drawn finer than the window's
   units.
+- **Splitters, drags, double clicks and the mouse pointer in the UI**
+  (v0.4 D7.3): `ember_ui::Splitter` (a 1 px line with a 6 px grab area and
+  a grip, min and max, double click for its default size, `SplitterMoved`);
+  `Control::on_mouse_drag`, `on_double_click` and `cursor` (a
+  `CursorIcon`), which `UiRoot` asks the window for with
+  `NodeContext::set_cursor` only when it changes, so a UI with no
+  splitter never touches the pointer; `UiRoot::set_drives_cursor(false)`
+  and `UiRoot::cursor` leave the choice to an app (the editor mixes it
+  with the scene view's). `Label::with_ellipsis` cuts long text with "…"; a button's
+  `hint_badge` draws its hint as a count pill. `Key::LeftAlt` and
+  `RightAlt` are read.
 - **Rounded and soft rects** (v0.4 D7): `RenderingServer::draw_rect_rounded`,
   `draw_rect_rounded_outline` and `draw_rect_soft` (a rounded rect whose
   edge fades out: a shadow in one draw, no blur). A radius of 0 is the
@@ -489,6 +550,10 @@ the design notes' v0.4 decisions page; each entry names its own.
 
 ### Fixed
 
+- **A dropdown no longer shows for a frame at the window's top-left**
+  before it moves under its title (v0.4 D7.3). The UI lays out again, in
+  the same frame, a control shown or moved after its layout, so every
+  popup benefits.
 - **`ember-editor check` reads a game's own scene folder.** A folder of the
   game with its own `uid_registry.ron` is one the game's editor opened as
   its scene folder (ADR-060), and the scenes in it name their instances,

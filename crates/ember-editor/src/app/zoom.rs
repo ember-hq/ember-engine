@@ -424,22 +424,10 @@ impl EditorApp {
         space && over && self.gizmo_drag.is_none()
     }
 
-    /// The part of the edit view no bottom strip (Output, Shell,
-    /// Console, Profiler) covers: where the zoom control sits.
+    /// Where the zoom control sits: the edit view, which ends above the
+    /// bottom dock (D7.3), so nothing covers it.
     pub fn scene_open_area(&self) -> Rect {
-        let area = self.layout.preview();
-        let strips = [
-            (self.show_output, super::output_rect(&self.layout)),
-            (self.shell_shown(), super::shell_rect(&self.layout)),
-            (self.console_shown(), super::console_rect(&self.layout)),
-            (self.profiler_shown(), super::profiler_rect(&self.layout)),
-        ];
-        let bottom = strips
-            .iter()
-            .filter(|(on, _)| *on)
-            .map(|(_, r)| r.y)
-            .fold(area.y + area.h, f32::min);
-        Rect::new(area.x, area.y, area.w, (bottom - area.y).max(0.0))
+        self.layout.preview()
     }
 
     /// [`view_input`](Self::view_input) with the pointer's place found:

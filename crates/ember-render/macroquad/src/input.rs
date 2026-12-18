@@ -82,9 +82,9 @@ const KEYS: &[(KeyCode, Key)] = &[
     (KeyCode::LeftControl, Key::LeftControl),
     (KeyCode::RightControl, Key::RightControl),
     (KeyCode::LeftSuper, Key::LeftSuper),
+    (KeyCode::RightSuper, Key::RightSuper),
     (KeyCode::LeftAlt, Key::LeftAlt),
     (KeyCode::RightAlt, Key::RightAlt),
-    (KeyCode::RightSuper, Key::RightSuper),
 ];
 
 /// Build this frame's `Input` from macroquad. macroquad has no gamepad
@@ -206,7 +206,7 @@ mod tests {
     }
 
     #[test]
-    fn each_key_is_mapped_once_with_equal_and_minus_among_them() {
+    fn each_key_is_mapped_once_with_equal_minus_and_alt_among_them() {
         for key in [Key::Equal, Key::Minus, Key::LeftAlt, Key::RightAlt] {
             assert_eq!(KEYS.iter().filter(|(_, k)| *k == key).count(), 1, "{key:?}");
         }

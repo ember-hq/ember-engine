@@ -181,9 +181,11 @@ pub fn run(mut config: EditorConfig) {
         print_outline(&doc);
         return;
     }
+    // The docks' arrangement comes from the editor's settings (D7.3).
     let app = EditorApp::new(doc)
         .with_viewport(config.viewport)
-        .with_action_map(config.action_map);
+        .with_action_map(config.action_map)
+        .with_storage(crate::recent::editor_storage());
     let editor = SceneLoop::new(
         build_app_tree(app),
         MacroquadRenderer::new(),

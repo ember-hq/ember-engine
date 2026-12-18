@@ -596,6 +596,13 @@ impl ember_scene::Node for LiveInspector {
 
 // --- The editor's side ------------------------------------------------
 
+impl LiveView {
+    /// The live inspector shows (a game plays and its tree is read).
+    pub fn is_on(&self) -> bool {
+        self.on
+    }
+}
+
 impl EditorApp {
     /// Pick mode is on (ADR-106): clicks in the game view pick a node.
     pub fn picking(&self) -> bool {
@@ -616,17 +623,8 @@ impl EditorApp {
 
     /// `screen` (a window point) is on the game, not on a strip over it.
     pub fn over_game(&self, screen: Vec2) -> bool {
-        let strips = [
-            (self.show_output, super::output_rect(&self.layout)),
-            (
-                self.shell_shown(),
-                super::shell_view::shell_rect(&self.layout),
-            ),
-            (self.console_shown(), super::console_rect(&self.layout)),
-            (self.profiler_shown(), super::profiler_rect(&self.layout)),
-        ];
+        // The bottom dock sits under the game view, not over it (D7.3).
         self.layout.preview().contains(screen)
-            && !strips.iter().any(|(on, r)| *on && r.contains(screen))
     }
 
     /// Pick the running node under `screen` (a window point) and show
@@ -644,7 +642,14 @@ impl EditorApp {
         let found =
             super::preview::pick_live(play.tree(), self.viewport, &self.layout, screen, fonts);
         match found {
-            Some(id) => self.ask_live(LiveAsk::Select(id)),
+            Some(id) => {
+                let name = play.tree().get(id).map(|n| n.name().to_string());
+                if let Some(name) = name {
+                    self.output
+                        .push(OutputLine::Info(format!("Picked {name} in the game")));
+                }
+                self.ask_live(LiveAsk::Select(id));
+            }
             None => self.status = "Nothing to pick there".into(),
         }
         found

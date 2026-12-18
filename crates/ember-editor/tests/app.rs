@@ -368,7 +368,7 @@ fn the_edit_view_shows_lights_with_their_shadows() {
         .iter()
         .filter(|c| {
             matches!(c, RecordedCall::DrawLine { color, .. }
-                if *color == ember_editor::app::preview::OCCLUDER)
+                if *color == ember_editor::app::preview::occluder())
         })
         .count();
     assert_eq!(lines, 3, "the roof's three sides");

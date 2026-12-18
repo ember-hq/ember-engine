@@ -363,6 +363,14 @@ impl<'a> NodeContext<'a> {
         web
     }
 
+    /// Show the `icon` shape of mouse pointer over the window from the
+    /// next frame until asked for another. Ask when the shape should
+    /// change, not every frame: each call is one request to the runner.
+    pub fn set_cursor(&mut self, icon: ember_core::CursorIcon) {
+        self.tree
+            .request_platform(ember_core::PlatformRequest::Cursor(icon));
+    }
+
     // --- Signals ---
 
     /// Call every `T` handler now, in connection order. Inside a handler

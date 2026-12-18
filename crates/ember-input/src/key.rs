@@ -93,8 +93,7 @@ pub enum Key {
     /// Cmd on macOS, the Windows key elsewhere (ADR-045).
     LeftSuper,
     RightSuper,
-    /// Option on a Mac, Alt elsewhere (the editor's tree moves a node
-    /// with Alt+↑ / ↓, v0.4 D7.5).
+    /// Option on macOS, Alt elsewhere.
     LeftAlt,
     RightAlt,
 

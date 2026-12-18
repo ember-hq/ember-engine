@@ -1,6 +1,7 @@
 //! The `Control` trait and the state every control embeds.
 
 use crate::{Anchors, Measure, Theme, UiDrawContext};
+use ember_core::CursorIcon;
 use ember_core::math::Rect;
 use ember_input::{Key, MouseButton};
 use ember_scene::{DrawContext, Node, NodeContext, NodeId, Signal};
@@ -45,7 +46,22 @@ pub struct ControlBase {
     /// Shown near the pointer once it rests on the control (empty: no
     /// tooltip). See [`crate::tooltip`].
     pub tooltip: String,
+    /// What the last layout pass placed it with ([`LayoutKey`]): a
+    /// control moved or shown after it is laid out again before the
+    /// frame is drawn.
+    pub(crate) laid_out: Option<LayoutKey>,
     outbox: Vec<PendingSignal>,
+}
+
+/// The settings a control's place comes from: anchors, offset, minimum
+/// size and visibility.
+pub(crate) type LayoutKey = (Anchors, Vec2, Vec2, bool);
+
+impl ControlBase {
+    /// Its [`LayoutKey`] now.
+    pub(crate) fn layout_key(&self) -> LayoutKey {
+        (self.anchors, self.offset, self.min_size, self.visible)
+    }
 }
 
 impl Default for ControlBase {
@@ -63,6 +79,7 @@ impl Default for ControlBase {
             expand: false,
             blocks_pointer: false,
             tooltip: String::new(),
+            laid_out: None,
             outbox: Vec::new(),
         }
     }
@@ -84,6 +101,7 @@ impl Clone for ControlBase {
             expand: self.expand,
             blocks_pointer: self.blocks_pointer,
             tooltip: self.tooltip.clone(),
+            laid_out: self.laid_out,
             outbox: Vec::new(),
         }
     }
@@ -269,6 +287,20 @@ pub trait Control: Node {
     fn on_mouse_leave(&mut self) {}
     fn on_mouse_down(&mut self, _button: MouseButton, _pos: Vec2) {}
     fn on_mouse_up(&mut self, _button: MouseButton, _pos: Vec2) {}
+    /// The left button went down on this control and is still held:
+    /// called every frame of the drag with the pointer's position
+    /// (screen pixels), wherever it went, the frame of the press
+    /// included. A splitter follows it.
+    fn on_mouse_drag(&mut self, _pos: Vec2) {}
+    /// A second left press close to the first one (in time and place,
+    /// [`DOUBLE_CLICK_TIME`](crate::DOUBLE_CLICK_TIME)) while the
+    /// pointer is over this control; sent after its `on_mouse_down`.
+    fn on_double_click(&mut self, _pos: Vec2) {}
+    /// The pointer's look while it is over this control, or dragging
+    /// from it ([`CursorIcon::Default`] for most).
+    fn cursor(&self) -> CursorIcon {
+        CursorIcon::Default
+    }
     fn on_mouse_wheel(&mut self, _delta: f32) {}
     fn on_key_press(&mut self, _key: Key) {}
     /// A typed character (from `Input::chars_typed`, control characters

@@ -9,6 +9,7 @@
 //! (`ControlBase::blocks_pointer`), so that click doesn't also reach a
 //! panel or the preview.
 
+use super::docks::DockSide;
 use super::gizmo::Mode;
 use super::start::StartMode;
 use super::style::{self, ROW_H};
@@ -118,6 +119,24 @@ fn menus() -> Vec<(&'static str, Vec<Entry>)> {
                     key(""),
                     C::View(ViewCommand::FrameScene),
                 ),
+                Separator,
+                Item(
+                    "Left Dock",
+                    style::command_key("B"),
+                    C::ToggleDock(DockSide::Left),
+                ),
+                Item(
+                    "Right Dock",
+                    style::alt_command_key("B"),
+                    C::ToggleDock(DockSide::Right),
+                ),
+                Item(
+                    "Bottom Dock",
+                    style::command_key("J"),
+                    C::ToggleDock(DockSide::Bottom),
+                ),
+                Item("Scene Only", style::shift_command_key("F"), C::SceneOnly),
+                Item("Reset Layout", key(""), C::ResetLayout),
             ],
         ),
         (
@@ -187,6 +206,9 @@ pub struct MenuState {
     pub tool: Tool,
     /// The edit view is fitted to the game's screen (D7.4).
     pub fitted: bool,
+    /// Left, right and bottom docks shown, and the scene alone (D7.3).
+    pub docks: [bool; 3],
+    pub scene_only: bool,
 }
 
 #[derive(Node, Clone, Debug)]
@@ -400,6 +422,7 @@ impl MenuBar {
             use EditorCommand as C;
             let enabled = match command {
                 C::TogglePlay | C::ToggleBridge => true,
+                C::ToggleDock(_) | C::SceneOnly | C::ResetLayout => true,
                 C::Quit => true,
                 C::Undo => editing && state.can_undo,
                 C::Redo => editing && state.can_redo,
@@ -424,6 +447,17 @@ impl MenuBar {
                 }
                 if *command == C::View(ViewCommand::Fit) {
                     button.set_selected(state.fitted);
+                }
+                if let C::ToggleDock(side) = command {
+                    let i = match side {
+                        DockSide::Left => 0,
+                        DockSide::Right => 1,
+                        DockSide::Bottom => 2,
+                    };
+                    button.set_selected(state.docks[i]);
+                }
+                if *command == C::SceneOnly {
+                    button.set_selected(state.scene_only);
                 }
             }
             if *command == C::TogglePlay {

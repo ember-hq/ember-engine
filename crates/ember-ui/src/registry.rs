@@ -40,7 +40,8 @@ impl ControlRegistry {
     }
 
     /// A registry with every built-in control: `Label`, `Button`, `Panel`, `ProgressBar`,
-    /// `Image`, `Icon`, `TextInput`, `ScrollContainer`, `VBox`, `HBox`, `Stretch`.
+    /// `Image`, `Icon`, `TextInput`, `ScrollContainer`, `VBox`, `HBox`, `Stretch`,
+    /// `Splitter`.
     pub fn with_builtins() -> Self {
         let mut r = Self::new();
         r.register::<crate::Label>()
@@ -54,7 +55,8 @@ impl ControlRegistry {
             .register::<crate::ScrollContainer>()
             .register::<crate::VBox>()
             .register::<crate::HBox>()
-            .register::<crate::Stretch>();
+            .register::<crate::Stretch>()
+            .register::<crate::Splitter>();
         r
     }
 
