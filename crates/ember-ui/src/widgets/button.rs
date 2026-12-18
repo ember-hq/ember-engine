@@ -30,6 +30,10 @@ pub const MARK_SIZE: f32 = 10.0;
 /// the left of a list row: give it to every row of the list.
 pub const CHECK_INDENT: f32 = 20.0;
 
+/// The room between a [`ButtonStyle::Swatch`]'s edge and its dot, where
+/// its ring goes.
+const SWATCH_RING_ROOM: f32 = 4.0;
+
 /// How a button is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ButtonStyle {
@@ -44,6 +48,9 @@ pub enum ButtonStyle {
     /// A tab: flat, dim text; `selected` gives it the panel colour, bright
     /// text and an accent underline.
     Tab,
+    /// A colour swatch: a round dot of its `tint`, with a thin ring when
+    /// hovered and a strong one when `selected`. Its text is not drawn.
+    Swatch,
 }
 
 /// The sides where a button meets the next one of a group (a split
@@ -447,9 +454,59 @@ const STYLES: &[(&str, ButtonStyle)] = &[
     ("flat", ButtonStyle::Flat),
     ("accent", ButtonStyle::Accent),
     ("tab", ButtonStyle::Tab),
+    ("swatch", ButtonStyle::Swatch),
 ];
 
 impl Button {
+    /// A [`ButtonStyle::Swatch`]: the dot keeps its colour under the
+    /// pointer; a ring around it answers instead.
+    fn draw_swatch(&self, ui: &mut UiDrawContext) {
+        let rect = self.rect();
+        let theme = ui.theme().clone();
+        let side = rect.w.min(rect.h);
+        if side <= 0.0 {
+            return;
+        }
+        let square = Rect::new(
+            rect.x + (rect.w - side) / 2.0,
+            rect.y + (rect.h - side) / 2.0,
+            side,
+            side,
+        );
+        let disabled = self.state == ButtonState::Disabled;
+        let glow = crate::theme::ease(self.glow);
+        if ui.shows_focus_ring() {
+            ui.draw_focus_ring(square, side / 2.0);
+        }
+        // The ring: strong when picked, faint and fading in under the
+        // pointer.
+        let ring = if self.selected {
+            Some(theme.text)
+        } else if glow > 0.0 && !disabled {
+            Some(crate::theme::with_alpha(theme.text_dim, glow * 0.6))
+        } else {
+            None
+        };
+        let inner = (side * 0.5).min(SWATCH_RING_ROOM);
+        if let Some(c) = ring {
+            let r = Rect::new(square.x + 1.0, square.y + 1.0, side - 2.0, side - 2.0);
+            ui.draw_border_rounded(r, r.w / 2.0, 2.0, c);
+        }
+        let dot = Rect::new(
+            square.x + inner,
+            square.y + inner,
+            side - 2.0 * inner,
+            side - 2.0 * inner,
+        );
+        let mut colour = self.tint.unwrap_or(theme.accent);
+        if disabled {
+            colour = crate::theme::with_alpha(colour, 0.4);
+        } else if self.state == ButtonState::Pressed {
+            colour = darken(colour);
+        }
+        ui.draw_background_rounded(dot, dot.w / 2.0, colour);
+    }
+
     fn own_property(&self, key: &str) -> Option<ember_core::Variant> {
         use crate::props::*;
         use ember_core::Variant;
@@ -610,6 +667,10 @@ impl Control for Button {
     }
 
     fn draw_control(&self, ui: &mut UiDrawContext) {
+        if self.style == ButtonStyle::Swatch {
+            self.draw_swatch(ui);
+            return;
+        }
         let rect = self.rect();
         let theme = ui.theme().clone();
         let ring = ui.shows_focus_ring();
@@ -687,6 +748,8 @@ impl Control for Button {
                 }
                 (Some(bg), None)
             }
+            // Drawn by `draw_swatch`, before this.
+            ButtonStyle::Swatch => (None, None),
             ButtonStyle::Tab => {
                 let bg = if self.selected {
                     Some(theme.tab_selected_bg)

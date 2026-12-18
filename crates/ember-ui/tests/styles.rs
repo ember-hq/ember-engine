@@ -597,3 +597,56 @@ fn a_field_border_colour_shows_until_it_is_focused() {
         .collect();
     assert_eq!(borders, vec![changed]);
 }
+
+#[test]
+fn a_swatch_keeps_its_colour_under_the_pointer_and_rings_instead() {
+    let pink = Color::new(0.8, 0.6, 0.95, 1.0);
+    let rect = Rect::new(10.0, 10.0, 32.0, 32.0);
+    let mut b = placed(
+        Button::new("unseen")
+            .with_style(ButtonStyle::Swatch)
+            .with_tint(pink),
+        rect,
+    );
+    let dot = |calls: &[RecordedCall]| {
+        rounded_fills(calls)
+            .into_iter()
+            .filter(|f| f.2.is_none())
+            .collect::<Vec<_>>()
+    };
+    let rings = |calls: &[RecordedCall]| {
+        rounded_fills(calls)
+            .into_iter()
+            .filter(|f| f.2.is_some())
+            .count()
+    };
+    // At rest: one round dot of its colour, no ring, no text.
+    let calls = draw(&b);
+    let d = dot(&calls);
+    assert_eq!(d.len(), 1);
+    assert_eq!(d[0].3, pink);
+    assert_eq!(d[0].1 * 2.0, d[0].0.w, "round");
+    assert_eq!(rings(&calls), 0);
+    assert!(
+        !calls
+            .iter()
+            .any(|c| matches!(c, RecordedCall::DrawText { .. }))
+    );
+    // Hovered: the same dot, and a ring around it.
+    b.on_mouse_enter();
+    b.animate(1.0);
+    let calls = draw(&b);
+    assert_eq!(dot(&calls), d, "the dot is unchanged");
+    assert_eq!(rings(&calls), 1);
+    // Picked: a strong ring in the text colour.
+    b.on_mouse_leave();
+    b.animate(1.0);
+    b.selected = true;
+    let calls = draw(&b);
+    let ring: Vec<_> = rounded_fills(&calls)
+        .into_iter()
+        .filter(|f| f.2.is_some())
+        .collect();
+    assert_eq!(ring.len(), 1);
+    assert_eq!(ring[0].3, Theme::dark().text);
+}

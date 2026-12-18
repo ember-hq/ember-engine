@@ -132,7 +132,7 @@ fn editor_settings_apply_at_once_cancel_puts_back_and_done_keeps() {
     assert_eq!(saved(&config).theme_choice(), ThemeChoice::EmberLight);
     // An accent swatch.
     let blue = parse_hex("#7C9CFF").unwrap();
-    click(&mut e, d.accents[2].1);
+    click(&mut e, d.accents[2]);
     assert_eq!(style::palette().accent, blue);
     assert_eq!(saved(&config).accent(), Some("#7C9CFF"));
     // Reduce motion is saved, and the controls keep still at once.

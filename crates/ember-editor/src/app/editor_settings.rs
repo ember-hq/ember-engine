@@ -103,6 +103,9 @@ pub struct PrefsState {
 /// How often `theme.json` is looked at while it is the theme.
 pub const POLL: Duration = Duration::from_secs(1);
 
+/// An accent swatch's side: a 24 point dot with room for its ring.
+const SWATCH: f32 = 32.0;
+
 fn shortcut(mac: &str) -> String {
     if cfg!(target_os = "macos") {
         mac.to_string()
@@ -139,8 +142,8 @@ pub struct EditorSettingsPanel {
     /// Clear on play: the same setting as the Output's switch.
     pub clear_output: NodeId,
     pub themes: [ThemeCard; 3],
-    /// The accent swatches: their ring and their button.
-    pub accents: Vec<(NodeId, NodeId)>,
+    /// The accent swatches, one button each.
+    pub accents: Vec<NodeId>,
     pub reduce_motion: NodeId,
     pub open_file: NodeId,
     pub import: NodeId,
@@ -321,23 +324,14 @@ impl EditorSettingsPanel {
             let colour = style::parse_hex(hex).unwrap_or(p.accent);
             let col = add(tree, row, VBox::new());
             style::spacer(tree, col);
-            let ring = add(
-                tree,
-                col,
-                Panel::new()
-                    .with_background(colour)
-                    .with_border(2.0, Some(colour))
-                    .with_corner_radius(12.0)
-                    .with_min_size(Vec2::new(24.0, 24.0)),
-            );
             let mut b = Button::new("")
-                .flat()
-                .with_anchors(Anchors::FULL_RECT)
-                .with_padding(Vec2::ZERO);
+                .with_style(ButtonStyle::Swatch)
+                .with_tint(colour)
+                .with_min_size(Vec2::splat(SWATCH));
             b.base_mut().tooltip = hex.into();
-            let button = add(tree, ring, b);
+            let button = add(tree, col, b);
             style::spacer(tree, col);
-            accents.push((ring, button));
+            accents.push(button);
         }
         let row = shell.row(
             tree,
@@ -528,13 +522,13 @@ impl EditorSettingsPanel {
             }
         }
         let picked = s.accent().map(str::to_ascii_uppercase);
-        for (hex, &(ring, _)) in ACCENTS.iter().zip(&self.accents) {
+        for (hex, &swatch) in ACCENTS.iter().zip(&self.accents) {
             let colour = style::parse_hex(hex).unwrap_or(p.accent);
             let on = picked.as_deref() == Some(*hex)
                 || (picked.is_none() && colour == EditorTheme::preset_accent(s.theme_choice()));
-            if let Some(panel) = node_mut::<Panel>(tree, ring) {
-                panel.background = Some(colour);
-                panel.border_color = Some(if on { p.text_strong } else { colour });
+            if let Some(b) = node_mut::<Button>(tree, swatch) {
+                b.tint = Some(colour);
+                b.selected = on;
             }
         }
         let text = file.map_or_else(
@@ -589,7 +583,7 @@ impl EditorSettingsPanel {
         }
         let change = if let Some(i) = self.themes.iter().position(|t| t.card.button == button) {
             Change::Theme(ThemeChoice::ALL[i])
-        } else if let Some(i) = self.accents.iter().position(|&(_, b)| b == button) {
+        } else if let Some(i) = self.accents.iter().position(|&b| b == button) {
             Change::Accent(ACCENTS[i].to_string())
         } else if button == self.open_file {
             Change::OpenThemeFile

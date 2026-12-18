@@ -865,6 +865,11 @@ the design notes' v0.4 decisions page; each entry names its own.
 
 ### Fixed
 
+- Editor: hovering an accent colour in Editor Settings no longer turns it
+  into a grey box. The swatches use the new `swatch` Button style: the
+  dot keeps its colour, a faint ring answers the pointer, and a strong
+  ring marks the colour in use.
+
 - Editor: picking another file in the Project tab no longer makes its
   card shrink for a frame and grow back (the size line keeps its room
   while the file's details load).
