@@ -34,7 +34,7 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
     (
         "say",
         "demo.say(text, seconds?)",
-        "Shows a caption and waits `seconds` (default: long enough to read it; 0 goes on at once). It stays while the next steps play, until the next `say`; `demo.say()` hides it.",
+        "Shows a caption, and the next steps play under it. It stays until the next `say`, which waits until this one has been read (0.4 s a word and 1.5 s, at least 2.5 s); `demo.say()` hides it. With `seconds`, also waits that long first.",
     ),
     (
         "wait",
@@ -246,7 +246,7 @@ pub enum Button {
 /// What a `demo.*` call asks the editor to do.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DemoCall {
-    /// `None`: hide the caption. `seconds`: `None` for reading time.
+    /// `None`: hide the caption. `seconds`: also wait that long.
     Say {
         text: Option<String>,
         seconds: Option<f64>,

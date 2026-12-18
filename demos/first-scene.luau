@@ -5,64 +5,73 @@
 --
 -- Written for the player's demo game (crates/ember-player/demo), which
 -- the demo plays on a copy of. How to write one: docs/guides/demos.md.
+--
+-- Each caption comes before the steps it explains and stays until it has
+-- been read; the player waits a moment after each step on its own.
 
-demo.say("Welcome to Ember. Let's add a hero to this scene, in under a minute.", 3)
+demo.say("Welcome to Ember. Let's add a hero to this scene.")
+demo.wait(1)
 
 -- The game's files, and the scene this game opens on.
+demo.say("The Project tab holds every file of the game.")
 demo.click({ tab = "Project" })
-demo.say("The Project tab holds every file of the game. A double click opens a scene.", 0)
+demo.say("A double click opens a scene.")
 demo.double_click({ text = "main.escene", within = "left dock" })
-demo.wait(0.6)
+demo.wait(1)
 demo.click({ tab = "Scene", within = "left dock" })
 
 -- A new node, from the Add Node dialog.
-demo.say("Pick where the new node goes, then open Add Node.", 0)
+demo.say("Pick where the new node goes, then open Add Node.")
 demo.click({ text = "Demo", within = "left dock" })
 demo.click({ tooltip = "Add a node" })
 demo.wait_for({ text = "Search nodes by name or by what they do" })
-demo.say("Search by name or by what a node does.", 0)
+demo.say("Search by name, or by what a node does.")
 demo.type("Sprite")
-demo.wait(0.5)
+demo.wait(1)
 demo.double_click({ text = "Sprite", within = "dialog" })
 demo.wait_gone({ text = "Search nodes by name or by what they do" })
+demo.wait(1)
 
 -- The inspector: a name, a position typed, then dragged.
-demo.say("The inspector edits the selected node. First, a name.", 0)
+demo.say("The inspector edits the selected node. First, a name.")
 demo.click({ tooltip = "The node's name" })
 demo.key("cmd+a")
 demo.type("Hero")
 demo.key("enter")
 
-demo.say("Type a value: down to the ground…", 0)
+demo.say("Type a value: down to the ground.")
 demo.click({ row = "Position", field = 2 })
 demo.key("cmd+a")
 demo.type("148")
 demo.key("enter")
-demo.say("…or drag the X tag to scrub it. ⌘ takes big steps, Shift fine ones.", 0)
+demo.say("Or drag the X tag to scrub it.")
+demo.say("⌘ takes big steps, Shift fine ones.")
 demo.drag({ row = "Position", field = 1, fx = 0.1 }, { dx = 75 }, "cmd")
-demo.wait(0.4)
+demo.wait(1)
 
 -- A list of choices: the dropdown every enum property has.
-demo.say("Choices are dropdowns. Pixel art reads best with Nearest.", 0)
+demo.say("Choices are dropdowns. Pixel art reads best with Nearest.")
 demo.click({ row = "Filter", field = 1 })
 demo.click({ text = "Nearest", within = "list" })
-demo.wait(0.4)
+demo.wait(1)
 
 -- The console runs Luau on the open scene.
-demo.say("The Console runs Luau on the scene: every line is one undo step.", 0)
+demo.say("The Console runs Luau on the scene.")
 demo.click({ tab = "Console" })
+demo.say("Every line it runs is one undo step.")
 demo.click({ text = "Type Luau, Enter runs it" })
 demo.type("help()")
 demo.key("enter")
-demo.wait(2)
-demo.say("Our hero needs a picture: one line gives it the flame.", 0)
+demo.wait(2.5)
+demo.say("Our hero needs a picture: one line gives it the flame.")
 demo.type('editor.set("Hero", "texture", "art/flame.png")')
 demo.key("enter")
-demo.wait(1.5)
+demo.wait(2.5)
 
 -- Save.
-demo.say("Save with ⌘S. That's a scene, edited by hand and by script.", 0)
+demo.say("Save with ⌘S.")
 demo.key("cmd+s")
 demo.wait_gone({ text = "main.escene ●" })
-demo.wait(2)
+demo.say("That's a scene, edited by hand and by script.")
+demo.wait(1)
 demo.say()

@@ -325,3 +325,70 @@ fn a_held_key_plays_the_game_and_a_line_break_presses_enter() {
         d.player.status()
     );
 }
+
+/// Frames (at 60 a second, played in time, not fast) from the first
+/// caption going up to `second` showing, and to the demo's end.
+fn paced(source: &str, second: &str, speed: f64) -> (usize, usize) {
+    use ember_core::MainLoop;
+    use ember_input::InputSink;
+    let opened = ember_editor::project::open_project_on(
+        &game(),
+        None,
+        std::sync::Arc::new(ember_scene::builtin_classes()),
+    )
+    .unwrap();
+    let script = DemoScript::new("t.luau", source).unwrap();
+    let opts = Options {
+        fast: false,
+        speed,
+        shell: ShellPolicy::Skip,
+        echo: false,
+    };
+    let mut d = demo::headless(
+        build_app_tree(opened.app),
+        Player::new(script, "t.luau", opts),
+    );
+    assert!(d.init());
+    let (mut first, mut changed) = (None, None);
+    for frame in 0..1_000 {
+        d.set_input(ember_input::Input::default());
+        d.process(1.0 / 60.0);
+        d.draw();
+        d.inner.rendering_mut().inner.clear_calls();
+        let caption = d.player.overlay().caption.map(|c| c.text);
+        match caption.as_deref() {
+            Some(t) if t == second => {
+                changed.get_or_insert(frame);
+            }
+            Some(_) => {
+                first.get_or_insert(frame);
+            }
+            None => {}
+        }
+        if d.player.status().over() {
+            let first = first.unwrap();
+            return (changed.unwrap() - first, frame - first);
+        }
+    }
+    panic!("the demo did not end");
+}
+
+#[test]
+fn a_caption_stays_until_it_is_read_while_the_next_steps_play() {
+    // 12 words: 0.4 s each and 1.5 s, 6.3 s. The 4 s wait plays under
+    // it, so "Two" comes at 6.3 s, not after 10.3 s; then it is read
+    // (2.5 s at least) before the demo ends.
+    let source = "demo.say(\"One two three four five six seven eight nine ten eleven twelve.\")\n\
+                  demo.wait(4)\n\
+                  demo.say(\"Two\")\n";
+    let at = |frames: usize| frames as f64 / 60.0;
+    let (two, end) = paced(source, "Two", 1.0);
+    assert!((at(two) - 6.3).abs() < 0.1, "{}", at(two));
+    assert!((at(end) - 8.8).abs() < 0.1, "{}", at(end));
+    // --speed 2 is twice as fast.
+    let (two, _) = paced(source, "Two", 2.0);
+    assert!((at(two) - 3.15).abs() < 0.1, "{}", at(two));
+    // A short caption is up 2.5 s at least.
+    let (two, _) = paced("demo.say(\"Hi.\")\ndemo.say(\"Two\")\n", "Two", 1.0);
+    assert!((at(two) - 2.5).abs() < 0.1, "{}", at(two));
+}

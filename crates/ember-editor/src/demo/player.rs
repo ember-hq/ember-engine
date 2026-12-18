@@ -27,6 +27,22 @@ const FAST_FPS: f64 = 60.0;
 /// How long the end caption stays.
 const END_CAPTION: f64 = 4.0;
 
+// The pace at speed 1, for a first-time viewer to follow (a fast run
+// skips every wait).
+/// A pointer move, shortest and longest, in seconds (eased).
+const GLIDE: (f64, f64) = (0.6, 0.9);
+/// The rest on a target before the click.
+const REST: f64 = 0.25;
+/// After a click: a menu, a field or a tab shows.
+const AFTER_CLICK: f64 = 0.8;
+/// After a key, a drag: a value set, a node moved.
+const AFTER_CHANGE: f64 = 1.1;
+/// After a scroll.
+const AFTER_SCROLL: f64 = 0.5;
+/// A character typed: 10 a second, code 8.
+const TYPE_CHAR: f64 = 0.1;
+const TYPE_CODE: f64 = 0.125;
+
 /// What a demo may do with its Shell steps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShellPolicy {
@@ -189,6 +205,12 @@ pub struct Player {
     viewport: glam::Vec4,
     // What the overlay shows.
     caption: Option<(String, Tone)>,
+    /// When (demo seconds) the caption came up, and how long it takes to
+    /// read: the next caption waits for that, so none is cut short.
+    caption_since: f64,
+    caption_read: f64,
+    /// The script is over; its last caption is still being read.
+    ending: bool,
     caption_alpha: f32,
     caption_top: bool,
     want_top: bool,
@@ -237,6 +259,9 @@ impl Player {
             shell_ok,
             viewport: glam::Vec4::ZERO,
             caption: None,
+            caption_since: 0.0,
+            caption_read: 0.0,
+            ending: false,
             caption_alpha: 0.0,
             caption_top: false,
             want_top: false,
@@ -279,6 +304,15 @@ impl Player {
 
     fn speed(&self) -> f64 {
         self.opts.speed * self.script_speed * self.live_speed
+    }
+
+    /// Demo seconds the caption on screen still needs to be read (0
+    /// when fast).
+    fn reading_left(&self) -> f64 {
+        if self.opts.fast || self.caption.is_none() {
+            return 0.0;
+        }
+        (self.caption_read - (self.clock - self.caption_since)).max(0.0)
     }
 
     fn show_hint(&mut self) {
@@ -395,6 +429,10 @@ impl Player {
         if self.status != Status::Playing {
             return false;
         }
+        if self.ending {
+            self.stop(Status::Finished);
+            return false;
+        }
         let reply = std::mem::replace(&mut self.reply, Reply::Done);
         let step = self
             .script
@@ -409,8 +447,20 @@ impl Player {
                 true
             }
             Ok(Step::Done) => {
-                self.stop(Status::Finished);
-                false
+                // The last caption is read to the end before the demo
+                // says it is over.
+                let left = self.reading_left();
+                if left > 0.0 {
+                    self.ending = true;
+                    self.ops.push_back(Op::Pause {
+                        secs: left,
+                        min_frames: 0,
+                    });
+                    true
+                } else {
+                    self.stop(Status::Finished);
+                    false
+                }
             }
             Err(e) => {
                 self.stop(Status::Failed(e.message));
@@ -552,9 +602,15 @@ impl Player {
     /// Turn a call into ops.
     fn expand(&mut self, call: DemoCall) {
         use Op::*;
-        let settle = || Pause {
-            secs: 0.35,
+        // After a step, time to see what it changed.
+        let settle = |secs: f64| Pause {
+            secs,
             min_frames: 2,
+        };
+        // The pointer rests on its target before it clicks.
+        let rest = || Pause {
+            secs: REST,
+            min_frames: 0,
         };
         let mut ops: Vec<Op> = Vec::new();
         let mods = |m: &Option<String>| -> Result<Vec<Key>, String> {
@@ -565,16 +621,16 @@ impl Player {
         };
         match call {
             DemoCall::Say { text, seconds } => {
-                let secs = match (&text, seconds) {
-                    (_, Some(s)) => s,
-                    (Some(t), None) => reading_time(t),
-                    (None, None) => 0.0,
-                };
+                // The caption goes up (once the one before has been
+                // read) and the next steps play under it; `seconds`
+                // also waits that long.
                 ops.push(Caption(text, Tone::Plain));
-                ops.push(Pause {
-                    secs,
-                    min_frames: 0,
-                });
+                if let Some(secs) = seconds.filter(|s| *s > 0.0) {
+                    ops.push(Pause {
+                        secs,
+                        min_frames: 0,
+                    });
+                }
             }
             DemoCall::Wait(s) => ops.push(Pause {
                 secs: s,
@@ -593,6 +649,7 @@ impl Player {
                     Err(e) => return self.fail_call(e),
                 };
                 ops.extend(reach(target));
+                ops.push(rest());
                 if !held.is_empty() {
                     ops.push(Hold(held));
                 }
@@ -615,7 +672,7 @@ impl Player {
                     ops.push(Up(button));
                 }
                 ops.push(Release);
-                ops.push(settle());
+                ops.push(settle(AFTER_CLICK));
             }
             DemoCall::Hover { target, seconds } => {
                 ops.extend(reach(target));
@@ -630,6 +687,7 @@ impl Player {
                     Err(e) => return self.fail_call(e),
                 };
                 ops.extend(reach(from));
+                ops.push(rest());
                 if !held.is_empty() {
                     ops.push(Hold(held));
                 }
@@ -654,7 +712,7 @@ impl Player {
                 });
                 ops.push(Up(Button::Left));
                 ops.push(Release);
-                ops.push(settle());
+                ops.push(settle(AFTER_CHANGE));
             }
             DemoCall::Scroll { target, notches } => {
                 ops.extend(reach(target));
@@ -667,10 +725,16 @@ impl Player {
                         min_frames: 0,
                     });
                 }
-                ops.push(settle());
+                ops.push(settle(AFTER_SCROLL));
             }
             DemoCall::Type(text) => {
                 ops.push(ShellFocus(false));
+                // Lines of code go a little slower than a word.
+                let each = if text.contains('\n') {
+                    TYPE_CODE
+                } else {
+                    TYPE_CHAR
+                };
                 for c in text.chars() {
                     // A line break is the Enter key, a tab the Tab key
                     // and `\b` Backspace, as a person types them: a code
@@ -690,12 +754,12 @@ impl Player {
                         None => ops.push(Char { c, shell: false }),
                     }
                     ops.push(Pause {
-                        secs: 0.055,
+                        secs: if c == '\n' { each * 3.0 } else { each },
                         min_frames: 0,
                     });
                 }
                 ops.push(Pause {
-                    secs: 0.2,
+                    secs: 0.4,
                     min_frames: 1,
                 });
             }
@@ -730,7 +794,7 @@ impl Player {
                 }
                 ops.push(KeyUp(key));
                 ops.push(Release);
-                ops.push(settle());
+                ops.push(settle(AFTER_CHANGE));
             }
             DemoCall::Shell(command) => {
                 if !self.script.shell_commands().contains(&command) {
@@ -756,7 +820,7 @@ impl Player {
                     for c in command.chars() {
                         ops.push(Char { c, shell: true });
                         ops.push(Pause {
-                            secs: 0.05,
+                            secs: TYPE_CHAR,
                             min_frames: 0,
                         });
                     }
@@ -767,7 +831,7 @@ impl Player {
                     ops.push(KeyDown(Key::Enter));
                     ops.push(KeyUp(Key::Enter));
                     ops.push(Pause {
-                        secs: 0.6,
+                        secs: AFTER_CHANGE + 0.5,
                         min_frames: 2,
                     });
                 }
@@ -910,7 +974,12 @@ impl Player {
                 Done::Next
             }
             Op::Caption(text, tone) => {
+                if self.reading_left() > 0.0 {
+                    return Done::Again;
+                }
                 self.caption = text.clone().map(|t| (t, *tone));
+                self.caption_since = self.clock;
+                self.caption_read = text.as_deref().map_or(0.0, reading_time);
                 Done::Next
             }
             Op::ShellFocus(want) => {
@@ -1012,7 +1081,7 @@ impl Player {
                 let secs = if d < 1.0 {
                     0.0
                 } else {
-                    (0.28 + f64::from(d) / 1500.0).clamp(0.3, 0.85)
+                    (GLIDE.0 + f64::from(d) / 2000.0).clamp(GLIDE.0, GLIDE.1)
                 };
                 self.running.glide = Some((self.pointer, dest, secs));
                 self.pointer
@@ -1148,9 +1217,11 @@ fn reach(target: Target) -> [Op; 4] {
     ]
 }
 
-/// Long enough to read `text` without hurrying.
-fn reading_time(text: &str) -> f64 {
-    (1.2 + 0.055 * text.chars().count() as f64).clamp(1.8, 7.0)
+/// Long enough to read `text` without hurrying, and look at what it
+/// points at: 0.4 s a word (150 words a minute) and 1.5 s more, at
+/// least 2.5 s.
+pub fn reading_time(text: &str) -> f64 {
+    (1.5 + 0.4 * text.split_whitespace().count() as f64).max(2.5)
 }
 
 fn ease(t: f64) -> f64 {
