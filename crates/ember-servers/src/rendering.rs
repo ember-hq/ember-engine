@@ -19,7 +19,8 @@
 //!   as they fall.
 
 use crate::{
-    Camera2d, Circle, FontId, RenderFeature, ServerError, TextMetrics, TextureFilter, TextureId,
+    BlendMode, Camera2d, Circle, FontId, Light, Material, Outlines, Picture, RenderFeature,
+    ServerError, ShaderCode, ShaderId, SpriteFx, TextMetrics, TextureFilter, TextureId,
 };
 use ember_core::math::Rect;
 use ember_core::{Color, Image};
@@ -76,6 +77,13 @@ pub trait RenderingServer {
 
     /// The clip in effect, `None` when drawing is unclipped.
     fn clip_rect(&self) -> Option<Rect>;
+
+    /// The screen pixels a draw can reach: the clip, kept inside the
+    /// window by a backend that knows it. `None`: not known. What lies
+    /// outside need not be drawn (`TileMap`, v0.4 Q1).
+    fn visible_area(&self) -> Option<Rect> {
+        self.clip_rect()
+    }
 
     // --- Node transforms (ADR-064) ---
 
@@ -165,6 +173,106 @@ pub trait RenderingServer {
     /// `tint` multiplies every channel (use `Color::WHITE` for no tint).
     fn draw_sprite(&mut self, texture: TextureId, dst: Rect, src: Option<Rect>, tint: Color);
 
+    /// [`draw_sprite`](Self::draw_sprite) with a flash or an outline
+    /// (v0.4 L2). The default draws it plain.
+    fn draw_sprite_fx(
+        &mut self,
+        texture: TextureId,
+        dst: Rect,
+        src: Option<Rect>,
+        tint: Color,
+        _fx: SpriteFx,
+    ) {
+        self.draw_sprite(texture, dst, src, tint);
+    }
+
+    // --- Blending, pictures, light (v0.4 L1 and L3, ADR-090) ---
+
+    /// How all subsequent draws are laid over what is there, until
+    /// changed. `begin_frame` sets it back to `Alpha`. The default
+    /// ignores it.
+    fn set_blend(&mut self, _blend: BlendMode) {}
+    fn blend(&self) -> BlendMode {
+        BlendMode::Alpha
+    }
+
+    /// Draw on `picture`, `width` × `height` pixels filled with `clear`,
+    /// until [`end_picture`](Self::end_picture): screen pixels are then
+    /// the picture's, and the clip and camera start over. Pictures do not
+    /// nest. `false` (and nothing changes) without
+    /// [`RenderFeature::Pictures`].
+    fn begin_picture(
+        &mut self,
+        _picture: Picture,
+        _width: u32,
+        _height: u32,
+        _clear: Color,
+    ) -> bool {
+        false
+    }
+
+    /// Back to the screen, with the clip and camera from before.
+    fn end_picture(&mut self) {}
+
+    /// Draw `picture` over `dst` (screen pixels), its pixels sharp at any
+    /// size: they are first grown by a whole number, then brought to size.
+    fn draw_picture(&mut self, _picture: Picture, _dst: Rect) {}
+
+    /// Darken everything drawn so far to `ambient`, except where `lights`
+    /// shine (world space, through the camera). What is drawn after stays
+    /// as bright as it is. `shadows[i]`, when there is one, is what stops
+    /// light `i` if its `shadows` is on (ADR-101), with soft edges when
+    /// its `blur` is above 0 ([`Outlines::penumbrae`], ADR-105); a
+    /// backend without [`RenderFeature::Shadows`] lets it through. The
+    /// default does nothing.
+    fn draw_lights(&mut self, _ambient: Color, _lights: &[Light], _shadows: &[Outlines]) {}
+
+    // --- Shaders (v0.4 L2, ADR-097) ---
+
+    /// Compile a custom shader. An error says what is wrong, at the
+    /// file's line when the compiler names one; the game goes on. The
+    /// default supports none.
+    fn create_shader(&mut self, _code: &ShaderCode) -> Result<ShaderId, ServerError> {
+        Err(ServerError::NotSupported)
+    }
+
+    /// Forget a shader. Draws already made with it still show.
+    fn destroy_shader(&mut self, _id: ShaderId) {}
+
+    /// [`draw_sprite`](Self::draw_sprite) through `material`: the shader
+    /// sees the texture, the frame drawn is its box, and it may draw up
+    /// to [`shader::MARGIN`](crate::shader::MARGIN) texture pixels
+    /// outside it. The default draws it plain.
+    fn draw_sprite_material(
+        &mut self,
+        texture: TextureId,
+        dst: Rect,
+        src: Option<Rect>,
+        tint: Color,
+        _material: &Material,
+    ) {
+        self.draw_sprite(texture, dst, src, tint);
+    }
+
+    /// Draw on a clear layer from now on, until
+    /// [`end_layer`](Self::end_layer), which lays it on what was there
+    /// through a shader. `area` (screen pixels) is the box the shader
+    /// sees; it may draw `MARGIN` pixels outside. Layers nest, a few
+    /// deep. `false` (and nothing changes) when the backend has none:
+    /// then draw plainly.
+    fn begin_layer(&mut self, _area: Rect) -> bool {
+        false
+    }
+
+    /// Lay the layer on what is under it, through `material`, in the
+    /// current blend.
+    fn end_layer(&mut self, _material: &Material) {}
+
+    /// Shade what is drawn under `area` (screen pixels) so far through
+    /// `material`, which reads it as its picture: a screen effect. The
+    /// default leaves it as it is.
+    fn draw_screen_material(&mut self, _area: Rect, _material: &Material) {}
+
     // --- Text ---
 
     /// Draw text using the current default font.
@@ -216,4 +324,22 @@ pub trait RenderingServer {
     // --- Capability probing ---
 
     fn supports(&self, feature: RenderFeature) -> bool;
+
+    /// Draw requests made so far (every `draw_*` call, a picture and a
+    /// set of lights each count one), counting up from the start: the
+    /// profiler takes the difference over a frame (v0.4 D3). Not the
+    /// GPU's draw calls, which the backend batches. `0` for a server
+    /// that does not count.
+    fn draw_count(&self) -> u64 {
+        0
+    }
+
+    /// What was drawn so far this frame inside `area` (window units),
+    /// top row first, every pixel opaque, at the screen's own pixels (a
+    /// Retina window gives twice the size). The editor's bridge reads
+    /// the viewport with it (v0.4 D6). `None` for a server that cannot
+    /// read back.
+    fn read_back(&mut self, _area: Rect) -> Option<Image> {
+        None
+    }
 }

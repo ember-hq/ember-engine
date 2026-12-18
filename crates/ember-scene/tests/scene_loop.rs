@@ -42,3 +42,18 @@ fn request_quit_ends_the_loop() {
     l.request_quit();
     assert!(!l.process(0.016));
 }
+
+#[test]
+fn window_requests_reach_the_runner_once_in_order() {
+    use ember_core::PlatformRequest as R;
+    let (mut l, _) = make();
+    assert!(l.init());
+    l.tree.request_platform(R::CopyText("a".into()));
+    l.tree.request_platform(R::Fullscreen(true));
+    assert!(l.process(0.016));
+    assert_eq!(
+        l.take_requests(),
+        [R::CopyText("a".into()), R::Fullscreen(true)]
+    );
+    assert_eq!(l.take_requests(), []);
+}

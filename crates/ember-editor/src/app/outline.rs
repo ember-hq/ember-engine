@@ -11,6 +11,11 @@
 //!   actions ([`ProjectTab`]). A scene opens (a second click, or Open),
 //!   or is placed as an instance (Place, or dragged onto the preview,
 //!   ADR-060). Nodes inside an instance show greyed in the Scene tab.
+//!
+//! While playing, the first tab is **Game** on a green strip, as the
+//! status bar: the running tree, nodes the game made included and
+//! freed ones gone ([`Outline::show_live`], D4). A click on a row shows
+//! that running node in the live inspector.
 
 use super::project_tab::{ClickResult, ProjectTab};
 use super::style::{self, CHROME_BG, ROW_H, SEPARATOR};
@@ -66,6 +71,10 @@ pub struct Outline {
     pub project: ProjectTab,
     pub ui_root: NodeId,
     pub tab: DockTab,
+    /// The tab strip, green while it shows the running game.
+    pub strip: NodeId,
+    /// The rows are the running game's nodes (D4).
+    pub live: bool,
 }
 
 impl Outline {
@@ -214,6 +223,8 @@ impl Outline {
             project,
             ui_root,
             tab: DockTab::Scene,
+            strip,
+            live: false,
         };
         let mut outline = outline;
         outline.place(tree, layout);
@@ -273,8 +284,12 @@ impl Outline {
         self.project.mark(tree);
     }
 
-    /// Replace the rows with one per live node.
+    /// Replace the rows with one per live node. Ignored while the rows
+    /// are the running game's.
     pub fn rebuild(&mut self, ctx: &mut NodeContext, doc: &Document, selected: Option<NodeId>) {
+        if self.live {
+            return;
+        }
         for &(button, _) in &self.rows {
             ctx.despawn(button);
         }
@@ -301,8 +316,12 @@ impl Outline {
             .collect();
     }
 
-    /// Update the selection and names in place.
+    /// Update the selection and names in place. Ignored while the rows
+    /// are the running game's.
     pub fn refresh(&self, tree: &mut NodeTree, doc: &Document, selected: Option<NodeId>) {
+        if self.live {
+            return;
+        }
         for &(button, node) in &self.rows {
             let name = doc
                 .tree()
@@ -324,6 +343,77 @@ impl Outline {
                 && b.is_disabled() == on
             {
                 b.set_disabled(!on);
+            }
+        }
+    }
+}
+
+impl Outline {
+    /// Show the running game (`true`: the Game tab on a green strip) or
+    /// the scene again. The caller fills the rows after.
+    pub fn set_live(&mut self, tree: &mut NodeTree, live: bool) {
+        self.live = live;
+        super::set_button(tree, self.scene_tab, if live { "Game" } else { "Scene" });
+        if let Some(p) = node_mut::<Panel>(tree, self.strip) {
+            p.background = Some(if live {
+                style::STATUS_PLAY_BG
+            } else {
+                CHROME_BG
+            });
+        }
+    }
+
+    /// Replace the rows with the running tree's (`rows`), `more` rows
+    /// left out past the cap.
+    pub fn show_live(
+        &mut self,
+        ctx: &mut NodeContext,
+        rows: &[crate::live::LiveRow],
+        selected: Option<NodeId>,
+        more: usize,
+    ) {
+        for &(button, _) in &self.rows {
+            ctx.despawn(button);
+        }
+        self.rows = rows
+            .iter()
+            .map(|row| {
+                let hint = match row.origin {
+                    Err(crate::live::NotKept::Spawned) => format!("{} · new", row.class),
+                    _ => row.class.to_string(),
+                };
+                let b = Button::new(row.name.as_str())
+                    .flat()
+                    .with_hint(hint)
+                    .with_indent(row.depth as f32 * INDENT)
+                    .with_selected(selected == Some(row.id))
+                    .with_min_size(Vec2::new(0.0, ROW_H));
+                (ctx.spawn_child(self.list, b), row.id)
+            })
+            .collect();
+        if more > 0 {
+            let b = Button::new(format!("… {more} more nodes"))
+                .flat()
+                .disabled()
+                .with_min_size(Vec2::new(0.0, ROW_H));
+            let b = ctx.spawn_child(self.list, b);
+            self.rows.push((b, NodeId::default()));
+        }
+    }
+
+    /// Update the running rows' names and the selection in place.
+    pub fn refresh_live(
+        &self,
+        tree: &mut NodeTree,
+        rows: &[crate::live::LiveRow],
+        selected: Option<NodeId>,
+    ) {
+        for (&(button, node), row) in self.rows.iter().zip(rows) {
+            if let Some(b) = node_mut::<Button>(tree, button) {
+                if b.text != row.name {
+                    b.set_text(row.name.clone());
+                }
+                b.set_selected(selected == Some(node));
             }
         }
     }
@@ -390,7 +480,13 @@ impl ember_scene::Node for Outline {
                     slot.tab = outline.tab;
                 }
             } else if let Some(&(_, node)) = outline.rows.iter().find(|(b, _)| *b == ev.button) {
-                ctx.emit(NodeSelected { sender: me, node });
+                if outline.live {
+                    if !node.is_null() {
+                        super::live_view::ask(ctx, super::live_view::LiveAsk::Select(node));
+                    }
+                } else {
+                    ctx.emit(NodeSelected { sender: me, node });
+                }
             } else if let Some(&(_, shift)) = outline.moves.iter().find(|(b, _)| *b == ev.button) {
                 ctx.emit(CommandRequested {
                     sender: me,

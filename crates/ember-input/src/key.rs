@@ -97,6 +97,9 @@ pub enum Key {
     /// Punctuation. `Semicolon` is the physical key right of `L` on a
     /// US layout (where `M` sits on AZERTY).
     Semicolon,
+    /// The key under Escape, left of `1` (`` ` `` on a US layout, `²` on
+    /// a French PC). The dev console's key (v0.4 D2).
+    Backquote,
 
     // Backend-specific key, for keys this enum does not model.
     // Backends pass their own code through; games rarely use this.

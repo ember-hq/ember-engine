@@ -39,6 +39,7 @@ mod route;
 mod signals;
 pub mod text;
 mod theme;
+pub mod tooltip;
 pub mod widgets;
 
 pub use classes::{UI_CLASSES, register_classes};
@@ -55,6 +56,7 @@ pub use signals::{
     ButtonClicked, FocusChanged, TextChanged, TextSubmitted, ValueChanged, register_script_signals,
 };
 pub use theme::Theme;
+pub use tooltip::{TOOLTIP_DELAY, Tooltip};
 pub use widgets::{
     Alignment, Button, ButtonState, ButtonStyle, FillDirection, Image, ImageMode, Label, Panel,
     ProgressBar, ScrollContainer, TextEdit, TextInput,
@@ -93,6 +95,9 @@ macro_rules! control_node {
                 $crate::draw_control_after_children(self, ctx);
             }
             fn draws_with_children(&self) -> bool {
+                true
+            }
+            fn is_ui(&self) -> bool {
                 true
             }
             fn ready(&mut self, ctx: &mut $crate::__private::NodeContext) {

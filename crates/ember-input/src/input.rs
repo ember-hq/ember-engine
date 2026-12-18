@@ -20,7 +20,7 @@
 //! ADR-018. Games construct it as a fixture.
 
 use crate::action::{ActionState, Swipe};
-use crate::gamepad::GamepadButton;
+use crate::gamepad::{GamepadAxis, GamepadButton};
 use crate::key::Key;
 use crate::mouse::MouseButton;
 use crate::touch::TouchPoint;
@@ -32,6 +32,15 @@ use glam::Vec2;
 /// or the persistent state at the moment of capture (`down`). A key that
 /// was pressed on frame N is in `keys_pressed` on frame N, in `keys_down`
 /// on frames N, N+1, ..., and in `keys_released` on frame N+K.
+/// A text file the player gave the game (ADR-093): dropped on the
+/// window, or picked on the web.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenedFile {
+    /// The file's name, without its folder.
+    pub name: String,
+    pub text: String,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Input {
     pub mouse_pos: Vec2,
@@ -50,12 +59,28 @@ pub struct Input {
     pub gamepad_pressed: Vec<GamepadButton>,
     pub gamepad_down: Vec<GamepadButton>,
     pub gamepad_released: Vec<GamepadButton>,
+    /// The left stick, each part -1 to 1, `y` down like the screen
+    /// (ADR-095). With several pads, the one pushed furthest.
+    pub gamepad_left_stick: Vec2,
+    pub gamepad_right_stick: Vec2,
+    /// How far each trigger is pulled, 0 to 1.
+    pub gamepad_left_trigger: f32,
+    pub gamepad_right_trigger: f32,
+    /// The names of the pads plugged in, oldest first. Every pad drives
+    /// the same buttons and sticks: one player.
+    pub gamepads: Vec<String>,
     pub touch_points: Vec<TouchPoint>,
     /// Text typed this frame, in order, as produced by the OS keyboard
     /// layout (so `é`, `Q` on AZERTY, shifted symbols are already right).
     /// Control characters (Backspace, Enter, Tab, Escape…) are excluded:
     /// read those through `keys_pressed`. ADR-032.
     pub chars_typed: Vec<char>,
+    /// Control characters typed this frame, as the keyboard layout made
+    /// them: Ctrl+A is `\u{1}` … Ctrl+Z `\u{1a}`, whatever key carries
+    /// the letter (on AZERTY, A sits where QWERTY has Q). Tab, Enter,
+    /// Backspace and Escape are left out (they are keys). The editor's
+    /// shell sends them (D1, ADR-096); a game reads `keys_pressed`.
+    pub ctrl_chars: Vec<char>,
     /// Mouse-wheel movement this frame, in the backend's notches/lines.
     /// `y > 0` means the wheel moved up (away from the user); `x` is
     /// horizontal scrolling. `Vec2::ZERO` when the wheel did not move.
@@ -64,6 +89,17 @@ pub struct Input {
     /// when the window was opened with `WindowConfig::confirm_close`;
     /// otherwise the window just closes (ADR-045).
     pub close_requested: bool,
+    /// The window is fullscreen (ADR-093). Natively, the mode last asked
+    /// for; on the web, what the page is (Escape leaves fullscreen).
+    pub fullscreen: bool,
+    /// Text the player pasted this frame: Cmd or Ctrl+V natively, the
+    /// browser's paste on the web (ADR-093). A focused text field takes it.
+    pub pasted: Option<String>,
+    /// Text files dropped on the window or picked this frame (ADR-093).
+    pub files: Vec<OpenedFile>,
+    /// Where the last `SaveFile` request went (a path natively, the
+    /// name on the web), or why it failed (ADR-093).
+    pub exported: Option<Result<String, String>>,
     /// This frame's named actions (ADR-052), filled by an
     /// `ActionResolver` (`SceneLoop::with_action_map`). Empty otherwise,
     /// and every `action*` query is then `false` / `0.0`.
@@ -135,6 +171,24 @@ impl Input {
         self.gamepad_released.contains(&button)
     }
 
+    /// How far `axis` is pushed, 0 to 1, with no dead zone.
+    pub fn gamepad_axis(&self, axis: GamepadAxis) -> f32 {
+        let (l, r) = (self.gamepad_left_stick, self.gamepad_right_stick);
+        let v = match axis {
+            GamepadAxis::LeftStickLeft => -l.x,
+            GamepadAxis::LeftStickRight => l.x,
+            GamepadAxis::LeftStickUp => -l.y,
+            GamepadAxis::LeftStickDown => l.y,
+            GamepadAxis::RightStickLeft => -r.x,
+            GamepadAxis::RightStickRight => r.x,
+            GamepadAxis::RightStickUp => -r.y,
+            GamepadAxis::RightStickDown => r.y,
+            GamepadAxis::LeftTrigger => self.gamepad_left_trigger,
+            GamepadAxis::RightTrigger => self.gamepad_right_trigger,
+        };
+        v.clamp(0.0, 1.0)
+    }
+
     // --- Text and wheel (ADR-032) ---
 
     /// This frame's typed text as a `String` (empty when nothing was typed).
@@ -186,16 +240,27 @@ impl Input {
         self.actions.released.iter().any(|a| a == name)
     }
 
-    /// `+1.0` while `positive` is held, `-1.0` while `negative` is, `0.0`
-    /// for both or neither. Bindings are digital, so nothing in between.
-    pub fn action_axis(&self, negative: &str, positive: &str) -> f32 {
-        f32::from(u8::from(self.action(positive))) - f32::from(u8::from(self.action(negative)))
+    /// How strongly `name` is held, 0 to 1: 1 for a key or a button, how
+    /// far a bound stick is pushed past the dead zone (ADR-095). An action
+    /// in `actions.down` with no strength given (a test's fixture) is 1.
+    pub fn action_strength(&self, name: &str) -> f32 {
+        match self.actions.strength.iter().find(|(a, _)| a == name) {
+            Some((_, s)) => *s,
+            None => f32::from(u8::from(self.action(name))),
+        }
     }
 
-    /// Two axes at once, in screen space (`y` grows downwards), with a
-    /// diagonal scaled to length 1.
+    /// `positive`'s strength less `negative`'s: `+1.0` or `-1.0` from
+    /// keys, anything in between from a stick.
+    pub fn action_axis(&self, negative: &str, positive: &str) -> f32 {
+        self.action_strength(positive) - self.action_strength(negative)
+    }
+
+    /// Two axes at once, in screen space (`y` grows downwards), never
+    /// longer than 1 (a diagonal of keys is scaled to 1; a stick half
+    /// pushed stays half).
     pub fn action_vector(&self, left: &str, right: &str, up: &str, down: &str) -> Vec2 {
-        Vec2::new(self.action_axis(left, right), self.action_axis(up, down)).normalize_or_zero()
+        Vec2::new(self.action_axis(left, right), self.action_axis(up, down)).clamp_length_max(1.0)
     }
 
     /// The swipe recognised this frame, whether or not an action binds it.

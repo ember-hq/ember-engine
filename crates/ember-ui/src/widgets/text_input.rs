@@ -15,8 +15,10 @@ pub const TEXT_INPUT_WIDTH: f32 = 200.0;
 /// [`TextSubmitted`]. Every edit emits [`TextChanged`]. Space types a
 /// space (the field [captures text](Control::captures_text)).
 ///
-/// The caret is a character index. No selection, clipboard or IME in
-/// v0.1.
+/// Pasted text (Cmd or Ctrl+V, ADR-093) goes in at the caret as one
+/// edit, without its line breaks and other control characters.
+///
+/// The caret is a character index. No selection, copy or IME.
 pub struct TextInput {
     name: String,
     base: ControlBase,
@@ -185,6 +187,24 @@ impl Control for TextInput {
         self.changed();
     }
 
+    fn on_paste(&mut self, text: &str) {
+        let room = self
+            .max_len
+            .map_or(usize::MAX, |max| max.saturating_sub(self.len()));
+        let text: String = text
+            .chars()
+            .filter(|ch| !ch.is_control())
+            .take(room)
+            .collect();
+        if text.is_empty() {
+            return;
+        }
+        let at = self.byte(self.caret);
+        self.text.insert_str(at, &text);
+        self.caret += text.chars().count();
+        self.changed();
+    }
+
     fn on_key_press(&mut self, key: Key) {
         match key {
             Key::Left => self.caret = self.caret.saturating_sub(1),
@@ -317,5 +337,18 @@ mod tests {
             TextInput::new().with_max_len(2).with_text("xyz").text(),
             "xy"
         );
+    }
+
+    #[test]
+    fn a_paste_is_one_edit_on_one_line_within_max_len() {
+        let mut t = typed("ab").with_max_len(8);
+        t.on_key_press(Key::Left);
+        let before = t.base().queued_signals();
+        t.on_paste("x\r\ny\tzé€!");
+        assert_eq!(t.text(), "axyzé€!b");
+        assert_eq!(t.caret(), 7);
+        assert_eq!(t.base().queued_signals(), before + 1, "one TextChanged");
+        t.on_paste("more");
+        assert_eq!(t.text(), "axyzé€!b", "full");
     }
 }

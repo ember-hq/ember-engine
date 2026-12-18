@@ -7,8 +7,458 @@ the starter kit.
 
 ## [Unreleased]
 
+v0.4, "Play Anywhere": lights and shadows, shaders, gamepads, fullscreen
+and the clipboard, a save kit, and an editor that can be driven without a
+mouse (a Luau API, commands with no window, a console, a profiler, a live
+inspector, a shell and a bridge for MCP clients). Nothing a v0.3 game uses
+has changed. The decisions are ADR-088 to ADR-105.
+
+### Added
+
+#### Looks: lights, shadows and shaders
+
+- **Lights** (ADR-090). `Darkness2D` makes a room dark and `Light2D` lights
+  it: round or a beam, with a colour, a radius and soft edges. What is
+  drawn above the darkness's `z` stays bright. The editor's scene view
+  shows them, with a handle for the radius.
+- **Shadows** (ADR-101). A `Light2D` with `shadows` on is stopped by what
+  casts a shadow: the colliding tiles of a `TileMap` that has a
+  `collision_layer` (`casts_shadow`, on by default), and a `Shape2D` or
+  `CollisionShape2D` with `casts_shadow` on. A wall is lit on the face
+  that looks at the light and dark behind; a lamp set in a wall shines out
+  of it. `tree.set_shadows(false)` (Rust: `NodeTree::set_shadows`) turns
+  every shadow off, for a game's settings or a slow machine. Shadows are
+  off on each light until asked for, show in the editor's scene view and
+  work in the browser (WebGL 1). Measured: 64 lights with shadows over a
+  map of 920 cells cost about 2.2 ms of CPU a frame, natively and in the
+  browser.
+- **`Occluder2D`** (ADR-105). A node that only stops light: a closed
+  polygon of `points` in its own space, moved, turned and scaled like any
+  2D node, for a shadow no sprite or shape gives (a roof's edge, a rock
+  painted on the background). The game does not draw it. The editor lists
+  it in Add Node, shows its outline faintly in the scene view and lets its
+  points be dragged, as a `Path2D`'s. The polygon need not be convex.
+- **Soft shadow edges** (ADR-105). `shadow_blur` on a `Light2D` is how
+  big the lamp looks to what casts its shadows, in units: 0 (the default)
+  keeps edges sharp, more gives each edge a soft band that widens away
+  from the caster. It costs no extra pass or picture, one more shader made
+  on first use, and works in the browser (WebGL 1). Measured with 64
+  shadowed lights over 920 cells: about 0.7 ms more CPU a frame than sharp
+  ones.
+- **Tiles that let light through** (ADR-105). A tile in a tile set has
+  `casts_shadow` (on by default): turn it off for a tile that stops bodies
+  but not light, such as a low fence or glass. The editor's Tiles tab has
+  a Casts shadow button beside Collides. `ember-editor check` now reads
+  every `.etileset`, says which field it does not know (a mistyped
+  `casts_shadow`), and finds a `tile_set` that names a missing file.
+- **Shaders** (ADR-097). `material` on `Sprite`, `AnimatedSprite`,
+  `Shape2D`, `Label2D`, `Particles2D` and `TileMap` draws the node through a
+  shader: one of five built in (`outline`, `flash`, `dissolve`, `water`,
+  `crt`) or a `.eshader` file of the game's. `material_params` holds the
+  values the scene sets; the rest keep the shader's defaults. A new
+  `ScreenEffect` node shades everything drawn before it, the HUD too when
+  it sits on a layer above it: an old TV with `crt`. A shader file is a
+  GLSL ES fragment with `vec4 fragment()`, and each `uniform float speed =
+  2.0;` becomes a field in the inspector. The inspector has a Material
+  section, a picker with the built-ins and "+ New shader"; Luau has
+  `h:material_param(name)` and `h:set_material_param(name, value)`. A shader
+  saved while playing reloads. One that does not compile is an error in
+  Output (and in the browser's console), with its file and line, and the
+  node draws as it would without it. `ember-editor check` reads shader
+  files and material names.
+- **A tween moves a shader's parameter.** A `Tween` whose `property` is
+  `material_params/progress` moves the `progress` of its target's
+  material: a toy that dissolves when found, a glow that pulses, with no
+  script. It takes floats, `vec2`s and colours, starts from the value the
+  scene set (else the shader's default) when `from` is empty, and keeps
+  running when the shader reloads. The same path works in the scene file,
+  in the inspector's `property` field and from Luau
+  (`tween.property = "material_params/progress"`); in Rust,
+  `Tween::to("", 1.0, 0.5).material_param("progress")`.
+- **Looks for sprites and shapes** (ADR-090). `blend` (`Alpha`, `Add`,
+  `Multiply`) on `Sprite`, `AnimatedSprite`, `Shape2D` and `Particles2D`;
+  `flash` and a one-pixel `outline` on the two sprites.
+- **Sharp pixels** (ADR-090). `sharp_pixels` in `game.eproject` draws the
+  canvas at its own size and then grows it whole, so pixel art stays even
+  at any window size. Project Settings has the switch.
+- **Windows of another shape** (ADR-090). `fit` shows more of the game in a
+  taller or wider window, and `backdrop` puts a picture behind the canvas
+  instead of black bars.
+
+#### Input, devices and the window
+
+- **Gamepads** (ADR-095). Pads now work, natively (gilrs: macOS,
+  Windows, Linux, Steam Deck) and on the web (the Gamepad API, in
+  `ember_platform.js`), plugged in or out while playing; every pad drives
+  the same actions. Sticks and triggers bind to actions as `axes:
+  [LeftStickLeft, …]`, past the map's `dead_zone` (0.2), and make
+  `input.axis` and `input.vector` analog: a stick half pushed moves at
+  half speed. New buttons `LeftTrigger`, `RightTrigger`, `LeftThumb`,
+  `RightThumb`. Luau: `input.strength`, `input.stick`, `input.trigger`,
+  `input.gamepads`. In Project Settings, "+ Pad" also binds a stick or
+  trigger pushed past halfway. A Linux build needs `libudev-dev`.
+- **Fullscreen and the clipboard** (ADR-093). `fullscreen: true` in
+  `game.eproject` (or Project Settings) opens the game fullscreen on the
+  desktop; `window.set_fullscreen(on)` and `window.is_fullscreen()` switch
+  while playing. Fullscreen is borderless on every desktop OS, so there is
+  no separate borderless mode. `clipboard.copy(text)` puts a save code on
+  the clipboard, and `input.pasted()` is what the player pasted. Text fields
+  take a paste (Cmd or Ctrl+V), in games and in the editor's fields and
+  script view. On the web, fullscreen and copying wait for the player's
+  next click or key when the browser asks for one.
+- **Text files in and out** (ADR-093). `files.export(name, text)` saves to
+  the player's Downloads folder, never over a file, or downloads it on the
+  web; `files.exported()` says where it went. A file the player drops on the
+  window comes in through `files.opened()`, natively and on the web;
+  `files.pick()` opens the browser's picker (there is none on the desktop).
+  Files over 4 MB or not text are left out.
+
+#### Saves
+
+- **The save kit** (ADR-094). `saves.write(slot, data)` seals a save with
+  a checksum and the data's version and keeps the ones before it as
+  rolling backups; `saves.read(slot)` gives the newest whole one, brought
+  up through the game's migration steps (`saves.setup`), and says when it
+  fell back. `saves.code(slot)` is the save as one line to copy or keep
+  as a file, and `saves.import(slot, code)` takes it back in another copy
+  of the game (a demo's save in the full game). Rust:
+  `ember_assets::save_kit::SaveKit`.
+
+#### Scripts
+
+- **More for scripts** (ADR-089). Nodes tell their name, parent, children,
+  groups and place in the world; timers, tweens, animated sprites,
+  particles, sounds, music and cameras get their methods
+  (`sprite:play("run")`, `camera:shake(2, 0.3)`…); `physics.ray`,
+  `input.touches`, `tree.view_size` and the master volume. A script's own
+  field or function of the same name still comes first. See `API.md`.
+- **Music in layers.** A `MusicPlayer`'s `volume` can change while it plays,
+  and players with the same `sync` start together.
+- **A comment describes an export.** In an `export` table written over
+  several lines, a `--` comment after a field, or on the lines just above
+  it, is the field's tooltip in the inspector.
+
+#### The editor
+
+- **Tooltips in the inspector.** Resting the pointer on a property's name
+  or its field shows what it does after half a second, with its unit or
+  range when it has one. Every built-in property has a description (the
+  lights' colour and strength fields will follow). A material parameter
+  shows its shader comment, its range and its default; a script export
+  shows its comment. The toolbar buttons say what they do and their keys.
+  The tooltip never takes a click or a key.
+- **Describe a shader parameter.** A `.eshader` uniform's comment is its
+  description, as before, and `///` lines just above it now count too. A
+  comment that starts with `[min, max]` gives its range:
+  `uniform float progress = 0.5; // [0, 1] How much has gone`. The range
+  is a hint; nothing clamps the value. The five built-ins are described.
+- **`classes` describes each property.** `ember-editor classes` prints a
+  description under each property, and `classes --json` gives every
+  property a `description` (empty when none is known) and lists the
+  built-in shaders with their parameters (`shaders`: kind, default,
+  description, range). `API.md`'s property tables have the same text.
+- **The editor without a window** (ADR-091). An `editor` table in Luau
+  edits scenes as the editor's panels do, one undo step per call:
+  `editor.add("Sprite", { parent = "Room", texture = "art/bone.png" })`,
+  `instance`, `set`, `move`, `script`, `connect`, `save`… See `API.md`.
+  `ember-editor run <game> <script.luau>` runs such a script,
+  `ember-editor check <game>` finds unknown or refused properties, missing
+  files, scripts that do not compile and broken connections, with the file,
+  the line and a near name, and `ember-editor classes --json` lists every
+  node class with its properties, signals and methods. Editor scripts go in
+  a game's `tools/` folder, which exports leave out; `check` compiles them
+  without running them. Make targets: `edit-script`, `game-check`,
+  `classes`.
+- **The editor table checks the files it is given.** `editor.set` and
+  `editor.add` refuse a texture, tile set, shader, scene or other file
+  that is not in the project, and name the nearest one: for
+  `art/lmap.png`, "did you mean `art/lamp.png`?". An empty value still
+  clears it. `ember-editor check` names the nearest file
+  too, and now also finds a missing tile set.
+- **`--print` shows more:** each node's script, the values its scene gives
+  the script's exports, its groups, and the scene's connections. A scene in
+  a game folder now prints with the game's instances.
+- **A console** (ADR-098). Run > Console opens a tab beside Output and
+  Shell with a line of Luau and its history (Up and Down, kept across
+  Play). While the game plays, the line runs in the game: `root` is the
+  scene's root, `tree.find("Player").position` answers `vec2(40, 200)`,
+  and `x = 3` is kept for the next line without any script seeing it.
+  Otherwise it runs on the open scene with the `editor` table, one undo
+  step per call. Helpers: `scene(path)`, `spawn(what, at)`, `pause()`,
+  `resume()`, `speed(scale)` and `help()`. Errors name the line
+  (`console:1: …`). While the line has the keys, the game gets none;
+  Escape gives them back. The same lines work in `ember-editor run`
+  scripts.
+- **Tab and several lines in the console** (ADR-106). Tab completes the
+  word before the caret: globals, the helpers, `editor` and its functions
+  while editing, the variables lines kept, and the fields of a table or a
+  node after `.` or `:` (`root.ju` → `root.jumps`). When several names
+  fit, it puts in the part they share and lists them; nothing runs to find
+  them, so `f().x` completes nothing. A line that leaves a chunk open (an
+  open `function`, `do`, `if`, bracket or long string) waits for the next
+  one under a `…` prompt, and the chunk runs as one; Shift+Enter always
+  adds a line, Escape drops the waiting lines. A chunk shows its last
+  line's value and is one entry of the history.
+- **A dev console in the player** (ADR-098). In `ember-player <folder>`,
+  the key under Escape (`` ` ``, `²` on a French keyboard) or F1 opens a
+  console over the game. Exported and web games have none unless
+  `game.eproject` says `dev_console: true`. It runs in the game's Luau
+  sandbox, like the editor's.
+- **A profiler** (ADR-099). Run > Profiler opens a tab beside Console that
+  shows, while the game plays, each frame's time for scripts, physics,
+  process, UI and drawing, the frames per second, the draw requests and
+  the node count, and the slowest scripts by file. Scripts read the same
+  with `perf.frame()`, `perf.scripts(n)` and `perf.slowest()`, and time
+  their own code with `perf.clock()`. In Rust: `tree.set_profiling(true)`
+  and `tree.profile()`. Off by default, when it costs nothing you can
+  measure; on, about 13% with 2000 scripted nodes. Times are the CPU's.
+  On the web they are to the millisecond.
+- **The profiler's last five seconds** (ADR-106). The Profiler tab draws
+  the last 300 frames as bars, each stacked by part in the colours of the
+  rows beside it, with the 16.7 ms line, and gives the slowest frame kept.
+  Hovering a bar shows that frame's numbers and scripts; a click picks it
+  and pauses the graph so a spike stays to be read; **Pause** and
+  **Resume** hold and free it. The frames are kept only while the tab is
+  open, so the profiler still costs nothing when it is off.
+- **A live inspector** (ADR-102). While the game plays in the editor, the
+  outline's first tab becomes **Game**, on a green strip like the status
+  bar: the running tree, with the nodes the game made (marked `new`) and
+  without those it freed. A click on one shows its values in the right
+  dock as they change, its script's exports included, and a value typed
+  there (Enter) changes the game at once. **Keep** writes the node's
+  changes into the open scene, **Keep all** every change, each as one
+  undo step; a changed value is marked, and × puts it back. Keep writes
+  the value you set, not where the game took it since. Nodes the game
+  made, nodes inside an instance and nodes of another scene can be
+  changed but not kept, and the inspector says why. What is not kept is
+  gone on Stop, and Output says how many.
+- **Pick a running node in the game view** (ADR-106). The node the live
+  inspector shows is outlined in the game, as the selection is in the
+  scene view, also under the game's camera and in the HUD. **Pick**, over
+  the game view while playing, turns pick mode on: a click in the game
+  picks the node under it, and the game gets no click. Cmd+click (Ctrl+click
+  on Windows and Linux) picks once without it. A plain click still reaches
+  the game. A tile map, or a HUD box that draws nothing, is picked only
+  when nothing else is under the pointer.
+- **A shell in the editor** (ADR-096). Run > Shell opens your own shell
+  (`$SHELL`, PowerShell on Windows) in a tab beside Output, in the game's
+  folder: colours, 5000 lines to scroll back, full-screen programs such as
+  `less` or `vim`, drag to select, Cmd+C (Ctrl+Shift+C) to copy, paste,
+  several tabs. It keeps running while hidden or playing. Only you type
+  there: nothing in a project starts a command, and no game or export
+  contains it.
+- **Pictures without a window** (ADR-100). `ember-editor render <game>
+  [<scene>] -o shot.png` saves a picture of a scene as the player draws it,
+  looks and lights included. `ember-editor play <game> --frames 120 --snap
+  30,60 --input hands.txt` plays it and saves the frames asked for; the
+  game's prints and errors, the pictures and what the game asked of its
+  window go to stdout, each line with its frame (`[30] snap: main-0030.png`).
+  A run is the same every time: one physics step a frame, `math.random`
+  seeded (`--seed`), saves in a folder of its own. An input file says what
+  the player's hands do, one line a frame (`10 press jump`, `40 hold right
+  25`, `60 click 200 120`, `80 snap`); `play --help` shows it all. On macOS
+  no window shows and the focus stays where it was; elsewhere a small window
+  opens for the run. `--size` sets the picture's size. Make targets: `shot`,
+  `test-pictures`.
+- **An editor bridge for MCP clients** (ADR-103). Run > Editor Bridge (MCP)
+  lets Claude, or any MCP client, work in the editor window you have open:
+  read the scene tree and a node, get and set the selection, run Luau with
+  the `editor` table, see a PNG of the viewport, read Output, play and stop,
+  and use the console in the running game. Each Luau call is one undo step
+  (Cmd+Z takes it back) and a line in Output. Off by default and for one
+  window only; it listens on `127.0.0.1` with a new token each time, shown
+  in the menu bar's chip, and goes off when the game closes. The client
+  launches `ember-editor mcp` (`claude mcp add ember -- ember-editor mcp`),
+  which finds the editor through a session file only you can read. No
+  shell, no file outside the game, no script a file names. MCP `2026-07-28`
+  and the `initialize` revisions back to `2024-11-05`. Setup:
+  [`crates/ember-editor/BRIDGE.md`](crates/ember-editor/BRIDGE.md).
+
+#### Export and the web
+
+- **Export guides**: [`docs/guides/export-desktop.md`](docs/guides/export-desktop.md)
+  and [`docs/guides/export-web.md`](docs/guides/export-web.md) take a
+  newcomer from the engine's source to a zip on itch.io: what to install,
+  each step, what comes out, testing, saves, Gatekeeper and signing on
+  macOS, Windows and Linux, the browsers, and what to do when something
+  goes wrong.
+- **`make export-players`** builds the release editor with both players
+  beside it, which File > Export copies; the export's error messages
+  name it.
+- **What export leaves out.** `export: (leave_out: ["vault", "scripts/dev"])`
+  in `game.eproject` keeps files and folders beside the game (its notes, a
+  dev menu) that Export, desktop and web, never copies. What the game needs
+  to start cannot be left out.
+- **`ember_platform.js`**, a new web plugin (fullscreen, the clipboard,
+  files, gamepads). `build-web.sh` copies it and adds its `<script>` line
+  to a page that lacks it, so v0.3 pages keep working; a page that is not
+  built by `build-web.sh` needs the line after `ember_storage.js`.
+- **`make web-check`** builds the player for the web with two games and
+  plays them in headless Chromium, Firefox and WebKit (Playwright, through
+  Node.js): the page loads with a clean console, frames run and draw, keys
+  reach the game, a save survives a reload, the profiler, gamepads, a
+  paste, fullscreen and the clipboard. Screenshots go to
+  `target/web-check/`. See the README.
+- **`ember-player`'s `headless` example** plays a project with no window, for
+  a test robot. With `EMBER_EDITOR_PLAY` set, the editor plays the scene it
+  opens.
+
+#### For Rust code
+
+- **Tooltips for any control**: `with_tooltip(text)` (or
+  `ControlBase::tooltip`) shows the text near the pointer once it rests on
+  the control; `UiRoot::tooltip` says what is shown. See
+  `ember_ui::tooltip`.
+- **`NodeName::property_doc`**: what a property does. `#[derive(Node)]`
+  takes the first paragraph of an `#[export]` field's `///` comment;
+  `ember_scene::common_property_doc` covers keys many nodes share. Also
+  `ShaderParam::range` and `tooltip`, `ScriptInfo::docs` and
+  `ember_script::export_docs`.
+- **`ctx.wire` and `ctx.relay`** (ADR-107): a root wires its children to
+  each other in `ready`. `ctx.wire(Paddle::obey)` calls `obey` on the
+  root's `Paddle` child with every `Orders` emitted in the tree;
+  `ctx.relay(Hud::point_scored)` does the same and emits the method's
+  answer, when it gives one. Both return the child, or `None` with a
+  warning when there is no child of that type. Pong and Breakout had
+  their own copies of these.
+- **`EditorConfig::from_args_or(classes, scene)`**: a game's `edit`
+  example opens its own scene unless the command line names another;
+  `--print` and the commands (`check`, `run`, `render`…) work as with
+  `from_args`. `EditorConfig::parse_or` is the same over given arguments.
+- `ctx.set_fullscreen`, `ctx.copy_text`, `ctx.save_file`, `ctx.pick_file`,
+  and `Input::fullscreen`, `Input::pasted`, `Input::files`,
+  `Input::exported` (ADR-093).
+- **`Input::ctrl_chars`**: Ctrl+letter as the keyboard layout made it
+  (Ctrl+A is `\u{1}` on AZERTY too). The shell sends them.
+- `Key::Backquote`, the key under Escape that opens the dev console.
+- `RenderingServer::create_shader`, `draw_sprite_material`, `begin_layer`,
+  `end_layer`, `draw_screen_material` (ADR-097), **`draw_count`** (the draw
+  requests made so far) and **`read_back`** (what was drawn so far in a
+  rect, at the screen's own pixels), each with a plain default for other
+  renderers; the macroquad renderer and `MockRenderer` implement them.
+- `MacroquadRenderer::offscreen`, `read_pixels`, `run_hidden` and
+  `LuaHost::with_random_seed` (ADR-100).
+- **`ScriptHost::set_export`**: change an exported value of a running
+  script. `LuaHost` takes it as the export's kind.
+- `EditorApp::live_rows`, `live_node`, `set_live`, `keep` and
+  `ember_editor::live`: the live inspector as data (ADR-102).
+- `EditorApp::pick_live_at`, `set_picking` and `preview::pick_live`,
+  `live_box`: pick and outline a running node (ADR-106).
+- **`ScriptHost::console_complete`**, `NodeTree::complete_console`,
+  `ember_scene::Completion`, `EditorApp::complete_console` and
+  `ember_script::console::needs_more`: the console's Tab and its open
+  chunks (ADR-106).
+- `EditorApp::profiler_history`, `pause_profiler`, `pick_profiler_frame`
+  and `profiler_view::FrameHistory`: the profiler's graph as data
+  (ADR-106).
+- **`ember_core::perf`**: a clock that works on the web too (`Instant`
+  natively, the page's clock on the web).
+- **`ember_core::log`**: the lines a game prints, warns about or fails
+  with (`log_info!`, `log_warn!`, `log_error!`): stdout and stderr natively,
+  the browser's console on the web.
+
+### Changed
+
+- **A press is never lost between two fixed steps**, or seen twice
+  (ADR-088): `physics_process` reads the input collected since its last
+  step.
+- **Large tile maps draw only what is on the screen.**
+- **The editor saves a node it added with only what differs from its
+  class** (ADR-092), as it already did for nodes opened from the file. Such
+  nodes no longer write every default, so scenes stay small, and they follow
+  a default that changes later.
+
 ### Fixed
 
+- **`ember-editor check` reads a game's own scene folder.** A folder of the
+  game with its own `uid_registry.ron` is one the game's editor opened as
+  its scene folder (ADR-060), and the scenes in it name their instances,
+  tile sets and scripts from there. The check read those paths from the
+  game folder and found each of them missing, though the game ran. It now
+  reads them as that editor does (the project's main scene, which the
+  player opens, still from the game folder), and a missing instance or
+  script also gets a near name (`did you mean …?`), as a missing picture
+  did.
+- **`ember-editor check` tells a game's Rust classes once.** A class the
+  scenes name that nobody registered was reported again on each instance
+  of its scene, and the scene holding the instance then failed to open as
+  well. It is now reported in its own scene only. When the game folder is
+  a Rust crate, one note after the problems names those classes and says
+  how to check with the game's own editor, which knows them.
+- **A game's edit example runs the editor's commands.** `cargo run -p
+  <game> --example <game>-edit -- check <game folder>` opened a scene named
+  `check` when the example built its settings with `EditorConfig::parse`.
+  `ember_editor::run` now runs a command it is given (`check`, `run`,
+  `classes`, `render`, `play`) with the game's classes first, as
+  `EditorConfig::from_args_or` already did, so a game whose nodes are made
+  in Rust can be checked without changing its example.
+- **A web build ships only the game's own files.** `make player-web`
+  listed every file of the game folder, so after a desktop export it
+  shipped the exported binary (7 MB for the demo), the `tools/` folder
+  and what `leave_out` keeps home. Export and `ember-player --index` now
+  share one list (`ember_assets::project::shipped_files`).
+- **`ember-editor check` leaves the game's `export/` folder alone.** After
+  File > Export it read the exported copies of the game's scenes and
+  reported each uid twice.
+- **A web export opened from a file says to serve it.** Double-clicking
+  `index.html` stayed on "Loading…" for ever, since browsers do not
+  fetch `file:` URLs; the page now says the game needs a web server.
+- **Commands that only read a game write nothing.** Opening a scene with
+  `--print`, `ember-editor check` and the `render` and `play` pictures
+  wrote a new uid into the game's `uid_registry.ron` for each file seen
+  for the first time (a tile set, an instanced scene). They now keep
+  those uids in memory; the editor that opens a scene to edit it still
+  records them. In Rust: `AssetServer::read_only` and
+  `ember_editor::run::open_read_only`.
+- **The editor outlines what a node shows.** A node that gives no bounds
+  and no `size` (a HUD drawing its text) was outlined as a small square
+  at its `position`. The editor now outlines what it drew in the last
+  frame, text measured with the real font (`BoundsRecorder`, new in
+  `ember-servers`). Outlines and the canvas frame keep the same width on
+  screen at any zoom; zoomed out, some of their edges used to vanish.
+- **The move gizmo sits on a node with a plain `position`.** A node that
+  keeps `position` as an export without `#[transform]` (Pong, Breakout)
+  had its gizmo at its parent's origin, and a drag set the position from
+  there. The gizmo now sits at its `position`, and a drag moves it by
+  the drag.
+- **The status bar names a node's class only when its name does not:**
+  `Hud · 5 nodes`, not `Hud · Hud · 5 nodes`.
+- **A copied scene no longer breaks with a false "instance cycle".** A
+  scene file copied outside the editor (Finder, git, `cp`) kept the
+  original's `uid`, and placing one inside the other failed as if a scene
+  held itself. Now `Document::save_as` gives a copy a new uid,
+  `ember-editor check` reports two scenes with one uid and suggests a new
+  one, and loading names both files (`SceneError::SharedUid`, new).
+- **Web games show their prints and warnings in the browser's console.**
+  A script's `print`, a shader that did not compile, a missing file and
+  most engine warnings reached no console on the web; only script errors
+  did. They now all go to the console, at their level (log, warning,
+  error).
+- **A clean console when a web game loads.** Every page logged
+  `ReferenceError: register_plugin is not defined` (from macroquad's own
+  bundle, which `build-web.sh` now patches in its copy), a "No … function
+  in gl.js" warning per WASI import and "Plugin ember_wasi_shim … is not
+  used".
+- **Arrows no longer type on macOS.** macOS gives arrow and function keys
+  characters of its own (`U+F700`…); they reached `chars_typed`, so a text
+  field could take one. They are keys only now.
+- **A click on the Output strip stays there.** It also reached the scene
+  view under it, and could select or move a node.
+- **Saves on phones.** An iOS game saves in its container's
+  `Library/Application Support/Ember` and an Android game in its own files
+  folder, where they can be written; before, both aimed at a folder the
+  system refuses.
+- **Touches on sharp screens.** With `high_dpi`, a finger's position is in
+  the same pixels as the mouse and the window, not 2 or 3 times further.
+- **A macOS app.** An exported player inside `<Name>.app/Contents/MacOS/`
+  also finds its game in `Contents/Resources/game/`, so the app can be
+  signed.
+- **`h:is_valid()` answers `false` for a node that is gone.** It raised an
+  error, the one time it was needed.
+- **A running sprite shows the picture it is given.** A script that changed
+  `texture` on a `Sprite` or `frames` on an `AnimatedSprite` saw nothing
+  happen. It is loaded on the next frame, and `sprite:play(clip)` takes a
+  clip of the sheet that is on its way.
 - **Texts at the same height share a baseline.** `Label2D`, the UI's
   labels, buttons, text fields and progress bars placed each text by its
   own letters, so "new game" sat higher than "help" on a menu. They now

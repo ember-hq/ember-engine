@@ -6,8 +6,11 @@ use super::EditorLayout;
 use crate::{Document, PlaySession};
 use ember_core::Color;
 use ember_core::math::Rect;
-use ember_scene::{CollisionShape2D, CollisionShapeKind, DrawContext, NodeId, Sprite};
-use ember_servers::Camera2d;
+use ember_scene::{
+    CollisionShape2D, CollisionShapeKind, DrawContext, NodeId, NodeTree, Occluder2D, Sprite,
+    TileMap,
+};
+use ember_servers::{BoundsRecorder, Camera2d, Picture, RenderingServer};
 use glam::{Affine2, Vec2};
 
 /// Scene origin inside the preview.
@@ -88,11 +91,16 @@ pub fn scene_bounds(doc: &Document, viewport: Option<Vec2>) -> Option<Rect> {
 ///
 /// A node that knows what it draws ([`Node::local_bounds`](ember_scene::Node::local_bounds):
 /// a `Sprite`, a `Shape2D`, a `TileMap`…) covers that, in its own space
-/// (its global transform). Any other covers [`node_rect`], in its
-/// parent's space.
+/// (its global transform). One without bounds or `size` covers what it
+/// drew in the last frame ([`Document::drawn_bounds`]). Any other covers
+/// [`node_rect`], in its parent's space.
 pub fn node_box(doc: &Document, id: NodeId) -> Option<(Affine2, Rect)> {
     let tree = doc.tree();
     if let Some(bounds) = tree.get(id).and_then(|n| n.local_bounds()) {
+        return Some((tree.global_transform(id), bounds));
+    }
+    // No bounds and no `size`: what it drew last frame (a HUD's text).
+    if let Some(bounds) = doc.drawn_bounds(id) {
         return Some((tree.global_transform(id), bounds));
     }
     Some((tree.parent_transform(id), node_rect(doc, id)?))
@@ -158,6 +166,45 @@ pub fn pick(
     best.map(|(_, id)| doc.owner_of(id).unwrap_or(id))
 }
 
+/// Outline `rect` (in the space `to_scene` maps to scene space) with a
+/// band `width` window points wide, `gap` points outside it, the same on
+/// screen at any zoom and node scale. A line thinner than a screen pixel
+/// is skipped by the GPU wherever it falls between pixel centres, so a
+/// fixed scene width lost edges when zoomed out.
+#[allow(clippy::too_many_arguments)]
+pub fn outline_box(
+    ctx: &mut DrawContext,
+    camera: Camera2d,
+    to_scene: Affine2,
+    rect: Rect,
+    gap: f32,
+    width: f32,
+    colour: Color,
+) {
+    let scale = camera.zoom * to_scene.matrix2.determinant().abs().sqrt();
+    let unit = if scale.is_finite() && scale > 0.0 {
+        1.0 / scale
+    } else {
+        1.0
+    };
+    let (gap, width) = (gap * unit, width * unit);
+    let out = gap + width;
+    let r = ctx.render();
+    r.push_transform(to_scene);
+    // The backend's band is half the thickness it is given, inside.
+    r.draw_rect_outline(
+        Rect::new(
+            rect.x - out,
+            rect.y - out,
+            rect.w + 2.0 * out,
+            rect.h + 2.0 * out,
+        ),
+        2.0 * width,
+        colour,
+    );
+    r.pop_transform();
+}
+
 /// Draw the scene, the viewport frame and the selection outline.
 pub fn draw(
     ctx: &mut DrawContext,
@@ -171,26 +218,21 @@ pub fn draw(
     r.draw_rect(area, super::style::VIEWPORT_BG);
     r.push_clip_rect(area);
     let camera = r.camera();
-    r.set_camera(preview_camera(viewport, layout));
+    let view = preview_camera(viewport, layout);
+    r.set_camera(view);
     if let Some(size) = viewport {
         r.draw_rect(Rect::new(0.0, 0.0, size.x, size.y), Color::BLACK);
     }
     doc.tree().draw(ctx);
     draw_placeholders(ctx, doc);
     if let Some(size) = viewport {
-        ctx.render().draw_rect_outline(
-            Rect::new(0.0, 0.0, size.x, size.y),
-            1.0,
-            Color::new(1.0, 1.0, 1.0, 0.25),
-        );
+        let frame = Rect::new(0.0, 0.0, size.x, size.y);
+        let faint = Color::new(1.0, 1.0, 1.0, 0.25);
+        outline_box(ctx, view, Affine2::IDENTITY, frame, 0.0, 1.0, faint);
     }
     if let Some((to_scene, rect)) = selected.and_then(|id| node_box(doc, id)) {
         // Drawn in the rect's own space, so it turns and scales with it.
-        let r = ctx.render();
-        r.push_transform(to_scene);
-        let rect = Rect::new(rect.x - 2.0, rect.y - 2.0, rect.w + 4.0, rect.h + 4.0);
-        r.draw_rect_outline(rect, 2.0, Color::new(1.0, 0.8, 0.2, 1.0));
-        r.pop_transform();
+        outline_box(ctx, view, to_scene, rect, 3.0, 1.5, SELECTION);
     }
     let r = ctx.render();
     r.set_camera(camera);
@@ -199,10 +241,33 @@ pub fn draw(
 
 /// What the game does not draw but the edit view shows: a faint frame
 /// where a `Sprite` with no texture yet sits, so it can be seen and
-/// clicked, and each `CollisionShape2D` (ADR-070), outlined.
+/// clicked, each `CollisionShape2D` (ADR-070), outlined, and each
+/// `Occluder2D`'s polygon (ADR-105), faint.
 fn draw_placeholders(ctx: &mut DrawContext, doc: &Document) {
     let tree = doc.tree();
     for row in doc.outline() {
+        if let Some(o) = tree.get_as::<Occluder2D>(row.id) {
+            let colour = if o.visible { OCCLUDER } else { OCCLUDER_HIDDEN };
+            let points = &o.points;
+            let to_scene = tree.global_transform(row.id);
+            let r = ctx.render();
+            // One window point wide at any zoom, as `outline_box`.
+            let scale = r.camera().zoom * to_scene.matrix2.determinant().abs().sqrt();
+            let width = if scale.is_finite() && scale > 0.0 {
+                1.0 / scale
+            } else {
+                1.0
+            };
+            r.push_transform(to_scene);
+            for (i, &a) in points.iter().enumerate() {
+                let b = points[(i + 1) % points.len()];
+                if points.len() > 2 || i + 1 < points.len() {
+                    r.draw_line(a, b, width, colour);
+                }
+            }
+            r.pop_transform();
+            continue;
+        }
         let colour = if let Some(sprite) = tree.get_as::<Sprite>(row.id) {
             if sprite.loaded_texture().is_some() || !sprite.visible {
                 continue;
@@ -240,6 +305,9 @@ pub const PLACEHOLDER: Color = Color::new(1.0, 1.0, 1.0, 0.35);
 /// A `CollisionShape2D` in the edit view, and a disabled one.
 pub const COLLISION: Color = Color::new(0.3, 0.75, 1.0, 0.8);
 pub const COLLISION_DISABLED: Color = Color::new(0.5, 0.5, 0.5, 0.5);
+/// An `Occluder2D`'s polygon in the edit view, and a hidden one.
+pub const OCCLUDER: Color = Color::new(0.85, 0.7, 1.0, 0.55);
+pub const OCCLUDER_HIDDEN: Color = Color::new(0.5, 0.5, 0.5, 0.35);
 
 /// Draw the running Play (ADR-056) in the preview: the play tree through
 /// the same camera, clipped to the game's viewport when it has one, and
@@ -248,6 +316,7 @@ pub fn draw_play(
     ctx: &mut DrawContext,
     play: &PlaySession,
     viewport: Option<Vec2>,
+    sharp_pixels: bool,
     layout: &EditorLayout,
 ) {
     let area = layout.preview();
@@ -269,7 +338,15 @@ pub fn draw_play(
             bottom_right.y - top_left.y,
         );
         r.push_clip_rect(canvas);
+        // Sharp pixels: the same picture the player draws (v0.4 L1).
+        let (w, h) = (size.x as u32, size.y as u32);
+        let picture = sharp_pixels && r.begin_picture(Picture::Canvas, w, h, Color::BLACK);
         draw_in_canvas(ctx, viewport, layout, |ctx| play.draw(ctx));
+        if picture {
+            ctx.render().end_picture();
+            ctx.render().set_camera(Camera2d::IDENTITY);
+            ctx.render().draw_picture(Picture::Canvas, canvas);
+        }
         ctx.render().pop_clip_rect();
     } else {
         draw_in_canvas(ctx, viewport, layout, |ctx| play.draw(ctx));
@@ -292,6 +369,170 @@ fn draw_in_canvas(
     let mut rendering = ember_servers::Canvas::new(ctx.render(), canvas);
     let mut inner = DrawContext::new(&mut rendering);
     draw(&mut inner);
+}
+
+/// The outline of the selected node, in the edit view and the game.
+pub const SELECTION: Color = Color::new(1.0, 0.8, 0.2, 1.0);
+
+/// The area a **running** node covers (ADR-106), and the transform from
+/// that rect's space to the game's space (the world, or the screen for a
+/// node in a canvas layer or the UI; see [`live_camera`]). The same
+/// steps as [`node_box`] in the edit view: the node's own bounds, else
+/// what it draws (measured now on a [`BoundsRecorder`], text by
+/// `fonts`), else its `position` and `size`, else a small marker.
+pub fn live_box(
+    tree: &NodeTree,
+    id: NodeId,
+    fonts: &dyn RenderingServer,
+) -> Option<(Affine2, Rect)> {
+    let node = tree.get(id)?;
+    if let Some(bounds) = node.local_bounds() {
+        return Some((tree.global_transform(id), bounds));
+    }
+    let size = node.get_property("size").and_then(|v| v.as_vec2());
+    if size.is_none()
+        && let Some(bounds) = drawn_by(tree, id, fonts)
+    {
+        return Some((tree.global_transform(id), bounds));
+    }
+    let pos = node.get_property("position")?.as_vec2()?;
+    let rect = match size {
+        Some(size) => Rect::new(pos.x, pos.y, size.x, size.y),
+        None => Rect::new(pos.x - MARKER / 2.0, pos.y - MARKER / 2.0, MARKER, MARKER),
+    };
+    Some((tree.parent_transform(id), rect))
+}
+
+/// What running node `id` draws itself, in its own space; `None` if
+/// nothing.
+fn drawn_by(tree: &NodeTree, id: NodeId, fonts: &dyn RenderingServer) -> Option<Rect> {
+    let mut recorder = BoundsRecorder::new(fonts);
+    tree.get(id)?.draw(&mut DrawContext::new(&mut recorder));
+    recorder.bounds()
+}
+
+/// The node or one above it starts screen space: a canvas layer, or UI
+/// (a `UiRoot` and its controls draw on the screen, not the world).
+fn in_screen_space(tree: &NodeTree, id: NodeId) -> bool {
+    std::iter::successors(Some(id), |&n| tree.parent(n))
+        .filter_map(|n| tree.get(n))
+        .any(|n| n.is_ui() || n.canvas_layer().is_some())
+}
+
+/// The canvas layer `id` draws on (the world is 0).
+fn layer_of(tree: &NodeTree, id: NodeId) -> i32 {
+    std::iter::successors(Some(id), |&n| tree.parent(n))
+        .filter_map(|n| tree.get(n)?.canvas_layer())
+        .next()
+        .unwrap_or(0)
+}
+
+/// The camera from the space of [`live_box`] to the window, as the game
+/// was drawn in the preview: the preview's camera, after the game's own
+/// world view (a current `Camera2D`) for a node in the world.
+pub fn live_camera(
+    tree: &NodeTree,
+    id: NodeId,
+    viewport: Option<Vec2>,
+    layout: &EditorLayout,
+) -> Camera2d {
+    let preview = preview_camera(viewport, layout);
+    if in_screen_space(tree, id) {
+        return preview;
+    }
+    match tree.view() {
+        Some(view) => {
+            let canvas = super::game_canvas(viewport, layout);
+            view.camera(Vec2::new(canvas.w, canvas.h)).then(preview)
+        }
+        None => preview,
+    }
+}
+
+/// The running node under the window point `screen` (ADR-106): the
+/// topmost visible one whose box holds it, by canvas layer, then `z`,
+/// then the later in draw order. A `TileMap`, and a node that draws
+/// nothing itself (a layout box of the HUD, a bare `Node2D`), is picked
+/// only when nothing else is under the point, so a click on the player
+/// in front of the ground or under a full-screen HUD picks the player.
+pub fn pick_live(
+    tree: &NodeTree,
+    viewport: Option<Vec2>,
+    layout: &EditorLayout,
+    screen: Vec2,
+    fonts: &dyn RenderingServer,
+) -> Option<NodeId> {
+    if !layout.preview().contains(screen) {
+        return None;
+    }
+    let tops = tree.root().into_iter().chain(
+        tree.persistent_nodes()
+            .iter()
+            .copied()
+            .filter(|&p| tree.parent(p).is_none()),
+    );
+    let mut best: Option<((bool, i32, f32), NodeId)> = None;
+    for top in tops {
+        for id in std::iter::once(top).chain(tree.descendants(top)) {
+            let hidden = std::iter::successors(Some(id), |&n| tree.parent(n))
+                .any(|n| tree.get(n).is_some_and(|n| !n.visible()));
+            if hidden {
+                continue;
+            }
+            let Some((to_space, rect)) = live_box(tree, id, fonts) else {
+                continue;
+            };
+            let at = live_camera(tree, id, viewport, layout).screen_to_world(screen);
+            if !rect.contains(to_space.inverse().transform_point2(at)) {
+                continue;
+            }
+            // A control's bounds are its laid-out rect, drawn or not.
+            let draws = tree.get(id).is_some_and(|n| {
+                (!n.is_ui() && (n.local_bounds().is_some() || n.get_property("size").is_some()))
+                    || drawn_by(tree, id, fonts).is_some()
+            });
+            let solid = draws && tree.get_as::<TileMap>(id).is_none();
+            let rank = (solid, layer_of(tree, id), tree.global_z(id));
+            let wins = best.is_none_or(|(b, _)| {
+                (rank.0, rank.1)
+                    .cmp(&(b.0, b.1))
+                    .then(rank.2.total_cmp(&b.2))
+                    .is_ge()
+            });
+            if wins {
+                best = Some((rank, id));
+            }
+        }
+    }
+    best.map(|(_, id)| id)
+}
+
+/// Outline running node `id` in the game view, as the edit view
+/// outlines the selection: a band of fixed width on screen at any zoom.
+pub fn draw_live_selection(
+    ctx: &mut DrawContext,
+    tree: &NodeTree,
+    id: NodeId,
+    viewport: Option<Vec2>,
+    layout: &EditorLayout,
+) {
+    let Some((to_space, rect)) = live_box(tree, id, ctx.render()) else {
+        return;
+    };
+    let hidden = std::iter::successors(Some(id), |&n| tree.parent(n))
+        .any(|n| tree.get(n).is_some_and(|n| !n.visible()));
+    if hidden {
+        return;
+    }
+    let r = ctx.render();
+    r.push_clip_rect(layout.preview());
+    let camera = r.camera();
+    let view = live_camera(tree, id, viewport, layout);
+    r.set_camera(view);
+    outline_box(ctx, view, to_space, rect, 3.0, 1.5, SELECTION);
+    let r = ctx.render();
+    r.set_camera(camera);
+    r.pop_clip_rect();
 }
 
 /// The frame around the preview while playing.

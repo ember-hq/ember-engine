@@ -371,6 +371,9 @@ pub fn open_project_on(
         .unwrap_or((project.window.width, project.window.height));
     let app = EditorApp::new(doc)
         .with_viewport(Some(Vec2::new(w as f32, h as f32)))
+        .with_sharp_pixels(
+            project.window.sharp_pixels && project.window.virtual_resolution.is_some(),
+        )
         .with_action_map(actions)
         .with_project(dir.clone(), project.name.clone());
     Ok(OpenedProject { project, dir, app })

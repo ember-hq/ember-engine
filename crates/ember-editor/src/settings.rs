@@ -100,7 +100,7 @@ pub fn write_project(original: &str, before: &Project, after: &Project) -> Strin
 
 fn edit_project(original: &str, b: &Project, a: &Project) -> Option<String> {
     let mut text = original.to_string();
-    let fields: [(&str, String, String, bool); 11] = [
+    let fields: [(&str, String, String, bool); 15] = [
         ("name", ron(&b.name), ron(&a.name), false),
         ("slug", ron(&b.slug), ron(&a.slug), false),
         ("version", ron(&b.version), ron(&a.version), false),
@@ -120,6 +120,25 @@ fn edit_project(original: &str, b: &Project, a: &Project) -> Option<String> {
             "resizable",
             ron(&b.window.resizable),
             ron(&a.window.resizable),
+            true,
+        ),
+        (
+            "fullscreen",
+            ron(&b.window.fullscreen),
+            ron(&a.window.fullscreen),
+            true,
+        ),
+        (
+            "sharp_pixels",
+            ron(&b.window.sharp_pixels),
+            ron(&a.window.sharp_pixels),
+            true,
+        ),
+        ("fit", ron(&b.window.fit), ron(&a.window.fit), true),
+        (
+            "backdrop",
+            ron(&b.window.backdrop),
+            ron(&a.window.backdrop),
             true,
         ),
     ];
@@ -146,6 +165,9 @@ pub fn action_line(a: &Action) -> String {
             "gamepad: {}",
             list(a.gamepad.iter().map(ron).collect())
         ));
+    }
+    if !a.axes.is_empty() {
+        parts.push(format!("axes: {}", list(a.axes.iter().map(ron).collect())));
     }
     if !a.mouse.is_empty() {
         parts.push(format!(
@@ -175,6 +197,11 @@ pub fn binding_text(a: &Action) -> String {
                 .iter()
                 .map(|g| format!("pad {}", ron(g)))
                 .collect(),
+        ));
+    }
+    if !a.axes.is_empty() {
+        groups.push(join(
+            a.axes.iter().map(|g| format!("pad {}", ron(g))).collect(),
         ));
     }
     if !a.mouse.is_empty() {
@@ -368,12 +395,14 @@ mod tests {
         after.window.width = 1280;
         after.window.virtual_resolution = None;
         after.window.resizable = false;
+        after.window.fullscreen = true;
         let text = write_project(PROJECT, &before, &after);
         assert!(text.starts_with("// A game.\n// Two lines.\n(\n"));
         assert!(text.contains("    name: \"Afterglow II\",\n"));
         assert!(text.contains("        width: 1280,\n        height: 540,\n"));
         assert!(text.contains("        virtual_resolution: None,\n"));
         assert!(text.contains("        resizable: false,\n"), "{text}");
+        assert!(text.contains("        fullscreen: true,\n"), "{text}");
         assert_eq!(Project::from_ron(&text).unwrap(), after);
         // Nothing changed: the same bytes.
         assert_eq!(write_project(PROJECT, &before, &before), PROJECT);
@@ -411,5 +440,26 @@ mod tests {
             "// Inputs.\n(\n    actions: [\n        // Jumping.\n        (name: \"jump\", keys: [Space], gamepad: [South]),\n        (name: \"dash\", keys: [X]),\n        // Dev only.\n    ],\n)\n"
         );
         assert_eq!(binding_text(&map.actions[0]), "Space · pad South");
+    }
+
+    #[test]
+    fn a_stick_binding_is_written_on_its_line_and_read_back() {
+        let mut map = ActionMap::from_ron(ACTIONS).unwrap();
+        map.actions[0]
+            .axes
+            .push(ember_input::GamepadAxis::LeftStickLeft);
+        let text = write_actions(ACTIONS, &map);
+        assert!(
+            text.contains(
+                "(name: \"left\", keys: [Left, A], gamepad: [DPadLeft], axes: [LeftStickLeft]),"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("        // Jumping.\n"));
+        assert_eq!(ActionMap::from_ron(&text).unwrap(), map);
+        assert_eq!(
+            binding_text(&map.actions[0]),
+            "Left, A · pad DPadLeft · pad LeftStickLeft"
+        );
     }
 }

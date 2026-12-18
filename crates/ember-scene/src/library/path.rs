@@ -24,14 +24,21 @@ pub struct Path2D {
     name: String,
     #[transform]
     pub transform: Transform2D,
+    /// The path's points in order, in the node's own space. Followers ride from
+    /// the first to the last.
     #[export]
     pub points: Vec<Vec2>,
+    /// On: the path goes from the last point back to the first.
     #[export]
     pub closed: bool,
+    /// On: the line shows in the game too, for testing. The editor always shows
+    /// it.
     #[export]
     pub draw_in_game: bool,
+    /// The line's colour, when draw_in_game is on.
     #[export]
     pub color: Color,
+    /// The line's width in pixels, when draw_in_game is on.
     #[export]
     pub width: f32,
 }
@@ -141,12 +148,18 @@ pub struct PathFollow2D {
     name: String,
     #[transform]
     pub transform: Transform2D,
+    /// How far along its path it is, in pixels from the first point.
     #[export]
     pub progress: f32,
+    /// How fast it moves along the path, in pixels a second. Negative runs
+    /// back.
     #[export]
     pub speed: f32,
+    /// On: it turns to face the way it moves.
     #[export]
     pub rotates: bool,
+    /// On: it starts over at the other end. Off: it stops at an end and emits
+    /// path_ended.
     #[export]
     pub looping: bool,
     ended: bool,

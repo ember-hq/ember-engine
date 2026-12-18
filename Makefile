@@ -4,16 +4,17 @@
 CARGO   ?= cargo
 PYTHON  ?= python3
 ENGINE  := ember-core ember-macros ember-servers ember-render-macroquad ember-audio-macroquad \
-           ember-input ember-scene ember-ui ember-assets ember-editor ember ember-player
+           ember-input ember-scene ember-ui ember-assets ember-script ember-editor ember ember-player
 PORT    ?= 8000
 PROJECT ?= crates/ember-player/demo
 ENGINE_FLAGS := $(addprefix -p ,$(ENGINE))
 
 .DEFAULT_GOAL := help
 .PHONY: help setup setup-wasi hooks build release example ui-demo editor edit \
-        test test-engine test-crate test-count \
+        edit-script game-check classes shot \
+        test test-engine test-pictures test-crate test-count \
         check fix fmt fmt-check layers macroquad gates ci \
-        doc player player-web player-serve \
+        doc player player-web player-serve web-check export-players \
         status branches stats outdated clean
 
 ## —— Help ———————————————————————————————————————————————————————————————
@@ -58,12 +59,31 @@ editor: ## Open a scene in the editor: make editor SCENE=path/to/scene.escene
 start: ## Open the editor on its start screen (New Game…, recent games)
 	$(CARGO) run -p ember-editor
 
+edit-script: ## Run an editor script on a game: make edit-script PROJECT=<folder> SCRIPT=<file.luau>
+	@test -n "$(PROJECT)" -a -n "$(SCRIPT)" || { echo "Missing PROJECT=<folder> or SCRIPT=<file.luau>"; exit 1; }
+	@$(CARGO) run -q -p ember-editor -- run $(PROJECT) $(SCRIPT)
+
+game-check: ## Find what is wrong in a game's files: make game-check PROJECT=<folder>
+	@test -n "$(PROJECT)" || { echo "Missing PROJECT=<folder>"; exit 1; }
+	@$(CARGO) run -q -p ember-editor -- check $(PROJECT)
+
+classes: ## Every node class with its properties, signals and methods, as JSON
+	@$(CARGO) run -q -p ember-editor -- classes --json
+
+SHOT ?= shot.png
+shot: ## A picture of a game's scene, no window: make shot PROJECT=<folder> [SCENE=…] [SHOT=shot.png]
+	@test -n "$(PROJECT)" || { echo "Missing PROJECT=<folder>"; exit 1; }
+	@$(CARGO) run -q -p ember-editor -- render $(PROJECT) $(if $(filter command line,$(origin SCENE)),$(SCENE)) -o $(SHOT)
+
 ## —— Tests ——————————————————————————————————————————————————————————————
 test: ## All tests, no fail-fast (workspace)
 	$(CARGO) test --workspace --no-fail-fast
 
 test-engine: ## Tests of the engine crates only
 	$(CARGO) test $(ENGINE_FLAGS) --no-fail-fast $(FILTER)
+
+test-pictures: ## The render and play runs (they open a hidden window: need a display)
+	$(CARGO) test -p ember-editor --test pictures -- --ignored
 
 test-crate: _need-crate ## One engine crate: make test-crate CRATE=ember-scene [FILTER=signal]
 	$(CARGO) test -p $(CRATE) $(FILTER)
@@ -109,6 +129,23 @@ player-web: ## Build a project folder for the browser (target/player-web/<folder
 
 player-serve: ## Serve that build on http://localhost:$(PORT)
 	cd target/player-web/$(notdir $(PROJECT)) && $(PYTHON) -m http.server $(PORT)
+
+# The browsers come with Playwright: `npx playwright-core install` once.
+PLAYWRIGHT_VERSION ?= 1.60.0
+WEB_CHECK ?=
+web-check: ## Play the web player in headless Chromium, Firefox, WebKit (node)
+	scripts/build-player-web.sh crates/ember-player/demo
+	scripts/build-player-web.sh crates/ember-player/webcheck
+	@test -d target/web-check/node_modules/playwright-core || npm install --prefix target/web-check \
+		--no-save --no-package-lock --no-audit --no-fund playwright-core@$(PLAYWRIGHT_VERSION)
+	node scripts/web-check.mjs $(WEB_CHECK)
+
+# File > Export copies prebuilt players found next to the editor (ADR-077).
+export-players: ## Build the release editor with both players beside it, for File > Export
+	$(CARGO) build --release -p ember-editor -p ember-player
+	scripts/build-web.sh ember-player --crate-dir crates/ember-player --out target/release/web-player
+	@echo ""
+	@echo "Players ready. Start this editor to export: target/release/ember-editor"
 
 ## —— Repo ———————————————————————————————————————————————————————————————
 status: ## Git status + unpushed commits on every local branch

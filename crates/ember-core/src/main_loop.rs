@@ -9,6 +9,23 @@
 //! - [`run_headless`] drives a whole game lifecycle from a list of frame
 //!   times, with no window. Used by tests and tools.
 
+/// What a game asks of its window (ADR-093). The runner carries it out
+/// after the frame (`MainLoop::take_requests`); a headless run drops it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlatformRequest {
+    /// Go fullscreen (`true`) or back to a window.
+    Fullscreen(bool),
+    /// Put this text on the system clipboard.
+    CopyText(String),
+    /// Save `text` as a file named `name`: in the Downloads folder
+    /// natively, as a download on the web. Where it went comes back as
+    /// `Input::exported`.
+    SaveFile { name: String, text: String },
+    /// Open the browser's file picker (`accept`: e.g. `".txt"`). Does
+    /// nothing natively, where files come in by drag and drop.
+    PickFile { accept: Option<String> },
+}
+
 /// Fixed physics tick, in seconds.
 pub const FIXED_DT: f32 = 1.0 / 60.0;
 
@@ -49,6 +66,12 @@ pub trait MainLoop {
     /// Like [`take_errors`](Self::take_errors), for mistakes that stop
     /// nothing (a script's export hidden by a property of its node).
     fn take_warnings(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// What the game asked of its window since the last call, in order
+    /// (ADR-093). The runner calls it after each frame.
+    fn take_requests(&mut self) -> Vec<PlatformRequest> {
         Vec::new()
     }
 }

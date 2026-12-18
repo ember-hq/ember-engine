@@ -40,7 +40,7 @@ use ember_servers::{AudioServer, RenderingServer};
 
 pub use ember_assets::project::{
     DirSource, MemorySource, PROJECT_FILE, PROJECT_INDEX, Project, ProjectWindow, index_files,
-    parse_index,
+    parse_index, shipped_files,
 };
 
 /// Why a project could not be loaded.
@@ -91,6 +91,10 @@ pub struct LoadedProject {
     /// for the project's slug (`Storage::for_game`). Tests and tools give
     /// a folder of their own with [`with_storage`](Self::with_storage).
     pub storage: Option<ember_assets::storage::Storage>,
+    /// The dev console over the game (v0.4 D2, ADR-098): on for a dev
+    /// run ([`ProjectRun::dev_run`]) or when `game.eproject` says
+    /// `dev_console: true`; off in an export otherwise.
+    pub dev_console: bool,
 }
 
 impl LoadedProject {
@@ -132,12 +136,13 @@ impl LoadedProject {
         .map_err(|e| ProjectError::Scene(with_path(&project.main_scene, e)))?;
         if let Some(assets) = assets {
             for failed in attach_resources(&mut tree, root, assets) {
-                eprintln!("⚠️  {}: {failed}", project.main_scene);
+                ember_core::log_warn!("⚠️  {}: {failed}", project.main_scene);
             }
         }
         tree.set_root(root);
 
         Ok(Self {
+            dev_console: project.dev_console,
             project,
             classes: Arc::new(classes),
             tree,
@@ -152,7 +157,8 @@ impl LoadedProject {
         let w = &self.project.window;
         let mut config = WindowConfig::new(self.project.title(), w.width as i32, w.height as i32)
             .resizable(w.resizable)
-            .high_dpi(w.high_dpi);
+            .high_dpi(w.high_dpi)
+            .fullscreen(w.fullscreen);
         if let Some(icon) = &self.icon {
             config = config.with_icon(window_icon(icon));
         }
@@ -181,6 +187,9 @@ impl LoadedProject {
         }
         if w.virtual_resolution.is_some() {
             game.with_virtual_resolution(vw, vh)
+                .with_canvas_fit(w.fit)
+                .with_sharp_pixels(w.sharp_pixels)
+                .with_backdrop(w.backdrop.as_deref())
         } else {
             game.with_viewport_following_window()
         }
@@ -220,9 +229,11 @@ impl LoadedProject {
             .tree
             .iter()
             .any(|(id, _)| self.tree.script(id).is_some());
+        let dev_console = self.dev_console;
         let game = self
             .scene_loop(rendering, audio)
-            .with_assets(assets.clone());
+            .with_assets(assets.clone())
+            .with_dev_console(dev_console);
         attach_scripts(game, scripted, classes, assets, storage)
     }
 }
@@ -239,7 +250,7 @@ fn attach_scripts<R: RenderingServer, A: AudioServer>(
     match ember_script::LuaHost::with_assets(assets) {
         Ok(host) => game.with_scripts(Box::new(host.with_classes(classes).with_storage(storage))),
         Err(e) => {
-            eprintln!("⚠️  scripts cannot run: {e}");
+            ember_core::log_error!("⚠️  scripts cannot run: {e}");
             game
         }
     }
@@ -254,7 +265,7 @@ fn attach_scripts<R: RenderingServer, A: AudioServer>(
     _storage: ember_assets::storage::Storage,
 ) -> SceneLoop<R, A> {
     if scripted {
-        eprintln!(
+        ember_core::log_warn!(
             "⚠️  this project has scripts, but this build has no script support \
              (the `ember` crate's `script` feature): they will not run"
         );
@@ -373,6 +384,7 @@ pub struct ProjectRun {
     origin: Origin,
     classes: Option<ClassHook>,
     tree: Option<TreeHook>,
+    dev: bool,
 }
 
 impl ProjectRun {
@@ -400,7 +412,16 @@ impl ProjectRun {
             origin,
             classes: None,
             tree: None,
+            dev: false,
         }
+    }
+
+    /// A dev run (v0.4 D2): the dev console is on whatever
+    /// `game.eproject` says. `ember-player <folder>` is one; an exported
+    /// game, the web player and an embedded game are not.
+    pub fn dev_run(mut self, dev: bool) -> Self {
+        self.dev = dev;
+        self
     }
 
     /// Register the game's classes, after the built-in ones.
@@ -445,6 +466,7 @@ impl ProjectRun {
         if let Some(setup) = self.tree {
             setup(&mut loaded.tree);
         }
+        loaded.dev_console |= self.dev;
         Ok((loaded, assets))
     }
 

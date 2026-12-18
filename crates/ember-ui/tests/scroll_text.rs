@@ -200,6 +200,24 @@ fn focused_text_input_takes_typing_space_and_editing_keys() {
 }
 
 #[test]
+fn a_focused_text_input_takes_a_paste_and_others_do_not() {
+    let mut ui = Ui::new();
+    let field = ui.add(TextInput::new());
+    let other = ui.add(TextInput::new());
+    ui.keys(&[Key::Tab]);
+    assert_eq!(ui.focused(), Some(field));
+    // Cmd+V: the V key is pressed too, but types nothing.
+    ui.frame(Input {
+        pasted: Some("SAVE-1234\n".into()),
+        keys_pressed: vec![Key::V],
+        ..Input::default()
+    });
+    assert_eq!(ui.get::<TextInput>(field).text(), "SAVE-1234");
+    assert_eq!(ui.get::<TextInput>(other).text(), "");
+    assert_eq!(ui.text_changes.lock().unwrap().len(), 1);
+}
+
+#[test]
 fn unfocused_text_input_ignores_typing() {
     let mut ui = Ui::new();
     let field = ui.add(TextInput::new());

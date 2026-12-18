@@ -36,17 +36,22 @@
 //! Stop (F5, Escape, the toolbar, or the game quitting), which drops it.
 
 pub mod atlas;
+pub mod bridge_view;
+pub mod console_view;
 pub mod gizmo;
 pub mod inspector;
 pub mod layout;
+pub mod live_view;
 pub mod menu;
 pub mod outline;
 pub mod output;
 pub mod palette;
 pub mod preview;
+pub mod profiler_view;
 pub mod project_tab;
 pub mod script_view;
 pub mod settings_panel;
+pub mod shell_view;
 pub mod sprite_view;
 pub mod start;
 pub mod style;
@@ -54,18 +59,23 @@ pub mod tile_view;
 pub mod toolbar;
 
 pub use atlas::{AtlasView, CellPicked};
+pub use console_view::{CONSOLE_H, ConsoleInput, ConsolePanel, console_rect};
 pub use inspector::{
-    Action, ConnectForm, Extras, Inspector, NEW_SCRIPT, Page, PickFor, Row, RowEditor, ScriptView,
+    Action, ConnectForm, Extras, Inspector, MaterialView, NEW_SCRIPT, NEW_SHADER, NO_MATERIAL,
+    Page, PickFor, Row, RowEditor, ScriptView,
 };
 pub use layout::{EditorLayout, MENU_H, STATUS_H, TAB_H, TOOLBAR_H, TOP_H};
+pub use live_view::{KeepSummary, LiveAsk, LiveInspector};
 pub use menu::{Menu, MenuBar, MenuState};
 pub use outline::{DockTab, Outline};
 pub use output::{OUTPUT_H, OutputPanel, output_rect};
 pub use palette::{PALETTE_H, Palette, Tool, palette_rect};
 pub use preview::{node_box, node_rect, pick, preview_camera, preview_zoom, scene_bounds};
+pub use profiler_view::{PROFILER_H, ProfilerPanel, profiler_rect};
 pub use project_tab::{FileOp, ProjectTab, Prompt};
 pub use script_view::ScriptPanel;
 pub use settings_panel::{Listen, SettingsPage, SettingsPanel};
+pub use shell_view::{OpenShell, SHELL_H, ShellPanel, ShellTabs, TerminalView, shell_rect};
 pub use sprite_view::{FramePreview, SpriteField, SpritePanel, SpriteShow};
 pub use tile_view::{AutotileGrid, SlotPicked, TileField, TilePanel, TileShow};
 pub use toolbar::{ChromeText, Toolbar};
@@ -181,6 +191,8 @@ pub enum EditorCommand {
     SelectTile(usize),
     RemoveTile,
     ToggleCollides,
+    /// The selected tile stops light, or lets it through (ADR-105).
+    ToggleTileShadow,
     ClearAtlas,
     ToggleAutotile,
     SelectSlot(usize),
@@ -194,11 +206,38 @@ pub enum EditorCommand {
     PlayCurrent,
     ToggleOutput,
     ClearOutput,
+    /// The Shell tab of the bottom strip (D1): shows or hides it.
+    ToggleShell,
+    /// The Output tab, from the Shell's head.
+    ShowOutput,
+    NewShell,
+    ShellTab(usize),
+    CloseShell(usize),
+    /// The Console tab of the bottom strip (D2): shows or hides it.
+    ToggleConsole,
+    ClearConsole,
+    /// Run a line typed in the console (D2).
+    ConsoleRun(String),
+    /// The Profiler tab of the bottom strip (D3): shows or hides it.
+    ToggleProfiler,
+    /// The Pick button over the game view (ADR-106): while playing, a
+    /// click in the game picks the node under it.
+    TogglePick,
+    /// The Profiler's Pause / Resume: hold its graph still (ADR-106).
+    PauseProfiler,
+    /// Show a frame of the Profiler's graph (`None`: the latest).
+    PickProfilerFrame(Option<u64>),
+    /// Run > Editor Bridge (MCP), or the menu bar's chip: turn the
+    /// bridge on or off (D6).
+    ToggleBridge,
     /// Project Settings (E6).
     OpenSettings,
     CloseSettings,
     SaveSettings,
     ToggleResizable,
+    ToggleFullscreen,
+    ToggleSharpPixels,
+    NextCanvasFit,
     ListenAction(usize, settings_panel::Listen),
     ClearAction(usize),
     RemoveAction(usize),
@@ -255,6 +294,12 @@ pub enum EditorCommand {
         key: String,
         text: Option<String>,
     },
+    /// Set (`Some` text) or put back the default of a parameter of the
+    /// selection's material (v0.4 L2).
+    SetMaterialParam {
+        key: String,
+        text: Option<String>,
+    },
     Group {
         name: String,
         add: bool,
@@ -299,6 +344,9 @@ pub struct Panels {
     pub script: NodeId,
     pub settings: NodeId,
     pub output: NodeId,
+    pub shell: NodeId,
+    pub console: NodeId,
+    pub profiler: NodeId,
     pub sprites: NodeId,
     pub tiles: NodeId,
 }
@@ -440,6 +488,8 @@ pub struct EditorApp {
     panels: Option<Panels>,
     /// The game's resolution, framed in the preview (ADR-039).
     pub viewport: Option<Vec2>,
+    /// Play draws the game with sharp pixels, as the project asks.
+    pub sharp_pixels: bool,
     /// The brush tool, used while a `TileMap` is selected (ADR-055).
     pub tool: Tool,
     /// The tile the brush paints.
@@ -505,6 +555,8 @@ pub struct EditorApp {
     /// found in.
     pub script_error: String,
     script_checked: Option<(String, String)>,
+    /// A shader file was saved: the edit view reads it again (L2).
+    shaders_saved: bool,
     /// Seconds to the next look for scripts changed outside.
     script_poll: f32,
     /// Quitting was asked with an unsaved script: the next asks quits.
@@ -515,6 +567,31 @@ pub struct EditorApp {
     pub output: Vec<OutputLine>,
     /// The Output panel shows.
     pub show_output: bool,
+    /// The Shell panel shows (unless Output covers it), D1.
+    pub show_shell: bool,
+    /// The Console panel shows (unless Output covers it), D2.
+    pub show_console: bool,
+    /// The console's lines and history (kept across Play), D2.
+    pub console: crate::console::Console,
+    /// Frames the console's line waits for the focus it asked for.
+    console_focus_pending: u8,
+    /// The Profiler panel shows (unless Output covers it), D3.
+    pub show_profiler: bool,
+    /// The Profiler tab turned the game's profiling on (D3).
+    profiling_by_tab: bool,
+    /// The last frames, for the Profiler tab's graph (ADR-106).
+    profile_history: profiler_view::FrameHistory,
+    /// The shells, in tab order, and the one shown.
+    pub shells: Vec<OpenShell>,
+    pub shell_current: usize,
+    shell_count: usize,
+    shell_font: Option<ember_servers::FontId>,
+    /// Why no shell could start, shown in the panel's head.
+    pub shell_note: String,
+    /// A held key the shell repeats, and for how long it has been held.
+    shell_repeat: Option<(Key, f32)>,
+    shell_selecting: bool,
+    shell_wheel: f32,
     /// The sprite sheet open in the Sprites tab, and whether it is in
     /// front (F1).
     pub sprites: Option<SpriteDraft>,
@@ -530,6 +607,10 @@ pub struct EditorApp {
     /// The scene the running Play started from (project-relative), when
     /// not the open one (F5 plays the main scene).
     pub playing_scene: Option<String>,
+    /// The Game tree and the live inspector while playing (D4).
+    live: live_view::LiveView,
+    /// The editor bridge (D6, ADR-103): off unless the user turns it on.
+    pub bridge: crate::bridge::BridgeSlot,
     script_infos: std::collections::HashMap<
         String,
         (
@@ -569,11 +650,27 @@ impl EditorApp {
             play_script: false,
             script_error: String::new(),
             script_checked: None,
+            shaders_saved: false,
             script_poll: 1.0,
             script_quit_armed: false,
             settings: None,
             output: Vec::new(),
             show_output: false,
+            show_shell: false,
+            show_console: false,
+            console: crate::console::Console::default(),
+            console_focus_pending: 0,
+            show_profiler: false,
+            profiling_by_tab: false,
+            profile_history: profiler_view::FrameHistory::default(),
+            shells: Vec::new(),
+            shell_current: 0,
+            shell_count: 0,
+            shell_font: None,
+            shell_note: String::new(),
+            shell_repeat: None,
+            shell_selecting: false,
+            shell_wheel: 0.0,
             sprites: None,
             sprite_view: false,
             sprite_close_armed: false,
@@ -582,6 +679,8 @@ impl EditorApp {
             tile_close_armed: false,
             terrain: false,
             playing_scene: None,
+            live: live_view::LiveView::default(),
+            bridge: crate::bridge::BridgeSlot::default(),
             script_infos: std::collections::HashMap::new(),
             name: "Editor".into(),
             doc,
@@ -593,6 +692,7 @@ impl EditorApp {
             quit_armed: false,
             panels: None,
             viewport: None,
+            sharp_pixels: false,
             tool: Tool::Select,
             tile: None,
             hover: None,
@@ -944,6 +1044,7 @@ impl EditorApp {
         input: &Input,
         rendering: &mut dyn ember_servers::RenderingServer,
     ) {
+        self.sync_profiling();
         let Some(play) = self.play.as_mut() else {
             return;
         };
@@ -958,6 +1059,7 @@ impl EditorApp {
         );
         let scene = play.watch(dt, rendering);
         let lines = play.take_output();
+        self.record_profile();
         if lines.iter().any(|l| matches!(l, OutputLine::Error(_))) {
             self.show_output = true;
         }
@@ -1006,6 +1108,12 @@ impl EditorApp {
                 .map_or_else(|| scene.to_string(), |p| p.display().to_string())
         )));
         self.output.extend(new);
+    }
+
+    /// Draw Play with sharp pixels (the project's `sharp_pixels`).
+    pub fn with_sharp_pixels(mut self, on: bool) -> Self {
+        self.sharp_pixels = on;
+        self
     }
 
     /// Frame the game's resolution in the preview.
@@ -1138,6 +1246,7 @@ impl EditorApp {
         let script = self.doc.script_of(id).cloned().map(|s| {
             let info = self.script_info(&s.path);
             let mut exports: Vec<(String, Variant, bool)> = Vec::new();
+            let docs = info.as_ref().map(|i| i.docs.clone()).unwrap_or_default();
             let error = match &info {
                 Ok(info) => {
                     for (k, default) in &info.exports {
@@ -1156,6 +1265,7 @@ impl EditorApp {
             inspector::ScriptView {
                 path: s.path.clone(),
                 exports,
+                docs,
                 error,
             }
         });
@@ -1188,7 +1298,45 @@ impl EditorApp {
             groups: self.doc.tree().groups_of(id).to_vec(),
             signals,
             incoming,
+            material: self.material_view(id),
         }
+    }
+
+    /// The Material section of `id`'s inspector, if it has a material.
+    fn material_view(&self, id: NodeId) -> Option<inspector::MaterialView> {
+        let node = self.doc.tree().get(id)?;
+        let m = node.material()?;
+        if m.name.trim().is_empty() {
+            return None;
+        }
+        let mut params = Vec::new();
+        let code = m.code();
+        if let Some(code) = &code {
+            for p in &code.params {
+                let set = m.params.get(&p.name);
+                params.push((
+                    p.name.clone(),
+                    set.unwrap_or(&p.default).clone(),
+                    set.is_some(),
+                    p.tooltip(),
+                ));
+            }
+        }
+        for (k, v) in &m.params.0 {
+            if !params.iter().any(|(p, ..)| p == k) {
+                let tip = "The shader has no parameter by this name. × takes it out of the scene.";
+                params.push((k.clone(), v.clone(), true, tip.to_string()));
+            }
+        }
+        let error = m.slot.error().map(str::to_string).or_else(|| {
+            code.is_none()
+                .then(|| format!("{}: not loaded", m.name.trim()))
+        });
+        Some(inspector::MaterialView {
+            name: m.name.to_string(),
+            params,
+            error,
+        })
     }
 
     /// Apply one of the inspector's E4 requests on the selection.
@@ -1224,6 +1372,16 @@ impl EditorApp {
                     .filter(|e| e.kind == kind)
                     .map(|e| e.rel)
                     .collect();
+                if what == inspector::PickFor::Property("material") {
+                    // The built-in shaders first, then the project's.
+                    let builtins = ember_servers::Builtin::NAMES.iter().map(|n| n.to_string());
+                    items = [inspector::NO_MATERIAL, inspector::NEW_SHADER]
+                        .into_iter()
+                        .map(str::to_string)
+                        .chain(builtins)
+                        .chain(items)
+                        .collect();
+                }
                 let title = match &what {
                     inspector::PickFor::Property(key) => format!("Choose the {key}"),
                     inspector::PickFor::Script => {
@@ -1242,7 +1400,38 @@ impl EditorApp {
                     });
                 }
             }
+            C::SetResource("material", rel) if rel == inspector::NEW_SHADER => {
+                let Some(files) = self.files_root().map(ProjectFiles::new) else {
+                    self.status = "No project folder".into();
+                    return;
+                };
+                let base = file_stem_of(self.doc.tree().get(id).map(|n| n.name()).unwrap_or(""));
+                let made = (1..100).find_map(|n| {
+                    let name = if n == 1 {
+                        base.clone()
+                    } else {
+                        format!("{base}_{n}")
+                    };
+                    files.new_shader("shaders", &name).ok()
+                });
+                match made {
+                    Some(rel) => {
+                        self.files_stale = true;
+                        let r =
+                            self.doc
+                                .set_property(id, "material", &Variant::String(rel.clone()));
+                        self.report(&format!("Created {rel}: edit it in the script view"), r);
+                        self.open_script(&rel, ctx);
+                    }
+                    None => self.status = "Cannot create a shader in shaders/".into(),
+                }
+            }
             C::SetResource(key, rel) => {
+                let rel = if key == "material" && rel == inspector::NO_MATERIAL {
+                    String::new()
+                } else {
+                    rel
+                };
                 let r = self
                     .doc
                     .set_property(id, key, &Variant::String(rel.clone()));
@@ -1261,25 +1450,7 @@ impl EditorApp {
                     self.status = "No project folder".into();
                     return;
                 };
-                let base: String = self
-                    .doc
-                    .tree()
-                    .get(id)
-                    .map(|n| n.name().to_string())
-                    .unwrap_or_default()
-                    .chars()
-                    .enumerate()
-                    .flat_map(|(i, c)| {
-                        let sep = (i > 0 && c.is_uppercase()).then_some('_');
-                        sep.into_iter().chain(c.to_lowercase())
-                    })
-                    .filter(|c| c.is_alphanumeric() || *c == '_')
-                    .collect();
-                let base = if base.is_empty() {
-                    "node".to_string()
-                } else {
-                    base
-                };
+                let base = file_stem_of(self.doc.tree().get(id).map(|n| n.name()).unwrap_or(""));
                 let made = (1..100).find_map(|n| {
                     let name = if n == 1 {
                         base.clone()
@@ -1302,6 +1473,47 @@ impl EditorApp {
                     return;
                 };
                 self.open_script(&path, ctx);
+            }
+            C::SetMaterialParam { key, text } => {
+                let Some(view) = self.material_view(id) else {
+                    self.status = "The node has no material".into();
+                    return;
+                };
+                let mut params = self
+                    .doc
+                    .tree()
+                    .get(id)
+                    .and_then(|n| n.material().map(|m| m.params.clone()))
+                    .unwrap_or_default();
+                let r = match text {
+                    None => {
+                        params.reset(&key);
+                        Ok(())
+                    }
+                    Some(text) => {
+                        let current = view
+                            .params
+                            .iter()
+                            .find(|(k, ..)| *k == key)
+                            .map(|(_, v, ..)| v.clone())
+                            .unwrap_or(Variant::Float(0.0));
+                        match crate::value::parse_like(&current, &text) {
+                            Ok(v) => {
+                                params.set(&key, v);
+                                Ok(())
+                            }
+                            Err(expected) => Err(crate::EditorError::BadValue {
+                                key: key.clone(),
+                                expected,
+                            }),
+                        }
+                    }
+                };
+                let r = r.and_then(|()| {
+                    self.doc
+                        .set_property(id, "material_params", &Variant::Map(params.0))
+                });
+                self.report(&format!("Set {key}"), r);
             }
             C::SetExport { key, text } => {
                 let r = match text {
@@ -2083,6 +2295,21 @@ impl EditorApp {
                 t.collides = !t.collides;
                 Ok(String::new())
             }),
+            C::ToggleTileShadow => self.edit_tiles(|d| {
+                let t = d
+                    .tile
+                    .and_then(|i| d.set.tiles.get_mut(i))
+                    .ok_or("Select a tile first")?;
+                if !t.collides {
+                    return Err("Only a tile that collides casts a shadow".into());
+                }
+                t.casts_shadow = !t.casts_shadow;
+                Ok(if t.casts_shadow {
+                    format!("{} stops light", t.symbol)
+                } else {
+                    format!("{} lets light through", t.symbol)
+                })
+            }),
             C::ClearAtlas => self.edit_tiles(|d| {
                 let t = d
                     .tile
@@ -2182,7 +2409,18 @@ impl EditorApp {
                         }
                     }
                     Listen::Pad => {
-                        if let Some(&b) = input.gamepad_pressed.first() {
+                        // A stick or a trigger pushed past halfway binds
+                        // its axis (analog); else the next button.
+                        let pushed = ember_input::GamepadAxis::ALL
+                            .into_iter()
+                            .find(|a| input.gamepad_axis(*a) > 0.5);
+                        if let Some(a) = pushed {
+                            if !action.axes.contains(&a) {
+                                action.axes.push(a);
+                            }
+                            d.listening = None;
+                            d.note = format!("{} on pad {a:?}", action.name);
+                        } else if let Some(&b) = input.gamepad_pressed.first() {
                             if !action.gamepad.contains(&b) {
                                 action.gamepad.push(b);
                             }
@@ -2242,6 +2480,7 @@ impl EditorApp {
                         let w = &saved.project.window;
                         let (cw, ch) = w.virtual_resolution.unwrap_or((w.width, w.height));
                         self.viewport = Some(Vec2::new(cw as f32, ch as f32));
+                        self.sharp_pixels = w.sharp_pixels && w.virtual_resolution.is_some();
                         self.project = Some((dir, saved.project.name.clone()));
                         self.files_stale = true;
                         self.settings = None;
@@ -2256,6 +2495,23 @@ impl EditorApp {
             C::ToggleResizable => {
                 if let Some(d) = self.settings.as_mut() {
                     d.project.window.resizable = !d.project.window.resizable;
+                }
+            }
+            C::ToggleFullscreen => {
+                if let Some(d) = self.settings.as_mut() {
+                    d.project.window.fullscreen = !d.project.window.fullscreen;
+                }
+            }
+            C::ToggleSharpPixels => {
+                if let Some(d) = self.settings.as_mut() {
+                    d.project.window.sharp_pixels = !d.project.window.sharp_pixels;
+                }
+            }
+            C::NextCanvasFit => {
+                if let Some(d) = self.settings.as_mut() {
+                    use ember_assets::project::CanvasFit;
+                    let now = d.project.window.fit as usize;
+                    d.project.window.fit = CanvasFit::ALL[(now + 1) % CanvasFit::ALL.len()];
                 }
             }
             C::ListenAction(i, listen) => {
@@ -2277,6 +2533,7 @@ impl EditorApp {
                 {
                     a.keys.clear();
                     a.gamepad.clear();
+                    a.axes.clear();
                     a.mouse.clear();
                     a.swipe.clear();
                 }
@@ -2421,16 +2678,25 @@ impl EditorApp {
         let root = self.files_root();
         let (path, text) = key.clone();
         let reader_path = path.clone();
-        let result = ember_script::LuaHost::new(move |p| {
-            if p == reader_path {
-                Some(text.clone())
-            } else {
-                std::fs::read_to_string(root.as_ref()?.join(p)).ok()
-            }
-        })
-        .map(|h| h.with_print(|_| {}).with_time_limit(CHECK_LIMIT))
-        .map_err(|e| e.to_string())
-        .and_then(|host| host.describe(&path));
+        let result = if path.ends_with(".eshader") {
+            // A shader: its parameters and `fragment` (the GPU's own
+            // compiler speaks when it draws).
+            ember_servers::ShaderCode::parse(&path, &text)
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        } else {
+            ember_script::LuaHost::new(move |p| {
+                if p == reader_path {
+                    Some(text.clone())
+                } else {
+                    std::fs::read_to_string(root.as_ref()?.join(p)).ok()
+                }
+            })
+            .map(|h| h.with_print(|_| {}).with_time_limit(CHECK_LIMIT))
+            .map_err(|e| e.to_string())
+            .and_then(|host| host.describe(&path))
+            .map(|_| ())
+        };
         self.script_checked = Some(key);
         let error = match result {
             Ok(_) => None,
@@ -2463,6 +2729,7 @@ impl EditorApp {
                 s.saved = s.text.clone();
                 s.stamp = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
                 let path = s.path.clone();
+                self.shaders_saved |= path.ends_with(".eshader");
                 self.script_infos.remove(&path);
                 self.inspector_stale = true;
                 self.check_script(tree);
@@ -2854,6 +3121,23 @@ impl EditorApp {
             scripts: None,
         };
         self.doc.ready(&mut servers);
+        // Shaders saved in the script view, then what the nodes found
+        // wrong with their materials (v0.4 L2): errors in Output.
+        let mut errors = Vec::new();
+        if std::mem::take(&mut self.shaders_saved) {
+            errors.extend(
+                self.doc
+                    .reload_shaders(servers.rendering)
+                    .into_iter()
+                    .map(|(_, e)| format!("{e} (the shader before it goes on)")),
+            );
+        }
+        errors.extend(self.doc.take_errors());
+        if let Some(last) = errors.last() {
+            self.status = last.clone();
+        }
+        self.output
+            .extend(errors.into_iter().map(OutputLine::Error));
     }
 
     /// Replace the document with the scene at `path`, opened with the
@@ -2934,7 +3218,7 @@ impl EditorApp {
             return;
         };
         let pos = input.mouse_pos;
-        let over = self.layout.preview().contains(pos) && !self.covered(tree, panels);
+        let over = self.layout.preview().contains(pos) && !self.covered(tree, panels, pos);
         let (at, cell) = self.placement_at(pos);
         self.hover = if over { cell } else { None };
         if !over || !input.mouse_left_pressed {
@@ -3095,6 +3379,7 @@ impl EditorApp {
                 | EditorCommand::NewScriptForSelection
                 | EditorCommand::OpenScript
                 | EditorCommand::SetExport { .. }
+                | EditorCommand::SetMaterialParam { .. }
                 | EditorCommand::Group { .. }
                 | EditorCommand::StartConnect(_)
                 | EditorCommand::Connect { .. }
@@ -3196,6 +3481,7 @@ impl EditorApp {
                 | EditorCommand::SelectTile(_)
                 | EditorCommand::RemoveTile
                 | EditorCommand::ToggleCollides
+                | EditorCommand::ToggleTileShadow
                 | EditorCommand::ClearAtlas
                 | EditorCommand::ToggleAutotile
                 | EditorCommand::SelectSlot(_)
@@ -3215,12 +3501,47 @@ impl EditorApp {
                 | EditorCommand::PickFrame(_) => self.sprite_command(command, ctx),
                 EditorCommand::PlayCurrent => {}
                 EditorCommand::Export(target) => self.export(target),
-                EditorCommand::ToggleOutput => self.show_output = !self.show_output,
+                EditorCommand::ToggleOutput => {
+                    // Output's × hides the whole strip, the shell and
+                    // the console too.
+                    if self.show_output {
+                        self.show_shell = false;
+                        self.show_console = false;
+                        self.show_profiler = false;
+                    }
+                    self.show_output = !self.show_output;
+                }
+                EditorCommand::ToggleConsole
+                | EditorCommand::ClearConsole
+                | EditorCommand::ConsoleRun(_) => self.console_command(command, ctx),
+                EditorCommand::ToggleBridge => self.toggle_bridge(),
+                EditorCommand::TogglePick => self.set_picking(!self.picking()),
+                EditorCommand::PauseProfiler => {
+                    self.pause_profiler(!self.profile_history.paused);
+                }
+                EditorCommand::PickProfilerFrame(frame) => self.pick_profiler_frame(frame),
+                EditorCommand::ToggleProfiler => {
+                    self.show_profiler = !self.profiler_shown();
+                    if self.show_profiler {
+                        self.show_output = false;
+                        self.show_shell = false;
+                        self.show_console = false;
+                    }
+                    self.sync_profiling();
+                }
+                EditorCommand::ToggleShell
+                | EditorCommand::ShowOutput
+                | EditorCommand::NewShell
+                | EditorCommand::ShellTab(_)
+                | EditorCommand::CloseShell(_) => self.shell_command(command, ctx),
                 EditorCommand::ClearOutput => self.output.clear(),
                 EditorCommand::OpenSettings
                 | EditorCommand::CloseSettings
                 | EditorCommand::SaveSettings
                 | EditorCommand::ToggleResizable
+                | EditorCommand::ToggleFullscreen
+                | EditorCommand::ToggleSharpPixels
+                | EditorCommand::NextCanvasFit
                 | EditorCommand::ListenAction(..)
                 | EditorCommand::ClearAction(_)
                 | EditorCommand::RemoveAction(_)
@@ -3345,11 +3666,12 @@ impl EditorApp {
             .selected
             .and_then(|id| Some((id, self.doc.tree().get(id)?)))
         {
-            Some((id, node)) => format!(
-                "{} · {} · {count}",
-                node.name(),
-                self.doc.class_of(id).unwrap_or("?")
-            ),
+            // The class only when the name does not already say it
+            // (`Hud · 5 nodes`, `Left · Paddle · 5 nodes`).
+            Some((id, node)) => match self.doc.class_of(id).unwrap_or("?") {
+                class if class == node.name() => format!("{class} · {count}"),
+                class => format!("{} · {class} · {count}", node.name()),
+            },
             None => count,
         };
         let zoom = (preview_zoom(self.viewport, &self.layout) * 100.0).round();
@@ -3370,6 +3692,7 @@ impl EditorApp {
             sprites_open: self.sprites.is_some(),
             tile_view: self.tile_view,
             tiles_open: self.tiles.is_some(),
+            picking: self.picking(),
         }
     }
 
@@ -3405,13 +3728,21 @@ impl EditorApp {
             inspector::Extras::default()
         };
         // While playing, the keys are the game's: the panels must not
-        // move focus or activate a button with them.
+        // move focus or activate a button with them. The console's
+        // line, once clicked, takes them (D2).
         let playing = self.play.is_some() && !self.play_script;
+        let consoling = self.console_focused(ctx.tree())
+            || self.console_focus_pending > 0
+            || self.live_focused(ctx.tree());
+        self.console_focus_pending = self.console_focus_pending.saturating_sub(1);
+        let game_keys = playing && !consoling;
         if let Some(root) = node_mut::<UiRoot>(ctx.tree(), p.ui_root)
-            && root.keyboard() == playing
+            && root.keyboard() == game_keys
         {
-            root.set_keyboard(!playing);
-            root.request_focus(None);
+            root.set_keyboard(!game_keys);
+            if game_keys {
+                root.request_focus(None);
+            }
         }
         self.fit_preview(ctx.tree(), p);
         let text = self.chrome_text();
@@ -3511,15 +3842,44 @@ impl EditorApp {
         });
         let (open, lines) = (self.show_output, self.output.clone());
         with_panel::<OutputPanel>(ctx, p.output, |o, ctx| o.sync(ctx, open, &lines));
+        let tabs = ShellTabs {
+            titles: self.shells.iter().map(OpenShell::tab_title).collect(),
+            current: self.shell_current,
+        };
+        let screen = self
+            .shells
+            .get(self.shell_current)
+            .map(|s| s.shell.screen());
+        let (shown, note, font) = (self.shell_shown(), self.shell_note.clone(), self.shell_font);
+        with_panel::<ShellPanel>(ctx, p.shell, |s, ctx| {
+            s.sync(ctx, shown, &tabs, &note, screen, font)
+        });
+        let (shown, game) = (self.console_shown(), self.play.is_some());
+        let (lines, history) = (self.console.lines.clone(), self.console.history.clone());
+        with_panel::<ConsolePanel>(ctx, p.console, |c, ctx| {
+            c.sync(ctx, shown, game, &lines, &history)
+        });
+        let (shown, playing) = (self.profiler_shown(), self.play.is_some());
+        let history = &self.profile_history;
+        with_panel::<ProfilerPanel>(ctx, p.profiler, |panel, ctx| {
+            panel.sync(ctx, shown, playing, history)
+        });
+        let clicked =
+            node_mut::<ProfilerPanel>(ctx.tree(), p.profiler).and_then(|pp| pp.clicked.take());
+        if clicked.is_some() {
+            // As `pick_profiler_frame`: a picked frame holds the graph.
+            self.profile_history.picked = clicked;
+            self.profile_history.paused = true;
+        }
         if let Some(d) = &self.settings {
-            let (resizable, actions, listening, note) = (
-                d.project.window.resizable,
+            let (window, actions, listening, note) = (
+                d.project.window.clone(),
                 d.actions.clone(),
                 d.listening,
                 d.note.clone(),
             );
             with_panel::<SettingsPanel>(ctx, p.settings, |sp, ctx| {
-                sp.sync(ctx, resizable, actions.as_ref(), listening, &note)
+                sp.sync(ctx, &window, actions.as_ref(), listening, &note)
             });
         }
         if std::mem::take(&mut self.inspector_stale) {
@@ -3527,16 +3887,22 @@ impl EditorApp {
                 i.show(ctx, doc, selected, &extras)
             });
         }
+        self.sync_live(ctx);
     }
 
-    /// A menu or the dialog is open, so the preview must not take the
-    /// click. (The palette sits under the preview, not over it.)
-    fn covered(&self, tree: &mut NodeTree, panels: Panels) -> bool {
+    /// A menu or the dialog is open, or the bottom strip (Output, Shell)
+    /// is under `pos`, so the preview must not take the click. (The
+    /// palette sits under the preview, not over it.)
+    fn covered(&self, tree: &mut NodeTree, panels: Panels, pos: Vec2) -> bool {
+        let strip = (self.show_output && output_rect(&self.layout).contains(pos))
+            || (self.shell_shown() && shell_rect(&self.layout).contains(pos))
+            || (self.console_shown() && console_rect(&self.layout).contains(pos))
+            || (self.profiler_shown() && profiler_rect(&self.layout).contains(pos));
         let dialog = node_mut::<Toolbar>(tree, panels.toolbar)
             .cloned()
             .is_some_and(|t| t.popup_open(tree));
         let menu = node_mut::<MenuBar>(tree, panels.menu).is_some_and(|m| m.is_open());
-        dialog || menu
+        strip || dialog || menu
     }
 
     /// The map the tile palette shows for: the selected one, unless the
@@ -3560,6 +3926,18 @@ impl EditorApp {
         if let Some(o) = node_mut::<OutputPanel>(tree, panels.output).cloned() {
             o.place(tree, &self.layout);
         }
+        if let Some(s) = node_mut::<ShellPanel>(tree, panels.shell).cloned() {
+            s.place(tree, &self.layout);
+        }
+        if let Some(c) = node_mut::<ConsolePanel>(tree, panels.console).cloned() {
+            c.place(tree, &self.layout);
+        }
+        if let Some(c) = node_mut::<ConsolePanel>(tree, panels.console) {
+            c.cols = console_view::columns(&self.layout);
+        }
+        if let Some(p) = node_mut::<ProfilerPanel>(tree, panels.profiler).cloned() {
+            p.place(tree, &self.layout);
+        }
     }
 
     /// The brush on the preview (ADR-055): paint, erase or pick cells of
@@ -3568,7 +3946,7 @@ impl EditorApp {
     fn brush(&mut self, input: &Input, tree: &mut NodeTree, panels: Panels) {
         let Some(map) = self.brush_map() else { return };
         let pos = input.mouse_pos;
-        let over = self.layout.preview().contains(pos) && !self.covered(tree, panels);
+        let over = self.layout.preview().contains(pos) && !self.covered(tree, panels, pos);
         let cell = over
             .then(|| {
                 let world = preview_camera(self.viewport, &self.layout).screen_to_world(pos);
@@ -3672,6 +4050,18 @@ impl EditorApp {
         if let Some(o) = node_mut::<OutputPanel>(tree, panels.output).cloned() {
             o.place(tree, &self.layout);
         }
+        if let Some(s) = node_mut::<ShellPanel>(tree, panels.shell).cloned() {
+            s.place(tree, &self.layout);
+        }
+        if let Some(c) = node_mut::<ConsolePanel>(tree, panels.console).cloned() {
+            c.place(tree, &self.layout);
+        }
+        if let Some(c) = node_mut::<ConsolePanel>(tree, panels.console) {
+            c.cols = console_view::columns(&self.layout);
+        }
+        if let Some(p) = node_mut::<ProfilerPanel>(tree, panels.profiler).cloned() {
+            p.place(tree, &self.layout);
+        }
         if let Some(s) = node_mut::<SpritePanel>(tree, panels.sprites).cloned() {
             s.place(tree, &self.layout);
         }
@@ -3710,7 +4100,7 @@ impl EditorApp {
             self.dragging = Some(row);
             return false; // the press still selects the row
         }
-        let over = self.layout.preview().contains(pos) && !self.covered(tree, panels);
+        let over = self.layout.preview().contains(pos) && !self.covered(tree, panels, pos);
         let Some((rel, kind)) = self.dragging.clone() else {
             return false;
         };
@@ -4102,7 +4492,7 @@ impl EditorApp {
         if !input.mouse_left_pressed || !self.layout.preview().contains(at) {
             return;
         }
-        if self.covered(tree, panels) {
+        if self.covered(tree, panels, at) {
             return;
         }
         if let Some(id) = self.selected
@@ -4197,6 +4587,8 @@ impl Node for EditorApp {
         let Some(panels) = self.panels else { return };
         self.follow_window(ctx.viewport(), ctx.tree(), panels);
         self.fit_preview(ctx.tree(), panels);
+        self.poll_shells();
+        self.poll_bridge(ctx);
         let input = ctx.input().clone();
         let asked = |c: EditorCommand| self.pending.contains(&Request::Command(c));
         let playing = self.play.is_some();
@@ -4209,7 +4601,16 @@ impl Node for EditorApp {
         let quit_asked = asked(EditorCommand::Quit);
         // Escape first closes an open menu.
         let menu_open = node_mut::<MenuBar>(ctx.tree(), panels.menu).is_some_and(|m| m.is_open());
-        let escape = input.is_key_pressed(Key::Escape) && !menu_open;
+        // The shell takes every key while focused (D1): Escape too.
+        let shelling = !playing && self.shell_focused(ctx.tree());
+        // The console's line takes the keys while focused (D2): Escape
+        // gives them back (to the game while playing).
+        let consoling = self.console_focused(ctx.tree()) || self.live_focused(ctx.tree());
+        self.console_frame(ctx, &input);
+        if consoling && input.is_key_pressed(Key::Escape) && !self.drop_console_lines(ctx.tree()) {
+            self.blur_console(ctx);
+        }
+        let escape = input.is_key_pressed(Key::Escape) && !menu_open && !shelling && !consoling;
         // Project Settings takes the keys while open: a press for the
         // listening action row; Escape stops listening, then closes.
         let modal = self.settings.is_some() && !playing;
@@ -4228,13 +4629,50 @@ impl Node for EditorApp {
             // Editing is off: only Stop is heard and the panels' requests
             // are dropped. The window's close button (or File > Quit)
             // stops, then goes on as in edit mode (the unsaved-changes
-            // prompt).
-            self.pending.clear();
+            // prompt). The bottom strip's tabs and the console are heard
+            // (D2).
+            let strip: Vec<Request> = std::mem::take(&mut self.pending)
+                .into_iter()
+                .filter(|r| matches!(r, Request::Command(c) if is_strip_command(c)))
+                .collect();
+            for request in strip {
+                self.apply(request, ctx, panels);
+            }
             let close = input.close_requested || quit_asked;
             if toggle || escape || close {
                 self.stop("Stopped");
             } else {
+                // Keys typed into the console are not the game's, nor a
+                // click that picks a node (ADR-106).
+                let mut input = if consoling {
+                    without_keys(&input)
+                } else {
+                    input.clone()
+                };
+                if self.pick_frame(&input, ctx.render()) {
+                    input = without_buttons(&input);
+                }
                 self.play_frame(dt, &input, ctx.render());
+                self.live_frame(dt, ctx);
+                // The game's copies and saves go through; going
+                // fullscreen would take the editor's window, so that is
+                // dropped (ADR-093).
+                for request in self
+                    .play
+                    .as_mut()
+                    .map(|p| p.take_requests())
+                    .unwrap_or_default()
+                {
+                    use ember_core::PlatformRequest as R;
+                    match request {
+                        R::CopyText(text) => ctx.copy_text(text),
+                        R::SaveFile { name, text } => ctx.save_file(name, text),
+                        R::PickFile { accept } => {
+                            ctx.pick_file(accept);
+                        }
+                        R::Fullscreen(_) => {}
+                    }
+                }
             }
             if !close {
                 self.sync(ctx);
@@ -4249,6 +4687,7 @@ impl Node for EditorApp {
             self.sync(ctx);
             return;
         }
+        self.shell_frame(dt, &input, ctx, shelling);
         let down = |keys: &[Key]| keys.iter().any(|&k| input.is_key_down(k));
         let ctrl = down(&[
             Key::LeftControl,
@@ -4256,6 +4695,8 @@ impl Node for EditorApp {
             Key::LeftSuper,
             Key::RightSuper,
         ]);
+        // Ctrl and Cmd belong to the shell while it is focused.
+        let ctrl = ctrl && !shelling;
         let shift = down(&[Key::LeftShift, Key::RightShift]);
         let pressed = |k| input.is_key_pressed(k);
         let (save, undo, redo) = (
@@ -4281,6 +4722,8 @@ impl Node for EditorApp {
         let in_code =
             focused.is_some_and(|f| tree.get(f).is_some_and(|n| n.as_any().is::<TextEdit>()));
         let typing = modal
+            || shelling
+            || consoling
             || (self.sprite_view && self.sprites.is_some())
             || (self.tile_view && self.tiles.is_some())
             || in_code
@@ -4501,9 +4944,14 @@ impl Node for EditorApp {
 
     fn draw(&self, ctx: &mut DrawContext) {
         if let Some(play) = &self.play {
-            preview::draw_play(ctx, play, self.viewport, &self.layout);
+            preview::draw_play(ctx, play, self.viewport, self.sharp_pixels, &self.layout);
+            if let Some(id) = self.live_selected() {
+                preview::draw_live_selection(ctx, play.tree(), id, self.viewport, &self.layout);
+            }
+            self.serve_picture(ctx);
             return;
         }
+        self.doc.record_drawn(ctx.render());
         if self.show_grid {
             gizmo::draw_grid(ctx, self.grid, self.viewport, &self.layout);
         }
@@ -4526,6 +4974,7 @@ impl Node for EditorApp {
             let transform = self.doc.tree().global_transform(map);
             preview::draw_cell_outline(ctx, self.viewport, &self.layout, transform, rect);
         }
+        self.serve_picture(ctx);
     }
 }
 
@@ -4537,6 +4986,59 @@ pub(crate) fn game_canvas(viewport: Option<Vec2>, layout: &EditorLayout) -> Rect
         Vec2::new(area.w, area.h)
     });
     Rect::new(0.0, 0.0, size.x, size.y)
+}
+
+/// The commands of the bottom strip, heard while playing too (D2).
+fn is_strip_command(c: &EditorCommand) -> bool {
+    use EditorCommand as C;
+    matches!(
+        c,
+        C::ToggleOutput
+            | C::ShowOutput
+            | C::ClearOutput
+            | C::ToggleShell
+            | C::ToggleConsole
+            | C::ClearConsole
+            | C::ConsoleRun(_)
+            | C::ToggleProfiler
+            | C::TogglePick
+            | C::PauseProfiler
+            | C::PickProfilerFrame(_)
+            | C::ToggleBridge
+    )
+}
+
+/// `input` with no keys, typed text or pad buttons: what the game gets
+/// while the console has the keys.
+fn without_keys(input: &Input) -> Input {
+    let mut input = input.clone();
+    input.keys_pressed.clear();
+    input.keys_down.clear();
+    input.keys_released.clear();
+    input.chars_typed.clear();
+    input.ctrl_chars.clear();
+    input.pasted = None;
+    input.gamepad_pressed.clear();
+    input.gamepad_down.clear();
+    input.gamepad_released.clear();
+    input
+}
+
+/// `input` with no mouse buttons or touches: what the game gets while
+/// the editor picks with the mouse (ADR-106). The pointer still moves.
+fn without_buttons(input: &Input) -> Input {
+    let mut input = input.clone();
+    input.mouse_left_pressed = false;
+    input.mouse_left_down = false;
+    input.mouse_left_released = false;
+    input.mouse_right_pressed = false;
+    input.mouse_right_down = false;
+    input.mouse_right_released = false;
+    input.mouse_middle_pressed = false;
+    input.mouse_middle_down = false;
+    input.mouse_middle_released = false;
+    input.touch_points.clear();
+    input
 }
 
 /// Close the menu bar's open dropdown.
@@ -4705,6 +5207,9 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
         root,
         UiRoot::new(style::theme())
             .register::<AtlasView>()
+            .register::<TerminalView>()
+            .register::<ConsoleInput>()
+            .register::<profiler_view::FrameGraph>()
             .register::<AutotileGrid>()
             .register::<FramePreview>(),
     );
@@ -4719,6 +5224,10 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
     let sprites = SpritePanel::build(tree, ui_root, &layout);
     let tiles = TilePanel::build(tree, ui_root, &layout);
     let output = OutputPanel::build(tree, ui_root, &layout);
+    let shell = ShellPanel::build(tree, ui_root, &layout);
+    let console = ConsolePanel::build(tree, ui_root, &layout);
+    let profiler = ProfilerPanel::build(tree, ui_root, &layout);
+    let live = LiveInspector::build(tree, ui_root, &layout);
     // Popups go last so they draw (and take the pointer) over the panels.
     menu.build_dropdowns(tree, ui_root, &layout);
     let settings = SettingsPanel::build(tree, ui_root, &layout);
@@ -4733,11 +5242,16 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
         script: add(tree, root, script),
         settings: add(tree, root, settings),
         output: add(tree, root, output),
+        shell: add(tree, root, shell),
+        console: add(tree, root, console),
+        profiler: add(tree, root, profiler),
         sprites: add(tree, root, sprites),
         tiles: add(tree, root, tiles),
     };
+    let live = add(tree, root, live);
     if let Some(app) = node_mut::<EditorApp>(tree, root) {
         app.panels = Some(panels);
+        app.live.panel = Some(live);
     }
     root
 }
@@ -4912,6 +5426,12 @@ pub fn save_settings(
             size(&typed.canvas_h, "Canvas height")?,
         )),
     };
+    let backdrop = typed.backdrop.trim_start_matches("./");
+    project.window.backdrop = match backdrop {
+        "" => None,
+        p if p.ends_with(".png") && dir.join(p).is_file() => Some(p.to_string()),
+        p => return Err(format!("Behind the canvas: no .png picture at {p}")),
+    };
     // A map made here goes to actions.ron.
     if draft.actions.is_some() && project.actions.is_none() {
         project.actions = Some("actions.ron".into());
@@ -4953,5 +5473,24 @@ fn import_text(setting: crate::imports::ImportSetting) -> String {
             (volume * 100.0).round(),
             if looping { ", loops" } else { "" }
         ),
+    }
+}
+
+/// A file name made from a node's name: `HeroSprite` → `hero_sprite`
+/// (`node` for none).
+fn file_stem_of(name: &str) -> String {
+    let base: String = name
+        .chars()
+        .enumerate()
+        .flat_map(|(i, c)| {
+            let sep = (i > 0 && c.is_uppercase()).then_some('_');
+            sep.into_iter().chain(c.to_lowercase())
+        })
+        .filter(|c| c.is_alphanumeric() || *c == '_')
+        .collect();
+    if base.is_empty() {
+        "node".to_string()
+    } else {
+        base
     }
 }

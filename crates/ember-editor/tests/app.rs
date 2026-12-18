@@ -311,3 +311,82 @@ fn the_panels_follow_the_window_when_it_is_resized() {
         |c| matches!(c, RecordedCall::PushClipRect { rect, .. } if *rect == layout.preview())
     ));
 }
+
+#[test]
+fn the_edit_view_shows_lights_with_their_shadows() {
+    let dir = std::env::temp_dir().join(format!("ember-editor-shadows-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("room.escene");
+    std::fs::write(
+        &path,
+        r#"(
+    format: 1,
+    uid: "uid://edit_view_shadows",
+    nodes: [
+        (name: "Room", class: "Node2D"),
+        (name: "Pillar", class: "Shape2D", parent: ".", properties: {
+            "position": Vec2(60.0, 40.0), "casts_shadow": Bool(true),
+        }),
+        (name: "Dark", class: "Darkness2D", parent: "."),
+        (name: "Lamp", class: "Light2D", parent: ".", properties: {
+            "position": Vec2(20.0, 40.0), "radius": Float(80.0), "shadows": Bool(true),
+        }),
+        (name: "Roof", class: "Occluder2D", parent: ".", properties: {
+            "position": Vec2(20.0, 0.0),
+            "points": Array([Vec2(-10.0, 0.0), Vec2(10.0, 0.0), Vec2(0.0, 8.0)]),
+        }),
+    ],
+)"#,
+    )
+    .unwrap();
+    let mut renderer = MockRenderer::new();
+    renderer.grant(ember_servers::RenderFeature::Shadows);
+    let mut e = SceneLoop::new(
+        build_tree(Document::open(path, nodes::classes()).unwrap()),
+        renderer,
+        MockAudio::new(),
+        Rect::new(0.0, 0.0, 1100.0, 700.0),
+    );
+    assert!(e.init());
+    e.draw();
+    let shadows = e
+        .rendering()
+        .calls()
+        .iter()
+        .find_map(|c| match c {
+            RecordedCall::DrawLights { shadows, .. } => Some(shadows.clone()),
+            _ => None,
+        })
+        .expect("the darkness is drawn in the edit view");
+    assert_eq!(shadows.len(), 1);
+    assert_eq!(shadows[0].len(), 2, "the pillar and the roof stop the lamp");
+    // The game does not draw the roof (ADR-105); the edit view outlines
+    // it, faint: one line per side.
+    let lines = e
+        .rendering()
+        .calls()
+        .iter()
+        .filter(|c| {
+            matches!(c, RecordedCall::DrawLine { color, .. }
+                if *color == ember_editor::app::preview::OCCLUDER)
+        })
+        .count();
+    assert_eq!(lines, 3, "the roof's three sides");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_status_bar_names_the_class_only_when_the_name_does_not_say_it() {
+    let mut e = editor();
+    select_sprite(&mut e);
+    let summary = app(&e).chrome_text().summary;
+    assert!(summary.starts_with("Sprite · Block · "), "{summary}");
+    // The root is `Player`, of class `Player`: said once.
+    let b = outline_button(&e, "Player");
+    click_button(&mut e, b);
+    let summary = app(&e).chrome_text().summary;
+    assert!(
+        summary.starts_with("Player · ") && !summary.contains("Player · Player"),
+        "{summary}"
+    );
+}

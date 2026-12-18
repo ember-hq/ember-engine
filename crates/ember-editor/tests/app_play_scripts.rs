@@ -395,3 +395,69 @@ fn scenes_that_spawn_each_other_forever_are_an_error() {
         "{out:?}"
     );
 }
+
+// --- Shaders (v0.4 L2) ---
+
+#[test]
+fn a_shader_saved_while_playing_reloads_and_a_broken_one_is_an_error() {
+    let (mut e, dir) = editor();
+    std::fs::create_dir_all(dir.join("shaders")).unwrap();
+    let glow = dir.join("shaders/glow.eshader");
+    std::fs::write(
+        &glow,
+        "uniform float strength = 0.5;\nvec4 fragment() { return pick(UV) * strength; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("shaded.escene"),
+        r#"(format: 1, uid: "uid://shaded", nodes: [
+            (name: "Root", class: "Node2D"),
+            (name: "Glow", class: "Shape2D", parent: ".", properties: {"material": String("shaders/glow.eshader")}),
+        ])"#,
+    )
+    .unwrap();
+    app_mut(&mut e).request(EditorCommand::OpenScene("shaded.escene".into()));
+    settle(&mut e);
+    key(&mut e, Key::F6);
+    assert!(app(&e).play_session().is_some());
+    assert!(
+        !app(&e)
+            .output
+            .iter()
+            .any(|l| matches!(l, OutputLine::Error(_))),
+        "{:?}",
+        texts(&e)
+    );
+    let touch = |text: &str, secs: u64| {
+        std::fs::write(&glow, text).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&glow)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(secs))
+            .unwrap();
+    };
+    touch(
+        "uniform float strength = ;\nvec4 fragment() { return pick(UV); }\n",
+        5,
+    );
+    frames(&mut e, WATCH_FRAMES);
+    assert!(app(&e).play_session().is_some(), "still playing");
+    let error = app(&e).output.iter().find_map(|l| match l {
+        OutputLine::Error(m) => Some(m.clone()),
+        _ => None,
+    });
+    let error = error.expect("an error in Output");
+    assert!(error.starts_with("shaders/glow.eshader:1:"), "{error}");
+    assert!(error.ends_with("(the shader before it goes on)"), "{error}");
+    touch(
+        "uniform float strength = 0.25;\nvec4 fragment() { return pick(UV); }\n",
+        10,
+    );
+    frames(&mut e, WATCH_FRAMES);
+    assert!(
+        texts(&e).contains(&"Reloaded shaders/glow.eshader".to_string()),
+        "{:?}",
+        texts(&e)
+    );
+}

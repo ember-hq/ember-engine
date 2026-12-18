@@ -42,6 +42,9 @@ pub struct ControlBase {
     /// tree order, outside its subtree) do not see it while it is over
     /// this control. For popups, menus and dialogs.
     pub blocks_pointer: bool,
+    /// Shown near the pointer once it rests on the control (empty: no
+    /// tooltip). See [`crate::tooltip`].
+    pub tooltip: String,
     outbox: Vec<PendingSignal>,
 }
 
@@ -59,6 +62,7 @@ impl Default for ControlBase {
             theme: Arc::new(Theme::dark()),
             expand: false,
             blocks_pointer: false,
+            tooltip: String::new(),
             outbox: Vec::new(),
         }
     }
@@ -79,6 +83,7 @@ impl Clone for ControlBase {
             theme: Arc::clone(&self.theme),
             expand: self.expand,
             blocks_pointer: self.blocks_pointer,
+            tooltip: self.tooltip.clone(),
             outbox: Vec::new(),
         }
     }
@@ -95,6 +100,7 @@ impl std::fmt::Debug for ControlBase {
             .field("focused", &self.focused)
             .field("hovered", &self.hovered)
             .field("pressed", &self.pressed)
+            .field("tooltip", &self.tooltip)
             .field("queued_signals", &self.outbox.len())
             .finish()
     }
@@ -268,6 +274,13 @@ pub trait Control: Node {
     /// A typed character (from `Input::chars_typed`, control characters
     /// removed) while focused.
     fn on_text_input(&mut self, _ch: char) {}
+    /// Text the player pasted (`Input::pasted`, ADR-093) while focused.
+    /// By default each character but control ones is typed.
+    fn on_paste(&mut self, text: &str) {
+        for ch in text.chars().filter(|ch| !ch.is_control()) {
+            self.on_text_input(ch);
+        }
+    }
     /// `true` for text entry: Space types a space instead of activating
     /// the control (Enter still activates).
     fn captures_text(&self) -> bool {
@@ -323,6 +336,13 @@ pub trait ControlExt: Control + Sized {
     /// ([`ControlBase::blocks_pointer`]).
     fn blocking(mut self) -> Self {
         self.base_mut().blocks_pointer = true;
+        self
+    }
+
+    /// Show `text` near the pointer once it rests on the control
+    /// ([`ControlBase::tooltip`]).
+    fn with_tooltip(mut self, text: impl Into<String>) -> Self {
+        self.base_mut().tooltip = text.into();
         self
     }
 }

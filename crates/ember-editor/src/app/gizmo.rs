@@ -1,6 +1,6 @@
 //! Handles on the selection (v0.3 E3, ADR-073): move, rotate and scale
-//! any `Node2D`, resize collision and drawn shapes, drag a `Path2D`'s
-//! points and a `Camera2D`'s limits. A drag changes the document through
+//! any `Node2D`, resize collision and drawn shapes, drag the points of a
+//! `Path2D` or an `Occluder2D` (ADR-105) and a `Camera2D`'s limits. A drag changes the document through
 //! a gesture ([`Document::gesture_set`]) and lands as one undo step.
 //!
 //! ```text
@@ -19,7 +19,8 @@ use crate::Document;
 use ember_core::math::Rect;
 use ember_core::{Color, Variant};
 use ember_scene::{
-    Camera2D, CollisionShape2D, CollisionShapeKind, DrawContext, NodeId, Path2D, Shape2D, ShapeKind,
+    Camera2D, CollisionShape2D, CollisionShapeKind, DrawContext, Light2D, NodeId, Occluder2D,
+    Path2D, Shape2D, ShapeKind,
 };
 use ember_servers::Camera2d;
 use glam::{Affine2, Vec2};
@@ -58,7 +59,7 @@ pub enum Handle {
     Size,
     /// A circle shape's edge: its `radius`.
     Radius,
-    /// One of a `Path2D`'s points.
+    /// One of the points of a `Path2D` or an `Occluder2D`.
     Point(usize),
     LimitMin,
     LimitMax,
@@ -80,9 +81,21 @@ const SHAPE_COLOUR: Color = Color::new(1.0, 0.8, 0.2, 1.0);
 const POINT_COLOUR: Color = Color::new(0.4, 0.8, 1.0, 1.0);
 const MULTI_COLOUR: Color = Color::new(1.0, 0.8, 0.2, 0.55);
 
-/// A node's origin in scene space.
+/// A node's origin in scene space: its `position`, in its parent's
+/// space. The same as its transform's origin for a node with a
+/// transform; a node that keeps `position` as a plain export (no
+/// `#[transform]`, so its global transform is its parent's) has its
+/// gizmo there too, not at the parent's origin.
 pub fn pivot(doc: &Document, id: NodeId) -> Vec2 {
-    doc.tree().global_transform(id).translation
+    let tree = doc.tree();
+    let position = tree
+        .get(id)
+        .and_then(|n| n.get_property("position"))
+        .and_then(|v| v.as_vec2());
+    match position {
+        Some(p) => tree.parent_transform(id).transform_point2(p),
+        None => tree.global_transform(id).translation,
+    }
 }
 
 /// The node's local x and y axes in scene space, unit length.
@@ -92,6 +105,18 @@ fn axes(doc: &Document, id: NodeId) -> (Vec2, Vec2) {
         m.x_axis.try_normalize().unwrap_or(Vec2::X),
         m.y_axis.try_normalize().unwrap_or(Vec2::Y),
     )
+}
+
+/// The points a node has handles for, in its own space, and whether
+/// the last joins back to the first: a `Path2D`'s line, an
+/// `Occluder2D`'s polygon (always closed).
+pub fn points_of(doc: &Document, id: NodeId) -> Option<(&[Vec2], bool)> {
+    let tree = doc.tree();
+    if let Some(p) = tree.get_as::<Path2D>(id) {
+        return Some((&p.points, p.closed));
+    }
+    tree.get_as::<Occluder2D>(id)
+        .map(|o| (o.points.as_slice(), true))
 }
 
 fn has(doc: &Document, id: NodeId, key: &str) -> bool {
@@ -126,8 +151,11 @@ pub fn handles(doc: &Document, id: NodeId, mode: Mode, camera: &Camera2d) -> Vec
             }
         }
     }
-    if let Some(p) = tree.get_as::<Path2D>(id) {
-        for (i, &point) in p.points.iter().enumerate() {
+    if let Some(l) = tree.get_as::<Light2D>(id) {
+        out.push((Handle::Radius, screen(Vec2::new(l.radius, 0.0))));
+    }
+    if let Some((points, _)) = points_of(doc, id) {
+        for (i, &point) in points.iter().enumerate() {
             out.push((Handle::Point(i), screen(point)));
         }
     }
@@ -370,11 +398,10 @@ impl Drag {
                     .global_transform(first.id)
                     .inverse()
                     .transform_point2(now);
-                let Some(path) = doc.tree().get_as::<Path2D>(first.id) else {
+                let Some((points, _)) = points_of(doc, first.id) else {
                     return;
                 };
-                let mut points: Vec<Variant> =
-                    path.points.iter().map(|&p| Variant::Vec2(p)).collect();
+                let mut points: Vec<Variant> = points.iter().map(|&p| Variant::Vec2(p)).collect();
                 if let Some(p) = points.get_mut(i) {
                     *p = Variant::Vec2(snap_to(local));
                 }
@@ -410,24 +437,24 @@ pub fn draw(
     r.set_camera(camera);
     for &id in others {
         if let Some((to_scene, rect)) = node_box(doc, id) {
-            let r = ctx.render();
-            r.push_transform(to_scene);
-            let rect = Rect::new(rect.x - 2.0, rect.y - 2.0, rect.w + 4.0, rect.h + 4.0);
-            r.draw_rect_outline(rect, 1.5, MULTI_COLOUR);
-            r.pop_transform();
+            super::preview::outline_box(ctx, camera, to_scene, rect, 3.0, 1.0, MULTI_COLOUR);
         }
     }
     let r = ctx.render();
     r.set_camera(saved);
     if let Some(id) = primary {
-        let path_points: Vec<Vec2> = doc.tree().get_as::<Path2D>(id).map_or_else(Vec::new, |p| {
+        let (mut line, closed) = points_of(doc, id).map_or((Vec::new(), false), |(p, closed)| {
             let t = doc.tree().global_transform(id);
-            p.points
+            let line: Vec<Vec2> = p
                 .iter()
                 .map(|&q| camera.world_to_screen(t.transform_point2(q)))
-                .collect()
+                .collect();
+            (line, closed)
         });
-        for pair in path_points.windows(2) {
+        if closed && line.len() > 2 {
+            line.push(line[0]);
+        }
+        for pair in line.windows(2) {
             r.draw_line(pair[0], pair[1], 1.0, POINT_COLOUR);
         }
         let has_position = has(doc, id, "position") && !doc.is_locked(id);

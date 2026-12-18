@@ -54,6 +54,8 @@ pub fn collect_controls(
 /// What a routing pass produced: signals to emit, in order.
 pub struct Routed {
     pub signals: Vec<(NodeId, PendingSignal)>,
+    /// The deepest control under the pointer that has a tooltip.
+    pub tooltip: Option<NodeId>,
 }
 
 /// Route one frame of `input` to the controls under `root`:
@@ -67,8 +69,8 @@ pub struct Routed {
 ///    D-pad down (next), Up / D-pad up (previous);
 /// 5. Enter / Space / gamepad South: `on_activate` on the focused control
 ///    (not Space if it [captures text](crate::Control::captures_text));
-///    typed characters: `on_text_input`; then every other pressed key:
-///    `on_key_press`.
+///    typed characters: `on_text_input`; pasted text: `on_paste`; then
+///    every other pressed key: `on_key_press`.
 ///
 /// The pointer only reaches a control inside its ancestors'
 /// `clip_children` rects (a `ScrollContainer` hides what is scrolled out),
@@ -120,6 +122,12 @@ pub fn route(
             }
         }
     }
+
+    let tooltip = order.iter().rev().copied().find(|&id| {
+        tree.get(id)
+            .and_then(|n| registry.cast(n))
+            .is_some_and(|c| c.base().hovered && !c.base().tooltip.is_empty())
+    });
 
     // 2. Buttons
     let buttons = [
@@ -250,6 +258,9 @@ pub fn route(
         for &ch in input.chars_typed.iter().filter(|ch| !ch.is_control()) {
             c.on_text_input(ch);
         }
+        if let Some(text) = &input.pasted {
+            c.on_paste(text);
+        }
         for key in keys_for_control.iter().filter(|k| !activates(k)) {
             c.on_key_press(*key);
         }
@@ -276,5 +287,5 @@ pub fn route(
             }
         }
     }
-    Routed { signals }
+    Routed { signals, tooltip }
 }
