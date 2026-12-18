@@ -602,3 +602,89 @@ fn folding_hides_rows_in_place_and_slides_them() {
         ["Level", "Back", "Player", "Look", "Gun", "Coin"]
     );
 }
+
+// --- The pause toggle of nodes that draw nothing ---
+
+const QUIET: &str = r#"(
+    format: 1,
+    uid: "uid://quiet",
+    nodes: [
+        (name: "Level", class: "Node2D"),
+        (name: "Moon", class: "Shape2D", parent: "."),
+        (name: "Glow", class: "Tween", parent: "Moon"),
+        (name: "Clock", class: "Timer", parent: "."),
+    ],
+)"#;
+
+fn quiet_editor() -> (Editor, PathBuf) {
+    let dir = dir();
+    std::fs::write(dir.join("level.escene"), QUIET).unwrap();
+    (editor_in(&dir), dir)
+}
+
+#[test]
+fn only_nodes_that_draw_nothing_get_a_pause_toggle_in_the_eye_column() {
+    let (e, _) = quiet_editor();
+    for path in ["Moon/Glow", "Clock"] {
+        let r = row(&e, path);
+        assert!(r.pause.is_some(), "{path}");
+        assert!(r.eye.is_none(), "{path}");
+    }
+    for path in ["", "Moon"] {
+        let r = row(&e, path);
+        assert!(r.eye.is_some(), "{path}");
+        assert!(r.pause.is_none(), "{path}");
+    }
+    // In the eye's column: the same x, the same width.
+    let eye = rect(&e, row(&e, "Moon").eye.unwrap());
+    let pause = rect(&e, row(&e, "Clock").pause.unwrap());
+    assert_eq!((eye.x, eye.w), (pause.x, pause.w));
+    // It says what it does, and why there is no eye.
+    let b = e
+        .tree
+        .get_as::<Button>(row(&e, "Moon/Glow").pause.unwrap())
+        .unwrap();
+    assert!(
+        b.base().tooltip.starts_with("Pause: stops this Tween"),
+        "{}",
+        b.base().tooltip
+    );
+    assert!(b.base().tooltip.contains("Draws nothing"));
+}
+
+#[test]
+fn the_pause_toggle_stops_the_node_as_one_undo_step_and_saves() {
+    use ember_scene::ProcessMode;
+    let (mut e, dir) = quiet_editor();
+    let glow = id(&e, "Moon/Glow");
+    let mode = |e: &Editor| app(e).doc.tree().process_mode(glow);
+    let pause = row(&e, "Moon/Glow").pause.unwrap();
+    click(&mut e, pause);
+    assert_eq!(mode(&e), ProcessMode::Disabled);
+    assert_eq!(app(&e).doc.undo_stack().len(), 1);
+    assert_eq!(app(&e).selected, None, "the toggle does not select");
+    // The row dims like a hidden one; the tooltip says how to undo it.
+    let b = e
+        .tree
+        .get_as::<Button>(row(&e, "Moon/Glow").button)
+        .unwrap();
+    assert!(b.text_color.is_some(), "a paused node's name dims");
+    let pause = row(&e, "Moon/Glow").pause.unwrap();
+    let p = e.tree.get_as::<Button>(pause).unwrap();
+    assert!(
+        p.base()
+            .tooltip
+            .starts_with("Paused: click to run it again")
+    );
+    // Saved in the scene.
+    key(&mut e, &[Key::LeftControl], Key::S);
+    let text = std::fs::read_to_string(dir.join("level.escene")).unwrap();
+    assert!(text.contains("process_mode: \"disabled\""), "{text}");
+    undo(&mut e);
+    assert_eq!(mode(&e), ProcessMode::Inherit);
+    let b = e
+        .tree
+        .get_as::<Button>(row(&e, "Moon/Glow").button)
+        .unwrap();
+    assert_eq!(b.text_color, None);
+}

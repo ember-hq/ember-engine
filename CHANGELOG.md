@@ -389,6 +389,13 @@ the design notes' v0.4 decisions page; each entry names its own.
   renames and Backspace deletes. The Node menu's moves are now "Move Into
   Node Above" and "Move Out of Parent". The editor's "…" now sits on the
   baseline (the font's was a centred CJK one).
+- **Pause a node from the tree** (ADR-109). A node that draws nothing (a
+  `Tween`, a `Timer`, a player, a plain `Node`) has no eye: a pause toggle
+  takes its place, dim until hovered. A click stops the node and what is
+  under it, while you edit and in the game, until you switch it back (one
+  undo step, saved in the scene); a paused node's toggle is lit and its
+  name dims, like a hidden one. Its tooltip says what it stops and why
+  there is no eye; the row menu has Pause and Resume.
 - **A new inspector** (v0.4 D7.5). The card shows the class's icon on
   its kind's colour, the name as a field (Enter or leaving it renames,
   Escape puts it back; the Rename button is gone) and "Class · script".

@@ -6,8 +6,8 @@ use ember_core::math::Rect;
 use ember_core::{ClassDB, Variant};
 use ember_scene::{
     BUILTIN_CLASSES, ClassDbNodes, DrawContext, NodeGroup, NodeId, NodeOrigins, NodeTree,
-    PackedScene, PropertyHint, SceneConnection, SceneError, ScriptRef, Servers, TileMap, TileSet,
-    attach_resources,
+    PackedScene, ProcessMode, PropertyHint, SceneConnection, SceneError, ScriptRef, Servers,
+    TileMap, TileSet, attach_resources,
 };
 use ember_servers::{BoundsRecorder, RenderingServer};
 use glam::Vec2;
@@ -176,6 +176,12 @@ pub enum Command {
         before: Vec<String>,
         after: Vec<String>,
     },
+    /// A node's process mode (`Disabled`: the tree's pause toggle).
+    SetProcessMode {
+        node: NodeId,
+        before: ProcessMode,
+        after: ProcessMode,
+    },
     /// A scene connection added at `index` of the document's list (E4).
     Connect {
         index: usize,
@@ -280,6 +286,14 @@ impl Command {
                     tree.add_to_group(*node, g);
                 }
             }
+            Self::SetProcessMode {
+                node,
+                before,
+                after,
+            } => {
+                tree.get(*node).ok_or(EditorError::UnknownNode)?;
+                tree.set_process_mode(*node, if forward { *after } else { *before });
+            }
             Self::Connect { index, connection } | Self::Disconnect { index, connection } => {
                 let add = matches!(self, Self::Connect { .. }) == forward;
                 if add {
@@ -376,6 +390,7 @@ pub enum Clip {
         values: Vec<(&'static str, Variant)>,
         script: Option<ScriptRef>,
         groups: Vec<String>,
+        process_mode: ProcessMode,
     },
     Tree(PackedScene),
 }
@@ -1070,6 +1085,23 @@ impl Document {
         })
     }
 
+    /// Set `id`'s process mode (`Disabled` pauses it and what is under
+    /// it, in the game too). One undo step; nothing when it already has
+    /// that mode.
+    pub fn set_process_mode(&mut self, id: NodeId, mode: ProcessMode) -> Result<(), EditorError> {
+        self.live(id)?;
+        self.unlocked(id)?;
+        let before = self.tree.process_mode(id);
+        if before == mode {
+            return Ok(());
+        }
+        self.apply(Command::SetProcessMode {
+            node: id,
+            before,
+            after: mode,
+        })
+    }
+
     /// The scene's connections, in file order.
     pub fn connections(&self) -> &[SceneConnection] {
         &self.connections
@@ -1247,6 +1279,7 @@ impl Document {
                     values,
                     script: self.tree.script(id).cloned().map(fresh_script),
                     groups: self.tree.groups_of(id).to_vec(),
+                    process_mode: self.tree.process_mode(id),
                 });
             } else {
                 let scene = self.base.resave_with(
@@ -1340,6 +1373,7 @@ impl Document {
                 values,
                 script,
                 groups,
+                process_mode,
             } => {
                 let assets = self.assets.as_ref().ok_or(EditorError::NoAssets)?;
                 let t =
@@ -1357,6 +1391,7 @@ impl Document {
                 for group in groups {
                     self.tree.add_to_group(t.root, group);
                 }
+                self.tree.set_process_mode(t.root, *process_mode);
                 self.origins.extend(t.origins);
                 Ok((t.root, Some(path.clone())))
             }
