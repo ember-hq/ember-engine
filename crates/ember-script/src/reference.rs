@@ -740,6 +740,18 @@ function physics_process(self, dt) end      -- every fixed step (1/60 s)
 function jump(self, height) end             -- your own: self:jump(3), other:call(\"jump\", 3)
 ```
 
+In an `export` table written over several lines, a `--` comment after a
+field, or on the lines just above it, says what the field does: the
+inspector shows it when the pointer rests on the field.
+
+```lua
+export = {
+    -- How fast it runs, in pixels a second.
+    speed = 120,
+    lives = 3,  -- lost on a hit; at 0 the game ends
+}
+```
+
 An error stops that node's script (the node goes on without it) and is
 reported once as `path:line: message`. While playing in the editor, saving
 the fixed script reloads it: nodes keep their fields, a stopped script
@@ -814,7 +826,7 @@ pub fn markdown(classes: &ClassDB) -> String {
     for (_, signature, doc) in crate::console::HELPERS {
         let _ = writeln!(out, "| `{signature}` | {doc} |");
     }
-    out.push_str("\n## Built-in node properties\n\nWhat `h.name` reads and writes on each built-in class, with its kind and default. UI controls (`Label`, `Button`, `Panel`, …) lay out and take input only under a `UiRoot`, placed by `anchors` and `offset`; put the `UiRoot` under a `CanvasLayer` for a HUD the camera does not move. `nil` leaves a colour or size to the theme.\n");
+    out.push_str("\n## Built-in node properties\n\nWhat `h.name` reads and writes on each built-in class, with its kind, its default and what it does. UI controls (`Label`, `Button`, `Panel`, …) lay out and take input only under a `UiRoot`, placed by `anchors` and `offset`; put the `UiRoot` under a `CanvasLayer` for a HUD the camera does not move. `nil` leaves a colour or size to the theme.\n");
     let mut names = classes.names();
     names.sort_unstable();
     for class in names {
@@ -827,7 +839,7 @@ pub fn markdown(classes: &ClassDB) -> String {
         }
         let _ = write!(
             out,
-            "\n### {class}\n\n| Property | Kind | Default |\n|---|---|---|\n"
+            "\n### {class}\n\n| Property | Kind | Default | What it does |\n|---|---|---|---|\n"
         );
         for p in props {
             let (kind, default) = match node.get_property(p) {
@@ -835,7 +847,8 @@ pub fn markdown(classes: &ClassDB) -> String {
                 None => ("—", String::new()),
             };
             let default = default.replace('|', "\\|");
-            let _ = writeln!(out, "| `{p}` | {kind} | `{default}` |");
+            let doc = node.property_doc(p).replace('|', "\\|");
+            let _ = writeln!(out, "| `{p}` | {kind} | `{default}` | {doc} |");
         }
     }
     out
