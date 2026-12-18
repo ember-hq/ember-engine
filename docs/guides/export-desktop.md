@@ -336,8 +336,13 @@ then **File > Export for Desktop**.
 
 - **Windows** gives `export\desktop\<slug>\<slug>.exe` and `game\`. Zip
   the `<slug>` folder (right-click > **Send to > Compressed folder**).
-  Today a black console window opens beside the game, because the
-  player is built as a console program; players can ignore it. Windows
+  The game opens in its own window, with no console window beside it.
+  To see what it prints (a missing file, an error), start it from a
+  terminal (Command Prompt or PowerShell): `.\<slug>.exe`. Its lines
+  show in that terminal, though the prompt may come back first. To keep
+  them in a file, for a player to send you: `.\<slug>.exe 2> log.txt`.
+  A debug build of the player (`cargo build -p ember-player`) opens its
+  own console instead, but Export ships the release one. Windows
   SmartScreen warns about an unsigned program ("Windows protected your
   PC"): players click **More info**, then **Run anyway**. Signing needs a
   code signing certificate, which this guide does not cover.
@@ -366,6 +371,7 @@ included. The engine has no ready-made CI recipe for this yet.
 | The game runs with something missing, and the terminal says ``<node>: <file>: asset `<file>` not found`` | That file is not in the export: check `leave_out`, then run `ember-editor check` on the game. |
 | macOS says the program "can't be opened" | Gatekeeper: see [What players see](#what-players-see-gatekeeper). |
 | A Terminal window opens with the game | Normal for a bare program on macOS; make an app ([Optional: make it a Mac app](#optional-make-it-a-mac-app)). |
+| A Windows game shows nothing when something is wrong | It has no console window. Start it from a terminal to see its lines, or `.\<slug>.exe 2> log.txt` to keep them ([Windows and Linux](#windows-and-linux)). |
 | "bad CPU type in executable" | The Mac has the other kind of chip; build on that kind of Mac. |
 | An old save is gone after an update | The `slug` changed. Saves are kept by slug. |
 | The program will not run after unzipping (Linux, macOS) | The zip lost the "can run" permission: `chmod +x <program>`, and zip with `zip -ry`, `ditto` or `tar` next time. |
