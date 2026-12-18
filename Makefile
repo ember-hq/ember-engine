@@ -81,12 +81,12 @@ ui-shots: ## Pictures of every piece of the editor's UI, both themes: make ui-sh
 	@$(PYTHON) scripts/ui-shots.py $(PROJECT) $(ARGS)
 
 DEMO ?= demos/first-scene.luau
-GAME ?= $(PROJECT)
-demo: ## Play a demo of the editor in a window: make demo [DEMO=demos/….luau] [GAME=<folder>, empty: start screen] [ARGS="--speed 2 --theme light"]
-	@$(CARGO) run -q -p ember-editor -- demo $(DEMO) $(GAME) $(ARGS)
+DEMO_GAME ?= $(PROJECT)
+demo: ## Play a demo of the editor in a window: make demo [DEMO=demos/….luau] [DEMO_GAME=<folder>, empty: start screen] [ARGS="--speed 2 --theme light"]
+	@$(CARGO) run -q -p ember-editor -- demo $(DEMO) $(DEMO_GAME) $(ARGS)
 
 demo-record: ## The same, saved to target/demo: an mp4 with ffmpeg on the PATH, else PNG frames
-	@$(CARGO) run -q --release -p ember-editor -- demo $(DEMO) $(GAME) --record target/demo $(ARGS)
+	@$(CARGO) run -q --release -p ember-editor -- demo $(DEMO) $(DEMO_GAME) --record target/demo $(ARGS)
 
 ## —— Tests ——————————————————————————————————————————————————————————————
 test: ## All tests, no fail-fast (workspace)
