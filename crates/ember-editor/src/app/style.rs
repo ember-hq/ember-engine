@@ -220,6 +220,41 @@ pub struct EditorTheme {
     #[serde(with = "hex")]
     pub axis_y: Color,
 
+    // --- Files, in the Project tab ---
+    /// A folder's icon.
+    #[serde(with = "hex")]
+    pub file_folder: Color,
+    /// A scene's icon (`.escene`).
+    #[serde(with = "hex")]
+    pub file_scene: Color,
+    /// A script's icon (`.luau`).
+    #[serde(with = "hex")]
+    pub file_script: Color,
+    /// An image's icon (`.png`).
+    #[serde(with = "hex")]
+    pub file_image: Color,
+    /// A sound's icon (`.wav`, `.ogg`), and the sound player's bar.
+    #[serde(with = "hex")]
+    pub file_audio: Color,
+    /// A sprite sheet's icon (`.esprites`).
+    #[serde(with = "hex")]
+    pub file_sprites: Color,
+    /// A tile set's icon (`.etileset`).
+    #[serde(with = "hex")]
+    pub file_tiles: Color,
+    /// A shader's icon (`.eshader`).
+    #[serde(with = "hex")]
+    pub file_shader: Color,
+    /// `game.eproject`'s icon.
+    #[serde(with = "hex")]
+    pub file_project: Color,
+    /// Other RON files' icon (`actions.ron`).
+    #[serde(with = "hex")]
+    pub file_data: Color,
+    /// Any other file's icon (a font).
+    #[serde(with = "hex")]
+    pub file_other: Color,
+
     // --- Over the scene view (D7.5b) ---
     /// The selection's shape handles: a size corner, a radius.
     #[serde(with = "hex")]
@@ -377,6 +412,19 @@ impl EditorTheme {
             axis_x: rgb(0xF0, 0x5A, 0x4E),
             axis_y: rgb(0x5B, 0xC0, 0x7A),
 
+            // Files, in the Project tab
+            file_folder: rgb(0xC9, 0xA2, 0x6B),
+            file_scene: rgb(0xF2, 0xA6, 0x5A),
+            file_script: rgb(0x7F, 0xB3, 0xF5),
+            file_image: rgb(0x6C, 0xC4, 0xA8),
+            file_audio: rgb(0xC7, 0x9B, 0xF2),
+            file_sprites: rgb(0x5F, 0xC7, 0xC9),
+            file_tiles: rgb(0xE8, 0xC2, 0x5A),
+            file_shader: rgb(0xE8, 0x8B, 0xB8),
+            file_project: rgb(0xF2, 0x8C, 0x38),
+            file_data: rgb(0x9A, 0xA0, 0xAA),
+            file_other: rgb(0xA8, 0xAD, 0xB8),
+
             // Over the scene view: a warm white and a light amber for
             // handles, the physics teal for collision shapes, the motion
             // lilac for occluders.
@@ -479,6 +527,18 @@ impl EditorTheme {
             kind_base: rgb(0x6B, 0x70, 0x80),
             axis_x: rgb(0xD2, 0x38, 0x2C),
             axis_y: rgb(0x2E, 0x9E, 0x4F),
+
+            file_folder: rgb(0x9A, 0x73, 0x38),
+            file_scene: rgb(0xB0, 0x60, 0x1E),
+            file_script: rgb(0x2F, 0x6F, 0xC0),
+            file_image: rgb(0x23, 0x87, 0x6B),
+            file_audio: rgb(0x7A, 0x4F, 0xB8),
+            file_sprites: rgb(0x1E, 0x8A, 0x8C),
+            file_tiles: rgb(0x9A, 0x72, 0x12),
+            file_shader: rgb(0xB0, 0x45, 0x7A),
+            file_project: rgb(0xC0, 0x60, 0x1A),
+            file_data: rgb(0x6B, 0x70, 0x80),
+            file_other: rgb(0x7A, 0x7F, 0x8C),
 
             gizmo_shape: rgb(0x5A, 0x3A, 0x1A),
             gizmo_point: rgb(0xC0, 0x60, 0x1A),
@@ -659,6 +719,17 @@ impl EditorTheme {
         "kind_base",
         "axis_x",
         "axis_y",
+        "file_folder",
+        "file_scene",
+        "file_script",
+        "file_image",
+        "file_audio",
+        "file_sprites",
+        "file_tiles",
+        "file_shader",
+        "file_project",
+        "file_data",
+        "file_other",
         "gizmo_shape",
         "gizmo_point",
         "gizmo_multi",

@@ -968,6 +968,59 @@ fn copy_all(from: &Path, to: &Path) -> Result<(), EditorError> {
     }
 }
 
+/// A PNG's width and height, read from its header (the first 24
+/// bytes): what the Project tab shows beside an image.
+pub fn png_size(path: &Path) -> Option<(u32, u32)> {
+    use std::io::Read;
+    let mut head = [0u8; 24];
+    std::fs::File::open(path).ok()?.read_exact(&mut head).ok()?;
+    if &head[..8] != b"\x89PNG\r\n\x1a\n" || &head[12..16] != b"IHDR" {
+        return None;
+    }
+    let word = |at: usize| u32::from_be_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]);
+    Some((word(16), word(20)))
+}
+
+/// A sound's length in seconds and its sample rate, from the file's
+/// headers only: a WAV's format chunk, an Ogg Vorbis file's first page
+/// and the granule position of its last page. `None` when it cannot be
+/// told cheaply.
+pub fn sound_info(path: &Path) -> Option<(f32, u32)> {
+    let ext = path.extension()?.to_string_lossy().to_ascii_lowercase();
+    match ext.as_str() {
+        "wav" => {
+            let reader = hound::WavReader::open(path).ok()?;
+            let rate = reader.spec().sample_rate;
+            (rate > 0).then(|| (reader.duration() as f32 / rate as f32, rate))
+        }
+        "ogg" => ogg_info(path),
+        _ => None,
+    }
+}
+
+/// The length and rate of an Ogg Vorbis file: the identification
+/// header gives the rate, the last page's granule position the samples.
+fn ogg_info(path: &Path) -> Option<(f32, u32)> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut head = vec![0u8; 512];
+    let n = file.read(&mut head).ok()?;
+    head.truncate(n);
+    let at = head.windows(7).position(|w| w == b"\x01vorbis")?;
+    // After the tag: version (4 bytes), channels (1), rate (4).
+    let r = head.get(at + 12..at + 16)?;
+    let rate = u32::from_le_bytes([r[0], r[1], r[2], r[3]]);
+    let len = file.seek(SeekFrom::End(0)).ok()?;
+    let tail_len = len.min(65_536);
+    file.seek(SeekFrom::Start(len - tail_len)).ok()?;
+    let mut tail = vec![0u8; tail_len as usize];
+    file.read_exact(&mut tail).ok()?;
+    let page = tail.windows(4).rposition(|w| w == b"OggS")?;
+    let g = tail.get(page + 6..page + 14)?;
+    let samples = u64::from_le_bytes([g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7]]);
+    (rate > 0 && samples != u64::MAX).then(|| (samples as f32 / rate as f32, rate))
+}
+
 /// Show `path` in the system's file manager (Finder, Explorer, or the
 /// folder holding it elsewhere).
 pub fn reveal(path: &Path) -> Result<(), EditorError> {

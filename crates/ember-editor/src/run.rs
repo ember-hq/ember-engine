@@ -352,6 +352,18 @@ pub fn launch(classes: ClassDB) {
             // path is picked, for a picture of the live inspector.
             app.dev_pick = std::env::var("EMBER_EDITOR_PICK").ok();
             app.dev_play_menu = std::env::var_os("EMBER_EDITOR_PLAY_MENU").is_some();
+            // Dev aid, with `EMBER_SCREENSHOT`: the Project tab with this
+            // file selected (`art/flame.png`), its menu open with
+            // `EMBER_EDITOR_PROJECT_MENU`, a filter typed with
+            // `EMBER_EDITOR_PROJECT_FILTER`.
+            app.dev_project = std::env::var("EMBER_EDITOR_PROJECT").ok().map(|rel| {
+                crate::app::project_tab::DevProject {
+                    rel,
+                    menu: std::env::var_os("EMBER_EDITOR_PROJECT_MENU").is_some(),
+                    filter: std::env::var("EMBER_EDITOR_PROJECT_FILTER").ok(),
+                    frames: 0,
+                }
+            });
             open_window(&title, build_app_tree(app));
         }
         Err(e) => {
