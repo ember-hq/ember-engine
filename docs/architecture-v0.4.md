@@ -95,9 +95,9 @@ Around it:
 |---|---|---|
 | Luau API | `ember-script/src/editor.rs`, `ember-editor/src/scripting.rs` | The `editor` table over a `SceneEditor` trait: one undo step per call, checked like an inspector edit [091] |
 | Commands | `ember-editor/src/cli.rs` | `run`, `check`, `classes`, `render`, `play`, `mcp`; no window, exit codes 0, 1, 2 [091]. Those that only read (`check`, `render`, `play`, `--print`) write nothing, not even a new uid (`AssetServer::read_only`) |
-| Console | `console.rs`, `ember-script/src/console.rs` | A line of Luau in the running game's VM, or on the open scene through `editor`; the same in the player's dev console [098] |
-| Profiler | `ember-scene/src/profiler.rs`, the Profiler tab | Each frame's time by part and by script, `perf` in Luau; off until asked [099] |
-| Live inspector | `live.rs` | While playing: the running tree and a node's values, changed at once, and **Keep** into the scene [102] |
+| Console | `console.rs`, `app/console_view.rs`, `ember-script/src/console.rs`, `ember-script/src/complete.rs` | A line of Luau in the running game's VM, or on the open scene through `editor`; the same in the player's dev console [098]. In the editor, Tab completes from what the VM reaches without running anything, and an open chunk waits for more lines [106] |
+| Profiler | `ember-scene/src/profiler.rs`, the Profiler tab (`app/profiler_view.rs`) | Each frame's time by part and by script, `perf` in Luau; off until asked [099]. The tab graphs the last 300 frames by part, with hover, pick and pause, kept by the editor only while it is open [106] |
+| Live inspector | `live.rs`, `app/live_view.rs`, `app/preview.rs` | While playing: the running tree and a node's values, changed at once, and **Keep** into the scene [102]; the node outlined in the game view, and picked there with **Pick** or Cmd/Ctrl+click [106] |
 | Pictures | `pictures.rs` | `render` and `play`: the player's drawing on an off-screen picture, in a window nobody sees on macOS, the same every run [100] |
 | Shell | `shell.rs`, `app/shell_view.rs` | The user's own shell in a PTY (`alacritty_terminal`) [096] |
 | Bridge | `bridge.rs`, `mcp.rs`, `app/bridge_view.rs` | An MCP client works in the open window: `ember-editor mcp` on stdio, forwarding to the editor over loopback TCP [103] |

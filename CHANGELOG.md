@@ -150,6 +150,16 @@ has changed. The decisions are ADR-088 to ADR-103.
   (`console:1: …`). While the line has the keys, the game gets none;
   Escape gives them back. The same lines work in `ember-editor run`
   scripts.
+- **Tab and several lines in the console** (ADR-106). Tab completes the
+  word before the caret: globals, the helpers, `editor` and its functions
+  while editing, the variables lines kept, and the fields of a table or a
+  node after `.` or `:` (`root.ju` → `root.jumps`). When several names
+  fit, it puts in the part they share and lists them; nothing runs to find
+  them, so `f().x` completes nothing. A line that leaves a chunk open (an
+  open `function`, `do`, `if`, bracket or long string) waits for the next
+  one under a `…` prompt, and the chunk runs as one; Shift+Enter always
+  adds a line, Escape drops the waiting lines. A chunk shows its last
+  line's value and is one entry of the history.
 - **A dev console in the player** (ADR-098). In `ember-player <folder>`,
   the key under Escape (`` ` ``, `²` on a French keyboard) or F1 opens a
   console over the game. Exported and web games have none unless
@@ -164,6 +174,13 @@ has changed. The decisions are ADR-088 to ADR-103.
   and `tree.profile()`. Off by default, when it costs nothing you can
   measure; on, about 13% with 2000 scripted nodes. Times are the CPU's.
   On the web they are to the millisecond.
+- **The profiler's last five seconds** (ADR-106). The Profiler tab draws
+  the last 300 frames as bars, each stacked by part in the colours of the
+  rows beside it, with the 16.7 ms line, and gives the slowest frame kept.
+  Hovering a bar shows that frame's numbers and scripts; a click picks it
+  and pauses the graph so a spike stays to be read; **Pause** and
+  **Resume** hold and free it. The frames are kept only while the tab is
+  open, so the profiler still costs nothing when it is off.
 - **A live inspector** (ADR-102). While the game plays in the editor, the
   outline's first tab becomes **Game**, on a green strip like the status
   bar: the running tree, with the nodes the game made (marked `new`) and
@@ -176,6 +193,14 @@ has changed. The decisions are ADR-088 to ADR-103.
   made, nodes inside an instance and nodes of another scene can be
   changed but not kept, and the inspector says why. What is not kept is
   gone on Stop, and Output says how many.
+- **Pick a running node in the game view** (ADR-106). The node the live
+  inspector shows is outlined in the game, as the selection is in the
+  scene view, also under the game's camera and in the HUD. **Pick**, over
+  the game view while playing, turns pick mode on: a click in the game
+  picks the node under it, and the game gets no click. Cmd+click (Ctrl+click
+  on Windows and Linux) picks once without it. A plain click still reaches
+  the game. A tile map, or a HUD box that draws nothing, is picked only
+  when nothing else is under the pointer.
 - **A shell in the editor** (ADR-096). Run > Shell opens your own shell
   (`$SHELL`, PowerShell on Windows) in a tab beside Output, in the game's
   folder: colours, 5000 lines to scroll back, full-screen programs such as
@@ -260,6 +285,15 @@ has changed. The decisions are ADR-088 to ADR-103.
   script. `LuaHost` takes it as the export's kind.
 - `EditorApp::live_rows`, `live_node`, `set_live`, `keep` and
   `ember_editor::live`: the live inspector as data (ADR-102).
+- `EditorApp::pick_live_at`, `set_picking` and `preview::pick_live`,
+  `live_box`: pick and outline a running node (ADR-106).
+- **`ScriptHost::console_complete`**, `NodeTree::complete_console`,
+  `ember_scene::Completion`, `EditorApp::complete_console` and
+  `ember_script::console::needs_more`: the console's Tab and its open
+  chunks (ADR-106).
+- `EditorApp::profiler_history`, `pause_profiler`, `pick_profiler_frame`
+  and `profiler_view::FrameHistory`: the profiler's graph as data
+  (ADR-106).
 - **`ember_core::perf`**: a clock that works on the web too (`Instant`
   natively, the page's clock on the web).
 - **`ember_core::log`**: the lines a game prints, warns about or fails

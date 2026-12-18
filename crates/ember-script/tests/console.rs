@@ -98,6 +98,18 @@ impl Game {
         self.tree.run_console(&mut servers, source)
     }
 
+    fn complete(&mut self, before: &str) -> ember_scene::Completion {
+        let mut servers = Servers {
+            rendering: &mut self.render,
+            audio: &mut self.audio,
+            physics: &mut self.physics,
+            input: &self.input,
+            assets: Some(&self.assets),
+            scripts: Some(&self.host),
+        };
+        self.tree.complete_console(&mut servers, before)
+    }
+
     fn value(&mut self, source: &str) -> String {
         let reply = self.line(source);
         assert_eq!(reply.error, None, "{source}");
@@ -216,4 +228,103 @@ fn a_game_without_scripts_says_the_console_needs_luau() {
     };
     let reply = tree.run_console(&mut servers, "1");
     assert!(reply.error.unwrap().contains("needs Luau"));
+}
+
+#[test]
+fn tab_completes_globals_helpers_and_kept_variables() {
+    let mut game = Game::new();
+    let c = game.complete("pau");
+    assert_eq!(c.start, 0);
+    assert_eq!(c.matches, ["pause"]);
+    let c = game.complete("x = sp");
+    assert_eq!(c.start, 4);
+    assert_eq!(c.matches, ["spawn", "speed"]);
+    assert_eq!(c.common(), "sp");
+    assert!(game.complete("pe").matches.contains(&"perf".to_string()));
+    assert!(game.complete("ro").matches.contains(&"root".to_string()));
+    assert!(
+        game.complete("fun")
+            .matches
+            .contains(&"function".to_string())
+    );
+    game.value("treasure = { gold = 3, gems = 2, open = function() end }");
+    assert_eq!(game.complete("trea").matches, ["treasure"]);
+    assert_eq!(game.complete("treasure.g").matches, ["gems", "gold"]);
+    assert_eq!(game.complete("treasure:").matches, ["open"]);
+}
+
+#[test]
+fn tab_completes_a_tables_fields_and_a_nodes_without_running_anything() {
+    let mut game = Game::new();
+    assert!(
+        game.complete("tree.fi")
+            .matches
+            .contains(&"find".to_string())
+    );
+    assert!(
+        game.complete("perf.")
+            .matches
+            .contains(&"frame".to_string())
+    );
+    // A node: its properties, its methods and its script's fields.
+    game.value("p = root:get_node(\"Player\")");
+    let c = game.complete("p.po");
+    assert_eq!(c.matches, ["position"]);
+    assert!(game.complete("p.li").matches.contains(&"lives".to_string()));
+    assert!(
+        game.complete("p:get")
+            .matches
+            .contains(&"get_node".to_string())
+    );
+    assert_eq!(game.complete("p.position.").matches, ["x", "y"]);
+    // A call before the dot would have to run: nothing.
+    game.value("calls = 0");
+    game.value("function count() calls += 1; return { a = 1 } end");
+    assert!(game.complete("count().").matches.is_empty());
+    // A table whose fields come from a function never runs it.
+    game.value("lazy = setmetatable({}, { __index = function() calls += 1; return 1 end })");
+    assert!(game.complete("lazy.").matches.is_empty());
+    assert_eq!(game.value("calls"), "0");
+}
+
+#[test]
+fn a_chunk_of_several_lines_shows_its_last_lines_value() {
+    let mut game = Game::new();
+    assert_eq!(game.value("a = 2\na * 3"), "6");
+    assert_eq!(
+        game.value("local t = {}\nfor i = 1, 3 do t[i] = i end\n#t"),
+        "3"
+    );
+}
+
+#[test]
+fn an_unfinished_chunk_needs_more_lines() {
+    use ember_script::console::needs_more;
+    for open in [
+        "function f()",
+        "if x then",
+        "do",
+        "for i = 1, 3 do print(i)",
+        "print(1,",
+        "t = {",
+        "x = [[long",
+        "--[==[ a long\n comment",
+        "x =",
+        "1 +",
+    ] {
+        assert!(needs_more(open), "{open:?} waits for more");
+    }
+    for done in [
+        "1 + 1",
+        "function f() end",
+        "print(\"hi\")",
+        "x = 3",
+        "end",
+        "foo bar",
+        "x = \"open",
+        "x = [[closed]]",
+        "",
+    ] {
+        assert!(!needs_more(done), "{done:?} runs (or fails) now");
+    }
 }

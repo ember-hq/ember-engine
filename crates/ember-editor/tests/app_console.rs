@@ -291,3 +291,196 @@ fn an_editor_script_and_a_console_line_do_the_same() {
     let by_console = ember_editor::run::outline_text(ws.document().unwrap());
     assert_eq!(by_script, by_console);
 }
+
+/// Type `text` into the focused console line.
+fn type_text(e: &mut Editor, text: &str) {
+    step(
+        e,
+        Input {
+            chars_typed: text.chars().collect(),
+            ..Input::default()
+        },
+    );
+}
+
+/// Press `k`, with Shift held when `shift`.
+fn press(e: &mut Editor, k: Key, shift: bool) {
+    let mut down = vec![k];
+    if shift {
+        down.push(Key::LeftShift);
+    }
+    step(
+        e,
+        Input {
+            keys_pressed: vec![k],
+            keys_down: down,
+            ..Input::default()
+        },
+    );
+    settle(e);
+}
+
+fn console_line(e: &Editor) -> (String, Vec<String>) {
+    let id = panel::<ConsolePanel>(&e.tree).unwrap().input;
+    let i = e.tree.get_as::<ConsoleInput>(id).unwrap();
+    (i.text().to_string(), i.pending.clone())
+}
+
+fn open_console(e: &mut Editor) {
+    app_mut(e).request(EditorCommand::ToggleConsole);
+    settle(e);
+}
+
+#[test]
+fn tab_completes_the_word_while_editing_and_lists_the_choices() {
+    let (mut e, _dir) = editor();
+    open_console(&mut e);
+    type_text(&mut e, "edi");
+    press(&mut e, Key::Tab, false);
+    assert_eq!(console_line(&e).0, "editor");
+    type_text(&mut e, ".sa");
+    press(&mut e, Key::Tab, false);
+    assert_eq!(console_line(&e).0, "editor.save");
+    // Several fit: the common part, then the choices in the transcript,
+    // and nothing ran.
+    let ran = app(&e).console.history.len();
+    let undo = app(&e).doc.can_undo();
+    let id = panel::<ConsolePanel>(&e.tree).unwrap().input;
+    e.tree.get_as_mut::<ConsoleInput>(id).unwrap().set_text("");
+    type_text(&mut e, "s");
+    press(&mut e, Key::Tab, false);
+    assert_eq!(
+        console_line(&e).0,
+        "s",
+        "scene, select, spawn, string…: nothing shared"
+    );
+    match app(&e).console.lines.last() {
+        Some(ConsoleLine::Choices(names)) => {
+            assert!(
+                names.contains("scene") && names.contains("spawn"),
+                "{names}"
+            );
+        }
+        other => panic!("no choices: {other:?}"),
+    }
+    assert_eq!(app(&e).console.history.len(), ran, "Tab runs nothing");
+    assert_eq!(app(&e).doc.can_undo(), undo);
+    // A variable kept by a line completes too.
+    line(&mut e, "treasure = 3");
+    let c = app_mut(&mut e).complete_console("tre", &mut MockRenderer::new());
+    assert_eq!(c.matches, ["treasure"]);
+}
+
+#[test]
+fn tab_completes_from_the_running_game() {
+    let (mut e, _dir) = editor();
+    key(&mut e, Key::F6);
+    open_console(&mut e);
+    type_text(&mut e, "root.ju");
+    press(&mut e, Key::Tab, false);
+    assert_eq!(console_line(&e).0, "root.jumps", "the script's export");
+    let c = app_mut(&mut e).complete_console("root:get_n", &mut MockRenderer::new());
+    assert_eq!(c.matches, ["get_node"]);
+    assert_eq!(c.start, 5);
+    // A Tab in the middle of the line keeps what follows the caret.
+    let id = panel::<ConsolePanel>(&e.tree).unwrap().input;
+    e.tree
+        .get_as_mut::<ConsoleInput>(id)
+        .unwrap()
+        .set_text("pau()");
+    for _ in 0..2 {
+        press(&mut e, Key::Left, false);
+    }
+    press(&mut e, Key::Tab, false);
+    assert_eq!(console_line(&e).0, "pause()");
+}
+
+#[test]
+fn an_open_chunk_waits_for_more_lines_and_runs_as_one() {
+    let (mut e, _dir) = editor();
+    key(&mut e, Key::F6);
+    open_console(&mut e);
+    type_text(&mut e, "function twice(n)");
+    press(&mut e, Key::Enter, false);
+    assert_eq!(
+        console_line(&e),
+        ("".into(), vec!["function twice(n)".into()])
+    );
+    let prompt = panel::<ConsolePanel>(&e.tree).unwrap().prompt;
+    assert_eq!(
+        e.tree
+            .get_as::<ember_ui::prelude::Label>(prompt)
+            .unwrap()
+            .text,
+        "…"
+    );
+    type_text(&mut e, "return n * 2");
+    press(&mut e, Key::Enter, false);
+    type_text(&mut e, "end");
+    press(&mut e, Key::Enter, false);
+    assert_eq!(console_line(&e), ("".into(), vec![]));
+    assert_eq!(
+        e.tree
+            .get_as::<ember_ui::prelude::Label>(prompt)
+            .unwrap()
+            .text,
+        "›"
+    );
+    assert_eq!(value(&mut e, "twice(4)"), "8");
+    // The chunk is one entry of the history, and Up brings it back.
+    let entry = "function twice(n)\nreturn n * 2\nend";
+    assert!(app(&e).console.history.iter().any(|h| h == entry));
+    assert!(
+        app(&e)
+            .console
+            .lines
+            .iter()
+            .any(|l| matches!(l, ConsoleLine::Input { text, .. } if text == entry))
+    );
+    press(&mut e, Key::Up, false);
+    press(&mut e, Key::Up, false);
+    assert_eq!(
+        console_line(&e),
+        (
+            "end".into(),
+            vec!["function twice(n)".into(), "return n * 2".into()]
+        )
+    );
+}
+
+#[test]
+fn shift_enter_adds_a_line_and_escape_drops_the_waiting_ones() {
+    let (mut e, _dir) = editor();
+    key(&mut e, Key::F6);
+    open_console(&mut e);
+    type_text(&mut e, "x = 1");
+    press(&mut e, Key::Enter, true);
+    assert_eq!(console_line(&e).1, ["x = 1"], "Shift+Enter waits");
+    type_text(&mut e, "x + 1");
+    press(&mut e, Key::Enter, false);
+    assert_eq!(console_line(&e), ("".into(), vec![]));
+    assert_eq!(
+        app(&e).console.lines.last(),
+        Some(&ConsoleLine::Value("2".into()))
+    );
+    // Escape drops waiting lines and keeps the keys; a second gives
+    // them back. Play goes on.
+    type_text(&mut e, "if true then");
+    press(&mut e, Key::Enter, false);
+    assert_eq!(console_line(&e).1.len(), 1);
+    press(&mut e, Key::Escape, false);
+    assert_eq!(console_line(&e), ("".into(), vec![]));
+    assert!(app(&e).is_playing());
+    let input = panel::<ConsolePanel>(&e.tree).unwrap().input;
+    let focused = |e: &Editor| {
+        let ui = app(e).panels().unwrap().ui_root;
+        e.tree
+            .get_as::<ember_ui::prelude::UiRoot>(ui)
+            .unwrap()
+            .focused()
+    };
+    assert_eq!(focused(&e), Some(input), "the console keeps the keys");
+    press(&mut e, Key::Escape, false);
+    assert_ne!(focused(&e), Some(input));
+    assert!(app(&e).is_playing());
+}

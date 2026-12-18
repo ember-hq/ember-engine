@@ -820,16 +820,9 @@ impl ScriptHost for LuaHost {
 
     fn console(&self, source: &str, node: &mut dyn Node, ctx: &mut NodeContext) -> ConsoleReply {
         let lua = &self.shared.lua;
-        let made = self.shared.console_env.borrow().clone();
-        let env = match made {
-            Some(env) => env,
-            None => match crate::console::game_environment(lua, &self.shared) {
-                Ok(env) => {
-                    *self.shared.console_env.borrow_mut() = Some(env.clone());
-                    env
-                }
-                Err(e) => return ConsoleReply::failed(ScriptError::from(e).message),
-            },
+        let env = match self.console_env() {
+            Ok(env) => env,
+            Err(e) => return ConsoleReply::failed(ScriptError::from(e).message),
         };
         let chunk = match crate::console::compile(lua, source, &env) {
             Ok(f) => f,
@@ -859,6 +852,39 @@ impl ScriptHost for LuaHost {
                 error: Some(ScriptError::from(e).message),
             },
         }
+    }
+
+    fn console_complete(
+        &self,
+        before: &str,
+        node: &mut dyn Node,
+        ctx: &mut NodeContext,
+    ) -> ember_scene::Completion {
+        let Ok(env) = self.console_env() else {
+            return ember_scene::Completion::default();
+        };
+        let lua = &self.shared.lua;
+        if let Ok(root) = lua.create_userdata(NodeHandle::new(&self.shared, ctx.current_id())) {
+            let _ = env.raw_set("root", root);
+        }
+        let reach = crate::console::GameReach {
+            shared: &self.shared,
+        };
+        self.with_frame(0, node, ctx, || {
+            crate::complete::complete(&env, before, &[], &|_| None, &reach)
+        })
+    }
+}
+
+impl LuaHost {
+    /// The console's environment, made at its first use (D2).
+    fn console_env(&self) -> mlua::Result<mlua::Table> {
+        if let Some(env) = self.shared.console_env.borrow().clone() {
+            return Ok(env);
+        }
+        let env = crate::console::game_environment(&self.shared.lua, &self.shared)?;
+        *self.shared.console_env.borrow_mut() = Some(env.clone());
+        Ok(env)
     }
 }
 

@@ -390,6 +390,21 @@ impl PlaySession {
         reply
     }
 
+    /// What Tab completes in the console for `before`, the line up to
+    /// the cursor (ADR-106), from the running game's VM. Nothing runs.
+    pub fn complete_console(
+        &mut self,
+        before: &str,
+        rendering: &mut dyn RenderingServer,
+    ) -> ember_scene::Completion {
+        with_host(self.host, |scripts| {
+            let mut servers = self
+                .backends
+                .servers(rendering, self.resources.as_ref(), scripts);
+            self.tree.complete_console(&mut servers, before)
+        })
+    }
+
     /// The script view's text for `path` (`Some`, saved or not), or
     /// the file again (`None`): what a hot reload reads for it.
     pub fn set_script_text(&mut self, path: &str, text: Option<String>) {

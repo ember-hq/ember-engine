@@ -510,6 +510,25 @@ impl NodeTree {
         reply
     }
 
+    /// What Tab completes in the console for `before`, the line up to
+    /// the cursor (ADR-106): asked of the script host with the scene's
+    /// root checked out, as [`run_console`](Self::run_console) does, but
+    /// nothing runs and nothing is flushed.
+    pub fn complete_console(&mut self, servers: &mut Servers, before: &str) -> crate::Completion {
+        let (Some(host), Some(root)) = (servers.scripts, self.root) else {
+            return crate::Completion::default();
+        };
+        let Some(mut node) = self.check_out(root) else {
+            return crate::Completion::default();
+        };
+        let completion = {
+            let mut ctx = NodeContext::new(self, servers, root, 0.0);
+            host.console_complete(before, node.as_mut(), &mut ctx)
+        };
+        self.check_in(root, node);
+        completion
+    }
+
     // --- Profiling (v0.4 D3, ADR-099) ---
 
     /// Time each frame (see [`profiler`](crate::profiler)). Off by

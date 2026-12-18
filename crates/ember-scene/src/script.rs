@@ -158,6 +158,51 @@ pub trait ScriptHost {
         let _ = (source, node, ctx);
         ConsoleReply::failed("this game's script host has no console")
     }
+
+    /// What Tab completes in the console (ADR-106): the names that fit
+    /// the word before the cursor (`before` is the text up to it), found
+    /// without running any of the line: globals, the console's own
+    /// variables and helpers, and the fields of a table or a node after
+    /// `.` or `:`. Called as [`console`](Self::console) is, on the
+    /// scene's root. A host without a console completes nothing.
+    fn console_complete(
+        &self,
+        before: &str,
+        node: &mut dyn Node,
+        ctx: &mut NodeContext,
+    ) -> Completion {
+        let _ = (before, node, ctx);
+        Completion::default()
+    }
+}
+
+/// What Tab completes in a console (ADR-106): the word before the cursor
+/// starts at byte `start` of the text asked about, and `matches` are the
+/// names that fit it, sorted, each once.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Completion {
+    pub start: usize,
+    pub matches: Vec<String>,
+}
+
+impl Completion {
+    /// The longest text every match starts with (empty with none).
+    pub fn common(&self) -> &str {
+        let Some(first) = self.matches.first() else {
+            return "";
+        };
+        let mut end = first.len();
+        for m in &self.matches[1..] {
+            end = first
+                .char_indices()
+                .zip(m.chars())
+                .take_while(|((_, a), b)| a == b)
+                .last()
+                .map_or(0, |((i, a), _)| i + a.len_utf8())
+                .min(end);
+        }
+        &first[..end]
+    }
 }
 
 /// What a console line gave back (D2): what it printed, its value, or

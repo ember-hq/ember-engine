@@ -10,6 +10,7 @@ use ember_editor::app::{EditorApp, EditorCommand, ProfilerPanel, build_app_tree,
 use ember_input::{Input, InputSink, Key};
 use ember_scene::SceneLoop;
 use ember_servers::{MockAudio, MockRenderer};
+use ember_ui::prelude::Control;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 type Editor = SceneLoop<MockRenderer, MockAudio>;
@@ -141,4 +142,152 @@ fn the_profiler_tab_names_the_playing_games_slowest_script() {
     app_mut(&mut e).request(EditorCommand::ToggleConsole);
     frames(&mut e, 2);
     assert!(app(&e).console_shown() && !app(&e).profiler_shown());
+}
+
+fn graph(e: &Editor) -> ember_editor::app::profiler_view::FrameGraph {
+    let id = panel::<ProfilerPanel>(&e.tree).unwrap().graph;
+    let g = e
+        .tree
+        .get_as::<ember_editor::app::profiler_view::FrameGraph>(id)
+        .unwrap();
+    let mut copy = ember_editor::app::profiler_view::FrameGraph::new();
+    copy.bars = g.bars.clone();
+    copy.lit = g.lit;
+    copy.base_mut().rect = g.rect();
+    copy
+}
+
+/// The window point over bar `i` of the graph.
+fn over_bar(e: &Editor, i: usize) -> glam::Vec2 {
+    let g = graph(e);
+    let r = g.rect();
+    let slot = r.w / ember_editor::app::profiler_view::HISTORY_FRAMES as f32;
+    let n = g.bars.len();
+    glam::Vec2::new(
+        r.x + r.w - (n - i) as f32 * slot + slot / 2.0,
+        r.y + r.h / 2.0,
+    )
+}
+
+fn playing_with_profiler() -> Editor {
+    let mut e = editor();
+    app_mut(&mut e).request(EditorCommand::ToggleProfiler);
+    frames(&mut e, 2);
+    key(&mut e, Key::F5);
+    assert!(app(&e).is_playing(), "{}", app(&e).status);
+    e
+}
+
+#[test]
+fn the_graph_keeps_the_last_frames_while_the_tab_is_open() {
+    let mut e = playing_with_profiler();
+    frames(&mut e, 30);
+    let h = app(&e).profiler_history();
+    assert!(h.len() >= 25, "{}", h.len());
+    let numbers: Vec<u64> = h.frames().map(|f| f.frame).collect();
+    assert!(
+        numbers.windows(2).all(|w| w[0] < w[1]),
+        "each frame once, in order"
+    );
+    assert!(h.frames().all(|f| f.slowest().is_some()));
+    assert_eq!(graph(&e).bars.len(), h.len(), "a bar per frame");
+    // Closed, nothing is kept: the profiler is off again.
+    let kept = h.len();
+    app_mut(&mut e).request(EditorCommand::ToggleProfiler);
+    frames(&mut e, 10);
+    assert_eq!(app(&e).profiler_history().len(), kept);
+    assert!(!app(&e).play_session().unwrap().tree().profiling());
+}
+
+#[test]
+fn the_history_holds_a_few_seconds_at_most() {
+    use ember_editor::app::profiler_view::{FrameHistory, HISTORY_FRAMES};
+    let mut h = FrameHistory::default();
+    for frame in 1..=(HISTORY_FRAMES as u64 + 50) {
+        let f = ember_scene::FrameProfile {
+            frame,
+            total_ms: frame as f64 / 10.0,
+            ..Default::default()
+        };
+        h.push(&f);
+        h.push(&f);
+    }
+    assert_eq!(h.len(), HISTORY_FRAMES);
+    assert_eq!(h.frames().next().unwrap().frame, 51);
+    assert_eq!(h.shown().unwrap().frame, HISTORY_FRAMES as u64 + 50);
+    h.paused = true;
+    h.push(&ember_scene::FrameProfile {
+        frame: 10_000,
+        ..Default::default()
+    });
+    assert!(h.find(10_000).is_none(), "paused: nothing comes in");
+    h.begin(7);
+    assert!(h.is_empty() && !h.paused, "a new Play starts over");
+}
+
+#[test]
+fn pause_holds_the_graph_still_and_resume_goes_on() {
+    let mut e = playing_with_profiler();
+    frames(&mut e, 10);
+    let p = panel::<ProfilerPanel>(&e.tree).unwrap().clone();
+    app_mut(&mut e).request(EditorCommand::PauseProfiler);
+    frames(&mut e, 2);
+    let held = app(&e).profiler_history().len();
+    frames(&mut e, 10);
+    assert_eq!(app(&e).profiler_history().len(), held);
+    assert!(app(&e).profiler_history().paused);
+    let pause = e.tree.get_as::<ember_ui::prelude::Button>(p.pause).unwrap();
+    assert_eq!(pause.text, "Resume");
+    assert!(
+        label(&e, p.summary).starts_with("Paused"),
+        "{}",
+        label(&e, p.summary)
+    );
+    app_mut(&mut e).request(EditorCommand::PauseProfiler);
+    frames(&mut e, 10);
+    assert!(app(&e).profiler_history().len() > held);
+}
+
+#[test]
+fn hovering_a_bar_shows_its_frame_and_a_click_picks_it() {
+    let mut e = playing_with_profiler();
+    frames(&mut e, 20);
+    app_mut(&mut e).pause_profiler(true);
+    frames(&mut e, 2);
+    let p = panel::<ProfilerPanel>(&e.tree).unwrap().clone();
+    let h = app(&e).profiler_history().clone();
+    let target = h.get(3).unwrap().clone();
+    let at = over_bar(&e, 3);
+    step(
+        &mut e,
+        Input {
+            mouse_pos: at,
+            ..Input::default()
+        },
+    );
+    let head = label(&e, p.summary);
+    assert!(head.contains(&format!("Frame {}", target.frame)), "{head}");
+    assert_eq!(graph(&e).lit, Some(3));
+    assert_eq!(
+        label(&e, p.values[0]),
+        format!("{:.2} ms", target.scripts_ms)
+    );
+    // A click picks it: it stays when the pointer goes.
+    step(
+        &mut e,
+        Input {
+            mouse_pos: at,
+            mouse_left_pressed: true,
+            mouse_left_down: true,
+            ..Input::default()
+        },
+    );
+    frames(&mut e, 3);
+    assert_eq!(app(&e).profiler_history().picked, Some(target.frame));
+    assert!(app(&e).profiler_history().paused);
+    assert!(label(&e, p.summary).contains(&format!("Frame {}", target.frame)));
+    // Resume lets go of it.
+    app_mut(&mut e).request(EditorCommand::PauseProfiler);
+    frames(&mut e, 3);
+    assert_eq!(app(&e).profiler_history().picked, None);
 }

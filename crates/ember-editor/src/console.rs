@@ -39,6 +39,9 @@ pub enum ConsoleLine {
     /// Its value.
     Value(String),
     Error(String),
+    /// The names Tab could complete to, when more than one fits
+    /// (ADR-106). Nothing ran.
+    Choices(String),
 }
 
 impl ConsoleLine {
@@ -47,7 +50,8 @@ impl ConsoleLine {
             Self::Input { text, .. }
             | Self::Print(text)
             | Self::Value(text)
-            | Self::Error(text) => text,
+            | Self::Error(text)
+            | Self::Choices(text) => text,
         }
     }
 }
@@ -60,8 +64,30 @@ pub struct Console {
     pub history: Vec<String>,
 }
 
+/// Choices listed after a Tab, at most; the rest are counted.
+pub const CHOICES_SHOWN: usize = 40;
+
 impl Console {
-    /// Note `line` (typed while `playing` or not) and what it gave.
+    /// List the names Tab could complete to (more than one fit).
+    pub fn choices(&mut self, names: &[String]) {
+        let mut text = names
+            .iter()
+            .take(CHOICES_SHOWN)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("  ");
+        if names.len() > CHOICES_SHOWN {
+            text.push_str(&format!("  … {} more", names.len() - CHOICES_SHOWN));
+        }
+        self.lines.push(ConsoleLine::Choices(text));
+        if self.lines.len() > CONSOLE_KEEP {
+            let extra = self.lines.len() - CONSOLE_KEEP;
+            self.lines.drain(..extra);
+        }
+    }
+
+    /// Note `line` (typed while `playing` or not; several lines are one
+    /// entry of the history) and what it gave.
     pub fn record(&mut self, line: &str, playing: bool, reply: &ConsoleReply) {
         if self.history.last().map(String::as_str) != Some(line) {
             self.history.push(line.to_string());
@@ -163,6 +189,18 @@ pub fn run_on_document(
             doc,
             replaced,
         }
+    })
+}
+
+/// What Tab completes on the open scene for `before` (ADR-106): from
+/// the editing console's VM, with the variables lines kept, or from a
+/// fresh one before the first line. Nothing runs.
+pub fn complete_on_scene(before: &str) -> ember_scene::Completion {
+    EDIT.with(|cell| match cell.borrow().as_ref() {
+        Some(vm) => vm.console.complete(before),
+        None => EditorConsole::new()
+            .map(|c| c.complete(before))
+            .unwrap_or_default(),
     })
 }
 
