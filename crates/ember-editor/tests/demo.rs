@@ -298,3 +298,30 @@ fn a_node_target_points_at_the_node_in_the_scene_view() {
     };
     assert!(message.contains("the scene view is not shown"), "{message}");
 }
+
+#[test]
+fn a_held_key_plays_the_game_and_a_line_break_presses_enter() {
+    // The sample game's flame walks right while the arrow is held; the
+    // console's `\n` runs each line as Enter would.
+    let d = play(
+        &game(),
+        r#"
+        demo.click({ tooltip = "Play the game from its main scene" })
+        demo.wait_for({ text = "Stop" })
+        demo.click({ tab = "Console" })
+        demo.click({ text = "Type Luau, Enter runs it" })
+        demo.type("x0 = tree.find(\"Player\").position.x\n")
+        demo.click({ within = "scene view" })
+        demo.key("right", 1)
+        demo.click({ text = "Type Luau, Enter runs it" })
+        demo.type("tree.find(\"Player\").position.x - x0 > 40\n")
+        demo.wait_for({ text = "true", within = "bottom dock", exact = true }, 2)
+        "#,
+    );
+    assert_eq!(
+        *d.player.status(),
+        Status::Finished,
+        "{:?}",
+        d.player.status()
+    );
+}

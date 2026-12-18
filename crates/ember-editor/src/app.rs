@@ -5280,6 +5280,15 @@ impl Node for EditorApp {
         // The console's line takes the keys while focused (D2): Escape
         // gives them back (to the game while playing).
         let consoling = self.console_focused(ctx.tree()) || self.live_focused(ctx.tree());
+        // A click on the running game gives it the keys back, as Escape
+        // does: a person clicks what they want to play.
+        if playing
+            && consoling
+            && input.mouse_left_pressed
+            && self.layout.preview().contains(input.mouse_pos)
+        {
+            self.blur_console(ctx);
+        }
         self.console_frame(ctx, &input);
         if consoling && input.is_key_pressed(Key::Escape) && !self.drop_console_lines(ctx.tree()) {
             self.blur_console(ctx);
