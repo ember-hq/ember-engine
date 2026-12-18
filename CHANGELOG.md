@@ -830,6 +830,11 @@ the design notes' v0.4 decisions page; each entry names its own.
   tile panels. The left dock, the Inspector and the bottom dock keep
   their content 12 px in, their tab strips' first chip 4 px in, and the
   left dock's filter starts on the Inspector's name field's line.
+- Editor dialogs use the spacing scale and the theme's type scale: Project
+  and Editor Settings, Add Node, the alerts, the start screen, New Game and
+  Open Game. Their content sits 24 px in; titles, headings, descriptions and
+  captions take the theme's sizes and colours (descriptions in the secondary
+  text colour), so a theme change reaches them too.
 - Inspector: rows sit on one grid, a label column then a value column
   that single and paired values share, so Rotation and Z line up with
   Position's X and Y. A vector's coloured X and Y tags are inside its

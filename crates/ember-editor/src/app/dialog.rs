@@ -33,7 +33,7 @@
 //! words take all the room the control leaves, and wrap to it.
 
 use super::setting_row::SettingRow;
-use super::style;
+use super::style::{self, CONTROL_H, space};
 use super::{add, is_shown, node_mut, place, set_label, set_visible};
 use crate::icons::{Icon, IconSheet};
 use ember_core::math::Rect;
@@ -46,37 +46,32 @@ use glam::Vec2;
 pub const MAX_SIZE: Vec2 = Vec2::new(1080.0, 780.0);
 pub const MIN_SIZE: Vec2 = Vec2::new(720.0, 440.0);
 /// The room it leaves around it, in a window too small for its most.
-pub const MARGIN: f32 = 32.0;
-/// The nav's width, the header's and footer's heights.
+pub const MARGIN: f32 = space::XXL;
+/// The nav's width, the header's and footer's heights: the footer's
+/// buttons sit [`space::LG`] from its edges.
 pub const NAV_W: f32 = 224.0;
-pub const HEADER_H: f32 = 64.0;
-pub const FOOTER_H: f32 = 60.0;
+pub const HEADER_H: f32 = 2.0 * space::XXL;
+pub const FOOTER_H: f32 = FIELD_H + 2.0 * space::LG;
+/// The nav's inset from the card's edges: its tile centred on the
+/// header's height, its rows [`space::MD`] from the sides.
+pub const NAV_PAD: f32 = space::MD;
+/// The nav's title tile.
+const TILE: f32 = space::XXL;
 /// The card's corners.
 pub const RADIUS: f32 = 14.0;
 /// The width of a field in a row (less on a narrow dialog).
 pub const FIELD_W: f32 = 320.0;
 /// Room left and right of the page's content, the header's and the
-/// footer's: the scrollbar floats in the right one.
-pub const PAGE_PAD: f32 = 28.0;
+/// footer's: the scrollbar floats in the right one. Every dialog's
+/// padding, [`space::DIALOG_PAD`].
+pub const PAGE_PAD: f32 = space::DIALOG_PAD;
 
-/// The type scale of the board (Noto Sans).
-pub mod size {
-    pub const TITLE: f32 = 17.0;
-    pub const NAV_TITLE: f32 = 14.5;
-    pub const ROW: f32 = 13.5;
-    pub const BODY: f32 = 13.0;
-    pub const HINT: f32 = 12.5;
-    pub const SECTION: f32 = 12.0;
-    pub const SMALL: f32 = 11.5;
-}
-
-/// A label for a title, in SemiBold as on the boards (D7.6): every
-/// dialog title, page title and row title comes through here.
-pub fn title_label(text: impl Into<String>, size: f32) -> Label {
-    Label::new(text)
-        .with_font(FontRole::Strong)
-        .with_size(size)
-        .with_color(style::palette().text_strong)
+/// A dialog's or a page's title, in the theme's type scale
+/// ([`TextRole::Title`]: SemiBold, the strongest colour). Every dialog
+/// title and page title comes through here; the rest of a dialog's
+/// words take the other roles (Heading, Secondary, Caption, Section).
+pub fn title_label(text: impl Into<String>) -> Label {
+    Label::new(text).with_role(TextRole::Title)
 }
 
 /// `text` cut into lines of at most `max` characters, at spaces.
@@ -241,7 +236,7 @@ fn fill(tree: &mut NodeTree, parent: NodeId, color: ember_core::Color, radius: f
 pub fn field_button(text: &str) -> Button {
     Button::new(text)
         .with_align(Alignment::Left)
-        .with_min_size(Vec2::new(0.0, 32.0))
+        .with_min_size(Vec2::new(0.0, FIELD_H))
 }
 
 /// What a shell shows: its title tile, its pages, the note at the foot
@@ -282,13 +277,14 @@ impl Shell {
         let nav_round = fill(tree, card, p.dialog_nav, RADIUS);
         let nav_square = fill(tree, card, p.dialog_nav, 0.0);
         let nav_line = fill(tree, card, p.line, 0.0);
-        let nav_box = add(tree, card, VBox::new().with_spacing(2.0));
+        let nav_box = add(tree, card, VBox::new().with_spacing(space::XXS));
+        // The tile lines up with the nav rows' icons (their padding).
         let head = add(
             tree,
             nav_box,
             HBox::new()
-                .with_spacing(10.0)
-                .with_padding(Margins::new(8.0, 0.0, 0.0, 16.0)),
+                .with_spacing(space::MD)
+                .with_padding(Margins::new(space::SM, 0.0, 0.0, space::LG)),
         );
         let tile = add(
             tree,
@@ -297,7 +293,7 @@ impl Shell {
                 .with_background(p.tab_active)
                 .with_border(0.0, None)
                 .with_corner_radius(9.0)
-                .with_min_size(Vec2::new(32.0, 32.0)),
+                .with_min_size(Vec2::splat(TILE)),
         );
         let title_icon = add(
             tree,
@@ -314,13 +310,12 @@ impl Shell {
             b.set_text("");
         }
         let names = add(tree, head, VBox::new().with_spacing(0.0));
-        add(tree, names, title_label(title, size::NAV_TITLE));
+        add(tree, names, title_label(title));
         let subtitle = add(
             tree,
             names,
             Label::new(subtitle)
-                .with_size(size::SECTION)
-                .with_color(p.text_muted)
+                .with_role(TextRole::Caption)
                 .with_ellipsis()
                 .with_min_size(Vec2::new(NAV_W - 80.0, 0.0)),
         );
@@ -329,21 +324,20 @@ impl Shell {
             nav_box,
             TextInput::new()
                 .with_placeholder("Search settings")
-                .with_min_size(Vec2::new(0.0, 32.0)),
+                .with_min_size(Vec2::new(0.0, FIELD_H)),
         );
         add(
             tree,
             nav_box,
-            Panel::transparent().with_min_size(Vec2::new(0.0, 8.0)),
+            Panel::transparent().with_min_size(Vec2::new(0.0, space::SM)),
         );
         let mut nav = Vec::new();
         for spec in specs {
             let mut b = Button::new(spec.label)
                 .with_style(ButtonStyle::Tab)
                 .with_align(Alignment::Left)
-                .with_size(size::BODY + 0.5)
-                .with_padding(Vec2::new(10.0, 4.0))
-                .with_min_size(Vec2::new(0.0, 34.0));
+                .with_padding(Vec2::new(space::SM, space::XS))
+                .with_min_size(Vec2::new(0.0, FIELD_H));
             if !spec.ready {
                 b = b.disabled().with_hint("Later").with_tooltip("Coming later");
             }
@@ -351,32 +345,24 @@ impl Shell {
         }
         style::spacer(tree, nav_box);
         for line in wrap(footnote, 30) {
-            add(
-                tree,
-                nav_box,
-                Label::new(line)
-                    .with_size(size::SECTION)
-                    .with_color(p.text_muted),
-            );
+            add(tree, nav_box, Label::new(line).with_role(TextRole::Caption));
         }
         add(
             tree,
             nav_box,
-            Panel::transparent().with_min_size(Vec2::new(0.0, 2.0)),
+            Panel::transparent().with_min_size(Vec2::new(0.0, space::XXS)),
         );
 
         // The header.
-        let header_box = add(tree, card, HBox::new().with_spacing(12.0));
-        let words = add(tree, header_box, VBox::new().with_spacing(2.0).expanding());
-        style::spacer(tree, words);
-        let header_title = add(tree, words, title_label("", size::TITLE));
-        let header_hint = add(
+        let header_box = add(tree, card, HBox::new().with_spacing(space::MD));
+        let words = add(
             tree,
-            words,
-            Label::new("")
-                .with_size(size::HINT)
-                .with_color(p.text_muted),
+            header_box,
+            VBox::new().with_spacing(space::XXS).expanding(),
         );
+        style::spacer(tree, words);
+        let header_title = add(tree, words, title_label(""));
+        let header_hint = add(tree, words, Label::new("").with_role(TextRole::Secondary));
         style::spacer(tree, words);
         let close = close_centred(tree, header_box);
         let header_line = fill(tree, card, p.line, 0.0);
@@ -388,7 +374,12 @@ impl Shell {
             scroll,
             VBox::new()
                 .with_spacing(0.0)
-                .with_padding(Margins::new(PAGE_PAD, 4.0, PAGE_PAD, 24.0))
+                .with_padding(Margins::new(
+                    PAGE_PAD,
+                    space::XS,
+                    PAGE_PAD,
+                    space::DIALOG_PAD,
+                ))
                 .collapsing_hidden(),
         );
         let pages = specs
@@ -410,10 +401,10 @@ impl Shell {
         let footer_a = fill(tree, card, p.card, 0.0);
         let footer_c = fill(tree, card, p.card, 0.0);
         let footer_line = fill(tree, card, p.line, 0.0);
-        let footer_box = add(tree, card, HBox::new().with_spacing(10.0));
+        let footer_box = add(tree, card, HBox::new().with_spacing(space::MD));
         let hint_col = add(tree, footer_box, VBox::new().expanding());
         style::spacer(tree, hint_col);
-        let hint_row = add(tree, hint_col, HBox::new().with_spacing(8.0));
+        let hint_row = add(tree, hint_col, HBox::new().with_spacing(space::SM));
         let dot_col = add(tree, hint_row, VBox::new());
         style::spacer(tree, dot_col);
         let dirty_dot = add(
@@ -429,30 +420,14 @@ impl Shell {
         let footer_hint = add(
             tree,
             hint_row,
-            Label::new("")
-                .with_size(size::HINT)
-                .with_color(p.text_muted),
+            Label::new("").with_role(TextRole::Secondary),
         );
         style::spacer(tree, hint_col);
         let buttons = add(tree, footer_box, VBox::new());
         style::spacer(tree, buttons);
-        let row = add(tree, buttons, HBox::new().with_spacing(10.0));
-        let cancel = add(
-            tree,
-            row,
-            Button::new("Cancel")
-                .with_padding(Vec2::new(14.0, 6.0))
-                .with_min_size(Vec2::new(0.0, 32.0)),
-        );
-        let primary = add(
-            tree,
-            row,
-            Button::new(primary)
-                .with_style(ButtonStyle::Accent)
-                .with_text_color(p.accent_text)
-                .with_padding(Vec2::new(16.0, 6.0))
-                .with_min_size(Vec2::new(0.0, 32.0)),
-        );
+        let row = add(tree, buttons, HBox::new().with_spacing(space::SM));
+        let cancel = add(tree, row, ghost("Cancel"));
+        let primary = add(tree, row, self::primary(primary));
         style::spacer(tree, buttons);
         // The edge, over everything in the card.
         let frame = add(
@@ -548,15 +523,23 @@ impl Shell {
         at(tree, q.nav_round, 0.0, 0.0, NAV_W, h);
         at(tree, q.nav_square, NAV_W - RADIUS, 0.0, RADIUS, h);
         at(tree, q.nav_line, NAV_W, 0.0, 1.0, h);
-        at(tree, q.nav_box, 12.0, 18.0, NAV_W - 24.0, h - 30.0);
-        // The × reaches 6 points past the column: its icon lines up
-        // with the cards' edge.
+        let nav_top = (HEADER_H - TILE) / 2.0;
+        at(
+            tree,
+            q.nav_box,
+            NAV_PAD,
+            nav_top,
+            NAV_W - 2.0 * NAV_PAD,
+            h - nav_top - NAV_PAD,
+        );
+        // The × reaches past the column into the padding (its box
+        // does): its icon lines up with the cards' edge.
         at(
             tree,
             q.header_box,
             NAV_W + 1.0 + PAGE_PAD,
             0.0,
-            page_w - 2.0 * PAGE_PAD + 6.0,
+            page_w - 2.0 * PAGE_PAD,
             HEADER_H,
         );
         at(tree, q.header_line, NAV_W + 1.0, HEADER_H, page_w, 1.0);
@@ -658,7 +641,7 @@ impl Shell {
         let p = style::palette();
         if let Some(b) = node_mut::<Button>(tree, self.title_icon) {
             b.set_icon(Some(ButtonIcon {
-                size: 18.0,
+                size: space::ICON + space::XXS,
                 tint: Some(p.accent_fg),
                 only: true,
                 ..ButtonIcon::new(sheet.image(self.icon))
@@ -667,7 +650,7 @@ impl Shell {
         for (spec, &b) in self.specs.iter().zip(&self.nav) {
             if let Some(b) = node_mut::<Button>(tree, b) {
                 b.set_icon(Some(ButtonIcon {
-                    size: 16.0,
+                    size: space::ICON,
                     ..ButtonIcon::new(sheet.image(spec.icon))
                 }));
             }
@@ -702,19 +685,17 @@ impl Shell {
 
     /// A section's title on page `page` ("GAME").
     pub fn section(&self, tree: &mut NodeTree, page: usize, text: &str) -> NodeId {
-        let p = style::palette();
         let col = add(
             tree,
             self.pages[page],
-            VBox::new().with_padding(Margins::new(2.0, 24.0, 0.0, 10.0)),
+            // XXS: the capitals sit a hair inside the card's rounded
+            // edge.
+            VBox::new().with_padding(Margins::new(space::XXS, space::XL, 0.0, space::SM)),
         );
         add(
             tree,
             col,
-            Label::new(text.to_uppercase())
-                .with_font(FontRole::Strong)
-                .with_size(size::SMALL)
-                .with_color(p.text_muted),
+            Label::new(text.to_uppercase()).with_role(TextRole::Section),
         );
         col
     }
@@ -780,7 +761,7 @@ impl Shell {
         let mut setting = SettingRow::new(title, description);
         setting.top = top;
         let row = add(tree, card.list, setting);
-        let control = add(tree, row, HBox::new().with_spacing(8.0));
+        let control = add(tree, row, HBox::new().with_spacing(space::SM));
         self.rows.push(SearchRow {
             page: card.page,
             row,
@@ -850,12 +831,12 @@ pub fn small_card() -> Panel {
         .with_background(p.dialog)
         .with_border(1.0, Some(p.dialog_border))
         .with_corner_radius(RADIUS)
-        .with_padding(Margins::all(24.0))
+        .with_padding(space::dialog())
         .floating()
 }
 
 /// The side of a dialog's close button.
-pub const CLOSE_SIZE: f32 = 28.0;
+pub const CLOSE_SIZE: f32 = CONTROL_H;
 
 /// A dialog's close cross (v0.4): a flat square button, dim until
 /// hovered, "Close (Esc)". It reads × until [`paint_close`] gives it the
@@ -875,7 +856,7 @@ pub fn close_button() -> Button {
 /// How far a close button reaches past its box's right edge: its ×
 /// lines up with the content beside it, and its hover square sits in
 /// the padding.
-const CLOSE_BLEED: f32 = (CLOSE_SIZE - 16.0) / 2.0;
+const CLOSE_BLEED: f32 = (CLOSE_SIZE - space::ICON) / 2.0;
 
 /// The column a close button stands in, reaching [`CLOSE_BLEED`] past
 /// `row`'s content.
@@ -911,7 +892,7 @@ pub fn paint_close(tree: &mut NodeTree, id: NodeId, sheet: IconSheet) {
     let p = style::palette();
     if let Some(b) = node_mut::<Button>(tree, id) {
         b.set_icon(Some(ButtonIcon {
-            size: 16.0,
+            size: space::ICON,
             only: true,
             tint: Some(p.text_muted),
             ..ButtonIcon::new(sheet.image(Icon::Close))
@@ -925,12 +906,13 @@ pub fn primary(text: &str) -> Button {
     Button::new(text)
         .with_style(ButtonStyle::Accent)
         .with_text_color(style::palette().accent_text)
-        .with_padding(Vec2::new(16.0, 6.0))
+        .with_padding(Vec2::new(space::LG, space::XS))
         .with_min_size(Vec2::new(0.0, FIELD_H))
 }
 
-/// The height of the shell's fields and buttons.
-pub const FIELD_H: f32 = 32.0;
+/// The height of the shell's fields and buttons: a step roomier than
+/// the docks' [`CONTROL_H`], as the boards have it.
+pub const FIELD_H: f32 = space::XXL;
 
 /// A text field filling the rest of `row`: in a [`Shell::row`]'s box,
 /// [`FIELD_W`] wide (see [`wide`]).
@@ -972,7 +954,7 @@ pub fn switch(tree: &mut NodeTree, row: NodeId, on: bool) -> NodeId {
 /// A plain button (the board's "ghost" one).
 pub fn ghost(text: &str) -> Button {
     Button::new(text)
-        .with_padding(Vec2::new(14.0, 6.0))
+        .with_padding(Vec2::new(space::LG, space::XS))
         .with_min_size(Vec2::new(0.0, FIELD_H))
 }
 
@@ -1013,7 +995,7 @@ impl PickCard {
             tree,
             panel,
             VBox::new()
-                .with_spacing(6.0)
+                .with_spacing(space::SM)
                 .with_anchors(Anchors::FULL_RECT)
                 .collapsing_hidden(),
         );

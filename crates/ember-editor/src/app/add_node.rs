@@ -26,7 +26,8 @@
 //! beside the card or its × closes. The panel at the right tells what the
 //! highlighted class does and where it goes.
 
-use super::dialog::size;
+use super::dialog::{FIELD_H, PAGE_PAD};
+use super::style::space;
 use super::{
     CommandRequested, EditorCommand, Panels, add, is_shown, node_mut, place, set_label, set_visible,
 };
@@ -42,16 +43,32 @@ use glam::Vec2;
 /// The card's size, as drawn, and the least it shrinks to.
 pub const SIZE: Vec2 = Vec2::new(780.0, 500.0);
 pub const MIN_SIZE: Vec2 = Vec2::new(560.0, 340.0);
-/// The search strip, the key strip and the description panel.
-pub const HEADER_H: f32 = 60.0;
-pub const FOOTER_H: f32 = 42.0;
+/// The search strip, the key strip and the description panel. The
+/// search field is a step taller than a dialog's field (its text is
+/// the Title size), so it is off the spacing scale.
+pub const SEARCH_H: f32 = 36.0;
+pub const HEADER_H: f32 = SEARCH_H + 2.0 * space::MD;
+pub const FOOTER_H: f32 = space::XXL + space::SM;
 pub const DETAIL_W: f32 = 290.0;
 /// The card's corners.
 const RADIUS: f32 = 14.0;
-/// A class row, a group's title row, and the room around the rows.
+/// A class row, a group's title row, and the room around the rows:
+/// the header's, so the rows' fill lines up with the search field and
+/// their icons with its magnifier.
 pub const ITEM_H: f32 = 36.0;
 pub const GROUP_H: f32 = 30.0;
-pub const LIST_PAD: f32 = 6.0;
+pub const LIST_PAD: f32 = space::MD;
+/// A class row's icon, and where it and the name start in the row.
+const ROW_ICON: f32 = 20.0;
+const ROW_INSET: f32 = space::MD;
+const NAME_X: f32 = ROW_INSET + ROW_ICON + space::SM;
+
+/// The size, font and colour of the theme's `role` (custom-drawn text
+/// takes the same type scale as labels).
+fn role(ui: &UiDrawContext, role: TextRole) -> (f32, Option<ember_servers::FontId>, Color) {
+    let (size, font, color) = ui.theme().text_style(role);
+    (size, ui.theme().font(font), color)
+}
 /// The classes kept under Recent.
 pub const RECENT_MAX: usize = 5;
 /// The rows Page Up / Page Down move by.
@@ -661,23 +678,28 @@ impl Control for ClassList {
     fn draw_control(&self, ui: &mut UiDrawContext) {
         let p = super::style::palette();
         let rect = self.rect();
+        let (body, _, _) = role(ui, TextRole::Body);
         if self.rows.is_empty() {
-            let m = ui.render().measure_line(None, &self.empty, size::BODY);
+            let m = ui.render().measure_line(None, &self.empty, body);
             let at = Vec2::new(
                 (rect.x + (rect.w - m.width) / 2.0).round(),
-                rect.y + 64.0 + m.offset_y,
+                rect.y + 2.0 * space::XXL + m.offset_y,
             );
-            ui.draw_text(&self.empty, at, size::BODY, p.text_muted);
+            ui.draw_text(&self.empty, at, body, p.text_muted);
             return;
         }
-        let strong = ui.theme().font(FontRole::Strong);
+        let (section, strong, section_color) = role(ui, TextRole::Section);
+        let (hint, _, _) = role(ui, TextRole::Secondary);
         for (i, row) in self.rows.iter().enumerate() {
             let Some(r) = self.row_rect(i) else { continue };
             match row {
                 ListRow::Group(title) => {
-                    let m = ui.render().measure_line(strong, title, size::SMALL);
-                    let at = Vec2::new(r.x + 10.0, r.y + r.h - 8.0 - m.height + m.offset_y);
-                    ui.draw_text_in(strong, title, at, size::SMALL, p.text_muted);
+                    let m = ui.render().measure_line(strong, title, section);
+                    let at = Vec2::new(
+                        r.x + ROW_INSET,
+                        r.y + r.h - space::SM - m.height + m.offset_y,
+                    );
+                    ui.draw_text_in(strong, title, at, section, section_color);
                 }
                 ListRow::Class {
                     class,
@@ -695,15 +717,18 @@ impl Control for ClassList {
                     if let Some(sheet) = self.icons {
                         let icon = class_icon(class, false);
                         let tint = icon.kind().map_or(p.text_secondary, |k| k.color());
-                        sheet
-                            .image(icon)
-                            .draw(ui, Vec2::new(r.x + 20.0, mid), 20.0, tint);
+                        sheet.image(icon).draw(
+                            ui,
+                            Vec2::new(r.x + ROW_INSET + ROW_ICON / 2.0, mid),
+                            ROW_ICON,
+                            tint,
+                        );
                     }
-                    let x = r.x + 40.0;
+                    let x = r.x + NAME_X;
                     // The name stays strong on the lit row, so the
                     // matched letters show in the accent there too.
                     let name_color = p.text_strong;
-                    let m = ui.render().measure_line(None, class, size::ROW);
+                    let m = ui.render().measure_line(None, class, body);
                     let base = (mid - m.height / 2.0 + m.offset_y).round();
                     let w = draw_lit(
                         ui,
@@ -712,21 +737,20 @@ impl Control for ClassList {
                         hits,
                         x,
                         base,
-                        size::ROW,
+                        body,
                         name_color,
                         p.accent_fg,
                     );
-                    let left = x + w + 10.0;
-                    let room = r.x + r.w - 12.0 - left;
-                    if room > 24.0 {
+                    let left = x + w + space::MD;
+                    let room = r.x + r.w - space::MD - left;
+                    if room > space::XL {
                         let r = ui.render();
-                        let shown = Label::fitted(summary, room, |t| {
-                            r.measure_line(None, t, size::HINT).width
-                        });
-                        let m = ui.render().measure_line(None, &shown, size::HINT);
+                        let shown =
+                            Label::fitted(summary, room, |t| r.measure_line(None, t, hint).width);
+                        let m = ui.render().measure_line(None, &shown, hint);
                         let base = (mid - m.height / 2.0 + m.offset_y).round();
                         let color = if on { p.text_secondary } else { p.text_muted };
-                        ui.draw_text(&shown, Vec2::new(left, base), size::HINT, color);
+                        ui.draw_text(&shown, Vec2::new(left, base), hint, color);
                     }
                 }
             }
@@ -805,30 +829,33 @@ impl Control for ClassCard {
         let p = super::style::palette();
         let rect = self.rect();
         ui.draw_background(rect, p.dialog_nav);
-        let pad = 22.0;
+        // Every dialog's padding.
+        let pad = PAGE_PAD;
         let x = rect.x + pad;
         let w = (rect.w - 2.0 * pad).max(0.0);
-        let strong = ui.theme().font(FontRole::Strong);
-        // Where it goes, at the foot.
-        let foot_h = 64.0;
-        let foot = Rect::new(x, rect.y + rect.h - pad - foot_h + 8.0, w, foot_h - 8.0);
+        let (title, title_font, title_color) = role(ui, TextRole::Title);
+        let (body, _, _) = role(ui, TextRole::Body);
+        let (secondary, _, secondary_color) = role(ui, TextRole::Secondary);
+        let (caption, _, caption_color) = role(ui, TextRole::Caption);
+        let (heading, strong, heading_color) = role(ui, TextRole::Heading);
+        // Where it goes, at the foot: "Adds under" and the pill.
+        let foot_h = 2.0 * space::XXL - space::SM;
+        let foot = Rect::new(x, rect.y + rect.h - pad - foot_h, w, foot_h);
+        // The description's and the facts' line heights (type metrics).
+        let line_h = 20.0;
+        let fact_h = 22.0;
         let Some(e) = self.entry else {
             let r = ui.render();
             let lines = wrap_to(
                 "Try fewer letters, or a word from what the node does.",
                 w,
-                |t| r.measure_line(None, t, size::BODY).width,
+                |t| r.measure_line(None, t, body).width,
             );
-            let mut y = rect.y + pad + 40.0;
+            let mut y = rect.y + pad + space::XXL + space::SM;
             for line in lines {
-                let m = ui.render().measure_line(None, &line, size::BODY);
-                ui.draw_text(
-                    &line,
-                    Vec2::new(x, y + m.offset_y),
-                    size::BODY,
-                    p.text_muted,
-                );
-                y += 20.0;
+                let m = ui.render().measure_line(None, &line, body);
+                ui.draw_text(&line, Vec2::new(x, y + m.offset_y), body, p.text_muted);
+                y += line_h;
             }
             return;
         };
@@ -845,43 +872,42 @@ impl Control for ClassCard {
                 tint,
             );
         }
-        let mut y = tile.y + tile.h + 14.0;
-        let m = ui.render().measure_line(strong, e.class, size::TITLE);
+        let mut y = tile.y + tile.h + space::MD;
+        let m = ui.render().measure_line(title_font, e.class, title);
         ui.draw_text_in(
-            strong,
+            title_font,
             e.class,
             Vec2::new(x, y + m.offset_y),
-            size::TITLE,
-            p.text_strong,
+            title,
+            title_color,
         );
-        y += m.height + 6.0;
+        y += m.height + space::STACK_GAP;
         let lineage = match e.info.based_on {
             Some(b) => format!("Based on {b}"),
             None if e.info == GAME_CLASS => "From your game".to_string(),
             None if e.class == "Node" => "What every node is built on".to_string(),
             None => "Based on Node".to_string(),
         };
-        let m = ui.render().measure_line(None, &lineage, size::HINT);
+        let m = ui.render().measure_line(None, &lineage, caption);
         ui.draw_text(
             &lineage,
             Vec2::new(x, y + m.offset_y),
-            size::HINT,
-            p.text_muted,
+            caption,
+            caption_color,
         );
-        y += m.height + 16.0;
+        y += m.height + space::LG;
         let r = ui.render();
-        let lines = wrap_to(e.info.doc, w, |t| r.measure_line(None, t, size::BODY).width);
-        let line_h = 20.0;
+        let lines = wrap_to(e.info.doc, w, |t| r.measure_line(None, t, secondary).width);
         for line in lines {
-            if y + line_h > foot.y - 8.0 {
+            if y + line_h > foot.y - space::SM {
                 break;
             }
-            let m = ui.render().measure_line(None, &line, size::BODY);
+            let m = ui.render().measure_line(None, &line, secondary);
             ui.draw_text(
                 &line,
                 Vec2::new(x, y + m.offset_y),
-                size::BODY,
-                p.text_secondary,
+                secondary,
+                secondary_color,
             );
             y += line_h;
         }
@@ -894,55 +920,57 @@ impl Control for ClassCard {
         if let Some(s) = signals {
             facts.push(("Emits", s));
         }
-        y += 12.0;
-        let fact_h = 22.0;
+        y += space::MD;
         for (key, value) in facts {
-            if y + fact_h > foot.y - 8.0 {
+            if y + fact_h > foot.y - space::SM {
                 break;
             }
-            let m = ui.render().measure_line(None, key, size::HINT);
+            let m = ui.render().measure_line(None, key, secondary);
             let base = y + m.offset_y;
-            ui.draw_text(key, Vec2::new(x, base), size::HINT, p.text_muted);
-            let left = x + 64.0;
+            ui.draw_text(key, Vec2::new(x, base), secondary, p.text_muted);
+            let left = x + 2.0 * space::XXL;
             let r = ui.render();
             let shown = Label::fitted(&value, x + w - left, |t| {
-                r.measure_line(None, t, size::HINT).width
+                r.measure_line(None, t, secondary).width
             });
-            ui.draw_text(&shown, Vec2::new(left, base), size::HINT, p.text);
+            ui.draw_text(&shown, Vec2::new(left, base), secondary, p.text);
             y += fact_h;
         }
         // "Adds under", and the node in a pill.
-        let m = ui.render().measure_line(None, "Adds under", size::SMALL);
+        let m = ui.render().measure_line(None, "Adds under", caption);
         ui.draw_text(
             "Adds under",
             Vec2::new(foot.x, foot.y + m.offset_y),
-            size::SMALL,
-            p.text_muted,
+            caption,
+            caption_color,
         );
-        let pill = Rect::new(foot.x, foot.y + m.height + 6.0, w, 32.0);
+        let pill = Rect::new(foot.x, foot.y + m.height + space::SM, w, FIELD_H);
         ui.draw_background_rounded(pill, 8.0, p.card);
         ui.draw_border_rounded(pill, 8.0, 1.0, p.line);
         let mid = pill.y + pill.h / 2.0;
-        let mut tx = pill.x + 10.0;
+        let mut tx = pill.x + space::MD;
         if let Some(sheet) = self.icons {
             let icon = class_icon(&self.target_class, true);
             let tint = icon.kind().map_or(p.text_secondary, |k| k.color());
-            sheet
-                .image(icon)
-                .draw(ui, Vec2::new(tx + 8.0, mid), 16.0, tint);
-            tx += 24.0;
+            sheet.image(icon).draw(
+                ui,
+                Vec2::new(tx + space::ICON / 2.0, mid),
+                space::ICON,
+                tint,
+            );
+            tx += space::ICON + space::SM;
         }
         let r = ui.render();
-        let shown = Label::fitted(&self.target, pill.x + pill.w - 10.0 - tx, |t| {
-            r.measure_line(strong, t, size::BODY).width
+        let shown = Label::fitted(&self.target, pill.x + pill.w - space::MD - tx, |t| {
+            r.measure_line(strong, t, heading).width
         });
-        let m = ui.render().measure_line(strong, &shown, size::BODY);
+        let m = ui.render().measure_line(strong, &shown, heading);
         ui.draw_text_in(
             strong,
             &shown,
             Vec2::new(tx, (mid - m.height / 2.0 + m.offset_y).round()),
-            size::BODY,
-            p.text_strong,
+            heading,
+            heading_color,
         );
     }
 }
@@ -979,8 +1007,7 @@ pub struct AddNodeDialog {
 
 /// A key and what it does, for the strip at the foot.
 fn key_hint(tree: &mut NodeTree, row: NodeId, keys: &[&str], what: &str) {
-    let p = super::style::palette();
-    let pair = add(tree, row, HBox::new().with_spacing(4.0));
+    let pair = add(tree, row, HBox::new().with_spacing(space::XS));
     for key in keys {
         let col = add(tree, pair, VBox::new());
         super::style::spacer(tree, col);
@@ -988,21 +1015,14 @@ fn key_hint(tree: &mut NodeTree, row: NodeId, keys: &[&str], what: &str) {
             tree,
             col,
             Keycap::new(*key)
-                .with_size(size::SMALL - 0.5)
+                .with_size(super::style::theme().font_size_small)
                 .with_min_size(Vec2::new(0.0, 20.0)),
         );
         super::style::spacer(tree, col);
     }
     let col = add(tree, pair, VBox::new());
     super::style::spacer(tree, col);
-    add(
-        tree,
-        col,
-        Label::new(what)
-            .with_size(size::SMALL)
-            .with_color(p.text_muted)
-            .with_min_size(Vec2::new(0.0, 0.0)),
-    );
+    add(tree, col, Label::new(what).with_role(TextRole::Caption));
     super::style::spacer(tree, col);
 }
 
@@ -1047,8 +1067,8 @@ impl AddNodeDialog {
             tree,
             column,
             HBox::new()
-                .with_spacing(10.0)
-                .with_padding(Margins::new(14.0, 12.0, 12.0, 12.0))
+                .with_spacing(space::SM)
+                .with_padding(Margins::all(space::MD))
                 .with_min_size(Vec2::new(0.0, HEADER_H)),
         );
         let search = add(
@@ -1056,11 +1076,11 @@ impl AddNodeDialog {
             header,
             TextInput::new()
                 .with_placeholder("Search nodes by name or by what they do")
-                .with_min_size(Vec2::new(0.0, 36.0))
+                .with_min_size(Vec2::new(0.0, SEARCH_H))
                 .expanding(),
         );
         if let Some(f) = node_mut::<TextInput>(tree, search) {
-            f.size = Some(size::ROW + 1.5);
+            f.size = Some(super::style::theme().font_size_large);
         }
         let close = super::dialog::close_centred(tree, header);
         line(tree, column, false);
@@ -1078,8 +1098,8 @@ impl AddNodeDialog {
             tree,
             column,
             HBox::new()
-                .with_spacing(18.0)
-                .with_padding(Margins::new(16.0, 0.0, 16.0, 0.0))
+                .with_spacing(space::LG)
+                .with_padding(space::xy(space::LG, 0.0))
                 .with_min_size(Vec2::new(0.0, FOOTER_H)),
         );
         // The editor's font has no ↵: the keys' names.
@@ -1089,13 +1109,7 @@ impl AddNodeDialog {
         super::style::spacer(tree, footer);
         let count_col = add(tree, footer, VBox::new());
         super::style::spacer(tree, count_col);
-        let count = add(
-            tree,
-            count_col,
-            Label::new("")
-                .with_size(size::SMALL)
-                .with_color(p.text_muted),
-        );
+        let count = add(tree, count_col, Label::new("").with_role(TextRole::Caption));
         super::style::spacer(tree, count_col);
         Self {
             name: "AddNode".into(),
@@ -1120,9 +1134,9 @@ impl AddNodeDialog {
     /// The card's rect in a window of `window`'s size: centred, in the
     /// upper part (where the eye is, as a command palette).
     pub fn rect_for(window: Vec2) -> Rect {
-        let w = SIZE.x.min(window.x - 48.0).max(MIN_SIZE.x);
-        let y = (window.y * 0.12).round().max(16.0);
-        let h = SIZE.y.min(window.y - y - 24.0).max(MIN_SIZE.y);
+        let w = SIZE.x.min(window.x - 2.0 * space::XL).max(MIN_SIZE.x);
+        let y = (window.y * 0.12).round().max(space::LG);
+        let h = SIZE.y.min(window.y - y - space::XL).max(MIN_SIZE.y);
         let x = ((window.x - w) / 2.0).max(0.0).round();
         Rect::new(x, y, w, h)
     }

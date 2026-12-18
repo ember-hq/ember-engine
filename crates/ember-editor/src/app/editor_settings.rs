@@ -15,10 +15,9 @@
 //! dialog opened, Done (Cmd+S, Return) keeps it. A theme problem (a bad
 //! colour, a token that is not one) goes to the Output tab by name.
 
-use super::dialog::{
-    self, Card, FIELD_H, PageSpec, PickCard, Shell, ShellSpec, ghost, size, switch,
-};
-use super::style::{self, ACCENTS, EditorTheme};
+use super::dialog::{self, Card, FIELD_H, PageSpec, PickCard, Shell, ShellSpec, ghost, switch};
+use super::setting_row::PAD_X;
+use super::style::{self, ACCENTS, EditorTheme, space};
 use super::themes;
 use super::{CommandRequested, EditorCommand, EditorLayout, add, node_mut, set_label};
 use crate::icons::{Icon, IconSheet};
@@ -174,8 +173,8 @@ fn theme_card(tree: &mut NodeTree, parent: NodeId, name: &str, note: &str) -> Th
     let p = style::palette();
     let card = PickCard::build(tree, parent, Vec2::new(180.0, 126.0), 10.0);
     if let Some(c) = node_mut::<VBox>(tree, card.content) {
-        c.padding = Margins::all(8.0);
-        c.spacing = 8.0;
+        c.padding = Margins::all(space::SM);
+        c.spacing = space::SM;
     }
     let window = add(
         tree,
@@ -202,8 +201,8 @@ fn theme_card(tree: &mut NodeTree, parent: NodeId, name: &str, note: &str) -> Th
         tree,
         window,
         VBox::new()
-            .with_spacing(5.0)
-            .with_padding(Margins::all(10.0))
+            .with_spacing(space::XS)
+            .with_padding(Margins::all(space::SM))
             .with_anchors(Anchors {
                 left: 0.28,
                 top: 0.0,
@@ -224,20 +223,14 @@ fn theme_card(tree: &mut NodeTree, parent: NodeId, name: &str, note: &str) -> Th
         style::spacer(tree, strip);
         bar
     });
-    let words = add(tree, card.content, HBox::new().with_spacing(6.0));
-    let name = add(
+    let words = add(
         tree,
-        words,
-        Label::new(name).with_size(size::BODY).with_color(p.text),
+        card.content,
+        HBox::new().with_spacing(space::INLINE_GAP),
     );
+    let name = add(tree, words, Label::new(name).with_role(TextRole::Body));
     style::spacer(tree, words);
-    let note = add(
-        tree,
-        words,
-        Label::new(note)
-            .with_size(size::SMALL)
-            .with_color(p.text_muted),
-    );
+    let note = add(tree, words, Label::new(note).with_role(TextRole::Caption));
     ThemeCard {
         card,
         window,
@@ -293,13 +286,13 @@ impl EditorSettingsPanel {
 
         // Appearance.
         shell.section(tree, 1, "Theme");
-        let strip = add(tree, shell.pages[1], HBox::new().with_spacing(12.0));
+        let strip = add(tree, shell.pages[1], HBox::new().with_spacing(space::MD));
         let themes = [
             theme_card(tree, strip, "Ember Dark", "default"),
             theme_card(tree, strip, "Ember Light", ""),
             theme_card(tree, strip, "Your file", themes::THEME_FILE),
         ];
-        shell.gap(tree, 1, 14.0);
+        shell.gap(tree, 1, space::MD);
         let card: Card = shell.card(tree, 1, None);
         let row = shell.row(
             tree,
@@ -351,7 +344,7 @@ impl EditorSettingsPanel {
         let open_file = add(tree, row, ghost("Open file"));
         let import = add(tree, row, ghost("Import…"));
         let copy = add(tree, row, ghost("Copy"));
-        shell.gap(tree, 1, 12.0);
+        shell.gap(tree, 1, space::MD);
         let pre = add(
             tree,
             shell.pages[1],
@@ -364,8 +357,9 @@ impl EditorSettingsPanel {
             tree,
             pre,
             VBox::new()
-                .with_spacing(2.0)
-                .with_padding(Margins::new(14.0, 12.0, 14.0, 12.0))
+                .with_spacing(space::XXS)
+                // Its lines start where the rows' words do.
+                .with_padding(space::xy(PAD_X, space::MD))
                 .with_anchors(Anchors::FULL_RECT)
                 .collapsing_hidden(),
         );
@@ -375,7 +369,7 @@ impl EditorSettingsPanel {
                     tree,
                     pre_col,
                     Label::new("")
-                        .with_size(size::SECTION)
+                        .with_role(TextRole::Caption)
                         .with_color(p.text_secondary)
                         .with_ellipsis(),
                 )
@@ -416,7 +410,7 @@ impl EditorSettingsPanel {
                 tree,
                 row,
                 Keycap::new(shortcut(keys))
-                    .with_size(size::SECTION)
+                    .with_size(style::theme().font_size_small)
                     .with_colors(p.keycap, p.keycap_border, p.text),
             );
         }
