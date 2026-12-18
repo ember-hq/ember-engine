@@ -454,7 +454,7 @@ impl Shell {
             row,
             Button::new(primary)
                 .with_style(ButtonStyle::Accent)
-                .with_text_color(p.accent_fg)
+                .with_text_color(p.accent_text)
                 .with_padding(Vec2::new(16.0, 6.0))
                 .with_min_size(Vec2::new(0.0, 32.0)),
         );
@@ -649,7 +649,7 @@ impl Shell {
         if let Some(b) = node_mut::<Button>(tree, self.title_icon) {
             b.set_icon(Some(ButtonIcon {
                 size: 18.0,
-                tint: Some(p.accent_text),
+                tint: Some(p.accent_fg),
                 only: true,
                 ..ButtonIcon::new(sheet.image(self.icon))
             }));
@@ -863,6 +863,29 @@ impl Shell {
             self.show_page(tree, first);
         }
     }
+}
+
+/// The card of a small dialog (an alert, the start screen's New Game
+/// and folder browser): the dialog colour, its edge, rounded, with a
+/// shadow, padded.
+pub fn small_card() -> Panel {
+    let p = style::palette();
+    Panel::new()
+        .with_background(p.dialog)
+        .with_border(1.0, Some(p.dialog_border))
+        .with_corner_radius(RADIUS)
+        .with_padding(Margins::all(24.0))
+        .floating()
+}
+
+/// A dialog's main button: the accent, its text in the accent's
+/// foreground.
+pub fn primary(text: &str) -> Button {
+    Button::new(text)
+        .with_style(ButtonStyle::Accent)
+        .with_text_color(style::palette().accent_text)
+        .with_padding(Vec2::new(16.0, 6.0))
+        .with_min_size(Vec2::new(0.0, FIELD_H))
 }
 
 /// The height of the shell's fields and buttons.

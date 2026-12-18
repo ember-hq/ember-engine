@@ -514,7 +514,7 @@ impl SettingsPanel {
             top,
             Button::new("Add action")
                 .with_style(ButtonStyle::Accent)
-                .with_text_color(p.accent_fg)
+                .with_text_color(p.accent_text)
                 .with_padding(Vec2::new(16.0, 6.0))
                 .with_min_size(Vec2::new(0.0, FIELD_H)),
         );
@@ -862,7 +862,7 @@ impl SettingsPanel {
         if let Some(b) = node_mut::<Button>(tree, self.add_action) {
             b.set_icon(Some(ButtonIcon {
                 size: 14.0,
-                tint: Some(style::palette().accent_fg),
+                tint: Some(style::palette().accent_text),
                 ..ButtonIcon::new(sheet.image(Icon::Plus))
             }));
         }

@@ -307,7 +307,14 @@ pub fn launch(classes: ClassDB) {
         Launch::Start => {
             ember_scene::register_builtin(&mut classes);
             ember_ui::register_classes(&mut classes);
-            let screen = StartScreen::new(classes, crate::recent::editor_storage());
+            let mut screen = StartScreen::new(classes, crate::recent::editor_storage());
+            // Dev aid, with `EMBER_SCREENSHOT`: the New Game form or the
+            // folder browser open (D7.7).
+            match std::env::var("EMBER_EDITOR_DIALOG").as_deref() {
+                Ok("new-game") => screen = screen.with_mode(start::StartMode::NewGame),
+                Ok("open-game") => screen = screen.with_mode(start::StartMode::OpenGame),
+                _ => {}
+            }
             open_window("Ember Editor", start::build_start_tree(screen));
             return;
         }

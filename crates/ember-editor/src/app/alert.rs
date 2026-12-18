@@ -17,7 +17,7 @@
 //! Project Settings' use it; the start screen builds its own); the
 //! [`UnsavedAlert`] node turns its buttons into editor commands.
 
-use super::dialog::{self, RADIUS, size, title_label, wrap};
+use super::dialog::{self, size, title_label, wrap};
 use super::style;
 use super::{
     CommandRequested, EditorCommand, add, is_shown, node_mut, place, set_label, set_visible,
@@ -98,16 +98,7 @@ impl Alert {
     pub fn build(tree: &mut NodeTree, parent: NodeId) -> Self {
         let p = style::palette();
         let scrim = add(tree, parent, Panel::scrim(p.overlay));
-        let card = add(
-            tree,
-            scrim,
-            Panel::new()
-                .with_background(p.dialog)
-                .with_border(1.0, Some(p.dialog_border))
-                .with_corner_radius(RADIUS)
-                .with_padding(Margins::all(24.0))
-                .floating(),
-        );
+        let card = add(tree, scrim, dialog::small_card());
         let column = add(
             tree,
             card,
@@ -176,22 +167,8 @@ impl Alert {
                 .with_min_size(Vec2::new(0.0, 32.0)),
         );
         style::spacer(tree, row);
-        let cancel = add(
-            tree,
-            row,
-            Button::new("Cancel")
-                .with_padding(Vec2::new(14.0, 6.0))
-                .with_min_size(Vec2::new(0.0, 32.0)),
-        );
-        let primary = add(
-            tree,
-            row,
-            Button::new("Save")
-                .with_style(ButtonStyle::Accent)
-                .with_text_color(p.accent_fg)
-                .with_padding(Vec2::new(16.0, 6.0))
-                .with_min_size(Vec2::new(0.0, 32.0)),
-        );
+        let cancel = add(tree, row, dialog::ghost("Cancel"));
+        let primary = add(tree, row, dialog::primary("Save"));
         let hints = add(
             tree,
             column,
@@ -315,7 +292,7 @@ impl Alert {
         if let Some(b) = node_mut::<Button>(tree, self.icon) {
             b.set_icon(Some(ButtonIcon {
                 size: 20.0,
-                tint: Some(style::palette().accent_text),
+                tint: Some(style::palette().accent_fg),
                 only: true,
                 ..ButtonIcon::new(sheet.image(Icon::Save))
             }));
