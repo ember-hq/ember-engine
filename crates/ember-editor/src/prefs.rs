@@ -66,6 +66,48 @@ impl EditorSettings {
     pub fn clear_layout(&mut self) {
         self.sections.remove("layout");
     }
+
+    /// `section.key`, if it is there.
+    fn value(&self, section: &str, key: &str) -> Option<&Value> {
+        self.sections.get(section)?.get(key)
+    }
+
+    /// `general.play_default`: where the Play button and F5 play
+    /// (`"editor"` when missing or not known).
+    pub fn play_default(&self) -> PlayPlace {
+        match self
+            .value("general", "play_default")
+            .and_then(Value::as_str)
+        {
+            Some("window") => PlayPlace::Window,
+            _ => PlayPlace::Editor,
+        }
+    }
+
+    /// `general.pause_on_scene_tab`: the game holds while the Scene tab
+    /// is in front (true when missing).
+    pub fn pause_on_scene_tab(&self) -> bool {
+        self.value("general", "pause_on_scene_tab")
+            .and_then(Value::as_bool)
+            .unwrap_or(true)
+    }
+
+    /// `appearance.reduce_motion`: nothing animates (false when missing).
+    pub fn reduce_motion(&self) -> bool {
+        self.value("appearance", "reduce_motion")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    }
+}
+
+/// Where a game plays (`general.play_default`, v0.4 D7.6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PlayPlace {
+    /// In the editor's scene view.
+    #[default]
+    Editor,
+    /// In a window of its own (an `ember-player` process).
+    Window,
 }
 
 /// Read `dir`'s file, set its layout to `layout` and write it back, the
@@ -109,6 +151,35 @@ mod tests {
         assert_eq!(back.layout(), d);
         assert_eq!(back.sections["play"]["default"], "scene");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_play_and_motion_settings_have_defaults_and_read_typed_values() {
+        let read = |json: &str| EditorSettings {
+            sections: match serde_json::from_str(json).unwrap() {
+                Value::Object(m) => m,
+                _ => unreachable!(),
+            },
+        };
+        let none = read("{}");
+        assert_eq!(none.play_default(), PlayPlace::Editor);
+        assert!(none.pause_on_scene_tab());
+        assert!(!none.reduce_motion());
+        let set = read(
+            r#"{"general": {"play_default": "window", "pause_on_scene_tab": false},
+                "appearance": {"reduce_motion": true}}"#,
+        );
+        assert_eq!(set.play_default(), PlayPlace::Window);
+        assert!(!set.pause_on_scene_tab());
+        assert!(set.reduce_motion());
+        // A wrong kind or an unknown word keeps the default.
+        let odd = read(
+            r#"{"general": {"play_default": "moon", "pause_on_scene_tab": "no"},
+                "appearance": {"reduce_motion": 1}}"#,
+        );
+        assert_eq!(odd.play_default(), PlayPlace::Editor);
+        assert!(odd.pause_on_scene_tab());
+        assert!(!odd.reduce_motion());
     }
 
     #[test]

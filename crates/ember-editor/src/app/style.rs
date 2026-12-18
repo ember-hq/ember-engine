@@ -481,6 +481,7 @@ impl EditorTheme {
         t.tooltip_radius = self.radius_tooltip;
         t.popup_radius = self.radius_popup;
         t.button_focus_ring = false;
+        (t.font_strong, t.font_mono) = crate::font::ui_fonts();
         t
     }
 }

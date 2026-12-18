@@ -4643,6 +4643,13 @@ impl NodeName for EditorApp {
 impl Node for EditorApp {
     fn ready(&mut self, ctx: &mut NodeContext) {
         crate::font::install_default_font(ctx.render());
+        // SemiBold and Mono for the panels' font roles (D7.6).
+        crate::font::install_ui_fonts(ctx.render());
+        if let Some(p) = self.panels
+            && let Some(root) = node_mut::<UiRoot>(ctx.tree(), p.ui_root)
+        {
+            root.set_theme(style::theme());
+        }
         // The monospace font: the shell's, and the gizmo's readout values.
         self.shell_font = crate::font::create_mono_font(ctx.render());
         self.install_icons(ctx);
