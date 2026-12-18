@@ -253,7 +253,11 @@ fn draw_placeholders(ctx: &mut DrawContext, doc: &Document) {
     let tree = doc.tree();
     for row in doc.outline() {
         if let Some(o) = tree.get_as::<Occluder2D>(row.id) {
-            let colour = if o.visible { OCCLUDER } else { OCCLUDER_HIDDEN };
+            let colour = if o.visible {
+                occluder()
+            } else {
+                occluder_hidden()
+            };
             let points = &o.points;
             let to_scene = tree.global_transform(row.id);
             let r = ctx.render();
@@ -276,9 +280,9 @@ fn draw_placeholders(ctx: &mut DrawContext, doc: &Document) {
             PLACEHOLDER
         } else if let Some(shape) = tree.get_as::<CollisionShape2D>(row.id) {
             if shape.disabled {
-                COLLISION_DISABLED
+                collision_disabled()
             } else {
-                COLLISION
+                collision()
             }
         } else {
             continue;
@@ -305,12 +309,25 @@ fn draw_placeholders(ctx: &mut DrawContext, doc: &Document) {
 
 /// The frame of an empty `Sprite` in the edit view.
 pub const PLACEHOLDER: Color = Color::new(1.0, 1.0, 1.0, 0.35);
-/// A `CollisionShape2D` in the edit view, and a disabled one.
-pub const COLLISION: Color = Color::new(0.3, 0.75, 1.0, 0.8);
-pub const COLLISION_DISABLED: Color = Color::new(0.5, 0.5, 0.5, 0.5);
-/// An `Occluder2D`'s polygon in the edit view, and a hidden one.
-pub const OCCLUDER: Color = Color::new(0.85, 0.7, 1.0, 0.55);
-pub const OCCLUDER_HIDDEN: Color = Color::new(0.5, 0.5, 0.5, 0.35);
+/// A `CollisionShape2D` in the edit view: the theme's `collision`.
+pub fn collision() -> Color {
+    super::style::palette().collision
+}
+
+/// A disabled `CollisionShape2D`: the plain-node grey, faint.
+pub fn collision_disabled() -> Color {
+    super::style::palette().kind_base.with_alpha(0.45)
+}
+
+/// An `Occluder2D`'s polygon in the edit view: the theme's `occluder`.
+pub fn occluder() -> Color {
+    super::style::palette().occluder
+}
+
+/// A hidden `Occluder2D`: the plain-node grey, fainter.
+pub fn occluder_hidden() -> Color {
+    super::style::palette().kind_base.with_alpha(0.35)
+}
 
 /// Draw the running Play (ADR-056) in the preview: the play tree through
 /// the same camera, clipped to the game's viewport when it has one, and
