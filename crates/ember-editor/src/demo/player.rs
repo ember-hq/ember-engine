@@ -977,6 +977,11 @@ impl Player {
                 if self.reading_left() > 0.0 {
                     return Done::Again;
                 }
+                // A new caption comes up on the side the pointer leaves
+                // free at once, rather than showing and then moving.
+                if text.is_some() {
+                    self.caption_top = self.want_top;
+                }
                 self.caption = text.clone().map(|t| (t, *tone));
                 self.caption_since = self.clock;
                 self.caption_read = text.as_deref().map_or(0.0, reading_time);
@@ -1122,9 +1127,12 @@ impl Player {
                 self.caption_top = self.want_top;
             }
         } else if self.caption_alpha < target {
-            self.caption_alpha = (self.caption_alpha + rate).min(1.0);
-        } else {
-            self.caption_alpha = (self.caption_alpha - rate).max(0.0);
+            self.caption_alpha = (self.caption_alpha + rate).min(target);
+        } else if self.caption_alpha > target {
+            // Only when above: a caption fully shown stays as it is
+            // (fading it a step each time it was at 1 made it flicker
+            // every other frame).
+            self.caption_alpha = (self.caption_alpha - rate).max(target);
         }
         if self.opts.fast {
             self.caption_alpha = target;

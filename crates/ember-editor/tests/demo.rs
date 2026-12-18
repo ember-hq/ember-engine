@@ -392,3 +392,51 @@ fn a_caption_stays_until_it_is_read_while_the_next_steps_play() {
     let (two, _) = paced("demo.say(\"Hi.\")\ndemo.say(\"Two\")\n", "Two", 1.0);
     assert!((at(two) - 2.5).abs() < 0.1, "{}", at(two));
 }
+
+#[test]
+fn a_caption_fades_in_once_and_then_holds_steady() {
+    use ember_core::MainLoop;
+    use ember_input::InputSink;
+    let opened = ember_editor::project::open_project_on(
+        &game(),
+        None,
+        std::sync::Arc::new(ember_scene::builtin_classes()),
+    )
+    .unwrap();
+    let source = "demo.say(\"Hello there.\")\ndemo.wait(1)\ndemo.say(\"And again.\")\n";
+    let opts = Options {
+        fast: false,
+        shell: ShellPolicy::Skip,
+        echo: false,
+        ..Options::default()
+    };
+    let script = DemoScript::new("t.luau", source).unwrap();
+    let mut d = demo::headless(
+        build_app_tree(opened.app),
+        Player::new(script, "t.luau", opts),
+    );
+    assert!(d.init());
+    let mut seen: Vec<(String, f32)> = Vec::new();
+    for _ in 0..600 {
+        d.set_input(ember_input::Input::default());
+        d.process(1.0 / 60.0);
+        d.draw();
+        d.inner.rendering_mut().inner.clear_calls();
+        if d.player.status().over() {
+            break;
+        }
+        if let Some(c) = d.player.overlay().caption {
+            seen.push((c.text, c.alpha));
+        }
+    }
+    // It never dims again once shown (it used to drop a step every other
+    // frame: a flicker), and the next caption takes its place with no
+    // blank frame between.
+    for pair in seen.windows(2) {
+        let ((a, x), (b, y)) = (&pair[0], &pair[1]);
+        assert!(a != b || y >= x, "{a}: {x} then {y}");
+    }
+    let swap = seen.iter().position(|(t, _)| t == "And again.").unwrap();
+    assert_eq!(seen[swap - 1], ("Hello there.".to_string(), 1.0));
+    assert_eq!(seen[swap].1, 1.0);
+}
