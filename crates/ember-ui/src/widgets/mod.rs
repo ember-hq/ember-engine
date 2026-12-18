@@ -1,6 +1,7 @@
 //! Built-in widgets. `UiRoot::new` registers all of them.
 
 mod button;
+mod icon;
 mod image;
 mod label;
 mod panel;
@@ -9,7 +10,10 @@ mod scroll;
 mod text_edit;
 mod text_input;
 
-pub use button::{BUTTON_PADDING_H, BUTTON_PADDING_V, Button, ButtonState, ButtonStyle, HINT_GAP};
+pub use button::{
+    BUTTON_PADDING_H, BUTTON_PADDING_V, Button, ButtonIcon, ButtonState, ButtonStyle, HINT_GAP,
+};
+pub use icon::{ICON_GAP, ICON_SIZE, Icon, IconImage};
 pub use image::{Image, ImageMode};
 pub use label::{Alignment, Label};
 pub use panel::Panel;
