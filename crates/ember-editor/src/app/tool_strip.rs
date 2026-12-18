@@ -15,7 +15,7 @@
 //! sheet the buttons show letters.
 
 use super::gizmo::Mode;
-use super::style;
+use super::style::{self, CONTROL_H, space};
 use super::{CommandRequested, EditorCommand, add, is_shown, node_mut, place, set_visible};
 use crate::icons::{Icon, IconSheet};
 use ember_core::math::Rect;
@@ -26,10 +26,10 @@ use glam::Vec2;
 
 /// A button's side, the strip's padding, and its distance from the
 /// view's edges.
-const BUTTON: f32 = 28.0;
-const PAD: f32 = 4.0;
-const GAP: f32 = 2.0;
-const INSET: f32 = 10.0;
+const BUTTON: f32 = CONTROL_H;
+const PAD: f32 = space::XS;
+const GAP: f32 = space::XXS;
+const INSET: f32 = space::PANEL_PAD;
 
 const MODES: [(Mode, Icon, &str); 3] = [
     (Mode::Move, Icon::Move, "W"),
@@ -80,7 +80,7 @@ impl ToolStrip {
                     Button::new(key)
                         .flat()
                         .with_align(Alignment::Center)
-                        .with_padding(Vec2::new(2.0, 2.0))
+                        .with_padding(Vec2::splat(space::XXS))
                         .with_min_size(Vec2::splat(BUTTON))
                         .with_tooltip(mode.label().to_string()),
                 );
@@ -175,7 +175,7 @@ mod tests {
     #[test]
     fn the_strip_sits_in_the_view_corner() {
         let r = ToolStrip::rect_in(Rect::new(250.0, 90.0, 600.0, 400.0));
-        assert_eq!((r.x, r.y), (260.0, 100.0));
+        assert_eq!((r.x, r.y), (262.0, 102.0));
         assert_eq!(r.w, BUTTON + 2.0 * PAD);
     }
 }

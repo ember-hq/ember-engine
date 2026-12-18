@@ -16,7 +16,7 @@ mod text_input;
 
 pub use button::{
     BADGE_PAD, BUTTON_PADDING_H, BUTTON_PADDING_V, Button, ButtonIcon, ButtonState, ButtonStyle,
-    HINT_GAP,
+    CHECK_INDENT, CHEVRON_W, HINT_GAP, Joined, MARK_SIZE,
 };
 pub use icon::{ICON_GAP, ICON_SIZE, Icon, IconImage};
 pub use image::{Image, ImageMode};
@@ -31,7 +31,9 @@ pub use splitter::{
 };
 pub use switch::{SWITCH_SIZE, Switch, Toggled};
 pub use text_edit::{INDENT, TEXT_EDIT_PADDING, TextEdit, Token, next_indent, tokens};
-pub use text_input::{TEXT_INPUT_PADDING, TEXT_INPUT_WIDTH, TextInput};
+pub use text_input::{
+    PREFIX_W, TEXT_INPUT_PADDING, TEXT_INPUT_PADDING_H, TEXT_INPUT_WIDTH, TextInput,
+};
 
 /// `Object` + `NodeName` for a built-in control with `name: String`
 /// and `base: ControlBase` fields. `ember-ui` cannot use

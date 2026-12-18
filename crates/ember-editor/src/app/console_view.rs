@@ -25,7 +25,7 @@
 
 use super::atlas::editor_control;
 use super::shell_view::{StripTabs, bottom_rect, dock_frame, head_button, head_icons};
-use super::style::{self, ROW_H};
+use super::style::{self, ROW_H, space};
 use super::{
     BottomTab, CommandRequested, EditorCommand, EditorLayout, add, pin_panel, set_label,
     set_visible,
@@ -43,7 +43,7 @@ use glam::Vec2;
 /// (its padding taken off), erring short.
 pub fn columns(layout: &EditorLayout) -> usize {
     let char_w = (style::theme().font_size_small + 1.0) * 0.55;
-    ((console_rect(layout).w - 24.0) / char_w).max(20.0) as usize
+    ((console_rect(layout).w - 2.0 * space::PANEL_PAD) / char_w).max(20.0) as usize
 }
 
 /// `text` cut into rows of at most `cols` characters, at spaces where it
@@ -131,21 +131,11 @@ pub struct ConsolePanel {
 
 impl ConsolePanel {
     pub fn build(tree: &mut NodeTree, ui_root: NodeId, layout: &EditorLayout) -> Self {
-        let theme = style::theme();
         let frame = dock_frame(tree, ui_root, BottomTab::Console);
-        let (panel, head, column) = (frame.panel, frame.head, frame.column);
-        let mode = add(
-            tree,
-            head,
-            Label::new("")
-                .with_size(theme.font_size_small + 1.0)
-                .with_color(theme.text_dim)
-                .with_ellipsis()
-                .with_min_size(Vec2::new(0.0, ROW_H))
-                .expanding(),
-        );
-        let clear = head_button(tree, head, "Clear", "Clear the console");
-        let hide = head_button(tree, head, "×", "Hide the bottom dock (Cmd+J)");
+        let (panel, column) = (frame.panel, frame.column);
+        let mode = frame.note;
+        let clear = head_button(tree, frame.actions, "Clear", "Clear the console");
+        let hide = frame.hide;
         let scroll = add(
             tree,
             column,
@@ -155,13 +145,13 @@ impl ConsolePanel {
         );
         let list = add(tree, scroll, VBox::new().with_spacing(0.0));
         let pending_list = add(tree, column, VBox::new().with_spacing(0.0));
-        let row = add(tree, column, HBox::new().with_spacing(4.0));
+        let row = add(tree, column, HBox::new().with_spacing(space::INLINE_GAP));
         let prompt = add(
             tree,
             row,
             Label::new("›")
                 .with_color(style::palette().accent_fg)
-                .with_min_size(Vec2::new(12.0, ROW_H)),
+                .with_min_size(Vec2::new(space::MD, ROW_H)),
         );
         let input = add(
             tree,

@@ -2,7 +2,21 @@
 //! what the game printed, its script errors (red), warnings (amber),
 //! and what the editor did (dim: Play, Stop, a pick, a save, a hot
 //! reload, U2, D7.3), each line stamped with the time it came
-//! (`12:44:02`). Cleared on each Play.
+//! (`12:44:02`).
+//!
+//! ```text
+//!  [Output] [Console] [Shell] [Profiler]   12 lines  Clear on play (o) 🗑 │ ×
+//!  ── ▶ Playing main.escene · 14:39 ─────────────────────────────
+//!  14:39:48  coin ready
+//!  14:41:50  Stopped
+//!  ── ▶ Playing main.escene · 14:42 ─────────────────────────────
+//! ```
+//!
+//! The lines stay from one Play to the next: each Play starts with a
+//! muted rule naming it ([`OutputLine::Divider`]). **Clear on play**
+//! (`general.clear_output_on_play`, off unless turned on) wipes them
+//! instead; the trash button clears them now. Long lines scroll
+//! sideways.
 //!
 //! An error that names a script's line (`scripts/x.luau:12: …`) has an
 //! Open button that shows that line in the script view (U2). Errors do
@@ -10,7 +24,7 @@
 //! (D7.3, a quieter Play). Run > Output shows or hides it.
 
 use super::shell_view::{StripTabs, bottom_rect, dock_frame, head_button, head_icons};
-use super::style::{self, ROW_H};
+use super::style::{self, ROW_H, space};
 use super::{
     BottomTab, CommandRequested, EditorCommand, EditorLayout, is_shown, pin_panel, set_label,
     set_visible,
@@ -41,10 +55,16 @@ pub struct OutputPanel {
     /// The dock's chips.
     pub tabs: StripTabs,
     pub count: NodeId,
+    /// Clear on play: the switch, and its name (a click on it flips it).
+    pub clear_on_play: NodeId,
+    pub clear_on_play_label: NodeId,
     pub clear: NodeId,
     pub hide: NodeId,
     pub scroll: NodeId,
     pub list: NodeId,
+    /// While there are no lines: a quiet page, and its icon.
+    pub empty: NodeId,
+    pub empty_icon: NodeId,
     /// One row per line shown.
     pub labels: Vec<NodeId>,
     /// Each error's Open button and the script line it opens.
@@ -56,47 +76,101 @@ pub struct OutputPanel {
     /// Frames left to keep the last line in view (new lines are laid
     /// out a frame after they come).
     pub follow: u8,
+    /// Clear on play, as last shown.
+    pub clearing: bool,
 }
 
 impl OutputPanel {
     pub fn build(tree: &mut NodeTree, ui_root: NodeId, layout: &EditorLayout) -> Self {
-        let theme = style::theme();
         let frame = dock_frame(tree, ui_root, BottomTab::Output);
-        let head = frame.head;
-        let count = super::add(
+        let actions = frame.actions;
+        let count = frame.note;
+        let tip = "Clear the output each time Play starts (otherwise each Play adds a divider)";
+        let clear_on_play_label = super::add(
             tree,
-            head,
-            Label::new("")
-                .with_size(theme.font_size_small + 1.0)
-                .with_color(theme.text_dim)
-                .with_ellipsis()
-                .with_min_size(Vec2::new(0.0, ROW_H))
-                .expanding(),
+            actions,
+            Button::new("Clear on play")
+                .flat()
+                .with_size(style::theme().font_size_small + 1.0)
+                .with_text_color(style::palette().text_secondary)
+                .with_padding(Vec2::new(space::XS, 0.0))
+                .with_tooltip(tip),
         );
-        let clear = head_button(tree, head, "Clear", "Clear the output");
-        let hide = head_button(tree, head, "×", "Hide the bottom dock (Cmd+J)");
+        let clear_on_play = super::add(
+            tree,
+            actions,
+            Switch::new(false)
+                .with_min_size(Vec2::new(
+                    ember_ui::widgets::SWITCH_SIZE.x + space::XXS,
+                    0.0,
+                ))
+                .with_tooltip(tip),
+        );
+        style::separator(tree, actions, true);
+        let clear = head_button(tree, actions, "Clear", "Clear the output");
+        let hide = frame.hide;
+        // The lines, or a quiet line while there are none.
+        let room = super::add(tree, frame.column, Panel::transparent().expanding());
+        let empty = super::add(
+            tree,
+            room,
+            VBox::new()
+                .with_spacing(space::STACK_GAP)
+                .with_anchors(Anchors::FULL_RECT),
+        );
+        style::spacer(tree, empty);
+        let empty_icon = super::add(
+            tree,
+            empty,
+            ember_ui::Icon::default()
+                .with_size(28.0)
+                .with_tint(style::palette().text_disabled)
+                .with_min_size(Vec2::new(0.0, 36.0)),
+        );
+        super::add(
+            tree,
+            empty,
+            Label::new("Nothing printed yet")
+                .with_align(Alignment::Center)
+                .with_color(style::palette().text_secondary),
+        );
+        super::add(
+            tree,
+            empty,
+            Label::new("What the game prints, its warnings and its errors come here")
+                .with_align(Alignment::Center)
+                .with_size(style::theme().font_size_small + 1.0)
+                .with_color(style::palette().text_muted),
+        );
+        style::spacer(tree, empty);
         let scroll = super::add(
             tree,
-            frame.column,
+            room,
             ScrollContainer::new()
-                .with_min_size(Vec2::new(0.0, 40.0))
-                .expanding(),
+                .horizontal()
+                .with_anchors(Anchors::FULL_RECT),
         );
+        set_visible(tree, scroll, false);
         let list = super::add(tree, scroll, VBox::new().with_spacing(0.0));
         let out = Self {
             name: "Output".into(),
             panel: frame.panel,
             tabs: frame.tabs,
             count,
+            clear_on_play,
+            clear_on_play_label,
             clear,
             hide,
             scroll,
             list,
+            empty,
+            empty_icon,
             labels: Vec::new(),
             links: Vec::new(),
             shown: Vec::new(),
             stamps: Vec::new(),
             follow: 0,
+            clearing: false,
         };
         out.place(tree, layout);
         out
@@ -109,6 +183,9 @@ impl OutputPanel {
             sheet,
             &[(self.clear, Icon::Delete), (self.hide, Icon::Close)],
         );
+        if let Some(i) = super::node_mut::<ember_ui::Icon>(tree, self.empty_icon) {
+            i.image = sheet.image(Icon::Output);
+        }
     }
 
     pub fn place(&self, tree: &mut NodeTree, layout: &EditorLayout) {
@@ -120,9 +197,22 @@ impl OutputPanel {
     }
 
     /// Show `lines` (new ones appended and stamped now; all again after
-    /// a clear), kept scrolled to the last.
-    pub fn sync(&mut self, ctx: &mut NodeContext, open: bool, lines: &[OutputLine]) {
+    /// a clear), kept scrolled to the last; `clearing`: Clear on play is
+    /// on.
+    pub fn sync(
+        &mut self,
+        ctx: &mut NodeContext,
+        open: bool,
+        lines: &[OutputLine],
+        clearing: bool,
+    ) {
         set_visible(ctx.tree(), self.panel, open);
+        if clearing != self.clearing {
+            self.clearing = clearing;
+            if let Some(s) = ctx.tree().get_as_mut::<Switch>(self.clear_on_play) {
+                s.set_on(clearing);
+            }
+        }
         if self.follow > 0 {
             self.follow -= 1;
             if let Some(s) = ctx.tree().get_as_mut::<ScrollContainer>(self.scroll) {
@@ -132,6 +222,8 @@ impl OutputPanel {
         if lines == self.shown.as_slice() {
             return;
         }
+        set_visible(ctx.tree(), self.empty, lines.is_empty());
+        set_visible(ctx.tree(), self.scroll, !lines.is_empty());
         self.follow = 3;
         let appended = lines.len() >= self.shown.len() && lines.starts_with(&self.shown);
         if !appended {
@@ -153,16 +245,20 @@ impl OutputPanel {
         let theme = style::theme();
         let small = theme.font_size_small + 1.0;
         for (i, line) in lines.iter().enumerate().skip(self.shown.len()) {
-            let (prefix, color) = match line {
-                OutputLine::Print(_) => ("", theme.text),
-                OutputLine::Error(_) => ("× ", style::palette().error),
-                OutputLine::Warning(_) => ("△ ", style::palette().warning),
-                OutputLine::Info(_) => ("", style::palette().text_secondary),
-            };
             if self.stamps.len() <= i {
                 self.stamps.push(now.clone());
             }
-            let row = ctx.spawn_child(self.list, HBox::new().with_spacing(6.0));
+            if let OutputLine::Divider(text) = line {
+                self.labels.push(divider(ctx, self.list, text));
+                continue;
+            }
+            let (prefix, color) = match line {
+                OutputLine::Error(_) => ("× ", style::palette().error),
+                OutputLine::Warning(_) => ("△ ", style::palette().warning),
+                OutputLine::Info(_) => ("", style::palette().text_secondary),
+                OutputLine::Print(_) | OutputLine::Divider(_) => ("", theme.text),
+            };
+            let row = ctx.spawn_child(self.list, HBox::new().with_spacing(space::SM));
             ctx.spawn_child(
                 row,
                 Label::new(self.stamps[i].clone())
@@ -202,7 +298,11 @@ impl OutputPanel {
             .iter()
             .filter(|l| matches!(l, OutputLine::Error(_)))
             .count();
-        let text = match (lines.len(), errors) {
+        let said = lines
+            .iter()
+            .filter(|l| !matches!(l, OutputLine::Divider(_)))
+            .count();
+        let text = match (said, errors) {
             (0, _) => String::new(),
             (n, 0) => format!("{n} line{}", if n == 1 { "" } else { "s" }),
             (n, e) => format!(
@@ -215,7 +315,9 @@ impl OutputPanel {
     }
 
     pub fn on_click(&self, button: NodeId) -> Option<EditorCommand> {
-        if button == self.clear {
+        if button == self.clear_on_play_label {
+            Some(EditorCommand::ClearOutputOnPlay(!self.clearing))
+        } else if button == self.clear {
             Some(EditorCommand::ClearOutput)
         } else if button == self.hide {
             Some(EditorCommand::ToggleDock(super::DockSide::Bottom))
@@ -228,6 +330,47 @@ impl OutputPanel {
                 .map(|(_, path, line)| EditorCommand::OpenScriptAt(path.clone(), *line))
         }
     }
+}
+
+/// The rule a Play starts with, under `list`: a short line, `▶` and
+/// `text` in the muted colour, then a line to the end.
+///
+/// ```text
+///  ── ▶ Playing main.escene · 14:39 ─────────────────────────────
+/// ```
+fn divider(ctx: &mut NodeContext, list: NodeId, text: &str) -> NodeId {
+    let p = style::palette();
+    let theme = style::theme();
+    let row = ctx.spawn_child(
+        list,
+        HBox::new()
+            .with_spacing(space::SM)
+            .with_min_size(Vec2::new(0.0, ROW_H)),
+    );
+    let rule = |ctx: &mut NodeContext, w: f32, expand: bool| {
+        let mut slot = Panel::transparent().with_min_size(Vec2::new(w, 0.0));
+        if expand {
+            slot = slot.expanding();
+        }
+        let slot = ctx.spawn_child(row, slot);
+        ctx.spawn_child(
+            slot,
+            Panel::new()
+                .with_background(p.line)
+                .with_border(0.0, None)
+                .with_anchors(Anchors::new(0.0, 0.5, 1.0, 0.5))
+                .with_min_size(Vec2::new(0.0, 1.0)),
+        );
+    };
+    rule(ctx, space::LG, false);
+    ctx.spawn_child(
+        row,
+        Label::new(format!("▶  {text}"))
+            .with_size(theme.font_size_small)
+            .with_color(p.text_muted),
+    );
+    rule(ctx, space::XL, true);
+    row
 }
 
 /// The script and line an error names: `scripts/x.luau:12: …` →
@@ -259,6 +402,19 @@ impl ember_scene::Node for OutputPanel {
                 ctx.emit(CommandRequested {
                     sender: me,
                     command,
+                });
+            }
+        });
+        ctx.connect::<Toggled>(me, |ctx, ev| {
+            let me = ctx.current_id();
+            let ours = ctx
+                .tree()
+                .get_as::<OutputPanel>(me)
+                .is_some_and(|o| o.clear_on_play == ev.switch);
+            if ours {
+                ctx.emit(CommandRequested {
+                    sender: me,
+                    command: EditorCommand::ClearOutputOnPlay(ev.on),
                 });
             }
         });

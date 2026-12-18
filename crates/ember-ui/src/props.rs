@@ -62,6 +62,9 @@ pub fn property_doc(class: &str, key: &str) -> &'static str {
         ("Panel", "border_width") => "The border's width in pixels. 0: no border.",
         ("Panel", "border_color") => "The border's colour. Empty: the theme's.",
         ("Panel", "transparent") => "On: it draws nothing, only holds and places its children.",
+        ("Panel", "clip") => {
+            "On: its own size only, and its children are cut at its edges (a row that slides open)."
+        }
         (_, "padding") => {
             "Room kept inside its edges: one number for all sides, or left, top, right, bottom."
         }

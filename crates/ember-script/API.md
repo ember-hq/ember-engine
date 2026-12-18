@@ -202,7 +202,8 @@ node. The engine warns about it once; rename the export (`deck_width`).
 | `h:connect(source, signal, method)` | Calls `h`'s function `method` when `source` (a node or a path from `h`) emits `signal`. |
 | `h:free()` | Removes the node and its children at the end of the pass. |
 | `h:is_valid() → bool` | Whether the node is still in the tree. |
-| `h:set_process_mode(mode)` | `"inherit"` (the default), `"pausable"` or `"always"`: whether the node runs while the tree is paused. Children inherit it. |
+| `h:set_process_mode(mode)` | `"inherit"` (the default), `"pausable"` or `"always"`: whether the node runs while the tree is paused. `"disabled"` stops it and everything under it, paused tree or not (the editor's pause toggle). Children inherit it. |
+| `h:process_mode() → string` | The node's own mode: `"inherit"`, `"pausable"`, `"always"` or `"disabled"`. Saved in the scene. |
 | `h:move_and_slide() → bool` | A `KinematicBody2D` moves by its `velocity` for this step, sliding along what it hits. Whether it hit anything. |
 | `h:is_on_floor() → bool` | A `KinematicBody2D` touched a floor in its last `move_and_slide`. |
 | `h:is_on_wall() → bool` | A `KinematicBody2D` touched a wall in its last `move_and_slide`. |
@@ -544,6 +545,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `border_color` | nil | `nil` | The border's colour. Empty: the theme's. |
 | `padding` | string | `"0"` | Room kept inside its edges: one number for all sides, or left, top, right, bottom. |
 | `transparent` | bool | `false` | On: it draws nothing, only holds and places its children. |
+| `clip` | bool | `false` | On: its own size only, and its children are cut at its edges (a row that slides open). |
 | `anchors` | string | `"top_left"` | Where it sits in its parent: a preset (top_left, center, full_rect…) or four fractions left, top, right, bottom. Ignored inside a box. |
 | `offset` | vector | `vec2(0, 0)` | Moves it from where its anchors put it, in pixels. |
 | `min_size` | vector | `vec2(0, 0)` | The smallest width and height it may take, in pixels. |

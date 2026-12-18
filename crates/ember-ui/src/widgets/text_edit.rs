@@ -153,6 +153,8 @@ pub struct TextEdit {
     caret: (usize, usize),
     /// The first line shown.
     pub scroll: usize,
+    /// Wheel points not yet a whole line.
+    wheel: f32,
     /// Lines with an error, and its message: underlined in red.
     pub errors: Vec<(usize, String)>,
     /// `None` = `Theme::font_size`.
@@ -175,6 +177,7 @@ impl TextEdit {
             lines: vec![String::new()],
             caret: (0, 0),
             scroll: 0,
+            wheel: 0.0,
             errors: Vec::new(),
             size: None,
             undo: Vec::new(),
@@ -559,13 +562,14 @@ impl Control for TextEdit {
         }
     }
 
+    /// Three lines a wheel notch; a trackpad's points add up to lines.
     fn on_mouse_wheel(&mut self, delta: f32) {
-        let steps = (delta.abs().ceil() as usize).max(1) * 3;
-        self.scroll = if delta > 0.0 {
-            self.scroll.saturating_sub(steps)
-        } else {
-            (self.scroll + steps).min(self.lines.len().saturating_sub(1))
-        };
+        self.wheel += delta / (ember_input::NOTCH_POINTS / 3.0);
+        let lines = self.wheel.trunc();
+        self.wheel -= lines;
+        let last = self.lines.len().saturating_sub(1);
+        let to = self.scroll as f32 - lines;
+        self.scroll = (to.max(0.0) as usize).min(last);
     }
 
     fn on_mouse_down(&mut self, button: MouseButton, pos: Vec2) {

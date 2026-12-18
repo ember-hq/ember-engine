@@ -27,6 +27,10 @@ pub struct Panel {
     /// (unless `corner_radius` says otherwise) and, when rounded, drawn
     /// over the theme's soft shadow.
     pub floating: bool,
+    /// Its own size only, whatever its children need, and they are
+    /// clipped to it: a row that slides open or shut as its minimum
+    /// height changes.
+    pub clip: bool,
 }
 
 impl Panel {
@@ -41,6 +45,7 @@ impl Panel {
             transparent: false,
             corner_radius: None,
             floating: false,
+            clip: false,
         }
     }
 
@@ -75,6 +80,13 @@ impl Panel {
     }
 
     /// A [floating](Self::floating) panel: a popup, a menu, a dialog.
+    /// Sized by its own minimum size, its children clipped to it
+    /// ([`clip`](Self::clip)).
+    pub fn clipping(mut self) -> Self {
+        self.clip = true;
+        self
+    }
+
     pub fn floating(mut self) -> Self {
         self.floating = true;
         self
@@ -118,7 +130,8 @@ crate::widgets::ui_object!(
         "border_width",
         "border_color",
         "padding",
-        "transparent"
+        "transparent",
+        "clip"
     ]
 );
 
@@ -132,6 +145,7 @@ impl Panel {
             "border_color" => opt_color(self.border_color),
             "padding" => margins_value(self.padding),
             "transparent" => Variant::Bool(self.transparent),
+            "clip" => Variant::Bool(self.clip),
             _ => return None,
         })
     }
@@ -143,6 +157,7 @@ impl Panel {
             "border_color" => put_opt_color(&mut self.border_color, v),
             "padding" => margins_from(v).map(|m| self.padding = m).is_some(),
             "transparent" => put_bool(&mut self.transparent, v),
+            "clip" => put_bool(&mut self.clip, v),
             _ => false,
         }
     }
@@ -164,8 +179,15 @@ impl Control for Panel {
     }
 
     fn measure_children(&self, own: Vec2, children: &[Vec2]) -> Vec2 {
+        if self.clip {
+            return own;
+        }
         let largest = children.iter().fold(Vec2::ZERO, |acc, size| acc.max(*size));
         own.max(self.padding.grow(largest))
+    }
+
+    fn clip_children(&self) -> Option<Rect> {
+        self.clip.then(|| self.rect())
     }
 
     fn draw_control(&self, ui: &mut UiDrawContext) {

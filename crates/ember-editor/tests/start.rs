@@ -742,3 +742,71 @@ fn removing_a_game_keeps_the_list_in_place_and_names_it() {
     }
     assert_eq!(s.status, "Removed Gone from the list");
 }
+
+#[test]
+fn the_popups_sit_in_the_middle_and_the_folder_list_grows_with_the_window() {
+    use ember_editor::app::start::browser_list_height;
+    assert_eq!(browser_list_height(700.0), 700.0 - 64.0 - 196.0);
+    assert_eq!(browser_list_height(300.0), 260.0, "never below its least");
+    assert_eq!(browser_list_height(2000.0), 520.0, "nor above its most");
+
+    let home = temp_dir("popups");
+    let store = Storage::in_dir("ember-editor", home.join("config"));
+    std::fs::create_dir_all(home.join("config")).unwrap();
+    let mut w = open_window(store);
+    let ui = screen(&w).unwrap().ui.clone().unwrap();
+    let rect = |w: &Window, id| w.tree.get_as::<Panel>(id).unwrap().rect();
+    let centred = |r: Rect| {
+        assert!((r.x - (1100.0 - r.x - r.w)).abs() <= 1.0, "{r:?}");
+        assert!((r.y - (700.0 - r.y - r.h)).abs() <= 1.0, "{r:?}");
+    };
+    click(&mut w, ui.new_game);
+    idle(&mut w);
+    centred(rect(&w, ui.card));
+    click(&mut w, ui.cancel);
+    click(&mut w, ui.open_game);
+    idle(&mut w);
+    centred(rect(&w, ui.browser_card));
+    let list = w
+        .tree
+        .get_as::<ScrollContainer>(ui.browser_scroll)
+        .unwrap()
+        .rect();
+    assert_eq!(list.h, browser_list_height(700.0));
+}
+
+#[test]
+fn the_new_game_form_and_the_folder_browser_close_with_their_cross() {
+    let home = temp_dir("cross");
+    let store = Storage::in_dir("ember-editor", &home);
+    RecentGames {
+        games: Vec::new(),
+        last_location: Some(home.join("games")),
+    }
+    .save(&store);
+    let mut w = open_window(store);
+    let ui = screen(&w).unwrap().ui.clone().unwrap();
+    click(&mut w, ui.new_game);
+    assert_eq!(button(&w, ui.close).base().tooltip, "Close (Esc)");
+    // At the card's top right, level with the title.
+    let card = w.tree.get_as::<Panel>(ui.card).unwrap().rect();
+    let cross = button(&w, ui.close).rect();
+    assert!(cross.x > card.x + card.w * 0.8, "{cross:?} in {card:?}");
+    assert!(cross.y < card.y + 40.0, "{cross:?} in {card:?}");
+    // The fields reach the card's right padding, as the cross's × does.
+    let name = w.tree.get_as::<TextInput>(ui.name_field).unwrap().rect();
+    assert!(
+        (card.x + card.w) - (name.x + name.w) <= 25.0,
+        "{name:?} in {card:?}"
+    );
+    click(&mut w, ui.close);
+    assert!(screen(&w).unwrap().form.is_none());
+    assert!(!home.join("games").exists(), "nothing written");
+
+    click(&mut w, ui.open_game);
+    assert!(screen(&w).unwrap().browse.is_some());
+    assert_eq!(button(&w, ui.browser_close).base().tooltip, "Close (Esc)");
+    click(&mut w, ui.browser_close);
+    assert!(screen(&w).unwrap().browse.is_none());
+    assert!(!screen(&w).unwrap().popup_open(&w.tree));
+}

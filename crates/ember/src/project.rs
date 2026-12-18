@@ -518,6 +518,7 @@ impl ProjectRun {
             Origin::Embedded(_) => "built into the game".to_string(),
             Origin::Fetched => return self.run_fetched(),
         };
+        let dev = self.dev;
         let (loaded, assets) = match self.load() {
             Ok(ok) => ok,
             Err(e) => {
@@ -531,6 +532,13 @@ impl ProjectRun {
             ember_audio_macroquad::MacroquadAudio::new(),
             assets,
         );
+        // Played from the editor in a window: its Profiler tab follows.
+        #[cfg(not(target_arch = "wasm32"))]
+        if dev && std::env::var_os(crate::profile_pipe::PROFILE_PIPE_ENV).is_some() {
+            let game = crate::profile_pipe::ProfilePipe::over_stdio(game);
+            return ember_render_macroquad::run_window_with(config, game);
+        }
+        let _ = dev;
         ember_render_macroquad::run_window_with(config, game);
     }
 }

@@ -29,6 +29,35 @@
 //! 3.9:1 on a hovered row), `error` `#F86256` (was `#F05A4E`, 4.2:1 in a
 //! dialog), Stop's label is white (`accent_text_alt`), and text that says
 //! "it worked" is `success`, not Play's green.
+//!
+//! ## Spacing
+//!
+//! Every gap, padding and margin comes from [`space`]: one scale on a
+//! 4 px grid (2 for hairline nudges), and names that say what a gap is
+//! for. Panels pick the name, not the number, so the same kind of gap
+//! is the same size everywhere and a later tweak happens in one place.
+//!
+//! ```text
+//!  scale    XXS 2 · XS 4 · SM 8 · MD 12 · LG 16 · XL 24 · XXL 32
+//!
+//!  ┌ PANEL_PAD ─────────────────────────────┐
+//!  │ ▾ SECTION                               │  section header, ROW_H
+//!  │ Label ··LABEL_GAP·· [ field ]·[ field ] │  rows CONTROL_H high,
+//!  │                     ROW_GAP             │  ROW_GAP apart; INLINE_GAP
+//!  │ Label               [ field           ] │  between controls in a row
+//!  │          SECTION_GAP                    │
+//!  │ ▾ NEXT SECTION                          │
+//!  └─────────────────────────────────────────┘
+//! ```
+//!
+//! To adopt it in a panel: pad its content with [`space::panel`] (or
+//! `Margins::all(space::PANEL_PAD)`), set a list's spacing to
+//! [`space::ROW_GAP`], a row's to [`space::INLINE_GAP`], a form's label
+//! column gap to [`space::LABEL_GAP`], put [`space::SECTION_GAP`]
+//! between groups and [`space::DIALOG_PAD`] inside a dialog; size
+//! fields and buttons [`CONTROL_H`] high and list rows [`ROW_H`]. A
+//! gap the names do not cover takes a scale step (`space::SM`), never
+//! a bare number. The inspector is the reference (v0.4 D7.8).
 
 use super::add;
 use ember_core::Color;
@@ -36,6 +65,7 @@ use ember_scene::{NodeId, NodeTree};
 use ember_ui::prelude::*;
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color {
@@ -53,6 +83,63 @@ const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color {
 
 /// Row height of lists, menus and toolbar buttons (layout, not theme).
 pub const ROW_H: f32 = 28.0;
+/// Height of a field, a button or a dropdown in a row.
+pub const CONTROL_H: f32 = 28.0;
+
+/// The editor's spacing (v0.4 D7.8): a scale on a 4 px grid and the
+/// names panels use. See the [module docs](self#spacing).
+pub mod space {
+    use ember_ui::prelude::Margins;
+
+    /// Hairline nudges: an icon against its text, a chip's border.
+    pub const XXS: f32 = 2.0;
+    pub const XS: f32 = 4.0;
+    pub const SM: f32 = 8.0;
+    pub const MD: f32 = 12.0;
+    pub const LG: f32 = 16.0;
+    pub const XL: f32 = 24.0;
+    pub const XXL: f32 = 32.0;
+
+    /// The scale, smallest first.
+    pub const SCALE: [f32; 7] = [XXS, XS, SM, MD, LG, XL, XXL];
+
+    /// Inside a dock or panel, between its edge and its content.
+    pub const PANEL_PAD: f32 = MD;
+    /// Between two sections or groups of rows.
+    pub const SECTION_GAP: f32 = SM;
+    /// Between two rows of a list or a form.
+    pub const ROW_GAP: f32 = XS;
+    /// Between a form's label column and its fields.
+    pub const LABEL_GAP: f32 = SM;
+    /// Between controls side by side in one row (two fields, icon
+    /// buttons).
+    pub const INLINE_GAP: f32 = XS;
+    /// Between a title and the line under it (a name and its class).
+    pub const STACK_GAP: f32 = XS;
+    /// Inside a dialog, between its edge and its content.
+    pub const DIALOG_PAD: f32 = XL;
+    /// A small icon in a row or a header.
+    pub const ICON: f32 = LG;
+    /// Between a tab strip's ends and its first and last chip: the
+    /// docks' tabs, the scene view's and the bottom dock's head share
+    /// it, so their chips line up.
+    pub const STRIP_PAD: f32 = XS;
+
+    /// [`PANEL_PAD`] on every side.
+    pub fn panel() -> Margins {
+        Margins::all(PANEL_PAD)
+    }
+
+    /// [`DIALOG_PAD`] on every side.
+    pub fn dialog() -> Margins {
+        Margins::all(DIALOG_PAD)
+    }
+
+    /// `x` left and right, `y` above and below.
+    pub fn xy(x: f32, y: f32) -> Margins {
+        Margins::new(x, y, x, y)
+    }
+}
 
 /// The accents Editor Settings offers (`appearance.accent`): ember
 /// first, the presets' own.
@@ -174,7 +261,9 @@ pub struct EditorTheme {
     pub picked: Color,
 
     // --- States ---
-    /// The Play button.
+    /// The Play button's green until v0.4; Play now takes the accent
+    /// (one main action, in the colour the user picked). Kept for theme
+    /// files that set it.
     #[serde(with = "hex")]
     pub play: Color,
     /// The Stop button.
@@ -370,7 +459,7 @@ impl EditorTheme {
             button_pressed: rgb(0x23, 0x24, 0x28),
             scrollbar: rgb(0x4A, 0x4D, 0x55),
             overlay: rgba(0x06, 0x07, 0x09, 0x9E),
-            shadow: rgba(0x00, 0x00, 0x00, 0x73),
+            shadow: rgba(0x00, 0x00, 0x00, 0x66),
 
             // Text
             text_strong: rgb(0xF1, 0xF2, 0xF4),
@@ -490,7 +579,7 @@ impl EditorTheme {
             button_pressed: rgb(0xD6, 0xD1, 0xCA),
             scrollbar: rgb(0xB5, 0xAF, 0xA6),
             overlay: rgba(0x1A, 0x1B, 0x1F, 0x66),
-            shadow: rgba(0x00, 0x00, 0x00, 0x33),
+            shadow: rgba(0x00, 0x00, 0x00, 0x1F),
 
             text_strong: rgb(0x17, 0x18, 0x1B),
             text: rgb(0x2A, 0x2C, 0x31),
@@ -804,8 +893,14 @@ impl EditorTheme {
     }
 
     /// The ember-ui theme for these colours: `Theme::dark` made compact,
-    /// neutral and rounded.
+    /// neutral and rounded, keeping still when the editor asks for less
+    /// motion ([`set_reduce_motion`]).
     pub fn ui_theme(&self) -> Theme {
+        self.ui_theme_with(reduce_motion())
+    }
+
+    /// [`ui_theme`](Self::ui_theme) with `reduce_motion` given.
+    pub fn ui_theme_with(&self, reduce_motion: bool) -> Theme {
         let mut t = Theme::dark();
         t.font_size = 13.0;
         t.font_size_large = 15.0;
@@ -844,6 +939,20 @@ impl EditorTheme {
         t.switch_off = self.switch_off;
         t.keycap_bg = self.keycap;
         t.keycap_border = self.keycap_border;
+        // Controls (v0.4 controls round): a soft accent ring outside a
+        // focused control, a border that lightens under the pointer, a
+        // placeholder in the caption grey, an accent caret over an
+        // accent-tinted selection.
+        t.focus_ring = Color::new(self.focus.r, self.focus.g, self.focus.b, 0.5);
+        t.field_border_hover = mix(self.field_border, self.text_muted, 0.4);
+        t.text_placeholder = self.text_muted;
+        t.text_selection = Color::new(self.accent.r, self.accent.g, self.accent.b, 0.32);
+        t.caret = self.accent_fg;
+        t.accent_fg = self.accent_fg;
+        // The type scale's colours (`TextRole`).
+        t.text_strong = self.text_strong;
+        t.text_secondary = self.text_secondary;
+        t.reduce_motion = reduce_motion;
         t
     }
 }
@@ -942,6 +1051,21 @@ pub fn palette() -> Arc<EditorTheme> {
 /// they were given until they are built again.
 pub fn set_palette(theme: EditorTheme) {
     *PALETTE.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(theme));
+}
+
+/// `appearance.reduce_motion`, as the controls see it.
+static REDUCE_MOTION: AtomicBool = AtomicBool::new(false);
+
+/// Whether the controls keep still ([`set_reduce_motion`]).
+pub fn reduce_motion() -> bool {
+    REDUCE_MOTION.load(Ordering::Relaxed)
+}
+
+/// Fewer moving things from now on (Editor Settings › Reduce motion):
+/// every ember-ui theme made after this has `reduce_motion` set, so a
+/// switch's knob and a caret keep still.
+pub fn set_reduce_motion(on: bool) {
+    REDUCE_MOTION.store(on, Ordering::Relaxed);
 }
 
 /// The editor's ember-ui theme, from the current palette.
@@ -1049,6 +1173,28 @@ pub fn alt_command_key(key: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_spacing_scale_grows_on_a_four_pixel_grid() {
+        let scale = space::SCALE;
+        assert!(scale.windows(2).all(|w| w[0] < w[1]), "{scale:?}");
+        assert!(scale[1..].iter().all(|v| v % 4.0 == 0.0), "{scale:?}");
+        for named in [
+            space::PANEL_PAD,
+            space::SECTION_GAP,
+            space::ROW_GAP,
+            space::LABEL_GAP,
+            space::INLINE_GAP,
+            space::STACK_GAP,
+            space::DIALOG_PAD,
+            space::ICON,
+            space::STRIP_PAD,
+        ] {
+            assert!(scale.contains(&named), "{named} is a step of the scale");
+        }
+        assert_eq!(CONTROL_H % 4.0, 0.0);
+        assert_eq!(ROW_H % 4.0, 0.0);
+    }
 
     fn check(texts: &[(&str, Color)], surfaces: &[(&str, Color)]) {
         let mut low = Vec::new();
@@ -1202,6 +1348,27 @@ mod tests {
         assert_eq!(t.accent, rgb(0xF2, 0x8C, 0x38));
         assert_eq!(t.focus_border, t.accent);
         assert_eq!(popup().radius(&theme()), 10.0);
+    }
+
+    #[test]
+    fn the_controls_take_a_soft_accent_ring_and_reduce_motion() {
+        let p = EditorTheme::ember_dark().with_accent(parse_hex("#4FB6A0").unwrap());
+        let t = p.ui_theme_with(false);
+        assert_eq!(
+            (t.focus_ring.r, t.focus_ring.g, t.focus_ring.b),
+            (p.focus.r, p.focus.g, p.focus.b)
+        );
+        assert!(t.focus_ring.a < 1.0, "see-through");
+        assert_eq!(t.caret, p.accent_fg);
+        assert_eq!(t.text_strong, p.text_strong);
+        assert_eq!(t.text_secondary, p.text_secondary);
+        assert_eq!(t.text_placeholder, p.text_muted);
+        assert!(
+            ember_ui::contrast(t.field_border_hover, p.field)
+                > ember_ui::contrast(t.field_border, p.field)
+        );
+        assert!(!t.reduce_motion);
+        assert!(p.ui_theme_with(true).reduce_motion);
     }
 
     #[test]

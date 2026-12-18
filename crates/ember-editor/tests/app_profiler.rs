@@ -103,7 +103,11 @@ fn the_profiler_tab_names_the_playing_games_slowest_script() {
     assert!(app(&e).profiler_shown());
     let p = panel::<ProfilerPanel>(&e.tree).unwrap().clone();
     assert!(e.tree.get(p.panel).unwrap().visible());
-    assert!(label(&e, p.summary).contains("Play the game"));
+    // Quiet before a Play: a line says how to fill it, no empty boxes.
+    assert!(label(&e, p.empty_title).contains("Play the game"));
+    assert!(e.tree.get(p.empty).unwrap().visible());
+    assert!(!e.tree.get(p.page).unwrap().visible());
+    assert!(!e.tree.get(p.pause).unwrap().visible(), "nothing to pause");
 
     key(&mut e, Key::F5);
     assert!(app(&e).is_playing(), "{}", app(&e).status);
@@ -118,17 +122,26 @@ fn the_profiler_tab_names_the_playing_games_slowest_script() {
         f.summary()
     );
     assert!(f.draw_ms >= 0.0 && f.nodes == 2, "{f:?}");
+    assert!(e.tree.get(p.page).unwrap().visible());
+    assert!(!e.tree.get(p.empty).unwrap().visible());
+    assert!(e.tree.get(p.pause).unwrap().visible());
+    assert_eq!(label(&e, p.summary), "Live");
+    // The stat chips: frame time, fps, draws, nodes, peak.
     assert!(
-        label(&e, p.summary).contains("fps"),
+        label(&e, p.chips[0]).ends_with(" ms"),
         "{}",
-        label(&e, p.summary)
+        label(&e, p.chips[0])
     );
+    assert!(label(&e, p.chips[1]).parse::<f64>().is_ok());
+    assert_eq!(label(&e, p.chips[3]), "2", "the nodes");
     assert!(
         label(&e, p.scripts[0]).starts_with("scripts/slow.luau"),
         "{}",
         label(&e, p.scripts[0])
     );
-    assert!(label(&e, p.values[0]).ends_with(" ms"));
+    assert!(label(&e, p.values[0]).parse::<f64>().is_ok());
+    assert!(label(&e, p.script_ms[0]).parse::<f64>().is_ok());
+    assert!(label(&e, p.script_calls[0]).parse::<u64>().unwrap() >= 1);
 
     // Hiding the tab stops the timing it started.
     app_mut(&mut e).request(EditorCommand::ToggleProfiler);
@@ -160,13 +173,9 @@ fn graph(e: &Editor) -> ember_editor::app::profiler_view::FrameGraph {
 /// The window point over bar `i` of the graph.
 fn over_bar(e: &Editor, i: usize) -> glam::Vec2 {
     let g = graph(e);
-    let r = g.rect();
-    let slot = r.w / ember_editor::app::profiler_view::HISTORY_FRAMES as f32;
-    let n = g.bars.len();
-    glam::Vec2::new(
-        r.x + r.w - (n - i) as f32 * slot + slot / 2.0,
-        r.y + r.h / 2.0,
-    )
+    let at = g.bar_centre(i).unwrap();
+    assert_eq!(g.bar_at(at), Some(i), "the middle of a bar reads it");
+    at
 }
 
 fn playing_with_profiler() -> Editor {
@@ -268,10 +277,7 @@ fn hovering_a_bar_shows_its_frame_and_a_click_picks_it() {
     let head = label(&e, p.summary);
     assert!(head.contains(&format!("Frame {}", target.frame)), "{head}");
     assert_eq!(graph(&e).lit, Some(3));
-    assert_eq!(
-        label(&e, p.values[0]),
-        format!("{:.2} ms", target.scripts_ms)
-    );
+    assert_eq!(label(&e, p.values[0]), format!("{:.2}", target.scripts_ms));
     // A click picks it: it stays when the pointer goes.
     step(
         &mut e,

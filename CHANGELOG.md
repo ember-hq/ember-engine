@@ -138,6 +138,13 @@ the design notes' v0.4 decisions page; each entry names its own.
   field or function of the same name still comes first. See `API.md`.
 - **Music in layers.** A `MusicPlayer`'s `volume` can change while it plays,
   and players with the same `sync` start together.
+- **Pause one node** (ADR-109). A fourth process mode, `disabled`, stops a
+  node and everything under it, paused tree or not: a `Tween` holds still,
+  a `Timer` stops counting, a player plays nothing until it runs again.
+  `ready` and drawing go on. Scenes save it (`process_mode: "disabled"`,
+  written only when it is not `inherit`), scripts set it with
+  `h:set_process_mode("disabled")` and read it with `h:process_mode()`
+  (Rust: `ProcessMode::Disabled`, `NodeTree::is_process_disabled`).
 - **A comment describes an export** (ADR-108). In an `export` table written
   over several lines, a `--` comment after a field, or on the lines just
   above it, is the field's tooltip in the inspector.
@@ -158,7 +165,7 @@ the design notes' v0.4 decisions page; each entry names its own.
   nothing is saved in the game. The Game tab still shows the running game
   fitted. F no longer toggles back to the screen: Cmd/Ctrl+0 does.
 - **Docks you can resize and hide** (v0.4 D7.3). The left dock (Scene,
-  Add Node, Project), the right dock (Inspector, Signals) and a new bottom
+  Project), the right dock (Inspector, Signals) and a new bottom
   dock (Output, Console, Shell, Profiler as tabs of one panel) resize by
   dragging their inner edge; a double click puts an edge back. The
   toolbar's three dock buttons (lit while their dock shows), Cmd+B (left),
@@ -382,6 +389,24 @@ the design notes' v0.4 decisions page; each entry names its own.
   renames and Backspace deletes. The Node menu's moves are now "Move Into
   Node Above" and "Move Out of Parent". The editor's "…" now sits on the
   baseline (the font's was a centred CJK one).
+- **Pause a node from the tree** (ADR-109). A node that draws nothing (a
+  `Tween`, a `Timer`, a player, a plain `Node`) has no eye: a pause toggle
+  takes its place, dim until hovered. A click stops the node and what is
+  under it, while you edit and in the game, until you switch it back (one
+  undo step, saved in the scene); a paused node's toggle is lit and its
+  name dims, like a hidden one. Its tooltip says what it stops and why
+  there is no eye; the row menu has Pause and Resume.
+- **Every dialog closes with a ×** (v0.4). Add Node, New Game and the
+  folder browser now have the cross Project and Editor Settings had, at
+  the header's right, its × lined up with the content and "Close (Esc)"
+  on hover; Esc does the same. A question that must be answered (save the
+  changes?) keeps its buttons only. The New Game form's fields now reach
+  the card's right edge.
+- **Search fields hold their magnifier** (v0.4). Add Node's search, the
+  Scene tab's and the Project tab's filters draw the magnifier inside the
+  field, centred on the text, instead of a button beside it that sat off
+  centre; the Scene tab's filter takes the whole strip. `ember-ui`:
+  `TextInput::with_icon`.
 - **A new inspector** (v0.4 D7.5). The card shows the class's icon on
   its kind's colour, the name as a field (Enter or leaving it renames,
   Escape puts it back; the Rename button is gone) and "Class · script".
@@ -400,9 +425,19 @@ the design notes' v0.4 decisions page; each entry names its own.
 - **One top bar** (v0.4 D7.6). The menu row and the toolbar are one bar:
   the flame and "Ember", the menus, the file actions, **Play in the
   middle** with its ▾ menu, Pause (F7) and Step (F8) beside it, the
-  scene's name and the dock toggles on the right. Play reads white on a
-  darker green (4.9:1); Stop takes its place while a game runs, and a
-  "● Playing · 60 fps" pill shows the real frames a second.
+  scene's name and the dock toggles on the right. Stop takes Play's
+  place while a game runs, and a "● Playing · 60 fps" chip shows the
+  real frames a second.
+- **One Play control** (v0.4). Play and its ▾ are one split button in
+  the accent (a crease between them, square where they meet), Pause and
+  Step icon buttons beside them, all one height inside a rounded track
+  the toolbar buttons' height. Play takes the accent instead of its own
+  green, so it matches the accent you picked in the dark and the light
+  theme; Stop is red, its ▾ too. While a game runs a soft green chip
+  says "● Playing · 60 fps" (an amber dot and "Paused" while held, Pause
+  lit and showing ▶). Every part's tooltip names its key (F5, ⇧F5, F6,
+  F7, F8). `ember-ui`: `Button::with_joined` squares the corners where
+  buttons meet.
 - **The Play menu** (v0.4 D7.6). Play in the editor (F5), Play in a
   window (⇧F5), Play this scene (F6) and "Default for the Play button…"
   (Editor Settings › General). F5 and the Play button play where
@@ -490,6 +525,18 @@ the design notes' v0.4 decisions page; each entry names its own.
   menu. The 16 buttons and the prompt under the list are gone; an image
   or a sound can now be placed with a click in the scene view, like a
   scene.
+- **Add Node is a search dialog** (v0.4 D7.8). The toolbar's ⊕, Node >
+  Add Node…, Cmd+A (Ctrl+A on Windows and Linux; a text field keeps it
+  for select all) and a scene row's Add Child Node… open it over the
+  editor. Typing finds a node by its name, letters in order (`kb` finds
+  `KinematicBody2D`), or by words of what it does ("counts down" finds
+  `Timer`); the best match comes first, its letters lit. With nothing
+  typed it lists the nodes by group under Recent, the ones added this
+  session. Each row shows the node's icon in its kind's colour and a line
+  on what it does; a panel beside tells more, what it is based on, the
+  signals it emits and where it will go ("Adds under Player"). ↑ ↓ move,
+  Return or a double click adds (one undo step), Esc or a click beside
+  closes.
 
 #### Export and the web
 
@@ -652,6 +699,103 @@ the design notes' v0.4 decisions page; each entry names its own.
 
 ### Changed
 
+- UI shadows come in two layers, a faint wide haze and a thin contact
+  line along the edge, instead of one strong band: floating bars, menus,
+  dialogs and tooltips look lighter. The editor's light theme shadow is
+  softer still.
+
+- Editor: the left dock's Add Node tab is gone (the dock keeps Scene and
+  Project); the Add Node dialog takes its place. A saved layout that had
+  it in front opens on Scene. The A key alone no longer opens it:
+  Cmd+A (Ctrl+A) does.
+- UI controls: a switch's knob slides across in 0.14 s, eased, while
+  its track fades to the accent (lighter under the pointer, the knob
+  stretched while pressed); a segmented control's pill slides to the
+  picked segment. Both jump instead with the new `Theme::reduce_motion`,
+  which the editor sets from Editor Settings › Reduce motion. Controls
+  get `Control::animate`, called once a frame while they show.
+- UI focus: keyboard focus (Tab, the arrows, a gamepad) rings buttons,
+  switches and segmented controls with a soft ring just outside them,
+  even where `Theme::button_focus_ring` is off; a click puts the rings
+  away (`ControlBase::focus_visible`). A focused text field takes the
+  focus colour's border and the same ring. New theme tokens:
+  `focus_ring`, `field_border_hover`, `text_placeholder`,
+  `text_selection`, `caret`, `accent_fg`.
+- Text fields: the pointer places the caret, a drag selects and a
+  double click selects a word; Shift with the arrows, Home or End
+  selects, Alt jumps words, Cmd or Ctrl+A selects all; typing or a paste
+  replaces the selection; Cmd or Ctrl+C copies it and +X cuts it. Focus
+  from the keyboard (or `request_focus`) selects the whole text. The
+  caret blinks in the accent (still with Reduce motion), the border
+  lightens under the pointer, the text shows from its start when not
+  focused, and a field can be disabled (`TextInput::set_disabled`).
+- Dropdowns: `Button::dropdown` draws a field with a chevron (pointing up
+  while open). The inspector's lists open under their field (above it
+  near the window's bottom), at least as wide, laid out on their first
+  frame; the current name has a check, the row under the pointer or
+  moved to with ↑ ↓ Home End is lit, Enter or Space picks, a letter
+  jumps, Escape or Tab closes; past ten names they scroll
+  (`ScrollContainer::reveal`). A checkbox draws its check
+  (`Button::checked`).
+- UI buttons fade their hover colour in and out instead of snapping
+  (`Button::glow`; at once with Reduce motion). Labels can take a step
+  of a type scale from the theme, `Label::with_role(TextRole::…)`
+  (Title, Heading, Body, Secondary, Caption, Section), with new theme
+  colours `text_strong` and `text_secondary`; a label's own size or
+  colour still wins.
+- `cargo run -p ember-editor --example controls_gallery` draws every
+  basic control in each state, in the editor's theme.
+- Editor: folding a node in the Scene tab shows and hides its rows in
+  place, sliding them open or shut in 0.14 s, instead of building every
+  row again. `Panel` gains `clip`: its own size only, its children cut
+  at its edges.
+- Scrolling: a trackpad scrolls point for point and a wheel notch 40
+  points on every platform (`ember_input::wheel_points`); every wheel
+  event of a frame counts, not only the last. The scrollbar's thumb can
+  be dragged, a press on its track brings it there, and it widens under
+  the pointer.
+- Sideways scrolling: `ScrollContainer::horizontal` lets a child wider
+  than the container keep its width, scrolled by a trackpad's sideways
+  swipe, Shift with the wheel, or a bar at the bottom whose thumb drags
+  like the vertical one. Controls get both axes and the modifiers in
+  `Control::on_mouse_wheel_2d` (by default the vertical part goes to
+  `on_mouse_wheel`, as before).
+- Editor bottom dock: its head keeps the tabs at the left (cut with a
+  fade when the dock is narrow, never pushing what follows out), each
+  tab's own actions at the right as icon buttons with tooltips, and the
+  close button last, always inside the dock. Nothing a tab holds draws
+  outside the dock any more: a short dock scrolls instead of spilling
+  under the status bar.
+- Editor Profiler: stat chips (frame time, fps, draw calls, nodes, the
+  peak of the last five seconds, amber when over a 60 fps frame), a
+  rounded frame graph under a soft dashed 16.7 ms line, the parts as a
+  table (dot, name, ms, share bar) beside a table of the slowest scripts
+  (ms, calls). Before a Play it shows one quiet line saying how to fill
+  it. Pause / Resume is an icon button in the head. The page scrolls
+  both ways when the dock is small.
+- Editor Output: the lines stay from one Play to the next; each Play
+  starts with a muted divider (`▶ Playing main.escene · 14:39`,
+  `OutputLine::Divider`). The head's Clear on play switch
+  (`general.clear_output_on_play` in the editor settings, off by
+  default) wipes them at each Play instead; the trash button clears
+  them now. Long lines scroll sideways, and an empty Output says what
+  will come there.
+- `EMBER_EDITOR_BOTTOM=output|console|shell|profiler` opens the bottom
+  dock on that tab at start (a dev aid for pictures).
+- Editor dialogs: Project Settings and Editor Settings grow with the
+  window (32 points from its edges, up to 1080 × 780) and keep the same
+  page margins whether the page scrolls or not
+  (`ScrollContainer::overlay_bar`: the bar floats over the content's
+  right edge). A setting's description wraps to all the room its
+  control leaves; controls sit at the right at their own width, fields
+  at 320 points, less on a narrow dialog. Editor Settings › General has
+  the sliders icon.
+- Start screen popups: New Game picks its template, resolution and
+  filter in segmented tracks, says what it makes under its title, and
+  ends on a footer with the game's folder beside Cancel and Create. The
+  folder browser's list grows with the window (260 to 520 points). Both
+  sit in the middle of the window by their real height.
+
 - **The editor draws 30 frames a second at rest**, half a second after the
   last thing moved, instead of every frame the display shows (60 or 120).
   The pointer, a key, the wheel, a dropped file, a bridge call or a new
@@ -680,8 +824,71 @@ the design notes' v0.4 decisions page; each entry names its own.
   class** (ADR-092), as it already did for nodes opened from the file. Such
   nodes no longer write every default, so scenes stay small, and they follow
   a default that changes later.
+- Editor spacing: one scale on a 4 px grid (2, 4, 8, 12, 16, 24, 32) and
+  names for what each gap is for (panel padding, section gap, row gap,
+  label gap, inline gap, dialog padding), with the control and row
+  heights, in the editor's style module. The inspector and the live
+  inspector use it.
+- Editor spacing reaches the rest of the window: the top bar and its
+  Play group, the menus, the left dock, the bottom dock's panels, the
+  scene view's floating bars, the status bar and the script, sprite and
+  tile panels. The left dock, the Inspector and the bottom dock keep
+  their content 12 px in, their tab strips' first chip 4 px in, and the
+  left dock's filter starts on the Inspector's name field's line.
+- Editor dialogs use the spacing scale and the theme's type scale: Project
+  and Editor Settings, Add Node, the alerts, the start screen, New Game and
+  Open Game. Their content sits 24 px in; titles, headings, descriptions and
+  captions take the theme's sizes and colours (descriptions in the secondary
+  text colour), so a theme change reaches them too.
+- Editor Settings › General has Clear the Output on play, the same
+  setting as the Output's head switch (`general.clear_output_on_play`);
+  each follows the other. Reduce motion's description now says the
+  controls change at once too (switches, menus, folds, hover fades).
+- Inspector: rows sit on one grid, a label column then a value column
+  that single and paired values share, so Rotation and Z line up with
+  Position's X and Y. A vector's coloured X and Y tags are inside its
+  fields (drag one to scrub that part), the degrees sign is inside the
+  field's right edge, labels that scrub show the left–right pointer and
+  the Visible checkbox sits at the fields' edge. The reset button shows
+  its arrow on every row that differs from its default, says what it puts
+  back ("Back to default: 16") and keeps its column, so nothing moves.
+- Inspector: folding a section hides its rows in place and slides them
+  shut or open, like the scene tree, instead of building the inspector
+  again (it no longer flickers). Sections have a line between them.
+- Inspector: the node card has a square kind tile, the name field, and
+  under it the class and a script chip: a click opens the script, or
+  attaches one when there is none.
+- UI controls: a text field can show a coloured tag before its text
+  (`TextInput::with_prefix`) and a dimmed unit after it
+  (`TextInput::with_suffix`); any control can ask for another pointer
+  than its own (`ControlExt::with_cursor`, `ControlBase::cursor`).
 
 ### Fixed
+
+- Editor: the Profiler tab now profiles a game played in its own window.
+  The editor asks the player on its stdin while the tab is open
+  (`ember-profile on` / `off`), and the player sends each frame's
+  `FrameProfile` back as one line on stdout, kept out of Output. Only a
+  dev run started by the editor (`EMBER_PROFILE_PIPE`) listens; exported
+  games are unchanged.
+
+- Editor: a shell tab's × is a small button, not one as tall as the
+  bottom dock's head. With more shells than the head holds, the chips
+  scroll sideways under the wheel or a trackpad swipe, fade at a cut
+  edge, and a new shell's tab scrolls into view.
+
+- Editor: starting a shell no longer makes the bottom dock's head taller.
+  The head is cut to its height, and a shell's tab is a chip like Output
+  or Profiler.
+
+- Editor: hovering an accent colour in Editor Settings no longer turns it
+  into a grey box. The swatches use the new `swatch` Button style: the
+  dot keeps its colour, a faint ring answers the pointer, and a strong
+  ring marks the colour in use.
+
+- Editor: picking another file in the Project tab no longer makes its
+  card shrink for a frame and grow back (the size line keeps its room
+  while the file's details load).
 - **Removing a game from the start screen's list no longer throws the screen out of shape.** Its message printed the game's whole path, which widened the left column and pushed the list off to the right; the message now names the game, and any long message is cut with "…".
 - **The settings dialogs' title icon sits in the middle of its tile**, not on its left edge.
 - **Esc never quits the editor.** It cancels what is going on (a drag, placing, a brush, a menu, a field). Quit is now ⌘Q (Ctrl+Q elsewhere), as File › Quit shows; it asks first when something is not saved.

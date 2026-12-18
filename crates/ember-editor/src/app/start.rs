@@ -17,8 +17,8 @@
 //! changes the window's scene to it (`NodeContext::change_scene`); File
 //! › Close Game in the editor comes back here the same way.
 
-use super::dialog::{self, ghost, primary, small_card, title_label};
-use super::style::{self, ROW_H};
+use super::dialog::{self, FIELD_H, ghost, primary, small_card, title_label};
+use super::style::{self, CONTROL_H, ROW_H, space};
 use super::{
     add, attach_editor, is_shown, node_mut, place, set_button, set_field, set_label, set_visible,
 };
@@ -39,11 +39,19 @@ use glam::Vec2;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-const MODAL_W: f32 = 520.0;
-const BROWSER_W: f32 = 520.0;
-const BROWSER_LIST_H: f32 = 300.0;
-const FIELD_LABEL_W: f32 = 84.0;
-const MARGIN: f32 = 48.0;
+const MODAL_W: f32 = 560.0;
+const BROWSER_W: f32 = 560.0;
+/// The folder list's least and most height: it grows with the window.
+const BROWSER_LIST_H: f32 = 260.0;
+const BROWSER_LIST_MAX: f32 = 520.0;
+/// The browser's card without its list (title, path, footer, padding).
+const BROWSER_CHROME_H: f32 = 196.0;
+const FIELD_LABEL_W: f32 = 96.0;
+/// The room a popup leaves to the window's edges.
+const POPUP_MARGIN: f32 = space::XXL;
+/// The home's room to the window's edges, and between its columns.
+const MARGIN: f32 = space::XXL;
+const COLUMN_GAP: f32 = space::XXL;
 const LEFT_W: f32 = 260.0;
 
 /// What the start screen opens with.
@@ -102,6 +110,8 @@ pub struct StartUi {
     pub error_text: NodeId,
     pub cancel: NodeId,
     pub create: NodeId,
+    /// The form's × (Esc).
+    pub close: NodeId,
     // The folder browser.
     pub browser: NodeId,
     pub browser_card: NodeId,
@@ -112,6 +122,8 @@ pub struct StartUi {
     pub up: NodeId,
     pub browser_cancel: NodeId,
     pub choose: NodeId,
+    /// The browser's × (Esc).
+    pub browser_close: NodeId,
 }
 
 /// One row of the recent list.
@@ -306,7 +318,7 @@ impl StartScreen {
                 ui.recent_list,
                 Label::new("Games you open or create show up here.")
                     .with_color(theme.text_dim)
-                    .with_min_size(Vec2::new(0.0, 30.0)),
+                    .with_min_size(Vec2::new(0.0, CONTROL_H)),
             );
             let open = row;
             self.rows.push(RecentRow {
@@ -318,7 +330,7 @@ impl StartScreen {
             return;
         }
         for game in self.recent.games.clone() {
-            let row = ctx.spawn_child(ui.recent_list, HBox::new().with_spacing(8.0));
+            let row = ctx.spawn_child(ui.recent_list, HBox::new().with_spacing(space::SM));
             let exists = game.exists();
             let hint = if exists {
                 format!(
@@ -332,13 +344,13 @@ impl StartScreen {
             let open = Button::new(game.name.as_str())
                 .flat()
                 .with_hint(hint)
-                .with_min_size(Vec2::new(0.0, ROW_H + 10.0))
+                .with_min_size(Vec2::new(0.0, ROW_H + space::MD))
                 .expanding();
             let open = ctx.spawn_child(row, if exists { open } else { open.disabled() });
             let remove = (!exists).then(|| {
                 ctx.spawn_child(
                     row,
-                    Button::new("Remove from list").with_min_size(Vec2::new(0.0, ROW_H + 4.0)),
+                    Button::new("Remove from list").with_min_size(Vec2::new(0.0, FIELD_H)),
                 )
             });
             self.rows.push(RecentRow {
@@ -388,33 +400,37 @@ impl StartScreen {
         }
     }
 
-    /// Fit the home columns and centre the popups in `viewport`.
+    /// Fit the home columns and centre the popups in `viewport` (each
+    /// by its height as last laid out); the folder list grows with the
+    /// window's height.
     fn place(&self, tree: &mut NodeTree, ui: &StartUi, viewport: Rect) {
         let w = viewport.w;
         let h = viewport.h;
         let list = Vec2::new(
-            (w - MARGIN * 2.0 - LEFT_W - 32.0).max(120.0),
+            (w - MARGIN * 2.0 - LEFT_W - COLUMN_GAP).max(120.0),
             (h - MARGIN * 2.0 - 44.0).max(80.0),
         );
         place::<ScrollContainer>(tree, ui.recent_scroll, Vec2::ZERO, list);
-        let at = |width: f32, height: f32| {
+        let at = |tree: &NodeTree, card: NodeId, width: f32| {
+            let height = tree.get_as::<Panel>(card).map_or(0.0, |c| c.rect().h);
             Vec2::new(
-                ((w - width) * 0.5).max(8.0).round(),
-                ((h - height) * 0.5).max(16.0).round(),
+                ((w - width) * 0.5).max(space::SM).round(),
+                ((h - height) * 0.5).max(space::LG).round(),
             )
         };
-        place::<Panel>(tree, ui.card, at(MODAL_W, 560.0), Vec2::new(MODAL_W, 0.0));
-        place::<Panel>(
-            tree,
-            ui.browser_card,
-            at(BROWSER_W, BROWSER_LIST_H + 170.0),
-            Vec2::new(BROWSER_W, 0.0),
-        );
+        let card_at = at(tree, ui.card, MODAL_W);
+        place::<Panel>(tree, ui.card, card_at, Vec2::new(MODAL_W, 0.0));
+        let browser_at = at(tree, ui.browser_card, BROWSER_W);
+        place::<Panel>(tree, ui.browser_card, browser_at, Vec2::new(BROWSER_W, 0.0));
         place::<ScrollContainer>(
             tree,
             ui.browser_scroll,
             Vec2::ZERO,
-            Vec2::new(BROWSER_W - 36.0, BROWSER_LIST_H),
+            // The card's padding and the list's 1 pt frame.
+            Vec2::new(
+                BROWSER_W - 2.0 * space::DIALOG_PAD - 2.0,
+                browser_list_height(h),
+            ),
         );
     }
 
@@ -465,7 +481,7 @@ impl StartScreen {
                 "Removed {} from the list",
                 name.unwrap_or_else(|| short_path(&row.path, 28))
             );
-        } else if b == ui.browser_cancel {
+        } else if b == ui.browser_cancel || b == ui.browser_close {
             self.close_browser(ctx.tree());
         } else if b == ui.up {
             if let Some(parent) = self
@@ -498,7 +514,7 @@ impl StartScreen {
     }
 
     fn form_click(&mut self, b: NodeId, ctx: &mut NodeContext, ui: &StartUi) {
-        if b == ui.cancel {
+        if b == ui.cancel || b == ui.close {
             self.close_form(ctx.tree());
             return;
         }
@@ -696,6 +712,14 @@ impl Node for StartScreen {
             queue(ctx, Event::Text(ev.input, ev.text.clone()));
         });
         ctx.connect::<TextSubmitted>(me, |ctx, ev| queue(ctx, Event::Submit(ev.input)));
+        // The dialogs' crosses get the sheet's ×.
+        if let (Some(ui), Some(sheet)) =
+            (self.ui.clone(), crate::icons::IconSheet::load(ctx.render()))
+        {
+            for close in [ui.close, ui.browser_close] {
+                dialog::paint_close(ctx.tree(), close, sheet);
+            }
+        }
         match self.mode {
             StartMode::Home => {}
             StartMode::NewGame => self.open_form(ctx.tree()),
@@ -758,14 +782,13 @@ impl Node for StartScreen {
 // --- Building ------------------------------------------------------------
 
 fn field_row(tree: &mut NodeTree, column: NodeId, label: &str) -> NodeId {
-    let row = add(tree, column, HBox::new().with_spacing(8.0));
+    let row = add(tree, column, HBox::new().with_spacing(space::LABEL_GAP));
     add(
         tree,
         row,
         Label::new(label)
-            .with_size(dialog::size::ROW)
-            .with_color(style::palette().text_secondary)
-            .with_min_size(Vec2::new(FIELD_LABEL_W, ROW_H)),
+            .with_role(TextRole::Secondary)
+            .with_min_size(Vec2::new(FIELD_LABEL_W, FIELD_H)),
     );
     row
 }
@@ -774,7 +797,45 @@ fn segment(text: &str) -> Button {
     Button::new(text)
         .flat()
         .with_align(Alignment::Center)
-        .with_min_size(Vec2::new(0.0, ROW_H + 2.0))
+        .with_padding(Vec2::new(space::MD, space::XXS))
+        .with_min_size(Vec2::new(0.0, SEGMENT_H))
+}
+
+/// A segment's height, inside its [`track`].
+const SEGMENT_H: f32 = FIELD_H - 2.0 * TRACK_INSET;
+const TRACK_INSET: f32 = space::XXS;
+
+/// A track for segments of which one is picked (a template, a
+/// resolution): a field's colours and edge around them, as a segmented
+/// control. Returns the row the segments go in.
+fn track(tree: &mut NodeTree, row: NodeId) -> NodeId {
+    let p = style::palette();
+    let track = add(
+        tree,
+        row,
+        Panel::new()
+            .with_background(p.field)
+            .with_border(1.0, Some(p.field_border))
+            .with_corner_radius(8.0)
+            .with_padding(Margins::all(TRACK_INSET)),
+    );
+    add(tree, track, HBox::new().with_spacing(space::XXS))
+}
+
+/// The folder list's height in a window `window_h` high.
+pub fn browser_list_height(window_h: f32) -> f32 {
+    (window_h - 2.0 * POPUP_MARGIN - BROWSER_CHROME_H).clamp(BROWSER_LIST_H, BROWSER_LIST_MAX)
+}
+
+/// A popup's footer: a line across, then `left` (expanding) and the
+/// buttons at the right, returned as the row they go in.
+fn footer(tree: &mut NodeTree, column: NodeId) -> NodeId {
+    add(
+        tree,
+        column,
+        Panel::transparent().with_min_size(Vec2::new(0.0, space::XS)),
+    );
+    add(tree, column, HBox::new().with_spacing(space::SM))
 }
 
 /// Build the start screen under `screen` as the root of a new tree.
@@ -810,7 +871,7 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
         tree,
         home,
         HBox::new()
-            .with_spacing(32.0)
+            .with_spacing(COLUMN_GAP)
             .with_padding(Margins::all(MARGIN))
             .with_anchors(Anchors::FULL_RECT),
     );
@@ -818,11 +879,11 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
         tree,
         columns,
         VBox::new()
-            .with_spacing(10.0)
+            .with_spacing(space::SM)
             .with_min_size(Vec2::new(LEFT_W, 0.0)),
     );
     // The logo: the flame, fully animated (D7.6), and the name.
-    let brand = add(tree, left, HBox::new().with_spacing(10.0));
+    let brand = add(tree, left, HBox::new().with_spacing(space::MD));
     add(
         tree,
         brand,
@@ -848,7 +909,7 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
     add(
         tree,
         left,
-        Panel::transparent().with_min_size(Vec2::new(0.0, 18.0)),
+        Panel::transparent().with_min_size(Vec2::new(0.0, space::LG)),
     );
     let new_game = add(
         tree,
@@ -856,19 +917,19 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
         Button::new("New Game…")
             .with_style(ButtonStyle::Accent)
             .with_hint(style::shift_command_key("N"))
-            .with_min_size(Vec2::new(LEFT_W, 36.0)),
+            .with_min_size(Vec2::new(LEFT_W, FIELD_H)),
     );
     let open_game = add(
         tree,
         left,
         Button::new("Open Game…")
             .with_hint(style::command_key("O"))
-            .with_min_size(Vec2::new(LEFT_W, 36.0)),
+            .with_min_size(Vec2::new(LEFT_W, FIELD_H)),
     );
     add(
         tree,
         left,
-        Panel::transparent().with_min_size(Vec2::new(0.0, 12.0)),
+        Panel::transparent().with_min_size(Vec2::new(0.0, space::MD)),
     );
     // Cut with "…" at the column's width: a long message (a path) must
     // never widen the column and push the recent games off the screen.
@@ -876,19 +937,18 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
         tree,
         left,
         Label::new("")
-            .with_size(theme.font_size_small + 1.0)
-            .with_color(theme.text_dim)
+            .with_role(TextRole::Caption)
             .with_ellipsis()
             .with_min_size(Vec2::new(LEFT_W, 0.0)),
     );
-    let right = add(tree, columns, VBox::new().with_spacing(8.0).expanding());
-    add(
+    let right = add(
         tree,
-        right,
-        Label::new("Recent games").with_size(theme.font_size_large + 2.0),
+        columns,
+        VBox::new().with_spacing(space::SM).expanding(),
     );
+    add(tree, right, title_label("Recent games"));
     let recent_scroll = add(tree, right, ScrollContainer::new());
-    let recent_list = add(tree, recent_scroll, VBox::new().with_spacing(2.0));
+    let recent_list = add(tree, recent_scroll, VBox::new().with_spacing(space::XXS));
 
     // The New Game form.
     let modal = add(
@@ -902,15 +962,40 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
         modal,
         small_card().with_min_size(Vec2::new(MODAL_W, 0.0)),
     );
-    let column = add(tree, card, VBox::new().with_spacing(10.0));
-    add(tree, column, title_label("New Game", dialog::size::TITLE));
+    // The whole card's width: the fields reach its right padding.
+    let column = add(
+        tree,
+        card,
+        VBox::new()
+            .with_spacing(space::MD)
+            .with_anchors(Anchors::FULL_RECT),
+    );
+    let head_row = add(tree, column, HBox::new().with_spacing(space::MD));
+    let head = add(
+        tree,
+        head_row,
+        VBox::new().with_spacing(space::STACK_GAP).expanding(),
+    );
+    add(tree, head, title_label("New Game"));
+    add(
+        tree,
+        head,
+        Label::new("A folder with a game, a first scene and a camera.")
+            .with_role(TextRole::Secondary),
+    );
+    let close = dialog::close_top(tree, head_row);
+    add(
+        tree,
+        column,
+        Panel::transparent().with_min_size(Vec2::new(0.0, space::XS)),
+    );
     let row = field_row(tree, column, "Name");
     let name_field = add(
         tree,
         row,
         TextInput::new()
             .with_max_len(project::MAX_NAME_LEN)
-            .with_min_size(Vec2::new(0.0, ROW_H))
+            .with_min_size(Vec2::new(0.0, FIELD_H))
             .expanding(),
     );
     let row = field_row(tree, column, "Slug");
@@ -919,15 +1004,15 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
         row,
         TextInput::new()
             .with_max_len(64)
-            .with_min_size(Vec2::new(0.0, ROW_H))
+            .with_min_size(Vec2::new(0.0, FIELD_H))
             .expanding(),
     );
     let slug_state = add(
         tree,
         row,
         Label::new("")
-            .with_size(theme.font_size_small + 1.0)
-            .with_min_size(Vec2::new(96.0, ROW_H)),
+            .with_role(TextRole::Caption)
+            .with_min_size(Vec2::new(96.0, FIELD_H)),
     );
     let row = field_row(tree, column, "Location");
     let location_field = add(
@@ -935,37 +1020,33 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
         row,
         TextInput::new()
             .with_max_len(1024)
-            .with_min_size(Vec2::new(0.0, ROW_H))
+            .with_min_size(Vec2::new(0.0, FIELD_H))
             .expanding(),
     );
     let browse = add(
         tree,
         row,
-        Button::new("Browse…").with_min_size(Vec2::new(0.0, ROW_H)),
+        ghost("Browse…").with_padding(Vec2::new(space::MD, space::XS)),
     );
     let row = field_row(tree, column, "Template");
+    let segs = track(tree, row);
     let templates = TEMPLATES
         .iter()
         .map(|t| {
             add(
                 tree,
-                row,
-                segment(t.name).with_min_size(Vec2::new(110.0, ROW_H + 2.0)),
+                segs,
+                segment(t.name).with_min_size(Vec2::new(110.0, SEGMENT_H)),
             )
         })
         .collect();
     let row = field_row(tree, column, "");
-    let template_text = add(
-        tree,
-        row,
-        Label::new("")
-            .with_size(theme.font_size_small + 1.0)
-            .with_color(theme.text_dim),
-    );
+    let template_text = add(tree, row, Label::new("").with_role(TextRole::Caption));
     let row = field_row(tree, column, "Resolution");
+    let segs = track(tree, row);
     let resolutions = RESOLUTIONS
         .iter()
-        .map(|(w, h)| add(tree, row, segment(&format!("{w}×{h}"))))
+        .map(|(w, h)| add(tree, segs, segment(&format!("{w}×{h}"))))
         .collect();
     let row = field_row(tree, column, "");
     let width_field = add(
@@ -973,7 +1054,7 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
         row,
         TextInput::new()
             .with_max_len(5)
-            .with_min_size(Vec2::new(64.0, ROW_H)),
+            .with_min_size(Vec2::new(64.0, FIELD_H)),
     );
     add(tree, row, Label::new("×").with_color(theme.text_dim));
     let height_field = add(
@@ -981,50 +1062,42 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
         row,
         TextInput::new()
             .with_max_len(5)
-            .with_min_size(Vec2::new(64.0, ROW_H)),
+            .with_min_size(Vec2::new(64.0, FIELD_H)),
     );
     add(
         tree,
         row,
-        Label::new("the canvas the game draws on")
-            .with_size(theme.font_size_small + 1.0)
-            .with_color(theme.text_dim),
+        Label::new("the canvas the game draws on").with_role(TextRole::Caption),
     );
     let row = field_row(tree, column, "Filter");
+    let segs = track(tree, row);
     let pixel = add(
         tree,
-        row,
-        segment("Pixel").with_min_size(Vec2::new(90.0, ROW_H + 2.0)),
+        segs,
+        segment("Pixel").with_min_size(Vec2::new(90.0, SEGMENT_H)),
     );
     let smooth = add(
         tree,
-        row,
-        segment("Smooth").with_min_size(Vec2::new(90.0, ROW_H + 2.0)),
-    );
-    add(
-        tree,
-        column,
-        Panel::new()
-            .with_background(style::palette().line)
-            .with_border(0.0, None)
-            .with_min_size(Vec2::new(0.0, 1.0)),
-    );
-    let path_text = add(
-        tree,
-        column,
-        Label::new("")
-            .with_size(theme.font_size_small + 1.0)
-            .with_color(theme.text_dim),
+        segs,
+        segment("Smooth").with_min_size(Vec2::new(90.0, SEGMENT_H)),
     );
     let error_text = add(
         tree,
         column,
         Label::new("")
-            .with_size(theme.font_size_small + 1.0)
+            .with_role(TextRole::Caption)
             .with_color(style::palette().error),
     );
-    let row = add(tree, column, HBox::new().with_spacing(8.0));
-    style::spacer(tree, row);
+    // The footer: where the game goes, and the buttons.
+    let row = footer(tree, column);
+    let where_col = add(tree, row, VBox::new().expanding());
+    style::spacer(tree, where_col);
+    let path_text = add(
+        tree,
+        where_col,
+        Label::new("").with_role(TextRole::Caption).with_ellipsis(),
+    );
+    style::spacer(tree, where_col);
     let cancel = add(tree, row, ghost("Cancel"));
     let create = add(tree, row, primary("Create"));
 
@@ -1040,46 +1113,52 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
         browser,
         small_card().with_min_size(Vec2::new(BROWSER_W, 0.0)),
     );
-    let column = add(tree, browser_card, VBox::new().with_spacing(8.0));
-    let browser_title = add(tree, column, title_label("", dialog::size::TITLE));
-    let row = add(tree, column, HBox::new().with_spacing(8.0));
-    let up = add(
-        tree,
-        row,
-        Button::new("↑ Up").with_min_size(Vec2::new(0.0, ROW_H)),
-    );
+    let column = add(tree, browser_card, VBox::new().with_spacing(space::MD));
+    let head_row = add(tree, column, HBox::new().with_spacing(space::MD));
+    let title_col = add(tree, head_row, VBox::new().expanding());
+    style::spacer(tree, title_col);
+    let browser_title = add(tree, title_col, title_label(""));
+    style::spacer(tree, title_col);
+    let browser_close = dialog::close_centred(tree, head_row);
+    let row = add(tree, column, HBox::new().with_spacing(space::SM));
+    let up = add(tree, row, ghost("↑ Up"));
+    let path_col = add(tree, row, VBox::new().expanding());
+    style::spacer(tree, path_col);
     let browser_path = add(
         tree,
-        row,
-        Label::new("")
-            .with_size(theme.font_size_small + 1.0)
-            .with_color(theme.text_dim)
-            .expanding(),
+        path_col,
+        Label::new("").with_role(TextRole::Caption).with_ellipsis(),
     );
+    style::spacer(tree, path_col);
     let list_panel = add(
         tree,
         column,
         Panel::new()
-            .with_background(style::palette().scene_view)
-            .with_border(1.0, Some(style::palette().line)),
+            .with_background(style::palette().field)
+            .with_border(1.0, Some(style::palette().field_border))
+            .with_corner_radius(8.0)
+            .with_padding(Margins::all(1.0)),
     );
-    let browser_scroll = add(tree, list_panel, ScrollContainer::new());
+    let browser_scroll = add(tree, list_panel, ScrollContainer::new().overlay_bar());
     let browser_list = add(
         tree,
         browser_scroll,
         VBox::new()
             .with_spacing(0.0)
-            .with_padding(Margins::new(4.0, 4.0, 4.0, 4.0)),
+            // MD at the right: room for the floating scrollbar.
+            .with_padding(Margins::new(space::XS, space::XS, space::MD, space::XS)),
     );
+    let row = footer(tree, column);
+    let hint_col = add(tree, row, VBox::new().expanding());
+    style::spacer(tree, hint_col);
     add(
         tree,
-        column,
+        hint_col,
         Label::new("◆ marks a game folder (it holds game.eproject).")
-            .with_size(theme.font_size_small + 1.0)
-            .with_color(theme.text_dim),
+            .with_role(TextRole::Caption)
+            .with_ellipsis(),
     );
-    let row = add(tree, column, HBox::new().with_spacing(8.0));
-    style::spacer(tree, row);
+    style::spacer(tree, hint_col);
     let browser_cancel = add(tree, row, ghost("Cancel"));
     let choose = add(tree, row, primary("Open"));
 
@@ -1109,6 +1188,7 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
         error_text,
         cancel,
         create,
+        close,
         browser,
         browser_card,
         browser_title,
@@ -1118,6 +1198,7 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
         up,
         browser_cancel,
         choose,
+        browser_close,
     };
     if let Some(screen) = node_mut::<StartScreen>(tree, root) {
         screen.ui = Some(ui);

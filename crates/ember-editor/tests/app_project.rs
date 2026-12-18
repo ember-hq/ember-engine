@@ -937,3 +937,31 @@ fn the_bar_and_the_card_fit_the_dock() {
         assert!(!button.base().tooltip.is_empty(), "with a tooltip");
     }
 }
+
+#[test]
+fn picking_another_file_keeps_the_card_in_place_while_its_details_load() {
+    let (mut e, _dir, _t) = editor();
+    show_project(&mut e);
+    let card = |e: &Editor| {
+        let t = tab(e);
+        let r = e.tree.get_as::<Panel>(t.card.panel).unwrap().rect();
+        (r.y, r.h)
+    };
+    // A first pick settles the card.
+    let first = row(&e, "scenes/main.escene");
+    click(&mut e, first);
+    let settled = card(&e);
+    for rel in [
+        "scripts/player.luau",
+        "tiles/ground.etileset",
+        "game.eproject",
+    ] {
+        let c = centre(&e, row(&e, rel));
+        // The press picks the file; its size comes a frame later.
+        step(&mut e, mouse(c, true, true, false));
+        assert_eq!(card(&e), settled, "{rel}: the press frame");
+        step(&mut e, mouse(c, false, false, true));
+        assert_eq!(card(&e), settled, "{rel}: once its details came");
+        assert!(!label(&e, tab(&e).card.meta).is_empty(), "{rel}");
+    }
+}

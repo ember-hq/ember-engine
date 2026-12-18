@@ -519,7 +519,12 @@ pub const ENTRIES: &[Entry] = &[
     node(
         "set_process_mode",
         "h:set_process_mode(mode)",
-        "`\"inherit\"` (the default), `\"pausable\"` or `\"always\"`: whether the node runs while the tree is paused. Children inherit it.",
+        "`\"inherit\"` (the default), `\"pausable\"` or `\"always\"`: whether the node runs while the tree is paused. `\"disabled\"` stops it and everything under it, paused tree or not (the editor's pause toggle). Children inherit it.",
+    ),
+    node(
+        "process_mode",
+        "h:process_mode() → string",
+        "The node's own mode: `\"inherit\"`, `\"pausable\"`, `\"always\"` or `\"disabled\"`. Saved in the scene.",
     ),
     node(
         "move_and_slide",

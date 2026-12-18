@@ -22,7 +22,9 @@ use std::sync::Arc;
 /// 5. at the end of the pass, after every node's `process`, lays out
 ///    again if a control was moved or shown since step 1 (a dropdown
 ///    opened by a click), so nothing is drawn a frame at its old place;
-/// 6. asks for the pointer's shape ([`Control::cursor`]) with
+/// 6. puts the text a field copied (Cmd / Ctrl+C or X) on the
+///    clipboard;
+/// 7. asks for the pointer's shape ([`Control::cursor`]) with
 ///    `NodeContext::set_cursor`, only when it changes: a UI whose
 ///    controls never ask for another shape never asks. An app that
 ///    picks the pointer itself turns this off
@@ -241,6 +243,7 @@ impl Node for UiRoot {
         let viewport = ctx.render().viewport();
         let me = ctx.current_id();
         let mut input = ctx.input().clone();
+        self.clicks.wheel_mods = crate::KeyMods::of(&input);
         if !self.keyboard {
             input.keys_pressed.clear();
             input.keys_down.clear();
@@ -259,6 +262,7 @@ impl Node for UiRoot {
         layout_children(tree, &self.registry, render, me, viewport, &self.theme);
         let request = self.focus_request.take();
         self.clicks.now += f64::from(dt.max(0.0));
+        self.clicks.dt = dt.max(0.0);
         let routed = route(
             tree,
             &self.registry,
@@ -289,6 +293,9 @@ impl Node for UiRoot {
         self.tooltip.update(frame, render, &self.theme);
         if let Some(icon) = new_cursor.filter(|_| self.drives_cursor) {
             ctx.set_cursor(icon);
+        }
+        if let Some(text) = routed.copied {
+            ctx.copy_text(text);
         }
         for (id, signal) in routed.signals {
             signal(ctx, id);

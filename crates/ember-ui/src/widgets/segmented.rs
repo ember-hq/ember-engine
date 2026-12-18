@@ -11,7 +11,12 @@
 //! Right while focused, picks it and emits [`SegmentPicked`];
 //! [`set_selected`](Segmented::set_selected) picks from outside, with
 //! no signal.
+//!
+//! Picked by the user, the raised pill slides to its segment in
+//! [`MOTION_TIME`](crate::MOTION_TIME), eased (at once with
+//! `Theme::reduce_motion`); picked from outside, it is there at once.
 
+use crate::theme::{ease, mix, step_toward, with_alpha};
 use crate::{Control, ControlBase, Measure, UiDrawContext};
 use ember_core::math::Rect;
 use ember_input::{Key, MouseButton};
@@ -38,6 +43,10 @@ pub struct Segmented {
     selected: usize,
     /// `None` = `Theme::font_size`.
     pub size: Option<f32>,
+    /// Where the pill slides from (a segment index, part way while it
+    /// moves) and how far it is, 0 to 1.
+    slide_from: f32,
+    slide: f32,
 }
 
 impl Segmented {
@@ -50,7 +59,16 @@ impl Segmented {
             options,
             selected,
             size: None,
+            slide_from: selected as f32,
+            slide: 1.0,
         }
+    }
+
+    /// Where the pill is now, as a segment index: part way between two
+    /// while it slides.
+    pub fn pill(&self) -> f32 {
+        let to = self.selected as f32;
+        self.slide_from + (to - self.slide_from) * ease(self.slide)
     }
 
     pub fn selected(&self) -> usize {
@@ -61,6 +79,8 @@ impl Segmented {
     pub fn set_selected(&mut self, index: usize) {
         if index < self.options.len() {
             self.selected = index;
+            self.slide_from = index as f32;
+            self.slide = 1.0;
         }
     }
 
@@ -68,6 +88,8 @@ impl Segmented {
         if index >= self.options.len() || index == self.selected {
             return;
         }
+        self.slide_from = self.pill();
+        self.slide = 0.0;
         self.selected = index;
         self.base
             .emit(move |control| SegmentPicked { control, index });
@@ -142,29 +164,45 @@ impl Control for Segmented {
         }
     }
 
-    /// The field in `field_bg` with its border; the picked segment in
-    /// the hovered button colour with bright text, the others dim.
+    fn animate(&mut self, dt: f32) {
+        if self.slide < 1.0 {
+            self.slide = step_toward(self.slide, 1.0, dt, self.base.theme.reduce_motion);
+        }
+    }
+
+    /// The field in `field_bg` with its border (lighter under the
+    /// pointer); the pill in the hovered button colour over a faint
+    /// shadow, sliding to the picked segment; the picked text bright,
+    /// the others dim.
     fn draw_control(&self, ui: &mut UiDrawContext) {
         let theme = ui.theme().clone();
         let r = self.rect();
         let radius = theme.corner_radius;
         // The field's corners round a little more than the segments'.
         let outer = if radius > 0.0 { radius + INSET } else { 0.0 };
+        if ui.shows_focus_ring() {
+            ui.draw_focus_ring(r, outer);
+        }
         ui.draw_background_rounded(r, outer, theme.field_bg);
-        let border = if ui.is_focused() && theme.button_focus_ring {
-            theme.focus_border
+        let border = if ui.is_hovered() {
+            theme.field_border_hover
         } else {
             theme.field_border
         };
         ui.draw_border_rounded(r, outer, 1.0, border);
         let size = self.size.unwrap_or(theme.font_size);
+        let pill = self.pill();
+        if !self.options.is_empty() {
+            let first = self.segment_rect(0);
+            let at = Rect::new(first.x + first.w * pill, first.y, first.w, first.h);
+            let under = Rect::new(at.x, at.y + 1.0, at.w, at.h);
+            ui.draw_background_rounded(under, radius, with_alpha(theme.shadow, 0.5));
+            ui.draw_background_rounded(at, radius, theme.button_bg_hover);
+        }
         for (i, text) in self.options.iter().enumerate() {
             let seg = self.segment_rect(i);
-            let picked = i == self.selected;
-            if picked {
-                ui.draw_background_rounded(seg, radius, theme.button_bg_hover);
-            }
-            let color = if picked { theme.text } else { theme.text_dim };
+            let near = (1.0 - (i as f32 - pill).abs()).clamp(0.0, 1.0);
+            let color = mix(theme.text_dim, theme.text, near);
             let m = ui.render().measure_line(None, text, size);
             let x = seg.x + (seg.w - m.width) / 2.0;
             let y = seg.y + (seg.h - m.height) / 2.0 + m.offset_y;
@@ -195,6 +233,25 @@ mod tests {
         assert_eq!(s.selected(), 1);
         s.on_key_press(Key::Right);
         assert_eq!(s.selected(), 1, "no wrap");
+    }
+
+    #[test]
+    fn the_pill_slides_to_a_picked_segment() {
+        let mut s = Segmented::new(["a", "b", "c"], 0);
+        s.pick(2);
+        assert_eq!(s.pill(), 0.0, "it starts where it was");
+        s.animate(crate::MOTION_TIME / 2.0);
+        assert!((s.pill() - 1.0).abs() < 1e-4, "half way: {}", s.pill());
+        s.animate(1.0);
+        assert_eq!(s.pill(), 2.0);
+        s.set_selected(0);
+        assert_eq!(s.pill(), 0.0, "set from outside: there at once");
+        let mut t = crate::Theme::dark();
+        t.reduce_motion = true;
+        s.base_mut().theme = std::sync::Arc::new(t);
+        s.pick(1);
+        s.animate(0.001);
+        assert_eq!(s.pill(), 1.0);
     }
 
     #[test]

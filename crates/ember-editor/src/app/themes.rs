@@ -165,8 +165,10 @@ pub fn resolve(settings: &EditorSettings, dir: &Path) -> (EditorTheme, Vec<Strin
 /// theme from now on (before the first window is built). The problems
 /// are given back; the window reports them once it shows.
 pub fn load_at_start(dir: &Path) -> Vec<String> {
-    let (theme, problems) = resolve(&EditorSettings::load(dir), dir);
+    let settings = EditorSettings::load(dir);
+    let (theme, problems) = resolve(&settings, dir);
     style::set_palette(theme);
+    style::set_reduce_motion(settings.reduce_motion());
     problems
 }
 

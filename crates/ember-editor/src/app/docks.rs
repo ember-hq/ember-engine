@@ -5,8 +5,8 @@
 //! ┌──────────── toolbar ─────────────────── [▌][▂][▐] ┐  dock buttons
 //! │ left dock  ┃ scene view                 ┃ right   │
 //! │ Scene      ┃                            ┃ dock    │  ┃ splitters
-//! │ Add Node   ┃                            ┃ Insp.   │
-//! │ Project    ┣━━━━━━━━━━━━━━━━━━━━━━━━━━━━┫ Signals │
+//! │ Project    ┃                            ┃ Insp.   │
+//! │            ┣━━━━━━━━━━━━━━━━━━━━━━━━━━━━┫ Signals │
 //! │            ┃ bottom dock: Output │ Console │ Shell │ Profiler
 //! └──────────────────── status bar ───────────────────┘
 //! ```
@@ -23,7 +23,7 @@
 //! - **Saved per user** ([`DockLayout`]), in the editor's own
 //!   `settings.json` (`crate::prefs`), never in the game.
 
-use super::style;
+use super::style::{self, space};
 use super::{CommandRequested, EditorCommand, EditorLayout, add, node_mut, pin_panel, set_visible};
 use crate::icons::{Icon, IconSheet};
 use ember_core::math::Rect;
@@ -54,7 +54,6 @@ pub const BOTTOM_MAX: f32 = 900.0;
 pub enum LeftTab {
     #[default]
     Scene,
-    AddNode,
     Project,
 }
 
@@ -77,25 +76,22 @@ pub enum BottomTab {
 }
 
 impl LeftTab {
-    pub const ALL: [Self; 3] = [Self::Scene, Self::AddNode, Self::Project];
+    pub const ALL: [Self; 2] = [Self::Scene, Self::Project];
     pub fn name(self) -> &'static str {
         match self {
             Self::Scene => "scene",
-            Self::AddNode => "add_node",
             Self::Project => "project",
         }
     }
     pub fn title(self) -> &'static str {
         match self {
             Self::Scene => "Scene",
-            Self::AddNode => "Add Node",
             Self::Project => "Project",
         }
     }
     pub fn icon(self) -> Icon {
         match self {
             Self::Scene => Icon::SceneTree,
-            Self::AddNode => Icon::AddNode,
             Self::Project => Icon::FolderOpen,
         }
     }
@@ -375,8 +371,8 @@ fn rail_button(title: &str) -> Button {
     Button::new(title)
         .flat()
         .with_align(Alignment::Center)
-        .with_padding(Vec2::new(4.0, 4.0))
-        .with_min_size(Vec2::new(RAIL_W - 8.0, RAIL_W - 12.0))
+        .with_padding(Vec2::splat(space::XS))
+        .with_min_size(Vec2::new(RAIL_W - 2.0 * space::XS, RAIL_W - space::MD))
 }
 
 impl Docks {
@@ -399,8 +395,8 @@ impl Docks {
             tree,
             left_rail,
             VBox::new()
-                .with_spacing(2.0)
-                .with_padding(Margins::new(4.0, 6.0, 4.0, 6.0))
+                .with_spacing(space::XXS)
+                .with_padding(space::xy(space::XS, space::SM))
                 .with_anchors(Anchors::FULL_RECT),
         );
         for t in LeftTab::ALL {
@@ -412,8 +408,8 @@ impl Docks {
             tree,
             right_rail,
             VBox::new()
-                .with_spacing(2.0)
-                .with_padding(Margins::new(4.0, 6.0, 4.0, 6.0))
+                .with_spacing(space::XXS)
+                .with_padding(space::xy(space::XS, space::SM))
                 .with_anchors(Anchors::FULL_RECT),
         );
         for t in RightTab::ALL {
@@ -431,16 +427,16 @@ impl Docks {
             tree,
             bottom_strip,
             HBox::new()
-                .with_spacing(2.0)
-                .with_padding(Margins::new(6.0, 2.0, 6.0, 2.0))
+                .with_spacing(space::XXS)
+                .with_padding(space::xy(space::XS, space::XXS))
                 .with_anchors(Anchors::FULL_RECT),
         );
         for t in BottomTab::ALL {
             let b = Button::new(t.title())
                 .flat()
                 .with_size(style::theme().font_size_small + 1.0)
-                .with_padding(Vec2::new(8.0, 2.0))
-                .with_min_size(Vec2::new(0.0, STRIP_H - 6.0))
+                .with_padding(Vec2::new(space::SM, space::XXS))
+                .with_min_size(Vec2::new(0.0, STRIP_H - 2.0 * space::XXS))
                 .with_tooltip(format!("Open {}", t.title()));
             buttons.push((add(tree, row, b), DockPlace::Bottom(t)));
         }
@@ -926,6 +922,7 @@ impl super::EditorApp {
             SettingsPanel => panels.settings,
             UnsavedAlert => panels.alert,
             EditorSettingsPanel => panels.editor_settings,
+            AddNodeDialog => panels.add_node,
             OutputPanel => panels.output,
             ShellPanel => panels.shell,
             ConsolePanel => panels.console,
@@ -1019,7 +1016,6 @@ impl From<super::DockTab> for LeftTab {
     fn from(t: super::DockTab) -> Self {
         match t {
             super::DockTab::Scene => Self::Scene,
-            super::DockTab::Library => Self::AddNode,
             super::DockTab::Project => Self::Project,
         }
     }
@@ -1029,7 +1025,6 @@ impl From<LeftTab> for super::DockTab {
     fn from(t: LeftTab) -> Self {
         match t {
             LeftTab::Scene => Self::Scene,
-            LeftTab::AddNode => Self::Library,
             LeftTab::Project => Self::Project,
         }
     }

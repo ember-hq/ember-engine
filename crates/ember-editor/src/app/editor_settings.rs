@@ -3,7 +3,9 @@
 //! never in a game. On the dialog shell, three pages:
 //!
 //! * **General**: what the Play button does by default (in the editor
-//!   or in a window) and whether the game pauses on the Scene tab.
+//!   or in a window), whether the game pauses on the Scene tab, and
+//!   whether each Play clears the Output (the Output's own switch,
+//!   `general.clear_output_on_play`, shows the same setting).
 //! * **Appearance**: Ember Dark, Ember Light or your own `theme.json`;
 //!   an accent; Reduce motion; the theme file (Open file, Import… from
 //!   the clipboard, Copy).
@@ -15,10 +17,9 @@
 //! dialog opened, Done (Cmd+S, Return) keeps it. A theme problem (a bad
 //! colour, a token that is not one) goes to the Output tab by name.
 
-use super::dialog::{
-    self, Card, FIELD_H, PageSpec, PickCard, Shell, ShellSpec, ghost, size, switch,
-};
-use super::style::{self, ACCENTS, EditorTheme};
+use super::dialog::{self, Card, FIELD_H, PageSpec, PickCard, Shell, ShellSpec, ghost, switch};
+use super::setting_row::PAD_X;
+use super::style::{self, ACCENTS, EditorTheme, space};
 use super::themes;
 use super::{CommandRequested, EditorCommand, EditorLayout, add, node_mut, set_label};
 use crate::icons::{Icon, IconSheet};
@@ -64,6 +65,8 @@ pub fn page_named(name: &str) -> Option<EditorPage> {
 pub enum Change {
     PlayDefault(PlayDefault),
     PauseOnSceneTab(bool),
+    /// Each Play starts with an empty Output (`general.clear_output_on_play`).
+    ClearOutputOnPlay(bool),
     ReduceMotion(bool),
     Theme(ThemeChoice),
     Accent(String),
@@ -100,6 +103,9 @@ pub struct PrefsState {
 /// How often `theme.json` is looked at while it is the theme.
 pub const POLL: Duration = Duration::from_secs(1);
 
+/// An accent swatch's side: a 24 point dot with room for its ring.
+const SWATCH: f32 = 32.0;
+
 fn shortcut(mac: &str) -> String {
     if cfg!(target_os = "macos") {
         mac.to_string()
@@ -133,9 +139,11 @@ pub struct EditorSettingsPanel {
     pub shell: Shell,
     pub play: NodeId,
     pub pause: NodeId,
+    /// Clear on play: the same setting as the Output's switch.
+    pub clear_output: NodeId,
     pub themes: [ThemeCard; 3],
-    /// The accent swatches: their ring and their button.
-    pub accents: Vec<(NodeId, NodeId)>,
+    /// The accent swatches, one button each.
+    pub accents: Vec<NodeId>,
     pub reduce_motion: NodeId,
     pub open_file: NodeId,
     pub import: NodeId,
@@ -151,7 +159,7 @@ fn pages() -> [PageSpec; 3] {
     [
         PageSpec {
             label: "General",
-            icon: Icon::Play,
+            icon: Icon::Inspector,
             hint: "How the editor plays and moves around",
             ready: true,
         },
@@ -174,8 +182,8 @@ fn theme_card(tree: &mut NodeTree, parent: NodeId, name: &str, note: &str) -> Th
     let p = style::palette();
     let card = PickCard::build(tree, parent, Vec2::new(180.0, 126.0), 10.0);
     if let Some(c) = node_mut::<VBox>(tree, card.content) {
-        c.padding = Margins::all(8.0);
-        c.spacing = 8.0;
+        c.padding = Margins::all(space::SM);
+        c.spacing = space::SM;
     }
     let window = add(
         tree,
@@ -202,8 +210,8 @@ fn theme_card(tree: &mut NodeTree, parent: NodeId, name: &str, note: &str) -> Th
         tree,
         window,
         VBox::new()
-            .with_spacing(5.0)
-            .with_padding(Margins::all(10.0))
+            .with_spacing(space::XS)
+            .with_padding(Margins::all(space::SM))
             .with_anchors(Anchors {
                 left: 0.28,
                 top: 0.0,
@@ -224,20 +232,14 @@ fn theme_card(tree: &mut NodeTree, parent: NodeId, name: &str, note: &str) -> Th
         style::spacer(tree, strip);
         bar
     });
-    let words = add(tree, card.content, HBox::new().with_spacing(6.0));
-    let name = add(
+    let words = add(
         tree,
-        words,
-        Label::new(name).with_size(size::BODY).with_color(p.text),
+        card.content,
+        HBox::new().with_spacing(space::INLINE_GAP),
     );
+    let name = add(tree, words, Label::new(name).with_role(TextRole::Body));
     style::spacer(tree, words);
-    let note = add(
-        tree,
-        words,
-        Label::new(note)
-            .with_size(size::SMALL)
-            .with_color(p.text_muted),
-    );
+    let note = add(tree, words, Label::new(note).with_role(TextRole::Caption));
     ThemeCard {
         card,
         window,
@@ -290,16 +292,24 @@ impl EditorSettingsPanel {
             false,
         );
         let pause = switch(tree, row, true);
+        let row = shell.row(
+            tree,
+            &card,
+            "Clear the Output on play",
+            "Each Play starts with an empty Output. Off, the lines stay and each Play adds a divider.",
+            false,
+        );
+        let clear_output = switch(tree, row, false);
 
         // Appearance.
         shell.section(tree, 1, "Theme");
-        let strip = add(tree, shell.pages[1], HBox::new().with_spacing(12.0));
+        let strip = add(tree, shell.pages[1], HBox::new().with_spacing(space::MD));
         let themes = [
             theme_card(tree, strip, "Ember Dark", "default"),
             theme_card(tree, strip, "Ember Light", ""),
             theme_card(tree, strip, "Your file", themes::THEME_FILE),
         ];
-        shell.gap(tree, 1, 14.0);
+        shell.gap(tree, 1, space::MD);
         let card: Card = shell.card(tree, 1, None);
         let row = shell.row(
             tree,
@@ -314,29 +324,20 @@ impl EditorSettingsPanel {
             let colour = style::parse_hex(hex).unwrap_or(p.accent);
             let col = add(tree, row, VBox::new());
             style::spacer(tree, col);
-            let ring = add(
-                tree,
-                col,
-                Panel::new()
-                    .with_background(colour)
-                    .with_border(2.0, Some(colour))
-                    .with_corner_radius(12.0)
-                    .with_min_size(Vec2::new(24.0, 24.0)),
-            );
             let mut b = Button::new("")
-                .flat()
-                .with_anchors(Anchors::FULL_RECT)
-                .with_padding(Vec2::ZERO);
+                .with_style(ButtonStyle::Swatch)
+                .with_tint(colour)
+                .with_min_size(Vec2::splat(SWATCH));
             b.base_mut().tooltip = hex.into();
-            let button = add(tree, ring, b);
+            let button = add(tree, col, b);
             style::spacer(tree, col);
-            accents.push((ring, button));
+            accents.push(button);
         }
         let row = shell.row(
             tree,
             &card,
             "Reduce motion",
-            "Fewer moving things: the flame and the panels keep still.",
+            "The flame keeps still; panels, switches, menus, folds and hover fades change at once.",
             false,
         );
         let reduce_motion = switch(tree, row, false);
@@ -351,7 +352,7 @@ impl EditorSettingsPanel {
         let open_file = add(tree, row, ghost("Open file"));
         let import = add(tree, row, ghost("Import…"));
         let copy = add(tree, row, ghost("Copy"));
-        shell.gap(tree, 1, 12.0);
+        shell.gap(tree, 1, space::MD);
         let pre = add(
             tree,
             shell.pages[1],
@@ -364,8 +365,9 @@ impl EditorSettingsPanel {
             tree,
             pre,
             VBox::new()
-                .with_spacing(2.0)
-                .with_padding(Margins::new(14.0, 12.0, 14.0, 12.0))
+                .with_spacing(space::XXS)
+                // Its lines start where the rows' words do.
+                .with_padding(space::xy(PAD_X, space::MD))
                 .with_anchors(Anchors::FULL_RECT)
                 .collapsing_hidden(),
         );
@@ -375,7 +377,7 @@ impl EditorSettingsPanel {
                     tree,
                     pre_col,
                     Label::new("")
-                        .with_size(size::SECTION)
+                        .with_role(TextRole::Caption)
                         .with_color(p.text_secondary)
                         .with_ellipsis(),
                 )
@@ -416,7 +418,7 @@ impl EditorSettingsPanel {
                 tree,
                 row,
                 Keycap::new(shortcut(keys))
-                    .with_size(size::SECTION)
+                    .with_size(style::theme().font_size_small)
                     .with_colors(p.keycap, p.keycap_border, p.text),
             );
         }
@@ -425,6 +427,7 @@ impl EditorSettingsPanel {
             shell,
             play,
             pause,
+            clear_output,
             themes,
             accents,
             reduce_motion,
@@ -473,6 +476,7 @@ impl EditorSettingsPanel {
         }
         for (id, on) in [
             (self.pause, s.pause_on_scene_tab()),
+            (self.clear_output, s.clear_output_on_play()),
             (self.reduce_motion, s.reduce_motion()),
             (self.remember, s.remember_layout()),
         ] {
@@ -518,13 +522,13 @@ impl EditorSettingsPanel {
             }
         }
         let picked = s.accent().map(str::to_ascii_uppercase);
-        for (hex, &(ring, _)) in ACCENTS.iter().zip(&self.accents) {
+        for (hex, &swatch) in ACCENTS.iter().zip(&self.accents) {
             let colour = style::parse_hex(hex).unwrap_or(p.accent);
             let on = picked.as_deref() == Some(*hex)
                 || (picked.is_none() && colour == EditorTheme::preset_accent(s.theme_choice()));
-            if let Some(panel) = node_mut::<Panel>(tree, ring) {
-                panel.background = Some(colour);
-                panel.border_color = Some(if on { p.text_strong } else { colour });
+            if let Some(b) = node_mut::<Button>(tree, swatch) {
+                b.tint = Some(colour);
+                b.selected = on;
             }
         }
         let text = file.map_or_else(
@@ -579,7 +583,7 @@ impl EditorSettingsPanel {
         }
         let change = if let Some(i) = self.themes.iter().position(|t| t.card.button == button) {
             Change::Theme(ThemeChoice::ALL[i])
-        } else if let Some(i) = self.accents.iter().position(|&(_, b)| b == button) {
+        } else if let Some(i) = self.accents.iter().position(|&b| b == button) {
             Change::Accent(ACCENTS[i].to_string())
         } else if button == self.open_file {
             Change::OpenThemeFile
@@ -596,6 +600,8 @@ impl EditorSettingsPanel {
     fn on_toggle(&self, switch: NodeId, on: bool) -> Option<EditorCommand> {
         let change = if switch == self.pause {
             Change::PauseOnSceneTab(on)
+        } else if switch == self.clear_output {
+            Change::ClearOutputOnPlay(on)
         } else if switch == self.reduce_motion {
             Change::ReduceMotion(on)
         } else if switch == self.remember {
@@ -693,7 +699,7 @@ impl super::EditorApp {
     }
 
     /// Show the dialog's state.
-    fn sync_prefs(&mut self, tree: &mut NodeTree, panels: super::Panels) {
+    pub(super) fn sync_prefs(&mut self, tree: &mut NodeTree, panels: super::Panels) {
         let file = self.theme_file();
         let (s, note) = (self.prefs.current.clone(), self.prefs.note.clone());
         if let Some(panel) =
@@ -708,6 +714,7 @@ impl super::EditorApp {
     pub(super) fn apply_theme(&mut self, tree: &mut NodeTree, panels: super::Panels) {
         let dir = self.prefs_folder().unwrap_or_default();
         let (theme, problems) = themes::resolve(&self.prefs.current, &dir);
+        style::set_reduce_motion(self.prefs.current.reduce_motion());
         let old = (*style::palette()).clone();
         style::set_palette(theme.clone());
         themes::restyle(tree, panels.ui_root, &old, &theme);
@@ -720,7 +727,7 @@ impl super::EditorApp {
     }
 
     /// Save the settings (when there is a folder for them).
-    fn save_prefs(&mut self) {
+    pub(super) fn save_prefs(&mut self) {
         if let Some(dir) = self.prefs_folder()
             && let Err(e) = self.prefs.current.save(&dir)
         {
@@ -767,11 +774,13 @@ impl super::EditorApp {
         let theme_before = (
             self.prefs.current.theme_choice(),
             self.prefs.current.accent().map(str::to_string),
+            self.prefs.current.reduce_motion(),
         );
         self.prefs.note.clear();
         match change {
             Change::PlayDefault(play) => self.prefs.current.set_play_default(play),
             Change::PauseOnSceneTab(on) => self.prefs.current.set_pause_on_scene_tab(on),
+            Change::ClearOutputOnPlay(on) => self.prefs.current.set_clear_output_on_play(on),
             Change::ReduceMotion(on) => self.prefs.current.set_reduce_motion(on),
             Change::Theme(t) => self.prefs.current.set_theme_choice(t),
             Change::Accent(hex) => {
@@ -832,6 +841,7 @@ impl super::EditorApp {
         let theme_after = (
             self.prefs.current.theme_choice(),
             self.prefs.current.accent().map(str::to_string),
+            self.prefs.current.reduce_motion(),
         );
         if theme_after != theme_before {
             self.apply_theme(ctx.tree(), panels);

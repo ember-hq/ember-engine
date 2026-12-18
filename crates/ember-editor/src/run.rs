@@ -335,13 +335,29 @@ pub fn launch(classes: ClassDB) {
             if std::env::var_os("EMBER_EDITOR_PLAY").is_some() {
                 app.request(crate::app::EditorCommand::PlayCurrent);
             }
+            // Dev aid, with `EMBER_SCREENSHOT`: the bottom dock open on
+            // this tab (`output`, `console`, `shell`, `profiler`).
+            if let Ok(name) = std::env::var("EMBER_EDITOR_BOTTOM")
+                && let Some(tab) = crate::app::BottomTab::ALL
+                    .into_iter()
+                    .find(|t| t.name() == name)
+            {
+                app.request(crate::app::EditorCommand::OpenDock(
+                    crate::app::DockPlace::Bottom(tab),
+                ));
+            }
             // Dev aid, with `EMBER_SCREENSHOT`: the node at this path
             // (`Player/Sprite`) is selected, for a picture of the
             // inspector.
             // Dev aid, with `EMBER_SCREENSHOT`: a dialog open at start
             // (D7.7), for pictures of it.
-            if let Ok(which) = std::env::var("EMBER_EDITOR_DIALOG") {
-                crate::app::preview_dialog(&mut app, &which);
+            // `add-node` opens the Add Node dialog (D7.8), its search
+            // typed with `EMBER_EDITOR_ADD_FILTER`.
+            app.dev_add_filter = std::env::var("EMBER_EDITOR_ADD_FILTER").ok();
+            match std::env::var("EMBER_EDITOR_DIALOG").as_deref() {
+                Ok("add-node") => app.request(crate::app::EditorCommand::OpenAddNode),
+                Ok(which) => crate::app::preview_dialog(&mut app, which),
+                Err(_) => {}
             }
             if let Some(path) = std::env::var_os("EMBER_EDITOR_SELECT")
                 && let Some(id) = app.doc.find(&path.to_string_lossy())

@@ -597,7 +597,7 @@ fn play_and_stop_are_stamped_lines_of_the_output() {
     idle(&mut e);
     let out = app(&e).output.clone();
     assert!(
-        matches!(&out[0], OutputLine::Info(m) if m.starts_with("Playing")),
+        matches!(&out[0], OutputLine::Divider(m) if m.starts_with("Playing the unsaved scene · ")),
         "{out:?}"
     );
     assert!(

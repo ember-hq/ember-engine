@@ -19,7 +19,7 @@
 //! file (`TileDraft`).
 
 use super::atlas::{AtlasView, CellPicked, editor_control};
-use super::style::{self, ROW_H};
+use super::style::{self, CONTROL_H, ROW_H, space};
 use super::{
     CommandRequested, EditorCommand, EditorLayout, add, is_shown, node_mut, pin_panel, set_label,
     set_visible,
@@ -57,7 +57,7 @@ pub struct SlotPicked {
 }
 
 const SLOT: f32 = 44.0;
-const GAP: f32 = 4.0;
+const GAP: f32 = space::XS;
 
 /// The 16 neighbour cases of an autotile rule, each drawn with its
 /// tile and bars on the sides where the neighbour is terrain.
@@ -239,43 +239,47 @@ impl TilePanel {
             Panel::new()
                 .with_background(style::palette().chrome)
                 .with_border(1.0, Some(style::palette().line))
-                .with_padding(Margins::new(8.0, 6.0, 8.0, 6.0)),
+                .with_padding(space::panel()),
         );
         let column = add(
             tree,
             panel,
             VBox::new()
-                .with_spacing(6.0)
+                .with_spacing(space::SECTION_GAP)
                 .with_anchors(Anchors::FULL_RECT),
         );
-        let head = add(tree, column, HBox::new().with_spacing(4.0));
+        let head = add(tree, column, HBox::new().with_spacing(space::INLINE_GAP));
         let title = add(
             tree,
             head,
             Label::new("")
-                .with_min_size(Vec2::new(0.0, ROW_H + 2.0))
+                .with_min_size(Vec2::new(0.0, CONTROL_H))
                 .expanding(),
         );
         let small = |t: &str| {
             Button::new(t)
                 .flat()
-                .with_min_size(Vec2::new(0.0, ROW_H + 2.0))
+                .with_min_size(Vec2::new(0.0, CONTROL_H))
         };
         let undo = add(tree, head, small("Undo"));
         let redo = add(tree, head, small("Redo"));
         let save = add(tree, head, small("Save").with_hint(style::command_key("S")));
         let close = add(tree, head, small("×"));
-        let body = add(tree, column, HBox::new().with_spacing(8.0).expanding());
+        let body = add(
+            tree,
+            column,
+            HBox::new().with_spacing(space::LG).expanding(),
+        );
 
         let mut fields = Vec::new();
         let field_row = |tree: &mut NodeTree, parent: NodeId, caption: &str| {
-            let row = add(tree, parent, HBox::new().with_spacing(4.0));
+            let row = add(tree, parent, HBox::new().with_spacing(space::LABEL_GAP));
             add(
                 tree,
                 row,
                 Label::new(caption)
                     .with_color(theme.text_dim)
-                    .with_min_size(Vec2::new(64.0, ROW_H + 2.0)),
+                    .with_min_size(Vec2::new(64.0, CONTROL_H)),
             );
             row
         };
@@ -283,7 +287,7 @@ impl TilePanel {
             add(
                 tree,
                 row,
-                TextInput::new().with_min_size(Vec2::new(w, ROW_H + 2.0)),
+                TextInput::new().with_min_size(Vec2::new(w, CONTROL_H)),
             )
         };
 
@@ -292,7 +296,7 @@ impl TilePanel {
             tree,
             body,
             VBox::new()
-                .with_spacing(4.0)
+                .with_spacing(space::ROW_GAP)
                 .with_min_size(Vec2::new(220.0, 0.0)),
         );
         add(tree, left, style::caption("Atlas"));
@@ -303,7 +307,7 @@ impl TilePanel {
         add(
             tree,
             r,
-            Label::new("×").with_min_size(Vec2::new(0.0, ROW_H + 2.0)),
+            Label::new("×").with_min_size(Vec2::new(0.0, CONTROL_H)),
         );
         fields.push((input(tree, r, 54.0), TileField::TileH));
         for (caption, what) in [
@@ -315,21 +319,21 @@ impl TilePanel {
         }
         let filter = add(tree, left, small("Pixel art (sharp)"));
         add(tree, left, style::caption("Tiles"));
-        let r = add(tree, left, HBox::new().with_spacing(4.0));
+        let r = add(tree, left, HBox::new().with_spacing(space::INLINE_GAP));
         fields.push((
             add(
                 tree,
                 r,
                 TextInput::new()
                     .with_placeholder("x name")
-                    .with_min_size(Vec2::new(96.0, ROW_H + 2.0)),
+                    .with_min_size(Vec2::new(96.0, CONTROL_H)),
             ),
             TileField::NewTile,
         ));
         let add_tile = add(tree, r, small("Add"));
         let remove_tile = add(tree, r, small("Remove"));
         let scroll = add(tree, left, ScrollContainer::new().expanding());
-        let tile_list = add(tree, scroll, VBox::new().with_spacing(1.0));
+        let tile_list = add(tree, scroll, VBox::new().with_spacing(0.0));
 
         // Middle: the atlas.
         let atlas = add(
@@ -345,18 +349,18 @@ impl TilePanel {
             tree,
             body,
             VBox::new()
-                .with_spacing(4.0)
-                .with_min_size(Vec2::new(AutotileGrid::size().x + 8.0, 0.0)),
+                .with_spacing(space::ROW_GAP)
+                .with_min_size(Vec2::new(AutotileGrid::size().x + space::SM, 0.0)),
         );
         add(tree, right, style::caption("Tile"));
         let r = field_row(tree, right, "Symbol");
         fields.push((input(tree, r, 40.0), TileField::Symbol));
         let r = field_row(tree, right, "Name");
         fields.push((input(tree, r, 120.0), TileField::Name));
-        let r = add(tree, right, HBox::new().with_spacing(4.0));
+        let r = add(tree, right, HBox::new().with_spacing(space::INLINE_GAP));
         let collides = add(tree, r, small("Collides"));
         let casts_shadow = add(tree, r, small("Casts shadow"));
-        let r = add(tree, right, HBox::new().with_spacing(4.0));
+        let r = add(tree, right, HBox::new().with_spacing(space::INLINE_GAP));
         let clear_atlas = add(tree, r, small("No atlas cell"));
         add(tree, right, style::caption("Autotile"));
         let autotile = add(tree, right, small("Paint terrain with this set"));
@@ -372,7 +376,7 @@ impl TilePanel {
                 r,
                 TextInput::new()
                     .with_placeholder("P>Q 12")
-                    .with_min_size(Vec2::new(120.0, ROW_H + 2.0)),
+                    .with_min_size(Vec2::new(120.0, CONTROL_H)),
             ),
             TileField::Variants,
         ));

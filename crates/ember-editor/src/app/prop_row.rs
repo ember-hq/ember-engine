@@ -1,49 +1,57 @@
 //! The property rows the inspector and the live inspector share (v0.4
-//! D7.5): one 28 px row per value, a label column and a field column.
+//! D7.5): one row per value on a two-column grid, a label column
+//! [`LABEL_W`] wide and a value column that fills the rest, then a
+//! reserved reset column (D7.8).
 //!
 //! ```text
-//!  Position        X [ 120   ]  Y [ 64    ]  ↺
-//!  Rotation          [ 90                °]
-//!  Visible           [✓]
-//!  Shape             [ Rect             ▼ ]
-//!  Modulate          [■] [ #CCC2DB        ]
-//!  Texture           [ art/sky.png      ] 📂
+//!  Position   [X 120      ] [Y 64       ] ↺
+//!  Rotation   [ 90                    ° ]
+//!  Visible    [✓]
+//!  Shape      [ Rect                  ▾ ]
+//!  Modulate   [■] [ #CCC2DB             ]
+//!  Texture    [ art/sky.png           ] 📂
 //! ```
 //!
+//! - Every value column starts and ends at the same x: a vector's two
+//!   fields split it, a single field spans it, so single and paired
+//!   rows line up. Gaps come from [`style::space`].
 //! - The label is the key made readable ([`humanise`]: `floor_max_angle`
 //!   reads "Floor max angle"); its tooltip has the raw key and what the
 //!   property does (ADR-108). Dragging a number's label (or a vector's X
-//!   or Y letter) scrubs it ([`Scrub`]): Shift for fine steps, Cmd or
-//!   Ctrl for coarse ones.
+//!   or Y tag, inside its field) scrubs it ([`Scrub`]): Shift for fine
+//!   steps, Cmd or Ctrl for coarse ones. Both show the left–right
+//!   pointer.
 //! - Numbers show at most three decimals ([`number_text`]); a field left
 //!   as shown sets nothing, so the stored value keeps its precision.
-//!   `rotation` (radians) shows in degrees, other angles get a ° too.
+//!   `rotation` (radians) shows in degrees, other angles too, with the
+//!   ° inside the field's right edge.
 //! - A bool is a small checkbox, an enum opens a [`ListPopup`], a colour
 //!   is a swatch (it opens the [`ColorPicker`]) and a hex field, a file is
 //!   a field and a folder button.
-//! - A reset button (↺) at the end shows on hover when the value differs
-//!   from its default.
+//! - The reset button (↺, "Back to default: 16") shows on rows whose
+//!   value differs from its default, in a column every row keeps, so
+//!   nothing moves when it comes or goes.
 
-use super::style::{self, ROW_H};
+use super::style::{self, CONTROL_H, ROW_H, space};
 use super::{add, node_mut, place, set_button, set_field, set_label, set_visible};
 use crate::icons::{Icon, IconSheet};
 use crate::value;
+use ember_core::CursorIcon;
 use ember_core::math::Rect;
 use ember_core::{Color, Variant};
 use ember_scene::{NodeContext, NodeId, NodeTree, PropertyHint};
 use ember_ui::prelude::*;
+use ember_ui::widgets::{CHECK_INDENT, PREFIX_W, SCROLLBAR_WIDTH};
 use glam::Vec2;
 
-/// The label column at the default dock width.
-pub const LABEL_W: f32 = 104.0;
-/// A vector's axis letter.
-const AXIS_W: f32 = 12.0;
+/// The label column.
+pub const LABEL_W: f32 = 96.0;
 /// The reset button's column (kept even without one, so fields line up).
-const RESET_W: f32 = 22.0;
+pub const RESET_W: f32 = 20.0;
 /// The checkbox's side.
-const CHECK: f32 = 18.0;
+const CHECK: f32 = 16.0;
 /// Small icons in a row.
-const ROW_ICON: f32 = 16.0;
+const ROW_ICON: f32 = space::ICON;
 
 /// Words written in capitals in a readable name.
 const ACRONYMS: &[&str] = &[
@@ -320,6 +328,35 @@ pub struct PropRow {
     pub range: Option<[f32; 2]>,
 }
 
+/// A value as the reset button's tooltip names it: `16`, `0, 0`,
+/// `90°`, `on`, `#FFFFFF`, `Rect`.
+pub fn value_text(v: &Variant, angle: Option<Angle>) -> String {
+    match v {
+        Variant::Bool(b) => if *b { "on" } else { "off" }.into(),
+        Variant::String(s) if s.is_empty() => "empty".into(),
+        Variant::String(s) => s.clone(),
+        _ => {
+            let parts = shown_parts(v, angle).join(", ");
+            if angle.is_some() {
+                format!("{parts}°")
+            } else {
+                parts
+            }
+        }
+    }
+}
+
+/// The reset button's tooltip: what it puts back.
+pub fn reset_tooltip(spec: &RowSpec) -> String {
+    match (&spec.default, spec.group) {
+        (Some(d), _) => format!("Back to default: {}", value_text(d, spec.angle)),
+        (None, Group::Property) if spec.reset_always => "Back to the instance's scene".into(),
+        (None, Group::Property) => "Back to default".into(),
+        (None, Group::Export) => "Back to the script's default".into(),
+        (None, Group::Param) => "Back to the shader's default".into(),
+    }
+}
+
 impl PropRow {
     /// The reset button has something to put back.
     pub fn differs(&self) -> bool {
@@ -416,14 +453,15 @@ impl PropRow {
     }
 }
 
-/// Spawn one row under `list`.
+/// Spawn one row under `list`: the label column, the value column
+/// (fields, a checkbox, a list, a swatch) and the reset column.
 pub fn spawn_row(ctx: &mut NodeContext, list: NodeId, spec: &RowSpec) -> PropRow {
     let p = style::palette();
     let theme = style::theme();
     let row = ctx.spawn_child(
         list,
         HBox::new()
-            .with_spacing(4.0)
+            .with_spacing(space::LABEL_GAP)
             .with_min_size(Vec2::new(0.0, ROW_H)),
     );
     let label_colour = match spec.mark {
@@ -431,23 +469,42 @@ pub fn spawn_row(ctx: &mut NodeContext, list: NodeId, spec: &RowSpec) -> PropRow
         Mark::Set | Mark::Changed => p.text,
         Mark::Plain => p.text_secondary,
     };
-    let label = ctx.spawn_child(
+    let kind = kind_of(spec.value, spec.hint);
+    let scrubs = spec.editable
+        && matches!(kind, Kind::Fields(_))
+        && matches!(
+            spec.value,
+            Variant::Int(_) | Variant::Float(_) | Variant::Vec2(_)
+        );
+    let mut label = Label::new(humanise(spec.key))
+        .with_ellipsis()
+        .with_color(label_colour)
+        .with_size(theme.font_size_small + 1.0)
+        .with_min_size(Vec2::new(LABEL_W, ROW_H))
+        .with_tooltip(PropRow::tooltip(spec.key, spec.doc));
+    if scrubs {
+        label = label.with_cursor(CursorIcon::ResizeEw);
+    }
+    let label = ctx.spawn_child(row, label);
+    // The value column: every row's starts and ends at the same x.
+    let values = ctx.spawn_child(
         row,
-        Label::new(humanise(spec.key))
-            .with_ellipsis()
-            .with_color(label_colour)
-            .with_size(theme.font_size_small + 1.0)
-            .with_min_size(Vec2::new(LABEL_W, ROW_H))
-            .with_tooltip(PropRow::tooltip(spec.key, spec.doc)),
+        HBox::new()
+            .with_spacing(space::INLINE_GAP)
+            .with_min_size(Vec2::new(0.0, ROW_H))
+            .expanding(),
     );
     let border = (spec.mark == Mark::Changed).then_some(p.changed);
     let field = |text: String| {
         let mut f = TextInput::new()
             .with_text(text)
-            .with_min_size(Vec2::new(24.0, ROW_H))
+            .with_min_size(Vec2::new(24.0, CONTROL_H))
             .with_tooltip(spec.doc)
             .expanding();
         f.border_color = border;
+        if spec.angle.is_some() {
+            f.suffix = "°".into();
+        }
         f
     };
     let shown = shown_parts(spec.value, spec.angle);
@@ -455,7 +512,7 @@ pub fn spawn_row(ctx: &mut NodeContext, list: NodeId, spec: &RowSpec) -> PropRow
     let mut pick = None;
     let (editor, text) = if !spec.editable {
         let t = ctx.spawn_child(
-            row,
+            values,
             Label::new(value::format(spec.value))
                 .with_ellipsis()
                 .with_color(p.text_muted)
@@ -464,17 +521,17 @@ pub fn spawn_row(ctx: &mut NodeContext, list: NodeId, spec: &RowSpec) -> PropRow
         );
         (None, Some(t))
     } else {
-        let editor = match kind_of(spec.value, spec.hint) {
+        let editor = match kind {
             Kind::Toggle => {
                 let slot = ctx.spawn_child(
-                    row,
+                    values,
                     Panel::transparent()
-                        .with_min_size(Vec2::new(24.0, ROW_H))
+                        .with_min_size(Vec2::new(CHECK, ROW_H))
                         .expanding(),
                 );
                 let mut b = Button::new("")
                     .with_anchors(Anchors::new(0.0, 0.5, 0.0, 0.5))
-                    .with_offset(Vec2::new(1.0, -CHECK / 2.0))
+                    .with_offset(Vec2::new(0.0, -CHECK / 2.0))
                     .with_min_size(Vec2::splat(CHECK))
                     .with_padding(Vec2::ZERO)
                     .with_size(theme.font_size_small)
@@ -488,56 +545,61 @@ pub fn spawn_row(ctx: &mut NodeContext, list: NodeId, spec: &RowSpec) -> PropRow
                     PropertyHint::None => &[],
                 };
                 let b = Button::new(spec.value.as_str().unwrap_or(""))
-                    .with_align(Alignment::Left)
-                    .with_hint("▼")
-                    .with_min_size(Vec2::new(24.0, ROW_H))
+                    .dropdown()
+                    .with_min_size(Vec2::new(24.0, CONTROL_H))
                     .with_tooltip(spec.doc)
                     .expanding();
-                RowEditor::Cycle(ctx.spawn_child(row, b), names)
+                RowEditor::Cycle(ctx.spawn_child(values, b), names)
             }
             Kind::Color => {
                 let c = spec.value.as_color().unwrap_or(Color::WHITE);
                 let swatch = ctx.spawn_child(
-                    row,
+                    values,
                     Button::new("")
                         .with_style(ButtonStyle::Accent)
                         .with_tint(c)
-                        .with_min_size(Vec2::new(ROW_H + 6.0, ROW_H))
+                        .with_min_size(Vec2::new(CONTROL_H + space::SM, CONTROL_H))
                         .with_tooltip("Pick a colour"),
                 );
-                let hex = ctx.spawn_child(row, field(shown[0].clone()));
+                let hex = ctx.spawn_child(values, field(shown[0].clone()));
                 RowEditor::Color { swatch, hex }
             }
             Kind::Fields(_) => {
                 let vector = matches!(spec.value, Variant::Vec2(_));
                 let mut fields = Vec::new();
                 for (i, text) in shown.iter().enumerate() {
-                    if vector {
-                        let (letter, colour) = if i == 0 {
-                            ("X", p.axis_x)
-                        } else {
-                            ("Y", p.axis_y)
-                        };
-                        axes.push(
-                            ctx.spawn_child(
-                                row,
-                                Label::new(letter)
-                                    .with_color(colour)
-                                    .with_size(theme.font_size_small)
-                                    .with_align(Alignment::Center)
-                                    .with_min_size(Vec2::new(AXIS_W, ROW_H))
-                                    .with_tooltip("Drag to change it"),
-                            ),
-                        );
+                    if !vector {
+                        fields.push(ctx.spawn_child(values, field(text.clone())));
+                        continue;
                     }
-                    fields.push(ctx.spawn_child(row, field(text.clone())));
-                }
-                if spec.angle.is_some() {
-                    ctx.spawn_child(
-                        row,
-                        Label::new("°")
-                            .with_color(p.text_muted)
-                            .with_min_size(Vec2::new(8.0, ROW_H)),
+                    // The axis tag sits inside the field; a handle over
+                    // it scrubs that part (and keeps the press from the
+                    // text).
+                    let (letter, colour) = if i == 0 {
+                        ("X", p.axis_x)
+                    } else {
+                        ("Y", p.axis_y)
+                    };
+                    let cell = ctx.spawn_child(
+                        values,
+                        Panel::transparent()
+                            .with_min_size(Vec2::new(24.0, CONTROL_H))
+                            .expanding(),
+                    );
+                    let f = field(text.clone())
+                        .with_prefix(letter, Some(colour))
+                        .with_anchors(Anchors::FULL_RECT);
+                    fields.push(ctx.spawn_child(cell, f));
+                    axes.push(
+                        ctx.spawn_child(
+                            cell,
+                            Panel::transparent()
+                                .with_anchors(Anchors::new(0.0, 0.0, 0.0, 1.0))
+                                .with_min_size(Vec2::new(PREFIX_W, 0.0))
+                                .with_cursor(CursorIcon::ResizeEw)
+                                .with_tooltip(format!("Drag to change {letter}"))
+                                .blocking(),
+                        ),
                     );
                 }
                 if spec.file {
@@ -545,7 +607,7 @@ pub fn spawn_row(ctx: &mut NodeContext, list: NodeId, spec: &RowSpec) -> PropRow
                         .flat()
                         .with_align(Alignment::Center)
                         .with_padding(Vec2::ZERO)
-                        .with_min_size(Vec2::new(RESET_W + 2.0, ROW_H))
+                        .with_min_size(Vec2::new(CONTROL_H, CONTROL_H))
                         .with_tooltip("Pick a file");
                     if let Some(sheet) = spec.icons {
                         b.set_icon(Some(ButtonIcon {
@@ -555,7 +617,7 @@ pub fn spawn_row(ctx: &mut NodeContext, list: NodeId, spec: &RowSpec) -> PropRow
                             ..ButtonIcon::new(sheet.image(Icon::FolderOpen))
                         }));
                     }
-                    pick = Some(ctx.spawn_child(row, b));
+                    pick = Some(ctx.spawn_child(values, b));
                 }
                 RowEditor::Fields {
                     fields,
@@ -571,14 +633,14 @@ pub fn spawn_row(ctx: &mut NodeContext, list: NodeId, spec: &RowSpec) -> PropRow
             .flat()
             .with_align(Alignment::Center)
             .with_padding(Vec2::ZERO)
-            .with_min_size(Vec2::new(RESET_W, ROW_H))
-            .with_tooltip("Put back the default");
-        paint_reset(&mut b, spec.icons, spec.reset_always && differs);
-        Some(ctx.spawn_child(row, b))
+            .with_min_size(Vec2::new(RESET_W, CONTROL_H))
+            .with_tooltip(reset_tooltip(spec));
+        paint_reset(&mut b, spec.icons, differs, false);
+        Some(ctx.spawn_child(values, b))
     } else {
         ctx.spawn_child(
-            row,
-            Panel::transparent().with_min_size(Vec2::new(RESET_W, ROW_H)),
+            values,
+            Panel::transparent().with_min_size(Vec2::new(RESET_W, CONTROL_H)),
         );
         None
     };
@@ -602,14 +664,14 @@ pub fn spawn_row(ctx: &mut NodeContext, list: NodeId, spec: &RowSpec) -> PropRow
     }
 }
 
-/// The checkbox: an accent fill and a tick when on, an empty field
-/// when off.
+/// The checkbox: an accent fill and a drawn check when on, an empty
+/// box when off.
 fn paint_check(b: &mut Button, on: bool) {
     let p = style::palette();
-    let (style, text) = if on {
-        (ButtonStyle::Accent, "✓")
+    let style = if on {
+        ButtonStyle::Accent
     } else {
-        (ButtonStyle::Normal, "")
+        ButtonStyle::Normal
     };
     if b.style != style {
         b.style = style;
@@ -617,23 +679,26 @@ fn paint_check(b: &mut Button, on: bool) {
     if b.tint != Some(p.accent) {
         b.tint = Some(p.accent);
     }
-    if b.text != text {
-        b.set_text(text);
+    if !b.text.is_empty() {
+        b.set_text("");
+    }
+    if b.checked != on {
+        b.checked = on;
     }
     if b.selected != on {
         b.set_selected(on);
     }
 }
 
-/// The reset button: shown when `shown` (hovered, or always), else
-/// clear but still in its place.
-pub fn paint_reset(b: &mut Button, icons: Option<IconSheet>, shown: bool) {
+/// The reset button: there only when the value differs from its
+/// default (`shown`; its column stays either way), brighter while its
+/// row is `hovered`. The icon is the curved back arrow.
+pub fn paint_reset(b: &mut Button, icons: Option<IconSheet>, shown: bool, hovered: bool) {
     let p = style::palette();
-    let tint = if shown {
-        p.text_secondary
-    } else {
-        Color::new(0.0, 0.0, 0.0, 0.0)
-    };
+    if b.base().visible != shown {
+        b.base_mut().visible = shown;
+    }
+    let tint = if hovered { p.text } else { p.text_muted };
     match icons {
         Some(sheet) => {
             let want = ButtonIcon {
@@ -824,16 +889,54 @@ impl Scrub {
 
 // --- The list popup (an enum) -----------------------------------------
 
-/// The names of an enum, under its button: a click picks one.
+/// Rows a list shows before it scrolls.
+pub const LIST_ROWS: usize = 10;
+/// Room inside the list's edge, around its rows.
+const LIST_PAD: f32 = 4.0;
+/// Between the button and the list, and the list and the window's edge.
+const LIST_GAP: f32 = 4.0;
+
+/// Where a popup of `size` goes for the field at `at` in `window`: under
+/// it, or above it when it does not fit below and there is more room
+/// above; kept inside the window.
+pub fn popup_place(at: Rect, size: Vec2, window: Rect) -> Vec2 {
+    let below = at.y + at.h + LIST_GAP;
+    let room_below = window.y + window.h - LIST_GAP - below;
+    let room_above = at.y - LIST_GAP - (window.y + LIST_GAP);
+    let y = if size.y > room_below && room_above > room_below {
+        (at.y - LIST_GAP - size.y).max(window.y + LIST_GAP)
+    } else {
+        below.min(window.y + window.h - LIST_GAP - size.y)
+    };
+    let x =
+        at.x.min(window.x + window.w - LIST_GAP - size.x)
+            .max(window.x + LIST_GAP);
+    Vec2::new(x, y)
+}
+
+/// The names of an enum, under its button (above it near the window's
+/// bottom), at least as wide: a click picks one. The current one has a
+/// check; the highlighted one (under the pointer, or moved to with the
+/// keys) is lit. While it is open its button keeps the keys: ↑ ↓ Home
+/// End move the highlight, Enter or Space picks, a letter jumps to the
+/// next name starting with it, Escape or Tab closes. Past
+/// [`LIST_ROWS`] names it scrolls.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ListPopup {
     pub panel: NodeId,
+    pub scroll: NodeId,
     pub list: NodeId,
     pub items: Vec<(NodeId, String)>,
     /// The row it is open for.
     pub key: Option<String>,
     /// The button it opened from.
     pub opener: Option<NodeId>,
+    /// The lit row.
+    pub highlight: usize,
+    /// Where the pointer was last frame: only a pointer that moves
+    /// lights the row under it (one resting there as the list opens
+    /// does not take the light from the current name).
+    pub pointer: Option<Vec2>,
 }
 
 impl ListPopup {
@@ -846,20 +949,27 @@ impl ListPopup {
                 .blocking()
                 .hidden(),
         );
-        let list = add(
+        let scroll = add(
             tree,
             panel,
+            ScrollContainer::new().with_anchors(Anchors::FULL_RECT),
+        );
+        let list = add(
+            tree,
+            scroll,
             VBox::new()
                 .with_spacing(0.0)
-                .with_padding(Margins::all(4.0))
-                .with_anchors(Anchors::FULL_RECT),
+                .with_padding(Margins::all(LIST_PAD)),
         );
         Self {
             panel,
+            scroll,
             list,
             items: Vec::new(),
             key: None,
             opener: None,
+            highlight: 0,
+            pointer: None,
         }
     }
 
@@ -867,7 +977,11 @@ impl ListPopup {
         self.key.is_some()
     }
 
-    /// Open under `opener` with `names`, `current` marked.
+    /// Open under `opener` with `names`, `current` checked and lit.
+    ///
+    /// The rows go into the tree at once (not at the end of the frame),
+    /// so the list is laid out before it is first drawn: it never shows
+    /// a frame empty or at its old place.
     pub fn open(
         &mut self,
         ctx: &mut NodeContext,
@@ -878,48 +992,157 @@ impl ListPopup {
         current: &str,
     ) {
         self.close(ctx);
-        for &n in names {
-            let b = ctx.spawn_child(
+        let theme = style::theme();
+        let widest = names
+            .iter()
+            .map(|n| ctx.render().measure_text(n, theme.font_size).width)
+            .fold(0.0, f32::max);
+        let window = ctx.viewport();
+        let tree = ctx.tree();
+        self.highlight = names.iter().position(|&n| n == current).unwrap_or(0);
+        for (i, &n) in names.iter().enumerate() {
+            let b = add(
+                tree,
                 self.list,
                 Button::new(n)
                     .flat()
-                    .with_selected(n == current)
+                    .with_indent(CHECK_INDENT)
+                    .with_checked(n == current)
+                    .with_selected(i == self.highlight)
                     .with_min_size(Vec2::new(0.0, ROW_H)),
             );
             self.items.push((b, n.to_string()));
         }
-        let window = ctx.viewport();
-        let tree = ctx.tree();
         let at = rect_of(tree, opener).unwrap_or_default();
-        let h = names.len() as f32 * ROW_H + 8.0;
-        let w = at.w.max(120.0);
-        let below = at.y + at.h + 2.0;
-        let y = if below + h > window.h {
-            (at.y - h - 2.0).max(0.0)
-        } else {
-            below
-        };
-        let x = at.x.min((window.w - w).max(0.0));
-        place::<Panel>(tree, self.panel, Vec2::new(x, y), Vec2::new(w, h));
+        let shown = names.len().min(LIST_ROWS);
+        let scrolls = names.len() > LIST_ROWS;
+        let h = shown as f32 * ROW_H + 2.0 * LIST_PAD;
+        let bar = if scrolls { SCROLLBAR_WIDTH } else { 0.0 };
+        let inner = widest + CHECK_INDENT + 2.0 * theme.button_padding.x + 2.0 * LIST_PAD;
+        let w = at.w.max(inner + bar).max(120.0);
+        let size = Vec2::new(w, h);
+        let pos = popup_place(at, size, window);
+        place::<Panel>(tree, self.panel, pos, size);
+        if let Some(s) = node_mut::<ScrollContainer>(tree, self.scroll) {
+            s.set_scroll(0.0);
+        }
         raise(tree, self.panel, ui_root);
         set_visible(tree, self.panel, true);
+        if let Some(b) = node_mut::<Button>(tree, opener) {
+            b.set_selected(true);
+        }
+        if let Some(r) = node_mut::<UiRoot>(tree, ui_root) {
+            r.request_focus(Some(opener));
+        }
         self.key = Some(key.to_string());
         self.opener = Some(opener);
+        self.pointer = None;
+        self.reveal(tree);
     }
 
     pub fn close(&mut self, ctx: &mut NodeContext) {
+        let tree = ctx.tree();
         for (b, _) in std::mem::take(&mut self.items) {
-            ctx.despawn(b);
+            let _ = tree.remove(b);
+        }
+        if let Some(b) = self.opener.and_then(|o| node_mut::<Button>(tree, o)) {
+            b.set_selected(false);
+            let _ = b.take_list_keys();
         }
         self.key = None;
         self.opener = None;
-        set_visible(ctx.tree(), self.panel, false);
+        set_visible(tree, self.panel, false);
     }
 
     /// The name a click on `button` picks.
     pub fn picked(&self, button: NodeId) -> Option<(String, String)> {
         let (_, name) = self.items.iter().find(|(b, _)| *b == button)?;
         Some((self.key.clone()?, name.clone()))
+    }
+
+    /// The lit row's pick.
+    pub fn highlighted(&self) -> Option<(String, String)> {
+        let (_, name) = self.items.get(self.highlight)?;
+        Some((self.key.clone()?, name.clone()))
+    }
+
+    /// Light row `index` (and scroll it into view).
+    pub fn light(&mut self, tree: &mut NodeTree, index: usize) {
+        let index = index.min(self.items.len().saturating_sub(1));
+        if index == self.highlight {
+            return;
+        }
+        self.highlight = index;
+        for (i, (b, _)) in self.items.iter().enumerate() {
+            if let Some(b) = node_mut::<Button>(tree, *b)
+                && b.selected != (i == index)
+            {
+                b.set_selected(i == index);
+            }
+        }
+        self.reveal(tree);
+    }
+
+    /// Scroll the lit row into view.
+    fn reveal(&self, tree: &mut NodeTree) {
+        if let Some(s) = node_mut::<ScrollContainer>(tree, self.scroll) {
+            let top = LIST_PAD + self.highlight as f32 * ROW_H;
+            s.reveal(top - LIST_PAD, ROW_H + 2.0 * LIST_PAD);
+        }
+    }
+
+    /// The row a letter `ch` jumps to: the next one after the lit row
+    /// whose name starts with it, round to the top.
+    pub fn row_for_letter(&self, ch: char) -> Option<usize> {
+        let n = self.items.len();
+        let lower = ch.to_lowercase().next()?;
+        (1..=n).map(|k| (self.highlight + k) % n).find(|&i| {
+            self.items[i]
+                .1
+                .chars()
+                .next()
+                .and_then(|c| c.to_lowercase().next())
+                == Some(lower)
+        })
+    }
+
+    /// One frame of an open list: the pointer lights the row under it;
+    /// the keys its button kept move the light. `Some(pick)` for Enter
+    /// or Space; `close` is set for Escape or Tab.
+    pub fn frame(&mut self, tree: &mut NodeTree, pos: Vec2) -> ListFrame {
+        let mut out = ListFrame::default();
+        if !self.is_open() {
+            return out;
+        }
+        let moved = self.pointer.is_some_and(|p| p != pos);
+        self.pointer = Some(pos);
+        if moved && let Some(i) = self.items.iter().position(|(b, _)| hovered(tree, *b)) {
+            self.light(tree, i);
+        }
+        let (keys, typed) = self
+            .opener
+            .and_then(|o| node_mut::<Button>(tree, o))
+            .map(|b| b.take_list_keys())
+            .unwrap_or_default();
+        let last = self.items.len().saturating_sub(1);
+        for key in keys {
+            use ember_input::Key as K;
+            match key {
+                K::Down => self.light(tree, (self.highlight + 1).min(last)),
+                K::Up => self.light(tree, self.highlight.saturating_sub(1)),
+                K::Home | K::PageUp => self.light(tree, 0),
+                K::End | K::PageDown => self.light(tree, last),
+                K::Enter | K::Space => out.pick = self.highlighted(),
+                K::Escape | K::Tab => out.close = true,
+                _ => {}
+            }
+        }
+        for ch in typed.chars() {
+            if let Some(i) = self.row_for_letter(ch) {
+                self.light(tree, i);
+            }
+        }
+        out
     }
 
     /// A press at `pos` outside the list and its button closes it.
@@ -931,6 +1154,15 @@ impl ListPopup {
                 .and_then(|o| rect_of(tree, o))
                 .is_some_and(|r| r.contains(pos))
     }
+}
+
+/// What an open list asked for this frame ([`ListPopup::frame`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ListFrame {
+    /// Enter or Space: the row's key and the lit name.
+    pub pick: Option<(String, String)>,
+    /// Escape or Tab.
+    pub close: bool,
 }
 
 // --- The colour picker ------------------------------------------------
@@ -972,18 +1204,18 @@ impl ColorPicker {
             tree,
             panel,
             VBox::new()
-                .with_spacing(6.0)
-                .with_padding(Margins::all(10.0))
+                .with_spacing(space::SM)
+                .with_padding(space::panel())
                 .with_anchors(Anchors::FULL_RECT),
         );
-        let head = add(tree, column, HBox::new().with_spacing(6.0));
+        let head = add(tree, column, HBox::new().with_spacing(space::INLINE_GAP));
         let preview = add(
             tree,
             head,
             Panel::new()
                 .with_background(Color::WHITE)
                 .with_border(1.0, Some(p.raised_border))
-                .with_min_size(Vec2::new(ROW_H + 6.0, ROW_H)),
+                .with_min_size(Vec2::new(ROW_H + space::SM, ROW_H)),
         );
         let hex = add(
             tree,
@@ -1003,14 +1235,14 @@ impl ColorPicker {
             p.text_secondary,
         ];
         for (i, name) in ["R", "G", "B", "A"].into_iter().enumerate() {
-            let row = add(tree, column, HBox::new().with_spacing(6.0));
+            let row = add(tree, column, HBox::new().with_spacing(space::INLINE_GAP));
             add(
                 tree,
                 row,
                 Label::new(name)
                     .with_color(p.text_secondary)
                     .with_size(theme.font_size_small)
-                    .with_min_size(Vec2::new(12.0, 22.0)),
+                    .with_min_size(Vec2::new(space::MD, space::XL)),
             );
             bars[i] = add(
                 tree,
@@ -1018,7 +1250,7 @@ impl ColorPicker {
                 ProgressBar::new(0.0, 1.0)
                     .with_fill(fills[i])
                     .with_background(p.field)
-                    .with_min_size(Vec2::new(0.0, 22.0))
+                    .with_min_size(Vec2::new(0.0, space::XL))
                     .with_tooltip("Drag to change it")
                     .expanding(),
             );
@@ -1029,7 +1261,7 @@ impl ColorPicker {
                     .with_color(p.text_secondary)
                     .with_size(theme.font_size_small)
                     .with_align(Alignment::Right)
-                    .with_min_size(Vec2::new(30.0, 22.0)),
+                    .with_min_size(Vec2::new(space::XXL, space::XL)),
             );
         }
         Self {
@@ -1340,6 +1572,17 @@ impl RowsUi {
         {
             self.list.close(ctx);
         }
+        let asked = self.list.frame(ctx.tree(), pos);
+        if let Some((key, name)) = asked.pick {
+            self.list.close(ctx);
+            out.push(RowAct::Edit {
+                group: self.list_group,
+                key,
+                edit: super::Edit::Set(Variant::String(name)),
+            });
+        } else if asked.close {
+            self.list.close(ctx);
+        }
         if self.color.is_open() && escape {
             self.color.close(ctx.tree());
             self.color_row = None;
@@ -1409,9 +1652,8 @@ impl RowsUi {
         for r in rows {
             let Some(b) = r.reset else { continue };
             let on = self.hovered.as_ref() == Some(&(r.group, r.key.clone()));
-            let shown = r.differs() && (on || r.reset_always);
             if let Some(b) = node_mut::<Button>(tree, b) {
-                paint_reset(b, icons, shown);
+                paint_reset(b, icons, r.differs(), on);
             }
         }
         out
@@ -1421,6 +1663,25 @@ impl RowsUi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_popup_opens_under_its_field_or_above_it_near_the_bottom() {
+        let window = Rect::new(0.0, 0.0, 800.0, 600.0);
+        let size = Vec2::new(160.0, 120.0);
+        // Room below: under the field, 4 apart.
+        let at = Rect::new(100.0, 100.0, 140.0, 28.0);
+        assert_eq!(popup_place(at, size, window), Vec2::new(100.0, 132.0));
+        // Near the bottom: above it.
+        let at = Rect::new(100.0, 520.0, 140.0, 28.0);
+        assert_eq!(popup_place(at, size, window), Vec2::new(100.0, 396.0));
+        // Near the right edge: moved in.
+        let at = Rect::new(700.0, 100.0, 90.0, 28.0);
+        assert_eq!(popup_place(at, size, window).x, 800.0 - 4.0 - 160.0);
+        // Too tall for either side: below, kept inside the window.
+        let tall = Vec2::new(160.0, 590.0);
+        let at = Rect::new(100.0, 10.0, 140.0, 28.0);
+        assert_eq!(popup_place(at, tall, window).y, 6.0);
+    }
 
     #[test]
     fn keys_read_as_words() {

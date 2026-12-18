@@ -35,7 +35,7 @@
 
 use super::inspector::PAD;
 use super::prop_row::{self, Group, Mark, PropRow, RowAct, RowEditor, RowSpec, RowsUi, angle_of};
-use super::style::{self, ROW_H};
+use super::style::{self, ROW_H, space};
 use super::{
     CommandRequested, Edit, EditorApp, EditorCommand, EditorLayout, Inspector, Outline, TAB_H, add,
     node_mut, pin_panel, place, set_button, set_label, set_visible, with_panel,
@@ -203,8 +203,8 @@ impl LiveInspector {
             tree,
             strip,
             HBox::new()
-                .with_spacing(6.0)
-                .with_padding(Margins::new(PAD, 0.0, 4.0, 0.0))
+                .with_spacing(space::SM)
+                .with_padding(Margins::new(PAD, 0.0, space::XS, 0.0))
                 .with_anchors(Anchors::FULL_RECT),
         );
         add(
@@ -236,7 +236,7 @@ impl LiveInspector {
             tree,
             panel,
             VBox::new()
-                .with_spacing(4.0)
+                .with_spacing(space::STACK_GAP)
                 .with_padding(Margins::new(PAD, PAD, PAD, 0.0))
                 .with_offset(Vec2::new(0.0, TAB_H)),
         );
@@ -255,7 +255,7 @@ impl LiveInspector {
                 .with_size(theme.font_size_small)
                 .with_color(style::palette().text_muted),
         );
-        let keep_row = add(tree, card, HBox::new().with_spacing(4.0));
+        let keep_row = add(tree, card, HBox::new().with_spacing(space::INLINE_GAP));
         let keep = add(
             tree,
             keep_row,
@@ -283,9 +283,9 @@ impl LiveInspector {
             tree,
             panel,
             VBox::new()
-                .with_spacing(6.0)
-                .with_padding(Margins::all(16.0))
-                .with_offset(Vec2::new(0.0, TAB_H + 8.0)),
+                .with_spacing(space::STACK_GAP)
+                .with_padding(space::panel())
+                .with_offset(Vec2::new(0.0, TAB_H + space::XS)),
         );
         add(
             tree,
@@ -311,8 +311,8 @@ impl LiveInspector {
             tree,
             scroll,
             VBox::new()
-                .with_spacing(2.0)
-                .with_padding(Margins::new(PAD, 2.0, PAD, PAD)),
+                .with_spacing(space::ROW_GAP)
+                .with_padding(Margins::new(PAD, space::SM, PAD - space::XS, PAD)),
         );
         let ui = RowsUi::build(tree, ui_root);
         let me = Self {
@@ -481,7 +481,10 @@ impl LiveInspector {
                 },
             };
             if section.as_ref() != Some(&here) {
-                let c = ctx.spawn_child(self.list, style::caption(&here));
+                let c = ctx.spawn_child(
+                    self.list,
+                    style::caption(&here).with_min_size(Vec2::new(0.0, ROW_H)),
+                );
                 self.captions.push(c);
                 section = Some(here);
             }

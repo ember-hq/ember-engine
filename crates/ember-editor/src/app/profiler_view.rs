@@ -2,32 +2,38 @@
 //! shows, while the game plays, where its frames' time goes.
 //!
 //! ```text
-//!  [Output] [Console] [Shell] [Profiler]  16.4 ms · 61 fps · 42 draws…   [Pause] ×
-//!  ▁▁▂▁▁▁▁▁█▁▁▁▂▁▁▁▁▁▁▁▁▁▁▁▁▁▂▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁ - - 16.7 ms   (the last 5 s)
-//!  Scripts   3.10 ms ▕█████      ▏    Slowest scripts
-//!  Physics   0.40 ms ▕█          ▏    scripts/slow.luau      2.80 ms ×1
-//!  Process   0.20 ms ▕           ▏    scripts/player.luau    0.21 ms ×2
-//!  UI        1.20 ms ▕██         ▏
-//!  Draw      2.00 ms ▕███        ▏
+//!  [Output] [Console] [Shell] [Profiler]                          ⏸ │ ×
+//!  (11.2 ms frame) (89 fps) (116 draws) (19 nodes) (15.3 ms peak)   Live
+//!  ┌──────────────────────────────────────────────────────────────────┐
+//!  │ 16.7 ms · 60 fps - - - - - - - - - - - - - - - - - - - - - ▂▃▂█▂▃ │
+//!  └──────────────────────────────────────────────────────────────────┘
+//!  PART       MS    SHARE                  SLOWEST SCRIPTS      MS  CALLS
+//!  ● Scripts  3.10  ━━━━━━━              scripts/slow.luau   2.80     1
+//!  ● Physics  0.40  ━                    scripts/player.luau 0.21     2
+//!  …
 //! ```
 //!
 //! While it is open the game is profiled (the tree's profiler, which
 //! Luau's `perf` reads too); the numbers change four times a second so
-//! they can be read. The bars are out of a 60 fps frame (16.7 ms), or
-//! the frame when it took longer.
+//! they can be read. The bars are each part's share of the frame (of a
+//! 60 fps frame, 16.7 ms, or of the frame when it took longer). Before
+//! a Play the tab is quiet: a line says how to fill it.
 //!
 //! The graph (ADR-106) shows the last frames ([`HISTORY_FRAMES`], about
-//! five seconds), each a bar stacked by part, with the 16.7 ms line.
+//! five seconds), each a bar stacked by part, under the 16.7 ms line.
 //! Hovering a bar shows that frame's numbers; a click picks it and
-//! pauses the graph, so a spike can be read; **Resume** goes on with the
-//! latest frames. The history is kept by the editor ([`FrameHistory`]),
-//! only while the tab is open: the profiler's cost when off is unchanged.
+//! pauses the graph, so a spike can be read; the head's Pause button
+//! (Resume while held) goes on with the latest frames. The history is
+//! kept by the editor ([`FrameHistory`]), only while the tab is open:
+//! the profiler's cost when off is unchanged.
+//!
+//! A short or narrow dock scrolls the page, both ways.
 
 use super::atlas::editor_control;
 use super::shell_view::{StripTabs, bottom_rect, dock_frame, head_button, head_icons};
-use super::style::{self, ROW_H};
+use super::style::{self, ROW_H, space};
 use super::{
-    BottomTab, CommandRequested, EditorCommand, EditorLayout, add, pin_panel, set_button,
+    BottomTab, CommandRequested, EditorCommand, EditorLayout, add, node_mut, pin_panel, set_button,
     set_label, set_visible,
 };
 use crate::icons::{Icon, IconSheet};
@@ -42,9 +48,17 @@ use std::collections::VecDeque;
 /// Frames the history keeps: about five seconds at 60 fps.
 pub const HISTORY_FRAMES: usize = 300;
 /// The graph's height.
-const GRAPH_H: f32 = 60.0;
+const GRAPH_H: f32 = 64.0;
+/// The page's narrowest: a narrower dock scrolls it sideways.
+pub const PAGE_MIN_W: f32 = 500.0;
+/// The tables' columns: a part's name, a time, a count.
+const NAME_W: f32 = 64.0;
+const MS_W: f32 = 56.0;
+const CALLS_W: f32 = 44.0;
+/// A table row's height.
+const LINE_H: f32 = ROW_H - space::SM;
 /// Scripts listed.
-pub const SCRIPT_ROWS: usize = 6;
+pub const SCRIPT_ROWS: usize = 5;
 /// Frames between two refreshes of the numbers.
 const REFRESH: u8 = 15;
 /// A 60 fps frame, in milliseconds: the bars' scale.
@@ -81,10 +95,23 @@ fn other_colour() -> Color {
 
 /// The budget line's name.
 pub const BUDGET_LABEL: &str = "16.7 ms · 60 fps";
+/// The head's stat chips: what each value is, and its tooltip.
+pub const CHIPS: [(&str, &str); 5] = [
+    (
+        "frame",
+        "The frame's time, from its first pass to the end of its draw",
+    ),
+    ("fps", "Frames per second, waiting for the screen included"),
+    ("draws", "Draw requests the frame sent to the renderer"),
+    ("nodes", "Nodes in the running tree"),
+    ("peak", "The slowest frame of the last five seconds"),
+];
 
 /// A part's bar this short still shows (two pixels), so a frame's
 /// parts never vanish into the ghost.
 const MIN_PART_PX: f32 = 2.0;
+/// The graph's corners.
+const GRAPH_RADIUS: f32 = 6.0;
 
 fn parts(f: &FrameProfile) -> [f64; 5] {
     [f.scripts_ms, f.physics_ms, f.process_ms, f.ui_ms, f.draw_ms]
@@ -187,7 +214,7 @@ impl FrameGraph {
 
     /// The width of one frame's slot.
     fn slot(&self) -> f32 {
-        self.rect().w / HISTORY_FRAMES as f32
+        (self.rect().w - 2.0).max(0.0) / HISTORY_FRAMES as f32
     }
 
     /// The bar under the window point `at`, if any.
@@ -196,8 +223,20 @@ impl FrameGraph {
         if !r.contains(at) || self.bars.is_empty() {
             return None;
         }
-        let from_right = ((r.x + r.w - at.x) / self.slot()).floor() as usize;
+        let right = r.x + r.w - 1.0;
+        if at.x >= right {
+            return self.bars.len().checked_sub(1);
+        }
+        let from_right = ((right - at.x) / self.slot()).floor() as usize;
         self.bars.len().checked_sub(from_right + 1)
+    }
+
+    /// The middle of bar `i`, in window points: where a pointer reads it.
+    pub fn bar_centre(&self, i: usize) -> Option<Vec2> {
+        let r = self.rect();
+        let from_right = self.bars.len().checked_sub(i + 1)?;
+        let x = r.x + r.w - 1.0 - (from_right as f32 + 0.5) * self.slot();
+        Some(Vec2::new(x, r.y + r.h / 2.0))
     }
 }
 
@@ -220,14 +259,22 @@ impl Control for FrameGraph {
         false
     }
     fn draw_control(&self, ui: &mut UiDrawContext) {
-        let r = self.rect();
-        ui.draw_background(r, style::palette().scene_view);
-        ui.draw_border(r, 1.0, style::palette().line);
+        let outer = self.rect();
+        let p = style::palette();
+        ui.draw_background_rounded(outer, GRAPH_RADIUS, p.scene_view);
+        ui.draw_border_rounded(outer, GRAPH_RADIUS, 1.0, p.line);
+        // The bars stand inside the frame, clear of its rounded corners.
+        let r = Rect::new(
+            outer.x + 1.0,
+            outer.y + 4.0,
+            (outer.w - 2.0).max(0.0),
+            (outer.h - 5.0).max(0.0),
+        );
         if r.w <= 0.0 || r.h <= 0.0 {
             return;
         }
         let px = r.h / self.scale_ms.max(1.0);
-        let slot = self.slot();
+        let slot = r.w / HISTORY_FRAMES as f32;
         let w = (slot - 1.0).max(1.0).min(slot);
         let n = self.bars.len();
         for (i, (parts, total)) in self.bars.iter().enumerate() {
@@ -257,40 +304,106 @@ impl Control for FrameGraph {
                 ui.draw_border(
                     Rect::new(x - 1.0, top - 1.0, w + 2.0, r.y + r.h - top + 1.0),
                     1.0,
-                    style::palette().text,
+                    p.text,
                 );
             }
         }
-        // The 60 fps budget: a line, and its name in a small chip at the
-        // right so it reads over the bars.
-        let line = r.y + r.h - FRAME_MS as f32 * px;
+        // The 60 fps budget: a soft dashed line, named at its left where
+        // the history starts and bars are fewest.
+        let line = (r.y + r.h - FRAME_MS as f32 * px).round();
         if line > r.y {
-            let warn = style::palette().changed;
-            ui.draw_background(
-                Rect::new(r.x, line, r.w, 1.0),
-                Color::new(warn.r, warn.g, warn.b, 0.6),
-            );
+            let muted = p.text_muted;
+            let dash = Color::new(muted.r, muted.g, muted.b, muted.a * 0.45);
+            let mut x = r.x + 4.0;
+            while x < r.x + r.w - 4.0 {
+                let len = 4.0_f32.min(r.x + r.w - 4.0 - x);
+                ui.draw_background(Rect::new(x, line, len, 1.0), dash);
+                x += 7.0;
+            }
             let size = style::theme().font_size_small - 1.0;
-            let text = BUDGET_LABEL;
-            let m = ui.render().measure_line(None, text, size);
+            let m = ui.render().measure_line(None, BUDGET_LABEL, size);
             let chip = Rect::new(
-                r.x + r.w - m.width - 12.0,
-                (line - m.height - 4.0).max(r.y + 1.0),
+                r.x + 6.0,
+                (line - m.height - 3.0).max(r.y),
                 m.width + 8.0,
                 m.height + 2.0,
             );
-            ui.draw_background_rounded(chip, 3.0, style::palette().scene_view);
+            ui.draw_background_rounded(chip, 3.0, p.scene_view);
             ui.draw_text(
-                text,
+                BUDGET_LABEL,
                 Vec2::new(chip.x + 4.0, chip.y + 1.0 + m.offset_y),
                 size,
-                warn,
+                muted,
             );
         }
     }
 }
 
 ember_ui::control_node!(FrameGraph);
+
+/// A part's share of the frame: a slim rounded track, filled in the
+/// part's colour (the theme's, read as it draws).
+pub struct ShareBar {
+    name: String,
+    base: ControlBase,
+    /// Which of [`PARTS`].
+    pub part: usize,
+    pub value: f32,
+    pub max: f32,
+}
+
+/// The share bar's thickness.
+const SHARE_H: f32 = 6.0;
+
+impl ShareBar {
+    pub fn new(part: usize) -> Self {
+        Self {
+            name: "ShareBar".into(),
+            base: ControlBase::new(),
+            part,
+            value: 0.0,
+            max: FRAME_MS as f32,
+        }
+    }
+
+    /// The share filled, 0 to 1.
+    pub fn ratio(&self) -> f32 {
+        if self.max > 0.0 {
+            (self.value / self.max).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+}
+
+editor_control!(ShareBar, "EditorShareBar");
+
+impl Control for ShareBar {
+    fn base(&self) -> &ControlBase {
+        &self.base
+    }
+    fn base_mut(&mut self) -> &mut ControlBase {
+        &mut self.base
+    }
+    fn wants_mouse(&self) -> bool {
+        false
+    }
+    fn draw_control(&self, ui: &mut UiDrawContext) {
+        let r = self.rect();
+        let h = SHARE_H.min(r.h);
+        let track = Rect::new(r.x, r.y + (r.h - h) / 2.0, r.w, h);
+        let p = style::palette();
+        ui.draw_background_rounded(track, h / 2.0, p.line);
+        if self.value > 0.0 {
+            // At least a dot, so a part that took a little shows.
+            let w = (track.w * self.ratio()).max(h).min(track.w);
+            let colour = part_colours()[self.part.min(PARTS.len() - 1)];
+            ui.draw_background_rounded(Rect::new(track.x, track.y, w, h), h / 2.0, colour);
+        }
+    }
+}
+
+ember_ui::control_node!(ShareBar);
 
 #[derive(Node, Clone, Debug)]
 #[class_name = "EditorProfiler"]
@@ -299,10 +412,22 @@ pub struct ProfilerPanel {
     pub panel: NodeId,
     /// The dock's chips.
     pub tabs: StripTabs,
+    /// What the page shows, at the right of the stat chips: `Live`,
+    /// `Paused`, `Frame 1234`.
     pub summary: NodeId,
-    /// Pause, or Resume while the graph holds still (ADR-106).
+    /// The stat chips' values, as [`CHIPS`] lists them.
+    pub chips: Vec<NodeId>,
+    /// Pause, or Resume while the graph holds still (ADR-106): an icon
+    /// button in the head, shown while there are frames.
     pub pause: NodeId,
     pub hide: NodeId,
+    /// Before a Play: the quiet page, its icon, line and hint.
+    pub empty: NodeId,
+    pub empty_icon: NodeId,
+    pub empty_title: NodeId,
+    pub empty_hint: NodeId,
+    /// The page of numbers, scrolled both ways when the dock is small.
+    pub page: NodeId,
     /// The last frames' graph.
     pub graph: NodeId,
     /// The bar under the pointer, and the frame the numbers show.
@@ -314,106 +439,264 @@ pub struct ProfilerPanel {
     /// Per part: its time and its bar.
     pub values: Vec<NodeId>,
     pub bars: Vec<NodeId>,
-    /// The slowest scripts' rows.
+    /// The slowest scripts' rows: path, time, calls.
     pub scripts: Vec<NodeId>,
+    pub script_ms: Vec<NodeId>,
+    pub script_calls: Vec<NodeId>,
     /// The frame shown, and frames to the next refresh.
     pub shown: u64,
     pub wait: u8,
+    /// The icons, once loaded, and whether Pause shows Resume.
+    pub sheet: Option<IconSheet>,
+    pub paused_icon: Option<bool>,
+}
+
+/// A rounded chip of the head strip: its value (returned), then what it
+/// is, dim. `tip` says more.
+fn stat_chip(tree: &mut NodeTree, row: NodeId, caption: &str, tip: &str) -> NodeId {
+    let p = style::palette();
+    let theme = style::theme();
+    let chip = add(
+        tree,
+        row,
+        Panel::new()
+            .with_background(p.chrome)
+            .with_border(1.0, Some(p.line))
+            .with_corner_radius(6.0)
+            .with_padding(space::xy(space::SM, 0.0))
+            .with_tooltip(tip),
+    );
+    let line = add(
+        tree,
+        chip,
+        HBox::new()
+            .with_spacing(space::XS)
+            .with_anchors(Anchors::FULL_RECT),
+    );
+    let value = add(
+        tree,
+        line,
+        Label::new("–")
+            .with_font(FontRole::Mono)
+            .with_size(theme.font_size_small + 1.0)
+            .with_color(p.text_strong),
+    );
+    add(
+        tree,
+        line,
+        Label::new(caption)
+            .with_size(theme.font_size_small)
+            .with_color(p.text_muted),
+    );
+    value
+}
+
+/// A box `size` big, centred in a slot `slot_w` wide (0: as wide as
+/// the box) of a row: a legend dot.
+fn centred(tree: &mut NodeTree, row: NodeId, slot_w: f32, size: Vec2, node: Panel) -> NodeId {
+    let slot = add(
+        tree,
+        row,
+        Panel::transparent().with_min_size(Vec2::new(slot_w.max(size.x), 0.0)),
+    );
+    let mut node = node.with_anchors(Anchors::CENTER).with_min_size(size);
+    node.base_mut().offset = -size / 2.0;
+    add(tree, slot, node)
+}
+
+/// A table's small heading, `w` wide (cut short, never widening its
+/// column).
+fn heading(text: &str, w: f32, align: Alignment) -> Label {
+    style::caption(text)
+        .with_align(align)
+        .with_ellipsis()
+        .with_min_size(Vec2::new(w, LINE_H))
+}
+
+/// A table's number, right-aligned in a column `w` wide.
+fn number(w: f32) -> Label {
+    Label::new("")
+        .with_font(FontRole::Mono)
+        .with_size(style::theme().font_size_small + 1.0)
+        .with_color(style::palette().text_secondary)
+        .with_align(Alignment::Right)
+        .with_min_size(Vec2::new(w, LINE_H))
 }
 
 impl ProfilerPanel {
     pub fn build(tree: &mut NodeTree, ui_root: NodeId, layout: &EditorLayout) -> Self {
         let theme = style::theme();
+        let p = style::palette();
         let frame = dock_frame(tree, ui_root, BottomTab::Profiler);
-        let (panel, head, column) = (frame.panel, frame.head, frame.column);
-        // Cut short with "…" when the dock is narrow: it never runs into
-        // Pause.
+        let (panel, column) = (frame.panel, frame.column);
+        let pause = head_button(
+            tree,
+            frame.actions,
+            "Pause",
+            "Pause the graph to read a frame",
+        );
+        let hide = frame.hide;
+        // The quiet page and the page of numbers share the room; one
+        // shows.
+        let room = add(tree, column, Panel::transparent().expanding());
+        let empty = add(
+            tree,
+            room,
+            VBox::new()
+                .with_spacing(space::STACK_GAP)
+                .with_anchors(Anchors::FULL_RECT),
+        );
+        style::spacer(tree, empty);
+        let empty_icon = add(
+            tree,
+            empty,
+            ember_ui::Icon::default()
+                .with_size(28.0)
+                .with_tint(p.text_disabled)
+                .with_min_size(Vec2::new(0.0, 36.0)),
+        );
+        let empty_title = add(
+            tree,
+            empty,
+            Label::new("")
+                .with_align(Alignment::Center)
+                .with_color(p.text_secondary),
+        );
+        let empty_hint = add(
+            tree,
+            empty,
+            Label::new("")
+                .with_align(Alignment::Center)
+                .with_size(theme.font_size_small + 1.0)
+                .with_color(p.text_muted),
+        );
+        style::spacer(tree, empty);
+        let page = add(
+            tree,
+            room,
+            ScrollContainer::new()
+                .horizontal()
+                .with_anchors(Anchors::FULL_RECT),
+        );
+        let sheet = add(
+            tree,
+            page,
+            VBox::new()
+                .with_spacing(space::SECTION_GAP)
+                .with_padding(Margins::new(0.0, 0.0, 0.0, space::XS))
+                .with_min_size(Vec2::new(PAGE_MIN_W, 0.0)),
+        );
+        // The head: the stat chips, and what is shown at the right.
+        let head = add(
+            tree,
+            sheet,
+            HBox::new()
+                .with_spacing(space::SM)
+                .with_min_size(Vec2::new(0.0, space::XL)),
+        );
+        let chips = CHIPS
+            .iter()
+            .map(|(caption, tip)| stat_chip(tree, head, caption, tip))
+            .collect();
+        // Cut short rather than widen the page: the graph keeps still.
         let summary = add(
             tree,
             head,
             Label::new("")
-                .with_font(FontRole::Mono)
                 .with_size(theme.font_size_small + 1.0)
-                .with_color(theme.text_dim)
+                .with_color(p.text_muted)
+                .with_align(Alignment::Right)
                 .with_ellipsis()
-                .with_min_size(Vec2::new(0.0, ROW_H))
+                .with_min_size(Vec2::new(40.0, 0.0))
                 .expanding(),
         );
-        let pause = add(
-            tree,
-            head,
-            Button::new("Pause")
-                .flat()
-                .with_tooltip("Hold the graph still to read a frame")
-                .with_min_size(Vec2::new(64.0, ROW_H - 4.0)),
-        );
-        let hide = head_button(tree, head, "×", "Hide the bottom dock (Cmd+J)");
         let graph = add(
             tree,
-            column,
+            sheet,
             FrameGraph::new().with_min_size(Vec2::new(0.0, GRAPH_H)),
         );
-        let body = add(tree, column, HBox::new().with_spacing(24.0).expanding());
-        let left = add(tree, body, VBox::new().with_spacing(2.0).expanding());
-        let right = add(tree, body, VBox::new().with_spacing(2.0).expanding());
+        let body = add(tree, sheet, HBox::new().with_spacing(space::XL));
+        // The frame's parts: dot, name, time, share.
+        let parts_box = add(tree, body, VBox::new().with_spacing(0.0).expanding());
+        let row = add(tree, parts_box, HBox::new().with_spacing(space::SM));
+        add(tree, row, heading("", space::SM, Alignment::Left));
+        add(tree, row, heading("Part", NAME_W, Alignment::Left));
+        add(tree, row, heading("ms", MS_W, Alignment::Right));
+        add(
+            tree,
+            row,
+            heading("Share", 0.0, Alignment::Left).expanding(),
+        );
         let small = theme.font_size_small + 1.0;
         let (mut values, mut bars) = (Vec::new(), Vec::new());
-        for (part, colour) in PARTS.into_iter().zip(part_colours()) {
-            let row = add(tree, left, HBox::new().with_spacing(8.0));
-            // Named in its colour in the graph: the legend.
+        for (i, (part, colour)) in PARTS.into_iter().zip(part_colours()).enumerate() {
+            let row = add(tree, parts_box, HBox::new().with_spacing(space::SM));
+            centred(
+                tree,
+                row,
+                space::SM,
+                Vec2::splat(space::SM),
+                Panel::new()
+                    .with_background(colour)
+                    .with_border(0.0, None)
+                    .with_corner_radius(4.0),
+            );
             add(
                 tree,
                 row,
                 Label::new(part)
                     .with_size(small)
-                    .with_color(colour)
-                    .with_min_size(Vec2::new(64.0, ROW_H - 6.0)),
+                    .with_color(p.text)
+                    .with_min_size(Vec2::new(NAME_W, LINE_H)),
             );
-            values.push(add(
-                tree,
-                row,
-                Label::new("")
-                    .with_font(FontRole::Mono)
-                    .with_size(small)
-                    .with_color(theme.text_dim)
-                    .with_min_size(Vec2::new(72.0, ROW_H - 6.0)),
-            ));
+            values.push(add(tree, row, number(MS_W)));
             bars.push(add(
                 tree,
                 row,
-                ProgressBar::new(0.0, FRAME_MS as f32)
-                    .with_fill(colour)
-                    .with_min_size(Vec2::new(80.0, 10.0))
+                ShareBar::new(i)
+                    .with_min_size(Vec2::new(96.0, LINE_H))
                     .expanding(),
             ));
         }
+        // The slowest scripts: path, time, calls.
+        let scripts_box = add(tree, body, VBox::new().with_spacing(0.0).expanding());
+        let row = add(tree, scripts_box, HBox::new().with_spacing(space::SM));
         add(
             tree,
-            right,
-            Label::new("Slowest scripts")
-                .with_size(small)
-                .with_color(theme.text)
-                .with_min_size(Vec2::new(0.0, ROW_H - 6.0)),
+            row,
+            heading("Slowest scripts", 0.0, Alignment::Left).expanding(),
         );
-        let scripts = (0..SCRIPT_ROWS)
-            .map(|_| {
-                add(
-                    tree,
-                    right,
-                    Label::new("")
-                        .with_size(small)
-                        .with_color(theme.text_dim)
-                        .with_min_size(Vec2::new(0.0, ROW_H - 6.0)),
-                )
-            })
-            .collect();
+        add(tree, row, heading("ms", MS_W, Alignment::Right));
+        add(tree, row, heading("Calls", CALLS_W, Alignment::Right));
+        let (mut scripts, mut script_ms, mut script_calls) = (Vec::new(), Vec::new(), Vec::new());
+        for _ in 0..SCRIPT_ROWS {
+            let row = add(tree, scripts_box, HBox::new().with_spacing(space::SM));
+            scripts.push(add(
+                tree,
+                row,
+                Label::new("")
+                    .with_size(small)
+                    .with_color(p.text)
+                    .with_ellipsis()
+                    .with_min_size(Vec2::new(120.0, LINE_H))
+                    .expanding(),
+            ));
+            script_ms.push(add(tree, row, number(MS_W)));
+            script_calls.push(add(tree, row, number(CALLS_W)));
+        }
         let out = Self {
             name: "Profiler".into(),
             panel,
             tabs: frame.tabs,
             summary,
+            chips,
             pause,
             hide,
+            empty,
+            empty_icon,
+            empty_title,
+            empty_hint,
+            page,
             graph,
             hovered: None,
             drawn: (0, 0, None),
@@ -421,8 +704,12 @@ impl ProfilerPanel {
             values,
             bars,
             scripts,
+            script_ms,
+            script_calls,
             shown: u64::MAX,
             wait: 0,
+            sheet: None,
+            paused_icon: None,
         };
         out.place(tree, layout);
         out
@@ -433,8 +720,13 @@ impl ProfilerPanel {
     }
 
     /// The head buttons' icons.
-    pub fn set_icons(&self, tree: &mut NodeTree, sheet: IconSheet) {
+    pub fn set_icons(&mut self, tree: &mut NodeTree, sheet: IconSheet) {
         head_icons(tree, sheet, &[(self.hide, Icon::Close)]);
+        if let Some(i) = node_mut::<ember_ui::Icon>(tree, self.empty_icon) {
+            i.image = sheet.image(Icon::Profiler);
+        }
+        self.sheet = Some(sheet);
+        self.paused_icon = None;
     }
 
     /// Show or hide the strip; draw the graph of `history` and read the
@@ -462,22 +754,13 @@ impl ProfilerPanel {
         if input.mouse_left_pressed && self.hovered.is_some() {
             self.clicked = self.hovered;
         }
-        set_button(
-            ctx.tree(),
-            self.pause,
-            if history.paused { "Resume" } else { "Pause" },
-        );
+        self.sync_pause(ctx.tree(), !history.is_empty(), history.paused);
         self.fill_graph(ctx.tree(), history);
         if history.is_empty() {
             let state = if playing { u64::MAX - 2 } else { u64::MAX - 1 };
             if self.shown != state {
                 self.shown = state;
-                let text = if playing {
-                    "Timing the game's frames…"
-                } else {
-                    "Play the game (F5) to see where each frame's time goes"
-                };
-                self.show(ctx.tree(), None, text);
+                self.quiet(ctx.tree(), playing);
             }
             return;
         }
@@ -503,15 +786,35 @@ impl ProfilerPanel {
         }
         self.wait = REFRESH;
         self.shown = f.frame;
-        let mut head = summary(f);
-        head.push_str(&format!("  ·  peak {:.1} ms", history.peak_ms()));
-        if fixed.is_some() {
-            head = format!("Frame {} · {head}", f.frame);
+        let state = match (fixed.is_some(), history.paused) {
+            (true, true) => format!("Frame {} · paused", f.frame),
+            (true, false) => format!("Frame {}", f.frame),
+            (false, true) => "Paused".into(),
+            (false, false) => "Live".into(),
+        };
+        self.show(ctx.tree(), f, history.peak_ms(), &state);
+    }
+
+    /// The Pause button: shown while there are frames, its icon and tip
+    /// saying what a click does.
+    fn sync_pause(&mut self, tree: &mut NodeTree, frames: bool, paused: bool) {
+        set_visible(tree, self.pause, frames);
+        set_button(tree, self.pause, if paused { "Resume" } else { "Pause" });
+        if self.paused_icon == Some(paused) {
+            return;
         }
-        if history.paused {
-            head = format!("Paused · {head}");
+        self.paused_icon = Some(paused);
+        if let Some(b) = node_mut::<Button>(tree, self.pause) {
+            b.base_mut().tooltip = if paused {
+                "Resume: show the latest frames again".into()
+            } else {
+                "Pause the graph to read a frame".into()
+            };
         }
-        self.show(ctx.tree(), Some(f), &head);
+        if let Some(sheet) = self.sheet {
+            let icon = if paused { Icon::Play } else { Icon::Pause };
+            head_icons(tree, sheet, &[(self.pause, icon)]);
+        }
     }
 
     /// Give the graph the history's bars, when they changed.
@@ -535,37 +838,68 @@ impl ProfilerPanel {
         g.scale_ms = (history.peak_ms() as f32 * 1.1).max(2.0 * FRAME_MS as f32);
     }
 
-    /// The numbers of frame `f` under the head line `head`; none, with
-    /// `head` alone, for `None`.
-    fn show(&self, tree: &mut NodeTree, f: Option<&FrameProfile>, head: &str) {
-        set_label(tree, self.summary, head);
-        let Some(f) = f else {
-            for (&v, &b) in self.values.iter().zip(&self.bars) {
-                set_label(tree, v, "");
-                if let Some(bar) = tree.get_as_mut::<ProgressBar>(b) {
-                    bar.set_value(0.0);
-                }
-            }
-            for &s in &self.scripts {
-                set_label(tree, s, "");
-            }
-            return;
+    /// No frames: the quiet page, saying how to fill it.
+    fn quiet(&self, tree: &mut NodeTree, playing: bool) {
+        set_visible(tree, self.empty, true);
+        set_visible(tree, self.page, false);
+        let (title, hint) = if playing {
+            ("Timing the game's frames…", "")
+        } else {
+            (
+                "Play the game to see where each frame's time goes",
+                "F5 plays it. While this tab is open, each frame is timed: scripts, physics, UI and drawing.",
+            )
         };
+        set_label(tree, self.empty_title, title);
+        set_label(tree, self.empty_hint, hint);
+    }
+
+    /// The numbers of frame `f`, the history's slowest frame `peak` ms,
+    /// and what is shown (`state`).
+    fn show(&self, tree: &mut NodeTree, f: &FrameProfile, peak: f64, state: &str) {
+        set_visible(tree, self.empty, false);
+        set_visible(tree, self.page, true);
+        set_label(tree, self.summary, state);
+        let p = style::palette();
+        let slow = f.total_ms > FRAME_MS * 1.05;
+        let chips = [
+            (format!("{:.1} ms", f.total_ms), slow),
+            (format!("{:.0}", f.fps), f.fps > 0.0 && f.fps < 57.0),
+            (f.draw_calls.to_string(), false),
+            (f.nodes.to_string(), false),
+            (format!("{peak:.1} ms"), peak > FRAME_MS * 1.05),
+        ];
+        for (&id, (text, warn)) in self.chips.iter().zip(chips) {
+            if let Some(l) = node_mut::<Label>(tree, id) {
+                l.set_text(text);
+                l.color = Some(if warn { p.warning } else { p.text_strong });
+            }
+        }
         let scale = f.total_ms.max(FRAME_MS) as f32;
         for ((&v, &b), ms) in self.values.iter().zip(&self.bars).zip(parts(f)) {
-            set_label(tree, v, format!("{ms:.2} ms"));
-            if let Some(bar) = tree.get_as_mut::<ProgressBar>(b) {
+            set_label(tree, v, format!("{ms:.2}"));
+            if let Some(bar) = node_mut::<ShareBar>(tree, b) {
                 bar.max = scale;
-                bar.set_value(ms as f32);
+                bar.value = ms as f32;
             }
         }
         for (i, &row) in self.scripts.iter().enumerate() {
-            let text = match f.scripts.get(i) {
-                Some(s) => format!("{}   {:.2} ms ×{}", s.path, s.ms, s.calls),
-                None if i == 0 => "No script ran".into(),
-                None => String::new(),
+            let (path, ms, calls) = match f.scripts.get(i) {
+                Some(s) => (s.path.clone(), format!("{:.2}", s.ms), s.calls.to_string()),
+                None if i == 0 => (
+                    "No script ran in this frame".into(),
+                    String::new(),
+                    String::new(),
+                ),
+                None => Default::default(),
             };
-            set_label(tree, row, text);
+            let quiet = f.scripts.is_empty();
+            if let Some(l) = node_mut::<Label>(tree, row) {
+                l.set_text(path);
+                l.color = Some(if quiet { p.text_muted } else { p.text });
+            }
+            set_label(tree, self.script_ms[i], ms);
+            set_label(tree, self.script_calls[i], calls);
         }
     }
 
@@ -615,6 +949,10 @@ impl ember_scene::Node for ProfilerPanel {
     }
 }
 
+/// Marks a window's profiling session apart from the editor's Plays'
+/// serials.
+const WINDOW_SESSION: u64 = 1 << 63;
+
 impl super::EditorApp {
     /// The last frames of the Play, as the Profiler tab's graph shows
     /// them (ADR-106). Kept only while the tab is open.
@@ -654,6 +992,23 @@ impl super::EditorApp {
         }
     }
 
+    /// While the game has its own window: the frames it sent, kept as a
+    /// Play's are (their session told apart by the process).
+    pub(super) fn record_window_profiles(&mut self) {
+        let Some(window) = self.play_window.as_mut() else {
+            return;
+        };
+        let frames = window.take_profiles();
+        let session = WINDOW_SESSION | u64::from(window.id());
+        if frames.is_empty() || !self.profiler_shown() {
+            return;
+        }
+        self.profile_history.begin(session);
+        for f in &frames {
+            self.profile_history.push(f);
+        }
+    }
+
     /// The profiler strip is on screen.
     pub fn profiler_shown(&self) -> bool {
         self.layout.docks.bottom_on(super::BottomTab::Profiler)
@@ -663,6 +1018,10 @@ impl super::EditorApp {
     /// stops what it started (a script's `perf` keeps its own).
     pub(super) fn sync_profiling(&mut self) {
         let want = self.profiler_shown();
+        // A game in its own window is asked over its stdin.
+        if let Some(window) = self.play_window.as_mut() {
+            window.set_profiling(want);
+        }
         let Some(play) = self.play.as_mut() else {
             self.profiling_by_tab = false;
             return;

@@ -132,12 +132,22 @@ fn editor_settings_apply_at_once_cancel_puts_back_and_done_keeps() {
     assert_eq!(saved(&config).theme_choice(), ThemeChoice::EmberLight);
     // An accent swatch.
     let blue = parse_hex("#7C9CFF").unwrap();
-    click(&mut e, d.accents[2].1);
+    click(&mut e, d.accents[2]);
     assert_eq!(style::palette().accent, blue);
     assert_eq!(saved(&config).accent(), Some("#7C9CFF"));
-    // Reduce motion is saved.
+    // Reduce motion is saved, and the controls keep still at once.
+    let ui_root = app(&e).panels().unwrap().ui_root;
+    let still = |e: &Editor| {
+        e.tree
+            .get_as::<UiRoot>(ui_root)
+            .unwrap()
+            .theme()
+            .reduce_motion
+    };
+    assert!(!still(&e));
     click(&mut e, d.reduce_motion);
     assert!(saved(&config).reduce_motion());
+    assert!(still(&e), "the switches stop sliding");
     // Cancel: everything as it was at open.
     click(&mut e, d.shell.cancel);
     assert!(!dialog(&e).is_open(&e.tree));
@@ -147,6 +157,7 @@ fn editor_settings_apply_at_once_cancel_puts_back_and_done_keeps() {
     assert_eq!(back.theme_choice(), ThemeChoice::EmberDark);
     assert_eq!(back.accent(), None);
     assert!(!back.reduce_motion());
+    assert!(!still(&e));
 
     // General: the Play default and the pause, kept by Done.
     command_comma(&mut e);
@@ -227,4 +238,16 @@ fn editor_settings_apply_at_once_cancel_puts_back_and_done_keeps() {
     assert_eq!(saved(&config).theme_choice(), ThemeChoice::EmberDark);
     assert_eq!(style::palette().accent, dark.accent);
     style::set_palette(dark);
+}
+
+#[test]
+fn the_cross_closes_editor_settings() {
+    let (mut e, _) = editor();
+    command_comma(&mut e);
+    let d = dialog(&e);
+    assert!(d.is_open(&e.tree));
+    let close = e.tree.get_as::<Button>(d.shell.close).unwrap();
+    assert_eq!(close.base().tooltip, "Close (Esc)");
+    click(&mut e, d.shell.close);
+    assert!(!dialog(&e).is_open(&e.tree));
 }

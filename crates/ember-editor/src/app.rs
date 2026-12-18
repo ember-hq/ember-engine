@@ -5,7 +5,7 @@
 //! ├── MenuBar               File Edit Node Run Tools, their dropdowns
 //! ├── Toolbar               toolbar row, Scene / Game tabs, status bar,
 //! │                         the unsaved-changes dialog
-//! ├── Outline               left dock: Scene tree | Add Node tabs
+//! ├── Outline               left dock: Scene tree | Project tabs
 //! ├── Inspector             right dock: the node's name, class, property rows
 //! ├── Palette               brush tools + tiles, while a TileMap is selected
 //! └── UiRoot                every panel's Control subtree
@@ -35,6 +35,7 @@
 //! ([`PlaySession`], ADR-056) drawn in the preview; editing is off until
 //! Stop (F5, Escape, the toolbar, or the game quitting), which drops it.
 
+pub mod add_node;
 pub mod alert;
 pub mod atlas;
 pub mod bridge_view;
@@ -57,6 +58,7 @@ pub mod profiler_view;
 pub mod project_tab;
 pub mod prop_row;
 pub mod script_view;
+pub mod setting_row;
 pub mod settings_panel;
 pub mod shell_view;
 pub mod sprite_view;
@@ -69,6 +71,7 @@ pub mod toolbar;
 pub mod zoom;
 pub mod zoom_bar;
 
+pub use add_node::{AddNodeDialog, ClassCard, ClassList};
 pub use alert::{Alert, AlertText, Answer, UnsavedAlert};
 pub use atlas::{AtlasView, CellPicked};
 pub use console_view::{ConsoleInput, ConsolePanel, console_rect};
@@ -166,8 +169,10 @@ pub enum EditorCommand {
     Undo,
     Redo,
     Delete,
-    /// Show the left dock's Add Node tab (the class list).
-    ToggleClasses,
+    /// Open the Add Node dialog, adding under the selection.
+    OpenAddNode,
+    /// Close it, adding nothing.
+    CloseAddNode,
     Add(&'static str),
     Rename(String),
     Shift(Shift),
@@ -225,6 +230,9 @@ pub enum EditorCommand {
     PlayCurrent,
     ToggleOutput,
     ClearOutput,
+    /// The Output's Clear on play switch (`general.clear_output_on_play`):
+    /// each Play wipes the lines before it, instead of a divider.
+    ClearOutputOnPlay(bool),
     /// The Shell tab of the bottom strip (D1): shows or hides it.
     ToggleShell,
     /// The Output tab, from the Shell's head.
@@ -424,6 +432,8 @@ pub struct Panels {
     pub alert: NodeId,
     /// Editor Settings (D7.7).
     pub editor_settings: NodeId,
+    /// The Add Node dialog (D7.8).
+    pub add_node: NodeId,
 }
 
 /// A tile set open in the Tiles tab (F2).
@@ -718,6 +728,9 @@ pub struct EditorApp {
     /// Dev aid: the Project tab shown with this file selected (and its
     /// menu open), for pictures (`EMBER_EDITOR_PROJECT`).
     pub dev_project: Option<project_tab::DevProject>,
+    /// Dev aid (`EMBER_EDITOR_ADD_FILTER`): typed in the Add Node
+    /// search the first time it opens.
+    pub dev_add_filter: Option<String>,
     /// The Game tree and the live inspector while playing (D4).
     live: live_view::LiveView,
     /// The editor bridge (D6, ADR-103): off unless the user turns it on.
@@ -806,6 +819,7 @@ impl EditorApp {
             dev_pick: None,
             dev_play_menu: false,
             dev_project: None,
+            dev_add_filter: None,
             live: live_view::LiveView::default(),
             bridge: crate::bridge::BridgeSlot::default(),
             view_state: zoom::ViewState::default(),
@@ -962,7 +976,6 @@ impl EditorApp {
         self.hover = None;
         self.quit_armed = false;
         self.placing = None;
-        self.output.clear();
         let unsaved: std::collections::HashMap<String, String> = self
             .scripts
             .iter()
@@ -970,6 +983,8 @@ impl EditorApp {
             .map(|s| (s.path.clone(), s.text.clone()))
             .collect();
         let main = if current { None } else { self.main_scene() };
+        let what = main.clone().unwrap_or_else(|| self.play_name());
+        self.begin_play_output(&what);
         let canvas = game_canvas(self.viewport, &self.layout);
         let rendering = &mut ember_servers::Canvas::new(rendering, canvas);
         let started = match &main {
@@ -990,10 +1005,6 @@ impl EditorApp {
         };
         match started {
             Ok(mut play) => {
-                self.output.push(OutputLine::Info(match &main {
-                    Some(rel) => format!("Playing the game from {rel}"),
-                    None => format!("Playing {}", self.file_name()),
-                }));
                 self.output.extend(play.take_output());
                 self.play = Some(play);
                 self.status = match &main {
@@ -1115,7 +1126,12 @@ impl EditorApp {
             return;
         };
         self.doc.end_stroke();
-        self.output.clear();
+        let what = if current {
+            self.play_name()
+        } else {
+            self.main_scene().unwrap_or_else(|| "the game".into())
+        };
+        self.begin_play_output(&format!("{what} in a window"));
         let mut saved = Vec::new();
         if self.doc.is_dirty() {
             if !self.save() {
@@ -1156,10 +1172,6 @@ impl EditorApp {
             .unwrap_or_else(|| crate::play_window::player_in(std::path::Path::new(".")));
         match crate::play_window::PlayWindow::start(&player, &dir, scene.as_deref()) {
             Ok(window) => {
-                let from = scene.clone().unwrap_or_else(|| "its main scene".into());
-                self.output.push(OutputLine::Info(format!(
-                    "Playing the game in a window, from {from}"
-                )));
                 self.status = "Playing in a window — F5 or Stop ends it".into();
                 self.play_window = Some(window);
                 self.last_play = Some((crate::prefs::PlayDefault::Window, current));
@@ -1170,6 +1182,44 @@ impl EditorApp {
             }
         }
         self.inspector_stale = true;
+    }
+
+    /// The Output as a Play starts: a divider naming `what` and the
+    /// time (`Playing main.escene · 14:39`) after the lines of the Plays
+    /// before, or a clean slate with `general.clear_output_on_play`.
+    fn begin_play_output(&mut self, what: &str) {
+        if self.prefs.current.clear_output_on_play() {
+            self.output.clear();
+        }
+        let now = crate::clock::now_hms();
+        let hm = now.get(..5).unwrap_or(&now);
+        self.output
+            .push(OutputLine::Divider(format!("Playing {what} · {hm}")));
+    }
+
+    /// The open scene as a Play's divider names it: its file, or "the
+    /// unsaved scene".
+    fn play_name(&self) -> String {
+        if self.doc.path().is_some() {
+            self.file_name()
+        } else {
+            "the unsaved scene".into()
+        }
+    }
+
+    /// Turn the Output's Clear on play on or off, and save it.
+    fn set_clear_output_on_play(&mut self, on: bool) {
+        self.prefs.current.set_clear_output_on_play(on);
+        // Editor Settings' Cancel, if open, keeps it.
+        if let Some(before) = self.prefs.before.as_mut() {
+            before.set_clear_output_on_play(on);
+        }
+        self.save_prefs();
+    }
+
+    /// Clear on play is on (`general.clear_output_on_play`).
+    pub fn clears_output_on_play(&self) -> bool {
+        self.prefs.current.clear_output_on_play()
     }
 
     /// Start a game where `place` says, from the open scene with
@@ -1195,6 +1245,8 @@ impl EditorApp {
         let lines = window.take_output();
         let state = window.poll();
         self.output.extend(lines);
+        self.sync_profiling();
+        self.record_window_profiles();
         if let crate::play_window::WindowState::Exited(code) = state {
             let mut window = self.play_window.take().expect("polled");
             self.output.extend(window.finish());
@@ -3505,14 +3557,23 @@ impl EditorApp {
                 *slot = es;
             }
         }
+        if let Some(mut a) = node_mut::<AddNodeDialog>(tree, p.add_node).cloned() {
+            a.set_icons(tree, sheet);
+            if let Some(slot) = node_mut::<AddNodeDialog>(tree, p.add_node) {
+                *slot = a;
+            }
+        }
         if let Some(c) = node_mut::<ConsolePanel>(tree, p.console).cloned() {
             c.set_icons(tree, sheet);
         }
         if let Some(sh) = node_mut::<ShellPanel>(tree, p.shell).cloned() {
             sh.set_icons(tree, sheet);
         }
-        if let Some(pr) = node_mut::<ProfilerPanel>(tree, p.profiler).cloned() {
+        if let Some(mut pr) = node_mut::<ProfilerPanel>(tree, p.profiler).cloned() {
             pr.set_icons(tree, sheet);
+            if let Some(slot) = node_mut::<ProfilerPanel>(tree, p.profiler) {
+                *slot = pr;
+            }
         }
         if let Some(z) = node_mut::<ZoomBar>(tree, p.zoom).cloned() {
             z.set_icons(tree, sheet);
@@ -3814,11 +3875,13 @@ impl EditorApp {
                 EditorCommand::Shift(shift) => self.shift_selected(shift),
                 EditorCommand::Outline(c) => self.outline_command(c),
                 EditorCommand::Inspect(c) => self.inspect_command(c),
-                EditorCommand::ToggleClasses => {
-                    self.show_dock(ctx, DockTab::Library);
-                    self.status = "Pick a class to add under the selection".into();
+                EditorCommand::OpenAddNode => self.open_add_node(ctx.tree(), panels),
+                EditorCommand::CloseAddNode => {
+                    self.close_add_node(ctx.tree(), panels, None);
+                    self.status = "Nothing added".into();
                 }
                 EditorCommand::Add(class) => {
+                    self.close_add_node(ctx.tree(), panels, Some(class));
                     self.show_dock(ctx, DockTab::Scene);
                     self.add_class(class);
                 }
@@ -3939,6 +4002,13 @@ impl EditorApp {
                 | EditorCommand::ShellTab(_)
                 | EditorCommand::CloseShell(_) => self.shell_command(command, ctx),
                 EditorCommand::ClearOutput => self.output.clear(),
+                EditorCommand::ClearOutputOnPlay(on) => {
+                    self.set_clear_output_on_play(on);
+                    // Editor Settings has the same switch.
+                    if self.prefs.open {
+                        self.sync_prefs(ctx.tree(), panels);
+                    }
+                }
                 EditorCommand::OpenSettings
                 | EditorCommand::OpenSettingsPage(_)
                 | EditorCommand::CloseSettings
@@ -4327,7 +4397,8 @@ impl EditorApp {
         });
         let (open, lines) = (self.output_shown(), self.output.clone());
         let errors = self.unseen_errors();
-        with_panel::<OutputPanel>(ctx, p.output, |o, ctx| o.sync(ctx, open, &lines));
+        let clearing = self.clears_output_on_play();
+        with_panel::<OutputPanel>(ctx, p.output, |o, ctx| o.sync(ctx, open, &lines, clearing));
         for id in [p.output, p.shell, p.console, p.profiler] {
             shell_view::badge_output_tab(ctx.tree(), id, errors);
         }
@@ -5076,6 +5147,11 @@ impl Node for EditorApp {
         if prefs_open && !alerting && !modal {
             self.editor_settings_keys(&input, escape, ctx, panels);
         }
+        // The Add Node dialog (D7.8).
+        let adding = !playing && self.add_node_open(ctx.tree(), panels);
+        if adding && !alerting && !modal && !prefs_open {
+            self.add_node_keys(&input, escape, ctx.tree(), panels);
+        }
         self.watch_theme_file(ctx.tree(), panels);
         let command = input.is_key_down(Key::LeftControl)
             || input.is_key_down(Key::RightControl)
@@ -5086,7 +5162,7 @@ impl Node for EditorApp {
                 page: EditorPage::General,
             });
         }
-        let modal = modal || alerting || prefs_open;
+        let modal = modal || alerting || prefs_open || adding;
         let escape = escape && !modal;
         if menu_open && input.is_key_pressed(Key::Escape) {
             close_menu(ctx.tree(), panels);
@@ -5381,9 +5457,10 @@ impl Node for EditorApp {
             self.pending
                 .push(Request::Command(EditorCommand::FocusRename));
         }
-        if plain && pressed(Key::A) {
+        // Ctrl+A (⌘A) as in Godot; a text field keeps it (select all).
+        if ctrl && !shift && !typing && pressed(Key::A) {
             self.pending
-                .push(Request::Command(EditorCommand::ToggleClasses));
+                .push(Request::Command(EditorCommand::OpenAddNode));
         }
 
         if close && !self.request_close(tree, panels) {
@@ -5517,6 +5594,7 @@ fn is_strip_command(c: &EditorCommand) -> bool {
         C::ToggleOutput
             | C::ShowOutput
             | C::ClearOutput
+            | C::ClearOutputOnPlay(_)
             | C::ToggleShell
             | C::ToggleConsole
             | C::ClearConsole
@@ -5661,6 +5739,9 @@ pub(crate) fn set_visible(tree: &mut NodeTree, id: NodeId, visible: bool) {
         any.downcast_mut::<Button>().map(|c| c.base_mut())
     } else if any.is::<TextInput>() {
         any.downcast_mut::<TextInput>().map(|c| c.base_mut())
+    } else if any.is::<setting_row::SettingRow>() {
+        any.downcast_mut::<setting_row::SettingRow>()
+            .map(|c| c.base_mut())
     } else {
         any.downcast_mut::<Panel>().map(|c| c.base_mut())
     };
@@ -5739,7 +5820,6 @@ pub fn build_app_tree(app: EditorApp) -> NodeTree {
 /// Build the editor for `app` as a floating subtree of `tree` (the
 /// start screen opens a game with a scene change); returns its root.
 pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
-    let classes = app.doc.addable_groups();
     let files_root = app.files_root();
     let layout = app.layout;
     let prefs = app.prefs_dir();
@@ -5753,8 +5833,14 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
             .register::<TerminalView>()
             .register::<ConsoleInput>()
             .register::<profiler_view::FrameGraph>()
+            .register::<profiler_view::ShareBar>()
+            .register::<shell_view::DockHead>()
+            .register::<shell_view::ClipBox>()
             .register::<AutotileGrid>()
-            .register::<FramePreview>(),
+            .register::<FramePreview>()
+            .register::<setting_row::SettingRow>()
+            .register::<ClassList>()
+            .register::<ClassCard>(),
     );
     // The editor picks the pointer itself (`show_cursor`): the UI's
     // shape (a splitter's arrows) and the scene view's.
@@ -5765,7 +5851,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
     let mut menu = MenuBar::build(tree, toolbar.menus_slot, toolbar.file_slot);
     menu.place(tree, &layout);
     toolbar.place(tree, &layout);
-    let outline = Outline::build(tree, ui_root, &classes, files_root, &layout);
+    let outline = Outline::build(tree, ui_root, files_root, &layout);
     let inspector = Inspector::build(tree, ui_root, &layout);
     let palette = Palette::build(tree, ui_root, &layout);
     let script = ScriptPanel::build(tree, ui_root, &layout);
@@ -5785,6 +5871,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
     let settings = SettingsPanel::build(tree, ui_root, &layout);
     // The alert last: it asks over everything, a dialog too.
     let editor_settings = EditorSettingsPanel::build(tree, ui_root, &layout);
+    let add_node = AddNodeDialog::build(tree, ui_root);
     let alert = UnsavedAlert::build(tree, ui_root);
     alert.alert.place(tree, layout.window);
     let panels = Panels {
@@ -5807,6 +5894,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
         docks: add(tree, root, docks),
         alert: add(tree, root, alert),
         editor_settings: add(tree, root, editor_settings),
+        add_node: add(tree, root, add_node),
     };
     let live = add(tree, root, live);
     if let Some(app) = node_mut::<EditorApp>(tree, root) {

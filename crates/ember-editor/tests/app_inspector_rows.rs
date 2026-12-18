@@ -122,6 +122,7 @@ fn rect(e: &Editor, id: NodeId) -> Rect {
         .or_else(|| n.downcast_ref::<TextInput>().map(|p| p.rect()))
         .or_else(|| n.downcast_ref::<ProgressBar>().map(|p| p.rect()))
         .or_else(|| n.downcast_ref::<HBox>().map(|p| p.rect()))
+        .or_else(|| n.downcast_ref::<Panel>().map(|p| p.rect()))
         .unwrap()
 }
 
@@ -196,13 +197,15 @@ fn rows_read_as_words_with_a_checkbox_a_list_and_a_hex_colour() {
     assert!(shadow_label.base().tooltip.starts_with("casts_shadow: "));
     // A bool is a checkbox with no words: a tick when on.
     let filled = inspector(&e).button("filled").unwrap();
-    assert_eq!(e.tree.get_as::<Button>(filled).unwrap().text, "✓");
+    let b = e.tree.get_as::<Button>(filled).unwrap();
+    assert!(b.checked && b.text.is_empty(), "a drawn check");
     let shadow = inspector(&e).button("casts_shadow").unwrap();
-    assert_eq!(e.tree.get_as::<Button>(shadow).unwrap().text, "");
+    assert!(!e.tree.get_as::<Button>(shadow).unwrap().checked);
     // An enum shows its name with a list arrow.
     let shape = inspector(&e).button("shape").unwrap();
     let b = e.tree.get_as::<Button>(shape).unwrap();
-    assert_eq!((b.text.as_str(), b.hint.as_str()), ("Rect", "▼"));
+    assert_eq!(b.text, "Rect");
+    assert!(b.chevron, "drawn as a dropdown field");
     // A colour is a swatch and one hex field.
     assert_eq!(inspector(&e).fields("color").len(), 1);
     assert_eq!(field_text(&e, inspector(&e).fields("color")[0]), "#FFFFFF");
@@ -216,7 +219,7 @@ fn rows_read_as_words_with_a_checkbox_a_list_and_a_hex_colour() {
     assert_eq!(prop(&e, "Back", "filled"), Variant::Bool(false));
     assert_eq!(undo_len(&e), before + 1);
     let filled = inspector(&e).button("filled").unwrap();
-    assert_eq!(e.tree.get_as::<Button>(filled).unwrap().text, "");
+    assert!(!e.tree.get_as::<Button>(filled).unwrap().checked);
 }
 
 #[test]
@@ -248,6 +251,102 @@ fn a_list_opens_under_its_button_and_a_pick_is_one_undo_step() {
     );
     assert!(running && idle(&mut e));
     assert!(!inspector(&e).ui.list.is_open());
+}
+
+fn press(e: &mut Editor, key: Key) {
+    step(
+        e,
+        Input {
+            keys_pressed: vec![key],
+            keys_down: vec![key],
+            ..Input::default()
+        },
+    );
+}
+
+#[test]
+fn an_open_list_is_laid_out_on_its_first_frame_with_the_current_name_checked() {
+    let mut e = editor();
+    select(&mut e, "Back");
+    let shape = inspector(&e).button("shape").unwrap();
+    // Press and release only: the frame the list opens is drawn as is.
+    let at = centre(&e, shape);
+    step(&mut e, mouse(at, true, true, false, &[]));
+    step(&mut e, mouse(at, false, false, true, &[]));
+    let list = inspector(&e).ui.list;
+    assert!(list.is_open());
+    let field = rect(&e, shape);
+    let mut top = field.y + field.h;
+    for (i, (b, _)) in list.items.iter().enumerate() {
+        let r = rect(&e, *b);
+        assert!(r.w >= field.w - 8.0 && r.h > 0.0, "row {i} laid out: {r:?}");
+        assert!(r.y > top - 1.0, "rows go down under the field");
+        top = r.y + r.h;
+        let item = e.tree.get_as::<Button>(*b).unwrap();
+        assert_eq!(item.checked, i == 0, "Rect is the current one");
+        assert_eq!(item.selected, i == 0, "and lit");
+    }
+    // The field shows it is open, and takes the keys.
+    let b = e.tree.get_as::<Button>(shape).unwrap();
+    assert!(b.selected && b.captures_keys());
+}
+
+#[test]
+fn the_arrows_and_enter_pick_from_an_open_list() {
+    let mut e = editor();
+    select(&mut e, "Back");
+    let shape = inspector(&e).button("shape").unwrap();
+    click(&mut e, shape);
+    press(&mut e, Key::Down);
+    press(&mut e, Key::Down);
+    assert_eq!(inspector(&e).ui.list.highlight, 2);
+    press(&mut e, Key::Down);
+    assert_eq!(inspector(&e).ui.list.highlight, 2, "stays at the end");
+    press(&mut e, Key::Up);
+    let lit = inspector(&e).ui.list.items[1].0;
+    assert!(e.tree.get_as::<Button>(lit).unwrap().selected);
+    let before = undo_len(&e);
+    press(&mut e, Key::Enter);
+    idle(&mut e);
+    assert_eq!(prop(&e, "Back", "shape"), Variant::String("Circle".into()));
+    assert_eq!(undo_len(&e), before + 1);
+    assert!(!inspector(&e).ui.list.is_open());
+    let shape = inspector(&e).button("shape").unwrap();
+    let b = e.tree.get_as::<Button>(shape).unwrap();
+    assert!(!b.selected && !b.captures_keys(), "closed again");
+    // A letter jumps to the name starting with it; Escape closes and
+    // changes nothing.
+    click(&mut e, shape);
+    step(
+        &mut e,
+        Input {
+            chars_typed: vec!['p'],
+            keys_pressed: vec![Key::P],
+            keys_down: vec![Key::P],
+            ..Input::default()
+        },
+    );
+    assert_eq!(inspector(&e).ui.list.highlight, 2);
+    press(&mut e, Key::Escape);
+    idle(&mut e);
+    assert!(!inspector(&e).ui.list.is_open());
+    assert_eq!(prop(&e, "Back", "shape"), Variant::String("Circle".into()));
+}
+
+#[test]
+fn the_pointer_lights_the_row_it_moves_over() {
+    let mut e = editor();
+    select(&mut e, "Back");
+    let shape = inspector(&e).button("shape").unwrap();
+    click(&mut e, shape);
+    let third = inspector(&e).ui.list.items[2].0;
+    let at = centre(&e, third);
+    step(&mut e, mouse(at, false, false, false, &[]));
+    step(
+        &mut e,
+        mouse(at + Vec2::new(1.0, 0.0), false, false, false, &[]),
+    );
+    assert_eq!(inspector(&e).ui.list.highlight, 2);
 }
 
 #[test]
@@ -332,27 +431,42 @@ fn dragging_a_label_scrubs_the_number_as_one_undo_step() {
     );
 }
 
+fn visible(e: &Editor, id: NodeId) -> bool {
+    e.tree.get(id).unwrap().visible()
+}
+
 #[test]
-fn the_reset_button_shows_on_hover_and_puts_the_default_back() {
+fn the_reset_button_shows_on_changed_rows_only_and_puts_the_default_back() {
     let mut e = editor();
     select(&mut e, "Back");
     let r = row(&e, "radius");
     let reset = r.reset.unwrap();
     assert!(r.differs(), "30 is not Shape2D's 16");
     assert!(!row(&e, "sides").differs());
-    // Shown only while the pointer is on the row.
+    // Shown on the changed row, away from the pointer too, with what it
+    // puts back; not on a row at its default.
+    assert!(visible(&e, reset), "shown where the value changed");
+    let b = e.tree.get_as::<Button>(reset).unwrap();
+    assert_eq!(b.base().tooltip, "Back to default: 16");
+    assert!(b.icon.is_some() || !b.text.is_empty(), "it has a mark");
+    let sides = row(&e, "sides").reset.unwrap();
+    assert!(!visible(&e, sides), "none at the default");
+    // Its column stays: both rows' fields end at the same x.
+    let edge = |e: &Editor, key: &str| {
+        let f = rect(e, inspector(e).fields(key)[0]);
+        f.x + f.w
+    };
+    let field_edge = edge(&e, "radius");
+    assert_eq!(field_edge, edge(&e, "sides"));
+    // Brighter while the pointer is on the row.
+    let tint = |e: &Editor| {
+        let b = e.tree.get_as::<Button>(reset).unwrap();
+        b.icon.and_then(|i| i.tint).or(b.text_color).unwrap()
+    };
+    let resting = tint(&e);
     let at = centre(&e, r.row);
     step(&mut e, mouse(at, false, false, false, &[]));
     step(&mut e, mouse(at, false, false, false, &[]));
-    let tint = e.tree.get_as::<Button>(reset).unwrap();
-    let shown = |b: &Button| {
-        b.icon
-            .and_then(|i| i.tint)
-            .map(|c| c.a)
-            .or(b.text_color.map(|c| c.a))
-            .unwrap_or(0.0)
-    };
-    assert!(shown(tint) > 0.5, "shown on hover");
     assert!(
         inspector(&e)
             .ui
@@ -360,17 +474,24 @@ fn the_reset_button_shows_on_hover_and_puts_the_default_back() {
             .as_ref()
             .is_some_and(|(_, k)| k == "radius")
     );
+    assert_ne!(tint(&e), resting, "lit on hover");
+    // A click puts the default back as one undo step; the button goes,
+    // nothing moves.
     let before = undo_len(&e);
     click(&mut e, reset);
     assert_eq!(prop(&e, "Back", "radius"), Variant::Float(16.0));
     assert_eq!(undo_len(&e), before + 1);
     assert!(!row(&e, "radius").differs());
     idle(&mut e);
-    let sides = row(&e, "sides").reset.unwrap();
-    assert!(
-        shown(e.tree.get_as::<Button>(sides).unwrap()) < 0.01,
-        "clear away from the pointer"
-    );
+    assert!(!visible(&e, reset), "gone once at the default");
+    assert_eq!(edge(&e, "radius"), field_edge, "the field did not move");
+    // Undo brings the value and the button back.
+    let root = e.tree.root().unwrap();
+    e.tree.get_as_mut::<EditorApp>(root).unwrap().undo();
+    idle(&mut e);
+    idle(&mut e);
+    assert_eq!(prop(&e, "Back", "radius"), Variant::Float(30.0));
+    assert!(visible(&e, row(&e, "radius").reset.unwrap()));
 }
 
 #[test]
@@ -398,4 +519,114 @@ fn a_folded_section_is_kept_for_its_class() {
     let header = inspector(&e).captions[1];
     click(&mut e, header);
     assert!(!inspector(&e).fields("radius").is_empty(), "unfolded");
+}
+
+#[test]
+fn folding_a_section_hides_its_rows_in_place_and_slides_them() {
+    let mut e = editor();
+    select(&mut e, "Back");
+    let i = inspector(&e);
+    let ids: Vec<NodeId> = i.rows.iter().map(|r| r.row).collect();
+    let shape = i.sections[1].clone();
+    assert_eq!(shape.header, i.captions[1]);
+    let position = row(&e, "position").row;
+    let before = rect(&e, position);
+    let full = rect(&e, shape.body).h;
+    assert!(full > 0.0);
+    click(&mut e, shape.header);
+    // Nothing rebuilt or moved above it: the same rows, Transform's
+    // where they were, the body sliding shut.
+    let i = inspector(&e);
+    assert_eq!(i.rows.iter().map(|r| r.row).collect::<Vec<_>>(), ids);
+    assert_eq!(rect(&e, position), before);
+    assert!(i.sliding.iter().any(|s| s.body == shape.body && !s.open));
+    let mid = rect(&e, shape.body).h;
+    assert!(mid > 0.0 && mid < full, "part way: {mid} of {full}");
+    assert!(i.fields("radius").is_empty(), "folded rows are left out");
+    for _ in 0..20 {
+        idle(&mut e);
+    }
+    assert!(!visible(&e, shape.body), "hidden once shut");
+    assert!(inspector(&e).sliding.is_empty());
+    assert_eq!(rect(&e, position), before);
+    // Open again: it slides back to its full height, the rows where
+    // they were.
+    let radius = inspector(&e)
+        .rows
+        .iter()
+        .find(|r| r.key == "radius")
+        .unwrap()
+        .row;
+    click(&mut e, shape.header);
+    assert!(visible(&e, shape.body));
+    // Laid out on the frame it opens: no row at a stale or empty place.
+    for r in &inspector(&e).rows {
+        let at = rect(&e, r.row);
+        assert!(at.w > 0.0 && at.h > 0.0, "{} laid out: {at:?}", r.key);
+    }
+    for _ in 0..20 {
+        idle(&mut e);
+    }
+    assert_eq!(rect(&e, shape.body).h, full);
+    assert!(rect(&e, radius).y > before.y);
+    assert!(!inspector(&e).fields("radius").is_empty());
+    assert_eq!(
+        inspector(&e).rows.iter().map(|r| r.row).collect::<Vec<_>>(),
+        ids,
+        "still nothing rebuilt"
+    );
+}
+
+#[test]
+fn single_and_paired_values_share_one_grid() {
+    let mut e = editor();
+    select(&mut e, "Back");
+    let i = inspector(&e);
+    let field = |key: &str, n: usize| rect(&e, i.fields(key)[n]);
+    let (x, y) = (field("position", 0), field("position", 1));
+    for single in ["rotation", "z", "radius"] {
+        let f = field(single, 0);
+        assert_eq!(f.x, x.x, "{single} starts with X");
+        assert_eq!(f.x + f.w, y.x + y.w, "{single} ends with Y");
+    }
+    assert_eq!(x.w, y.w, "the pair splits the column");
+    // Labels in one column; the checkbox at the fields' edge.
+    let label_x = rect(&e, row(&e, "position").label).x;
+    for key in ["rotation", "z", "visible", "radius"] {
+        assert_eq!(rect(&e, row(&e, key).label).x, label_x, "{key}");
+    }
+    let check = rect(&e, i.button("visible").unwrap());
+    assert_eq!(check.x, x.x);
+    let r = rect(&e, row(&e, "visible").row);
+    assert_eq!(
+        check.y + check.h / 2.0,
+        r.y + r.h / 2.0,
+        "centred in its row"
+    );
+    // The axis tags are inside the fields, coloured; the degrees too.
+    let tag = |n: usize| {
+        let f = e.tree.get_as::<TextInput>(i.fields("position")[n]).unwrap();
+        (f.prefix.clone(), f.prefix_color)
+    };
+    let p = ember_editor::app::style::palette();
+    assert_eq!(tag(0), ("X".to_string(), Some(p.axis_x)));
+    assert_eq!(tag(1), ("Y".to_string(), Some(p.axis_y)));
+    let rot = e.tree.get_as::<TextInput>(i.fields("rotation")[0]).unwrap();
+    assert_eq!(rot.suffix, "°");
+    // A tag's handle covers the tag, inside its field.
+    let handle = rect(&e, row(&e, "position").axes[0]);
+    assert_eq!((handle.x, handle.y, handle.h), (x.x, x.y, x.h));
+    assert_eq!(handle.w, ember_ui::widgets::PREFIX_W);
+}
+
+#[test]
+fn the_script_chip_names_the_script_or_attaches_one() {
+    let mut e = editor();
+    select(&mut e, "Back");
+    let chip = inspector(&e).script_chip;
+    let b = e.tree.get_as::<Button>(chip).unwrap();
+    assert_eq!(b.text, "No script");
+    assert_eq!(b.base().tooltip, "Attach a script…");
+    click(&mut e, chip);
+    assert!(inspector(&e).picking.is_some(), "the script picker opened");
 }
