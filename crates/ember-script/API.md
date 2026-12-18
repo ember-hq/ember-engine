@@ -202,7 +202,8 @@ node. The engine warns about it once; rename the export (`deck_width`).
 | `h:connect(source, signal, method)` | Calls `h`'s function `method` when `source` (a node or a path from `h`) emits `signal`. |
 | `h:free()` | Removes the node and its children at the end of the pass. |
 | `h:is_valid() → bool` | Whether the node is still in the tree. |
-| `h:set_process_mode(mode)` | `"inherit"` (the default), `"pausable"` or `"always"`: whether the node runs while the tree is paused. Children inherit it. |
+| `h:set_process_mode(mode)` | `"inherit"` (the default), `"pausable"` or `"always"`: whether the node runs while the tree is paused. `"disabled"` stops it and everything under it, paused tree or not (the editor's pause toggle). Children inherit it. |
+| `h:process_mode() → string` | The node's own mode: `"inherit"`, `"pausable"`, `"always"` or `"disabled"`. Saved in the scene. |
 | `h:move_and_slide() → bool` | A `KinematicBody2D` moves by its `velocity` for this step, sliding along what it hits. Whether it hit anything. |
 | `h:is_on_floor() → bool` | A `KinematicBody2D` touched a floor in its last `move_and_slide`. |
 | `h:is_on_wall() → bool` | A `KinematicBody2D` touched a wall in its last `move_and_slide`. |

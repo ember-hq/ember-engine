@@ -138,6 +138,13 @@ the design notes' v0.4 decisions page; each entry names its own.
   field or function of the same name still comes first. See `API.md`.
 - **Music in layers.** A `MusicPlayer`'s `volume` can change while it plays,
   and players with the same `sync` start together.
+- **Pause one node** (ADR-109). A fourth process mode, `disabled`, stops a
+  node and everything under it, paused tree or not: a `Tween` holds still,
+  a `Timer` stops counting, a player plays nothing until it runs again.
+  `ready` and drawing go on. Scenes save it (`process_mode: "disabled"`,
+  written only when it is not `inherit`), scripts set it with
+  `h:set_process_mode("disabled")` and read it with `h:process_mode()`
+  (Rust: `ProcessMode::Disabled`, `NodeTree::is_process_disabled`).
 - **A comment describes an export** (ADR-108). In an `export` table written
   over several lines, a `--` comment after a field, or on the lines just
   above it, is the field's tooltip in the inspector.
