@@ -93,6 +93,8 @@ pub fn layout_children(
         };
         control.base_mut().theme = Arc::clone(theme);
         control.set_rect(rect);
+        let key = control.base().layout_key();
+        control.base_mut().laid_out = Some(key);
         placed.push(rect);
         let inner = control.content_rect();
         layout_children(tree, registry, render, info.id, inner, theme);
@@ -101,6 +103,19 @@ pub fn layout_children(
     if let Some(p) = tree.get_mut(parent).and_then(|n| registry.cast_mut(n)) {
         p.children_arranged(&placed);
     }
+}
+
+/// Some control under `parent` was moved, resized or shown since the
+/// last [`layout_children`] (its anchors, offset, minimum size or
+/// visibility changed, or it is new): its rect is stale.
+pub fn needs_layout(tree: &NodeTree, registry: &ControlRegistry, parent: NodeId) -> bool {
+    tree.children(parent).iter().any(|&id| {
+        let Some(c) = tree.get(id).and_then(|n| registry.cast(n)) else {
+            return false;
+        };
+        let base = c.base();
+        base.laid_out != Some(base.layout_key()) || needs_layout(tree, registry, id)
+    })
 }
 
 // --- Centring (was `ember_stdlib::layout`, ADR-065) ---

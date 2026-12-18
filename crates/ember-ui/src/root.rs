@@ -1,6 +1,6 @@
 //! `UiRoot`: the node every UI subtree hangs from.
 
-use crate::layout::layout_children;
+use crate::layout::{layout_children, needs_layout};
 use crate::route::{Clicks, route};
 use crate::tooltip::{Tooltip, TooltipFrame, TooltipState};
 use crate::{Control, ControlRegistry, FocusManager, Theme, UI_Z};
@@ -19,7 +19,10 @@ use std::sync::Arc;
 ///    [`ButtonClicked`](crate::ButtonClicked) (ADR-036);
 /// 4. shows the tooltip of the control the pointer rests on
 ///    ([`crate::tooltip`]), drawn after every control;
-/// 5. sets the pointer's look ([`Control::cursor`]) through
+/// 5. at the end of the pass, after every node's `process`, lays out
+///    again if a control was moved or shown since step 1 (a dropdown
+///    opened by a click), so nothing is drawn a frame at its old place;
+/// 6. sets the pointer's look ([`Control::cursor`]) through
 ///    `RenderingServer::set_cursor`, only when it changes: a UI whose
 ///    controls never ask for another look never calls it.
 ///
@@ -254,5 +257,38 @@ impl Node for UiRoot {
         for (id, signal) in routed.signals {
             signal(ctx, id);
         }
+        // After every node's `process`: lay out again if a control was
+        // moved or shown since (a menu opened by a click), so it is never
+        // drawn for a frame at its old place.
+        ctx.emit_deferred(LayoutCheck { root: me });
     }
+
+    fn ready(&mut self, ctx: &mut NodeContext) {
+        let me = ctx.current_id();
+        ctx.connect::<LayoutCheck>(me, |ctx, ev| {
+            let me = ctx.current_id();
+            if ev.root != me {
+                return;
+            }
+            let Some((registry, theme)) = ctx
+                .tree()
+                .get_as_mut::<UiRoot>(me)
+                .map(|r| (r.registry.clone(), Arc::clone(&r.theme)))
+            else {
+                return;
+            };
+            let viewport = ctx.render().viewport();
+            let (tree, render) = ctx.tree_and_render();
+            if needs_layout(tree, &registry, me) {
+                layout_children(tree, &registry, render, me, viewport, &theme);
+            }
+        });
+    }
+}
+
+/// Sent by a `UiRoot` to itself for the end of the pass: lay out again
+/// if a control moved since its `process`.
+#[derive(Debug, Clone, Copy)]
+struct LayoutCheck {
+    root: NodeId,
 }

@@ -46,7 +46,22 @@ pub struct ControlBase {
     /// Shown near the pointer once it rests on the control (empty: no
     /// tooltip). See [`crate::tooltip`].
     pub tooltip: String,
+    /// What the last layout pass placed it with ([`LayoutKey`]): a
+    /// control moved or shown after it is laid out again before the
+    /// frame is drawn.
+    pub(crate) laid_out: Option<LayoutKey>,
     outbox: Vec<PendingSignal>,
+}
+
+/// The settings a control's place comes from: anchors, offset, minimum
+/// size and visibility.
+pub(crate) type LayoutKey = (Anchors, Vec2, Vec2, bool);
+
+impl ControlBase {
+    /// Its [`LayoutKey`] now.
+    pub(crate) fn layout_key(&self) -> LayoutKey {
+        (self.anchors, self.offset, self.min_size, self.visible)
+    }
 }
 
 impl Default for ControlBase {
@@ -64,6 +79,7 @@ impl Default for ControlBase {
             expand: false,
             blocks_pointer: false,
             tooltip: String::new(),
+            laid_out: None,
             outbox: Vec::new(),
         }
     }
@@ -85,6 +101,7 @@ impl Clone for ControlBase {
             expand: self.expand,
             blocks_pointer: self.blocks_pointer,
             tooltip: self.tooltip.clone(),
+            laid_out: self.laid_out,
             outbox: Vec::new(),
         }
     }
