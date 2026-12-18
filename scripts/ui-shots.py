@@ -169,9 +169,11 @@ header{{background:#14161b;color:#e8eaef;padding:28px max(16px,calc((100% - 1240
 h1{{margin:0;font-size:clamp(28px,5vw,44px);line-height:1.05;font-weight:700}}
 h1 span{{color:var(--accent)}}
 header p{{margin:8px 0 0;color:#99a0ac;font-size:15px}}
-.bar{{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line);padding:10px max(16px,calc((100% - 1240px)/2));display:flex;gap:12px;align-items:center;flex-wrap:wrap}}
-.bar nav{{display:flex;gap:4px 14px;overflow-x:auto;flex:1 1 400px;font-size:14px;white-space:nowrap;padding-bottom:2px}}
-.bar a{{color:var(--ink);text-decoration:none}} .bar a:hover{{color:var(--accent)}}
+.bar{{background:var(--bg);border-bottom:1px solid var(--line);padding:14px max(16px,calc((100% - 1240px)/2));display:flex;gap:12px 20px;align-items:flex-start;flex-wrap:wrap}}
+.bar nav{{display:flex;flex-wrap:wrap;gap:6px;flex:1 1 480px;font-size:14px}}
+.bar nav a{{flex:none;white-space:nowrap;color:var(--ink);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:5px 12px;background:var(--panel)}}
+.bar nav a:hover{{border-color:var(--accent);color:var(--accent)}}
+.seg{{position:sticky;top:12px}}
 .seg{{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}}
 .seg button{{font:inherit;font-size:14px;border:0;background:var(--panel);color:var(--ink);padding:0 14px;min-height:44px;cursor:pointer}}
 .seg button[aria-pressed=true]{{background:var(--accent);color:#1a1205}}
