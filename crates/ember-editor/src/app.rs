@@ -40,6 +40,7 @@ pub mod alert;
 pub mod atlas;
 pub mod bridge_view;
 pub mod console_view;
+pub mod dev_parts;
 pub mod dialog;
 pub mod docks;
 pub mod editor_settings;
@@ -731,6 +732,10 @@ pub struct EditorApp {
     /// Dev aid (`EMBER_EDITOR_ADD_FILTER`): typed in the Add Node
     /// search the first time it opens.
     pub dev_add_filter: Option<String>,
+    /// Dev aid (`EMBER_EDITOR_PARTS`): the file the UI's parts are
+    /// written to ([`dev_parts`]), and what was last written.
+    pub dev_parts: Option<std::path::PathBuf>,
+    dev_parts_written: Option<String>,
     /// The Game tree and the live inspector while playing (D4).
     live: live_view::LiveView,
     /// The editor bridge (D6, ADR-103): off unless the user turns it on.
@@ -818,6 +823,8 @@ impl EditorApp {
             fps: 0.0,
             dev_pick: None,
             dev_play_menu: false,
+            dev_parts: None,
+            dev_parts_written: None,
             dev_project: None,
             dev_add_filter: None,
             live: live_view::LiveView::default(),
@@ -5035,6 +5042,7 @@ impl Node for EditorApp {
         self.poll_shells();
         self.poll_bridge(ctx);
         self.poll_window();
+        self.write_dev_parts(ctx.tree());
         let input = ctx.input().clone();
         let commands: Vec<EditorCommand> = self
             .pending

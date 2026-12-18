@@ -501,3 +501,41 @@ fn the_magnifier_sits_inside_the_search_centred_on_its_text() {
         "{icon:?} {r:?}"
     );
 }
+
+/// The dev aid behind `scripts/ui-shots.py`: the UI's parts by name,
+/// the dialog among them once it is open.
+#[test]
+fn the_ui_parts_name_the_bars_docks_and_the_open_dialog() {
+    let mut e = editor();
+    let names = |e: &Editor| -> Vec<&'static str> {
+        app(e)
+            .ui_parts(&e.tree)
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect()
+    };
+    let before = names(&e);
+    for part in [
+        "top-bar",
+        "status-bar",
+        "left-dock",
+        "right-dock",
+        "scene-view",
+        "zoom-bar",
+    ] {
+        assert!(before.contains(&part), "{part}: {before:?}");
+    }
+    assert!(!before.contains(&"dialog"));
+    let add = panel::<Toolbar>(&e.tree).unwrap().add;
+    click_button(&mut e, add);
+    let parts = app(&e).ui_parts(&e.tree);
+    let card = parts
+        .iter()
+        .find(|(n, _)| *n == "dialog")
+        .expect("the dialog")
+        .1;
+    assert!(card.w > 200.0 && card.h > 200.0, "{card:?}");
+    let json: serde_json::Value = serde_json::from_str(&app(&e).ui_parts_json(&e.tree)).unwrap();
+    assert_eq!(json["window"][0], 1100.0);
+    assert_eq!(json["parts"]["dialog"][2], card.w);
+}

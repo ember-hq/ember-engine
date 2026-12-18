@@ -16,6 +16,13 @@ the design notes' v0.4 decisions page; each entry names its own.
 
 ### Added
 
+- `make ui-shots PROJECT=<folder>` (`scripts/ui-shots.py`): pictures of
+  every piece of the editor's UI in both themes (the bars, docks, scene
+  view, floating bars, each dialog, each bottom tab, the Project tab,
+  Play, the start screen), cut out with the rects the editor writes under
+  the new dev aid `EMBER_EDITOR_PARTS`, with an `index.html` to look
+  through them. Needs Pillow.
+
 #### Looks: lights, shadows and shaders
 
 - **Lights** (ADR-090). `Darkness2D` makes a room dark and `Light2D` lights
