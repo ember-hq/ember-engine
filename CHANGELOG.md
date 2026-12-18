@@ -865,6 +865,13 @@ the design notes' v0.4 decisions page; each entry names its own.
 
 ### Fixed
 
+- Editor: the Profiler tab now profiles a game played in its own window.
+  The editor asks the player on its stdin while the tab is open
+  (`ember-profile on` / `off`), and the player sends each frame's
+  `FrameProfile` back as one line on stdout, kept out of Output. Only a
+  dev run started by the editor (`EMBER_PROFILE_PIPE`) listens; exported
+  games are unchanged.
+
 - Editor: a shell tab's × is a small button, not one as tall as the
   bottom dock's head. With more shells than the head holds, the chips
   scroll sideways under the wheel or a trackpad swipe, fade at a cut

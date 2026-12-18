@@ -28,7 +28,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub const SCRIPTS_KEPT: usize = 32;
 
 /// One script file's time in a frame.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ScriptTime {
     /// The script's path in the project (`scripts/player.luau`).
     pub path: String,
@@ -39,7 +39,7 @@ pub struct ScriptTime {
 }
 
 /// Where one frame's time went, in milliseconds.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FrameProfile {
     /// The tree's frame number when it closed.
     pub frame: u64,
@@ -61,7 +61,33 @@ pub struct FrameProfile {
     pub scripts: Vec<ScriptTime>,
 }
 
+/// A player playing for the editor in its own window (v0.4 D7.6) and
+/// the editor talk over its stdin and stdout: the editor writes
+/// [`PIPE_ON`] or [`PIPE_OFF`] as a line, the player then writes each
+/// frame's profile as a line [`FrameProfile::pipe_line`] makes, which
+/// the editor reads back with [`FrameProfile::from_pipe_line`] and keeps
+/// out of the Output tab.
+pub const PIPE_ON: &str = "ember-profile on";
+/// Set (to anything) by the editor when it plays a dev run in a window:
+/// the player then listens for [`PIPE_ON`].
+pub const PIPE_ENV: &str = "EMBER_PROFILE_PIPE";
+/// See [`PIPE_ON`].
+pub const PIPE_OFF: &str = "ember-profile off";
+/// The start of a profile's line: a record separator no game prints.
+pub const PIPE_MARK: &str = "\u{1e}ember-profile ";
+
 impl FrameProfile {
+    /// This frame as one line (no line break) for the editor.
+    pub fn pipe_line(&self) -> String {
+        format!("{PIPE_MARK}{}", ron::to_string(self).unwrap_or_default())
+    }
+
+    /// A line [`pipe_line`](Self::pipe_line) made, read back. `None` for
+    /// any other line.
+    pub fn from_pipe_line(line: &str) -> Option<Self> {
+        ron::from_str(line.strip_prefix(PIPE_MARK)?).ok()
+    }
+
     /// The slowest script of the frame, if any ran.
     pub fn slowest(&self) -> Option<&ScriptTime> {
         self.scripts.first()
@@ -334,5 +360,28 @@ mod tests {
         assert!((f.scripts_ms - sum).abs() < 0.5, "{f:?}");
         assert!(f.process_ms >= 1.0 && f.process_ms < f.scripts_ms, "{f:?}");
         assert!(f.summary().contains("slowest scripts/door.luau"));
+    }
+
+    #[test]
+    fn a_profile_goes_down_the_pipe_on_one_line_and_comes_back() {
+        let f = FrameProfile {
+            frame: 42,
+            total_ms: 16.5,
+            scripts_ms: 3.25,
+            fps: 60.0,
+            draw_calls: 12,
+            nodes: 30,
+            scripts: vec![ScriptTime {
+                path: "scripts/a \"b\".luau".into(),
+                ms: 1.5,
+                calls: 2,
+            }],
+            ..FrameProfile::default()
+        };
+        let line = f.pipe_line();
+        assert!(!line.contains('\n'));
+        assert_eq!(FrameProfile::from_pipe_line(&line), Some(f));
+        assert_eq!(FrameProfile::from_pipe_line("frame 42"), None);
+        assert_eq!(FrameProfile::from_pipe_line(PIPE_MARK), None);
     }
 }

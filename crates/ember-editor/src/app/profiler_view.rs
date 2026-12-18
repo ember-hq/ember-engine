@@ -949,6 +949,10 @@ impl ember_scene::Node for ProfilerPanel {
     }
 }
 
+/// Marks a window's profiling session apart from the editor's Plays'
+/// serials.
+const WINDOW_SESSION: u64 = 1 << 63;
+
 impl super::EditorApp {
     /// The last frames of the Play, as the Profiler tab's graph shows
     /// them (ADR-106). Kept only while the tab is open.
@@ -988,6 +992,23 @@ impl super::EditorApp {
         }
     }
 
+    /// While the game has its own window: the frames it sent, kept as a
+    /// Play's are (their session told apart by the process).
+    pub(super) fn record_window_profiles(&mut self) {
+        let Some(window) = self.play_window.as_mut() else {
+            return;
+        };
+        let frames = window.take_profiles();
+        let session = WINDOW_SESSION | u64::from(window.id());
+        if frames.is_empty() || !self.profiler_shown() {
+            return;
+        }
+        self.profile_history.begin(session);
+        for f in &frames {
+            self.profile_history.push(f);
+        }
+    }
+
     /// The profiler strip is on screen.
     pub fn profiler_shown(&self) -> bool {
         self.layout.docks.bottom_on(super::BottomTab::Profiler)
@@ -997,6 +1018,10 @@ impl super::EditorApp {
     /// stops what it started (a script's `perf` keeps its own).
     pub(super) fn sync_profiling(&mut self) {
         let want = self.profiler_shown();
+        // A game in its own window is asked over its stdin.
+        if let Some(window) = self.play_window.as_mut() {
+            window.set_profiling(want);
+        }
         let Some(play) = self.play.as_mut() else {
             self.profiling_by_tab = false;
             return;

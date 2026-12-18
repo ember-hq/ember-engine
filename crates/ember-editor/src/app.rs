@@ -1245,6 +1245,8 @@ impl EditorApp {
         let lines = window.take_output();
         let state = window.poll();
         self.output.extend(lines);
+        self.sync_profiling();
+        self.record_window_profiles();
         if let crate::play_window::WindowState::Exited(code) = state {
             let mut window = self.play_window.take().expect("polled");
             self.output.extend(window.finish());

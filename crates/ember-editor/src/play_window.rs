@@ -8,9 +8,11 @@
 //! `target/debug` under `cargo run` and in an installed build).
 
 use crate::play::OutputLine;
+use ember_scene::FrameProfile;
+use std::io::Write;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
@@ -24,6 +26,12 @@ pub struct PlayWindow {
     readers: Vec<std::thread::JoinHandle<()>>,
     /// The scene it started from (project-relative), when not the main.
     pub scene: Option<String>,
+    /// Its stdin: the Profiler tab asks for frames there.
+    stdin: Option<ChildStdin>,
+    /// What was last asked.
+    profiling: bool,
+    /// Its frames' profiles, picked out of its stdout.
+    profiles: Mutex<Receiver<FrameProfile>>,
 }
 
 /// What [`PlayWindow::poll`] found: the process runs on, or ended.
@@ -51,31 +59,71 @@ impl PlayWindow {
             ));
         }
         let mut command = Command::new(player);
-        command.arg(project);
+        command.arg(project).env(ember_scene::PIPE_ENV, "1");
         if let Some(scene) = scene {
             command.arg("--scene").arg(scene);
         }
         let mut child = command
             .current_dir(project)
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| format!("cannot start {}: {e}", player.display()))?;
         let (send, lines) = channel();
+        let (send_profile, profiles) = channel();
         let mut readers = Vec::new();
         if let Some(out) = child.stdout.take() {
-            readers.push(read_lines(out, send.clone(), OutputLine::Print));
+            readers.push(read_lines(
+                out,
+                send.clone(),
+                OutputLine::Print,
+                Some(send_profile),
+            ));
         }
         if let Some(err) = child.stderr.take() {
-            readers.push(read_lines(err, send, stderr_line));
+            readers.push(read_lines(err, send, stderr_line, None));
         }
+        let stdin = child.stdin.take();
         Ok(Self {
             child,
             lines: Mutex::new(lines),
             readers,
             scene: scene.map(str::to_string),
+            stdin,
+            profiling: false,
+            profiles: Mutex::new(profiles),
         })
+    }
+
+    /// Ask the game for each frame's profile (the Profiler tab is open)
+    /// or to stop. Said once per change.
+    pub fn set_profiling(&mut self, on: bool) {
+        if on == self.profiling {
+            return;
+        }
+        self.profiling = on;
+        let line = if on {
+            ember_scene::PIPE_ON
+        } else {
+            ember_scene::PIPE_OFF
+        };
+        if let Some(stdin) = self.stdin.as_mut() {
+            let _ = writeln!(stdin, "{line}").and_then(|()| stdin.flush());
+        }
+    }
+
+    /// Whether the game was asked for its frames.
+    pub fn profiling(&self) -> bool {
+        self.profiling
+    }
+
+    /// The frames' profiles that came since the last call.
+    pub fn take_profiles(&mut self) -> Vec<FrameProfile> {
+        match self.profiles.get_mut() {
+            Ok(p) => p.try_iter().collect(),
+            Err(_) => Vec::new(),
+        }
     }
 
     /// The lines the game wrote since the last call.
@@ -146,16 +194,26 @@ fn stderr_line(text: String) -> OutputLine {
     }
 }
 
-/// Send each line of `from` as `kind` until it closes, on a thread.
+/// Send each line of `from` as `kind` until it closes, on a thread; a
+/// frame's profile goes to `profiles` instead, never to Output.
 fn read_lines(
     from: impl Read + Send + 'static,
     to: Sender<OutputLine>,
     kind: fn(String) -> OutputLine,
+    profiles: Option<Sender<FrameProfile>>,
 ) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         for line in BufReader::new(from).lines() {
             let Ok(line) = line else { break };
             let line = line.trim_end_matches('\r').to_string();
+            if let Some(p) = &profiles
+                && line.starts_with(ember_scene::PIPE_MARK)
+            {
+                if let Some(f) = FrameProfile::from_pipe_line(&line) {
+                    let _ = p.send(f);
+                }
+                continue;
+            }
             if to.send(kind(line)).is_err() {
                 break;
             }
@@ -227,6 +285,49 @@ mod tests {
                 .any(|l| matches!(l, OutputLine::Error(t) if t == "error: a bad thing")),
             "{lines:?}"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The Profiler tab asks a stand-in player for its frames on its
+    /// stdin; the frame it sends comes back as a profile, kept out of
+    /// the Output lines.
+    #[cfg(unix)]
+    #[test]
+    fn the_profiler_asks_the_game_and_its_frames_stay_out_of_output() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("ember-pipe-pw-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let player = dir.join("fake-player");
+        let frame = FrameProfile {
+            frame: 7,
+            total_ms: 4.5,
+            nodes: 3,
+            ..FrameProfile::default()
+        };
+        std::fs::write(
+            &player,
+            format!(
+                "#!/bin/sh\necho \"pipe=${}\"\nread cmd\necho \"got $cmd\"\necho '{}'\n",
+                ember_scene::PIPE_ENV,
+                frame.pipe_line()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&player, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut w = PlayWindow::start(&player, &dir, None).unwrap();
+        w.set_profiling(true);
+        assert!(w.profiling());
+        let (mut lines, mut frames) = (Vec::new(), Vec::new());
+        while w.poll() == WindowState::Running {
+            lines.extend(w.take_output());
+            frames.extend(w.take_profiles());
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        lines.extend(w.finish());
+        frames.extend(w.take_profiles());
+        let texts: Vec<&str> = lines.iter().map(OutputLine::text).collect();
+        assert_eq!(texts, ["pipe=1", &format!("got {}", ember_scene::PIPE_ON)]);
+        assert_eq!(frames, [frame]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

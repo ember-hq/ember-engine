@@ -62,7 +62,7 @@ pub use packed::{
     InstanceOrigin, NodeOrigin, NodeOrigins, PackedScene, SceneAssets, SceneConnection, SceneSet,
     SceneSource, TrackedScene,
 };
-pub use profiler::{FrameProfile, ScriptTime};
+pub use profiler::{FrameProfile, PIPE_ENV, PIPE_MARK, PIPE_OFF, PIPE_ON, ScriptTime};
 pub use resources::attach_resources;
 pub use scene::{NodeRecord, SceneWriter};
 pub use scene_change::{SceneBuilder, SceneChange, SceneLibrary};
