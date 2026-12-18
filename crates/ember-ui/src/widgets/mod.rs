@@ -5,7 +5,9 @@ mod icon;
 mod image;
 mod keycap;
 mod label;
+mod option_button;
 mod panel;
+mod popup_list;
 mod progress;
 mod scroll;
 mod segmented;
@@ -22,7 +24,13 @@ pub use icon::{ICON_GAP, ICON_SIZE, Icon, IconImage};
 pub use image::{Image, ImageMode};
 pub use keycap::{KEYCAP_H, Keycap, KeycapClosed};
 pub use label::{Alignment, Label};
+pub(crate) use option_button::{ListFrame, OptionLists};
+pub use option_button::{OptionButton, OptionPicked};
 pub use panel::Panel;
+pub use popup_list::{
+    POPUP_GAP, POPUP_MIN_W, POPUP_PAD, POPUP_ROWS, PopupFrame, PopupItem, PopupList, PopupOpen,
+    PopupPlace, SEPARATOR_H, place_popup, popup_place,
+};
 pub use progress::{FillDirection, PROGRESS_SIZE, ProgressBar};
 pub use scroll::{SCROLL_STEP, SCROLLBAR_WIDTH, ScrollContainer};
 pub use segmented::{SegmentPicked, Segmented};

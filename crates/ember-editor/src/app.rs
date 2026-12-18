@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! EditorApp                 root: owns the Document, draws the preview
-//! ├── MenuBar               File Edit Node Run Tools, their dropdowns
+//! ├── MenuBar               File Edit Node Run Tools Help, their dropdowns
 //! ├── Toolbar               toolbar row, Scene / Game tabs, status bar,
 //! │                         the unsaved-changes dialog
 //! ├── Outline               left dock: Scene tree | Project tabs
@@ -75,7 +75,7 @@ pub mod zoom_bar;
 pub use add_node::{AddNodeDialog, ClassCard, ClassList};
 pub use alert::{Alert, AlertText, Answer, UnsavedAlert};
 pub use atlas::{AtlasView, CellPicked};
-pub use console_view::{ConsoleInput, ConsolePanel, console_rect};
+pub use console_view::{ConsoleInput, ConsolePanel, ModeChip, console_rect};
 pub use dialog::preview_dialog;
 pub use docks::{BottomTab, DockLayout, DockPlace, DockSide, Docks, LeftTab, RightTab};
 pub use editor_settings::{EditorPage, EditorSettingsPanel};
@@ -258,6 +258,11 @@ pub enum EditorCommand {
     /// Run > Editor Bridge (MCP), or the menu bar's chip: turn the
     /// bridge on or off (D6).
     ToggleBridge,
+    /// Help > a built-in demo: play it in a new editor window, on a copy
+    /// of the sample game or on the start screen
+    /// (`crate::demo::BUILT_IN`'s index). Only the menu sends it: the
+    /// bridge has no way to start a demo.
+    PlayDemo(usize),
     /// Project Settings (E6).
     OpenSettings,
     /// Project Settings on a page (D7.7).
@@ -726,6 +731,13 @@ pub struct EditorApp {
     /// Dev aid (`EMBER_EDITOR_PLAY_MENU`): the Play menu opens, for a
     /// picture of it.
     pub dev_play_menu: bool,
+    /// Dev aid (`EMBER_EDITOR_OPTION_LIST`): the selected node's
+    /// inspector opens the list of this property (`process_mode`), a few
+    /// frames in, for a picture of it; and the frames counted.
+    pub dev_option_list: Option<(String, u32)>,
+    /// Dev aid (`EMBER_EDITOR_ROW_MENU`): the selected node's row menu
+    /// in the scene tree opens a few frames in; the frames counted.
+    pub dev_row_menu: Option<u32>,
     /// Dev aid: the Project tab shown with this file selected (and its
     /// menu open), for pictures (`EMBER_EDITOR_PROJECT`).
     pub dev_project: Option<project_tab::DevProject>,
@@ -823,6 +835,8 @@ impl EditorApp {
             fps: 0.0,
             dev_pick: None,
             dev_play_menu: false,
+            dev_option_list: None,
+            dev_row_menu: None,
             dev_parts: None,
             dev_parts_written: None,
             dev_project: None,
@@ -1064,7 +1078,7 @@ impl EditorApp {
             Ok(done) => {
                 self.status = format!(
                     "Exported for {label}: {} ({} files)",
-                    done.dir.display(),
+                    short_path(&done.dir, &dir),
                     done.files
                 );
                 self.output.push(OutputLine::Print(format!(
@@ -1075,8 +1089,11 @@ impl EditorApp {
                 self.files_stale = true;
             }
             Err(e) => {
-                self.status = format!("Cannot export for {label}: {e}");
-                self.output.push(OutputLine::Error(self.status.clone()));
+                // The whole message (paths, commands) goes to Output; the
+                // status bar gets its first sentence.
+                let full = format!("Cannot export for {label}: {e}");
+                self.status = format!("{} (details in Output)", status_sentence(&full));
+                self.output.push(OutputLine::Error(full));
             }
         }
     }
@@ -4090,6 +4107,7 @@ impl EditorApp {
                 | EditorCommand::ClearConsole
                 | EditorCommand::ConsoleRun(_) => self.console_command(command, ctx),
                 EditorCommand::ToggleBridge => self.toggle_bridge(),
+                EditorCommand::PlayDemo(index) => self.play_demo(index),
                 EditorCommand::TogglePick => self.set_picking(!self.picking()),
                 EditorCommand::PauseProfiler => {
                     self.pause_profiler(!self.profile_history.paused);
@@ -4333,6 +4351,53 @@ impl EditorApp {
         }
     }
 
+    /// The dev aid's step: open the inspector's list of the property
+    /// once its rows are built.
+    fn dev_option_list_step(&mut self, ctx: &mut NodeContext, inspector: NodeId) {
+        let Some((key, frames)) = self.dev_option_list.as_mut() else {
+            return;
+        };
+        *frames += 1;
+        if *frames < 4 {
+            return;
+        }
+        let key = key.clone();
+        self.dev_option_list = None;
+        let Some((field, ui_root)) = node_mut::<Inspector>(ctx.tree(), inspector)
+            .and_then(|i| Some((i.button(&key)?, i.ui_root)))
+        else {
+            return;
+        };
+        if let Some(r) = node_mut::<UiRoot>(ctx.tree(), ui_root) {
+            r.open_option_list(field);
+        }
+    }
+
+    /// The dev aid's step: open the selected row's menu once the tree
+    /// is laid out.
+    fn dev_row_menu_step(&mut self, ctx: &mut NodeContext, outline: NodeId) {
+        let Some(frames) = self.dev_row_menu.as_mut() else {
+            return;
+        };
+        *frames += 1;
+        if *frames < 4 {
+            return;
+        }
+        self.dev_row_menu = None;
+        let Some(selected) = self.selected else {
+            return;
+        };
+        with_panel::<Outline>(ctx, outline, |o, ctx| {
+            let Some(row) = o.tree_rows.iter().find(|r| r.node == selected).copied() else {
+                return;
+            };
+            if let Some(r) = outline::rect_of(ctx.tree(), row.button) {
+                let at = Vec2::new(r.x + 60.0, r.y + r.h - 4.0);
+                o.open_menu(ctx, row.entry, at);
+            }
+        });
+    }
+
     /// Push document state into the panels.
     fn sync(&mut self, ctx: &mut NodeContext) {
         let Some(p) = self.panels else { return };
@@ -4370,6 +4435,8 @@ impl EditorApp {
         }
         self.fit_preview(ctx.tree(), p);
         self.dev_project_step(ctx);
+        self.dev_option_list_step(ctx, p.inspector);
+        self.dev_row_menu_step(ctx, p.outline);
         let text = self.chrome_text();
         let state = self.menu_state();
         let file = if self.doc.is_dirty() {
@@ -4379,19 +4446,22 @@ impl EditorApp {
         };
         let current = self.current_scene();
         let placing = self.placing.clone();
+        // The Play menu's check follows the default.
+        if let Some(slot) = node_mut::<Toolbar>(ctx.tree(), p.toolbar) {
+            slot.play_default = text.play_default;
+        }
+        if std::mem::take(&mut self.dev_play_menu)
+            && let Some(mut t) = node_mut::<Toolbar>(ctx.tree(), p.toolbar).cloned()
+        {
+            t.set_play_menu(ctx, true);
+            if let Some(slot) = node_mut::<Toolbar>(ctx.tree(), p.toolbar) {
+                *slot = t;
+            }
+        }
         let (doc, selected) = (&self.doc, self.selected);
         let tree = ctx.tree();
         if let Some(t) = node_mut::<Toolbar>(tree, p.toolbar).cloned() {
             t.sync(tree, doc, &text);
-        }
-        if std::mem::take(&mut self.dev_play_menu)
-            && let Some(t) = node_mut::<Toolbar>(tree, p.toolbar)
-        {
-            let mut t = t.clone();
-            t.set_play_menu(tree, true);
-            if let Some(slot) = node_mut::<Toolbar>(tree, p.toolbar) {
-                *slot = t;
-            }
         }
         if let Some(m) = node_mut::<MenuBar>(tree, p.menu).cloned() {
             m.sync(tree, state, &file);
@@ -5214,6 +5284,15 @@ impl Node for EditorApp {
         // The console's line takes the keys while focused (D2): Escape
         // gives them back (to the game while playing).
         let consoling = self.console_focused(ctx.tree()) || self.live_focused(ctx.tree());
+        // A click on the running game gives it the keys back, as Escape
+        // does: a person clicks what they want to play.
+        if playing
+            && consoling
+            && input.mouse_left_pressed
+            && self.layout.preview().contains(input.mouse_pos)
+        {
+            self.blur_console(ctx);
+        }
         self.console_frame(ctx, &input);
         if consoling && input.is_key_pressed(Key::Escape) && !self.drop_console_lines(ctx.tree()) {
             self.blur_console(ctx);
@@ -5326,7 +5405,7 @@ impl Node for EditorApp {
                         }
                         // The editor's window, pointer and pace stay the
                         // editor's.
-                        R::Fullscreen(_) | R::Cursor(_) | R::FrameCap(_) => {}
+                        R::Fullscreen(_) | R::Cursor(_) | R::FrameCap(_) | R::Maximize => {}
                     }
                 }
             }
@@ -5704,6 +5783,7 @@ fn is_strip_command(c: &EditorCommand) -> bool {
             | C::PauseProfiler
             | C::PickProfilerFrame(_)
             | C::ToggleBridge
+            | C::PlayDemo(_)
             | C::ToggleDock(_)
             | C::OpenDock(_)
             | C::ResizeDock(..)
@@ -5932,6 +6012,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
             .register::<flame::FlameMark>()
             .register::<TerminalView>()
             .register::<ConsoleInput>()
+            .register::<console_view::ModeChip>()
             .register::<profiler_view::FrameGraph>()
             .register::<profiler_view::ShareBar>()
             .register::<shell_view::DockHead>()
@@ -6258,4 +6339,40 @@ fn file_stem_of(name: &str) -> String {
     } else {
         base
     }
+}
+
+/// `path` as the status bar shows it: relative to the game folder `game`
+/// when inside it, else with the home folder written `~`, so a status
+/// line (or a recording of it) never shows the whole home path.
+pub fn short_path(path: &std::path::Path, game: &std::path::Path) -> String {
+    if let Ok(rel) = path.strip_prefix(game) {
+        return rel.display().to_string();
+    }
+    match std::env::var_os("HOME").map(std::path::PathBuf::from) {
+        Some(home) if !home.as_os_str().is_empty() => match path.strip_prefix(&home) {
+            Ok(rel) => format!("~/{}", rel.display()),
+            Err(_) => path.display().to_string(),
+        },
+        _ => path.display().to_string(),
+    }
+}
+
+/// The longest status line, in characters.
+const STATUS_CHARS: usize = 90;
+
+/// A message's first sentence for the status bar: cut at the first ". ",
+/// " (" or line break, then at [`STATUS_CHARS`] with "…". The whole
+/// message belongs in Output.
+pub fn status_sentence(message: &str) -> String {
+    let end = [". ", " (", "\n"]
+        .iter()
+        .filter_map(|sep| message.find(sep))
+        .min()
+        .unwrap_or(message.len());
+    let first = message[..end].trim_end_matches('.');
+    if first.chars().count() <= STATUS_CHARS {
+        return first.to_string();
+    }
+    let cut: String = first.chars().take(STATUS_CHARS - 1).collect();
+    format!("{}…", cut.trim_end())
 }

@@ -163,7 +163,8 @@ fn reveal(e: &mut Editor, id: NodeId) {
 /// Scroll `scroll` so `id` shows.
 fn reveal_in(e: &mut Editor, scroll: NodeId, id: NodeId) {
     let view = e.tree.get_as::<ScrollContainer>(scroll).unwrap().rect();
-    let Some(r) = e.tree.get_as::<Button>(id).map(|b| b.rect()) else {
+    let r = e.tree.get_as::<Button>(id).map(|b| b.rect());
+    let Some(r) = r.or_else(|| e.tree.get_as::<TextInput>(id).map(|f| f.rect())) else {
         return;
     };
     if r.y >= view.y && r.y + r.h <= view.y + view.h {
@@ -234,7 +235,7 @@ fn script_exports_groups_and_sections() {
             ("speed".to_string(), Variant::Int(3), true),
         ]
     );
-    assert_eq!(i.captions.len(), 2, "Transform, then Area2D");
+    assert_eq!(i.captions.len(), 3, "Transform, then Area2D, then Node");
 
     // An export typed in, a bool toggled, a value reset.
     let field = i.export_field("speed").unwrap();
@@ -249,6 +250,7 @@ fn script_exports_groups_and_sections() {
 
     // Groups: typed and added, then removed.
     let field = inspector(&e).group_field.unwrap();
+    reveal(&mut e, field);
     type_enter(&mut e, field, "doors");
     assert_eq!(app(&e).doc.tree().groups_of(door), ["doors"]);
     action(&mut e, Action::RemoveGroup("doors".into()));

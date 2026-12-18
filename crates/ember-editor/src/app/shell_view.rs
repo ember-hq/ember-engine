@@ -12,6 +12,13 @@
 //! shows the current one's [`Screen`] in a [`TerminalView`] and turns
 //! clicks into `CommandRequested`. Keys, the wheel and drags are read by
 //! `EditorApp` while the view has focus.
+//!
+//! The terminal is part of the pane (D7): no box around it, the text at
+//! the pane's own padding, its default colours the theme's (the dock
+//! behind, the theme's text), and on a light theme the sixteen named
+//! colours swapped for darker ones that read there ([`TermColors`]).
+//! Focus shows in the cursor: a solid accent block while the keys are
+//! the shell's, a thin outline otherwise.
 
 use std::sync::Mutex;
 
@@ -34,8 +41,6 @@ use glam::Vec2;
 
 /// The terminal's text size.
 pub const SHELL_FONT_SIZE: f32 = 13.0;
-/// Space around the grid, inside its frame.
-const PAD: f32 = space::SM;
 
 /// The panel's area: the bottom dock.
 pub fn shell_rect(layout: &EditorLayout) -> Rect {
@@ -801,6 +806,143 @@ fn rgb(i: usize) -> Color {
     )
 }
 
+/// A colour as bytes, to tell the palette's colours apart exactly.
+fn bytes(c: Color) -> [u8; 3] {
+    let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    [b(c.r), b(c.g), b(c.b)]
+}
+
+/// The sixteen named colours on a light theme: darker, so each reads on
+/// a light dock; white and bright white become greys.
+const LIGHT_BASE: [(u8, u8, u8); 16] = [
+    (0x2A, 0x2C, 0x31),
+    (0xB4, 0x2B, 0x33),
+    (0x2F, 0x7A, 0x27),
+    (0x8A, 0x5E, 0x00),
+    (0x1F, 0x63, 0xC0),
+    (0x8E, 0x3A, 0xB0),
+    (0x0B, 0x77, 0x85),
+    (0x5F, 0x65, 0x6E),
+    (0x6E, 0x74, 0x7D),
+    (0xC8, 0x3A, 0x44),
+    (0x2D, 0x8A, 0x3C),
+    (0x9A, 0x6B, 0x00),
+    (0x24, 0x70, 0xD6),
+    (0x9E, 0x45, 0xC2),
+    (0x10, 0x86, 0x95),
+    (0x3E, 0x42, 0x49),
+];
+
+/// How a terminal's colours sit in the editor's theme. Its own
+/// background is the dock behind it (nothing is drawn), its own text the
+/// theme's text; on a light theme (a light dock) the sixteen named
+/// colours and their dim forms are swapped for [`LIGHT_BASE`]. Other
+/// colours (the 256-colour cube, true colour) stay as the program asked.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TermColors {
+    pub light: bool,
+    pub text: Color,
+    pub surface: Color,
+}
+
+impl TermColors {
+    /// For the editor's theme now.
+    pub fn now() -> Self {
+        let p = style::palette();
+        Self::for_theme(p.text, p.dock)
+    }
+
+    /// For `text` on a pane of `surface`: light when the surface is.
+    pub fn for_theme(text: Color, surface: Color) -> Self {
+        let luma = 0.2126 * surface.r + 0.7152 * surface.g + 0.0722 * surface.b;
+        Self {
+            light: luma > 0.5,
+            text,
+            surface,
+        }
+    }
+
+    /// `c` as one of the sixteen (`Some(i)`) or their dim forms
+    /// (`Some(16 + i)`).
+    fn named(c: Color) -> Option<usize> {
+        use alacritty_terminal::vte::ansi::NamedColor;
+        let k = bytes(c);
+        if let Some(i) = (0..16).find(|&i| bytes(rgb(i)) == k) {
+            return Some(i);
+        }
+        (0..8)
+            .find(|&i| bytes(rgb(NamedColor::DimBlack as usize + i)) == k)
+            .map(|i| 16 + i)
+    }
+
+    /// The light theme's form of the named colour `n` (see [`Self::named`]).
+    fn light_named(&self, n: usize) -> Color {
+        let (r, g, b) = LIGHT_BASE[n % 16];
+        let c = Color::new(
+            f32::from(r) / 255.0,
+            f32::from(g) / 255.0,
+            f32::from(b) / 255.0,
+            1.0,
+        );
+        if n >= 16 {
+            style::mix(c, self.surface, 0.35)
+        } else {
+            c
+        }
+    }
+
+    /// The colour to draw a cell's text in.
+    pub fn fg(&self, c: Color) -> Color {
+        use alacritty_terminal::vte::ansi::NamedColor;
+        let k = bytes(c);
+        if k == bytes(rgb(NamedColor::Foreground as usize)) {
+            return self.text;
+        }
+        if k == bytes(rgb(NamedColor::Background as usize)) {
+            // Reverse video: the text takes the pane's colour.
+            return self.surface;
+        }
+        match Self::named(c) {
+            Some(n) if self.light => self.light_named(n),
+            _ => c,
+        }
+    }
+
+    /// The colour to draw text of colour `fg` in over a cell of colour
+    /// `bg`: [`fg`](Self::fg), unless on a light theme that would not
+    /// read on the cell's own fill (bright white on blue) and the
+    /// program's colour reads better.
+    pub fn fg_on(&self, fg: Color, bg: Color) -> Color {
+        let ink = self.fg(fg);
+        if !self.light {
+            return ink;
+        }
+        let under = self.bg(bg).unwrap_or(self.surface);
+        let (mine, theirs) = (
+            ember_ui::contrast(ink, under),
+            ember_ui::contrast(fg, under),
+        );
+        if mine < 3.0 && theirs > mine { fg } else { ink }
+    }
+
+    /// The colour to fill a cell's background with; `None` for the
+    /// terminal's own background (the pane shows through).
+    pub fn bg(&self, c: Color) -> Option<Color> {
+        use alacritty_terminal::vte::ansi::NamedColor;
+        let k = bytes(c);
+        if k == bytes(rgb(NamedColor::Background as usize)) {
+            return None;
+        }
+        if k == bytes(rgb(NamedColor::Foreground as usize)) {
+            return Some(self.text);
+        }
+        Some(match Self::named(c) {
+            Some(n) if self.light => self.light_named(n),
+            _ => c,
+        })
+    }
+}
+
 impl Control for TerminalView {
     fn base(&self) -> &ControlBase {
         &self.base
@@ -818,21 +960,13 @@ impl Control for TerminalView {
         true
     }
 
+    /// No box: the grid on the pane, at the pane's padding, in the
+    /// theme's colours ([`TermColors`]). Focus shows in the cursor.
     fn draw_control(&self, ui: &mut UiDrawContext) {
-        use alacritty_terminal::vte::ansi::NamedColor;
         let rect = self.rect();
-        let background = rgb(NamedColor::Background as usize);
+        let p = style::palette();
+        let colors = TermColors::now();
         let focused = ui.is_focused();
-        ui.draw_background(rect, background);
-        ui.draw_border(
-            rect,
-            1.0,
-            if focused {
-                style::accent_alpha(0.5)
-            } else {
-                style::palette().line
-            },
-        );
         let Some(font) = self.font else { return };
         let size = SHELL_FONT_SIZE;
         // The average advance of many glyphs: what a run of text takes.
@@ -841,11 +975,11 @@ impl Control for TerminalView {
         let line = ui.render().measure_text_with_font(font, "Mgy|", size);
         let cell = Vec2::new(width, (size * 1.3).round());
         let baseline = ((cell.y - line.height) / 2.0 + line.offset_y).round();
-        let origin = Vec2::new(rect.x + PAD, rect.y + PAD);
+        let origin = Vec2::new(rect.x, rect.y);
         let metrics = Metrics {
             cell,
             origin,
-            area: Vec2::new(rect.w - 2.0 * PAD, rect.h - 2.0 * PAD),
+            area: Vec2::new(rect.w, rect.h),
         };
         *self.metrics.lock().unwrap_or_else(|e| e.into_inner()) = metrics;
         let Some(screen) = &self.screen else { return };
@@ -870,20 +1004,21 @@ impl Control for TerminalView {
                     (col - start) as f32 * cell.x,
                     cell.y,
                 );
-                if bg != background {
+                if let Some(bg) = colors.bg(bg) {
                     ui.draw_background(r, bg);
                 }
                 if sel {
                     ui.draw_background(r, selection);
                 }
             }
-            // Text, in runs of one colour (spaces cut at both ends).
+            // Text, in runs of one colour on one fill (spaces cut at
+            // both ends).
             let mut col = 0;
             while col < cols {
-                let fg = cells[col].fg;
+                let (fg, bg) = (cells[col].fg, cells[col].bg);
                 let start = col;
                 let mut text = String::new();
-                while col < cols && cells[col].fg == fg {
+                while col < cols && cells[col].fg == fg && cells[col].bg == bg {
                     text.push(cells[col].c);
                     col += 1;
                 }
@@ -896,14 +1031,17 @@ impl Control for TerminalView {
                         text,
                         Vec2::new(x, y + baseline),
                         size,
-                        fg,
+                        colors.fg_on(fg, bg),
                     );
                 }
             }
             for (c, cl) in cells.iter().enumerate() {
                 if cl.underline {
                     let x = origin.x + c as f32 * cell.x;
-                    ui.draw_background(Rect::new(x, y + cell.y - 2.0, cell.x, 1.0), cl.fg);
+                    ui.draw_background(
+                        Rect::new(x, y + cell.y - 2.0, cell.x, 1.0),
+                        colors.fg_on(cl.fg, cl.bg),
+                    );
                 }
             }
         }
@@ -916,9 +1054,10 @@ impl Control for TerminalView {
                 cell.x,
                 cell.y,
             );
-            let color = rgb(NamedColor::Cursor as usize);
             if focused {
-                ui.draw_background(r, color);
+                // The keys are the shell's: a solid block, its letter
+                // in the colour that reads on the accent.
+                ui.draw_background(r, p.accent);
                 if let Some(c) = screen.cell(col, row).filter(|c| c.c != ' ') {
                     let mut buf = [0u8; 4];
                     ui.render().draw_text_with_font(
@@ -926,26 +1065,25 @@ impl Control for TerminalView {
                         c.c.encode_utf8(&mut buf),
                         Vec2::new(r.x, r.y + baseline),
                         size,
-                        background,
+                        p.accent_text,
                     );
                 }
             } else {
-                ui.draw_border(r, 1.0, color);
+                ui.draw_border(r, 1.0, p.text_muted);
             }
         }
         if screen.scrolled > 0 {
             let text = format!("↑ {} lines back", screen.scrolled);
             let theme = ui.theme().clone();
             let w = ui.render().measure_text(&text, theme.font_size_small).width;
-            ui.draw_background(
-                Rect::new(rect.x + rect.w - w - 18.0, rect.y + 4.0, w + 12.0, 18.0),
-                style::palette().chrome,
-            );
+            let tag = Rect::new(rect.x + rect.w - w - 16.0, rect.y + 2.0, w + 12.0, 18.0);
+            ui.draw_background_rounded(tag, 6.0, p.chrome);
+            ui.draw_border_rounded(tag, 6.0, 1.0, p.line);
             ui.draw_text(
                 &text,
-                Vec2::new(rect.x + rect.w - w - 12.0, rect.y + 17.0),
+                Vec2::new(tag.x + 6.0, tag.y + 13.0),
                 theme.font_size_small,
-                theme.text_dim,
+                p.text_muted,
             );
         }
         ui.pop_clip();
@@ -1108,6 +1246,7 @@ impl super::EditorApp {
             self.shell_font = crate::font::create_mono_font(ctx.render());
         }
         let view = super::node_mut::<ShellPanel>(ctx.tree(), panels.shell).map(|p| p.view);
+        let reaches = view.is_none_or(|v| super::prop_row::reaches(ctx.tree(), v, input.mouse_pos));
         let Some((metrics, rect)) = view
             .and_then(|v| ctx.tree().get_as::<TerminalView>(v))
             .map(|v| (v.metrics(), v.rect()))
@@ -1121,7 +1260,8 @@ impl super::EditorApp {
         if let Some(size) = metrics.grid() {
             shell.resize(size);
         }
-        let over = rect.contains(input.mouse_pos);
+        // `reaches`: no dialog or popup over the shell takes the pointer.
+        let over = reaches && rect.contains(input.mouse_pos);
         if over && input.mouse_wheel.y != 0.0 {
             let notches = input.wheel_points().y / ember_input::NOTCH_POINTS;
             self.shell_wheel += notches * WHEEL_LINES;
@@ -1261,5 +1401,51 @@ mod tests {
         // Outside the grid: held to its edge.
         assert_eq!(m.cell_at(Vec2::new(5000.0, 5000.0)), Some((99, 19)));
         assert_eq!(Metrics::default().grid(), None);
+    }
+
+    #[test]
+    fn the_terminal_takes_the_theme_s_colours() {
+        use alacritty_terminal::vte::ansi::NamedColor;
+        let (bg, fg) = (
+            rgb(NamedColor::Background as usize),
+            rgb(NamedColor::Foreground as usize),
+        );
+        for theme in [
+            style::EditorTheme::ember_dark(),
+            style::EditorTheme::ember_light(),
+        ] {
+            let c = TermColors::for_theme(theme.text, theme.dock);
+            // Its own background is the pane; its own text the theme's.
+            assert_eq!(c.bg(bg), None);
+            assert_eq!(c.fg(fg), theme.text);
+            // Reverse video: the theme's text as the fill, the pane's
+            // colour as the text.
+            assert_eq!(c.bg(fg), Some(theme.text));
+            assert_eq!(c.fg(bg), theme.dock);
+        }
+        let dark = TermColors::for_theme(Color::WHITE, rgb(NamedColor::Background as usize));
+        let p = style::EditorTheme::ember_light();
+        let light = TermColors::for_theme(p.text, p.dock);
+        assert!(!dark.light && light.light);
+        // Dark: the sixteen as they are. Light: darker ones that read.
+        for i in 0..16 {
+            assert_eq!(dark.fg(rgb(i)), rgb(i));
+            if i != 0 && i != 8 {
+                let c = ember_ui::contrast(light.fg(rgb(i)), p.dock);
+                assert!(c >= 3.0, "colour {i}: {c:.2} on the light dock");
+            }
+        }
+        // Dim forms too, and the cube stays as asked.
+        let dim = rgb(NamedColor::DimRed as usize);
+        assert_ne!(light.fg(dim), dim);
+        assert_eq!(light.fg(rgb(196)), rgb(196));
+        // Bright white on blue keeps the program's white: the light
+        // grey would not read there.
+        let (white, blue) = (rgb(15), rgb(4));
+        let on_blue = light.fg_on(white, blue);
+        let fill = light.bg(blue).unwrap();
+        assert!(ember_ui::contrast(on_blue, fill) >= 4.0);
+        // On the pane, the darker grey.
+        assert_eq!(light.fg_on(white, bg), light.fg(white));
     }
 }

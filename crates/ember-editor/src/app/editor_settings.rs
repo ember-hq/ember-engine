@@ -12,9 +12,16 @@
 //! * **Layout**: whether the docks remember their sizes, Reset, and the
 //!   dock shortcuts.
 //!
+//! General and Appearance end with **Put back the defaults**: the
+//! page's keys leave `settings.json` (a default is a key the file does
+//! not have), nothing else changes, and the button is disabled while
+//! the page already shows its defaults. The Layout page's Reset is View
+//! › Reset Layout: it moves the docks at once, so it stays as it is.
+//!
 //! Changes apply as they are made (the colours at once, through
 //! `themes::restyle`); Cancel or Esc puts back what was there when the
-//! dialog opened, Done (Cmd+S, Return) keeps it. A theme problem (a bad
+//! dialog opened, Done (Cmd+S, Return) keeps it; putting back the
+//! defaults is a change like the others. A theme problem (a bad
 //! colour, a token that is not one) goes to the Output tab by name.
 
 use super::dialog::{self, Card, FIELD_H, PageSpec, PickCard, Shell, ShellSpec, ghost, switch};
@@ -71,6 +78,10 @@ pub enum Change {
     Theme(ThemeChoice),
     Accent(String),
     RememberLayout(bool),
+    /// Put back the General page's defaults.
+    GeneralDefaults,
+    /// Put back the Appearance page's defaults (`theme.json` stays).
+    AppearanceDefaults,
     /// Open `theme.json` (made from the theme shown when missing).
     OpenThemeFile,
     /// The next paste (Cmd+V) is a theme file.
@@ -152,6 +163,9 @@ pub struct EditorSettingsPanel {
     pub file_lines: Vec<NodeId>,
     pub remember: NodeId,
     pub reset: NodeId,
+    /// Put back the defaults, on General and on Appearance.
+    pub general_defaults: NodeId,
+    pub appearance_defaults: NodeId,
     pub page: EditorPage,
 }
 
@@ -250,6 +264,16 @@ fn theme_card(tree: &mut NodeTree, parent: NodeId, name: &str, note: &str) -> Th
     }
 }
 
+/// The last card of page `page`: "Put back the defaults", saying what
+/// they are, with its Reset button (returned).
+fn defaults_row(tree: &mut NodeTree, shell: &mut Shell, page: usize, what: &str) -> NodeId {
+    shell.gap(tree, page, space::MD);
+    let card = shell.card(tree, page, None);
+    let row = shell.row(tree, &card, "Put back the defaults", what, false);
+    style::spacer(tree, row);
+    add(tree, row, ghost("Reset"))
+}
+
 impl EditorSettingsPanel {
     pub fn build(tree: &mut NodeTree, ui_root: NodeId, layout: &EditorLayout) -> Self {
         let p = style::palette();
@@ -300,6 +324,12 @@ impl EditorSettingsPanel {
             false,
         );
         let clear_output = switch(tree, row, false);
+        let general_defaults = defaults_row(
+            tree,
+            &mut shell,
+            0,
+            "Play in the editor, pause on the Scene tab, keep the Output's lines.",
+        );
 
         // Appearance.
         shell.section(tree, 1, "Theme");
@@ -383,6 +413,12 @@ impl EditorSettingsPanel {
                 )
             })
             .collect();
+        let appearance_defaults = defaults_row(
+            tree,
+            &mut shell,
+            1,
+            "Theme, accent and motion go back to Ember Dark. Your theme file is kept.",
+        );
 
         // Layout.
         let sec = shell.section(tree, 2, "Docks");
@@ -398,8 +434,8 @@ impl EditorSettingsPanel {
         let row = shell.row(
             tree,
             &card,
-            "Reset the layout",
-            "Back to the default docks and sizes.",
+            "Put back the default layout",
+            "Docks and their sizes as they came; the tabs you picked stay.",
             false,
         );
         style::spacer(tree, row);
@@ -437,6 +473,8 @@ impl EditorSettingsPanel {
             file_lines,
             remember,
             reset,
+            general_defaults,
+            appearance_defaults,
             page: EditorPage::General,
         };
         panel.place(tree, layout);
@@ -554,6 +592,19 @@ impl EditorSettingsPanel {
             super::set_visible(tree, l, !line.is_empty());
             set_label(tree, l, line);
         }
+        for (id, at_default) in [
+            (self.general_defaults, s.general_is_default()),
+            (self.appearance_defaults, s.appearance_is_default()),
+        ] {
+            if let Some(b) = node_mut::<Button>(tree, id) {
+                b.set_disabled(at_default);
+                b.base_mut().tooltip = if at_default {
+                    "These are already the defaults".into()
+                } else {
+                    String::new()
+                };
+            }
+        }
         let note = if note.is_empty() {
             "Applied as you change them"
         } else {
@@ -591,6 +642,10 @@ impl EditorSettingsPanel {
             Change::ImportTheme
         } else if button == self.copy {
             Change::CopyTheme
+        } else if button == self.general_defaults {
+            Change::GeneralDefaults
+        } else if button == self.appearance_defaults {
+            Change::AppearanceDefaults
         } else {
             return None;
         };
@@ -798,6 +853,8 @@ impl super::EditorApp {
                     self.prefs.current.set_layout(&self.layout.docks);
                 }
             }
+            Change::GeneralDefaults => self.prefs.current.reset_general(),
+            Change::AppearanceDefaults => self.prefs.current.reset_appearance(),
             Change::OpenThemeFile => self.open_theme_file(ctx),
             Change::ImportTheme => {
                 self.prefs.importing = true;

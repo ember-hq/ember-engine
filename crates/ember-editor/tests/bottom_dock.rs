@@ -629,3 +629,29 @@ fn a_new_shell_scrolls_its_tab_into_view() {
         frames(&mut e, 2);
     }
 }
+
+#[test]
+fn the_shell_fills_the_pane_at_its_padding() {
+    use ember_editor::app::shell_view::{BODY_PAD, TerminalView};
+    let mut e = editor();
+    request(
+        &mut e,
+        EditorCommand::OpenDock(DockPlace::Bottom(BottomTab::Shell)),
+    );
+    frames(&mut e, 10);
+    let view = panel::<ShellPanel>(&e.tree).unwrap().view;
+    let dock = app(&e).layout.bottom_dock();
+    let r = rect_of(&e, view);
+    // No box of its own: the pane's padding all round, as the other tabs.
+    assert_eq!(r.x, dock.x + BODY_PAD.left, "{r:?} in {dock:?}");
+    assert_eq!(r.x + r.w, dock.x + dock.w - BODY_PAD.right);
+    assert_eq!(r.y, dock.y + BODY_PAD.top);
+    assert_eq!(r.y + r.h, dock.y + dock.h - BODY_PAD.bottom);
+    // The grid starts at its corner (once a font measured the cells).
+    let m = e.tree.get_as::<TerminalView>(view).unwrap().metrics();
+    if m.cell.x > 0.0 {
+        assert_eq!(m.origin, Vec2::new(r.x, r.y));
+        assert_eq!(m.area, Vec2::new(r.w, r.h));
+    }
+    request(&mut e, EditorCommand::CloseShell(0));
+}

@@ -25,7 +25,8 @@
 //!   as shown sets nothing, so the stored value keeps its precision.
 //!   `rotation` (radians) shows in degrees, other angles too, with the
 //!   ° inside the field's right edge.
-//! - A bool is a small checkbox, an enum opens a [`ListPopup`], a colour
+//! - A bool is a small checkbox, an enum is an [`OptionButton`] (its
+//!   list is the `UiRoot`'s, so it looks and keys as every dropdown), a colour
 //!   is a swatch (it opens the [`ColorPicker`]) and a hex field, a file is
 //!   a field and a folder button.
 //! - The reset button (↺, "Back to default: 16") shows on rows whose
@@ -33,7 +34,7 @@
 //!   nothing moves when it comes or goes.
 
 use super::style::{self, CONTROL_H, ROW_H, space};
-use super::{add, node_mut, place, set_button, set_field, set_label, set_visible};
+use super::{add, node_mut, place, set_field, set_label, set_visible};
 use crate::icons::{Icon, IconSheet};
 use crate::value;
 use ember_core::CursorIcon;
@@ -41,7 +42,7 @@ use ember_core::math::Rect;
 use ember_core::{Color, Variant};
 use ember_scene::{NodeContext, NodeId, NodeTree, PropertyHint};
 use ember_ui::prelude::*;
-use ember_ui::widgets::{CHECK_INDENT, PREFIX_W, SCROLLBAR_WIDTH};
+use ember_ui::widgets::PREFIX_W;
 use glam::Vec2;
 
 /// The label column.
@@ -191,7 +192,8 @@ pub fn shown_parts(v: &Variant, angle: Option<Angle>) -> Vec<String> {
 pub enum RowEditor {
     /// `bool`: a click flips it.
     Toggle(NodeId),
-    /// An enum: a click opens the list of names.
+    /// An enum: an [`OptionButton`] of its names (its list is the
+    /// `UiRoot`'s; a pick comes as [`OptionPicked`]).
     Cycle(NodeId, &'static [&'static str]),
     /// One field per part (a number, a text, a vector's x and y). Enter
     /// in field `i` sets part `i`.
@@ -253,6 +255,9 @@ pub enum Group {
     Export,
     /// A material parameter.
     Param,
+    /// A setting of the node that is not a property of its class (its
+    /// process mode).
+    Node,
 }
 
 /// What one row shows.
@@ -282,6 +287,9 @@ pub struct RowSpec<'a> {
     /// Where a scrub keeps the value (a shader's range).
     pub range: Option<[f32; 2]>,
     pub icons: Option<IconSheet>,
+    /// An enum's names as its list shows them, with a tooltip each, in
+    /// the hint's order (`None`: the names themselves).
+    pub labels: Option<&'static [(&'static str, &'static str)]>,
 }
 
 impl<'a> RowSpec<'a> {
@@ -302,6 +310,7 @@ impl<'a> RowSpec<'a> {
             default: None,
             range: None,
             icons: None,
+            labels: None,
         }
     }
 }
@@ -353,11 +362,23 @@ pub fn value_text(v: &Variant, angle: Option<Angle>) -> String {
 /// The reset button's tooltip: what it puts back.
 pub fn reset_tooltip(spec: &RowSpec) -> String {
     match (&spec.default, spec.group) {
-        (Some(d), _) => format!("Back to default: {}", value_text(d, spec.angle)),
+        (Some(d), _) => {
+            let shown = match (spec.hint, spec.labels, d) {
+                (PropertyHint::Enum(names), Some(labels), Variant::String(name)) => names
+                    .iter()
+                    .position(|n| n == name)
+                    .and_then(|i| labels.get(i))
+                    .map(|(label, _)| (*label).to_string()),
+                _ => None,
+            };
+            let shown = shown.unwrap_or_else(|| value_text(d, spec.angle));
+            format!("Back to default: {shown}")
+        }
         (None, Group::Property) if spec.reset_always => "Back to the instance's scene".into(),
         (None, Group::Property) => "Back to default".into(),
         (None, Group::Export) => "Back to the script's default".into(),
         (None, Group::Param) => "Back to the shader's default".into(),
+        (None, Group::Node) => "Back to default".into(),
     }
 }
 
@@ -439,7 +460,7 @@ impl PropRow {
         }
     }
 
-    /// The checkbox or the list button.
+    /// The checkbox or the option button of an enum.
     pub fn button(&self) -> Option<NodeId> {
         match self.editor {
             Some(RowEditor::Toggle(b) | RowEditor::Cycle(b, _)) => Some(b),
@@ -548,12 +569,24 @@ pub fn spawn_row(ctx: &mut NodeContext, list: NodeId, spec: &RowSpec) -> PropRow
                     PropertyHint::Enum(names) => names,
                     PropertyHint::None => &[],
                 };
-                let b = Button::new(spec.value.as_str().unwrap_or(""))
-                    .dropdown()
+                let label = |i: usize, name: &'static str| {
+                    spec.labels
+                        .and_then(|l| l.get(i))
+                        .map_or(name, |(label, _)| *label)
+                };
+                let shown = names.iter().enumerate().map(|(i, n)| label(i, n));
+                let tips: Vec<&str> = spec
+                    .labels
+                    .map(|l| l.iter().map(|(_, tip)| *tip).collect())
+                    .unwrap_or_default();
+                let current = names.iter().position(|n| Some(*n) == spec.value.as_str());
+                let o = OptionButton::new(shown, current)
+                    .with_tips(tips)
+                    .shrinking()
                     .with_min_size(Vec2::new(24.0, CONTROL_H))
                     .with_tooltip(spec.doc)
                     .expanding();
-                RowEditor::Cycle(ctx.spawn_child(values, b), names)
+                RowEditor::Cycle(ctx.spawn_child(values, o), names)
             }
             Kind::Color => {
                 let c = spec.value.as_color().unwrap_or(Color::WHITE);
@@ -743,7 +776,14 @@ pub fn refresh(tree: &mut NodeTree, row: &mut PropRow, focused: Option<NodeId>) 
                 paint_check(b, row.value.as_bool() == Some(true));
             }
         }
-        Some(RowEditor::Cycle(b, _)) => set_button(tree, *b, row.value.as_str().unwrap_or("")),
+        Some(RowEditor::Cycle(b, names)) => {
+            let current = names.iter().position(|n| Some(*n) == row.value.as_str());
+            if let Some(o) = node_mut::<OptionButton>(tree, *b)
+                && o.selected() != current
+            {
+                o.set_selected(current);
+            }
+        }
         Some(RowEditor::Fields { fields, .. }) => {
             for (&f, text) in fields.iter().zip(&row.shown) {
                 if Some(f) != focused {
@@ -771,6 +811,7 @@ pub fn rect_of(tree: &NodeTree, id: NodeId) -> Option<Rect> {
     let node = tree.get(id)?.as_any();
     node.downcast_ref::<Button>()
         .map(|b| b.rect())
+        .or_else(|| node.downcast_ref::<OptionButton>().map(|o| o.rect()))
         .or_else(|| node.downcast_ref::<Panel>().map(|p| p.rect()))
         .or_else(|| node.downcast_ref::<Label>().map(|p| p.rect()))
         .or_else(|| node.downcast_ref::<HBox>().map(|p| p.rect()))
@@ -778,6 +819,21 @@ pub fn rect_of(tree: &NodeTree, id: NodeId) -> Option<Rect> {
         .or_else(|| node.downcast_ref::<ProgressBar>().map(|p| p.rect()))
         .or_else(|| node.downcast_ref::<ScrollContainer>().map(|p| p.rect()))
         .or_else(|| node.downcast_ref::<VBox>().map(|p| p.rect()))
+}
+
+/// The pointer at `pos` reaches control `id`: no dialog, menu or popup
+/// drawn over it takes the pointer first ([`UiRoot::reaches`], found by
+/// walking up to the `UiRoot` above `id`). For panels that read the raw
+/// mouse (a tree's rows, the shell, a graph).
+pub fn reaches(tree: &NodeTree, id: NodeId, pos: Vec2) -> bool {
+    let mut at = id;
+    while let Some(p) = tree.parent(at) {
+        if let Some(root) = tree.get_as::<UiRoot>(p) {
+            return root.reaches(tree, p, id, pos);
+        }
+        at = p;
+    }
+    true
 }
 
 /// The control is hovered.
@@ -895,284 +951,6 @@ impl Scrub {
     }
 }
 
-// --- The list popup (an enum) -----------------------------------------
-
-/// Rows a list shows before it scrolls.
-pub const LIST_ROWS: usize = 10;
-/// Room inside the list's edge, around its rows.
-const LIST_PAD: f32 = 4.0;
-/// Between the button and the list, and the list and the window's edge.
-const LIST_GAP: f32 = 4.0;
-
-/// Where a popup of `size` goes for the field at `at` in `window`: under
-/// it, or above it when it does not fit below and there is more room
-/// above; kept inside the window.
-pub fn popup_place(at: Rect, size: Vec2, window: Rect) -> Vec2 {
-    let below = at.y + at.h + LIST_GAP;
-    let room_below = window.y + window.h - LIST_GAP - below;
-    let room_above = at.y - LIST_GAP - (window.y + LIST_GAP);
-    let y = if size.y > room_below && room_above > room_below {
-        (at.y - LIST_GAP - size.y).max(window.y + LIST_GAP)
-    } else {
-        below.min(window.y + window.h - LIST_GAP - size.y)
-    };
-    let x =
-        at.x.min(window.x + window.w - LIST_GAP - size.x)
-            .max(window.x + LIST_GAP);
-    Vec2::new(x, y)
-}
-
-/// The names of an enum, under its button (above it near the window's
-/// bottom), at least as wide: a click picks one. The current one has a
-/// check; the highlighted one (under the pointer, or moved to with the
-/// keys) is lit. While it is open its button keeps the keys: ↑ ↓ Home
-/// End move the highlight, Enter or Space picks, a letter jumps to the
-/// next name starting with it, Escape or Tab closes. Past
-/// [`LIST_ROWS`] names it scrolls.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ListPopup {
-    pub panel: NodeId,
-    pub scroll: NodeId,
-    pub list: NodeId,
-    pub items: Vec<(NodeId, String)>,
-    /// The row it is open for.
-    pub key: Option<String>,
-    /// The button it opened from.
-    pub opener: Option<NodeId>,
-    /// The lit row.
-    pub highlight: usize,
-    /// Where the pointer was last frame: only a pointer that moves
-    /// lights the row under it (one resting there as the list opens
-    /// does not take the light from the current name).
-    pub pointer: Option<Vec2>,
-}
-
-impl ListPopup {
-    pub fn build(tree: &mut NodeTree, ui_root: NodeId) -> Self {
-        let panel = add(
-            tree,
-            ui_root,
-            style::popup()
-                .with_anchors(Anchors::TOP_LEFT)
-                .blocking()
-                .hidden(),
-        );
-        let scroll = add(
-            tree,
-            panel,
-            ScrollContainer::new().with_anchors(Anchors::FULL_RECT),
-        );
-        let list = add(
-            tree,
-            scroll,
-            VBox::new()
-                .with_spacing(0.0)
-                .with_padding(Margins::all(LIST_PAD)),
-        );
-        Self {
-            panel,
-            scroll,
-            list,
-            items: Vec::new(),
-            key: None,
-            opener: None,
-            highlight: 0,
-            pointer: None,
-        }
-    }
-
-    pub fn is_open(&self) -> bool {
-        self.key.is_some()
-    }
-
-    /// Open under `opener` with `names`, `current` checked and lit.
-    ///
-    /// The rows go into the tree at once (not at the end of the frame),
-    /// so the list is laid out before it is first drawn: it never shows
-    /// a frame empty or at its old place.
-    pub fn open(
-        &mut self,
-        ctx: &mut NodeContext,
-        ui_root: NodeId,
-        key: &str,
-        opener: NodeId,
-        names: &[&str],
-        current: &str,
-    ) {
-        self.close(ctx);
-        let theme = style::theme();
-        let widest = names
-            .iter()
-            .map(|n| ctx.render().measure_text(n, theme.font_size).width)
-            .fold(0.0, f32::max);
-        let window = ctx.viewport();
-        let tree = ctx.tree();
-        self.highlight = names.iter().position(|&n| n == current).unwrap_or(0);
-        for (i, &n) in names.iter().enumerate() {
-            let b = add(
-                tree,
-                self.list,
-                Button::new(n)
-                    .flat()
-                    .with_indent(CHECK_INDENT)
-                    .with_checked(n == current)
-                    .with_selected(i == self.highlight)
-                    .with_min_size(Vec2::new(0.0, ROW_H)),
-            );
-            self.items.push((b, n.to_string()));
-        }
-        let at = rect_of(tree, opener).unwrap_or_default();
-        let shown = names.len().min(LIST_ROWS);
-        let scrolls = names.len() > LIST_ROWS;
-        let h = shown as f32 * ROW_H + 2.0 * LIST_PAD;
-        let bar = if scrolls { SCROLLBAR_WIDTH } else { 0.0 };
-        let inner = widest + CHECK_INDENT + 2.0 * theme.button_padding.x + 2.0 * LIST_PAD;
-        let w = at.w.max(inner + bar).max(120.0);
-        let size = Vec2::new(w, h);
-        let pos = popup_place(at, size, window);
-        place::<Panel>(tree, self.panel, pos, size);
-        if let Some(s) = node_mut::<ScrollContainer>(tree, self.scroll) {
-            s.set_scroll(0.0);
-        }
-        raise(tree, self.panel, ui_root);
-        set_visible(tree, self.panel, true);
-        if let Some(b) = node_mut::<Button>(tree, opener) {
-            b.set_selected(true);
-        }
-        if let Some(r) = node_mut::<UiRoot>(tree, ui_root) {
-            r.request_focus(Some(opener));
-        }
-        self.key = Some(key.to_string());
-        self.opener = Some(opener);
-        self.pointer = None;
-        self.reveal(tree);
-    }
-
-    pub fn close(&mut self, ctx: &mut NodeContext) {
-        let tree = ctx.tree();
-        for (b, _) in std::mem::take(&mut self.items) {
-            let _ = tree.remove(b);
-        }
-        if let Some(b) = self.opener.and_then(|o| node_mut::<Button>(tree, o)) {
-            b.set_selected(false);
-            let _ = b.take_list_keys();
-        }
-        self.key = None;
-        self.opener = None;
-        set_visible(tree, self.panel, false);
-    }
-
-    /// The name a click on `button` picks.
-    pub fn picked(&self, button: NodeId) -> Option<(String, String)> {
-        let (_, name) = self.items.iter().find(|(b, _)| *b == button)?;
-        Some((self.key.clone()?, name.clone()))
-    }
-
-    /// The lit row's pick.
-    pub fn highlighted(&self) -> Option<(String, String)> {
-        let (_, name) = self.items.get(self.highlight)?;
-        Some((self.key.clone()?, name.clone()))
-    }
-
-    /// Light row `index` (and scroll it into view).
-    pub fn light(&mut self, tree: &mut NodeTree, index: usize) {
-        let index = index.min(self.items.len().saturating_sub(1));
-        if index == self.highlight {
-            return;
-        }
-        self.highlight = index;
-        for (i, (b, _)) in self.items.iter().enumerate() {
-            if let Some(b) = node_mut::<Button>(tree, *b)
-                && b.selected != (i == index)
-            {
-                b.set_selected(i == index);
-            }
-        }
-        self.reveal(tree);
-    }
-
-    /// Scroll the lit row into view.
-    fn reveal(&self, tree: &mut NodeTree) {
-        if let Some(s) = node_mut::<ScrollContainer>(tree, self.scroll) {
-            let top = LIST_PAD + self.highlight as f32 * ROW_H;
-            s.reveal(top - LIST_PAD, ROW_H + 2.0 * LIST_PAD);
-        }
-    }
-
-    /// The row a letter `ch` jumps to: the next one after the lit row
-    /// whose name starts with it, round to the top.
-    pub fn row_for_letter(&self, ch: char) -> Option<usize> {
-        let n = self.items.len();
-        let lower = ch.to_lowercase().next()?;
-        (1..=n).map(|k| (self.highlight + k) % n).find(|&i| {
-            self.items[i]
-                .1
-                .chars()
-                .next()
-                .and_then(|c| c.to_lowercase().next())
-                == Some(lower)
-        })
-    }
-
-    /// One frame of an open list: the pointer lights the row under it;
-    /// the keys its button kept move the light. `Some(pick)` for Enter
-    /// or Space; `close` is set for Escape or Tab.
-    pub fn frame(&mut self, tree: &mut NodeTree, pos: Vec2) -> ListFrame {
-        let mut out = ListFrame::default();
-        if !self.is_open() {
-            return out;
-        }
-        let moved = self.pointer.is_some_and(|p| p != pos);
-        self.pointer = Some(pos);
-        if moved && let Some(i) = self.items.iter().position(|(b, _)| hovered(tree, *b)) {
-            self.light(tree, i);
-        }
-        let (keys, typed) = self
-            .opener
-            .and_then(|o| node_mut::<Button>(tree, o))
-            .map(|b| b.take_list_keys())
-            .unwrap_or_default();
-        let last = self.items.len().saturating_sub(1);
-        for key in keys {
-            use ember_input::Key as K;
-            match key {
-                K::Down => self.light(tree, (self.highlight + 1).min(last)),
-                K::Up => self.light(tree, self.highlight.saturating_sub(1)),
-                K::Home | K::PageUp => self.light(tree, 0),
-                K::End | K::PageDown => self.light(tree, last),
-                K::Enter | K::Space => out.pick = self.highlighted(),
-                K::Escape | K::Tab => out.close = true,
-                _ => {}
-            }
-        }
-        for ch in typed.chars() {
-            if let Some(i) = self.row_for_letter(ch) {
-                self.light(tree, i);
-            }
-        }
-        out
-    }
-
-    /// A press at `pos` outside the list and its button closes it.
-    pub fn press_outside(&self, tree: &NodeTree, pos: Vec2) -> bool {
-        self.is_open()
-            && !rect_of(tree, self.panel).is_some_and(|r| r.contains(pos))
-            && !self
-                .opener
-                .and_then(|o| rect_of(tree, o))
-                .is_some_and(|r| r.contains(pos))
-    }
-}
-
-/// What an open list asked for this frame ([`ListPopup::frame`]).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct ListFrame {
-    /// Enter or Space: the row's key and the lit name.
-    pub pick: Option<(String, String)>,
-    /// Escape or Tab.
-    pub close: bool,
-}
-
 // --- The colour picker ------------------------------------------------
 
 /// A colour's hex field and its red, green, blue and alpha bars, under
@@ -1195,6 +973,8 @@ pub struct ColorPicker {
 
 /// The picker's size.
 const PICKER: Vec2 = Vec2::new(236.0, 196.0);
+/// The hex field's narrowest width (it grows into the rest of the row).
+const HEX_W: f32 = 120.0;
 
 impl ColorPicker {
     pub fn build(tree: &mut NodeTree, ui_root: NodeId) -> Self {
@@ -1230,7 +1010,9 @@ impl ColorPicker {
             head,
             TextInput::new()
                 .with_placeholder("#RRGGBB")
-                .with_min_size(Vec2::new(0.0, ROW_H))
+                // A width of its own, under the default field's 200: the
+                // picker keeps its size, so it fits by the window's edge.
+                .with_min_size(Vec2::new(HEX_W, ROW_H))
                 .with_tooltip("Type a colour as #RRGGBB or #RRGGBBAA, then Enter")
                 .expanding(),
         );
@@ -1423,16 +1205,15 @@ pub enum RowAct {
     Pick { group: Group, key: String },
 }
 
-/// The popups, the scrub and the hover the property rows share, for
-/// the inspector and the live inspector.
+/// The colour picker, the scrub and the hover the property rows share,
+/// for the inspector and the live inspector. An enum's list is the
+/// `UiRoot`'s ([`OptionButton`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct RowsUi {
-    pub list: ListPopup,
+    pub ui_root: NodeId,
     pub color: ColorPicker,
     /// The colour picker's row.
     pub color_row: Option<(Group, String)>,
-    /// The enum list's row.
-    pub list_group: Group,
     pub scrub: Option<Scrub>,
     /// The row under the pointer: its reset button shows.
     pub hovered: Option<(Group, String)>,
@@ -1441,37 +1222,52 @@ pub struct RowsUi {
 impl RowsUi {
     pub fn build(tree: &mut NodeTree, ui_root: NodeId) -> Self {
         Self {
-            list: ListPopup::build(tree, ui_root),
+            ui_root,
             color: ColorPicker::build(tree, ui_root),
             color_row: None,
-            list_group: Group::Property,
             scrub: None,
             hovered: None,
         }
     }
 
+    /// The open option list, if one is.
+    pub fn list<'a>(&self, tree: &'a NodeTree) -> Option<&'a PopupList> {
+        tree.get_as::<UiRoot>(self.ui_root)?.option_list()
+    }
+
     /// A popup is open or a label is being scrubbed: Escape is ours.
-    pub fn busy(&self) -> bool {
-        self.list.is_open() || self.color.is_open() || self.scrub.as_ref().is_some_and(|s| s.active)
+    pub fn busy(&self, tree: &NodeTree) -> bool {
+        self.list(tree).is_some()
+            || self.color.is_open()
+            || self.scrub.as_ref().is_some_and(|s| s.active)
     }
 
     /// A popup covers `pos`.
     pub fn covers(&self, tree: &NodeTree, pos: Vec2) -> bool {
-        self.color.covers(tree, pos)
-            || (self.list.is_open()
-                && rect_of(tree, self.list.panel).is_some_and(|r| r.contains(pos)))
+        self.color.covers(tree, pos) || self.list(tree).is_some_and(|l| l.covers(tree, pos))
     }
 
-    /// Close both popups (the rows were rebuilt, the node changed).
+    /// Close the popups (the rows were rebuilt, the node changed).
     pub fn close(&mut self, ctx: &mut NodeContext) {
-        if self.list.is_open() {
-            self.list.close(ctx);
-        }
+        UiRoot::close_option_list(ctx.tree(), self.ui_root);
         if self.color.is_open() {
             self.color.close(ctx.tree());
         }
         self.color_row = None;
         self.scrub = None;
+    }
+
+    /// A pick from an enum's list: the edit it asks for, when the
+    /// option button is one of `rows`'.
+    pub fn picked(&self, rows: &[&PropRow], ev: &OptionPicked) -> Option<RowAct> {
+        rows.iter().find_map(|row| match &row.editor {
+            Some(RowEditor::Cycle(b, names)) if *b == ev.control => Some(RowAct::Edit {
+                group: row.group,
+                key: row.key.clone(),
+                edit: super::Edit::Set(Variant::String((*names.get(ev.index)?).to_string())),
+            }),
+            _ => None,
+        })
     }
 
     /// A click on `button`: `Some(what it asks)` when it is a row's.
@@ -1482,31 +1278,10 @@ impl RowsUi {
         rows: &[&PropRow],
         button: NodeId,
     ) -> Option<Option<RowAct>> {
-        if let Some((key, name)) = self.list.picked(button) {
-            let group = self.list_group;
-            self.list.close(ctx);
-            return Some(Some(RowAct::Edit {
-                group,
-                key,
-                edit: super::Edit::Set(Variant::String(name)),
-            }));
-        }
         for row in rows {
             let (group, key) = (row.group, row.key.clone());
             if let Some(edit) = row.click(button) {
                 return Some(Some(RowAct::Edit { group, key, edit }));
-            }
-            if let Some(RowEditor::Cycle(b, names)) = &row.editor
-                && *b == button
-            {
-                let open = self.list.opener == Some(button);
-                self.list.close(ctx);
-                if !open {
-                    let current = row.value.as_str().unwrap_or("").to_string();
-                    self.list.open(ctx, ui_root, &key, button, names, &current);
-                    self.list_group = group;
-                }
-                return Some(None);
             }
             if row.swatch() == Some(button) {
                 let open = self.color.opener == Some(button);
@@ -1575,22 +1350,6 @@ impl RowsUi {
         let pos = input.mouse_pos;
         let mut out = Vec::new();
         let escape = input.is_key_pressed(ember_input::Key::Escape);
-        if self.list.is_open()
-            && (escape || (input.mouse_left_pressed && self.list.press_outside(ctx.tree(), pos)))
-        {
-            self.list.close(ctx);
-        }
-        let asked = self.list.frame(ctx.tree(), pos);
-        if let Some((key, name)) = asked.pick {
-            self.list.close(ctx);
-            out.push(RowAct::Edit {
-                group: self.list_group,
-                key,
-                edit: super::Edit::Set(Variant::String(name)),
-            });
-        } else if asked.close {
-            self.list.close(ctx);
-        }
         if self.color.is_open() && escape {
             self.color.close(ctx.tree());
             self.color_row = None;
@@ -1671,25 +1430,6 @@ impl RowsUi {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_popup_opens_under_its_field_or_above_it_near_the_bottom() {
-        let window = Rect::new(0.0, 0.0, 800.0, 600.0);
-        let size = Vec2::new(160.0, 120.0);
-        // Room below: under the field, 4 apart.
-        let at = Rect::new(100.0, 100.0, 140.0, 28.0);
-        assert_eq!(popup_place(at, size, window), Vec2::new(100.0, 132.0));
-        // Near the bottom: above it.
-        let at = Rect::new(100.0, 520.0, 140.0, 28.0);
-        assert_eq!(popup_place(at, size, window), Vec2::new(100.0, 396.0));
-        // Near the right edge: moved in.
-        let at = Rect::new(700.0, 100.0, 90.0, 28.0);
-        assert_eq!(popup_place(at, size, window).x, 800.0 - 4.0 - 160.0);
-        // Too tall for either side: below, kept inside the window.
-        let tall = Vec2::new(160.0, 590.0);
-        let at = Rect::new(100.0, 10.0, 140.0, 28.0);
-        assert_eq!(popup_place(at, tall, window).y, 6.0);
-    }
 
     #[test]
     fn keys_read_as_words() {

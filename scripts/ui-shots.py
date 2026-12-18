@@ -57,6 +57,9 @@ def states(args):
     for tab in ["output", "console", "shell", "profiler"]:
         yield (f"bottom-{tab}", f"Bottom dock: {tab.title()}",
                {"EMBER_EDITOR_BOTTOM": tab}, ["bottom-dock"])
+    yield ("bottom-console-lines", "Bottom dock: Console with lines",
+           {"EMBER_EDITOR_BOTTOM": "console", "EMBER_EDITOR_CONSOLE": CONSOLE_LINES},
+           ["bottom-dock"])
     if args.file:
         yield ("project-tab", "Project tab", {"EMBER_EDITOR_PROJECT": args.file},
                ["left-dock"])
@@ -66,6 +69,22 @@ def states(args):
     yield ("play", "Playing in the editor", {"EMBER_EDITOR_PLAY": "1"},
            ["window", "top-bar", "left-dock", "right-dock"])
     yield ("play-menu", "The Play menu", {"EMBER_EDITOR_PLAY_MENU": "1"}, ["window"])
+    if args.select:
+        yield ("option-list", "Inspector: a dropdown's list (pause setting)",
+               {"EMBER_EDITOR_OPTION_LIST": "process_mode"}, ["window", "right-dock"])
+        yield ("row-menu", "Scene tree: a row's menu", {"EMBER_EDITOR_ROW_MENU": "1"},
+               ["window", "left-dock"])
+
+
+# What the Console's picture with lines types: a value, prints, a chunk,
+# an error and a reply long enough to wrap. Any game answers them.
+CONSOLE_LINES = "\n".join([
+    "#editor.nodes()",
+    "for i = 1, 2 do print(\"line \" .. i) end",
+    "editor.set(\"Nobody\", \"position\", vec2(0, 0))",
+    "string.rep(\"a long reply wraps at the strip's edge \", 6)",
+    "scene()",
+])
 
 
 START_STATES = [

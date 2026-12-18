@@ -17,6 +17,8 @@
 //!  ─────────────────────────────────────
 //!  ▾ KINEMATIC BODY 2D
 //!    Floor max angle [ 45             ° ]
+//!  ▾ NODE
+//!    Process mode [ As its parent      ▾ ]
 //!  ▾ OUTLINE                            (the material's parameters)
 //!  ▾ SCRIPT
 //!    player.luau             [open] [detach]
@@ -31,6 +33,12 @@
 //! reset button shows when the value is not its class's default. Each
 //! class keeps its folded sections while the editor is open. Every gap
 //! is a [`style::space`] token.
+//!
+//! The Node section has what the node is, whatever its class: its
+//! process mode (ADR-109), the dropdown "As its parent", "Pauses with the
+//! game", "Always runs" or "Off" (the Scene tree's pause button sets Off
+//! too). A pick is one undo step; the reset button puts back "As its
+//! parent".
 
 use super::prop_row::{
     self, Group, Mark, PropRow, RowAct, RowSpec, RowsUi, angle_of, class_title, humanise,
@@ -44,7 +52,7 @@ use crate::icons::{Icon, IconSheet, class_icon};
 use crate::{Document, value};
 use ember_core::{Color, Variant};
 use ember_macros::Node;
-use ember_scene::{ClassDbNodes, NodeContext, NodeId, NodeTree, PropertyHint};
+use ember_scene::{ClassDbNodes, NodeContext, NodeId, NodeTree, ProcessMode, PropertyHint};
 use ember_ui::prelude::*;
 use glam::Vec2;
 use std::collections::BTreeSet;
@@ -89,6 +97,38 @@ pub const TWEEN_PROPERTY: (&str, &str) = ("Tween", "property");
 /// Properties shown in a section of their own, not as a row: a
 /// material's parameters (v0.4 L2).
 const SECTION_KEYS: &[&str] = &["material_params"];
+
+/// The section of what any node has, whatever its class.
+const NODE_SECTION: &str = "Node";
+
+/// The process mode row's key (a node setting, not a property).
+pub const PROCESS_KEY: &str = "process_mode";
+
+/// The process modes' names, as scenes and scripts write them, in
+/// [`ProcessMode::ALL`]'s order.
+pub const PROCESS_MODES: &[&str] = &["inherit", "pausable", "always", "disabled"];
+
+/// What the process mode list shows for each of [`PROCESS_MODES`], and
+/// its tooltip.
+pub const PROCESS_LABELS: &[(&str, &str)] = &[
+    (
+        "As its parent",
+        "Runs and pauses as the node above it does. At the top of the scene: pauses with the game.",
+    ),
+    ("Pauses with the game", "Stops while the game is paused."),
+    (
+        "Always runs",
+        "Runs while the game is paused too: a pause menu, an overlay.",
+    ),
+    (
+        "Off",
+        "Never runs, nor does anything under it, in the game too: it holds still. It is still drawn.",
+    ),
+];
+
+/// The process mode row's tooltip.
+const PROCESS_DOC: &str = "Whether it runs while the game is paused, or at all. Off is the \
+     Scene tree's pause button. Saved in the scene only when not As its parent.";
 
 /// What the inspector shows beyond the node's own properties (E4),
 /// worked out by `EditorApp` each sync.
@@ -181,6 +221,8 @@ pub enum InspectCommand {
         value: Variant,
         drag: Option<bool>,
     },
+    /// Set `node`'s process mode (the Node section's list, ADR-109).
+    ProcessMode { node: NodeId, mode: ProcessMode },
 }
 
 /// What the picker chooses for.
@@ -362,6 +404,8 @@ pub struct Inspector {
     /// The script's exports and the material's parameters.
     pub export_rows: Vec<PropRow>,
     pub param_rows: Vec<PropRow>,
+    /// The Node section's process mode row, while a node is shown.
+    pub mode_row: Option<PropRow>,
     pub group_field: Option<NodeId>,
     /// The enum list, the colour picker, scrubs and hover.
     pub ui: RowsUi,
@@ -656,6 +700,7 @@ impl Inspector {
             extra_actions: Vec::new(),
             export_rows: Vec::new(),
             param_rows: Vec::new(),
+            mode_row: None,
             group_field: None,
             ui,
             icons: None,
@@ -815,10 +860,12 @@ impl Inspector {
         self.place(tree, &layout);
     }
 
-    /// The row of property `key`, unless its section is folded.
+    /// The row of property `key` (or the process mode's), unless its
+    /// section is folded.
     fn row(&self, key: &str) -> Option<&PropRow> {
         self.rows
             .iter()
+            .chain(&self.mode_row)
             .find(|r| r.key == key)
             .filter(|r| self.row_open(r))
     }
@@ -847,11 +894,12 @@ impl Inspector {
         self.row(key)?.swatch()
     }
 
-    /// Every row shown: the properties, the exports, the parameters,
-    /// but none in a folded section.
+    /// Every row shown: the properties, the process mode, the exports,
+    /// the parameters, but none in a folded section.
     pub fn all_rows(&self) -> Vec<&PropRow> {
         self.rows
             .iter()
+            .chain(&self.mode_row)
             .chain(&self.export_rows)
             .chain(&self.param_rows)
             .filter(|r| self.row_open(r))
@@ -1074,6 +1122,7 @@ impl Inspector {
             && self.node == selected
             && self.class == class
             && self.shown.overridden == extras.overridden
+            && self.mode_row.is_some() == selected.is_some()
             && self.rows.len() == props.len()
             && self.rows.iter().zip(&props).all(|(r, (k, v, h))| {
                 r.key == *k
@@ -1084,6 +1133,10 @@ impl Inspector {
             let tree = ctx.tree();
             for (row, (_, v, _)) in self.rows.iter_mut().zip(props) {
                 row.value = v;
+                prop_row::refresh(tree, row, focused);
+            }
+            if let (Some(row), Some(id)) = (self.mode_row.as_mut(), selected) {
+                row.value = Variant::String(doc.tree().process_mode(id).name().into());
                 prop_row::refresh(tree, row, focused);
             }
             if self.shown != *extras {
@@ -1104,6 +1157,7 @@ impl Inspector {
             }
         }
         self.rows.clear();
+        self.mode_row = None;
         self.row_sections.clear();
         self.sliding.clear();
         self.row_actions.clear();
@@ -1160,6 +1214,28 @@ impl Inspector {
             }
             self.rows.push(row);
             self.keys.push(key);
+        }
+        if let Some(id) = selected {
+            // A plain `Node`'s own section is this one.
+            if section.as_deref() != Some(NODE_SECTION) {
+                parent = self.spawn_section(ctx, NODE_SECTION, true);
+            }
+            let v = Variant::String(doc.tree().process_mode(id).name().into());
+            let spec = RowSpec {
+                group: Group::Node,
+                hint: PropertyHint::Enum(PROCESS_MODES),
+                labels: Some(PROCESS_LABELS),
+                doc: PROCESS_DOC,
+                editable: !doc.is_locked(id),
+                reset: true,
+                default: Some(Variant::String(ProcessMode::Inherit.name().into())),
+                icons: self.icons,
+                ..RowSpec::new(PROCESS_KEY, &v)
+            };
+            let row = prop_row::spawn_row(ctx, parent, &spec);
+            self.row_sections
+                .push((row.row, self.fold_key(NODE_SECTION)));
+            self.mode_row = Some(row);
         }
         if selected.is_some() {
             self.spawn_extras(ctx, extras);
@@ -1712,14 +1788,34 @@ impl Inspector {
                 group: Group::Param,
                 key,
             } => Asked::Command(C::SetMaterialParam { key, text: None }),
-            RowAct::Pick { .. } => return None,
+            RowAct::Edit {
+                group: Group::Node,
+                edit: Edit::Set(Variant::String(name)),
+                ..
+            } => Asked::Command(C::Inspect(InspectCommand::ProcessMode {
+                node,
+                mode: ProcessMode::from_name(&name)?,
+            })),
+            RowAct::Reset {
+                group: Group::Node, ..
+            } => Asked::Command(C::Inspect(InspectCommand::ProcessMode {
+                node,
+                mode: ProcessMode::Inherit,
+            })),
+            RowAct::Edit {
+                group: Group::Node, ..
+            }
+            | RowAct::Drag {
+                group: Group::Node, ..
+            }
+            | RowAct::Pick { .. } => return None,
         })
     }
 
     /// The name field, the popups or a scrub has Escape.
     pub fn takes_escape(tree: &NodeTree, id: NodeId) -> bool {
         tree.get_as::<Inspector>(id).is_some_and(|i| {
-            i.ui.busy()
+            i.ui.busy(tree)
                 || tree
                     .get_as::<UiRoot>(i.ui_root)
                     .and_then(|r| r.focused())
@@ -1770,7 +1866,12 @@ impl Inspector {
         if self.node.is_none() || self.page != Page::Properties {
             return;
         }
-        let area = prop_row::rect_of(ctx.tree(), self.scroll).unwrap_or_default();
+        // No area while a dialog or popup over the dock takes the pointer:
+        // no row lights, no label starts a scrub.
+        let pos = ctx.input().mouse_pos;
+        let area = prop_row::rect_of(ctx.tree(), self.scroll)
+            .filter(|_| prop_row::reaches(ctx.tree(), self.scroll, pos))
+            .unwrap_or_default();
         let rows: Vec<PropRow> = self.all_rows().into_iter().cloned().collect();
         let refs: Vec<&PropRow> = rows.iter().collect();
         let mut ui = self.ui.clone();
@@ -1977,6 +2078,17 @@ impl ember_scene::Node for Inspector {
                 asked.send(ctx, me);
             }
         });
+        // A pick from an enum's list (the `UiRoot` runs it).
+        ctx.connect::<OptionPicked>(me, |ctx, ev| {
+            let me = ctx.current_id();
+            let Some(i) = node_mut::<Inspector>(ctx.tree(), me).cloned() else {
+                return;
+            };
+            let act = i.ui.picked(&i.all_rows(), ev);
+            if let Some(asked) = act.and_then(|act| i.command_of(act)) {
+                asked.send(ctx, me);
+            }
+        });
         ctx.connect::<TextSubmitted>(me, |ctx, ev| {
             let me = ctx.current_id();
             let Some(mut i) = node_mut::<Inspector>(ctx.tree(), me).cloned() else {
@@ -2067,6 +2179,15 @@ impl EditorApp {
                 };
                 let r = self.doc.set_property(node, &key, &v);
                 self.report(&format!("{} back to its default", humanise(&key)), r);
+            }
+            InspectCommand::ProcessMode { node, mode } => {
+                let r = self.doc.set_process_mode(node, mode);
+                let name = self.node_path(node);
+                let label = PROCESS_MODES
+                    .iter()
+                    .position(|n| *n == mode.name())
+                    .map_or("", |i| PROCESS_LABELS[i].0);
+                self.report(&format!("{name}: {label} (Ctrl+Z to undo)"), r);
             }
             InspectCommand::Param { key, value, drag } => {
                 let Some(id) = self.selected.filter(|&id| self.doc.is_live(id)) else {

@@ -16,12 +16,56 @@ the design notes' v0.4 decisions page; each entry names its own.
 
 ### Added
 
+- **Demos of the editor** (`docs/guides/demos.md`). A short Luau script
+  plays the editor by itself, on its real UI: a pointer glides to each
+  button, fields fill one character at a time, shortcuts show as key
+  chips and captions explain, in both themes. Targets are named by what a
+  person sees (`"Play"`, `{ tooltip = "Add a node" }`, `{ tab = "Console" }`,
+  `{ row = "Position", field = 2 }`), and a missing or doubtful one stops
+  the demo with its line and the closest texts. `ember-editor demo
+  <script> [game]` or `make demo` plays one in a window (Space pauses,
+  Escape stops, `+`/`-` change the speed); `make demo-record` saves it as
+  an mp4 (with ffmpeg) or PNG frames; `--check` plays it with no window at
+  full speed, for tests. Help lists the built-in demo, `demos/first-scene.luau`.
+  A demo works on a copy of the game; its Shell commands are listed and
+  typed only if the viewer agrees; the bridge cannot start one.
+- **The Grand Tour** (`demos/tour.luau`, Help › "Demo: Make a Game from
+  Nothing"), about eight and a half minutes: from the start screen, New Game makes
+  *Firefly Night*, a firefly you fly over a rippling pond at night. On
+  the way it shows the docks and their shortcuts, Add Node and its
+  search, the gizmo, the inspector (dropdowns, the colour picker, Process
+  mode), a water shader and a Tween picked from its target list, a
+  Light2D in a Darkness2D, particles, a Label2D, a script typed in the
+  script view, Project Settings' input map, Play with the arrow keys, the
+  Console in the game, the live inspector's Keep, the Profiler, the
+  Shell, Export, and Editor Settings' Ember Light, accent and "Put back
+  the defaults". `--check` plays it in about ten seconds, and a test
+  checks the game it saves. Demos gained what it needed: `{ node =
+  "Firefly" }` points at a node in the scene view (drag it to move it),
+  `demo.key("right", 1)` holds a key, and `demo.type` presses Enter for
+  `\n` (the script view indents the code itself). A built-in demo says
+  whether it plays on the sample game or starts on the start screen.
+- Demos play at a pace a first-time viewer can follow. A caption stays
+  until it has been read (0.4 s a word and 1.5 s, at least 2.5 s) while
+  the next steps play under it; the pointer glides calmly and rests on
+  its target before it clicks; text is typed about ten characters a
+  second; each step's result shows for about a second. `--speed` and
+  `+`/`-` still scale it all, and `--check` still skips every wait.
+  Captions are read on the viewer's clock, so a script hurrying through
+  repeated steps with `demo.speed` does not hurry them. The first-scene
+  demo now runs about 80 seconds.
+- A demo's window opens as large as the screen allows (below the menu
+  bar, beside the Dock; not fullscreen), through a new window request,
+  `Maximize` (ADR-093). macOS only: elsewhere the window keeps its size.
+  `--window editor` keeps the editor's own size and `--window WxH` asks
+  for one; a recording starts once the window has its size.
 - `make ui-shots PROJECT=<folder>` (`scripts/ui-shots.py`): pictures of
   every piece of the editor's UI in both themes (the bars, docks, scene
   view, floating bars, each dialog, each bottom tab, the Project tab,
   Play, the start screen), cut out with the rects the editor writes under
   the new dev aid `EMBER_EDITOR_PARTS`, with an `index.html` to look
-  through them. Needs Pillow.
+  through them; the Console is also pictured with lines in it (typed with
+  the dev aid `EMBER_EDITOR_CONSOLE`). Needs Pillow.
 
 #### Looks: lights, shadows and shaders
 
@@ -201,6 +245,18 @@ the design notes' v0.4 decisions page; each entry names its own.
   is now its tooltip), the Profiler's frame bars stacked by part in the
   theme's colours with a labelled 16.7 ms line, and the zoom control's
   steps as icons.
+- **The Console and the Shell in the new look** (v0.4 D7). Empty, the
+  Console says what a line does (on the open scene through the `editor`
+  table, one undo step a line; in the game while it plays) and offers a
+  line or two to try: a click puts one in the line. A small chip in its
+  head says where a line runs, Scene or Game (its tooltip says more),
+  instead of a long note cut with "…". The line to type in belongs to the
+  pane, its `›` inside and a short placeholder; what was typed shows dim
+  after `›` (`▶` in the game), errors after a red `×`, code in the
+  monospace font. The Shell lost its orange box: the terminal sits on the
+  pane at its padding in the theme's colours (on Ember Light its sixteen
+  colours turn darker so they read), and its cursor says whether it has
+  the keys (a solid block, or an outline).
 - **A new look** (v0.4 D7). Neutral dark greys with one ember orange
   accent for selection, focus and the main action (it was blue), rounded
   corners (6 px on fields and buttons, 7 on dock tabs, 8 on tooltips, 10
@@ -508,6 +564,10 @@ the design notes' v0.4 decisions page; each entry names its own.
   the colours you see (`{ "extends": "ember-dark", "colors": { … } }`),
   Import… takes a pasted one, Copy gives yours; a changed file is drawn
   with within a second, and a bad colour is named in the Output tab.
+- Editor Settings › General and › Appearance end with **Put back the
+  defaults**: that page's settings go back to how they came (Ember Dark,
+  its accent, all the motion; Play in the editor, pause on the Scene tab),
+  nothing else, and Cancel undoes it like any change.
 - **One question before changes are lost** (v0.4 D7.7). Quitting,
   opening another scene, closing or switching games, or leaving Project
   Settings with changes asks "Save the changes to main.escene?" with
@@ -713,6 +773,22 @@ the design notes' v0.4 decisions page; each entry names its own.
 - **`ember_core::log`** (ADR-104): the lines a game prints, warns about or
   fails with (`log_info!`, `log_warn!`, `log_error!`): stdout and stderr
   natively, the browser's console on the web.
+- **A dropdown** (v0.4 D7): `ember_ui::OptionButton` shows the current
+  choice with a chevron and opens a list of its `options` under it (above
+  it near the bottom of the window), with keys, letters and scrolling.
+  Picking another choice sends `OptionPicked`; scripts hear
+  `option_picked` with the index and the name. A game's UI scenes can
+  use it: it is a UI class with `options`, `selected` and `disabled`.
+  `UiRoot::open_option_list` opens one from code (a gamepad button).
+- **A shared popup list** (v0.4 D7): `ember_ui::PopupList` with
+  `PopupItem` (hint, icon, check, colour, separator, disabled item) and
+  `PopupOpen` (under a button, above its end, or at a point), for menus
+  an app drives itself. Theme colours `popup_bg`, `popup_border`,
+  `separator` and a list `row_height`.
+- Inspector: a **Node** section on every node sets how it pauses: "As its
+  parent", "Pauses with the game", "Always runs" or "Off", with a tooltip
+  for each. One undo step; the scene tree's pause toggle and the list
+  stay in step, and the reset button puts back "As its parent".
 
 ### Changed
 
@@ -879,9 +955,41 @@ the design notes' v0.4 decisions page; each entry names its own.
   (`TextInput::with_prefix`) and a dimmed unit after it
   (`TextInput::with_suffix`); any control can ask for another pointer
   than its own (`ControlExt::with_cursor`, `ControlBase::cursor`).
+- Inspector: the lists of choices (a button's style, a label's align…) use the
+  shared `OptionButton`; they look and work as before. A long choice is
+  cut with "…" instead of pushing the row wider (`Button::ellipsis`).
+- Editor: the Play menu, the scene tree's row menu and the Project tab's
+  file menu use the shared popup list, so every menu and list looks the
+  same. The row under the pointer lights, a menu never scrolls, and a
+  second click on the file card's ⋯ closes its menu.
 
 ### Fixed
 
+- Editor: while playing, a click on the game view gives the game the
+  keys back, as Escape does. After a line in the Console (or a value in
+  the live inspector), the arrow keys kept going to the console.
+- Demos: captions no longer flicker. A caption fully shown lost a fade
+  step every other frame and came back, so it pulsed as long as it was
+  up. A caption also moved to the other side of the screen whenever the
+  pointer came near it and back again (about 25 times in the tour); it
+  now moves only when the pointer's target is under it.
+- Editor: the colour picker opened from the inspector stays inside the
+  window; its hex field made it wider than its placement counted, so its
+  bars ran off the right edge.
+- Editor: a new Empty game's camera looks at the middle of its canvas.
+  It sat at (0, 0), so the game showed the corner of what the scene view
+  frames, and nodes placed in the frame landed half off screen.
+- Demos: a target matches a line drawn in coloured pieces with its
+  spaces (`"function ready(self)"` in the script view, not
+  `"functionready(self)"`).
+- Editor: a dialog or popup no longer lets the pointer through to the
+  panels under it. The Scene tree, the Project tab's files, the
+  inspector's rows, the Shell and the Profiler's graph used to light and
+  take clicks under an open dialog. `UiRoot::reaches` tells whether the
+  pointer reaches a control, for code that reads the raw mouse.
+- Editor: an export's status line is short and shows no home path: a
+  failure gives its first sentence there and the whole message in
+  Output, and a finished export names its folder inside the game.
 - Editor: the Profiler tab now profiles a game played in its own window.
   The editor asks the player on its stdin while the tab is open
   (`ember-profile on` / `off`), and the player sends each frame's

@@ -89,6 +89,24 @@ fn inspector(e: &Editor) -> Inspector {
     panel::<Inspector>(&e.tree).unwrap().clone()
 }
 
+/// The open option list (the `UiRoot`'s), if one is.
+fn list(e: &Editor) -> Option<PopupList> {
+    let ui_root = inspector(e).ui_root;
+    e.tree
+        .get_as::<UiRoot>(ui_root)
+        .unwrap()
+        .option_list()
+        .cloned()
+}
+
+fn is_open(e: &Editor) -> bool {
+    list(e).is_some()
+}
+
+fn highlight(e: &Editor) -> Option<usize> {
+    list(e).and_then(|l| l.highlight())
+}
+
 fn row(e: &Editor, key: &str) -> PropRow {
     inspector(e)
         .rows
@@ -118,6 +136,7 @@ fn rect(e: &Editor, id: NodeId) -> Rect {
     let n = e.tree.get(id).unwrap().as_any();
     n.downcast_ref::<Button>()
         .map(|b| b.rect())
+        .or_else(|| n.downcast_ref::<OptionButton>().map(|o| o.rect()))
         .or_else(|| n.downcast_ref::<Label>().map(|p| p.rect()))
         .or_else(|| n.downcast_ref::<TextInput>().map(|p| p.rect()))
         .or_else(|| n.downcast_ref::<ProgressBar>().map(|p| p.rect()))
@@ -203,9 +222,10 @@ fn rows_read_as_words_with_a_checkbox_a_list_and_a_hex_colour() {
     assert!(!e.tree.get_as::<Button>(shadow).unwrap().checked);
     // An enum shows its name with a list arrow.
     let shape = inspector(&e).button("shape").unwrap();
-    let b = e.tree.get_as::<Button>(shape).unwrap();
-    assert_eq!(b.text, "Rect");
-    assert!(b.chevron, "drawn as a dropdown field");
+    let o = e.tree.get_as::<OptionButton>(shape).unwrap();
+    assert_eq!(o.button().text, "Rect");
+    assert_eq!(o.options(), ["Rect", "Circle", "Polygon"]);
+    assert!(o.button().chevron, "drawn as a dropdown field");
     // A colour is a swatch and one hex field.
     assert_eq!(inspector(&e).fields("color").len(), 1);
     assert_eq!(field_text(&e, inspector(&e).fields("color")[0]), "#FFFFFF");
@@ -228,19 +248,18 @@ fn a_list_opens_under_its_button_and_a_pick_is_one_undo_step() {
     select(&mut e, "Back");
     let shape = inspector(&e).button("shape").unwrap();
     click(&mut e, shape);
-    let list = inspector(&e).ui.list;
-    let names: Vec<&str> = list.items.iter().map(|(_, n)| n.as_str()).collect();
-    assert_eq!(names, ["Rect", "Circle", "Polygon"]);
-    let circle = list.items[1].0;
+    let l = list(&e).expect("open");
+    assert_eq!(l.texts(), ["Rect", "Circle", "Polygon"]);
+    let circle = l.row(1).unwrap();
     let before = undo_len(&e);
     click(&mut e, circle);
     assert_eq!(prop(&e, "Back", "shape"), Variant::String("Circle".into()));
     assert_eq!(undo_len(&e), before + 1);
-    assert!(!inspector(&e).ui.list.is_open(), "a pick closes it");
+    assert!(!is_open(&e), "a pick closes it");
     // Escape closes an open list, and does not quit.
     let shape = inspector(&e).button("shape").unwrap();
     click(&mut e, shape);
-    assert!(inspector(&e).ui.list.is_open());
+    assert!(is_open(&e));
     let running = step(
         &mut e,
         Input {
@@ -250,7 +269,7 @@ fn a_list_opens_under_its_button_and_a_pick_is_one_undo_step() {
         },
     );
     assert!(running && idle(&mut e));
-    assert!(!inspector(&e).ui.list.is_open());
+    assert!(!is_open(&e));
 }
 
 fn press(e: &mut Editor, key: Key) {
@@ -273,11 +292,10 @@ fn an_open_list_is_laid_out_on_its_first_frame_with_the_current_name_checked() {
     let at = centre(&e, shape);
     step(&mut e, mouse(at, true, true, false, &[]));
     step(&mut e, mouse(at, false, false, true, &[]));
-    let list = inspector(&e).ui.list;
-    assert!(list.is_open());
+    let l = list(&e).expect("open");
     let field = rect(&e, shape);
     let mut top = field.y + field.h;
-    for (i, (b, _)) in list.items.iter().enumerate() {
+    for (i, b) in l.rows().iter().enumerate() {
         let r = rect(&e, *b);
         assert!(r.w >= field.w - 8.0 && r.h > 0.0, "row {i} laid out: {r:?}");
         assert!(r.y > top - 1.0, "rows go down under the field");
@@ -287,8 +305,8 @@ fn an_open_list_is_laid_out_on_its_first_frame_with_the_current_name_checked() {
         assert_eq!(item.selected, i == 0, "and lit");
     }
     // The field shows it is open, and takes the keys.
-    let b = e.tree.get_as::<Button>(shape).unwrap();
-    assert!(b.selected && b.captures_keys());
+    let o = e.tree.get_as::<OptionButton>(shape).unwrap();
+    assert!(o.is_open() && o.captures_keys());
 }
 
 #[test]
@@ -299,21 +317,21 @@ fn the_arrows_and_enter_pick_from_an_open_list() {
     click(&mut e, shape);
     press(&mut e, Key::Down);
     press(&mut e, Key::Down);
-    assert_eq!(inspector(&e).ui.list.highlight, 2);
+    assert_eq!(highlight(&e), Some(2));
     press(&mut e, Key::Down);
-    assert_eq!(inspector(&e).ui.list.highlight, 2, "stays at the end");
+    assert_eq!(highlight(&e), Some(2), "stays at the end");
     press(&mut e, Key::Up);
-    let lit = inspector(&e).ui.list.items[1].0;
+    let lit = list(&e).unwrap().row(1).unwrap();
     assert!(e.tree.get_as::<Button>(lit).unwrap().selected);
     let before = undo_len(&e);
     press(&mut e, Key::Enter);
     idle(&mut e);
     assert_eq!(prop(&e, "Back", "shape"), Variant::String("Circle".into()));
     assert_eq!(undo_len(&e), before + 1);
-    assert!(!inspector(&e).ui.list.is_open());
+    assert!(!is_open(&e));
     let shape = inspector(&e).button("shape").unwrap();
-    let b = e.tree.get_as::<Button>(shape).unwrap();
-    assert!(!b.selected && !b.captures_keys(), "closed again");
+    let o = e.tree.get_as::<OptionButton>(shape).unwrap();
+    assert!(!o.is_open() && !o.captures_keys(), "closed again");
     // A letter jumps to the name starting with it; Escape closes and
     // changes nothing.
     click(&mut e, shape);
@@ -326,10 +344,10 @@ fn the_arrows_and_enter_pick_from_an_open_list() {
             ..Input::default()
         },
     );
-    assert_eq!(inspector(&e).ui.list.highlight, 2);
+    assert_eq!(highlight(&e), Some(2));
     press(&mut e, Key::Escape);
     idle(&mut e);
-    assert!(!inspector(&e).ui.list.is_open());
+    assert!(!is_open(&e));
     assert_eq!(prop(&e, "Back", "shape"), Variant::String("Circle".into()));
 }
 
@@ -339,14 +357,14 @@ fn the_pointer_lights_the_row_it_moves_over() {
     select(&mut e, "Back");
     let shape = inspector(&e).button("shape").unwrap();
     click(&mut e, shape);
-    let third = inspector(&e).ui.list.items[2].0;
+    let third = list(&e).unwrap().row(2).unwrap();
     let at = centre(&e, third);
     step(&mut e, mouse(at, false, false, false, &[]));
     step(
         &mut e,
         mouse(at + Vec2::new(1.0, 0.0), false, false, false, &[]),
     );
-    assert_eq!(inspector(&e).ui.list.highlight, 2);
+    assert_eq!(highlight(&e), Some(2));
 }
 
 #[test]
@@ -367,6 +385,12 @@ fn a_hex_colour_sets_the_colour_and_a_picker_bar_drag_is_one_undo_step() {
     let picker = inspector(&e).ui.color;
     assert!(picker.is_open());
     assert_eq!(field_text(&e, picker.hex), "#FF0000");
+    // Opened from the inspector at the window's right edge (1200 wide
+    // here), the picker stays whole on screen: its field, bars, values.
+    for part in [picker.panel, picker.hex, picker.bars[0], picker.values[0]] {
+        let r = rect(&e, part);
+        assert!(r.x + r.w <= 1200.5, "{r:?} runs off the window");
+    }
     let bar = rect(&e, picker.bars[1]);
     let from = Vec2::new(bar.x + 1.0, bar.y + bar.h / 2.0);
     drag(&mut e, from, bar.w - 2.0, &[]);
@@ -506,13 +530,18 @@ fn a_folded_section_is_kept_for_its_class() {
         .collect();
     assert!(titles[0].contains("TRANSFORM"), "{titles:?}");
     assert!(titles[1].contains("SHAPE 2D"), "{titles:?}");
+    assert!(titles[2].contains("NODE"), "the process mode: {titles:?}");
     click(&mut e, i.captions[1]);
     assert!(inspector(&e).fields("radius").is_empty(), "folded");
     assert!(!inspector(&e).fields("position").is_empty());
     // Another node of the class shows it folded too; the root's class
     // has its own.
     select(&mut e, "");
-    assert_eq!(inspector(&e).captions.len(), 1, "Node2D: Transform only");
+    assert_eq!(
+        inspector(&e).captions.len(),
+        2,
+        "Node2D: Transform and Node only"
+    );
     assert!(!inspector(&e).fields("position").is_empty());
     select(&mut e, "Look");
     assert!(inspector(&e).fields("radius").is_empty());

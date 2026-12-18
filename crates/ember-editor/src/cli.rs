@@ -9,6 +9,7 @@
 //! ember-editor play <project> [<scene>]       play frames, with pictures and logs
 //! ember-editor mcp                            the MCP server of the editor bridge (D6, ADR-103)
 //! ember-editor export <project> --desktop|--web  File > Export, for CI (ADR-077)
+//! ember-editor demo <script.luau> [<project>]  play a demo of the editor (a window)
 //! ```
 //!
 //! Each returns the process's exit code: 0 when all went well, 1 when
@@ -48,6 +49,9 @@ pub enum Command {
         /// `-o`: the folder made, instead of the game's `export/…`.
         out: Option<String>,
     },
+    /// `demo`: play a demo script on the editor, in a window, on a copy
+    /// of the game (`docs/guides/demos.md`).
+    Demo(crate::demo::DemoArgs),
 }
 
 pub const USAGE: &str = "\
@@ -58,7 +62,9 @@ usage: ember-editor run <game folder> <script.luau>
        ember-editor play <game folder> [<scene>] [--frames N] [--snap A,B,…]
                          [--input file] [-o folder] [--size WxH] [--seed N]
        ember-editor mcp
-       ember-editor export [<game folder>] --desktop|--web [-o folder]";
+       ember-editor export [<game folder>] --desktop|--web [-o folder]
+       ember-editor demo <script.luau> [<game folder>] [--speed X] [--theme dark|light]
+                         [--window max|editor|WxH] [--work <empty folder>] [--record <folder>]";
 
 /// `ember-editor render --help` and `play --help`: the usage, and how an
 /// input file is written.
@@ -122,9 +128,34 @@ Exit code: 0 exported, 1 the export failed (the game's project file, a
 missing player, a file not written), 2 a bad command (an unknown option, not
 a game folder, an -o folder it will not replace).";
 
+/// `ember-editor demo --help`.
+pub const DEMO_HELP: &str = "\
+demo plays a Luau script on the editor's own UI, in a window: a pointer glides
+to each button, fields fill one character at a time, captions explain. The
+same script runs in tests at full speed (docs/guides/demos.md).
+
+  <game folder>      the game to play on. It is copied first: the demo never
+                     changes the folder given. Without one, the demo starts on
+                     the start screen, and New Game creates in the work folder.
+  --speed X          play faster (2) or slower (0.5); the + and - keys too
+  --theme dark|light the editor's theme for the run (default: dark)
+  --work <folder>    where the copy, New Game and the editor's settings for the
+                     run go (an empty or new folder; default: a new one in the
+                     system's temp folder)
+  --record <folder>  save every frame: an mp4 with ffmpeg on the PATH, else
+                     numbered PNG files; the window closes when the demo ends
+  --check            no window, full speed, Shell steps skipped: exits 0 when
+                     the demo reaches its end, 1 with the step that failed
+
+While it plays: Space pauses and resumes, Escape stops, + and - change the
+speed. When it ends the editor is yours. A demo that types in the Shell lists
+its commands first and types them only if you agree.";
+
 /// The words that start a command; any other first argument is a path
 /// to open (`./run` opens a folder named `run`).
-pub const NAMES: &[&str] = &["run", "classes", "check", "render", "play", "mcp", "export"];
+pub const NAMES: &[&str] = &[
+    "run", "classes", "check", "render", "play", "mcp", "export", "demo",
+];
 
 impl Command {
     /// From the arguments after the program name, when the first one is
@@ -142,6 +173,16 @@ impl Command {
                 crate::pictures::Shoot::parse(first == "render", rest)
                     .map(Self::Pictures)
                     .map_err(|e| format!("{e}\n{USAGE}\n(more: ember-editor {first} --help)")),
+            );
+        }
+        if first == "demo" {
+            if rest.iter().any(|a| a == "--help" || a == "-h") {
+                return Some(Ok(Self::Help(DEMO_HELP)));
+            }
+            return Some(
+                crate::demo::DemoArgs::parse(rest)
+                    .map(Self::Demo)
+                    .map_err(|e| format!("{e}\n{}", crate::demo::USAGE)),
             );
         }
         if first == "export" {
@@ -238,6 +279,7 @@ impl Command {
                 target,
                 out,
             } => crate::export::run(Path::new(&project), target, out.as_deref().map(Path::new)),
+            Self::Demo(args) => crate::demo::play(args, classes),
         }
     }
 }

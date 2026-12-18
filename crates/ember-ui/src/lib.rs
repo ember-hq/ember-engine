@@ -53,7 +53,7 @@ pub use layout::{Anchors, HBox, Margins, Stretch, StretchMode, VBox};
 pub use measure::Measure;
 pub use registry::ControlRegistry;
 pub use root::UiRoot;
-pub use route::{DOUBLE_CLICK_SLOP, DOUBLE_CLICK_TIME};
+pub use route::{DOUBLE_CLICK_SLOP, DOUBLE_CLICK_TIME, collect_controls};
 pub use signals::{
     ButtonClicked, FocusChanged, TextChanged, TextSubmitted, ValueChanged, register_script_signals,
 };
@@ -64,9 +64,9 @@ pub use theme::{
 pub use tooltip::{TOOLTIP_DELAY, Tooltip};
 pub use widgets::{
     Alignment, Button, ButtonIcon, ButtonState, ButtonStyle, FillDirection, Icon, IconImage, Image,
-    ImageMode, Joined, Keycap, KeycapClosed, Label, Panel, ProgressBar, ScrollContainer,
-    SegmentPicked, Segmented, Splitter, SplitterEdge, SplitterMoved, Switch, TextEdit, TextInput,
-    Toggled,
+    ImageMode, Joined, Keycap, KeycapClosed, Label, OptionButton, OptionPicked, Panel, PopupFrame,
+    PopupItem, PopupList, PopupOpen, PopupPlace, ProgressBar, ScrollContainer, SegmentPicked,
+    Segmented, Splitter, SplitterEdge, SplitterMoved, Switch, TextEdit, TextInput, Toggled,
 };
 
 /// Draw layer of every UI node: above the game world.
@@ -124,9 +124,10 @@ pub mod prelude {
         Alignment, Anchors, Button, ButtonClicked, ButtonIcon, ButtonState, ButtonStyle,
         ChildLayout, Control, ControlBase, ControlExt, ControlRegistry, FillDirection,
         FocusChanged, FocusManager, FontRole, HBox, Icon, IconImage, Image, ImageMode, Joined,
-        KeyMods, Keycap, KeycapClosed, Label, Margins, Measure, Panel, ProgressBar,
-        ScrollContainer, SegmentPicked, Segmented, Splitter, SplitterEdge, SplitterMoved, Stretch,
-        StretchMode, Switch, TextChanged, TextEdit, TextInput, TextRole, TextSubmitted, Theme,
-        Toggled, UI_Z, UiDrawContext, UiRoot, VBox, ValueChanged, control_node,
+        KeyMods, Keycap, KeycapClosed, Label, Margins, Measure, OptionButton, OptionPicked, Panel,
+        PopupItem, PopupList, PopupOpen, PopupPlace, ProgressBar, ScrollContainer, SegmentPicked,
+        Segmented, Splitter, SplitterEdge, SplitterMoved, Stretch, StretchMode, Switch,
+        TextChanged, TextEdit, TextInput, TextRole, TextSubmitted, Theme, Toggled, UI_Z,
+        UiDrawContext, UiRoot, VBox, ValueChanged, control_node,
     };
 }

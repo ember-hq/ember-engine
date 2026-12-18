@@ -227,7 +227,8 @@ pub const LAUNCH_USAGE: &str =
        ember-editor render <game folder> [<scene>] [-o shot.png] [--size WxH] [--frames N]
        ember-editor play <game folder> [<scene>] [--frames N] [--snap A,B,…]
                          [--input file] [-o folder] [--size WxH] [--seed N]
-       ember-editor mcp";
+       ember-editor mcp
+       ember-editor demo <script.luau> [<game folder>] [--speed X] [--record folder]";
 
 impl Launch {
     /// From command-line arguments (without the program name).
@@ -346,6 +347,14 @@ pub fn launch(classes: ClassDB) {
                     crate::app::DockPlace::Bottom(tab),
                 ));
             }
+            // Dev aid, with `EMBER_SCREENSHOT`: these console lines (one a
+            // line of the variable) are run at start, as typed in the
+            // Console tab, for a picture of its transcript.
+            if let Ok(lines) = std::env::var("EMBER_EDITOR_CONSOLE") {
+                for line in lines.lines().filter(|l| !l.trim().is_empty()) {
+                    app.request(crate::app::EditorCommand::ConsoleRun(line.into()));
+                }
+            }
             // Dev aid, with `EMBER_SCREENSHOT`: the node at this path
             // (`Player/Sprite`) is selected, for a picture of the
             // inspector.
@@ -371,6 +380,13 @@ pub fn launch(classes: ClassDB) {
             // path is picked, for a picture of the live inspector.
             app.dev_pick = std::env::var("EMBER_EDITOR_PICK").ok();
             app.dev_play_menu = std::env::var_os("EMBER_EDITOR_PLAY_MENU").is_some();
+            // Dev aid, with `EMBER_EDITOR_SELECT`: the inspector's list of
+            // this property opens (`process_mode`).
+            app.dev_option_list = std::env::var("EMBER_EDITOR_OPTION_LIST")
+                .ok()
+                .map(|key| (key, 0));
+            // Dev aid, with `EMBER_EDITOR_SELECT`: its row menu opens.
+            app.dev_row_menu = std::env::var_os("EMBER_EDITOR_ROW_MENU").map(|_| 0);
             // Dev aid, with `EMBER_SCREENSHOT`: the Project tab with this
             // file selected (`art/flame.png`), its menu open with
             // `EMBER_EDITOR_PROJECT_MENU`, a filter typed with

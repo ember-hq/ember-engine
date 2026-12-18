@@ -261,6 +261,7 @@ Connect a script function to them by name: `self:connect("Start", "clicked", "on
 | `text_changed` | TextInput | the text |
 | `text_submitted` | TextInput | the text (Enter) |
 | `value_changed` | ProgressBar | the value |
+| `option_picked` | OptionButton | the choice's index (from 0) and its name |
 
 ## `editor` (editor scripts only)
 
@@ -535,6 +536,20 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
 | `points` | array | `Array([Vec2(-16.0,-16.0),Vec2(16.0,-16.0),Vec2(16.0,16.0),Vec2(-16.0,16.0)])` | The corners of the shape that stops light, in the node's own space. The outline must not cross itself. |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
+
+### OptionButton
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `options` | array | `{}` | The choices its list shows, in order. |
+| `selected` | integer | `-1` | The choice it shows, counted from 0. -1: none. Picking another emits option_picked. |
+| `size` | nil | `nil` | How tall the letters are, in pixels. Empty: the theme's size. |
+| `disabled` | bool | `false` | On: it is greyed out and does not open. |
+| `anchors` | string | `"top_left"` | Where it sits in its parent: a preset (top_left, center, full_rect…) or four fractions left, top, right, bottom. Ignored inside a box. |
+| `offset` | vector | `vec2(0, 0)` | Moves it from where its anchors put it, in pixels. |
+| `min_size` | vector | `vec2(0, 0)` | The smallest width and height it may take, in pixels. |
+| `expand` | bool | `false` | In a VBox or HBox: it takes a share of the room left over. |
+| `visible` | bool | `true` | Off hides it and its children; they take no input. |
 
 ### Panel
 

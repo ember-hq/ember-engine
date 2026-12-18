@@ -3,18 +3,28 @@
 //! line to type into.
 //!
 //! ```text
-//!  [Output] [Console] [Shell] [Profiler]  Game: the running game's Luau  🗑 ×
-//!  › tree.find("Player").position
-//!    vec2(40, 200)
-//!  › speed(0.5)
-//!    0.5
-//!  › [                                                              ]
+//!  [Output] [Console] [Shell] [Profiler]                  (● Scene) 🗑 │ ×
+//!  ›  tree.find("Player").position
+//!     vec2(40, 200)
+//!  ×  console:1: attempt to call a nil value
+//!  ╭──────────────────────────────────────────────────────────────╮
+//!  │ ›  speed(0.5)▏                                               │
+//!  ╰──────────────────────────────────────────────────────────────╯
 //! ```
 //!
 //! While a game plays a line runs in it; otherwise on the open scene
-//! with the `editor` table. Up and Down go through the lines typed
-//! before ([`ConsoleInput`]), Enter runs one, Escape gives the keys
-//! back (to the game while playing).
+//! with the `editor` table. A small chip in the head says which
+//! (**Scene** or **Game**, its tooltip says more). With nothing typed
+//! yet the tab says what a line does there and offers a line or two to
+//! try: a click puts one in the line (D7). Up and Down go through the
+//! lines typed before ([`ConsoleInput`]), Enter runs one, Escape gives
+//! the keys back (to the game while playing).
+//!
+//! Each row of the transcript has a narrow column for its mark, as the
+//! Output's rows have one for the time: `›` before a line typed on the
+//! scene, `▶` before one run in the game, `…` before a chunk's next
+//! lines, `×` before an error (in the error colour). Code (what was
+//! typed, values, the names Tab lists) is in the monospace font.
 //!
 //! Tab completes the word before the caret (ADR-106): the common part of
 //! the names that fit, and the names listed in the transcript when there
@@ -23,27 +33,40 @@
 //! line with a `…` prompt; Shift+Enter always adds a line; Escape drops
 //! the waiting lines. The history keeps such a chunk as one entry.
 
+use std::sync::Mutex;
+
 use super::atlas::editor_control;
 use super::shell_view::{StripTabs, bottom_rect, dock_frame, head_button, head_icons};
-use super::style::{self, ROW_H, space};
+use super::style::{self, CONTROL_H, ROW_H, space};
 use super::{
-    BottomTab, CommandRequested, EditorCommand, EditorLayout, add, pin_panel, set_label,
-    set_visible,
+    BottomTab, CommandRequested, DockPlace, EditorCommand, EditorLayout, add, pin_panel,
+    set_button, set_label, set_visible,
 };
 use crate::console::ConsoleLine;
 use crate::icons::{Icon, IconSheet};
+use ember_core::Color;
 use ember_core::math::Rect;
-use ember_input::Key;
+use ember_input::{Key, MouseButton};
 use ember_macros::Node;
 use ember_scene::{NodeContext, NodeId, NodeTree};
+use ember_ui::CARET_BLINK;
 use ember_ui::prelude::*;
 use glam::Vec2;
 
-/// About how many characters of the transcript's font fit in the strip
-/// (its padding taken off), erring short.
+/// The transcript's text size (the Output's rows').
+fn text_size() -> f32 {
+    style::theme().font_size_small + 1.0
+}
+
+/// The column a row's mark (`›`, `▶`, `…`, `×`) sits in.
+pub const MARK_W: f32 = 18.0;
+
+/// About how many characters of the transcript's font fit in a row
+/// (the strip's padding and the mark's column taken off), erring short:
+/// a monospace advance is about 0.6 of the size.
 pub fn columns(layout: &EditorLayout) -> usize {
-    let char_w = (style::theme().font_size_small + 1.0) * 0.55;
-    ((console_rect(layout).w - 2.0 * space::PANEL_PAD) / char_w).max(20.0) as usize
+    let char_w = text_size() * 0.62;
+    ((console_rect(layout).w - 2.0 * space::PANEL_PAD - MARK_W) / char_w).max(20.0) as usize
 }
 
 /// `text` cut into rows of at most `cols` characters, at spaces where it
@@ -101,6 +124,98 @@ pub fn console_rect(layout: &EditorLayout) -> Rect {
     bottom_rect(layout)
 }
 
+/// How a transcript row looks: its mark, the mark's colour, the text's
+/// colour, and whether the text is code (monospace).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RowLook {
+    pub mark: &'static str,
+    pub mark_color: Color,
+    pub color: Color,
+    pub code: bool,
+}
+
+/// The rows `line` shows before wrapping: each with its text and look.
+/// A chunk typed in several lines gives a row a line, `…` after the
+/// first.
+pub fn rows_of(line: &ConsoleLine) -> Vec<(String, RowLook)> {
+    let p = style::palette();
+    let look = |mark, mark_color, color, code| RowLook {
+        mark,
+        mark_color,
+        color,
+        code,
+    };
+    match line {
+        ConsoleLine::Input { text, playing } => text
+            .split('\n')
+            .enumerate()
+            .map(|(i, l)| {
+                let mark = match (i, *playing) {
+                    (0, true) => "▶",
+                    (0, false) => "›",
+                    _ => "…",
+                };
+                (
+                    l.to_string(),
+                    look(mark, p.text_muted, p.text_secondary, true),
+                )
+            })
+            .collect(),
+        ConsoleLine::Value(t) => vec![(t.clone(), look("", p.text_muted, p.console_value, true))],
+        ConsoleLine::Print(t) => vec![(t.clone(), look("", p.text_muted, p.text, false))],
+        ConsoleLine::Error(t) => vec![(t.clone(), look("×", p.error, p.error, false))],
+        ConsoleLine::Choices(t) => {
+            vec![(t.clone(), look("", p.text_muted, p.text_secondary, true))]
+        }
+    }
+}
+
+/// What the head's chip says, and its tooltip, while a game plays
+/// (`playing`) or not.
+pub fn mode_words(playing: bool) -> (&'static str, &'static str) {
+    if playing {
+        (
+            "Game",
+            "A line runs Luau in the running game: its nodes, root, tree, input, \
+             speed(), pause(). Stop the game to edit the scene again.",
+        )
+    } else {
+        (
+            "Scene",
+            "A line runs Luau on the open scene through the editor table \
+             (editor.add, editor.set, spawn…). Each line is one undo step.",
+        )
+    }
+}
+
+/// The empty tab's title and the line under it, while a game plays or
+/// not.
+pub fn empty_words(playing: bool) -> (&'static str, String) {
+    if playing {
+        (
+            "Type Luau to try things in the running game",
+            "Read and change its nodes as it plays: root, tree, input, speed()".into(),
+        )
+    } else {
+        (
+            "Type Luau to change the open scene",
+            format!(
+                "Each line works through the editor table and is one undo step ({} undoes it)",
+                style::command_key("Z")
+            ),
+        )
+    }
+}
+
+/// The lines the empty tab offers to try, while a game plays or not.
+pub fn examples(playing: bool) -> [&'static str; 2] {
+    if playing {
+        ["speed(0.5)", "help()"]
+    } else {
+        ["spawn(\"Sprite\", vec2(40, 40))", "help()"]
+    }
+}
+
 #[derive(Node, Clone, Debug)]
 #[class_name = "EditorConsole"]
 pub struct ConsolePanel {
@@ -108,17 +223,24 @@ pub struct ConsolePanel {
     pub panel: NodeId,
     /// The dock's chips.
     pub tabs: StripTabs,
+    /// Where a line runs: the [`ModeChip`] in the head.
     pub mode: NodeId,
     pub clear: NodeId,
     pub hide: NodeId,
     pub scroll: NodeId,
     pub list: NodeId,
+    /// While nothing was typed: a quiet page saying what a line does,
+    /// its icon, title and note, and the lines to try (a click puts one
+    /// in the line).
+    pub empty: NodeId,
+    pub empty_icon: NodeId,
+    pub empty_title: NodeId,
+    pub empty_note: NodeId,
+    pub examples: Vec<NodeId>,
     /// The lines of an unfinished chunk, above the line (ADR-106).
     pub pending_list: NodeId,
     pub pending_labels: Vec<NodeId>,
     pub shown_pending: Vec<String>,
-    /// `›`, or `…` while lines wait.
-    pub prompt: NodeId,
     pub input: NodeId,
     pub labels: Vec<NodeId>,
     pub shown: Vec<ConsoleLine>,
@@ -127,40 +249,87 @@ pub struct ConsolePanel {
     /// lines wrap, as labels do not.
     pub cols: usize,
     pub shown_cols: usize,
+    /// Whether a game played, as last shown (`None`: not yet).
+    pub playing: Option<bool>,
 }
 
 impl ConsolePanel {
     pub fn build(tree: &mut NodeTree, ui_root: NodeId, layout: &EditorLayout) -> Self {
         let frame = dock_frame(tree, ui_root, BottomTab::Console);
         let (panel, column) = (frame.panel, frame.column);
-        let mode = frame.note;
+        let mode = add(tree, frame.actions, ModeChip::new());
         let clear = head_button(tree, frame.actions, "Clear", "Clear the console");
         let hide = frame.hide;
+        let p = style::palette();
+        // The transcript, or a quiet page while there is none.
+        let room = add(tree, column, Panel::transparent().expanding());
+        let empty = add(
+            tree,
+            room,
+            VBox::new()
+                .with_spacing(space::STACK_GAP)
+                .with_anchors(Anchors::FULL_RECT),
+        );
+        style::spacer(tree, empty);
+        let empty_icon = add(
+            tree,
+            empty,
+            ember_ui::Icon::default()
+                .with_size(28.0)
+                .with_tint(p.text_disabled)
+                .with_min_size(Vec2::new(0.0, 36.0)),
+        );
+        let empty_title = add(
+            tree,
+            empty,
+            Label::new("")
+                .with_align(Alignment::Center)
+                .with_color(p.text_secondary),
+        );
+        let empty_note = add(
+            tree,
+            empty,
+            Label::new("")
+                .with_align(Alignment::Center)
+                .with_size(text_size())
+                .with_color(p.text_muted),
+        );
+        // The lines to try, centred, a little under the note.
+        add(
+            tree,
+            empty,
+            Panel::transparent().with_min_size(Vec2::new(0.0, space::XS)),
+        );
+        let tries = add(tree, empty, HBox::new().with_spacing(space::SM));
+        style::spacer(tree, tries);
+        let examples = (0..2)
+            .map(|_| {
+                add(
+                    tree,
+                    tries,
+                    Button::new("")
+                        .with_font(FontRole::Mono)
+                        .with_size(style::theme().font_size_small)
+                        .with_text_color(p.text_secondary)
+                        .with_padding(Vec2::new(space::SM, space::XXS))
+                        .with_tooltip("Put this line in the console: Enter runs it"),
+                )
+            })
+            .collect();
+        style::spacer(tree, tries);
+        style::spacer(tree, empty);
         let scroll = add(
             tree,
-            column,
-            ScrollContainer::new()
-                .with_min_size(Vec2::new(0.0, 40.0))
-                .expanding(),
+            room,
+            ScrollContainer::new().with_anchors(Anchors::FULL_RECT),
         );
+        set_visible(tree, scroll, false);
         let list = add(tree, scroll, VBox::new().with_spacing(0.0));
         let pending_list = add(tree, column, VBox::new().with_spacing(0.0));
-        let row = add(tree, column, HBox::new().with_spacing(space::INLINE_GAP));
-        let prompt = add(
-            tree,
-            row,
-            Label::new("›")
-                .with_color(style::palette().accent_fg)
-                .with_min_size(Vec2::new(space::MD, ROW_H)),
-        );
         let input = add(
             tree,
-            row,
-            ConsoleInput::new()
-                .with_placeholder(
-                    "Luau: tree.find(\"Player\").position, spawn(\"Sprite\"), speed(0.5), help()",
-                )
-                .expanding(),
+            column,
+            ConsoleInput::new().with_placeholder("Type Luau, Enter runs it"),
         );
         let mut out = Self {
             name: "Console".into(),
@@ -171,16 +340,21 @@ impl ConsolePanel {
             hide,
             scroll,
             list,
+            empty,
+            empty_icon,
+            empty_title,
+            empty_note,
+            examples,
             pending_list,
             pending_labels: Vec::new(),
             shown_pending: Vec::new(),
-            prompt,
             input,
             labels: Vec::new(),
             shown: Vec::new(),
             follow: 0,
             cols: 0,
             shown_cols: 0,
+            playing: None,
         };
         out.place(tree, layout);
         out.cols = columns(layout);
@@ -191,18 +365,21 @@ impl ConsolePanel {
         pin_panel(tree, self.panel, console_rect(layout), layout.window);
     }
 
-    /// The head buttons' icons.
+    /// The head buttons' icons, and the empty page's.
     pub fn set_icons(&self, tree: &mut NodeTree, sheet: IconSheet) {
         head_icons(
             tree,
             sheet,
             &[(self.clear, Icon::Delete), (self.hide, Icon::Close)],
         );
+        if let Some(i) = super::node_mut::<ember_ui::Icon>(tree, self.empty_icon) {
+            i.image = sheet.image(Icon::Console);
+        }
     }
 
     /// Show or hide the strip, say where a line runs, give the input the
     /// history, and show `lines` (new ones appended; all again after a
-    /// clear), kept scrolled to the last.
+    /// clear), kept scrolled to the last; with none, the quiet page.
     pub fn sync(
         &mut self,
         ctx: &mut NodeContext,
@@ -212,12 +389,7 @@ impl ConsolePanel {
         history: &[String],
     ) {
         set_visible(ctx.tree(), self.panel, open);
-        let mode = if playing {
-            "Game: Luau in the running game (root, tree, input, perf…)"
-        } else {
-            "Scene: Luau on the open scene (editor.*), each call one undo step"
-        };
-        set_label(ctx.tree(), self.mode, mode);
+        self.show_mode(ctx.tree(), playing);
         let mut pending = Vec::new();
         if let Some(i) = ctx.tree().get_as_mut::<ConsoleInput>(self.input) {
             if i.history.len() != history.len() || i.history.last() != history.last() {
@@ -237,6 +409,8 @@ impl ConsolePanel {
         if lines == self.shown.as_slice() && cols == self.shown_cols {
             return;
         }
+        set_visible(ctx.tree(), self.empty, lines.is_empty());
+        set_visible(ctx.tree(), self.scroll, !lines.is_empty());
         self.follow = 3;
         let appended = cols == self.shown_cols
             && lines.len() >= self.shown.len()
@@ -249,41 +423,40 @@ impl ConsolePanel {
             self.labels.clear();
             self.shown.clear();
         }
-        let theme = style::theme();
         for line in &lines[self.shown.len()..] {
-            let (text, color) = match line {
-                // Each line of a chunk on a row: `›` first, `…` after.
-                ConsoleLine::Input { text, playing } => (
-                    text.split('\n')
-                        .enumerate()
-                        .map(|(i, l)| match (i, *playing) {
-                            (0, true) => format!("▶ › {l}"),
-                            (0, false) => format!("› {l}"),
-                            (_, true) => format!("  … {l}"),
-                            (_, false) => format!("… {l}"),
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                    theme.text,
-                ),
-                ConsoleLine::Print(t) => (format!("  {t}"), theme.text_dim),
-                ConsoleLine::Value(t) => (format!("  {t}"), style::palette().console_value),
-                ConsoleLine::Error(t) => (format!("  × {t}"), style::palette().error),
-                ConsoleLine::Choices(t) => (format!("  {t}"), theme.text_dim),
-            };
-            let rows: Vec<String> = text.split('\n').flat_map(|l| wrap(l, cols)).collect();
-            for row in rows {
-                let l = ctx.spawn_child(
-                    self.list,
-                    Label::new(row)
-                        .with_size(theme.font_size_small + 1.0)
-                        .with_color(color)
-                        .with_min_size(Vec2::new(0.0, ROW_H - 6.0)),
-                );
-                self.labels.push(l);
+            for (text, look) in rows_of(line) {
+                for (i, row) in wrap(&text, cols).into_iter().enumerate() {
+                    let mark = if i == 0 { look.mark } else { "" };
+                    let r = transcript_row(ctx, self.list, mark, &row, look);
+                    self.labels.push(r);
+                }
             }
         }
         self.shown = lines.to_vec();
+    }
+
+    /// The head's chip and the empty page follow where a line runs.
+    fn show_mode(&mut self, tree: &mut NodeTree, playing: bool) {
+        if self.playing == Some(playing) {
+            return;
+        }
+        self.playing = Some(playing);
+        if let Some(chip) = tree.get_as_mut::<ModeChip>(self.mode) {
+            chip.set_playing(playing);
+        }
+        let (title, note) = empty_words(playing);
+        set_label(tree, self.empty_title, title);
+        set_label(tree, self.empty_note, note);
+        for (&b, text) in self.examples.iter().zip(examples(playing)) {
+            set_button(tree, b, format!("› {text}"));
+        }
+    }
+
+    /// The line an example button puts in the console, if `button` is
+    /// one.
+    pub fn example_line(&self, button: NodeId) -> Option<&'static str> {
+        let i = self.examples.iter().position(|&b| b == button)?;
+        Some(examples(self.playing.unwrap_or(false))[i])
     }
 
     /// Show the lines of an unfinished chunk above the line, and the
@@ -296,20 +469,17 @@ impl ConsolePanel {
             ctx.despawn(l);
         }
         self.pending_labels.clear();
-        let theme = style::theme();
+        let p = style::palette();
         for (i, line) in pending.iter().enumerate() {
-            let mark = if i == 0 { "›" } else { "…" };
-            let l = ctx.spawn_child(
-                self.pending_list,
-                Label::new(format!("{mark} {line}"))
-                    .with_size(theme.font_size_small + 1.0)
-                    .with_color(theme.text)
-                    .with_min_size(Vec2::new(0.0, ROW_H - 6.0)),
-            );
-            self.pending_labels.push(l);
+            let look = RowLook {
+                mark: if i == 0 { "›" } else { "…" },
+                mark_color: p.text_muted,
+                color: p.text,
+                code: true,
+            };
+            let r = transcript_row(ctx, self.pending_list, look.mark, line, look);
+            self.pending_labels.push(r);
         }
-        let prompt = if pending.is_empty() { "›" } else { "…" };
-        set_label(ctx.tree(), self.prompt, prompt);
         self.shown_pending = pending.to_vec();
     }
 
@@ -328,16 +498,63 @@ impl ConsolePanel {
     }
 }
 
+/// One row of the transcript under `list`: the mark in its column, then
+/// `text` in `look`'s colour (monospace for code).
+fn transcript_row(
+    ctx: &mut NodeContext,
+    list: NodeId,
+    mark: &str,
+    text: &str,
+    look: RowLook,
+) -> NodeId {
+    let size = text_size();
+    let h = ROW_H - 6.0;
+    let row = ctx.spawn_child(list, HBox::new().with_spacing(0.0));
+    // The marks line up with the line's prompt.
+    ctx.spawn_child(
+        row,
+        Panel::transparent().with_min_size(Vec2::new(PROMPT_PAD, 0.0)),
+    );
+    ctx.spawn_child(
+        row,
+        Label::new(mark)
+            .with_font(FontRole::Mono)
+            .with_size(size)
+            .with_color(look.mark_color)
+            .with_min_size(Vec2::new(MARK_W, h)),
+    );
+    let mut label = Label::new(text)
+        .with_size(size)
+        .with_color(look.color)
+        .with_min_size(Vec2::new(0.0, h))
+        .expanding();
+    if look.code {
+        label = label.with_font(FontRole::Mono);
+    }
+    ctx.spawn_child(row, label);
+    row
+}
+
 impl ember_scene::Node for ConsolePanel {
     fn ready(&mut self, ctx: &mut NodeContext) {
         let me = ctx.current_id();
         ctx.connect::<ButtonClicked>(me, |ctx, ev| {
             let me = ctx.current_id();
-            let command = ctx
-                .tree()
-                .get_as::<ConsolePanel>(me)
-                .and_then(|p| p.on_click(ev.button));
-            if let Some(command) = command {
+            let Some(p) = ctx.tree().get_as::<ConsolePanel>(me).cloned() else {
+                return;
+            };
+            // A line to try: into the line, the keys to it.
+            if let Some(line) = p.example_line(ev.button) {
+                if let Some(i) = ctx.tree().get_as_mut::<ConsoleInput>(p.input) {
+                    i.set_text(line);
+                }
+                ctx.emit(CommandRequested {
+                    sender: me,
+                    command: EditorCommand::OpenDock(DockPlace::Bottom(BottomTab::Console)),
+                });
+                return;
+            }
+            if let Some(command) = p.on_click(ev.button) {
                 ctx.emit(CommandRequested {
                     sender: me,
                     command,
@@ -360,10 +577,111 @@ impl ember_scene::Node for ConsolePanel {
     }
 }
 
+/// The head's chip that says where a console line runs: a small pill,
+/// "Scene" in the quiet text colour, or "Game" in the playing green
+/// with a dot; its tooltip says what that means.
+pub struct ModeChip {
+    name: String,
+    base: ControlBase,
+    playing: bool,
+}
+
+/// The chip's height, inside the head's row.
+const CHIP_H: f32 = 20.0;
+
+impl ModeChip {
+    pub fn new() -> Self {
+        let mut chip = Self {
+            name: "ModeChip".into(),
+            base: ControlBase::new(),
+            playing: true,
+        };
+        chip.set_playing(false);
+        chip
+    }
+
+    /// What the chip says: "Scene" or "Game".
+    pub fn text(&self) -> &'static str {
+        mode_words(self.playing).0
+    }
+
+    pub fn set_playing(&mut self, playing: bool) {
+        if self.playing != playing {
+            self.playing = playing;
+            self.base.tooltip = mode_words(playing).1.into();
+        }
+    }
+
+    /// The text's colour and the dot's, over the head's strip.
+    pub fn colors(&self) -> (Color, Color) {
+        let p = style::palette();
+        if self.playing {
+            (p.playing_text, p.playing_frame)
+        } else {
+            (p.text_secondary, p.text_muted)
+        }
+    }
+}
+
+impl Default for ModeChip {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+editor_control!(ModeChip, "EditorConsoleMode");
+
+/// Room in the chip: the ends, the dot and the gap after it.
+const CHIP_PAD: f32 = space::SM;
+const DOT: f32 = 6.0;
+
+impl Control for ModeChip {
+    fn base(&self) -> &ControlBase {
+        &self.base
+    }
+    fn base_mut(&mut self) -> &mut ControlBase {
+        &mut self.base
+    }
+
+    fn measure(&self, _available: Vec2, m: &Measure) -> Vec2 {
+        let w = m.text(self.text(), style::theme().font_size_small).x;
+        Vec2::new(2.0 * CHIP_PAD + DOT + space::XS + w, CHIP_H)
+    }
+
+    fn draw_control(&self, ui: &mut UiDrawContext) {
+        let r = self.rect();
+        let p = style::palette();
+        let size = ui.theme().font_size_small;
+        let pill = Rect::new(r.x, r.y + ((r.h - CHIP_H) / 2.0).round(), r.w, CHIP_H);
+        let (text, dot) = self.colors();
+        let border = if self.playing {
+            Color::new(dot.r, dot.g, dot.b, 0.55)
+        } else {
+            p.line
+        };
+        ui.draw_border_rounded(pill, CHIP_H / 2.0, 1.0, border);
+        let mid = pill.y + pill.h / 2.0;
+        let d = Rect::new(pill.x + CHIP_PAD, mid - DOT / 2.0, DOT, DOT);
+        ui.draw_background_rounded(d, DOT / 2.0, dot);
+        let m = ui.render().measure_line(None, self.text(), size);
+        let x = d.x + DOT + space::XS;
+        let y = (mid - m.height / 2.0 + m.offset_y).round();
+        ui.draw_text(self.text(), Vec2::new(x, y), size, text);
+    }
+}
+
+ember_ui::control_node!(ModeChip);
+
 /// The console's line: a text field (as `TextInput`) that keeps Up and
 /// Down for the history, Enter to run and Tab to complete, so focus
 /// stays in it. Emits [`TextSubmitted`] with the whole chunk and clears
 /// itself when Enter ends one (ADR-106).
+///
+/// It draws as a prompt line of the pane rather than a form field: a
+/// soft fill, its prompt (`›`, or `…` while lines wait) inside at the
+/// transcript's mark column, the text in the monospace font. Focused,
+/// the prompt and the caret take the accent and the edge the theme's
+/// focus ring colour; nothing else is orange.
 pub struct ConsoleInput {
     name: String,
     field: TextInput,
@@ -381,7 +699,19 @@ pub struct ConsoleInput {
     /// Tab asked to complete the text up to the caret; the editor
     /// answers with [`complete`](Self::complete).
     pub asked: Option<String>,
+    /// Seconds since the caret last moved: it shows, then hides, each
+    /// `CARET_BLINK`.
+    blink: f32,
+    /// Where each character boundary was drawn last frame (screen x),
+    /// for a click to place the caret.
+    xs: Mutex<Vec<f32>>,
 }
+
+/// Room before the prompt, inside the line: the transcript's rows start
+/// their marks as far in.
+pub const PROMPT_PAD: f32 = space::SM;
+/// The caret's width.
+const CARET_W: f32 = 1.5;
 
 impl ConsoleInput {
     pub fn new() -> Self {
@@ -393,16 +723,41 @@ impl ConsoleInput {
             pending: Vec::new(),
             shift: false,
             asked: None,
+            blink: 0.0,
+            xs: Mutex::new(Vec::new()),
         }
+    }
+
+    /// The prompt drawn inside the line: `›`, or `…` while the lines of
+    /// an unfinished chunk wait above it.
+    pub fn prompt(&self) -> &'static str {
+        if self.pending.is_empty() {
+            "›"
+        } else {
+            "…"
+        }
+    }
+
+    /// The placeholder shown while the line is empty.
+    pub fn placeholder(&self) -> &str {
+        &self.field.placeholder
+    }
+
+    /// The character boundary nearest `x` (screen points), as last drawn.
+    fn index_at(&self, x: f32) -> usize {
+        let xs = self.xs.lock().unwrap_or_else(|e| e.into_inner());
+        let mut best = (0, f32::MAX);
+        for (i, &bx) in xs.iter().enumerate() {
+            let d = (bx - x).abs();
+            if d < best.1 {
+                best = (i, d);
+            }
+        }
+        best.0
     }
 
     pub fn with_placeholder(mut self, text: &str) -> Self {
         self.field.placeholder = text.to_string();
-        self
-    }
-
-    pub fn expanding(mut self) -> Self {
-        self.field = self.field.expanding();
         self
     }
 
@@ -539,14 +894,10 @@ impl Control for ConsoleInput {
     fn base_mut(&mut self) -> &mut ControlBase {
         self.field.base_mut()
     }
-    fn measure(&self, available: Vec2, m: &Measure) -> Vec2 {
-        let size = self.field.measure(available, m);
-        Vec2::new(size.x.max(120.0), size.y)
+    fn measure(&self, _available: Vec2, _m: &Measure) -> Vec2 {
+        Vec2::new(120.0, CONTROL_H)
     }
 
-    fn measure_uses_available(&self) -> bool {
-        true
-    }
     fn focusable(&self) -> bool {
         true
     }
@@ -556,13 +907,36 @@ impl Control for ConsoleInput {
     fn captures_keys(&self) -> bool {
         true
     }
+    fn cursor(&self) -> ember_core::CursorIcon {
+        self.field.cursor()
+    }
+    fn animate(&mut self, dt: f32) {
+        if self.base().focused {
+            self.blink = (self.blink + dt.max(0.0)) % (2.0 * CARET_BLINK);
+        }
+    }
+    /// A click puts the caret at the nearest character.
+    fn on_mouse_down(&mut self, button: MouseButton, pos: Vec2) {
+        if button != MouseButton::Left {
+            return;
+        }
+        let at = self.index_at(pos.x);
+        self.field.on_key_press(Key::Home);
+        for _ in 0..at {
+            self.field.on_key_press(Key::Right);
+        }
+        self.blink = 0.0;
+    }
     fn on_text_input(&mut self, ch: char) {
+        self.blink = 0.0;
         self.field.on_text_input(ch);
     }
     fn on_paste(&mut self, text: &str) {
+        self.blink = 0.0;
         self.field.on_paste(text);
     }
     fn on_key_press(&mut self, key: Key) {
+        self.blink = 0.0;
         match key {
             Key::Up => self.browse(true),
             Key::Down => self.browse(false),
@@ -580,13 +954,78 @@ impl Control for ConsoleInput {
             other => self.field.on_key_press(other),
         }
     }
+
     fn draw_control(&self, ui: &mut UiDrawContext) {
-        self.field.draw_control(ui);
-        if ui.is_focused() {
-            let r = self.rect();
-            let radius = ui.theme().corner_radius;
-            ui.draw_border_rounded(r, radius, 1.0, style::accent_alpha(0.6));
+        let r = self.rect();
+        let theme = ui.theme().clone();
+        let p = style::palette();
+        let focused = ui.is_focused();
+        let radius = theme.corner_radius;
+        let border = if focused {
+            theme.focus_ring
+        } else if ui.is_hovered() {
+            theme.field_border_hover
+        } else {
+            p.line
+        };
+        ui.draw_background_rounded(r, radius, p.field);
+        ui.draw_border_rounded(r, radius, 1.0, border);
+        let size = text_size();
+        let font = theme.font_mono;
+        let line = ui.render().measure_line(font, "Mg|", size);
+        let top = r.y + ((r.h - line.height) / 2.0).round();
+        let baseline = top + line.offset_y;
+        let prompt = if focused { p.accent_fg } else { p.text_muted };
+        ui.draw_text_in(
+            font,
+            self.prompt(),
+            Vec2::new(r.x + PROMPT_PAD, baseline),
+            size,
+            prompt,
+        );
+        let left_edge = r.x + PROMPT_PAD + MARK_W;
+        let inner_w = (r.x + r.w - space::SM - left_edge).max(0.0);
+        let text = self.field.text();
+        // Each character boundary's x from the text's start.
+        let mut xs = Vec::with_capacity(text.chars().count() + 1);
+        xs.push(0.0);
+        for (b, ch) in text.char_indices() {
+            let end = b + ch.len_utf8();
+            xs.push(ui.render().measure_line(font, &text[..end], size).width);
         }
+        let caret_x = xs.get(self.field.caret()).copied().unwrap_or(0.0);
+        // Scroll the text left so the caret stays in the line.
+        let shift = if focused {
+            (caret_x - inner_w + CARET_W).max(0.0)
+        } else {
+            0.0
+        };
+        let left = left_edge - shift;
+        *self.xs.lock().unwrap_or_else(|e| e.into_inner()) = xs.iter().map(|x| left + x).collect();
+        ui.push_clip(Rect::new(left_edge, r.y, inner_w + CARET_W, r.h));
+        let line_h = line.height.max(size);
+        if focused && let Some(sel) = self.field.selection() {
+            let (a, b) = (xs[sel.start], xs[sel.end]);
+            let band = Rect::new(left + a, top - 1.0, b - a, line_h + 2.0);
+            ui.draw_background_rounded(band, 2.0, theme.text_selection);
+        }
+        if text.is_empty() {
+            ui.draw_text(
+                &self.field.placeholder,
+                Vec2::new(left_edge, baseline),
+                size,
+                theme.text_placeholder,
+            );
+        } else {
+            ui.draw_text_in(font, text, Vec2::new(left, baseline), size, theme.text);
+        }
+        let lit = theme.reduce_motion || self.blink < CARET_BLINK;
+        if focused && lit && self.field.selection().is_none() {
+            // On a half unit, so its edges stay sharp on a 2x screen.
+            let x = ((left + caret_x) * 2.0).round() / 2.0;
+            ui.draw_background(Rect::new(x, top - 1.0, CARET_W, line_h + 2.0), theme.caret);
+        }
+        ui.pop_clip();
     }
 }
 
@@ -835,6 +1274,67 @@ mod tests {
         i.on_key_press(Key::Enter);
         assert_eq!(i.text(), "");
         assert_eq!(i.base().queued_signals(), before + 1);
+    }
+}
+
+#[cfg(test)]
+mod look_tests {
+    use super::*;
+
+    #[test]
+    fn each_line_takes_its_mark_and_colour() {
+        let p = style::palette();
+        let rows = rows_of(&ConsoleLine::Input {
+            text: "function f()\nend".into(),
+            playing: true,
+        });
+        let marks: Vec<_> = rows.iter().map(|(_, l)| l.mark).collect();
+        assert_eq!(marks, ["▶", "…"], "a chunk run in the game");
+        assert!(
+            rows.iter()
+                .all(|(_, l)| l.code && l.color == p.text_secondary)
+        );
+        let rows = rows_of(&ConsoleLine::Input {
+            text: "1 + 1".into(),
+            playing: false,
+        });
+        assert_eq!((rows[0].0.as_str(), rows[0].1.mark), ("1 + 1", "›"));
+        let (text, look) = &rows_of(&ConsoleLine::Error("console:1: no".into()))[0];
+        assert_eq!(text, "console:1: no", "the mark is not in the text");
+        assert_eq!(
+            (look.mark, look.mark_color, look.color),
+            ("×", p.error, p.error)
+        );
+        assert!(!look.code);
+        assert!(rows_of(&ConsoleLine::Value("2".into()))[0].1.code);
+        assert!(!rows_of(&ConsoleLine::Print("hi".into()))[0].1.code);
+    }
+
+    #[test]
+    fn the_chip_says_where_a_line_runs_and_reads_on_the_head() {
+        let mut chip = ModeChip::new();
+        assert_eq!(chip.text(), "Scene");
+        assert!(chip.base().tooltip.contains("undo step"));
+        chip.set_playing(true);
+        assert_eq!(chip.text(), "Game");
+        assert!(chip.base().tooltip.contains("running game"));
+        // Its words read on the head's strip in both looks.
+        for p in [
+            style::EditorTheme::ember_dark(),
+            style::EditorTheme::ember_light(),
+        ] {
+            for text in [p.playing_text, p.text_secondary] {
+                let c = ember_ui::contrast(text, p.chrome);
+                assert!(c >= 4.5, "{c:.2}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_empty_page_and_its_lines_follow_the_mode() {
+        assert_ne!(empty_words(true).0, empty_words(false).0);
+        assert!(examples(false).iter().all(|l| !l.is_empty()));
+        assert!(examples(true).contains(&"speed(0.5)"));
     }
 }
 
