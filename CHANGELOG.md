@@ -157,6 +157,32 @@ the design notes' v0.4 decisions page; each entry names its own.
   keep their size. Each scene keeps its zoom while the editor is open;
   nothing is saved in the game. The Game tab still shows the running game
   fitted. F no longer toggles back to the screen: Cmd/Ctrl+0 does.
+- **Docks you can resize and hide** (v0.4 D7.3). The left dock (Scene,
+  Add Node, Project), the right dock (Inspector, Signals) and a new bottom
+  dock (Output, Console, Shell, Profiler as tabs of one panel) resize by
+  dragging their inner edge; a double click puts an edge back. The
+  toolbar's three dock buttons (lit while their dock shows), Cmd+B (left),
+  Opt+Cmd+B (right), Cmd+J (bottom) and the View menu show and hide them
+  (Ctrl for Cmd on Windows and Linux); Shift+Cmd+F shows the scene alone
+  and again brings the docks back. A hidden side dock leaves a thin rail
+  of its tabs' icons, the hidden bottom dock a strip of its tabs' names: a
+  click shows the dock on that tab. The scene view takes the rest, and
+  the bottom dock sits under it instead of over it, so the zoom control
+  stays in sight. In a small window the docks shrink to their minimums
+  before the scene view does, and nothing overlaps. Sizes, docks shown
+  and each dock's tab are saved for you in the editor's `settings.json`
+  (never in a game); View > Reset Layout puts them back. Run > Output,
+  Shell, Console and Profiler and their keys still open each tab.
+- **A quieter Play** (v0.4 D7.3). Errors no longer open the Output panel:
+  they are counted on its tab until you look. The Output panel also
+  lists, dim and stamped with the time, what the editor did: Play, Stop,
+  a node picked in the game, a save.
+- **The bottom dock's new look** (v0.4 D7.3). Tab chips on a header
+  strip, Clear and close as icon buttons at the right of each tab, a long
+  header cut with "…" instead of running into its buttons (Pause's hint
+  is now its tooltip), the Profiler's frame bars stacked by part in the
+  theme's colours with a labelled 16.7 ms line, and the zoom control's
+  steps as icons.
 - **A new look** (v0.4 D7). Neutral dark greys with one ember orange
   accent for selection, focus and the main action (it was blue), rounded
   corners (6 px on fields and buttons, 7 on dock tabs, 8 on tooltips, 10
@@ -369,6 +395,15 @@ the design notes' v0.4 decisions page; each entry names its own.
 - **`RenderingServer::pixel_density`**: screen pixels per window unit (2
   on a high-DPI window, else 1), for art drawn finer than the window's
   units.
+- **Splitters, drags, double clicks and the mouse pointer in the UI**
+  (v0.4 D7.3): `ember_ui::Splitter` (a 1 px line with a 6 px grab area and
+  a grip, min and max, double click for its default size, `SplitterMoved`);
+  `Control::on_mouse_drag`, `on_double_click` and `cursor`; and
+  `RenderingServer::set_cursor(CursorShape)`, which `UiRoot` calls only
+  when the shape changes, so a UI with no splitter never touches the
+  pointer. `Label::with_ellipsis` cuts long text with "…"; a button's
+  `hint_badge` draws its hint as a count pill. `Key::LeftAlt` and
+  `RightAlt` are read.
 - **Rounded and soft rects** (v0.4 D7): `RenderingServer::draw_rect_rounded`,
   `draw_rect_rounded_outline` and `draw_rect_soft` (a rounded rect whose
   edge fades out: a shadow in one draw, no blur). A radius of 0 is the
@@ -448,6 +483,10 @@ the design notes' v0.4 decisions page; each entry names its own.
 
 ### Fixed
 
+- **A dropdown no longer shows for a frame at the window's top-left**
+  before it moves under its title (v0.4 D7.3). The UI lays out again, in
+  the same frame, a control shown or moved after its layout, so every
+  popup benefits.
 - **`ember-editor check` reads a game's own scene folder.** A folder of the
   game with its own `uid_registry.ron` is one the game's editor opened as
   its scene folder (ADR-060), and the scenes in it name their instances,

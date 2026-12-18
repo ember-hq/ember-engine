@@ -16,10 +16,13 @@
 use std::sync::Mutex;
 
 use super::atlas::editor_control;
+use super::docks::{BottomTab, DockPlace};
 use super::style::{self, ROW_H};
 use super::{
-    CommandRequested, EditorCommand, EditorLayout, add, is_shown, pin_panel, set_label, set_visible,
+    CommandRequested, EditorCommand, EditorLayout, TAB_H, add, is_shown, node_mut, pin_panel,
+    set_label, set_visible,
 };
+use crate::icons::{Icon, IconSheet};
 use crate::shell::{Screen, Size, default_rgb};
 use ember_core::Color;
 use ember_core::math::Rect;
@@ -29,18 +32,14 @@ use ember_servers::FontId;
 use ember_ui::prelude::*;
 use glam::Vec2;
 
-/// The strip's height (taller than Output's: a shell wants rows).
-pub const SHELL_H: f32 = 300.0;
 /// The terminal's text size.
 pub const SHELL_FONT_SIZE: f32 = 13.0;
 /// Space around the grid.
 const PAD: f32 = 6.0;
 
-/// The strip's area, over the bottom of the preview.
+/// The panel's area: the bottom dock.
 pub fn shell_rect(layout: &EditorLayout) -> Rect {
-    let preview = layout.preview();
-    let h = SHELL_H.min(preview.h * 0.7);
-    Rect::new(preview.x, preview.y + preview.h - h, preview.w, h)
+    bottom_rect(layout)
 }
 
 /// The tab row: each shell's title, and which one is shown.
@@ -55,16 +54,15 @@ pub struct ShellTabs {
 pub struct ShellPanel {
     pub name: String,
     pub panel: NodeId,
-    pub to_output: NodeId,
-    pub to_console: NodeId,
-    pub to_profiler: NodeId,
+    /// The dock's chips.
+    pub tabs: StripTabs,
     pub tab_row: NodeId,
     pub add_tab: NodeId,
     pub note: NodeId,
     pub hide: NodeId,
     pub view: NodeId,
-    /// Each tab's button and its ×.
-    pub tabs: Vec<(NodeId, NodeId)>,
+    /// Each shell's button and its ×.
+    pub shell_tabs: Vec<(NodeId, NodeId)>,
     entries: Vec<NodeId>,
     shown: ShellTabs,
 }
@@ -72,67 +70,43 @@ pub struct ShellPanel {
 impl ShellPanel {
     pub fn build(tree: &mut NodeTree, ui_root: NodeId, layout: &EditorLayout) -> Self {
         let theme = style::theme();
-        let panel = add(
-            tree,
-            ui_root,
-            Panel::new()
-                .with_background(style::palette().chrome)
-                .with_border(1.0, Some(style::palette().line))
-                .with_padding(Margins::new(6.0, 4.0, 6.0, 6.0)),
-        );
-        let column = add(
-            tree,
-            panel,
-            VBox::new()
-                .with_spacing(2.0)
-                .with_anchors(Anchors::FULL_RECT),
-        );
-        let head = add(tree, column, HBox::new().with_spacing(4.0));
-        let tabs = bottom_tabs(tree, head, StripTab::Shell);
+        let frame = dock_frame(tree, ui_root, BottomTab::Shell);
+        let head = frame.head;
         style::separator(tree, head, true);
         let tab_row = add(tree, head, HBox::new().with_spacing(2.0));
-        let add_tab = add(
-            tree,
-            head,
-            Button::new("+")
-                .flat()
-                .with_min_size(Vec2::new(24.0, ROW_H)),
-        );
+        let add_tab = head_button(tree, head, "+", "Start another shell");
         let note = add(
             tree,
             head,
             Label::new("")
                 .with_size(theme.font_size_small + 1.0)
                 .with_color(theme.text_dim)
+                .with_ellipsis()
                 .with_min_size(Vec2::new(0.0, ROW_H))
                 .expanding(),
         );
-        let hide = add(
-            tree,
-            head,
-            Button::new("×")
-                .flat()
-                .with_min_size(Vec2::new(24.0, ROW_H)),
-        );
-        let view = add(tree, column, TerminalView::new().expanding());
-        set_visible(tree, panel, false);
+        let hide = head_button(tree, head, "×", "Hide the bottom dock (Cmd+J)");
+        let view = add(tree, frame.column, TerminalView::new().expanding());
         let out = Self {
             name: "Shell".into(),
-            panel,
-            to_output: tabs.output,
-            to_console: tabs.console,
-            to_profiler: tabs.profiler,
+            panel: frame.panel,
+            tabs: frame.tabs,
             tab_row,
             add_tab,
             note,
             hide,
             view,
-            tabs: Vec::new(),
+            shell_tabs: Vec::new(),
             entries: Vec::new(),
             shown: ShellTabs::default(),
         };
         out.place(tree, layout);
         out
+    }
+
+    /// The head buttons' icons.
+    pub fn set_icons(&self, tree: &mut NodeTree, sheet: IconSheet) {
+        head_icons(tree, sheet, &[(self.hide, Icon::Close)]);
     }
 
     pub fn place(&self, tree: &mut NodeTree, layout: &EditorLayout) {
@@ -167,7 +141,7 @@ impl ShellPanel {
             ctx.despawn(e);
         }
         self.entries.clear();
-        self.tabs.clear();
+        self.shell_tabs.clear();
         for (i, title) in tabs.titles.iter().enumerate() {
             let entry = ctx.spawn_child(self.tab_row, HBox::new());
             let tab = ctx.spawn_child(
@@ -184,7 +158,7 @@ impl ShellPanel {
                     .with_min_size(Vec2::new(20.0, ROW_H)),
             );
             self.entries.push(entry);
-            self.tabs.push((tab, close));
+            self.shell_tabs.push((tab, close));
         }
         self.shown = tabs.clone();
     }
@@ -192,18 +166,18 @@ impl ShellPanel {
     /// The command a click on `button` asks for, if it is ours.
     pub fn on_click(&self, button: NodeId) -> Option<EditorCommand> {
         use EditorCommand as C;
-        if let Some(i) = self.tabs.iter().position(|(t, _)| *t == button) {
+        if let Some(i) = self.shell_tabs.iter().position(|(t, _)| *t == button) {
             return Some(C::ShellTab(i));
         }
-        if let Some(i) = self.tabs.iter().position(|(_, c)| *c == button) {
+        if let Some(i) = self.shell_tabs.iter().position(|(_, c)| *c == button) {
             return Some(C::CloseShell(i));
         }
+        if let Some(c) = self.tabs.command(button) {
+            return Some(c);
+        }
         [
-            (self.to_output, C::ShowOutput),
-            (self.to_console, C::ToggleConsole),
-            (self.to_profiler, C::ToggleProfiler),
             (self.add_tab, C::NewShell),
-            (self.hide, C::ToggleShell),
+            (self.hide, C::ToggleDock(super::DockSide::Bottom)),
         ]
         .into_iter()
         .find(|(b, _)| *b == button)
@@ -211,38 +185,161 @@ impl ShellPanel {
     }
 }
 
-/// A tab of the bottom strip.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StripTab {
-    Output,
-    Shell,
-    Console,
-    Profiler,
-}
-
-/// The strip's tab buttons.
+/// The bottom dock's tab chips, at the head of each of its panels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StripTabs {
     pub output: NodeId,
-    pub shell: NodeId,
     pub console: NodeId,
+    pub shell: NodeId,
     pub profiler: NodeId,
 }
 
-/// The strip's tabs, Output, Shell, Console (D2) and Profiler (D3), at the head of
-/// each of its panels, `shown` selected.
-pub fn bottom_tabs(tree: &mut NodeTree, head: NodeId, shown: StripTab) -> StripTabs {
-    let tab = |text: &str, selected: bool| {
-        Button::new(text)
+impl StripTabs {
+    /// A click on a chip: show the dock on that tab.
+    pub fn command(&self, button: NodeId) -> Option<EditorCommand> {
+        [
+            (self.output, BottomTab::Output),
+            (self.console, BottomTab::Console),
+            (self.shell, BottomTab::Shell),
+            (self.profiler, BottomTab::Profiler),
+        ]
+        .into_iter()
+        .find(|(b, _)| *b == button)
+        .map(|(_, t)| EditorCommand::OpenDock(DockPlace::Bottom(t)))
+    }
+}
+
+/// One panel of the bottom dock: the dock's surface, a chrome strip
+/// [`TAB_H`] high with the tab chips (`head`), and the panel's column
+/// under it.
+pub struct DockFrame {
+    pub panel: NodeId,
+    pub head: NodeId,
+    pub column: NodeId,
+    pub tabs: StripTabs,
+}
+
+/// The frame of a bottom dock panel under `ui_root`, `shown` the chip
+/// lit; hidden until synced.
+pub fn dock_frame(tree: &mut NodeTree, ui_root: NodeId, shown: BottomTab) -> DockFrame {
+    let p = style::palette();
+    let panel = add(
+        tree,
+        ui_root,
+        Panel::new()
+            .with_background(p.dock)
+            .with_border(1.0, Some(p.line)),
+    );
+    let strip = add(
+        tree,
+        panel,
+        Panel::new()
+            .with_background(p.chrome)
+            .with_border(0.0, None)
+            .with_anchors(Anchors::TOP_WIDE)
+            .with_min_size(Vec2::new(0.0, TAB_H)),
+    );
+    let head = add(
+        tree,
+        strip,
+        HBox::new()
+            .with_spacing(4.0)
+            .with_padding(Margins::new(4.0, 0.0, 6.0, 0.0))
+            .with_anchors(Anchors::FULL_RECT),
+    );
+    let tabs = bottom_tabs(tree, head, shown);
+    let body = add(
+        tree,
+        panel,
+        Panel::transparent()
+            .with_padding(Margins::new(8.0, TAB_H + 4.0, 8.0, 6.0))
+            .with_anchors(Anchors::FULL_RECT),
+    );
+    let column = add(
+        tree,
+        body,
+        VBox::new()
+            .with_spacing(2.0)
+            .with_anchors(Anchors::FULL_RECT),
+    );
+    set_visible(tree, panel, false);
+    DockFrame {
+        panel,
+        head,
+        column,
+        tabs,
+    }
+}
+
+/// The dock's chips, Output, Console, Shell, Profiler, `shown` lit.
+pub fn bottom_tabs(tree: &mut NodeTree, head: NodeId, shown: BottomTab) -> StripTabs {
+    let tab = |t: BottomTab| {
+        Button::new(t.title())
             .with_style(ButtonStyle::Tab)
-            .with_selected(selected)
-            .with_min_size(Vec2::new(0.0, ROW_H))
+            .with_selected(t == shown)
+            .with_min_size(Vec2::new(72.0, 0.0))
     };
     StripTabs {
-        output: add(tree, head, tab("Output", shown == StripTab::Output)),
-        shell: add(tree, head, tab("Shell", shown == StripTab::Shell)),
-        console: add(tree, head, tab("Console", shown == StripTab::Console)),
-        profiler: add(tree, head, tab("Profiler", shown == StripTab::Profiler)),
+        output: add(tree, head, tab(BottomTab::Output)),
+        console: add(tree, head, tab(BottomTab::Console)),
+        shell: add(tree, head, tab(BottomTab::Shell)),
+        profiler: add(tree, head, tab(BottomTab::Profiler)),
+    }
+}
+
+/// A small icon button at the right of a dock head: its words are its
+/// name until the icon sheet comes ([`head_icons`]); `tip` is its
+/// tooltip.
+pub fn head_button(tree: &mut NodeTree, head: NodeId, text: &str, tip: &str) -> NodeId {
+    add(
+        tree,
+        head,
+        Button::new(text)
+            .flat()
+            .with_align(Alignment::Center)
+            .with_padding(Vec2::new(4.0, 2.0))
+            .with_min_size(Vec2::new(24.0, ROW_H - 4.0))
+            .with_tooltip(tip),
+    )
+}
+
+/// Give the head buttons their icons from `sheet`.
+pub fn head_icons(tree: &mut NodeTree, sheet: IconSheet, buttons: &[(NodeId, Icon)]) {
+    for &(id, icon) in buttons {
+        if let Some(b) = node_mut::<Button>(tree, id) {
+            b.set_icon(Some(ButtonIcon {
+                size: 16.0,
+                only: true,
+                ..ButtonIcon::new(sheet.image(icon))
+            }));
+        }
+    }
+}
+
+/// The bottom dock's area: each of its panels fills it.
+pub fn bottom_rect(layout: &EditorLayout) -> Rect {
+    layout.bottom_dock()
+}
+
+/// Put the unseen errors' count on the Output chip of the bottom dock
+/// panel `id` (any of the four).
+pub fn badge_output_tab(tree: &mut NodeTree, id: NodeId, errors: usize) {
+    let chip = tree.get(id).and_then(|n| {
+        let any = n.as_any();
+        any.downcast_ref::<super::OutputPanel>()
+            .map(|p| p.tabs.output)
+            .or_else(|| any.downcast_ref::<ShellPanel>().map(|p| p.tabs.output))
+            .or_else(|| {
+                any.downcast_ref::<super::ConsolePanel>()
+                    .map(|p| p.tabs.output)
+            })
+            .or_else(|| {
+                any.downcast_ref::<super::ProfilerPanel>()
+                    .map(|p| p.tabs.output)
+            })
+    });
+    if let Some(b) = chip.and_then(|c| node_mut::<Button>(tree, c)) {
+        super::docks::set_badge(b, errors);
     }
 }
 
@@ -520,11 +617,7 @@ const WHEEL_LINES: f32 = 3.0;
 impl super::EditorApp {
     /// The shell strip is on screen.
     pub fn shell_shown(&self) -> bool {
-        self.show_shell
-            && !self.show_output
-            && !self.show_console
-            && !self.show_profiler
-            && !self.shells.is_empty()
+        self.layout.docks.bottom_on(super::BottomTab::Shell) && !self.shells.is_empty()
     }
 
     /// The folder a new shell opens in: the game's.
@@ -538,7 +631,7 @@ impl super::EditorApp {
     }
 
     /// Starts a shell in a new tab, in front.
-    fn open_shell(&mut self) {
+    pub(super) fn open_shell(&mut self) {
         let dir = self.shell_folder();
         match crate::shell::Shell::spawn(&dir, Size { cols: 80, rows: 16 }) {
             Ok(shell) => {
@@ -561,21 +654,16 @@ impl super::EditorApp {
     pub(super) fn shell_command(&mut self, command: EditorCommand, ctx: &mut NodeContext) {
         use EditorCommand as C;
         match command {
-            C::ToggleShell if self.shell_shown() => {
-                self.show_shell = false;
+            C::ToggleShell if self.layout.docks.bottom_on(super::BottomTab::Shell) => {
+                self.layout.docks.set_shown(super::DockSide::Bottom, false);
                 return;
             }
             C::ToggleShell => {
-                self.show_shell = true;
-                self.show_output = false;
-                self.show_console = false;
-                self.show_profiler = false;
-                if self.shells.is_empty() {
-                    self.open_shell();
-                }
+                self.open_dock(super::DockPlace::Bottom(super::BottomTab::Shell), ctx);
+                return;
             }
             C::ShowOutput => {
-                self.show_output = true;
+                self.open_dock(super::DockPlace::Bottom(super::BottomTab::Output), ctx);
                 return;
             }
             C::NewShell => self.open_shell(),
@@ -592,7 +680,7 @@ impl super::EditorApp {
     }
 
     /// Typing goes to the shell shown.
-    fn focus_shell(&self, ctx: &mut NodeContext) {
+    pub(super) fn focus_shell(&self, ctx: &mut NodeContext) {
         let Some(panels) = self.panels else { return };
         let tree = ctx.tree();
         let view = super::node_mut::<ShellPanel>(tree, panels.shell).map(|p| p.view);
@@ -628,7 +716,9 @@ impl super::EditorApp {
         if self.shells.len() != before {
             self.shell_current = self.shell_current.min(self.shells.len().saturating_sub(1));
             if self.shells.is_empty() {
-                self.show_shell = false;
+                if self.layout.docks.bottom_on(super::BottomTab::Shell) {
+                    self.layout.docks.set_shown(super::DockSide::Bottom, false);
+                }
                 self.status = "The shell ended".into();
             }
         }

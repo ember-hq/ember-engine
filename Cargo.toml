@@ -60,6 +60,9 @@ vorbis_rs = "0.5"
 # token from the system's randomness. Both were already in the tree.
 serde_json = "1"
 getrandom  = "0.4"
+# The Output panel's local clock (D7.3): already in the tree
+# (alacritty_terminal, miniquad).
+libc = "0.2"
 
 macroquad = { version = "0.4", features = ["audio"] }
 dotenvy   = "0.15"

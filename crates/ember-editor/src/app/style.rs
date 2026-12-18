@@ -207,6 +207,25 @@ pub struct EditorTheme {
     #[serde(with = "hex")]
     pub axis_y: Color,
 
+    // --- The bottom dock (D7.3) ---
+    /// The Profiler's series: scripts, physics, process, UI, drawing,
+    /// and the rest of a frame.
+    #[serde(with = "hex")]
+    pub profile_scripts: Color,
+    #[serde(with = "hex")]
+    pub profile_physics: Color,
+    #[serde(with = "hex")]
+    pub profile_process: Color,
+    #[serde(with = "hex")]
+    pub profile_ui: Color,
+    #[serde(with = "hex")]
+    pub profile_draw: Color,
+    #[serde(with = "hex")]
+    pub profile_other: Color,
+    /// A value the console printed back.
+    #[serde(with = "hex")]
+    pub console_value: Color,
+
     // --- Corners ---
     /// Corners of fields and buttons, in pixels.
     pub radius_field: f32,
@@ -278,6 +297,15 @@ impl EditorTheme {
             axis_x: rgb(0xF0, 0x5A, 0x4E),
             axis_y: rgb(0x5B, 0xC0, 0x7A),
 
+            // The bottom dock
+            profile_scripts: rgb(0xF2, 0x8C, 0x38),
+            profile_physics: rgb(0x6C, 0xC4, 0xA8),
+            profile_process: rgb(0x7D, 0xA9, 0xE8),
+            profile_ui: rgb(0xE8, 0xC2, 0x5A),
+            profile_draw: rgb(0xB9, 0xA3, 0xE8),
+            profile_other: rgba(0x8C, 0x91, 0x9A, 0xB3),
+            console_value: rgb(0x9E, 0xD1, 0xFA),
+
             // Corners
             radius_field: 6.0,
             radius_tab: 7.0,
@@ -334,6 +362,13 @@ impl EditorTheme {
         "kind_base",
         "axis_x",
         "axis_y",
+        "profile_scripts",
+        "profile_physics",
+        "profile_process",
+        "profile_ui",
+        "profile_draw",
+        "profile_other",
+        "console_value",
         "radius_field",
         "radius_tab",
         "radius_tooltip",
@@ -563,6 +598,16 @@ pub fn shift_command_key(key: &str) -> String {
         format!("⇧⌘{key}")
     } else {
         format!("Ctrl+Shift+{key}")
+    }
+}
+
+/// [`command_key`] with Option (Alt off macOS). The editor's font has
+/// no ⌥, so Option is written out.
+pub fn alt_command_key(key: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!("Opt+⌘{key}")
+    } else {
+        format!("Ctrl+Alt+{key}")
     }
 }
 
