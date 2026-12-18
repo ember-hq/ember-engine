@@ -2,7 +2,8 @@
 //!
 //! ```text
 //! ember-editor run <project> <script.luau>   edit scenes with a Luau script
-//! ember-editor classes [--json]              every node class: properties, signals, methods
+//! ember-editor classes [--json]              every node class: properties, signals, methods;
+//!                                             the built-in shaders and their parameters
 //! ember-editor check [<project>]             find what is wrong in a project's files
 //! ember-editor render <project> [<scene>]     a picture of a scene (D5, ADR-100)
 //! ember-editor play <project> [<scene>]       play frames, with pictures and logs
@@ -300,7 +301,64 @@ pub fn classes_text(classes: &ClassDB) -> String {
             }
         }
     }
+    for shader in shaders() {
+        let _ = writeln!(out, "shader {}: {}", shader.name, shader.about);
+        for p in shader.params {
+            let _ = writeln!(out, "  {}: {} = {}", p.name, p.kind, p.default);
+            let _ = writeln!(out, "      {}", p.tooltip);
+        }
+    }
     out
+}
+
+/// A built-in shader as `classes` lists it (v0.4 L2).
+struct ShaderInfo {
+    name: &'static str,
+    /// Its opening comment.
+    about: String,
+    params: Vec<ParamInfo>,
+}
+
+struct ParamInfo {
+    name: String,
+    /// The GLSL type: `float`, `vec4`…
+    kind: &'static str,
+    /// As Luau writes it.
+    default: String,
+    description: String,
+    range: Option<[f32; 2]>,
+    /// The description, range and default, as the inspector shows them.
+    tooltip: String,
+}
+
+fn shaders() -> Vec<ShaderInfo> {
+    use ember_servers::shader::Builtin;
+    Builtin::ALL
+        .iter()
+        .map(|b| ShaderInfo {
+            name: b.name(),
+            about: b
+                .source()
+                .lines()
+                .map_while(|l| l.strip_prefix("//"))
+                .map(str::trim)
+                .collect::<Vec<_>>()
+                .join(" "),
+            params: b
+                .code()
+                .params
+                .iter()
+                .map(|p| ParamInfo {
+                    name: p.name.clone(),
+                    kind: p.kind.glsl(),
+                    default: reference::literal(&p.default),
+                    description: p.doc.clone(),
+                    range: p.range,
+                    tooltip: p.tooltip(),
+                })
+                .collect(),
+        })
+        .collect()
 }
 
 /// `ember-editor classes --json`.
@@ -357,6 +415,32 @@ pub fn classes_json(classes: &ClassDB) -> String {
             .collect();
         out += &methods.join(", ");
         out += "]\n    }";
+    }
+    out += "\n  ],\n  \"shaders\": [";
+    for (i, shader) in shaders().into_iter().enumerate() {
+        out += if i == 0 { "\n" } else { ",\n" };
+        let _ = write!(
+            out,
+            "    {{\n      \"name\": {},\n      \"about\": {},\n      \"params\": [",
+            json(shader.name),
+            json(&shader.about)
+        );
+        for (j, p) in shader.params.iter().enumerate() {
+            out += if j == 0 { "\n" } else { ",\n" };
+            let _ = write!(
+                out,
+                "        {{ \"name\": {}, \"kind\": {}, \"default\": {}, \"description\": {}",
+                json(&p.name),
+                json(p.kind),
+                json(&p.default),
+                json(&p.description)
+            );
+            if let Some([lo, hi]) = p.range {
+                let _ = write!(out, ", \"range\": [{lo}, {hi}]");
+            }
+            out += " }";
+        }
+        out += "\n      ]\n    }";
     }
     out += "\n  ]\n}\n";
     out
