@@ -997,3 +997,28 @@ fn picking_another_file_keeps_the_card_in_place_while_its_details_load() {
         assert!(!label(&e, tab(&e).card.meta).is_empty(), "{rel}");
     }
 }
+
+#[test]
+fn a_dialog_keeps_the_pointer_from_the_file_list_under_it() {
+    let (mut e, _game, _trash) = editor();
+    show_project(&mut e);
+    let rel = rels(&e).last().cloned().expect("a file to point at");
+    let pos = centre(&e, row(&e, &rel));
+    press(&mut e, &[Key::LeftSuper, Key::Comma]);
+    assert!(app(&e).prefs.open, "Cmd+, opens Editor Settings");
+    for _ in 0..3 {
+        step(&mut e, mouse(pos, false, false, false));
+    }
+    assert_eq!(
+        tab(&e).hovered,
+        None,
+        "a file under the dialog does not light"
+    );
+    step(&mut e, mouse(pos, true, true, false));
+    step(&mut e, mouse(pos, false, false, true));
+    assert_ne!(
+        tab(&e).selected.as_deref(),
+        Some(rel.as_str()),
+        "nor take the click"
+    );
+}

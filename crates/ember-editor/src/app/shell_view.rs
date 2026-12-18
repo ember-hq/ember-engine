@@ -1246,6 +1246,7 @@ impl super::EditorApp {
             self.shell_font = crate::font::create_mono_font(ctx.render());
         }
         let view = super::node_mut::<ShellPanel>(ctx.tree(), panels.shell).map(|p| p.view);
+        let reaches = view.is_none_or(|v| super::prop_row::reaches(ctx.tree(), v, input.mouse_pos));
         let Some((metrics, rect)) = view
             .and_then(|v| ctx.tree().get_as::<TerminalView>(v))
             .map(|v| (v.metrics(), v.rect()))
@@ -1259,7 +1260,8 @@ impl super::EditorApp {
         if let Some(size) = metrics.grid() {
             shell.resize(size);
         }
-        let over = rect.contains(input.mouse_pos);
+        // `reaches`: no dialog or popup over the shell takes the pointer.
+        let over = reaches && rect.contains(input.mouse_pos);
         if over && input.mouse_wheel.y != 0.0 {
             let notches = input.wheel_points().y / ember_input::NOTCH_POINTS;
             self.shell_wheel += notches * WHEEL_LINES;

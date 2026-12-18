@@ -871,7 +871,11 @@ impl Outline {
     /// The shown row under `pos` (its background's rect).
     fn row_at(&self, tree: &NodeTree, pos: Vec2) -> Option<TreeRow> {
         let view = tree.get_as::<ScrollContainer>(self.scroll)?.rect();
-        if !view.contains(pos) || !tree.get(self.scene_page).is_some_and(|n| n.visible()) {
+        // A dialog or popup over the list keeps the pointer from it.
+        if !view.contains(pos)
+            || !super::prop_row::reaches(tree, self.scroll, pos)
+            || !tree.get(self.scene_page).is_some_and(|n| n.visible())
+        {
             return None;
         }
         self.tree_rows

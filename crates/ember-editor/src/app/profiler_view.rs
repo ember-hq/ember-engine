@@ -746,9 +746,11 @@ impl ProfilerPanel {
             return;
         }
         let input = ctx.input().clone();
+        let reaches = super::prop_row::reaches(ctx.tree(), self.graph, input.mouse_pos);
         let bar = ctx
             .tree()
             .get_as::<FrameGraph>(self.graph)
+            .filter(|_| reaches)
             .and_then(|g| g.bar_at(input.mouse_pos));
         self.hovered = bar.and_then(|i| history.get(i)).map(|f| f.frame);
         if input.mouse_left_pressed && self.hovered.is_some() {

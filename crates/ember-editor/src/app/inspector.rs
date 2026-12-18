@@ -1866,7 +1866,12 @@ impl Inspector {
         if self.node.is_none() || self.page != Page::Properties {
             return;
         }
-        let area = prop_row::rect_of(ctx.tree(), self.scroll).unwrap_or_default();
+        // No area while a dialog or popup over the dock takes the pointer:
+        // no row lights, no label starts a scrub.
+        let pos = ctx.input().mouse_pos;
+        let area = prop_row::rect_of(ctx.tree(), self.scroll)
+            .filter(|_| prop_row::reaches(ctx.tree(), self.scroll, pos))
+            .unwrap_or_default();
         let rows: Vec<PropRow> = self.all_rows().into_iter().cloned().collect();
         let refs: Vec<&PropRow> = rows.iter().collect();
         let mut ui = self.ui.clone();

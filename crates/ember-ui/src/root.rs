@@ -164,6 +164,43 @@ impl UiRoot {
         &mut self.registry
     }
 
+    /// The pointer at `pos` reaches `target`, a control under this root
+    /// (`me`): no control drawn after it that blocks the pointer (a
+    /// dialog's scrim, a menu, a popup list) covers `pos`. Worked out
+    /// now, not at the last routing, so a press on the first frame the
+    /// pointer is there is judged right too. For code that reads the
+    /// raw mouse instead of hover (a list's rows, a drag area).
+    pub fn reaches(
+        &self,
+        tree: &ember_scene::NodeTree,
+        me: NodeId,
+        target: NodeId,
+        pos: glam::Vec2,
+    ) -> bool {
+        let visible = crate::route::collect_controls(tree, &self.registry, me);
+        let Some(at) = visible.iter().position(|&(id, _)| id == target) else {
+            return true;
+        };
+        let inside = |mut id: NodeId| loop {
+            match tree.parent(id) {
+                Some(p) if p == target => return true,
+                Some(p) => id = p,
+                None => return false,
+            }
+        };
+        !visible[at + 1..].iter().any(|&(id, clip)| {
+            !inside(id)
+                && tree
+                    .get(id)
+                    .and_then(|n| self.registry.cast(n))
+                    .is_some_and(|c| {
+                        c.base().blocks_pointer
+                            && c.hit_test(pos)
+                            && clip.is_none_or(|r| r.contains(pos))
+                    })
+        })
+    }
+
     pub fn theme(&self) -> &Theme {
         &self.theme
     }

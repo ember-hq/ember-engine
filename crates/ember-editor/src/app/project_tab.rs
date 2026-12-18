@@ -1913,10 +1913,12 @@ impl ProjectTab {
             .position(|r| rect_of(tree, r.panel).is_some_and(|rect| rect.contains(pos)))
     }
 
-    /// `pos` is on the list, and the tab shows.
+    /// `pos` is on the list, the tab shows, and no dialog or popup over
+    /// the list takes the pointer first.
     fn list_area(&self, tree: &NodeTree, pos: Vec2) -> bool {
         tree.get(self.page).is_some_and(|n| n.visible())
             && rect_of(tree, self.scroll).is_some_and(|r| r.contains(pos))
+            && super::prop_row::reaches(tree, self.scroll, pos)
     }
 
     /// The droppable row (a scene, an image or a sound) under `pos`, if
@@ -2105,7 +2107,8 @@ impl ProjectTab {
             (v / VOLUME_STEP).round() * VOLUME_STEP
         };
         let grab = Rect::new(bar.x - KNOB / 2.0, bar.y - 8.0, bar.w + KNOB, bar.h + 16.0);
-        if input.mouse_left_pressed && grab.contains(input.mouse_pos) {
+        let reaches = super::prop_row::reaches(ctx.tree(), self.card.volume_row, input.mouse_pos);
+        if input.mouse_left_pressed && reaches && grab.contains(input.mouse_pos) {
             self.volume_drag = Some(at(input.mouse_pos.x));
         }
         let Some(_) = self.volume_drag else {

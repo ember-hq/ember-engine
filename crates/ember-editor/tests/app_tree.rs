@@ -820,3 +820,39 @@ fn the_process_mode_reset_button_puts_back_as_its_parent() {
     click_at(&mut e, at);
     assert_eq!(app(&e).doc.tree().process_mode(clock), ProcessMode::Inherit);
 }
+
+/// Open Editor Settings with Cmd+, (a dialog that needs no project).
+fn open_editor_settings(e: &mut Editor) {
+    key(e, &[Key::LeftSuper], Key::Comma);
+    assert!(app(e).prefs.open, "Cmd+, opens Editor Settings");
+}
+
+#[test]
+fn a_dialog_keeps_the_pointer_from_the_scene_tree_under_it() {
+    let (mut e, _dir) = editor();
+    let coin = id(&e, "Coin");
+    let r = row(&e, "Coin");
+    let at = rect(&e, r.panel);
+    let pos = Vec2::new(at.x + 20.0, at.y + at.h / 2.0);
+    open_editor_settings(&mut e);
+    for _ in 0..3 {
+        step(&mut e, mouse(pos, false, false, false));
+    }
+    assert_eq!(
+        outline(&e).hovered,
+        None,
+        "a row under the dialog does not light"
+    );
+    click_at(&mut e, pos);
+    assert_ne!(
+        app(&e).selected,
+        Some(coin),
+        "a click on the dialog does not pick the row under it"
+    );
+    // With the dialog closed the row takes the pointer again.
+    key(&mut e, &[], Key::Escape);
+    for _ in 0..3 {
+        step(&mut e, mouse(pos, false, false, false));
+    }
+    assert_eq!(outline(&e).hovered, Some(coin));
+}

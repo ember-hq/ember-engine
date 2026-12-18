@@ -821,6 +821,21 @@ pub fn rect_of(tree: &NodeTree, id: NodeId) -> Option<Rect> {
         .or_else(|| node.downcast_ref::<VBox>().map(|p| p.rect()))
 }
 
+/// The pointer at `pos` reaches control `id`: no dialog, menu or popup
+/// drawn over it takes the pointer first ([`UiRoot::reaches`], found by
+/// walking up to the `UiRoot` above `id`). For panels that read the raw
+/// mouse (a tree's rows, the shell, a graph).
+pub fn reaches(tree: &NodeTree, id: NodeId, pos: Vec2) -> bool {
+    let mut at = id;
+    while let Some(p) = tree.parent(at) {
+        if let Some(root) = tree.get_as::<UiRoot>(p) {
+            return root.reaches(tree, p, id, pos);
+        }
+        at = p;
+    }
+    true
+}
+
 /// The control is hovered.
 pub fn hovered(tree: &NodeTree, id: NodeId) -> bool {
     let Some(node) = tree.get(id) else {
