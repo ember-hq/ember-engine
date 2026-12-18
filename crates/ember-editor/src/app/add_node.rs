@@ -700,7 +700,9 @@ impl Control for ClassList {
                             .draw(ui, Vec2::new(r.x + 20.0, mid), 20.0, tint);
                     }
                     let x = r.x + 40.0;
-                    let name_color = if on { p.selection_text } else { p.text_strong };
+                    // The name stays strong on the lit row, so the
+                    // matched letters show in the accent there too.
+                    let name_color = p.text_strong;
                     let m = ui.render().measure_line(None, class, size::ROW);
                     let base = (mid - m.height / 2.0 + m.offset_y).round();
                     let w = draw_lit(
