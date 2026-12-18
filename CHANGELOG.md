@@ -135,6 +135,16 @@ has changed. The decisions are ADR-088 to ADR-103.
   (`console:1: …`). While the line has the keys, the game gets none;
   Escape gives them back. The same lines work in `ember-editor run`
   scripts.
+- **Tab and several lines in the console** (ADR-106). Tab completes the
+  word before the caret: globals, the helpers, `editor` and its functions
+  while editing, the variables lines kept, and the fields of a table or a
+  node after `.` or `:` (`root.ju` → `root.jumps`). When several names
+  fit, it puts in the part they share and lists them; nothing runs to find
+  them, so `f().x` completes nothing. A line that leaves a chunk open (an
+  open `function`, `do`, `if`, bracket or long string) waits for the next
+  one under a `…` prompt, and the chunk runs as one; Shift+Enter always
+  adds a line, Escape drops the waiting lines. A chunk shows its last
+  line's value and is one entry of the history.
 - **A dev console in the player** (ADR-098). In `ember-player <folder>`,
   the key under Escape (`` ` ``, `²` on a French keyboard) or F1 opens a
   console over the game. Exported and web games have none unless
@@ -244,6 +254,10 @@ has changed. The decisions are ADR-088 to ADR-103.
   `ember_editor::live`: the live inspector as data (ADR-102).
 - `EditorApp::pick_live_at`, `set_picking` and `preview::pick_live`,
   `live_box`: pick and outline a running node (ADR-106).
+- **`ScriptHost::console_complete`**, `NodeTree::complete_console`,
+  `ember_scene::Completion`, `EditorApp::complete_console` and
+  `ember_script::console::needs_more`: the console's Tab and its open
+  chunks (ADR-106).
 - **`ember_core::perf`**: a clock that works on the web too (`Instant`
   natively, the page's clock on the web).
 - **`ember_core::log`**: the lines a game prints, warns about or fails

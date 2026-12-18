@@ -48,10 +48,11 @@ pub const HELPERS: &[(&str, &str, &str)] = &[
 ];
 
 /// What the API reference says about the console.
-pub const ABOUT: &str = "Run > Console in the editor (the bottom strip's Console tab), or the dev console of `ember-player` (the key left of 1, under Escape, or F1). **While playing**, a line runs in the game: its globals (`tree`, `input`, `perf`…), its nodes, and `root`, the scene's root node. **While editing**, it runs on the open scene with the `editor` table, each call one undo step (Cmd+Z undoes it). A line that is an expression shows its value (`tree.find(\"Player\").position` → `vec2(40, 200)`); variables set by one line are kept for the next. Up and Down go through the lines typed before. Same sandbox as a game's scripts: no `os`, `io` or files. These helpers are in the console only, never in a game's scripts:";
+pub const ABOUT: &str = "Run > Console in the editor (the bottom strip's Console tab), or the dev console of `ember-player` (the key left of 1, under Escape, or F1). **While playing**, a line runs in the game: its globals (`tree`, `input`, `perf`…), its nodes, and `root`, the scene's root node. **While editing**, it runs on the open scene with the `editor` table, each call one undo step (Cmd+Z undoes it). A line that is an expression shows its value (`tree.find(\"Player\").position` → `vec2(40, 200)`); variables set by one line are kept for the next. Up and Down go through the lines typed before. In the editor, Tab completes a name (globals, helpers, kept variables, a table's or a node's fields), and a line that leaves a chunk open (`function`, `do`, a bracket) waits for the next one; Shift+Enter adds a line and Escape drops them. Same sandbox as a game's scripts: no `os`, `io` or files. These helpers are in the console only, never in a game's scripts:";
 
 /// Compile `source` in `env`: as an expression (`return <source>`) if it
-/// is one, else as a statement. The error is the statement's.
+/// is one, else, for several lines, with the last line's value returned,
+/// else as a statement. The error is the statement's.
 pub(crate) fn compile(lua: &Lua, source: &str, env: &Table) -> mlua::Result<Function> {
     let expression = lua
         .load(format!("return {source}"))
@@ -61,10 +62,71 @@ pub(crate) fn compile(lua: &Lua, source: &str, env: &Table) -> mlua::Result<Func
     if let Ok(f) = expression {
         return Ok(f);
     }
+    // Several lines (ADR-106): the last one's value, the rest run first.
+    if let Some((head, last)) = source.rsplit_once('\n')
+        && let Ok(f) = lua
+            .load(format!("{head}\nreturn {last}"))
+            .set_name("@console")
+            .set_environment(env.clone())
+            .into_function()
+    {
+        return Ok(f);
+    }
     lua.load(source)
         .set_name("@console")
         .set_environment(env.clone())
         .into_function()
+}
+
+/// `source` is a chunk Luau could still end (ADR-106): an open
+/// `function`, `do` or `if`, an unclosed bracket or long string. The
+/// console then waits for the next line instead of running it. Only
+/// compiled, never run.
+pub fn needs_more(source: &str) -> bool {
+    let compiler = mlua::chunk::Compiler::new();
+    let open = |r: &mlua::Result<Vec<u8>>| {
+        matches!(
+            r,
+            Err(mlua::Error::SyntaxError {
+                incomplete_input: true,
+                ..
+            })
+        )
+    };
+    let expression = compiler.compile(format!("return {source}"));
+    if expression.is_ok() {
+        return false;
+    }
+    let statement = compiler.compile(source);
+    let long = matches!(
+        &statement,
+        Err(mlua::Error::SyntaxError { message, .. })
+            if (message.contains("Malformed string") || message.contains("unfinished comment"))
+                && open_long_bracket(source)
+    );
+    !statement.is_ok() && (open(&statement) || open(&expression) || long)
+}
+
+/// `source` opens a long string or comment (`[[`, `[==[`) it does not
+/// close.
+fn open_long_bracket(source: &str) -> bool {
+    let bytes = source.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'[' {
+            let level = bytes[i + 1..].iter().take_while(|&&b| b == b'=').count();
+            if bytes.get(i + 1 + level) == Some(&b'[') {
+                let close = format!("]{}]", "=".repeat(level));
+                match source[i + 2 + level..].find(&close) {
+                    Some(at) => i += 2 + level + at + close.len(),
+                    None => return true,
+                }
+                continue;
+            }
+        }
+        i += 1;
+    }
+    false
 }
 
 /// A new environment for console lines: reads the VM's globals, keeps
@@ -386,4 +448,47 @@ pub(crate) fn describe_node(shared: &Rc<Shared>, ud: &AnyUserData) -> Option<Str
         format!("<{} {path}>", class.unwrap_or("Node"))
     });
     text.ok()
+}
+
+/// What the game's console reaches of a node for Tab (ADR-106): its
+/// properties, the node methods and its script's fields; a field's value
+/// is read as `h.key` would, but never through a script's function.
+pub(crate) struct GameReach<'a> {
+    pub shared: &'a Rc<Shared>,
+}
+
+impl crate::complete::Reach for GameReach<'_> {
+    fn names(&self, ud: &AnyUserData, method: bool) -> Option<Vec<String>> {
+        let h = ud.borrow::<NodeHandle>().ok()?;
+        let mut out = std::collections::BTreeSet::new();
+        if let Some(m) = self.shared.methods.borrow().as_ref() {
+            crate::complete::table_names(m, true, &mut out);
+        }
+        if let Some(late) = self.shared.late.borrow().as_ref() {
+            let mut names = std::collections::BTreeSet::new();
+            crate::complete::table_names(late, true, &mut names);
+            for name in names {
+                if h.with_node(|n| crate::late::has(n, &name)).unwrap_or(false) {
+                    out.insert(name);
+                }
+            }
+        }
+        if let Ok(Some(own)) = h.script() {
+            crate::complete::table_names(&own.fields, method, &mut out);
+        }
+        if !method && let Ok(props) = h.with_node(|n| n.property_list().to_vec()) {
+            out.extend(props.into_iter().map(str::to_string));
+        }
+        Some(out.into_iter().collect())
+    }
+
+    fn field(&self, ud: &AnyUserData, name: &str) -> Option<Value> {
+        let h = ud.borrow::<NodeHandle>().ok()?;
+        if let Ok(Some(v)) = h.with_node(|n| n.get_property(name)) {
+            return crate::bridge::to_lua(&self.shared.lua, &v).ok();
+        }
+        let own = h.script().ok()??;
+        let v: Value = own.fields.raw_get(name).ok()?;
+        (!v.is_nil()).then_some(v)
+    }
 }

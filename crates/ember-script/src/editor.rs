@@ -550,6 +550,21 @@ impl EditorConsole {
     }
 }
 
+impl EditorConsole {
+    /// What Tab completes for `before`, the line up to the cursor
+    /// (ADR-106): the helpers, `editor` and its functions, the kept
+    /// variables and the globals. Nothing runs.
+    pub fn complete(&self, before: &str) -> ember_scene::Completion {
+        let mut top: Vec<&str> = crate::console::HELPERS.iter().map(|h| h.0).collect();
+        top.push("editor");
+        let fixed = |path: &[String]| {
+            (path.len() == 1 && path[0] == "editor")
+                .then(|| ENTRIES.iter().map(|e| e.0.to_string()).collect())
+        };
+        crate::complete::complete(&self.env, before, &top, &fixed, &crate::complete::NoReach)
+    }
+}
+
 /// Compile an editor script without running it (`ember-editor check`):
 /// its syntax errors, as `path:line: message`.
 pub fn compile(path: &str, source: &str) -> crate::Result<()> {

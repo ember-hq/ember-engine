@@ -15,6 +15,13 @@
 //! with the `editor` table. Up and Down go through the lines typed
 //! before ([`ConsoleInput`]), Enter runs one, Escape gives the keys
 //! back (to the game while playing).
+//!
+//! Tab completes the word before the caret (ADR-106): the common part of
+//! the names that fit, and the names listed in the transcript when there
+//! are several. A line that leaves a chunk open (`function`, `do`, `if`,
+//! a bracket or a long string) waits for the next one, shown above the
+//! line with a `…` prompt; Shift+Enter always adds a line; Escape drops
+//! the waiting lines. The history keeps such a chunk as one entry.
 
 use super::atlas::editor_control;
 use super::style::{self, BRAND, CHROME_BG, ROW_H, SEPARATOR};
@@ -112,6 +119,12 @@ pub struct ConsolePanel {
     pub hide: NodeId,
     pub scroll: NodeId,
     pub list: NodeId,
+    /// The lines of an unfinished chunk, above the line (ADR-106).
+    pub pending_list: NodeId,
+    pub pending_labels: Vec<NodeId>,
+    pub shown_pending: Vec<String>,
+    /// `›`, or `…` while lines wait.
+    pub prompt: NodeId,
     pub input: NodeId,
     pub labels: Vec<NodeId>,
     pub shown: Vec<ConsoleLine>,
@@ -166,8 +179,9 @@ impl ConsolePanel {
                 .expanding(),
         );
         let list = add(tree, scroll, VBox::new().with_spacing(0.0));
+        let pending_list = add(tree, column, VBox::new().with_spacing(0.0));
         let row = add(tree, column, HBox::new().with_spacing(4.0));
-        add(
+        let prompt = add(
             tree,
             row,
             Label::new("›")
@@ -195,6 +209,10 @@ impl ConsolePanel {
             hide,
             scroll,
             list,
+            pending_list,
+            pending_labels: Vec::new(),
+            shown_pending: Vec::new(),
+            prompt,
             input,
             labels: Vec::new(),
             shown: Vec::new(),
@@ -229,12 +247,15 @@ impl ConsolePanel {
             "Scene: Luau on the open scene (editor.*), each call one undo step"
         };
         set_label(ctx.tree(), self.mode, mode);
-        if let Some(i) = ctx.tree().get_as_mut::<ConsoleInput>(self.input)
-            && i.history.len() != history.len()
-        {
-            i.history = history.to_vec();
-            i.browsing = None;
+        let mut pending = Vec::new();
+        if let Some(i) = ctx.tree().get_as_mut::<ConsoleInput>(self.input) {
+            if i.history.len() != history.len() || i.history.last() != history.last() {
+                i.history = history.to_vec();
+                i.browsing = None;
+            }
+            pending.clone_from(&i.pending);
         }
+        self.show_pending(ctx, &pending);
         if self.follow > 0 {
             self.follow -= 1;
             if let Some(s) = ctx.tree().get_as_mut::<ScrollContainer>(self.scroll) {
@@ -260,15 +281,27 @@ impl ConsolePanel {
         let theme = style::theme();
         for line in &lines[self.shown.len()..] {
             let (text, color) = match line {
+                // Each line of a chunk on a row: `›` first, `…` after.
                 ConsoleLine::Input { text, playing } => (
-                    format!("{} {text}", if *playing { "▶ ›" } else { "›" }),
+                    text.split('\n')
+                        .enumerate()
+                        .map(|(i, l)| match (i, *playing) {
+                            (0, true) => format!("▶ › {l}"),
+                            (0, false) => format!("› {l}"),
+                            (_, true) => format!("  … {l}"),
+                            (_, false) => format!("… {l}"),
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n"),
                     theme.text,
                 ),
                 ConsoleLine::Print(t) => (format!("  {t}"), theme.text_dim),
                 ConsoleLine::Value(t) => (format!("  {t}"), VALUE),
                 ConsoleLine::Error(t) => (format!("  × {t}"), style::ERROR),
+                ConsoleLine::Choices(t) => (format!("  {t}"), theme.text_dim),
             };
-            for row in wrap(&text, cols) {
+            let rows: Vec<String> = text.split('\n').flat_map(|l| wrap(l, cols)).collect();
+            for row in rows {
                 let l = ctx.spawn_child(
                     self.list,
                     Label::new(row)
@@ -280,6 +313,33 @@ impl ConsolePanel {
             }
         }
         self.shown = lines.to_vec();
+    }
+
+    /// Show the lines of an unfinished chunk above the line, and the
+    /// prompt that says more is expected.
+    fn show_pending(&mut self, ctx: &mut NodeContext, pending: &[String]) {
+        if pending == self.shown_pending.as_slice() {
+            return;
+        }
+        for &l in &self.pending_labels {
+            ctx.despawn(l);
+        }
+        self.pending_labels.clear();
+        let theme = style::theme();
+        for (i, line) in pending.iter().enumerate() {
+            let mark = if i == 0 { "›" } else { "…" };
+            let l = ctx.spawn_child(
+                self.pending_list,
+                Label::new(format!("{mark} {line}"))
+                    .with_size(theme.font_size_small + 1.0)
+                    .with_color(theme.text)
+                    .with_min_size(Vec2::new(0.0, ROW_H - 6.0)),
+            );
+            self.pending_labels.push(l);
+        }
+        let prompt = if pending.is_empty() { "›" } else { "…" };
+        set_label(ctx.tree(), self.prompt, prompt);
+        self.shown_pending = pending.to_vec();
     }
 
     pub fn on_click(&self, button: NodeId) -> Option<EditorCommand> {
@@ -330,16 +390,26 @@ impl ember_scene::Node for ConsolePanel {
 }
 
 /// The console's line: a text field (as `TextInput`) that keeps Up and
-/// Down for the history and Enter to run, so focus stays in it. Emits
-/// [`TextSubmitted`] and clears itself on Enter.
+/// Down for the history, Enter to run and Tab to complete, so focus
+/// stays in it. Emits [`TextSubmitted`] with the whole chunk and clears
+/// itself when Enter ends one (ADR-106).
 pub struct ConsoleInput {
     name: String,
     field: TextInput,
-    /// The lines typed before, oldest first (the editor's copy).
+    /// The lines typed before, oldest first (the editor's copy). An
+    /// entry of several lines is one chunk.
     pub history: Vec<String>,
-    /// The history line shown, counted from the newest; and the text
-    /// being typed before Up was pressed.
-    pub browsing: Option<(usize, String)>,
+    /// The history entry shown, counted from the newest; and what was
+    /// being typed before Up was pressed (the waiting lines, the line).
+    pub browsing: Option<(usize, Vec<String>, String)>,
+    /// The lines of a chunk not finished yet, oldest first.
+    pub pending: Vec<String>,
+    /// Shift is held, so Enter adds a line (the editor sets it each
+    /// frame: a control hears presses only).
+    pub shift: bool,
+    /// Tab asked to complete the text up to the caret; the editor
+    /// answers with [`complete`](Self::complete).
+    pub asked: Option<String>,
 }
 
 impl ConsoleInput {
@@ -349,6 +419,9 @@ impl ConsoleInput {
             field: TextInput::new(),
             history: Vec::new(),
             browsing: None,
+            pending: Vec::new(),
+            shift: false,
+            asked: None,
         }
     }
 
@@ -370,7 +443,73 @@ impl ConsoleInput {
         self.field.set_text(text);
     }
 
-    /// Up (`older`) or Down through the history.
+    /// The text up to the caret: what Tab completes.
+    pub fn before_caret(&self) -> &str {
+        let text = self.field.text();
+        let at = text
+            .char_indices()
+            .nth(self.field.caret())
+            .map_or(text.len(), |(i, _)| i);
+        &text[..at]
+    }
+
+    /// Put in what Tab found for `before` (the text up to the caret when
+    /// it was asked): the part every match shares, the caret after it.
+    /// Nothing when the line changed since, or nothing is shared.
+    pub fn complete(&mut self, before: &str, found: &ember_scene::Completion) {
+        if self.before_caret() != before || found.start > before.len() {
+            return;
+        }
+        let word = &before[found.start..];
+        let common = found.common();
+        if common.len() <= word.len() || !common.starts_with(word) {
+            return;
+        }
+        let text = self.field.text().to_string();
+        let after = &text[before.len()..];
+        let back = after.chars().count();
+        self.field
+            .set_text(format!("{}{common}{after}", &before[..found.start]));
+        for _ in 0..back {
+            self.field.on_key_press(Key::Left);
+        }
+    }
+
+    /// Drop the waiting lines of an unfinished chunk, and the line;
+    /// `false` when none waited.
+    pub fn drop_pending(&mut self) -> bool {
+        if self.pending.is_empty() {
+            return false;
+        }
+        self.pending.clear();
+        self.field.set_text("");
+        self.browsing = None;
+        true
+    }
+
+    /// Enter: the line ends the chunk and it is sent, or it waits for
+    /// more (Luau says the chunk is open, or Shift is held).
+    fn enter(&mut self) {
+        let line = self.field.text().to_string();
+        self.field.set_text("");
+        self.browsing = None;
+        self.pending.push(line);
+        if self.shift {
+            return;
+        }
+        let chunk = self.pending.join("\n");
+        let blank = self.pending.len() == 1 && chunk.trim().is_empty();
+        if !blank && ember_script::console::needs_more(&chunk) {
+            return;
+        }
+        self.pending.clear();
+        self.field
+            .base_mut()
+            .emit(move |input| TextSubmitted { input, text: chunk });
+    }
+
+    /// Up (`older`) or Down through the history. An entry of several
+    /// lines comes back as waiting lines and the last one.
     fn browse(&mut self, older: bool) {
         let n = self.history.len();
         if n == 0 {
@@ -379,21 +518,35 @@ impl ConsoleInput {
         let at = match (&self.browsing, older) {
             (None, true) => Some(0),
             (None, false) => return,
-            (Some((i, _)), true) => Some((*i + 1).min(n - 1)),
-            (Some((0, _)), false) => None,
-            (Some((i, _)), false) => Some(i - 1),
+            (Some((i, ..)), true) => Some((*i + 1).min(n - 1)),
+            (Some((0, ..)), false) => None,
+            (Some((i, ..)), false) => Some(i - 1),
         };
         match at {
             Some(i) => {
-                let typed = match self.browsing.take() {
-                    Some((_, typed)) => typed,
-                    None => self.field.text().to_string(),
+                let (pending, typed) = match self.browsing.take() {
+                    Some((_, pending, typed)) => (pending, typed),
+                    None => (
+                        std::mem::take(&mut self.pending),
+                        self.field.text().to_string(),
+                    ),
                 };
-                self.field.set_text(self.history[n - 1 - i].clone());
-                self.browsing = Some((i, typed));
+                let mut lines: Vec<String> = self.history[n - 1 - i]
+                    .split('\n')
+                    .map(str::to_string)
+                    .collect();
+                let last = lines.pop().unwrap_or_default();
+                self.pending = lines;
+                self.field.set_text(last);
+                self.browsing = Some((i, pending, typed));
             }
             None => {
-                let typed = self.browsing.take().map(|(_, t)| t).unwrap_or_default();
+                let (pending, typed) = self
+                    .browsing
+                    .take()
+                    .map(|(_, p, t)| (p, t))
+                    .unwrap_or_default();
+                self.pending = pending;
                 self.field.set_text(typed);
             }
         }
@@ -438,13 +591,16 @@ impl Control for ConsoleInput {
         match key {
             Key::Up => self.browse(true),
             Key::Down => self.browse(false),
-            Key::Enter => {
-                let text = self.field.text().to_string();
-                self.field.set_text("");
-                self.browsing = None;
-                self.field
-                    .base_mut()
-                    .emit(move |input| TextSubmitted { input, text });
+            Key::Enter => self.enter(),
+            Key::Tab => {
+                let before = self.before_caret().to_string();
+                if before.is_empty() || before.ends_with(char::is_whitespace) {
+                    // Nothing to complete: indent.
+                    self.field.on_text_input(' ');
+                    self.field.on_text_input(' ');
+                } else {
+                    self.asked = Some(before);
+                }
             }
             other => self.field.on_key_press(other),
         }
@@ -491,6 +647,64 @@ impl super::EditorApp {
             }
             root.request_focus(if on { input } else { None });
         }
+    }
+
+    /// What Tab completes in the console for `before`, the line up to
+    /// the cursor (ADR-106): in the running game's VM while playing, else
+    /// in the editing console's. Nothing runs. What a tool driving the
+    /// editor calls too (D6).
+    pub fn complete_console(
+        &mut self,
+        before: &str,
+        rendering: &mut dyn ember_servers::RenderingServer,
+    ) -> ember_scene::Completion {
+        match self.play.as_mut() {
+            Some(play) => play.complete_console(before, rendering),
+            None => crate::console::complete_on_scene(before),
+        }
+    }
+
+    /// Each frame, before the panels hear the keys: tell the console's
+    /// line whether Shift is held, and answer a Tab it asked about.
+    pub(super) fn console_frame(&mut self, ctx: &mut NodeContext, input: &ember_input::Input) {
+        let Some(panels) = self.panels else { return };
+        let shift = input.is_key_down(Key::LeftShift) || input.is_key_down(Key::RightShift);
+        let Some(id) = super::node_mut::<ConsolePanel>(ctx.tree(), panels.console).map(|p| p.input)
+        else {
+            return;
+        };
+        let asked = ctx.tree().get_as_mut::<ConsoleInput>(id).and_then(|i| {
+            i.shift = shift;
+            i.asked.take()
+        });
+        let Some(before) = asked else { return };
+        let canvas = super::game_canvas(self.viewport, &self.layout);
+        let mut rendering = ember_servers::Canvas::new(ctx.render(), canvas);
+        let found = self.complete_console(&before, &mut rendering);
+        if let Some(i) = ctx.tree().get_as_mut::<ConsoleInput>(id) {
+            i.complete(&before, &found);
+        }
+        match found.matches.len() {
+            0 => self.status = "Tab: nothing to complete there".into(),
+            1 => {}
+            _ => self.console.choices(&found.matches),
+        }
+    }
+
+    /// Escape in the console with lines waiting: drop them, keep the
+    /// keys. `false` when none waited.
+    pub(super) fn drop_console_lines(&mut self, tree: &mut NodeTree) -> bool {
+        let Some(panels) = self.panels else {
+            return false;
+        };
+        let input = super::node_mut::<ConsolePanel>(tree, panels.console).map(|p| p.input);
+        let dropped = input
+            .and_then(|id| tree.get_as_mut::<ConsoleInput>(id))
+            .is_some_and(ConsoleInput::drop_pending);
+        if dropped {
+            self.status = "Dropped the unfinished lines".into();
+        }
+        dropped
     }
 
     /// Escape in the console: the keys go back to the editor, or the game.

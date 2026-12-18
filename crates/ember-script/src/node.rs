@@ -77,7 +77,7 @@ impl NodeHandle {
     }
 
     /// The node's script state, if it is scripted and running.
-    fn script(&self) -> mlua::Result<Option<Own>> {
+    pub(crate) fn script(&self) -> mlua::Result<Option<Own>> {
         if let Some(own) = &self.own {
             return Ok(Some(own.clone()));
         }

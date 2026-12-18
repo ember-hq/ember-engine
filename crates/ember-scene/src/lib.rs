@@ -68,8 +68,8 @@ pub use scene::{NodeRecord, SceneWriter};
 pub use scene_change::{SceneBuilder, SceneChange, SceneLibrary};
 pub use scene_loop::{SceneLoop, VirtualResolution};
 pub use script::{
-    Callback, ConsoleReply, ScriptArg, ScriptHost, ScriptRef, ScriptReload, ScriptSignal,
-    connect_script, engine_signals, register_signal,
+    Callback, Completion, ConsoleReply, ScriptArg, ScriptHost, ScriptRef, ScriptReload,
+    ScriptSignal, connect_script, engine_signals, register_signal,
 };
 pub use signal::{Handler, ScopedConnection, Signal, SignalTable};
 pub use sprites::{AnimatedSprite, AnimationFinished, SpriteClip, SpriteFrames};
