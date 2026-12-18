@@ -292,6 +292,13 @@ has changed. The decisions are ADR-088 to ADR-103.
   well. It is now reported in its own scene only. When the game folder is
   a Rust crate, one note after the problems names those classes and says
   how to check with the game's own editor, which knows them.
+- **A game's edit example runs the editor's commands.** `cargo run -p
+  <game> --example <game>-edit -- check <game folder>` opened a scene named
+  `check` when the example built its settings with `EditorConfig::parse`.
+  `ember_editor::run` now runs a command it is given (`check`, `run`,
+  `classes`, `render`, `play`) with the game's classes first, as
+  `EditorConfig::from_args_or` already did, so a game whose nodes are made
+  in Rust can be checked without changing its example.
 - **Commands that only read a game write nothing.** Opening a scene with
   `--print`, `ember-editor check` and the `render` and `play` pictures
   wrote a new uid into the game's `uid_registry.ron` for each file seen

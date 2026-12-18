@@ -155,7 +155,15 @@ impl EditorConfig {
 
 /// Opens `config.scene` in the editor window (or prints it with
 /// `print`). Exits the process if the scene cannot be opened.
-pub fn run(config: EditorConfig) {
+///
+/// When the program's arguments start with a command (`check`, `run`,
+/// `classes`, `render`, `play`, ADR-091), it runs with the config's
+/// classes and the process exits with its code: an edit example that
+/// builds its config with [`EditorConfig::parse`] checks its game with
+/// the game's own classes too.
+pub fn run(mut config: EditorConfig) {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    config.classes = run_command(&args, std::mem::take(&mut config.classes));
     let path = config.scene.display().to_string();
     let root = config.scene_root();
     let opened = if config.print {
