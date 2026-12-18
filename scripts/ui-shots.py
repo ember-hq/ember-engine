@@ -75,6 +75,11 @@ START_STATES = [
 ]
 
 
+# The folders of the made-up home the pictures show.
+SAMPLE_HOME = ["Desktop", "Documents", "Downloads", "Games/Coin Run", "Games/Night Garden",
+               "Music", "Pictures"]
+
+
 def editor_binary():
     exe = ROOT / "target" / "debug" / ("ember-editor.exe" if os.name == "nt" else "ember-editor")
     if not exe.is_file():
@@ -87,11 +92,19 @@ def shoot(exe, cwd, argv, env_extra, theme, out_png, parts_json, frame):
     home = Path(tempfile.mkdtemp(prefix="ui-shots-home-"))
     try:
         (home / "settings.json").write_text(json.dumps({"appearance": {"theme": theme}}))
+        # A made-up home folder: the Open Game browser starts there, so
+        # the pictures never show the real one's folders.
+        user = home / "home"
+        for folder in SAMPLE_HOME:
+            (user / folder).mkdir(parents=True, exist_ok=True)
+        (user / "Games" / "Coin Run" / "game.eproject").write_text("")
+        (user / "Games" / "Night Garden" / "game.eproject").write_text("")
         env = dict(os.environ)
         for k in [k for k in env if k.startswith("EMBER_EDITOR_")]:
             del env[k]
         env.update(env_extra)
         env["EMBER_EDITOR_HOME"] = str(home)
+        env["HOME"] = str(user)
         env["EMBER_SCREENSHOT"] = str(out_png)
         env["EMBER_SCREENSHOT_FRAME"] = str(frame)
         if parts_json:
@@ -124,34 +137,86 @@ def cut(png, parts_json, wanted, out_dir, stem):
     return saved
 
 
-def page(sections, out_dir):
-    """index.html: each state, dark and light side by side."""
-    rows = []
-    for name, title, shots in sections:
-        cells = []
-        for part in dict.fromkeys(p for t in THEMES for p, _ in shots.get(t, [])):
-            figs = "".join(
-                f'<figure><img src="{html.escape(f)}" loading="lazy" alt="{html.escape(title)}, '
-                f'{html.escape(part)}, {t}"><figcaption>{t}</figcaption></figure>'
-                for t in THEMES for p, f in shots.get(t, []) if p == part)
-            cells.append(f'<div class="part"><h3>{html.escape(part)}</h3><div class="pair">{figs}</div></div>')
-        rows.append(f'<section id="{name}"><h2>{html.escape(title)}</h2>{"".join(cells)}</section>')
+def page(sections, out_dir, label):
+    """index.html: each state, its parts, dark and light side by side."""
     nav = "".join(f'<a href="#{n}">{html.escape(t)}</a>' for n, t, _ in sections)
+    body = []
+    for name, title, shots in sections:
+        parts = list(dict.fromkeys(p for t in THEMES for p, _ in shots.get(t, [])))
+        cells = []
+        for part in parts:
+            figs = "".join(
+                f'<figure data-theme-shot="{t}"><button type="button" class="zoom" '
+                f'aria-label="Enlarge {html.escape(title)}, {html.escape(part)}, {t}">'
+                f'<img src="{html.escape(f)}" loading="lazy" alt="{html.escape(title)}, '
+                f'{html.escape(part)}, {t} theme"></button><figcaption>{t}</figcaption></figure>'
+                for t in THEMES for p, f in shots.get(t, []) if p == part)
+            heading = "" if part == "window" else f"<h3>{html.escape(part.replace('-', ' '))}</h3>"
+            cells.append(f'<div class="part">{heading}<div class="pair">{figs}</div></div>')
+        body.append(f'<section id="{name}"><h2>{html.escape(title)}</h2>{"".join(cells)}</section>')
+    count = sum(len(v) for _, _, s in sections for v in s.values())
     (out_dir / "index.html").write_text(f"""<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>Ember editor UI</title>
+<html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ember editor UI</title>
+<meta name="claude:search" content="Screenshots of every piece of the Ember game editor's interface, in its dark and light themes side by side: the top bar, docks, scene view, floating bars, each dialog, the bottom dock's tabs, the Project tab, Play and the start screen. Filter to one theme and click a picture to see it full size. A UI gallery or screenshot review sheet.">
 <style>
-body{{font:15px/1.5 system-ui,sans-serif;margin:0;background:#16181d;color:#e7e9ee}}
-header{{padding:24px 32px 8px}} h1{{margin:0;font-size:22px}}
-nav{{display:flex;flex-wrap:wrap;gap:6px 14px;padding:8px 32px 16px;font-size:13px}}
-nav a{{color:#f39a4a;text-decoration:none}}
-section{{padding:16px 32px;border-top:1px solid #2a2e36}} h2{{font-size:17px;margin:4px 0 12px}}
-h3{{font-size:12px;font-weight:600;color:#9aa1ad;margin:12px 0 6px;text-transform:uppercase;letter-spacing:.05em}}
-.pair{{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px}}
-figure{{margin:0}} img{{max-width:100%;border:1px solid #2a2e36;border-radius:6px;display:block}}
-figcaption{{font-size:12px;color:#9aa1ad;margin-top:4px}}
-</style></head><body><header><h1>Ember editor UI</h1></header><nav>{nav}</nav>{"".join(rows)}</body></html>
+:root{{color-scheme:light dark;--bg:light-dark(#f4f2ee,#14161b);--panel:light-dark(#fff,#1c1f26);--ink:light-dark(#1d2027,#e8eaef);--dim:light-dark(#646b77,#99a0ac);--line:light-dark(#dedad3,#2b2f38);--accent:#f0892c}}
+:root[data-theme=light]{{color-scheme:light}}:root[data-theme=dark]{{color-scheme:dark}}
+*{{box-sizing:border-box;min-width:0}}
+body{{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Inter",system-ui,sans-serif;overflow-x:clip}}
+header{{background:#14161b;color:#e8eaef;padding:28px max(16px,calc((100% - 1240px)/2)) 20px}}
+h1{{margin:0;font-size:clamp(28px,5vw,44px);line-height:1.05;font-weight:700}}
+h1 span{{color:var(--accent)}}
+header p{{margin:8px 0 0;color:#99a0ac;font-size:15px}}
+.bar{{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line);padding:10px max(16px,calc((100% - 1240px)/2));display:flex;gap:12px;align-items:center;flex-wrap:wrap}}
+.bar nav{{display:flex;gap:4px 14px;overflow-x:auto;flex:1 1 400px;font-size:14px;white-space:nowrap;padding-bottom:2px}}
+.bar a{{color:var(--ink);text-decoration:none}} .bar a:hover{{color:var(--accent)}}
+.seg{{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}}
+.seg button{{font:inherit;font-size:14px;border:0;background:var(--panel);color:var(--ink);padding:0 14px;min-height:44px;cursor:pointer}}
+.seg button[aria-pressed=true]{{background:var(--accent);color:#1a1205}}
+main{{padding:8px max(16px,calc((100% - 1240px)/2)) 48px}}
+section{{padding:20px 0;border-bottom:1px solid var(--line)}}
+h2{{font-size:20px;margin:0 0 10px}}
+h3{{font-size:14px;font-weight:600;color:var(--dim);margin:14px 0 6px}}
+h3::first-letter{{text-transform:uppercase}}
+.pair{{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:14px;align-items:start}}
+figure{{margin:0}}
+.zoom{{display:block;width:100%;padding:0;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--panel);cursor:zoom-in}}
+.zoom:focus-visible{{outline:2px solid var(--accent);outline-offset:2px}}
+img{{display:block;width:100%;height:auto}}
+figcaption{{font-size:13px;color:var(--dim);margin-top:4px}}
+body.only-dark [data-theme-shot=light],body.only-light [data-theme-shot=dark]{{display:none}}
+dialog{{border:0;padding:0;background:transparent;max-width:96vw;max-height:94vh}}
+dialog::backdrop{{background:rgb(8 9 12/.85)}}
+dialog img{{max-width:96vw;max-height:94vh;width:auto;cursor:zoom-out}}
+</style></head><body>
+<header><h1>Ember editor <span>UI</span></h1><p>{count} pictures, dark and light, {html.escape(label)}</p></header>
+<div class="bar"><nav aria-label="Sections">{nav}</nav>
+<div class="seg" role="group" aria-label="Themes shown">
+<button type="button" data-show="both" aria-pressed="true">Both</button><button type="button" data-show="dark" aria-pressed="false">Dark</button><button type="button" data-show="light" aria-pressed="false">Light</button></div></div>
+<main>{"".join(body)}</main>
+<dialog id="big"><img alt=""></dialog>
+<script>{{
+const big=document.getElementById('big'),bigImg=big.querySelector('img');
+document.querySelectorAll('.zoom').forEach(b=>b.addEventListener('click',()=>{{const i=b.querySelector('img');bigImg.src=i.src;bigImg.alt=i.alt;big.showModal()}}));
+big.addEventListener('click',()=>big.close());
+const seg=document.querySelectorAll('.seg button');
+seg.forEach(b=>b.addEventListener('click',()=>{{seg.forEach(x=>x.setAttribute('aria-pressed',x===b));document.body.classList.remove('only-dark','only-light');if(b.dataset.show!=='both')document.body.classList.add('only-'+b.dataset.show)}}));
+}}</script>
+</body></html>
 """)
+
+
+def git_label():
+    """Which build the pictures show: the commit and the day."""
+    try:
+        commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT,
+                                capture_output=True, text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        commit = "an unknown build"
+    import datetime
+    return f"from {commit}, {datetime.date.today().isoformat()}"
 
 
 def main():
@@ -203,7 +268,7 @@ def main():
             titles[name] = title
             results.setdefault(name, {})[t] = saved
     order = [n for n, *_ in states(args)] + [n for n, *_ in START_STATES]
-    page([(n, titles[n], results.get(n, {})) for n in order if n in titles], out)
+    page([(n, titles[n], results.get(n, {})) for n in order if n in titles], out, git_label())
     failed = sum(1 for n in results.values() for t in THEMES if not n.get(t))
     print(f"ui-shots: {out / 'index.html'}" + (f" ({failed} failed)" if failed else ""))
     sys.exit(1 if failed else 0)
