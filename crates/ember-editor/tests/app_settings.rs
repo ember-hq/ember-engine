@@ -7,7 +7,9 @@ use ember_assets::AssetServer;
 use ember_core::MainLoop;
 use ember_core::math::Rect;
 use ember_editor::Document;
-use ember_editor::app::{EditorApp, MenuBar, SettingsPage, SettingsPanel, build_app_tree, panel};
+use ember_editor::app::{
+    EditorApp, MenuBar, SettingsPage, SettingsPanel, UnsavedAlert, build_app_tree, panel,
+};
 use ember_input::{ActionMap, GamepadButton, Input, InputSink, Key};
 use ember_scene::{NodeId, SceneLoop};
 use ember_servers::{MockAudio, MockRenderer};
@@ -98,9 +100,20 @@ fn settings(e: &Editor) -> SettingsPanel {
     panel::<SettingsPanel>(&e.tree).unwrap().clone()
 }
 
+/// A button's, a switch's or a keycap's rect.
+fn rect_of(e: &Editor, id: NodeId) -> ember_core::math::Rect {
+    if let Some(b) = e.tree.get_as::<Button>(id) {
+        return b.rect();
+    }
+    if let Some(s) = e.tree.get_as::<Switch>(id) {
+        return s.track_rect();
+    }
+    e.tree.get_as::<Keycap>(id).unwrap().close_rect().unwrap()
+}
+
 #[track_caller]
 fn click(e: &mut Editor, id: NodeId) {
-    let r = e.tree.get_as::<Button>(id).unwrap().rect();
+    let r = rect_of(e, id);
     assert!(r.w > 0.0, "laid out");
     let pos = Vec2::new(r.x + r.w / 2.0, r.y + r.h / 2.0);
     for (pressed, down, released) in [(true, true, false), (false, false, true)] {
@@ -198,11 +211,11 @@ fn the_input_map_binds_by_pressing() {
     assert_eq!(settings(&e).rows.len(), 1);
 
     // "+ Key", then A.
-    let row = settings(&e).rows[0];
+    let row = settings(&e).rows[0].clone();
     click(&mut e, row.key);
     press(&mut e, key(Key::A));
     // "+ Pad", then the D-pad.
-    let row = settings(&e).rows[0];
+    let row = settings(&e).rows[0].clone();
     click(&mut e, row.pad);
     press(
         &mut e,
@@ -251,14 +264,22 @@ fn the_input_map_binds_by_pressing() {
     open_settings(&mut e);
     let tab = settings(&e).input_tab;
     click(&mut e, tab);
-    let row = settings(&e).rows[1];
+    let row = settings(&e).rows[1].clone();
     click(&mut e, row.key);
     press(&mut e, key(Key::Escape));
     assert!(settings(&e).is_open(&e.tree));
     assert!(app(&e).settings.as_ref().unwrap().listening.is_none());
-    let row = settings(&e).rows[1];
+    let row = settings(&e).rows[1].clone();
     click(&mut e, row.remove);
+    // Something changed: Esc asks first; Don't save closes.
     press(&mut e, key(Key::Escape));
+    let alert = panel::<UnsavedAlert>(&e.tree).unwrap().alert.clone();
+    assert!(alert.is_open(&e.tree), "asks before dropping the change");
+    let title = e.tree.get_as::<Label>(alert.title).unwrap().text.clone();
+    assert_eq!(title, "Save the changes to actions.ron?");
+    assert!(settings(&e).is_open(&e.tree));
+    click(&mut e, alert.danger);
+    assert!(!alert.is_open(&e.tree));
     assert!(!settings(&e).is_open(&e.tree));
     assert!(app(&e).settings.is_none());
     assert!(
@@ -267,4 +288,107 @@ fn the_input_map_binds_by_pressing() {
             .contains("jump"),
         "cancelled: nothing written"
     );
+}
+
+#[test]
+fn a_clean_dialog_closes_on_escape_and_the_footer_counts_changes() {
+    let (mut e, _dir) = editor();
+    open_settings(&mut e);
+    let footer = |e: &Editor| {
+        let s = settings(e);
+        e.tree
+            .get_as::<Label>(s.shell.footer_hint)
+            .unwrap()
+            .text
+            .clone()
+    };
+    assert_eq!(footer(&e), "No changes yet");
+    let f = settings(&e).fields;
+    click(&mut e, f.fullscreen);
+    assert!(app(&e).settings.as_ref().unwrap().project.window.fullscreen);
+    set(&mut e, f.name, "Tester II");
+    settle(&mut e);
+    assert_eq!(footer(&e), "2 changes not saved yet");
+    // A window-shape card picks its fit (the body scrolled to it).
+    let scroll = settings(&e).shell.scroll;
+    e.tree
+        .get_as_mut::<ScrollContainer>(scroll)
+        .unwrap()
+        .set_scroll(10_000.0);
+    settle(&mut e);
+    let wider = settings(&e).fields.fits[2];
+    click(&mut e, wider);
+    assert_eq!(
+        app(&e).settings.as_ref().unwrap().project.window.fit,
+        ember_assets::project::CanvasFit::Wider
+    );
+    assert_eq!(footer(&e), "3 changes not saved yet");
+    // Back as read: Escape closes at once.
+    click(&mut e, f.fullscreen);
+    set(&mut e, f.name, "Tester");
+    let bars = settings(&e).fields.fits[0];
+    click(&mut e, bars);
+    assert_eq!(footer(&e), "No changes yet");
+    press(&mut e, key(Key::Escape));
+    assert!(!settings(&e).is_open(&e.tree));
+    let alert = panel::<UnsavedAlert>(&e.tree).unwrap().alert.clone();
+    assert!(!alert.is_open(&e.tree));
+}
+
+#[test]
+fn actions_unbind_by_keycap_and_rename_in_place() {
+    let (mut e, dir) = editor();
+    open_settings(&mut e);
+    let tab = settings(&e).input_tab;
+    click(&mut e, tab);
+    // left: [Left]; its keycap's × unbinds it.
+    let caps = settings(&e).rows[0].caps.clone();
+    assert_eq!(caps.len(), 1);
+    click(&mut e, caps[0]);
+    let left = app(&e).settings.as_ref().unwrap().actions.clone().unwrap();
+    assert!(left.actions[0].keys.is_empty());
+    assert!(settings(&e).rows[0].caps.is_empty());
+    // Rename: the name becomes a field; Return keeps the new one.
+    let row = settings(&e).rows[0].clone();
+    click(&mut e, row.rename);
+    let field = settings(&e).rows[0]
+        .name_field
+        .expect("a field while renamed");
+    set(&mut e, field, "walk_left");
+    press(&mut e, key(Key::Enter));
+    let d = app(&e).settings.clone().unwrap();
+    assert_eq!(d.actions.as_ref().unwrap().actions[0].name, "walk_left");
+    assert!(d.renaming.is_none());
+    // Cmd+S saves.
+    press(
+        &mut e,
+        Input {
+            keys_pressed: vec![Key::S],
+            keys_down: vec![Key::LeftSuper, Key::S],
+            ..Input::default()
+        },
+    );
+    assert!(!settings(&e).is_open(&e.tree));
+    let written = std::fs::read_to_string(dir.join("actions.ron")).unwrap();
+    assert!(written.contains("name: \"walk_left\""), "{written}");
+}
+
+#[test]
+fn the_search_filters_rows_and_moves_to_the_page_that_has_them() {
+    let (mut e, _dir) = editor();
+    open_settings(&mut e);
+    let s = settings(&e);
+    let rows = s.shell.rows.clone();
+    let shown = |e: &Editor, words: &str| {
+        let r = rows.iter().find(|r| r.words.starts_with(words)).unwrap();
+        e.tree.get(r.row).unwrap().visible()
+    };
+    assert!(shown(&e, "name") && shown(&e, "sharp pixels"));
+    set(&mut e, s.shell.search, "pixel");
+    let mut sp = settings(&e);
+    sp.shell.filter(&mut e.tree, "pixel");
+    assert!(shown(&e, "sharp pixels"));
+    assert!(!shown(&e, "name"), "Name has no pixel");
+    sp.shell.filter(&mut e.tree, "");
+    assert!(shown(&e, "name"));
 }

@@ -1,6 +1,6 @@
 //! The window chrome around the docks: the one top bar, the Scene /
-//! Game tabs over the preview, the status bar, and the modal
-//! unsaved-changes dialog.
+//! Game tabs over the preview, and the status bar. (The unsaved-changes
+//! alert is the dialogs' own, D7.7.)
 //!
 //! The top bar (v0.4 D7.6) holds, left to right: the flame and "Ember",
 //! the menus ([`super::menu::MenuBar`] builds its titles into the slot
@@ -24,6 +24,7 @@
 //! and tooltips; without the sheet they show the words.
 
 use super::docks::{DockLayout, DockSide};
+use super::editor_settings::EditorPage;
 use super::flame::{FlameMark, FlameMotion};
 use super::style::{self, ROW_H};
 use super::{
@@ -32,7 +33,7 @@ use super::{
 };
 use crate::Document;
 use crate::icons::{Icon, IconSheet};
-use crate::prefs::PlayPlace;
+use crate::prefs::PlayDefault;
 use ember_core::Color;
 use ember_core::math::Rect;
 use ember_input::Key;
@@ -40,8 +41,6 @@ use ember_macros::Node;
 use ember_scene::{NodeContext, NodeId, NodeTree};
 use ember_ui::prelude::*;
 use glam::Vec2;
-
-const DIALOG_W: f32 = 440.0;
 
 /// The chrome's widget ids, and the signals it sends.
 #[derive(Node, Clone, Debug)]
@@ -100,13 +99,6 @@ pub struct Toolbar {
     pub status_bar: NodeId,
     pub status: NodeId,
     pub summary: NodeId,
-    /// The modal unsaved-changes dialog (a full-window overlay holding
-    /// it) and its buttons.
-    pub dialog: NodeId,
-    pub dialog_text: NodeId,
-    pub save_quit: NodeId,
-    pub discard_quit: NodeId,
-    pub cancel_quit: NodeId,
     /// The toolbar's dock toggles, left, bottom, right (D7.3): lit
     /// while their dock shows.
     pub dock_left: NodeId,
@@ -172,7 +164,7 @@ impl Toolbar {
     /// The top bar, viewport tabs and status bar under `ui_root`. The
     /// menu titles go in [`menus_slot`](Self::menus_slot) after
     /// ([`super::menu::MenuBar::build`]); the dialog and the Play menu
-    /// come later ([`build_dialog`](Self::build_dialog)) so they draw on
+    /// come later ([`build_play_menu`](Self::build_play_menu)) so they draw on
     /// top.
     pub fn build(tree: &mut NodeTree, ui_root: NodeId, prefs: Option<std::path::PathBuf>) -> Self {
         let theme = style::theme();
@@ -470,11 +462,6 @@ impl Toolbar {
             status_bar,
             status,
             summary,
-            dialog: strip,
-            dialog_text: strip,
-            save_quit: strip,
-            discard_quit: strip,
-            cancel_quit: strip,
             dock_left,
             dock_bottom,
             dock_right,
@@ -542,11 +529,9 @@ impl Toolbar {
         }
     }
 
-    /// The unsaved-changes dialog, hidden: a dimming overlay over the
-    /// whole window that takes every click, with the dialog in it. And
-    /// the Play menu, hidden.
-    pub fn build_dialog(&mut self, tree: &mut NodeTree, ui_root: NodeId, layout: &EditorLayout) {
-        let theme = style::theme();
+    /// The Play menu, hidden; built after the panels so it draws over
+    /// them.
+    pub fn build_play_menu(&mut self, tree: &mut NodeTree, ui_root: NodeId) {
         let p = style::palette();
         self.play_menu = add(
             tree,
@@ -567,12 +552,12 @@ impl Toolbar {
             Some((
                 "Play in the editor",
                 "F5".to_string(),
-                EditorCommand::PlayIn(PlayPlace::Editor),
+                EditorCommand::PlayIn(PlayDefault::Editor),
             )),
             Some((
                 "Play in a window",
                 shift_f5.to_string(),
-                EditorCommand::PlayIn(PlayPlace::Window),
+                EditorCommand::PlayIn(PlayDefault::Window),
             )),
             Some((
                 "Play this scene",
@@ -583,7 +568,9 @@ impl Toolbar {
             Some((
                 "Default for the Play button…",
                 style::command_key(","),
-                EditorCommand::OpenEditorSettings,
+                EditorCommand::OpenEditorSettings {
+                    page: EditorPage::General,
+                },
             )),
         ] {
             match entry {
@@ -592,7 +579,7 @@ impl Toolbar {
                         .flat()
                         .with_hint(hint)
                         .with_min_size(Vec2::new(0.0, ROW_H + 2.0));
-                    if command == EditorCommand::OpenEditorSettings {
+                    if matches!(command, EditorCommand::OpenEditorSettings { .. }) {
                         b = b.with_text_color(p.text_secondary);
                     }
                     let b = add(tree, list, b);
@@ -608,66 +595,13 @@ impl Toolbar {
                 }
             }
         }
-        self.dialog = add(
-            tree,
-            ui_root,
-            Panel::new()
-                .with_background(p.overlay)
-                .with_border(0.0, None)
-                .with_anchors(Anchors::FULL_RECT)
-                .blocking()
-                .hidden(),
-        );
-        let card = add(
-            tree,
-            self.dialog,
-            style::popup()
-                .with_padding(Margins::all(18.0))
-                .with_min_size(Vec2::new(DIALOG_W, 0.0)),
-        );
-        let column = add(tree, card, VBox::new().with_spacing(10.0));
-        add(
-            tree,
-            column,
-            Label::new("Unsaved changes")
-                .with_font(FontRole::Strong)
-                .with_size(theme.font_size_large + 2.0),
-        );
-        self.dialog_text = add(
-            tree,
-            column,
-            Label::new("Save your changes before quitting?").with_color(theme.text_dim),
-        );
-        add(
-            tree,
-            column,
-            Panel::transparent().with_min_size(Vec2::new(0.0, 6.0)),
-        );
-        let row = add(tree, column, HBox::new().with_spacing(8.0));
-        self.discard_quit = add(tree, row, Button::new("Don't save"));
-        style::spacer(tree, row);
-        self.cancel_quit = add(tree, row, Button::new("Cancel"));
-        self.save_quit = add(
-            tree,
-            row,
-            Button::new("Save and quit")
-                .with_style(ButtonStyle::Accent)
-                .with_font(FontRole::Strong),
-        );
-        self.place(tree, layout);
     }
 
-    /// Pin the strips to `layout` and centre the dialog.
+    /// Pin the strips to `layout`.
     pub fn place(&self, tree: &mut NodeTree, layout: &EditorLayout) {
         pin_panel(tree, self.strip, layout.top_bar(), layout.window);
         pin_panel(tree, self.tabs, layout.viewport_tabs(), layout.window);
         pin_panel(tree, self.status_bar, layout.status(), layout.window);
-        if self.dialog != self.strip
-            && let Some(card) = tree.children(self.dialog).first().copied()
-        {
-            let at = layout.dialog_at(DIALOG_W);
-            place::<Panel>(tree, card, at, Vec2::new(DIALOG_W, 0.0));
-        }
         // Play's group: each frame, after the bar's layout (`process`).
     }
 
@@ -757,55 +691,10 @@ impl Toolbar {
             (self.dock_left, C::ToggleDock(DockSide::Left)),
             (self.dock_bottom, C::ToggleDock(DockSide::Bottom)),
             (self.dock_right, C::ToggleDock(DockSide::Right)),
-            (self.save_quit, C::SaveAndQuit),
-            (self.discard_quit, C::QuitWithoutSaving),
-            (self.cancel_quit, C::CancelQuit),
         ]
         .into_iter()
         .find(|(b, _)| *b == button)
         .map(|(_, c)| c)
-    }
-
-    /// The dialog is open (it covers everything).
-    pub fn popup_open(&self, tree: &NodeTree) -> bool {
-        is_shown(tree, self.dialog)
-    }
-
-    pub fn show_dialog(&self, tree: &mut NodeTree, open: bool) {
-        set_visible(tree, self.dialog, open);
-    }
-
-    /// Name the scene file in the dialog's question (before quitting).
-    pub fn set_dialog_file(&self, tree: &mut NodeTree, file: &str) {
-        self.set_dialog_question(tree, file, None);
-    }
-
-    /// The dialog's question and its Save button: before quitting, or
-    /// before opening `next` (a dirty scene switch, ADR-060).
-    pub fn set_dialog_question(&self, tree: &mut NodeTree, file: &str, next: Option<&str>) {
-        let (text, save) = match next {
-            None => (
-                format!("Save the changes to {file} before quitting?"),
-                "Save and quit",
-            ),
-            Some(next) => (
-                format!("Save the changes to {file} before opening {next}?"),
-                "Save and open",
-            ),
-        };
-        set_label(tree, self.dialog_text, text);
-        set_button(tree, self.save_quit, save);
-    }
-
-    /// The dialog's question before closing the game (back to the
-    /// start screen, ADR-071).
-    pub fn set_dialog_leave(&self, tree: &mut NodeTree, file: &str) {
-        set_label(
-            tree,
-            self.dialog_text,
-            format!("Save the changes to {file} before closing the game?"),
-        );
-        set_button(tree, self.save_quit, "Save and close");
     }
 
     /// Buttons enabled for the document and play state; Play reads Stop
@@ -1033,7 +922,7 @@ pub struct ChromeText {
     /// The running game is in front (the Game tab), not the scene.
     pub game_front: bool,
     /// Where the Play button plays (`general.play_default`).
-    pub play_default: PlayPlace,
+    pub play_default: PlayDefault,
 }
 
 impl ember_scene::Node for Toolbar {

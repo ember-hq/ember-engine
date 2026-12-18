@@ -108,8 +108,8 @@ pub enum Key {
     /// them (Cmd/Ctrl+= and Cmd/Ctrl+-, v0.4 D7).
     Equal,
     Minus,
-    /// The key right of `M` on a US layout (`,`). The editor opens its
-    /// settings with Cmd/Ctrl+, (v0.4 D7.6).
+    /// The key right of `M` (`,` on a US layout): the editor's settings
+    /// open with Cmd/Ctrl+, (v0.4 D7.7).
     Comma,
 
     // Backend-specific key, for keys this enum does not model.

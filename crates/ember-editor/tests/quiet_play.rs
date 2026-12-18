@@ -11,7 +11,7 @@ use ember_core::{Color, Variant};
 use ember_editor::Document;
 use ember_editor::app::{EditorApp, EditorCommand, RunState, Toolbar, build_app_tree, panel};
 use ember_editor::play::OutputLine;
-use ember_editor::prefs::PlayPlace;
+use ember_editor::prefs::PlayDefault;
 use ember_input::{Input, InputSink, Key};
 use ember_scene::SceneLoop;
 use ember_servers::{MockAudio, MockRenderer};
@@ -364,22 +364,24 @@ fn the_play_menu_checks_the_default_and_its_items_say_where() {
         })
         .collect();
     assert_eq!(checked, [false, true, false, false]);
-    assert_eq!(app(&e).play_default(), PlayPlace::Window);
+    assert_eq!(app(&e).play_default(), PlayDefault::Window);
     // "Play in the editor" ignores the default.
     click(&mut e, t.play_items[0].0);
     assert!(!toolbar(&e).play_menu_open);
     assert!(app(&e).game_front(), "{}", app(&e).status);
     key(&mut e, Key::F5);
     assert!(!app(&e).is_playing());
-    // "Default for…" asks for Editor Settings.
+    // "Default for…" opens Editor Settings on General.
+    assert!(matches!(
+        t.play_items[3].1,
+        EditorCommand::OpenEditorSettings {
+            page: ember_editor::app::editor_settings::EditorPage::General
+        }
+    ));
     click(&mut e, t.play_more);
     click(&mut e, t.play_items[3].0);
     frames(&mut e, 1);
-    assert!(
-        app(&e).status.contains("Editor Settings"),
-        "{}",
-        app(&e).status
-    );
+    assert!(app(&e).prefs.open, "{}", app(&e).status);
 }
 
 #[test]
@@ -507,7 +509,7 @@ fn a_missing_player_is_said_in_output_and_nothing_breaks() {
     );
     assert!(lone.init());
     frames(&mut lone, 2);
-    app_mut(&mut lone).request(EditorCommand::PlayIn(PlayPlace::Window));
+    app_mut(&mut lone).request(EditorCommand::PlayIn(PlayDefault::Window));
     frames(&mut lone, 2);
     assert!(!app(&lone).is_playing());
     assert!(

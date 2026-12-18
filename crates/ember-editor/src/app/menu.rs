@@ -84,6 +84,14 @@ fn menus() -> Vec<(&'static str, Vec<Entry>)> {
                 Separator,
                 Item("Rename…", key("F2"), C::FocusRename),
                 Item("Delete", key("Del"), C::Delete),
+                Separator,
+                Item(
+                    "Settings…",
+                    style::command_key(","),
+                    C::OpenEditorSettings {
+                        page: super::EditorPage::General,
+                    },
+                ),
             ],
         ),
         (
@@ -158,7 +166,7 @@ fn menus() -> Vec<(&'static str, Vec<Entry>)> {
                 Item(
                     "Play in a Window",
                     shift_key("F5"),
-                    C::PlayIn(crate::prefs::PlayPlace::Window),
+                    C::PlayIn(crate::prefs::PlayDefault::Window),
                 ),
                 Item("Play This Scene", key("F6"), C::PlayCurrent),
                 Item("Restart", style::command_key("R"), C::RestartGame),

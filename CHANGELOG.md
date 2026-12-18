@@ -405,8 +405,8 @@ the design notes' v0.4 decisions page; each entry names its own.
   "● Playing · 60 fps" pill shows the real frames a second.
 - **The Play menu** (v0.4 D7.6). Play in the editor (F5), Play in a
   window (⇧F5), Play this scene (F6) and "Default for the Play button…"
-  (Cmd+,). F5 and the Play button play where `general.play_default` in
-  the editor's settings says (`"editor"` unless set to `"window"`); F6
+  (Editor Settings › General). F5 and the Play button play where
+  `general.play_default` in the editor's settings says (`"editor"` unless set to `"window"`); F6
   plays the open scene there; the menu's items say where, and the
   default's carries the check mark.
 - **Play in a window** (v0.4 D7.6). The game runs in its own
@@ -436,6 +436,36 @@ the design notes' v0.4 decisions page; each entry names its own.
   and main buttons, and for numbers. The editor's faces gained − ▾ and ⌥.
 - **Sharp on a Retina screen** (v0.4 D7.6): the editor's window is
   high-DPI; games keep their own setting.
+- **One dialog for every setting** (v0.4 D7.7). Project Settings and the
+  new Editor Settings share one dialog: pages on the left with a search
+  that filters pages and rows, a title and a hint at the top, a footer
+  that counts what is not saved yet. Esc cancels (asking first when
+  something changed), Cmd+S or Return saves, and the keyboard stays in
+  the dialog.
+- **Project Settings, rebuilt** (v0.4 D7.7). Every setting says what it
+  does under its name; switches for Resizable, Open fullscreen and Sharp
+  pixels; the shape of the window as 16:9 and the canvas's scale as ×3
+  beside the sizes; four pictures for what a window of another shape
+  shows. The Input map lists each action's keys and buttons as keycaps
+  (× unbinds one), Add listens in place for a key or a pad button, and
+  each action can be renamed or deleted. Export and Physics layers show
+  as coming later.
+- **Editor Settings** (v0.4 D7.7, Cmd+, or Edit › Settings…), saved for
+  you, never in a game: what Play does by default (in the editor or in a
+  window), whether the game pauses on the Scene tab, Ember Dark or the
+  new Ember Light or your own `theme.json`, an accent of six, Reduce
+  motion, whether the docks remember their sizes, Reset, and the dock
+  shortcuts. Colours change at once. Open file makes `theme.json` from
+  the colours you see (`{ "extends": "ember-dark", "colors": { … } }`),
+  Import… takes a pasted one, Copy gives yours; a changed file is drawn
+  with within a second, and a bad colour is named in the Output tab.
+- **One question before changes are lost** (v0.4 D7.7). Quitting,
+  opening another scene, closing or switching games, or leaving Project
+  Settings with changes asks "Save the changes to main.escene?" with
+  what happens otherwise: Save (Return), Cancel (Esc) or Don't save
+  (Cmd+Backspace). Esc no longer quits without saving.
+- **The start screen's New Game and folder browser** use the same
+  dialog look (v0.4 D7.7).
 
 #### Export and the web
 
@@ -486,11 +516,18 @@ the design notes' v0.4 decisions page; each entry names its own.
 - **Font roles** (v0.4 D7.6): `ember_ui::FontRole` (`Body`, `Strong`,
   `Mono`) on `Label` and `Button` (`with_font`), with `Theme::font_strong`
   and `font_mono`; unset, every role draws in the default font.
-- **`Key::Comma`** (v0.4 D7.6), mapped by the macroquad runner.
 - **Another first scene** (v0.4 D7.6): `ProjectRun::first_scene` runs a
   project from another of its scenes; `ember-player <folder> --scene
   <path>` does the same from the command line.
-
+- **Dialog widgets** (v0.4 D7.7): `Switch` (`Toggled`), `Segmented`
+  (`SegmentPicked`), `Keycap` (closable: `KeycapClosed`), `Panel::scrim`
+  and `ControlBase::traps_focus` (Tab and clicks keep the focus inside
+  the last trap that shows), with theme colours (`knob`, `switch_off`,
+  `keycap_bg`, `keycap_border`). Registered for Rust code; the classes a
+  game's scenes see, and the default look, are unchanged.
+- **Boxes that close up** (v0.4 D7.7): `VBox`/`HBox::collapsing_hidden`
+  leaves hidden children out of the layout. Off by default.
+- **The comma key** (v0.4 D7.7): `Key::Comma`.
 - **Text field border colour** (v0.4 D7.5): `TextInput::border_color`
   (`with_border_color`), drawn while the field is not focused.
 - **Button text colour and held keys** (v0.4 D7.5): `Button::text_color`

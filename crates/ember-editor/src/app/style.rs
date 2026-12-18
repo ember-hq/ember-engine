@@ -54,6 +54,12 @@ const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color {
 /// Row height of lists, menus and toolbar buttons (layout, not theme).
 pub const ROW_H: f32 = 28.0;
 
+/// The accents Editor Settings offers (`appearance.accent`): ember
+/// first, the presets' own.
+pub const ACCENTS: [&str; 6] = [
+    "#F28C38", "#E85D75", "#7C9CFF", "#4FB6A0", "#C79BF2", "#E8B04E",
+];
+
 /// Every colour and corner radius of the editor. Field names are the
 /// tokens of a theme file; missing ones take [`ember_dark`](Self::ember_dark)'s.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -261,6 +267,41 @@ pub struct EditorTheme {
     pub flame_core: Color,
     #[serde(with = "hex")]
     pub flame_glow: Color,
+    // --- Dialogs (D7.7) ---
+    /// A dialog's page and the alert.
+    #[serde(with = "hex")]
+    pub dialog: Color,
+    /// A settings dialog's page list, at its left.
+    #[serde(with = "hex")]
+    pub dialog_nav: Color,
+    /// A dialog's footer, and the cards of rows on its page.
+    #[serde(with = "hex")]
+    pub card: Color,
+    /// A dialog's edge.
+    #[serde(with = "hex")]
+    pub dialog_border: Color,
+    /// A button that throws work away (Don't save): its fill and its
+    /// edge; its text is `error`.
+    #[serde(with = "hex")]
+    pub danger_bg: Color,
+    #[serde(with = "hex")]
+    pub danger_border: Color,
+    /// A key drawn as a keycap: its face and its edge.
+    #[serde(with = "hex")]
+    pub keycap: Color,
+    #[serde(with = "hex")]
+    pub keycap_border: Color,
+    /// A switch's knob, and its track while off.
+    #[serde(with = "hex")]
+    pub knob: Color,
+    #[serde(with = "hex")]
+    pub switch_off: Color,
+    /// The little window pictures of Project Settings: the canvas, and
+    /// what a window of another shape shows more of.
+    #[serde(with = "hex")]
+    pub picture_canvas: Color,
+    #[serde(with = "hex")]
+    pub picture_more: Color,
 
     // --- Corners ---
     /// Corners of fields and buttons, in pixels.
@@ -293,7 +334,7 @@ impl EditorTheme {
             button_hover: rgb(0x33, 0x35, 0x3B),
             button_pressed: rgb(0x23, 0x24, 0x28),
             scrollbar: rgb(0x4A, 0x4D, 0x55),
-            overlay: rgba(0x00, 0x00, 0x00, 0x8C),
+            overlay: rgba(0x06, 0x07, 0x09, 0x9E),
             shadow: rgba(0x00, 0x00, 0x00, 0x73),
 
             // Text
@@ -359,6 +400,19 @@ impl EditorTheme {
             flame_mid: rgb(0xF2, 0x8C, 0x38),
             flame_core: rgb(0xFF, 0xC7, 0x5A),
             flame_glow: rgba(0xF2, 0x8C, 0x38, 0x8C),
+            // Dialogs
+            dialog: rgb(0x1F, 0x20, 0x24),
+            dialog_nav: rgb(0x18, 0x19, 0x1C),
+            card: rgb(0x1B, 0x1C, 0x20),
+            dialog_border: rgb(0x34, 0x36, 0x3C),
+            danger_bg: rgb(0x2A, 0x1E, 0x1D),
+            danger_border: rgb(0x4A, 0x2B, 0x29),
+            keycap: rgb(0x26, 0x28, 0x2D),
+            keycap_border: rgb(0x34, 0x36, 0x3C),
+            knob: rgb(0xFF, 0xFF, 0xFF),
+            switch_off: rgb(0x3A, 0x3D, 0x44),
+            picture_canvas: rgb(0x5B, 0x4F, 0x7A),
+            picture_more: rgb(0x3F, 0x36, 0x56),
 
             // Corners
             radius_field: 6.0,
@@ -366,6 +420,193 @@ impl EditorTheme {
             radius_tooltip: 8.0,
             radius_popup: 10.0,
         }
+    }
+
+    /// The light look: warm off-white surfaces, dark text and the same
+    /// ember accent, its text darkened to read on light grey.
+    pub fn ember_light() -> Self {
+        Self {
+            scene_view: rgb(0xDD, 0xD9, 0xD3),
+            window: rgb(0xF4, 0xF2, 0xEF),
+            chrome: rgb(0xEC, 0xE9, 0xE4),
+            dock: rgb(0xE8, 0xE5, 0xE0),
+            top_bar: rgb(0xE8, 0xE5, 0xE0),
+            status_bar: rgb(0xE8, 0xE5, 0xE0),
+            field: rgb(0xFB, 0xFA, 0xF8),
+            field_border: rgb(0xC4, 0xBE, 0xB6),
+            line: rgb(0xD6, 0xD1, 0xCA),
+            raised: rgb(0xFF, 0xFF, 0xFF),
+            raised_border: rgb(0xC4, 0xBE, 0xB6),
+            button: rgb(0xF7, 0xF5, 0xF2),
+            button_hover: rgb(0xE2, 0xDE, 0xD8),
+            button_pressed: rgb(0xD6, 0xD1, 0xCA),
+            scrollbar: rgb(0xB5, 0xAF, 0xA6),
+            overlay: rgba(0x1A, 0x1B, 0x1F, 0x66),
+            shadow: rgba(0x00, 0x00, 0x00, 0x33),
+
+            text_strong: rgb(0x17, 0x18, 0x1B),
+            text: rgb(0x2A, 0x2C, 0x31),
+            text_secondary: rgb(0x45, 0x48, 0x50),
+            text_muted: rgb(0x51, 0x55, 0x5D),
+            text_disabled: rgb(0xA0, 0x9A, 0x92),
+
+            accent: rgb(0xF2, 0x8C, 0x38),
+            accent_hover: rgb(0xF5, 0xA1, 0x5A),
+            accent_text: rgb(0x1A, 0x12, 0x08),
+            accent_text_alt: rgb(0xFF, 0xFF, 0xFF),
+            accent_fg: rgb(0x87, 0x3E, 0x08),
+            selection: rgb(0xF6, 0xD9, 0xBD),
+            selection_text: rgb(0x4A, 0x25, 0x08),
+            tab_active: rgb(0xF3, 0xDC, 0xC5),
+            tab_active_text: rgb(0x6B, 0x35, 0x10),
+            focus: rgb(0xF2, 0x8C, 0x38),
+            changed: rgb(0xE3, 0xB9, 0x8F),
+            picked: rgb(0x7A, 0x4F, 0x00),
+
+            // White reads at 4.9:1 on it (D7.6).
+            play: rgb(0x23, 0x80, 0x49),
+            stop: rgb(0xC2, 0x44, 0x3C),
+            playing_bar: rgb(0xBF, 0xE3, 0xCC),
+            playing_frame: rgb(0x2E, 0x9E, 0x5B),
+            playing_text: rgb(0x1A, 0x6B, 0x3A),
+            warning: rgb(0x7A, 0x4F, 0x00),
+            error: rgb(0xA1, 0x20, 0x1A),
+            success: rgb(0x0F, 0x5E, 0x2B),
+
+            kind_visual: rgb(0xB0, 0x60, 0x1E),
+            kind_physics: rgb(0x23, 0x87, 0x6B),
+            kind_motion: rgb(0x6B, 0x54, 0xB8),
+            kind_base: rgb(0x6B, 0x70, 0x80),
+            axis_x: rgb(0xD2, 0x38, 0x2C),
+            axis_y: rgb(0x2E, 0x9E, 0x4F),
+
+            gizmo_shape: rgb(0x5A, 0x3A, 0x1A),
+            gizmo_point: rgb(0xC0, 0x60, 0x1A),
+            gizmo_multi: rgba(0xF2, 0x8C, 0x38, 0x8C),
+            collision: rgba(0x23, 0x87, 0x6B, 0xCC),
+            occluder: rgba(0x6B, 0x54, 0xB8, 0x8C),
+
+            profile_scripts: rgb(0xE0, 0x7A, 0x28),
+            profile_physics: rgb(0x23, 0x87, 0x6B),
+            profile_process: rgb(0x3D, 0x6F, 0xC0),
+            profile_ui: rgb(0xB8, 0x8A, 0x1E),
+            profile_draw: rgb(0x6B, 0x54, 0xB8),
+            profile_other: rgba(0x6B, 0x70, 0x80, 0xB3),
+            console_value: rgb(0x1F, 0x5F, 0x9E),
+
+            flame_outer: rgb(0xD9, 0x48, 0x1F),
+            flame_mid: rgb(0xF2, 0x8C, 0x38),
+            flame_core: rgb(0xFF, 0xC7, 0x5A),
+            flame_glow: rgba(0xF2, 0x8C, 0x38, 0x59),
+
+            dialog: rgb(0xFB, 0xFA, 0xF8),
+            dialog_nav: rgb(0xEF, 0xEC, 0xE8),
+            card: rgb(0xFF, 0xFF, 0xFF),
+            dialog_border: rgb(0xC4, 0xBE, 0xB6),
+            danger_bg: rgb(0xFB, 0xE9, 0xE7),
+            danger_border: rgb(0xE8, 0xB4, 0xAE),
+            keycap: rgb(0xF4, 0xF2, 0xEF),
+            keycap_border: rgb(0xC4, 0xBE, 0xB6),
+            knob: rgb(0xFF, 0xFF, 0xFF),
+            switch_off: rgb(0xB5, 0xAF, 0xA6),
+            picture_canvas: rgb(0x8F, 0x7F, 0xBF),
+            picture_more: rgb(0xCF, 0xC6, 0xE6),
+
+            radius_field: 6.0,
+            radius_tab: 7.0,
+            radius_tooltip: 8.0,
+            radius_popup: 10.0,
+        }
+    }
+
+    /// A preset by its name in a theme file's `"extends"`.
+    /// The accent `choice`'s preset draws with (Ember Dark's for a
+    /// theme file).
+    pub fn preset_accent(choice: crate::prefs::ThemeChoice) -> Color {
+        match choice {
+            crate::prefs::ThemeChoice::EmberLight => Self::ember_light().accent,
+            _ => Self::ember_dark().accent,
+        }
+    }
+
+    pub fn preset(name: &str) -> Option<Self> {
+        match name {
+            "ember-dark" => Some(Self::ember_dark()),
+            "ember-light" => Some(Self::ember_light()),
+            _ => None,
+        }
+    }
+
+    /// This theme with `accent` as its accent: the main buttons, the
+    /// focus, selected rows and tabs follow, each kept readable (the
+    /// text on the accent black or white, the accent as text and the
+    /// selection's text moved toward the strongest text).
+    pub fn with_accent(&self, accent: Color) -> Self {
+        let mut t = self.clone();
+        if accent == self.accent {
+            return t;
+        }
+        let white = rgb(0xFF, 0xFF, 0xFF);
+        let black = rgb(0x00, 0x00, 0x00);
+        t.accent = accent;
+        t.focus = accent;
+        t.accent_hover = mix(accent, white, 0.18);
+        t.accent_text = if ember_ui::contrast(black, accent) >= ember_ui::contrast(white, accent) {
+            mix(accent, black, 0.88)
+        } else {
+            white
+        };
+        // Selected rows and tabs: the accent over the dock; their text
+        // the accent toward the strongest text, until it reads.
+        t.selection = mix(self.dock, accent, 0.24);
+        t.tab_active = mix(self.dock, accent, 0.14);
+        let readable = |on: Color, start: f32| {
+            let mut k = start;
+            let mut c = mix(accent, self.text_strong, k);
+            while ember_ui::contrast(c, on) < 4.5 && k < 1.0 {
+                k = (k + 0.1).min(1.0);
+                c = mix(accent, self.text_strong, k);
+            }
+            c
+        };
+        t.selection_text = readable(t.selection, 0.6);
+        t.tab_active_text = readable(t.tab_active, 0.5);
+        // As text it must read on the lightest and darkest surfaces.
+        let mut k = 0.0;
+        loop {
+            let c = mix(accent, self.text_strong, k);
+            let worst = [
+                self.dock,
+                self.button_hover,
+                self.button_pressed,
+                self.raised,
+            ]
+            .into_iter()
+            .map(|s| ember_ui::contrast(c, s))
+            .fold(f32::MAX, f32::min);
+            if worst >= 4.5 || k >= 1.0 {
+                t.accent_fg = c;
+                break;
+            }
+            k = (k + 0.1).min(1.0);
+        }
+        t.gizmo_multi = Color::new(accent.r, accent.g, accent.b, self.gizmo_multi.a);
+        // In 8 bits a channel, as a theme file writes them.
+        for c in [
+            &mut t.accent,
+            &mut t.focus,
+            &mut t.accent_hover,
+            &mut t.accent_text,
+            &mut t.selection,
+            &mut t.tab_active,
+            &mut t.selection_text,
+            &mut t.tab_active_text,
+            &mut t.accent_fg,
+            &mut t.gizmo_multi,
+        ] {
+            *c = hex::parse(&hex::format(*c)).unwrap_or(*c);
+        }
+        t
     }
 
     /// Every token, in the order a theme file lists them.
@@ -434,6 +675,18 @@ impl EditorTheme {
         "flame_mid",
         "flame_core",
         "flame_glow",
+        "dialog",
+        "dialog_nav",
+        "card",
+        "dialog_border",
+        "danger_bg",
+        "danger_border",
+        "keycap",
+        "keycap_border",
+        "knob",
+        "switch_off",
+        "picture_canvas",
+        "picture_more",
         "radius_field",
         "radius_tab",
         "radius_tooltip",
@@ -516,6 +769,10 @@ impl EditorTheme {
         t.popup_radius = self.radius_popup;
         t.button_focus_ring = false;
         (t.font_strong, t.font_mono) = crate::font::ui_fonts();
+        t.knob = self.knob;
+        t.switch_off = self.switch_off;
+        t.keycap_bg = self.keycap;
+        t.keycap_border = self.keycap_border;
         t
     }
 }
@@ -752,38 +1009,86 @@ mod tests {
             ("pressed", p.button_pressed),
             ("selected row", p.selection),
             ("current tab", p.tab_active),
+            ("dialog", p.dialog),
+            ("dialog nav", p.dialog_nav),
+            ("card", p.card),
+            ("keycap", p.keycap),
+        ]
+    }
+
+    /// Both presets.
+    fn presets() -> [EditorTheme; 2] {
+        [EditorTheme::ember_dark(), EditorTheme::ember_light()]
+    }
+
+    fn text_colours(p: &EditorTheme) -> Vec<(&'static str, Color)> {
+        vec![
+            ("text_strong", p.text_strong),
+            ("text", p.text),
+            ("text_secondary", p.text_secondary),
+            ("text_muted", p.text_muted),
+            ("accent_fg", p.accent_fg),
+            ("selection_text", p.selection_text),
+            ("tab_active_text", p.tab_active_text),
+            ("warning", p.warning),
+            ("picked", p.picked),
         ]
     }
 
     #[test]
     fn every_text_colour_reads_on_every_surface() {
-        let p = EditorTheme::ember_dark();
-        check(
-            &[
-                ("text_strong", p.text_strong),
-                ("text", p.text),
-                ("text_secondary", p.text_secondary),
-                ("text_muted", p.text_muted),
-                ("accent_fg", p.accent_fg),
-                ("selection_text", p.selection_text),
-                ("tab_active_text", p.tab_active_text),
-                ("warning", p.warning),
-                ("picked", p.picked),
-            ],
-            &surfaces(&p),
-        );
+        for p in presets() {
+            check(&text_colours(&p), &surfaces(&p));
+        }
     }
 
     #[test]
     fn errors_and_successes_read_where_they_are_shown() {
         // Labels in docks, strips and dialogs, not on hovered rows.
-        let p = EditorTheme::ember_dark();
-        let all = surfaces(&p);
-        let shown: Vec<_> = all
-            .into_iter()
-            .filter(|(n, _)| !matches!(*n, "hovered row" | "selected row" | "current tab"))
-            .collect();
-        check(&[("error", p.error), ("success", p.success)], &shown);
+        for p in presets() {
+            let all = surfaces(&p);
+            let shown: Vec<_> = all
+                .into_iter()
+                .filter(|(n, _)| !matches!(*n, "hovered row" | "selected row" | "current tab"))
+                .collect();
+            check(&[("error", p.error), ("success", p.success)], &shown);
+            // Don't save: the error colour on its own fill.
+            check(&[("error", p.error)], &[("danger", p.danger_bg)]);
+        }
+    }
+
+    #[test]
+    fn every_offered_accent_reads_on_both_presets() {
+        for base in presets() {
+            for hex in ACCENTS {
+                let accent = parse_hex(hex).unwrap();
+                let p = base.with_accent(accent);
+                assert_eq!(p.accent, accent);
+                assert_eq!(p.focus, accent);
+                check(
+                    &[("accent_fg", p.accent_fg)],
+                    &[
+                        ("dock", p.dock),
+                        ("hovered row", p.button_hover),
+                        ("raised", p.raised),
+                    ],
+                );
+                check(
+                    &[("selection_text", p.selection_text)],
+                    &[("selected row", p.selection)],
+                );
+                check(
+                    &[("tab_active_text", p.tab_active_text)],
+                    &[("current tab", p.tab_active)],
+                );
+                assert!(
+                    ember_ui::contrast(p.accent_text, accent) >= 4.0,
+                    "{hex}: label on the accent"
+                );
+            }
+            // The preset's own accent changes nothing.
+            assert_eq!(base.with_accent(base.accent), base);
+        }
     }
 
     #[test]
@@ -833,7 +1138,7 @@ mod tests {
         let p = EditorTheme::ember_dark();
         let json = serde_json::to_value(&p).unwrap();
         assert_eq!(json["accent"], "#F28C38");
-        assert_eq!(json["overlay"], "#0000008C");
+        assert_eq!(json["overlay"], "#0607099E");
         assert_eq!(json["radius_popup"], 10.0);
         let keys: Vec<&str> = json
             .as_object()

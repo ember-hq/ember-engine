@@ -207,7 +207,7 @@ mod tests {
     }
 
     #[test]
-    fn each_key_is_mapped_once_with_equal_minus_and_alt_among_them() {
+    fn each_key_is_mapped_once_with_equal_minus_comma_and_alt_among_them() {
         for key in [
             Key::Equal,
             Key::Minus,
