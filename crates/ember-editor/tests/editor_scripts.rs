@@ -526,7 +526,7 @@ fn check_finds_each_kind_of_problem() {
         "scenes/bad.escene:20: `Ghost`: no node class `Sprit` (did you mean `Sprite`?)",
         "scenes/bad.escene:25: `Lost`: no node `Nowhere` above it to be its parent",
         "scenes/bad.escene:35: `Door`: Area2D has no property `sped`, and scripts/door.luau exports none (did you mean `speed`?)",
-        "scenes/bad.escene:39: `Lamp` instances `scenes/gone.escene`, which is not there",
+        "scenes/bad.escene:39: `Lamp` instances `scenes/gone.escene`, which is not there (did you mean `scenes/torn.escene`?)",
         "scenes/bad.escene:46: connection `body_entered`: scripts/door.luau has no function `on_enter`",
         "scenes/bad.escene:52: connection `clicked`: no node `Knock`",
         "scripts/broken.luau:2: Expected identifier when parsing expression, got <eof>",

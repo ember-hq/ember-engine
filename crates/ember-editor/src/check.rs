@@ -21,6 +21,11 @@
 //!   ones the shader has, of their kind (a GPU's own compiler runs only
 //!   when the game draws);
 //! - then the scene opens as the editor opens it (instance cycles…).
+//!
+//! A scene names files from the game folder, as the player reads them
+//! (ADR-067). A folder below it with its own `uid_registry.ron` is one
+//! the game's own editor opened as its scene folder (ADR-060): the
+//! scenes in it name files from there, as that editor reads them.
 
 use crate::scripting::nearest;
 use ember_assets::project::{PROJECT_FILE, Project};
@@ -31,6 +36,9 @@ use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+/// The file the editor keeps scene uids in, in its scene folder.
+const REGISTRY_FILE: &str = "uid_registry.ron";
 
 /// The extensions of files a property may name.
 const FILE_EXTENSIONS: &[&str] = &[
@@ -64,6 +72,8 @@ pub struct Report {
     pub scenes: usize,
     pub scripts: usize,
     pub problems: Vec<Problem>,
+    /// What may explain the problems, printed once after them.
+    pub notes: Vec<String>,
 }
 
 /// `ember-editor check <dir>`: prints the problems and a summary;
@@ -77,6 +87,9 @@ pub fn run(dir: &Path, classes: ClassDB) -> i32 {
         Ok(report) => {
             for p in &report.problems {
                 println!("{p}");
+            }
+            for note in &report.notes {
+                println!("note: {note}");
             }
             let n = report.problems.len();
             if n == 0 {
@@ -117,9 +130,12 @@ pub fn check(dir: &Path, mut classes: ClassDB) -> Result<Report, String> {
         scene_roots: HashMap::new(),
         shaders: HashMap::new(),
         uids: HashMap::new(),
+        roots: Vec::new(),
+        unknown_classes: BTreeSet::new(),
     };
     c.project();
-    let (scenes, scripts) = c.files();
+    let (scenes, scripts, roots) = c.files();
+    c.roots = roots;
     for s in &scripts {
         if s.ends_with(".eshader") {
             c.shader(s);
@@ -134,6 +150,7 @@ pub fn check(dir: &Path, mut classes: ClassDB) -> Result<Report, String> {
     c.report.scripts = scripts.iter().filter(|s| !s.ends_with(".eshader")).count();
     c.report.problems.sort();
     c.report.problems.dedup();
+    c.rust_classes_note();
     Ok(c.report)
 }
 
@@ -171,7 +188,8 @@ struct Connection {
     method: String,
 }
 
-/// A scene's root, as an instance of it shows: its class and script.
+/// A scene's root, as an instance of it shows: its class and script
+/// (from the project folder).
 #[derive(Clone, Default)]
 struct RootInfo {
     class: String,
@@ -189,6 +207,12 @@ struct Checker {
     shaders: HashMap<String, Option<ember_servers::ShaderCode>>,
     /// Each scene uid seen, and the first scene that has it.
     uids: HashMap<String, String>,
+    /// Scene folders with their own `uid_registry.ron`, from the
+    /// project folder (ADR-060): the scenes in them name files from
+    /// there.
+    roots: Vec<String>,
+    /// Classes scenes name that nobody registered.
+    unknown_classes: BTreeSet<String>,
 }
 
 impl Checker {
@@ -200,17 +224,64 @@ impl Checker {
         });
     }
 
+    /// A game that is also a Rust crate may make node classes in its
+    /// code: `ember-editor` alone does not know them, the game's own
+    /// editor does (ADR-039).
+    fn rust_classes_note(&mut self) {
+        if self.unknown_classes.is_empty() || !self.dir.join("Cargo.toml").is_file() {
+            return;
+        }
+        let names: Vec<String> = self
+            .unknown_classes
+            .iter()
+            .map(|c| format!("`{c}`"))
+            .collect();
+        self.report.notes.push(format!(
+            "{} {} not built in, and this game folder is a Rust crate: if its code \
+             makes {}, run check from the game's own editor, which knows its classes: \
+             `cargo run -p <game> --example <its edit example> -- check <game folder>`",
+            names.join(", "),
+            if names.len() == 1 { "is" } else { "are" },
+            if names.len() == 1 { "it" } else { "them" },
+        ));
+    }
+
     fn exists(&self, rel: &str) -> bool {
         crate::files::check_rel(rel).is_ok() && self.dir.join(rel).is_file()
     }
 
-    /// Every scene and script, from the project folder, sorted. Hidden
+    /// The folder the scene at `rel` names files from, from the project
+    /// folder: the deepest scene folder with its own registry that holds
+    /// it, else the project folder (`""`).
+    fn root_for(&self, rel: &str) -> String {
+        self.roots
+            .iter()
+            .filter(|r| {
+                rel.strip_prefix(r.as_str())
+                    .is_some_and(|p| p.starts_with('/'))
+            })
+            .max_by_key(|r| r.len())
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Every scene and script, from the project folder, sorted, and the
+    /// folders below it with their own `uid_registry.ron`. Hidden
     /// folders and `target` are skipped.
-    fn files(&self) -> (Vec<String>, Vec<String>) {
-        fn walk(dir: &Path, prefix: &str, scenes: &mut Vec<String>, scripts: &mut Vec<String>) {
+    fn files(&self) -> (Vec<String>, Vec<String>, Vec<String>) {
+        fn walk(
+            dir: &Path,
+            prefix: &str,
+            scenes: &mut Vec<String>,
+            scripts: &mut Vec<String>,
+            roots: &mut Vec<String>,
+        ) {
             let Ok(entries) = std::fs::read_dir(dir) else {
                 return;
             };
+            if !prefix.is_empty() && dir.join(REGISTRY_FILE).is_file() {
+                roots.push(prefix.to_string());
+            }
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().into_owned();
                 if name.starts_with('.') {
@@ -224,7 +295,7 @@ impl Checker {
                 let path = entry.path();
                 if path.is_dir() {
                     if name != "target" {
-                        walk(&path, &rel, scenes, scripts);
+                        walk(&path, &rel, scenes, scripts, roots);
                     }
                 } else if name.ends_with(".escene") {
                     scenes.push(rel);
@@ -233,11 +304,12 @@ impl Checker {
                 }
             }
         }
-        let (mut scenes, mut scripts) = (Vec::new(), Vec::new());
-        walk(&self.dir, "", &mut scenes, &mut scripts);
+        let (mut scenes, mut scripts, mut roots) = (Vec::new(), Vec::new(), Vec::new());
+        walk(&self.dir, "", &mut scenes, &mut scripts, &mut roots);
         scenes.sort();
         scripts.sort();
-        (scenes, scripts)
+        roots.sort();
+        (scenes, scripts, roots)
     }
 
     fn project(&mut self) {
@@ -308,6 +380,7 @@ impl Checker {
 
     /// A node's `material` and its `material_params` (v0.4 L2).
     fn material(&mut self, rel: &str, n: &NodeEntry, lines: &NodeLines, i: usize) {
+        let root = self.root_for(rel);
         use ember_scene::MaterialName;
         let Some(Variant::String(name)) = n.properties.get("material") else {
             return;
@@ -317,8 +390,8 @@ impl Checker {
             MaterialName::None => return,
             MaterialName::Builtin(b) => b.code().clone(),
             // A missing file is told with the other files.
-            MaterialName::File(path) if !self.exists(path) => return,
-            MaterialName::File(path) => match self.shader(path) {
+            MaterialName::File(path) if !self.exists(&join(&root, path)) => return,
+            MaterialName::File(path) => match self.shader(&join(&root, path)) {
                 Some(code) => code,
                 None => return,
             },
@@ -360,18 +433,18 @@ impl Checker {
             .and_then(|t| ron::from_str::<SceneFile>(&t).ok())
             .and_then(|f| f.nodes.into_iter().next())
             .and_then(|root| {
+                let from = self.root_for(rel);
+                let script = (!root.script.is_empty()).then(|| join(&from, &root.script));
                 if root.class.is_empty() && !root.instance.is_empty() {
-                    let inner = self.root_of(&root.instance)?;
+                    let inner = self.root_of(&join(&from, &root.instance))?;
                     Some(RootInfo {
                         class: inner.class,
-                        script: (!root.script.is_empty())
-                            .then_some(root.script)
-                            .or(inner.script),
+                        script: script.or(inner.script),
                     })
                 } else {
                     Some(RootInfo {
                         class: root.class,
-                        script: (!root.script.is_empty()).then_some(root.script),
+                        script,
                     })
                 }
             });
@@ -404,10 +477,15 @@ impl Checker {
         }
         let before = self.report.problems.len();
         let lines = NodeLines::new(&text);
+        // Where the scene's paths start, and its folder (ADR-060).
+        let root = self.root_for(rel);
+        let root_dir = self.dir.join(&root);
         // Paths of the nodes seen so far, and their scripts.
         let mut paths: BTreeSet<String> = BTreeSet::new();
         let mut scripts: HashMap<String, Option<String>> = HashMap::new();
         let mut instances: Vec<String> = Vec::new();
+        // An instanced scene that is wrong itself: it cannot open either.
+        let mut broken_instance = false;
         for (i, n) in file.nodes.iter().enumerate() {
             let line = lines.node(i);
             let path = if i == 0 {
@@ -430,33 +508,42 @@ impl Checker {
             // The class and script the entry's properties go to.
             let (class, script) = if !n.instance.is_empty() {
                 instances.push(path.clone());
-                if !self.exists(&n.instance) {
+                let instance = join(&root, &n.instance);
+                if !self.exists(&instance) {
+                    let near = nearest_file(&root_dir, &n.instance)
+                        .map(|f| format!(" (did you mean `{f}`?)"))
+                        .unwrap_or_default();
                     self.problem(
                         rel,
                         line,
                         format!(
-                            "`{}` instances `{}`, which is not there",
+                            "`{}` instances `{}`, which is not there{near}",
                             n.name, n.instance
                         ),
                     );
                     paths.insert(path);
                     continue;
                 }
-                let inner = self.root_of(&n.instance).unwrap_or_default();
+                let inner = self.root_of(&instance).unwrap_or_default();
                 let script = if n.script.is_empty() {
                     inner.script
                 } else {
-                    Some(n.script.clone())
+                    Some(join(&root, &n.script))
                 };
                 (inner.class, script)
             } else {
                 (
                     n.class.clone(),
-                    (!n.script.is_empty()).then(|| n.script.clone()),
+                    (!n.script.is_empty()).then(|| join(&root, &n.script)),
                 )
             };
             let Some(node) = self.classes.instantiate_node(&class) else {
-                if !class.is_empty() || n.instance.is_empty() {
+                // An instance's class is its scene's: told there.
+                broken_instance |= !n.instance.is_empty();
+                if n.instance.is_empty() {
+                    if !class.is_empty() {
+                        self.unknown_classes.insert(class.clone());
+                    }
                     let names = self.classes.names();
                     let near = nearest(&class, names.iter().copied())
                         .map(|c| format!(" (did you mean `{c}`?)"))
@@ -473,7 +560,15 @@ impl Checker {
             let mut exports: Option<BTreeMap<String, Variant>> = None;
             if let Some(s) = &script {
                 if !self.exists(s) {
-                    self.problem(rel, line, format!("`{}`: no script `{s}`", n.name));
+                    let named = as_named(&root, s);
+                    let near = nearest_file(&root_dir, named)
+                        .map(|f| format!(" (did you mean `{f}`?)"))
+                        .unwrap_or_default();
+                    self.problem(
+                        rel,
+                        line,
+                        format!("`{}`: no script `{named}`{near}", n.name),
+                    );
                 } else if let Ok(info) = self.host.describe(s) {
                     exports = Some(info.exports);
                 }
@@ -517,7 +612,7 @@ impl Checker {
                             format!(
                                 "`{}`: {class} has no property `{key}`, and {} exports none{near}",
                                 n.name,
-                                script.as_deref().unwrap_or_default()
+                                as_named(&root, script.as_deref().unwrap_or_default())
                             ),
                         );
                     }
@@ -533,9 +628,9 @@ impl Checker {
                 }
                 if let Variant::String(s) = value
                     && names_a_file(s)
-                    && !self.exists(s)
+                    && !self.exists(&join(&root, s))
                 {
-                    let near = nearest_file(&self.dir, s)
+                    let near = nearest_file(&root_dir, s)
                         .map(|f| format!(" (did you mean `{f}`?)"))
                         .unwrap_or_default();
                     self.problem(
@@ -589,9 +684,9 @@ impl Checker {
             }
         }
         // Then as the editor opens it, if nothing was found so far.
-        if self.report.problems.len() == before {
+        if self.report.problems.len() == before && !broken_instance {
             // The check only reads: a new uid stays in memory.
-            let assets = match ember_assets::AssetServer::new(&self.dir) {
+            let assets = match ember_assets::AssetServer::new(&root_dir) {
                 Ok(a) => a.read_only(),
                 Err(e) => return self.problem(rel, 0, e.to_string()),
             };
@@ -668,6 +763,25 @@ pub fn nearest_file(dir: &Path, rel: &str) -> Option<String> {
     let names: Vec<String> = files.iter().map(|f| name_of(f)).collect();
     let near = nearest(&name, names.iter().map(String::as_str))?;
     files.iter().find(|f| name_of(f) == near).cloned()
+}
+
+/// `path`, named from the folder `root` (from the project folder; `""`
+/// is the project folder), from the project folder.
+fn join(root: &str, path: &str) -> String {
+    if root.is_empty() {
+        path.to_string()
+    } else {
+        format!("{root}/{path}")
+    }
+}
+
+/// `path`, from the project folder, as a scene named from `root` names
+/// it: [`join`] undone.
+fn as_named<'a>(root: &str, path: &'a str) -> &'a str {
+    match path.strip_prefix(root) {
+        Some(rest) if !root.is_empty() && rest.starts_with('/') => &rest[1..],
+        _ => path,
+    }
 }
 
 /// The first line holding `word`, 1-based (0 if none).

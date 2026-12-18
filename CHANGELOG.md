@@ -279,6 +279,19 @@ has changed. The decisions are ADR-088 to ADR-103.
 
 ### Fixed
 
+- **`ember-editor check` reads a game's own scene folder.** A folder of the
+  game with its own `uid_registry.ron` is one the game's editor opened as
+  its scene folder (ADR-060), and the scenes in it name their instances,
+  tile sets and scripts from there. The check read those paths from the
+  game folder and found each of them missing, though the game ran. It now
+  reads them as that editor does, and a missing instance or script also
+  gets a near name (`did you mean …?`), as a missing picture did.
+- **`ember-editor check` tells a game's Rust classes once.** A class the
+  scenes name that nobody registered was reported again on each instance
+  of its scene, and the scene holding the instance then failed to open as
+  well. It is now reported in its own scene only. When the game folder is
+  a Rust crate, one note after the problems names those classes and says
+  how to check with the game's own editor, which knows them.
 - **Commands that only read a game write nothing.** Opening a scene with
   `--print`, `ember-editor check` and the `render` and `play` pictures
   wrote a new uid into the game's `uid_registry.ron` for each file seen
