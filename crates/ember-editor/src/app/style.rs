@@ -175,7 +175,9 @@ pub struct EditorTheme {
     pub picked: Color,
 
     // --- States ---
-    /// The Play button.
+    /// The Play button's green until v0.4; Play now takes the accent
+    /// (one main action, in the colour the user picked). Kept for theme
+    /// files that set it.
     #[serde(with = "hex")]
     pub play: Color,
     /// The Stop button.

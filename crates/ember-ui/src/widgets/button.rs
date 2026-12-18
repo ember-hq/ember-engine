@@ -46,6 +46,38 @@ pub enum ButtonStyle {
     Tab,
 }
 
+/// The sides where a button meets the next one of a group (a split
+/// button, a segmented row): their corners are square, so the two read
+/// as one shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Joined {
+    pub left: bool,
+    pub right: bool,
+}
+
+impl Joined {
+    /// On its own: every corner round.
+    pub const NONE: Self = Self {
+        left: false,
+        right: false,
+    };
+    /// Another button at its left.
+    pub const LEFT: Self = Self {
+        left: true,
+        right: false,
+    };
+    /// Another button at its right.
+    pub const RIGHT: Self = Self {
+        left: false,
+        right: true,
+    };
+    /// Buttons on both sides.
+    pub const BOTH: Self = Self {
+        left: true,
+        right: true,
+    };
+}
+
 /// What the button looks like this frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ButtonState {
@@ -103,6 +135,8 @@ pub struct Button {
     /// and no indent the check sits in its middle, in the text's colour:
     /// a checkbox.
     pub checked: bool,
+    /// The sides it meets another button on: square corners there.
+    pub joined: Joined,
     /// Keys and letters pressed on an open dropdown, for its list
     /// ([`take_list_keys`](Self::take_list_keys)).
     list_keys: Vec<Key>,
@@ -159,6 +193,7 @@ impl Button {
             font: crate::FontRole::Body,
             chevron: false,
             checked: false,
+            joined: Joined::NONE,
             list_keys: Vec::new(),
             list_typed: String::new(),
             glow: 0.0,
@@ -239,6 +274,12 @@ impl Button {
 
     pub fn with_padding(mut self, padding: Vec2) -> Self {
         self.padding = Some(padding);
+        self
+    }
+
+    /// Square the corners on the sides that meet another button.
+    pub fn with_joined(mut self, joined: Joined) -> Self {
+        self.joined = joined;
         self
     }
 
@@ -682,15 +723,29 @@ impl Control for Button {
         if ring {
             ui.draw_focus_ring(shape, radius);
         }
+        // A joined side: the shape runs on past it by its radius and is
+        // cut there, so that side's corners are square.
+        let joined = self.joined.left || self.joined.right;
+        let drawn = if joined {
+            let l = if self.joined.left { radius } else { 0.0 };
+            let r = if self.joined.right { radius } else { 0.0 };
+            ui.push_clip(shape);
+            Rect::new(shape.x - l, shape.y, shape.w + l + r, shape.h)
+        } else {
+            shape
+        };
         if let Some(bg) = bg {
-            ui.draw_background_rounded(shape, radius, bg);
+            ui.draw_background_rounded(drawn, radius, bg);
         }
         if self.style == ButtonStyle::Tab && self.selected && radius <= 0.0 {
             let line = Rect::new(rect.x, rect.y + rect.h - 2.0, rect.w, 2.0);
             ui.draw_background(line, theme.accent);
         }
         if let Some(border) = border {
-            ui.draw_border_rounded(shape, radius, 1.0, border);
+            ui.draw_border_rounded(drawn, radius, 1.0, border);
+        }
+        if joined {
+            ui.pop_clip();
         }
         let size = self.size.unwrap_or(theme.font_size);
         let pad = self.padding.unwrap_or(theme.button_padding);

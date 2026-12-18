@@ -5,10 +5,20 @@
 //! The top bar (v0.4 D7.6) holds, left to right: the flame and "Ember",
 //! the menus ([`super::menu::MenuBar`] builds its titles into the slot
 //! left for them), the file actions (Open Save · Undo Redo · Add Node
-//! Delete); **Play in the centre**, joined to its ▾ menu, with Pause and
-//! Step beside it and a "● Playing · 60 fps" pill while a game runs;
-//! then the scene's name and the three dock toggles on the right. Play
-//! turns into Stop in the same place and size.
+//! Delete); **Play in the centre**, then the scene's name and the three
+//! dock toggles on the right.
+//!
+//! The Play group is one control (v0.4): a rounded track the height of
+//! the toolbar's buttons, holding Play and its ▾ as one split button in
+//! the accent (a crease between them, square where they meet), then
+//! Pause and Step as icon buttons, every part the same height. While a
+//! game runs, Play turns into Stop in the same place and size, in the
+//! `stop` red, Pause and Step wake up (Pause lit while held), and a
+//! chip after the group says "● Playing · 60 fps" (the dot amber and
+//! "Paused" while held). Play takes the accent, not a green of its own:
+//! it is the editor's main action, and it then matches whatever accent
+//! the user picked, in the dark and the light theme alike; its label
+//! is whichever of the accent's two text colours reads best on it.
 //!
 //! ```text
 //!  🔥 Ember  File Edit View Node Run Tools │ ⌂ 💾 │ ↶ ↷ │ ⊕ 🗑   [▶ Play ▾] ⏸ ⏭   main.escene │ ▯ ▭ ▯
@@ -60,11 +70,15 @@ pub struct Toolbar {
     pub play: NodeId,
     /// Opens the Play menu.
     pub play_more: NodeId,
+    /// The crease between Play and its ▾.
+    pub play_crease: NodeId,
     /// Hold the running game, and one frame at a time while held.
     pub pause: NodeId,
     pub step: NodeId,
-    /// "● Playing · 60 fps", right of the group while a game runs.
+    /// "● Playing · 60 fps", a chip right of the group while a game
+    /// runs: its dot and its words.
     pub pill: NodeId,
+    pub pill_dot: NodeId,
     pub pill_text: NodeId,
     /// The Play menu: its panel, and `(button, command)` per item.
     pub play_menu: NodeId,
@@ -112,32 +126,52 @@ pub struct Toolbar {
 const PLAY_TIP: &str =
     "Play the game from its main scene (F5), where Editor Settings says. The ▾ chooses.";
 const STOP_TIP: &str = "Stop the game and go back to the scene as it was (F5).";
+/// The ▾'s, Pause's (and while held) and Step's tooltips.
+const MORE_TIP: &str = "Where to play: in the editor (F5), in a window (⇧F5), this scene (F6)";
+const PAUSE_TIP: &str = "Hold the game (F7)";
+const RESUME_TIP: &str = "Go on (F7)";
+const STEP_TIP: &str = "One frame, while the game is held (F8)";
 /// The Play button's words, and while it reads Stop.
 const PLAY_TEXT: &str = "Play";
 const STOP_TEXT: &str = "Stop";
 /// A toolbar icon's side, and its button's padding (a 30 × 30 button).
 const TOOL_ICON: f32 = 20.0;
 const TOOL_PADDING: Vec2 = Vec2::new(5.0, 5.0);
-/// Play's icon, and the ▾'s.
-const PLAY_ICON: f32 = 16.0;
+/// Play's icon, the ▾'s, and Pause's and Step's.
+const PLAY_ICON: f32 = 14.0;
 const MORE_ICON: f32 = 12.0;
-/// The Play group's parts: Play (or Stop) and its ▾, Pause and Step.
-const PLAY_W: f32 = 76.0;
-const MORE_W: f32 = 22.0;
+const SMALL_ICON: f32 = 16.0;
+/// The Play group's parts: Play (or Stop) and its ▾, the crease between
+/// them, Pause and Step; every part [`GROUP_H`] high.
+const PLAY_W: f32 = 78.0;
+const MORE_W: f32 = 24.0;
+const CREASE_W: f32 = 1.0;
 const SMALL_W: f32 = 28.0;
-const GROUP_H: f32 = 26.0;
-/// Space around the group's buttons, inside its rounded box.
+pub const GROUP_H: f32 = 26.0;
+/// Space around the group's parts, inside its rounded track: the track
+/// is the toolbar buttons' height (30).
 const GROUP_PAD: f32 = 2.0;
-const GROUP_GAP: f32 = 4.0;
-/// The group's width: Play and ▾ joined, then Pause and Step.
-pub const GROUP_W: f32 = PLAY_W + MORE_W + 2.0 * SMALL_W + 2.0 * GROUP_GAP + 2.0 * GROUP_PAD + 2.0;
+const GROUP_GAP: f32 = 2.0;
+/// The track's corners: its parts' (the theme's 6) plus the padding.
+const GROUP_RADIUS: f32 = 8.0;
+/// The group's width: Play, the crease and ▾ joined, then Pause and
+/// Step.
+pub const GROUP_W: f32 =
+    PLAY_W + CREASE_W + MORE_W + 2.0 * SMALL_W + 3.0 * GROUP_GAP + 2.0 * GROUP_PAD;
+/// The track's height.
+pub const TRACK_H: f32 = GROUP_H + 2.0 * GROUP_PAD;
 /// The Play menu's width.
 const PLAY_MENU_W: f32 = 270.0;
 /// The flame in the top bar.
 const FLAME_SIZE: f32 = 16.0;
 /// Room for "● Playing · 60 fps", and for "● 60 fps".
-const PILL_W: f32 = 140.0;
-const PILL_SHORT_W: f32 = 64.0;
+const PILL_W: f32 = 150.0;
+const PILL_SHORT_W: f32 = 76.0;
+
+/// The crease between Play and its ▾ on a `fill`: the fill, darker.
+fn crease(fill: Color) -> Color {
+    style::mix(fill, Color::BLACK, 0.28)
+}
 
 fn tool_button(text: &str) -> Button {
     Button::new(text)
@@ -286,15 +320,18 @@ impl Toolbar {
             ),
         );
 
-        // Play's group, over the bar's middle (placed each frame).
+        // Play's group, over the bar's middle (placed each frame): a
+        // track the toolbar buttons' height, every part inside it
+        // GROUP_H high.
         let play_group = add(
             tree,
             ui_root,
             Panel::new()
                 .with_background(p.field)
                 .with_border(1.0, Some(p.field_border))
-                .with_corner_radius(9.0)
-                .with_padding(Margins::all(GROUP_PAD)),
+                .with_corner_radius(GROUP_RADIUS)
+                .with_padding(Margins::all(GROUP_PAD))
+                .with_min_size(Vec2::new(GROUP_W, TRACK_H)),
         );
         let group = add(tree, play_group, HBox::new().with_spacing(GROUP_GAP));
         let joined = add(tree, group, HBox::new().with_spacing(0.0));
@@ -303,55 +340,75 @@ impl Toolbar {
             joined,
             Button::new(PLAY_TEXT)
                 .with_style(ButtonStyle::Accent)
-                .with_tint(p.play)
-                .with_text_color(p.accent_text_alt)
+                .with_joined(Joined::RIGHT)
                 .with_font(FontRole::Strong)
-                .with_padding(Vec2::new(8.0, 4.0))
+                .with_padding(Vec2::new(10.0, 0.0))
                 .with_min_size(Vec2::new(PLAY_W, GROUP_H))
                 .with_tooltip(PLAY_TIP),
+        );
+        let play_crease = add(
+            tree,
+            joined,
+            Panel::new()
+                .with_background(crease(p.accent))
+                .with_border(0.0, None)
+                .with_min_size(Vec2::new(CREASE_W, GROUP_H)),
         );
         let play_more = add(
             tree,
             joined,
             Button::new("▾")
                 .with_style(ButtonStyle::Accent)
-                .with_tint(style::mix(p.play, Color::BLACK, 0.12))
-                .with_text_color(p.accent_text_alt)
-                .with_padding(Vec2::new(2.0, 4.0))
+                .with_joined(Joined::LEFT)
+                .with_padding(Vec2::ZERO)
                 .with_min_size(Vec2::new(MORE_W, GROUP_H))
-                .with_tooltip("Where to play: in the editor, in a window, this scene"),
+                .with_tooltip(MORE_TIP),
         );
         let small = |text: &str, tip: &str| {
             Button::new(text)
                 .flat()
                 .with_align(Alignment::Center)
-                .with_padding(Vec2::new(4.0, 3.0))
+                .with_padding(Vec2::ZERO)
                 .with_min_size(Vec2::new(SMALL_W, GROUP_H))
                 .with_tooltip(tip)
                 .disabled()
         };
-        let pause = add(tree, group, small("Pause", "Hold the game (F7)"));
-        let step = add(
+        let pause = add(tree, group, small("Pause", PAUSE_TIP));
+        let step = add(tree, group, small("Step", STEP_TIP));
+        // The chip: a soft green pill, the group's height.
+        let pill = add(
             tree,
-            group,
-            small("Step", "One frame, while the game is held (F8)"),
+            ui_root,
+            Panel::new()
+                .with_background(ember_ui::with_alpha(p.playing_frame, 0.14))
+                .with_border(1.0, Some(ember_ui::with_alpha(p.playing_frame, 0.40)))
+                .with_corner_radius(TRACK_H / 2.0)
+                .with_padding(Margins::new(10.0, 0.0, 12.0, 0.0))
+                .with_min_size(Vec2::new(0.0, TRACK_H))
+                .hidden(),
         );
-        let pill = add(tree, ui_root, HBox::new().with_spacing(6.0).hidden());
-        add(
+        let pill_row = add(
             tree,
             pill,
+            HBox::new()
+                .with_spacing(6.0)
+                .with_min_size(Vec2::new(0.0, TRACK_H)),
+        );
+        let pill_dot = add(
+            tree,
+            pill_row,
             Label::new("●")
                 .with_size(9.0)
                 .with_color(p.playing_frame)
-                .with_min_size(Vec2::new(0.0, GROUP_H)),
+                .with_min_size(Vec2::new(0.0, TRACK_H)),
         );
         let pill_text = add(
             tree,
-            pill,
+            pill_row,
             Label::new("Playing")
                 .with_size(12.0)
                 .with_color(p.playing_text)
-                .with_min_size(Vec2::new(0.0, GROUP_H)),
+                .with_min_size(Vec2::new(0.0, TRACK_H)),
         );
 
         let tabs = add(
@@ -437,9 +494,11 @@ impl Toolbar {
             play_group,
             play,
             play_more,
+            play_crease,
             pause,
             step,
             pill,
+            pill_dot,
             pill_text,
             play_menu: strip,
             play_items: Vec::new(),
@@ -483,14 +542,9 @@ impl Toolbar {
             (self.dock_left, Icon::DockLeft, TOOL_ICON, TOOL_PADDING),
             (self.dock_bottom, Icon::DockBottom, TOOL_ICON, TOOL_PADDING),
             (self.dock_right, Icon::DockRight, TOOL_ICON, TOOL_PADDING),
-            (self.pause, Icon::Pause, 18.0, Vec2::new(4.0, 3.0)),
-            (self.step, Icon::Step, 18.0, Vec2::new(4.0, 3.0)),
-            (
-                self.play_more,
-                Icon::ChevronDown,
-                MORE_ICON,
-                Vec2::new(2.0, 4.0),
-            ),
+            (self.pause, Icon::Pause, SMALL_ICON, Vec2::ZERO),
+            (self.step, Icon::Step, SMALL_ICON, Vec2::ZERO),
+            (self.play_more, Icon::ChevronDown, MORE_ICON, Vec2::ZERO),
         ] {
             if let Some(b) = node_mut::<Button>(tree, id) {
                 b.set_icon(Some(ButtonIcon {
@@ -526,6 +580,17 @@ impl Toolbar {
                     ..ButtonIcon::new(image)
                 }));
             }
+        }
+    }
+
+    /// Pause's icon: Play while held (a click goes on).
+    fn set_pause_icon(&self, tree: &mut NodeTree, held: bool) {
+        let Some(sheet) = self.icons else { return };
+        let icon = if held { Icon::Play } else { Icon::Pause };
+        if let Some(b) = node_mut::<Button>(tree, self.pause)
+            && let Some(i) = &mut b.icon
+        {
+            i.image = sheet.image(icon);
         }
     }
 
@@ -633,18 +698,18 @@ impl Toolbar {
             (true, true) => PILL_SHORT_W,
         };
         let x = group_x(width, left_end, right_start, pill_w).round();
-        let y = ((TOP_H - GROUP_H - 2.0 * GROUP_PAD - 2.0) / 2.0).round();
+        let y = ((TOP_H - TRACK_H) / 2.0).round();
         place::<Panel>(
             tree,
             self.play_group,
             Vec2::new(x, y),
-            Vec2::new(GROUP_W, 0.0),
+            Vec2::new(GROUP_W, TRACK_H),
         );
-        place::<HBox>(
+        place::<Panel>(
             tree,
             self.pill,
-            Vec2::new(x + GROUP_W + 12.0, y + GROUP_PAD + 1.0),
-            Vec2::ZERO,
+            Vec2::new(x + GROUP_W + 10.0, y),
+            Vec2::new(0.0, TRACK_H),
         );
         if self.play_menu != self.strip {
             place::<Panel>(
@@ -715,31 +780,34 @@ impl Toolbar {
         set_button(tree, self.play, if running { STOP_TEXT } else { PLAY_TEXT });
         self.set_play_icon(tree, running);
         let p = style::palette();
-        for (id, tint) in [
-            (self.play, if running { p.stop } else { p.play }),
-            (
-                self.play_more,
-                style::mix(if running { p.stop } else { p.play }, Color::BLACK, 0.12),
-            ),
-        ] {
+        // Play in the accent, Stop in the red; the ▾ the same, a crease
+        // between.
+        let fill = if running { p.stop } else { p.accent };
+        for id in [self.play, self.play_more] {
             if let Some(b) = node_mut::<Button>(tree, id) {
-                b.tint = Some(tint);
+                let tint = running.then_some(p.stop);
+                if b.tint != tint {
+                    b.tint = tint;
+                }
                 if id == self.play {
-                    b.base_mut().tooltip = if running { STOP_TIP } else { PLAY_TIP }.to_string();
+                    let tip = if running { STOP_TIP } else { PLAY_TIP };
+                    if b.base().tooltip != tip {
+                        b.base_mut().tooltip = tip.to_string();
+                    }
                 }
             }
         }
+        if let Some(c) = node_mut::<Panel>(tree, self.play_crease) {
+            c.background = Some(crease(fill));
+        }
         let paused = matches!(text.run, RunState::InEditor { paused: true, .. });
+        self.set_pause_icon(tree, paused);
         if let Some(b) = node_mut::<Button>(tree, self.pause) {
             if b.is_disabled() == in_editor {
                 b.set_disabled(!in_editor);
             }
             b.set_selected(paused);
-            let tip = if paused {
-                "Go on (F7)"
-            } else {
-                "Hold the game (F7)"
-            };
+            let tip = if paused { RESUME_TIP } else { PAUSE_TIP };
             if b.base().tooltip != tip {
                 b.base_mut().tooltip = tip.to_string();
             }
@@ -749,8 +817,12 @@ impl Toolbar {
         {
             b.set_disabled(!paused);
         }
-        // The pill: "Playing · 60 fps", "Paused", "Playing in a window".
+        // The pill: "Playing · 60 fps", "Paused", "Playing in a window";
+        // its dot green, amber while held.
         set_visible(tree, self.pill, running);
+        if let Some(l) = node_mut::<Label>(tree, self.pill_dot) {
+            l.color = Some(if paused { p.warning } else { p.playing_frame });
+        }
         let words = match text.run {
             RunState::Editing => String::new(),
             RunState::InEditor { paused: true, .. } => "Paused".to_string(),

@@ -425,9 +425,19 @@ the design notes' v0.4 decisions page; each entry names its own.
 - **One top bar** (v0.4 D7.6). The menu row and the toolbar are one bar:
   the flame and "Ember", the menus, the file actions, **Play in the
   middle** with its ▾ menu, Pause (F7) and Step (F8) beside it, the
-  scene's name and the dock toggles on the right. Play reads white on a
-  darker green (4.9:1); Stop takes its place while a game runs, and a
-  "● Playing · 60 fps" pill shows the real frames a second.
+  scene's name and the dock toggles on the right. Stop takes Play's
+  place while a game runs, and a "● Playing · 60 fps" chip shows the
+  real frames a second.
+- **One Play control** (v0.4). Play and its ▾ are one split button in
+  the accent (a crease between them, square where they meet), Pause and
+  Step icon buttons beside them, all one height inside a rounded track
+  the toolbar buttons' height. Play takes the accent instead of its own
+  green, so it matches the accent you picked in the dark and the light
+  theme; Stop is red, its ▾ too. While a game runs a soft green chip
+  says "● Playing · 60 fps" (an amber dot and "Paused" while held, Pause
+  lit and showing ▶). Every part's tooltip names its key (F5, ⇧F5, F6,
+  F7, F8). `ember-ui`: `Button::with_joined` squares the corners where
+  buttons meet.
 - **The Play menu** (v0.4 D7.6). Play in the editor (F5), Play in a
   window (⇧F5), Play this scene (F6) and "Default for the Play button…"
   (Editor Settings › General). F5 and the Play button play where
