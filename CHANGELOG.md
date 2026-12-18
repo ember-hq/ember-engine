@@ -756,6 +756,29 @@ the design notes' v0.4 decisions page; each entry names its own.
   class** (ADR-092), as it already did for nodes opened from the file. Such
   nodes no longer write every default, so scenes stay small, and they follow
   a default that changes later.
+- Editor spacing: one scale on a 4 px grid (2, 4, 8, 12, 16, 24, 32) and
+  names for what each gap is for (panel padding, section gap, row gap,
+  label gap, inline gap, dialog padding), with the control and row
+  heights, in the editor's style module. The inspector and the live
+  inspector use it.
+- Inspector: rows sit on one grid, a label column then a value column
+  that single and paired values share, so Rotation and Z line up with
+  Position's X and Y. A vector's coloured X and Y tags are inside its
+  fields (drag one to scrub that part), the degrees sign is inside the
+  field's right edge, labels that scrub show the left–right pointer and
+  the Visible checkbox sits at the fields' edge. The reset button shows
+  its arrow on every row that differs from its default, says what it puts
+  back ("Back to default: 16") and keeps its column, so nothing moves.
+- Inspector: folding a section hides its rows in place and slides them
+  shut or open, like the scene tree, instead of building the inspector
+  again (it no longer flickers). Sections have a line between them.
+- Inspector: the node card has a square kind tile, the name field, and
+  under it the class and a script chip: a click opens the script, or
+  attaches one when there is none.
+- UI controls: a text field can show a coloured tag before its text
+  (`TextInput::with_prefix`) and a dimmed unit after it
+  (`TextInput::with_suffix`); any control can ask for another pointer
+  than its own (`ControlExt::with_cursor`, `ControlBase::cursor`).
 
 ### Fixed
 - **Removing a game from the start screen's list no longer throws the screen out of shape.** Its message printed the game's whole path, which widened the left column and pushed the list off to the right; the message now names the game, and any long message is cut with "…".

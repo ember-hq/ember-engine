@@ -186,8 +186,10 @@ fn the_outline_lists_every_scene_node() {
 fn clicking_a_node_fills_the_inspector() {
     let mut e = editor();
     select_sprite(&mut e);
-    let header = panel::<Inspector>(&e.tree).unwrap().header;
-    assert_eq!(label(&e, header), "Block · no script");
+    let i = panel::<Inspector>(&e.tree).unwrap();
+    let (header, chip) = (i.header, i.script_chip);
+    assert_eq!(label(&e, header), "Block");
+    assert_eq!(widget::<Button>(&e, chip).text, "No script");
     assert_eq!(texts(&e, "size"), ["32", "32"]);
     let _texture = row(&e, "texture");
     let b = outline_button(&e, "Sprite");

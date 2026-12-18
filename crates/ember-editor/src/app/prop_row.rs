@@ -1,50 +1,57 @@
 //! The property rows the inspector and the live inspector share (v0.4
-//! D7.5): one 28 px row per value, a label column and a field column.
+//! D7.5): one row per value on a two-column grid, a label column
+//! [`LABEL_W`] wide and a value column that fills the rest, then a
+//! reserved reset column (D7.8).
 //!
 //! ```text
-//!  Position        X [ 120   ]  Y [ 64    ]  ↺
-//!  Rotation          [ 90                °]
-//!  Visible           [✓]
-//!  Shape             [ Rect             ▼ ]
-//!  Modulate          [■] [ #CCC2DB        ]
-//!  Texture           [ art/sky.png      ] 📂
+//!  Position   [X 120      ] [Y 64       ] ↺
+//!  Rotation   [ 90                    ° ]
+//!  Visible    [✓]
+//!  Shape      [ Rect                  ▾ ]
+//!  Modulate   [■] [ #CCC2DB             ]
+//!  Texture    [ art/sky.png           ] 📂
 //! ```
 //!
+//! - Every value column starts and ends at the same x: a vector's two
+//!   fields split it, a single field spans it, so single and paired
+//!   rows line up. Gaps come from [`style::space`].
 //! - The label is the key made readable ([`humanise`]: `floor_max_angle`
 //!   reads "Floor max angle"); its tooltip has the raw key and what the
 //!   property does (ADR-108). Dragging a number's label (or a vector's X
-//!   or Y letter) scrubs it ([`Scrub`]): Shift for fine steps, Cmd or
-//!   Ctrl for coarse ones.
+//!   or Y tag, inside its field) scrubs it ([`Scrub`]): Shift for fine
+//!   steps, Cmd or Ctrl for coarse ones. Both show the left–right
+//!   pointer.
 //! - Numbers show at most three decimals ([`number_text`]); a field left
 //!   as shown sets nothing, so the stored value keeps its precision.
-//!   `rotation` (radians) shows in degrees, other angles get a ° too.
+//!   `rotation` (radians) shows in degrees, other angles too, with the
+//!   ° inside the field's right edge.
 //! - A bool is a small checkbox, an enum opens a [`ListPopup`], a colour
 //!   is a swatch (it opens the [`ColorPicker`]) and a hex field, a file is
 //!   a field and a folder button.
-//! - A reset button (↺) at the end shows on hover when the value differs
-//!   from its default.
+//! - The reset button (↺, "Back to default: 16") shows on rows whose
+//!   value differs from its default, in a column every row keeps, so
+//!   nothing moves when it comes or goes.
 
-use super::style::{self, ROW_H};
+use super::style::{self, CONTROL_H, ROW_H, space};
 use super::{add, node_mut, place, set_button, set_field, set_label, set_visible};
 use crate::icons::{Icon, IconSheet};
 use crate::value;
+use ember_core::CursorIcon;
 use ember_core::math::Rect;
 use ember_core::{Color, Variant};
 use ember_scene::{NodeContext, NodeId, NodeTree, PropertyHint};
 use ember_ui::prelude::*;
-use ember_ui::widgets::{CHECK_INDENT, SCROLLBAR_WIDTH};
+use ember_ui::widgets::{CHECK_INDENT, PREFIX_W, SCROLLBAR_WIDTH};
 use glam::Vec2;
 
-/// The label column at the default dock width.
-pub const LABEL_W: f32 = 104.0;
-/// A vector's axis letter.
-const AXIS_W: f32 = 12.0;
+/// The label column.
+pub const LABEL_W: f32 = 96.0;
 /// The reset button's column (kept even without one, so fields line up).
-const RESET_W: f32 = 22.0;
+pub const RESET_W: f32 = 20.0;
 /// The checkbox's side.
-const CHECK: f32 = 18.0;
+const CHECK: f32 = 16.0;
 /// Small icons in a row.
-const ROW_ICON: f32 = 16.0;
+const ROW_ICON: f32 = space::ICON;
 
 /// Words written in capitals in a readable name.
 const ACRONYMS: &[&str] = &[
@@ -321,6 +328,35 @@ pub struct PropRow {
     pub range: Option<[f32; 2]>,
 }
 
+/// A value as the reset button's tooltip names it: `16`, `0, 0`,
+/// `90°`, `on`, `#FFFFFF`, `Rect`.
+pub fn value_text(v: &Variant, angle: Option<Angle>) -> String {
+    match v {
+        Variant::Bool(b) => if *b { "on" } else { "off" }.into(),
+        Variant::String(s) if s.is_empty() => "empty".into(),
+        Variant::String(s) => s.clone(),
+        _ => {
+            let parts = shown_parts(v, angle).join(", ");
+            if angle.is_some() {
+                format!("{parts}°")
+            } else {
+                parts
+            }
+        }
+    }
+}
+
+/// The reset button's tooltip: what it puts back.
+pub fn reset_tooltip(spec: &RowSpec) -> String {
+    match (&spec.default, spec.group) {
+        (Some(d), _) => format!("Back to default: {}", value_text(d, spec.angle)),
+        (None, Group::Property) if spec.reset_always => "Back to the instance's scene".into(),
+        (None, Group::Property) => "Back to default".into(),
+        (None, Group::Export) => "Back to the script's default".into(),
+        (None, Group::Param) => "Back to the shader's default".into(),
+    }
+}
+
 impl PropRow {
     /// The reset button has something to put back.
     pub fn differs(&self) -> bool {
@@ -417,14 +453,15 @@ impl PropRow {
     }
 }
 
-/// Spawn one row under `list`.
+/// Spawn one row under `list`: the label column, the value column
+/// (fields, a checkbox, a list, a swatch) and the reset column.
 pub fn spawn_row(ctx: &mut NodeContext, list: NodeId, spec: &RowSpec) -> PropRow {
     let p = style::palette();
     let theme = style::theme();
     let row = ctx.spawn_child(
         list,
         HBox::new()
-            .with_spacing(4.0)
+            .with_spacing(space::LABEL_GAP)
             .with_min_size(Vec2::new(0.0, ROW_H)),
     );
     let label_colour = match spec.mark {
@@ -432,23 +469,42 @@ pub fn spawn_row(ctx: &mut NodeContext, list: NodeId, spec: &RowSpec) -> PropRow
         Mark::Set | Mark::Changed => p.text,
         Mark::Plain => p.text_secondary,
     };
-    let label = ctx.spawn_child(
+    let kind = kind_of(spec.value, spec.hint);
+    let scrubs = spec.editable
+        && matches!(kind, Kind::Fields(_))
+        && matches!(
+            spec.value,
+            Variant::Int(_) | Variant::Float(_) | Variant::Vec2(_)
+        );
+    let mut label = Label::new(humanise(spec.key))
+        .with_ellipsis()
+        .with_color(label_colour)
+        .with_size(theme.font_size_small + 1.0)
+        .with_min_size(Vec2::new(LABEL_W, ROW_H))
+        .with_tooltip(PropRow::tooltip(spec.key, spec.doc));
+    if scrubs {
+        label = label.with_cursor(CursorIcon::ResizeEw);
+    }
+    let label = ctx.spawn_child(row, label);
+    // The value column: every row's starts and ends at the same x.
+    let values = ctx.spawn_child(
         row,
-        Label::new(humanise(spec.key))
-            .with_ellipsis()
-            .with_color(label_colour)
-            .with_size(theme.font_size_small + 1.0)
-            .with_min_size(Vec2::new(LABEL_W, ROW_H))
-            .with_tooltip(PropRow::tooltip(spec.key, spec.doc)),
+        HBox::new()
+            .with_spacing(space::INLINE_GAP)
+            .with_min_size(Vec2::new(0.0, ROW_H))
+            .expanding(),
     );
     let border = (spec.mark == Mark::Changed).then_some(p.changed);
     let field = |text: String| {
         let mut f = TextInput::new()
             .with_text(text)
-            .with_min_size(Vec2::new(24.0, ROW_H))
+            .with_min_size(Vec2::new(24.0, CONTROL_H))
             .with_tooltip(spec.doc)
             .expanding();
         f.border_color = border;
+        if spec.angle.is_some() {
+            f.suffix = "°".into();
+        }
         f
     };
     let shown = shown_parts(spec.value, spec.angle);
@@ -456,7 +512,7 @@ pub fn spawn_row(ctx: &mut NodeContext, list: NodeId, spec: &RowSpec) -> PropRow
     let mut pick = None;
     let (editor, text) = if !spec.editable {
         let t = ctx.spawn_child(
-            row,
+            values,
             Label::new(value::format(spec.value))
                 .with_ellipsis()
                 .with_color(p.text_muted)
@@ -465,17 +521,17 @@ pub fn spawn_row(ctx: &mut NodeContext, list: NodeId, spec: &RowSpec) -> PropRow
         );
         (None, Some(t))
     } else {
-        let editor = match kind_of(spec.value, spec.hint) {
+        let editor = match kind {
             Kind::Toggle => {
                 let slot = ctx.spawn_child(
-                    row,
+                    values,
                     Panel::transparent()
-                        .with_min_size(Vec2::new(24.0, ROW_H))
+                        .with_min_size(Vec2::new(CHECK, ROW_H))
                         .expanding(),
                 );
                 let mut b = Button::new("")
                     .with_anchors(Anchors::new(0.0, 0.5, 0.0, 0.5))
-                    .with_offset(Vec2::new(1.0, -CHECK / 2.0))
+                    .with_offset(Vec2::new(0.0, -CHECK / 2.0))
                     .with_min_size(Vec2::splat(CHECK))
                     .with_padding(Vec2::ZERO)
                     .with_size(theme.font_size_small)
@@ -490,54 +546,60 @@ pub fn spawn_row(ctx: &mut NodeContext, list: NodeId, spec: &RowSpec) -> PropRow
                 };
                 let b = Button::new(spec.value.as_str().unwrap_or(""))
                     .dropdown()
-                    .with_min_size(Vec2::new(24.0, ROW_H))
+                    .with_min_size(Vec2::new(24.0, CONTROL_H))
                     .with_tooltip(spec.doc)
                     .expanding();
-                RowEditor::Cycle(ctx.spawn_child(row, b), names)
+                RowEditor::Cycle(ctx.spawn_child(values, b), names)
             }
             Kind::Color => {
                 let c = spec.value.as_color().unwrap_or(Color::WHITE);
                 let swatch = ctx.spawn_child(
-                    row,
+                    values,
                     Button::new("")
                         .with_style(ButtonStyle::Accent)
                         .with_tint(c)
-                        .with_min_size(Vec2::new(ROW_H + 6.0, ROW_H))
+                        .with_min_size(Vec2::new(CONTROL_H + space::SM, CONTROL_H))
                         .with_tooltip("Pick a colour"),
                 );
-                let hex = ctx.spawn_child(row, field(shown[0].clone()));
+                let hex = ctx.spawn_child(values, field(shown[0].clone()));
                 RowEditor::Color { swatch, hex }
             }
             Kind::Fields(_) => {
                 let vector = matches!(spec.value, Variant::Vec2(_));
                 let mut fields = Vec::new();
                 for (i, text) in shown.iter().enumerate() {
-                    if vector {
-                        let (letter, colour) = if i == 0 {
-                            ("X", p.axis_x)
-                        } else {
-                            ("Y", p.axis_y)
-                        };
-                        axes.push(
-                            ctx.spawn_child(
-                                row,
-                                Label::new(letter)
-                                    .with_color(colour)
-                                    .with_size(theme.font_size_small)
-                                    .with_align(Alignment::Center)
-                                    .with_min_size(Vec2::new(AXIS_W, ROW_H))
-                                    .with_tooltip("Drag to change it"),
-                            ),
-                        );
+                    if !vector {
+                        fields.push(ctx.spawn_child(values, field(text.clone())));
+                        continue;
                     }
-                    fields.push(ctx.spawn_child(row, field(text.clone())));
-                }
-                if spec.angle.is_some() {
-                    ctx.spawn_child(
-                        row,
-                        Label::new("°")
-                            .with_color(p.text_muted)
-                            .with_min_size(Vec2::new(8.0, ROW_H)),
+                    // The axis tag sits inside the field; a handle over
+                    // it scrubs that part (and keeps the press from the
+                    // text).
+                    let (letter, colour) = if i == 0 {
+                        ("X", p.axis_x)
+                    } else {
+                        ("Y", p.axis_y)
+                    };
+                    let cell = ctx.spawn_child(
+                        values,
+                        Panel::transparent()
+                            .with_min_size(Vec2::new(24.0, CONTROL_H))
+                            .expanding(),
+                    );
+                    let f = field(text.clone())
+                        .with_prefix(letter, Some(colour))
+                        .with_anchors(Anchors::FULL_RECT);
+                    fields.push(ctx.spawn_child(cell, f));
+                    axes.push(
+                        ctx.spawn_child(
+                            cell,
+                            Panel::transparent()
+                                .with_anchors(Anchors::new(0.0, 0.0, 0.0, 1.0))
+                                .with_min_size(Vec2::new(PREFIX_W, 0.0))
+                                .with_cursor(CursorIcon::ResizeEw)
+                                .with_tooltip(format!("Drag to change {letter}"))
+                                .blocking(),
+                        ),
                     );
                 }
                 if spec.file {
@@ -545,7 +607,7 @@ pub fn spawn_row(ctx: &mut NodeContext, list: NodeId, spec: &RowSpec) -> PropRow
                         .flat()
                         .with_align(Alignment::Center)
                         .with_padding(Vec2::ZERO)
-                        .with_min_size(Vec2::new(RESET_W + 2.0, ROW_H))
+                        .with_min_size(Vec2::new(CONTROL_H, CONTROL_H))
                         .with_tooltip("Pick a file");
                     if let Some(sheet) = spec.icons {
                         b.set_icon(Some(ButtonIcon {
@@ -555,7 +617,7 @@ pub fn spawn_row(ctx: &mut NodeContext, list: NodeId, spec: &RowSpec) -> PropRow
                             ..ButtonIcon::new(sheet.image(Icon::FolderOpen))
                         }));
                     }
-                    pick = Some(ctx.spawn_child(row, b));
+                    pick = Some(ctx.spawn_child(values, b));
                 }
                 RowEditor::Fields {
                     fields,
@@ -571,14 +633,14 @@ pub fn spawn_row(ctx: &mut NodeContext, list: NodeId, spec: &RowSpec) -> PropRow
             .flat()
             .with_align(Alignment::Center)
             .with_padding(Vec2::ZERO)
-            .with_min_size(Vec2::new(RESET_W, ROW_H))
-            .with_tooltip("Put back the default");
-        paint_reset(&mut b, spec.icons, spec.reset_always && differs);
-        Some(ctx.spawn_child(row, b))
+            .with_min_size(Vec2::new(RESET_W, CONTROL_H))
+            .with_tooltip(reset_tooltip(spec));
+        paint_reset(&mut b, spec.icons, differs, false);
+        Some(ctx.spawn_child(values, b))
     } else {
         ctx.spawn_child(
-            row,
-            Panel::transparent().with_min_size(Vec2::new(RESET_W, ROW_H)),
+            values,
+            Panel::transparent().with_min_size(Vec2::new(RESET_W, CONTROL_H)),
         );
         None
     };
@@ -628,15 +690,15 @@ fn paint_check(b: &mut Button, on: bool) {
     }
 }
 
-/// The reset button: shown when `shown` (hovered, or always), else
-/// clear but still in its place.
-pub fn paint_reset(b: &mut Button, icons: Option<IconSheet>, shown: bool) {
+/// The reset button: there only when the value differs from its
+/// default (`shown`; its column stays either way), brighter while its
+/// row is `hovered`. The icon is the curved back arrow.
+pub fn paint_reset(b: &mut Button, icons: Option<IconSheet>, shown: bool, hovered: bool) {
     let p = style::palette();
-    let tint = if shown {
-        p.text_secondary
-    } else {
-        Color::new(0.0, 0.0, 0.0, 0.0)
-    };
+    if b.base().visible != shown {
+        b.base_mut().visible = shown;
+    }
+    let tint = if hovered { p.text } else { p.text_muted };
     match icons {
         Some(sheet) => {
             let want = ButtonIcon {
@@ -1590,9 +1652,8 @@ impl RowsUi {
         for r in rows {
             let Some(b) = r.reset else { continue };
             let on = self.hovered.as_ref() == Some(&(r.group, r.key.clone()));
-            let shown = r.differs() && (on || r.reset_always);
             if let Some(b) = node_mut::<Button>(tree, b) {
-                paint_reset(b, icons, shown);
+                paint_reset(b, icons, r.differs(), on);
             }
         }
         out
