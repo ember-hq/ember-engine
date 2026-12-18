@@ -4711,7 +4711,7 @@ impl Node for EditorApp {
                 self.live_frame(dt, ctx);
                 // The game's copies and saves go through; going
                 // fullscreen would take the editor's window, so that is
-                // dropped (ADR-093).
+                // dropped (ADR-093), and so is a pointer shape.
                 for request in self
                     .play
                     .as_mut()
@@ -4725,7 +4725,8 @@ impl Node for EditorApp {
                         R::PickFile { accept } => {
                             ctx.pick_file(accept);
                         }
-                        R::Fullscreen(_) => {}
+                        // The editor's window and pointer stay the editor's.
+                        R::Fullscreen(_) | R::Cursor(_) => {}
                     }
                 }
             }

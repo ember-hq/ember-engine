@@ -361,6 +361,13 @@ the design notes' v0.4 decisions page; each entry names its own.
 
 #### For Rust code
 
+- **The mouse pointer's shape** (v0.4 D7.5b): `NodeContext::set_cursor`
+  asks the window for a `CursorIcon` (the arrow, a hand, a text beam, a
+  cross, move, not allowed, four resize arrows, busy, help) through the
+  new `PlatformRequest::Cursor`. The macroquad runner sends it to the
+  window only when it changes, natively and in the browser. Nothing asks
+  for one unless a node does, so games keep the system's arrow; the
+  editor's Play drops a game's request.
 - **Icons in the UI** (v0.4 D7.2): `ember_ui::Icon` draws one cell of a
   texture (an icon sheet), tinted, at a size; `Button::with_icon` puts one
   before the text, and `icon_only` in its place, the text kept as the

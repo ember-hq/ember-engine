@@ -24,6 +24,42 @@ pub enum PlatformRequest {
     /// Open the browser's file picker (`accept`: e.g. `".txt"`). Does
     /// nothing natively, where files come in by drag and drop.
     PickFile { accept: Option<String> },
+    /// Show this shape of mouse pointer over the window until the next
+    /// such request. Nothing asks for one unless a node does (the editor
+    /// over its handles and splitters), so a game keeps the system's
+    /// arrow.
+    Cursor(CursorIcon),
+}
+
+/// The shape of the mouse pointer ([`PlatformRequest::Cursor`]): the
+/// shapes every desktop and browser has. The names follow CSS.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum CursorIcon {
+    /// The system's arrow.
+    #[default]
+    Default,
+    /// A hand: something to click.
+    Pointer,
+    /// An I-beam: text to select or type in.
+    Text,
+    /// A cross, for aiming at a point.
+    Crosshair,
+    /// Four arrows: something to drag anywhere.
+    Move,
+    /// Something that cannot be done here.
+    NotAllowed,
+    /// Left–right arrows: resize or move sideways.
+    ResizeEw,
+    /// Up–down arrows: resize or move up and down.
+    ResizeNs,
+    /// Arrows along the rising diagonal (top-right to bottom-left).
+    ResizeNesw,
+    /// Arrows along the falling diagonal (top-left to bottom-right).
+    ResizeNwse,
+    /// Busy.
+    Wait,
+    /// A question mark.
+    Help,
 }
 
 /// Fixed physics tick, in seconds.
