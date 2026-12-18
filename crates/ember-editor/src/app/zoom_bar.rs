@@ -111,7 +111,13 @@ impl ZoomBar {
                 .blocking()
                 .hidden(),
         );
-        let list = add(tree, menu, VBox::new().with_spacing(1.0));
+        let list = add(
+            tree,
+            menu,
+            VBox::new()
+                .with_spacing(1.0)
+                .with_anchors(Anchors::FULL_RECT),
+        );
         let entries = std::iter::once(("Fit".to_string(), cmd("0"), ViewCommand::Fit)).chain(
             MENU_ZOOMS.iter().map(|&z| {
                 let hint = if z == 1.0 {

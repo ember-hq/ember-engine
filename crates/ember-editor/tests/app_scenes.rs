@@ -283,9 +283,9 @@ fn a_dirty_switch_prompts() {
     let saved = std::fs::read_to_string(dir.join("levels/yard.escene")).unwrap();
     assert!(saved.contains("name: \"Floor\""), "{saved}");
 
-    // Quitting afterwards asks about quitting again.
+    // Quitting afterwards (Cmd+Q) asks about quitting again.
     dirty_crate(&mut e);
-    assert!(press(&mut e, &[Key::Escape]));
+    assert!(press(&mut e, &[Key::LeftSuper, Key::Q]));
     assert!(dialog_open(&e));
     assert_eq!(title(&e), "Save the changes to crate.escene?");
     assert!(alert_message(&e).starts_with("You are quitting the editor."));
@@ -353,20 +353,26 @@ fn a_click_places_an_instance_snapped_to_the_cell() {
 }
 
 #[test]
-fn escape_cancels_placing_before_it_means_quit() {
+fn escape_cancels_placing_and_never_quits() {
     let (mut e, _) = editor();
     pick(&mut e, "pieces/crate.escene", true);
     assert!(app(&e).placing.is_some());
     assert!(press(&mut e, &[Key::Escape]), "still running");
     assert_eq!(app(&e).placing, None);
     assert!(!app(&e).doc.can_undo());
-    // Clicking a node inside an instance selects the instance root.
+    // Clicking a node inside an instance selects the instance root
+    // (by its lower-right corner: the tool strip floats over the view's
+    // top-left one).
     let crate_ = app(&e).doc.find("Crate").unwrap();
-    click_at(&mut e, cell(1, 1));
+    let corner = Vec2::new(2.0 * CELL - 1.0, 2.0 * CELL - 1.0);
+    click_at(
+        &mut e,
+        preview_camera(None, &EditorLayout::default()).world_to_screen(corner),
+    );
     idle(&mut e);
     assert_eq!(app(&e).selected, Some(crate_));
-    // Then Escape quits (nothing to save).
-    assert!(!press(&mut e, &[Key::Escape]));
+    // Escape never quits.
+    assert!(press(&mut e, &[Key::Escape]));
 }
 
 #[test]

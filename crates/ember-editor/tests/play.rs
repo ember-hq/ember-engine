@@ -361,7 +361,7 @@ fn the_game_keys_do_not_drive_the_editor_panels() {
 }
 
 #[test]
-fn escape_no_longer_stops_play_and_quits_only_once_stopped() {
+fn escape_neither_stops_play_nor_quits() {
     let mut e = editor();
     let walker = app(&e).doc.root();
     app_mut(&mut e)
@@ -373,9 +373,9 @@ fn escape_no_longer_stops_play_and_quits_only_once_stopped() {
     assert!(app(&e).is_playing(), "Escape is not Stop (D7.6)");
     press(&mut e, Key::F5);
     assert!(!app(&e).is_playing());
-    // The next Escape is the editor's again: dirty, so it asks first.
+    // Stopped, Escape still never quits.
     assert!(press(&mut e, Key::Escape));
-    assert!(app(&e).status.starts_with("Unsaved changes"));
+    assert!(!app(&e).status.starts_with("Unsaved changes"));
 }
 
 #[test]

@@ -247,18 +247,29 @@ fn the_preview_is_clipped_to_its_area() {
 }
 
 #[test]
-fn escape_asks_with_unsaved_changes_and_never_drops_them() {
+fn quitting_asks_with_unsaved_changes_and_never_drops_them() {
     let mut e = editor();
     select_sprite(&mut e);
     edit(&mut e, "size", 0, "64");
-    assert!(press(&mut e, Key::Escape), "Escape only asks");
+    let quit = || Input {
+        keys_pressed: vec![Key::Q],
+        keys_down: vec![Key::LeftSuper, Key::Q],
+        ..Input::default()
+    };
+    // Escape never quits.
+    assert!(press(&mut e, Key::Escape));
+    assert!(step(&mut e, Input::default()));
+    assert!(!app(&e).status.contains("save them before quitting"));
+    assert!(step(&mut e, quit()), "Cmd+Q only asks");
+    assert!(step(&mut e, Input::default()));
     assert!(app(&e).status.contains("save them before quitting"));
     // In the alert Escape is Cancel (D7.7): the editor stays.
     assert!(press(&mut e, Key::Escape));
     assert!(step(&mut e, Input::default()));
     assert!(app(&e).doc.is_dirty());
     // Asked again, Cmd+Backspace is Don't save: it quits.
-    assert!(press(&mut e, Key::Escape));
+    assert!(step(&mut e, quit()));
+    assert!(step(&mut e, Input::default()));
     let discard = Input {
         keys_pressed: vec![Key::Backspace],
         keys_down: vec![Key::LeftSuper, Key::Backspace],

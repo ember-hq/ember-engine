@@ -1172,14 +1172,7 @@ pub fn draw(
     if let Some(drag) = view.drag.filter(|d| d.live) {
         draw_readout(r, doc, view, drag, &camera, layout.preview());
     }
-    // The mode, in the preview's corner.
-    let area = layout.preview();
-    r.draw_text(
-        view.mode.label(),
-        Vec2::new(area.x + 8.0, area.y + area.h - 8.0),
-        14.0,
-        p.text_muted,
-    );
+    // The mode shows in the tool strip over the view's corner (D7).
     r.pop_clip_rect();
 }
 

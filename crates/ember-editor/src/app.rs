@@ -63,6 +63,7 @@ pub mod start;
 pub mod style;
 pub mod themes;
 pub mod tile_view;
+pub mod tool_strip;
 pub mod toolbar;
 pub mod zoom;
 pub mod zoom_bar;
@@ -94,6 +95,7 @@ pub use settings_panel::{ActionEdit, Listen, SettingsPage, SettingsPanel};
 pub use shell_view::{OpenShell, ShellPanel, ShellTabs, TerminalView, shell_rect};
 pub use sprite_view::{FramePreview, SpriteField, SpritePanel, SpriteShow};
 pub use tile_view::{AutotileGrid, SlotPicked, TileField, TilePanel, TileShow};
+pub use tool_strip::ToolStrip;
 pub use toolbar::{ChromeText, RunState, Toolbar};
 pub use zoom::{SceneView, ViewCommand};
 pub use zoom_bar::ZoomBar;
@@ -412,6 +414,8 @@ pub struct Panels {
     pub tiles: NodeId,
     /// The zoom control over the edit view (D7.4).
     pub zoom: NodeId,
+    /// The gizmo's tools over the edit view (D7).
+    pub tools: NodeId,
     /// The docks' splitters, rails and bottom strip (D7.3).
     pub docks: NodeId,
     /// The question asked before unsaved changes are lost (D7.7).
@@ -3504,6 +3508,9 @@ impl EditorApp {
         if let Some(z) = node_mut::<ZoomBar>(tree, p.zoom).cloned() {
             z.set_icons(tree, sheet);
         }
+        if let Some(t) = node_mut::<ToolStrip>(tree, p.tools).cloned() {
+            t.set_icons(tree, sheet);
+        }
         if let Some(i) = node_mut::<Inspector>(tree, p.inspector) {
             i.set_icons(sheet);
         }
@@ -4223,6 +4230,12 @@ impl EditorApp {
         if let Some(z) = node_mut::<ZoomBar>(tree, p.zoom).cloned() {
             z.sync(tree, scene_front, area, zoom, fitted);
         }
+        // The gizmo's tools; a tile brush tool hides them, leaving the
+        // whole view to paint in.
+        let (mode, brushing) = (self.mode, self.brushing());
+        if let Some(t) = node_mut::<ToolStrip>(tree, p.tools).cloned() {
+            t.sync(tree, scene_front && !brushing, area, mode);
+        }
         let rebuild = std::mem::take(&mut self.outline_stale);
         let files = std::mem::take(&mut self.files_stale);
         let locked = self.locked_nodes();
@@ -4364,7 +4377,10 @@ impl EditorApp {
         let menu = node_mut::<MenuBar>(tree, panels.menu).is_some_and(|m| m.is_open());
         let zoom = node_mut::<ZoomBar>(tree, panels.zoom)
             .cloned()
-            .is_some_and(|z| z.covers(tree, pos));
+            .is_some_and(|z| z.covers(tree, pos))
+            || node_mut::<ToolStrip>(tree, panels.tools)
+                .cloned()
+                .is_some_and(|t| t.covers(tree, pos));
         let rows = Outline::menu_covers_at(tree, panels.outline, pos)
             || Inspector::covers_at(tree, panels.inspector, pos);
         dialog || menu || zoom || rows
@@ -5272,8 +5288,8 @@ impl Node for EditorApp {
             ctrl && (pressed(Key::Y) || (pressed(Key::Z) && shift)),
         );
         let delete = pressed(Key::Delete);
-        // Escape first cancels placing, then turns a brush tool off,
-        // then means quit.
+        // Escape cancels a drag, then placing, then turns a brush tool
+        // off.
         let drag_escape = escape && self.gizmo_drag.is_some();
         if drag_escape {
             self.gizmo_drag = None;
@@ -5285,8 +5301,10 @@ impl Node for EditorApp {
         let brush_escape = escape && !place_escape && self.brushing();
         // While a game runs (on the Scene tab, or in its window), Escape
         // does not mean quit (D7.6).
-        let close =
-            (escape && !brush_escape && !place_escape && !self.running()) || input.close_requested;
+        // Escape never quits (it cancels what is going on); Cmd or Ctrl+Q,
+        // File > Quit and the window's close button do, asking first if
+        // something is not saved.
+        let close = input.close_requested || (ctrl && pressed(Key::Q) && !modal);
         let tree = ctx.tree();
         let focused = node_mut::<UiRoot>(tree, panels.ui_root).and_then(|r| r.focused());
         let in_code =
@@ -5838,6 +5856,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
     let live = LiveInspector::build(tree, ui_root, &layout);
     let docks = Docks::build(tree, ui_root, &layout);
     let zoom = ZoomBar::build(tree, ui_root);
+    let tools = ToolStrip::build(tree, ui_root);
     // Popups go last so they draw (and take the pointer) over the panels.
     menu.build_dropdowns(tree, ui_root, &layout);
     toolbar.build_play_menu(tree, ui_root);
@@ -5862,6 +5881,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
         sprites: add(tree, root, sprites),
         tiles: add(tree, root, tiles),
         zoom: add(tree, root, zoom),
+        tools: add(tree, root, tools),
         docks: add(tree, root, docks),
         alert: add(tree, root, alert),
         editor_settings: add(tree, root, editor_settings),
