@@ -58,14 +58,186 @@ impl EditorSettings {
             .unwrap_or_default()
     }
 
+    /// Save the docks' arrangement; the section's other keys (such as
+    /// `remember`) stay.
     pub fn set_layout(&mut self, layout: &DockLayout) {
-        self.sections.insert("layout".into(), layout.to_json());
+        let Value::Object(docks) = layout.to_json() else {
+            return;
+        };
+        let section = self.section_mut("layout");
+        for (k, v) in docks {
+            section.insert(k, v);
+        }
     }
 
-    /// Forget the docks' arrangement (View > Reset Layout).
+    /// Forget the docks' arrangement (View > Reset Layout); `remember`
+    /// stays.
     pub fn clear_layout(&mut self) {
+        let remember = self.get("layout", REMEMBER).cloned();
         self.sections.remove("layout");
+        if let Some(r) = remember {
+            self.set("layout", REMEMBER, r);
+        }
     }
+
+    // --- Editor Settings (v0.4 D7.7) -----------------------------------
+
+    /// The value of `key` in `section`, if the file has it.
+    pub fn get(&self, section: &str, key: &str) -> Option<&Value> {
+        self.sections.get(section)?.get(key)
+    }
+
+    /// Set `key` in `section` (made, or replaced if it was not an
+    /// object); the section's other keys stay.
+    pub fn set(&mut self, section: &str, key: &str, value: impl Into<Value>) {
+        self.section_mut(section).insert(key.into(), value.into());
+    }
+
+    fn section_mut(&mut self, section: &str) -> &mut Map<String, Value> {
+        let slot = self
+            .sections
+            .entry(section.to_string())
+            .or_insert_with(|| Value::Object(Map::new()));
+        if !slot.is_object() {
+            *slot = Value::Object(Map::new());
+        }
+        match slot {
+            Value::Object(m) => m,
+            _ => unreachable!("made an object above"),
+        }
+    }
+
+    fn flag(&self, section: &str, key: &str, fallback: bool) -> bool {
+        self.get(section, key)
+            .and_then(Value::as_bool)
+            .unwrap_or(fallback)
+    }
+
+    /// `general.play_default`: where the Play button (F5) runs the game.
+    pub fn play_default(&self) -> PlayDefault {
+        match self.get("general", "play_default").and_then(Value::as_str) {
+            Some("window") => PlayDefault::Window,
+            _ => PlayDefault::Editor,
+        }
+    }
+
+    pub fn set_play_default(&mut self, play: PlayDefault) {
+        self.set("general", "play_default", play.key());
+    }
+
+    /// `general.pause_on_scene_tab`: the game waits while the Scene tab
+    /// is in front (on unless turned off).
+    pub fn pause_on_scene_tab(&self) -> bool {
+        self.flag("general", "pause_on_scene_tab", true)
+    }
+
+    pub fn set_pause_on_scene_tab(&mut self, on: bool) {
+        self.set("general", "pause_on_scene_tab", on);
+    }
+
+    /// `appearance.reduce_motion`: fewer animations (off unless turned
+    /// on).
+    pub fn reduce_motion(&self) -> bool {
+        self.flag("appearance", "reduce_motion", false)
+    }
+
+    pub fn set_reduce_motion(&mut self, on: bool) {
+        self.set("appearance", "reduce_motion", on);
+    }
+
+    /// `appearance.theme`: the editor's colours.
+    pub fn theme_choice(&self) -> ThemeChoice {
+        match self.get("appearance", "theme").and_then(Value::as_str) {
+            Some("ember-light") => ThemeChoice::EmberLight,
+            Some("file") => ThemeChoice::File,
+            _ => ThemeChoice::EmberDark,
+        }
+    }
+
+    pub fn set_theme_choice(&mut self, theme: ThemeChoice) {
+        self.set("appearance", "theme", theme.key());
+    }
+
+    /// `appearance.accent`: the accent colour as `#RRGGBB`, when one
+    /// was picked (else the theme's own).
+    pub fn accent(&self) -> Option<&str> {
+        self.get("appearance", "accent").and_then(Value::as_str)
+    }
+
+    pub fn set_accent(&mut self, hex: Option<&str>) {
+        match hex {
+            Some(h) => self.set("appearance", "accent", h),
+            None => {
+                if let Some(Value::Object(m)) = self.sections.get_mut("appearance") {
+                    m.remove("accent");
+                }
+            }
+        }
+    }
+
+    /// `layout.remember`: the docks come back as they were left (on
+    /// unless turned off).
+    pub fn remember_layout(&self) -> bool {
+        self.flag("layout", REMEMBER, true)
+    }
+
+    pub fn set_remember_layout(&mut self, on: bool) {
+        self.set("layout", REMEMBER, on);
+    }
+}
+
+/// The key of the docks' "remember the layout" switch, in `layout`.
+const REMEMBER: &str = "remember";
+
+/// Where the Play button runs the game (`general.play_default`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PlayDefault {
+    /// In the editor's Game tab.
+    #[default]
+    Editor,
+    /// In a window of its own.
+    Window,
+}
+
+impl PlayDefault {
+    /// Its value in the settings file.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Editor => "editor",
+            Self::Window => "window",
+        }
+    }
+}
+
+/// The editor's colours (`appearance.theme`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ThemeChoice {
+    #[default]
+    EmberDark,
+    EmberLight,
+    /// The user's `theme.json` in the editor's config folder.
+    File,
+}
+
+impl ThemeChoice {
+    pub const ALL: [Self; 3] = [Self::EmberDark, Self::EmberLight, Self::File];
+
+    /// Its value in the settings file.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::EmberDark => "ember-dark",
+            Self::EmberLight => "ember-light",
+            Self::File => "file",
+        }
+    }
+}
+
+/// Read `dir`'s settings, change them with `f` and write them back, the
+/// other keys kept.
+pub fn update(dir: &Path, f: impl FnOnce(&mut EditorSettings)) -> std::io::Result<()> {
+    let mut s = EditorSettings::load(dir);
+    f(&mut s);
+    s.save(dir)
 }
 
 /// Read `dir`'s file, set its layout to `layout` and write it back, the
@@ -108,6 +280,66 @@ mod tests {
         let back = EditorSettings::load(&dir);
         assert_eq!(back.layout(), d);
         assert_eq!(back.sections["play"]["default"], "scene");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn editor_settings_keys_round_trip_beside_the_layout() {
+        let dir = temp("keys");
+        let s = EditorSettings::load(&dir);
+        assert_eq!(s.play_default(), PlayDefault::Editor);
+        assert!(s.pause_on_scene_tab());
+        assert!(!s.reduce_motion());
+        assert_eq!(s.theme_choice(), ThemeChoice::EmberDark);
+        assert_eq!(s.accent(), None);
+        assert!(s.remember_layout());
+        update(&dir, |s| {
+            s.set_play_default(PlayDefault::Window);
+            s.set_pause_on_scene_tab(false);
+            s.set_reduce_motion(true);
+            s.set_theme_choice(ThemeChoice::File);
+            s.set_accent(Some("#7C9CFF"));
+            s.set_remember_layout(false);
+        })
+        .unwrap();
+        save_layout(&dir, &DockLayout::default()).unwrap();
+        let back = EditorSettings::load(&dir);
+        assert_eq!(back.play_default(), PlayDefault::Window);
+        assert!(!back.pause_on_scene_tab());
+        assert!(back.reduce_motion());
+        assert_eq!(back.theme_choice(), ThemeChoice::File);
+        assert_eq!(back.accent(), Some("#7C9CFF"));
+        assert!(!back.remember_layout(), "saving the docks keeps the switch");
+        assert_eq!(back.sections["general"]["play_default"], "window");
+        assert_eq!(back.sections["appearance"]["theme"], "file");
+        // Reset Layout forgets the docks, not the switch.
+        let mut back = back;
+        back.clear_layout();
+        assert!(!back.remember_layout());
+        assert_eq!(back.layout(), DockLayout::default());
+        back.set_accent(None);
+        assert_eq!(back.accent(), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bad_values_fall_back_to_the_defaults() {
+        let dir = temp("bad-keys");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            path_in(&dir),
+            r#"{"general": {"play_default": 3, "pause_on_scene_tab": "yes"},
+                "appearance": 7, "layout": {"remember": null}}"#,
+        )
+        .unwrap();
+        let mut s = EditorSettings::load(&dir);
+        assert_eq!(s.play_default(), PlayDefault::Editor);
+        assert!(s.pause_on_scene_tab());
+        assert_eq!(s.theme_choice(), ThemeChoice::EmberDark);
+        assert!(s.remember_layout());
+        // Writing into a section that is not an object makes one.
+        s.set_reduce_motion(true);
+        assert!(s.reduce_motion());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -57,6 +57,7 @@ pub mod shell_view;
 pub mod sprite_view;
 pub mod start;
 pub mod style;
+pub mod themes;
 pub mod tile_view;
 pub mod toolbar;
 pub mod zoom;
