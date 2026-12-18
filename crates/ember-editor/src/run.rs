@@ -346,6 +346,14 @@ pub fn launch(classes: ClassDB) {
                     crate::app::DockPlace::Bottom(tab),
                 ));
             }
+            // Dev aid, with `EMBER_SCREENSHOT`: these console lines (one a
+            // line of the variable) are run at start, as typed in the
+            // Console tab, for a picture of its transcript.
+            if let Ok(lines) = std::env::var("EMBER_EDITOR_CONSOLE") {
+                for line in lines.lines().filter(|l| !l.trim().is_empty()) {
+                    app.request(crate::app::EditorCommand::ConsoleRun(line.into()));
+                }
+            }
             // Dev aid, with `EMBER_SCREENSHOT`: the node at this path
             // (`Player/Sprite`) is selected, for a picture of the
             // inspector.

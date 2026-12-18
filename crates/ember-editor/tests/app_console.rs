@@ -409,26 +409,15 @@ fn an_open_chunk_waits_for_more_lines_and_runs_as_one() {
         console_line(&e),
         ("".into(), vec!["function twice(n)".into()])
     );
-    let prompt = panel::<ConsolePanel>(&e.tree).unwrap().prompt;
-    assert_eq!(
-        e.tree
-            .get_as::<ember_ui::prelude::Label>(prompt)
-            .unwrap()
-            .text,
-        "…"
-    );
+    let input = panel::<ConsolePanel>(&e.tree).unwrap().input;
+    let prompt = |e: &Editor| e.tree.get_as::<ConsoleInput>(input).unwrap().prompt();
+    assert_eq!(prompt(&e), "…");
     type_text(&mut e, "return n * 2");
     press(&mut e, Key::Enter, false);
     type_text(&mut e, "end");
     press(&mut e, Key::Enter, false);
     assert_eq!(console_line(&e), ("".into(), vec![]));
-    assert_eq!(
-        e.tree
-            .get_as::<ember_ui::prelude::Label>(prompt)
-            .unwrap()
-            .text,
-        "›"
-    );
+    assert_eq!(prompt(&e), "›");
     assert_eq!(value(&mut e, "twice(4)"), "8");
     // The chunk is one entry of the history, and Up brings it back.
     let entry = "function twice(n)\nreturn n * 2\nend";
@@ -486,4 +475,182 @@ fn shift_enter_adds_a_line_and_escape_drops_the_waiting_ones() {
     press(&mut e, Key::Escape, false);
     assert_ne!(focused(&e), Some(input));
     assert!(app(&e).is_playing());
+}
+
+// D7: the Console's new look.
+
+fn ui(e: &Editor) -> &ember_ui::prelude::UiRoot {
+    let id = app(e).panels().unwrap().ui_root;
+    e.tree.get_as::<ember_ui::prelude::UiRoot>(id).unwrap()
+}
+
+fn rect_of(e: &Editor, id: ember_scene::NodeId) -> Rect {
+    ui(e)
+        .registry()
+        .cast(e.tree.get(id).unwrap())
+        .unwrap()
+        .rect()
+}
+
+fn shows(e: &Editor, id: ember_scene::NodeId) -> bool {
+    let mut at = Some(id);
+    while let Some(n) = at {
+        if !e.tree.get(n).unwrap().visible() {
+            return false;
+        }
+        at = e.tree.parent(n);
+    }
+    true
+}
+
+fn click(e: &mut Editor, id: ember_scene::NodeId) {
+    let r = rect_of(e, id);
+    assert!(r.w > 0.0 && r.h > 0.0, "laid out: {r:?}");
+    let pos = glam::Vec2::new(r.x + r.w / 2.0, r.y + r.h / 2.0);
+    for (pressed, down, released) in [(true, true, false), (false, false, true)] {
+        step(
+            e,
+            Input {
+                mouse_pos: pos,
+                mouse_left_pressed: pressed,
+                mouse_left_down: down,
+                mouse_left_released: released,
+                ..Input::default()
+            },
+        );
+    }
+    settle(e);
+}
+
+fn label_text(e: &Editor, id: ember_scene::NodeId) -> String {
+    e.tree
+        .get_as::<ember_ui::prelude::Label>(id)
+        .unwrap()
+        .text
+        .clone()
+}
+
+/// The chip in the head: what it says and its tooltip.
+fn chip(e: &Editor) -> (String, String) {
+    use ember_ui::prelude::Control;
+    let id = panel::<ConsolePanel>(&e.tree).unwrap().mode;
+    let c = e.tree.get_as::<ember_editor::app::ModeChip>(id).unwrap();
+    (c.text().into(), c.base().tooltip.clone())
+}
+
+/// The console's head strip (always the dock's head height).
+fn head(e: &Editor) -> Rect {
+    let p = panel::<ConsolePanel>(&e.tree).unwrap().panel;
+    rect_of(e, e.tree.children(p)[0])
+}
+
+#[test]
+fn the_empty_console_says_what_a_line_does_and_offers_lines_to_try() {
+    let (mut e, _dir) = editor();
+    open_console(&mut e);
+    let p = panel::<ConsolePanel>(&e.tree).unwrap().clone();
+    assert!(shows(&e, p.empty) && !shows(&e, p.scroll));
+    let (title, _) = ember_editor::app::console_view::empty_words(false);
+    assert_eq!(label_text(&e, p.empty_title), title);
+    assert!(label_text(&e, p.empty_note).contains("undo step"));
+    // Two lines to try; a click puts one in the line and gives it the
+    // keys, but runs nothing.
+    let tries = ember_editor::app::console_view::examples(false);
+    assert_eq!(p.examples.len(), 2);
+    for (&b, line) in p.examples.iter().zip(tries) {
+        let text = &e.tree.get_as::<ember_ui::prelude::Button>(b).unwrap().text;
+        assert!(text.ends_with(line), "{text}");
+    }
+    press(&mut e, Key::Escape, false);
+    assert_ne!(ui(&e).focused(), Some(p.input));
+    click(&mut e, p.examples[0]);
+    assert_eq!(console_line(&e).0, tries[0]);
+    assert_eq!(ui(&e).focused(), Some(p.input), "the line has the keys");
+    assert!(app(&e).console.lines.is_empty(), "nothing ran");
+    // Enter runs it: the transcript takes the page's place.
+    press(&mut e, Key::Enter, false);
+    assert!(!app(&e).console.lines.is_empty());
+    assert!(!shows(&e, p.empty) && shows(&e, p.scroll));
+    // Cleared, the page is back.
+    app_mut(&mut e).request(EditorCommand::ClearConsole);
+    settle(&mut e);
+    assert!(shows(&e, p.empty) && !shows(&e, p.scroll));
+}
+
+#[test]
+fn the_head_chip_says_scene_or_game_and_the_head_keeps_its_height() {
+    let (mut e, _dir) = editor();
+    open_console(&mut e);
+    let p = panel::<ConsolePanel>(&e.tree).unwrap().clone();
+    let (text, tip) = chip(&e);
+    assert_eq!(text, "Scene");
+    assert!(tip.contains("open scene") && tip.contains("undo"), "{tip}");
+    let before = head(&e);
+    assert_eq!(before.h, ember_editor::app::TAB_H);
+    // Whole, inside the dock, before the Clear button.
+    let c = rect_of(&e, p.mode);
+    let dock = app(&e).layout.bottom_dock();
+    assert!(c.w > 0.0 && c.x >= dock.x && c.x + c.w <= rect_of(&e, p.clear).x + 0.5);
+    let input = rect_of(&e, p.input);
+    assert_eq!(
+        input.h,
+        ember_editor::app::style::CONTROL_H,
+        "one line high"
+    );
+    let hint = e
+        .tree
+        .get_as::<ConsoleInput>(p.input)
+        .unwrap()
+        .placeholder();
+    assert!(hint.chars().count() <= 30, "a short placeholder: {hint}");
+    // Playing: the chip says Game, the page speaks of the game, the
+    // head and the line keep their height.
+    key(&mut e, Key::F6);
+    assert!(app(&e).is_playing());
+    open_console(&mut e);
+    settle(&mut e);
+    let (text, tip) = chip(&e);
+    assert_eq!(text, "Game");
+    assert!(tip.contains("running game"), "{tip}");
+    assert_eq!(
+        label_text(&e, p.empty_title),
+        ember_editor::app::console_view::empty_words(true).0
+    );
+    let b = &e
+        .tree
+        .get_as::<ember_ui::prelude::Button>(p.examples[0])
+        .unwrap()
+        .text;
+    assert!(b.ends_with(ember_editor::app::console_view::examples(true)[0]));
+    assert_eq!(head(&e).h, before.h);
+    assert_eq!(rect_of(&e, p.input).h, input.h);
+}
+
+#[test]
+fn errors_and_echoes_take_their_marks_and_colours() {
+    let (mut e, _dir) = editor();
+    open_console(&mut e);
+    line(&mut e, "nope()");
+    settle(&mut e);
+    let p = panel::<ConsolePanel>(&e.tree).unwrap().clone();
+    let colours = ember_editor::app::style::palette();
+    // Each row: a gap, the mark, the text.
+    let row = |i: usize| {
+        let kids = e.tree.children(p.labels[i]).to_vec();
+        let l = |id| e.tree.get_as::<ember_ui::prelude::Label>(id).unwrap();
+        (l(kids[1]), l(kids[2]))
+    };
+    assert_eq!(p.labels.len(), 2, "the line and its error");
+    let (mark, text) = row(0);
+    assert_eq!((mark.text.as_str(), text.text.as_str()), ("›", "nope()"));
+    assert_eq!(text.font, ember_ui::prelude::FontRole::Mono, "code");
+    let (mark, text) = row(1);
+    assert_eq!(mark.text, "×");
+    assert_eq!(mark.color, Some(colours.error));
+    assert_eq!(text.color, Some(colours.error));
+    assert!(text.text.starts_with("console:1:"), "{}", text.text);
+    // The marks line up with the line's prompt.
+    let gap = rect_of(&e, e.tree.children(p.labels[0])[0]);
+    assert_eq!(gap.w, ember_editor::app::console_view::PROMPT_PAD);
+    assert_eq!(gap.x, rect_of(&e, p.input).x);
 }
