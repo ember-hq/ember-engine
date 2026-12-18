@@ -337,6 +337,15 @@ pub trait Control: Node {
     /// frame, a mouse wheel [`NOTCH_POINTS`](ember_input::NOTCH_POINTS)
     /// a notch.
     fn on_mouse_wheel(&mut self, _delta: f32) {}
+    /// The wheel moved over this control on both axes: `delta` screen
+    /// points (x: a trackpad's sideways swipe or a tilting wheel,
+    /// positive towards the left; y as [`on_mouse_wheel`](Self::on_mouse_wheel)),
+    /// with the modifiers held (Shift turns a wheel sideways for a
+    /// control that scrolls both ways). Default: the vertical part to
+    /// `on_mouse_wheel`, which most controls implement.
+    fn on_mouse_wheel_2d(&mut self, delta: Vec2, _mods: KeyMods) {
+        self.on_mouse_wheel(delta.y);
+    }
     fn on_key_press(&mut self, _key: Key) {}
     /// A key pressed while focused, with the modifiers held. Default:
     /// [`on_key_press`](Self::on_key_press), which most controls

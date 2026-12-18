@@ -128,7 +128,8 @@ const MODIFIERS: [Key; 8] = [
 /// 2. mouse buttons: `on_mouse_down` to every hovered control (a left
 ///    press also focuses the deepest hovered focusable control and marks
 ///    controls `pressed`), `on_mouse_up` to hovered or pressed ones;
-/// 3. wheel: `on_mouse_wheel(y)`, in screen points, to hovered controls;
+/// 3. wheel: `on_mouse_wheel_2d(points, mods)` (by default
+///    `on_mouse_wheel(y)`), in screen points, to hovered controls;
 /// 4. focus: `request` first, then a left click, then Tab / Down /
 ///    D-pad down (next), Up / D-pad up (previous);
 /// 5. Enter / Space / gamepad South: `on_activate` on the focused control
@@ -292,11 +293,12 @@ pub fn route(
 
     // 3. Wheel
     if input.wheel_moved() {
+        let (delta, mods) = (input.wheel_points(), KeyMods::of(input));
         for &id in &order {
             if let Some(c) = tree.get_mut(id).and_then(|n| registry.cast_mut(n))
                 && c.base().hovered
             {
-                c.on_mouse_wheel(input.wheel_points().y);
+                c.on_mouse_wheel_2d(delta, mods);
             }
         }
     }

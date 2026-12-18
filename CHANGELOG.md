@@ -714,6 +714,12 @@ the design notes' v0.4 decisions page; each entry names its own.
   event of a frame counts, not only the last. The scrollbar's thumb can
   be dragged, a press on its track brings it there, and it widens under
   the pointer.
+- Sideways scrolling: `ScrollContainer::horizontal` lets a child wider
+  than the container keep its width, scrolled by a trackpad's sideways
+  swipe, Shift with the wheel, or a bar at the bottom whose thumb drags
+  like the vertical one. Controls get both axes and the modifiers in
+  `Control::on_mouse_wheel_2d` (by default the vertical part goes to
+  `on_mouse_wheel`, as before).
 - Editor dialogs: Project Settings and Editor Settings grow with the
   window (32 points from its edges, up to 1080 × 780) and keep the same
   page margins whether the page scrolls or not
