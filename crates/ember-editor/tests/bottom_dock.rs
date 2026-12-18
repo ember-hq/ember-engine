@@ -517,3 +517,31 @@ fn clear_on_play_is_also_an_editor_setting_kept_in_step() {
     request(&mut e, EditorCommand::ClearOutputOnPlay(false));
     assert!(!is_on(&e, s.clear_output) && !is_on(&e, o.clear_on_play));
 }
+
+#[test]
+fn a_shell_tab_never_makes_the_dock_head_taller() {
+    let mut e = editor();
+    let strip_of = |e: &Editor, tab: BottomTab| e.tree.children(dock_panel(e, tab))[0];
+    request(
+        &mut e,
+        EditorCommand::OpenDock(DockPlace::Bottom(BottomTab::Profiler)),
+    );
+    frames(&mut e, 10);
+    let profiler = rect_of(&e, strip_of(&e, BottomTab::Profiler)).h;
+    request(
+        &mut e,
+        EditorCommand::OpenDock(DockPlace::Bottom(BottomTab::Shell)),
+    );
+    frames(&mut e, 10);
+    let strip = strip_of(&e, BottomTab::Shell);
+    let before = rect_of(&e, strip).h;
+    assert_eq!(before, profiler, "every bottom tab has the same head");
+    // A tall chip in the shells' row, as a shell's tab is.
+    let row = panel::<ShellPanel>(&e.tree).unwrap().tab_row;
+    let tall = e
+        .tree
+        .insert(Button::new("1 zsh").with_min_size(Vec2::new(60.0, 48.0)));
+    e.tree.attach(tall, row).unwrap();
+    frames(&mut e, 10);
+    assert_eq!(rect_of(&e, strip).h, before, "the head keeps its height");
+}

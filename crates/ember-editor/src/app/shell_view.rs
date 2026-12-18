@@ -17,7 +17,7 @@ use std::sync::Mutex;
 
 use super::atlas::editor_control;
 use super::docks::{BottomTab, DockPlace};
-use super::style::{self, ROW_H, space};
+use super::style::{self, space};
 use super::{
     CommandRequested, EditorCommand, EditorLayout, TAB_H, add, is_shown, node_mut, pin_panel,
     set_label, set_visible,
@@ -139,13 +139,15 @@ impl ShellPanel {
                 Button::new(title.clone())
                     .with_style(ButtonStyle::Tab)
                     .with_selected(i == tabs.current)
-                    .with_min_size(Vec2::new(0.0, ROW_H)),
+                    .with_padding(Vec2::new(space::MD, 0.0)),
             );
+            // As tall as the row the dock's chips sit in.
             let close = ctx.spawn_child(
                 entry,
                 Button::new("×")
                     .flat()
-                    .with_min_size(Vec2::new(20.0, ROW_H)),
+                    .with_align(Alignment::Center)
+                    .with_min_size(Vec2::new(20.0, 0.0)),
             );
             self.entries.push(entry);
             self.shell_tabs.push((tab, close));
@@ -270,7 +272,9 @@ pub fn dock_frame(tree: &mut NodeTree, ui_root: NodeId, shown: BottomTab) -> Doc
             .with_background(p.chrome)
             .with_border(0.0, None)
             .with_anchors(Anchors::TOP_WIDE)
-            .with_min_size(Vec2::new(0.0, TAB_H)),
+            .with_min_size(Vec2::new(0.0, TAB_H))
+            // Always TAB_H: what the head holds never makes it taller.
+            .clipping(),
     );
     let head = add(
         tree,

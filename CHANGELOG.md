@@ -865,6 +865,10 @@ the design notes' v0.4 decisions page; each entry names its own.
 
 ### Fixed
 
+- Editor: starting a shell no longer makes the bottom dock's head taller.
+  The head is cut to its height, and a shell's tab is a chip like Output
+  or Profiler.
+
 - Editor: hovering an accent colour in Editor Settings no longer turns it
   into a grey box. The swatches use the new `swatch` Button style: the
   dot keeps its colour, a faint ring answers the pointer, and a strong
