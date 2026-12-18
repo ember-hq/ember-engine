@@ -6,7 +6,9 @@ mod nodes;
 use ember_core::MainLoop;
 use ember_core::math::Rect;
 use ember_editor::Document;
-use ember_editor::app::{EditorApp, Inspector, Outline, Toolbar, build_tree, panel};
+use ember_editor::app::{
+    Alert, EditorApp, Inspector, Outline, Toolbar, UnsavedAlert, build_tree, panel,
+};
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{NodeId, SceneLoop};
 use ember_servers::{MockAudio, MockRenderer};
@@ -124,6 +126,11 @@ fn select(e: &mut Editor, name: &str) {
 
 fn ui(e: &Editor) -> Toolbar {
     panel::<Toolbar>(&e.tree).unwrap().clone()
+}
+
+/// The unsaved-changes alert (D7.7).
+fn alert(e: &Editor) -> Alert {
+    panel::<UnsavedAlert>(&e.tree).unwrap().alert.clone()
 }
 
 #[test]
@@ -285,15 +292,25 @@ fn closing_with_changes_opens_the_dialog_and_cancel_keeps_editing() {
         close_requested: true,
         ..Input::default()
     };
-    assert!(step(&mut e, close), "the close button only asks");
-    let w = ui(&e);
-    assert!(e.tree.get(w.dialog).unwrap().visible());
+    assert!(step(&mut e, close.clone()), "the close button only asks");
+    let w = alert(&e);
+    assert!(e.tree.get(w.scrim).unwrap().visible());
+    let title = &e.tree.get_as::<Label>(w.title).unwrap().text;
+    assert!(title.starts_with("Save the changes to "), "{title}");
     idle(&mut e);
     assert!(
-        click_button(&mut e, w.cancel_quit),
+        click_button(&mut e, w.cancel),
         "Cancel keeps the editor open"
     );
-    assert!(!e.tree.get(w.dialog).unwrap().visible());
+    assert!(!e.tree.get(w.scrim).unwrap().visible());
+    assert!(app(&e).doc.is_dirty());
+    // Esc answers Cancel too; it never quits.
+    assert!(step(&mut e, close));
+    assert!(chord(&mut e, &[], Key::Escape), "Esc cancels");
+    assert!(!e.tree.get(w.scrim).unwrap().visible());
+    assert!(chord(&mut e, &[], Key::Escape), "Esc asks again");
+    assert!(e.tree.get(w.scrim).unwrap().visible());
+    assert!(chord(&mut e, &[], Key::Escape));
     assert!(app(&e).doc.is_dirty());
 }
 
@@ -307,10 +324,41 @@ fn save_and_quit_writes_the_file_then_quits() {
         click_button(&mut e, b)
     };
     chord(&mut e, &[], Key::Escape);
-    let w = ui(&e);
-    assert!(!click_button(&mut e, w.save_quit), "quits");
+    let w = alert(&e);
+    assert!(!click_button(&mut e, w.primary), "quits");
     let back = Document::open(&path, nodes::classes()).unwrap();
     assert_eq!(back.outline().len(), 3);
+}
+
+#[test]
+fn return_in_the_alert_saves_and_quits() {
+    let path = scratch();
+    let mut e = editor_at(&path);
+    select(&mut e, "Hitbox");
+    {
+        let b = ui(&e).delete;
+        click_button(&mut e, b)
+    };
+    chord(&mut e, &[], Key::Escape);
+    assert!(e.tree.get(alert(&e).scrim).unwrap().visible());
+    assert!(!chord(&mut e, &[], Key::Enter), "Return is Save");
+    let back = Document::open(&path, nodes::classes()).unwrap();
+    assert_eq!(back.outline().len(), 3);
+}
+
+#[test]
+fn command_backspace_in_the_alert_quits_without_saving() {
+    let path = scratch();
+    let before = std::fs::read(&path).unwrap();
+    let mut e = editor_at(&path);
+    select(&mut e, "Hitbox");
+    {
+        let b = ui(&e).delete;
+        click_button(&mut e, b)
+    };
+    chord(&mut e, &[], Key::Escape);
+    assert!(!chord(&mut e, &[Key::LeftSuper], Key::Backspace));
+    assert_eq!(std::fs::read(&path).unwrap(), before);
 }
 
 #[test]
@@ -325,7 +373,7 @@ fn quit_without_saving_leaves_the_file() {
     };
     chord(&mut e, &[], Key::Escape);
     assert!(!{
-        let b = ui(&e).discard_quit;
+        let b = alert(&e).danger;
         click_button(&mut e, b)
     });
     assert_eq!(std::fs::read(&path).unwrap(), before);

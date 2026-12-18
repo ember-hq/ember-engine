@@ -743,7 +743,13 @@ impl super::EditorApp {
     /// folder (defaults when there is none).
     pub(super) fn load_layout(&mut self) {
         let Some(dir) = self.prefs_dir() else { return };
-        let docks = crate::prefs::EditorSettings::load(&dir).layout();
+        let settings = crate::prefs::EditorSettings::load(&dir);
+        // Editor Settings › Remember the layout off: the default docks.
+        let docks = if settings.remember_layout() {
+            settings.layout()
+        } else {
+            DockLayout::default()
+        };
         self.layout = self.layout.with_docks(docks);
         self.layout_saved = Some(docks.saved());
     }
@@ -758,6 +764,10 @@ impl super::EditorApp {
             self.layout_saved = Some(now);
             return;
         };
+        if !crate::prefs::EditorSettings::load(&dir).remember_layout() {
+            self.layout_saved = Some(now);
+            return;
+        }
         match crate::prefs::save_layout(&dir, &self.layout.docks) {
             Ok(()) => self.layout_saved = Some(now),
             Err(e) => {
@@ -914,6 +924,8 @@ impl super::EditorApp {
             Palette => panels.palette,
             ScriptPanel => panels.script,
             SettingsPanel => panels.settings,
+            UnsavedAlert => panels.alert,
+            EditorSettingsPanel => panels.editor_settings,
             OutputPanel => panels.output,
             ShellPanel => panels.shell,
             ConsolePanel => panels.console,

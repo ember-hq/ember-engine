@@ -17,6 +17,7 @@
 //! changes the window's scene to it (`NodeContext::change_scene`); File
 //! › Close Game in the editor comes back here the same way.
 
+use super::dialog::{self, ghost, primary, small_card, title_label};
 use super::style::{self, ROW_H};
 use super::{
     add, attach_editor, is_shown, node_mut, place, set_button, set_field, set_label, set_visible,
@@ -747,7 +748,8 @@ fn field_row(tree: &mut NodeTree, column: NodeId, label: &str) -> NodeId {
         tree,
         row,
         Label::new(label)
-            .with_color(style::theme().text_dim)
+            .with_size(dialog::size::ROW)
+            .with_color(style::palette().text_secondary)
             .with_min_size(Vec2::new(FIELD_LABEL_W, ROW_H)),
     );
     row
@@ -856,26 +858,16 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
     let modal = add(
         tree,
         ui_root,
-        Panel::new()
-            .with_background(style::palette().overlay)
-            .with_border(0.0, None)
-            .with_anchors(Anchors::FULL_RECT)
-            .blocking()
-            .hidden(),
+        // Dims the screen, takes every click and keeps the keyboard.
+        Panel::scrim(style::palette().overlay),
     );
     let card = add(
         tree,
         modal,
-        style::popup()
-            .with_padding(Margins::all(18.0))
-            .with_min_size(Vec2::new(MODAL_W, 0.0)),
+        small_card().with_min_size(Vec2::new(MODAL_W, 0.0)),
     );
     let column = add(tree, card, VBox::new().with_spacing(10.0));
-    add(
-        tree,
-        column,
-        Label::new("New Game").with_size(theme.font_size_large + 2.0),
-    );
+    add(tree, column, title_label("New Game", dialog::size::TITLE));
     let row = field_row(tree, column, "Name");
     let name_field = add(
         tree,
@@ -997,37 +989,23 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
     );
     let row = add(tree, column, HBox::new().with_spacing(8.0));
     style::spacer(tree, row);
-    let cancel = add(tree, row, Button::new("Cancel"));
-    let create = add(
-        tree,
-        row,
-        Button::new("Create").with_style(ButtonStyle::Accent),
-    );
+    let cancel = add(tree, row, ghost("Cancel"));
+    let create = add(tree, row, primary("Create"));
 
     // The folder browser, over the form.
     let browser = add(
         tree,
         ui_root,
-        Panel::new()
-            .with_background(style::palette().overlay)
-            .with_border(0.0, None)
-            .with_anchors(Anchors::FULL_RECT)
-            .blocking()
-            .hidden(),
+        // Dims the screen, takes every click and keeps the keyboard.
+        Panel::scrim(style::palette().overlay),
     );
     let browser_card = add(
         tree,
         browser,
-        style::popup()
-            .with_padding(Margins::all(18.0))
-            .with_min_size(Vec2::new(BROWSER_W, 0.0)),
+        small_card().with_min_size(Vec2::new(BROWSER_W, 0.0)),
     );
     let column = add(tree, browser_card, VBox::new().with_spacing(8.0));
-    let browser_title = add(
-        tree,
-        column,
-        Label::new("").with_size(theme.font_size_large + 2.0),
-    );
+    let browser_title = add(tree, column, title_label("", dialog::size::TITLE));
     let row = add(tree, column, HBox::new().with_spacing(8.0));
     let up = add(
         tree,
@@ -1066,12 +1044,8 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
     );
     let row = add(tree, column, HBox::new().with_spacing(8.0));
     style::spacer(tree, row);
-    let browser_cancel = add(tree, row, Button::new("Cancel"));
-    let choose = add(
-        tree,
-        row,
-        Button::new("Open").with_style(ButtonStyle::Accent),
-    );
+    let browser_cancel = add(tree, row, ghost("Cancel"));
+    let choose = add(tree, row, primary("Open"));
 
     let ui = StartUi {
         ui_root,

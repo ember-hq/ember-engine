@@ -81,6 +81,18 @@ pub fn collect_controls(
     out
 }
 
+/// `id` is `ancestor` or under it.
+fn is_within(tree: &NodeTree, id: NodeId, ancestor: NodeId) -> bool {
+    let mut at = Some(id);
+    while let Some(n) = at {
+        if n == ancestor {
+            return true;
+        }
+        at = tree.parent(n);
+    }
+    false
+}
+
 /// What a routing pass produced: signals to emit, in order.
 pub struct Routed {
     pub signals: Vec<(NodeId, PendingSignal)>,
@@ -250,14 +262,26 @@ pub fn route(
         }
     }
 
-    // 4. Focus
+    // 4. Focus, kept inside the last control that traps it (a modal
+    // dialog), if one shows.
+    let trap = order.iter().rev().copied().find(|&id| {
+        tree.get(id)
+            .and_then(|n| registry.cast(n))
+            .is_some_and(|c| c.base().traps_focus)
+    });
+    let inside = |id: NodeId| trap.is_none_or(|t| is_within(tree, id, t));
+    if click_focus.is_some_and(|id| !inside(id)) {
+        click_focus = None;
+    }
     let focusables: Vec<NodeId> = order
         .iter()
         .copied()
         .filter(|&id| {
-            tree.get(id)
-                .and_then(|n| registry.cast(n))
-                .is_some_and(|c| c.focusable())
+            inside(id)
+                && tree
+                    .get(id)
+                    .and_then(|n| registry.cast(n))
+                    .is_some_and(|c| c.focusable())
         })
         .collect();
     focus.validate(&focusables);

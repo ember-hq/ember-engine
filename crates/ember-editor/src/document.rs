@@ -653,6 +653,13 @@ impl Document {
         self.saved_at != Some(self.cursor)
     }
 
+    /// How many undo steps the document is from its saved state, when
+    /// it can tell (`None` once the saved state was undone past and
+    /// overwritten).
+    pub fn changes_since_save(&self) -> Option<usize> {
+        self.saved_at.map(|s| self.cursor.abs_diff(s))
+    }
+
     /// The node classes `add_node` can build, in Add Node order: the
     /// [groups](Self::addable_groups) one after the other.
     pub fn addable_classes(&self) -> Vec<&'static str> {

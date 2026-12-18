@@ -30,9 +30,11 @@ pub fn measure_node(
 ) -> Option<Vec2> {
     let control = registry.cast(tree.get(id)?)?;
     let own = control.measure(available, m).max(control.min_size());
+    let collapse = control.collapses_hidden();
     let children: Vec<Vec2> = tree
         .children(id)
         .iter()
+        .filter(|&&kid| !collapse || shown(tree, registry, kid))
         .filter_map(|&kid| measure_node(tree, registry, m, kid, available))
         .collect();
     Some(
@@ -60,7 +62,25 @@ pub fn layout_children(
     theme: &Arc<Theme>,
 ) {
     let m = Measure::new(render, theme);
-    let kids: Vec<NodeId> = tree.children(parent).to_vec();
+    let mut kids: Vec<NodeId> = tree.children(parent).to_vec();
+    // A box that collapses hidden children leaves them out: they keep
+    // their last rect (they are not drawn) and are marked laid out.
+    let collapse = tree
+        .get(parent)
+        .and_then(|n| registry.cast(n))
+        .is_some_and(|p| p.collapses_hidden());
+    if collapse {
+        kids.retain(|&id| {
+            if shown(tree, registry, id) {
+                return true;
+            }
+            if let Some(c) = tree.get_mut(id).and_then(|n| registry.cast_mut(n)) {
+                let key = c.base().layout_key();
+                c.base_mut().laid_out = Some(key);
+            }
+            false
+        });
+    }
     let infos: Vec<ChildLayout> = kids
         .iter()
         .filter_map(|&id| {
@@ -103,6 +123,14 @@ pub fn layout_children(
     if let Some(p) = tree.get_mut(parent).and_then(|n| registry.cast_mut(n)) {
         p.children_arranged(&placed);
     }
+}
+
+/// `id` is a control that shows (unregistered nodes count as shown: they
+/// are skipped anyway).
+fn shown(tree: &NodeTree, registry: &ControlRegistry, id: NodeId) -> bool {
+    tree.get(id)
+        .and_then(|n| registry.cast(n))
+        .is_none_or(|c| c.base().visible)
 }
 
 /// Some control under `parent` was moved, resized or shown since the

@@ -7,7 +7,7 @@ mod nodes;
 use ember_core::MainLoop;
 use ember_core::math::Rect;
 use ember_editor::Document;
-use ember_editor::app::{EditorApp, Inspector, MenuBar, Outline, Toolbar, build_tree, panel};
+use ember_editor::app::{EditorApp, Inspector, MenuBar, Outline, UnsavedAlert, build_tree, panel};
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{NodeId, SceneLoop};
 use ember_servers::{MockAudio, MockRenderer};
@@ -213,9 +213,9 @@ fn file_quit_asks_first_with_unsaved_changes() {
     open_menu(&mut e, "File");
     let quit = item(&e, "File", "Quit");
     assert!(click_button(&mut e, quit));
-    let dialog = panel::<Toolbar>(&e.tree).unwrap().dialog;
-    assert!(e.tree.get(dialog).unwrap().visible(), "the dialog asks");
-    let cancel = panel::<Toolbar>(&e.tree).unwrap().cancel_quit;
+    let dialog = panel::<UnsavedAlert>(&e.tree).unwrap().alert.scrim;
+    assert!(e.tree.get(dialog).unwrap().visible(), "the alert asks");
+    let cancel = panel::<UnsavedAlert>(&e.tree).unwrap().alert.cancel;
     assert!(click_button(&mut e, cancel));
     assert!(!e.tree.get(dialog).unwrap().visible());
 }

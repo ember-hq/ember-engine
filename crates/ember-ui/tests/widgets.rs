@@ -182,7 +182,10 @@ fn ui_root_registers_every_builtin() {
     assert!(reg.is_registered::<ProgressBar>());
     assert!(reg.is_registered::<TextEdit>());
     assert!(reg.is_registered::<Splitter>());
-    assert_eq!(reg.len(), 13);
+    assert!(reg.is_registered::<Switch>());
+    assert!(reg.is_registered::<Segmented>());
+    assert!(reg.is_registered::<Keycap>());
+    assert_eq!(reg.len(), 16);
 }
 
 #[test]

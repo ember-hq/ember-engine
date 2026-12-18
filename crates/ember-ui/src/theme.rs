@@ -66,6 +66,14 @@ pub struct Theme {
     pub tooltip_radius: f32,
     /// Corner radius of a floating `Panel` (a popup, a menu, a dialog).
     pub popup_radius: f32,
+    /// The round handle of a [`Switch`](crate::Switch).
+    pub knob: Color,
+    /// A [`Switch`](crate::Switch)'s track while off.
+    pub switch_off: Color,
+    /// A [`Keycap`](crate::Keycap)'s face and its edge (drawn thicker
+    /// at the bottom).
+    pub keycap_bg: Color,
+    pub keycap_border: Color,
 }
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color {
@@ -108,6 +116,10 @@ impl Theme {
             tab_radius: 0.0,
             tooltip_radius: 0.0,
             popup_radius: 0.0,
+            knob: rgb(0xFF, 0xFF, 0xFF),
+            switch_off: rgb(0x4A, 0x52, 0x63),
+            keycap_bg: rgb(0x34, 0x3B, 0x4A),
+            keycap_border: rgb(0x4A, 0x52, 0x63),
         }
     }
 
@@ -146,6 +158,10 @@ impl Theme {
             tab_radius: 0.0,
             tooltip_radius: 0.0,
             popup_radius: 0.0,
+            knob: rgb(0xFF, 0xFF, 0xFF),
+            switch_off: rgb(0xA8, 0xB0, 0xBD),
+            keycap_bg: rgb(0xFF, 0xFF, 0xFF),
+            keycap_border: rgb(0xC9, 0xCE, 0xD6),
         }
     }
 

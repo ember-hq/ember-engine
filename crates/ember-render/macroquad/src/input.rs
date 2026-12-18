@@ -77,6 +77,7 @@ const KEYS: &[(KeyCode, Key)] = &[
     (KeyCode::GraveAccent, Key::Backquote),
     (KeyCode::Equal, Key::Equal),
     (KeyCode::Minus, Key::Minus),
+    (KeyCode::Comma, Key::Comma),
     (KeyCode::LeftShift, Key::LeftShift),
     (KeyCode::RightShift, Key::RightShift),
     (KeyCode::LeftControl, Key::LeftControl),
@@ -206,8 +207,14 @@ mod tests {
     }
 
     #[test]
-    fn each_key_is_mapped_once_with_equal_minus_and_alt_among_them() {
-        for key in [Key::Equal, Key::Minus, Key::LeftAlt, Key::RightAlt] {
+    fn each_key_is_mapped_once_with_equal_minus_comma_and_alt_among_them() {
+        for key in [
+            Key::Equal,
+            Key::Minus,
+            Key::Comma,
+            Key::LeftAlt,
+            Key::RightAlt,
+        ] {
             assert_eq!(KEYS.iter().filter(|(_, k)| *k == key).count(), 1, "{key:?}");
         }
         for (i, (code, key)) in KEYS.iter().enumerate() {
