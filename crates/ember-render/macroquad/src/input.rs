@@ -82,6 +82,8 @@ const KEYS: &[(KeyCode, Key)] = &[
     (KeyCode::LeftControl, Key::LeftControl),
     (KeyCode::RightControl, Key::RightControl),
     (KeyCode::LeftSuper, Key::LeftSuper),
+    (KeyCode::LeftAlt, Key::LeftAlt),
+    (KeyCode::RightAlt, Key::RightAlt),
     (KeyCode::RightSuper, Key::RightSuper),
 ];
 
@@ -205,7 +207,7 @@ mod tests {
 
     #[test]
     fn each_key_is_mapped_once_with_equal_and_minus_among_them() {
-        for key in [Key::Equal, Key::Minus] {
+        for key in [Key::Equal, Key::Minus, Key::LeftAlt, Key::RightAlt] {
             assert_eq!(KEYS.iter().filter(|(_, k)| *k == key).count(), 1, "{key:?}");
         }
         for (i, (code, key)) in KEYS.iter().enumerate() {
