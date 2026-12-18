@@ -261,10 +261,10 @@ fn play_builds_from_the_unsaved_document() {
 fn the_toolbar_button_plays_and_stops() {
     let mut e = editor();
     let (id, text) = play_button(&e);
-    assert_eq!(text, "▶  Play");
+    assert_eq!(text, "Play");
     click_button(&mut e, id);
     assert!(app(&e).is_playing(), "{}", app(&e).status);
-    assert_eq!(play_button(&e).1, "■  Stop");
+    assert_eq!(play_button(&e).1, "Stop");
     // Editing buttons are greyed while playing.
     let toolbar = panel::<Toolbar>(&e.tree).unwrap().clone();
     for b in [toolbar.save, toolbar.add, toolbar.delete] {
@@ -273,7 +273,7 @@ fn the_toolbar_button_plays_and_stops() {
     }
     click_button(&mut e, id);
     assert!(!app(&e).is_playing());
-    assert_eq!(play_button(&e).1, "▶  Play");
+    assert_eq!(play_button(&e).1, "Play");
 }
 
 #[test]
