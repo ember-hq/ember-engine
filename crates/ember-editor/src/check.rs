@@ -1027,7 +1027,7 @@ fn tween_sample(v: &Variant) -> Option<Variant> {
 const EDIT_EXAMPLE: &str = "examples/edit.rs";
 
 /// The package and the example that run a game crate's editor, from its
-/// `Cargo.toml`: the `[[example]]` whose path is [`EDIT_EXAMPLE`], else
+/// `Cargo.toml`: the example entry whose path is [`EDIT_EXAMPLE`], else
 /// `edit`, the name cargo gives that file, when `has_edit`. `None` when
 /// the manifest names no package or the game has no editor example.
 fn edit_example(manifest: &str, has_edit: bool) -> Option<(String, String)> {

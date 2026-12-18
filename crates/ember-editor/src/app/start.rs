@@ -88,6 +88,9 @@ pub struct StartUi {
     pub home: NodeId,
     pub new_game: NodeId,
     pub open_game: NodeId,
+    /// "Watch a demo": one button per built-in demo, in
+    /// `crate::demo::BUILT_IN`'s order.
+    pub demos: Vec<NodeId>,
     pub recent_scroll: NodeId,
     pub recent_list: NodeId,
     pub status: NodeId,
@@ -465,6 +468,12 @@ impl StartScreen {
                 .and_then(|g| g.path.parent().map(Path::to_path_buf))
                 .unwrap_or_else(|| self.default_location());
             self.open_browser(ctx.tree(), BrowseFor::Game, dir);
+        } else if let Some(index) = ui.demos.iter().position(|&d| d == b) {
+            // Only a click here starts one: the bridge cannot.
+            self.status = match crate::demo::launch_built_in(index) {
+                Ok(()) => "A demo opens in a new window".into(),
+                Err(e) => format!("The demo cannot start: {e}"),
+            };
         } else if let Some(row) = self.rows.iter().find(|r| r.open == b).cloned() {
             self.open_game(&row.path, ctx, None);
         } else if let Some(row) = self.rows.iter().find(|r| r.remove == Some(b)).cloned() {
@@ -929,6 +938,29 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
     add(
         tree,
         left,
+        Panel::transparent().with_min_size(Vec2::new(0.0, space::LG)),
+    );
+    // The built-in demos: the editor shows itself, in a new window.
+    add(tree, left, title_label("Watch a demo"));
+    let demos = crate::demo::BUILT_IN
+        .iter()
+        .map(|demo| {
+            let name = demo.title.strip_prefix("Demo: ").unwrap_or(demo.title);
+            add(
+                tree,
+                left,
+                Button::new(format!("▶  {name}"))
+                    .with_style(ButtonStyle::Flat)
+                    .with_align(Alignment::Left)
+                    .with_hint(demo.length)
+                    .with_tooltip("Plays in a new window: Space pauses, Esc stops")
+                    .with_min_size(Vec2::new(LEFT_W, FIELD_H)),
+            )
+        })
+        .collect::<Vec<_>>();
+    add(
+        tree,
+        left,
         Panel::transparent().with_min_size(Vec2::new(0.0, space::MD)),
     );
     // Cut with "…" at the column's width: a long message (a path) must
@@ -1167,6 +1199,7 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
         home,
         new_game,
         open_game,
+        demos,
         recent_scroll,
         recent_list,
         status,

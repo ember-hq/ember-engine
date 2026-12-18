@@ -664,13 +664,26 @@ impl Control for TextEdit {
                     Color::new(1.0, 1.0, 1.0, 0.04),
                 );
             }
-            // Character positions (for the caret and clicks).
-            let mut xs = Vec::with_capacity(text.len() + 1);
+            // Character positions (for the caret and clicks). Inside a
+            // word, each is the width of the word up to it, as the font
+            // draws it (kerning included); a space is a fixed width. Words
+            // are drawn one by one at these positions, so a coloured span
+            // never drifts from the text around it.
+            let space_w = m.width / 4.0;
+            let chars: Vec<(usize, char)> = text.char_indices().collect();
+            let mut xs = Vec::with_capacity(chars.len() + 1);
             xs.push(text_x);
             let mut x = text_x;
-            for ch in text.chars() {
-                let wch = ui.render().measure_text(&ch.to_string(), size).width;
-                x += if ch == ' ' { m.width / 4.0 } else { wch };
+            let mut word: Option<(usize, f32)> = None; // (byte start, x)
+            for &(at, ch) in &chars {
+                if ch == ' ' || ch == '\t' {
+                    word = None;
+                    x += space_w;
+                } else {
+                    let (start, x0) = *word.get_or_insert((at, x));
+                    let end = at + ch.len_utf8();
+                    x = x0 + ui.render().measure_text(&text[start..end], size).width;
+                }
                 xs.push(x);
             }
             for (token, range) in tokens(text) {
@@ -681,8 +694,14 @@ impl Control for TextEdit {
                     Token::Number => NUMBER,
                     Token::Comment => COMMENT,
                 };
-                let start = text[..range.start].chars().count();
-                ui.draw_text(&text[range], Vec2::new(xs[start], baseline), size, colour);
+                let mut i = text[..range.start].chars().count();
+                for piece in text[range].split_inclusive([' ', '\t']) {
+                    let run = piece.trim_end_matches([' ', '\t']);
+                    if !run.is_empty() {
+                        ui.draw_text(run, Vec2::new(xs[i], baseline), size, colour);
+                    }
+                    i += piece.chars().count();
+                }
             }
             if error {
                 let end = *xs.last().unwrap_or(&text_x);

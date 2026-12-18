@@ -371,6 +371,22 @@ pub fn launch(classes: ClassDB) {
                 Ok(which) => crate::app::preview_dialog(&mut app, which),
                 Err(_) => {}
             }
+            // Dev aid, with `EMBER_SCREENSHOT`: a file of the game open in
+            // its tab (a script, a shader, a sprite sheet, a tile set), as
+            // a double click in the Project tab opens it.
+            if let Ok(rel) = std::env::var("EMBER_EDITOR_OPEN") {
+                let command = match rel.rsplit('.').next() {
+                    Some("luau" | "eshader") => {
+                        Some(crate::app::EditorCommand::OpenScriptFile(rel))
+                    }
+                    Some("esprites") => Some(crate::app::EditorCommand::OpenSpritesFile(rel)),
+                    Some("etileset") => Some(crate::app::EditorCommand::OpenTilesFile(rel)),
+                    _ => None,
+                };
+                if let Some(command) = command {
+                    app.request(command);
+                }
+            }
             if let Some(path) = std::env::var_os("EMBER_EDITOR_SELECT")
                 && let Some(id) = app.doc.find(&path.to_string_lossy())
             {

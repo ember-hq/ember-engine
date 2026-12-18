@@ -3,15 +3,16 @@
 //!
 //! ```text
 //! sprites/door.esprites •                      Undo  Redo  Save  ×
-//! SHEET            ┌──────────────────────┐   CLIP
-//! Texture  [art/…] │  0   1   2   3   4   │   Name    [open]
-//! Frame    [32][44]│ [1] [2] [3] [4]      │   FPS     [6]
-//! Columns  [5]     │  the texture, its    │   Loop ✓
-//! Spacing  [2]     │  frames outlined and │   Frames  [1-4]
-//! Margin   [1]     │  numbered; the clip's│   Clear frames
-//! Pixel art ✓      │  marked in order     │   ┌──────────┐
-//! CLIPS            │                      │   │ preview  │
-//! shut / open …    └──────────────────────┘   └──────────┘
+//! SHEET            ┌───────────────────────────────┐
+//! Texture  [art/…] │  0   1   2   3   4            │
+//! Frame    [32][44]│ [1] [2] [3] [4]   the texture,│
+//! Columns  [5]     │  its frames outlined, the     │
+//! Spacing  [2]     │  clip's marked in order       │
+//! Margin   [1]     └───────────────────────────────┘
+//! Pixel art ✓      CLIP
+//! CLIPS            Name    [open]      ┌─────────┐
+//! shut / open …    FPS     [6]         │ preview │
+//!                  Loop ✓  Frames [1-4]└─────────┘
 //! ```
 //!
 //! A click on a frame of the sheet adds it to the clip. Fields apply on
@@ -161,7 +162,10 @@ impl SpritePanel {
             Panel::new()
                 .with_background(style::palette().chrome)
                 .with_border(1.0, Some(style::palette().line))
-                .with_padding(space::panel()),
+                .with_padding(space::panel())
+                // Docks narrow the middle: what does not fit is cut at
+                // the panel's edge, never drawn over the inspector.
+                .clipping(),
         );
         let column = add(
             tree,
@@ -190,7 +194,7 @@ impl SpritePanel {
         let body = add(
             tree,
             column,
-            HBox::new().with_spacing(space::LG).expanding(),
+            HBox::new().with_spacing(space::MD).expanding(),
         );
 
         let mut fields = Vec::new();
@@ -219,11 +223,11 @@ impl SpritePanel {
             body,
             VBox::new()
                 .with_spacing(space::ROW_GAP)
-                .with_min_size(Vec2::new(220.0, 0.0)),
+                .with_min_size(Vec2::new(196.0, 0.0)),
         );
         add(tree, left, style::caption("Sheet"));
         let r = field_row(tree, left, "Texture");
-        fields.push((input(tree, r, 148.0), SpriteField::Texture));
+        fields.push((input(tree, r, 116.0), SpriteField::Texture));
         let r = field_row(tree, left, "Frame");
         fields.push((input(tree, r, 54.0), SpriteField::FrameW));
         add(
@@ -249,7 +253,7 @@ impl SpritePanel {
                 r,
                 TextInput::new()
                     .with_placeholder("new clip")
-                    .with_min_size(Vec2::new(96.0, CONTROL_H)),
+                    .with_min_size(Vec2::new(72.0, CONTROL_H)),
             ),
             SpriteField::NewClip,
         ));
@@ -259,43 +263,45 @@ impl SpritePanel {
         let clip_scroll = add(tree, left, ScrollContainer::new().expanding());
         let clip_list = add(tree, clip_scroll, VBox::new().with_spacing(0.0));
 
-        // Middle: the sheet.
+        // Right: the sheet on top, the clip and its preview under it, so
+        // the editor fits the middle of a window with both docks open.
+        let side = add(tree, body, VBox::new().with_spacing(space::MD).expanding());
         let sheet = add(
             tree,
-            body,
+            side,
             AtlasView::new()
-                .with_min_size(Vec2::new(160.0, 160.0))
+                .with_min_size(Vec2::new(160.0, 120.0))
                 .expanding(),
         );
-
-        // Right: the clip.
+        let clip_row = add(tree, side, HBox::new().with_spacing(space::MD));
         let right = add(
             tree,
-            body,
+            clip_row,
             VBox::new()
                 .with_spacing(space::ROW_GAP)
-                .with_min_size(Vec2::new(210.0, 0.0)),
+                .with_min_size(Vec2::new(176.0, 0.0))
+                .expanding(),
         );
         add(tree, right, style::caption("Clip"));
         let r = field_row(tree, right, "Name");
-        fields.push((input(tree, r, 136.0), SpriteField::ClipName));
+        fields.push((input(tree, r, 104.0), SpriteField::ClipName));
         let r = field_row(tree, right, "FPS");
         fields.push((input(tree, r, 54.0), SpriteField::ClipFps));
         let looping = add(tree, right, small("Loop"));
         let r = field_row(tree, right, "Frames");
-        fields.push((input(tree, r, 136.0), SpriteField::ClipFrames));
+        fields.push((input(tree, r, 104.0), SpriteField::ClipFrames));
         let clear_frames = add(tree, right, small("Clear frames"));
         add(
             tree,
             right,
-            Label::new("Click frames on the sheet to add them")
+            Label::new("Click the sheet to add frames")
                 .with_size(theme.font_size_small + 1.0)
                 .with_color(theme.text_dim),
         );
         let preview = add(
             tree,
-            right,
-            FramePreview::new().with_min_size(Vec2::new(200.0, 160.0)),
+            clip_row,
+            FramePreview::new().with_min_size(Vec2::new(120.0, 120.0)),
         );
         let note = add(
             tree,

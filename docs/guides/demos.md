@@ -11,7 +11,9 @@ Use it to show what Ember does (a trailer, a release video, a talk), to
 teach a feature, or to check that a whole flow still works: the same
 script plays in tests, with no window and at full speed.
 
-The engine ships two:
+The engine ships two. The editor's start screen offers both under
+**Watch a demo**, with their length, and Help lists them too; either
+plays the demo in a new window.
 
 - [`demos/first-scene.luau`](../../demos/first-scene.luau), about 80
   seconds, on the sample game. It opens a scene, adds a Sprite from the
@@ -50,12 +52,14 @@ title's, three of the four actions) go twice as fast, through a
 Play it from the start screen, as it is meant to start:
 
 ```sh
-make demo DEMO=demos/tour.luau GAME=              # a window
-make demo-record DEMO=demos/tour.luau GAME=       # target/demo/tour.mp4
-ember-editor demo demos/tour.luau --check         # no window, about 10 s
+make demo DEMO=demos/tour.luau DEMO_GAME=          # a window
+make demo-record DEMO=demos/tour.luau DEMO_GAME=   # target/demo/tour.mp4
+ember-editor demo demos/tour.luau --check          # no window, about 10 s
 ```
 
-Given a game (`make demo DEMO=demos/tour.luau` opens the sample game),
+In the starter kit, plain `make demo` plays the tour from the start
+screen. Given a game (in the engine's repository, `make demo
+DEMO=demos/tour.luau` opens the sample game),
 it opens New Game from the File menu instead. Help › "Demo: Make a Game
 from Nothing" plays it in a new window, on the start screen. The game it
 makes stays in the demo's work folder: it is a normal game you can keep
@@ -90,9 +94,9 @@ shows, so a step does not depend on how tall the window is.
 From the `ember-engine` folder:
 
 ```sh
-make demo                                     # the sample demo, in a window
-make demo DEMO=demos/my-tour.luau GAME=~/my-game
-make demo DEMO=demos/my-tour.luau GAME=       # no game: starts on the start screen
+make demo                                     # the sample demo in a window (the kit: the tour)
+make demo DEMO=demos/my-tour.luau DEMO_GAME=~/my-game
+make demo DEMO=demos/my-tour.luau DEMO_GAME=       # no game: starts on the start screen
 make demo ARGS="--speed 1.5 --theme light"
 ```
 
@@ -146,8 +150,8 @@ and leaves your own settings alone.
 ### Record a video
 
 ```sh
-make demo-record                              # target/demo/first-scene.mp4
-make demo-record DEMO=demos/my-tour.luau GAME=~/my-game
+make demo-record                              # target/demo/first-scene.mp4 (the kit: tour.mp4)
+make demo-record DEMO=demos/my-tour.luau DEMO_GAME=~/my-game
 ```
 
 Every frame is saved at 30 frames a second, however fast the machine
