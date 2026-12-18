@@ -69,23 +69,13 @@ pub struct ShellPanel {
 
 impl ShellPanel {
     pub fn build(tree: &mut NodeTree, ui_root: NodeId, layout: &EditorLayout) -> Self {
-        let theme = style::theme();
         let frame = dock_frame(tree, ui_root, BottomTab::Shell);
-        let head = frame.head;
-        style::separator(tree, head, true);
-        let tab_row = add(tree, head, HBox::new().with_spacing(2.0));
-        let add_tab = head_button(tree, head, "+", "Start another shell");
-        let note = add(
-            tree,
-            head,
-            Label::new("")
-                .with_size(theme.font_size_small + 1.0)
-                .with_color(theme.text_dim)
-                .with_ellipsis()
-                .with_min_size(Vec2::new(0.0, ROW_H))
-                .expanding(),
-        );
-        let hide = head_button(tree, head, "×", "Hide the bottom dock (Cmd+J)");
+        let row = frame.tabs_row;
+        style::separator(tree, row, true);
+        let tab_row = add(tree, row, HBox::new().with_spacing(2.0));
+        let add_tab = head_button(tree, row, "+", "Start another shell");
+        let note = frame.note;
+        let hide = frame.hide;
         let view = add(tree, frame.column, TerminalView::new().expanding());
         let out = Self {
             name: "Shell".into(),
@@ -210,14 +200,44 @@ impl StripTabs {
 }
 
 /// One panel of the bottom dock: the dock's surface, a chrome strip
-/// [`TAB_H`] high with the tab chips (`head`), and the panel's column
-/// under it.
+/// [`TAB_H`] high, and the panel's column under it.
+///
+/// ```text
+///  [Output] [Console] [Shell] [Profiler] ·tabs_row·  note ·actions· │ ×
+///  column
+/// ```
+///
+/// The strip ([`DockHead`]) holds the tab chips at the left
+/// (`tabs_row`: cut at its edge when the dock is too narrow, never
+/// pushing what follows out), a note, the panel's own actions at the
+/// right (`actions`: icon buttons with tooltips) and the dock's close
+/// button last, always inside the dock. Nothing a panel holds
+/// draws outside the dock: the dock and its body clip their children,
+/// so a short dock never spills under the status bar.
 pub struct DockFrame {
     pub panel: NodeId,
+    /// The strip's row: tab chips, actions, close.
     pub head: NodeId,
+    /// The tab chips' row; a panel may add its own (the shells).
+    pub tabs_row: NodeId,
+    /// A dim note before the actions (a count, the console's mode):
+    /// it takes the room the chips leave and is cut short with "…".
+    pub note: NodeId,
+    /// The panel's own buttons, right-aligned before the close button.
+    pub actions: NodeId,
+    /// Hide the dock (×).
+    pub hide: NodeId,
     pub column: NodeId,
     pub tabs: StripTabs,
 }
+
+/// Room around the strip's row: its ends, above and below.
+const HEAD_PAD: Margins = Margins {
+    left: 6.0,
+    top: 3.0,
+    right: 4.0,
+    bottom: 3.0,
+};
 
 /// The frame of a bottom dock panel under `ui_root`, `shown` the chip
 /// lit; hidden until synced.
@@ -228,7 +248,8 @@ pub fn dock_frame(tree: &mut NodeTree, ui_root: NodeId, shown: BottomTab) -> Doc
         ui_root,
         Panel::new()
             .with_background(p.dock)
-            .with_border(1.0, Some(p.line)),
+            .with_border(1.0, Some(p.line))
+            .clipping(),
     );
     let strip = add(
         tree,
@@ -242,18 +263,45 @@ pub fn dock_frame(tree: &mut NodeTree, ui_root: NodeId, shown: BottomTab) -> Doc
     let head = add(
         tree,
         strip,
-        HBox::new()
+        DockHead::new()
             .with_spacing(4.0)
-            .with_padding(Margins::new(4.0, 0.0, 6.0, 0.0))
+            .with_padding(HEAD_PAD)
             .with_anchors(Anchors::FULL_RECT),
     );
-    let tabs = bottom_tabs(tree, head, shown);
+    let tabs_box = add(tree, head, ClipBox::new());
+    // As wide as its chips (the box cuts it), as tall as the strip.
+    let tabs_row = add(
+        tree,
+        tabs_box,
+        HBox::new()
+            .with_spacing(2.0)
+            .with_anchors(Anchors::new(0.0, 0.0, 0.0, 1.0)),
+    );
+    let tabs = bottom_tabs(tree, tabs_row, shown);
+    let note = add(
+        tree,
+        head,
+        Label::new("")
+            .with_size(style::theme().font_size_small + 1.0)
+            .with_color(style::palette().text_muted)
+            .with_align(Alignment::Right)
+            .with_ellipsis()
+            .expanding(),
+    );
+    let actions = add(
+        tree,
+        head,
+        HBox::new().with_spacing(2.0).collapsing_hidden(),
+    );
+    style::separator(tree, head, true);
+    let hide = head_button(tree, head, "×", "Hide the bottom dock (Cmd+J)");
     let body = add(
         tree,
         panel,
         Panel::transparent()
-            .with_padding(Margins::new(8.0, TAB_H + 4.0, 8.0, 6.0))
-            .with_anchors(Anchors::FULL_RECT),
+            .with_padding(Margins::new(8.0, TAB_H + 6.0, 8.0, 6.0))
+            .with_anchors(Anchors::FULL_RECT)
+            .clipping(),
     );
     let column = add(
         tree,
@@ -266,24 +314,29 @@ pub fn dock_frame(tree: &mut NodeTree, ui_root: NodeId, shown: BottomTab) -> Doc
     DockFrame {
         panel,
         head,
+        tabs_row,
+        note,
+        actions,
+        hide,
         column,
         tabs,
     }
 }
 
-/// The dock's chips, Output, Console, Shell, Profiler, `shown` lit.
-pub fn bottom_tabs(tree: &mut NodeTree, head: NodeId, shown: BottomTab) -> StripTabs {
+/// The dock's chips, Output, Console, Shell, Profiler, `shown` lit:
+/// each as wide as its name and some room.
+pub fn bottom_tabs(tree: &mut NodeTree, row: NodeId, shown: BottomTab) -> StripTabs {
     let tab = |t: BottomTab| {
         Button::new(t.title())
             .with_style(ButtonStyle::Tab)
             .with_selected(t == shown)
-            .with_min_size(Vec2::new(72.0, 0.0))
+            .with_padding(Vec2::new(12.0, 0.0))
     };
     StripTabs {
-        output: add(tree, head, tab(BottomTab::Output)),
-        console: add(tree, head, tab(BottomTab::Console)),
-        shell: add(tree, head, tab(BottomTab::Shell)),
-        profiler: add(tree, head, tab(BottomTab::Profiler)),
+        output: add(tree, row, tab(BottomTab::Output)),
+        console: add(tree, row, tab(BottomTab::Console)),
+        shell: add(tree, row, tab(BottomTab::Shell)),
+        profiler: add(tree, row, tab(BottomTab::Profiler)),
     }
 }
 
@@ -298,7 +351,7 @@ pub fn head_button(tree: &mut NodeTree, head: NodeId, text: &str, tip: &str) -> 
             .flat()
             .with_align(Alignment::Center)
             .with_padding(Vec2::new(4.0, 2.0))
-            .with_min_size(Vec2::new(24.0, ROW_H - 4.0))
+            .with_min_size(Vec2::new(26.0, 0.0))
             .with_tooltip(tip),
     )
 }
@@ -315,6 +368,189 @@ pub fn head_icons(tree: &mut NodeTree, sheet: IconSheet, buttons: &[(NodeId, Ico
         }
     }
 }
+
+/// A dock's head row: its first child (the tab chips) at the left,
+/// the others packed at the right at their own width, and the first one
+/// cut to the room they leave. The children marked expanding (a note)
+/// share what the chips do not need. So a narrow dock cuts its chips,
+/// never its actions or its close button.
+pub struct DockHead {
+    name: String,
+    base: ControlBase,
+    pub spacing: f32,
+    pub padding: Margins,
+}
+
+impl DockHead {
+    pub fn new() -> Self {
+        Self {
+            name: "DockHead".into(),
+            base: ControlBase::new(),
+            spacing: 0.0,
+            padding: Margins::ZERO,
+        }
+    }
+
+    pub fn with_spacing(mut self, spacing: f32) -> Self {
+        self.spacing = spacing;
+        self
+    }
+
+    pub fn with_padding(mut self, padding: Margins) -> Self {
+        self.padding = padding;
+        self
+    }
+}
+
+impl Default for DockHead {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+editor_control!(DockHead, "EditorDockHead");
+
+/// The widths of a [`DockHead`]'s children in `room` points with
+/// `spacing` between them, and the gap after the first: the first gets
+/// its desired width or what the others leave, the expanding ones share
+/// the rest, and the rest is the gap.
+pub fn dock_head_widths(room: f32, spacing: f32, children: &[(f32, bool)]) -> (Vec<f32>, f32) {
+    let Some((&(first, _), rest)) = children.split_first() else {
+        return (Vec::new(), 0.0);
+    };
+    let gaps = spacing * rest.len() as f32;
+    let fixed: f32 = rest.iter().filter(|c| !c.1).map(|c| c.0).sum();
+    let left = (room - gaps - fixed).max(0.0);
+    let first = first.min(left);
+    let spare = left - first;
+    let expanding = rest.iter().filter(|c| c.1).count();
+    let share = if expanding > 0 {
+        spare / expanding as f32
+    } else {
+        0.0
+    };
+    let mut widths = vec![first];
+    widths.extend(rest.iter().map(|&(w, e)| if e { share } else { w }));
+    (widths, if expanding > 0 { 0.0 } else { spare })
+}
+
+impl Control for DockHead {
+    fn base(&self) -> &ControlBase {
+        &self.base
+    }
+    fn base_mut(&mut self) -> &mut ControlBase {
+        &mut self.base
+    }
+    fn draw_control(&self, _ui: &mut UiDrawContext) {}
+
+    fn content_rect(&self) -> Rect {
+        self.padding.shrink(self.rect())
+    }
+
+    fn measure_children(&self, own: Vec2, children: &[Vec2]) -> Vec2 {
+        let h = children.iter().fold(0.0_f32, |a, c| a.max(c.y));
+        own.max(self.padding.grow(Vec2::new(0.0, h)))
+    }
+
+    fn arrange_children(&self, content: Rect, children: &[ChildLayout]) -> Option<Vec<Rect>> {
+        let sizes: Vec<(f32, bool)> = children.iter().map(|c| (c.desired.x, c.expand)).collect();
+        let (widths, gap) = dock_head_widths(content.w, self.spacing, &sizes);
+        let mut x = content.x;
+        Some(
+            widths
+                .iter()
+                .enumerate()
+                .map(|(i, &w)| {
+                    let r = Rect::new(x, content.y, w, content.h);
+                    x += w + self.spacing + if i == 0 { gap } else { 0.0 };
+                    r
+                })
+                .collect(),
+        )
+    }
+}
+
+ember_ui::control_node!(DockHead);
+
+/// As wide as its children want, which are cut at its edges when it is
+/// given less, the cut fading into the strip: the dock head's tab chips.
+pub struct ClipBox {
+    name: String,
+    base: ControlBase,
+    /// Its children were given less than they want.
+    pub cut: bool,
+}
+
+/// The fade over a [`ClipBox`]'s cut edge.
+const FADE_W: f32 = 18.0;
+
+impl ClipBox {
+    pub fn new() -> Self {
+        Self {
+            name: "ClipBox".into(),
+            base: ControlBase::new(),
+            cut: false,
+        }
+    }
+}
+
+impl Default for ClipBox {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+editor_control!(ClipBox, "EditorClipBox");
+
+impl Control for ClipBox {
+    fn base(&self) -> &ControlBase {
+        &self.base
+    }
+    fn base_mut(&mut self) -> &mut ControlBase {
+        &mut self.base
+    }
+    fn wants_mouse(&self) -> bool {
+        false
+    }
+    fn draw_control(&self, _ui: &mut UiDrawContext) {}
+
+    fn measure_children(&self, own: Vec2, children: &[Vec2]) -> Vec2 {
+        children.iter().fold(own, |a, c| a.max(*c))
+    }
+
+    fn clip_children(&self) -> Option<Rect> {
+        Some(self.rect())
+    }
+
+    fn children_arranged(&mut self, rects: &[Rect]) {
+        let r = self.rect();
+        // The row's own children decide: it is laid out at this width.
+        self.cut = rects.iter().any(|c| c.x + c.w > r.x + r.w + 0.5);
+    }
+
+    /// A cut edge fades into the strip, so a chip cut short reads as
+    /// "more this way" rather than broken.
+    fn draw_overlay(&self, ui: &mut UiDrawContext) {
+        if !self.cut {
+            return;
+        }
+        let r = self.rect();
+        let steps = FADE_W.min(r.w).floor() as usize;
+        let end = (r.x + r.w).ceil();
+        let strip = style::palette().chrome;
+        // One point wide bands, side by side, each a little more opaque.
+        for i in 0..steps {
+            let t = ((i + 1) as f32 / steps as f32).powf(1.5);
+            let x = end - (steps - i) as f32;
+            ui.draw_background(
+                Rect::new(x, r.y, 1.0, r.h),
+                Color::new(strip.r, strip.g, strip.b, t),
+            );
+        }
+    }
+}
+
+ember_ui::control_node!(ClipBox);
 
 /// The bottom dock's area: each of its panels fills it.
 pub fn bottom_rect(layout: &EditorLayout) -> Rect {

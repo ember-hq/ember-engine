@@ -122,9 +122,25 @@ fn texts(e: &Editor) -> Vec<String> {
         .collect()
 }
 
-/// A line the editor wrote itself (D7.3): Playing…, Stopped, Saved…
+/// A line the editor wrote itself (D7.3): a Play's divider, Stopped,
+/// Saved…
 fn is_editors(l: &OutputLine) -> bool {
-    matches!(l, OutputLine::Info(m) if m.starts_with("Playing") || m.starts_with("Saved") || m.starts_with("Stopped") || m.starts_with("Picked"))
+    matches!(l, OutputLine::Divider(_))
+        || matches!(l, OutputLine::Info(m) if m.starts_with("Saved") || m.starts_with("Stopped") || m.starts_with("Picked"))
+}
+
+/// The lines since the last Play started (its divider), as [`texts`].
+fn texts_of_last_play(e: &Editor) -> Vec<String> {
+    let out = &app(e).output;
+    let from = out
+        .iter()
+        .rposition(|l| matches!(l, OutputLine::Divider(_)))
+        .map_or(0, |i| i + 1);
+    out[from..]
+        .iter()
+        .filter(|l| !is_editors(l))
+        .map(|l| l.text().to_string())
+        .collect()
 }
 
 #[test]
@@ -134,9 +150,9 @@ fn f6_plays_the_open_scene_with_its_script_and_output() {
     assert!(app(&e).play_session().is_some(), "{}", app(&e).status);
     assert!(app(&e).play_session().unwrap().runs_scripts());
     let out = app(&e).output.clone();
-    // The editor's own line first (D7.3), then the script's.
+    // The Play's divider first (D7.3), then the script's lines.
     assert!(
-        matches!(&out[0], OutputLine::Info(m) if m.starts_with("Playing")),
+        matches!(&out[0], OutputLine::Divider(m) if m.starts_with("Playing level.escene · ")),
         "{out:?}"
     );
     assert_eq!(out[1], OutputLine::Print("level ready".into()));
@@ -193,8 +209,8 @@ fn f5_plays_the_main_scene_and_unsaved_scripts() {
     assert_eq!(texts(&e), ["main ready\t1"]);
     key(&mut e, Key::F5);
 
-    // The script view's unsaved text is what runs; the run clears the
-    // output first.
+    // The script view's unsaved text is what runs; the output of the
+    // Play before stays, above the new Play's divider.
     app_mut(&mut e).request(EditorCommand::OpenScriptFile("scripts/main.luau".into()));
     settle(&mut e);
     {
@@ -211,7 +227,8 @@ fn f5_plays_the_main_scene_and_unsaved_scripts() {
         .set_text("function ready(self)\n  print('edited')\nend\n");
     app_mut(&mut e).request(EditorCommand::TogglePlay);
     settle(&mut e);
-    assert_eq!(texts(&e), ["edited"]);
+    assert_eq!(texts_of_last_play(&e), ["edited"]);
+    assert_eq!(texts(&e), ["main ready\t1", "edited"]);
 }
 
 // --- Hot reload (v0.3 U2) ---

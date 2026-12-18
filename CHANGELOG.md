@@ -749,6 +749,34 @@ the design notes' v0.4 decisions page; each entry names its own.
   event of a frame counts, not only the last. The scrollbar's thumb can
   be dragged, a press on its track brings it there, and it widens under
   the pointer.
+- Sideways scrolling: `ScrollContainer::horizontal` lets a child wider
+  than the container keep its width, scrolled by a trackpad's sideways
+  swipe, Shift with the wheel, or a bar at the bottom whose thumb drags
+  like the vertical one. Controls get both axes and the modifiers in
+  `Control::on_mouse_wheel_2d` (by default the vertical part goes to
+  `on_mouse_wheel`, as before).
+- Editor bottom dock: its head keeps the tabs at the left (cut with a
+  fade when the dock is narrow, never pushing what follows out), each
+  tab's own actions at the right as icon buttons with tooltips, and the
+  close button last, always inside the dock. Nothing a tab holds draws
+  outside the dock any more: a short dock scrolls instead of spilling
+  under the status bar.
+- Editor Profiler: stat chips (frame time, fps, draw calls, nodes, the
+  peak of the last five seconds, amber when over a 60 fps frame), a
+  rounded frame graph under a soft dashed 16.7 ms line, the parts as a
+  table (dot, name, ms, share bar) beside a table of the slowest scripts
+  (ms, calls). Before a Play it shows one quiet line saying how to fill
+  it. Pause / Resume is an icon button in the head. The page scrolls
+  both ways when the dock is small.
+- Editor Output: the lines stay from one Play to the next; each Play
+  starts with a muted divider (`▶ Playing main.escene · 14:39`,
+  `OutputLine::Divider`). The head's Clear on play switch
+  (`general.clear_output_on_play` in the editor settings, off by
+  default) wipes them at each Play instead; the trash button clears
+  them now. Long lines scroll sideways, and an empty Output says what
+  will come there.
+- `EMBER_EDITOR_BOTTOM=output|console|shell|profiler` opens the bottom
+  dock on that tab at start (a dev aid for pictures).
 - Editor dialogs: Project Settings and Editor Settings grow with the
   window (32 points from its edges, up to 1080 × 780) and keep the same
   page margins whether the page scrolls or not

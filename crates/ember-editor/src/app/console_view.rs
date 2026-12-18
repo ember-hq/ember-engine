@@ -131,21 +131,11 @@ pub struct ConsolePanel {
 
 impl ConsolePanel {
     pub fn build(tree: &mut NodeTree, ui_root: NodeId, layout: &EditorLayout) -> Self {
-        let theme = style::theme();
         let frame = dock_frame(tree, ui_root, BottomTab::Console);
-        let (panel, head, column) = (frame.panel, frame.head, frame.column);
-        let mode = add(
-            tree,
-            head,
-            Label::new("")
-                .with_size(theme.font_size_small + 1.0)
-                .with_color(theme.text_dim)
-                .with_ellipsis()
-                .with_min_size(Vec2::new(0.0, ROW_H))
-                .expanding(),
-        );
-        let clear = head_button(tree, head, "Clear", "Clear the console");
-        let hide = head_button(tree, head, "×", "Hide the bottom dock (Cmd+J)");
+        let (panel, column) = (frame.panel, frame.column);
+        let mode = frame.note;
+        let clear = head_button(tree, frame.actions, "Clear", "Clear the console");
+        let hide = frame.hide;
         let scroll = add(
             tree,
             column,

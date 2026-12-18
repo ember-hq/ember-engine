@@ -135,6 +135,17 @@ impl EditorSettings {
         self.set("general", "pause_on_scene_tab", on);
     }
 
+    /// `general.clear_output_on_play`: each Play clears the Output
+    /// instead of adding a divider after the lines before (off unless
+    /// turned on).
+    pub fn clear_output_on_play(&self) -> bool {
+        self.flag("general", "clear_output_on_play", false)
+    }
+
+    pub fn set_clear_output_on_play(&mut self, on: bool) {
+        self.set("general", "clear_output_on_play", on);
+    }
+
     /// `appearance.reduce_motion`: fewer animations (off unless turned
     /// on).
     pub fn reduce_motion(&self) -> bool {
@@ -289,6 +300,7 @@ mod tests {
         let s = EditorSettings::load(&dir);
         assert_eq!(s.play_default(), PlayDefault::Editor);
         assert!(s.pause_on_scene_tab());
+        assert!(!s.clear_output_on_play());
         assert!(!s.reduce_motion());
         assert_eq!(s.theme_choice(), ThemeChoice::EmberDark);
         assert_eq!(s.accent(), None);
@@ -296,6 +308,7 @@ mod tests {
         update(&dir, |s| {
             s.set_play_default(PlayDefault::Window);
             s.set_pause_on_scene_tab(false);
+            s.set_clear_output_on_play(true);
             s.set_reduce_motion(true);
             s.set_theme_choice(ThemeChoice::File);
             s.set_accent(Some("#7C9CFF"));
@@ -306,6 +319,7 @@ mod tests {
         let back = EditorSettings::load(&dir);
         assert_eq!(back.play_default(), PlayDefault::Window);
         assert!(!back.pause_on_scene_tab());
+        assert!(back.clear_output_on_play());
         assert!(back.reduce_motion());
         assert_eq!(back.theme_choice(), ThemeChoice::File);
         assert_eq!(back.accent(), Some("#7C9CFF"));

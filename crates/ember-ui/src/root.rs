@@ -243,6 +243,7 @@ impl Node for UiRoot {
         let viewport = ctx.render().viewport();
         let me = ctx.current_id();
         let mut input = ctx.input().clone();
+        self.clicks.wheel_mods = crate::KeyMods::of(&input);
         if !self.keyboard {
             input.keys_pressed.clear();
             input.keys_down.clear();

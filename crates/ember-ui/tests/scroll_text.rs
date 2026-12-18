@@ -82,6 +82,73 @@ fn wheel_over_the_container_scrolls_its_children_next_layout() {
     assert_eq!(ui.get::<ScrollContainer>(sc).scroll(), 300.0, "clamped");
 }
 
+/// A 200×100 sideways scroll area holding one 500 px wide row.
+fn wide_row(ui: &mut Ui) -> (NodeId, NodeId) {
+    let sc = ui.add(
+        ScrollContainer::new()
+            .horizontal()
+            .with_min_size(Vec2::new(200.0, 100.0)),
+    );
+    let row = ui.tree.insert(Swatch::new(
+        ControlBase::new().with_min_size(Vec2::new(500.0, 40.0)),
+    ));
+    ui.tree.attach(row, sc).unwrap();
+    (sc, row)
+}
+
+#[test]
+fn a_sideways_swipe_and_shift_with_the_wheel_scroll_a_wide_row() {
+    let mut ui = Ui::new();
+    let (sc, row) = wide_row(&mut ui);
+    ui.frame(Input::default());
+    ui.frame(Input::default());
+    assert_eq!(ui.get::<ScrollContainer>(sc).content_width(), 500.0);
+    assert_eq!(ui.get::<Swatch>(row).rect().w, 500.0);
+    let unit = ember_input::wheel_points(Vec2::ONE);
+    // A trackpad's swipe to the left: what is to the right shows.
+    ui.frame(Input {
+        mouse_pos: Vec2::new(50.0, 20.0),
+        mouse_wheel: Vec2::new(-60.0 / unit.x, 0.0),
+        ..Input::default()
+    });
+    assert_eq!(ui.get::<ScrollContainer>(sc).scroll_x(), 60.0);
+    ui.frame(Input::default());
+    assert_eq!(ui.get::<Swatch>(row).rect().x, -60.0);
+    // Shift turns the wheel sideways.
+    ui.frame(Input {
+        mouse_pos: Vec2::new(50.0, 20.0),
+        mouse_wheel: Vec2::new(0.0, -40.0 / unit.y),
+        keys_down: vec![Key::LeftShift],
+        ..Input::default()
+    });
+    let s = ui.get::<ScrollContainer>(sc);
+    assert_eq!((s.scroll_x(), s.scroll()), (100.0, 0.0));
+}
+
+#[test]
+fn the_horizontal_thumb_drags_through_the_root() {
+    let mut ui = Ui::new();
+    let (sc, _) = wide_row(&mut ui);
+    ui.frame(Input::default());
+    ui.frame(Input::default());
+    let thumb = ui.get::<ScrollContainer>(sc).thumb_x().expect("wider");
+    let at = Vec2::new(thumb.x + 5.0, thumb.y + 5.0);
+    ui.frame(Input {
+        mouse_pos: at,
+        mouse_left_pressed: true,
+        mouse_left_down: true,
+        ..Input::default()
+    });
+    ui.frame(Input {
+        mouse_pos: at + Vec2::new(1000.0, 0.0),
+        mouse_left_down: true,
+        ..Input::default()
+    });
+    let s = ui.get::<ScrollContainer>(sc);
+    assert_eq!(s.scroll_x(), s.max_scroll_x());
+    assert_eq!(s.max_scroll_x(), 300.0);
+}
+
 #[test]
 fn children_draw_inside_the_clip_and_the_scrollbar_after_it() {
     let mut ui = Ui::new();

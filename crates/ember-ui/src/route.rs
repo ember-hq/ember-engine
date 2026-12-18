@@ -22,6 +22,10 @@ pub struct Clicks {
     /// When and where the last left press was; cleared by a double
     /// click so a third press starts over.
     pub last: Option<(f64, Vec2)>,
+    /// The modifiers held this frame even when the root keeps the keys
+    /// from its controls (a game has them): Shift still turns the wheel
+    /// sideways.
+    pub wheel_mods: KeyMods,
 }
 
 impl Clicks {
@@ -128,7 +132,8 @@ const MODIFIERS: [Key; 8] = [
 /// 2. mouse buttons: `on_mouse_down` to every hovered control (a left
 ///    press also focuses the deepest hovered focusable control and marks
 ///    controls `pressed`), `on_mouse_up` to hovered or pressed ones;
-/// 3. wheel: `on_mouse_wheel(y)`, in screen points, to hovered controls;
+/// 3. wheel: `on_mouse_wheel_2d(points, mods)` (by default
+///    `on_mouse_wheel(y)`), in screen points, to hovered controls;
 /// 4. focus: `request` first, then a left click, then Tab / Down /
 ///    D-pad down (next), Up / D-pad up (previous);
 /// 5. Enter / Space / gamepad South: `on_activate` on the focused control
@@ -294,11 +299,18 @@ pub fn route(
 
     // 3. Wheel
     if input.wheel_moved() {
+        let held = KeyMods::of(input);
+        let mods = KeyMods {
+            shift: held.shift || clicks.wheel_mods.shift,
+            command: held.command || clicks.wheel_mods.command,
+            alt: held.alt || clicks.wheel_mods.alt,
+        };
+        let delta = input.wheel_points();
         for &id in &order {
             if let Some(c) = tree.get_mut(id).and_then(|n| registry.cast_mut(n))
                 && c.base().hovered
             {
-                c.on_mouse_wheel(input.wheel_points().y);
+                c.on_mouse_wheel_2d(delta, mods);
             }
         }
     }
