@@ -311,6 +311,14 @@ pub fn launch(classes: ClassDB) {
             if std::env::var_os("EMBER_EDITOR_PLAY").is_some() {
                 app.request(crate::app::EditorCommand::PlayCurrent);
             }
+            // Dev aid, with `EMBER_SCREENSHOT`: the node at this path
+            // (`Player/Sprite`) is selected, for a picture of the
+            // inspector.
+            if let Some(path) = std::env::var_os("EMBER_EDITOR_SELECT")
+                && let Some(id) = app.doc.find(&path.to_string_lossy())
+            {
+                app.select(Some(id));
+            }
             open_window(&title, build_app_tree(app));
         }
         Err(e) => {

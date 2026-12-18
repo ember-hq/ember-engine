@@ -366,7 +366,7 @@ impl LiveInspector {
         let (line, colour) = match (&node.origin, summary.node) {
             (Err(why), _) => (why.reason().to_string(), p.accent_fg),
             (Ok(_), 0) => (
-                "A change goes to the game; Keep writes it into the scene.".to_string(),
+                "Changes go to the game until Keep.".to_string(),
                 p.text_muted,
             ),
             (Ok(_), 1) => ("1 change, not in the scene until Keep.".to_string(), p.text),

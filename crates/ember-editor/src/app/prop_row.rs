@@ -701,6 +701,8 @@ pub fn rect_of(tree: &NodeTree, id: NodeId) -> Option<Rect> {
         .or_else(|| node.downcast_ref::<HBox>().map(|p| p.rect()))
         .or_else(|| node.downcast_ref::<TextInput>().map(|p| p.rect()))
         .or_else(|| node.downcast_ref::<ProgressBar>().map(|p| p.rect()))
+        .or_else(|| node.downcast_ref::<ScrollContainer>().map(|p| p.rect()))
+        .or_else(|| node.downcast_ref::<VBox>().map(|p| p.rect()))
 }
 
 /// The control is hovered.
