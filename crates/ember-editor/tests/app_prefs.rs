@@ -239,3 +239,15 @@ fn editor_settings_apply_at_once_cancel_puts_back_and_done_keeps() {
     assert_eq!(style::palette().accent, dark.accent);
     style::set_palette(dark);
 }
+
+#[test]
+fn the_cross_closes_editor_settings() {
+    let (mut e, _) = editor();
+    command_comma(&mut e);
+    let d = dialog(&e);
+    assert!(d.is_open(&e.tree));
+    let close = e.tree.get_as::<Button>(d.shell.close).unwrap();
+    assert_eq!(close.base().tooltip, "Close (Esc)");
+    click(&mut e, d.shell.close);
+    assert!(!dialog(&e).is_open(&e.tree));
+}

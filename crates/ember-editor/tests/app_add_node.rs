@@ -463,3 +463,41 @@ fn a_click_lights_a_row_and_the_wheel_scrolls_the_list() {
         "{r:?} in {s:?}"
     );
 }
+
+#[test]
+fn the_cross_closes_it_without_adding() {
+    let mut e = editor();
+    let before = outline_names(&e);
+    chord(&mut e, &[ctrl()], Key::A);
+    let d = dialog(&e);
+    let close = widget::<Button>(&e, d.close);
+    assert_eq!(close.base().tooltip, "Close (Esc)");
+    // At the header's right, beside the search, centred on its height.
+    let (c, s) = (close.rect(), widget::<TextInput>(&e, d.search).rect());
+    assert!(c.x > s.x + s.w, "{c:?} {s:?}");
+    assert!(((c.y + c.h / 2.0) - (s.y + s.h / 2.0)).abs() <= 0.5);
+    click_button(&mut e, d.close);
+    assert!(!is_open(&e));
+    assert_eq!(outline_names(&e), before);
+}
+
+#[test]
+fn the_magnifier_sits_inside_the_search_centred_on_its_text() {
+    let mut e = editor();
+    chord(&mut e, &[ctrl()], Key::A);
+    let d = dialog(&e);
+    let field = widget::<TextInput>(&e, d.search);
+    assert!(field.icon.is_some(), "the sheet's magnifier");
+    let (icon, r) = (field.icon_rect().unwrap(), field.rect());
+    assert!(r.contains(Vec2::new(icon.x, icon.y)), "inside the field");
+    // Centred on the field's height (snapped to whole units), and as far
+    // from its left edge as it is from its top and bottom: no button
+    // beside it any more.
+    let gap_top = icon.y - r.y;
+    let gap_bottom = r.y + r.h - (icon.y + icon.h);
+    assert!((gap_top - gap_bottom).abs() <= 1.0, "{icon:?} {r:?}");
+    assert!(
+        icon.x - r.x >= 6.0 && icon.x - r.x <= gap_top + 1.0,
+        "{icon:?} {r:?}"
+    );
+}

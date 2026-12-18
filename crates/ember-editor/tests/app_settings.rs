@@ -576,3 +576,22 @@ fn descriptions_wrap_to_the_room_and_the_rows_grow_to_fit() {
         "fewer words a line: more lines ({narrow} > {wide})"
     );
 }
+
+#[test]
+fn the_cross_closes_project_settings() {
+    let (mut e, _) = editor();
+    open_settings(&mut e);
+    let close = settings(&e).shell.close;
+    let b = e.tree.get_as::<Button>(close).unwrap();
+    assert_eq!(b.base().tooltip, "Close (Esc)");
+    // At the header's top right.
+    let card = e
+        .tree
+        .get_as::<Panel>(settings(&e).shell.card)
+        .unwrap()
+        .rect();
+    let r = rect_of(&e, close);
+    assert!(r.x + r.w > card.x + card.w - PAGE_PAD, "{r:?} in {card:?}");
+    click(&mut e, close);
+    assert!(!settings(&e).is_open(&e.tree));
+}

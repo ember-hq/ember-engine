@@ -108,6 +108,8 @@ pub struct StartUi {
     pub error_text: NodeId,
     pub cancel: NodeId,
     pub create: NodeId,
+    /// The form's × (Esc).
+    pub close: NodeId,
     // The folder browser.
     pub browser: NodeId,
     pub browser_card: NodeId,
@@ -118,6 +120,8 @@ pub struct StartUi {
     pub up: NodeId,
     pub browser_cancel: NodeId,
     pub choose: NodeId,
+    /// The browser's × (Esc).
+    pub browser_close: NodeId,
 }
 
 /// One row of the recent list.
@@ -471,7 +475,7 @@ impl StartScreen {
                 "Removed {} from the list",
                 name.unwrap_or_else(|| short_path(&row.path, 28))
             );
-        } else if b == ui.browser_cancel {
+        } else if b == ui.browser_cancel || b == ui.browser_close {
             self.close_browser(ctx.tree());
         } else if b == ui.up {
             if let Some(parent) = self
@@ -504,7 +508,7 @@ impl StartScreen {
     }
 
     fn form_click(&mut self, b: NodeId, ctx: &mut NodeContext, ui: &StartUi) {
-        if b == ui.cancel {
+        if b == ui.cancel || b == ui.close {
             self.close_form(ctx.tree());
             return;
         }
@@ -702,6 +706,14 @@ impl Node for StartScreen {
             queue(ctx, Event::Text(ev.input, ev.text.clone()));
         });
         ctx.connect::<TextSubmitted>(me, |ctx, ev| queue(ctx, Event::Submit(ev.input)));
+        // The dialogs' crosses get the sheet's ×.
+        if let (Some(ui), Some(sheet)) =
+            (self.ui.clone(), crate::icons::IconSheet::load(ctx.render()))
+        {
+            for close in [ui.close, ui.browser_close] {
+                dialog::paint_close(ctx.tree(), close, sheet);
+            }
+        }
         match self.mode {
             StartMode::Home => {}
             StartMode::NewGame => self.open_form(ctx.tree()),
@@ -946,8 +958,16 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
         modal,
         small_card().with_min_size(Vec2::new(MODAL_W, 0.0)),
     );
-    let column = add(tree, card, VBox::new().with_spacing(10.0));
-    let head = add(tree, column, VBox::new().with_spacing(3.0));
+    // The whole card's width: the fields reach its right padding.
+    let column = add(
+        tree,
+        card,
+        VBox::new()
+            .with_spacing(10.0)
+            .with_anchors(Anchors::FULL_RECT),
+    );
+    let head_row = add(tree, column, HBox::new().with_spacing(12.0));
+    let head = add(tree, head_row, VBox::new().with_spacing(3.0).expanding());
     add(tree, head, title_label("New Game", dialog::size::TITLE));
     add(
         tree,
@@ -956,6 +976,7 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
             .with_size(dialog::size::HINT)
             .with_color(theme.text_dim),
     );
+    let close = dialog::close_top(tree, head_row);
     add(
         tree,
         column,
@@ -1097,7 +1118,12 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
         small_card().with_min_size(Vec2::new(BROWSER_W, 0.0)),
     );
     let column = add(tree, browser_card, VBox::new().with_spacing(10.0));
-    let browser_title = add(tree, column, title_label("", dialog::size::TITLE));
+    let head_row = add(tree, column, HBox::new().with_spacing(12.0));
+    let title_col = add(tree, head_row, VBox::new().expanding());
+    style::spacer(tree, title_col);
+    let browser_title = add(tree, title_col, title_label("", dialog::size::TITLE));
+    style::spacer(tree, title_col);
+    let browser_close = dialog::close_centred(tree, head_row);
     let row = add(tree, column, HBox::new().with_spacing(10.0));
     let up = add(
         tree,
@@ -1173,6 +1199,7 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
         error_text,
         cancel,
         create,
+        close,
         browser,
         browser_card,
         browser_title,
@@ -1182,6 +1209,7 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
         up,
         browser_cancel,
         choose,
+        browser_close,
     };
     if let Some(screen) = node_mut::<StartScreen>(tree, root) {
         screen.ui = Some(ui);

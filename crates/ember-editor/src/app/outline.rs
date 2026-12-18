@@ -213,7 +213,7 @@ pub struct Outline {
     /// The Scene tab's page: the filter strip and the scroll list.
     pub scene_page: NodeId,
     pub filter_bar: NodeId,
-    pub filter_icon: NodeId,
+    /// The filter field, its magnifier inside it.
     pub filter_field: NodeId,
     /// The filter as typed (rows match it ignoring case).
     pub filter: String,
@@ -313,17 +313,11 @@ impl Outline {
         let filter_bar = add(
             tree,
             scene_page,
+            // The field takes the whole strip until Running shows.
             HBox::new()
-                .with_spacing(4.0)
-                .with_padding(Margins::new(6.0, 5.0, 6.0, 5.0)),
-        );
-        // The search icon once the sheet is loaded; a click focuses the field.
-        let filter_icon = add(
-            tree,
-            filter_bar,
-            Button::new("")
-                .flat()
-                .with_min_size(Vec2::new(TOGGLE_W, 0.0)),
+                .with_spacing(6.0)
+                .with_padding(Margins::new(8.0, 5.0, 8.0, 5.0))
+                .collapsing_hidden(),
         );
         let filter_field = add(
             tree,
@@ -393,7 +387,6 @@ impl Outline {
             scene_tab,
             scene_page,
             filter_bar,
-            filter_icon,
             filter_field,
             filter: String::new(),
             scroll,
@@ -433,13 +426,8 @@ impl Outline {
     /// Show class icons from `sheet` on the rows from the next rebuild.
     pub fn set_icons(&mut self, tree: &mut NodeTree, sheet: IconSheet) {
         self.icons = Some(sheet);
-        if let Some(b) = node_mut::<Button>(tree, self.filter_icon) {
-            b.set_icon(Some(ButtonIcon {
-                size: SMALL_ICON,
-                only: true,
-                tint: Some(style::palette().text_muted),
-                ..ButtonIcon::new(sheet.image(Icon::Search))
-            }));
+        if let Some(f) = node_mut::<TextInput>(tree, self.filter_field) {
+            f.icon = Some(sheet.image(Icon::Search));
         }
         self.project.set_icons(tree, sheet);
     }
@@ -1483,7 +1471,6 @@ impl Outline {
     pub fn set_live(&mut self, tree: &mut NodeTree, live: bool) {
         self.live = live;
         self.drag = None;
-        set_visible(tree, self.filter_icon, !live);
         set_visible(tree, self.filter_field, !live);
     }
 
@@ -1620,7 +1607,6 @@ impl ember_scene::Node for Outline {
             let Some(mut outline) = node_mut::<Outline>(ctx.tree(), me).cloned() else {
                 return;
             };
-            let ui_root = outline.ui_root;
             match outline.project.click(ctx, ev.button) {
                 Some(ClickResult::Handled) => {
                     store(ctx, me, outline);
@@ -1647,10 +1633,6 @@ impl ember_scene::Node for Outline {
                 outline.show_tab(ctx.tree(), tab);
             } else if ev.button == outline.running {
                 send = Some(EditorCommand::ToggleRunningTree);
-            } else if ev.button == outline.filter_icon {
-                if let Some(r) = node_mut::<UiRoot>(ctx.tree(), ui_root) {
-                    r.request_focus(Some(outline.filter_field));
-                }
             } else if let Some(command) = outline
                 .menu_items
                 .iter()

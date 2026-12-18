@@ -396,6 +396,17 @@ the design notes' v0.4 decisions page; each entry names its own.
   undo step, saved in the scene); a paused node's toggle is lit and its
   name dims, like a hidden one. Its tooltip says what it stops and why
   there is no eye; the row menu has Pause and Resume.
+- **Every dialog closes with a ×** (v0.4). Add Node, New Game and the
+  folder browser now have the cross Project and Editor Settings had, at
+  the header's right, its × lined up with the content and "Close (Esc)"
+  on hover; Esc does the same. A question that must be answered (save the
+  changes?) keeps its buttons only. The New Game form's fields now reach
+  the card's right edge.
+- **Search fields hold their magnifier** (v0.4). Add Node's search, the
+  Scene tab's and the Project tab's filters draw the magnifier inside the
+  field, centred on the text, instead of a button beside it that sat off
+  centre; the Scene tab's filter takes the whole strip. `ember-ui`:
+  `TextInput::with_icon`.
 - **A new inspector** (v0.4 D7.5). The card shows the class's icon on
   its kind's colour, the name as a field (Enter or leaving it renames,
   Escape puts it back; the Rename button is gone) and "Class · script".

@@ -774,3 +774,39 @@ fn the_popups_sit_in_the_middle_and_the_folder_list_grows_with_the_window() {
         .rect();
     assert_eq!(list.h, browser_list_height(700.0));
 }
+
+#[test]
+fn the_new_game_form_and_the_folder_browser_close_with_their_cross() {
+    let home = temp_dir("cross");
+    let store = Storage::in_dir("ember-editor", &home);
+    RecentGames {
+        games: Vec::new(),
+        last_location: Some(home.join("games")),
+    }
+    .save(&store);
+    let mut w = open_window(store);
+    let ui = screen(&w).unwrap().ui.clone().unwrap();
+    click(&mut w, ui.new_game);
+    assert_eq!(button(&w, ui.close).base().tooltip, "Close (Esc)");
+    // At the card's top right, level with the title.
+    let card = w.tree.get_as::<Panel>(ui.card).unwrap().rect();
+    let cross = button(&w, ui.close).rect();
+    assert!(cross.x > card.x + card.w * 0.8, "{cross:?} in {card:?}");
+    assert!(cross.y < card.y + 40.0, "{cross:?} in {card:?}");
+    // The fields reach the card's right padding, as the cross's × does.
+    let name = w.tree.get_as::<TextInput>(ui.name_field).unwrap().rect();
+    assert!(
+        (card.x + card.w) - (name.x + name.w) <= 25.0,
+        "{name:?} in {card:?}"
+    );
+    click(&mut w, ui.close);
+    assert!(screen(&w).unwrap().form.is_none());
+    assert!(!home.join("games").exists(), "nothing written");
+
+    click(&mut w, ui.open_game);
+    assert!(screen(&w).unwrap().browse.is_some());
+    assert_eq!(button(&w, ui.browser_close).base().tooltip, "Close (Esc)");
+    click(&mut w, ui.browser_close);
+    assert!(screen(&w).unwrap().browse.is_none());
+    assert!(!screen(&w).unwrap().popup_open(&w.tree));
+}

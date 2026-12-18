@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! ┌──────────────────────────────────────────────────────────────┐
-//! │ 🔍 [ spr                                                  ]  │  search
+//! │ [🔍 spr                                                 ]  × │  search
 //! ├────────────────────────────────────┬─────────────────────────┤
 //! │ ▣ Sprite      Draws a picture, …   │  ▣                      │
 //! │ ▣ AnimatedSprite  Plays frames …   │  Sprite                 │
@@ -23,7 +23,7 @@
 //! lit), then by the words of their description. ↑ ↓ move the
 //! highlight (wrapping), Return or a double click adds the class under
 //! the selection (one undoable `AddNode`, as every add), Esc or a click
-//! beside the card closes. The panel at the right tells what the
+//! beside the card or its × closes. The panel at the right tells what the
 //! highlighted class does and where it goes.
 
 use super::dialog::size;
@@ -957,7 +957,9 @@ pub struct AddNodeDialog {
     pub name: String,
     pub scrim: NodeId,
     pub card: NodeId,
-    pub search_icon: NodeId,
+    /// The × at the header's right.
+    pub close: NodeId,
+    /// The search field, its magnifier inside it.
     pub search: NodeId,
     pub scroll: NodeId,
     pub list: NodeId,
@@ -1045,17 +1047,9 @@ impl AddNodeDialog {
             tree,
             column,
             HBox::new()
-                .with_spacing(8.0)
-                .with_padding(Margins::new(14.0, 12.0, 14.0, 12.0))
+                .with_spacing(10.0)
+                .with_padding(Margins::new(14.0, 12.0, 12.0, 12.0))
                 .with_min_size(Vec2::new(0.0, HEADER_H)),
-        );
-        let search_icon = add(
-            tree,
-            header,
-            Button::new("")
-                .flat()
-                .with_padding(Vec2::ZERO)
-                .with_min_size(Vec2::new(28.0, 0.0)),
         );
         let search = add(
             tree,
@@ -1068,6 +1062,7 @@ impl AddNodeDialog {
         if let Some(f) = node_mut::<TextInput>(tree, search) {
             f.size = Some(size::ROW + 1.5);
         }
+        let close = super::dialog::close_centred(tree, header);
         line(tree, column, false);
         let body = add(tree, column, HBox::new().with_spacing(0.0).expanding());
         let scroll = add(tree, body, ScrollContainer::new().expanding());
@@ -1106,7 +1101,7 @@ impl AddNodeDialog {
             name: "AddNode".into(),
             scrim,
             card,
-            search_icon,
+            close,
             search,
             scroll,
             list,
@@ -1143,14 +1138,10 @@ impl AddNodeDialog {
 
     pub fn set_icons(&mut self, tree: &mut NodeTree, sheet: IconSheet) {
         self.icons = Some(sheet);
-        if let Some(b) = node_mut::<Button>(tree, self.search_icon) {
-            b.set_icon(Some(ButtonIcon {
-                size: 18.0,
-                only: true,
-                tint: Some(super::style::palette().text_muted),
-                ..ButtonIcon::new(sheet.image(crate::icons::Icon::Search))
-            }));
+        if let Some(f) = node_mut::<TextInput>(tree, self.search) {
+            f.icon = Some(sheet.image(crate::icons::Icon::Search));
         }
+        super::dialog::paint_close(tree, self.close, sheet);
         if let Some(l) = node_mut::<ClassList>(tree, self.list) {
             l.icons = Some(sheet);
         }
@@ -1356,10 +1347,11 @@ impl ember_scene::Node for AddNodeDialog {
             let Some(d) = ctx.tree().get_as::<AddNodeDialog>(me).cloned() else {
                 return;
             };
-            if ev.button == d.search_icon
-                && let Some(r) = node_mut::<UiRoot>(ctx.tree(), d.ui_root)
-            {
-                r.request_focus(Some(d.search));
+            if ev.button == d.close {
+                ctx.emit(CommandRequested {
+                    sender: me,
+                    command: EditorCommand::CloseAddNode,
+                });
             }
         });
     }
