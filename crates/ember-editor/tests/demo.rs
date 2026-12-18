@@ -221,3 +221,16 @@ fn the_built_in_sample_game_is_the_whole_demo_game() {
         assert_eq!(std::fs::read(game.join(path)).unwrap(), *bytes, "{path}");
     }
 }
+
+#[test]
+fn the_help_menu_lists_the_built_in_demos() {
+    let d = play(
+        &game(),
+        r#"
+        demo.click("Help")
+        assert(demo.find("Demo: Your First Scene") ~= nil)
+        demo.key("escape")
+        "#,
+    );
+    assert_eq!(*d.player.status(), Status::Finished);
+}

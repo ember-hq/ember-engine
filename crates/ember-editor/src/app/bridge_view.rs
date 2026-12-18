@@ -23,6 +23,19 @@ const OUTPUT_MAX: usize = 500;
 
 impl EditorApp {
     /// Run > Editor Bridge (MCP), or the chip: on, or off.
+    /// Help > a demo: a new editor window plays it; this one stays as
+    /// it is.
+    pub fn play_demo(&mut self, index: usize) {
+        self.status = match crate::demo::launch_built_in(index) {
+            Ok(()) => "A demo opens in a new window".into(),
+            Err(e) => {
+                self.output
+                    .push(OutputLine::Error(format!("The demo cannot start: {e}")));
+                format!("The demo cannot start: {e}")
+            }
+        };
+    }
+
     pub fn toggle_bridge(&mut self) {
         if self.bridge.is_on() {
             self.bridge_off("Bridge off: no MCP client can reach this window now");
