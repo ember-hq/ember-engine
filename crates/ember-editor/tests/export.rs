@@ -39,7 +39,7 @@ fn desktop_and_web_exports() {
     let e = export(&game, Target::Desktop, &players)
         .unwrap_err()
         .to_string();
-    assert!(e.contains("cargo build --release -p ember-player"), "{e}");
+    assert!(e.contains("make export-players"), "{e}");
     let exe = format!("ember-player{}", std::env::consts::EXE_SUFFIX);
     std::fs::write(players.join(&exe), "player").unwrap();
     let done = export(&game, Target::Desktop, &players).unwrap();
@@ -56,7 +56,7 @@ fn desktop_and_web_exports() {
     let e = export(&game, Target::Web, &players)
         .unwrap_err()
         .to_string();
-    assert!(e.contains("build-player-web.sh"), "{e}");
+    assert!(e.contains("make export-players"), "{e}");
     std::fs::write(players.join("web-player/index.html"), "<html>").unwrap();
     std::fs::write(players.join("web-player/ember-player.wasm"), "wasm").unwrap();
     std::fs::write(players.join("web-player/mq_js_bundle.js"), "js").unwrap();

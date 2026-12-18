@@ -40,7 +40,7 @@ use ember_servers::{AudioServer, RenderingServer};
 
 pub use ember_assets::project::{
     DirSource, MemorySource, PROJECT_FILE, PROJECT_INDEX, Project, ProjectWindow, index_files,
-    parse_index,
+    parse_index, shipped_files,
 };
 
 /// Why a project could not be loaded.

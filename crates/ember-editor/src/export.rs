@@ -11,12 +11,13 @@
 //!   fetches first. Serve it over HTTP, or zip it for itch.io.
 //!
 //! The players are found next to the editor's executable, or in
-//! `EMBER_PLAYER_DIR`. The game's files are every file of the folder
+//! `EMBER_PLAYER_DIR`: `make export-players` builds the release editor
+//! and puts both players beside it. The game's files are every file of the folder
 //! but hidden ones, `export/`, `dist/`, `tools/`, and what the project
 //! file's `export: (leave_out: [...])` names (its notes, a dev menu).
 
 use crate::EditorError;
-use ember_assets::project::{PROJECT_INDEX, Project, index_files};
+use ember_assets::project::{PROJECT_INDEX, Project, shipped_files};
 use std::path::{Path, PathBuf};
 
 /// Where an export goes.
@@ -57,21 +58,10 @@ pub fn player_dir() -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// The game's files, as project paths: what an export copies.
+/// The game's files, as project paths: what an export copies
+/// ([`shipped_files`], which `ember-player --index` lists too).
 pub fn game_files(project: &Path) -> Result<Vec<String>, EditorError> {
-    let file = project.join(ember_assets::project::PROJECT_FILE);
-    let text = std::fs::read_to_string(&file).map_err(|e| io(&file, e))?;
-    let game = Project::from_ron(&text).map_err(|e| EditorError::Io(e.to_string()))?;
-    let all = index_files(project).map_err(|e| EditorError::Io(e.to_string()))?;
-    Ok(all
-        .into_iter()
-        .filter(|f| {
-            !["export/", "dist/", "target/", "tools/", "node_modules/"]
-                .iter()
-                .any(|dir| f.starts_with(dir))
-                && !game.export.leaves_out(f)
-        })
-        .collect())
+    shipped_files(project).map_err(|e| EditorError::Io(e.to_string()))
 }
 
 fn io(what: &Path, e: std::io::Error) -> EditorError {
@@ -109,8 +99,9 @@ pub fn export(project: &Path, target: Target, players: &Path) -> Result<Exported
             let player = players.join(format!("ember-player{}", std::env::consts::EXE_SUFFIX));
             if !player.is_file() {
                 return Err(EditorError::Io(format!(
-                    "no ember-player next to the editor ({}): build it with \
-                     `cargo build --release -p ember-player`",
+                    "no ember-player next to the editor ({}): `make export-players` \
+                     builds both players, then export from the editor it builds, \
+                     target/release/ember-editor",
                     players.display()
                 )));
             }
@@ -129,8 +120,8 @@ pub fn export(project: &Path, target: Target, players: &Path) -> Result<Exported
             let web = players.join("web-player");
             if !web.join("index.html").is_file() {
                 return Err(EditorError::Io(format!(
-                    "no web player in {}: build one with `scripts/build-player-web.sh` \
-                     and copy its player files there",
+                    "no web player in {}: `make export-players` builds both players, \
+                     then export from the editor it builds, target/release/ember-editor",
                     web.display()
                 )));
             }

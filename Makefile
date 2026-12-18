@@ -14,7 +14,7 @@ ENGINE_FLAGS := $(addprefix -p ,$(ENGINE))
         edit-script game-check classes shot \
         test test-engine test-pictures test-crate test-count \
         check fix fmt fmt-check layers macroquad gates ci \
-        doc player player-web player-serve web-check \
+        doc player player-web player-serve web-check export-players \
         status branches stats outdated clean
 
 ## —— Help ———————————————————————————————————————————————————————————————
@@ -139,6 +139,13 @@ web-check: ## Play the web player in headless Chromium, Firefox, WebKit (node)
 	@test -d target/web-check/node_modules/playwright-core || npm install --prefix target/web-check \
 		--no-save --no-package-lock --no-audit --no-fund playwright-core@$(PLAYWRIGHT_VERSION)
 	node scripts/web-check.mjs $(WEB_CHECK)
+
+# File > Export copies prebuilt players found next to the editor (ADR-077).
+export-players: ## Build the release editor with both players beside it, for File > Export
+	$(CARGO) build --release -p ember-editor -p ember-player
+	scripts/build-web.sh ember-player --crate-dir crates/ember-player --out target/release/web-player
+	@echo ""
+	@echo "Players ready. Start this editor to export: target/release/ember-editor"
 
 ## —— Repo ———————————————————————————————————————————————————————————————
 status: ## Git status + unpushed commits on every local branch
