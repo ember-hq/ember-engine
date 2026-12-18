@@ -212,6 +212,15 @@ has changed. The decisions are ADR-088 to ADR-103.
 
 #### Export and the web
 
+- **Export guides**: [`docs/guides/export-desktop.md`](docs/guides/export-desktop.md)
+  and [`docs/guides/export-web.md`](docs/guides/export-web.md) take a
+  newcomer from the engine's source to a zip on itch.io: what to install,
+  each step, what comes out, testing, saves, Gatekeeper and signing on
+  macOS, Windows and Linux, the browsers, and what to do when something
+  goes wrong.
+- **`make export-players`** builds the release editor with both players
+  beside it, which File > Export copies; the export's error messages
+  name it.
 - **What export leaves out.** `export: (leave_out: ["vault", "scripts/dev"])`
   in `game.eproject` keeps files and folders beside the game (its notes, a
   dev menu) that Export, desktop and web, never copies. What the game needs
@@ -279,6 +288,14 @@ has changed. The decisions are ADR-088 to ADR-103.
 
 ### Fixed
 
+- **A web build ships only the game's own files.** `make player-web`
+  listed every file of the game folder, so after a desktop export it
+  shipped the exported binary (7 MB for the demo), the `tools/` folder
+  and what `leave_out` keeps home. Export and `ember-player --index` now
+  share one list (`ember_assets::project::shipped_files`).
+- **A web export opened from a file says to serve it.** Double-clicking
+  `index.html` stayed on "Loading…" for ever, since browsers do not
+  fetch `file:` URLs; the page now says the game needs a web server.
 - **Commands that only read a game write nothing.** Opening a scene with
   `--print`, `ember-editor check` and the `render` and `play` pictures
   wrote a new uid into the game's `uid_registry.ron` for each file seen
