@@ -64,6 +64,9 @@ pub struct ControlBase {
     /// control moved or shown after it is laid out again before the
     /// frame is drawn.
     pub(crate) laid_out: Option<LayoutKey>,
+    /// An [`OptionButton`](crate::OptionButton) was clicked: its root
+    /// opens or closes its list after routing.
+    pub(crate) popup_request: bool,
     outbox: Vec<PendingSignal>,
 }
 
@@ -97,6 +100,7 @@ impl Default for ControlBase {
             tooltip: String::new(),
             cursor: None,
             laid_out: None,
+            popup_request: false,
             outbox: Vec::new(),
         }
     }
@@ -122,6 +126,7 @@ impl Clone for ControlBase {
             tooltip: self.tooltip.clone(),
             cursor: self.cursor,
             laid_out: self.laid_out,
+            popup_request: false,
             outbox: Vec::new(),
         }
     }

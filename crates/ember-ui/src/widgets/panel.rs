@@ -10,11 +10,13 @@ use glam::Vec2;
 pub struct Panel {
     name: String,
     base: ControlBase,
-    /// `None` = `Theme::panel_bg`.
+    /// `None` = `Theme::panel_bg` (`Theme::popup_bg` when
+    /// [`floating`](Self::floating)).
     pub background: Option<Color>,
     /// Border thickness in pixels; `0.0` = no border.
     pub border_width: f32,
-    /// `None` = `Theme::panel_border`.
+    /// `None` = `Theme::panel_border` (`Theme::popup_border` when
+    /// [`floating`](Self::floating)).
     pub border_color: Option<Color>,
     pub padding: Margins,
     /// Draws nothing (no fill, no border): a layout box, a spacer, or an
@@ -199,10 +201,16 @@ impl Control for Panel {
         if self.floating && radius > 0.0 {
             ui.draw_shadow(rect, radius);
         }
-        let bg = self.background.unwrap_or(ui.theme().panel_bg);
+        let theme = ui.theme();
+        let (bg, line) = if self.floating {
+            (theme.popup_bg, theme.popup_border)
+        } else {
+            (theme.panel_bg, theme.panel_border)
+        };
+        let bg = self.background.unwrap_or(bg);
         ui.draw_background_rounded(rect, radius, bg);
         if self.border_width > 0.0 {
-            let color = self.border_color.unwrap_or(ui.theme().panel_border);
+            let color = self.border_color.unwrap_or(line);
             ui.draw_border_rounded(rect, radius, self.border_width, color);
         }
     }

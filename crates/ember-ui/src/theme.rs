@@ -101,6 +101,16 @@ pub struct Theme {
     pub tooltip_radius: f32,
     /// Corner radius of a floating `Panel` (a popup, a menu, a dialog).
     pub popup_radius: f32,
+    /// A floating `Panel`'s fill and border, when it sets none of its
+    /// own: a dropdown's list, a menu, a dialog. The default themes use
+    /// `panel_bg` and `panel_border`; the editor a raised surface.
+    pub popup_bg: Color,
+    pub popup_border: Color,
+    /// The 1 px line between groups of a menu ([`PopupItem::separator`](crate::PopupItem::separator)).
+    pub separator: Color,
+    /// The least height of a list's row: a dropdown's names, a menu's
+    /// items. 0: as tall as the text and the button padding.
+    pub row_height: f32,
     /// The font of [`FontRole::Strong`] text; `None`: the default font.
     pub font_strong: Option<FontId>,
     /// The font of [`FontRole::Mono`] text; `None`: the default font.
@@ -230,6 +240,10 @@ impl Theme {
             tab_radius: 0.0,
             tooltip_radius: 0.0,
             popup_radius: 0.0,
+            popup_bg: rgb(0x1E, 0x23, 0x2D),
+            popup_border: rgb(0x3B, 0x42, 0x52),
+            separator: rgb(0x3B, 0x42, 0x52),
+            row_height: 0.0,
             font_strong: None,
             font_mono: None,
             knob: rgb(0xFF, 0xFF, 0xFF),
@@ -283,6 +297,10 @@ impl Theme {
             tab_radius: 0.0,
             tooltip_radius: 0.0,
             popup_radius: 0.0,
+            popup_bg: rgb(0xF4, 0xF5, 0xF7),
+            popup_border: rgb(0xC9, 0xCE, 0xD6),
+            separator: rgb(0xC9, 0xCE, 0xD6),
+            row_height: 0.0,
             font_strong: None,
             font_mono: None,
             knob: rgb(0xFF, 0xFF, 0xFF),
@@ -409,6 +427,10 @@ mod tests {
             assert_eq!(t.tab_radius, 0.0);
             assert_eq!(t.tooltip_radius, 0.0);
             assert_eq!(t.popup_radius, 0.0);
+            assert_eq!(t.popup_bg, t.panel_bg);
+            assert_eq!(t.popup_border, t.panel_border);
+            assert_eq!(t.separator, t.panel_border);
+            assert_eq!(t.row_height, 0.0);
             assert_eq!(t.field_border, t.panel_border);
             assert_eq!(t.selection_text, t.button_text_normal);
             assert_eq!(t.tab_selected_bg, t.panel_bg);

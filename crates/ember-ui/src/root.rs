@@ -3,7 +3,8 @@
 use crate::layout::{layout_children, needs_layout};
 use crate::route::{Clicks, route};
 use crate::tooltip::{Tooltip, TooltipFrame, TooltipState};
-use crate::{Control, ControlRegistry, FocusManager, Theme, UI_Z};
+use crate::widgets::{ListFrame, OptionLists};
+use crate::{Control, ControlRegistry, FocusManager, PopupList, Theme, UI_Z};
 use ember_core::CursorIcon;
 use ember_core::Object;
 use ember_scene::{DrawContext, Node, NodeContext, NodeId, NodeName};
@@ -15,8 +16,11 @@ use std::sync::Arc;
 /// 1. lays out its whole subtree inside the viewport (one pass)
 ///    and hands the theme to every control;
 /// 2. routes the frame's input to its controls and moves focus;
-/// 3. emits the signals controls queued, such as
-///    [`ButtonClicked`](crate::ButtonClicked) (ADR-036);
+/// 3. opens, routes and closes the list of its
+///    [`OptionButton`](crate::OptionButton)s (one at a time), then
+///    emits the signals controls queued, such as
+///    [`ButtonClicked`](crate::ButtonClicked) (ADR-036) and
+///    [`OptionPicked`](crate::OptionPicked);
 /// 4. shows the tooltip of the control the pointer rests on
 ///    ([`crate::tooltip`]), drawn after every control;
 /// 5. at the end of the pass, after every node's `process`, lays out
@@ -56,6 +60,8 @@ pub struct UiRoot {
     /// asks), and whether it is sent to the window.
     cursor: CursorIcon,
     drives_cursor: bool,
+    /// Its option buttons' list.
+    options: OptionLists,
 }
 
 impl UiRoot {
@@ -72,6 +78,33 @@ impl UiRoot {
             clicks: Clicks::default(),
             cursor: CursorIcon::Default,
             drives_cursor: true,
+            options: OptionLists::default(),
+        }
+    }
+
+    /// The list of one of its option buttons, while it is open.
+    pub fn option_list(&self) -> Option<&PopupList> {
+        self.options.list()
+    }
+
+    /// The option button whose list is open.
+    pub fn option_list_owner(&self) -> Option<NodeId> {
+        self.options.list().and(self.options.owner())
+    }
+
+    /// Close the option list of the root `ui_root` of `tree`, if one is
+    /// open (its owner's rows were rebuilt, a dialog opened).
+    pub fn close_option_list(tree: &mut ember_scene::NodeTree, ui_root: NodeId) {
+        let Some(root) = tree.get_as_mut::<UiRoot>(ui_root) else {
+            return;
+        };
+        if root.options.list().is_none() {
+            return;
+        }
+        let mut lists = std::mem::take(&mut root.options);
+        lists.close(tree);
+        if let Some(root) = tree.get_as_mut::<UiRoot>(ui_root) {
+            root.options = lists;
         }
     }
 
@@ -263,7 +296,7 @@ impl Node for UiRoot {
         let request = self.focus_request.take();
         self.clicks.now += f64::from(dt.max(0.0));
         self.clicks.dt = dt.max(0.0);
-        let routed = route(
+        let mut routed = route(
             tree,
             &self.registry,
             &mut self.focus,
@@ -272,6 +305,16 @@ impl Node for UiRoot {
             request,
             &mut self.clicks,
         );
+        self.options.frame(ListFrame {
+            tree,
+            render,
+            theme: &self.theme,
+            root: me,
+            window: viewport,
+            input: &input,
+            asked: &routed.popups,
+            signals: &mut routed.signals,
+        });
         let new_cursor = (routed.cursor != self.cursor).then_some(routed.cursor);
         self.cursor = routed.cursor;
         let target = routed.tooltip.and_then(|id| {

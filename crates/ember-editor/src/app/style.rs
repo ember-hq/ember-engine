@@ -933,6 +933,10 @@ impl EditorTheme {
         t.tab_radius = self.radius_tab;
         t.tooltip_radius = self.radius_tooltip;
         t.popup_radius = self.radius_popup;
+        t.popup_bg = self.raised;
+        t.popup_border = self.raised_border;
+        t.separator = self.line;
+        t.row_height = ROW_H;
         t.button_focus_ring = false;
         (t.font_strong, t.font_mono) = crate::font::ui_fonts();
         t.knob = self.knob;
