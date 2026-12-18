@@ -438,7 +438,10 @@ impl ProjectRun {
 
     /// Load the project and run the hooks. The `AssetServer` over the
     /// project resolves `instance:` entries, scene changes by path, and
-    /// the tile sets and sprite frames nodes name.
+    /// the tile sets and sprite frames nodes name. Playing only reads the
+    /// project: that server is [read-only](AssetServer::read_only), so a
+    /// file seen for the first time gets its uid in memory and the
+    /// folder, which may be an exported game's, is left as it was.
     pub fn load(self) -> Result<(LoadedProject, AssetServer), ProjectError> {
         let register = self.classes;
         let register = |db: &mut ClassDB| {
@@ -448,12 +451,12 @@ impl ProjectRun {
         };
         let (mut loaded, assets) = match &self.origin {
             Origin::Dir(root) => {
-                let assets = AssetServer::new(root)?;
+                let assets = AssetServer::new(root)?.read_only();
                 let loaded = LoadedProject::load(&DirSource::new(root), Some(&assets), register)?;
                 (loaded, assets)
             }
             Origin::Embedded(files) => {
-                let assets = AssetServer::from_source(files.clone())?;
+                let assets = AssetServer::from_source(files.clone())?.read_only();
                 let loaded = LoadedProject::load(files, Some(&assets), register)?;
                 (loaded, assets)
             }

@@ -411,6 +411,12 @@ the design notes' v0.4 decisions page; each entry names its own.
   those uids in memory; the editor that opens a scene to edit it still
   records them. In Rust: `AssetServer::read_only` and
   `ember_editor::run::open_read_only`.
+- **Playing a game writes nothing into its folder.** `ember-player
+  <folder>` and an exported game wrote a new uid into the game's
+  `uid_registry.ron` for each file seen for the first time (a tile set,
+  an instanced scene, a scene a script changes to). An exported game
+  could change the folder its players own. `ProjectRun::load` now gives
+  a read-only `AssetServer`, so those uids stay in memory.
 - **The editor outlines what a node shows.** A node that gives no bounds
   and no `size` (a HUD drawing its text) was outlined as a small square
   at its `position`. The editor now outlines what it drew in the last
