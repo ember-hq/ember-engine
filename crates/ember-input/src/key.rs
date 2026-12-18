@@ -100,6 +100,11 @@ pub enum Key {
     /// The key under Escape, left of `1` (`` ` `` on a US layout, `²` on
     /// a French PC). The dev console's key (v0.4 D2).
     Backquote,
+    /// The key left of Backspace (`=` on a US layout), and the one left
+    /// of it (`-`): physical keys, like the rest. The editor zooms with
+    /// them (Cmd/Ctrl+= and Cmd/Ctrl+-, v0.4 D7).
+    Equal,
+    Minus,
 
     // Backend-specific key, for keys this enum does not model.
     // Backends pass their own code through; games rarely use this.
