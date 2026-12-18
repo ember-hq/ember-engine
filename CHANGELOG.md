@@ -913,8 +913,11 @@ the design notes' v0.4 decisions page; each entry names its own.
   scenes name that nobody registered was reported again on each instance
   of its scene, and the scene holding the instance then failed to open as
   well. It is now reported in its own scene only. When the game folder is
-  a Rust crate, one note after the problems names those classes and says
-  how to check with the game's own editor, which knows them.
+  a Rust crate, one note after the problems names those classes and gives
+  the command that checks with the game's own editor, which knows them:
+  its package and edit example are read from its `Cargo.toml`
+  (`cargo run -p moon-gate --example moon-gate-edit -- check
+  games/moon-gate`).
 - **A game's edit example runs the editor's commands.** `cargo run -p
   <game> --example <game>-edit -- check <game folder>` opened a scene named
   `check` when the example built its settings with `EditorConfig::parse`.

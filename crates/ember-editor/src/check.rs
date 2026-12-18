@@ -274,10 +274,20 @@ impl Checker {
             .iter()
             .map(|c| format!("`{c}`"))
             .collect();
+        let manifest = std::fs::read_to_string(self.dir.join("Cargo.toml")).unwrap_or_default();
+        let has_edit = self.dir.join(EDIT_EXAMPLE).is_file();
+        let command = match edit_example(&manifest, has_edit) {
+            Some((package, example)) => format!(
+                "cargo run -p {package} --example {example} -- check {}",
+                self.dir.display()
+            ),
+            None => "cargo run -p <game> --example <its edit example> -- check <game folder>"
+                .to_string(),
+        };
         self.report.notes.push(format!(
             "{} {} not built in, and this game folder is a Rust crate: if its code \
              makes {}, run check from the game's own editor, which knows its classes: \
-             `cargo run -p <game> --example <its edit example> -- check <game folder>`",
+             `{command}`",
             names.join(", "),
             if names.len() == 1 { "is" } else { "are" },
             if names.len() == 1 { "it" } else { "them" },
@@ -1007,6 +1017,68 @@ fn tween_sample(v: &Variant) -> Option<Variant> {
 }
 
 /// `v`'s kind, as a problem names it: "a bool".
+/// A game crate's editor, from its folder (ADR-039).
+const EDIT_EXAMPLE: &str = "examples/edit.rs";
+
+/// The package and the example that run a game crate's editor, from its
+/// `Cargo.toml`: the `[[example]]` whose path is [`EDIT_EXAMPLE`], else
+/// `edit`, the name cargo gives that file, when `has_edit`. `None` when
+/// the manifest names no package or the game has no editor example.
+fn edit_example(manifest: &str, has_edit: bool) -> Option<(String, String)> {
+    #[derive(PartialEq)]
+    enum Section {
+        Package,
+        Example,
+        Other,
+    }
+    let mut section = Section::Other;
+    let mut package = None;
+    let mut examples: Vec<(Option<String>, Option<String>)> = Vec::new();
+    for line in manifest.lines().map(str::trim) {
+        if line.starts_with('[') {
+            section = match line {
+                "[package]" => Section::Package,
+                "[[example]]" => {
+                    examples.push((None, None));
+                    Section::Example
+                }
+                _ => Section::Other,
+            };
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let Some(value) = value
+            .trim()
+            .strip_prefix('"')
+            .and_then(|v| v.split('"').next())
+        else {
+            continue;
+        };
+        match (&section, key.trim()) {
+            (Section::Package, "name") => package = Some(value.to_string()),
+            (Section::Example, "name") => {
+                if let Some(e) = examples.last_mut() {
+                    e.0 = Some(value.to_string());
+                }
+            }
+            (Section::Example, "path") => {
+                if let Some(e) = examples.last_mut() {
+                    e.1 = Some(value.to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    let named = examples
+        .into_iter()
+        .find(|(_, path)| path.as_deref() == Some(EDIT_EXAMPLE))
+        .and_then(|(name, _)| name);
+    let example = named.or_else(|| has_edit.then(|| "edit".to_string()))?;
+    Some((package?, example))
+}
+
 fn a_kind(v: &Variant) -> &'static str {
     match v {
         Variant::Nil => "empty",
