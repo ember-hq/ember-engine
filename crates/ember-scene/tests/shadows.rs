@@ -167,6 +167,7 @@ fn light_at(center: Vec2) -> ember_servers::Light {
         spread: std::f32::consts::TAU,
         softness: 0.0,
         shadows: true,
+        blur: 0.0,
     };
     l.center = center;
     l
@@ -375,4 +376,29 @@ fn an_occluder_hidden_or_with_too_few_points_casts_nothing() {
     add(&mut tree, Occluder2D::default().at(Vec2::new(300.0, 30.0)));
     add(&mut tree, lamp(Vec2::new(10.0, 30.0), 60.0));
     assert!(lit(&tree, true).1[0].is_empty());
+}
+
+#[test]
+fn a_light_s_shadow_blur_reaches_the_renderer_scaled_with_it() {
+    let mut light = Light2D::default();
+    assert_eq!(light.shadow_blur, 0.0, "sharp by default");
+    assert!(light.set_property("shadow_blur", &Variant::Float(3.0)));
+    assert_eq!(light.get_property("shadow_blur"), Some(Variant::Float(3.0)));
+    light.shadows = true;
+    light.transform.position = Vec2::new(10.0, 30.0);
+    light.transform.scale = Vec2::splat(2.0);
+    let mut tree = room();
+    add(&mut tree, light);
+    let mut box_ = Shape2D::rect(Vec2::splat(4.0), Color::WHITE).at(Vec2::new(40.0, 30.0));
+    box_.casts_shadow = true;
+    add(&mut tree, box_);
+    let (lights, shadows) = lit(&tree, true);
+    assert_eq!(lights[0].blur, 6.0, "twice as big, as its radius");
+    assert_eq!(lights[0].radius, 128.0);
+    let wedges = shadows[0].penumbrae(lights[0].center, lights[0].radius, lights[0].blur);
+    assert_eq!(wedges.len(), 2, "a soft edge each side of the box's shadow");
+    // A negative blur is no blur.
+    let mut sharp = Light2D::default();
+    sharp.shadow_blur = -1.0;
+    assert_eq!(sharp.light(glam::Affine2::IDENTITY).unwrap().blur, 0.0);
 }

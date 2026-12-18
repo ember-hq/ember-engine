@@ -67,8 +67,11 @@ copying and the picker are allowed only just after a click or a key, so
   `casts_shadow` is off; `Shape2D` and `CollisionShape2D` with
   `casts_shadow`; an `Occluder2D`'s polygon, convex or not). The CPU turns each face that
   looks away from the light into a shadow piece; the GPU cuts those out
-  of the light map's alpha before adding that light. No stencil, works in
-  WebGL 1. `tree.set_shadows(false)` turns them all off.
+  of the light map's alpha before adding that light. A light with
+  `shadow_blur` also multiplies that alpha by a thin wedge outside each
+  side of a shadow, from none of the light to all of it [105]. No
+  stencil, no second pass, works in WebGL 1. `tree.set_shadows(false)`
+  turns them all off.
 
 ## Input, devices and saves
 

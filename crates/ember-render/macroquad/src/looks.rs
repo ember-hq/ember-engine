@@ -53,6 +53,20 @@ void main() {
     gl_FragColor = vec4(c.rgb * c.a, 1.0);
 }";
 
+/// A shadow's soft edge (ADR-105), in the light map's alpha, which it
+/// multiplies: uv is (0, 0) at the corner that casts, (0, 1) on the hard
+/// edge and (1, 1) out in the light, so `u / v` goes from none of the
+/// light to all of it across the wedge, the same at any distance.
+const PENUMBRA: &str = "#version 100
+varying highp vec2 uv;
+varying lowp vec4 color;
+uniform sampler2D Texture;
+void main() {
+    highp float across = clamp(uv.x / max(uv.y, 0.0001), 0.0, 1.0);
+    lowp float light = smoothstep(0.0, 1.0, across);
+    gl_FragColor = vec4(0.0, 0.0, 0.0, light * texture2D(Texture, vec2(0.5, 0.5)).a);
+}";
+
 /// A picture covers what is under it, whatever its alpha came to.
 const OPAQUE: &str = "#version 100
 varying highp vec2 uv;
@@ -104,11 +118,13 @@ pub enum Kind {
     ShadowMask,
     /// Adds a light by the map's alpha, which it leaves as it is.
     Through,
+    /// Multiplies the map's alpha by a soft shadow edge (ADR-105).
+    Penumbra,
 }
 
 #[derive(Default)]
 pub struct Looks {
-    materials: [Option<Option<Material>>; 7],
+    materials: [Option<Option<Material>>; 8],
     glow: Option<Texture2D>,
     /// True while drawing on a layer.
     pub layered: bool,
@@ -173,6 +189,7 @@ fn load(kind: Kind) -> Result<Material, macroquad::Error> {
     let fragment = match kind {
         Kind::Add | Kind::LayerAlpha | Kind::ShadowMask => PLAIN,
         Kind::Through => THROUGH,
+        Kind::Penumbra => PENUMBRA,
         Kind::Multiply => MULTIPLY,
         Kind::Opaque => OPAQUE,
         Kind::SpriteFx => SPRITE_FX,
@@ -196,6 +213,8 @@ fn load(kind: Kind) -> Result<Material, macroquad::Error> {
             BlendFactor::Value(BlendValue::DestinationAlpha),
             BlendFactor::One,
         )),
+        // Colour is not written; the blend must be on for alpha's.
+        Kind::Penumbra => Some(keep),
         Kind::Opaque | Kind::ShadowMask => None,
     };
     // Over a layer, alpha adds up as "over" does; on the opaque screen
@@ -206,6 +225,9 @@ fn load(kind: Kind) -> Result<Material, macroquad::Error> {
             BlendFactor::One,
             BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
         )),
+        // The map's alpha times the edge's: a shadow (0) stays one, two
+        // soft edges over each other darken it more.
+        Kind::Penumbra => Some(BlendState::new(Equation::Add, BlendFactor::Zero, source)),
         _ => color.map(|_| keep),
     };
     let uniforms = if kind == Kind::SpriteFx {
@@ -219,7 +241,7 @@ fn load(kind: Kind) -> Result<Material, macroquad::Error> {
     // only the mask writes it. A clear keeps this mask until another
     // pipeline is used; the map is drawn on the screen right after.
     let color_write = match kind {
-        Kind::ShadowMask => (false, false, false, true),
+        Kind::ShadowMask | Kind::Penumbra => (false, false, false, true),
         Kind::Through => (true, true, true, false),
         _ => (true, true, true, true),
     };
@@ -328,6 +350,36 @@ pub fn shadow_pieces(
             (points, indices)
         })
         .collect()
+}
+
+/// Soft shadow edges as triangles in pixels (ADR-105), `place` mapping
+/// the world to them, each `[corner, hard side, soft side]` with the uv
+/// the penumbra shader reads: (0, 0), (0, 1), (1, 1).
+pub fn penumbra_vertices(wedges: &[[Vec2; 3]], place: impl Fn(Vec2) -> Vec2) -> Vec<Vertex> {
+    const UV: [(f32, f32); 3] = [(0.0, 0.0), (0.0, 1.0), (1.0, 1.0)];
+    wedges
+        .iter()
+        .flat_map(|w| w.iter().zip(UV))
+        .map(|(p, (u, v))| {
+            let p = place(*p);
+            Vertex::new(p.x, p.y, 0.0, u, v, WHITE)
+        })
+        .collect()
+}
+
+/// Draw soft edges made by [`penumbra_vertices`], a few at a time: with
+/// the penumbra pipeline they soften the shadow, with the mask one they
+/// put the light back (alpha 1, the vertices' colour).
+pub fn draw_penumbrae(vertices: &[Vertex]) {
+    // SAFETY: as in the renderer's `apply_scissor`.
+    let gl = unsafe { get_internal_gl() };
+    gl.quad_gl.texture(None);
+    gl.quad_gl.draw_mode(DrawMode::Triangles);
+    const AT_ONCE: usize = 64 * 3;
+    for chunk in vertices.chunks(AT_ONCE) {
+        let indices: Vec<u16> = (0..chunk.len() as u16).collect();
+        gl.quad_gl.geometry(chunk, &indices);
+    }
 }
 
 /// Draw shadow pieces with `alpha`, on the white texture: the mask

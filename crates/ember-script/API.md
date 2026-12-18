@@ -486,6 +486,7 @@ What `h.name` reads and writes on each built-in class, with its kind and default
 | `spread` | number | `360` |
 | `softness` | number | `0.3` |
 | `shadows` | bool | `false` |
+| `shadow_blur` | number | `0` |
 | `visible` | bool | `true` |
 
 ### MusicPlayer

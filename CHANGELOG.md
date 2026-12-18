@@ -38,6 +38,13 @@ has changed. The decisions are ADR-088 to ADR-105.
   painted on the background). The game does not draw it. The editor lists
   it in Add Node, shows its outline faintly in the scene view and lets its
   points be dragged, as a `Path2D`'s. The polygon need not be convex.
+- **Soft shadow edges** (ADR-105). `shadow_blur` on a `Light2D` is how
+  big the lamp looks to what casts its shadows, in units: 0 (the default)
+  keeps edges sharp, more gives each edge a soft band that widens away
+  from the caster. It costs no extra pass or picture, one more shader made
+  on first use, and works in the browser (WebGL 1). Measured with 64
+  shadowed lights over 920 cells: about 0.7 ms more CPU a frame than sharp
+  ones.
 - **Tiles that let light through** (ADR-105). A tile in a tile set has
   `casts_shadow` (on by default): turn it off for a tile that stops bodies
   but not light, such as a low fence or glass. The editor's Tiles tab has

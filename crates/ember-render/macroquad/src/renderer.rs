@@ -868,9 +868,25 @@ impl RenderingServer for MacroquadRenderer {
             let shaded = !pieces.is_empty()
                 && self.looks.material(Kind::ShadowMask).is_some()
                 && self.looks.material(Kind::Through).is_some();
+            // Soft edges, outside the hard ones (ADR-105).
+            let soft = match shadows.get(i) {
+                Some(casters)
+                    if shaded
+                        && light.blur > 0.0
+                        && self.looks.material(Kind::Penumbra).is_some() =>
+                {
+                    let wedges = casters.penumbrae(light.center, light.radius, light.blur);
+                    looks::penumbra_vertices(&wedges, |p| self.camera.world_to_screen(p))
+                }
+                _ => Vec::new(),
+            };
             if shaded {
                 self.use_kind(Kind::ShadowMask, &mut in_use);
                 looks::draw_pieces(&pieces, 0.0);
+                if !soft.is_empty() {
+                    self.use_kind(Kind::Penumbra, &mut in_use);
+                    looks::draw_penumbrae(&soft);
+                }
                 self.use_kind(Kind::Through, &mut in_use);
             } else if in_use != Some(Kind::Add) {
                 gl_use_material(&add);
@@ -903,6 +919,7 @@ impl RenderingServer for MacroquadRenderer {
             if shaded {
                 self.use_kind(Kind::ShadowMask, &mut in_use);
                 looks::draw_pieces(&pieces, 1.0);
+                looks::draw_penumbrae(&soft);
             }
         }
         self.back_to_surface();

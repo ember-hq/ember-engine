@@ -221,9 +221,10 @@ pub trait RenderingServer {
     /// Darken everything drawn so far to `ambient`, except where `lights`
     /// shine (world space, through the camera). What is drawn after stays
     /// as bright as it is. `shadows[i]`, when there is one, is what stops
-    /// light `i` if its `shadows` is on (ADR-101); a backend without
-    /// [`RenderFeature::Shadows`] lets it through. The default does
-    /// nothing.
+    /// light `i` if its `shadows` is on (ADR-101), with soft edges when
+    /// its `blur` is above 0 ([`Outlines::penumbrae`], ADR-105); a
+    /// backend without [`RenderFeature::Shadows`] lets it through. The
+    /// default does nothing.
     fn draw_lights(&mut self, _ambient: Color, _lights: &[Light], _shadows: &[Outlines]) {}
 
     // --- Shaders (v0.4 L2, ADR-097) ---

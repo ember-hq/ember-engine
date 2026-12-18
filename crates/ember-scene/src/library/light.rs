@@ -72,9 +72,13 @@ impl Node for Darkness2D {
 /// not matter: a light shines on everything the darkness covers.
 ///
 /// With `shadows` on, what casts a shadow stops it (ADR-101): a
-/// `TileMap`'s colliding tiles, a `Shape2D` or `CollisionShape2D`
-/// with `casts_shadow`, and an [`Occluder2D`] (ADR-105). Each costs a little, so it is off until asked
-/// for; `tree.set_shadows(false)` turns every one off at once.
+/// `TileMap`'s colliding tiles, a `Shape2D` or `CollisionShape2D` with
+/// `casts_shadow`, and an [`Occluder2D`] (ADR-105). Each costs a little,
+/// so it is off until asked for; `tree.set_shadows(false)` turns every
+/// one off at once. `shadow_blur` softens their edges (ADR-105): how big
+/// the lamp looks to what casts the shadow, in units. 0, the default,
+/// gives sharp edges; with more, each edge is a soft band that widens
+/// away from the caster.
 #[derive(Node, Debug, Clone)]
 #[class_name = "Light2D"]
 pub struct Light2D {
@@ -94,6 +98,8 @@ pub struct Light2D {
     #[export]
     pub shadows: bool,
     #[export]
+    pub shadow_blur: f32,
+    #[export]
     pub visible: bool,
 }
 
@@ -108,6 +114,7 @@ impl Default for Light2D {
             spread: 360.0,
             softness: 0.3,
             shadows: false,
+            shadow_blur: 0.0,
             visible: true,
         }
     }
@@ -135,15 +142,17 @@ impl Light2D {
     /// The light in world space, `space` being the node's own.
     fn shine(&self, space: Affine2) -> Light {
         let m = space.matrix2;
+        let scale = m.x_axis.length().max(m.y_axis.length());
         Light {
             center: space.translation,
-            radius: self.radius * m.x_axis.length().max(m.y_axis.length()),
+            radius: self.radius * scale,
             color: self.color,
             energy: self.energy * self.color.a,
             direction: m.x_axis.y.atan2(m.x_axis.x),
             spread: self.spread.to_radians(),
             softness: self.softness,
             shadows: self.shadows,
+            blur: self.shadow_blur.max(0.0) * scale,
         }
     }
 }
