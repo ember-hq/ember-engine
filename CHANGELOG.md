@@ -5,6 +5,22 @@ All notable changes to the Ember engine and its editor. Entries up to
 (ADR-nnn) are kept in the project's design notes, with a public digest in
 the starter kit.
 
+## [0.4.1] — 2026-12-19
+
+A fix for blurred text. Nothing else has changed.
+
+### Fixed
+
+- **Centred and right-aligned text is sharp.** A line an odd number of
+  pixels wide started on a half pixel, so a loaded font's strokes spread
+  over two pixels at half strength ("Floor 7/7" soft beside a sharp
+  "Floor 1/5"). The renderer now starts every line of text on a whole
+  pixel of what it draws on: a game pixel in sharp pixel mode, a physical
+  pixel on a high-DPI window. Labels, UI widgets and the editor all
+  benefit; rotated or flipped text is drawn as before. With a smooth font
+  whose letters are a fraction of a pixel wide, single letters can still
+  fall between pixels; pixel fonts are fully sharp.
+
 ## [0.4.0] — 2026-12-19
 
 v0.4, "Play Anywhere": lights and shadows, shaders, gamepads, fullscreen
