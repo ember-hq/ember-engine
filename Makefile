@@ -13,7 +13,7 @@ ENGINE_FLAGS := $(addprefix -p ,$(ENGINE))
 .PHONY: help setup setup-wasi hooks build release example ui-demo editor edit \
         edit-script game-check classes shot demo demo-record \
         test test-engine test-pictures test-crate test-count \
-        check fix fmt fmt-check layers macroquad gates ci \
+        check check-web fix fmt fmt-check layers macroquad gates ci \
         doc icons player player-web player-serve web-check export-players \
         status branches stats outdated clean
 
@@ -108,6 +108,10 @@ test-count: ## Count passed/failed tests across the workspace
 check: ## Clippy, warnings as errors (the quality gate)
 	$(CARGO) clippy --workspace --all-targets -- -D warnings
 
+# Code only native builds use is dead on the web. Needs the WASI SDK (make setup-wasi).
+check-web: ## Clippy for the web player (wasm32), warnings as errors
+	bash -c 'source crates/ember-script/web/wasi-env.sh && $(CARGO) clippy --target wasm32-unknown-unknown -p ember-player -- -D warnings'
+
 fix: ## Apply clippy + rustfmt auto-fixes (review the diff!)
 	$(CARGO) clippy --workspace --all-targets --fix --allow-dirty --allow-staged
 	$(CARGO) fmt --all
@@ -126,7 +130,7 @@ macroquad: ## xtask: macroquad only imported by backend crates (+ allowlist)
 
 gates: layers macroquad ## Both architecture checks
 
-ci: fmt-check check gates test ## Everything CI should run
+ci: fmt-check check check-web gates test ## Everything CI should run
 
 doc: ## Build and open rustdoc for the engine crates
 	$(CARGO) doc --no-deps $(ENGINE_FLAGS) --open

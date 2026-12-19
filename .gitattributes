@@ -1,0 +1,11 @@
+# LF everywhere, on every OS: scenes, the API reference and the icon
+# table are compared byte for byte, and Windows checkouts would
+# otherwise turn them into CRLF.
+* text=auto eol=lf
+
+*.png binary
+*.ttf binary
+*.gif binary
+*.wasm binary
+*.ogg binary
+*.wav binary
