@@ -261,3 +261,43 @@ fn an_aseprite_file_drops_as_an_animated_sprite_with_its_clips_listed() {
     );
     assert!(!text.iter().any(|t| t.starts_with("walk")), "{text:?}");
 }
+
+#[test]
+fn a_png_saved_again_shows_in_the_scene_view() {
+    let png = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/test_fixtures/pixel.png");
+    let (mut e, dir, _) = editor_with(|dir| {
+        std::fs::copy(&png, dir.join("pixel.png")).unwrap();
+    });
+    show_project(&mut e);
+    let layout = EditorLayout::new(Vec2::new(1100.0, 700.0));
+    let p = layout.preview();
+    let at = Vec2::new(p.x + p.w * 0.5, p.y + p.h * 0.5);
+    let from = centre(&e, row(&e, "pixel.png"));
+    drag(&mut e, from, at);
+    idle(&mut e);
+    idle(&mut e);
+    let node = app(&e).selected.unwrap();
+    let texture = |e: &Editor| {
+        app(e)
+            .doc
+            .tree()
+            .get_as::<ember_scene::Sprite>(node)
+            .unwrap()
+            .loaded_texture()
+            .unwrap()
+            .0
+    };
+    let before = texture(&e);
+
+    std::fs::copy(&png, dir.join("pixel.png")).unwrap();
+    let file = std::fs::File::options()
+        .write(true)
+        .open(dir.join("pixel.png"))
+        .unwrap();
+    file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(300))
+        .unwrap();
+    for _ in 0..60 {
+        idle(&mut e);
+    }
+    assert_ne!(texture(&e), before, "the sprite takes the reloaded texture");
+}

@@ -29,7 +29,8 @@ the starter kit.
   `AnimatedSprite` and `TileMap` kept the id of the texture they first
   loaded, and a reload makes a new texture and destroys the old one, so
   the node drew nothing or a wrong picture. They now follow the reload
-  and keep a `Nearest` filter.
+  and keep a `Nearest` filter. The editor's scene view looks twice a second for saved PNGs
+  and shows them too.
 
 ## [0.4.3] — 2026-12-20
 

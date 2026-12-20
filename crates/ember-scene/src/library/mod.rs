@@ -165,7 +165,7 @@ pub(crate) fn load_texture(
 /// gone. `Some(new id)` when `handle`'s texture is not `id`; the new one
 /// is made sharp again if the node asked for `Nearest`.
 pub(crate) fn reloaded_texture(
-    ctx: &mut NodeContext,
+    render: &mut dyn ember_servers::RenderingServer,
     handle: &Handle<Texture>,
     id: ember_servers::TextureId,
     filter: TextureFilter,
@@ -175,7 +175,7 @@ pub(crate) fn reloaded_texture(
         return None;
     }
     if filter == TextureFilter::Nearest {
-        ctx.render().set_texture_filter(t.id, filter);
+        render.set_texture_filter(t.id, filter);
     }
     Some((t.id, glam::Vec2::new(t.width as f32, t.height as f32)))
 }
