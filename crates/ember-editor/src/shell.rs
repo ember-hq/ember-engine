@@ -631,15 +631,21 @@ mod tests {
         assert_ne!(bg, fg);
     }
 
-    /// Polls `shell` until `done` holds for its screen, or two seconds pass.
-    /// Only the Unix tests run a program in a terminal.
+    /// How long a test waits for a program in the terminal. A test stops
+    /// waiting as soon as what it waits for happens, so this only matters
+    /// on a slow machine: a busy CI runner once took over two seconds.
+    #[cfg(unix)]
+    const PATIENCE: Duration = Duration::from_secs(10);
+
+    /// Polls `shell` until `done` holds for its screen, or [`PATIENCE`]
+    /// runs out. Only the Unix tests run a program in a terminal.
     #[cfg(unix)]
     fn wait(shell: &mut Shell, done: impl Fn(&Screen) -> bool) -> Screen {
         let start = Instant::now();
         loop {
             shell.poll();
             let screen = shell.screen();
-            if done(&screen) || start.elapsed() > Duration::from_secs(2) {
+            if done(&screen) || start.elapsed() > PATIENCE {
                 return screen;
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -674,7 +680,7 @@ mod tests {
         assert_eq!(red, rgb(default_rgb(1)));
         assert_ne!(red, plain);
         let start = Instant::now();
-        while !shell.exited && start.elapsed() < Duration::from_secs(2) {
+        while !shell.exited && start.elapsed() < PATIENCE {
             shell.poll();
             std::thread::sleep(Duration::from_millis(10));
         }
