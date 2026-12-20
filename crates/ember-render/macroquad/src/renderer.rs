@@ -68,6 +68,8 @@ pub struct MacroquadRenderer {
     canvas: Target,
     grown: Target,
     light_map: Target,
+    /// The normal maps drawn so far this frame (v0.5 A2, ADR-108).
+    normals: Normals,
     /// Set between `begin_picture` and `end_picture`.
     inside: Option<Inside>,
     shaders: Shaders,
@@ -100,6 +102,38 @@ type Glyph = (Option<FontId>, u16, char);
 
 /// Measures kept at most; past it the memory starts again.
 const MEASURED_MAX: usize = 8192;
+
+/// A surface's size in whole units and whether it is sharp: what the
+/// relief picture was drawn for.
+type SurfaceKey = (u32, u32, bool);
+
+/// A normal map (or a flat spot) waiting to be written into the relief
+/// picture: what [`MacroquadRenderer::draw_normal_map`] noted, placed
+/// as the colour draw was.
+struct PendingNormal {
+    /// The normal map; the colour picture for a `flat` spot.
+    texture: TextureId,
+    rect: macroquad::math::Rect,
+    source: Option<macroquad::math::Rect>,
+    /// The model matrix the colour draw had, if any.
+    model: Option<Affine2>,
+    basis: [f32; 4],
+    flip: [f32; 4],
+    flat: bool,
+}
+
+/// The relief picture: a picture the size of the light map where each
+/// pixel holds the normal of what was drawn there (rgb) and whether
+/// anything was (alpha).
+#[derive(Default)]
+struct Normals {
+    target: Target,
+    pending: Vec<PendingNormal>,
+    /// What `pending` was noted for.
+    key: Option<SurfaceKey>,
+    /// What the picture was cleared and drawn for this frame.
+    filled: Option<SurfaceKey>,
+}
 
 /// A layer being drawn on: the size of the surface under it.
 struct Layer {
@@ -237,6 +271,7 @@ impl MacroquadRenderer {
             canvas: Target::default(),
             grown: Target::default(),
             light_map: Target::default(),
+            normals: Normals::default(),
             inside: None,
             shaders: Shaders::default(),
             layers: Vec::new(),
@@ -292,6 +327,113 @@ impl MacroquadRenderer {
         let id = FontId::new(self.next_font);
         self.fonts.insert(id, font);
         id
+    }
+
+    /// The surface's size as the relief picture keys it.
+    fn surface_key(&self) -> SurfaceKey {
+        let s = self.surface();
+        (s.width.ceil() as u32, s.height.ceil() as u32, s.sharp)
+    }
+
+    /// Note a normal map, or a `flat` spot where a sprite with none was
+    /// drawn over one that has (it shows the flat normal there), to be
+    /// written into the relief picture when the lights are drawn.
+    fn note_normal(&mut self, texture: TextureId, dst: Rect, src: Option<Rect>, flat: bool) {
+        // Over a layer, or in a blend that is not the plain one, the
+        // relief is not kept: the light shades such draws flat.
+        if !self.layers.is_empty() || self.blend != BlendMode::Alpha {
+            return;
+        }
+        let key = self.surface_key();
+        if flat && self.normals.filled != Some(key) && self.normals.pending.is_empty() {
+            return; // nothing under it to cover
+        }
+        if self.normals.key != Some(key) {
+            self.normals.pending.clear();
+            self.normals.key = Some(key);
+        }
+        let rect = rect_to_mq(self.draw_cam.rect_to_screen(dst));
+        let current = self.transforms.current();
+        let sign = |v: f32| if v < 0.0 { -1.0 } else { 1.0 };
+        let src_mq = src.map(rect_to_mq);
+        let (sx, sy) = src.map_or((1.0, 1.0), |r| (sign(r.w), sign(r.h)));
+        // The colour draw just before this one, for the same place,
+        // was a flat spot this replaces.
+        if !flat
+            && let Some(last) = self.normals.pending.last()
+            && last.flat
+            && last.rect == rect
+        {
+            self.normals.pending.pop();
+        }
+        self.normals.pending.push(PendingNormal {
+            texture,
+            rect,
+            source: src_mq,
+            model: self
+                .model_pushed
+                .then(|| self.camera.to_affine() * current),
+            basis: looks::normal_basis(current.matrix2.x_axis, current.matrix2.y_axis),
+            flip: [sx, sy, if flat { 1.0 } else { 0.0 }, 0.0],
+            flat,
+        });
+    }
+
+    /// Write what was noted into the relief picture, a pixel per pixel
+    /// of the light map, and give the picture if anything is in it.
+    fn flush_normals(&mut self, per: f32) -> Option<RenderTarget> {
+        let key = self.surface_key();
+        let pending = std::mem::take(&mut self.normals.pending);
+        let drawn = self.normals.filled == Some(key);
+        if pending.is_empty() || self.normals.key != Some(key) {
+            return drawn
+                .then(|| self.normals.target.get().map(|(_, _, t)| t.clone()))
+                .flatten();
+        }
+        let Some(material) = self.looks.material(Kind::NormalWrite) else {
+            return None;
+        };
+        let s = self.surface();
+        let size = |v: f32| ((v * per).ceil() as u32).max(1);
+        let target = self
+            .normals
+            .target
+            .sized(size(s.width), size(s.height), FilterMode::Nearest);
+        self.unmodel();
+        set_camera(&looks::over(&target, s.width, s.height));
+        // SAFETY: as in `apply_scissor`.
+        unsafe { get_internal_gl() }.quad_gl.scissor(None);
+        if !drawn {
+            // Alpha 0: nothing here has a normal, the light shades it flat.
+            clear_background(macroquad::color::Color::new(0.5, 0.5, 1.0, 0.0));
+        }
+        gl_use_material(&material);
+        for p in pending {
+            let Ok(texture) = self.texture(p.texture).cloned() else {
+                continue;
+            };
+            material.set_uniform("basis", p.basis);
+            material.set_uniform("flip", p.flip);
+            if let Some(m) = p.model {
+                Self::model_matrix(Some(m));
+            }
+            draw_texture_ex(
+                &texture,
+                p.rect.x,
+                p.rect.y,
+                WHITE,
+                DrawTextureParams {
+                    dest_size: Some(vec2(p.rect.w, p.rect.h)),
+                    source: p.source,
+                    ..Default::default()
+                },
+            );
+            if p.model.is_some() {
+                Self::model_matrix(None);
+            }
+        }
+        self.normals.filled = Some(key);
+        Some(target)
     }
 
     fn texture(&self, id: TextureId) -> Result<&Texture2D, ServerError> {
@@ -585,6 +727,9 @@ impl Default for MacroquadRenderer {
 impl RenderingServer for MacroquadRenderer {
     fn begin_frame(&mut self, viewport: Rect) {
         self.shaders.new_frame();
+        self.normals.pending.clear();
+        self.normals.key = None;
+        self.normals.filled = None;
         self.viewport = viewport;
         self.clip.clear();
         if let Some(s) = &mut self.offscreen {
@@ -953,13 +1098,14 @@ impl RenderingServer for MacroquadRenderer {
 
     fn draw_sprite(&mut self, texture: TextureId, dst: Rect, src: Option<Rect>, tint: Color) {
         self.draws += 1;
-        let Ok(tex) = self.texture(texture) else {
+        let Ok(tex) = self.texture(texture).cloned() else {
             return;
         };
         let dst_mq = self.draw_cam.rect_to_screen(dst);
         let src_mq = src.map(rect_to_mq);
+        self.note_normal(texture, dst, src, true);
         draw_texture_ex(
-            tex,
+            &tex,
             dst_mq.x,
             dst_mq.y,
             color_to_mq(tint),
@@ -969,6 +1115,10 @@ impl RenderingServer for MacroquadRenderer {
                 ..Default::default()
             },
         );
+    }
+
+    fn draw_normal_map(&mut self, normal: TextureId, dst: Rect, src: Option<Rect>) {
+        self.note_normal(normal, dst, src, false);
     }
 
     fn draw_sprite_fx(
@@ -1085,7 +1235,7 @@ impl RenderingServer for MacroquadRenderer {
 
     fn draw_lights(&mut self, ambient: Color, lights: &[Light], shadows: &[Outlines]) {
         self.draws += 1;
-        let (Some(add), Some(multiply)) = (
+        let (Some(_), Some(multiply)) = (
             self.looks.material(Kind::Add),
             self.looks.material(Kind::Multiply),
         ) else {
@@ -1095,10 +1245,28 @@ impl RenderingServer for MacroquadRenderer {
         // a picture, half the window's otherwise (light is soft).
         let surface = self.surface();
         let (w, h) = (surface.width, surface.height);
-        let per = if surface.sharp {
+        // With normal maps in the scene the light map has the pixels of
+        // the screen, as the relief picture does (v0.5 A2, ADR-108).
+        let full = if surface.sharp { 1.0 } else { surface.scale };
+        let relief = match (
+            self.flush_normals(full),
+            self.looks.material(Kind::AddLit),
+            self.looks.material(Kind::ThroughLit),
+        ) {
+            (Some(t), Some(_), Some(_)) => Some(t),
+            _ => None,
+        };
+        let per = if relief.is_some() {
+            full
+        } else if surface.sharp {
             1.0
         } else {
             0.5 * surface.scale
+        };
+        let (add_kind, through_kind) = if relief.is_some() {
+            (Kind::AddLit, Kind::ThroughLit)
+        } else {
+            (Kind::Add, Kind::Through)
         };
         let size = |v: f32| ((v * per).ceil() as u32).max(1);
         let map = self.light_map.sized(size(w), size(h), FilterMode::Linear);
@@ -1130,7 +1298,7 @@ impl RenderingServer for MacroquadRenderer {
             };
             let shaded = !pieces.is_empty()
                 && self.looks.material(Kind::ShadowMask).is_some()
-                && self.looks.material(Kind::Through).is_some();
+                && self.looks.material(through_kind).is_some();
             // Soft edges, outside the hard ones (ADR-105).
             let soft = match shadows.get(i) {
                 Some(casters)
@@ -1150,15 +1318,25 @@ impl RenderingServer for MacroquadRenderer {
                     self.use_kind(Kind::Penumbra, &mut in_use);
                     looks::draw_penumbrae(&soft);
                 }
-                self.use_kind(Kind::Through, &mut in_use);
-            } else if in_use != Some(Kind::Add) {
-                gl_use_material(&add);
-                in_use = Some(Kind::Add);
+                self.use_kind(through_kind, &mut in_use);
+            } else {
+                self.use_kind(add_kind, &mut in_use);
             }
             let (center, radius) = (
                 self.camera.world_to_screen(light.center),
                 self.camera.length(light.radius),
             );
+            if let Some(normals) = &relief
+                && let Some(m) = self.looks.material(add_kind)
+                && let Some(t) = self.looks.material(through_kind)
+            {
+                let height = self.camera.length(light.height);
+                for m in [m, t] {
+                    m.set_uniform("light", [center.x, center.y, height.max(0.001), 0.0]);
+                    m.set_uniform("view", [w, h, 0.0, 0.0]);
+                    m.set_texture("Normals", normals.texture.clone());
+                }
+            }
             let (points, indices) = looks::light_mesh(light, center, radius);
             // A colour holds up to 1: a stronger light is drawn again.
             let mut left = light.energy.min(8.0);
