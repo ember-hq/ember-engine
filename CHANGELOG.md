@@ -23,6 +23,14 @@ the starter kit.
   The reader is a new small crate, `ember-aseprite`, which also writes
   small files for tests. See `docs/guides/aseprite.md`.
 
+### Fixed
+
+- **A PNG saved while the game plays shows the new picture.** `Sprite`,
+  `AnimatedSprite` and `TileMap` kept the id of the texture they first
+  loaded, and a reload makes a new texture and destroys the old one, so
+  the node drew nothing or a wrong picture. They now follow the reload
+  and keep a `Nearest` filter.
+
 ## [0.4.3] — 2026-12-20
 
 A faster editor for big games, and a clean web console. Nothing a 0.4

@@ -243,6 +243,12 @@ impl Node for Sprite {
         if self.texture != self.loaded_path {
             self.ready(ctx);
         }
+        // The file was saved again and reloaded: the texture is a new one.
+        if let (Some(handle), Some((id, _))) = (&self.handle, self.loaded)
+            && let Some(now) = super::reloaded_texture(ctx, handle, id, self.filter)
+        {
+            self.loaded = Some(now);
+        }
     }
 
     /// A `texture` a script set loads before the frame is drawn.

@@ -974,6 +974,13 @@ impl Node for AnimatedSprite {
             }
         }
         self.refresh_aseprite();
+        // The sheet was saved again and reloaded: it is a new texture.
+        if let (Some(handle), Some(set)) = (&self.texture_handle, &self.frames)
+            && let Some(old) = set.texture_id
+            && let Some((id, _)) = crate::library::reloaded_texture(ctx, handle, old, set.filter)
+        {
+            Arc::make_mut(self.frames.as_mut().expect("checked above")).texture_id = Some(id);
+        }
         if self.advance(dt) {
             ctx.emit(AnimationFinished {
                 node: ctx.current_id(),

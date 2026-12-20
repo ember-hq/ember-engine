@@ -1012,6 +1012,13 @@ impl Node for TileMap {
 
     fn process(&mut self, _dt: f32, ctx: &mut NodeContext) {
         self.material_slot.sync(ctx, &self.name, &self.material);
+        // The atlas was saved again and reloaded: it is a new texture.
+        if let (Some(handle), Some(set)) = (&self.texture_handle, &self.tile_set)
+            && let Some(old) = set.texture_id
+            && let Some((id, _)) = crate::library::reloaded_texture(ctx, handle, old, set.filter)
+        {
+            Arc::make_mut(self.tile_set.as_mut().expect("checked above")).texture_id = Some(id);
+        }
     }
 
     fn casts_shadow(&self) -> bool {
