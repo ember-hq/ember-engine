@@ -317,6 +317,7 @@ fn the_preview_outlines_an_empty_sprite() {
         None,
         None,
         &layout,
+        None,
     );
     let outlined = render.calls().iter().any(|c| {
         matches!(c, RecordedCall::DrawRectOutline { rect, .. }
@@ -343,6 +344,7 @@ fn the_preview_outlines_collision_shapes() {
         None,
         None,
         &EditorLayout::default(),
+        None,
     );
     let outlined = render.calls().iter().any(|c| {
         matches!(c, RecordedCall::DrawRectOutline { rect, .. }

@@ -340,6 +340,9 @@ pub enum EditorCommand {
     Duplicate,
     Mode(gizmo::Mode),
     ToggleGrid,
+    /// Tools › Preview Light, L: a lamp under the pointer in the edit
+    /// view, to see normal maps lit.
+    ToggleLightPreview,
     /// The View menu and the zoom control: zoom, fit, frame (D7.4).
     View(zoom::ViewCommand),
     /// Show or hide a dock: the toolbar's dock buttons, Cmd+B,
@@ -645,6 +648,10 @@ pub struct EditorApp {
     /// Snap step and grid size, in scene pixels (Shift snaps; G shows).
     pub grid: f32,
     pub show_grid: bool,
+    /// A lamp follows the pointer in the edit view (v0.5 A2).
+    pub light_preview: bool,
+    /// The pointer, as the last frame saw it.
+    pointer: Vec2,
     /// Ctrl+C's nodes, for Ctrl+V.
     pub clipboard: Vec<crate::Clip>,
     /// What each script declares, by path, with the file's change time
@@ -797,6 +804,8 @@ impl EditorApp {
             pace: pace::Pace::default(),
             grid: 16.0,
             show_grid: false,
+            light_preview: false,
+            pointer: Vec2::ZERO,
             clipboard: Vec::new(),
             scripts: Vec::new(),
             script_current: 0,
@@ -3540,6 +3549,16 @@ impl EditorApp {
         );
     }
 
+    /// L: a lamp under the pointer in the edit view, so a sprite's normal
+    /// map can be seen lit without building a scene for it (v0.5 A2).
+    pub fn toggle_light_preview(&mut self) {
+        self.light_preview = !self.light_preview;
+        self.status = format!(
+            "Light preview {} (a lamp follows the pointer)",
+            if self.light_preview { "on" } else { "off" }
+        );
+    }
+
     /// Move the selection by `by` scene pixels: one undo step.
     /// Each node moves in its own parent's space (D7.5b).
     pub fn nudge(&mut self, by: Vec2) {
@@ -4069,6 +4088,7 @@ impl EditorApp {
                 | EditorCommand::Connect { .. }
                 | EditorCommand::Disconnect(_) => self.node_extra(command, ctx),
                 EditorCommand::ToggleGrid => self.toggle_grid(),
+                EditorCommand::ToggleLightPreview => self.toggle_light_preview(),
                 EditorCommand::View(command) => {
                     self.view_command(command);
                     // The control's buttons keep no focus: Space pans.
@@ -4430,6 +4450,7 @@ impl EditorApp {
             tool: self.tool,
             mode: self.mode,
             grid: self.show_grid,
+            light: self.light_preview,
             fitted: self.layout.view.fit,
             docks: [
                 self.layout.docks.left_shown,
@@ -5318,6 +5339,7 @@ impl Node for EditorApp {
         self.poll_window();
         self.write_dev_parts(ctx.tree());
         let input = ctx.input().clone();
+        self.pointer = input.mouse_pos;
         let commands: Vec<EditorCommand> = self
             .pending
             .iter()
@@ -5721,6 +5743,9 @@ impl Node for EditorApp {
             if pressed(Key::G) {
                 self.toggle_grid();
             }
+            if pressed(Key::L) {
+                self.toggle_light_preview();
+            }
             let step = if shift { self.grid } else { 1.0 };
             for (key, dir) in [
                 (Key::Left, Vec2::NEG_X),
@@ -5844,7 +5869,15 @@ impl Node for EditorApp {
         if self.show_grid {
             gizmo::draw_grid(ctx, self.grid, self.viewport, &self.layout);
         }
-        preview::draw(ctx, &self.doc, self.selected, self.viewport, &self.layout);
+        let lamp = self.light_preview.then_some(self.pointer);
+        preview::draw(
+            ctx,
+            &self.doc,
+            self.selected,
+            self.viewport,
+            &self.layout,
+            lamp,
+        );
         if !self.brushing() && self.placing.is_none() {
             let selection = self.selection();
             let view = gizmo::View {

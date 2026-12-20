@@ -331,7 +331,7 @@ fn fresh_script(s: ScriptRef) -> ScriptRef {
 /// Properties that name a file a node loads in `ready` (ADR-069): an
 /// edit to one runs the node's `ready` again at the next
 /// [`Document::ready`].
-const RELOAD_KEYS: &[&str] = &["texture", "font", "stream", "material"];
+const RELOAD_KEYS: &[&str] = &["texture", "normal_map", "font", "stream", "material"];
 
 fn valid_name(name: &str) -> bool {
     !name.is_empty() && !name.contains('/') && name != "." && name != ".."

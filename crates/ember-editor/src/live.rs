@@ -157,7 +157,13 @@ impl KeepReport {
 /// Properties that name a file a node loads in `ready`: a running node
 /// cannot load another one, so they are shown but not changed.
 const FILE_KEYS: &[&str] = &[
-    "texture", "font", "stream", "frames", "tile_set", "material",
+    "texture",
+    "normal_map",
+    "font",
+    "stream",
+    "frames",
+    "tile_set",
+    "material",
 ];
 
 /// Shown in a section of their own in the scene's inspector; left out.

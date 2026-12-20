@@ -82,6 +82,7 @@ const TRANSFORM_KEYS: &[&str] = &["position", "rotation", "scale", "z", "visible
 /// Properties that name a project file, and the kind the picker lists.
 pub const RESOURCE_KEYS: &[(&str, crate::files::FileKind)] = &[
     ("texture", crate::files::FileKind::Image),
+    ("normal_map", crate::files::FileKind::Image),
     ("font", crate::files::FileKind::Font),
     ("stream", crate::files::FileKind::Sound),
     ("frames", crate::files::FileKind::Sprites),

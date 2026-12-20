@@ -1,0 +1,255 @@
+//! Normal maps (v0.5 A2, ADR-108): `normal_map` on `Sprite`,
+//! `AnimatedSprite` and `TileMap`, saved in scenes and set by name, drawn
+//! as the colour picture's twin; `height` on `Light2D`; and a node with
+//! no normal map drawing exactly what it did before.
+
+use ember_core::math::Rect;
+use ember_core::{ClassDB, Color, Variant};
+use ember_scene::{
+    AnimatedSprite, ClassDbNodes, Darkness2D, DrawContext, Light2D, Node2D, NodeTree, PackedScene,
+    Sprite, SpriteFrames, TileMap, TileSet, builtin_classes,
+};
+use ember_servers::{LIGHT_HEIGHT, MockRenderer, RecordedCall, TextureId};
+use glam::Vec2;
+use std::sync::Arc;
+
+fn classes() -> ClassDB {
+    builtin_classes()
+}
+
+fn calls(tree: &NodeTree) -> Vec<RecordedCall> {
+    let mut r = MockRenderer::new();
+    tree.draw(&mut DrawContext::new(&mut r));
+    r.take_calls()
+        .into_iter()
+        .filter(|c| {
+            matches!(
+                c,
+                RecordedCall::DrawSprite { .. } | RecordedCall::DrawNormalMap { .. }
+            )
+        })
+        .collect()
+}
+
+fn colour() -> TextureId {
+    TextureId::new(3)
+}
+
+fn normal_id() -> TextureId {
+    TextureId::new(4)
+}
+
+#[test]
+fn a_sprite_draws_its_normal_map_right_after_its_picture_with_the_same_rect() {
+    let sprite = Sprite::default()
+        .with_texture(colour(), Vec2::new(16.0, 16.0))
+        .with_normal_texture(normal_id());
+    let seen = calls(&NodeTree::with_root(sprite));
+    let [
+        RecordedCall::DrawSprite { dst, src, .. },
+        RecordedCall::DrawNormalMap {
+            normal,
+            dst: normal_dst,
+            src: normal_src,
+            ..
+        },
+    ] = &seen[..]
+    else {
+        panic!("{seen:?}");
+    };
+    assert_eq!(*normal, normal_id());
+    assert_eq!((dst, src), (normal_dst, normal_src));
+}
+
+#[test]
+fn a_flipped_sprite_flips_its_normal_map_with_it() {
+    let mut sprite = Sprite::default()
+        .with_texture(colour(), Vec2::new(16.0, 16.0))
+        .with_normal_texture(normal_id());
+    sprite.flip_h = true;
+    let seen = calls(&NodeTree::with_root(sprite));
+    let [
+        RecordedCall::DrawSprite { src: Some(a), .. },
+        RecordedCall::DrawNormalMap { src: Some(b), .. },
+    ] = &seen[..]
+    else {
+        panic!("{seen:?}");
+    };
+    assert!(a.w < 0.0, "the picture is mirrored");
+    assert_eq!(a, b, "and so is its normal map");
+}
+
+#[test]
+fn without_a_normal_map_nothing_is_added_to_the_draw() {
+    let sprite = Sprite::default().with_texture(colour(), Vec2::new(16.0, 16.0));
+    let seen = calls(&NodeTree::with_root(sprite));
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert!(matches!(seen[0], RecordedCall::DrawSprite { .. }));
+    // A normal map with no picture draws nothing either.
+    let bare = Sprite::default().with_normal_texture(normal_id());
+    assert!(calls(&NodeTree::with_root(bare)).is_empty());
+}
+
+const SHEET: &str = r#"(
+    frame_size: (16.0, 24.0),
+    columns: 2,
+    clips: [(name: "idle", frames: [0, 1], fps: 4.0)],
+)"#;
+
+#[test]
+fn an_animated_sprite_draws_the_same_frame_of_its_normal_sheet() {
+    let set = SpriteFrames::from_ron(SHEET)
+        .unwrap()
+        .with_texture_id(colour());
+    let mut sprite = AnimatedSprite::new(Arc::new(set)).with_normal_texture(normal_id());
+    sprite.set_frame(1);
+    let seen = calls(&NodeTree::with_root(sprite));
+    let [
+        RecordedCall::DrawSprite { src: Some(a), .. },
+        RecordedCall::DrawNormalMap {
+            normal,
+            src: Some(b),
+            ..
+        },
+    ] = &seen[..]
+    else {
+        panic!("{seen:?}");
+    };
+    assert_eq!(*normal, normal_id());
+    assert_eq!(a, b);
+    assert_eq!(
+        *a,
+        Rect::new(16.0, 0.0, 16.0, 24.0),
+        "frame 1, second column"
+    );
+}
+
+#[test]
+fn a_tile_map_draws_a_normal_cell_for_each_atlas_cell() {
+    let set = TileSet::from_ron(
+        r#"(texture: "t.png", tile_size: (8.0, 8.0),
+            tiles: [(symbol: '#', atlas: Some((1, 0))), (symbol: 'x', color: (1.0, 0.0, 0.0, 1.0))])"#,
+    )
+    .unwrap()
+    .with_texture_id(colour());
+    let map = TileMap::from_rows(&["#x#"], Vec2::splat(8.0))
+        .with_tile_set(Arc::new(set))
+        .with_normal_texture(normal_id());
+    let seen = calls(&NodeTree::with_root(map));
+    // Two atlas tiles, each a picture and its normals; the plain colour
+    // tile has no atlas cell, so no normals.
+    assert_eq!(seen.len(), 4, "{seen:?}");
+    assert!(matches!(seen[0], RecordedCall::DrawSprite { .. }));
+    assert!(matches!(seen[1], RecordedCall::DrawNormalMap { .. }));
+    let (RecordedCall::DrawSprite { src: a, .. }, RecordedCall::DrawNormalMap { src: b, .. }) =
+        (&seen[2], &seen[3])
+    else {
+        panic!("{seen:?}");
+    };
+    assert_eq!(a, b);
+}
+
+#[test]
+fn normal_map_is_a_property_on_all_three_nodes_saved_and_loaded() {
+    let classes = classes();
+    for (class, extra) in [
+        ("Sprite", r#""texture": String("a.png"),"#),
+        ("AnimatedSprite", r#""frames": String("a.esprites"),"#),
+        ("TileMap", r#""tile_set": String("a.etileset"),"#),
+    ] {
+        let text = format!(
+            r#"(format: 1, uid: "uid://n", nodes: [(name: "N", class: "{class}", properties: {{
+                {extra} "normal_map": String("art/a_n.png"),
+            }})])"#
+        );
+        let mut tree = NodeTree::new();
+        let root = PackedScene::from_ron(&text)
+            .unwrap()
+            .instantiate(&classes, &mut tree)
+            .unwrap_or_else(|e| panic!("{class}: {e}"));
+        let node = tree.get(root).unwrap();
+        assert_eq!(
+            node.get_property("normal_map"),
+            Some(Variant::String("art/a_n.png".into())),
+            "{class}"
+        );
+        // Saved back: the path is in the file, and loads again.
+        let saved = PackedScene::from_tree(&tree, root, &classes, "uid://n")
+            .unwrap()
+            .to_ron();
+        assert!(saved.contains("art/a_n.png"), "{class}: {saved}");
+        let mut again = NodeTree::new();
+        let root = PackedScene::from_ron(&saved)
+            .unwrap()
+            .instantiate(&classes, &mut again)
+            .unwrap();
+        assert_eq!(
+            again.get(root).unwrap().get_property("normal_map"),
+            Some(Variant::String("art/a_n.png".into())),
+            "{class}"
+        );
+        // A node with none writes nothing for it.
+        let plain = ClassDbNodes::instantiate_node(&classes, class).unwrap();
+        assert_eq!(
+            plain.get_property("normal_map"),
+            Some(Variant::String(String::new())),
+            "{class}"
+        );
+    }
+}
+
+#[test]
+fn an_old_scene_loads_flat_and_saves_an_empty_normal_map() {
+    let classes = classes();
+    let text = r#"(format: 1, uid: "uid://p", nodes: [(name: "S", class: "Sprite", properties: {"texture": String("a.png")}), (name: "L", class: "Light2D", parent: ".")])"#;
+    let mut tree = NodeTree::new();
+    let root = PackedScene::from_ron(text)
+        .unwrap()
+        .instantiate(&classes, &mut tree)
+        .unwrap();
+    assert_eq!(tree.get_as::<Sprite>(root).unwrap().normal_map, "");
+    let lamp = tree.find(root, "L").unwrap();
+    assert_eq!(tree.get_as::<Light2D>(lamp).unwrap().height, LIGHT_HEIGHT);
+    let saved = PackedScene::from_tree(&tree, root, &classes, "uid://p")
+        .unwrap()
+        .to_ron();
+    assert!(saved.contains(r#""normal_map": String("")"#), "{saved}");
+}
+
+#[test]
+fn a_light_has_a_height_that_reaches_the_renderer() {
+    let mut light = Light2D::default();
+    assert_eq!(light.height, LIGHT_HEIGHT);
+    light.height = 40.0;
+    light.transform.scale = Vec2::splat(2.0);
+    let tree = NodeTree::with_root(light);
+    let mut r = MockRenderer::new();
+    tree.draw(&mut DrawContext::new(&mut r));
+    // Only a Darkness2D asks for lights to be drawn: a scene with both.
+    let mut tree = NodeTree::with_root(Node2D::new());
+    let root = tree.root().unwrap();
+    let mut lamp = Light2D::default();
+    lamp.height = 40.0;
+    lamp.transform.scale = Vec2::splat(2.0);
+    for node in [
+        Box::new(lamp) as Box<dyn ember_scene::Node>,
+        Box::new(Darkness2D::new(Color::BLACK)),
+    ] {
+        let id = tree.insert_boxed(node);
+        tree.attach(id, root).unwrap();
+    }
+    let mut r = MockRenderer::new();
+    tree.draw(&mut DrawContext::new(&mut r));
+    let lights = r
+        .take_calls()
+        .into_iter()
+        .find_map(|c| match c {
+            RecordedCall::DrawLights { lights, .. } => Some(lights),
+            _ => None,
+        })
+        .expect("the darkness draws its lights");
+    assert_eq!(
+        lights[0].height, 80.0,
+        "scaled with the node, as the radius is"
+    );
+}
