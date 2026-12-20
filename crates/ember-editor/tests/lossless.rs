@@ -48,6 +48,10 @@ const COVERED: &[(&str, &str)] = &[
         "crates/ember-editor/tests/lossless.rs",
     ),
     (
+        "crates/ember-player/litcheck/scenes/main.escene",
+        "crates/ember-editor/tests/lossless.rs",
+    ),
+    (
         "crates/ember-player/webcheck/scenes/main.escene",
         "crates/ember-editor/tests/lossless.rs",
     ),
@@ -107,6 +111,25 @@ fn the_player_demo_saves_unchanged() {
     doc.save().unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The lit check's game (v0.5 A2): a normal-mapped sprite and a light
+/// with a height open and save byte for byte.
+#[test]
+fn the_lit_check_game_saves_unchanged() {
+    let game = repo().join("crates/ember-player/litcheck");
+    let dir = std::env::temp_dir().join(format!("ember-litcheck-{}", std::process::id()));
+    for rel in ["scenes/main.escene", "art/stone.png", "art/stone_n.png"] {
+        std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
+        std::fs::copy(game.join(rel), dir.join(rel)).unwrap();
+    }
+    let path = dir.join("scenes/main.escene");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut doc = Document::open(&path, ember_scene::builtin_classes()).unwrap();
+    doc.save().unwrap();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(saved, text);
 }
 
 /// The web check's game (`make web-check`): its v0.4 nodes (a light
