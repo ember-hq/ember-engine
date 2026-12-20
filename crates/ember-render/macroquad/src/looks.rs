@@ -305,9 +305,7 @@ fn load(kind: Kind) -> Result<Material, macroquad::Error> {
     let keep = BlendState::new(Equation::Add, BlendFactor::Zero, BlendFactor::One);
     let source = BlendFactor::Value(BlendValue::SourceAlpha);
     let color = match kind {
-        Kind::Add | Kind::AddLit => {
-            Some(BlendState::new(Equation::Add, source, BlendFactor::One))
-        }
+        Kind::Add | Kind::AddLit => Some(BlendState::new(Equation::Add, source, BlendFactor::One)),
         Kind::Multiply => Some(BlendState::new(
             Equation::Add,
             BlendFactor::Value(BlendValue::DestinationColor),
@@ -557,8 +555,14 @@ mod tests {
 
     #[test]
     fn a_plain_sprite_keeps_its_normals_and_a_turned_one_gets_them_turned() {
-        assert_eq!(normal_basis(vec2(2.0, 0.0), vec2(0.0, 3.0)), [1.0, 0.0, 0.0, 1.0]);
-        assert_eq!(normal_basis(vec2(-1.0, 0.0), vec2(0.0, 1.0)), [-1.0, 0.0, 0.0, 1.0]);
+        assert_eq!(
+            normal_basis(vec2(2.0, 0.0), vec2(0.0, 3.0)),
+            [1.0, 0.0, 0.0, 1.0]
+        );
+        assert_eq!(
+            normal_basis(vec2(-1.0, 0.0), vec2(0.0, 1.0)),
+            [-1.0, 0.0, 0.0, 1.0]
+        );
         assert_eq!(normal_basis(Vec2::ZERO, Vec2::ZERO), [1.0, 0.0, 0.0, 1.0]);
     }
 
