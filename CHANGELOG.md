@@ -5,7 +5,10 @@ All notable changes to the Ember engine and its editor. Entries up to
 (ADR-nnn) are kept in the project's design notes, with a public digest in
 the starter kit.
 
-## [Unreleased]
+## [0.4.3] — 2026-12-20
+
+A faster editor for big games, and a clean web console. Nothing a 0.4
+game uses has changed.
 
 ### Fixed
 
