@@ -370,9 +370,7 @@ impl MacroquadRenderer {
             texture,
             rect,
             source: src_mq,
-            model: self
-                .model_pushed
-                .then(|| self.camera.to_affine() * current),
+            model: self.model_pushed.then(|| self.camera.to_affine() * current),
             basis: looks::normal_basis(current.matrix2.x_axis, current.matrix2.y_axis),
             flip: [sx, sy, if flat { 1.0 } else { 0.0 }, 0.0],
             flat,
