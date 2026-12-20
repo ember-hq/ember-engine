@@ -487,6 +487,13 @@ fn shift_click_selects_many_and_they_move_together() {
     // G shows the grid.
     press(&mut e, &[Key::G]);
     assert!(app(&e).show_grid);
+
+    // L puts a lamp under the pointer to see normal maps lit (v0.5 A2).
+    assert!(!app(&e).light_preview);
+    press(&mut e, &[Key::L]);
+    assert!(app(&e).light_preview);
+    press(&mut e, &[Key::L]);
+    assert!(!app(&e).light_preview);
 }
 
 /// Games that keep `position` as a plain export, with no transform (Pong,

@@ -10,7 +10,7 @@ use ember_scene::{
     CollisionShape2D, CollisionShapeKind, DrawContext, NodeId, NodeTree, Occluder2D, Sprite,
     TileMap,
 };
-use ember_servers::{BoundsRecorder, Camera2d, Picture, RenderingServer};
+use ember_servers::{BoundsRecorder, Camera2d, Light, Picture, RenderingServer};
 use glam::{Affine2, Vec2};
 
 /// The Game tab's margin around the game's canvas.
@@ -230,6 +230,7 @@ pub fn draw(
     selected: Option<NodeId>,
     viewport: Option<Vec2>,
     layout: &EditorLayout,
+    lamp: Option<Vec2>,
 ) {
     let area = layout.preview();
     let r = ctx.render();
@@ -242,6 +243,9 @@ pub fn draw(
         r.draw_rect(Rect::new(0.0, 0.0, size.x, size.y), Color::BLACK);
     }
     doc.tree().draw(ctx);
+    if let Some(at) = lamp.filter(|at| area.contains(*at)) {
+        draw_light_preview(ctx, view.screen_to_world(at), view.zoom);
+    }
     draw_placeholders(ctx, doc);
     if let Some(size) = viewport {
         let frame = Rect::new(0.0, 0.0, size.x, size.y);
@@ -255,6 +259,29 @@ pub fn draw(
     let r = ctx.render();
     r.set_camera(camera);
     r.pop_clip_rect();
+}
+
+/// The light preview (v0.5 A2): the scene dimmed, and a warm lamp at
+/// `at` (scene units) lighting what was drawn, normal maps too. `zoom` is
+/// window points per scene unit, so the lamp reaches as far on screen at
+/// any zoom. Drawn over a scene that has its own `Darkness2D` as well:
+/// the lamp then shows how that scene's art takes a light from there.
+fn draw_light_preview(ctx: &mut DrawContext, at: Vec2, zoom: f32) {
+    let radius = 220.0 / zoom.max(0.01);
+    let lamp = Light {
+        center: at,
+        radius,
+        color: Color::new(1.0, 0.92, 0.78, 1.0),
+        energy: 1.4,
+        direction: 0.0,
+        spread: std::f32::consts::TAU,
+        softness: 0.0,
+        shadows: false,
+        blur: 0.0,
+        height: radius * 0.18,
+    };
+    ctx.render()
+        .draw_lights(Color::new(0.16, 0.17, 0.24, 1.0), &[lamp], &[]);
 }
 
 /// What the game does not draw but the edit view shows: a faint frame

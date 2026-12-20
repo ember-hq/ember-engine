@@ -454,6 +454,13 @@ impl AnimatedSprite {
         self
     }
 
+    /// Builder: shade the sprite with the normal map sheet `id` (already
+    /// loaded), laid out as the colour sheet.
+    pub fn with_normal_texture(mut self, id: TextureId) -> Self {
+        self.normal.set(id);
+        self
+    }
+
     /// Builder: start `clip` playing (autoplay).
     pub fn playing(mut self, clip: &str) -> Self {
         self.play(clip);

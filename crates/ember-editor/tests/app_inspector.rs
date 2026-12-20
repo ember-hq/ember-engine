@@ -291,6 +291,19 @@ fn the_picker_overrides_and_signals() {
         "art/sky.png"
     );
 
+    // The normal map is a picture too: the same list, its own property.
+    action(&mut e, Action::Pick("normal_map"));
+    let i = inspector(&e);
+    assert_eq!(i.picker_items.len(), 1);
+    click(&mut e, i.picker_items[0].0);
+    assert_eq!(
+        app(&e)
+            .doc
+            .property_text(id(&e, "Sky"), "normal_map")
+            .unwrap(),
+        "art/sky.png"
+    );
+
     // An instance's override: marked, and × puts it back.
     select(&mut e, "Crate");
     assert_eq!(inspector(&e).shown.overridden, ["position"]);

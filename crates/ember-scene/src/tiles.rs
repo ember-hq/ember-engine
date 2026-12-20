@@ -548,6 +548,13 @@ impl TileMap {
         self
     }
 
+    /// Builder: shade the tiles with the normal map `id` (already loaded),
+    /// a picture laid out as the tile set's.
+    pub fn with_normal_texture(mut self, id: TextureId) -> Self {
+        self.normal.set(id);
+        self
+    }
+
     pub fn at(mut self, position: Vec2) -> Self {
         self.transform.position = position;
         self

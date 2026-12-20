@@ -188,6 +188,7 @@ fn menus() -> Vec<(&'static str, Vec<Entry>)> {
                 Item("Rotate", key("E"), C::Mode(Mode::Rotate)),
                 Item("Scale", key("R"), C::Mode(Mode::Scale)),
                 Item("Show Grid", key("G"), C::ToggleGrid),
+                Item("Preview Light", key("L"), C::ToggleLightPreview),
                 Separator,
                 Item("Select", key("Esc"), C::Tool(Tool::Select)),
                 Item("Paint", key("B"), C::Tool(Tool::Paint)),
@@ -233,6 +234,8 @@ pub struct MenuState {
     /// What dragging the selection does, and the grid shown (E3).
     pub mode: Mode,
     pub grid: bool,
+    /// The preview lamp is on.
+    pub light: bool,
     pub tool: Tool,
     /// The edit view is fitted to the game's screen (D7.4).
     pub fitted: bool,
@@ -473,6 +476,9 @@ impl MenuBar {
                 }
                 if *command == C::ToggleGrid {
                     button.set_selected(state.grid);
+                }
+                if *command == C::ToggleLightPreview {
+                    button.set_selected(state.light);
                 }
                 if *command == C::View(ViewCommand::Fit) {
                     button.set_selected(state.fitted);
