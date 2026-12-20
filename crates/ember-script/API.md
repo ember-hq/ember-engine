@@ -325,7 +325,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `offset` | vector | `vec2(0, 0)` | Moves the frame from the node's place, in pixels. |
 | `flash` | color | `{ r = 1, g = 1, b = 1, a = 0 }` | Paints the frame in this colour, for a hit. Its alpha is how much: 0 is none. |
 | `outline` | color | `{ r = 1, g = 1, b = 1, a = 0 }` | Draws a one-pixel line of this colour around the frame. Clear: none. |
-| `blend` | string | `"Alpha"` | How it mixes with what is under it: Alpha lays it over, Add makes it glow, Multiply darkens. |
+| `blend` | string | `"Alpha"` | How it mixes with what is under it: Alpha lays it over, Add makes it glow, Multiply darkens, Screen lightens softly. |
 | `material` | string | `""` | The shader it is drawn through: a built-in (outline, flash, dissolve, water, crt) or a project .eshader file. Empty: none. |
 | `material_params` | table | `{}` | The values the scene gives the shader's parameters. The others keep the shader's defaults. |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
@@ -591,7 +591,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `color_end` | color | `{ r = 1, g = 0.30000001192092896, b = 0.10000000149011612, a = 0 }` | A particle's colour when it dies. It fades there over its lifetime. |
 | `seed` | integer | `1` | Picks the random pattern. The same seed gives the same particles each time. |
 | `local_coords` | bool | `false` | On: particles move with the node. Off: they stay in the world, so a moving emitter leaves a trail. |
-| `blend` | string | `"Alpha"` | How it mixes with what is under it: Alpha lays it over, Add makes it glow, Multiply darkens. |
+| `blend` | string | `"Alpha"` | How it mixes with what is under it: Alpha lays it over, Add makes it glow, Multiply darkens, Screen lightens softly. |
 | `material` | string | `""` | The shader it is drawn through: a built-in (outline, flash, dissolve, water, crt) or a project .eshader file. Empty: none. |
 | `material_params` | table | `{}` | The values the scene gives the shader's parameters, by name. The others keep the shader's defaults. |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
@@ -674,7 +674,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `filled` | bool | `true` | On: the shape is filled. Off: only its outline, thickness wide. |
 | `thickness` | number | `2` | The outline's width in pixels, when filled is off. |
 | `color` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | The shape's colour. |
-| `blend` | string | `"Alpha"` | How it mixes with what is under it: Alpha lays it over, Add makes it glow, Multiply darkens. |
+| `blend` | string | `"Alpha"` | How it mixes with what is under it: Alpha lays it over, Add makes it glow, Multiply darkens, Screen lightens softly. |
 | `material` | string | `""` | The shader it is drawn through: a built-in (outline, flash, dissolve, water, crt) or a project .eshader file. Empty: none. |
 | `material_params` | table | `{}` | The values the scene gives the shader's parameters, by name. The others keep the shader's defaults. |
 | `casts_shadow` | bool | `false` | On: it stops the light of a Light2D whose shadows are on, and leaves a shadow behind it. |
@@ -699,7 +699,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `filter` | string | `"Linear"` | Nearest keeps pixel art sharp when it grows. Linear smooths it. |
 | `flash` | color | `{ r = 1, g = 1, b = 1, a = 0 }` | Paints the picture in this colour, for a hit. Its alpha is how much: 0 is none. |
 | `outline` | color | `{ r = 1, g = 1, b = 1, a = 0 }` | Draws a one-pixel line of this colour around the picture. Clear: none. |
-| `blend` | string | `"Alpha"` | How it mixes with what is under it: Alpha lays it over, Add makes it glow, Multiply darkens. |
+| `blend` | string | `"Alpha"` | How it mixes with what is under it: Alpha lays it over, Add makes it glow, Multiply darkens, Screen lightens softly. |
 | `material` | string | `""` | The shader it is drawn through: a built-in (outline, flash, dissolve, water, crt) or a project .eshader file. Empty: none. It sees the texture. |
 | `material_params` | table | `{}` | The values the scene gives the shader's parameters, by name. The others keep the shader's defaults. |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |

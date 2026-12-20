@@ -68,7 +68,7 @@ pub struct Sprite {
     /// Draws a one-pixel line of this colour around the picture. Clear: none.
     #[export]
     pub outline: Color,
-    #[export(enum = "Alpha,Add,Multiply")]
+    #[export(enum = "Alpha,Add,Multiply,Screen")]
     pub blend: BlendMode,
     /// The shader it is drawn through: a built-in (outline, flash, dissolve,
     /// water, crt) or a project .eshader file. Empty: none. It sees the

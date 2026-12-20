@@ -58,7 +58,7 @@ pub fn common_property_doc(key: &str) -> &'static str {
         }
         "blend" => {
             "How it mixes with what is under it: Alpha lays it over, Add makes it \
-             glow, Multiply darkens."
+             glow, Multiply darkens, Screen lightens softly."
         }
         "collision_layer" => {
             "The layers it is on, as bits: 1 is layer 1, 2 is layer 2, 4 is layer 3, \
