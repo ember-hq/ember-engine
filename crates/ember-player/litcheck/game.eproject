@@ -1,0 +1,14 @@
+// The lit check (v0.5 A2): one stone with a normal map and one without,
+// under the same low lamp. `ember-editor render` makes its picture.
+(
+    format: 1,
+    name: "Ember Lit Check",
+    slug: "ember-lit-check",
+    version: "0.1.0",
+    window: (
+        width: 960,
+        height: 540,
+        virtual_resolution: Some((320, 180)),
+    ),
+    main_scene: "scenes/main.escene",
+)
