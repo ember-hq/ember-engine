@@ -320,6 +320,7 @@ name = "ember-editor"
 version = "0.4.3"
 dependencies = [
  "alacritty_terminal",
+ "ember-aseprite",
  "ember-assets",
  "ember-audio-macroquad",
  "ember-core",

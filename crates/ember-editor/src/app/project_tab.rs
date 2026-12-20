@@ -370,7 +370,7 @@ pub fn file_icon(kind: FileKind, open: bool) -> Icon {
         FileKind::Image => Icon::FileImage,
         FileKind::Sound => Icon::FileAudio,
         FileKind::TileSet => Icon::FileTiles,
-        FileKind::Sprites => Icon::FileSprites,
+        FileKind::Sprites | FileKind::Aseprite => Icon::FileSprites,
         FileKind::Shader => Icon::FileShader,
         FileKind::Project => Icon::FileProject,
         FileKind::Data => Icon::FileData,
@@ -388,7 +388,7 @@ pub fn kind_color(kind: FileKind) -> Color {
         FileKind::Image => p.file_image,
         FileKind::Sound => p.file_audio,
         FileKind::TileSet => p.file_tiles,
-        FileKind::Sprites => p.file_sprites,
+        FileKind::Sprites | FileKind::Aseprite => p.file_sprites,
         FileKind::Shader => p.file_shader,
         FileKind::Project => p.file_project,
         FileKind::Data => p.file_data,
@@ -1694,7 +1694,7 @@ impl ProjectTab {
                 Some(("Open".into(), send(C::OpenTilesFile(rel.clone())), true)),
                 reveal,
             ),
-            FileKind::Image => (
+            FileKind::Image | FileKind::Aseprite => (
                 Some((
                     "Place in scene".into(),
                     send(C::PlaceInstance(rel.clone())),
@@ -1833,6 +1833,13 @@ impl ProjectTab {
             }
             FileKind::Sprites => out.push(open_item(C::OpenSpritesFile(rel.clone()))),
             FileKind::TileSet => out.push(open_item(C::OpenTilesFile(rel.clone()))),
+            FileKind::Aseprite => {
+                out.push(item(
+                    "Place in scene",
+                    "",
+                    send(C::PlaceInstance(rel.clone())),
+                ));
+            }
             FileKind::Image => {
                 out.push(item(
                     "Place in scene",
@@ -2469,6 +2476,10 @@ fn row_detail(files: &ProjectFiles, e: &FileEntry) -> Option<String> {
     match e.kind {
         FileKind::Image => crate::files::png_size(&path).map(|(w, h)| format!("{w} × {h}")),
         FileKind::Sound => crate::files::sound_info(&path).map(|(s, _)| seconds_text(s)),
+        FileKind::Aseprite => crate::files::aseprite_info(&path).map(|(w, h, frames)| {
+            let s = if frames == 1 { "" } else { "s" };
+            format!("{w} × {h}, {frames} frame{s}")
+        }),
         _ => None,
     }
 }
@@ -2661,6 +2672,9 @@ impl EditorApp {
         self.status = match FileKind::of(&files.path(rel)) {
             Some(FileKind::Scene) => format!("{rel}: double-click, or Open, to edit it"),
             Some(FileKind::Image) => format!("{rel}: drag it onto the scene view to add a Sprite"),
+            Some(FileKind::Aseprite) => {
+                format!("{rel}: drag it onto the scene view to add an AnimatedSprite")
+            }
             Some(FileKind::Sound) => format!("{rel}: Play in the card to hear it"),
             _ => rel.to_string(),
         };
@@ -2809,8 +2823,22 @@ impl EditorApp {
                 ];
                 (self.doc.add_node_with(root, class, &name, &props), "Added")
             }
+            (FileKind::Aseprite, _) => {
+                // Its first tag plays at once: no setup (v0.5 A1).
+                let props = [
+                    ("frames", Variant::String(rel.to_string())),
+                    ("position", Variant::Vec2(canvas)),
+                    ("playing", Variant::Bool(true)),
+                ];
+                (
+                    self.doc
+                        .add_node_with(root, "AnimatedSprite", &name, &props),
+                    "Added",
+                )
+            }
             _ => {
-                self.status = format!("Drop a scene, an image or a sound: not {rel}");
+                self.status =
+                    format!("Drop a scene, an image, a sound or an Aseprite file: not {rel}");
                 return false;
             }
         };

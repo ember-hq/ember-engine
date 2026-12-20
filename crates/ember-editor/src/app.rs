@@ -1727,7 +1727,65 @@ impl EditorApp {
             signals,
             incoming,
             material: self.material_view(id),
+            clips: self.clips_view(id),
         }
+    }
+
+    /// The Clips section of `id`'s inspector, if it is an
+    /// `AnimatedSprite` playing an Aseprite file (v0.5 A1).
+    fn clips_view(&self, id: NodeId) -> Option<inspector::ClipsView> {
+        let node = self.doc.tree().get(id)?;
+        let sprite = node
+            .as_any()
+            .downcast_ref::<ember_scene::AnimatedSprite>()?;
+        if !ember_scene::ase_sprites::is_aseprite_path(&sprite.frames_path) {
+            return None;
+        }
+        let Some(file) = sprite.aseprite() else {
+            return Some(inspector::ClipsView {
+                error: Some(format!("{}: not loaded", sprite.frames_path)),
+                ..Default::default()
+            });
+        };
+        let file = file.get();
+        let clips = file
+            .clips
+            .iter()
+            .map(|c| {
+                let n = c.frames.len();
+                let how = match c.direction {
+                    ember_assets::AseDirection::Forward => "",
+                    ember_assets::AseDirection::Reverse => " · reverse",
+                    ember_assets::AseDirection::PingPong => " · ping-pong",
+                    ember_assets::AseDirection::PingPongReverse => " · ping-pong back",
+                };
+                format!(
+                    "{} · {n} frame{} · {:.2} s{how} · {}",
+                    c.name,
+                    if n == 1 { "" } else { "s" },
+                    f64::from(c.total_ms()) / 1000.0,
+                    if c.looping { "loops" } else { "plays once" },
+                )
+            })
+            .collect();
+        let slices = file
+            .slices
+            .iter()
+            .map(|s| {
+                let k = &s.keys[0];
+                let nine = if k.center.is_some() {
+                    " · nine-patch"
+                } else {
+                    ""
+                };
+                format!("{} · {} × {}{nine}", s.name, k.w, k.h)
+            })
+            .collect();
+        Some(inspector::ClipsView {
+            clips,
+            slices,
+            error: None,
+        })
     }
 
     /// The Material section of `id`'s inspector, if it has a material.
@@ -1897,7 +1955,11 @@ impl EditorApp {
                 let mut items: Vec<String> = files
                     .list(&crate::files::all_folders(&root))
                     .into_iter()
-                    .filter(|e| e.kind == kind)
+                    // `frames` takes an Aseprite file as well (v0.5 A1).
+                    .filter(|e| {
+                        e.kind == kind
+                            || (kind == FileKind::Sprites && e.kind == FileKind::Aseprite)
+                    })
                     .map(|e| e.rel)
                     .collect();
                 if what == inspector::PickFor::Property("material") {

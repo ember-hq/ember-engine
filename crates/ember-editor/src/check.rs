@@ -54,7 +54,7 @@ const REGISTRY_FILE: &str = "uid_registry.ron";
 /// The extensions of files a property may name.
 const FILE_EXTENSIONS: &[&str] = &[
     "png", "jpg", "jpeg", "ttf", "otf", "wav", "ogg", "mp3", "esprites", "etileset", "escene",
-    "luau", "ron", "eshader",
+    "luau", "ron", "eshader", "aseprite", "ase",
 ];
 
 /// One thing found wrong.
