@@ -106,7 +106,7 @@ pub struct Light {
     /// from the caster ([`Outlines::penumbrae`], ADR-105).
     pub blur: f32,
     /// How high the light hangs over the picture, in world units (v0.5
-    /// A2, ADR-108): what `normal_map`s are lit from. A low light grazes
+    /// A2, ADR-110): what `normal_map`s are lit from. A low light grazes
     /// the surface and shows its relief; a high one lights it flat.
     pub height: f32,
 }

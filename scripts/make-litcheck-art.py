@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Writes the art of the lit check (crates/ember-player/litcheck): a stone
-dome, as colour and as a normal map (tangent space, green up: ADR-108).
+dome, as colour and as a normal map (tangent space, green up: ADR-110).
 No libraries: a PNG is written by hand. Run it again to remake the files."""
 import math, struct, sys, zlib, pathlib
 

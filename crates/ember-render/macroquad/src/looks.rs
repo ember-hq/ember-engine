@@ -96,7 +96,7 @@ void main() {
     gl_FragColor = vec4(0.0, 0.0, 0.0, light * texture2D(Texture, vec2(0.5, 0.5)).a);
 }";
 
-/// Writes a normal map into the relief picture (v0.5 A2, ADR-108): the
+/// Writes a normal map into the relief picture (v0.5 A2, ADR-110): the
 /// texture's colours are tangent-space normals (green up), turned by the
 /// sprite's own turn and flips (`basis`, `flip`) into the screen's, and
 /// its alpha says where there is a surface at all. `flat_normal` writes
