@@ -248,6 +248,16 @@ impl AssetServer {
         self.load_with(path, rendering)
     }
 
+    /// An Aseprite file (`.ase`, `.aseprite`, v0.5 A1): its frames as a
+    /// sheet in `rendering`, and its clips and slices.
+    pub fn aseprite(
+        &self,
+        path: &str,
+        rendering: &mut dyn RenderingServer,
+    ) -> Result<Handle<crate::Aseprite>, AssetError> {
+        self.load_with(path, rendering)
+    }
+
     pub fn font(
         &self,
         path: &str,

@@ -3,6 +3,7 @@
 //! data load through it; `reload_changed` hot-reloads edited files
 //! (ADR-026, ADR-038). Async loading is deferred.
 
+mod aseprite;
 mod asset;
 mod error;
 mod handle;
@@ -17,7 +18,10 @@ pub mod save_kit;
 pub mod storage;
 mod uid_registry;
 
+pub use aseprite::Aseprite;
+// What an Aseprite file holds (v0.5 A1), for code that reads clips and slices.
 pub use asset::{Asset, AssetLoadContext, AudioClip, Font, RonAsset, Shader, Texture};
+pub use ember_aseprite::{AseClip, AseSlice, Direction as AseDirection, NinePatch, SliceKey};
 pub use error::AssetError;
 pub use handle::{AssetGuard, Handle, WeakHandle};
 pub use id::{AssetId, Uid};

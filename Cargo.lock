@@ -284,6 +284,7 @@ dependencies = [
 name = "ember-assets"
 version = "0.4.3"
 dependencies = [
+ "ember-aseprite",
  "ember-core",
  "ember-servers",
  "miniz_oxide 0.8.9",
