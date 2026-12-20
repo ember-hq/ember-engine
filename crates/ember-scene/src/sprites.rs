@@ -352,7 +352,7 @@ pub struct AnimatedSprite {
     /// given with [`Self::set_frames`].
     pub frames_path: String,
     /// A normal map sheet: an image file laid out exactly as the colour
-    /// sheet, frame for frame (v0.5 A2, ADR-110). A `Light2D` shades the
+    /// sheet, frame for frame (v0.5 A2, ADR-111). A `Light2D` shades the
     /// sprite with it. Empty: lit flat, as always.
     pub normal_map: String,
     /// Multiplies `dt`; 0 or negative holds the frame.

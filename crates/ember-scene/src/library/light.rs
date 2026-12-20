@@ -88,7 +88,7 @@ impl Node for Darkness2D {
 /// gives sharp edges; with more, each edge is a soft band that widens
 /// away from the caster.
 ///
-/// `height` is how high it hangs over the picture (v0.5, ADR-110): a
+/// `height` is how high it hangs over the picture (v0.5, ADR-111): a
 /// sprite, animated sprite or tile map with a `normal_map` is shaded by
 /// the angle between its surface and the light, so a low light shows
 /// relief and a high one lights it flat. What has no normal map is
@@ -127,7 +127,7 @@ pub struct Light2D {
     pub shadow_blur: f32,
     /// How high the light hangs over the picture, in pixels. Only what has
     /// a `normal_map` cares: a low light grazes it and shows its relief,
-    /// a high one lights it nearly flat (ADR-110).
+    /// a high one lights it nearly flat (ADR-111).
     #[export]
     pub height: f32,
     #[export]

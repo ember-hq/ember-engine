@@ -22,7 +22,7 @@ the starter kit.
   at the frame shown, with nine-patch margins when the slice has a centre.
   The reader is a new small crate, `ember-aseprite`, which also writes
   small files for tests. See `docs/guides/aseprite.md`.
-- **Normal maps** (ADR-110). `Sprite`, `AnimatedSprite` and `TileMap` have
+- **Normal maps** (ADR-111). `Sprite`, `AnimatedSprite` and `TileMap` have
   a `normal_map`: an image laid out like their colour picture, frame for
   frame and cell for cell. A `Light2D` shades them by the angle between
   each pixel's normal and the light, so lit pixel art shows relief, on

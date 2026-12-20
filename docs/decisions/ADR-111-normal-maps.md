@@ -1,4 +1,4 @@
-# ADR-110: Normal maps are lit through a relief picture, in tangent space with green up
+# ADR-111: Normal maps are lit through a relief picture, in tangent space with green up
 
 Status: proposed 2026-12-21 (engine v0.5, round A2).
 Move this page to the design notes' v0.5 decisions page when it is accepted.

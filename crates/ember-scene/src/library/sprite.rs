@@ -62,7 +62,7 @@ pub struct Sprite {
     #[export(enum = "Linear,Nearest")]
     pub filter: TextureFilter,
     /// A normal map: an image file the size of `texture`, whose colours say
-    /// which way each pixel faces (ADR-110). A `Light2D` shades the sprite
+    /// which way each pixel faces (ADR-111). A `Light2D` shades the sprite
     /// with it. Empty: the sprite is lit flat, as always.
     #[export]
     pub normal_map: String,

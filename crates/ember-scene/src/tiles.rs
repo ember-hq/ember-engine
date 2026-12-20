@@ -464,7 +464,7 @@ pub struct TileMap {
     /// is given with [`Self::set_tile_set`].
     pub tile_set_path: String,
     /// A normal map of the tile set's picture: an image file with the same
-    /// size and cells (v0.5 A2, ADR-110). A `Light2D` shades the tiles
+    /// size and cells (v0.5 A2, ADR-111). A `Light2D` shades the tiles
     /// with it. Empty: lit flat, as always.
     pub normal_map: String,
     /// The shader it is drawn through (v0.4 L2, see [`crate::material`]).

@@ -258,7 +258,7 @@ pub trait RenderingServer {
         self.draw_sprite(texture, dst, src, tint);
     }
 
-    /// Add the normals of `normal` (a normal map, ADR-110) to the relief
+    /// Add the normals of `normal` (a normal map, ADR-111) to the relief
     /// the next [`draw_lights`](Self::draw_lights) lights by: the same
     /// `dst` and `src` as the colour picture drawn just before, under the
     /// same transform. It draws no colour. The default ignores it, so a
