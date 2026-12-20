@@ -19,6 +19,15 @@ the starter kit.
   ended), and a drag fires the action map's swipes. A finger that lifts
   before it touched, or touches twice, is an error naming its line. The
   mouse does not follow a finger. `play --help` lists the forms.
+- **A limit to how far the canvas grows.** `max_canvas: Some((830, 1280))`
+  in `game.eproject`'s `window` (Grow up to, on the Canvas card) stops a
+  `Wider`, `Taller` or `Both` canvas at that size; past it the window shows
+  bars, or the `backdrop`. A portrait game can show more scenery at the
+  sides of a desktop window without an ultra-wide screen running past its
+  art.
+- **`input.to_world(point)`** in Luau: any point in screen units, like a
+  finger's `position` from `input.touches()`, in world units through the
+  camera, as `input.pointer_world()` does for the pointer.
 
 ## [0.4.1] — 2026-12-19
 

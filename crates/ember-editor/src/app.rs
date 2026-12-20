@@ -6272,6 +6272,13 @@ pub fn save_settings(
             size(&typed.canvas_h, "Canvas height")?,
         )),
     };
+    project.window.max_canvas = match (typed.max_w.is_empty(), typed.max_h.is_empty()) {
+        (true, true) => None,
+        _ => Some((
+            size(&typed.max_w, "Grow up to, width")?,
+            size(&typed.max_h, "Grow up to, height")?,
+        )),
+    };
     let backdrop = typed.backdrop.trim_start_matches("./");
     project.window.backdrop = match backdrop {
         "" => None,

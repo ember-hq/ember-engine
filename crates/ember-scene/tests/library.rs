@@ -398,6 +398,29 @@ fn the_pointer_is_read_through_the_view() {
     ));
 }
 
+#[test]
+fn any_screen_point_is_read_through_the_view() {
+    let mut game = run(followed(Vec2::new(500.0, 300.0), Camera2D::new()));
+    game.draw();
+    let seen: Arc<Mutex<Vec<Vec2>>> = Arc::default();
+    let out = seen.clone();
+    let root = game.tree.root().unwrap();
+    let probe = game.tree.insert(common::Script::new("probe", move |ctx| {
+        *out.lock().unwrap() = vec![
+            ctx.to_world(Vec2::new(400.0, 300.0)),
+            ctx.to_world(Vec2::new(0.0, 0.0)),
+            ctx.pointer_world(),
+        ];
+    }));
+    game.tree.attach(probe, root).unwrap();
+    game.input_mut().mouse_pos = Vec2::new(0.0, 0.0);
+    game.process(0.016);
+    let seen = seen.lock().unwrap();
+    assert!(close(seen[0], Vec2::new(500.0, 300.0)), "the centre");
+    assert!(close(seen[1], Vec2::new(100.0, 0.0)), "the corner");
+    assert!(close(seen[2], seen[1]), "pointer_world agrees");
+}
+
 // --- Audio ----------------------------------------------------------
 
 fn audio_calls(game: &ember_scene::SceneLoop<MockRenderer, MockAudio>) -> Vec<RecordedAudioCall> {

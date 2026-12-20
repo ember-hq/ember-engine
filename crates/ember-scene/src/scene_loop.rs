@@ -34,6 +34,8 @@ pub struct SceneLoop<R: RenderingServer, A: AudioServer> {
     quit: bool,
     virtual_resolution: Option<VirtualResolution>,
     fit: CanvasFit,
+    /// The most `fit` grows the canvas to (v0.5).
+    max_canvas: Option<Vec2>,
     sharp_pixels: bool,
     backdrop: Option<String>,
     /// The backdrop, loaded in `init`.
@@ -69,6 +71,7 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
             quit: false,
             virtual_resolution: None,
             fit: CanvasFit::Bars,
+            max_canvas: None,
             sharp_pixels: false,
             backdrop: None,
             backdrop_texture: None,
@@ -251,6 +254,15 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
         self
     }
 
+    /// The most `fit` grows the canvas to, `(width, height)`: past it
+    /// the window shows bars, or the backdrop (v0.5). A side under the
+    /// virtual resolution's counts as that side.
+    pub fn with_max_canvas(mut self, max: Option<(f32, f32)>) -> Self {
+        self.max_canvas = max.map(|(w, h)| Vec2::new(w, h));
+        self.fit_canvas();
+        self
+    }
+
     /// Draw the canvas at one pixel per unit, then grow it with every
     /// pixel sharp: pixel art (v0.4 L1). Only with a virtual resolution;
     /// a backend without off-screen pictures draws as before.
@@ -269,9 +281,11 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
     /// The canvas drawn now: the virtual resolution, grown as `fit` says.
     fn canvas_size(&self) -> Option<Vec2> {
         let size = self.virtual_resolution?.size;
-        let (w, h) = self
-            .fit
-            .canvas((size.x, size.y), (self.window.x, self.window.y));
+        let (w, h) = self.fit.canvas_within(
+            (size.x, size.y),
+            (self.window.x, self.window.y),
+            self.max_canvas.map(|m| (m.x, m.y)),
+        );
         Some(Vec2::new(w, h))
     }
 
