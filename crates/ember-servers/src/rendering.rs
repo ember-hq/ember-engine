@@ -258,6 +258,13 @@ pub trait RenderingServer {
         self.draw_sprite(texture, dst, src, tint);
     }
 
+    /// Add the normals of `normal` (a normal map, ADR-108) to the relief
+    /// the next [`draw_lights`](Self::draw_lights) lights by: the same
+    /// `dst` and `src` as the colour picture drawn just before, under the
+    /// same transform. It draws no colour. The default ignores it, so a
+    /// backend without normals lights every sprite flat.
+    fn draw_normal_map(&mut self, _normal: TextureId, _dst: Rect, _src: Option<Rect>) {}
+
     // --- Blending, pictures, light (v0.4 L1 and L3, ADR-090) ---
 
     /// How all subsequent draws are laid over what is there, until

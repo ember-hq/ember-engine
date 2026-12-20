@@ -180,6 +180,65 @@ pub(crate) fn reloaded_texture(
     Some((t.id, glam::Vec2::new(t.width as f32, t.height as f32)))
 }
 
+/// The normal map of a sprite, animated sprite or tile map (v0.5 A2,
+/// ADR-108): loaded from the node's `normal_map` path, and read through
+/// its handle each time, so a file edited while the game runs shows at
+/// once (the asset server reloads it under the same handle).
+#[derive(Debug, Clone, Default)]
+pub struct NormalSlot {
+    /// The path `handle` was loaded from.
+    path: String,
+    handle: Option<Handle<Texture>>,
+    /// A texture the game set itself ([`Self::set`]); wins over a path.
+    set: Option<ember_servers::TextureId>,
+}
+
+impl NormalSlot {
+    /// The normal texture to draw with, if there is one.
+    pub fn id(&self) -> Option<ember_servers::TextureId> {
+        self.set
+            .or_else(|| self.handle.as_ref().map(|h| h.get().id))
+    }
+
+    /// Use a texture already loaded (a game without an `AssetServer`).
+    pub fn set(&mut self, id: ember_servers::TextureId) {
+        self.set = Some(id);
+    }
+
+    /// Load `path` when it is not the one loaded; an empty path drops the
+    /// normal map. Pixel art wants its normals sampled sharp, like its
+    /// colours: `filter` is the node's.
+    pub(crate) fn sync(
+        &mut self,
+        ctx: &mut NodeContext,
+        node: &str,
+        path: &str,
+        filter: TextureFilter,
+    ) {
+        if self.path == path {
+            return;
+        }
+        self.path = path.into();
+        self.handle = None;
+        if !path.is_empty() {
+            self.handle = load_texture(ctx, node, path, filter);
+        }
+    }
+
+    /// Draw the normal map of the sprite drawn just before: the same
+    /// `dst` and `src`. Nothing without one.
+    pub(crate) fn draw(
+        &self,
+        ctx: &mut crate::DrawContext,
+        dst: ember_core::math::Rect,
+        src: ember_core::math::Rect,
+    ) {
+        if let Some(id) = self.id() {
+            ctx.render().draw_normal_map(id, dst, Some(src));
+        }
+    }
+}
+
 /// A texture a node outside `ember-scene` loaded by path (a UI
 /// `Image`, U4): its backend id and pixel size, kept loaded while this
 /// value lives.

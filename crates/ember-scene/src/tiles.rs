@@ -463,6 +463,10 @@ pub struct TileMap {
     /// Asset path of the tile set, saved with the scene; the loaded set
     /// is given with [`Self::set_tile_set`].
     pub tile_set_path: String,
+    /// A normal map of the tile set's picture: an image file with the same
+    /// size and cells (v0.5 A2, ADR-108). A `Light2D` shades the tiles
+    /// with it. Empty: lit flat, as always.
+    pub normal_map: String,
     /// The shader it is drawn through (v0.4 L2, see [`crate::material`]).
     pub material: String,
     /// The values its parameters take, by name.
@@ -470,6 +474,7 @@ pub struct TileMap {
     tile_set: Option<Arc<TileSet>>,
     /// Keeps the atlas loaded in `ready` cached.
     texture_handle: Option<Handle<Texture>>,
+    normal: crate::library::NormalSlot,
     width: usize,
     height: usize,
     cells: Vec<char>,
@@ -488,10 +493,12 @@ impl Default for TileMap {
             collision_layer: 0,
             casts_shadow: true,
             tile_set_path: String::new(),
+            normal_map: String::new(),
             material: String::new(),
             material_params: MaterialParams::default(),
             tile_set: None,
             texture_handle: None,
+            normal: crate::library::NormalSlot::default(),
             width: 0,
             height: 0,
             cells: Vec::new(),
@@ -894,6 +901,7 @@ const PROPERTIES: &[&str] = &[
     "scale",
     "cell_size",
     "tile_set",
+    "normal_map",
     "rows",
     "modulate",
     "collision_layer",
@@ -924,6 +932,7 @@ impl NodeName for TileMap {
             "scale" => Variant::Vec2(self.transform.scale),
             "cell_size" => Variant::Vec2(self.cell_size),
             "tile_set" => Variant::String(self.tile_set_path.clone()),
+            "normal_map" => Variant::String(self.normal_map.clone()),
             "rows" => Variant::Array(self.rows().into_iter().map(Variant::String).collect()),
             "modulate" => Variant::Color(self.modulate),
             "collision_layer" => self.collision_layer.to_variant(),
@@ -945,6 +954,7 @@ impl NodeName for TileMap {
             ("scale", Variant::Vec2(v)) => self.transform.scale = *v,
             ("cell_size", Variant::Vec2(v)) => self.cell_size = *v,
             ("tile_set", Variant::String(s)) => self.tile_set_path = s.clone(),
+            ("normal_map", Variant::String(s)) => self.normal_map = s.clone(),
             ("rows", Variant::Array(items)) => {
                 let mut rows = Vec::with_capacity(items.len());
                 for item in items {
@@ -984,6 +994,10 @@ impl NodeName for TileMap {
             "cell_size" => "The width and height of one cell, in pixels.",
             "tile_set" => {
                 "The tile set file (.etileset): its symbols and the picture they come from."
+            }
+            "normal_map" => {
+                "A normal map of the tile set's picture, with the same cells. A Light2D \
+                 shades the tiles with it. Empty: lit flat."
             }
             "rows" => {
                 "The map, one text per row: each symbol is a tile of the set, a space is empty."
@@ -1025,6 +1039,11 @@ impl Node for TileMap {
     fn process(&mut self, _dt: f32, ctx: &mut NodeContext) {
         self.material_slot.sync(ctx, &self.name, &self.material);
         self.follow_texture_reload(ctx.render());
+        let filter = self
+            .tile_set
+            .as_ref()
+            .map_or(TextureFilter::Linear, |s| s.filter);
+        self.normal.sync(ctx, &self.name, &self.normal_map, filter);
     }
 
     fn casts_shadow(&self) -> bool {
@@ -1128,6 +1147,11 @@ impl Node for TileMap {
     /// one that is not loaded (ADR-069).
     fn ready(&mut self, ctx: &mut NodeContext) {
         self.material_slot.sync(ctx, &self.name, &self.material);
+        let filter = self
+            .tile_set
+            .as_ref()
+            .map_or(TextureFilter::Linear, |s| s.filter);
+        self.normal.sync(ctx, &self.name, &self.normal_map, filter);
         let Some(set) = &self.tile_set else { return };
         if set.texture_id.is_some() || set.texture.is_empty() {
             return;
@@ -1157,8 +1181,9 @@ impl Node for TileMap {
             let color = crate::library::tint(tile.color, self.modulate);
             match (set.texture_id, tile.atlas) {
                 (Some(tex), Some((c, r))) => {
-                    ctx.render()
-                        .draw_sprite(tex, dst, Some(set.region(c, r)), color)
+                    let src = set.region(c, r);
+                    ctx.render().draw_sprite(tex, dst, Some(src), color);
+                    self.normal.draw(ctx, dst, src);
                 }
                 _ => ctx.render().draw_rect(dst, color),
             }

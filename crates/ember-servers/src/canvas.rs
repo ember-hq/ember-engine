@@ -183,6 +183,9 @@ impl RenderingServer for Canvas<'_> {
     ) {
         self.inner.draw_sprite_fx(texture, dst, src, tint, fx);
     }
+    fn draw_normal_map(&mut self, normal: TextureId, dst: Rect, src: Option<Rect>) {
+        self.inner.draw_normal_map(normal, dst, src);
+    }
     fn set_blend(&mut self, blend: BlendMode) {
         self.inner.set_blend(blend);
     }

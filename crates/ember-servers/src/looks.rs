@@ -105,7 +105,14 @@ pub struct Light {
     /// units: 0 gives sharp edges, more a soft edge that widens away
     /// from the caster ([`Outlines::penumbrae`], ADR-105).
     pub blur: f32,
+    /// How high the light hangs over the picture, in world units (v0.5
+    /// A2, ADR-108): what `normal_map`s are lit from. A low light grazes
+    /// the surface and shows its relief; a high one lights it flat.
+    pub height: f32,
 }
+
+/// The height a light has until its node sets one (v0.5 A2).
+pub const LIGHT_HEIGHT: f32 = 24.0;
 
 impl Light {
     /// True for a light that shines all around.
@@ -405,6 +412,7 @@ mod tests {
             softness,
             shadows: false,
             blur: 0.0,
+            height: LIGHT_HEIGHT,
         }
     }
 

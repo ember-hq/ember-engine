@@ -150,6 +150,13 @@ pub enum RecordedCall {
         fx: SpriteFx,
         z: f32,
     },
+    /// The normal map of the sprite drawn just before (v0.5 A2).
+    DrawNormalMap {
+        normal: TextureId,
+        dst: Rect,
+        src: Option<Rect>,
+        z: f32,
+    },
     SetBlend(BlendMode),
     BeginPicture {
         picture: Picture,
@@ -701,6 +708,16 @@ impl RenderingServer for MockRenderer {
             src,
             tint,
             fx,
+            z: self.current_z,
+        });
+    }
+
+    fn draw_normal_map(&mut self, normal: TextureId, dst: Rect, src: Option<Rect>) {
+        self.draws += 1;
+        self.calls.push(RecordedCall::DrawNormalMap {
+            normal,
+            dst: self.local_map().rect_to_screen(dst),
+            src,
             z: self.current_z,
         });
     }
