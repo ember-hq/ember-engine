@@ -278,6 +278,7 @@ name = "ember-aseprite"
 version = "0.4.3"
 dependencies = [
  "miniz_oxide 0.8.9",
+ "png 0.17.16",
 ]
 
 [[package]]
