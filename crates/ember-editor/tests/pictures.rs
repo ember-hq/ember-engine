@@ -950,7 +950,7 @@ fn a_blurred_light_softens_its_shadows_edges() {
     }
 }
 
-/// A dome under a lamp straight above it (v0.5 A2, ADR-108): with a
+/// A dome under a lamp straight above it (v0.5 A2, ADR-110): with a
 /// normal map or without.
 fn relief_game(sharp: bool) -> PathBuf {
     let dir = temp("relief");

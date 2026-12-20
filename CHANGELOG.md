@@ -22,6 +22,22 @@ the starter kit.
   at the frame shown, with nine-patch margins when the slice has a centre.
   The reader is a new small crate, `ember-aseprite`, which also writes
   small files for tests. See `docs/guides/aseprite.md`.
+- **Normal maps** (ADR-110). `Sprite`, `AnimatedSprite` and `TileMap` have
+  a `normal_map`: an image laid out like their colour picture, frame for
+  frame and cell for cell. A `Light2D` shades them by the angle between
+  each pixel's normal and the light, so lit pixel art shows relief, on
+  the web (GLSL ES 1.00) as on desktop. Nodes without one are lit exactly
+  as before, and a scene with no normal map draws as before. The
+  encoding is tangent space, green up (guide: `docs/guides/normal-maps.md`).
+- **`height` on `Light2D`**: how high the light hangs over the picture, in
+  pixels (default 24). Low shows more relief, high lights flat.
+- **Light preview in the editor.** L (Tools › Preview Light) puts a lamp
+  under the pointer in the edit view, to see a normal map lit without
+  building a scene. The inspector's Normal Map field is a picture
+  picker; the file reloads when it changes.
+- `RenderingServer::draw_normal_map`, and `Light::height`, for backends.
+  `ember-player/litcheck` is a small game that shows a stone with and
+  without a normal map (`ember-editor render crates/ember-player/litcheck`).
 
 ### Fixed
 
