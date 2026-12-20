@@ -423,12 +423,24 @@ impl AssetServer {
         rendering: Option<&mut dyn RenderingServer>,
         audio: Option<&mut dyn AudioServer>,
     ) -> Vec<(String, Result<(), AssetError>)> {
+        self.reload_changed_where(rendering, audio, |_| true)
+    }
+
+    /// [`Self::reload_changed`] for the paths `wanted` says yes to; the
+    /// others are left for a later call (the editor reloads Aseprite files
+    /// on its own beat, apart from shaders).
+    pub fn reload_changed_where(
+        &self,
+        rendering: Option<&mut dyn RenderingServer>,
+        audio: Option<&mut dyn AudioServer>,
+        wanted: impl Fn(&str) -> bool,
+    ) -> Vec<(String, Result<(), AssetError>)> {
         let mut changed: Vec<(String, ReloadFn, Option<SystemTime>)> = {
             let state = self.state();
             state
                 .cache
                 .iter()
-                .filter(|(_, e)| e.weak.alive())
+                .filter(|(key, e)| e.weak.alive() && wanted(key))
                 .filter_map(|(key, e)| {
                     let now = self.modified(key)?;
                     (Some(now) != e.modified).then(|| (key.clone(), e.reload, Some(now)))

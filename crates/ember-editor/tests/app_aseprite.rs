@@ -237,5 +237,27 @@ fn an_aseprite_file_drops_as_an_animated_sprite_with_its_clips_listed() {
         text.contains(&"slice panel · 4 × 2 · nine-patch".to_string()),
         "{text:?}"
     );
-    let _ = dir;
+
+    // The artist saves the file again: the edit view shows it, no Play.
+    let mut b = AseBuilder::rgba(4, 2);
+    let layer = b.layer("art");
+    for _ in 0..2 {
+        let f = b.frame(50);
+        b.cel(f, layer, 0, 0, 4, 2, &[0, 200, 0, 255].repeat(8));
+    }
+    b.tag("run", 0, 1);
+    let path = dir.join("hero.aseprite");
+    std::fs::write(&path, b.build()).unwrap();
+    let file = std::fs::File::options().write(true).open(&path).unwrap();
+    file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(300))
+        .unwrap();
+    for _ in 0..60 {
+        idle(&mut e);
+    }
+    let text = labels(&e);
+    assert!(
+        text.contains(&"run · 2 frames · 0.10 s · loops".to_string()),
+        "{text:?}"
+    );
+    assert!(!text.iter().any(|t| t.starts_with("walk")), "{text:?}");
 }

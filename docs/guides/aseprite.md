@@ -40,8 +40,8 @@ loops or plays once) and every slice. Change `clip` to play another tag.
 
 ## Hot reload
 
-While the game plays in the editor, saving the file changes the sprite at
-once. The clip and frame being shown stay when the new file still has
+Saving the file changes the sprite at once, while the game plays in the
+editor and in the editor's scene view too (it looks twice a second). The clip and frame being shown stay when the new file still has
 that clip; otherwise the sprite falls back to the first clip. A file that
 cannot be read leaves the old sprite and puts a warning in the Output panel.
 

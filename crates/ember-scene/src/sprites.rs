@@ -499,6 +499,20 @@ impl AnimatedSprite {
         }
     }
 
+    /// The file changed on disk and was reloaded: make the frames from
+    /// it again. `process` does it each frame; the editor's edit view,
+    /// which runs no `process`, calls it. `true` when it changed.
+    pub fn refresh_aseprite(&mut self) -> bool {
+        let changed = self
+            .ase
+            .as_ref()
+            .filter(|h| h.get().generation != self.ase_generation)
+            .cloned();
+        let Some(handle) = changed else { return false };
+        self.use_aseprite(&handle);
+        true
+    }
+
     /// Make the frames from `handle`'s file as it is now. The clip and
     /// frame shown stay when the file still has them.
     fn use_aseprite(&mut self, handle: &Handle<Aseprite>) {
@@ -959,15 +973,7 @@ impl Node for AnimatedSprite {
                 }
             }
         }
-        // The file changed on disk and was reloaded: its frames again.
-        let changed = self
-            .ase
-            .as_ref()
-            .filter(|h| h.get().generation != self.ase_generation)
-            .cloned();
-        if let Some(handle) = changed {
-            self.use_aseprite(&handle);
-        }
+        self.refresh_aseprite();
         if self.advance(dt) {
             ctx.emit(AnimationFinished {
                 node: ctx.current_id(),

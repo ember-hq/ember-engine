@@ -16,8 +16,8 @@ the starter kit.
   each frame and their direction (forward, reverse, ping-pong); a tag that
   repeats plays that many times. Hidden layers stay hidden, and blend
   modes, opacity, linked cels and the indexed, grayscale and RGBA colour
-  modes are read. While the game plays in the editor, saving the file
-  updates the sprite. Slices give hit boxes: `sprite:slice(name)` in Luau
+  modes are read. Saving the file updates the sprite, in Play and in
+  the editor's scene view. Slices give hit boxes: `sprite:slice(name)` in Luau
   (and `AnimatedSprite::slice_rect`, `fit_collision_shape`) gives the box
   at the frame shown, with nine-patch margins when the slice has a centre.
   The reader is a new small crate, `ember-aseprite`, which also writes

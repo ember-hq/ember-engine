@@ -551,6 +551,33 @@ impl Document {
         self.tree.take_script_errors()
     }
 
+    /// Read again the Aseprite files changed on disk (saved in the
+    /// Aseprite program), so the edit view shows the new frames: `(path,
+    /// error)` for each that cannot be read, the sprite before it going
+    /// on. `true` first when anything was reloaded.
+    pub fn reload_aseprites(
+        &mut self,
+        rendering: &mut dyn RenderingServer,
+    ) -> (bool, Vec<(String, String)>) {
+        let Some(assets) = self.project_assets.as_ref().or(self.assets.as_ref()) else {
+            return (false, Vec::new());
+        };
+        let done = assets.reload_changed_where(Some(rendering), None, |p| {
+            ember_scene::ase_sprites::is_aseprite_path(p)
+        });
+        let ids: Vec<NodeId> = self.tree.iter().map(|(id, _)| id).collect();
+        for id in ids {
+            if let Some(s) = self.tree.get_as_mut::<ember_scene::AnimatedSprite>(id) {
+                s.refresh_aseprite();
+            }
+        }
+        let failed = done
+            .iter()
+            .filter_map(|(p, r)| r.as_ref().err().map(|e| (p.clone(), e.to_string())))
+            .collect();
+        (!done.is_empty(), failed)
+    }
+
     /// Read again the shader files changed on disk (saved in the script
     /// view), so the edit view draws the new ones: `(path, error)` for
     /// each that does not compile, the one before it going on.
