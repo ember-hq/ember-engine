@@ -84,6 +84,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "ember-assets",
             "ember-input",
             "ember-core",
+            // Its tests write Aseprite files with the builder (v0.5 A1).
+            "ember-aseprite",
         ],
     ),
 ];

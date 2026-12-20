@@ -399,6 +399,7 @@ dependencies = [
 name = "ember-script"
 version = "0.4.3"
 dependencies = [
+ "ember-aseprite",
  "ember-assets",
  "ember-core",
  "ember-input",

@@ -1688,3 +1688,52 @@ end
     let sprite = g.tree.get_as::<ember_scene::Sprite>(pic).unwrap();
     assert_eq!(sprite.loaded_texture().map(|(id, _)| id), Some(b));
 }
+
+#[test]
+fn a_script_reads_the_slices_of_an_aseprite_sprite() {
+    // 4 × 2 pixels; `body` is a hit box, `panel` has a nine-patch centre.
+    let mut b = ember_aseprite::builder::AseBuilder::rgba(4, 2);
+    let layer = b.layer("art");
+    let f = b.frame(100);
+    b.cel(f, layer, 0, 0, 4, 2, &[9, 9, 9, 255].repeat(8));
+    b.tag("idle", 0, 0);
+    b.slice("body", 1, 0, 2, 2);
+    b.slice_nine("panel", (0, 0, 4, 2), (1, 1, 2, 1));
+
+    let mut tree = rooted("scripts/a.luau");
+    let mut hero = ember_scene::AnimatedSprite::default().named("Hero");
+    ember_scene::NodeName::set_property(
+        &mut hero,
+        "frames",
+        &Variant::String("art/hero.aseprite".into()),
+    );
+    spawn(&mut tree, hero);
+    let script = br#"
+export = { w = float(0), left = float(-1), has_nine = true, nothing = false, x = float(0) }
+function ready(self)
+    local sprite = self:get_node("Hero")
+    local body = sprite:slice("body")
+    self.w = body.w
+    self.x = body.x
+    self.has_nine = body.left ~= nil
+    self.nothing = sprite:slice("nope") == nil
+    self.left = sprite:slice("panel").left
+end
+"#;
+    let hero_bytes = b.build();
+    let mut g = Game::project(
+        tree,
+        &[
+            ("art/hero.aseprite", &hero_bytes),
+            ("scripts/a.luau", script),
+        ],
+    );
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    let root = g.tree.root().unwrap();
+    assert_eq!(g.field(root, "w"), Some(Variant::Float(2.0)));
+    assert_eq!(g.field(root, "x"), Some(Variant::Float(1.0)));
+    assert_eq!(g.field(root, "has_nine"), Some(Variant::Bool(false)));
+    assert_eq!(g.field(root, "nothing"), Some(Variant::Bool(true)));
+    assert_eq!(g.field(root, "left"), Some(Variant::Float(1.0)));
+}

@@ -237,6 +237,7 @@ On a node of that class only. A script's own field or function of the same name 
 | AnimatedSprite | `sprite:stop()` | Stops on the clip's first frame. |
 | AnimatedSprite | `sprite:is_playing() → bool` | Whether the clip is moving. |
 | AnimatedSprite | `sprite:is_finished() → bool` | Whether a clip that does not loop has reached its end. |
+| AnimatedSprite | `sprite:slice(name) → table?` | The Aseprite slice `name` at the frame shown, as `{ x, y, w, h }` in the sprite's own pixels (turned with `flip_h`, `flip_v` and `centered`): a hit box to give a `CollisionShape2D`. A slice with a nine-patch centre adds `left`, `top`, `right`, `bottom`: the margins. `nil` when the sprite has no such slice or its `frames` is not an Aseprite file. |
 | Particles2D | `particles:restart()` | Clears the particles and emits again: how a `one_shot` fires once more. |
 | AudioPlayer | `sound:play()` | Plays its clip from the start, over any playing. |
 | AudioPlayer | `sound:stop()` | Stops the last one played. |
@@ -313,7 +314,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
 | `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
 | `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
-| `frames` | string | `""` | The sprite frames file (.esprites) with its clips. |
+| `frames` | string | `""` | The sprite frames file (.esprites), or an Aseprite file (.aseprite, .ase) whose tags are the clips. |
 | `clip` | string | `""` | The clip it shows, by name. A new clip starts at its first frame. |
 | `frame` | integer | `0` | The frame of the clip it shows, from 0. |
 | `playing` | bool | `false` | On: the clip plays. In a scene, it starts as soon as it loads. |
