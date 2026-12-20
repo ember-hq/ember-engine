@@ -353,3 +353,39 @@ fn the_preview_outlines_collision_shapes() {
     assert!(outlined, "{:?}", render.calls());
     assert_eq!(picked(&doc, Vec2::new(55.0, 52.0)).as_deref(), Some("Box"));
 }
+
+#[test]
+fn the_light_preview_lights_the_edit_view_from_the_pointer_only_when_asked() {
+    let scene = PackedScene::from_ron(SHAPES).unwrap();
+    let doc = Document::from_scene(&scene, builtin_classes()).unwrap();
+    let layout = EditorLayout::default();
+    let lamps = |at: Option<Vec2>| {
+        let mut render = MockRenderer::new();
+        ember_editor::app::preview::draw(
+            &mut DrawContext::new(&mut render),
+            &doc,
+            None,
+            None,
+            &layout,
+            at,
+        );
+        render
+            .calls()
+            .iter()
+            .filter_map(|c| match c {
+                RecordedCall::DrawLights { lights, .. } => Some(lights.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(lamps(None).is_empty(), "off: the scene is drawn as it is");
+    let centre = layout.preview().center();
+    let on = lamps(Some(centre));
+    assert_eq!(on.len(), 1);
+    assert_eq!(on[0].len(), 1, "one lamp");
+    assert!(on[0][0].height > 0.0 && on[0][0].radius > 0.0);
+    assert!(
+        lamps(Some(Vec2::new(-5.0, -5.0))).is_empty(),
+        "a pointer outside the view lights nothing"
+    );
+}
