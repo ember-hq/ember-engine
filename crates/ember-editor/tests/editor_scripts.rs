@@ -1004,3 +1004,22 @@ fn a_script_gives_nodes_materials_and_check_reads_them() {
         found[0]
     );
 }
+
+#[test]
+fn a_script_reads_and_sets_normal_map_and_light_height() {
+    let dir = game();
+    let mut ws = workspace(&dir);
+    script(
+        &mut ws,
+        r#"
+        editor.open("scenes/main.escene")
+        editor.add("Sprite", { name = "S", normal_map = "art/lamp.png" })
+        editor.add("Light2D", { name = "L", height = 40 })
+        assert(editor.get("S", "normal_map") == "art/lamp.png")
+        editor.set("S", { normal_map = "" })
+        assert(editor.get("S", "normal_map") == "")
+        assert(editor.get("L", "height") == 40)
+        "#,
+    )
+    .unwrap();
+}
