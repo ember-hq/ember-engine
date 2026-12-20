@@ -242,6 +242,11 @@ impl Node for Sprite {
         }
     }
 
+    /// A `texture` a script set loads before the frame is drawn.
+    fn catch_up(&mut self, ctx: &mut NodeContext) {
+        self.process(0.0, ctx);
+    }
+
     fn draw(&self, ctx: &mut DrawContext) {
         let (Some((texture, _)), Some(mut src), Some(dst)) =
             (self.loaded, self.source(), self.local_rect())

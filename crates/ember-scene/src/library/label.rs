@@ -172,6 +172,11 @@ impl Node for Label2D {
         self.material_slot.sync(ctx, &self.name, &self.material);
     }
 
+    /// A `font` a script set loads before the frame is drawn.
+    fn catch_up(&mut self, ctx: &mut NodeContext) {
+        self.ready(ctx);
+    }
+
     fn z(&self) -> f32 {
         self.z
     }
