@@ -5,6 +5,21 @@ All notable changes to the Ember engine and its editor. Entries up to
 (ADR-nnn) are kept in the project's design notes, with a public digest in
 the starter kit.
 
+## [Unreleased]
+
+### Added
+
+- **Fingers in `ember-editor play` and `render` input files.** A `touch`
+  line moves a finger as a phone's screen reports it, so touch games can be
+  tested with no window: `touch down 100 50`, `touch move 120 50`, `touch
+  drag 140 50 8` (slides there over 8 frames), `touch up`, `touch cancel`,
+  `touch tap 30 40` (down for one frame) and `touch hold 30 40 20`. An id
+  first tells fingers apart (`touch down 2 60 50`, `touch up 2`), so two can
+  pinch. Games see them through `input.touches()` (started, moved, held,
+  ended), and a drag fires the action map's swipes. A finger that lifts
+  before it touched, or touches twice, is an error naming its line. The
+  mouse does not follow a finger. `play --help` lists the forms.
+
 ## [0.4.1] — 2026-12-19
 
 A fix for blurred text. Nothing else has changed.
