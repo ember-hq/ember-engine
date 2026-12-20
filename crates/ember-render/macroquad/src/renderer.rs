@@ -76,7 +76,21 @@ pub struct MacroquadRenderer {
     /// Open layers (L2), the last on top, and a picture for each depth.
     layers: Vec<Layer>,
     layer_targets: Vec<Target>,
+    /// Text measured before (v0.5): measuring walks each glyph through
+    /// macroquad's font atlas, and a UI measures the same labels every
+    /// frame. Emptied when the fonts change.
+    measured: std::cell::RefCell<Measured>,
 }
+
+/// Measures by font (`None`: the default), size and the screen's scale
+/// (glyphs are made at it), then by text; and how many there are.
+type Measured = (
+    HashMap<(Option<FontId>, u16, u32), HashMap<String, TextMetrics>>,
+    usize,
+);
+
+/// Measures kept at most; past it the memory starts again.
+const MEASURED_MAX: usize = 8192;
 
 /// A layer being drawn on: the size of the surface under it.
 struct Layer {
@@ -116,6 +130,33 @@ struct Inside {
 }
 
 impl MacroquadRenderer {
+    /// What measuring `text` in `font` at `size` gave before, else
+    /// `measure()`'s answer, kept.
+    fn measured_or(
+        &self,
+        font: Option<FontId>,
+        text: &str,
+        size: f32,
+        measure: impl FnOnce() -> TextMetrics,
+    ) -> TextMetrics {
+        let key = (
+            font,
+            size as u16,
+            macroquad::miniquad::window::dpi_scale().to_bits(),
+        );
+        if let Some(m) = self.measured.borrow().0.get(&key).and_then(|t| t.get(text)) {
+            return *m;
+        }
+        let m = measure();
+        let mut memo = self.measured.borrow_mut();
+        if memo.1 >= MEASURED_MAX {
+            *memo = Measured::default();
+        }
+        memo.0.entry(key).or_default().insert(text.to_owned(), m);
+        memo.1 += 1;
+        m
+    }
+
     pub fn new() -> Self {
         Self {
             viewport: Rect::default(),
@@ -151,6 +192,7 @@ impl MacroquadRenderer {
             shaders: Shaders::default(),
             layers: Vec::new(),
             layer_targets: Vec::new(),
+            measured: Default::default(),
             offscreen: None,
         }
     }
@@ -1304,30 +1346,37 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn measure_text(&self, text: &str, size: f32) -> TextMetrics {
-        let dims = match self.default_font.and_then(|id| self.fonts.get(&id)) {
-            Some(font) => measure_text(text, Some(font), size as u16, 1.0),
-            None => measure_text(text, None, size as u16, 1.0),
-        };
-        TextMetrics {
-            width: dims.width,
-            height: dims.height,
-            offset_y: dims.offset_y,
-        }
+        self.measured_or(None, text, size, || {
+            let dims = match self.default_font.and_then(|id| self.fonts.get(&id)) {
+                Some(font) => measure_text(text, Some(font), size as u16, 1.0),
+                None => measure_text(text, None, size as u16, 1.0),
+            };
+            TextMetrics {
+                width: dims.width,
+                height: dims.height,
+                offset_y: dims.offset_y,
+            }
+        })
     }
 
     fn measure_text_with_font(&self, font: FontId, text: &str, size: f32) -> TextMetrics {
         let Ok(font_ref) = self.font(font) else {
             return self.measure_text(text, size);
         };
-        let dims = measure_text(text, Some(font_ref), size as u16, 1.0);
-        TextMetrics {
-            width: dims.width,
-            height: dims.height,
-            offset_y: dims.offset_y,
-        }
+        self.measured_or(Some(font), text, size, || {
+            let dims = measure_text(text, Some(font_ref), size as u16, 1.0);
+            TextMetrics {
+                width: dims.width,
+                height: dims.height,
+                offset_y: dims.offset_y,
+            }
+        })
     }
 
     fn set_default_font(&mut self, font: Option<FontId>) {
+        if font != self.default_font {
+            *self.measured.get_mut() = Measured::default();
+        }
         self.default_font = font;
     }
 
@@ -1371,6 +1420,7 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn destroy_font(&mut self, id: FontId) {
+        *self.measured.get_mut() = Measured::default();
         self.fonts.remove(&id);
         if self.default_font == Some(id) {
             self.default_font = None;
