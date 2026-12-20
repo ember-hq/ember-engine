@@ -181,7 +181,7 @@ pub(crate) fn reloaded_texture(
 }
 
 /// The normal map of a sprite, animated sprite or tile map (v0.5 A2,
-/// ADR-110): loaded from the node's `normal_map` path, and read through
+/// ADR-111): loaded from the node's `normal_map` path, and read through
 /// its handle each time, so a file edited while the game runs shows at
 /// once (the asset server reloads it under the same handle).
 #[derive(Debug, Clone, Default)]

@@ -68,7 +68,7 @@ pub struct MacroquadRenderer {
     canvas: Target,
     grown: Target,
     light_map: Target,
-    /// The normal maps drawn so far this frame (v0.5 A2, ADR-110).
+    /// The normal maps drawn so far this frame (v0.5 A2, ADR-111).
     normals: Normals,
     /// Set between `begin_picture` and `end_picture`.
     inside: Option<Inside>,
@@ -1242,7 +1242,7 @@ impl RenderingServer for MacroquadRenderer {
         let surface = self.surface();
         let (w, h) = (surface.width, surface.height);
         // With normal maps in the scene the light map has the pixels of
-        // the screen, as the relief picture does (v0.5 A2, ADR-110).
+        // the screen, as the relief picture does (v0.5 A2, ADR-111).
         let full = if surface.sharp { 1.0 } else { surface.scale };
         let relief = match (
             self.flush_normals(full),

@@ -1,4 +1,4 @@
-//! Normal maps (v0.5 A2, ADR-110): `normal_map` on `Sprite`,
+//! Normal maps (v0.5 A2, ADR-111): `normal_map` on `Sprite`,
 //! `AnimatedSprite` and `TileMap`, saved in scenes and set by name, drawn
 //! as the colour picture's twin; `height` on `Light2D`; and a node with
 //! no normal map drawing exactly what it did before.
