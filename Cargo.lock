@@ -274,6 +274,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ember-aseprite"
+version = "0.4.3"
+dependencies = [
+ "miniz_oxide 0.8.9",
+]
+
+[[package]]
 name = "ember-assets"
 version = "0.4.3"
 dependencies = [

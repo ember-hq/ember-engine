@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/ember-core",
+    "crates/ember-aseprite",
     "crates/ember-macros",
     "crates/ember-servers",
     "crates/ember-render/macroquad",
@@ -34,6 +35,7 @@ ember-input            = { path = "crates/ember-input" }
 ember-scene            = { path = "crates/ember-scene" }
 ember-ui               = { path = "crates/ember-ui" }
 ember-assets           = { path = "crates/ember-assets" }
+ember-aseprite         = { path = "crates/ember-aseprite" }
 ember-script           = { path = "crates/ember-script" }
 ember-editor           = { path = "crates/ember-editor" }
 ember                  = { path = "crates/ember" }
