@@ -61,6 +61,11 @@ pub struct Sprite {
     /// Nearest keeps pixel art sharp when it grows. Linear smooths it.
     #[export(enum = "Linear,Nearest")]
     pub filter: TextureFilter,
+    /// A normal map: an image file the size of `texture`, whose colours say
+    /// which way each pixel faces (ADR-108). A `Light2D` shades the sprite
+    /// with it. Empty: the sprite is lit flat, as always.
+    #[export]
+    pub normal_map: String,
     /// Paints the picture in this colour, for a hit. Its alpha is how much: 0
     /// is none.
     #[export]
@@ -88,6 +93,7 @@ pub struct Sprite {
     handle: Option<Handle<Texture>>,
     /// The `texture` path `loaded` came from (empty after `set_texture`).
     loaded_path: String,
+    normal: super::NormalSlot,
     material_slot: MaterialSlot,
 }
 
@@ -105,6 +111,7 @@ impl Default for Sprite {
             flip_v: false,
             modulate: Color::WHITE,
             filter: TextureFilter::Linear,
+            normal_map: String::new(),
             flash: SpriteFx::NONE.flash,
             outline: SpriteFx::NONE.outline,
             blend: BlendMode::Alpha,
@@ -115,6 +122,7 @@ impl Default for Sprite {
             loaded: None,
             handle: None,
             loaded_path: String::new(),
+            normal: super::NormalSlot::default(),
             material_slot: MaterialSlot::default(),
         }
     }
@@ -159,6 +167,12 @@ impl Sprite {
         {
             self.loaded = Some(now);
         }
+    }
+
+    /// Builder: shade with the normal map `id` (already loaded).
+    pub fn with_normal_texture(mut self, id: TextureId) -> Self {
+        self.normal.set(id);
+        self
     }
 
     /// The loaded texture and its size, if any.
@@ -227,6 +241,8 @@ impl Node for Sprite {
 
     fn ready(&mut self, ctx: &mut NodeContext) {
         self.material_slot.sync(ctx, &self.name, &self.material);
+        self.normal
+            .sync(ctx, &self.name, &self.normal_map, self.filter);
         // Run again after `texture` changed (the editor asks): load the
         // new path, or drop what the old one loaded.
         // A texture the game set itself (`set_texture`) stays.
@@ -251,6 +267,8 @@ impl Node for Sprite {
     /// A `texture` changed while the game runs is loaded here.
     fn process(&mut self, _dt: f32, ctx: &mut NodeContext) {
         self.material_slot.sync(ctx, &self.name, &self.material);
+        self.normal
+            .sync(ctx, &self.name, &self.normal_map, self.filter);
         if self.texture != self.loaded_path {
             self.ready(ctx);
         }
@@ -290,6 +308,7 @@ impl Node for Sprite {
             fx,
             Some(material),
         );
+        self.normal.draw(ctx, dst, src);
     }
 }
 

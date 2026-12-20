@@ -1,0 +1,6 @@
+(
+    assets: {
+        "art/stone.png": "uid://stone_875fa",
+        "art/stone_n.png": "uid://stone_n_a9c7f",
+    },
+)

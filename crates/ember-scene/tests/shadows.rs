@@ -168,6 +168,7 @@ fn light_at(center: Vec2) -> ember_servers::Light {
         softness: 0.0,
         shadows: true,
         blur: 0.0,
+        height: ember_servers::LIGHT_HEIGHT,
     };
     l.center = center;
     l
