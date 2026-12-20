@@ -63,7 +63,10 @@ const ALLOWED: &[(&str, &[&str])] = &[
         "ember-ui",
         &["ember-scene", "ember-servers", "ember-input", "ember-core"],
     ),
-    ("ember-assets", &["ember-core", "ember-servers", "ember-aseprite"]),
+    (
+        "ember-assets",
+        &["ember-core", "ember-servers", "ember-aseprite"],
+    ),
     // L0: the Aseprite file reader, beside ember-core (miniz_oxide only).
     ("ember-aseprite", &[]),
     ("ember-input", &["ember-core"]),
