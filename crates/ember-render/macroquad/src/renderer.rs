@@ -388,9 +388,7 @@ impl MacroquadRenderer {
                 .then(|| self.normals.target.get().map(|(_, _, t)| t.clone()))
                 .flatten();
         }
-        let Some(material) = self.looks.material(Kind::NormalWrite) else {
-            return None;
-        };
+        let material = self.looks.material(Kind::NormalWrite)?;
         let s = self.surface();
         let size = |v: f32| ((v * per).ceil() as u32).max(1);
         let target = self
