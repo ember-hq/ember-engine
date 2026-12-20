@@ -6106,7 +6106,8 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
 /// resolution maps them in a game, ADR-041).
 pub fn canvas_input(input: &Input, viewport: Option<Vec2>, layout: &EditorLayout) -> Input {
     let camera = game_camera(viewport, layout);
-    let mut input = input.clone();
+    // The game reads keys where they sit; the editor, by what they type.
+    let mut input = input.clone().with_physical_keys();
     input.mouse_pos = camera.screen_to_world(input.mouse_pos);
     for touch in &mut input.touch_points {
         touch.position = camera.screen_to_world(touch.position);

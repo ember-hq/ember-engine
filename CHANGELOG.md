@@ -25,9 +25,32 @@ the starter kit.
   bars, or the `backdrop`. A portrait game can show more scenery at the
   sides of a desktop window without an ultra-wide screen running past its
   art.
+- **The Screen blend.** `blend: "Screen"` on sprites, shapes and
+  particles, beside Alpha, Add and Multiply: it only lightens, so mist and
+  lantern haze stay soft where Add burns to white. Project shaders lay it
+  too.
+- **`Label2D` lines.** A line break in `text` starts a new line (it drew a
+  space), `wrap_width` breaks lines wider than it at spaces, and
+  `line_spacing` sets how far apart they are (1.25 times the font size).
+  Every line aligns on the origin. The inspector shows a line break as
+  `\n`, and `\n` typed there is one.
+- **Editor shortcuts follow the letter typed.** On an AZERTY or QWERTZ
+  keyboard Cmd/Ctrl+Z is the key that types `z`, not the one where a US
+  keyboard has it; the same goes for every letter shortcut and the move,
+  rotate and scale tools. The editor learns the layout from typing, and a
+  shortcut teaches its own key, so the first press is right. Games,
+  in the editor too, still read keys where they sit.
 - **`input.to_world(point)`** in Luau: any point in screen units, like a
   finger's `position` from `input.touches()`, in world units through the
   camera, as `input.pointer_world()` does for the pointer.
+
+### Fixed
+
+- **A texture a script sets shows in that frame.** A `Sprite` whose
+  `texture` a script changed drew the old picture for one more frame
+  when the script ran after it; it now loads before the frame is drawn.
+  A `Label2D`'s `font` set from a script now loads at all (it loaded only
+  when the scene started).
 
 ## [0.4.1] — 2026-12-19
 
