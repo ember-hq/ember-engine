@@ -5,7 +5,11 @@ All notable changes to the Ember engine and its editor. Entries up to
 (ADR-nnn) are kept in the project's design notes, with a public digest in
 the starter kit.
 
-## [Unreleased]
+## [0.4.2] — 2026-12-20
+
+Small additions for touch and portrait games, softer light and text on
+several lines, shortcuts for every keyboard layout, and a texture fix.
+Nothing a 0.4 game uses has changed.
 
 ### Added
 
