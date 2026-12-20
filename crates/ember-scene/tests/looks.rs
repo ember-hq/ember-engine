@@ -264,3 +264,31 @@ fn a_max_canvas_stops_the_growth_and_bars_the_rest() {
         "under the max, as before"
     );
 }
+
+#[test]
+fn typed_keys_name_shortcuts_by_their_letter_and_keep_the_physical_ones() {
+    use ember_input::{Input, InputSink, Key};
+    let mut g = game(false).with_typed_keys();
+    // AZERTY: Cmd + the key right of Tab types `z`.
+    g.set_input(Input {
+        keys_pressed: vec![Key::W],
+        keys_down: vec![Key::LeftSuper, Key::W],
+        chars_typed: vec!['z'],
+        ..Default::default()
+    });
+    assert!(g.input_mut().is_key_pressed(Key::Z));
+    assert!(!g.input_mut().is_key_pressed(Key::W));
+    let game_view = g.input_mut().clone().with_physical_keys();
+    assert!(
+        game_view.is_key_pressed(Key::W),
+        "a game reads where it sits"
+    );
+    // A plain loop leaves keys as they are.
+    let mut plain = game(false);
+    plain.set_input(Input {
+        keys_pressed: vec![Key::W],
+        chars_typed: vec!['z'],
+        ..Default::default()
+    });
+    assert!(plain.input_mut().is_key_pressed(Key::W));
+}

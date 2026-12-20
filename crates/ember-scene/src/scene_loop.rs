@@ -36,6 +36,8 @@ pub struct SceneLoop<R: RenderingServer, A: AudioServer> {
     fit: CanvasFit,
     /// The most `fit` grows the canvas to (v0.5).
     max_canvas: Option<Vec2>,
+    /// Keys renamed by the letters they type (an app's shortcuts).
+    key_layout: Option<ember_input::KeyLayout>,
     sharp_pixels: bool,
     backdrop: Option<String>,
     /// The backdrop, loaded in `init`.
@@ -72,6 +74,7 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
             virtual_resolution: None,
             fit: CanvasFit::Bars,
             max_canvas: None,
+            key_layout: None,
             sharp_pixels: false,
             backdrop: None,
             backdrop_texture: None,
@@ -251,6 +254,15 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
     pub fn with_canvas_fit(mut self, fit: CanvasFit) -> Self {
         self.fit = fit;
         self.fit_canvas();
+        self
+    }
+
+    /// Name keys by the letters they type on the player's keyboard, not
+    /// by where they sit: an app's shortcuts (Cmd+Z is the key that types
+    /// `z`, on AZERTY too). Games keep physical keys. The physical ones
+    /// stay in `Input::physical` (v0.4.2).
+    pub fn with_typed_keys(mut self) -> Self {
+        self.key_layout = Some(ember_input::KeyLayout::new());
         self
     }
 
@@ -497,6 +509,9 @@ impl<R: RenderingServer, A: AudioServer> InputSink for SceneLoop<R, A> {
     /// map, `input.actions` is filled (swipe distances are therefore in
     /// canvas units).
     fn set_input(&mut self, mut input: Input) {
+        if let Some(layout) = &mut self.key_layout {
+            layout.apply(&mut input);
+        }
         // The dev console takes its keys first (D2): none reach the game.
         let lines = match self.dev_console.as_mut() {
             Some(console) => console.take_input(&mut input),
