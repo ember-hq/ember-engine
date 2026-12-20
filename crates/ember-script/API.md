@@ -62,6 +62,7 @@ The game's actions (`actions.ron`) and the pointer.
 | `input.pointer() → vector` | The mouse or first touch, in screen units. |
 | `input.pointer_world() → vector` | The pointer in world units, through the camera. |
 | `input.touches() → {{ id, position, phase }}` | Every finger on the screen, oldest first. `phase` is `started`, `moved`, `held`, `ended` or `cancelled`. Empty for a mouse. |
+| `input.to_world(point) → vector` | A point in screen units, like a finger's `position`, in world units through the camera: `pointer_world()` for any point. |
 | `input.pasted() → string?` | The text the player pasted this frame (Cmd or Ctrl+V, or the browser's paste), or `nil`. A focused text field takes it on its own. |
 | `input.strength(action) → number` | How strongly an action is held, 0 to 1: 1 from a key or a button, how far a bound stick is pushed past the map's dead zone. |
 | `input.stick(side) → vector` | The `"left"` or `"right"` stick, each part -1 to 1, `y` down like the screen, with no dead zone. With several pads, the one pushed furthest. |
