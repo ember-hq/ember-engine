@@ -118,3 +118,23 @@ fn changing_the_file_reloads_it_in_place() {
     assert_eq!(hero.get().generation, 1);
     assert!(server.reload_changed(Some(&mut r), None).is_empty());
 }
+
+#[test]
+fn a_file_made_by_the_real_program_loads() {
+    let dir = root();
+    let real = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../ember-aseprite/tests/data/aseprite-test-data/complex.aseprite");
+    std::fs::copy(real, dir.join("complex.aseprite")).unwrap();
+    let server = AssetServer::new(&dir).unwrap();
+    let mut r = MockRenderer::new();
+    let a = server.aseprite("complex.aseprite", &mut r).unwrap();
+    let a = a.get();
+    assert_eq!((a.sheet_width, a.sheet_height, a.columns), (72, 8, 9));
+    assert_eq!(a.frame_count(), 9);
+    let names: Vec<&str> = a.clips.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["start", "forward", "ping-pong", "reverse", "end", "red"]
+    );
+    assert_eq!(a.slices.len(), 3);
+}
