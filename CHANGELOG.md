@@ -5,6 +5,24 @@ All notable changes to the Ember engine and its editor. Entries up to
 (ADR-nnn) are kept in the project's design notes, with a public digest in
 the starter kit.
 
+## [Unreleased]
+
+### Added
+
+- **Aseprite files, read by Ember.** `.aseprite` and `.ase` files work as
+  sprites with no Aseprite program and no export. Drag one from the
+  Project tab onto the scene: an `AnimatedSprite` plays its first tag, and
+  the inspector lists its clips and slices. Tags are clips with the time of
+  each frame and their direction (forward, reverse, ping-pong); a tag that
+  repeats plays that many times. Hidden layers stay hidden, and blend
+  modes, opacity, linked cels and the indexed, grayscale and RGBA colour
+  modes are read. While the game plays in the editor, saving the file
+  updates the sprite. Slices give hit boxes: `sprite:slice(name)` in Luau
+  (and `AnimatedSprite::slice_rect`, `fit_collision_shape`) gives the box
+  at the frame shown, with nine-patch margins when the slice has a centre.
+  The reader is a new small crate, `ember-aseprite`, which also writes
+  small files for tests. See `docs/guides/aseprite.md`.
+
 ## [0.4.3] — 2026-12-20
 
 A faster editor for big games, and a clean web console. Nothing a 0.4

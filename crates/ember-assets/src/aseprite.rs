@@ -1,5 +1,5 @@
 //! `Aseprite`: a `.ase` or `.aseprite` file loaded as a sprite sheet and
-//! its clips (v0.5 A1, ADR-104). The file is read by `ember-aseprite`;
+//! its clips (v0.5 A1, ADR-110). The file is read by `ember-aseprite`;
 //! here the frames are laid in one picture, given to the renderer as a
 //! texture, and what the artist tagged and sliced is kept as data.
 
