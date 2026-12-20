@@ -5,6 +5,25 @@ All notable changes to the Ember engine and its editor. Entries up to
 (ADR-nnn) are kept in the project's design notes, with a public digest in
 the starter kit.
 
+## [Unreleased]
+
+### Fixed
+
+- **The editor stays fast with big games.** The frame passes skip nodes
+  that do nothing each frame (built-in nodes and UI controls with no
+  script), text measures are kept, and the Scene and Project tabs make rows
+  only near the view. On a large game the editor's frame went from about
+  3 s to under 10 ms. `Node::wants_process` and `wants_physics_process`
+  let a node type say it has no `process`; `EMBER_FRAME_STATS=1` prints
+  frames a second and frame work (desktop). Debug builds now optimise the
+  crates Ember depends on.
+- **No WebGL error when text needs new letters.** When text used letters
+  or a size not drawn before, the web console showed "glBindTexture called
+  with an already deleted texture" (Moon Gate, on opening a level): the
+  font atlas grew and miniquad bound its deleted texture again. The
+  renderer now draws what is queued and binds another texture before the
+  atlas grows. Nothing changed on screen.
+
 ## [0.4.2] — 2026-12-20
 
 Small additions for touch and portrait games, softer light and text on
