@@ -39,6 +39,8 @@ pub fn attach_resources(tree: &mut NodeTree, root: NodeId, assets: &AssetServer)
         if let Some(sprite) = tree.get_as::<AnimatedSprite>(id)
             && sprite.frames().is_none()
             && !sprite.frames_path.is_empty()
+            // An Aseprite file brings its sheet: the node loads it in `ready`.
+            && !crate::ase_sprites::is_aseprite_path(&sprite.frames_path)
         {
             let path = sprite.frames_path.clone();
             match assets.load::<SpriteFrames>(&path) {

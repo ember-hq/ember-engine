@@ -19,3 +19,6 @@ glam.workspace = true
 serde.workspace = true
 ron.workspace = true
 
+
+[dev-dependencies]
+ember-aseprite.workspace = true
