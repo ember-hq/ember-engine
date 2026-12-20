@@ -3,13 +3,17 @@
 //! as the colour picture's twin; `height` on `Light2D`; and a node with
 //! no normal map drawing exactly what it did before.
 
+use ember_assets::AssetServer;
 use ember_core::math::Rect;
 use ember_core::{ClassDB, Color, Variant};
+use ember_input::Input;
 use ember_scene::{
     AnimatedSprite, ClassDbNodes, Darkness2D, DrawContext, Light2D, Node2D, NodeTree, PackedScene,
-    Sprite, SpriteFrames, TileMap, TileSet, builtin_classes,
+    Servers, Sprite, SpriteFrames, TileMap, TileSet, builtin_classes,
 };
-use ember_servers::{LIGHT_HEIGHT, MockRenderer, RecordedCall, TextureId};
+use ember_servers::{
+    LIGHT_HEIGHT, LinearPhysics, MockAudio, MockRenderer, RecordedCall, TextureId,
+};
 use glam::Vec2;
 use std::sync::Arc;
 
@@ -251,5 +255,113 @@ fn a_light_has_a_height_that_reaches_the_renderer() {
     assert_eq!(
         lights[0].height, 80.0,
         "scaled with the node, as the radius is"
+    );
+}
+
+// --- Loading and hot reload ---
+
+const PIXEL: &[u8] = include_bytes!("../../../assets/test_fixtures/pixel.png");
+
+fn project() -> std::path::PathBuf {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static N: AtomicU32 = AtomicU32::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "ember-normal-maps-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::SeqCst)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("art")).unwrap();
+    for name in ["c.png", "n.png", "m.png"] {
+        std::fs::write(dir.join("art").join(name), PIXEL).unwrap();
+    }
+    dir
+}
+
+fn step(tree: &mut NodeTree, r: &mut MockRenderer, assets: &AssetServer, dt: f32) {
+    let mut audio = MockAudio::new();
+    let mut physics = LinearPhysics::new();
+    let input = Input::default();
+    let mut servers = Servers {
+        rendering: r,
+        audio: &mut audio,
+        physics: &mut physics,
+        input: &input,
+        assets: Some(assets),
+        scripts: None,
+    };
+    tree.flush(&mut servers);
+    if dt > 0.0 {
+        tree.process(&mut servers, dt);
+    }
+}
+
+fn normal_drawn(tree: &NodeTree, r: &mut MockRenderer) -> Option<TextureId> {
+    tree.draw(&mut DrawContext::new(r));
+    r.take_calls().into_iter().find_map(|c| match c {
+        RecordedCall::DrawNormalMap { normal, .. } => Some(normal),
+        _ => None,
+    })
+}
+
+#[test]
+fn the_normal_map_loads_changes_with_its_path_and_follows_its_file() {
+    let dir = project();
+    let assets = AssetServer::new(&dir).unwrap();
+    let mut sprite = Sprite::new("art/c.png");
+    sprite.normal_map = "art/n.png".into();
+    let mut tree = NodeTree::with_root(sprite);
+    let root = tree.root().unwrap();
+    let mut r = MockRenderer::new();
+    step(&mut tree, &mut r, &assets, 0.0);
+    let first = normal_drawn(&tree, &mut r).expect("loaded in ready");
+
+    // Another path while the game runs (a script, the inspector).
+    tree.get_as_mut::<Sprite>(root).unwrap().normal_map = "art/m.png".into();
+    step(&mut tree, &mut r, &assets, 0.016);
+    let second = normal_drawn(&tree, &mut r).expect("loaded again");
+    assert_ne!(first, second, "its own texture");
+
+    // The file changes on disk: the same node draws the new texture.
+    std::fs::write(dir.join("art/m.png"), PIXEL).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(dir.join("art/m.png"))
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(10))
+        .unwrap();
+    let reloaded = assets.reload_changed(Some(&mut r), None);
+    assert_eq!(reloaded.len(), 1, "{reloaded:?}");
+    let third = normal_drawn(&tree, &mut r).expect("still drawn");
+    assert_ne!(second, third, "the reloaded texture, no restart");
+
+    // Emptied: the sprite is flat again.
+    tree.get_as_mut::<Sprite>(root).unwrap().normal_map.clear();
+    step(&mut tree, &mut r, &assets, 0.016);
+    assert_eq!(normal_drawn(&tree, &mut r), None);
+}
+
+#[test]
+fn a_missing_normal_map_leaves_the_sprite_flat() {
+    let dir = project();
+    let assets = AssetServer::new(&dir).unwrap();
+    let mut sprite = Sprite::new("art/c.png");
+    sprite.normal_map = "art/nope.png".into();
+    let mut tree = NodeTree::with_root(sprite);
+    let mut r = MockRenderer::new();
+    step(&mut tree, &mut r, &assets, 0.0);
+    step(&mut tree, &mut r, &assets, 0.016);
+    r.take_calls();
+    tree.draw(&mut DrawContext::new(&mut r));
+    let calls = r.take_calls();
+    assert!(
+        calls
+            .iter()
+            .any(|c| matches!(c, RecordedCall::DrawSprite { .. }))
+    );
+    assert!(
+        !calls
+            .iter()
+            .any(|c| matches!(c, RecordedCall::DrawNormalMap { .. }))
     );
 }
