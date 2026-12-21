@@ -26,7 +26,7 @@ use super::{
 };
 use crate::icons::{Icon, IconSheet};
 use crate::settings::binding_caps;
-use ember_assets::project::{CanvasFit, Project, ProjectWindow};
+use ember_assets::project::{CanvasFit, CanvasScale, Project, ProjectWindow};
 use ember_input::ActionMap;
 use ember_macros::Node;
 use ember_scene::{NodeContext, NodeId, NodeTree};
@@ -98,6 +98,8 @@ pub struct Fields {
     pub resizable: NodeId,
     pub fullscreen: NodeId,
     pub sharp: NodeId,
+    /// Whole-number scale (v0.5 A5).
+    pub whole_scale: NodeId,
     /// The window-shape picture cards' buttons, in `CanvasFit::ALL`'s
     /// order.
     pub fits: [NodeId; 4],
@@ -258,6 +260,7 @@ pub fn change_count(d: &SettingsDraft, typed: &Typed) -> usize {
         w.fullscreen != ow.fullscreen,
         w.sharp_pixels != ow.sharp_pixels,
         w.fit != ow.fit,
+        w.scale != ow.scale,
     ]
     .into_iter()
     .filter(|&c| c)
@@ -476,6 +479,14 @@ impl SettingsPanel {
         let row = shell.row(
             tree,
             &card,
+            "Whole-number scale",
+            "Grow the canvas only by 1x, 2x, 3x…: every pixel is the same size. Bars fill the rest.",
+            false,
+        );
+        let whole_scale = switch(tree, row, false);
+        let row = shell.row(
+            tree,
+            &card,
             "Other window shapes",
             "What shows when the window's shape is not the canvas's.",
             false,
@@ -593,6 +604,7 @@ impl SettingsPanel {
                 resizable,
                 fullscreen,
                 sharp,
+                whole_scale,
                 fits: fit_cards.map(|c| c.button),
                 max_w,
                 max_h,
@@ -712,6 +724,10 @@ impl SettingsPanel {
             (self.fields.resizable, window.resizable),
             (self.fields.fullscreen, window.fullscreen),
             (self.fields.sharp, window.sharp_pixels),
+            (
+                self.fields.whole_scale,
+                window.scale == CanvasScale::Integer,
+            ),
         ] {
             if let Some(s) = node_mut::<Switch>(tree, id)
                 && s.is_on() != on
@@ -956,6 +972,7 @@ impl SettingsPanel {
             (self.fields.resizable, C::ToggleResizable),
             (self.fields.fullscreen, C::ToggleFullscreen),
             (self.fields.sharp, C::ToggleSharpPixels),
+            (self.fields.whole_scale, C::ToggleWholeScale),
         ]
         .into_iter()
         .find(|(s, _)| *s == switch)

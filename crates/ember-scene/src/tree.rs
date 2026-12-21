@@ -4,6 +4,7 @@
 //! are queued and applied by `flush`, so a pass never iterates a tree
 //! that changes under it.
 
+use crate::context::DrawPass;
 use crate::library::WorldView;
 use crate::scene_change::{SceneChange, SceneLibrary};
 use crate::signal::{ScopedConnection, SignalTable};
@@ -1227,10 +1228,15 @@ impl NodeTree {
         // The space pushed now: draws in a row in one space share it.
         let mut pushed: Option<Affine2> = None;
         let mut in_screen = false;
+        let pass = ctx.pass();
         for item in &items {
             let Some(node) = self.get(item.id) else {
                 continue;
             };
+            if pass != DrawPass::All && (item.screen || node.is_ui()) != (pass == DrawPass::Screen)
+            {
+                continue;
+            }
             if item.screen != in_screen {
                 if pushed.take().is_some() {
                     ctx.render().pop_transform();

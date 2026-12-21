@@ -46,7 +46,7 @@ extern crate self as ember_scene;
 pub use class_db::{
     BUILTIN_CLASSES, BUILTIN_GROUPS, ClassDbNodes, NodeGroup, builtin_classes, register_builtin,
 };
-pub use context::{DrawContext, NodeContext, Servers};
+pub use context::{DrawContext, DrawPass, NodeContext, Servers};
 pub use dev_console::DevConsole;
 pub use error::SceneError;
 pub use library::{

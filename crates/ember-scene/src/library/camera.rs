@@ -20,6 +20,11 @@ pub struct WorldView {
     pub limits: Option<Rect>,
     /// Added after the limits, in world units.
     pub shake: Vec2,
+    /// Round the camera to whole canvas pixels (`Camera2D.pixel_snap`).
+    pub snap: bool,
+    /// With `snap`: show the rounded-away part by shifting the picture
+    /// (`Camera2D.smooth_scroll`).
+    pub smooth: bool,
 }
 
 impl WorldView {
@@ -29,7 +34,27 @@ impl WorldView {
             zoom: 1.0,
             limits: None,
             shake: Vec2::ZERO,
+            snap: false,
+            smooth: false,
         }
+    }
+
+    /// The camera offset before it is snapped.
+    fn raw_offset(&self, canvas: Vec2) -> Vec2 {
+        let zoom = self.zoom.max(f32::MIN_POSITIVE);
+        self.clamped_center(canvas) + self.shake - canvas / zoom / 2.0
+    }
+
+    /// With `snap` on: the part of the camera's place that was rounded
+    /// away to reach a whole canvas pixel, in canvas pixels, each axis
+    /// within half a pixel (v0.5 A5). Zero without `snap`.
+    pub fn pixel_remainder(&self, canvas: Vec2) -> Vec2 {
+        if !self.snap {
+            return Vec2::ZERO;
+        }
+        let zoom = self.zoom.max(f32::MIN_POSITIVE);
+        let raw = self.raw_offset(canvas);
+        (raw - Camera2d::snapped_offset(raw, zoom)) * zoom
     }
 
     /// The centre after the limits: on each axis, kept far enough inside
@@ -56,8 +81,13 @@ impl WorldView {
     /// The camera that shows this view on a `canvas`-sized canvas.
     pub fn camera(&self, canvas: Vec2) -> Camera2d {
         let zoom = self.zoom.max(f32::MIN_POSITIVE);
-        let center = self.clamped_center(canvas) + self.shake;
-        Camera2d::at(center - canvas / zoom / 2.0).with_zoom(zoom)
+        let offset = self.raw_offset(canvas);
+        let offset = if self.snap {
+            Camera2d::snapped_offset(offset, zoom)
+        } else {
+            offset
+        };
+        Camera2d::at(offset).with_zoom(zoom)
     }
 }
 
@@ -86,6 +116,18 @@ pub struct Camera2D {
     /// Moves the view from what it follows, in world pixels.
     #[export]
     pub offset: Vec2,
+    /// On: the view is rounded to whole canvas pixels, so no pixel swims or
+    /// shimmers when the camera moves in small steps. Use a whole zoom (1, 2,
+    /// 3) with it. Off: the view can sit between pixels, as before.
+    #[export]
+    pub pixel_snap: bool,
+    /// With pixel_snap on and sharp pixels in the project: the part of a
+    /// pixel the snap took away is shown by moving the picture a whole window
+    /// pixel at a time, so slow scrolling stays smooth. The HUD is then drawn
+    /// over the world at window resolution. Off: the classic pixel-snapped
+    /// look, the world moves a whole canvas pixel at a time.
+    #[export]
+    pub smooth_scroll: bool,
     /// The node to keep in the middle, as a path from the camera (../Player).
     /// Empty: the camera's own place.
     #[export]
@@ -117,6 +159,8 @@ impl Default for Camera2D {
             current: true,
             zoom: 1.0,
             offset: Vec2::ZERO,
+            pixel_snap: false,
+            smooth_scroll: true,
             follow: String::new(),
             smoothing: 0.0,
             limits: false,
@@ -186,6 +230,8 @@ impl Camera2D {
             zoom: self.zoom,
             limits,
             shake: Vec2::ZERO,
+            snap: self.pixel_snap,
+            smooth: self.smooth_scroll,
         })
     }
 
