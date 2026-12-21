@@ -87,6 +87,9 @@ impl EditorApp {
             get(p.add_node)
                 .and_then(|n| n.downcast_ref::<super::add_node::AddNodeDialog>())
                 .map(|d| d.card),
+            get(p.help)
+                .and_then(|n| n.downcast_ref::<super::help_view::HelpWindow>())
+                .map(|h| h.card),
             get(p.alert)
                 .and_then(|n| n.downcast_ref::<super::alert::UnsavedAlert>())
                 .map(|a| a.alert.card),

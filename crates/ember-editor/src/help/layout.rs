@@ -308,7 +308,8 @@ impl Flow<'_> {
             let widths: Vec<f32> = g.iter().map(|a| self.width(a, font, ink, size)).collect();
             let total: f32 = widths.iter().sum();
             let lead = if empty { 0.0 } else { space };
-            if !empty && x + lead + total > right {
+            // A hair of slack: widths summed in parts round differently.
+            if !empty && x + lead + total > right + 0.5 {
                 x = left;
                 y += line_h;
                 empty = true;
@@ -316,7 +317,7 @@ impl Flow<'_> {
             if !empty {
                 x += space;
             }
-            if total <= right - x || empty && total <= right - left {
+            if total <= right - x + 0.5 || empty && total <= right - left + 0.5 {
                 for (a, w) in g.iter().zip(&widths) {
                     self.put(a, &a.text, x, y, line_h, base);
                     x += w;
@@ -543,7 +544,7 @@ pub fn lay_out(blocks: &[Block], width: f32, m: &Metrics, measure: &Measure) -> 
                         let font = if head { Font::Strong } else { Font::Body };
                         let (n, l) = span_w(cell, font, Ink::Text);
                         natural[c] = natural[c].max(n + 2.0 * CELL_PAD_X);
-                        least[c] = least[c].max(l.min(160.0) + 2.0 * CELL_PAD_X);
+                        least[c] = least[c].max(l.min(160.0) + 2.0 * CELL_PAD_X + 1.0);
                     }
                 }
                 let widths = column_widths(&natural, &least, width);

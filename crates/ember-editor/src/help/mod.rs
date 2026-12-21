@@ -314,8 +314,13 @@ impl Bundle {
             };
             let id = format!("changes/{version}");
             let text = format!("# {title}\n\n{body}");
+            let hint = if version == "unreleased" {
+                "Coming in the next release"
+            } else {
+                "Release notes"
+            };
             changes.push(
-                Page::new(&id, &title, "Changes", Section::Changes)
+                Page::new(&id, &title, hint, Section::Changes)
                     .with_markdown(rewrite(&text, source, &id)),
             );
         }
@@ -465,7 +470,7 @@ impl Bundle {
                 // Old releases mention everything: they come last.
                 let n = n.min(9_999) as i64;
                 if p.section == Section::Changes {
-                    n / 4
+                    n / 8
                 } else {
                     n
                 }
