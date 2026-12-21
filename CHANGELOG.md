@@ -76,6 +76,15 @@ the starter kit.
   uploads the actual, expected and diff pictures. `make pictures` runs them;
   `make pictures-approve` approves new ones after an intended change. See
   `docs/guides/picture-tests.md`.
+- **Browser matrix.** Web builds of four games (the player demo, the look
+  and lit checks, the Platformer template) are played in headless
+  Chromium, Firefox and WebKit in CI. A console error, a page error or a
+  blank canvas fails the job; a table of frame times goes to the job's
+  summary (software GL there, so not real-device numbers). `make browsers`
+  runs it on your computer. See `docs/guides/browser-matrix.md`.
+- **Frame times in the web page** (ADR-116). Every web build's page keeps
+  its frame times in `window.__ember`: type `__ember.stats()` in the
+  browser's console to see the mean and p95 frame time.
 
 ### Fixed
 
