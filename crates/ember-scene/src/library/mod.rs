@@ -9,6 +9,7 @@
 //! | [`Shape2D`] | a filled or outlined rectangle, circle or regular polygon |
 //! | [`Label2D`] | text in the world |
 //! | [`Camera2D`] | moves the world view: follows a node, keeps to limits, shakes |
+//! | [`ParallaxLayer`] | a depth layer that scrolls slower or faster than the camera, with fog (v0.5 A6) |
 //! | [`Timer`] | counts down and emits [`Timeout`] |
 //! | [`AudioPlayer`] | plays one sound clip |
 //! | [`MusicPlayer`] | loops a music clip, with fades |
@@ -36,6 +37,7 @@ mod canvas;
 mod canvas_layer;
 mod label;
 mod light;
+mod parallax;
 mod particles;
 mod path;
 pub mod physics;
@@ -53,6 +55,8 @@ pub(crate) use canvas::tint;
 pub use canvas_layer::CanvasLayer;
 pub use label::{Label2D, TextAlign};
 pub use light::{Darkness2D, Light2D, Occluder2D};
+pub(crate) use parallax::rect_in_space;
+pub use parallax::{MAX_COPIES, Parallax, ParallaxLayer, ParallaxView};
 pub use particles::{Dot, Particles2D, ParticlesFinished};
 pub use path::{Path2D, PathEnded, PathFollow2D};
 pub use physics::{

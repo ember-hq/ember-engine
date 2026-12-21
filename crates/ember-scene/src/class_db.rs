@@ -182,6 +182,7 @@ pub const BUILTIN_GROUPS: &[(&str, NodeGroup)] = &[
     ("MusicPlayer", NodeGroup::Node),
     ("Node2D", NodeGroup::Node2D),
     ("Camera2D", NodeGroup::Node2D),
+    ("ParallaxLayer", NodeGroup::Node2D),
     ("Path2D", NodeGroup::Node2D),
     ("PathFollow2D", NodeGroup::Node2D),
     ("Sprite", NodeGroup::CanvasItem),
@@ -210,6 +211,7 @@ pub const BUILTIN_CLASSES: &[&str] = &[
     "MusicPlayer",
     "Node2D",
     "Camera2D",
+    "ParallaxLayer",
     "Path2D",
     "PathFollow2D",
     "Sprite",
@@ -251,6 +253,7 @@ pub fn register_builtin(classes: &mut ClassDB) {
     add::<crate::MusicPlayer>(classes);
     add::<crate::Node2D>(classes);
     add::<crate::Camera2D>(classes);
+    add::<crate::ParallaxLayer>(classes);
     add::<crate::Path2D>(classes);
     add::<crate::PathFollow2D>(classes);
     add::<crate::Sprite>(classes);
