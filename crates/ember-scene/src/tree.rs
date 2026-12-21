@@ -115,6 +115,9 @@ pub struct NodeTree {
     /// The passes' lists as of `shape` (v0.5): walking the whole tree
     /// several times a frame cost the editor most of its time.
     passes: Option<PassLists>,
+    /// On-screen touch controls, the gesture recogniser and the mouse
+    /// finger (v0.5 H1, ADR-115). Kept through scene changes.
+    touch: crate::touch::TouchControls,
 }
 
 /// What each pass walks, in pass order (persistent nodes first, then the
@@ -780,6 +783,16 @@ impl NodeTree {
     /// Completed `process` passes. During the first pass it is `0`.
     pub fn frame(&self) -> u64 {
         self.frame
+    }
+
+    /// The touch controls' zones and states, the gestures and the mouse
+    /// finger (v0.5 H1, ADR-115).
+    pub fn touch_controls(&self) -> &crate::touch::TouchControls {
+        &self.touch
+    }
+
+    pub fn touch_controls_mut(&mut self) -> &mut crate::touch::TouchControls {
+        &mut self.touch
     }
 
     /// Seconds since the tree started (ADR-050): the sum of every
