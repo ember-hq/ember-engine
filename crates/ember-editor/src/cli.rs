@@ -331,7 +331,7 @@ fn parse_export(args: &[String]) -> Result<Command, String> {
     })
 }
 
-fn with_library(mut classes: ClassDB) -> ClassDB {
+pub(crate) fn with_library(mut classes: ClassDB) -> ClassDB {
     ember_scene::register_builtin(&mut classes);
     ember_ui::register_classes(&mut classes);
     classes
@@ -369,15 +369,15 @@ pub fn run_script(project: &str, script: &str, classes: ClassDB) -> i32 {
 
 /// One class's property: name, kind, default as Luau writes it, the
 /// names an enum property takes, and what it does.
-struct Property {
-    name: &'static str,
-    kind: &'static str,
-    default: String,
-    options: Vec<&'static str>,
-    doc: &'static str,
+pub(crate) struct Property {
+    pub name: &'static str,
+    pub kind: &'static str,
+    pub default: String,
+    pub options: Vec<&'static str>,
+    pub doc: &'static str,
 }
 
-fn properties(classes: &ClassDB, class: &str) -> Vec<Property> {
+pub(crate) fn properties(classes: &ClassDB, class: &str) -> Vec<Property> {
     let Some(node) = classes.instantiate_node(class) else {
         return Vec::new();
     };
@@ -403,7 +403,7 @@ fn properties(classes: &ClassDB, class: &str) -> Vec<Property> {
         .collect()
 }
 
-fn node_classes(classes: &ClassDB) -> Vec<&'static str> {
+pub(crate) fn node_classes(classes: &ClassDB) -> Vec<&'static str> {
     let mut names: Vec<&'static str> = classes
         .names()
         .into_iter()
@@ -413,7 +413,7 @@ fn node_classes(classes: &ClassDB) -> Vec<&'static str> {
     names
 }
 
-fn group(classes: &ClassDB, class: &str) -> &'static str {
+pub(crate) fn group(classes: &ClassDB, class: &str) -> &'static str {
     classes.node_group(class).map_or("Game", |g| g.label())
 }
 
