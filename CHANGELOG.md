@@ -61,6 +61,12 @@ the starter kit.
 - `RenderingServer::draw_normal_map`, and `Light::height`, for backends.
   `ember-player/litcheck` is a small game that shows a stone with and
   without a normal map (`ember-editor render crates/ember-player/litcheck`).
+- **Picture tests.** Approved pictures of every demo and kit game (the player
+  demo, the lit and web checks, the Platformer and Empty templates) are
+  drawn in CI (Linux) with the headless `play` and compared. A difference fails and
+  uploads the actual, expected and diff pictures. `make pictures` runs them;
+  `make pictures-approve` approves new ones after an intended change. See
+  `docs/guides/picture-tests.md`.
 
 ### Fixed
 
