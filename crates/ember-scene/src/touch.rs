@@ -202,6 +202,7 @@ impl TouchControls {
             e.fresh = false;
         }
         // New fingers go to the topmost zone they land in.
+        let mut landed = Vec::new();
         for t in &input.touch_points {
             if t.phase == TouchPhase::Cancelled
                 || self.zones.iter().any(|e| e.state.finger == Some(t.id))
@@ -220,6 +221,7 @@ impl TouchControls {
                 .find(|e| e.state.finger.is_none() && e.zone.rect.contains(t.position))
             {
                 e.state.finger = Some(t.id);
+                landed.push(t.id);
                 e.state.center = match e.zone.kind {
                     TouchZoneKind::Joystick { floating: true, .. } => t.position,
                     _ => e.zone.rect.center(),
@@ -239,11 +241,17 @@ impl TouchControls {
                 continue;
             };
             input.claimed_touches.push(t.id);
-            if matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
-                release(e);
-                continue;
+            match t.phase {
+                // A tap that landed and lifted between two frames (a quick
+                // click, a quick finger) still presses for one frame; the
+                // next route lets go, as the finger is gone.
+                TouchPhase::Ended if landed.contains(&t.id) => {
+                    follow(e, t.position, &mut frame);
+                    e.state.finger = None;
+                }
+                TouchPhase::Ended | TouchPhase::Cancelled => release(e),
+                _ => follow(e, t.position, &mut frame),
             }
-            follow(e, t.position, &mut frame);
         }
         // The other fingers make gestures.
         let free: Vec<_> = input

@@ -110,6 +110,20 @@ fn a_button_holds_its_action_while_touched() {
 }
 
 #[test]
+fn a_tap_between_two_frames_presses_for_one_frame() {
+    let mut pad = Pad::new(
+        vec![button("jump", Rect::new(0.0, 0.0, 100.0, 100.0))],
+        None,
+    );
+    let i = pad.frame(fingers(&[(1, 50.0, 50.0, Ended)]));
+    assert!(i.action_pressed("jump"));
+    assert!(i.gestures.is_empty(), "the button's tap is not a gesture");
+    let i = pad.frame(Input::default());
+    assert!(i.action_released("jump"));
+    assert!(!pad.state(0).pressed);
+}
+
+#[test]
 fn keys_and_buttons_press_the_same_action_once() {
     let map = ActionMap::new().with_key("jump", Key::Space);
     let mut pad = Pad::new(
