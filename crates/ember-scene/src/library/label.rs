@@ -223,7 +223,8 @@ impl Node for Label2D {
     }
 
     fn process(&mut self, _dt: f32, ctx: &mut NodeContext) {
-        self.material_slot.sync(ctx, &self.name, &self.material);
+        self.material_slot
+            .sync(ctx, &self.name, &self.material, &self.material_params);
     }
 
     /// A `font` a script set loads before the frame is drawn.
@@ -240,7 +241,8 @@ impl Node for Label2D {
     }
 
     fn ready(&mut self, ctx: &mut NodeContext) {
-        self.material_slot.sync(ctx, &self.name, &self.material);
+        self.material_slot
+            .sync(ctx, &self.name, &self.material, &self.material_params);
         // Run again after `font` changed (the editor asks): load the new
         // path, or drop what the old one loaded. A font the game set
         // itself stays.

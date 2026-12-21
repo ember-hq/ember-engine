@@ -88,10 +88,12 @@ impl Node for ScreenEffect {
     }
 
     fn ready(&mut self, ctx: &mut NodeContext) {
-        self.material_slot.sync(ctx, &self.name, &self.material);
+        self.material_slot
+            .sync(ctx, &self.name, &self.material, &self.material_params);
     }
 
     fn process(&mut self, _dt: f32, ctx: &mut NodeContext) {
-        self.material_slot.sync(ctx, &self.name, &self.material);
+        self.material_slot
+            .sync(ctx, &self.name, &self.material, &self.material_params);
     }
 }

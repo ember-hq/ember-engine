@@ -241,7 +241,8 @@ impl Node for Sprite {
     }
 
     fn ready(&mut self, ctx: &mut NodeContext) {
-        self.material_slot.sync(ctx, &self.name, &self.material);
+        self.material_slot
+            .sync(ctx, &self.name, &self.material, &self.material_params);
         self.normal
             .sync(ctx, &self.name, &self.normal_map, self.filter);
         // Run again after `texture` changed (the editor asks): load the
@@ -267,7 +268,8 @@ impl Node for Sprite {
 
     /// A `texture` changed while the game runs is loaded here.
     fn process(&mut self, _dt: f32, ctx: &mut NodeContext) {
-        self.material_slot.sync(ctx, &self.name, &self.material);
+        self.material_slot
+            .sync(ctx, &self.name, &self.material, &self.material_params);
         self.normal
             .sync(ctx, &self.name, &self.normal_map, self.filter);
         if self.texture != self.loaded_path {

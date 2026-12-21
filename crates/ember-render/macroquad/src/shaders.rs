@@ -11,7 +11,7 @@ use std::collections::HashMap;
 
 use ember_servers::{
     BlendMode, Material as Use, ParamKind, ServerError, ShaderCode, ShaderError, ShaderId,
-    ShaderRef, ShaderTarget, shader,
+    ShaderRef, ShaderTarget, TextureId, shader,
 };
 use macroquad::miniquad::{
     BlendFactor, BlendState, BlendValue, Equation, PipelineParams, UniformDesc, UniformType,
@@ -44,6 +44,8 @@ pub struct Shaders {
     dying: Vec<Material>,
     /// Said once: too many shaders.
     full_said: bool,
+    /// What a picture parameter reads while the scene gives none.
+    blank: Option<Texture2D>,
 }
 
 /// What a draw tells the shader besides its parameters.
@@ -141,6 +143,7 @@ impl Shaders {
         target: ShaderTarget,
         blend: Option<BlendMode>,
         frame: &Frame,
+        images: &HashMap<TextureId, Texture2D>,
     ) -> bool {
         let lay = blend.map_or(Lay::Replace, Lay::Blend);
         let Some(material) = self.material(use_.shader, target, lay) else {
@@ -165,6 +168,22 @@ impl Shaders {
                 ParamKind::Vec3 => material.set_uniform(name, [v[0], v[1], v[2]]),
                 ParamKind::Vec4 => material.set_uniform(name, *v),
                 ParamKind::Int | ParamKind::Bool => material.set_uniform(name, v[0].round() as i32),
+                // `[texture, width, height, 1]` from the node's slot; the
+                // texture stays out of sight when it is gone.
+                ParamKind::Image => {
+                    let picture = (v[3] > 0.5)
+                        .then(|| images.get(&TextureId::new(v[0] as u64)))
+                        .flatten();
+                    let size = match picture {
+                        Some(t) => [t.width(), t.height(), 1.0 / t.width(), 1.0 / t.height()],
+                        None => [0.0; 4],
+                    };
+                    let blank = self
+                        .blank
+                        .get_or_insert_with(|| Texture2D::from_rgba8(1, 1, &[255, 255, 255, 255]));
+                    material.set_texture(name, picture.unwrap_or(blank).clone());
+                    material.set_uniform(&format!("{name}_size"), size);
+                }
             }
         }
         gl_use_material(&material);
@@ -199,9 +218,20 @@ fn compile(code: &ShaderCode, target: ShaderTarget, lay: Lay) -> Result<Material
             ParamKind::Vec3 => UniformType::Float3,
             ParamKind::Vec4 => UniformType::Float4,
             ParamKind::Int | ParamKind::Bool => UniformType::Int1,
+            ParamKind::Image => UniformType::Float4,
         };
-        UniformDesc::new(&p.name, kind)
+        let name = match p.kind {
+            ParamKind::Image => format!("{}_size", p.name),
+            _ => p.name.clone(),
+        };
+        UniformDesc::new(&name, kind)
     }));
+    let textures: Vec<String> = code
+        .params
+        .iter()
+        .filter(|p| p.kind == ParamKind::Image)
+        .map(|p| p.name.clone())
+        .collect();
     let source = BlendFactor::Value(BlendValue::SourceAlpha);
     let over = BlendFactor::OneMinusValue(BlendValue::SourceAlpha);
     // Alpha adds up as "over" does, so a layer's alpha is right; on an
@@ -249,7 +279,7 @@ fn compile(code: &ShaderCode, target: ShaderTarget, lay: Lay) -> Result<Material
                 ..Default::default()
             },
             uniforms,
-            textures: Vec::new(),
+            textures,
         },
     )
     .map_err(|e| match e {

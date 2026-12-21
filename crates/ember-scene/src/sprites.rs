@@ -979,7 +979,8 @@ impl Node for AnimatedSprite {
     /// Load the set's sheet through the loop's `AssetServer` if it names
     /// one that is not loaded (ADR-069).
     fn ready(&mut self, ctx: &mut NodeContext) {
-        self.material_slot.sync(ctx, &self.name, &self.material);
+        self.material_slot
+            .sync(ctx, &self.name, &self.material, &self.material_params);
         self.normal
             .sync(ctx, &self.name, &self.normal_map, self.normal_filter());
         // An Aseprite file brings its own sheet (v0.5 A1).
@@ -1002,7 +1003,8 @@ impl Node for AnimatedSprite {
     }
 
     fn process(&mut self, dt: f32, ctx: &mut NodeContext) {
-        self.material_slot.sync(ctx, &self.name, &self.material);
+        self.material_slot
+            .sync(ctx, &self.name, &self.material, &self.material_params);
         self.normal
             .sync(ctx, &self.name, &self.normal_map, self.normal_filter());
         if self.is_stale() {

@@ -17,11 +17,11 @@
 use std::collections::BTreeMap;
 use std::time::SystemTime;
 
-use ember_assets::{Handle, Shader};
+use ember_assets::{Handle, Shader, Texture};
 use ember_core::math::Rect;
 use ember_core::{Variant, VariantValue};
 use ember_servers::shader::MAX_PARAMS;
-use ember_servers::{Builtin, Material, ShaderCode, ShaderRef};
+use ember_servers::{Builtin, Material, ParamKind, ShaderCode, ShaderRef};
 
 use crate::NodeContext;
 
@@ -210,13 +210,83 @@ pub struct MaterialSlot {
     shader: Option<Handle<Shader>>,
     /// The last error told, and when the file had changed then.
     failed: Option<(String, Option<SystemTime>)>,
+    /// The pictures its picture parameters name (a colour table, a
+    /// palette, v0.5 A5): parameter, path, and the texture once loaded.
+    images: Vec<LoadedImage>,
+}
+
+#[derive(Debug, Clone)]
+struct LoadedImage {
+    param: String,
+    path: String,
+    texture: Option<Handle<Texture>>,
 }
 
 impl MaterialSlot {
     /// Load what `name` names, if it is not what is loaded (or a file
     /// that failed has changed since). Call it in `ready` and `process`;
     /// `node` names the node in an error.
-    pub fn sync(&mut self, ctx: &mut NodeContext, node: &str, name: &str) {
+    pub fn sync(&mut self, ctx: &mut NodeContext, node: &str, name: &str, params: &MaterialParams) {
+        self.sync_shader(ctx, node, name);
+        self.sync_images(ctx, node, name, params);
+    }
+
+    /// Load the pictures the shader's picture parameters name, when the
+    /// scene's path for one is not what is loaded.
+    fn sync_images(
+        &mut self,
+        ctx: &mut NodeContext,
+        node: &str,
+        name: &str,
+        params: &MaterialParams,
+    ) {
+        let wanted: Vec<(String, String)> = match self.code(name) {
+            Some(code) => code
+                .params
+                .iter()
+                .filter(|p| p.kind == ParamKind::Image)
+                .map(|p| {
+                    let path = match params.get(&p.name) {
+                        Some(Variant::String(s)) => s.trim().to_string(),
+                        _ => String::new(),
+                    };
+                    (p.name.clone(), path)
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+        let same = wanted.len() == self.images.len()
+            && wanted
+                .iter()
+                .zip(&self.images)
+                .all(|((p, path), i)| *p == i.param && *path == i.path);
+        if same {
+            return;
+        }
+        let mut images = Vec::with_capacity(wanted.len());
+        for (param, path) in wanted {
+            let mut texture = None;
+            if !path.is_empty() {
+                match ctx.assets() {
+                    None => ctx.tree().report_error(format!(
+                        "{path} ({node}): no project folder to load a picture from"
+                    )),
+                    Some(assets) => match assets.texture(&path, ctx.render()) {
+                        Ok(handle) => texture = Some(handle),
+                        Err(e) => ctx.tree().report_error(format!("{e} ({node}.{param})")),
+                    },
+                }
+            }
+            images.push(LoadedImage {
+                param,
+                path,
+                texture,
+            });
+        }
+        self.images = images;
+    }
+
+    fn sync_shader(&mut self, ctx: &mut NodeContext, node: &str, name: &str) {
         if self.loaded == name {
             let retry = match (&self.failed, MaterialName::of(name)) {
                 (Some((_, at)), MaterialName::File(path)) => {
@@ -285,6 +355,7 @@ impl MaterialSlot {
         match MaterialName::of(name) {
             MaterialName::Builtin(b) => {
                 let n = b.code().values(&params.0, buf);
+                self.fill_images(b.code(), buf);
                 Some(Material {
                     shader: ShaderRef::Builtin(b),
                     values: &buf[..n],
@@ -294,6 +365,7 @@ impl MaterialSlot {
             MaterialName::File(_) if self.loaded == name => {
                 let shader = self.shader.as_ref()?.get();
                 let n = shader.code.values(&params.0, buf);
+                self.fill_images(&shader.code, buf);
                 Some(Material {
                     shader: ShaderRef::Custom(shader.id),
                     values: &buf[..n],
@@ -301,6 +373,26 @@ impl MaterialSlot {
                 })
             }
             _ => None,
+        }
+    }
+
+    /// `[texture, width, height, 1]` into each picture parameter's value
+    /// (zeros while none is loaded).
+    fn fill_images(&self, code: &ShaderCode, buf: &mut [[f32; 4]; MAX_PARAMS]) {
+        for (i, param) in code.params.iter().enumerate() {
+            if param.kind != ParamKind::Image {
+                continue;
+            }
+            buf[i] = [0.0; 4];
+            let loaded = self
+                .images
+                .iter()
+                .find(|l| l.param == param.name)
+                .and_then(|l| l.texture.as_ref());
+            if let Some(handle) = loaded {
+                let t = handle.get();
+                buf[i] = [t.id.raw() as f32, t.width as f32, t.height as f32, 1.0];
+            }
         }
     }
 
