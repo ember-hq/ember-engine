@@ -80,7 +80,7 @@ pub struct Label2D {
     #[export]
     pub color: Color,
     /// The shader it is drawn through: a built-in (outline, flash, dissolve,
-    /// water, crt) or a project .eshader file. Empty: none.
+    /// water, crt, palette_swap) or a project .eshader file. Empty: none.
     #[export]
     pub material: String,
     /// The values the scene gives the shader's parameters, by name. The others

@@ -492,7 +492,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `font_size` | number | `16` | How tall the letters are, in pixels. |
 | `align` | string | `"Left"` | Where the text sits against the node's place: Left starts there, Center is centred on it, Right ends there. |
 | `color` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | The colour of the text. |
-| `material` | string | `""` | The shader it is drawn through: a built-in (outline, flash, dissolve, water, crt) or a project .eshader file. Empty: none. |
+| `material` | string | `""` | The shader it is drawn through: a built-in (outline, flash, dissolve, water, crt, palette_swap) or a project .eshader file. Empty: none. |
 | `material_params` | table | `{}` | The values the scene gives the shader's parameters, by name. The others keep the shader's defaults. |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 | `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
@@ -599,7 +599,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `seed` | integer | `1` | Picks the random pattern. The same seed gives the same particles each time. |
 | `local_coords` | bool | `false` | On: particles move with the node. Off: they stay in the world, so a moving emitter leaves a trail. |
 | `blend` | string | `"Alpha"` | How it mixes with what is under it: Alpha lays it over, Add makes it glow, Multiply darkens, Screen lightens softly. |
-| `material` | string | `""` | The shader it is drawn through: a built-in (outline, flash, dissolve, water, crt) or a project .eshader file. Empty: none. |
+| `material` | string | `""` | The shader it is drawn through: a built-in (outline, flash, dissolve, water, crt, palette_swap) or a project .eshader file. Empty: none. |
 | `material_params` | table | `{}` | The values the scene gives the shader's parameters, by name. The others keep the shader's defaults. |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 | `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
@@ -652,7 +652,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 
 | Property | Kind | Default | What it does |
 |---|---|---|---|
-| `material` | string | `"crt"` | The shader everything drawn before it goes through: a built-in (crt, water, dissolve, flash, outline) or a project .eshader file. Empty: does nothing. |
+| `material` | string | `"crt"` | The shader everything drawn before it goes through: a built-in (crt, grade, dither, grain, edges, water, dissolve) or a project .eshader file. Empty: does nothing. |
 | `material_params` | table | `{}` | The values the scene gives the shader's parameters, by name. The others keep the shader's defaults. |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 | `z` | number | `100` | What it covers: everything drawn below this z (and on lower layers) goes through the shader. What is drawn above it does not. |
@@ -682,7 +682,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `thickness` | number | `2` | The outline's width in pixels, when filled is off. |
 | `color` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | The shape's colour. |
 | `blend` | string | `"Alpha"` | How it mixes with what is under it: Alpha lays it over, Add makes it glow, Multiply darkens, Screen lightens softly. |
-| `material` | string | `""` | The shader it is drawn through: a built-in (outline, flash, dissolve, water, crt) or a project .eshader file. Empty: none. |
+| `material` | string | `""` | The shader it is drawn through: a built-in (outline, flash, dissolve, water, crt, palette_swap) or a project .eshader file. Empty: none. |
 | `material_params` | table | `{}` | The values the scene gives the shader's parameters, by name. The others keep the shader's defaults. |
 | `casts_shadow` | bool | `false` | On: it stops the light of a Light2D whose shadows are on, and leaves a shadow behind it. |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
@@ -708,7 +708,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `flash` | color | `{ r = 1, g = 1, b = 1, a = 0 }` | Paints the picture in this colour, for a hit. Its alpha is how much: 0 is none. |
 | `outline` | color | `{ r = 1, g = 1, b = 1, a = 0 }` | Draws a one-pixel line of this colour around the picture. Clear: none. |
 | `blend` | string | `"Alpha"` | How it mixes with what is under it: Alpha lays it over, Add makes it glow, Multiply darkens, Screen lightens softly. |
-| `material` | string | `""` | The shader it is drawn through: a built-in (outline, flash, dissolve, water, crt) or a project .eshader file. Empty: none. It sees the texture. |
+| `material` | string | `""` | The shader it is drawn through: a built-in (outline, flash, dissolve, water, crt, palette_swap) or a project .eshader file. Empty: none. It sees the texture. |
 | `material_params` | table | `{}` | The values the scene gives the shader's parameters, by name. The others keep the shader's defaults. |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 | `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |

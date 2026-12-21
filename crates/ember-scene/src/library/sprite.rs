@@ -76,7 +76,7 @@ pub struct Sprite {
     #[export(enum = "Alpha,Add,Multiply,Screen")]
     pub blend: BlendMode,
     /// The shader it is drawn through: a built-in (outline, flash, dissolve,
-    /// water, crt) or a project .eshader file. Empty: none. It sees the
+    /// water, crt, palette_swap) or a project .eshader file. Empty: none. It sees the
     /// texture.
     #[export]
     pub material: String,

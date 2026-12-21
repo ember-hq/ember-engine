@@ -7,6 +7,12 @@ use ember_macros::Node;
 /// Shades everything drawn before it through `material`: an old screen
 /// (`crt`), the whole world under `water`, a `dissolve` between scenes.
 ///
+/// The screen passes (v0.5 A5, ADR-112) are materials too: `grade` (a colour
+/// table, tint, saturation), `dither` (an ordered dither to few colours),
+/// `grain` and `edges` (a line where colours change). Each is one node;
+/// several stack, the one with the lower `z` first. All are off until a scene
+/// adds one.
+///
 /// What it covers is a question of `z`, as for a `Darkness2D`: what is
 /// drawn before it (lower `z`, lower canvas layers) goes through the
 /// shader; what is drawn after it does not. Put it on a `CanvasLayer`
@@ -17,8 +23,8 @@ use ember_macros::Node;
 pub struct ScreenEffect {
     name: String,
     /// The shader everything drawn before it goes through: a built-in (crt,
-    /// water, dissolve, flash, outline) or a project .eshader file. Empty: does
-    /// nothing.
+    /// grade, dither, grain, edges, water, dissolve) or a project .eshader file.
+    /// Empty: does nothing.
     #[export]
     pub material: String,
     /// The values the scene gives the shader's parameters, by name. The others
