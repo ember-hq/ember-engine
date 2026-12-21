@@ -167,6 +167,7 @@ impl Sprite {
         {
             self.loaded = Some(now);
         }
+        self.normal.keep_sharp(render, self.filter);
     }
 
     /// Builder: shade with the normal map `id` (already loaded).

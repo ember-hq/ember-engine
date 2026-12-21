@@ -191,6 +191,10 @@ pub struct NormalSlot {
     handle: Option<Handle<Texture>>,
     /// A texture the game set itself ([`Self::set`]); wins over a path.
     set: Option<ember_servers::TextureId>,
+    /// The loaded texture last made sharp. A hot reload makes a new
+    /// texture, and an Aseprite sheet tells its filter only once loaded:
+    /// both are made sharp again here.
+    sharp: Option<ember_servers::TextureId>,
 }
 
 impl NormalSlot {
@@ -215,13 +219,36 @@ impl NormalSlot {
         path: &str,
         filter: TextureFilter,
     ) {
-        if self.path == path {
+        if self.path != path {
+            self.path = path.into();
+            self.handle = None;
+            self.sharp = None;
+            if !path.is_empty() {
+                self.handle = load_texture(ctx, node, path, filter);
+            }
+        }
+        self.keep_sharp(ctx.render(), filter);
+    }
+
+    /// Make the loaded normal map sharp when the node is (`filter` is
+    /// `Nearest`) and it is not yet: after a hot reload, or when the
+    /// node learned its filter after loading it. Called from `sync` and
+    /// from the node's `follow_texture_reload`, which the editor's edit
+    /// view calls.
+    pub(crate) fn keep_sharp(
+        &mut self,
+        render: &mut dyn ember_servers::RenderingServer,
+        filter: TextureFilter,
+    ) {
+        if filter != TextureFilter::Nearest {
             return;
         }
-        self.path = path.into();
-        self.handle = None;
-        if !path.is_empty() {
-            self.handle = load_texture(ctx, node, path, filter);
+        let id = self.handle.as_ref().map(|h| h.get().id);
+        if let Some(id) = id
+            && self.sharp != Some(id)
+        {
+            render.set_texture_filter(id, filter);
+            self.sharp = Some(id);
         }
     }
 

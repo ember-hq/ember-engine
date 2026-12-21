@@ -556,6 +556,20 @@ impl AnimatedSprite {
         {
             Arc::make_mut(self.frames.as_mut().expect("checked above")).texture_id = Some(id);
         }
+        if let Some(filter) = self.frames.as_ref().map(|s| s.filter) {
+            self.normal.keep_sharp(render, filter);
+        }
+    }
+
+    /// The filter of the frames, which the normal map shares. An
+    /// Aseprite sheet is always sharp, also before it is loaded.
+    fn normal_filter(&self) -> TextureFilter {
+        if is_aseprite_path(&self.frames_path) {
+            return TextureFilter::Nearest;
+        }
+        self.frames
+            .as_ref()
+            .map_or(TextureFilter::Linear, |s| s.filter)
     }
 
     /// The slice called `name` of the Aseprite file, at the frame
@@ -966,11 +980,8 @@ impl Node for AnimatedSprite {
     /// one that is not loaded (ADR-069).
     fn ready(&mut self, ctx: &mut NodeContext) {
         self.material_slot.sync(ctx, &self.name, &self.material);
-        let filter = self
-            .frames
-            .as_ref()
-            .map_or(TextureFilter::Linear, |s| s.filter);
-        self.normal.sync(ctx, &self.name, &self.normal_map, filter);
+        self.normal
+            .sync(ctx, &self.name, &self.normal_map, self.normal_filter());
         // An Aseprite file brings its own sheet (v0.5 A1).
         if is_aseprite_path(&self.frames_path) {
             if self.ase.is_none() || self.attached_path != self.frames_path {
@@ -992,11 +1003,8 @@ impl Node for AnimatedSprite {
 
     fn process(&mut self, dt: f32, ctx: &mut NodeContext) {
         self.material_slot.sync(ctx, &self.name, &self.material);
-        let filter = self
-            .frames
-            .as_ref()
-            .map_or(TextureFilter::Linear, |s| s.filter);
-        self.normal.sync(ctx, &self.name, &self.normal_map, filter);
+        self.normal
+            .sync(ctx, &self.name, &self.normal_map, self.normal_filter());
         if self.is_stale() {
             let path = self.frames_path.clone();
             self.attached_path = path.clone(); // one try, also when it fails

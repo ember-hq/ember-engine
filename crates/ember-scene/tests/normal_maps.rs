@@ -365,3 +365,38 @@ fn a_missing_normal_map_leaves_the_sprite_flat() {
             .any(|c| matches!(c, RecordedCall::DrawNormalMap { .. }))
     );
 }
+
+#[test]
+fn a_reloaded_normal_map_is_made_sharp_again() {
+    let dir = project();
+    let assets = AssetServer::new(&dir).unwrap();
+    let mut sprite = Sprite::new("art/c.png");
+    sprite.filter = ember_servers::TextureFilter::Nearest;
+    sprite.normal_map = "art/n.png".into();
+    let mut tree = NodeTree::with_root(sprite);
+    let mut r = MockRenderer::new();
+    step(&mut tree, &mut r, &assets, 0.0);
+    let first = normal_drawn(&tree, &mut r).expect("loaded in ready");
+
+    std::fs::File::options()
+        .write(true)
+        .open(dir.join("art/n.png"))
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(10))
+        .unwrap();
+    assert_eq!(assets.reload_changed(Some(&mut r), None).len(), 1);
+    r.take_calls();
+    step(&mut tree, &mut r, &assets, 0.016);
+    let after_reload = r.take_calls();
+    let now = normal_drawn(&tree, &mut r).expect("still drawn");
+    assert_ne!(first, now);
+    let sharp = |c: &RecordedCall| matches!(c, RecordedCall::SetTextureFilter(id, ember_servers::TextureFilter::Nearest) if *id == now);
+    assert!(
+        after_reload.iter().any(sharp),
+        "sharp again: {after_reload:?}"
+    );
+    // Once is enough: the next step does not set it again.
+    step(&mut tree, &mut r, &assets, 0.016);
+    let calls = r.take_calls();
+    assert!(!calls.iter().any(sharp), "only once: {calls:?}");
+}

@@ -541,6 +541,9 @@ impl TileMap {
         {
             Arc::make_mut(self.tile_set.as_mut().expect("checked above")).texture_id = Some(id);
         }
+        if let Some(filter) = self.tile_set.as_ref().map(|s| s.filter) {
+            self.normal.keep_sharp(render, filter);
+        }
     }
 
     pub fn with_tile_set(mut self, set: Arc<TileSet>) -> Self {
