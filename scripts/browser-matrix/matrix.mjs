@@ -321,11 +321,16 @@ for (const browserName of options.browsers) {
     try {
         browser = await pw[browserName].launch({ timeout: LOAD_TIMEOUT_MS, ...LAUNCH[browserName] });
     } catch (e) {
-        const why = String(e).split('\n').find((l) => l.trim()) || String(e);
+        const text = String(e).split('\n').filter((l) => l.trim());
+        const why = text[0] || String(e);
+        // The browser's own last words, from Playwright's call log.
+        const said = text.filter((l) => /\[(err|out)\]/.test(l)).slice(-2)
+            .map((l) => `the browser said: ${l.replace(/^.*\[(err|out)\]\s*/, '')}`);
         console.log(`❌ ${NAMES[browserName]} did not start: ${why}`);
+        for (const l of said) console.log(`   ${l}`);
         browsers[browserName] = { version: '?', renderer: '?', notStarted: why };
         for (const game of games) {
-            results.push({ game: game.name, browser: browserName, ok: false, errors: [`the browser did not start: ${why}`], warnings: [], allowed: 0, frames: 0, stats: null });
+            results.push({ game: game.name, browser: browserName, ok: false, errors: [`the browser did not start: ${why}`, ...said], warnings: [], allowed: 0, frames: 0, stats: null });
         }
         continue;
     }
@@ -348,7 +353,8 @@ server.close();
 // ─── The report ───
 
 const ms = (v) => `${v.toFixed(1)} ms`;
-const cell = (text) => String(text).replace(/\|/g, '\\|').replace(/\s+/g, ' ').slice(0, 160);
+// No home folder in a report that may be shared.
+const cell = (text) => String(text).split(os.homedir()).join('~').replace(/\|/g, '\\|').replace(/\s+/g, ' ').slice(0, 160);
 const onCi = !!process.env.GITHUB_ACTIONS;
 const lines = [];
 const failed = results.filter((r) => !r.ok);

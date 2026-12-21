@@ -108,6 +108,9 @@ Headless browsers keep their own frame clock, and CI has no GPU:
   faster than 60 Hz; headless WebKit uses the GPU but runs at 30 Hz
   (33.3 ms a frame, whatever the game does).
 
+WebKit's clock moves in 1 ms steps, so its *work* p95 reads 0 or 1 ms;
+its mean is still right over many frames.
+
 *Work* is the better number to compare: it is the game's own time, not the
 browser's clock. It does not include the GPU's time.
 
