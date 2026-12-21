@@ -1,0 +1,18 @@
+// The look check's game (v0.5 A5): a clearing with the four screen passes
+// and a palette swap, switched on and off with the keys 1 to 5. Play it
+// natively (make edit / ember-player) or on the web
+// (scripts/build-player-web.sh crates/ember-player/passcheck).
+(
+    format: 1,
+    name: "Ember Look Check",
+    slug: "ember-look-check",
+    version: "0.1.0",
+    window: (
+        width: 960,
+        height: 540,
+        virtual_resolution: Some((320, 180)),
+        sharp_pixels: true,
+    ),
+    main_scene: "scenes/main.escene",
+    actions: Some("actions.ron"),
+)

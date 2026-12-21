@@ -1117,6 +1117,72 @@ vec4 fragment() { return pick(UV); }
     }
 
     #[test]
+    fn a_picture_is_a_parameter_with_a_size_beside_it() {
+        let text = "/// The colours.
+uniform sampler2D lut; // The table
+uniform float strength = 1.0;
+vec4 fragment() { return texture2D(lut, UV) * lut_size.x * strength; }
+";
+        let code = ShaderCode::parse("shaders/t.eshader", text).unwrap();
+        assert_eq!(code.params[0].kind, ParamKind::Image);
+        assert_eq!(code.params[0].default, Variant::String(String::new()));
+        assert_eq!(code.params[0].doc, "The colours. The table");
+        // The size is declared on the same line: the file's lines stay.
+        let glsl = code.glsl(ShaderTarget::Picture);
+        let prelude = ShaderCode::prelude(ShaderTarget::Picture).lines().count();
+        assert_eq!(
+            glsl.lines().nth(prelude + 1),
+            Some("uniform sampler2D lut; uniform highp vec4 lut_size;")
+        );
+        // The scene gives a path; a number is not one; it sends no floats.
+        assert!(code.check("lut", &Variant::String("a.png".into())).is_ok());
+        assert!(code.check("lut", &Variant::Float(1.0)).is_err());
+        let mut out = [[9.0; 4]; MAX_PARAMS];
+        let set = BTreeMap::from([("lut".to_string(), Variant::String("a.png".into()))]);
+        code.values(&set, &mut out);
+        assert_eq!(out[0], [0.0; 4]);
+        assert_eq!(out[1], [1.0, 0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_picture_has_no_default_and_other_samplers_are_refused() {
+        let bad = |text: &str| ShaderCode::parse("x", text).unwrap_err();
+        let e = bad("uniform sampler2D a = 1.0;\nvec4 fragment() { return pick(UV); }");
+        assert!(e.message.contains("no default"), "{e}");
+        let e = bad("uniform samplerCube a;\nvec4 fragment() { return pick(UV); }");
+        assert!(e.message.contains("sampler2D"), "{e}");
+    }
+
+    #[test]
+    fn the_screen_passes_and_the_palette_swap_are_built_in() {
+        for name in ["grade", "dither", "grain", "edges", "palette_swap"] {
+            let b = Builtin::named(name).expect(name);
+            // GLSL ES 1.00 only: one version line, no newer functions.
+            let glsl = b.code().glsl(ShaderTarget::Screen);
+            assert!(glsl.starts_with("#version 100\n"), "{name}");
+            assert_eq!(glsl.matches("#version").count(), 1, "{name}");
+            for newer in [
+                "texture(",
+                "textureLod",
+                "in vec",
+                "out vec",
+                "dFdx",
+                "layout",
+            ] {
+                assert!(!glsl.contains(newer), "{name} uses `{newer}`");
+            }
+        }
+        assert_eq!(
+            Builtin::Grade.code().param("lut").unwrap().kind,
+            ParamKind::Image
+        );
+        assert_eq!(
+            Builtin::PaletteSwap.code().param("palette").unwrap().kind,
+            ParamKind::Image
+        );
+    }
+
+    #[test]
     fn the_built_ins_parse() {
         for b in Builtin::ALL {
             let code = b.code();

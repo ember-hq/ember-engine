@@ -1,0 +1,14 @@
+// 1 colour grade, 2 dither, 3 grain, 4 edges, 5 the hero's palette,
+// 6 changes the colour table, Left and Right move the hero.
+(
+    actions: [
+        (name: "fx1", keys: [Num1]),
+        (name: "fx2", keys: [Num2]),
+        (name: "fx3", keys: [Num3]),
+        (name: "fx4", keys: [Num4]),
+        (name: "fx5", keys: [Num5]),
+        (name: "fx6", keys: [Num6]),
+        (name: "left", keys: [Left]),
+        (name: "right", keys: [Right]),
+    ],
+)

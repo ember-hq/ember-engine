@@ -11,6 +11,16 @@ float luma(vec3 c) {
     return dot(c, vec3(0.299, 0.587, 0.114));
 }
 
+// How much lighter this pixel is than the one at `at`; nothing outside
+// the picture counts, so the screen's own edge gets no line.
+float lighter_than(vec2 at, float me) {
+    vec4 n = pick(at);
+    if (n.a < 0.5) {
+        return 0.0;
+    }
+    return me - luma(n.rgb);
+}
+
 vec4 fragment() {
     vec4 c = pick(UV);
     float me = luma(c.rgb);
@@ -21,10 +31,10 @@ vec4 fragment() {
         }
         vec2 dx = vec2(PIXEL_SIZE.x * float(i), 0.0);
         vec2 dy = vec2(0.0, PIXEL_SIZE.y * float(i));
-        darker = max(darker, me - luma(pick(UV + dx).rgb));
-        darker = max(darker, me - luma(pick(UV - dx).rgb));
-        darker = max(darker, me - luma(pick(UV + dy).rgb));
-        darker = max(darker, me - luma(pick(UV - dy).rgb));
+        darker = max(darker, lighter_than(UV + dx, me));
+        darker = max(darker, lighter_than(UV - dx, me));
+        darker = max(darker, lighter_than(UV + dy, me));
+        darker = max(darker, lighter_than(UV - dy, me));
     }
     float line = step(threshold, darker) * color.a;
     return vec4(mix(c.rgb, color.rgb, line), c.a);

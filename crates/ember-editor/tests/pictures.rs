@@ -1487,16 +1487,11 @@ impl Passes {
         }}),
         (name: "Bands", class: "Sprite", parent: ".", properties: {{
             "texture": String("art/bands.png"), "filter": String("Nearest"),
-            "position": Vec2(72.0, 34.0),{bands}
+            "position": Vec2(72.0, 34.0),
         }}),
         {effect}
     ],
 )"##,
-            bands = if effect.contains("palette_swap") {
-                ""
-            } else {
-                ""
-            },
         );
         write(&self.dir, &format!("scenes/{name}.escene"), &text);
     }
