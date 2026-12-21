@@ -1218,9 +1218,9 @@ impl NodeTree {
             let size = Vec2::new(canvas.w, canvas.h);
             let camera = view.camera(size);
             // Where the camera is, for the parallax layers (A6): the
-            // centre of what it shows, snapped as it is.
+            // top-left of what it shows, snapped as it is.
             parallax = Some(ParallaxView {
-                center: camera.offset + size / camera.zoom / 2.0,
+                origin: camera.offset,
                 zoom: camera.zoom,
                 snap: view.snap,
             });

@@ -77,8 +77,9 @@ fn rects(g: &SceneLoop<MockRenderer, MockAudio>) -> Vec<(Color, Rect)> {
 
 #[test]
 fn a_layer_follows_the_camera_at_its_factor() {
-    // The camera looks at (500, 300): a half-speed layer is pushed half
-    // of that, so its shape at (0, 0) is drawn around (250, 150).
+    // The camera looks at (500, 300) on an 800 × 600 canvas: it shows the
+    // world from (100, 0). A half-speed layer is pushed half of that, so
+    // its shape at (0, 0) is drawn around (50, 0).
     let g = game(Some(Vec2::new(500.0, 300.0)), &[], |t, root| {
         layer_with(
             t,
@@ -92,7 +93,7 @@ fn a_layer_follows_the_camera_at_its_factor() {
     assert_eq!(
         rects(&g),
         [
-            (FAR, Rect::new(245.0, 145.0, 10.0, 10.0)),
+            (FAR, Rect::new(45.0, -5.0, 10.0, 10.0)),
             (WORLD, Rect::new(-5.0, -5.0, 10.0, 10.0)),
         ]
     );

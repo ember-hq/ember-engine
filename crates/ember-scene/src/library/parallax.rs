@@ -25,9 +25,11 @@ pub const MAX_COPIES: i32 = 32;
 ///   `fog_color`: far layers look misty.
 ///
 /// The layer draws as one block at its `z`: its children sort by their own
-/// `z` among themselves, not with the rest of the world. Without a current
-/// camera (in the editor too) it sits where it is placed, so it can be
-/// laid out. Under a `CanvasLayer` it moves in screen pixels instead.
+/// `z` among themselves, not with the rest of the world. It is shifted by
+/// how far the camera's top-left corner is from the world's (0, 0): a
+/// camera that shows the world from there, and no camera at all (in the
+/// editor too), leave it where it is placed, so it can be laid out. Under
+/// a `CanvasLayer` it moves in screen pixels instead.
 #[derive(Node, Debug, Clone)]
 #[class_name = "ParallaxLayer"]
 pub struct ParallaxLayer {
@@ -144,11 +146,15 @@ impl Node for ParallaxLayer {
 }
 
 /// Where the camera is, for the layers' shift ([`Parallax::shift`]):
-/// the world point at the centre of the canvas, after the limits, the
-/// shake and the snap, and the zoom.
+/// the world point at the canvas's top-left corner (the camera's
+/// offset, after the limits, the shake and the snap), and the zoom.
+///
+/// The corner, not the centre: a camera showing the world from (0, 0)
+/// leaves every layer where it is placed, so the first frame of a game
+/// whose camera starts there looks as the scene was laid out.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ParallaxView {
-    pub center: Vec2,
+    pub origin: Vec2,
     /// Canvas pixels per world unit, `> 0`.
     pub zoom: f32,
     /// The camera snaps to whole canvas pixels (`Camera2D.pixel_snap`):
@@ -172,9 +178,9 @@ impl Parallax {
     /// (under a `CanvasLayer`).
     ///
     /// In the world, the world itself moves by the camera, so a layer
-    /// moving at `factor` is pushed back by `(1 - factor) * center`. On
+    /// moving at `factor` is pushed back by `(1 - factor) * origin`. On
     /// the screen nothing moves by the camera, so the layer is moved by
-    /// `-factor * center * zoom`, in screen pixels. `offset` is added.
+    /// `-factor * origin * zoom`, in screen pixels. `offset` is added.
     /// With the view snapping, the shift is rounded to whole canvas
     /// pixels. Without a view only `offset` moves it.
     pub fn shift(&self, view: Option<&ParallaxView>, screen: bool) -> Vec2 {
@@ -183,10 +189,10 @@ impl Parallax {
         };
         let zoom = view.zoom.max(f32::MIN_POSITIVE);
         if screen {
-            let shift = -self.factor * view.center * zoom + self.offset;
+            let shift = -self.factor * view.origin * zoom + self.offset;
             if view.snap { shift.round() } else { shift }
         } else {
-            let shift = (Vec2::ONE - self.factor) * view.center + self.offset;
+            let shift = (Vec2::ONE - self.factor) * view.origin + self.offset;
             if view.snap {
                 (shift * zoom).round() / zoom
             } else {
@@ -257,8 +263,8 @@ mod tests {
         ParallaxLayer::new(Vec2::splat(factor)).parallax()
     }
 
-    fn view(center: Vec2, zoom: f32, snap: bool) -> ParallaxView {
-        ParallaxView { center, zoom, snap }
+    fn view(origin: Vec2, zoom: f32, snap: bool) -> ParallaxView {
+        ParallaxView { origin, zoom, snap }
     }
 
     #[test]
@@ -280,7 +286,7 @@ mod tests {
         let a = view(Vec2::new(0.0, 0.0), 2.0, false);
         let b = view(Vec2::new(40.0, 0.0), 2.0, false);
         // A world point at x = 10, in the layer, seen through both views.
-        let on_screen = |v: &ParallaxView| (10.0 + p.shift(Some(v), false).x - v.center.x) * v.zoom;
+        let on_screen = |v: &ParallaxView| (10.0 + p.shift(Some(v), false).x - v.origin.x) * v.zoom;
         // The world moved 40 units * zoom 2 = 80 pixels; the layer a quarter.
         assert_eq!(on_screen(&a) - on_screen(&b), 20.0);
         // Under a CanvasLayer the same speed, in screen pixels.
