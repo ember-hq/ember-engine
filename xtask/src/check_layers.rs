@@ -43,6 +43,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "ember-macros",
             // Reads scripts' exports and signals; runs them in Play (v0.3 E4).
             "ember-script",
+            // Its tests write Aseprite files with the builder (v0.5 A1).
+            "ember-aseprite",
         ],
     ),
     (
@@ -53,13 +55,20 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "ember-core",
             "ember-input",
             "ember-macros",
+            // Its tests write Aseprite files with the builder (v0.5 A1).
+            "ember-aseprite",
         ],
     ),
     (
         "ember-ui",
         &["ember-scene", "ember-servers", "ember-input", "ember-core"],
     ),
-    ("ember-assets", &["ember-core", "ember-servers"]),
+    (
+        "ember-assets",
+        &["ember-core", "ember-servers", "ember-aseprite"],
+    ),
+    // L0: the Aseprite file reader, beside ember-core (miniz_oxide only).
+    ("ember-aseprite", &[]),
     ("ember-input", &["ember-core"]),
     (
         "ember-render-macroquad",
@@ -78,6 +87,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "ember-assets",
             "ember-input",
             "ember-core",
+            // Its tests write Aseprite files with the builder (v0.5 A1).
+            "ember-aseprite",
         ],
     ),
 ];

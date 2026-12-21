@@ -1,6 +1,7 @@
 //! Node, NodeId, NodeTree, NodeContext, PackedScene. The tree the game
 //! lives in.
 
+pub mod ase_sprites;
 pub mod class_db;
 mod context;
 // The player's dev console (v0.4 D2).

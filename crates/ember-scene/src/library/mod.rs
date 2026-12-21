@@ -160,6 +160,26 @@ pub(crate) fn load_texture(
     }
 }
 
+/// A texture reloaded from its file (hot reload) is a new one in the
+/// renderer: the node's copy of its id is old, and the old texture is
+/// gone. `Some(new id)` when `handle`'s texture is not `id`; the new one
+/// is made sharp again if the node asked for `Nearest`.
+pub(crate) fn reloaded_texture(
+    render: &mut dyn ember_servers::RenderingServer,
+    handle: &Handle<Texture>,
+    id: ember_servers::TextureId,
+    filter: TextureFilter,
+) -> Option<(ember_servers::TextureId, glam::Vec2)> {
+    let t = handle.get().clone();
+    if t.id == id {
+        return None;
+    }
+    if filter == TextureFilter::Nearest {
+        render.set_texture_filter(t.id, filter);
+    }
+    Some((t.id, glam::Vec2::new(t.width as f32, t.height as f32)))
+}
+
 /// A texture a node outside `ember-scene` loaded by path (a UI
 /// `Image`, U4): its backend id and pixel size, kept loaded while this
 /// value lives.

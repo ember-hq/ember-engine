@@ -147,6 +147,20 @@ pub struct Extras {
     pub incoming: Vec<(usize, String)>,
     /// Its material's parameters, when it has one (v0.4 L2).
     pub material: Option<MaterialView>,
+    /// The clips and slices of its Aseprite file, when its `frames` is
+    /// one (v0.5 A1).
+    pub clips: Option<ClipsView>,
+}
+
+/// An Aseprite file's tags and slices, as the inspector lists them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ClipsView {
+    /// One line a clip: `walk · 4 frames · 0.40 s · loops`.
+    pub clips: Vec<String>,
+    /// One line a slice: `body · 12 × 20` or `panel · 24 × 24 · nine-patch`.
+    pub slices: Vec<String>,
+    /// Why there are none: the file did not load.
+    pub error: Option<String>,
 }
 
 /// The selected node's material, as the inspector shows it.
@@ -1324,6 +1338,7 @@ impl Inspector {
                                 .collect::<Vec<_>>(),
                         )
                     }),
+                    e.clips.clone(),
                     e.groups.clone(),
                     e.signals.clone(),
                     e.incoming.clone(),
@@ -1407,6 +1422,9 @@ impl Inspector {
         let p = style::palette();
         if let Some(material) = &extras.material {
             self.spawn_material(ctx, material);
+        }
+        if let Some(clips) = &extras.clips {
+            self.spawn_clips(ctx, clips);
         }
         let list = self.spawn_section(ctx, "Script", false);
         let fold = self.fold_key("Script");
@@ -1567,6 +1585,31 @@ impl Inspector {
                     .push((b, Action::ResetParam(key.clone())));
             }
             self.param_rows.push(row);
+        }
+    }
+
+    /// The Clips section: what the Aseprite file's tags and slices made.
+    fn spawn_clips(&mut self, ctx: &mut NodeContext, view: &ClipsView) {
+        let p = style::palette();
+        let list = self.spawn_section(ctx, "Clips", false);
+        let line = |ctx: &mut NodeContext, text: &str, color| {
+            ctx.spawn_child(
+                list,
+                Label::new(text)
+                    .with_ellipsis()
+                    .with_color(color)
+                    .with_tooltip(text)
+                    .with_min_size(Vec2::new(0.0, ROW_H)),
+            );
+        };
+        if let Some(e) = &view.error {
+            line(ctx, &e.chars().take(80).collect::<String>(), p.error);
+        }
+        for text in &view.clips {
+            line(ctx, text, p.text);
+        }
+        for text in &view.slices {
+            line(ctx, &format!("slice {text}"), p.text_secondary);
         }
     }
 

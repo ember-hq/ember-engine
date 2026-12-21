@@ -524,6 +524,18 @@ impl TileMap {
         self
     }
 
+    /// The atlas was saved again and reloaded: it is a new texture, and
+    /// the old id is gone. Called each frame; the editor's scene view,
+    /// which runs no `process`, calls it too.
+    pub fn follow_texture_reload(&mut self, render: &mut dyn ember_servers::RenderingServer) {
+        if let (Some(handle), Some(set)) = (&self.texture_handle, &self.tile_set)
+            && let Some(old) = set.texture_id
+            && let Some((id, _)) = crate::library::reloaded_texture(render, handle, old, set.filter)
+        {
+            Arc::make_mut(self.tile_set.as_mut().expect("checked above")).texture_id = Some(id);
+        }
+    }
+
     pub fn with_tile_set(mut self, set: Arc<TileSet>) -> Self {
         self.tile_set = Some(set);
         self
@@ -1012,6 +1024,7 @@ impl Node for TileMap {
 
     fn process(&mut self, _dt: f32, ctx: &mut NodeContext) {
         self.material_slot.sync(ctx, &self.name, &self.material);
+        self.follow_texture_reload(ctx.render());
     }
 
     fn casts_shadow(&self) -> bool {

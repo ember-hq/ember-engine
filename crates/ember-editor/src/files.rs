@@ -28,6 +28,9 @@ pub enum FileKind {
     Sound,
     TileSet,
     Sprites,
+    /// An Aseprite file, `.aseprite` or `.ase` (v0.5 A1): drops as an
+    /// `AnimatedSprite` playing its tags.
+    Aseprite,
     Font,
     /// A shader, `.eshader` (v0.4 L2): text, opened in the script view.
     Shader,
@@ -60,6 +63,7 @@ impl FileKind {
             "wav" | "ogg" => Self::Sound,
             "etileset" => Self::TileSet,
             "esprites" => Self::Sprites,
+            "aseprite" | "ase" => Self::Aseprite,
             "ttf" | "otf" => Self::Font,
             "eshader" => Self::Shader,
             "eproject" => Self::Project,
@@ -78,6 +82,7 @@ impl FileKind {
             Self::Sound => "sound",
             Self::TileSet => "tiles",
             Self::Sprites => "sprites",
+            Self::Aseprite => "aseprite",
             Self::Font => "font",
             Self::Shader => "shader",
             Self::Project => "project",
@@ -103,7 +108,10 @@ impl FileKind {
     /// instance), an image (a `Sprite`) or a sound (an `AudioPlayer`, a
     /// `MusicPlayer` when it loops; F3).
     pub fn is_droppable(self) -> bool {
-        matches!(self, Self::Scene | Self::Image | Self::Sound)
+        matches!(
+            self,
+            Self::Scene | Self::Image | Self::Sound | Self::Aseprite
+        )
     }
 }
 
@@ -979,6 +987,19 @@ pub fn png_size(path: &Path) -> Option<(u32, u32)> {
     }
     let word = |at: usize| u32::from_be_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]);
     Some((word(16), word(20)))
+}
+
+/// An Aseprite file's canvas size and frame count, from its 128-byte
+/// header only (v0.5 A1).
+pub fn aseprite_info(path: &Path) -> Option<(u32, u32, u32)> {
+    use std::io::Read;
+    let mut head = [0u8; 12];
+    std::fs::File::open(path).ok()?.read_exact(&mut head).ok()?;
+    if u16::from_le_bytes([head[4], head[5]]) != 0xA5E0 {
+        return None;
+    }
+    let word = |at: usize| u32::from(u16::from_le_bytes([head[at], head[at + 1]]));
+    Some((word(8), word(10), word(6)))
 }
 
 /// A sound's length in seconds and its sample rate, from the file's

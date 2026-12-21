@@ -18,4 +18,5 @@ ron.workspace = true
 mlua = { version = "0.12", features = ["luau"] }
 
 [dev-dependencies]
+ember-aseprite.workspace = true
 ember-servers.workspace = true

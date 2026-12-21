@@ -37,7 +37,14 @@ const BY_CLASS: &[(&str, &[&str])] = &[
     ("Tween", &["play", "stop", "is_playing"]),
     (
         "AnimatedSprite",
-        &["play", "restart", "stop", "is_playing", "is_finished"],
+        &[
+            "play",
+            "restart",
+            "stop",
+            "is_playing",
+            "is_finished",
+            "slice",
+        ],
     ),
     ("Particles2D", &["restart"]),
     ("AudioPlayer", &["play", "stop"]),
@@ -209,6 +216,34 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
             on(lua, &ud, "is_finished", |n| {
                 cast::<AnimatedSprite>(n).map(|x| x.is_finished())
             })
+        })?,
+    )?;
+    t.raw_set(
+        "slice",
+        lua.create_function(|lua, (ud, name): (AnyUserData, String)| {
+            // `Some(None)`: a sprite, with no slice of that name.
+            let found = on(lua, &ud, "slice", |n| {
+                let s = cast::<AnimatedSprite>(n)?;
+                Some(
+                    s.slice_rect(&name)
+                        .map(|rect| (rect, s.slice_nine_patch(&name))),
+                )
+            })?;
+            let Some((rect, nine)) = found else {
+                return Ok(Value::Nil);
+            };
+            let t = lua.create_table_with_capacity(0, 8)?;
+            t.raw_set("x", rect.x)?;
+            t.raw_set("y", rect.y)?;
+            t.raw_set("w", rect.w)?;
+            t.raw_set("h", rect.h)?;
+            if let Some(nine) = nine {
+                t.raw_set("left", nine.left)?;
+                t.raw_set("top", nine.top)?;
+                t.raw_set("right", nine.right)?;
+                t.raw_set("bottom", nine.bottom)?;
+            }
+            Ok(Value::Table(t))
         })?,
     )?;
     t.raw_set(

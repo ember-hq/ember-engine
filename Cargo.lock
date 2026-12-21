@@ -274,9 +274,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ember-aseprite"
+version = "0.4.3"
+dependencies = [
+ "miniz_oxide 0.8.9",
+ "png 0.17.16",
+]
+
+[[package]]
 name = "ember-assets"
 version = "0.4.3"
 dependencies = [
+ "ember-aseprite",
  "ember-core",
  "ember-servers",
  "miniz_oxide 0.8.9",
@@ -312,6 +321,7 @@ name = "ember-editor"
 version = "0.4.3"
 dependencies = [
  "alacritty_terminal",
+ "ember-aseprite",
  "ember-assets",
  "ember-audio-macroquad",
  "ember-core",
@@ -375,6 +385,7 @@ dependencies = [
 name = "ember-scene"
 version = "0.4.3"
 dependencies = [
+ "ember-aseprite",
  "ember-assets",
  "ember-core",
  "ember-input",
@@ -390,6 +401,7 @@ dependencies = [
 name = "ember-script"
 version = "0.4.3"
 dependencies = [
+ "ember-aseprite",
  "ember-assets",
  "ember-core",
  "ember-input",

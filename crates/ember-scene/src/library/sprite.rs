@@ -150,6 +150,17 @@ impl Sprite {
         self.loaded = Some((id, size));
     }
 
+    /// The file was saved again and reloaded: the texture is a new one,
+    /// and the old id is gone. Called each frame; the editor's scene
+    /// view, which runs no `process`, calls it too.
+    pub fn follow_texture_reload(&mut self, render: &mut dyn ember_servers::RenderingServer) {
+        if let (Some(handle), Some((id, _))) = (&self.handle, self.loaded)
+            && let Some(now) = super::reloaded_texture(render, handle, id, self.filter)
+        {
+            self.loaded = Some(now);
+        }
+    }
+
     /// The loaded texture and its size, if any.
     pub fn loaded_texture(&self) -> Option<(TextureId, Vec2)> {
         self.loaded
@@ -243,6 +254,7 @@ impl Node for Sprite {
         if self.texture != self.loaded_path {
             self.ready(ctx);
         }
+        self.follow_texture_reload(ctx.render());
     }
 
     /// A `texture` a script set loads before the frame is drawn.

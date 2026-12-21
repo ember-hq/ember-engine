@@ -664,6 +664,12 @@ pub const ENTRIES: &[Entry] = &[
         "Whether a clip that does not loop has reached its end.",
     ),
     class(
+        "AnimatedSprite",
+        "slice",
+        "sprite:slice(name) → table?",
+        "The Aseprite slice `name` at the frame shown, as `{ x, y, w, h }` in the sprite's own pixels (turned with `flip_h`, `flip_v` and `centered`): a hit box to give a `CollisionShape2D`. A slice with a nine-patch centre adds `left`, `top`, `right`, `bottom`: the margins. `nil` when the sprite has no such slice or its `frames` is not an Aseprite file.",
+    ),
+    class(
         "Particles2D",
         "restart",
         "particles:restart()",

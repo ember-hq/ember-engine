@@ -551,6 +551,43 @@ impl Document {
         self.tree.take_script_errors()
     }
 
+    /// Read again the pictures changed on disk (PNGs, and Aseprite files
+    /// saved in the Aseprite program), so the edit view shows the new
+    /// ones: `(path, error)` for each that cannot be read, the picture
+    /// before it going on. `true` first when anything was reloaded.
+    pub fn reload_pictures(
+        &mut self,
+        rendering: &mut dyn RenderingServer,
+    ) -> (bool, Vec<(String, String)>) {
+        let Some(assets) = self.project_assets.as_ref().or(self.assets.as_ref()) else {
+            return (false, Vec::new());
+        };
+        let done = assets.reload_changed_where(Some(&mut *rendering), None, |p| {
+            ember_scene::ase_sprites::is_aseprite_path(p)
+                || p.to_ascii_lowercase().ends_with(".png")
+        });
+        if done.is_empty() {
+            return (false, Vec::new());
+        }
+        // The edit view runs no `process`: the nodes follow here.
+        let ids: Vec<NodeId> = self.tree.iter().map(|(id, _)| id).collect();
+        for id in ids {
+            if let Some(s) = self.tree.get_as_mut::<ember_scene::AnimatedSprite>(id) {
+                s.refresh_aseprite();
+                s.follow_texture_reload(rendering);
+            } else if let Some(s) = self.tree.get_as_mut::<ember_scene::Sprite>(id) {
+                s.follow_texture_reload(rendering);
+            } else if let Some(s) = self.tree.get_as_mut::<ember_scene::TileMap>(id) {
+                s.follow_texture_reload(rendering);
+            }
+        }
+        let failed = done
+            .iter()
+            .filter_map(|(p, r)| r.as_ref().err().map(|e| (p.clone(), e.to_string())))
+            .collect();
+        (!done.is_empty(), failed)
+    }
+
     /// Read again the shader files changed on disk (saved in the script
     /// view), so the edit view draws the new ones: `(path, error)` for
     /// each that does not compile, the one before it going on.

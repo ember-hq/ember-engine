@@ -663,6 +663,8 @@ pub struct EditorApp {
     script_checked: Option<(String, String)>,
     /// A shader file was saved: the edit view reads it again (L2).
     shaders_saved: bool,
+    /// Seconds to the next look at pictures changed on disk.
+    ase_watch_in: f32,
     /// Seconds to the next look for scripts changed outside.
     script_poll: f32,
     /// Quitting was asked with an unsaved script: the next asks quits.
@@ -803,6 +805,7 @@ impl EditorApp {
             script_error: String::new(),
             script_checked: None,
             shaders_saved: false,
+            ase_watch_in: 0.0,
             script_poll: 1.0,
             script_quit_armed: false,
             settings: None,
@@ -1727,7 +1730,65 @@ impl EditorApp {
             signals,
             incoming,
             material: self.material_view(id),
+            clips: self.clips_view(id),
         }
+    }
+
+    /// The Clips section of `id`'s inspector, if it is an
+    /// `AnimatedSprite` playing an Aseprite file (v0.5 A1).
+    fn clips_view(&self, id: NodeId) -> Option<inspector::ClipsView> {
+        let node = self.doc.tree().get(id)?;
+        let sprite = node
+            .as_any()
+            .downcast_ref::<ember_scene::AnimatedSprite>()?;
+        if !ember_scene::ase_sprites::is_aseprite_path(&sprite.frames_path) {
+            return None;
+        }
+        let Some(file) = sprite.aseprite() else {
+            return Some(inspector::ClipsView {
+                error: Some(format!("{}: not loaded", sprite.frames_path)),
+                ..Default::default()
+            });
+        };
+        let file = file.get();
+        let clips = file
+            .clips
+            .iter()
+            .map(|c| {
+                let n = c.frames.len();
+                let how = match c.direction {
+                    ember_assets::AseDirection::Forward => "",
+                    ember_assets::AseDirection::Reverse => " · reverse",
+                    ember_assets::AseDirection::PingPong => " · ping-pong",
+                    ember_assets::AseDirection::PingPongReverse => " · ping-pong back",
+                };
+                format!(
+                    "{} · {n} frame{} · {:.2} s{how} · {}",
+                    c.name,
+                    if n == 1 { "" } else { "s" },
+                    f64::from(c.total_ms()) / 1000.0,
+                    if c.looping { "loops" } else { "plays once" },
+                )
+            })
+            .collect();
+        let slices = file
+            .slices
+            .iter()
+            .map(|s| {
+                let k = &s.keys[0];
+                let nine = if k.center.is_some() {
+                    " · nine-patch"
+                } else {
+                    ""
+                };
+                format!("{} · {} × {}{nine}", s.name, k.w, k.h)
+            })
+            .collect();
+        Some(inspector::ClipsView {
+            clips,
+            slices,
+            error: None,
+        })
     }
 
     /// The Material section of `id`'s inspector, if it has a material.
@@ -1897,7 +1958,11 @@ impl EditorApp {
                 let mut items: Vec<String> = files
                     .list(&crate::files::all_folders(&root))
                     .into_iter()
-                    .filter(|e| e.kind == kind)
+                    // `frames` takes an Aseprite file as well (v0.5 A1).
+                    .filter(|e| {
+                        e.kind == kind
+                            || (kind == FileKind::Sprites && e.kind == FileKind::Aseprite)
+                    })
                     .map(|e| e.rel)
                     .collect();
                 if what == inspector::PickFor::Property("material") {
@@ -3708,6 +3773,26 @@ impl EditorApp {
         self.inspector_stale = true;
     }
 
+    /// Twice a second, load again the PNGs and Aseprite files saved since
+    /// (v0.5 A1): the edit view draws what the artist just saved. A file that
+    /// cannot be read goes to Output and the sprite stays as it was.
+    fn watch_pictures(&mut self, dt: f32, ctx: &mut NodeContext) {
+        self.ase_watch_in -= dt;
+        if self.ase_watch_in > 0.0 {
+            return;
+        }
+        self.ase_watch_in = 0.5;
+        let (changed, failed) = self.doc.reload_pictures(ctx.render());
+        for (path, e) in failed {
+            let line = format!("{path}: not reloaded: {e}");
+            self.status = line.clone();
+            self.output.push(OutputLine::Warning(line));
+        }
+        if changed {
+            self.inspector_stale = true;
+        }
+    }
+
     fn ready_doc(&mut self, rendering: &mut dyn ember_servers::RenderingServer) {
         let mut servers = Servers {
             rendering,
@@ -5225,6 +5310,7 @@ impl Node for EditorApp {
             ctx.set_frame_cap(cap);
         }
         let Some(panels) = self.panels else { return };
+        self.watch_pictures(dt, ctx);
         self.follow_window(ctx.viewport(), ctx.tree(), panels);
         self.fit_preview(ctx.tree(), panels);
         self.poll_shells();

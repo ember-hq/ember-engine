@@ -7,10 +7,13 @@
 //! time and draws the current frame; without a texture it draws a plain
 //! colour rectangle per clip (procedural art, tests), as `TileMap` does.
 
+use crate::ase_sprites::{frames_from_aseprite, is_aseprite_path};
 use crate::library::FilterWire;
 use crate::material::{MaterialParams, MaterialRef, MaterialSlot, Shading};
 use crate::{DrawContext, Node, NodeContext, NodeId, NodeName, PropertyHint, SceneError};
-use ember_assets::{Asset, AssetError, AssetLoadContext, AssetServer, Handle, Texture};
+use ember_assets::{
+    Aseprite, Asset, AssetError, AssetLoadContext, AssetServer, Handle, NinePatch, Texture,
+};
 use ember_core::math::{Rect, Transform2D};
 use ember_core::{Color, Object, Variant, VariantValue};
 use ember_servers::{BlendMode, RenderingServer, SpriteFx, TextureFilter, TextureId};
@@ -375,6 +378,11 @@ pub struct AnimatedSprite {
     attached_path: String,
     /// Keeps the sheet loaded in `ready` cached.
     texture_handle: Option<Handle<Texture>>,
+    /// The Aseprite file `frames` names (v0.5 A1): its sheet and clips,
+    /// reloaded when the file changes.
+    ase: Option<Handle<Aseprite>>,
+    /// The `generation` of the file the frames were made from.
+    ase_generation: u32,
     clip: String,
     frame: usize,
     /// Seconds the current frame has been shown.
@@ -406,6 +414,8 @@ impl Default for AnimatedSprite {
             frames: None,
             attached_path: String::new(),
             texture_handle: None,
+            ase: None,
+            ase_generation: 0,
             clip: String::new(),
             frame: 0,
             frame_time: 0.0,
@@ -464,6 +474,119 @@ impl AnimatedSprite {
 
     pub fn frames(&self) -> Option<&SpriteFrames> {
         self.frames.as_deref()
+    }
+
+    // --- An Aseprite file as the frames (v0.5 A1) ---
+
+    /// The Aseprite file `frames` names, once loaded.
+    pub fn aseprite(&self) -> Option<&Handle<Aseprite>> {
+        self.ase.as_ref()
+    }
+
+    /// Load the Aseprite file `frames_path` names (one try, also when
+    /// it fails) and make its frames the sprite's.
+    fn load_aseprite(&mut self, ctx: &mut NodeContext) {
+        let path = self.frames_path.clone();
+        self.attached_path = path.clone();
+        self.ase = None;
+        let Some(assets) = ctx.assets() else { return };
+        match assets.aseprite(&path, ctx.render()) {
+            Ok(handle) => {
+                self.use_aseprite(&handle);
+                self.ase = Some(handle);
+            }
+            Err(e) => ember_core::log_warn!("⚠️  {}: {path}: {e}", self.name),
+        }
+    }
+
+    /// The file changed on disk and was reloaded: make the frames from
+    /// it again. `process` does it each frame; the editor's edit view,
+    /// which runs no `process`, calls it. `true` when it changed.
+    pub fn refresh_aseprite(&mut self) -> bool {
+        let changed = self
+            .ase
+            .as_ref()
+            .filter(|h| h.get().generation != self.ase_generation)
+            .cloned();
+        let Some(handle) = changed else { return false };
+        self.use_aseprite(&handle);
+        true
+    }
+
+    /// Make the frames from `handle`'s file as it is now. The clip and
+    /// frame shown stay when the file still has them.
+    fn use_aseprite(&mut self, handle: &Handle<Aseprite>) {
+        let file = handle.get();
+        let frames = Arc::new(frames_from_aseprite(&file));
+        self.ase_generation = file.generation;
+        drop(file);
+        if !self.clip.is_empty() && frames.clip(&self.clip).is_none() {
+            self.clip.clear();
+            self.frame = 0;
+            self.frame_time = 0.0;
+        }
+        self.frames = Some(frames);
+        self.attached_path = self.frames_path.clone();
+        if let Some(len) = self.current_clip().map(|c| c.frames.len()) {
+            self.frame = self.frame.min(len.saturating_sub(1));
+        }
+    }
+
+    /// The sheet was saved again and reloaded: it is a new texture, and
+    /// the old id is gone. Called each frame; the editor's scene view,
+    /// which runs no `process`, calls it too.
+    pub fn follow_texture_reload(&mut self, render: &mut dyn RenderingServer) {
+        if let (Some(handle), Some(set)) = (&self.texture_handle, &self.frames)
+            && let Some(old) = set.texture_id
+            && let Some((id, _)) = crate::library::reloaded_texture(render, handle, old, set.filter)
+        {
+            Arc::make_mut(self.frames.as_mut().expect("checked above")).texture_id = Some(id);
+        }
+    }
+
+    /// The slice called `name` of the Aseprite file, at the frame
+    /// shown, as a rectangle in the sprite's own space (as
+    /// [`Self::local_rect`]; mirrored with `flip_h` and `flip_v`). The
+    /// file's hit boxes. `None` for a file that is not loaded or a name
+    /// it lacks.
+    pub fn slice_rect(&self, name: &str) -> Option<Rect> {
+        let file = self.ase.as_ref()?.get();
+        let key = *file.slice(name)?.key_at(self.sheet_frame()?)?;
+        let corner = self.local_rect()?;
+        let (fw, fh) = (file.frame_width as f32, file.frame_height as f32);
+        let (w, h) = (key.w as f32, key.h as f32);
+        let x = if self.flip_h {
+            fw - key.x as f32 - w
+        } else {
+            key.x as f32
+        };
+        let y = if self.flip_v {
+            fh - key.y as f32 - h
+        } else {
+            key.y as f32
+        };
+        Some(Rect::new(corner.x + x, corner.y + y, w, h))
+    }
+
+    /// The nine-patch margins of the slice `name`, at the frame shown,
+    /// in pixels of the file. `None` when it has no centre.
+    pub fn slice_nine_patch(&self, name: &str) -> Option<NinePatch> {
+        let file = self.ase.as_ref()?.get();
+        file.slice(name)?.key_at(self.sheet_frame()?)?.nine_patch()
+    }
+
+    /// Fit `shape` (a child of this sprite) to the slice `name`: a
+    /// rectangle the slice's size, on its centre. The way to give a
+    /// sprite the hit box it was drawn with. `false` when there is no
+    /// such slice.
+    pub fn fit_collision_shape(&self, name: &str, shape: &mut crate::CollisionShape2D) -> bool {
+        let Some(rect) = self.slice_rect(name) else {
+            return false;
+        };
+        shape.shape = crate::CollisionShapeKind::Rect;
+        shape.size = rect.size();
+        shape.transform.position = rect.center();
+        true
     }
 
     /// The clip being shown: the one named `clip`, or the set's first
@@ -752,7 +875,10 @@ impl NodeName for AnimatedSprite {
 
     fn property_doc(&self, key: &str) -> &'static str {
         match key {
-            "frames" => "The sprite frames file (.esprites) with its clips.",
+            "frames" => {
+                "The sprite frames file (.esprites), or an Aseprite file (.aseprite, .ase) \
+                 whose tags are the clips."
+            }
             "clip" => "The clip it shows, by name. A new clip starts at its first frame.",
             "frame" => "The frame of the clip it shows, from 0.",
             "playing" => "On: the clip plays. In a scene, it starts as soon as it loads.",
@@ -819,6 +945,13 @@ impl Node for AnimatedSprite {
     /// one that is not loaded (ADR-069).
     fn ready(&mut self, ctx: &mut NodeContext) {
         self.material_slot.sync(ctx, &self.name, &self.material);
+        // An Aseprite file brings its own sheet (v0.5 A1).
+        if is_aseprite_path(&self.frames_path) {
+            if self.ase.is_none() || self.attached_path != self.frames_path {
+                self.load_aseprite(ctx);
+            }
+            return;
+        }
         let Some(set) = &self.frames else { return };
         if set.texture_id.is_some() || set.texture.is_empty() {
             return;
@@ -836,9 +969,13 @@ impl Node for AnimatedSprite {
         if self.is_stale() {
             let path = self.frames_path.clone();
             self.attached_path = path.clone(); // one try, also when it fails
-            if path.is_empty() {
+            if is_aseprite_path(&path) {
+                self.load_aseprite(ctx);
+            } else if path.is_empty() {
+                self.ase = None;
                 self.frames = None;
             } else if let Some(assets) = ctx.assets() {
+                self.ase = None;
                 match assets.load::<SpriteFrames>(&path) {
                     Ok(set) => {
                         self.attach_frames(Arc::new(set.get().clone()));
@@ -848,6 +985,8 @@ impl Node for AnimatedSprite {
                 }
             }
         }
+        self.refresh_aseprite();
+        self.follow_texture_reload(ctx.render());
         if self.advance(dt) {
             ctx.emit(AnimationFinished {
                 node: ctx.current_id(),
@@ -869,7 +1008,13 @@ impl Node for AnimatedSprite {
         else {
             return;
         };
-        match set.texture_id {
+        // A reloaded Aseprite sheet is a new texture; take the one it has now.
+        let texture = self
+            .ase
+            .as_ref()
+            .map(|h| h.get().texture)
+            .or(set.texture_id);
+        match texture {
             Some(tex) => {
                 let mut src = set.region(frame);
                 if self.flip_h {
