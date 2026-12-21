@@ -58,14 +58,26 @@ Keep the set small (one to three pictures a game, 320×180).
 
 On the machine they were made on, the match is exact (`EMBER_PICTURE_STRICT=1`
 asks for that). The approved pictures were made on **macOS** (Apple
-silicon). CI also checks **Linux** (Mesa software GL under Xvfb), whose
-blending and sampling can round a step differently, so the test allows:
+silicon). Otherwise the test allows a small difference:
 
 - a pixel counts as different only when a channel is off by **more than 8** of 255,
-- and the picture fails only when **more than 0.05%** of its pixels (28 of 57 600) differ.
+- and a picture fails only when **more than 0.1%** of its pixels (57 of 57 600) differ.
 
 That is small on purpose: recolouring the platformer's whole player is
-192 pixels and must fail. The numbers are a first guess for Linux: we could
-not run Linux or Windows CI while writing this. If a Linux run fails on
-noise only, the artifact shows how much; then change the two constants in
-`picture_approval.rs` and say why here. Windows is not checked.
+192 pixels and must fail. The numbers come from the first Linux CI run:
+the demo's title differed by 28 pixels, the others by none, except one.
+
+`webcheck-looks` is allowed **0.5%** (288 pixels). Its corridor is made of
+slanted polygons. Mesa's software GL (Linux) and Apple's GL decide
+differently which pixels on a slanted edge belong to the polygon: CI showed
+155 pixels (0.27%), all on the two slanted wall edges. It is not time or
+random: one machine draws the same picture every run.
+
+## Where it runs
+
+- **CI covers Linux only** (Mesa software GL under Xvfb). GitHub's macOS
+  runners have no OpenGL context, so no window can open there (the player
+  crashes in miniquad), and we do not try to work around that.
+- **macOS and Windows are checked by the developers**, on their own
+  machine, with `make pictures` (and `make pictures-approve` after an
+  intended change). Windows has not been run by us yet.
