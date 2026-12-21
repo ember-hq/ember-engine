@@ -9,7 +9,7 @@ the starter kit.
 
 ### Added
 
-- **Autosave and crash recovery** (ADR-112). While scenes or scripts are
+- **Autosave and crash recovery** (ADR-113). While scenes or scripts are
   unsaved, the editor keeps recovery copies in its own folder (every 30 s
   and a moment after a change; Editor Settings › General › Saving turns it
   off or sets the time). After a crash or a forced quit, the next start

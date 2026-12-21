@@ -1,4 +1,4 @@
-//! Recovery copies (v0.5 D9, ADR-112): the editor's autosave, as files.
+//! Recovery copies (v0.5 D9, ADR-113): the editor's autosave, as files.
 //!
 //! The editor never writes a game's own files by itself. While work is
 //! unsaved it keeps a *copy* of it in the editor's own folder

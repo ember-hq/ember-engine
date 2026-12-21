@@ -1,4 +1,4 @@
-# ADR-112: Autosave keeps recovery copies in the editor's folder, never in the game
+# ADR-113: Autosave keeps recovery copies in the editor's folder, never in the game
 
 Status: proposed 2026-12-21 (engine v0.5, round D9).
 Move this page to the design notes' v0.5 decisions page when it is accepted.

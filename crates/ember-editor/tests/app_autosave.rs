@@ -1,4 +1,4 @@
-//! D9 (ADR-112) in the editor window, headless: unsaved work is copied
+//! D9 (ADR-113) in the editor window, headless: unsaved work is copied
 //! in the editor's own folder; after a crash the next start asks to
 //! restore it, as unsaved changes; the game's files are never written
 //! by an autosave.

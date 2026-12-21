@@ -77,4 +77,4 @@ in a text editor if you ever need to rescue it by hand. The editor's
 folder is `~/Library/Application Support/Ember` on macOS, `%APPDATA%\Ember`
 on Windows and `~/.config/ember` on Linux (or `$EMBER_EDITOR_HOME`).
 
-See ADR-112.
+See ADR-113.

@@ -1,4 +1,4 @@
-//! Autosave and crash recovery in the editor window (v0.5 D9, ADR-112).
+//! Autosave and crash recovery in the editor window (v0.5 D9, ADR-113).
 //!
 //! The store ([`crate::recovery`]) knows files; this is the editor's
 //! side of it:
