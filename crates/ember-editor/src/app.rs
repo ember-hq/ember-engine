@@ -38,6 +38,7 @@
 pub mod add_node;
 pub mod alert;
 pub mod atlas;
+pub mod autosave;
 pub mod bridge_view;
 pub mod console_view;
 pub mod dev_parts;
@@ -180,6 +181,12 @@ pub enum EditorCommand {
     SaveAndQuit,
     QuitWithoutSaving,
     CancelQuit,
+    /// The recovery question's answers (D9): restore the unsaved work
+    /// of an editor that stopped, delete its copies, or ask again at
+    /// the next start.
+    RecoverRestore,
+    RecoverDiscard,
+    RecoverLater,
     /// Close the editor (asks first with unsaved changes).
     Quit,
     /// Put the keyboard in the inspector's name field.
@@ -624,6 +631,9 @@ pub struct EditorApp {
     pub storage: Option<Storage>,
     /// Editor Settings' state, and the theme file's watch (D7.7).
     pub prefs: editor_settings::PrefsState,
+    /// Autosave's copies and the question about what a gone editor left
+    /// (D9).
+    pub autosave: autosave::Autosave,
     /// Nodes locked in the scene view, per scene (editor-only, D7.5).
     pub locks: crate::locks::SceneLocks,
     /// The Project tab lists the files again on the next sync.
@@ -792,6 +802,7 @@ impl EditorApp {
             project: None,
             storage: None,
             prefs: editor_settings::PrefsState::default(),
+            autosave: Default::default(),
             locks: Default::default(),
             files_stale: true,
             dragging: None,
@@ -903,6 +914,7 @@ impl EditorApp {
     /// there now.
     pub fn with_storage(mut self, store: Storage) -> Self {
         self.locks = crate::locks::SceneLocks::load(&store);
+        self.autosave_dir(store.dir());
         self.storage = Some(store);
         self.load_layout();
         self
@@ -933,6 +945,7 @@ impl EditorApp {
     /// Replace the editor with the start screen (a scene change: the
     /// editor's nodes, and its document, are dropped).
     fn leave(&mut self, mode: StartMode, ctx: &mut NodeContext) {
+        self.autosave_leave(ctx.tree());
         let store = self
             .storage
             .clone()
@@ -3861,6 +3874,13 @@ impl EditorApp {
                 return;
             }
         };
+        self.install_doc(doc, ctx);
+        self.status = format!("Opened {name}");
+    }
+
+    /// Make `doc` the open scene (the views, selection and dialogs of
+    /// the one before are dropped).
+    pub(crate) fn install_doc(&mut self, doc: Document, ctx: &mut NodeContext) {
         let from = self.doc.path().map(Path::to_path_buf);
         self.doc = doc;
         self.ready_doc(ctx.render());
@@ -3875,7 +3895,6 @@ impl EditorApp {
         self.outline_stale = true;
         self.inspector_stale = true;
         self.show_dock(ctx, DockTab::Scene);
-        self.status = format!("Opened {name}");
     }
 
     /// Arm placing: the next click in the preview places `rel`.
@@ -4280,6 +4299,12 @@ impl EditorApp {
                         self.set_tool(Tool::Paint);
                     }
                     self.status = format!("Painting `{symbol}`");
+                }
+                EditorCommand::RecoverRestore
+                | EditorCommand::RecoverDiscard
+                | EditorCommand::RecoverLater => {
+                    hide_alert(ctx.tree(), panels);
+                    self.recover(command.clone(), ctx);
                 }
                 EditorCommand::CancelQuit => {
                     self.quit_armed = false;
@@ -5332,6 +5357,7 @@ impl Node for EditorApp {
         }
         let Some(panels) = self.panels else { return };
         self.watch_pictures(dt, ctx);
+        self.autosave_frame(dt, ctx, panels);
         self.follow_window(ctx.viewport(), ctx.tree(), panels);
         self.fit_preview(ctx.tree(), panels);
         self.poll_shells();
@@ -5780,6 +5806,7 @@ impl Node for EditorApp {
         }
 
         if close && !self.request_close(tree, panels) {
+            self.autosave_close();
             ctx.quit();
             return;
         }
@@ -5847,6 +5874,7 @@ impl Node for EditorApp {
                 self.tile_close_armed = false;
             }
             if !self.apply(request, ctx, panels) {
+                self.autosave_close();
                 ctx.quit();
                 return;
             }

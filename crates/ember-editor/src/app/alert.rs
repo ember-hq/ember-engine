@@ -236,6 +236,8 @@ impl Alert {
         {
             set_label(tree, l, primary);
         }
+        // Cancel, unless the question says otherwise (`set_cancel`).
+        self.set_cancel(tree, "Cancel");
         if let Some(words) = &text.danger
             && let Some(l) = hint_words(tree, self.danger_hint)
         {
@@ -246,6 +248,22 @@ impl Alert {
 
     pub fn hide(&self, tree: &mut NodeTree) {
         set_visible(tree, self.scrim, false);
+    }
+
+    /// Name the Esc button `words` ("Later" for the recovery question)
+    /// on the button and in the hint under it.
+    pub fn set_cancel(&self, tree: &mut NodeTree, words: &str) {
+        if let Some(b) = node_mut::<Button>(tree, self.cancel) {
+            b.set_text(words);
+        }
+        let pair = tree.children(self.hints).get(1).copied();
+        let label = pair.and_then(|pair| {
+            let col = *tree.children(pair).get(1)?;
+            tree.children(col).get(1).copied()
+        });
+        if let Some(l) = label {
+            set_label(tree, l, words);
+        }
     }
 
     /// The answer a click on `button` gives.

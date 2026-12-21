@@ -146,6 +146,28 @@ impl EditorSettings {
         self.set("general", "clear_output_on_play", on);
     }
 
+    /// `general.autosave`: recovery copies of unsaved work are kept (on
+    /// unless turned off, D9).
+    pub fn autosave(&self) -> bool {
+        self.flag("general", "autosave", true)
+    }
+
+    pub fn set_autosave(&mut self, on: bool) {
+        self.set("general", "autosave", on);
+    }
+
+    /// `general.autosave_seconds`: how often (default
+    /// [`DEFAULT_AUTOSAVE_SECONDS`], kept between 5 and 600).
+    pub fn autosave_seconds(&self) -> u32 {
+        self.get("general", "autosave_seconds")
+            .and_then(Value::as_u64)
+            .map_or(DEFAULT_AUTOSAVE_SECONDS, |s| s.clamp(5, 600) as u32)
+    }
+
+    pub fn set_autosave_seconds(&mut self, seconds: u32) {
+        self.set("general", "autosave_seconds", seconds.clamp(5, 600));
+    }
+
     /// `appearance.reduce_motion`: fewer animations (off unless turned
     /// on).
     pub fn reduce_motion(&self) -> bool {
@@ -194,6 +216,8 @@ impl EditorSettings {
         self.play_default() == PlayDefault::default()
             && self.pause_on_scene_tab()
             && !self.clear_output_on_play()
+            && self.autosave()
+            && self.autosave_seconds() == DEFAULT_AUTOSAVE_SECONDS
     }
 
     /// The General page's keys taken out of the file, so its settings
@@ -250,7 +274,16 @@ impl EditorSettings {
 const REMEMBER: &str = "remember";
 
 /// The General page's keys, in `general`.
-const GENERAL_KEYS: [&str; 3] = ["play_default", "pause_on_scene_tab", "clear_output_on_play"];
+const GENERAL_KEYS: [&str; 5] = [
+    "play_default",
+    "pause_on_scene_tab",
+    "clear_output_on_play",
+    "autosave",
+    "autosave_seconds",
+];
+
+/// Seconds between recovery copies unless the settings say otherwise.
+pub const DEFAULT_AUTOSAVE_SECONDS: u32 = 30;
 
 /// The Appearance page's keys, in `appearance`.
 const APPEARANCE_KEYS: [&str; 3] = ["theme", "accent", "reduce_motion"];
@@ -462,5 +495,21 @@ mod tests {
         save_layout(&dir, &DockLayout::default()).unwrap();
         assert!(EditorSettings::load(&dir).sections.contains_key("layout"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn autosave_defaults_on_every_thirty_seconds_and_keeps_its_bounds() {
+        let mut s = EditorSettings::default();
+        assert!(s.autosave());
+        assert_eq!(s.autosave_seconds(), 30);
+        s.set_autosave(false);
+        s.set_autosave_seconds(1);
+        assert!(!s.autosave());
+        assert_eq!(s.autosave_seconds(), 5);
+        s.set_autosave_seconds(100_000);
+        assert_eq!(s.autosave_seconds(), 600);
+        assert!(!s.general_is_default());
+        s.reset_general();
+        assert!(s.autosave() && s.general_is_default());
     }
 }

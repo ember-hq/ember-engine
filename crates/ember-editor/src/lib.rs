@@ -43,6 +43,7 @@ pub mod play_window;
 pub mod prefs;
 pub mod project;
 pub mod recent;
+pub mod recovery;
 pub mod run;
 pub mod scripting;
 pub mod settings;
