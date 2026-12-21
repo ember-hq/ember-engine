@@ -737,6 +737,16 @@ mod tests {
     }
 
     #[test]
+    fn the_docs_command_takes_one_folder() {
+        use crate::cli::Command;
+        assert_eq!(
+            Command::parse(&["docs".into(), "out".into()]),
+            Some(Ok(Command::Docs { out: "out".into() }))
+        );
+        assert!(matches!(Command::parse(&["docs".into()]), Some(Err(_))));
+    }
+
+    #[test]
     fn split_at_h2_ignores_code() {
         let (head, parts) = split_h2("# T\nintro\n## A\na\n```\n## not\n```\n## B\nb\n");
         assert_eq!(head, "# T\nintro\n");

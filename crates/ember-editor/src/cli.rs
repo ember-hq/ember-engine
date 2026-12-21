@@ -10,6 +10,7 @@
 //! ember-editor mcp                            the MCP server of the editor bridge (D6, ADR-103)
 //! ember-editor export <project> --desktop|--web  File > Export, for CI (ADR-077)
 //! ember-editor demo <script.luau> [<project>]  play a demo of the editor (a window)
+//! ember-editor docs <folder>                  Help's pages as Markdown files (ADR-117)
 //! ```
 //!
 //! Each returns the process's exit code: 0 when all went well, 1 when
@@ -52,6 +53,11 @@ pub enum Command {
     /// `demo`: play a demo script on the editor, in a window, on a copy
     /// of the game (`docs/guides/demos.md`).
     Demo(crate::demo::DemoArgs),
+    /// `docs`: write Help's pages, as Markdown files and `index.json`,
+    /// in a folder (ADR-117).
+    Docs {
+        out: String,
+    },
 }
 
 pub const USAGE: &str = "\
@@ -64,7 +70,8 @@ usage: ember-editor run <game folder> <script.luau>
        ember-editor mcp
        ember-editor export [<game folder>] --desktop|--web [-o folder]
        ember-editor demo <script.luau> [<game folder>] [--speed X] [--theme dark|light]
-                         [--window max|editor|WxH] [--work <empty folder>] [--record <folder>]";
+                         [--window max|editor|WxH] [--work <empty folder>] [--record <folder>]
+       ember-editor docs <folder>";
 
 /// `ember-editor render --help` and `play --help`: the usage, and how an
 /// input file is written.
@@ -161,7 +168,7 @@ its commands first and types them only if you agree.";
 /// The words that start a command; any other first argument is a path
 /// to open (`./run` opens a folder named `run`).
 pub const NAMES: &[&str] = &[
-    "run", "classes", "check", "render", "play", "mcp", "export", "demo",
+    "run", "classes", "check", "render", "play", "mcp", "export", "demo", "docs",
 ];
 
 impl Command {
@@ -232,6 +239,15 @@ impl Command {
                     script: script.clone(),
                 }
             }
+            "docs" => {
+                if let Some(f) = flags.first() {
+                    return bad(format!("unknown option {f}"));
+                }
+                let [out] = words[..] else {
+                    return bad("docs takes the folder to write".into());
+                };
+                Self::Docs { out: out.clone() }
+            }
             "classes" => {
                 if let Some(f) = flags.iter().find(|f| **f != "--json") {
                     return bad(format!("unknown option {f}"));
@@ -287,6 +303,19 @@ impl Command {
                 out,
             } => crate::export::run(Path::new(&project), target, out.as_deref().map(Path::new)),
             Self::Demo(args) => crate::demo::play(args, classes),
+            Self::Docs { out } => {
+                let classes = with_library(classes);
+                match crate::help::Bundle::build(&classes).write(Path::new(&out)) {
+                    Ok(n) => {
+                        println!("{n} pages written to {out}");
+                        0
+                    }
+                    Err(e) => {
+                        eprintln!("ember-editor: {out}: {e}");
+                        1
+                    }
+                }
+            }
         }
     }
 }
