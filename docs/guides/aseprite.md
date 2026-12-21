@@ -23,7 +23,9 @@ loops or plays once) and every slice. Change `clip` to play another tag.
   `tag_3`, a repeated one `run_2`). A file with no tag has one clip,
   `default`. Direction is kept: forward, reverse, ping-pong and ping-pong
   reverse. A tag that repeats once or more plays that many times and then
-  stops (`animation_finished`); one with no repeat loops.
+  stops (`animation_finished`); one with no repeat loops. As in Aseprite,
+  each way of a ping-pong counts as one repeat: repeat 2 goes there and
+  back.
 - **Frame times.** Each frame keeps its own time in milliseconds. A clip
   ticks at the biggest step that divides all its times (100, 100 and
   200 ms tick every 100 ms and the long frame shows twice). Times with no

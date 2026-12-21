@@ -301,8 +301,8 @@ fn tags_become_clips_with_times_and_directions() {
     // Ping-pong, for ever: the end frames do not show twice in a row.
     assert_eq!(by("swing").frames, [0, 1, 2, 3, 2, 1]);
     assert_eq!(by("swing").direction, Direction::PingPong);
-    // Once: there and back, ending where it began.
-    assert_eq!(by("swing_once").frames, [0, 1, 2, 3, 2, 1, 0]);
+    // Repeat 1: one way only, as Aseprite counts each way as a repeat.
+    assert_eq!(by("swing_once").frames, [0, 1, 2, 3]);
     assert!(!by("swing_once").looping);
     assert_eq!(by("swing_back").frames, [3, 2, 1, 0, 1, 2]);
     // Repeat 2: the run twice, then it stops.
@@ -556,4 +556,26 @@ fn a_slice_wider_than_i32_does_not_panic_on_its_nine_patch() {
     };
     let nine = key.nine_patch().unwrap();
     assert_eq!((nine.left, nine.top), (4, 4));
+}
+
+#[test]
+fn each_way_of_a_ping_pong_is_one_repeat_and_the_turn_shows_once() {
+    let mut b = AseBuilder::rgba(1, 1);
+    b.layer("l");
+    for _ in 0..4 {
+        b.frame(100);
+    }
+    b.tag_with("two", 0, 3, Direction::PingPong, 2);
+    b.tag_with("three", 0, 3, Direction::PingPong, 3);
+    b.tag_with("back_two", 0, 3, Direction::PingPongReverse, 2);
+    let file = AseFile::parse(&b.build()).unwrap();
+    let clips = file.clips();
+    let by = |n: &str| clips.iter().find(|c| c.name == n).unwrap();
+    assert_eq!(by("two").frames, [0, 1, 2, 3, 2, 1, 0]);
+    assert_eq!(by("three").frames, [0, 1, 2, 3, 2, 1, 0, 1, 2, 3]);
+    assert_eq!(by("back_two").frames, [3, 2, 1, 0, 1, 2, 3]);
+    // No frame shows twice in a row.
+    for c in &clips {
+        assert!(c.frames.windows(2).all(|w| w[0] != w[1]), "{}", c.name);
+    }
 }
