@@ -34,7 +34,9 @@ derivatives, no integer maths.
    right, blue points out of the picture at the viewer. Screen space is
    Y-down; the renderer flips the sign once, in the shader. A Y-down
    ("DirectX") map must have its green channel inverted.
-   Alpha is coverage: a pixel with alpha 0 has no normal.
+   Alpha is coverage: a pixel with alpha 0 has no normal. The colour
+   picture's alpha cuts it too (the smaller one counts), so a map saved
+   fully opaque covers only where the sprite shows.
 4. **How it is lit.** When a frame draws any normal map before a
    `Darkness2D`, the renderer keeps a *relief picture* the size of the
    light map: each normal-mapped draw is also written there (rgb the

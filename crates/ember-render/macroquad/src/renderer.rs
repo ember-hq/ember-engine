@@ -120,6 +120,9 @@ struct PendingNormal {
     basis: [f32; 4],
     flip: [f32; 4],
     flat: bool,
+    /// The colour picture drawn just before for the same place: its
+    /// alpha cuts the normal map's.
+    mask: Option<TextureId>,
 }
 
 /// The relief picture: a picture the size of the light map where each
@@ -358,13 +361,14 @@ impl MacroquadRenderer {
         let src_mq = src.map(rect_to_mq);
         let (sx, sy) = src.map_or((1.0, 1.0), |r| (sign(r.w), sign(r.h)));
         // The colour draw just before this one, for the same place,
-        // was a flat spot this replaces.
+        // was a flat spot this replaces; its picture is the mask.
+        let mut mask = None;
         if !flat
             && let Some(last) = self.normals.pending.last()
             && last.flat
             && last.rect == rect
         {
-            self.normals.pending.pop();
+            mask = self.normals.pending.pop().map(|p| p.texture);
         }
         self.normals.pending.push(PendingNormal {
             texture,
@@ -372,8 +376,14 @@ impl MacroquadRenderer {
             source: src_mq,
             model: self.model_pushed.then(|| self.camera.to_affine() * current),
             basis: looks::normal_basis(current.matrix2.x_axis, current.matrix2.y_axis),
-            flip: [sx, sy, if flat { 1.0 } else { 0.0 }, 0.0],
+            flip: [
+                sx,
+                sy,
+                if flat { 1.0 } else { 0.0 },
+                if mask.is_some() { 1.0 } else { 0.0 },
+            ],
             flat,
+            mask,
         });
     }
 
@@ -410,6 +420,10 @@ impl MacroquadRenderer {
             };
             material.set_uniform("basis", p.basis);
             material.set_uniform("flip", p.flip);
+            let mask = p.mask.and_then(|id| self.texture(id).ok().cloned());
+            if let Some(m) = &mask {
+                material.set_texture("Mask", m.clone());
+            }
             if let Some(m) = p.model {
                 Self::model_matrix(Some(m));
             }
@@ -426,6 +440,12 @@ impl MacroquadRenderer {
             );
             if p.model.is_some() {
                 Self::model_matrix(None);
+            }
+            if mask.is_some() {
+                // macroquad reads a material's textures when it draws its
+                // queue, not per draw: draw this one with its own mask now.
+                // SAFETY: as in `apply_scissor`.
+                unsafe { get_internal_gl() }.flush();
             }
         }
         self.normals.filled = Some(key);

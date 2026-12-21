@@ -49,8 +49,9 @@ Tips for pixel art:
 
 - Use **Nearest** filtering (the node's `filter`), so the normals are not
   blended between pixels.
-- Keep alpha the same as the colour picture's. Where alpha is 0 there is
-  no normal.
+- Alpha can stay fully opaque, as many tools save it: the normal only
+  counts where the colour picture shows too (the smaller of the two
+  alphas). Where either is 0 there is no normal.
 - Few normals look best: a flat face, a bevel one or two pixels wide, a
   rounded edge. Smooth gradients of normals read as soft clay.
 - Turning and mirroring a node turns and mirrors its normals with it.

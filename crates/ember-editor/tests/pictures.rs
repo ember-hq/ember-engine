@@ -1082,6 +1082,132 @@ fn a_normal_map_shades_a_sprite_by_the_light_and_no_map_changes_nothing() {
     }
 }
 
+/// A PNG of `w × h` pixels where `pixel(x, y)` gives each one.
+fn write_png(path: &Path, w: u32, h: u32, pixel: impl Fn(u32, u32) -> [u8; 4]) {
+    let mut e = png::Encoder::new(std::fs::File::create(path).unwrap(), w, h);
+    e.set_color(png::ColorType::Rgba);
+    e.set_depth(png::BitDepth::Eight);
+    let data: Vec<u8> = (0..h)
+        .flat_map(|y| (0..w).map(move |x| (x, y)))
+        .flat_map(|(x, y)| pixel(x, y))
+        .collect();
+    e.write_header().unwrap().write_image_data(&data).unwrap();
+}
+
+#[test]
+#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+fn an_opaque_normal_map_covers_only_where_its_sprite_shows() {
+    // Over the stone, a sprite that shows only a 4 × 4 corner, with a
+    // normal map saved fully opaque and facing down. The stone's relief
+    // must still show everywhere else.
+    let dir = relief_game(false);
+    write_png(&dir.join("art/ghost.png"), 48, 48, |x, y| {
+        if x < 4 && y < 4 {
+            [90, 90, 90, 255]
+        } else {
+            [0, 0, 0, 0]
+        }
+    });
+    write_png(&dir.join("art/ghost_n.png"), 48, 48, |_, _| {
+        [128, 10, 160, 255]
+    });
+    let main = std::fs::read_to_string(dir.join("scenes/main.escene")).unwrap();
+    let ghost = r#"(name: "Ghost", class: "Sprite", parent: ".", properties: {
+            "texture": String("art/ghost.png"), "filter": String("Nearest"),
+            "position": Vec2(80.0, 50.0), "normal_map": String("art/ghost_n.png"),
+        }),
+        (name: "Dark""#;
+    write(
+        &dir,
+        "scenes/covered.escene",
+        &main.replacen(r#"(name: "Dark""#, ghost, 1),
+    );
+    let shoot = |scene: &str| {
+        let shot = dir.join(format!("{scene}.png"));
+        let out = editor(&[
+            "render",
+            dir.to_str().unwrap(),
+            &format!("scenes/{scene}.escene"),
+            "-o",
+            shot.to_str().unwrap(),
+        ]);
+        assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
+        picture(&shot)
+    };
+    let mean = |(w, _, pixels): &(u32, u32, Vec<[u8; 4]>), x: u32, y: u32, size: u32| {
+        let (x, y, size) = (x * w / 160, y * w / 160, size * w / 160);
+        let sum: u32 = (y..y + size)
+            .flat_map(|j| (x..x + size).map(move |i| (i, j)))
+            .map(|(i, j)| {
+                let p = pixels[(j * w + i) as usize];
+                u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2])
+            })
+            .sum();
+        sum as f32 / (size * size) as f32
+    };
+    let (alone, covered) = (shoot("main"), shoot("covered"));
+    for (x, y) in [(70, 33), (70, 57)] {
+        let (a, b) = (mean(&alone, x, y, 20), mean(&covered, x, y, 20));
+        assert!(
+            a.abs_diff_f(b) < 0.08 * a.max(b) + 2.0,
+            "the stone's relief at {x},{y} under the clear part: {a} {b}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+fn a_sprite_with_a_material_covers_the_relief_under_it() {
+    // An opaque sprite with the built-in outline material over the stone:
+    // the light shades it flat, as it does a plain sprite (the material
+    // draw ends in a plain draw, which covers the relief).
+    let dir = relief_game(false);
+    write_png(&dir.join("art/cover.png"), 48, 48, |_, _| [60, 60, 60, 255]);
+    let main = std::fs::read_to_string(dir.join("scenes/main.escene")).unwrap();
+    let cover = r#"(name: "Cover", class: "Sprite", parent: ".", properties: {
+            "texture": String("art/cover.png"), "filter": String("Nearest"),
+            "position": Vec2(80.0, 50.0), "material": String("outline"),
+        }),
+        (name: "Dark""#;
+    write(
+        &dir,
+        "scenes/covered.escene",
+        &main.replacen(r#"(name: "Dark""#, cover, 1),
+    );
+    let shot = dir.join("covered.png");
+    let out = editor(&[
+        "render",
+        dir.to_str().unwrap(),
+        "scenes/covered.escene",
+        "-o",
+        shot.to_str().unwrap(),
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
+    let (w, _, pixels) = picture(&shot);
+    let mean = |x: u32, y: u32, size: u32| {
+        let (x, y, size) = (x * w / 160, y * w / 160, size * w / 160);
+        let sum: u32 = (y..y + size)
+            .flat_map(|j| (x..x + size).map(move |i| (i, j)))
+            .map(|(i, j)| {
+                let p = pixels[(j * w + i) as usize];
+                u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2])
+            })
+            .sum();
+        sum as f32 / (size * size) as f32
+    };
+    let (top, bottom) = (mean(70, 33, 20), mean(70, 57, 20));
+    assert!(
+        top > 0.0 && bottom > 0.0,
+        "the cover is lit: {top} {bottom}"
+    );
+    assert!(
+        top < bottom * 1.6,
+        "no relief under the cover: {top} {bottom}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 trait AbsDiff {
     fn abs_diff_f(self, other: f32) -> f32;
 }
