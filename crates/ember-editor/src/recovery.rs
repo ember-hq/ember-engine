@@ -428,6 +428,12 @@ impl Session {
         }
     }
 
+    /// This editor goes on without this game: the copies stay for the
+    /// next open, but no editor owns them any more.
+    pub fn release(self) {
+        let _ = std::fs::remove_file(self.dir.join(LOCK));
+    }
+
     /// Say "still running" again (systems that tell by the lock's time
     /// only). A no-op without copies.
     pub fn heartbeat(&self) {
@@ -464,6 +470,8 @@ pub struct OfferItem {
     pub rel: String,
     /// The copy's file.
     pub file: PathBuf,
+    /// The session folder it is in.
+    pub session: PathBuf,
     /// When the copy was written.
     pub saved: u64,
     /// The real file changed after the copy's work began.
@@ -511,6 +519,7 @@ impl Offers {
                 gone: now.is_none(),
                 rel: e.rel,
                 file,
+                session: dir.to_path_buf(),
                 saved: e.saved,
             });
         }
@@ -518,7 +527,8 @@ impl Offers {
 
     /// Newest first, one per file.
     fn finish_sorting(&mut self) {
-        self.items.sort_by(|a, b| b.saved.cmp(&a.saved));
+        self.items
+            .sort_by(|a, b| (b.saved, &b.session).cmp(&(a.saved, &a.session)));
         let mut seen: Vec<(Kind, String)> = Vec::new();
         self.items.retain(|i| {
             let key = (i.kind, i.rel.clone());
@@ -542,6 +552,40 @@ impl Offers {
             let _ = std::fs::remove_dir_all(d);
             if let Some(parent) = d.parent() {
                 let _ = std::fs::remove_dir(parent);
+            }
+        }
+    }
+}
+
+impl Offers {
+    /// [`Self::finish`], but the copies in `left` stay (a second scene
+    /// that could not be opened too): their sessions keep only them.
+    pub fn finish_except(self, left: &[OfferItem]) {
+        if left.is_empty() {
+            return self.finish();
+        }
+        for d in &self.dirs {
+            let mine: Vec<&OfferItem> = left.iter().filter(|i| &i.session == d).collect();
+            if mine.is_empty() {
+                let _ = std::fs::remove_dir_all(d);
+                if let Some(parent) = d.parent() {
+                    let _ = std::fs::remove_dir(parent);
+                }
+                continue;
+            }
+            let Some(mut m) = read_manifest(d) else {
+                continue;
+            };
+            let keep = |file: &str| {
+                mine.iter()
+                    .any(|i| i.file.file_name().is_some_and(|n| n == file))
+            };
+            for e in m.items.iter().filter(|e| !keep(&e.file)) {
+                let _ = std::fs::remove_file(d.join(&e.file));
+            }
+            m.items.retain(|e| keep(&e.file));
+            if let Ok(text) = serde_json::to_string_pretty(&m) {
+                let _ = put(&d.join(MANIFEST), text.as_bytes());
             }
         }
     }
@@ -790,6 +834,32 @@ mod tests {
             .unwrap();
         assert_eq!(store.prune(), 1);
         assert!(!session.exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The real check: a running process owns its copies, a dead one
+    /// does not (a child started and killed here).
+    #[cfg(unix)]
+    #[test]
+    fn the_operating_system_tells_a_crashed_editor_from_a_running_one() {
+        let dir = temp("os");
+        let g = game(&dir);
+        let store = RecoveryStore::in_dir(&dir.join("cfg"));
+        let mut s = store.session(&g, "Game");
+        s.write(scene("x", 1, &g.join("scenes/main.escene")))
+            .unwrap();
+        let lock = s.dir().join(LOCK);
+        // Its lock names this very process: running.
+        assert!(store.offers(&g, "Game").is_empty());
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        std::fs::write(&lock, child.id().to_string()).unwrap();
+        assert!(store.offers(&g, "Game").is_empty(), "the child runs");
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(store.offers(&g, "Game").items.len(), 1, "the child is gone");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

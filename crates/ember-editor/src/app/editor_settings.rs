@@ -74,6 +74,10 @@ pub enum Change {
     PauseOnSceneTab(bool),
     /// Each Play starts with an empty Output (`general.clear_output_on_play`).
     ClearOutputOnPlay(bool),
+    /// Recovery copies of unsaved work on or off (D9).
+    Autosave(bool),
+    /// Seconds between recovery copies (D9).
+    AutosaveEvery(u32),
     ReduceMotion(bool),
     Theme(ThemeChoice),
     Accent(String),
@@ -117,6 +121,17 @@ pub const POLL: Duration = Duration::from_secs(1);
 /// An accent swatch's side: a 24 point dot with room for its ring.
 const SWATCH: f32 = 32.0;
 
+/// The interval choices, in the order the segments show them.
+pub const AUTOSAVE_CHOICES: [u32; 4] = [15, 30, 60, 300];
+const AUTOSAVE_LABELS: [&str; 4] = ["15 s", "30 s", "1 min", "5 min"];
+
+/// The segment whose seconds are the nearest to `seconds`.
+fn autosave_segment(seconds: u32) -> usize {
+    (0..AUTOSAVE_CHOICES.len())
+        .min_by_key(|&i| AUTOSAVE_CHOICES[i].abs_diff(seconds))
+        .unwrap_or(1)
+}
+
 fn shortcut(mac: &str) -> String {
     if cfg!(target_os = "macos") {
         mac.to_string()
@@ -152,6 +167,9 @@ pub struct EditorSettingsPanel {
     pub pause: NodeId,
     /// Clear on play: the same setting as the Output's switch.
     pub clear_output: NodeId,
+    /// Autosave's switch and its interval (D9).
+    pub autosave: NodeId,
+    pub autosave_every: NodeId,
     pub themes: [ThemeCard; 3],
     /// The accent swatches, one button each.
     pub accents: Vec<NodeId>,
@@ -324,11 +342,35 @@ impl EditorSettingsPanel {
             false,
         );
         let clear_output = switch(tree, row, false);
+        let sec = shell.section(tree, 0, "Saving");
+        let card = shell.card(tree, 0, Some(sec));
+        let row = shell.row(
+            tree,
+            &card,
+            "Autosave a recovery copy",
+            "Unsaved work is copied in your editor folder, never over your files. After a crash the editor offers to restore it.",
+            false,
+        );
+        let autosave = switch(tree, row, true);
+        let row = shell.row(
+            tree,
+            &card,
+            "Copy every",
+            "A change is also copied a moment after you make it.",
+            false,
+        );
+        let autosave_every = add(
+            tree,
+            row,
+            Segmented::new(AUTOSAVE_LABELS, 1)
+                .with_min_size(Vec2::new(0.0, FIELD_H))
+                .expanding(),
+        );
         let general_defaults = defaults_row(
             tree,
             &mut shell,
             0,
-            "Play in the editor, pause on the Scene tab, keep the Output's lines.",
+            "Play in the editor, pause on the Scene tab, keep the Output's lines, autosave every 30 s.",
         );
 
         // Appearance.
@@ -464,6 +506,8 @@ impl EditorSettingsPanel {
             play,
             pause,
             clear_output,
+            autosave,
+            autosave_every,
             themes,
             accents,
             reduce_motion,
@@ -512,9 +556,13 @@ impl EditorSettingsPanel {
                 PlayDefault::Window => 1,
             });
         }
+        if let Some(c) = node_mut::<Segmented>(tree, self.autosave_every) {
+            c.set_selected(autosave_segment(s.autosave_seconds()));
+        }
         for (id, on) in [
             (self.pause, s.pause_on_scene_tab()),
             (self.clear_output, s.clear_output_on_play()),
+            (self.autosave, s.autosave()),
             (self.reduce_motion, s.reduce_motion()),
             (self.remember, s.remember_layout()),
         ] {
@@ -657,6 +705,8 @@ impl EditorSettingsPanel {
             Change::PauseOnSceneTab(on)
         } else if switch == self.clear_output {
             Change::ClearOutputOnPlay(on)
+        } else if switch == self.autosave {
+            Change::Autosave(on)
         } else if switch == self.reduce_motion {
             Change::ReduceMotion(on)
         } else if switch == self.remember {
@@ -702,6 +752,17 @@ impl ember_scene::Node for EditorSettingsPanel {
         });
         ctx.connect::<SegmentPicked>(me, |ctx, ev| {
             let me = ctx.current_id();
+            let every = ctx
+                .tree()
+                .get_as::<EditorSettingsPanel>(me)
+                .is_some_and(|p| p.autosave_every == ev.control);
+            if every {
+                let seconds = AUTOSAVE_CHOICES[ev.index.min(AUTOSAVE_CHOICES.len() - 1)];
+                emit(
+                    ctx,
+                    Some(EditorCommand::EditorSetting(Change::AutosaveEvery(seconds))),
+                );
+            }
             let ours = ctx
                 .tree()
                 .get_as::<EditorSettingsPanel>(me)
@@ -836,6 +897,8 @@ impl super::EditorApp {
             Change::PlayDefault(play) => self.prefs.current.set_play_default(play),
             Change::PauseOnSceneTab(on) => self.prefs.current.set_pause_on_scene_tab(on),
             Change::ClearOutputOnPlay(on) => self.prefs.current.set_clear_output_on_play(on),
+            Change::Autosave(on) => self.prefs.current.set_autosave(on),
+            Change::AutosaveEvery(s) => self.prefs.current.set_autosave_seconds(s),
             Change::ReduceMotion(on) => self.prefs.current.set_reduce_motion(on),
             Change::Theme(t) => self.prefs.current.set_theme_choice(t),
             Change::Accent(hex) => {
@@ -880,6 +943,8 @@ impl super::EditorApp {
                 if !keep && let Some(before) = self.prefs.before.take() {
                     self.prefs.current = before;
                     self.save_prefs();
+                    self.autosave_prefs_changed();
+                    self.autosave_prefs_changed();
                     self.apply_theme(ctx.tree(), panels);
                 }
                 self.prefs.open = false;

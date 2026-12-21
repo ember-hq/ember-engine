@@ -512,9 +512,42 @@ impl Document {
         assets: Option<AssetServer>,
     ) -> Result<Self, EditorError> {
         let scene = PackedScene::from_file(path)?;
-        let mut doc = Self::from_scene_with(&scene, classes, assets)?;
+        let newline = std::fs::read(path).is_ok_and(|b| b.ends_with(b"\n"));
+        Self::opened(path, &scene, newline, classes, assets)
+    }
+
+    /// A scene read from `text` (a recovery copy, D9) as the document of
+    /// `path`: it is unsaved (dirty), so nothing reaches the file until
+    /// the user saves.
+    pub fn open_recovered(
+        path: impl AsRef<Path>,
+        text: &str,
+        classes: impl Into<Arc<ClassDB>>,
+        assets: AssetServer,
+    ) -> Result<Self, EditorError> {
+        let path = path.as_ref();
+        let scene = PackedScene::from_ron(text)?;
+        let mut doc = Self::opened(
+            path,
+            &scene,
+            text.ends_with('\n'),
+            classes.into(),
+            Some(assets),
+        )?;
+        doc.saved_at = None;
+        Ok(doc)
+    }
+
+    fn opened(
+        path: &Path,
+        scene: &PackedScene,
+        newline: bool,
+        classes: Arc<ClassDB>,
+        assets: Option<AssetServer>,
+    ) -> Result<Self, EditorError> {
+        let mut doc = Self::from_scene_with(scene, classes, assets)?;
         doc.path = Some(path.to_path_buf());
-        doc.final_newline = std::fs::read(path).is_ok_and(|b| b.ends_with(b"\n"));
+        doc.final_newline = newline;
         // A read-only open (`--print`, `check`) records no new uid here either.
         let read_only = doc.assets.as_ref().is_some_and(AssetServer::is_read_only);
         doc.project_assets = match project_root(path) {
