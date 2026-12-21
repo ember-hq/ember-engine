@@ -5,7 +5,7 @@
 //! that changes under it.
 
 use crate::context::DrawPass;
-use crate::library::WorldView;
+use crate::library::{ParallaxView, WorldView, rect_in_space};
 use crate::scene_change::{SceneChange, SceneLibrary};
 use crate::signal::{ScopedConnection, SignalTable};
 use crate::{DrawContext, Node, NodeContext, NodeId, SceneError, Servers, Signal};
@@ -1224,23 +1224,67 @@ impl NodeTree {
     pub fn draw(&self, ctx: &mut DrawContext) {
         ctx.set_time(self.time);
         let screen = ctx.camera();
+        let mut parallax = None;
+        let mut world = screen;
         if let Some(view) = self.view {
             let canvas = ctx.viewport();
-            let world = view.camera(Vec2::new(canvas.w, canvas.h)).then(screen);
+            let size = Vec2::new(canvas.w, canvas.h);
+            let camera = view.camera(size);
+            // Where the camera is, for the parallax layers (A6): the
+            // top-left of what it shows, snapped as it is.
+            parallax = Some(ParallaxView {
+                origin: camera.offset,
+                zoom: camera.zoom,
+                snap: view.snap,
+            });
+            world = camera.then(screen);
             ctx.set_cameras(screen, world);
             ctx.render().set_camera(world);
         }
+        let shown = {
+            let r = ctx.render();
+            r.visible_area().unwrap_or_else(|| r.viewport())
+        };
+        let walk = Walk {
+            view: parallax,
+            world: seen_through(world, shown),
+            screen: seen_through(screen, shown),
+        };
         // Every visible node, sorted by z (stable: tree order within a
         // z), each drawn in its own space (v0.3 U3).
         let mut items = Vec::new();
         for id in self.pass_tops() {
-            self.collect_draws(id, Affine2::IDENTITY, 0.0, (0, false), &mut items);
+            self.collect_draws(
+                id,
+                Affine2::IDENTITY,
+                0.0,
+                (0, false),
+                None,
+                &walk,
+                &mut items,
+            );
         }
-        // Canvas layers first (the world is 0, U4), then z.
-        items.sort_by(|a, b| a.layer.cmp(&b.layer).then(a.z.total_cmp(&b.z)));
+        for (seq, item) in items.iter_mut().enumerate() {
+            item.seq = seq;
+        }
+        // Canvas layers first (the world is 0, U4), then z. A parallax
+        // layer is one block at its own z, its nodes by theirs inside it
+        // (A6); the rest keep tree order within a z.
+        items.sort_by(|a, b| {
+            a.layer
+                .cmp(&b.layer)
+                .then(a.band_z().total_cmp(&b.band_z()))
+                .then(a.band_seq().cmp(&b.band_seq()))
+                .then(a.z.total_cmp(&b.z))
+                .then(a.seq.cmp(&b.seq))
+        });
         // The space pushed now: draws in a row in one space share it.
         let mut pushed: Option<Affine2> = None;
         let mut in_screen = false;
+        // The parallax layer being drawn, and whether its fog's layer is
+        // open (A6).
+        let mut band: Option<NodeId> = None;
+        let mut fogged: Option<Band> = None;
         let pass = ctx.pass();
         for item in &items {
             let Some(node) = self.get(item.id) else {
@@ -1249,6 +1293,21 @@ impl NodeTree {
             if pass != DrawPass::All && (item.screen || node.is_ui()) != (pass == DrawPass::Screen)
             {
                 continue;
+            }
+            let item_band = item.band.map(|b| b.id);
+            if item_band != band {
+                if let Some(open) = fogged.take() {
+                    end_fog(ctx, &open);
+                }
+                if let Some(b) = item.band.filter(|b| b.fog.is_some())
+                    && ctx.render().begin_layer(shown)
+                {
+                    if ctx.render().blend() != ember_servers::BlendMode::Alpha {
+                        ctx.render().set_blend(ember_servers::BlendMode::Alpha);
+                    }
+                    fogged = Some(b);
+                }
+                band = item_band;
             }
             if item.screen != in_screen {
                 if pushed.take().is_some() {
@@ -1299,6 +1358,9 @@ impl NodeTree {
             if let (Some(start), Some(end)) = (ui_start, ui_start.and(ember_core::perf::now())) {
                 self.profiler.add_ui_draw(end - start);
             }
+        }
+        if let Some(open) = fogged.take() {
+            end_fog(ctx, &open);
         }
         if ctx.render().blend() != ember_servers::BlendMode::Alpha {
             ctx.render().set_blend(ember_servers::BlendMode::Alpha);
@@ -1847,13 +1909,16 @@ impl NodeTree {
     /// the parent's space to the tree's top. A node that
     /// [`draws_with_children`](Node::draws_with_children) is one item.
     /// `canvas` is the layer and whether it is in screen space (a
-    /// `CanvasLayer` above, U4).
+    /// `CanvasLayer` above, U4); `band` the parallax layer it is in (A6).
+    #[allow(clippy::too_many_arguments)]
     fn collect_draws(
         &self,
         id: NodeId,
         space: Affine2,
         base_z: f32,
         canvas: (i32, bool),
+        band: Option<Band>,
+        walk: &Walk,
         out: &mut Vec<DrawItem>,
     ) {
         let Some(node) = self.get(id) else { return };
@@ -1867,40 +1932,66 @@ impl NodeTree {
             None => (space, base_z, canvas),
         };
         let z = base_z + node.z();
+        let item = |space, kind, band| DrawItem {
+            z,
+            layer,
+            screen,
+            id,
+            space,
+            kind,
+            band,
+            seq: 0,
+        };
         if node.draws_with_children() {
-            out.push(DrawItem {
-                z,
-                layer,
-                screen,
-                id,
-                space,
-                kind: DrawKind::Subtree,
-            });
+            out.push(item(space, DrawKind::Subtree, band));
             return;
         }
         let own = match node.transform() {
             Some(t) if !t.is_identity() => space * t.to_affine(),
             _ => space,
         };
-        out.push(DrawItem {
-            z,
-            layer,
-            screen,
-            id,
-            space: own,
-            kind: DrawKind::Node,
-        });
-        for child in self.children(id) {
-            self.collect_draws(*child, own, z, (layer, screen), out);
+        // A parallax layer (A6): shifted by the camera at its factor, in
+        // the top space, and a band of its own unless it is in one.
+        let parallax = node.parallax();
+        let (own, band) = match parallax {
+            Some(p) => {
+                let shift = p.shift(walk.view.as_ref(), screen);
+                let own = match shift == Vec2::ZERO {
+                    true => own,
+                    false => Affine2::from_translation(shift) * own,
+                };
+                let band = band.or(Some(Band {
+                    z,
+                    seq: out.len(),
+                    id,
+                    fog: p.fog(),
+                }));
+                (own, band)
+            }
+            None => (own, band),
+        };
+        out.push(item(own, DrawKind::Node, band));
+        // Its children once, or once per copy of a repeated layer.
+        let ((x0, x1), (y0, y1)) = match parallax {
+            Some(p) if p.repeat.x > 0.0 || p.repeat.y > 0.0 => {
+                let visible = if screen { walk.screen } else { walk.world };
+                rect_in_space(visible, own).map_or(((0, 0), (0, 0)), |r| p.copies(r))
+            }
+            _ => ((0, 0), (0, 0)),
+        };
+        let repeat = parallax.map_or(Vec2::ZERO, |p| p.repeat);
+        for ky in y0..=y1 {
+            for kx in x0..=x1 {
+                let copy = match (kx, ky) {
+                    (0, 0) => own,
+                    _ => own * Affine2::from_translation(Vec2::new(kx as f32, ky as f32) * repeat),
+                };
+                for child in self.children(id) {
+                    self.collect_draws(*child, copy, z, (layer, screen), band, walk, out);
+                }
+            }
         }
-        out.push(DrawItem {
-            z,
-            layer,
-            screen,
-            id,
-            space: own,
-            kind: DrawKind::After,
-        });
+        out.push(item(own, DrawKind::After, band));
     }
 
     fn draw_subtree(&self, id: NodeId, z: f32, ctx: &mut DrawContext) {
@@ -1985,6 +2076,82 @@ struct DrawItem {
     /// The node's space (or, for `Subtree`, its parent's) from the top.
     space: Affine2,
     kind: DrawKind,
+    /// The parallax layer it is drawn in, if any (A6).
+    band: Option<Band>,
+    /// Its place in tree order, before sorting.
+    seq: usize,
+}
+
+impl DrawItem {
+    /// The `z` it sorts by first: its parallax layer's, or its own.
+    fn band_z(&self) -> f32 {
+        self.band.map_or(self.z, |b| b.z)
+    }
+
+    /// What keeps a parallax layer's draws together: the layer's place
+    /// in tree order, or the item's own.
+    fn band_seq(&self) -> usize {
+        self.band.map_or(self.seq, |b| b.seq)
+    }
+}
+
+/// A parallax layer its subtree is drawn in as one block (A6): the
+/// outermost one when they nest.
+#[derive(Debug, Clone, Copy)]
+struct Band {
+    z: f32,
+    /// The layer's own draw's place in tree order.
+    seq: usize,
+    id: NodeId,
+    fog: Option<(ember_core::Color, f32)>,
+}
+
+/// What the parallax layers need while the draws are collected: where
+/// the camera is (`None` without a `Camera2D`), and the rects the
+/// canvas shows, in world units and in screen units.
+struct Walk {
+    view: Option<ParallaxView>,
+    world: ember_core::math::Rect,
+    screen: ember_core::math::Rect,
+}
+
+/// The rect of the space `camera` maps to the screen that `shown` (a
+/// screen rect) shows.
+fn seen_through(
+    camera: ember_servers::Camera2d,
+    shown: ember_core::math::Rect,
+) -> ember_core::math::Rect {
+    let a = camera.screen_to_world(Vec2::new(shown.x, shown.y));
+    let b = camera.screen_to_world(Vec2::new(shown.x + shown.w, shown.y + shown.h));
+    ember_core::math::Rect::new(
+        a.x.min(b.x),
+        a.y.min(b.y),
+        (b.x - a.x).abs(),
+        (b.y - a.y).abs(),
+    )
+}
+
+/// Close the layer a fogged parallax layer was drawn on, laying it down
+/// through the built-in `flash` shader: every colour mixed toward the
+/// fog's by its amount (A6, ADR-114).
+fn end_fog(ctx: &mut DrawContext, band: &Band) {
+    let Some((color, amount)) = band.fog else {
+        return;
+    };
+    // `flash`'s parameters, in order: `color`, `amount`.
+    let values = [
+        [color.r, color.g, color.b, color.a],
+        [amount, 0.0, 0.0, 0.0],
+    ];
+    let material = ember_servers::Material {
+        shader: ember_servers::ShaderRef::Builtin(ember_servers::Builtin::Flash),
+        values: &values,
+        time: ctx.time() as f32,
+    };
+    if ctx.render().blend() != ember_servers::BlendMode::Alpha {
+        ctx.render().set_blend(ember_servers::BlendMode::Alpha);
+    }
+    ctx.render().end_layer(&material);
 }
 
 /// Draw `node`, through its material when the tree does that (v0.4
@@ -2130,6 +2297,13 @@ mod tests {
         t.reparent(c, a).unwrap();
         assert_eq!(t.children(a), &[b, c]);
         assert!(t.children(b).is_empty());
+    }
+
+    #[test]
+    fn fog_uses_the_flash_parameters_in_order() {
+        let code = ember_servers::Builtin::Flash.code();
+        let names: Vec<_> = code.params.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["color", "amount"]);
     }
 
     #[test]

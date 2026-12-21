@@ -6,13 +6,14 @@ breaks a light, the test fails and shows you the difference.
 
 ## What is covered
 
-Seven pictures from five games (`crates/ember-editor/tests/picture_approval.rs`):
+Eight pictures from six games (`crates/ember-editor/tests/picture_approval.rs`):
 
 | Game | Pictures |
 |---|---|
 | Player demo (`crates/ember-player/demo`) | `demo-title` (frame 90), `demo-walk` (walking right, frame 90) |
 | Lit check (`crates/ember-player/litcheck`) | `litcheck-relief` (normal map, frame 30) |
 | Web check (`crates/ember-player/webcheck`) | `webcheck-looks` (frame 90) |
+| Parallax check (`crates/ember-player/parallaxcheck`) | `parallaxcheck-drive` (frame 120) |
 | Platformer template | `platformer-start` (frame 20), `platformer-run-jump` (frame 100) |
 | Empty template | `empty-start` (frame 1) |
 

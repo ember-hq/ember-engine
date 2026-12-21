@@ -47,6 +47,7 @@ pub mod docks;
 pub mod editor_settings;
 pub mod flame;
 pub mod gizmo;
+pub mod help_view;
 pub mod inspector;
 pub mod layout;
 pub mod live_view;
@@ -80,6 +81,7 @@ pub use console_view::{ConsoleInput, ConsolePanel, ModeChip, console_rect};
 pub use dialog::preview_dialog;
 pub use docks::{BottomTab, DockLayout, DockPlace, DockSide, Docks, LeftTab, RightTab};
 pub use editor_settings::{EditorPage, EditorSettingsPanel};
+pub use help_view::{HelpTarget, HelpWindow, PageView, TopicList};
 pub use inspector::{
     Action, ConnectForm, Extras, InspectCommand, Inspector, MaterialView, NEW_SCRIPT, NEW_SHADER,
     NO_MATERIAL, Page, PickFor, ScriptView,
@@ -265,6 +267,9 @@ pub enum EditorCommand {
     /// Run > Editor Bridge (MCP), or the menu bar's chip: turn the
     /// bridge on or off (D6).
     ToggleBridge,
+    /// Help › Help (F1), What's New, Changes: open Help on a page (D13).
+    OpenHelp(help_view::HelpTarget),
+    CloseHelp,
     /// Help > a built-in demo: play it in a new editor window, on a copy
     /// of the sample game or on the start screen
     /// (`crate::demo::BUILT_IN`'s index). Only the menu sends it: the
@@ -453,6 +458,8 @@ pub struct Panels {
     pub editor_settings: NodeId,
     /// The Add Node dialog (D7.8).
     pub add_node: NodeId,
+    /// Help (D13).
+    pub help: NodeId,
 }
 
 /// A tile set open in the Tiles tab (F2).
@@ -3810,6 +3817,12 @@ impl EditorApp {
                 *slot = a;
             }
         }
+        if let Some(mut h) = node_mut::<HelpWindow>(tree, p.help).cloned() {
+            h.set_icons(tree, sheet);
+            if let Some(slot) = node_mut::<HelpWindow>(tree, p.help) {
+                *slot = h;
+            }
+        }
         if let Some(c) = node_mut::<ConsolePanel>(tree, p.console).cloned() {
             c.set_icons(tree, sheet);
         }
@@ -4150,6 +4163,8 @@ impl EditorApp {
                 EditorCommand::Outline(c) => self.outline_command(c),
                 EditorCommand::Inspect(c) => self.inspect_command(c),
                 EditorCommand::OpenAddNode => self.open_add_node(ctx.tree(), panels),
+                EditorCommand::OpenHelp(target) => self.open_help(&target, ctx.tree(), panels),
+                EditorCommand::CloseHelp => self.close_help(ctx.tree(), panels),
                 EditorCommand::CloseAddNode => {
                     self.close_add_node(ctx.tree(), panels, None);
                     self.status = "Nothing added".into();
@@ -5523,6 +5538,11 @@ impl Node for EditorApp {
         if adding && !alerting && !modal && !prefs_open {
             self.add_node_keys(&input, escape, ctx.tree(), panels);
         }
+        // Help (D13).
+        let helping = !playing && self.help_open(ctx.tree(), panels);
+        if helping && !alerting && !modal && !prefs_open && !adding {
+            self.help_keys(&input, escape, ctx.tree(), panels);
+        }
         self.watch_theme_file(ctx.tree(), panels);
         let command = input.is_key_down(Key::LeftControl)
             || input.is_key_down(Key::RightControl)
@@ -5533,7 +5553,7 @@ impl Node for EditorApp {
                 page: EditorPage::General,
             });
         }
-        let modal = modal || alerting || prefs_open || adding;
+        let modal = modal || alerting || prefs_open || adding || helping;
         let escape = escape && !modal;
         if menu_open && input.is_key_pressed(Key::Escape) {
             close_menu(ctx.tree(), panels);
@@ -5680,6 +5700,13 @@ impl Node for EditorApp {
             || (self.tile_view && self.tiles.is_some())
             || in_code
             || focused.is_some_and(|f| tree.get(f).is_some_and(|n| n.as_any().is::<TextInput>()));
+        // F1: Help, on the selected node's page (D13). The shell keeps
+        // its keys.
+        if pressed(Key::F1) && !modal && !shelling {
+            self.pending.push(Request::Command(EditorCommand::OpenHelp(
+                HelpTarget::Context,
+            )));
+        }
         let spriting = self.sprite_view && self.sprites.is_some() && !modal;
         if spriting && let Some(d) = self.sprites.as_mut() {
             d.time += dt;
@@ -6242,7 +6269,9 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
             .register::<FramePreview>()
             .register::<setting_row::SettingRow>()
             .register::<ClassList>()
-            .register::<ClassCard>(),
+            .register::<ClassCard>()
+            .register::<TopicList>()
+            .register::<PageView>(),
     );
     // The editor picks the pointer itself (`show_cursor`): the UI's
     // shape (a splitter's arrows) and the scene view's.
@@ -6274,6 +6303,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
     // The alert last: it asks over everything, a dialog too.
     let editor_settings = EditorSettingsPanel::build(tree, ui_root, &layout);
     let add_node = AddNodeDialog::build(tree, ui_root);
+    let help = HelpWindow::build(tree, ui_root);
     let alert = UnsavedAlert::build(tree, ui_root);
     alert.alert.place(tree, layout.window);
     let panels = Panels {
@@ -6297,6 +6327,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
         alert: add(tree, root, alert),
         editor_settings: add(tree, root, editor_settings),
         add_node: add(tree, root, add_node),
+        help: add(tree, root, help),
     };
     let live = add(tree, root, live);
     if let Some(app) = node_mut::<EditorApp>(tree, root) {

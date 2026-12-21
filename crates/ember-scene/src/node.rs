@@ -176,6 +176,14 @@ pub trait Node: Object + NodeName {
         None
     }
 
+    /// `Some` for a node whose subtree is a depth layer
+    /// ([`ParallaxLayer`](crate::ParallaxLayer), v0.5 A6, ADR-114): the
+    /// tree shifts it by the camera at its scroll factor, repeats it,
+    /// fogs it, and draws it as one block at its `z`.
+    fn parallax(&self) -> Option<crate::Parallax> {
+        None
+    }
+
     /// How `draw` is laid over what is there (v0.4 L1).
     fn blend(&self) -> ember_servers::BlendMode {
         ember_servers::BlendMode::Alpha

@@ -9,6 +9,18 @@ the starter kit.
 
 ### Added
 
+- **Help in the editor** (ADR-117), offline. F1 opens it; with a node
+  selected, on that node's page (its properties, signals and methods).
+  Help › What's New and All Changes show the release notes, and the
+  first game opened after an update shows What's new once
+  (`help.last_seen_version` in the editor's settings). A searchable list
+  holds every node, the Luau API, the guides and the changes; links,
+  Back (Alt+←) and the arrows move between pages. The node pages are
+  made from the node classes, so a new node gets its page by itself; a
+  test fails when a built-in node has no summary or a property no
+  description. `make help-docs` (`ember-editor docs <folder>`) writes the
+  pages as Markdown files with an `index.json`, for the website. See
+  `docs/guides/help.md`.
 - **Touch controls and gestures** (ADR-115). Two new UI nodes press your
   actions from a touch screen: `TouchButton` holds an action while a finger
   is on it, and `TouchJoystick` holds left, right, up and down as it leans
@@ -46,6 +58,15 @@ the starter kit.
   `set_material_param("lut", "art/x.png")`), the shader gets `lut_size`.
 - `ember-player/passcheck`, a small game that shows all of these (keys 1 to 6),
   native and on the web.
+- **Parallax layers** (ADR-114). A new node, `ParallaxLayer`, moves its
+  children slower or faster than the camera: `scroll_factor` 0 keeps a sky
+  still, 0.5 makes far hills glide, more than 1 rushes bushes past in front.
+  `repeat_size` repeats a strip of art without end, `fog_amount` and
+  `fog_color` fade a far layer into the mist, `scroll_offset` lets a script
+  make clouds drift. A layer draws as one block at its `z`. In the editor it
+  stays where you put it; with `pixel_snap` it lands on whole pixels too.
+  Same look on desktop and on the web. See `docs/guides/parallax.md`, and
+  `ember-player/parallaxcheck`, a small game with five layers.
 - **Autosave and crash recovery** (ADR-113). While scenes or scripts are
   unsaved, the editor keeps recovery copies in its own folder (every 30 s
   and a moment after a change; Editor Settings › General › Saving turns it
@@ -90,6 +111,15 @@ the starter kit.
   uploads the actual, expected and diff pictures. `make pictures` runs them;
   `make pictures-approve` approves new ones after an intended change. See
   `docs/guides/picture-tests.md`.
+- **Browser matrix.** Web builds of four games (the player demo, the look
+  and lit checks, the Platformer template) are played in headless
+  Chromium, Firefox and WebKit in CI. A console error, a page error or a
+  blank canvas fails the job; a table of frame times goes to the job's
+  summary (software GL there, so not real-device numbers). `make browsers`
+  runs it on your computer. See `docs/guides/browser-matrix.md`.
+- **Frame times in the web page** (ADR-116). Every web build's page keeps
+  its frame times in `window.__ember`: type `__ember.stats()` in the
+  browser's console to see the mean and p95 frame time.
 
 ### Fixed
 

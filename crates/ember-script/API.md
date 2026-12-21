@@ -577,6 +577,21 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `expand` | bool | `false` | In a VBox or HBox: it takes a share of the room left over. |
 | `visible` | bool | `true` | Off hides it and its children; they take no input. |
 
+### ParallaxLayer
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `scroll_factor` | vector | `vec2(0.5, 0.5)` | How fast the layer moves when the camera moves: 0 stays fixed on the screen (a sky), 0.5 is half as fast as the world (far hills), 1 moves with the world, more than 1 is faster (things in front). |
+| `scroll_offset` | vector | `vec2(0, 0)` | Moves the layer more, in pixels. Change it from a script to make clouds drift. |
+| `repeat_size` | vector | `vec2(0, 0)` | The size of one strip of the layer, laid out from 0: the strip repeats endlessly every that many pixels. 0 on an axis does not repeat on that axis. |
+| `fog_color` | color | `{ r = 0.75, g = 0.8125, b = 0.875, a = 1 }` | The colour the layer fades toward with fog_amount: the colour of the mist or of the sky behind. |
+| `fog_amount` | number | `0` | How misty the layer looks, from 0 (as painted) to 1 (all fog colour). Far layers want more. |
+| `visible` | bool | `true` | Off hides the node and its children. They still run. |
+| `z` | number | `0` | Where the whole layer draws among the world: lower is behind. Its children's own z only sort them inside the layer. |
+
 ### Particles2D
 
 | Property | Kind | Default | What it does |

@@ -34,3 +34,6 @@ ember-vault/.obsidian/workspace-mobile.json
 ember-vault/.obsidian/cache
 ember-vault/.trash/
 __pycache__/
+
+# Node (scripts/browser-matrix)
+node_modules/

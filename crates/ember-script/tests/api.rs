@@ -1380,6 +1380,51 @@ end
     assert!(g.tree.get_as::<Timer>(timer).unwrap().is_stopped());
 }
 
+/// v0.5 A6: a script reads and sets a `ParallaxLayer`'s properties, and
+/// drifts its clouds through `scroll_offset`.
+#[test]
+fn scripts_read_and_set_a_parallax_layer() {
+    let mut tree = rooted("scripts/a.luau");
+    let layer = spawn(
+        &mut tree,
+        ember_scene::ParallaxLayer::default().named("Clouds"),
+    );
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            r#"
+export = { factor = vec2(0, 0) }
+function ready(self)
+    local clouds = self:get_node("Clouds")
+    self.factor = clouds.scroll_factor
+    clouds.scroll_factor = vec2(0.2, 1)
+    clouds.repeat_size = vec2(320, 0)
+    clouds.fog_amount = 0.4
+    clouds.fog_color = { r = 0.5, g = 0.5, b = 0.75, a = 1 }
+end
+function process(self, dt)
+    local clouds = self:get_node("Clouds")
+    clouds.scroll_offset = clouds.scroll_offset + vec2(10, 0)
+end
+"#,
+        )],
+    );
+    g.frames(2);
+    assert_eq!(g.tree.take_script_errors(), Vec::<String>::new());
+    let l = g.tree.get_as::<ember_scene::ParallaxLayer>(layer).unwrap();
+    assert_eq!(l.scroll_factor, Vec2::new(0.2, 1.0));
+    assert_eq!(l.repeat_size, Vec2::new(320.0, 0.0));
+    assert_eq!(l.fog_amount, 0.4);
+    assert_eq!(l.fog_color, ember_core::Color::new(0.5, 0.5, 0.75, 1.0));
+    assert_eq!(l.scroll_offset, Vec2::new(20.0, 0.0));
+    let root = g.tree.root().unwrap();
+    assert_eq!(
+        g.field(root, "factor"),
+        Some(Variant::Vec2(Vec2::splat(0.5)))
+    );
+}
+
 #[test]
 fn a_method_of_another_class_is_not_there_and_a_scripts_own_comes_first() {
     let mut tree = rooted("scripts/a.luau");

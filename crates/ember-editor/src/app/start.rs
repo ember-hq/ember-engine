@@ -282,6 +282,7 @@ impl StartScreen {
                     .touch(&opened.project.name, &opened.dir, recent::now());
                 self.recent.save(&self.store);
                 let mut app = opened.app.with_storage(self.store.clone());
+                app.offer_whats_new();
                 app.status = status.unwrap_or_else(|| format!("Opened {}", opened.project.name));
                 ctx.change_scene(SceneChange::build(
                     move |tree: &mut NodeTree, _: &SceneLibrary| -> Result<NodeId, SceneError> {

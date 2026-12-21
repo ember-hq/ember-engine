@@ -68,6 +68,64 @@
            in it, then open <code>http://localhost:8000</code>.</p>
     </div>
 
+    <!-- Frame times for tests and the console (ADR-116): window.__ember.
+         It times the animation frames the game draws in and changes
+         nothing the game does. Try __ember.stats() in the console. -->
+    <script>
+        (() => {
+            const KEEP = 600;
+            const ember = window.__ember = window.__ember || {};
+            // Frames so far, and the newest KEEP frame intervals (time from
+            // one frame to the next) and frame work (time in the game's
+            // frame code), in milliseconds.
+            ember.frames = 0;
+            ember.intervals = [];
+            ember.work = [];
+            const push = (list, value) => {
+                list.push(value);
+                if (list.length > KEEP) list.shift();
+            };
+            const summary = (list) => {
+                if (list.length === 0) return { mean: 0, p95: 0 };
+                const sorted = [...list].sort((a, b) => a - b);
+                const mean = list.reduce((a, b) => a + b, 0) / list.length;
+                const p95 = sorted[Math.min(sorted.length - 1, Math.ceil(0.95 * sorted.length) - 1)];
+                return { mean, p95 };
+            };
+            // Over the newest `count` frames (default: all kept).
+            ember.stats = (count = KEEP) => {
+                const intervals = ember.intervals.slice(-count);
+                const interval = summary(intervals);
+                return {
+                    frames: ember.frames,
+                    fps: interval.mean > 0 ? 1000 / interval.mean : 0,
+                    interval,
+                    work: summary(ember.work.slice(-count)),
+                };
+            };
+            // Callbacks with the same timestamp belong to one frame.
+            let last = null;
+            let work = 0;
+            const raf = window.requestAnimationFrame.bind(window);
+            window.requestAnimationFrame = (callback) => raf((time) => {
+                if (time !== last) {
+                    if (last !== null) {
+                        push(ember.intervals, time - last);
+                        push(ember.work, work);
+                    }
+                    ember.frames++;
+                    last = time;
+                    work = 0;
+                }
+                const start = performance.now();
+                try {
+                    callback(time);
+                } finally {
+                    work += performance.now() - start;
+                }
+            });
+        })();
+    </script>
     <script src="mq_js_bundle.js"></script>
     <script src="ember_storage.js"></script>
     <!-- Fullscreen and the clipboard (ADR-093). -->

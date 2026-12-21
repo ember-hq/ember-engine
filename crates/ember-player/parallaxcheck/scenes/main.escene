@@ -1,0 +1,171 @@
+(
+    format: 1,
+    uid: "uid://ember_parallax_check_main",
+    nodes: [
+        (
+            name: "Valley",
+            class: "Node2D",
+        ),
+        (
+            name: "Camera",
+            class: "Camera2D",
+            parent: ".",
+            script: "scripts/drive.luau",
+            properties: {
+                "pixel_snap": Bool(true),
+                "position": Vec2(160.0, 90.0),
+            },
+        ),
+        (
+            name: "Sky",
+            class: "ParallaxLayer",
+            parent: ".",
+            properties: {
+                "scroll_factor": Vec2(0.0, 0.0),
+                "z": Float(-40.0),
+            },
+        ),
+        (
+            name: "Blue",
+            class: "Shape2D",
+            parent: "Sky",
+            properties: {
+                "color": Color(0.55, 0.72, 0.9, 1.0),
+                "position": Vec2(160.0, 90.0),
+                "size": Vec2(320.0, 180.0),
+            },
+        ),
+        (
+            name: "Sun",
+            class: "Shape2D",
+            parent: "Sky",
+            properties: {
+                "color": Color(1.0, 0.9, 0.55, 1.0),
+                "position": Vec2(250.0, 42.0),
+                "radius": Float(14.0),
+                "shape": String("Circle"),
+            },
+        ),
+        (
+            name: "Mountains",
+            class: "ParallaxLayer",
+            parent: ".",
+            properties: {
+                "fog_amount": Float(0.55),
+                "fog_color": Color(0.55, 0.72, 0.9, 1.0),
+                "repeat_size": Vec2(120.0, 0.0),
+                "scroll_factor": Vec2(0.25, 1.0),
+                "z": Float(-30.0),
+            },
+        ),
+        (
+            name: "Peak",
+            class: "Shape2D",
+            parent: "Mountains",
+            properties: {
+                "color": Color(0.3, 0.32, 0.45, 1.0),
+                "position": Vec2(30.0, 130.0),
+                "radius": Float(48.0),
+                "shape": String("Polygon"),
+                "sides": Int(3),
+            },
+        ),
+        (
+            name: "Shoulder",
+            class: "Shape2D",
+            parent: "Mountains",
+            properties: {
+                "color": Color(0.3, 0.32, 0.45, 1.0),
+                "position": Vec2(88.0, 138.0),
+                "radius": Float(34.0),
+                "shape": String("Polygon"),
+                "sides": Int(3),
+            },
+        ),
+        (
+            name: "Hills",
+            class: "ParallaxLayer",
+            parent: ".",
+            properties: {
+                "fog_amount": Float(0.25),
+                "fog_color": Color(0.55, 0.72, 0.9, 1.0),
+                "repeat_size": Vec2(90.0, 0.0),
+                "scroll_factor": Vec2(0.5, 1.0),
+                "z": Float(-20.0),
+            },
+        ),
+        (
+            name: "Round",
+            class: "Shape2D",
+            parent: "Hills",
+            properties: {
+                "color": Color(0.25, 0.5, 0.3, 1.0),
+                "position": Vec2(20.0, 168.0),
+                "radius": Float(32.0),
+                "shape": String("Circle"),
+            },
+        ),
+        (
+            name: "Small",
+            class: "Shape2D",
+            parent: "Hills",
+            properties: {
+                "color": Color(0.25, 0.5, 0.3, 1.0),
+                "position": Vec2(66.0, 174.0),
+                "radius": Float(22.0),
+                "shape": String("Circle"),
+            },
+        ),
+        (
+            name: "Foot",
+            class: "Shape2D",
+            parent: "Hills",
+            properties: {
+                "color": Color(0.25, 0.5, 0.3, 1.0),
+                "position": Vec2(45.0, 158.0),
+                "size": Vec2(90.0, 12.0),
+            },
+        ),
+        (
+            name: "Ground",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "color": Color(0.45, 0.33, 0.2, 1.0),
+                "position": Vec2(1000.0, 172.0),
+                "size": Vec2(2400.0, 16.0),
+            },
+        ),
+        (
+            name: "Post",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "color": Color(0.35, 0.22, 0.12, 1.0),
+                "position": Vec2(200.0, 152.0),
+                "size": Vec2(6.0, 24.0),
+            },
+        ),
+        (
+            name: "Bushes",
+            class: "ParallaxLayer",
+            parent: ".",
+            properties: {
+                "repeat_size": Vec2(150.0, 0.0),
+                "scroll_factor": Vec2(1.5, 1.0),
+                "z": Float(20.0),
+            },
+        ),
+        (
+            name: "Bush",
+            class: "Shape2D",
+            parent: "Bushes",
+            properties: {
+                "color": Color(0.1, 0.22, 0.12, 1.0),
+                "position": Vec2(40.0, 184.0),
+                "radius": Float(20.0),
+                "shape": String("Circle"),
+            },
+        ),
+    ],
+)

@@ -181,7 +181,13 @@ fn addable_classes_come_from_the_class_db() {
             ),
             (
                 "Node2D",
-                vec!["Node2D", "Camera2D", "Path2D", "PathFollow2D"]
+                vec![
+                    "Node2D",
+                    "Camera2D",
+                    "ParallaxLayer",
+                    "Path2D",
+                    "PathFollow2D"
+                ]
             ),
             (
                 "CanvasItem",

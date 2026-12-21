@@ -126,6 +126,11 @@ pub fn class_info(class: &str) -> ClassInfo {
             "Chooses which part of the world the screen shows. It can follow a node smoothly, stay inside limits and shake.",
             None,
         ),
+        "ParallaxLayer" => (
+            "A depth layer that scrolls slower or faster",
+            "Moves its children slower or faster than the camera, so the scene has depth: far hills, a still sky, leaves in front. It can repeat a strip endlessly and fade it into mist.",
+            None,
+        ),
         "Path2D" => (
             "A line of points",
             "A line through points placed in the scene view. A PathFollow2D under it rides along it.",

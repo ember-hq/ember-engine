@@ -342,8 +342,9 @@ key kept in the repository's secrets.
 
 **Browsers.** The game was played in headless Chromium 148 (the engine
 of Chrome, Edge, Brave and Opera) and WebKit 26.4 (the engine of Safari).
-Firefox has not been checked yet: try your game in it before you
-publish. The page needs WebGL and WebAssembly, which every current
+Firefox has not been checked by hand yet: try your game in it before you
+publish. The engine's CI also plays four web builds in headless Chromium,
+Firefox and WebKit on every change (`docs/guides/browser-matrix.md`). The page needs WebGL and WebAssembly, which every current
 desktop browser has; a browser that cannot load the player shows
 "Sorry, this browser cannot run this game."
 
