@@ -51,5 +51,5 @@ cannot be read leaves the old sprite and puts a warning in the Output panel.
 
 Tilemap layers and cels, the hue / saturation / colour / luminosity blend
 modes (drawn as Normal), the blend mode and tint of a group (its eye and
-opacity do apply), reference layers, the colour profile and
+opacity do apply: a group with opacity is drawn whole, then laid at it), reference layers, the colour profile and
 the file's palette names.

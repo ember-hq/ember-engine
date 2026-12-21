@@ -579,3 +579,34 @@ fn each_way_of_a_ping_pong_is_one_repeat_and_the_turn_shows_once() {
         assert!(c.frames.windows(2).all(|w| w[0] != w[1]), "{}", c.name);
     }
 }
+
+#[test]
+fn a_half_clear_group_is_drawn_whole_then_laid_at_its_opacity() {
+    // Two opaque children over each other in a group at 128: the group
+    // shows at 128 (the top child), not 192 as two layers of 128 would.
+    let mut b = AseBuilder::rgba(1, 1);
+    let group = b.group("g");
+    let low = b.layer_in_group("low", group);
+    let high = b.layer_in_group("high", group);
+    b.opacity(group, 128);
+    let f = b.frame(100);
+    b.cel(f, low, 0, 0, 1, 1, &RED);
+    b.cel(f, high, 0, 0, 1, 1, &BLUE);
+    let file = AseFile::parse(&b.build()).unwrap();
+    assert_eq!(px(&file, 0, 0, 0), [0, 0, 255, 128]);
+}
+
+#[test]
+fn a_half_clear_group_lies_over_the_layers_below_it() {
+    let mut b = AseBuilder::rgba(1, 1);
+    let base = b.layer("base");
+    let group = b.group("g");
+    let leaf = b.layer_in_group("leaf", group);
+    b.opacity(group, 128);
+    let f = b.frame(100);
+    b.cel(f, base, 0, 0, 1, 1, &[0, 0, 0, 255]);
+    b.cel(f, leaf, 0, 0, 1, 1, &[255, 255, 255, 255]);
+    let file = AseFile::parse(&b.build()).unwrap();
+    // White at 128 over opaque black, as for a layer at 128.
+    assert_eq!(px(&file, 0, 0, 0), [128, 128, 128, 255]);
+}

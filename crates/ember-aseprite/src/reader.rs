@@ -126,6 +126,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<AseFile, AseError> {
     let (pw, ph) = (c.u8("pixel width")?, c.u8("pixel height")?);
     c.skip(2 + 2 + 2 + 2 + 84, "header")?;
     let layer_opacity_valid = flags & 1 != 0;
+    let group_opacity_valid = flags & 2 != 0;
 
     if width == 0 || height == 0 || frame_count == 0 {
         return Err(AseError::Corrupt(
@@ -197,7 +198,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<AseFile, AseError> {
             let mut body = Cursor::new(c.take(body_len, "a chunk")?);
             match kind {
                 0x2004 => {
-                    let layer = read_layer(&mut body, layer_opacity_valid)?;
+                    let layer = read_layer(&mut body, layer_opacity_valid, group_opacity_valid)?;
                     file.layers.push(layer);
                     target = Target::Layer(file.layers.len() - 1);
                 }
@@ -247,7 +248,13 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<AseFile, AseError> {
     Ok(file)
 }
 
-fn read_layer(c: &mut Cursor, opacity_valid: bool) -> Result<AseLayer, AseError> {
+/// The header says whether the opacity of layers (flag 1) and of groups
+/// (flag 2) is to be read; one that is not counts as opaque.
+fn read_layer(
+    c: &mut Cursor,
+    layer_opacity_valid: bool,
+    group_opacity_valid: bool,
+) -> Result<AseLayer, AseError> {
     let flags = c.u16("layer flags")?;
     let kind = match c.u16("layer type")? {
         0 => LayerKind::Image,
@@ -269,7 +276,12 @@ fn read_layer(c: &mut Cursor, opacity_valid: bool) -> Result<AseLayer, AseError>
         background: flags & 8 != 0,
         child_level,
         blend,
-        opacity: if opacity_valid { opacity } else { 255 },
+        opacity: match kind {
+            LayerKind::Group if group_opacity_valid => opacity,
+            LayerKind::Group => 255,
+            _ if layer_opacity_valid => opacity,
+            _ => 255,
+        },
         user_data: None,
     })
 }
@@ -541,21 +553,50 @@ fn cel_pixel(
     }
 }
 
-/// The product of a layer's opacity and those of the groups around it,
-/// 0..=255.
-fn layer_opacity(file: &AseFile, index: usize) -> u8 {
-    let mut value = u32::from(file.layers[index].opacity);
-    let mut level = file.layers[index].child_level;
-    for above in file.layers[..index].iter().rev() {
-        if level == 0 {
+/// The group `index` sits in, if any: the nearest layer above it in the
+/// list with a smaller child level.
+fn parent_of(file: &AseFile, index: usize) -> Option<usize> {
+    let level = file.layers[index].child_level;
+    (0..index)
+        .rev()
+        .find(|&i| file.layers[i].child_level < level)
+}
+
+/// A group drawn on its own picture first, then laid at its opacity, as
+/// Aseprite does: two overlapping children of a half-clear group show
+/// half clear, not three quarters. An opaque group needs no picture.
+fn isolated(file: &AseFile, index: usize) -> bool {
+    let layer = &file.layers[index];
+    layer.kind == LayerKind::Group && layer.opacity < 255
+}
+
+/// The isolated group closest to `scope` on the way up from `layer`
+/// (`scope` itself left out): the cel is drawn inside that group's
+/// picture.
+fn isolated_under(file: &AseFile, layer: usize, scope: Option<usize>) -> Option<usize> {
+    let mut found = None;
+    let mut at = parent_of(file, layer);
+    while let Some(g) = at {
+        if Some(g) == scope {
             break;
         }
-        if above.child_level < level {
-            value = (value * u32::from(above.opacity) + 127) / 255;
-            level = above.child_level;
+        if isolated(file, g) {
+            found = Some(g);
         }
+        at = parent_of(file, g);
     }
-    value as u8
+    found
+}
+
+/// A cel to draw, with its pixels found (linked cels followed).
+struct Placed<'a> {
+    layer: usize,
+    x: i32,
+    y: i32,
+    opacity: u8,
+    w: u32,
+    h: u32,
+    data: &'a [u8],
 }
 
 fn draw_frame(
@@ -565,10 +606,10 @@ fn draw_frame(
     width: u32,
     height: u32,
 ) -> Result<Vec<u8>, AseError> {
-    let mut out = vec![0u8; width as usize * height as usize * 4];
     // Bottom to top: layer number plus z-index, then z-index.
     let mut order: Vec<&Cel> = cels.iter().collect();
     order.sort_by_key(|c| (c.layer as i32 + i32::from(c.z), c.z));
+    let mut placed = Vec::new();
     for cel in order {
         let layer = &file.layers[cel.layer];
         if layer.kind != LayerKind::Image || layer.reference || !file.layer_visible(cel.layer) {
@@ -590,29 +631,84 @@ fn draw_frame(
                 })?,
             CelKind::Skipped => continue,
         };
-        // The index that is clear counts on every layer but the
-        // background.
-        let transparent = (!layer.background).then_some(file.transparent_index);
-        let opacity = ((u32::from(cel.opacity) * u32::from(layer_opacity(file, cel.layer)) + 127)
-            / 255) as u8;
-        // Only the part of the cel on the canvas is read: a huge cel
-        // linked into many frames costs what it shows.
-        let rows = (-cel.y).max(0)..(height as i32 - cel.y).min(h as i32);
-        let cols = (-cel.x).max(0)..(width as i32 - cel.x).min(w as i32);
-        for row in rows {
-            let y = cel.y + row;
-            for col in cols.clone() {
-                let x = cel.x + col;
-                let i = (row as usize) * w as usize + col as usize;
-                let src = cel_pixel(data, i, file.color_depth, &file.palette, transparent);
-                if src[3] == 0 {
-                    continue;
-                }
-                let at = (y as usize * width as usize + x as usize) * 4;
-                let back = [out[at], out[at + 1], out[at + 2], out[at + 3]];
-                out[at..at + 4].copy_from_slice(&render::over(back, src, layer.blend, opacity));
+        placed.push(Placed {
+            layer: cel.layer,
+            x: cel.x,
+            y: cel.y,
+            opacity: cel.opacity,
+            w,
+            h,
+            data,
+        });
+    }
+    let mut out = vec![0u8; width as usize * height as usize * 4];
+    let all: Vec<&Placed> = placed.iter().collect();
+    draw_scope(file, &all, None, &mut out, width, height);
+    Ok(out)
+}
+
+/// Draw `cels` (bottom to top) into `out`, the picture of the group
+/// `scope` (the canvas for `None`). An isolated group inside is drawn
+/// on its own picture where its first cel comes, then laid on `out`.
+fn draw_scope(
+    file: &AseFile,
+    cels: &[&Placed],
+    scope: Option<usize>,
+    out: &mut [u8],
+    width: u32,
+    height: u32,
+) {
+    let mut done = vec![false; cels.len()];
+    for i in 0..cels.len() {
+        if done[i] {
+            continue;
+        }
+        let cel = cels[i];
+        if let Some(group) = isolated_under(file, cel.layer, scope) {
+            let inside: Vec<usize> = (i..cels.len())
+                .filter(|&j| !done[j] && isolated_under(file, cels[j].layer, scope) == Some(group))
+                .collect();
+            let members: Vec<&Placed> = inside.iter().map(|&j| cels[j]).collect();
+            for j in inside {
+                done[j] = true;
             }
+            let mut picture = vec![0u8; out.len()];
+            draw_scope(file, &members, Some(group), &mut picture, width, height);
+            let opacity = file.layers[group].opacity;
+            let (out_px, _) = out.as_chunks_mut::<4>();
+            for (back, src) in out_px.iter_mut().zip(picture.as_chunks::<4>().0) {
+                if src[3] != 0 {
+                    *back = render::over(*back, *src, BlendMode::Normal, opacity);
+                }
+            }
+            continue;
+        }
+        done[i] = true;
+        draw_cel(file, cel, out, width, height);
+    }
+}
+
+fn draw_cel(file: &AseFile, cel: &Placed, out: &mut [u8], width: u32, height: u32) {
+    let layer = &file.layers[cel.layer];
+    // The index that is clear counts on every layer but the background.
+    let transparent = (!layer.background).then_some(file.transparent_index);
+    let opacity = ((u32::from(cel.opacity) * u32::from(layer.opacity) + 127) / 255) as u8;
+    // Only the part of the cel on the canvas is read: a huge cel linked
+    // into many frames costs what it shows.
+    let rows = (-cel.y).max(0)..(height as i32 - cel.y).min(cel.h as i32);
+    let cols = (-cel.x).max(0)..(width as i32 - cel.x).min(cel.w as i32);
+    for row in rows {
+        let y = cel.y + row;
+        for col in cols.clone() {
+            let x = cel.x + col;
+            let i = (row as usize) * cel.w as usize + col as usize;
+            let src = cel_pixel(cel.data, i, file.color_depth, &file.palette, transparent);
+            if src[3] == 0 {
+                continue;
+            }
+            let at = (y as usize * width as usize + x as usize) * 4;
+            let back = [out[at], out[at + 1], out[at + 2], out[at + 3]];
+            out[at..at + 4].copy_from_slice(&render::over(back, src, layer.blend, opacity));
         }
     }
-    Ok(out)
 }
