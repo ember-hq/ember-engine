@@ -1,0 +1,21 @@
+// The touch check's game (v0.5 H1): a stick and a button that press the
+// same actions as the arrow keys and Space, and every gesture written at
+// the top. The mouse plays a finger (mouse_touch), so it can be tried on a
+// desktop too. Play it natively (ember-player crates/ember-player/touchcheck)
+// or on a phone's browser (scripts/build-player-web.sh crates/ember-player/touchcheck).
+(
+    format: 1,
+    name: "Ember Touch Check",
+    slug: "ember-touch-check",
+    version: "0.1.0",
+    window: (
+        width: 960,
+        height: 540,
+        virtual_resolution: Some((640, 360)),
+        resizable: true,
+        fit: Both,
+    ),
+    main_scene: "scenes/main.escene",
+    actions: Some("actions.ron"),
+    mouse_touch: true,
+)

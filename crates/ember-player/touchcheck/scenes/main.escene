@@ -1,0 +1,91 @@
+(
+    format: 1,
+    uid: "uid://touch_check_main",
+    nodes: [
+        (
+            name: "Yard",
+            class: "Node2D",
+            script: "scripts/yard.luau",
+        ),
+        (
+            name: "Ground",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "color": Color(0.12, 0.11, 0.16, 1.0),
+                "position": Vec2(320.0, 180.0),
+                "size": Vec2(2000.0, 2000.0),
+            },
+        ),
+        (
+            name: "Ember",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "color": Color(1.0, 0.55, 0.2, 1.0),
+                "position": Vec2(320.0, 180.0),
+                "radius": Float(18.0),
+                "shape": String("Circle"),
+            },
+        ),
+        (
+            name: "Hud",
+            class: "CanvasLayer",
+            parent: ".",
+        ),
+        (
+            name: "Ui",
+            class: "UiRoot",
+            parent: "Hud",
+            properties: {
+                "keyboard": Bool(false),
+            },
+        ),
+        (
+            name: "Said",
+            class: "Label",
+            parent: "Hud/Ui",
+            properties: {
+                "align": String("center"),
+                "anchors": String("top_wide"),
+                "offset": Vec2(0.0, 12.0),
+                "text": String("Touch, tap, swipe, pinch"),
+            },
+        ),
+        (
+            name: "Stick value",
+            class: "Label",
+            parent: "Hud/Ui",
+            properties: {
+                "anchors": String("top_left"),
+                "offset": Vec2(12.0, 40.0),
+                "text": String("stick 0.00, 0.00"),
+            },
+        ),
+        (
+            name: "Stick",
+            class: "TouchJoystick",
+            parent: "Hud/Ui",
+            properties: {
+                "anchors": String("bottom_left"),
+                "down": String("down"),
+                "left": String("left"),
+                "min_size": Vec2(220.0, 220.0),
+                "offset": Vec2(16.0, -236.0),
+                "right": String("right"),
+                "up": String("up"),
+            },
+        ),
+        (
+            name: "Jump",
+            class: "TouchButton",
+            parent: "Hud/Ui",
+            properties: {
+                "action": String("jump"),
+                "anchors": String("bottom_right"),
+                "offset": Vec2(-112.0, -112.0),
+                "text": String("A"),
+            },
+        ),
+    ],
+)
