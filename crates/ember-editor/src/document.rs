@@ -595,10 +595,11 @@ impl Document {
         let Some(assets) = self.project_assets.as_ref().or(self.assets.as_ref()) else {
             return Vec::new();
         };
+        // Only shaders: pictures reloaded here would skip
+        // `reload_pictures`, and sprites would keep a texture that is gone.
         let failed = assets
-            .reload_changed(Some(rendering), None)
+            .reload_changed_where(Some(rendering), None, |p| p.ends_with(".eshader"))
             .into_iter()
-            .filter(|(path, _)| path.ends_with(".eshader"))
             .filter_map(|(path, r)| r.err().map(|e| (path, e.to_string())))
             .collect();
         // A node whose shader failed to load tries again in `ready`.
