@@ -301,8 +301,8 @@ fn tags_become_clips_with_times_and_directions() {
     // Ping-pong, for ever: the end frames do not show twice in a row.
     assert_eq!(by("swing").frames, [0, 1, 2, 3, 2, 1]);
     assert_eq!(by("swing").direction, Direction::PingPong);
-    // Once: there and back, ending where it began.
-    assert_eq!(by("swing_once").frames, [0, 1, 2, 3, 2, 1, 0]);
+    // Repeat 1: one way only, as Aseprite counts each way as a repeat.
+    assert_eq!(by("swing_once").frames, [0, 1, 2, 3]);
     assert!(!by("swing_once").looping);
     assert_eq!(by("swing_back").frames, [3, 2, 1, 0, 1, 2]);
     // Repeat 2: the run twice, then it stops.
@@ -435,7 +435,7 @@ fn the_sheet_lays_frames_in_a_grid() {
     assert_eq!(&s.rgba[8..12], &GREEN);
     assert_eq!(&s.rgba[16..20], &BLUE);
 
-    // Frames wider than the sheet allows wrap to a new row.
+    // Too wide for one row: the grid whose longest side is shortest.
     let mut b = AseBuilder::rgba(1000, 1);
     let layer = b.layer("art");
     for _ in 0..3 {
@@ -443,7 +443,27 @@ fn the_sheet_lays_frames_in_a_grid() {
         b.cel(f, layer, 0, 0, 1, 1, &RED);
     }
     let s = AseFile::parse(&b.build()).unwrap().sheet();
-    assert_eq!((s.columns, s.width, s.height), (2, 2000, 2));
+    assert_eq!((s.columns, s.width, s.height), (1, 1000, 3));
+}
+
+#[test]
+fn big_frames_pack_near_square_and_too_big_sheets_are_refused() {
+    use ember_aseprite::{SHEET_MAX_SIDE, sheet_size};
+    // 16 frames of 1100 px: 4 × 4, not one column 17,600 px tall.
+    assert_eq!(sheet_size(1100, 1100, 16), (4400, 4400));
+    // 128 frames of 512 px: 8192 on a side at most.
+    let (w, h) = sheet_size(512, 512, 128);
+    assert!(w.max(h) <= u64::from(SHEET_MAX_SIDE), "{w} × {h}");
+    // 100 frames of 1000 px cannot fit: refused before any pixel is read.
+    let mut b = AseBuilder::rgba(1000, 1000);
+    b.layer("art");
+    for _ in 0..100 {
+        b.frame(100);
+    }
+    assert!(matches!(
+        AseFile::parse(&b.build()),
+        Err(AseError::TooBig(_))
+    ));
 }
 
 #[test]
@@ -556,4 +576,57 @@ fn a_slice_wider_than_i32_does_not_panic_on_its_nine_patch() {
     };
     let nine = key.nine_patch().unwrap();
     assert_eq!((nine.left, nine.top), (4, 4));
+}
+
+#[test]
+fn each_way_of_a_ping_pong_is_one_repeat_and_the_turn_shows_once() {
+    let mut b = AseBuilder::rgba(1, 1);
+    b.layer("l");
+    for _ in 0..4 {
+        b.frame(100);
+    }
+    b.tag_with("two", 0, 3, Direction::PingPong, 2);
+    b.tag_with("three", 0, 3, Direction::PingPong, 3);
+    b.tag_with("back_two", 0, 3, Direction::PingPongReverse, 2);
+    let file = AseFile::parse(&b.build()).unwrap();
+    let clips = file.clips();
+    let by = |n: &str| clips.iter().find(|c| c.name == n).unwrap();
+    assert_eq!(by("two").frames, [0, 1, 2, 3, 2, 1, 0]);
+    assert_eq!(by("three").frames, [0, 1, 2, 3, 2, 1, 0, 1, 2, 3]);
+    assert_eq!(by("back_two").frames, [3, 2, 1, 0, 1, 2, 3]);
+    // No frame shows twice in a row.
+    for c in &clips {
+        assert!(c.frames.windows(2).all(|w| w[0] != w[1]), "{}", c.name);
+    }
+}
+
+#[test]
+fn a_half_clear_group_is_drawn_whole_then_laid_at_its_opacity() {
+    // Two opaque children over each other in a group at 128: the group
+    // shows at 128 (the top child), not 192 as two layers of 128 would.
+    let mut b = AseBuilder::rgba(1, 1);
+    let group = b.group("g");
+    let low = b.layer_in_group("low", group);
+    let high = b.layer_in_group("high", group);
+    b.opacity(group, 128);
+    let f = b.frame(100);
+    b.cel(f, low, 0, 0, 1, 1, &RED);
+    b.cel(f, high, 0, 0, 1, 1, &BLUE);
+    let file = AseFile::parse(&b.build()).unwrap();
+    assert_eq!(px(&file, 0, 0, 0), [0, 0, 255, 128]);
+}
+
+#[test]
+fn a_half_clear_group_lies_over_the_layers_below_it() {
+    let mut b = AseBuilder::rgba(1, 1);
+    let base = b.layer("base");
+    let group = b.group("g");
+    let leaf = b.layer_in_group("leaf", group);
+    b.opacity(group, 128);
+    let f = b.frame(100);
+    b.cel(f, base, 0, 0, 1, 1, &[0, 0, 0, 255]);
+    b.cel(f, leaf, 0, 0, 1, 1, &[255, 255, 255, 255]);
+    let file = AseFile::parse(&b.build()).unwrap();
+    // White at 128 over opaque black, as for a layer at 128.
+    assert_eq!(px(&file, 0, 0, 0), [128, 128, 128, 255]);
 }

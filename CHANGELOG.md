@@ -46,7 +46,14 @@ the starter kit.
   loaded, and a reload makes a new texture and destroys the old one, so
   the node drew nothing or a wrong picture. They now follow the reload
   and keep a `Nearest` filter. The editor's scene view looks twice a second for saved PNGs
-  and shows them too.
+  and shows them too. A UI `Image` loaded by path follows the reload too.
+- **Aseprite files play and look as in Aseprite.** Each way of a
+  ping-pong tag is one repeat, and its turning frame shows once. A group
+  with opacity is drawn whole, then laid at its opacity. Frames too wide
+  for one row pack into a near-square sheet; a sheet over 8192 pixels on
+  a side is refused with a message.
+- **A normal map saved fully opaque covers only where its sprite
+  shows**: the colour picture's alpha cuts the normal map's.
 
 ## [0.4.3] — 2026-12-20
 

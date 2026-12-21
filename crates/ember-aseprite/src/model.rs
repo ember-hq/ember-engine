@@ -196,6 +196,32 @@ impl AseClip {
     }
 }
 
+/// How many columns the sheet of `n` frames of `w × h` has: all in one
+/// row when that is at most [`crate::SHEET_MAX_WIDTH`] wide, else the
+/// count that makes its longest side shortest.
+pub fn sheet_columns(w: u32, h: u32, n: u32) -> u32 {
+    let (w, h, n) = (
+        u64::from(w.max(1)),
+        u64::from(h.max(1)),
+        u64::from(n.max(1)),
+    );
+    if n * w <= u64::from(crate::SHEET_MAX_WIDTH) {
+        return n as u32;
+    }
+    let side = |c: u64| (c * w).max(n.div_ceil(c) * h);
+    (1..=n).min_by_key(|&c| side(c)).unwrap_or(1) as u32
+}
+
+/// The sheet's width and height for `n` frames of `w × h`.
+pub fn sheet_size(w: u32, h: u32, n: u32) -> (u64, u64) {
+    let columns = sheet_columns(w, h, n);
+    let rows = n.max(1).div_ceil(columns);
+    (
+        u64::from(columns) * u64::from(w),
+        u64::from(rows) * u64::from(h),
+    )
+}
+
 /// All frames in one picture: frame `n` is at column `n % columns`,
 /// row `n / columns`, each `frame_width × frame_height`, no gaps.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -289,45 +315,45 @@ impl AseFile {
             let forward: Vec<u32> = (a..=b).collect();
             let backward: Vec<u32> = (a..=b).rev().collect();
             let looping = tag.repeat == 0;
-            // The way back leaves out the end frames that would show
-            // twice in a row when the clip comes round again.
-            let back_of = |run: &[u32]| -> Vec<u32> {
-                let n = run.len();
-                if n < 2 {
-                    return Vec::new();
-                }
-                let rest = &run[..n - 1];
-                let rest: Vec<u32> = rest.iter().rev().copied().collect();
-                if looping {
-                    rest[..rest.len() - 1].to_vec()
-                } else {
-                    rest
-                }
+            let ping_pong = matches!(
+                tag.direction,
+                Direction::PingPong | Direction::PingPongReverse
+            );
+            let (there, back) = match tag.direction {
+                Direction::Forward | Direction::PingPong => (forward, backward),
+                Direction::Reverse | Direction::PingPongReverse => (backward, forward),
             };
-            let once: Vec<u32> = match tag.direction {
-                Direction::Forward => forward,
-                Direction::Reverse => backward,
-                Direction::PingPong => {
-                    let mut v = forward.clone();
-                    v.extend(back_of(&forward));
-                    v
+            let frames: Vec<u32> = if looping && ping_pong {
+                // For ever: there and back, without the end frames that
+                // would show twice in a row when it comes round again.
+                let mut v = there.clone();
+                if back.len() > 2 {
+                    v.extend(&back[1..back.len() - 1]);
                 }
-                Direction::PingPongReverse => {
-                    let mut v = backward.clone();
-                    v.extend(back_of(&backward));
-                    v
+                v
+            } else if looping {
+                there
+            } else if ping_pong {
+                // As Aseprite plays it, each way is one repeat and the
+                // frame it turns on shows once: repeat 1 is 0 1 2 3,
+                // repeat 2 is 0 1 2 3 2 1 0, repeat 3 goes on to 1 2 3.
+                let passes =
+                    usize::from(tag.repeat).min((MAX_CLIP_FRAMES / there.len().max(1)).max(1));
+                let mut v = there.clone();
+                for pass in 1..passes {
+                    let run = if pass % 2 == 1 { &back } else { &there };
+                    v.extend(&run[1.min(run.len())..]);
                 }
-            };
-            let frames: Vec<u32> = if looping {
-                once
+                v
             } else {
                 // A hostile repeat count cannot make a list of billions.
                 let times =
-                    usize::from(tag.repeat).min((MAX_CLIP_FRAMES / once.len().max(1)).max(1));
-                once.iter()
+                    usize::from(tag.repeat).min((MAX_CLIP_FRAMES / there.len().max(1)).max(1));
+                there
+                    .iter()
                     .copied()
                     .cycle()
-                    .take(once.len() * times)
+                    .take(there.len() * times)
                     .collect()
             };
             let mut name = if tag.name.is_empty() {
@@ -359,12 +385,13 @@ impl AseFile {
             .map_or(100, |f| u32::from(f.duration_ms))
     }
 
-    /// All frames in one picture, in a grid up to [`crate::SHEET_MAX_WIDTH`]
-    /// wide (one row when they fit).
+    /// All frames in one picture: one row when they fit in
+    /// [`crate::SHEET_MAX_WIDTH`], else a near-square grid (see
+    /// [`sheet_columns`]).
     pub fn sheet(&self) -> Sheet {
         let (w, h) = (self.width, self.height);
         let n = self.frames.len() as u32;
-        let columns = (crate::SHEET_MAX_WIDTH / w.max(1)).clamp(1, n.max(1));
+        let columns = sheet_columns(w, h, n);
         let rows = n.max(1).div_ceil(columns);
         let (sw, sh) = (columns * w, rows * h);
         let mut rgba = vec![0u8; sw as usize * sh as usize * 4];

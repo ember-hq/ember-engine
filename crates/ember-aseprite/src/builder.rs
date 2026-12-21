@@ -390,7 +390,7 @@ impl AseBuilder {
                 ColorDepth::Indexed => 8,
             },
         );
-        put32(&mut out, 1); // layer opacity is valid
+        put32(&mut out, 1 | 2); // layer and group opacity are valid
         put16(&mut out, 100);
         out.extend([0; 8]);
         out.push(self.transparent_index);

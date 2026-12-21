@@ -99,18 +99,25 @@ void main() {
 /// Writes a normal map into the relief picture (v0.5 A2, ADR-111): the
 /// texture's colours are tangent-space normals (green up), turned by the
 /// sprite's own turn and flips (`basis`, `flip`) into the screen's, and
-/// its alpha says where there is a surface at all. `flat_normal` writes
-/// the flat normal where the texture is opaque instead: a sprite with no
-/// normal map drawn over one that has.
+/// its alpha says where there is a surface at all. `flip.z` writes the
+/// flat normal where the texture is opaque instead: a sprite with no
+/// normal map drawn over one that has. `flip.w` says that `Mask`, the
+/// sprite's colour picture, cuts the alpha too: a normal map saved fully
+/// opaque still only covers where the sprite shows.
 const NORMAL_WRITE: &str = "#version 100
 precision mediump float;
 varying highp vec2 uv;
 varying lowp vec4 color;
 uniform sampler2D Texture;
+uniform sampler2D Mask;
 uniform highp vec4 basis;
 uniform highp vec4 flip;
 void main() {
     lowp vec4 t = texture2D(Texture, uv);
+    lowp float a = t.a;
+    if (flip.w > 0.5) {
+        a = min(a, texture2D(Mask, uv).a);
+    }
     highp vec3 n = vec3(0.0, 0.0, 1.0);
     if (flip.z < 0.5) {
         n = t.rgb * 2.0 - 1.0;
@@ -119,7 +126,7 @@ void main() {
         s = vec2(basis.x * s.x + basis.z * s.y, basis.y * s.x + basis.w * s.y);
         n.xy = vec2(s.x, -s.y);
     }
-    gl_FragColor = vec4(n * 0.5 + 0.5, t.a * color.a);
+    gl_FragColor = vec4(n * 0.5 + 0.5, a * color.a);
 }";
 
 /// The part of the lit lights' fragment shaders that reads the relief
@@ -355,6 +362,7 @@ fn load(kind: Kind) -> Result<Material, macroquad::Error> {
         .collect();
     let textures = match kind {
         Kind::AddLit | Kind::ThroughLit => vec!["Normals".to_string()],
+        Kind::NormalWrite => vec!["Mask".to_string()],
         _ => Vec::new(),
     };
     // The light map's alpha holds the shadows of the light being drawn:

@@ -29,9 +29,13 @@ mod render;
 pub use error::AseError;
 pub use model::{
     AseClip, AseFile, AseFrame, AseLayer, AseSlice, AseTag, BlendMode, ColorDepth, Direction,
-    LayerKind, NinePatch, Sheet, SliceKey,
+    LayerKind, NinePatch, Sheet, SliceKey, sheet_columns, sheet_size,
 };
 
-/// The widest picture [`AseFile::sheet`] makes when it can wrap frames
-/// into rows (a frame wider than this gets a row of its own).
+/// Frames that fit side by side in this width make a one-row sheet, as
+/// Aseprite exports it. Wider sets are packed in a near-square grid.
 pub const SHEET_MAX_WIDTH: u32 = 2048;
+
+/// The longest side of a sheet. A file whose frames would not fit is
+/// refused with a message: a bigger texture draws blank on many GPUs.
+pub const SHEET_MAX_SIDE: u32 = 8192;

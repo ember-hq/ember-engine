@@ -155,7 +155,8 @@ fn drag(e: &mut Editor, from: Vec2, to: Vec2) {
 use ember_aseprite::Direction;
 use ember_aseprite::builder::AseBuilder;
 
-/// 4 × 2 pixels, three frames; `walk` loops, `hit` ping-pongs once.
+/// 4 × 2 pixels, three frames; `walk` loops, `hit` goes there and back
+/// once (a ping-pong with repeat 2: each way is one repeat).
 fn hero() -> Vec<u8> {
     let mut b = AseBuilder::rgba(4, 2);
     let layer = b.layer("art");
@@ -164,7 +165,7 @@ fn hero() -> Vec<u8> {
         b.cel(f, layer, 0, 0, 4, 2, &[200, 0, 0, 255].repeat(8));
     }
     b.tag("walk", 0, 2);
-    b.tag_with("hit", 0, 2, Direction::PingPong, 1);
+    b.tag_with("hit", 0, 2, Direction::PingPong, 2);
     b.slice("body", 1, 0, 2, 2);
     b.slice_nine("panel", (0, 0, 4, 2), (1, 1, 2, 1));
     b.build()
