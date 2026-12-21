@@ -72,7 +72,7 @@ impl Default for ParallaxLayer {
             scroll_factor: Vec2::splat(0.5),
             scroll_offset: Vec2::ZERO,
             repeat_size: Vec2::ZERO,
-            fog_color: Color::rgb(0.72, 0.78, 0.86),
+            fog_color: Color::rgb(0.75, 0.8125, 0.875),
             fog_amount: 0.0,
             visible: true,
             z: 0.0,
