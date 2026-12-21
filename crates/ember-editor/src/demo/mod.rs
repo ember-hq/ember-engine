@@ -532,6 +532,15 @@ pub fn play(args: DemoArgs, classes: ClassDB) -> i32 {
     // thread starts: every `editor_storage()` of this run reads it, so
     // the demo's settings and recent list stay in the work folder.
     unsafe { std::env::set_var("EMBER_EDITOR_HOME", work.join("home")) };
+    // A demo never opens with What's new (D13).
+    {
+        let home = work.join("home");
+        let mut settings = crate::prefs::EditorSettings::load(&home);
+        settings.set_help_last_seen_version(crate::help::VERSION);
+        if let Err(e) = settings.save(&home) {
+            eprintln!("ember-editor: {}: {e}", home.display());
+        }
+    }
     if let Some(theme) = &args.theme {
         let home = work.join("home");
         let mut settings = crate::prefs::EditorSettings::load(&home);

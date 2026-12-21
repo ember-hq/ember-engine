@@ -9,6 +9,18 @@ the starter kit.
 
 ### Added
 
+- **Help in the editor** (ADR-117), offline. F1 opens it; with a node
+  selected, on that node's page (its properties, signals and methods).
+  Help › What's New and All Changes show the release notes, and the
+  first game opened after an update shows What's new once
+  (`help.last_seen_version` in the editor's settings). A searchable list
+  holds every node, the Luau API, the guides and the changes; links,
+  Back (Alt+←) and the arrows move between pages. The node pages are
+  made from the node classes, so a new node gets its page by itself; a
+  test fails when a built-in node has no summary or a property no
+  description. `make help-docs` (`ember-editor docs <folder>`) writes the
+  pages as Markdown files with an `index.json`, for the website. See
+  `docs/guides/help.md`.
 - **Pixel-perfect camera** (ADR-112). Project Settings gets a *Whole-number
   scale* (`scale: Integer`): the canvas is grown by 1x, 2x, 3x… only, centred,
   with bars, so every art pixel is the same size. `Camera2D` gets `pixel_snap`

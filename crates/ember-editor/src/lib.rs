@@ -31,6 +31,7 @@ pub mod document;
 pub mod export;
 pub mod files;
 pub mod font;
+pub mod help;
 pub mod icons;
 pub mod imports;
 pub mod live;

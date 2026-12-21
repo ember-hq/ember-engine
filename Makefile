@@ -11,7 +11,7 @@ ENGINE_FLAGS := $(addprefix -p ,$(ENGINE))
 
 .DEFAULT_GOAL := help
 .PHONY: help setup setup-wasi hooks build release example ui-demo editor edit \
-        edit-script game-check classes shot demo demo-record \
+        edit-script game-check classes help-docs shot demo demo-record \
         test test-engine test-pictures pictures pictures-approve test-crate test-count \
         check check-web fix fmt fmt-check layers macroquad gates ci \
         doc icons player player-web player-serve web-check export-players \
@@ -69,6 +69,10 @@ game-check: ## Find what is wrong in a game's files: make game-check PROJECT=<fo
 
 classes: ## Every node class with its properties, signals and methods, as JSON
 	@$(CARGO) run -q -p ember-editor -- classes --json
+
+OUT ?= target/help
+help-docs: ## Help's pages as Markdown files and index.json (ADR-117): make help-docs [OUT=target/help]
+	@$(CARGO) run -q -p ember-editor -- docs $(OUT)
 
 SHOT ?= shot.png
 shot: ## A picture of a game's scene, no window: make shot PROJECT=<folder> [SCENE=…] [SHOT=shot.png]
