@@ -398,6 +398,18 @@ pub trait Control: Node {
     }
     /// Enter / Space / gamepad South while focused.
     fn on_activate(&mut self) {}
+
+    /// A touch control's zone (v0.5 H1, ADR-115): its `UiRoot`
+    /// publishes it after each layout while the control shows. `None`
+    /// (the default) for a control fingers do not hold.
+    fn touch_zone(&self) -> Option<ember_scene::TouchZone> {
+        None
+    }
+
+    /// What its finger did this frame, and whether this is a touch
+    /// screen, from its `UiRoot`: only for a control with a
+    /// [`touch_zone`](Self::touch_zone).
+    fn set_touch_state(&mut self, _state: ember_scene::TouchState, _touch_device: bool) {}
     fn on_focus(&mut self) {}
     fn on_blur(&mut self) {}
 }

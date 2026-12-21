@@ -64,6 +64,74 @@ pub struct UiRoot {
     /// the next frame ([`open_option_list`](Self::open_option_list)).
     options: OptionLists,
     options_asked: Vec<NodeId>,
+    /// Its touch controls (v0.5 H1), as of the tree's shape.
+    touch: TouchList,
+}
+
+/// The touch controls under a root, in tree order, found again when
+/// the tree's shape changes.
+#[derive(Default, Clone)]
+struct TouchList {
+    shape: Option<u64>,
+    ids: Vec<NodeId>,
+}
+
+impl TouchList {
+    /// Publish the zones of the touch controls under `me` that show,
+    /// and hand each its state from this frame's routing (ADR-115).
+    fn sync(&mut self, tree: &mut ember_scene::NodeTree, registry: &ControlRegistry, me: NodeId) {
+        if self.shape != Some(tree.shape()) {
+            self.shape = Some(tree.shape());
+            self.ids.clear();
+            let mut stack: Vec<NodeId> = tree.children(me).iter().rev().copied().collect();
+            while let Some(id) = stack.pop() {
+                if tree
+                    .get(id)
+                    .and_then(|n| registry.cast(n))
+                    .is_some_and(|c| c.touch_zone().is_some())
+                {
+                    self.ids.push(id);
+                }
+                stack.extend(tree.children(id).iter().rev().copied());
+            }
+        }
+        if self.ids.is_empty() {
+            return;
+        }
+        let touch_device = tree.touch_controls().touch_device();
+        for &id in &self.ids {
+            let shows = {
+                let mut at = Some(id);
+                let mut shows = true;
+                while let Some(n) = at.filter(|n| *n != me) {
+                    if !tree.get(n).is_some_and(|node| node.visible()) {
+                        shows = false;
+                        break;
+                    }
+                    at = tree.parent(n);
+                }
+                shows
+            };
+            let Some(zone) = tree
+                .get(id)
+                .and_then(|n| registry.cast(n))
+                .and_then(|c| c.touch_zone())
+            else {
+                continue;
+            };
+            if shows {
+                tree.touch_controls_mut().publish(id, zone);
+            }
+            let state = tree
+                .touch_controls()
+                .state(id)
+                .filter(|_| shows)
+                .unwrap_or_default();
+            if let Some(c) = tree.get_mut(id).and_then(|n| registry.cast_mut(n)) {
+                c.set_touch_state(state, touch_device);
+            }
+        }
+    }
 }
 
 impl UiRoot {
@@ -82,6 +150,7 @@ impl UiRoot {
             drives_cursor: true,
             options: OptionLists::default(),
             options_asked: Vec::new(),
+            touch: TouchList::default(),
         }
     }
 
@@ -344,6 +413,7 @@ impl Node for UiRoot {
         }
         let (tree, render) = ctx.tree_and_render();
         layout_children(tree, &self.registry, render, me, viewport, &self.theme);
+        self.touch.sync(tree, &self.registry, me);
         let request = self.focus_request.take();
         self.clicks.now += f64::from(dt.max(0.0));
         self.clicks.dt = dt.max(0.0);
@@ -408,10 +478,10 @@ impl Node for UiRoot {
             if ev.root != me {
                 return;
             }
-            let Some((registry, theme)) = ctx
+            let Some((registry, theme, mut touch)) = ctx
                 .tree()
                 .get_as_mut::<UiRoot>(me)
-                .map(|r| (r.registry.clone(), Arc::clone(&r.theme)))
+                .map(|r| (r.registry.clone(), Arc::clone(&r.theme), r.touch.clone()))
             else {
                 return;
             };
@@ -419,6 +489,11 @@ impl Node for UiRoot {
             let (tree, render) = ctx.tree_and_render();
             if needs_layout(tree, &registry, me) {
                 layout_children(tree, &registry, render, me, viewport, &theme);
+                // A control moved: its zone moves with it.
+                touch.sync(tree, &registry, me);
+                if let Some(r) = tree.get_as_mut::<UiRoot>(me) {
+                    r.touch = touch;
+                }
             }
         });
     }

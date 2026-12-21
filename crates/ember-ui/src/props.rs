@@ -56,6 +56,39 @@ pub fn property_doc(class: &str, key: &str) -> &'static str {
         ("Image", "region_size") => {
             "How much of the picture to show, in pixels. (0, 0) shows all of it."
         }
+        ("TouchButton", "action") => {
+            "The action it holds while a finger is on it, as the action map names it (or any \
+             name). Read with input.down and input.pressed, like a key."
+        }
+        ("TouchButton", "text") => "Written in its middle: a letter, a word. Empty: nothing.",
+        ("TouchButton", "round") => "On: drawn as a circle. Off: a rounded square.",
+        ("TouchButton", "texture") => {
+            "A picture drawn instead of the circle: an image file from the project."
+        }
+        ("TouchButton", "pressed_texture") => {
+            "The picture while a finger is on it. Empty: the texture, darkened."
+        }
+        (_, "touch_only") => {
+            "On: hidden until the screen is touched (or the mouse plays a finger), so it shows \
+             on a phone and not on a desktop."
+        }
+        ("TouchJoystick", "floating") => {
+            "On: the stick's middle is where the thumb lands in its box (make the box big). \
+             Off: the box's middle."
+        }
+        ("TouchJoystick", "radius") => "How far the knob goes from the middle, in pixels.",
+        ("TouchJoystick", "dead_zone") => {
+            "The share of the radius that reads as no push, 0 to 0.95: a thumb at rest does \
+             not drift."
+        }
+        ("TouchJoystick", "left") => "The action held as the stick leans left. Empty: none.",
+        ("TouchJoystick", "right") => "The action held as the stick leans right. Empty: none.",
+        ("TouchJoystick", "up") => "The action held as the stick leans up. Empty: none.",
+        ("TouchJoystick", "down") => "The action held as the stick leans down. Empty: none.",
+        ("TouchJoystick", "base_texture") => {
+            "A picture for the stick's ring, drawn radius wide. Empty: a circle."
+        }
+        ("TouchJoystick", "knob_texture") => "A picture for the knob. Empty: a dot.",
         ("ProgressBar", "value") => "How full the bar is, between min and max.",
         ("ProgressBar", "min") => "The value of an empty bar.",
         ("ProgressBar", "max") => "The value of a full bar.",

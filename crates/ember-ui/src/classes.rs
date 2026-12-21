@@ -2,7 +2,7 @@
 
 use crate::{
     Button, HBox, Image, Label, OptionButton, Panel, ProgressBar, ScrollContainer, Stretch,
-    TextEdit, TextInput, UiRoot, VBox,
+    TextEdit, TextInput, TouchButton, TouchJoystick, UiRoot, VBox,
 };
 use ember_core::ClassDB;
 use ember_scene::{ClassDbNodes, Node, NodeGroup};
@@ -22,6 +22,8 @@ pub const UI_CLASSES: &[&str] = &[
     "ProgressBar",
     "TextInput",
     "TextEdit",
+    "TouchButton",
+    "TouchJoystick",
 ];
 
 /// Register the built-in controls and `UiRoot` in `classes`, under
@@ -53,4 +55,6 @@ pub fn register_classes(classes: &mut ClassDB) {
     add::<ProgressBar>(classes);
     add::<TextInput>(classes);
     add::<TextEdit>(classes);
+    add::<TouchButton>(classes);
+    add::<TouchJoystick>(classes);
 }

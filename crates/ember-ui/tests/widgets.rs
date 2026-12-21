@@ -186,7 +186,9 @@ fn ui_root_registers_every_builtin() {
     assert!(reg.is_registered::<Segmented>());
     assert!(reg.is_registered::<Keycap>());
     assert!(reg.is_registered::<OptionButton>());
-    assert_eq!(reg.len(), 17);
+    assert!(reg.is_registered::<ember_ui::TouchButton>());
+    assert!(reg.is_registered::<ember_ui::TouchJoystick>());
+    assert_eq!(reg.len(), 19);
 }
 
 #[test]
