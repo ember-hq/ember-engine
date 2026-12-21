@@ -382,6 +382,8 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `current` | bool | `true` | On: this camera moves the view. Only one camera should be current. |
 | `zoom` | number | `1` | How much bigger the world looks: 1 is normal, 2 is twice as big. |
 | `offset` | vector | `vec2(0, 0)` | Moves the view from what it follows, in world pixels. |
+| `pixel_snap` | bool | `false` | On: the view is rounded to whole canvas pixels, so no pixel swims or shimmers when the camera moves in small steps. Use a whole zoom (1, 2, 3) with it. Off: the view can sit between pixels, as before. |
+| `smooth_scroll` | bool | `true` | With pixel_snap on and sharp pixels in the project: the part of a pixel the snap took away is shown by moving the picture a whole window pixel at a time, so slow scrolling stays smooth. The HUD is then drawn over the world at window resolution. Off: the classic pixel-snapped look, the world moves a whole canvas pixel at a time. |
 | `follow` | string | `""` | The node to keep in the middle, as a path from the camera (../Player). Empty: the camera's own place. |
 | `smoothing` | number | `0` | How fast the view glides to its target, per second. 0 snaps at once; around 5 is a soft follow. |
 | `limits` | bool | `false` | On: the view stays inside limit_min and limit_max. |
