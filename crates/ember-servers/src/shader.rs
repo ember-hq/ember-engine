@@ -81,19 +81,47 @@ pub enum Builtin {
     Water,
     /// An old screen: scanlines, a slight curve, dark corners.
     Crt,
+    /// A screen pass (v0.5 A5, ADR-112): a colour table (LUT), a tint
+    /// and saturation.
+    Grade,
+    /// A screen pass: an ordered dither to fewer colours.
+    Dither,
+    /// A screen pass: film grain.
+    Grain,
+    /// A screen pass: a line where the picture changes colour.
+    Edges,
+    /// A sprite material: the colours of its palette swapped for a row
+    /// of a palette picture.
+    PaletteSwap,
 }
 
 impl Builtin {
-    pub const ALL: [Builtin; 5] = [
+    pub const ALL: [Builtin; 10] = [
         Builtin::Outline,
         Builtin::Flash,
         Builtin::Dissolve,
         Builtin::Water,
         Builtin::Crt,
+        Builtin::Grade,
+        Builtin::Dither,
+        Builtin::Grain,
+        Builtin::Edges,
+        Builtin::PaletteSwap,
     ];
 
     /// The names a `material` property uses.
-    pub const NAMES: [&'static str; 5] = ["outline", "flash", "dissolve", "water", "crt"];
+    pub const NAMES: [&'static str; 10] = [
+        "outline",
+        "flash",
+        "dissolve",
+        "water",
+        "crt",
+        "grade",
+        "dither",
+        "grain",
+        "edges",
+        "palette_swap",
+    ];
 
     pub fn name(self) -> &'static str {
         Self::NAMES[self as usize]
@@ -115,6 +143,11 @@ impl Builtin {
             Builtin::Dissolve => include_str!("shaders/dissolve.eshader"),
             Builtin::Water => include_str!("shaders/water.eshader"),
             Builtin::Crt => include_str!("shaders/crt.eshader"),
+            Builtin::Grade => include_str!("shaders/grade.eshader"),
+            Builtin::Dither => include_str!("shaders/dither.eshader"),
+            Builtin::Grain => include_str!("shaders/grain.eshader"),
+            Builtin::Edges => include_str!("shaders/edges.eshader"),
+            Builtin::PaletteSwap => include_str!("shaders/palette_swap.eshader"),
         }
     }
 
@@ -163,6 +196,11 @@ pub enum ParamKind {
     Vec3,
     /// A colour.
     Vec4,
+    /// A picture (`sampler2D`, v0.5 A5): the scene gives its path, the
+    /// shader reads it with `texture2D(name, at)` and gets its size in
+    /// `name_size` (`width, height, 1 / width, 1 / height`; all zero
+    /// while there is no picture).
+    Image,
 }
 
 impl ParamKind {
@@ -174,6 +212,7 @@ impl ParamKind {
             ParamKind::Vec2 => "vec2",
             ParamKind::Vec3 => "vec3",
             ParamKind::Vec4 => "vec4",
+            ParamKind::Image => "sampler2D",
         }
     }
 
@@ -185,6 +224,7 @@ impl ParamKind {
             "vec2" => ParamKind::Vec2,
             "vec3" => ParamKind::Vec3,
             "vec4" => ParamKind::Vec4,
+            "sampler2D" => ParamKind::Image,
             _ => return None,
         })
     }
@@ -197,6 +237,7 @@ impl ParamKind {
             ParamKind::Bool => "true or false",
             ParamKind::Vec2 => "a Vec2",
             ParamKind::Vec3 | ParamKind::Vec4 => "a Color",
+            ParamKind::Image => "a path to a picture",
         }
     }
 
@@ -209,6 +250,7 @@ impl ParamKind {
             ParamKind::Vec2 => Variant::Vec2(Vec2::ZERO),
             ParamKind::Vec3 => Variant::Color(Color::rgba(0.0, 0.0, 0.0, 1.0)),
             ParamKind::Vec4 => Variant::Color(Color::rgba(0.0, 0.0, 0.0, 0.0)),
+            ParamKind::Image => Variant::String(String::new()),
         }
     }
 
@@ -223,6 +265,7 @@ impl ParamKind {
             (ParamKind::Bool, Variant::Bool(b)) => Variant::Bool(*b),
             (ParamKind::Vec2, Variant::Vec2(v)) => Variant::Vec2(*v),
             (ParamKind::Vec3 | ParamKind::Vec4, Variant::Color(c)) => Variant::Color(*c),
+            (ParamKind::Image, Variant::String(s)) => Variant::String(s.clone()),
             _ => return None,
         })
     }
@@ -677,12 +720,14 @@ fn parse_uniform(
     let [ty, name] = words[..] else {
         return Err("write a parameter as `uniform float name = 1.0;`, one to a line".into());
     };
-    if ty.starts_with("sampler") {
-        return Err("a picture as a parameter is not supported yet".into());
+    if ty.starts_with("sampler") && ty != "sampler2D" {
+        return Err(format!(
+            "`{ty}` is not supported: a picture is a `sampler2D`"
+        ));
     }
     let Some(kind) = ParamKind::from_glsl(ty) else {
         return Err(format!(
-            "`{ty}` cannot be a parameter: use float, int, bool, vec2, vec3 or vec4"
+            "`{ty}` cannot be a parameter: use float, int, bool, vec2, vec3, vec4 or sampler2D"
         ));
     };
     if !is_name(name) || name.contains("__") {
@@ -691,6 +736,11 @@ fn parse_uniform(
     if RESERVED.contains(&name) || name.starts_with("ember_") || name.starts_with("gl_") {
         return Err(format!(
             "`{name}` is a name Ember gives the code: choose another"
+        ));
+    }
+    if kind == ParamKind::Image && default.is_some() {
+        return Err(format!(
+            "`{name}` is a picture: the scene gives its path, it has no default"
         ));
     }
     let default = match default {
@@ -706,11 +756,15 @@ fn parse_uniform(
     let (after, range_after) = split_range(comment);
     let range = range_after.or(range_above);
     if let Some([lo, hi]) = range {
-        if matches!(kind, ParamKind::Bool | ParamKind::Vec3 | ParamKind::Vec4) {
+        if matches!(
+            kind,
+            ParamKind::Bool | ParamKind::Vec3 | ParamKind::Vec4 | ParamKind::Image
+        ) {
             notes.push(format!(
                 "`{name}` is a {}: a range does nothing for it",
                 match kind {
                     ParamKind::Bool => "bool",
+                    ParamKind::Image => "picture",
                     _ => "colour",
                 }
             ));
@@ -732,7 +786,12 @@ fn parse_uniform(
         doc,
         range,
     };
-    Ok((param, format!("uniform {} {name};", kind.glsl()), notes))
+    // A picture comes with its size, on the same line (so the lines stay).
+    let line = match kind {
+        ParamKind::Image => format!("uniform sampler2D {name}; uniform highp vec4 {name}_size;"),
+        _ => format!("uniform {} {name};", kind.glsl()),
+    };
+    Ok((param, line, notes))
 }
 
 /// A default as written in GLSL: `0.5`, `3`, `true`, `vec2(1.0, 2.0)`,
@@ -776,6 +835,7 @@ fn parse_value(kind: ParamKind, text: &str) -> Option<Variant> {
             let v = parts("vec4", 4)?;
             Variant::Color(Color::rgba(v[0], v[1], v[2], v[3]))
         }
+        ParamKind::Image => return None,
     })
 }
 
@@ -1054,6 +1114,72 @@ vec4 fragment() { return pick(UV); }
         let e = code.check("sped", &Variant::Float(1.5)).unwrap_err();
         assert!(e.contains("speed, glow, on"), "{e}");
         assert!(code.check("glow", &Variant::Float(1.0)).is_err());
+    }
+
+    #[test]
+    fn a_picture_is_a_parameter_with_a_size_beside_it() {
+        let text = "/// The colours.
+uniform sampler2D lut; // The table
+uniform float strength = 1.0;
+vec4 fragment() { return texture2D(lut, UV) * lut_size.x * strength; }
+";
+        let code = ShaderCode::parse("shaders/t.eshader", text).unwrap();
+        assert_eq!(code.params[0].kind, ParamKind::Image);
+        assert_eq!(code.params[0].default, Variant::String(String::new()));
+        assert_eq!(code.params[0].doc, "The colours. The table");
+        // The size is declared on the same line: the file's lines stay.
+        let glsl = code.glsl(ShaderTarget::Picture);
+        let prelude = ShaderCode::prelude(ShaderTarget::Picture).lines().count();
+        assert_eq!(
+            glsl.lines().nth(prelude + 1),
+            Some("uniform sampler2D lut; uniform highp vec4 lut_size;")
+        );
+        // The scene gives a path; a number is not one; it sends no floats.
+        assert!(code.check("lut", &Variant::String("a.png".into())).is_ok());
+        assert!(code.check("lut", &Variant::Float(1.0)).is_err());
+        let mut out = [[9.0; 4]; MAX_PARAMS];
+        let set = BTreeMap::from([("lut".to_string(), Variant::String("a.png".into()))]);
+        code.values(&set, &mut out);
+        assert_eq!(out[0], [0.0; 4]);
+        assert_eq!(out[1], [1.0, 0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_picture_has_no_default_and_other_samplers_are_refused() {
+        let bad = |text: &str| ShaderCode::parse("x", text).unwrap_err();
+        let e = bad("uniform sampler2D a = 1.0;\nvec4 fragment() { return pick(UV); }");
+        assert!(e.message.contains("no default"), "{e}");
+        let e = bad("uniform samplerCube a;\nvec4 fragment() { return pick(UV); }");
+        assert!(e.message.contains("sampler2D"), "{e}");
+    }
+
+    #[test]
+    fn the_screen_passes_and_the_palette_swap_are_built_in() {
+        for name in ["grade", "dither", "grain", "edges", "palette_swap"] {
+            let b = Builtin::named(name).expect(name);
+            // GLSL ES 1.00 only: one version line, no newer functions.
+            let glsl = b.code().glsl(ShaderTarget::Screen);
+            assert!(glsl.starts_with("#version 100\n"), "{name}");
+            assert_eq!(glsl.matches("#version").count(), 1, "{name}");
+            for newer in [
+                "texture(",
+                "textureLod",
+                "in vec",
+                "out vec",
+                "dFdx",
+                "layout",
+            ] {
+                assert!(!glsl.contains(newer), "{name} uses `{newer}`");
+            }
+        }
+        assert_eq!(
+            Builtin::Grade.code().param("lut").unwrap().kind,
+            ParamKind::Image
+        );
+        assert_eq!(
+            Builtin::PaletteSwap.code().param("palette").unwrap().kind,
+            ParamKind::Image
+        );
     }
 
     #[test]

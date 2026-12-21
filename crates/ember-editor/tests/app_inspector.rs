@@ -385,6 +385,11 @@ fn a_material_is_picked_and_its_parameters_edited() {
             "dissolve",
             "water",
             "crt",
+            "grade",
+            "dither",
+            "grain",
+            "edges",
+            "palette_swap",
             "shaders/glow.eshader"
         ]
     );

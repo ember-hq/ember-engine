@@ -1148,6 +1148,7 @@ impl Session {
         game = if window.virtual_resolution.is_some() {
             game.with_virtual_resolution(vw, vh)
                 .with_canvas_fit(window.fit)
+                .with_canvas_scale(window.scale)
                 .with_max_canvas(window.max_canvas.map(|(x, y)| (x as f32, y as f32)))
                 .with_sharp_pixels(window.sharp_pixels)
                 .with_backdrop(window.backdrop.as_deref())

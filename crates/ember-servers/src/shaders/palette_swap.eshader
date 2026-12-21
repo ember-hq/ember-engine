@@ -1,0 +1,40 @@
+// Palette swap (built in, a sprite material): the colours of a sprite's
+// palette are changed for another row of a small palette picture, for the
+// day and the night, a red cloak and a blue one. The picture is one pixel
+// for each colour: its top row holds the colours the sprite is drawn in,
+// and each row below holds a replacement for them, in the same order.
+uniform sampler2D palette; // The palette picture: up to 32 colours wide, one row per variant. Empty: no swap
+uniform float variant = 1.0; // [0, 15] Which row is shown: 0 is the sprite as drawn, 1 the row below it, and so on. Between two rows it blends them, so a tween can fade day to night
+uniform float tolerance = 0.03; // [0, 1] How near to a palette colour a pixel must be to be swapped. Pixels not in the palette stay as they are
+
+vec3 colour_at(float i, float row) {
+    return texture2D(palette, vec2((i + 0.5) * palette_size.z, (row + 0.5) * palette_size.w)).rgb;
+}
+
+vec4 fragment() {
+    vec4 c = pick(UV);
+    if (palette_size.x < 0.5 || c.a < 0.01) {
+        return c;
+    }
+    float best = 1000.0;
+    float found = -1.0;
+    for (int i = 0; i < 32; i++) {
+        if (float(i) >= palette_size.x) {
+            break;
+        }
+        float d = distance(c.rgb, colour_at(float(i), 0.0));
+        if (d < best) {
+            best = d;
+            found = float(i);
+        }
+    }
+    if (found < 0.0 || best > tolerance) {
+        return c;
+    }
+    float last = max(palette_size.y - 1.0, 0.0);
+    float v = clamp(variant, 0.0, last);
+    float lo = floor(v);
+    float hi = min(lo + 1.0, last);
+    vec3 swapped = mix(colour_at(found, lo), colour_at(found, hi), v - lo);
+    return vec4(swapped, c.a);
+}

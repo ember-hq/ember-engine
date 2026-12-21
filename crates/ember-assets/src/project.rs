@@ -109,6 +109,11 @@ pub struct ProjectWindow {
     /// `virtual_resolution`.
     #[serde(skip_serializing_if = "is_default")]
     pub fit: CanvasFit,
+    /// How the canvas is scaled into the window: any size (`Fit`), or
+    /// only whole numbers of window pixels (`Integer`, v0.5 A5). Needs a
+    /// `virtual_resolution`.
+    #[serde(skip_serializing_if = "is_default")]
+    pub scale: CanvasScale,
     /// The most a canvas grows to under `fit`, `(width, height)` in
     /// units: past it the window shows bars, or the `backdrop` (v0.5).
     /// A side under the virtual resolution's counts as that side.
@@ -126,6 +131,21 @@ pub struct ProjectWindow {
 
 fn is_default<T: Default + PartialEq>(v: &T) -> bool {
     *v == T::default()
+}
+
+/// How big the canvas is drawn in the window (v0.5 A5). The unit is the
+/// window's own (logical) pixel: on a high-DPI screen one such pixel is
+/// several device pixels, so a whole number here is a whole number of
+/// device pixels too when the screen's scale is whole (2x, 3x).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum CanvasScale {
+    /// As big as fits, any size, aspect kept (ADR-041).
+    #[default]
+    Fit,
+    /// The biggest whole number of times that fits (never under 1; a
+    /// window smaller than the canvas falls back to `Fit`): every canvas
+    /// pixel is the same square of window pixels.
+    Integer,
 }
 
 /// How a canvas meets a window of another shape (v0.4 H2).
@@ -187,6 +207,7 @@ impl Default for ProjectWindow {
             resizable: true,
             sharp_pixels: false,
             fit: CanvasFit::Bars,
+            scale: CanvasScale::Fit,
             max_canvas: None,
             backdrop: None,
             fullscreen: false,
@@ -634,6 +655,7 @@ mod tests {
             resizable: false,
             sharp_pixels: true,
             fit: CanvasFit::Taller,
+            scale: CanvasScale::Integer,
             max_canvas: Some((960, 1400)),
             backdrop: Some("assets/sides.png".into()),
             fullscreen: true,
@@ -651,6 +673,7 @@ mod tests {
         assert!(
             !text.contains("sharp_pixels")
                 && !text.contains("fit")
+                && !text.contains("scale")
                 && !text.contains("max_canvas")
                 && !text.contains("backdrop")
                 && !text.contains("fullscreen")

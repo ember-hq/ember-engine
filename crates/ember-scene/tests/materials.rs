@@ -442,3 +442,82 @@ fn params_are_a_map_property_any_tool_can_set() {
     assert!(s.set_property("material", &Variant::String("dissolve".into())));
     assert!(s.material_params_mut().is_some());
 }
+
+// —— Picture parameters: a colour table, a palette (v0.5 A5, ADR-112) ——
+
+/// A 1 × 1 PNG.
+const ONE_PIXEL: [u8; 70] = [
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+    0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0xF8, 0xCF, 0xC0, 0xF0,
+    0x1F, 0x00, 0x05, 0x00, 0x01, 0xFF, 0x89, 0x99, 0x3D, 0x1D, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+    0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+];
+
+fn screen_values(calls: &[RecordedCall]) -> Vec<[f32; 4]> {
+    calls
+        .iter()
+        .find_map(|c| match c {
+            RecordedCall::DrawScreenMaterial { values, .. } => Some(values.clone()),
+            _ => None,
+        })
+        .expect("drawn through the pass")
+}
+
+#[test]
+fn a_picture_parameter_sends_its_texture_and_size_and_follows_the_path() {
+    let dir = project(&[]);
+    std::fs::create_dir_all(dir.join("art")).unwrap();
+    std::fs::write(dir.join("art/table.png"), ONE_PIXEL).unwrap();
+    let assets = AssetServer::new(&dir).unwrap();
+    let mut fx = ScreenEffect::new("grade");
+    fx.material_params
+        .set("lut", Variant::String("art/table.png".into()));
+    let mut tree = with(vec![Box::new(fx.named("Fx"))]);
+    let mut r = MockRenderer::new();
+    step(&mut tree, &mut r, Some(&assets), 0.1);
+    assert!(tree.take_script_errors().is_empty());
+    let values = screen_values(&draw_with(&tree, &mut r));
+    let lut = Builtin::Grade
+        .code()
+        .params
+        .iter()
+        .position(|p| p.name == "lut");
+    let lut = values[lut.unwrap()];
+    assert_eq!((lut[1], lut[2], lut[3]), (1.0, 1.0, 1.0), "size, and set");
+    // No path: no picture, and the other values are the defaults.
+    let fx = tree.find(tree.root().unwrap(), "Fx").unwrap();
+    assert!(
+        ember_scene::material::set_material_param(
+            tree.get_mut(fx).unwrap(),
+            "lut",
+            &Variant::String(String::new())
+        )
+        .is_ok()
+    );
+    step(&mut tree, &mut r, Some(&assets), 0.1);
+    let values = screen_values(&draw_with(&tree, &mut r));
+    assert_eq!(values[0], [0.0; 4]);
+    assert_eq!(values[1], [1.0, 0.0, 0.0, 0.0], "strength");
+    // A path that is no picture is told once, and nothing is drawn with it.
+    ember_scene::material::set_material_param(
+        tree.get_mut(fx).unwrap(),
+        "lut",
+        &Variant::String("art/none.png".into()),
+    )
+    .unwrap();
+    step(&mut tree, &mut r, Some(&assets), 0.1);
+    step(&mut tree, &mut r, Some(&assets), 0.1);
+    let errors = tree.take_script_errors();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(screen_values(&draw_with(&tree, &mut r))[0], [0.0; 4]);
+    // A number is no path.
+    assert!(
+        ember_scene::material::set_material_param(
+            tree.get_mut(fx).unwrap(),
+            "lut",
+            &Variant::Float(1.0)
+        )
+        .is_err()
+    );
+}

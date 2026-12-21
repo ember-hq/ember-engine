@@ -636,6 +636,20 @@ pub struct DrawContext<'a> {
     /// The camera before the tree's view was applied, and with it.
     screen: Option<Camera2d>,
     world: Option<Camera2d>,
+    pass: DrawPass,
+}
+
+/// Which nodes a [`NodeTree::draw`](crate::NodeTree::draw) draws: all of
+/// them (as always), or one half of a frame whose world and HUD are
+/// drawn apart (v0.5 A5, smooth pixel scrolling).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DrawPass {
+    #[default]
+    All,
+    /// Only what moves with the camera.
+    World,
+    /// Only screen space: canvas layers and the UI.
+    Screen,
 }
 
 impl<'a> DrawContext<'a> {
@@ -645,7 +659,18 @@ impl<'a> DrawContext<'a> {
             time: 0.0,
             screen: None,
             world: None,
+            pass: DrawPass::All,
         }
+    }
+
+    /// Draw only one half of the tree (see [`DrawPass`]).
+    pub fn with_pass(mut self, pass: DrawPass) -> Self {
+        self.pass = pass;
+        self
+    }
+
+    pub(crate) fn pass(&self) -> DrawPass {
+        self.pass
     }
 
     /// Set by `NodeTree::draw` when a `Camera2D` gave the tree a view.

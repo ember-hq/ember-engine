@@ -1,0 +1,87 @@
+(
+    format: 1,
+    uid: "uid://look_check_main",
+    nodes: [
+        (
+            name: "Clearing",
+            class: "Node2D",
+            script: "scripts/look.luau",
+        ),
+        (
+            name: "Backdrop",
+            class: "Sprite",
+            parent: ".",
+            properties: {
+                "filter": String("Nearest"),
+                "position": Vec2(160.0, 90.0),
+                "texture": String("art/clearing.png"),
+            },
+        ),
+        (
+            name: "Hero",
+            class: "Sprite",
+            parent: ".",
+            properties: {
+                "filter": String("Nearest"),
+                "material": String("palette_swap"),
+                "material_params": Map({
+                    "palette": String("art/hero_palette.png"),
+                    "variant": Float(0.0),
+                }),
+                "position": Vec2(160.0, 150.0),
+                "texture": String("art/hero.png"),
+            },
+        ),
+        (
+            name: "Grade",
+            class: "ScreenEffect",
+            parent: ".",
+            properties: {
+                "material": String("grade"),
+                "material_params": Map({
+                    "lut": String("art/lut_evening.png"),
+                }),
+                "visible": Bool(false),
+            },
+        ),
+        (
+            name: "Dither",
+            class: "ScreenEffect",
+            parent: ".",
+            properties: {
+                "material": String("dither"),
+                "material_params": Map({
+                    "levels": Float(5.0),
+                }),
+                "visible": Bool(false),
+                "z": Float(101.0),
+            },
+        ),
+        (
+            name: "Grain",
+            class: "ScreenEffect",
+            parent: ".",
+            properties: {
+                "material": String("grain"),
+                "material_params": Map({
+                    "amount": Float(0.07),
+                }),
+                "visible": Bool(false),
+                "z": Float(102.0),
+            },
+        ),
+        (
+            name: "Edges",
+            class: "ScreenEffect",
+            parent: ".",
+            properties: {
+                "material": String("edges"),
+                "material_params": Map({
+                    "threshold": Float(0.18),
+                }),
+                "visible": Bool(false),
+                "z": Float(99.0),
+            },
+        ),
+    ],
+)

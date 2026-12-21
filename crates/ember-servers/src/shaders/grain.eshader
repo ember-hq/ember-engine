@@ -1,0 +1,19 @@
+// Grain (built in, a screen pass): film grain, a little noise over the
+// picture that changes a few times a second. Best on a ScreenEffect.
+uniform float amount = 0.08; // [0, 0.5] How strong the grain is. 0: none
+uniform float size = 1.0; // [1, 8] How big one grain is, in pixels
+uniform float speed = 12.0; // [0, 60] How many times a second the grain changes. 0: it stands still
+
+// A noise in 0..1 that is the same for the same place (no sin: it is not
+// the same on every phone).
+float noise(vec2 p) {
+    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
+vec4 fragment() {
+    vec4 c = pick(UV);
+    vec2 p = floor(LOCAL * SIZE / max(size, 1.0));
+    float frame = mod(floor(TIME * speed), 64.0);
+    float n = noise(p + vec2(frame * 37.0, frame * 17.0)) - 0.5;
+    return vec4(clamp(c.rgb + n * 2.0 * amount, 0.0, 1.0), c.a);
+}

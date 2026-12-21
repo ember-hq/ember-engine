@@ -1,7 +1,7 @@
 //! `SceneLoop`: drives a `NodeTree` as a `MainLoop`.
 
-use crate::{DrawContext, NodeTree, SceneError, SceneLibrary, Servers};
-use ember_assets::project::CanvasFit;
+use crate::{DrawContext, DrawPass, NodeTree, SceneError, SceneLibrary, Servers};
+use ember_assets::project::{CanvasFit, CanvasScale};
 use ember_assets::{AssetServer, Handle, Texture};
 use ember_core::math::Rect;
 use ember_core::{ClassDB, Color, MainLoop};
@@ -34,6 +34,8 @@ pub struct SceneLoop<R: RenderingServer, A: AudioServer> {
     quit: bool,
     virtual_resolution: Option<VirtualResolution>,
     fit: CanvasFit,
+    /// Any size, or a whole number of window pixels per canvas pixel.
+    canvas_scale: CanvasScale,
     /// The most `fit` grows the canvas to (v0.5).
     max_canvas: Option<Vec2>,
     /// Keys renamed by the letters they type (an app's shortcuts).
@@ -75,6 +77,7 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
             fit: CanvasFit::Bars,
             max_canvas: None,
             key_layout: None,
+            canvas_scale: CanvasScale::Fit,
             sharp_pixels: false,
             backdrop: None,
             backdrop_texture: None,
@@ -133,6 +136,10 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
     /// Draw the tree, and close the profiler's frame (v0.4 D3): the
     /// draw's time and requests, the node count.
     fn draw_tree(&mut self) {
+        self.draw_tree_pass(DrawPass::All);
+    }
+
+    fn draw_tree_pass(&mut self, pass: DrawPass) {
         let profiling = self.tree.profiling();
         let start = if profiling {
             ember_core::perf::now()
@@ -140,7 +147,8 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
             None
         };
         let before = self.rendering.draw_count();
-        self.tree.draw(&mut DrawContext::new(&mut self.rendering));
+        self.tree
+            .draw(&mut DrawContext::new(&mut self.rendering).with_pass(pass));
         if profiling {
             let secs = match (start, ember_core::perf::now()) {
                 (Some(a), Some(b)) => b - a,
@@ -257,6 +265,22 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
         self
     }
 
+    /// How the canvas is scaled into the window (v0.5 A5): any size
+    /// (`Fit`, the default), or the biggest whole number of window pixels
+    /// per canvas pixel (`Integer`). Only with a virtual resolution.
+    pub fn with_canvas_scale(mut self, scale: CanvasScale) -> Self {
+        self.canvas_scale = scale;
+        self
+    }
+
+    /// Where the canvas lands in the window, bars around it.
+    fn canvas_rect(&self, size: Vec2) -> Rect {
+        match self.canvas_scale {
+            CanvasScale::Fit => Camera2d::letterbox_rect(self.window, size),
+            CanvasScale::Integer => Camera2d::letterbox_integer_rect(self.window, size),
+        }
+    }
+
     /// Name keys by the letters they type on the player's keyboard, not
     /// by where they sit: an app's shortcuts (Cmd+Z is the key that types
     /// `z`, on AZERTY too). Games keep physical keys. The physical ones
@@ -348,7 +372,13 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
     /// with a virtual resolution, else the identity.
     pub fn screen_camera(&self) -> Camera2d {
         match self.canvas_size() {
-            Some(size) => Camera2d::letterbox(self.window, size),
+            Some(size) => {
+                let r = self.canvas_rect(size);
+                Camera2d::placing_origin_at(
+                    Vec2::new(r.x, r.y),
+                    (r.w / size.x).max(f32::MIN_POSITIVE),
+                )
+            }
             None => Camera2d::IDENTITY,
         }
     }
@@ -458,12 +488,41 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for SceneLoop<R, A> {
     fn draw(&mut self) {
         self.rendering.begin_frame(self.viewport);
         if let (Some(v), Some(size)) = (self.virtual_resolution, self.canvas_size()) {
-            let rect = Camera2d::letterbox_rect(self.window, size);
+            let rect = self.canvas_rect(size);
             // Bars first; the canvas is drawn over them, clipped to it.
             self.rendering.set_clear_color(v.bars);
             self.draw_backdrop();
             let (w, h) = (size.x as u32, size.y as u32);
             if self.sharp_pixels && self.rendering.begin_picture(Picture::Canvas, w, h, v.bars) {
+                // A snapped camera with smooth scrolling: the world's
+                // picture is shown moved by the part of a pixel the snap
+                // took, and the screen space is drawn after it, still.
+                let shift = self
+                    .tree
+                    .view()
+                    .filter(|view| view.snap && view.smooth)
+                    .map(|view| view.pixel_remainder(size));
+                if let Some(rem) = shift {
+                    self.draw_tree_pass(DrawPass::World);
+                    self.rendering.end_picture();
+                    let scale = rect.w / size.x;
+                    let moved = Rect::new(
+                        rect.x - (rem.x * scale).round(),
+                        rect.y - (rem.y * scale).round(),
+                        rect.w,
+                        rect.h,
+                    );
+                    self.rendering.push_clip_rect(rect);
+                    self.rendering.draw_picture(Picture::Canvas, moved);
+                    self.rendering.set_camera(self.screen_camera());
+                    self.draw_tree_pass(DrawPass::Screen);
+                    self.rendering.set_camera(Camera2d::IDENTITY);
+                    self.rendering.pop_clip_rect();
+                    self.draw_dev_console();
+                    self.rendering.end_frame();
+                    self.audio.flush();
+                    return;
+                }
                 self.draw_tree();
                 self.rendering.end_picture();
                 self.rendering.draw_picture(Picture::Canvas, rect);

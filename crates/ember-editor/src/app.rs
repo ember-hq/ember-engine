@@ -279,6 +279,7 @@ pub enum EditorCommand {
     ToggleResizable,
     ToggleFullscreen,
     ToggleSharpPixels,
+    ToggleWholeScale,
     NextCanvasFit,
     /// A window-shape picture card (D7.7).
     SetCanvasFit(ember_assets::project::CanvasFit),
@@ -3144,6 +3145,16 @@ impl EditorApp {
                     d.project.window.sharp_pixels = !d.project.window.sharp_pixels;
                 }
             }
+            C::ToggleWholeScale => {
+                if let Some(d) = self.settings.as_mut() {
+                    use ember_assets::project::CanvasScale;
+                    let w = &mut d.project.window;
+                    w.scale = match w.scale {
+                        CanvasScale::Fit => CanvasScale::Integer,
+                        CanvasScale::Integer => CanvasScale::Fit,
+                    };
+                }
+            }
             C::NextCanvasFit => {
                 if let Some(d) = self.settings.as_mut() {
                     use ember_assets::project::CanvasFit;
@@ -4261,6 +4272,7 @@ impl EditorApp {
                 | EditorCommand::ToggleResizable
                 | EditorCommand::ToggleFullscreen
                 | EditorCommand::ToggleSharpPixels
+                | EditorCommand::ToggleWholeScale
                 | EditorCommand::NextCanvasFit
                 | EditorCommand::SetCanvasFit(_)
                 | EditorCommand::EditAction(..)

@@ -1208,6 +1208,188 @@ fn a_sprite_with_a_material_covers_the_relief_under_it() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// —— A5: the pixel-perfect camera ————————————————————————————————————
+
+/// A 16 × 9 canvas in a `width` × `height` window, with sharp pixels: a
+/// red 1-pixel bar at canvas x 4 and a green one 1.4 further right (it
+/// stands between two pixels), on a dark floor. `camera` is the
+/// `Camera2D` properties, or empty for none.
+fn camera_game(width: u32, height: u32, scale: &str) -> PathBuf {
+    let dir = temp("pixelcam");
+    write(
+        &dir,
+        "game.eproject",
+        &format!(
+            r#"(format: 1, name: "Cam", slug: "cam", window: (width: {width}, height: {height}, virtual_resolution: Some((16, 9)), sharp_pixels: true{scale}), main_scene: "scenes/main.escene")"#
+        ),
+    );
+    dir
+}
+
+fn camera_scene(dir: &Path, name: &str, camera: &str) {
+    let cam = if camera.is_empty() {
+        String::new()
+    } else {
+        format!(r#"(name: "Cam", class: "Camera2D", parent: ".", properties: {{ {camera} }}),"#)
+    };
+    write(
+        dir,
+        &format!("scenes/{name}.escene"),
+        &format!(
+            r##"(
+    format: 1,
+    uid: "uid://cam_{name}",
+    nodes: [
+        (name: "World", class: "Node2D"),
+        (name: "Floor", class: "Shape2D", parent: ".", properties: {{
+            "position": Vec2(20.0, 4.5), "size": Vec2(60.0, 9.0), "color": Color(0.1, 0.1, 0.1, 1.0),
+        }}),
+        (name: "A", class: "Shape2D", parent: ".", properties: {{
+            "position": Vec2(4.5, 4.5), "size": Vec2(1.0, 4.0), "color": Color(1.0, 0.0, 0.0, 1.0),
+        }}),
+        (name: "B", class: "Shape2D", parent: ".", properties: {{
+            "position": Vec2(5.9, 4.5), "size": Vec2(1.0, 4.0), "color": Color(0.0, 1.0, 0.0, 1.0),
+        }}),
+        {cam}
+    ],
+)"##
+        ),
+    );
+}
+
+/// Render `scene` of `dir`; the picture's pixels and width.
+fn shoot_scene(dir: &Path, scene: &str) -> (u32, Vec<[u8; 4]>) {
+    let shot = dir.join(format!("{scene}.png"));
+    let out = editor(&[
+        "render",
+        dir.to_str().unwrap(),
+        &format!("scenes/{scene}.escene"),
+        "-o",
+        shot.to_str().unwrap(),
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
+    if let Ok(keep) = std::env::var("EMBER_A5_PICTURES") {
+        let _ = std::fs::create_dir_all(&keep);
+        let _ = std::fs::copy(&shot, Path::new(&keep).join(format!("{scene}.png")));
+    }
+    let (w, _, pixels) = picture(&shot);
+    (w, pixels)
+}
+
+/// The first screen x of the row where red / green stands out.
+fn bar_left(w: u32, pixels: &[[u8; 4]], y: u32, red: bool) -> Option<u32> {
+    (0..w).find(|&x| {
+        let p = pixels[(y * w + x) as usize];
+        if red {
+            p[0] > 200 && p[1] < 60
+        } else {
+            p[1] > 200 && p[0] < 60
+        }
+    })
+}
+
+#[test]
+#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+fn a_snapped_camera_keeps_pixels_together_and_a_loose_one_lets_them_swim() {
+    // 160 × 90 window: the 16 × 9 canvas at 10 screen pixels a pixel.
+    let dir = camera_game(160, 90, ", scale: Integer");
+    // The camera centre moves 8.0 → 8.3 → 8.6 in tenths of a pixel.
+    let cases = [("0", "8.0"), ("3", "8.3"), ("6", "8.6")];
+    let mut gaps_loose = Vec::new();
+    let mut lefts_smooth = Vec::new();
+    let mut lefts_classic = Vec::new();
+    for (tag, x) in cases {
+        let at = format!(r#""position": Vec2({x}, 4.5)"#);
+        for (kind, extra) in [
+            ("loose", ""),
+            ("smooth", r#", "pixel_snap": Bool(true)"#),
+            (
+                "classic",
+                r#", "pixel_snap": Bool(true), "smooth_scroll": Bool(false)"#,
+            ),
+        ] {
+            let name = format!("{kind}{tag}");
+            camera_scene(&dir, &name, &format!("{at}{extra}"));
+            let (w, px) = shoot_scene(&dir, &name);
+            let (a, b) = (bar_left(w, &px, 45, true), bar_left(w, &px, 45, false));
+            match kind {
+                "loose" => gaps_loose.push(b.zip(a).map(|(b, a)| b as i64 - a as i64)),
+                "smooth" => lefts_smooth.push((a, b)),
+                _ => lefts_classic.push((a, b)),
+            }
+        }
+    }
+    // Classic: the picture moves by whole canvas pixels (10 screen
+    // pixels): 8.0 and 8.3 are the same, and the bars stay 10 apart.
+    assert_eq!(lefts_classic[0], lefts_classic[1]);
+    for (a, b) in &lefts_classic {
+        assert_eq!(a.unwrap() % 10, 0, "a whole canvas pixel");
+        assert_eq!(b.unwrap() - a.unwrap(), 10, "the same gap every time");
+    }
+    assert_eq!(
+        lefts_classic[2].0.unwrap() + 10,
+        lefts_classic[0].0.unwrap()
+    );
+    // Smooth: the same whole-pixel pictures, shown moved by the part of
+    // a pixel the snap took (whole screen pixels): the gap holds, and
+    // 8.3 sits 3 screen pixels left of 8.0, 8.6 sits 6 left.
+    for (a, b) in &lefts_smooth {
+        assert_eq!(b.unwrap() - a.unwrap(), 10, "the same gap every time");
+    }
+    let base = lefts_smooth[0].0.unwrap() as i64;
+    assert_eq!(lefts_smooth[1].0.unwrap() as i64, base - 3);
+    assert_eq!(lefts_smooth[2].0.unwrap() as i64, base - 6);
+    // Loose: the two bars slide against each other as the camera moves.
+    let gaps: Vec<i64> = gaps_loose.into_iter().flatten().collect();
+    assert!(
+        gaps.windows(2).any(|g| g[0] != g[1]),
+        "no camera snap: the gap changes, {gaps:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+fn a_whole_number_scale_makes_every_pixel_the_same_size_with_bars_around() {
+    // 175 × 100: fit would give 10.9 times, whole gives 10, bars of 7
+    // and 5 screen pixels.
+    let dir = camera_game(175, 100, ", scale: Integer");
+    camera_scene(&dir, "main", "");
+    let (w, px) = shoot_scene(&dir, "main");
+    let at = |x: u32, y: u32| px[(y * w + x) as usize];
+    let black = [0, 0, 0, 255];
+    assert_eq!(at(6, 50), black, "a bar left of the canvas");
+    assert_ne!(at(7, 50), black, "the canvas starts on a whole pixel");
+    assert_ne!(at(166, 50), black);
+    assert_eq!(at(167, 50), black, "a bar right of it");
+    assert_eq!(at(80, 4), black);
+    assert_ne!(at(80, 5), black);
+    assert_ne!(at(80, 94), black);
+    assert_eq!(at(80, 95), black);
+    // The red bar is exactly 10 screen pixels wide: a whole pixel.
+    let red: Vec<u32> = (0..w)
+        .filter(|&x| {
+            let p = at(x, 50);
+            p[0] > 200 && p[1] < 60
+        })
+        .collect();
+    assert_eq!(red.len(), 10, "{red:?}");
+    assert_eq!(red[0], 7 + 4 * 10);
+    // The old fit scale is unchanged by default.
+    let fit = camera_game(175, 100, "");
+    camera_scene(&fit, "main", "");
+    let (w, px) = shoot_scene(&fit, "main");
+    let wide = (0..w)
+        .filter(|&x| {
+            let p = px[(50 * w + x) as usize];
+            p[0] > 200 && p[1] < 60
+        })
+        .count();
+    assert!((10..=11).contains(&wide), "10.9 times: {wide}");
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&fit);
+}
+
 trait AbsDiff {
     fn abs_diff_f(self, other: f32) -> f32;
 }
@@ -1216,4 +1398,416 @@ impl AbsDiff for f32 {
     fn abs_diff_f(self, other: f32) -> f32 {
         (self - other).abs()
     }
+}
+
+// —— Screen passes and the palette swap (v0.5 A5, ADR-112) ———————————————
+
+/// A pixel-art canvas of 80 × 45 shown at 2 × on a 160 × 90 window: a ramp
+/// from black to white on top; below it a grey patch, a dark square on
+/// white, and a three-band sprite (red, green, and a cyan that no palette
+/// has). Each effect is one more node over it.
+struct Passes {
+    dir: PathBuf,
+}
+
+const PAL_RED: [u8; 4] = [200, 40, 40, 255];
+const PAL_GREEN: [u8; 4] = [40, 160, 60, 255];
+const PAL_CYAN: [u8; 4] = [10, 200, 200, 255];
+
+impl Passes {
+    fn new() -> Self {
+        let dir = temp("passes");
+        write(
+            &dir,
+            "game.eproject",
+            r#"(format: 1, name: "Passes", slug: "passes", window: (width: 160, height: 90, virtual_resolution: Some((80, 45)), sharp_pixels: true), main_scene: "scenes/base.escene")"#,
+        );
+        std::fs::create_dir_all(dir.join("art")).unwrap();
+        // A ramp: grey 0 to 255 across, a colour wash under it.
+        write_png(&dir.join("art/ramp.png"), 80, 20, |x, y| {
+            let g = (x * 255 / 79) as u8;
+            if y < 10 {
+                [g, g, g, 255]
+            } else {
+                [g, (y * 25) as u8, 128, 255]
+            }
+        });
+        // A palette: two colours wide, three rows (the sprite's, night, dawn).
+        let rows = [
+            [PAL_RED, PAL_GREEN],
+            [[40, 60, 200, 255], [240, 220, 60, 255]],
+            [[30, 30, 30, 255], [90, 90, 90, 255]],
+        ];
+        write_png(&dir.join("art/palette.png"), 2, 3, |x, y| {
+            rows[y as usize][x as usize]
+        });
+        write_png(&dir.join("art/bands.png"), 16, 8, |x, _| match x {
+            0..=4 => PAL_RED,
+            5..=9 => PAL_GREEN,
+            _ => PAL_CYAN,
+        });
+        // Colour tables of 16 × 16 squares: the same one, and red with blue
+        // swapped. Red goes right inside a square, green down, blue along.
+        let table = |swap: bool| {
+            move |x: u32, y: u32| {
+                let (r, g, b) = (x % 16 * 17, y * 17, x / 16 * 17);
+                let (r, b) = if swap { (b, r) } else { (r, b) };
+                [r as u8, g as u8, b as u8, 255]
+            }
+        };
+        write_png(&dir.join("art/lut_same.png"), 256, 16, table(false));
+        write_png(&dir.join("art/lut_swap.png"), 256, 16, table(true));
+        let p = Self { dir };
+        p.scene("base", "");
+        p
+    }
+
+    fn scene(&self, name: &str, effect: &str) {
+        let text = format!(
+            r##"(
+    format: 1,
+    uid: "uid://passes_{name}",
+    nodes: [
+        (name: "World", class: "Node2D"),
+        (name: "Ramp", class: "Sprite", parent: ".", properties: {{
+            "texture": String("art/ramp.png"), "filter": String("Nearest"),
+            "position": Vec2(40.0, 10.0),
+        }}),
+        (name: "Grey", class: "Shape2D", parent: ".", properties: {{
+            "position": Vec2(15.0, 34.0), "size": Vec2(30.0, 20.0),
+            "color": Color(0.5, 0.5, 0.5, 1.0),
+        }}),
+        (name: "White", class: "Shape2D", parent: ".", properties: {{
+            "position": Vec2(50.0, 34.0), "size": Vec2(24.0, 20.0),
+            "color": Color(1.0, 1.0, 1.0, 1.0),
+        }}),
+        (name: "Dark", class: "Shape2D", parent: ".", properties: {{
+            "position": Vec2(50.0, 34.0), "size": Vec2(12.0, 12.0),
+            "color": Color(0.1, 0.1, 0.1, 1.0),
+        }}),
+        (name: "Bands", class: "Sprite", parent: ".", properties: {{
+            "texture": String("art/bands.png"), "filter": String("Nearest"),
+            "position": Vec2(72.0, 34.0),
+        }}),
+        {effect}
+    ],
+)"##,
+        );
+        write(&self.dir, &format!("scenes/{name}.escene"), &text);
+    }
+
+    /// `effect`: the properties of a ScreenEffect over everything.
+    fn shoot(&self, name: &str, material: &str, params: &str) -> Picture {
+        let effect = if material.is_empty() {
+            String::new()
+        } else {
+            format!(
+                r#"(name: "Fx", class: "ScreenEffect", parent: ".", properties: {{
+            "material": String("{material}"), "material_params": Map({{{params}}}),
+        }}),"#
+            )
+        };
+        self.scene(name, &effect);
+        self.render(name)
+    }
+
+    /// The sprite with a palette swap on it, in place of an effect.
+    fn shoot_palette(&self, name: &str, params: &str) -> Picture {
+        let mut text = std::fs::read_to_string(self.dir.join("scenes/base.escene")).unwrap();
+        text = text.replacen(
+            r#""position": Vec2(72.0, 34.0),"#,
+            &format!(
+                r#""position": Vec2(72.0, 34.0), "material": String("palette_swap"), "material_params": Map({{{params}}}),"#
+            ),
+            1,
+        );
+        write(&self.dir, &format!("scenes/{name}.escene"), &text);
+        self.render(name)
+    }
+
+    fn render(&self, name: &str) -> Picture {
+        let shot = self.dir.join(format!("{name}.png"));
+        let out = editor(&[
+            "render",
+            self.dir.to_str().unwrap(),
+            &format!("scenes/{name}.escene"),
+            "-o",
+            shot.to_str().unwrap(),
+        ]);
+        assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
+        // `EMBER_A5_PICTURES=<folder>` keeps each picture there to look at.
+        if let Ok(keep) = std::env::var("EMBER_A5_PICTURES") {
+            std::fs::create_dir_all(&keep).unwrap();
+            std::fs::copy(&shot, Path::new(&keep).join(format!("{name}.png"))).unwrap();
+        }
+        let (w, h, pixels) = picture(&shot);
+        assert_eq!((w, h), (160, 90));
+        Picture(pixels)
+    }
+}
+
+/// A 160 × 90 picture; canvas pixel `(x, y)` is the 2 × 2 block at
+/// `(2x, 2y)`.
+struct Picture(Vec<[u8; 4]>);
+
+impl Picture {
+    fn at(&self, x: u32, y: u32) -> [u8; 4] {
+        self.0[(y * 2 * 160 + x * 2) as usize]
+    }
+
+    fn rgb(&self, x: u32, y: u32) -> [i32; 3] {
+        let p = self.at(x, y);
+        [i32::from(p[0]), i32::from(p[1]), i32::from(p[2])]
+    }
+
+    /// The most any channel of any pixel differs from `other`'s.
+    fn most_different_from(&self, other: &Picture) -> i32 {
+        self.0
+            .iter()
+            .zip(&other.0)
+            .flat_map(|(a, b)| (0..3).map(move |c| (i32::from(a[c]) - i32::from(b[c])).abs()))
+            .max()
+            .unwrap()
+    }
+}
+
+fn near(a: [i32; 3], b: [u8; 4], within: i32) -> bool {
+    (0..3).all(|c| (a[c] - i32::from(b[c])).abs() <= within)
+}
+
+#[test]
+#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+fn passes_change_nothing_until_a_scene_asks_for_one() {
+    let p = Passes::new();
+    let base = p.render("base");
+    // A ScreenEffect with no material, and one that only tints by one.
+    assert_eq!(p.shoot("none", "", "").most_different_from(&base), 0);
+    let same = p.shoot("grade_default", "grade", "");
+    assert!(same.most_different_from(&base) <= 1);
+    // An identity colour table gives the same picture, to a rounding.
+    let table = p.shoot(
+        "grade_same",
+        "grade",
+        r#""lut": String("art/lut_same.png")"#,
+    );
+    assert!(
+        table.most_different_from(&base) <= 3,
+        "{}",
+        table.most_different_from(&base)
+    );
+    // Grain with none of it, dither with 256 levels, edges that see nothing.
+    for (name, material, params) in [
+        ("grain0", "grain", r#""amount": Float(0.0)"#),
+        (
+            "dither256",
+            "dither",
+            r#""levels": Float(256.0), "strength": Float(0.0)"#,
+        ),
+        ("edges_off", "edges", r#""threshold": Float(2.0)"#),
+    ] {
+        let shot = p.shoot(name, material, params);
+        assert!(
+            shot.most_different_from(&base) <= 1,
+            "{name}: {}",
+            shot.most_different_from(&base)
+        );
+    }
+    let _ = std::fs::remove_dir_all(&p.dir);
+}
+
+#[test]
+#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+fn a_colour_table_changes_colours_and_strength_blends() {
+    let p = Passes::new();
+    let base = p.render("base");
+    let swapped = p.shoot("swap", "grade", r#""lut": String("art/lut_swap.png")"#);
+    // Red and blue trade places: the red band is blue, the grey stays grey.
+    let (red, blue) = (base.rgb(66, 34), swapped.rgb(66, 34));
+    assert!(near(red, PAL_RED, 1));
+    assert!(
+        (blue[0] - i32::from(PAL_RED[2])).abs() <= 6
+            && (blue[2] - i32::from(PAL_RED[0])).abs() <= 6,
+        "the red band turned blue: {blue:?}"
+    );
+    assert!(near(swapped.rgb(15, 34), base.at(15, 34), 4), "grey stays");
+    // Half strength lies between.
+    let half = p.shoot(
+        "swap_half",
+        "grade",
+        r#""lut": String("art/lut_swap.png"), "strength": Float(0.5)"#,
+    );
+    let mid = half.rgb(66, 34);
+    assert!(
+        mid[0] < red[0] - 20 && mid[0] > blue[0] + 20 && mid[2] > red[2] + 20,
+        "{mid:?}"
+    );
+    // Saturation 0 is grey: every channel alike.
+    let grey = p.shoot("desat", "grade", r#""saturation": Float(0.0)"#);
+    let c = grey.rgb(66, 34);
+    assert!(
+        (c[0] - c[1]).abs() <= 2 && (c[1] - c[2]).abs() <= 2,
+        "{c:?}"
+    );
+    // A tint multiplies: a half tint halves the white.
+    let tint = p.shoot("tint", "grade", r#""tint": Color(0.5, 0.5, 0.5, 1.0)"#);
+    assert!(
+        near(tint.rgb(40, 40), [128, 128, 128, 255], 2),
+        "{:?}",
+        tint.rgb(40, 40)
+    );
+    let _ = std::fs::remove_dir_all(&p.dir);
+}
+
+#[test]
+#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+fn dither_cuts_to_levels_in_a_still_pattern() {
+    let p = Passes::new();
+    let shot = p.shoot("dither2", "dither", r#""levels": Float(2.0)"#);
+    // Two levels: every colour channel is black or full.
+    for y in 0..45 {
+        for x in 0..80 {
+            let c = shot.rgb(x, y);
+            assert!(c.iter().all(|v| *v == 0 || *v == 255), "({x},{y}) {c:?}");
+        }
+    }
+    // The ramp gets whiter to the right, by the share of lit dots.
+    let lit = |from: u32, to: u32| {
+        let n = (from..to)
+            .flat_map(|x| (0..8).map(move |y| (x, y)))
+            .filter(|(x, y)| shot.rgb(*x, *y)[0] == 255)
+            .count();
+        n as f32 / ((to - from) * 8) as f32
+    };
+    let (a, b, c) = (lit(0, 16), lit(32, 48), lit(64, 80));
+    assert!(a < 0.3 && c > 0.7 && (0.3..0.7).contains(&b), "{a} {b} {c}");
+    // Mid grey (the patch) is half lit, and the 4 × 4 pattern repeats.
+    let patch = (4..28)
+        .flat_map(|x| (26..42).map(move |y| (x, y)))
+        .filter(|(x, y)| shot.rgb(*x, *y)[0] == 255)
+        .count() as f32
+        / (24.0 * 16.0);
+    assert!((0.4..0.6).contains(&patch), "{patch}");
+    for (x, y) in [(6, 28), (9, 30), (12, 33)] {
+        assert_eq!(
+            shot.rgb(x, y),
+            shot.rgb(x + 4, y + 4),
+            "repeats at ({x},{y})"
+        );
+    }
+    // A bigger pattern, 8 across, repeats at 8 and not always at 4.
+    let big = p.shoot(
+        "dither8",
+        "dither",
+        r#""levels": Float(2.0), "matrix_size": Int(8)"#,
+    );
+    assert!((6..20).all(|x| big.rgb(x, 30) == big.rgb(x + 8, 30)));
+    let _ = std::fs::remove_dir_all(&p.dir);
+}
+
+#[test]
+#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+fn grain_adds_noise_that_keeps_the_average() {
+    let p = Passes::new();
+    let base = p.render("base");
+    let shot = p.shoot("grain", "grain", r#""amount": Float(0.2)"#);
+    let values: Vec<f32> = (6..26)
+        .flat_map(|x| (26..42).map(move |y| (x, y)))
+        .map(|(x, y)| shot.rgb(x, y)[0] as f32)
+        .collect();
+    let mean = values.iter().sum::<f32>() / values.len() as f32;
+    let spread =
+        (values.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / values.len() as f32).sqrt();
+    assert!((mean - 128.0).abs() < 6.0, "the average stays: {mean}");
+    assert!(spread > 15.0, "the grain shows: {spread}");
+    assert!(
+        near(base.rgb(10, 30), [128, 128, 128, 255], 1),
+        "the base is flat"
+    );
+    // A coarser grain: neighbours in a 4 × 4 square are alike.
+    let coarse = p.shoot(
+        "grain4",
+        "grain",
+        r#""amount": Float(0.2), "size": Float(4.0)"#,
+    );
+    assert_eq!(coarse.rgb(8, 28), coarse.rgb(9, 29));
+    assert_ne!(coarse.rgb(8, 28), coarse.rgb(12, 28));
+    let _ = std::fs::remove_dir_all(&p.dir);
+}
+
+#[test]
+#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+fn edges_draw_a_line_on_the_lighter_side() {
+    let p = Passes::new();
+    let shot = p.shoot(
+        "edges",
+        "edges",
+        r#""color": Color(1.0, 0.0, 0.0, 1.0), "threshold": Float(0.3)"#,
+    );
+    // The dark square is 44..56 × 28..40 on white: the line is the white
+    // pixel just outside, one pixel wide, and the square itself is as it was.
+    assert!(
+        near(shot.rgb(43, 34), [255, 0, 0, 255], 2),
+        "{:?}",
+        shot.rgb(43, 34)
+    );
+    assert!(near(shot.rgb(50, 27), [255, 0, 0, 255], 2));
+    assert!(near(shot.rgb(50, 34), [26, 26, 26, 255], 2), "inside stays");
+    assert!(
+        near(shot.rgb(41, 34), [255, 255, 255, 255], 2),
+        "one pixel only"
+    );
+    // The ramp is smooth: no line along it.
+    assert!(shot.rgb(30, 3)[1] > 60);
+    let wide = p.shoot(
+        "edges2",
+        "edges",
+        r#""color": Color(1.0, 0.0, 0.0, 1.0), "threshold": Float(0.3), "width": Float(2.0)"#,
+    );
+    assert!(
+        near(wide.rgb(42, 34), [255, 0, 0, 255], 2),
+        "two pixels wide"
+    );
+    let _ = std::fs::remove_dir_all(&p.dir);
+}
+
+#[test]
+#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+fn a_palette_swap_changes_the_sprites_palette_row_by_row() {
+    let p = Passes::new();
+    let base = p.render("base");
+    // Variant 0 is the sprite as drawn; 1 and 2 are the rows below.
+    let zero = p.shoot_palette(
+        "pal0",
+        r#""palette": String("art/palette.png"), "variant": Float(0.0)"#,
+    );
+    assert_eq!(zero.most_different_from(&base), 0);
+    let one = p.shoot_palette(
+        "pal1",
+        r#""palette": String("art/palette.png"), "variant": Float(1.0)"#,
+    );
+    assert!(
+        near(one.rgb(66, 34), [40, 60, 200, 255], 1),
+        "{:?}",
+        one.rgb(66, 34)
+    );
+    assert!(near(one.rgb(72, 34), [240, 220, 60, 255], 1));
+    assert!(
+        near(one.rgb(78, 34), PAL_CYAN, 1),
+        "a colour not in it stays"
+    );
+    // Between two rows it blends them; the rest of the picture is the same.
+    let half = p.shoot_palette(
+        "pal15",
+        r#""palette": String("art/palette.png"), "variant": Float(1.5)"#,
+    );
+    assert!(
+        near(half.rgb(66, 34), [35, 45, 115, 255], 2),
+        "{:?}",
+        half.rgb(66, 34)
+    );
+    assert!(near(half.rgb(15, 34), base.at(15, 34), 0));
+    // No palette: no change.
+    let none = p.shoot_palette("pal_none", r#""variant": Float(1.0)"#);
+    assert_eq!(none.most_different_from(&base), 0);
+    let _ = std::fs::remove_dir_all(&p.dir);
 }

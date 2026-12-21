@@ -1047,7 +1047,8 @@ impl Node for TileMap {
     }
 
     fn process(&mut self, _dt: f32, ctx: &mut NodeContext) {
-        self.material_slot.sync(ctx, &self.name, &self.material);
+        self.material_slot
+            .sync(ctx, &self.name, &self.material, &self.material_params);
         self.follow_texture_reload(ctx.render());
         let filter = self
             .tile_set
@@ -1156,7 +1157,8 @@ impl Node for TileMap {
     /// Load the set's atlas through the loop's `AssetServer` if it names
     /// one that is not loaded (ADR-069).
     fn ready(&mut self, ctx: &mut NodeContext) {
-        self.material_slot.sync(ctx, &self.name, &self.material);
+        self.material_slot
+            .sync(ctx, &self.name, &self.material, &self.material_params);
         let filter = self
             .tile_set
             .as_ref()

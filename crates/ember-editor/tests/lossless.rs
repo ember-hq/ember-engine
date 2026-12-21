@@ -48,6 +48,10 @@ const COVERED: &[(&str, &str)] = &[
         "crates/ember-editor/tests/lossless.rs",
     ),
     (
+        "crates/ember-player/passcheck/scenes/main.escene",
+        "crates/ember-editor/tests/lossless.rs",
+    ),
+    (
         "crates/ember-player/litcheck/scenes/main.escene",
         "crates/ember-editor/tests/lossless.rs",
     ),
@@ -120,6 +124,31 @@ fn the_lit_check_game_saves_unchanged() {
     let game = repo().join("crates/ember-player/litcheck");
     let dir = std::env::temp_dir().join(format!("ember-litcheck-{}", std::process::id()));
     for rel in ["scenes/main.escene", "art/stone.png", "art/stone_n.png"] {
+        std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
+        std::fs::copy(game.join(rel), dir.join(rel)).unwrap();
+    }
+    let path = dir.join("scenes/main.escene");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut doc = Document::open(&path, ember_scene::builtin_classes()).unwrap();
+    doc.save().unwrap();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(saved, text);
+}
+
+/// The look check's game (v0.5 A5): its screen passes and its palette swap
+/// (picture parameters, a `visible` flag) open and save byte for byte.
+#[test]
+fn the_look_check_game_saves_unchanged() {
+    let game = repo().join("crates/ember-player/passcheck");
+    let dir = std::env::temp_dir().join(format!("ember-passcheck-{}", std::process::id()));
+    for rel in [
+        "scenes/main.escene",
+        "art/clearing.png",
+        "art/hero.png",
+        "art/hero_palette.png",
+        "art/lut_evening.png",
+    ] {
         std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
         std::fs::copy(game.join(rel), dir.join(rel)).unwrap();
     }

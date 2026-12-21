@@ -9,6 +9,29 @@ the starter kit.
 
 ### Added
 
+- **Pixel-perfect camera** (ADR-112). Project Settings gets a *Whole-number
+  scale* (`scale: Integer`): the canvas is grown by 1x, 2x, 3x… only, centred,
+  with bars, so every art pixel is the same size. `Camera2D` gets `pixel_snap`
+  (the camera lands on whole art pixels: nothing swims or shimmers) and
+  `smooth_scroll` (the sub-pixel rest is shown by moving the picture in whole
+  screen pixels, the HUD stays still). All off by default; see
+  `docs/guides/pixel-perfect-camera.md`. For backends and games:
+  `Camera2d::letterbox_integer(_rect)`, `Camera2d::snapped_offset`,
+  `SceneLoop::with_canvas_scale`, `DrawPass`.
+- **Screen passes** (ADR-112): four built-in materials for a `ScreenEffect`:
+  `grade` (a colour table, tint and saturation), `dither` (an ordered dither
+  with a 2, 4 or 8 pattern), `grain` and `edges` (a line where colours change).
+  They stack by `z`, show their parameters in the inspector, and are set,
+  switched and tweened from Luau. Off until a scene adds the node; same look
+  on desktop and on the web (GLSL ES 1.00). See `docs/guides/screen-passes.md`.
+- **`palette_swap`**, a sprite material: a sprite's palette is swapped for a
+  row of a small palette picture; `variant` picks the row and blends between
+  two, so a tween can fade day into night.
+- **A picture as a shader parameter.** An `.eshader` can declare
+  `uniform sampler2D lut;`: the scene gives its path (inspector, scene file,
+  `set_material_param("lut", "art/x.png")`), the shader gets `lut_size`.
+- `ember-player/passcheck`, a small game that shows all of these (keys 1 to 6),
+  native and on the web.
 - **Autosave and crash recovery** (ADR-113). While scenes or scripts are
   unsaved, the editor keeps recovery copies in its own folder (every 30 s
   and a moment after a change; Editor Settings › General › Saving turns it

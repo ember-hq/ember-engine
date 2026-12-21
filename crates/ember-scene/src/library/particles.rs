@@ -102,7 +102,7 @@ pub struct Particles2D {
     #[export(enum = "Alpha,Add,Multiply,Screen")]
     pub blend: BlendMode,
     /// The shader it is drawn through: a built-in (outline, flash, dissolve,
-    /// water, crt) or a project .eshader file. Empty: none.
+    /// water, crt, palette_swap) or a project .eshader file. Empty: none.
     #[export]
     pub material: String,
     /// The values the scene gives the shader's parameters, by name. The others
@@ -308,12 +308,14 @@ impl Node for Particles2D {
     }
 
     fn ready(&mut self, ctx: &mut NodeContext) {
-        self.material_slot.sync(ctx, &self.name, &self.material);
+        self.material_slot
+            .sync(ctx, &self.name, &self.material, &self.material_params);
         self.rng = Rng::new(self.seed);
     }
 
     fn process(&mut self, dt: f32, ctx: &mut NodeContext) {
-        self.material_slot.sync(ctx, &self.name, &self.material);
+        self.material_slot
+            .sync(ctx, &self.name, &self.material, &self.material_params);
         let origin = if self.local_coords {
             Affine2::IDENTITY
         } else {

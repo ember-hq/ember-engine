@@ -57,11 +57,50 @@ impl Camera2d {
         Rect::new(corner.x, corner.y, shown.x, shown.y)
     }
 
-    /// The camera that draws a `size` canvas into its letterbox rect.
-    pub fn letterbox(window: Vec2, size: Vec2) -> Self {
-        let r = Self::letterbox_rect(window, size);
+    /// Like [`letterbox_rect`](Self::letterbox_rect), but the canvas is
+    /// scaled by a whole number (the biggest that fits, at least 1) and
+    /// its corner is on a whole pixel, so every canvas pixel is the same
+    /// square (v0.5 A5). A window smaller than the canvas gets the fit
+    /// rect instead: a whole number would not show all of it.
+    pub fn letterbox_integer_rect(window: Vec2, size: Vec2) -> Rect {
+        let fit = Self::letterbox_rect(window, size);
+        if window.x <= 0.0 || window.y <= 0.0 || size.x <= 0.0 || size.y <= 0.0 {
+            return fit;
+        }
+        let scale = (window.x / size.x).min(window.y / size.y).floor();
+        if scale < 1.0 {
+            return fit;
+        }
+        let shown = size * scale;
+        let corner = ((window - shown) / 2.0).floor();
+        Rect::new(corner.x, corner.y, shown.x, shown.y)
+    }
+
+    /// The camera that draws a `size` canvas into its whole-number
+    /// letterbox rect ([`letterbox_integer_rect`](Self::letterbox_integer_rect)).
+    pub fn letterbox_integer(window: Vec2, size: Vec2) -> Self {
+        Self::of_rect(Self::letterbox_integer_rect(window, size), size)
+    }
+
+    fn of_rect(r: Rect, size: Vec2) -> Self {
         let zoom = if size.x > 0.0 { r.w / size.x } else { 1.0 };
         Self::placing_origin_at(Vec2::new(r.x, r.y), zoom.max(f32::MIN_POSITIVE))
+    }
+
+    /// The camera that draws a `size` canvas into its letterbox rect.
+    pub fn letterbox(window: Vec2, size: Vec2) -> Self {
+        Self::of_rect(Self::letterbox_rect(window, size), size)
+    }
+
+    /// The camera offset that puts every world pixel on a whole canvas
+    /// pixel: `round(offset * zoom) / zoom` on each axis (v0.5 A5). The
+    /// pixels stay whole for a whole `zoom`; the part rounded away, in
+    /// canvas pixels, is `(offset - snapped) * zoom`.
+    pub fn snapped_offset(offset: Vec2, zoom: f32) -> Vec2 {
+        if zoom <= 0.0 {
+            return offset;
+        }
+        (offset * zoom).round() / zoom
     }
 
     /// This camera with the world scaled by `factor` about `world`
@@ -220,6 +259,46 @@ mod tests {
         );
         let same = Camera2d::letterbox(size, size);
         assert_eq!(same, Camera2d::IDENTITY);
+    }
+
+    #[test]
+    fn the_integer_letterbox_uses_the_biggest_whole_scale() {
+        let size = Vec2::new(320.0, 180.0);
+        let r = Camera2d::letterbox_integer_rect(Vec2::new(1000.0, 700.0), size);
+        // 1000 / 320 = 3.1, 700 / 180 = 3.9: three times.
+        assert_eq!((r.w, r.h), (960.0, 540.0));
+        assert_eq!((r.x, r.y), (20.0, 80.0));
+        let c = Camera2d::letterbox_integer(Vec2::new(1000.0, 700.0), size);
+        assert_eq!(c.zoom, 3.0);
+        assert_eq!(c.world_to_screen(Vec2::ZERO), Vec2::new(20.0, 80.0));
+    }
+
+    #[test]
+    fn an_odd_gap_puts_the_corner_on_a_whole_pixel() {
+        let r = Camera2d::letterbox_integer_rect(Vec2::new(1001.0, 541.0), Vec2::new(320.0, 180.0));
+        assert_eq!((r.x, r.y), (20.0, 0.0));
+        assert_eq!(r.x.fract() + r.y.fract(), 0.0);
+    }
+
+    #[test]
+    fn a_window_under_the_canvas_falls_back_to_fit() {
+        let (w, s) = (Vec2::new(200.0, 100.0), Vec2::new(320.0, 180.0));
+        assert_eq!(
+            Camera2d::letterbox_integer_rect(w, s),
+            Camera2d::letterbox_rect(w, s)
+        );
+    }
+
+    #[test]
+    fn a_snapped_offset_is_a_whole_number_of_canvas_pixels() {
+        let o = Camera2d::snapped_offset(Vec2::new(10.3, -4.6), 1.0);
+        assert_eq!(o, Vec2::new(10.0, -5.0));
+        let o = Camera2d::snapped_offset(Vec2::new(10.3, 0.0), 2.0);
+        assert_eq!(o.x * 2.0, 21.0);
+        assert_eq!(
+            Camera2d::snapped_offset(Vec2::new(7.0, 3.0), 1.0),
+            Vec2::new(7.0, 3.0)
+        );
     }
 
     #[test]

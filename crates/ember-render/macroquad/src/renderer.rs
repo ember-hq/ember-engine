@@ -1427,10 +1427,13 @@ impl RenderingServer for MacroquadRenderer {
             premultiplied: false,
         };
         let blend = self.blend;
-        if !self
-            .shaders
-            .apply(material, ShaderTarget::Picture, Some(blend), &frame)
-        {
+        if !self.shaders.apply(
+            material,
+            ShaderTarget::Picture,
+            Some(blend),
+            &frame,
+            &self.textures,
+        ) {
             return self.draw_sprite(texture, dst, Some(src), tint);
         }
         // `MARGIN` texture pixels more on every side.
@@ -1498,10 +1501,13 @@ impl RenderingServer for MacroquadRenderer {
         self.unmodel();
         let shown = grow(area, shader::MARGIN);
         let blend = self.blend;
-        if self
-            .shaders
-            .apply(material, ShaderTarget::Picture, Some(blend), &frame)
-        {
+        if self.shaders.apply(
+            material,
+            ShaderTarget::Picture,
+            Some(blend),
+            &frame,
+            &self.textures,
+        ) {
             quad(Some(&layer.target.texture), shown, w, h);
         } else {
             // Drawn plainly: the layer, as it is.
@@ -1531,7 +1537,7 @@ impl RenderingServer for MacroquadRenderer {
         self.unmodel();
         if self
             .shaders
-            .apply(material, ShaderTarget::Screen, None, &frame)
+            .apply(material, ShaderTarget::Screen, None, &frame, &self.textures)
         {
             quad(None, area, w, h);
         }
