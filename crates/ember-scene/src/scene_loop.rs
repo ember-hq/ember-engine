@@ -219,6 +219,14 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
         self
     }
 
+    /// Let the left mouse button play one finger (the project's
+    /// `mouse_touch`, v0.5 H1): touch controls and gestures work with a
+    /// mouse on the desktop.
+    pub fn with_mouse_touch(mut self, on: bool) -> Self {
+        self.tree.touch_controls_mut().set_mouse_touch(on);
+        self
+    }
+
     /// Swap the action map at runtime (rebinding), or
     /// drop it with `None`. Held actions start over: one held across
     /// the swap reads as pressed again on the next frame.
@@ -440,6 +448,7 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for SceneLoop<R, A> {
 
     fn process(&mut self, dt: f32) -> bool {
         self.feed_steps();
+        self.tree.touch_controls_mut().advance(dt);
         let mut servers = Servers {
             rendering: &mut self.rendering,
             audio: &mut self.audio,
@@ -566,7 +575,8 @@ impl<R: RenderingServer, A: AudioServer> InputSink for SceneLoop<R, A> {
     /// With a virtual resolution, mouse and touch positions are mapped
     /// from window pixels to canvas coordinates. Then, with an action
     /// map, `input.actions` is filled (swipe distances are therefore in
-    /// canvas units).
+    /// canvas units). Touch controls and gestures are routed in between
+    /// (`touch::route_touch_input`).
     fn set_input(&mut self, mut input: Input) {
         if let Some(layout) = &mut self.key_layout {
             layout.apply(&mut input);
@@ -583,9 +593,13 @@ impl<R: RenderingServer, A: AudioServer> InputSink for SceneLoop<R, A> {
                 touch.position = camera.screen_to_world(touch.position);
             }
         }
-        if let Some(actions) = &mut self.actions {
-            actions.resolve(&mut input);
-        }
+        // Touch controls take their fingers and hold their actions; the
+        // other fingers make gestures (v0.5 H1, ADR-115).
+        crate::touch::route_touch_input(
+            self.tree.touch_controls_mut(),
+            &mut input,
+            &mut self.actions,
+        );
         self.input = input;
         self.input_changed = true;
         for line in lines {

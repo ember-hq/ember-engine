@@ -4,7 +4,8 @@
 //! * **General**: the Game card (name, version, first scene), the
 //!   Window card (size, Resizable, Open fullscreen) and the Canvas card
 //!   (size, Sharp pixels, the four window-shape pictures, the picture
-//!   behind the canvas). Every row says what it does under its name.
+//!   behind the canvas), and the Touch card (Mouse plays a finger, v0.5
+//!   H1). Every row says what it does under its name.
 //! * **Input map**: a field and Add action at the top, then a table: an
 //!   action per row, its keys and buttons as keycaps (× unbinds one),
 //!   "Add" listening in place for a key or a pad button, Rename and
@@ -100,6 +101,8 @@ pub struct Fields {
     pub sharp: NodeId,
     /// Whole-number scale (v0.5 A5).
     pub whole_scale: NodeId,
+    /// The mouse plays a finger (v0.5 H1).
+    pub mouse_touch: NodeId,
     /// The window-shape picture cards' buttons, in `CanvasFit::ALL`'s
     /// order.
     pub fits: [NodeId; 4],
@@ -261,6 +264,7 @@ pub fn change_count(d: &SettingsDraft, typed: &Typed) -> usize {
         w.sharp_pixels != ow.sharp_pixels,
         w.fit != ow.fit,
         w.scale != ow.scale,
+        d.project.mouse_touch != o.mouse_touch,
     ]
     .into_iter()
     .filter(|&c| c)
@@ -533,6 +537,18 @@ impl SettingsPanel {
         );
         let backdrop = text_field(tree, row, "None");
 
+        // Touch.
+        let sec = shell.section(tree, 0, "Touch");
+        let card = shell.card(tree, 0, Some(sec));
+        let row = shell.row(
+            tree,
+            &card,
+            "Mouse plays a finger",
+            "Try touch buttons, sticks and gestures with the mouse, in Play and on the desktop. A real finger still wins.",
+            false,
+        );
+        let mouse_touch = switch(tree, row, false);
+
         // Input map.
         let top = add(
             tree,
@@ -605,6 +621,7 @@ impl SettingsPanel {
                 fullscreen,
                 sharp,
                 whole_scale,
+                mouse_touch,
                 fits: fit_cards.map(|c| c.button),
                 max_w,
                 max_h,
@@ -728,6 +745,7 @@ impl SettingsPanel {
                 self.fields.whole_scale,
                 window.scale == CanvasScale::Integer,
             ),
+            (self.fields.mouse_touch, d.project.mouse_touch),
         ] {
             if let Some(s) = node_mut::<Switch>(tree, id)
                 && s.is_on() != on
@@ -973,6 +991,7 @@ impl SettingsPanel {
             (self.fields.fullscreen, C::ToggleFullscreen),
             (self.fields.sharp, C::ToggleSharpPixels),
             (self.fields.whole_scale, C::ToggleWholeScale),
+            (self.fields.mouse_touch, C::ToggleMouseTouch),
         ]
         .into_iter()
         .find(|(s, _)| *s == switch)

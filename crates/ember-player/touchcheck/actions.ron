@@ -1,0 +1,11 @@
+// The stick holds left, right, up and down; the button holds jump. The
+// keys press the same actions.
+(
+    actions: [
+        (name: "left", keys: [Left, A]),
+        (name: "right", keys: [Right, D]),
+        (name: "up", keys: [Up, W]),
+        (name: "down", keys: [Down, S]),
+        (name: "jump", keys: [Space]),
+    ],
+)

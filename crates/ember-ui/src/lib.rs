@@ -67,6 +67,7 @@ pub use widgets::{
     ImageMode, Joined, Keycap, KeycapClosed, Label, OptionButton, OptionPicked, Panel, PopupFrame,
     PopupItem, PopupList, PopupOpen, PopupPlace, ProgressBar, ScrollContainer, SegmentPicked,
     Segmented, Splitter, SplitterEdge, SplitterMoved, Switch, TextEdit, TextInput, Toggled,
+    TouchButton, TouchJoystick,
 };
 
 /// Draw layer of every UI node: above the game world.
@@ -134,7 +135,7 @@ pub mod prelude {
         KeyMods, Keycap, KeycapClosed, Label, Margins, Measure, OptionButton, OptionPicked, Panel,
         PopupItem, PopupList, PopupOpen, PopupPlace, ProgressBar, ScrollContainer, SegmentPicked,
         Segmented, Splitter, SplitterEdge, SplitterMoved, Stretch, StretchMode, Switch,
-        TextChanged, TextEdit, TextInput, TextRole, TextSubmitted, Theme, Toggled, UI_Z,
-        UiDrawContext, UiRoot, VBox, ValueChanged, control_node,
+        TextChanged, TextEdit, TextInput, TextRole, TextSubmitted, Theme, Toggled, TouchButton,
+        TouchJoystick, UI_Z, UiDrawContext, UiRoot, VBox, ValueChanged, control_node,
     };
 }

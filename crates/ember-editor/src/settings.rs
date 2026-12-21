@@ -215,6 +215,9 @@ fn edit_project(original: &str, b: &Project, a: &Project) -> Option<String> {
             text = set_field(&text, key, &after, window)?;
         }
     }
+    if b.mouse_touch != a.mouse_touch {
+        text = set_field(&text, "mouse_touch", &ron(&a.mouse_touch), false)?;
+    }
     if b.window.high_dpi != a.window.high_dpi {
         text = set_field(&text, "high_dpi", &ron(&a.window.high_dpi), true)?;
     }
@@ -490,6 +493,17 @@ mod tests {
         assert_eq!(Project::from_ron(&text).unwrap(), after);
         // Nothing changed: the same bytes.
         assert_eq!(write_project(PROJECT, &before, &before), PROJECT);
+    }
+
+    #[test]
+    fn mouse_touch_is_written_at_the_top_level() {
+        let before = Project::from_ron(PROJECT).unwrap();
+        let mut after = before.clone();
+        after.mouse_touch = true;
+        let text = write_project(PROJECT, &before, &after);
+        assert!(text.contains("\n    mouse_touch: true,\n)"), "{text}");
+        assert!(text.starts_with("// A game.\n"));
+        assert_eq!(Project::from_ron(&text).unwrap(), after);
     }
 
     const ACTIONS: &str = r#"// Inputs.

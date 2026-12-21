@@ -21,6 +21,20 @@ the starter kit.
   description. `make help-docs` (`ember-editor docs <folder>`) writes the
   pages as Markdown files with an `index.json`, for the website. See
   `docs/guides/help.md`.
+- **Touch controls and gestures** (ADR-115). Two new UI nodes press your
+  actions from a touch screen: `TouchButton` holds an action while a finger
+  is on it, and `TouchJoystick` holds left, right, up and down as it leans
+  (fixed, or floating where the thumb lands, with a dead zone) and gives its
+  `value` to scripts. Anchor them in the corners; the same game code then
+  plays with keys, a pad or a phone. A stick and buttons work at once, one
+  finger each, and `touch_only` hides them on a desktop. Luau reads
+  gestures from the other fingers: `input.gestures()` and
+  `input.gesture(kind)` give taps, double taps, long presses, swipes (with
+  direction and speed), drags, pinches (with a scale) and two-finger pans.
+  Project Settings › Touch › *Mouse plays a finger* (`mouse_touch`) lets you
+  try it all with the mouse, in Play, on the desktop and in a browser; real
+  touches work on the web build. `ember-player/touchcheck` is a small game
+  to try them. See `docs/guides/touch-controls.md`.
 - **Pixel-perfect camera** (ADR-112). Project Settings gets a *Whole-number
   scale* (`scale: Integer`): the canvas is grown by 1x, 2x, 3x… only, centred,
   with bars, so every art pixel is the same size. `Camera2D` gets `pixel_snap`

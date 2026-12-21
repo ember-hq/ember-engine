@@ -195,8 +195,20 @@ pub const ENTRIES: &[Entry] = &[
     table(
         "input",
         "touches",
-        "input.touches() → {{ id, position, phase }}",
-        "Every finger on the screen, oldest first. `phase` is `started`, `moved`, `held`, `ended` or `cancelled`. Empty for a mouse.",
+        "input.touches() → {{ id, position, phase, control }}",
+        "Every finger on the screen. `phase` is `started`, `moved`, `held`, `ended` or `cancelled`. `control` is true for a finger a `TouchButton` or `TouchJoystick` holds. Empty for a mouse, unless the project's `mouse_touch` makes it a finger.",
+    ),
+    table(
+        "input",
+        "gestures",
+        "input.gestures() → {{ kind, phase, position, start, delta, velocity, speed, scale, direction }}",
+        "This frame's gestures from the fingers no touch control holds. `kind` is `tap`, `double_tap`, `long_press`, `swipe`, `drag`, `pinch` or `pan`. A drag, pinch or pan has `phase` `started`, then `changed` each frame it moves, then `ended`; the others come once, `ended`. `position` is the finger (two fingers: their middle), `start` where it began, `delta` a drag's or pan's move this frame (a swipe's whole move), `velocity` and `speed` a swipe's in units a second, `direction` a swipe's (`left`, `right`, `up`, `down`), `scale` a pinch's size against its start.",
+    ),
+    table(
+        "input",
+        "gesture",
+        "input.gesture(kind) → table?",
+        "The first gesture of `kind` this frame (as in `gestures()`), or `nil`: `if input.gesture(\"double_tap\") then zoom() end`.",
     ),
     table(
         "input",
@@ -872,9 +884,36 @@ pub fn markdown(classes: &ClassDB) -> String {
             let doc = node.property_doc(p).replace('|', "\\|");
             let _ = writeln!(out, "| `{p}` | {kind} | `{default}` | {doc} |");
         }
+        for (of, p, doc) in READ_ONLY {
+            if *of != class {
+                continue;
+            }
+            let kind = node.get_property(p).as_ref().map_or("—", kind);
+            let _ = writeln!(out, "| `{p}` | {kind} | read only | {doc} |");
+        }
     }
     out
 }
+
+/// Properties a script reads but never sets, and a scene does not save
+/// (v0.5 H1): the state of a touch control.
+pub const READ_ONLY: &[(&str, &str, &str)] = &[
+    (
+        "TouchButton",
+        "pressed",
+        "True while a finger is on it (this frame).",
+    ),
+    (
+        "TouchJoystick",
+        "value",
+        "Where the stick points: each part -1 to 1, y down, never longer than 1. Zero inside the dead zone and while no finger holds it.",
+    ),
+    (
+        "TouchJoystick",
+        "pressed",
+        "True while a finger holds the stick.",
+    ),
+];
 
 /// A property's kind as a script sees it.
 pub fn kind(v: &Variant) -> &'static str {

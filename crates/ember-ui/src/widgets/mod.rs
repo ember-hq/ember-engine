@@ -15,6 +15,7 @@ mod splitter;
 mod switch;
 mod text_edit;
 mod text_input;
+mod touch;
 
 pub use button::{
     BADGE_PAD, BUTTON_PADDING_H, BUTTON_PADDING_V, Button, ButtonIcon, ButtonState, ButtonStyle,
@@ -42,6 +43,7 @@ pub use text_edit::{INDENT, TEXT_EDIT_PADDING, TextEdit, Token, next_indent, tok
 pub use text_input::{
     PREFIX_W, TEXT_INPUT_PADDING, TEXT_INPUT_PADDING_H, TEXT_INPUT_WIDTH, TextInput,
 };
+pub use touch::{JOYSTICK_RADIUS, KNOB_SHARE, TOUCH_BUTTON_SIZE, TouchButton, TouchJoystick};
 
 /// `Object` + `NodeName` for a built-in control with `name: String`
 /// and `base: ControlBase` fields. `ember-ui` cannot use

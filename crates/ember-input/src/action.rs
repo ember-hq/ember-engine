@@ -267,6 +267,9 @@ pub struct ActionResolver {
     was_down: Vec<bool>,
     touches: HashMap<u64, Stroke>,
     mouse: Option<Stroke>,
+    /// Actions held by touch controls that the map does not define,
+    /// down last frame (see [`ActionResolver::resolve_with`]).
+    extra_was_down: Vec<String>,
 }
 
 impl ActionResolver {
@@ -277,6 +280,7 @@ impl ActionResolver {
             was_down: vec![false; n],
             touches: HashMap::new(),
             mouse: None,
+            extra_was_down: Vec::new(),
         }
     }
 
@@ -298,7 +302,23 @@ impl ActionResolver {
     ///   the finger is `swipe_distance` from where it touched down, in
     ///   the dominant direction.
     pub fn resolve(&mut self, input: &mut Input) {
+        self.resolve_with(input, &[]);
+    }
+
+    /// [`resolve`](Self::resolve), with actions `held` by touch controls
+    /// this frame (v0.5 H1, ADR-115): `(name, strength)`, each strength
+    /// from 0 to 1. A held action is analog, like a stick: down from 0.5 (a
+    /// `TouchButton` holds at 1). A held name the map does not define
+    /// is an action too, with edges of its own. Fingers in
+    /// `input.claimed_touches` make no swipe.
+    pub fn resolve_with(&mut self, input: &mut Input, held: &[(String, f32)]) {
         let swipe = self.track_swipes(input);
+        let touch = |name: &str| {
+            held.iter()
+                .filter(|(n, _)| n == name)
+                .map(|(_, s)| s.clamp(0.0, 1.0))
+                .fold(0.0, f32::max)
+        };
         let mut state = ActionState {
             swipe,
             ..Default::default()
@@ -309,7 +329,7 @@ impl ActionResolver {
                 .axes
                 .iter()
                 .map(|a| ((input.gamepad_axis(*a) - zone) / (1.0 - zone)).clamp(0.0, 1.0))
-                .fold(0.0, f32::max);
+                .fold(touch(&action.name), f32::max);
             let digital = action
                 .keys
                 .iter()
@@ -339,6 +359,34 @@ impl ActionResolver {
             }
             self.was_down[i] = down;
         }
+        // Names only touch controls hold.
+        let mut extra: Vec<(String, f32)> = Vec::new();
+        for (name, _) in held {
+            if self.map.get(name).is_none() && !extra.iter().any(|(n, _)| n == name) {
+                extra.push((name.clone(), touch(name)));
+            }
+        }
+        for (name, strength) in &extra {
+            if *strength > 0.0 {
+                state.strength.push((name.clone(), *strength));
+            }
+            if *strength >= 0.5 {
+                state.down.push(name.clone());
+                if !self.extra_was_down.contains(name) {
+                    state.pressed.push(name.clone());
+                }
+            }
+        }
+        for name in &self.extra_was_down {
+            if !state.down.contains(name) {
+                state.released.push(name.clone());
+            }
+        }
+        self.extra_was_down = extra
+            .into_iter()
+            .filter(|(_, s)| *s >= 0.5)
+            .map(|(n, _)| n)
+            .collect();
         input.actions = state;
     }
 
@@ -353,6 +401,10 @@ impl ActionResolver {
             }
         };
         for t in &input.touch_points {
+            if input.claimed_touches.contains(&t.id) {
+                self.touches.remove(&t.id);
+                continue;
+            }
             match t.phase {
                 TouchPhase::Started => {
                     self.touches.insert(

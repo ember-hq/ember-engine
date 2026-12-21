@@ -281,6 +281,16 @@ pub fn class_info(class: &str) -> ClassInfo {
             "A field for many lines of text, with a caret, scrolling and undo.",
             CONTROL,
         ),
+        "TouchButton" => (
+            "An on-screen button for phones",
+            "Holds an action while a finger is on it, so the game plays on a touch screen with the same code as with keys. Anchor it in a corner.",
+            CONTROL,
+        ),
+        "TouchJoystick" => (
+            "An on-screen thumb stick for phones",
+            "A stick the thumb drags: it holds four actions as it leans and gives its value to scripts. Fixed, or floating where the thumb lands.",
+            CONTROL,
+        ),
         _ => return GAME_CLASS,
     };
     ClassInfo {

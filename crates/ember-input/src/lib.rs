@@ -19,9 +19,14 @@
 //! Everything else is a direct query: [`Input::is_key_pressed`],
 //! [`Input::is_mouse_pressed`], [`Input::is_gamepad_pressed`], plus
 //! iteration over [`TouchPoint`]s.
+//!
+//! Gestures (v0.5 H1, ADR-115): a [`GestureRecognizer`] turns fingers
+//! into taps, swipes, drags and pinches ([`Input::gestures`]); a
+//! [`MouseTouch`] makes the mouse one finger.
 
 pub mod action;
 pub mod gamepad;
+pub mod gesture;
 pub mod input;
 pub mod key;
 pub mod layout;
@@ -32,9 +37,10 @@ pub mod touch;
 
 pub use action::{Action, ActionMap, ActionMapError, ActionResolver, ActionState, Swipe};
 pub use gamepad::{GamepadAxis, GamepadButton};
+pub use gesture::{Gesture, GestureConfig, GestureKind, GesturePhase, GestureRecognizer};
 pub use input::{Input, InputSink, NOTCH_POINTS, OpenedFile, wheel_points};
 pub use key::Key;
 pub use layout::{KeyLayout, PhysicalKeys};
 pub use mouse::MouseButton;
 pub use step::StepInput;
-pub use touch::{TouchPhase, TouchPoint};
+pub use touch::{MOUSE_TOUCH_ID, MouseTouch, TouchPhase, TouchPoint};

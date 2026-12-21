@@ -1562,6 +1562,52 @@ end
     assert_eq!(g.tree.take_script_errors(), Vec::<String>::new());
 }
 
+/// H1: gestures and the fingers touch controls hold.
+#[test]
+fn gestures_reach_a_script() {
+    use ember_input::{Gesture, GestureKind, GesturePhase, Swipe, TouchPhase, TouchPoint};
+    let mut g = Game::new(
+        rooted("scripts/a.luau"),
+        &[(
+            "scripts/a.luau",
+            r#"
+function process(self)
+    local all = input.gestures()
+    assert(#all == 2 and all[1].kind == "tap" and all[1].phase == "ended")
+    assert(all[1].position == vec2(5, 6) and all[1].direction == nil)
+    local s = input.gesture("swipe")
+    assert(s.direction == "left" and s.speed == 500 and s.delta == vec2(-80, 0))
+    assert(s.start == vec2(100, 0) and s.scale == 1)
+    assert(input.gesture("pinch") == nil)
+    assert(not pcall(input.gesture, "wave"))
+    local t = input.touches()
+    assert(t[1].control == true and t[2].control == false)
+end
+"#,
+        )],
+    );
+    let mut swipe = Gesture::new(
+        GestureKind::Swipe,
+        GesturePhase::Ended,
+        Vec2::new(20.0, 0.0),
+    );
+    swipe.start = Vec2::new(100.0, 0.0);
+    swipe.delta = Vec2::new(-80.0, 0.0);
+    swipe.velocity = Vec2::new(-500.0, 0.0);
+    swipe.direction = Some(Swipe::Left);
+    g.input.gestures = vec![
+        Gesture::new(GestureKind::Tap, GesturePhase::Ended, Vec2::new(5.0, 6.0)),
+        swipe,
+    ];
+    g.input.touch_points = vec![
+        TouchPoint::new(1, Vec2::ZERO, TouchPhase::Stationary),
+        TouchPoint::new(2, Vec2::ZERO, TouchPhase::Stationary),
+    ];
+    g.input.claimed_touches = vec![1];
+    g.frames(1);
+    assert_eq!(g.tree.take_script_errors(), Vec::<String>::new());
+}
+
 /// H2: a HUD asks how tall the screen is.
 #[test]
 fn a_script_reads_the_size_of_the_screen() {

@@ -21,6 +21,7 @@
 
 use crate::action::{ActionState, Swipe};
 use crate::gamepad::{GamepadAxis, GamepadButton};
+use crate::gesture::{Gesture, GestureKind};
 use crate::key::Key;
 use crate::mouse::MouseButton;
 use crate::touch::TouchPoint;
@@ -70,6 +71,14 @@ pub struct Input {
     /// the same buttons and sticks: one player.
     pub gamepads: Vec<String>,
     pub touch_points: Vec<TouchPoint>,
+    /// This frame's gestures (v0.5 H1, ADR-115), filled by the loop's
+    /// [`GestureRecognizer`](crate::GestureRecognizer) from the fingers
+    /// no touch control holds. Empty otherwise.
+    pub gestures: Vec<Gesture>,
+    /// The ids of the fingers a touch control (`TouchButton`,
+    /// `TouchJoystick`) holds this frame: they make no gesture and no
+    /// swipe.
+    pub claimed_touches: Vec<u64>,
     /// Text typed this frame, in order, as produced by the OS keyboard
     /// layout (so `é`, `Q` on AZERTY, shifted symbols are already right).
     /// Control characters (Backspace, Enter, Tab, Escape…) are excluded:
@@ -242,6 +251,16 @@ impl Input {
                     | crate::touch::TouchPhase::Stationary
             )
         })
+    }
+
+    /// The first gesture of `kind` this frame, if any.
+    pub fn gesture(&self, kind: GestureKind) -> Option<&Gesture> {
+        self.gestures.iter().find(|g| g.kind == kind)
+    }
+
+    /// Whether a touch control holds the finger `id` this frame.
+    pub fn is_touch_claimed(&self, id: u64) -> bool {
+        self.claimed_touches.contains(&id)
     }
 
     // --- Named actions (ADR-052) ---

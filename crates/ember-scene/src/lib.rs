@@ -25,6 +25,8 @@ pub mod scene_loop;
 pub mod signal;
 pub mod sprites;
 pub mod tiles;
+// Touch controls and gestures (v0.5 H1, ADR-115).
+pub mod touch;
 pub mod tree;
 // Easing curves and value tweens (ADR-057).
 pub mod tween;
@@ -76,6 +78,9 @@ pub use script::{
 pub use signal::{Handler, ScopedConnection, Signal, SignalTable};
 pub use sprites::{AnimatedSprite, AnimationFinished, SpriteClip, SpriteFrames};
 pub use tiles::{Autotile, TILE_FIELDS, TILE_SET_FIELDS, Tile, TileMap, TileSet};
+pub use touch::{
+    TouchControls, TouchFrame, TouchState, TouchZone, TouchZoneKind, route_touch_input,
+};
 pub use tree::{NodeTree, ProcessMode};
 
 pub mod prelude {

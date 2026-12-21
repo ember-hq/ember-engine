@@ -49,6 +49,12 @@ impl StepInput {
         join(&mut now.actions.released, held.actions.released);
         now.actions.swipe = now.actions.swipe.or(held.actions.swipe);
         now.touch_points = join_touches(held.touch_points, &now.touch_points);
+        let gestures = std::mem::take(&mut now.gestures);
+        now.gestures = held.gestures;
+        now.gestures.extend(gestures);
+        join(&mut now.claimed_touches, held.claimed_touches);
+        let live: Vec<u64> = now.touch_points.iter().map(|t| t.id).collect();
+        now.claimed_touches.retain(|id| live.contains(id));
         let typed = std::mem::take(&mut now.chars_typed);
         now.chars_typed = held.chars_typed;
         now.chars_typed.extend(typed);
@@ -80,6 +86,7 @@ impl StepInput {
         i.actions.pressed.clear();
         i.actions.released.clear();
         i.actions.swipe = None;
+        i.gestures.clear();
         i.chars_typed.clear();
         i.mouse_wheel = Vec2::ZERO;
         i.close_requested = false;
