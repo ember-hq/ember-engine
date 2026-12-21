@@ -182,7 +182,8 @@ impl LoadedProject {
     }
 
     /// The loop that plays the project on `rendering` and `audio`: the
-    /// classes for scene changes, the action map, and the virtual
+    /// classes for scene changes, the action map, the mouse as a finger
+    /// (`mouse_touch`), and the virtual
     /// resolution if the project has one (else the viewport follows the
     /// window).
     pub fn scene_loop<R: RenderingServer, A: AudioServer>(
@@ -197,7 +198,8 @@ impl LoadedProject {
                 (x as f32, y as f32)
             });
         let mut game = SceneLoop::new(self.tree, rendering, audio, Rect::new(0.0, 0.0, vw, vh))
-            .with_class_db(self.classes);
+            .with_class_db(self.classes)
+            .with_mouse_touch(self.project.mouse_touch);
         if let Some(map) = self.actions {
             game = game.with_action_map(map);
         }

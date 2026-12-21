@@ -7,7 +7,7 @@ use super::NodeKind;
 pub const CELL: u32 = 20;
 /// Cells per sheet row, and rows.
 pub const COLUMNS: u32 = 16;
-pub const ROWS: u32 = 7;
+pub const ROWS: u32 = 8;
 
 /// Every icon of the sheet, in sheet order (row by row).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -116,6 +116,8 @@ pub enum Icon {
     TextEdit,
     TextInput,
     TileMap,
+    TouchButton,
+    TouchJoystick,
     Area2D,
     CollisionShape2D,
     KinematicBody2D,
@@ -127,7 +129,7 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon, in sheet order.
-    pub const ALL: [Icon; 111] = [
+    pub const ALL: [Icon; 113] = [
         Icon::AddNode,
         Icon::Bridge,
         Icon::Brush,
@@ -232,6 +234,8 @@ impl Icon {
         Icon::TextEdit,
         Icon::TextInput,
         Icon::TileMap,
+        Icon::TouchButton,
+        Icon::TouchJoystick,
         Icon::Area2D,
         Icon::CollisionShape2D,
         Icon::KinematicBody2D,
@@ -348,13 +352,15 @@ impl Icon {
             Icon::TextEdit => (5, 6),
             Icon::TextInput => (6, 6),
             Icon::TileMap => (7, 6),
-            Icon::Area2D => (8, 6),
-            Icon::CollisionShape2D => (9, 6),
-            Icon::KinematicBody2D => (10, 6),
-            Icon::StaticBody2D => (11, 6),
-            Icon::Path2D => (12, 6),
-            Icon::PathFollow2D => (13, 6),
-            Icon::Tween => (14, 6),
+            Icon::TouchButton => (8, 6),
+            Icon::TouchJoystick => (9, 6),
+            Icon::Area2D => (10, 6),
+            Icon::CollisionShape2D => (11, 6),
+            Icon::KinematicBody2D => (12, 6),
+            Icon::StaticBody2D => (13, 6),
+            Icon::Path2D => (14, 6),
+            Icon::PathFollow2D => (15, 6),
+            Icon::Tween => (0, 7),
         }
     }
 
@@ -465,6 +471,8 @@ impl Icon {
             Icon::TextEdit => "TextEdit",
             Icon::TextInput => "TextInput",
             Icon::TileMap => "TileMap",
+            Icon::TouchButton => "TouchButton",
+            Icon::TouchJoystick => "TouchJoystick",
             Icon::Area2D => "Area2D",
             Icon::CollisionShape2D => "CollisionShape2D",
             Icon::KinematicBody2D => "KinematicBody2D",
@@ -508,6 +516,8 @@ impl Icon {
             Icon::TextEdit => Some(NodeKind::Visual),
             Icon::TextInput => Some(NodeKind::Visual),
             Icon::TileMap => Some(NodeKind::Visual),
+            Icon::TouchButton => Some(NodeKind::Visual),
+            Icon::TouchJoystick => Some(NodeKind::Visual),
             Icon::Area2D => Some(NodeKind::Physics),
             Icon::CollisionShape2D => Some(NodeKind::Physics),
             Icon::KinematicBody2D => Some(NodeKind::Physics),
@@ -552,6 +562,8 @@ impl Icon {
             "TextEdit" => Icon::TextEdit,
             "TextInput" => Icon::TextInput,
             "TileMap" => Icon::TileMap,
+            "TouchButton" => Icon::TouchButton,
+            "TouchJoystick" => Icon::TouchJoystick,
             "Area2D" => Icon::Area2D,
             "CollisionShape2D" => Icon::CollisionShape2D,
             "KinematicBody2D" => Icon::KinematicBody2D,

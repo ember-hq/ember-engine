@@ -331,12 +331,22 @@ impl PlaySession {
         &self.backends.audio
     }
 
+    /// Let the left mouse button play one finger (the project's
+    /// `mouse_touch`, v0.5 H1): touch controls and gestures in Play.
+    pub fn set_mouse_touch(&mut self, on: bool) {
+        self.tree.touch_controls_mut().set_mouse_touch(on);
+    }
+
     /// The input the next frame sees, in canvas units. With an action
-    /// map, its actions are resolved here (edges across frames).
+    /// map, its actions are resolved here (edges across frames), after
+    /// the touch controls took their fingers.
     pub fn set_input(&mut self, mut input: Input) {
-        if let Some(actions) = &mut self.actions {
-            actions.resolve(&mut input);
-        }
+        // Touch controls and gestures first (v0.5 H1, ADR-115).
+        ember_scene::route_touch_input(
+            self.tree.touch_controls_mut(),
+            &mut input,
+            &mut self.actions,
+        );
         self.backends.steps.feed(&input);
         self.backends.input = input;
     }
@@ -351,6 +361,7 @@ impl PlaySession {
     ) -> PlayStep {
         let dt = if dt > 0.0 { dt.min(MAX_FRAME_DT) } else { 0.0 };
         self.close_profile();
+        self.tree.touch_controls_mut().advance(dt);
         self.accumulator += dt;
         with_host(self.host, |scripts| {
             while self.accumulator >= FIXED_DT {

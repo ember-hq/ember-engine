@@ -64,6 +64,12 @@ pub struct Project {
     /// folder (`ember-player <folder>`) has it either way.
     #[serde(default, skip_serializing_if = "is_default")]
     pub dev_console: bool,
+    /// The left mouse button plays one finger (v0.5 H1, ADR-115): touch
+    /// controls and gestures can be tried on a desktop, in the editor's
+    /// Play and in a desktop browser. A real finger still wins. Off by
+    /// default.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub mouse_touch: bool,
 }
 
 /// What the editor's Export copies of the game: every file of its folder
@@ -238,6 +244,7 @@ impl Project {
             icon: None,
             export: ProjectExport::default(),
             dev_console: false,
+            mouse_touch: false,
         }
     }
 

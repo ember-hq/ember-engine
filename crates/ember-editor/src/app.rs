@@ -280,6 +280,8 @@ pub enum EditorCommand {
     ToggleFullscreen,
     ToggleSharpPixels,
     ToggleWholeScale,
+    /// The project's "Mouse plays a finger" (v0.5 H1).
+    ToggleMouseTouch,
     NextCanvasFit,
     /// A window-shape picture card (D7.7).
     SetCanvasFit(ember_assets::project::CanvasFit),
@@ -594,6 +596,9 @@ pub struct EditorApp {
     pub viewport: Option<Vec2>,
     /// Play draws the game with sharp pixels, as the project asks.
     pub sharp_pixels: bool,
+    /// In Play the mouse plays one finger, as the project asks
+    /// (`mouse_touch`, v0.5 H1).
+    pub mouse_touch: bool,
     /// The brush tool, used while a `TileMap` is selected (ADR-055).
     pub tool: Tool,
     /// The tile the brush paints.
@@ -884,6 +889,7 @@ impl EditorApp {
             panels: None,
             viewport: None,
             sharp_pixels: false,
+            mouse_touch: false,
             tool: Tool::Select,
             tile: None,
             hover: None,
@@ -1057,6 +1063,7 @@ impl EditorApp {
         match started {
             Ok(mut play) => {
                 self.output.extend(play.take_output());
+                play.set_mouse_touch(self.mouse_touch);
                 self.play = Some(play);
                 self.status = match &main {
                     Some(rel) => format!("Playing the game from {rel} — F5 stops"),
@@ -1567,6 +1574,12 @@ impl EditorApp {
     /// Draw Play with sharp pixels (the project's `sharp_pixels`).
     pub fn with_sharp_pixels(mut self, on: bool) -> Self {
         self.sharp_pixels = on;
+        self
+    }
+
+    /// Let the mouse play a finger in Play (the project's `mouse_touch`).
+    pub fn with_mouse_touch(mut self, on: bool) -> Self {
+        self.mouse_touch = on;
         self
     }
 
@@ -3119,6 +3132,7 @@ impl EditorApp {
                         let (cw, ch) = w.virtual_resolution.unwrap_or((w.width, w.height));
                         self.viewport = Some(Vec2::new(cw as f32, ch as f32));
                         self.sharp_pixels = w.sharp_pixels && w.virtual_resolution.is_some();
+                        self.mouse_touch = saved.project.mouse_touch;
                         self.project = Some((dir, saved.project.name.clone()));
                         self.files_stale = true;
                         self.settings = None;
@@ -3143,6 +3157,11 @@ impl EditorApp {
             C::ToggleSharpPixels => {
                 if let Some(d) = self.settings.as_mut() {
                     d.project.window.sharp_pixels = !d.project.window.sharp_pixels;
+                }
+            }
+            C::ToggleMouseTouch => {
+                if let Some(d) = self.settings.as_mut() {
+                    d.project.mouse_touch = !d.project.mouse_touch;
                 }
             }
             C::ToggleWholeScale => {
@@ -4273,6 +4292,7 @@ impl EditorApp {
                 | EditorCommand::ToggleFullscreen
                 | EditorCommand::ToggleSharpPixels
                 | EditorCommand::ToggleWholeScale
+                | EditorCommand::ToggleMouseTouch
                 | EditorCommand::NextCanvasFit
                 | EditorCommand::SetCanvasFit(_)
                 | EditorCommand::EditAction(..)

@@ -215,6 +215,9 @@ fn edit_project(original: &str, b: &Project, a: &Project) -> Option<String> {
             text = set_field(&text, key, &after, window)?;
         }
     }
+    if b.mouse_touch != a.mouse_touch {
+        text = set_field(&text, "mouse_touch", &ron(&a.mouse_touch), false)?;
+    }
     if b.window.high_dpi != a.window.high_dpi {
         text = set_field(&text, "high_dpi", &ron(&a.window.high_dpi), true)?;
     }
