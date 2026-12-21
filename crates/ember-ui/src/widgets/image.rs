@@ -207,7 +207,12 @@ impl Control for Image {
             return; // not loaded (yet, or it failed): nothing to draw
         }
         let (dst, src) = self.placement(self.rect());
-        ui.render().draw_sprite(self.texture, dst, src, self.tint);
+        // A texture loaded by path follows a hot reload of its file.
+        let texture = match &self.loaded {
+            Some((_, t)) => t.current(ui.render()),
+            None => self.texture,
+        };
+        ui.render().draw_sprite(texture, dst, src, self.tint);
     }
 
     /// Load `path` (again when it changed since).

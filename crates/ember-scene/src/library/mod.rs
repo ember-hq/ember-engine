@@ -267,13 +267,33 @@ impl NormalSlot {
 }
 
 /// A texture a node outside `ember-scene` loaded by path (a UI
-/// `Image`, U4): its backend id and pixel size, kept loaded while this
-/// value lives.
+/// `Image`, U4): its backend id and pixel size when loaded, kept loaded
+/// while this value lives. A hot reload makes a new texture: draw with
+/// [`Self::current`], not `id`.
 #[derive(Clone)]
 pub struct LoadedTexture {
     pub id: ember_servers::TextureId,
     pub size: glam::Vec2,
-    _keep: Handle<Texture>,
+    keep: Handle<Texture>,
+    /// The raw id of the texture last made sharp (shared by clones,
+    /// which hold the same texture).
+    sharp: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl LoadedTexture {
+    /// The texture as it is now. After a hot reload it is a new one (the
+    /// old is gone), made sharp again here once.
+    pub fn current(
+        &self,
+        render: &mut dyn ember_servers::RenderingServer,
+    ) -> ember_servers::TextureId {
+        use std::sync::atomic::Ordering;
+        let id = self.keep.get().id;
+        if self.sharp.swap(id.raw(), Ordering::Relaxed) != id.raw() {
+            render.set_texture_filter(id, TextureFilter::Nearest);
+        }
+        id
+    }
 }
 
 impl std::fmt::Debug for LoadedTexture {
@@ -298,7 +318,8 @@ pub fn load_texture_by_path(
     Some(LoadedTexture {
         id: t.id,
         size: glam::Vec2::new(t.width as f32, t.height as f32),
-        _keep: handle,
+        keep: handle,
+        sharp: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(t.id.raw())),
     })
 }
 
@@ -327,5 +348,51 @@ pub(crate) fn load_clip(
             ember_core::log_warn!("⚠️  {node}: {path}: {e}");
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ember_servers::{MockRenderer, RecordedCall};
+
+    const PIXEL: &[u8] = include_bytes!("../../../../assets/test_fixtures/pixel.png");
+
+    #[test]
+    fn a_loaded_texture_follows_a_hot_reload_and_is_made_sharp_once() {
+        let dir = std::env::temp_dir().join(format!("ember-loaded-texture-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("p.png"), PIXEL).unwrap();
+        let assets = ember_assets::AssetServer::new(&dir).unwrap();
+        let mut r = MockRenderer::new();
+        let handle = assets.texture("p.png", &mut r).unwrap();
+        let first = handle.get().id;
+        let loaded = LoadedTexture {
+            id: first,
+            size: glam::Vec2::ONE,
+            keep: handle,
+            sharp: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(first.raw())),
+        };
+        assert_eq!(loaded.current(&mut r), first);
+
+        std::fs::File::options()
+            .write(true)
+            .open(dir.join("p.png"))
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(10))
+            .unwrap();
+        assert_eq!(assets.reload_changed(Some(&mut r), None).len(), 1);
+        r.take_calls();
+        let now = loaded.current(&mut r);
+        assert_ne!(now, first, "the reloaded texture");
+        loaded.current(&mut r);
+        let sharp: Vec<_> = r
+            .take_calls()
+            .into_iter()
+            .filter(|c| matches!(c, RecordedCall::SetTextureFilter(id, TextureFilter::Nearest) if *id == now))
+            .collect();
+        assert_eq!(sharp.len(), 1, "made sharp once");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
