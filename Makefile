@@ -14,7 +14,7 @@ ENGINE_FLAGS := $(addprefix -p ,$(ENGINE))
         edit-script game-check classes shot demo demo-record \
         test test-engine test-pictures pictures pictures-approve test-crate test-count \
         check check-web fix fmt fmt-check layers macroquad gates ci \
-        doc icons player player-web player-serve web-check export-players \
+        doc icons player player-web player-serve web-check browsers export-players \
         status branches stats outdated clean
 
 ## —— Help ———————————————————————————————————————————————————————————————
@@ -167,6 +167,15 @@ web-check: ## Play the web player in headless Chromium, Firefox, WebKit (node)
 	@test -d target/web-check/node_modules/playwright-core || npm install --prefix target/web-check \
 		--no-save --no-package-lock --no-audit --no-fund playwright-core@$(PLAYWRIGHT_VERSION)
 	node scripts/web-check.mjs $(WEB_CHECK)
+
+# The browser matrix (Q7): Playwright and its browsers live in
+# scripts/browser-matrix (package-lock.json pins the version).
+BROWSERS ?=
+browsers: ## Play four web builds in headless Chromium, Firefox, WebKit: errors fail, frame times in target/browser-matrix.md [BROWSERS="--browsers webkit"]
+	@test -d scripts/browser-matrix/node_modules/playwright-core || \
+		(cd scripts/browser-matrix && npm ci --no-audit --no-fund)
+	cd scripts/browser-matrix && npx --no-install playwright-core install chromium firefox webkit
+	node scripts/browser-matrix/matrix.mjs $(BROWSERS)
 
 # File > Export copies prebuilt players found next to the editor (ADR-077).
 export-players: ## Build the release editor with both players beside it, for File > Export

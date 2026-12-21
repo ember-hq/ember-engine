@@ -1,0 +1,8 @@
+# Browser messages the matrix lets through (scripts/browser-matrix/matrix.mjs).
+#
+# One per line: a part of the message, or /a regular expression/flags.
+# A console error, page error or serious warning that matches is counted
+# as "allowed" in the report and does not fail the run. Only add browser
+# noise that is not the game's fault, with a comment that says which
+# browser prints it and why it is harmless. Empty on purpose: every
+# message the games print today is a real problem.
