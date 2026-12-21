@@ -285,7 +285,7 @@ impl TouchJoystick {
             base,
             floating: false,
             radius: JOYSTICK_RADIUS,
-            dead_zone: 0.2,
+            dead_zone: 0.25,
             left: String::new(),
             right: String::new(),
             up: String::new(),

@@ -61,7 +61,9 @@ The game's actions (`actions.ron`) and the pointer.
 | `input.vector(left, right, up, down) → vector` | A direction of length at most 1 from four actions. |
 | `input.pointer() → vector` | The mouse or first touch, in screen units. |
 | `input.pointer_world() → vector` | The pointer in world units, through the camera. |
-| `input.touches() → {{ id, position, phase }}` | Every finger on the screen, oldest first. `phase` is `started`, `moved`, `held`, `ended` or `cancelled`. Empty for a mouse. |
+| `input.touches() → {{ id, position, phase, control }}` | Every finger on the screen. `phase` is `started`, `moved`, `held`, `ended` or `cancelled`. `control` is true for a finger a `TouchButton` or `TouchJoystick` holds. Empty for a mouse, unless the project's `mouse_touch` makes it a finger. |
+| `input.gestures() → {{ kind, phase, position, start, delta, velocity, speed, scale, direction }}` | This frame's gestures from the fingers no touch control holds. `kind` is `tap`, `double_tap`, `long_press`, `swipe`, `drag`, `pinch` or `pan`. A drag, pinch or pan has `phase` `started`, then `changed` each frame it moves, then `ended`; the others come once, `ended`. `position` is the finger (two fingers: their middle), `start` where it began, `delta` a drag's or pan's move this frame (a swipe's whole move), `velocity` and `speed` a swipe's in units a second, `direction` a swipe's (`left`, `right`, `up`, `down`), `scale` a pinch's size against its start. |
+| `input.gesture(kind) → table?` | The first gesture of `kind` this frame (as in `gestures()`), or `nil`: `if input.gesture("double_tap") then zoom() end`. |
 | `input.to_world(point) → vector` | A point in screen units, like a finger's `position`, in world units through the camera: `pointer_world()` for any point. |
 | `input.pasted() → string?` | The text the player pasted this frame (Cmd or Ctrl+V, or the browser's paste), or `nil`. A focused text field takes it on its own. |
 | `input.strength(action) → number` | How strongly an action is held, 0 to 1: 1 from a key or a button, how far a bound stick is pushed past the map's dead zone. |
@@ -788,6 +790,45 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `wait_time` | number | `1` | Seconds it counts down before it emits timeout. |
 | `one_shot` | bool | `false` | On: it stops after one timeout. Off: it starts over each time. |
 | `autostart` | bool | `false` | Starts counting as soon as the node enters the tree. Off: a script calls start. |
+
+### TouchButton
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `action` | string | `""` | The action it holds while a finger is on it, as the action map names it (or any name). Read with input.down and input.pressed, like a key. |
+| `text` | string | `""` | Written in its middle: a letter, a word. Empty: nothing. |
+| `round` | bool | `true` | On: drawn as a circle. Off: a rounded square. |
+| `texture` | string | `""` | A picture drawn instead of the circle: an image file from the project. |
+| `pressed_texture` | string | `""` | The picture while a finger is on it. Empty: the texture, darkened. |
+| `touch_only` | bool | `false` | On: hidden until the screen is touched (or the mouse plays a finger), so it shows on a phone and not on a desktop. |
+| `anchors` | string | `"top_left"` | Where it sits in its parent: a preset (top_left, center, full_rect…) or four fractions left, top, right, bottom. Ignored inside a box. |
+| `offset` | vector | `vec2(0, 0)` | Moves it from where its anchors put it, in pixels. |
+| `min_size` | vector | `vec2(80, 80)` | The smallest width and height it may take, in pixels. |
+| `expand` | bool | `false` | In a VBox or HBox: it takes a share of the room left over. |
+| `visible` | bool | `true` | Off hides it and its children; they take no input. |
+| `pressed` | bool | read only | True while a finger is on it (this frame). |
+
+### TouchJoystick
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `floating` | bool | `false` | On: the stick's middle is where the thumb lands in its box (make the box big). Off: the box's middle. |
+| `radius` | number | `60` | How far the knob goes from the middle, in pixels. |
+| `dead_zone` | number | `0.25` | The share of the radius that reads as no push, 0 to 0.95: a thumb at rest does not drift. |
+| `left` | string | `""` | The action held as the stick leans left. Empty: none. |
+| `right` | string | `""` | The action held as the stick leans right. Empty: none. |
+| `up` | string | `""` | The action held as the stick leans up. Empty: none. |
+| `down` | string | `""` | The action held as the stick leans down. Empty: none. |
+| `base_texture` | string | `""` | A picture for the stick's ring, as wide as the stick. Empty: a circle. |
+| `knob_texture` | string | `""` | A picture for the knob. Empty: a dot. |
+| `touch_only` | bool | `false` | On: hidden until the screen is touched (or the mouse plays a finger), so it shows on a phone and not on a desktop. |
+| `anchors` | string | `"top_left"` | Where it sits in its parent: a preset (top_left, center, full_rect…) or four fractions left, top, right, bottom. Ignored inside a box. |
+| `offset` | vector | `vec2(0, 0)` | Moves it from where its anchors put it, in pixels. |
+| `min_size` | vector | `vec2(152, 152)` | The smallest width and height it may take, in pixels. |
+| `expand` | bool | `false` | In a VBox or HBox: it takes a share of the room left over. |
+| `visible` | bool | `true` | Off hides it and its children; they take no input. |
+| `value` | vector | read only | Where the stick points: each part -1 to 1, y down, never longer than 1. Zero inside the dead zone and while no finger holds it. |
+| `pressed` | bool | read only | True while a finger holds the stick. |
 
 ### Tween
 

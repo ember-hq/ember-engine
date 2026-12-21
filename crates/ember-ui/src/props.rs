@@ -86,7 +86,7 @@ pub fn property_doc(class: &str, key: &str) -> &'static str {
         ("TouchJoystick", "up") => "The action held as the stick leans up. Empty: none.",
         ("TouchJoystick", "down") => "The action held as the stick leans down. Empty: none.",
         ("TouchJoystick", "base_texture") => {
-            "A picture for the stick's ring, drawn radius wide. Empty: a circle."
+            "A picture for the stick's ring, as wide as the stick. Empty: a circle."
         }
         ("TouchJoystick", "knob_texture") => "A picture for the knob. Empty: a dot.",
         ("ProgressBar", "value") => "How full the bar is, between min and max.",

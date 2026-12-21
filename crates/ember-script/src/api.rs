@@ -9,7 +9,8 @@
 //! | `input.axis(neg, pos)` / `input.vector(l, r, u, d)` | -1..1 / a unit vector |
 //! | `input.pointer()` / `input.pointer_world()` | the mouse or first touch |
 //! | `input.to_world(p)` | a screen point (a touch's position) in world units, through the camera |
-//! | `input.touches()` | every finger: `{ id, position, phase }` |
+//! | `input.touches()` | every finger: `{ id, position, phase, control }` |
+//! | `input.gestures()` / `input.gesture(kind)` | this frame's taps, swipes, drags, pinches, pans (v0.5 H1) |
 //! | `input.pasted()` | text the player pasted this frame, or `nil` |
 //! | `tree.find(path)` | a node by path from the scene's root, or `nil` |
 //! | `tree.group(name)` | the nodes in a group, in join order |
@@ -185,11 +186,15 @@ fn input(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
     t.raw_set(
         "touches",
         lua.create_function(move |lua, ()| {
-            let points = s.with_ctx(|ctx, _| ctx.input().touch_points.clone())?;
+            let (points, claimed) = s.with_ctx(|ctx, _| {
+                let i = ctx.input();
+                (i.touch_points.clone(), i.claimed_touches.clone())
+            })?;
             let list = lua.create_table_with_capacity(points.len(), 0)?;
             for p in points {
                 let one = lua.create_table()?;
                 one.raw_set("id", p.id)?;
+                one.raw_set("control", claimed.contains(&p.id))?;
                 one.raw_set("position", vector(p.position))?;
                 one.raw_set(
                     "phase",
@@ -204,6 +209,38 @@ fn input(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
                 list.raw_push(one)?;
             }
             Ok(list)
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "gestures",
+        lua.create_function(move |lua, ()| {
+            let found = s.with_ctx(|ctx, _| ctx.input().gestures.clone())?;
+            let list = lua.create_table_with_capacity(found.len(), 0)?;
+            for g in &found {
+                list.raw_push(gesture(lua, g)?)?;
+            }
+            Ok(list)
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "gesture",
+        lua.create_function(move |lua, kind: String| {
+            let Some(kind) = ember_input::GestureKind::from_name(&kind) else {
+                return Err(crate::node::located(
+                    lua,
+                    format!(
+                        "input.gesture: no gesture `{kind}` (tap, double_tap, long_press, \
+                         swipe, drag, pinch, pan)"
+                    ),
+                ));
+            };
+            let found = s.with_ctx(|ctx, _| ctx.input().gesture(kind).copied())?;
+            match found {
+                Some(g) => Ok(Value::Table(gesture(lua, &g)?)),
+                None => Ok(Value::Nil),
+            }
         })?,
     )?;
     let s = shared.clone();
@@ -253,6 +290,33 @@ fn input(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
         "gamepads",
         lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.input().gamepads.clone()))?,
     )?;
+    Ok(t)
+}
+
+/// A gesture as scripts read it: `{ kind, phase, position, start,
+/// delta, velocity, speed, scale, direction }` (`direction` only on a
+/// swipe).
+fn gesture(lua: &Lua, g: &ember_input::Gesture) -> mlua::Result<Table> {
+    let t = lua.create_table()?;
+    t.raw_set("kind", g.kind.name())?;
+    t.raw_set("phase", g.phase.name())?;
+    t.raw_set("position", vector(g.position))?;
+    t.raw_set("start", vector(g.start))?;
+    t.raw_set("delta", vector(g.delta))?;
+    t.raw_set("velocity", vector(g.velocity))?;
+    t.raw_set("speed", g.speed())?;
+    t.raw_set("scale", g.scale)?;
+    if let Some(d) = g.direction {
+        t.raw_set(
+            "direction",
+            match d {
+                ember_input::Swipe::Left => "left",
+                ember_input::Swipe::Right => "right",
+                ember_input::Swipe::Up => "up",
+                _ => "down",
+            },
+        )?;
+    }
     Ok(t)
 }
 
