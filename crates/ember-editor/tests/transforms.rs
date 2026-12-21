@@ -84,6 +84,7 @@ fn test_the_selection_outline_follows_the_parent() {
         Some(crate_),
         None,
         &EditorLayout::default(),
+        None,
     );
     // The crate's (10, 10, 20, 20) in Group's space, ×2 and moved by
     // (100, 40), with a 3-point gap and a 1.5-point band around it: the

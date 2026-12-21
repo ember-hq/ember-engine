@@ -354,6 +354,9 @@ impl<R: RenderingServer> RenderingServer for Tap<R> {
     fn draw_picture(&mut self, picture: Picture, dst: Rect) {
         self.inner.draw_picture(picture, dst);
     }
+    fn draw_normal_map(&mut self, normal: TextureId, dst: Rect, src: Option<Rect>) {
+        self.inner.draw_normal_map(normal, dst, src);
+    }
     fn draw_lights(&mut self, ambient: Color, lights: &[Light], shadows: &[Outlines]) {
         self.inner.draw_lights(ambient, lights, shadows);
     }

@@ -180,6 +180,92 @@ pub(crate) fn reloaded_texture(
     Some((t.id, glam::Vec2::new(t.width as f32, t.height as f32)))
 }
 
+/// The normal map of a sprite, animated sprite or tile map (v0.5 A2,
+/// ADR-111): loaded from the node's `normal_map` path, and read through
+/// its handle each time, so a file edited while the game runs shows at
+/// once (the asset server reloads it under the same handle).
+#[derive(Debug, Clone, Default)]
+pub struct NormalSlot {
+    /// The path `handle` was loaded from.
+    path: String,
+    handle: Option<Handle<Texture>>,
+    /// A texture the game set itself ([`Self::set`]); wins over a path.
+    set: Option<ember_servers::TextureId>,
+    /// The loaded texture last made sharp. A hot reload makes a new
+    /// texture, and an Aseprite sheet tells its filter only once loaded:
+    /// both are made sharp again here.
+    sharp: Option<ember_servers::TextureId>,
+}
+
+impl NormalSlot {
+    /// The normal texture to draw with, if there is one.
+    pub fn id(&self) -> Option<ember_servers::TextureId> {
+        self.set
+            .or_else(|| self.handle.as_ref().map(|h| h.get().id))
+    }
+
+    /// Use a texture already loaded (a game without an `AssetServer`).
+    pub fn set(&mut self, id: ember_servers::TextureId) {
+        self.set = Some(id);
+    }
+
+    /// Load `path` when it is not the one loaded; an empty path drops the
+    /// normal map. Pixel art wants its normals sampled sharp, like its
+    /// colours: `filter` is the node's.
+    pub(crate) fn sync(
+        &mut self,
+        ctx: &mut NodeContext,
+        node: &str,
+        path: &str,
+        filter: TextureFilter,
+    ) {
+        if self.path != path {
+            self.path = path.into();
+            self.handle = None;
+            self.sharp = None;
+            if !path.is_empty() {
+                self.handle = load_texture(ctx, node, path, filter);
+            }
+        }
+        self.keep_sharp(ctx.render(), filter);
+    }
+
+    /// Make the loaded normal map sharp when the node is (`filter` is
+    /// `Nearest`) and it is not yet: after a hot reload, or when the
+    /// node learned its filter after loading it. Called from `sync` and
+    /// from the node's `follow_texture_reload`, which the editor's edit
+    /// view calls.
+    pub(crate) fn keep_sharp(
+        &mut self,
+        render: &mut dyn ember_servers::RenderingServer,
+        filter: TextureFilter,
+    ) {
+        if filter != TextureFilter::Nearest {
+            return;
+        }
+        let id = self.handle.as_ref().map(|h| h.get().id);
+        if let Some(id) = id
+            && self.sharp != Some(id)
+        {
+            render.set_texture_filter(id, filter);
+            self.sharp = Some(id);
+        }
+    }
+
+    /// Draw the normal map of the sprite drawn just before: the same
+    /// `dst` and `src`. Nothing without one.
+    pub(crate) fn draw(
+        &self,
+        ctx: &mut crate::DrawContext,
+        dst: ember_core::math::Rect,
+        src: ember_core::math::Rect,
+    ) {
+        if let Some(id) = self.id() {
+            ctx.render().draw_normal_map(id, dst, Some(src));
+        }
+    }
+}
+
 /// A texture a node outside `ember-scene` loaded by path (a UI
 /// `Image`, U4): its backend id and pixel size, kept loaded while this
 /// value lives.

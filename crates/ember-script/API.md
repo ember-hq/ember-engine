@@ -315,6 +315,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
 | `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
 | `frames` | string | `""` | The sprite frames file (.esprites), or an Aseprite file (.aseprite, .ase) whose tags are the clips. |
+| `normal_map` | string | `""` | A normal map sheet laid out like the colour sheet, frame for frame. A Light2D shades the sprite with it. Empty: lit flat. |
 | `clip` | string | `""` | The clip it shows, by name. A new clip starts at its first frame. |
 | `frame` | integer | `0` | The frame of the clip it shows, from 0. |
 | `playing` | bool | `false` | On: the clip plays. In a scene, it starts as soon as it loads. |
@@ -508,6 +509,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `softness` | number | `0.3` | How much of a beam's width fades at its sides, from 0 (a hard edge) to 1. |
 | `shadows` | bool | `false` | On, walls, shapes and occluders that cast a shadow stop this light. Off until asked for: each shadow costs a little. |
 | `shadow_blur` | number | `0` | Softens the shadows' edges: how big the lamp looks, in pixels. 0 gives sharp edges. |
+| `height` | number | `24` | How high the light hangs over the picture, in pixels. Only what has a normal_map cares: a low light grazes it and shows its relief, a high one lights it nearly flat (ADR-111). |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 
 ### MusicPlayer
@@ -700,6 +702,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `flip_v` | bool | `false` | Mirrors the picture top to bottom. |
 | `modulate` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | Tints the picture: white keeps its colours, and its alpha fades it. |
 | `filter` | string | `"Linear"` | Nearest keeps pixel art sharp when it grows. Linear smooths it. |
+| `normal_map` | string | `""` | A normal map: an image file the size of texture, whose colours say which way each pixel faces (ADR-111). A Light2D shades the sprite with it. Empty: the sprite is lit flat, as always. |
 | `flash` | color | `{ r = 1, g = 1, b = 1, a = 0 }` | Paints the picture in this colour, for a hit. Its alpha is how much: 0 is none. |
 | `outline` | color | `{ r = 1, g = 1, b = 1, a = 0 }` | Draws a one-pixel line of this colour around the picture. Clear: none. |
 | `blend` | string | `"Alpha"` | How it mixes with what is under it: Alpha lays it over, Add makes it glow, Multiply darkens, Screen lightens softly. |
@@ -766,6 +769,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
 | `cell_size` | vector | `vec2(32, 32)` | The width and height of one cell, in pixels. |
 | `tile_set` | string | `""` | The tile set file (.etileset): its symbols and the picture they come from. |
+| `normal_map` | string | `""` | A normal map of the tile set's picture, with the same cells. A Light2D shades the tiles with it. Empty: lit flat. |
 | `rows` | array | `{}` | The map, one text per row: each symbol is a tile of the set, a space is empty. |
 | `modulate` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | Tints every tile: white keeps their colours, and its alpha fades them. |
 | `collision_layer` | integer | `0` | The layers its solid tiles are on, as bits (1, 2, 4…). 0: bodies pass through. |

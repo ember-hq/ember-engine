@@ -351,6 +351,10 @@ pub struct AnimatedSprite {
     /// Asset path of the frames, saved with the scene; the loaded set is
     /// given with [`Self::set_frames`].
     pub frames_path: String,
+    /// A normal map sheet: an image file laid out exactly as the colour
+    /// sheet, frame for frame (v0.5 A2, ADR-111). A `Light2D` shades the
+    /// sprite with it. Empty: lit flat, as always.
+    pub normal_map: String,
     /// Multiplies `dt`; 0 or negative holds the frame.
     pub speed_scale: f32,
     pub flip_h: bool,
@@ -383,6 +387,7 @@ pub struct AnimatedSprite {
     ase: Option<Handle<Aseprite>>,
     /// The `generation` of the file the frames were made from.
     ase_generation: u32,
+    normal: crate::library::NormalSlot,
     clip: String,
     frame: usize,
     /// Seconds the current frame has been shown.
@@ -398,6 +403,7 @@ impl Default for AnimatedSprite {
             name: "AnimatedSprite".into(),
             transform: Transform2D::IDENTITY,
             frames_path: String::new(),
+            normal_map: String::new(),
             speed_scale: 1.0,
             flip_h: false,
             flip_v: false,
@@ -416,6 +422,7 @@ impl Default for AnimatedSprite {
             texture_handle: None,
             ase: None,
             ase_generation: 0,
+            normal: crate::library::NormalSlot::default(),
             clip: String::new(),
             frame: 0,
             frame_time: 0.0,
@@ -444,6 +451,13 @@ impl AnimatedSprite {
 
     pub fn with_frames(mut self, frames: Arc<SpriteFrames>) -> Self {
         self.frames = Some(frames);
+        self
+    }
+
+    /// Builder: shade the sprite with the normal map sheet `id` (already
+    /// loaded), laid out as the colour sheet.
+    pub fn with_normal_texture(mut self, id: TextureId) -> Self {
+        self.normal.set(id);
         self
     }
 
@@ -542,6 +556,20 @@ impl AnimatedSprite {
         {
             Arc::make_mut(self.frames.as_mut().expect("checked above")).texture_id = Some(id);
         }
+        if let Some(filter) = self.frames.as_ref().map(|s| s.filter) {
+            self.normal.keep_sharp(render, filter);
+        }
+    }
+
+    /// The filter of the frames, which the normal map shares. An
+    /// Aseprite sheet is always sharp, also before it is loaded.
+    fn normal_filter(&self) -> TextureFilter {
+        if is_aseprite_path(&self.frames_path) {
+            return TextureFilter::Nearest;
+        }
+        self.frames
+            .as_ref()
+            .map_or(TextureFilter::Linear, |s| s.filter)
     }
 
     /// The slice called `name` of the Aseprite file, at the frame
@@ -760,6 +788,7 @@ const PROPERTIES: &[&str] = &[
     "rotation",
     "scale",
     "frames",
+    "normal_map",
     "clip",
     "frame",
     "playing",
@@ -797,6 +826,7 @@ impl NodeName for AnimatedSprite {
             "rotation" => self.transform.rotation.to_variant(),
             "scale" => Variant::Vec2(self.transform.scale),
             "frames" => Variant::String(self.frames_path.clone()),
+            "normal_map" => Variant::String(self.normal_map.clone()),
             "clip" => Variant::String(self.clip.clone()),
             "frame" => Variant::Int(self.frame as i64),
             "playing" => Variant::Bool(self.playing),
@@ -827,6 +857,7 @@ impl NodeName for AnimatedSprite {
             }
             ("scale", Variant::Vec2(v)) => self.transform.scale = *v,
             ("frames", Variant::String(s)) => self.frames_path = s.clone(),
+            ("normal_map", Variant::String(s)) => self.normal_map = s.clone(),
             ("clip", Variant::String(s)) => {
                 if self.clip != *s {
                     self.clip = s.clone();
@@ -878,6 +909,10 @@ impl NodeName for AnimatedSprite {
             "frames" => {
                 "The sprite frames file (.esprites), or an Aseprite file (.aseprite, .ase) \
                  whose tags are the clips."
+            }
+            "normal_map" => {
+                "A normal map sheet laid out like the colour sheet, frame for frame. A Light2D \
+                 shades the sprite with it. Empty: lit flat."
             }
             "clip" => "The clip it shows, by name. A new clip starts at its first frame.",
             "frame" => "The frame of the clip it shows, from 0.",
@@ -945,6 +980,8 @@ impl Node for AnimatedSprite {
     /// one that is not loaded (ADR-069).
     fn ready(&mut self, ctx: &mut NodeContext) {
         self.material_slot.sync(ctx, &self.name, &self.material);
+        self.normal
+            .sync(ctx, &self.name, &self.normal_map, self.normal_filter());
         // An Aseprite file brings its own sheet (v0.5 A1).
         if is_aseprite_path(&self.frames_path) {
             if self.ase.is_none() || self.attached_path != self.frames_path {
@@ -966,6 +1003,8 @@ impl Node for AnimatedSprite {
 
     fn process(&mut self, dt: f32, ctx: &mut NodeContext) {
         self.material_slot.sync(ctx, &self.name, &self.material);
+        self.normal
+            .sync(ctx, &self.name, &self.normal_map, self.normal_filter());
         if self.is_stale() {
             let path = self.frames_path.clone();
             self.attached_path = path.clone(); // one try, also when it fails
@@ -1031,6 +1070,7 @@ impl Node for AnimatedSprite {
                 };
                 let material = self.material();
                 crate::library::draw_sprite(ctx, tex, dst, src, self.tint, fx, material);
+                self.normal.draw(ctx, dst, src);
             }
             None => {
                 let c = self.current_clip().map_or(Color::WHITE, |c| c.color);

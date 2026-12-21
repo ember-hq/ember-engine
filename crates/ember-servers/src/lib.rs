@@ -32,7 +32,7 @@ pub use camera::Camera2d;
 pub use canvas::Canvas;
 pub use clip::ClipStack;
 pub use error::ServerError;
-pub use looks::{BlendMode, Light, Outlines, Picture, SpriteFx};
+pub use looks::{BlendMode, LIGHT_HEIGHT, Light, Outlines, Picture, SpriteFx};
 pub use mock::{MockAudio, MockRenderer, RecordedAudioCall, RecordedCall};
 pub use physics::{CollisionMask, LinearPhysics, PhysicsServer, RayHit, Shape as PhysicsShape};
 pub use rendering::RenderingServer;

@@ -1,0 +1,64 @@
+# Normal maps: relief for lit pixel art
+
+A normal map tells the engine which way each pixel of a sprite faces. A
+`Light2D` then lights it from the side: a stone's round edge turns bright
+towards the lamp and dark away from it. A sprite with no normal map is lit
+flat, exactly as before, so you can add them one sprite at a time.
+
+## Use one
+
+1. Put the normal map next to the colour picture, **the same size and the
+   same layout**: for a sprite sheet, the same frames in the same places;
+   for a tile atlas, the same cells.
+2. In the inspector, pick it in the **Normal Map** field of the `Sprite`,
+   the `AnimatedSprite` (a sheet laid out like its colour sheet) or the
+   `TileMap` (laid out like the tile set's picture). From Luau:
+   `sprite.normal_map = "art/stone_n.png"`.
+3. The scene needs a `Darkness2D` and a `Light2D`. Set the light's
+   **Height**: how high the lamp hangs over the picture, in pixels. Low
+   (10 to 30) shows strong relief, high (200 and more) lights it nearly
+   flat.
+4. To try a normal map without building a scene: press **L** in the edit
+   view (Tools › Preview Light). A lamp follows the pointer.
+
+Edit the normal map's file and save: the game and the editor show the new
+picture at once.
+
+## What to draw
+
+The map is an ordinary PNG:
+
+| Channel | Means | Flat |
+|---|---|---|
+| Red | left (0) to right (255) | 128 |
+| Green | **down (0) to up (255)** | 128 |
+| Blue | away from the viewer (0) to towards the viewer (255) | 255 |
+| Alpha | 255 where the sprite is, 0 where it is not | |
+
+A flat pixel is `(128, 128, 255)`. A pixel on the right-hand slope of a
+bump leans to the right: more red, e.g. `(200, 128, 220)`. A pixel on the
+upper slope leans up: more green.
+
+**Green up.** This is the "OpenGL" convention of Blender, Substance and
+most pixel-art tools. If your tool writes Y-down ("DirectX") maps, invert
+the green channel, or the lamp will light the bottom of bumps instead of
+the top. A quick check with the light preview: a dome must be bright on
+the side the lamp is.
+
+Tips for pixel art:
+
+- Use **Nearest** filtering (the node's `filter`), so the normals are not
+  blended between pixels.
+- Keep alpha the same as the colour picture's. Where alpha is 0 there is
+  no normal.
+- Few normals look best: a flat face, a bevel one or two pixels wide, a
+  rounded edge. Smooth gradients of normals read as soft clay.
+- Turning and mirroring a node turns and mirrors its normals with it.
+
+## Limits
+
+- Shapes and text drawn on top of a normal-mapped sprite, below the
+  `Darkness2D`, take that sprite's relief. Sprites do not (they cover it).
+- Nodes drawn through a shader that works on a layer (a `material` with a
+  screen effect) are lit flat.
+- Only light is shaded: there are no shiny highlights.

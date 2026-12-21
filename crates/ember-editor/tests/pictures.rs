@@ -949,3 +949,145 @@ fn a_blurred_light_softens_its_shadows_edges() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// A dome under a lamp straight above it (v0.5 A2, ADR-111): with a
+/// normal map or without.
+fn relief_game(sharp: bool) -> PathBuf {
+    let dir = temp("relief");
+    let canvas = if sharp {
+        "virtual_resolution: Some((160, 90)), sharp_pixels: true"
+    } else {
+        "virtual_resolution: None"
+    };
+    write(
+        &dir,
+        "game.eproject",
+        &format!(
+            r#"(format: 1, name: "Relief", slug: "relief", window: (width: 160, height: 90, {canvas}), main_scene: "scenes/main.escene")"#
+        ),
+    );
+    let art = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ember-player/litcheck/art");
+    for name in ["stone.png", "stone_n.png"] {
+        std::fs::create_dir_all(dir.join("art")).unwrap();
+        std::fs::copy(art.join(name), dir.join("art").join(name)).unwrap();
+    }
+    let scene = |normal: &str, light: &str| {
+        format!(
+            r##"(
+    format: 1,
+    uid: "uid://relief_main",
+    nodes: [
+        (name: "Room", class: "Node2D"),
+        (name: "Floor", class: "Shape2D", parent: ".", properties: {{
+            "position": Vec2(80.0, 45.0), "size": Vec2(160.0, 90.0),
+        }}),
+        (name: "Stone", class: "Sprite", parent: ".", properties: {{
+            "texture": String("art/stone.png"), "filter": String("Nearest"),
+            "position": Vec2(80.0, 50.0), {normal}
+        }}),
+        (name: "Dark", class: "Darkness2D", parent: ".", properties: {{
+            "color": Color(0.0, 0.0, 0.0, 1.0),
+        }}),
+        (name: "Lamp", class: "Light2D", parent: ".", properties: {{
+            "position": Vec2(80.0, 2.0), "radius": Float(140.0), "energy": Float(1.5), {light}
+        }}),
+    ],
+)"##
+        )
+    };
+    let with = r#""normal_map": String("art/stone_n.png"),"#;
+    write(
+        &dir,
+        "scenes/main.escene",
+        &scene(with, r#""height": Float(16.0),"#),
+    );
+    write(
+        &dir,
+        "scenes/flat.escene",
+        &scene("", r#""height": Float(16.0),"#),
+    );
+    write(
+        &dir,
+        "scenes/high.escene",
+        &scene(with, r#""height": Float(400.0),"#),
+    );
+    dir
+}
+
+#[test]
+#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+fn a_normal_map_shades_a_sprite_by_the_light_and_no_map_changes_nothing() {
+    for sharp in [false, true] {
+        let dir = relief_game(sharp);
+        let shoot = |scene: &str| {
+            let shot = dir.join(format!("{scene}.png"));
+            let out = editor(&[
+                "render",
+                dir.to_str().unwrap(),
+                &format!("scenes/{scene}.escene"),
+                "-o",
+                shot.to_str().unwrap(),
+            ]);
+            assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
+            picture(&shot)
+        };
+        // The mean brightness of a box of the picture (the sprite is 48
+        // pixels wide, centred on (80, 50) of 160 × 90).
+        let mean = |(w, _, pixels): &(u32, u32, Vec<[u8; 4]>), x: u32, y: u32, size: u32| {
+            let (x, y, size) = (x * w / 160, y * w / 160, size * w / 160);
+            let sum: u32 = (y..y + size)
+                .flat_map(|j| (x..x + size).map(move |i| (i, j)))
+                .map(|(i, j)| {
+                    let p = pixels[(j * w + i) as usize];
+                    u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2])
+                })
+                .sum();
+            sum as f32 / (size * size) as f32
+        };
+        let msg = format!("sharp pixels: {sharp}");
+        let relief = shoot("main");
+        let flat = shoot("flat");
+        let high = shoot("high");
+        // The lamp is above: green up, so the top of the dome faces it.
+        let (top, bottom) = (mean(&relief, 70, 33, 20), mean(&relief, 70, 57, 20));
+        assert!(
+            top > bottom * 1.6,
+            "the top faces the lamp ({msg}): {top} {bottom}"
+        );
+        // Without a map the same sprite is lit by distance alone.
+        let (top, bottom) = (mean(&flat, 70, 33, 20), mean(&flat, 70, 57, 20));
+        assert!(
+            top < bottom * 1.6,
+            "flat light has no relief ({msg}): {top} {bottom}"
+        );
+        // Left and right of the dome are alike: the lamp is above it.
+        let (left, right) = (mean(&relief, 58, 40, 12), mean(&relief, 90, 40, 12));
+        assert!(
+            left.abs_diff_f(right) < 0.1 * left.max(right),
+            "{msg}: {left} {right}"
+        );
+        // A high lamp lights the dome nearly flat: less relief.
+        let (top, bottom) = (mean(&high, 70, 33, 20), mean(&high, 70, 57, 20));
+        let (ftop, fbottom) = (mean(&relief, 70, 33, 20), mean(&relief, 70, 57, 20));
+        assert!(top / bottom < ftop / fbottom, "{msg}: {top} {bottom}");
+        // What no normal map covers is lit as before, to a rounding.
+        for (x, y) in [(10, 80), (150, 10), (40, 20)] {
+            let (a, b) = (mean(&relief, x, y, 4), mean(&flat, x, y, 4));
+            assert!(
+                a.abs_diff_f(b) < 12.0,
+                "the floor at {x},{y} ({msg}): {a} {b}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+trait AbsDiff {
+    fn abs_diff_f(self, other: f32) -> f32;
+}
+
+impl AbsDiff for f32 {
+    fn abs_diff_f(self, other: f32) -> f32 {
+        (self - other).abs()
+    }
+}

@@ -2,6 +2,9 @@
 
 use crate::AseError;
 
+/// The most frames a clip lists once its repeats are written out.
+const MAX_CLIP_FRAMES: usize = 65536;
+
 /// How pixels are stored in the file. The frames [`AseFile`] hands out
 /// are always RGBA.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,8 +145,8 @@ impl SliceKey {
     /// reaches outside the slice is cut to it.
     pub fn nine_patch(&self) -> Option<NinePatch> {
         let (cx, cy, cw, ch) = self.center?;
-        let left = cx.clamp(0, self.w as i32) as u32;
-        let top = cy.clamp(0, self.h as i32) as u32;
+        let left = i64::from(cx).clamp(0, i64::from(self.w)) as u32;
+        let top = i64::from(cy).clamp(0, i64::from(self.h)) as u32;
         let right = (self.w as i64 - (cx as i64 + cw as i64)).clamp(0, self.w as i64) as u32;
         let bottom = (self.h as i64 - (cy as i64 + ch as i64)).clamp(0, self.h as i64) as u32;
         Some(NinePatch {
@@ -318,7 +321,9 @@ impl AseFile {
             let frames: Vec<u32> = if looping {
                 once
             } else {
-                let times = usize::from(tag.repeat);
+                // A hostile repeat count cannot make a list of billions.
+                let times =
+                    usize::from(tag.repeat).min((MAX_CLIP_FRAMES / once.len().max(1)).max(1));
                 once.iter()
                     .copied()
                     .cycle()

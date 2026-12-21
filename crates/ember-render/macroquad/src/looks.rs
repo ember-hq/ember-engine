@@ -24,6 +24,24 @@ void main() {
     uv = texcoord;
 }";
 
+/// The vertex shader of the lit lights: it also hands over where the
+/// vertex is, in the units the light map is drawn in.
+const VERTEX_AT: &str = "#version 100
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 color0;
+varying highp vec2 uv;
+varying lowp vec4 color;
+varying highp vec2 at;
+uniform mat4 Model;
+uniform mat4 Projection;
+void main() {
+    gl_Position = Projection * Model * vec4(position, 1);
+    color = color0 / 255.0;
+    uv = texcoord;
+    at = position.xy;
+}";
+
 const PLAIN: &str = "#version 100
 varying highp vec2 uv;
 varying lowp vec4 color;
@@ -76,6 +94,73 @@ void main() {
     highp float across = clamp(uv.x / max(uv.y, 0.0001), 0.0, 1.0);
     lowp float light = smoothstep(0.0, 1.0, across);
     gl_FragColor = vec4(0.0, 0.0, 0.0, light * texture2D(Texture, vec2(0.5, 0.5)).a);
+}";
+
+/// Writes a normal map into the relief picture (v0.5 A2, ADR-111): the
+/// texture's colours are tangent-space normals (green up), turned by the
+/// sprite's own turn and flips (`basis`, `flip`) into the screen's, and
+/// its alpha says where there is a surface at all. `flat_normal` writes
+/// the flat normal where the texture is opaque instead: a sprite with no
+/// normal map drawn over one that has.
+const NORMAL_WRITE: &str = "#version 100
+precision mediump float;
+varying highp vec2 uv;
+varying lowp vec4 color;
+uniform sampler2D Texture;
+uniform highp vec4 basis;
+uniform highp vec4 flip;
+void main() {
+    lowp vec4 t = texture2D(Texture, uv);
+    highp vec3 n = vec3(0.0, 0.0, 1.0);
+    if (flip.z < 0.5) {
+        n = t.rgb * 2.0 - 1.0;
+        n.xy *= flip.xy;
+        highp vec2 s = vec2(n.x, -n.y);
+        s = vec2(basis.x * s.x + basis.z * s.y, basis.y * s.x + basis.w * s.y);
+        n.xy = vec2(s.x, -s.y);
+    }
+    gl_FragColor = vec4(n * 0.5 + 0.5, t.a * color.a);
+}";
+
+/// The part of the lit lights' fragment shaders that reads the relief
+/// picture: `1` for a pixel with no normal (the flat fallback, which is
+/// the picture as always), else how much the normal faces the light, as
+/// much as a flat surface does at that place or less.
+const RELIEF: &str = "
+uniform sampler2D Normals;
+uniform highp vec4 light;
+uniform highp vec4 view;
+varying highp vec2 at;
+highp float relief() {
+    highp vec2 st = vec2(at.x / view.x, 1.0 - at.y / view.y);
+    highp vec4 t = texture2D(Normals, st);
+    highp vec3 n = normalize(t.rgb * 2.0 - 1.0);
+    highp vec2 d = light.xy - at;
+    highp vec3 l = normalize(vec3(d.x, -d.y, light.z));
+    highp float lit = clamp(dot(n, l) / l.z, 0.0, 1.0);
+    return mix(1.0, lit, t.a);
+}";
+
+const ADD_LIT: &str = "#version 100
+precision mediump float;
+varying highp vec2 uv;
+varying lowp vec4 color;
+uniform sampler2D Texture;
+RELIEF
+void main() {
+    lowp vec4 c = color * texture2D(Texture, uv);
+    gl_FragColor = vec4(c.rgb, c.a * relief());
+}";
+
+const THROUGH_LIT: &str = "#version 100
+precision mediump float;
+varying highp vec2 uv;
+varying lowp vec4 color;
+uniform sampler2D Texture;
+RELIEF
+void main() {
+    lowp vec4 c = color * texture2D(Texture, uv);
+    gl_FragColor = vec4(c.rgb * c.a * relief(), 1.0);
 }";
 
 /// A picture covers what is under it, whatever its alpha came to.
@@ -132,11 +217,17 @@ pub enum Kind {
     /// Multiplies the map's alpha by a soft shadow edge (ADR-105).
     Penumbra,
     Screen,
+    /// Writes normal maps into the relief picture (v0.5 A2).
+    NormalWrite,
+    /// [`Kind::Add`] for a light, shaded by the relief picture.
+    AddLit,
+    /// [`Kind::Through`] for a light, shaded by the relief picture.
+    ThroughLit,
 }
 
 #[derive(Default)]
 pub struct Looks {
-    materials: [Option<Option<Material>>; 9],
+    materials: [Option<Option<Material>>; 12],
     glow: Option<Texture2D>,
     /// True while drawing on a layer.
     pub layered: bool,
@@ -199,8 +290,11 @@ fn glow_pixels() -> Vec<u8> {
 }
 
 fn load(kind: Kind) -> Result<Material, macroquad::Error> {
+    let lit = lit_fragment(kind);
     let fragment = match kind {
         Kind::Add | Kind::LayerAlpha | Kind::ShadowMask => PLAIN,
+        Kind::AddLit | Kind::ThroughLit => lit.as_str(),
+        Kind::NormalWrite => NORMAL_WRITE,
         Kind::Through => THROUGH,
         Kind::Penumbra => PENUMBRA,
         Kind::Multiply => MULTIPLY,
@@ -211,13 +305,13 @@ fn load(kind: Kind) -> Result<Material, macroquad::Error> {
     let keep = BlendState::new(Equation::Add, BlendFactor::Zero, BlendFactor::One);
     let source = BlendFactor::Value(BlendValue::SourceAlpha);
     let color = match kind {
-        Kind::Add => Some(BlendState::new(Equation::Add, source, BlendFactor::One)),
+        Kind::Add | Kind::AddLit => Some(BlendState::new(Equation::Add, source, BlendFactor::One)),
         Kind::Multiply => Some(BlendState::new(
             Equation::Add,
             BlendFactor::Value(BlendValue::DestinationColor),
             BlendFactor::Zero,
         )),
-        Kind::SpriteFx | Kind::LayerAlpha => Some(BlendState::new(
+        Kind::SpriteFx | Kind::LayerAlpha | Kind::NormalWrite => Some(BlendState::new(
             Equation::Add,
             source,
             BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
@@ -227,7 +321,7 @@ fn load(kind: Kind) -> Result<Material, macroquad::Error> {
             BlendFactor::One,
             BlendFactor::OneMinusValue(BlendValue::SourceColor),
         )),
-        Kind::Through => Some(BlendState::new(
+        Kind::Through | Kind::ThroughLit => Some(BlendState::new(
             Equation::Add,
             BlendFactor::Value(BlendValue::DestinationAlpha),
             BlendFactor::One,
@@ -239,7 +333,7 @@ fn load(kind: Kind) -> Result<Material, macroquad::Error> {
     // Over a layer, alpha adds up as "over" does; on the opaque screen
     // it stays 1 either way.
     let alpha = match kind {
-        Kind::SpriteFx | Kind::LayerAlpha => Some(BlendState::new(
+        Kind::SpriteFx | Kind::LayerAlpha | Kind::NormalWrite => Some(BlendState::new(
             Equation::Add,
             BlendFactor::One,
             BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
@@ -249,24 +343,35 @@ fn load(kind: Kind) -> Result<Material, macroquad::Error> {
         Kind::Penumbra => Some(BlendState::new(Equation::Add, BlendFactor::Zero, source)),
         _ => color.map(|_| keep),
     };
-    let uniforms = if kind == Kind::SpriteFx {
-        ["bounds", "texel", "flash", "outline"]
-            .map(|n| UniformDesc::new(n, UniformType::Float4))
-            .to_vec()
-    } else {
-        Vec::new()
+    let names: &[&str] = match kind {
+        Kind::SpriteFx => &["bounds", "texel", "flash", "outline"],
+        Kind::NormalWrite => &["basis", "flip"],
+        Kind::AddLit | Kind::ThroughLit => &["light", "view"],
+        _ => &[],
+    };
+    let uniforms = names
+        .iter()
+        .map(|n| UniformDesc::new(n, UniformType::Float4))
+        .collect();
+    let textures = match kind {
+        Kind::AddLit | Kind::ThroughLit => vec!["Normals".to_string()],
+        _ => Vec::new(),
     };
     // The light map's alpha holds the shadows of the light being drawn:
     // only the mask writes it. A clear keeps this mask until another
     // pipeline is used; the map is drawn on the screen right after.
     let color_write = match kind {
         Kind::ShadowMask | Kind::Penumbra => (false, false, false, true),
-        Kind::Through => (true, true, true, false),
+        Kind::Through | Kind::ThroughLit => (true, true, true, false),
         _ => (true, true, true, true),
     };
     load_material(
         ShaderSource::Glsl {
-            vertex: VERTEX,
+            vertex: if matches!(kind, Kind::AddLit | Kind::ThroughLit) {
+                VERTEX_AT
+            } else {
+                VERTEX
+            },
             fragment,
         },
         MaterialParams {
@@ -277,9 +382,32 @@ fn load(kind: Kind) -> Result<Material, macroquad::Error> {
                 ..Default::default()
             },
             uniforms,
-            textures: Vec::new(),
+            textures,
         },
     )
+}
+
+/// The fragment shader of a lit light: `kind`'s own with the relief
+/// picture's part put in.
+fn lit_fragment(kind: Kind) -> String {
+    match kind {
+        Kind::AddLit => ADD_LIT.replace("RELIEF", RELIEF),
+        Kind::ThroughLit => THROUGH_LIT.replace("RELIEF", RELIEF),
+        _ => String::new(),
+    }
+}
+
+/// How a sprite's turn and flips change its normals, for the
+/// `NormalWrite` shader: `basis` is the columns of its linear part, made
+/// unit length (a flip stays), and `flip` the signs of its source's
+/// width and height (a flipped picture), with the third value 1 for the
+/// flat normal.
+pub fn normal_basis(x_axis: Vec2, y_axis: Vec2) -> [f32; 4] {
+    let (x, y) = (x_axis.normalize_or_zero(), y_axis.normalize_or_zero());
+    if x == Vec2::ZERO || y == Vec2::ZERO {
+        return [1.0, 0.0, 0.0, 1.0];
+    }
+    [x.x, x.y, y.x, y.y]
 }
 
 /// An off-screen picture, made again when its size changes.
@@ -424,6 +552,29 @@ pub fn draw_pieces(pieces: &[(Vec<Vec2>, Vec<u16>)], alpha: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plain_sprite_keeps_its_normals_and_a_turned_one_gets_them_turned() {
+        assert_eq!(
+            normal_basis(vec2(2.0, 0.0), vec2(0.0, 3.0)),
+            [1.0, 0.0, 0.0, 1.0]
+        );
+        assert_eq!(
+            normal_basis(vec2(-1.0, 0.0), vec2(0.0, 1.0)),
+            [-1.0, 0.0, 0.0, 1.0]
+        );
+        assert_eq!(normal_basis(Vec2::ZERO, Vec2::ZERO), [1.0, 0.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn the_lit_shaders_take_the_relief_part_once() {
+        for kind in [Kind::AddLit, Kind::ThroughLit] {
+            let source = lit_fragment(kind);
+            assert!(source.contains("highp float relief()"), "{kind:?}");
+            assert!(!source.contains("RELIEF"), "{kind:?}");
+            assert!(source.starts_with("#version 100"));
+        }
+    }
 
     #[test]
     fn a_picture_is_grown_to_the_next_whole_number() {

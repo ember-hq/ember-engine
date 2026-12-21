@@ -331,7 +331,7 @@ fn fresh_script(s: ScriptRef) -> ScriptRef {
 /// Properties that name a file a node loads in `ready` (ADR-069): an
 /// edit to one runs the node's `ready` again at the next
 /// [`Document::ready`].
-const RELOAD_KEYS: &[&str] = &["texture", "font", "stream", "material"];
+const RELOAD_KEYS: &[&str] = &["texture", "normal_map", "font", "stream", "material"];
 
 fn valid_name(name: &str) -> bool {
     !name.is_empty() && !name.contains('/') && name != "." && name != ".."
@@ -595,10 +595,11 @@ impl Document {
         let Some(assets) = self.project_assets.as_ref().or(self.assets.as_ref()) else {
             return Vec::new();
         };
+        // Only shaders: pictures reloaded here would skip
+        // `reload_pictures`, and sprites would keep a texture that is gone.
         let failed = assets
-            .reload_changed(Some(rendering), None)
+            .reload_changed_where(Some(rendering), None, |p| p.ends_with(".eshader"))
             .into_iter()
-            .filter(|(path, _)| path.ends_with(".eshader"))
             .filter_map(|(path, r)| r.err().map(|e| (path, e.to_string())))
             .collect();
         // A node whose shader failed to load tries again in `ready`.

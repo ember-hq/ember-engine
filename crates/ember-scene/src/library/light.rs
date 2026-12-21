@@ -87,6 +87,12 @@ impl Node for Darkness2D {
 /// the lamp looks to what casts the shadow, in units. 0, the default,
 /// gives sharp edges; with more, each edge is a soft band that widens
 /// away from the caster.
+///
+/// `height` is how high it hangs over the picture (v0.5, ADR-111): a
+/// sprite, animated sprite or tile map with a `normal_map` is shaded by
+/// the angle between its surface and the light, so a low light shows
+/// relief and a high one lights it flat. What has no normal map is
+/// lit as always.
 #[derive(Node, Debug, Clone)]
 #[class_name = "Light2D"]
 pub struct Light2D {
@@ -119,6 +125,11 @@ pub struct Light2D {
     /// 0 gives sharp edges.
     #[export]
     pub shadow_blur: f32,
+    /// How high the light hangs over the picture, in pixels. Only what has
+    /// a `normal_map` cares: a low light grazes it and shows its relief,
+    /// a high one lights it nearly flat (ADR-111).
+    #[export]
+    pub height: f32,
     #[export]
     pub visible: bool,
 }
@@ -135,6 +146,7 @@ impl Default for Light2D {
             softness: 0.3,
             shadows: false,
             shadow_blur: 0.0,
+            height: ember_servers::LIGHT_HEIGHT,
             visible: true,
         }
     }
@@ -173,6 +185,7 @@ impl Light2D {
             softness: self.softness,
             shadows: self.shadows,
             blur: self.shadow_blur.max(0.0) * scale,
+            height: self.height.max(1.0) * scale,
         }
     }
 }
