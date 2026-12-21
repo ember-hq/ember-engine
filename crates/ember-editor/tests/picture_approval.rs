@@ -1,0 +1,338 @@
+//! Q6: approved pictures of every demo and kit game.
+//!
+//! Each case draws a game with `ember-editor play` (the same headless
+//! path as `ember render`: fixed frame count, seed 1, one physics step
+//! per frame, so no time or random) and compares the picture with the
+//! approved one in `tests/approved/`. A difference fails the test and
+//! writes three files to `target/picture-diffs/` (or `$EMBER_PICTURE_OUT`):
+//! `<name>.actual.png`, `<name>.expected.png` and `<name>.diff.png`
+//! (differing pixels red on a dimmed copy of the expected picture).
+//!
+//! The runs open a hidden window, so they need a display: they are
+//! `#[ignore]`d like the other picture runs, and run with
+//! `make pictures` (on Linux with no display, under `xvfb-run`).
+//!
+//! * `make pictures-approve` (`EMBER_PICTURE_APPROVE=1`) writes the
+//!   approved pictures again after an intended change.
+//! * `EMBER_PICTURE_STRICT=1` asks for an exact match (no tolerance).
+//!
+//! See `docs/guides/picture-tests.md`.
+
+use std::path::{Path, PathBuf};
+
+/// A pixel differs when one of its channels is off by more than this
+/// (0 to 255). Tolerance, because the approved pictures come from macOS
+/// (Apple's OpenGL) and CI also draws on Linux (Mesa software GL), which
+/// may round blending and sampling a step differently.
+const CHANNEL_THRESHOLD: u8 = 8;
+
+/// The picture fails when more than this share of its pixels differ
+/// (here 0.05%, 28 of 57 600). Small on purpose: recolouring the
+/// platformer's whole player is only 192 pixels (0.33%), and must fail.
+/// Rounding noise (a pixel or two on the edge of a light) stays below.
+const MAX_DIFFERING: f64 = 0.0005;
+
+/// Where one case's pictures come from.
+struct Case {
+    /// The picture's file name (without `.png`) in `tests/approved/`.
+    name: &'static str,
+    /// The game folder, from the workspace root.
+    game: &'static str,
+    /// The frame the picture is taken at.
+    frame: u32,
+    /// The player's hands (an input file's text), if any.
+    hands: Option<&'static str>,
+}
+
+/// Every demo and kit game in the repository, one to three frames each.
+const CASES: &[Case] = &[
+    // The player's demo game: the title, then walking right.
+    Case {
+        name: "demo-title",
+        game: "crates/ember-player/demo",
+        frame: 90,
+        hands: None,
+    },
+    Case {
+        name: "demo-walk",
+        game: "crates/ember-player/demo",
+        frame: 90,
+        hands: Some("5 hold right 70\n"),
+    },
+    // The lit check: a stone with a normal map, one without (A2).
+    Case {
+        name: "litcheck-relief",
+        game: "crates/ember-player/litcheck",
+        frame: 30,
+        hands: None,
+    },
+    // The web check: the v0.4 looks a browser must draw.
+    Case {
+        name: "webcheck-looks",
+        game: "crates/ember-player/webcheck",
+        frame: 90,
+        hands: None,
+    },
+    // The New Game templates.
+    Case {
+        name: "platformer-start",
+        game: "crates/ember-editor/templates/platformer",
+        frame: 20,
+        hands: None,
+    },
+    Case {
+        name: "platformer-run-jump",
+        game: "crates/ember-editor/templates/platformer",
+        frame: 100,
+        hands: Some("10 hold right 60\n40 tap jump\n"),
+    },
+    Case {
+        name: "empty-start",
+        game: "crates/ember-editor/templates/empty",
+        frame: 1,
+        hands: None,
+    },
+];
+
+const SIZE: &str = "320x180";
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap()
+}
+
+fn approved_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/approved")
+}
+
+fn out_dir() -> PathBuf {
+    match std::env::var_os("EMBER_PICTURE_OUT") {
+        Some(dir) => PathBuf::from(dir),
+        None => root().join("target/picture-diffs"),
+    }
+}
+
+fn flag(name: &str) -> bool {
+    std::env::var(name).is_ok_and(|v| !v.is_empty() && v != "0")
+}
+
+struct Picture {
+    w: u32,
+    h: u32,
+    px: Vec<[u8; 4]>,
+}
+
+fn read(path: &Path) -> Picture {
+    let file = std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let mut reader = png::Decoder::new(file).read_info().unwrap();
+    let mut buf = vec![0; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut buf).unwrap();
+    assert_eq!(
+        info.color_type,
+        png::ColorType::Rgba,
+        "{} is not RGBA",
+        path.display()
+    );
+    let px = buf[..info.buffer_size()]
+        .chunks(4)
+        .map(|p| [p[0], p[1], p[2], p[3]])
+        .collect();
+    Picture {
+        w: info.width,
+        h: info.height,
+        px,
+    }
+}
+
+fn write(path: &Path, p: &Picture) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let file = std::fs::File::create(path).unwrap();
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), p.w, p.h);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.set_compression(png::Compression::Best);
+    let mut w = enc.write_header().unwrap();
+    let bytes: Vec<u8> = p.px.iter().flatten().copied().collect();
+    w.write_image_data(&bytes).unwrap();
+}
+
+/// Draws one case with the editor's headless `play` and returns the picture.
+fn draw(case: &Case) -> Picture {
+    let tmp = std::env::temp_dir().join(format!(
+        "ember-picture-approval-{}-{}",
+        std::process::id(),
+        case.name
+    ));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+
+    let frame = case.frame.to_string();
+    let mut args = vec![
+        "play".to_string(),
+        root().join(case.game).display().to_string(),
+        "--snap".into(),
+        frame.clone(),
+        "--size".into(),
+        SIZE.into(),
+        "--seed".into(),
+        "1".into(),
+        "-o".into(),
+        tmp.join("out").display().to_string(),
+    ];
+    if let Some(hands) = case.hands {
+        let file = tmp.join("hands.txt");
+        std::fs::write(&file, hands).unwrap();
+        args.push("--input".into());
+        args.push(file.display().to_string());
+    }
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_ember-editor"))
+        .args(&args)
+        .output()
+        .expect("ember-editor runs");
+    assert!(
+        out.status.success(),
+        "{}: play failed\n{}\n{}",
+        case.name,
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let shot = std::fs::read_dir(tmp.join("out"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|e| e == "png"))
+        .unwrap_or_else(|| panic!("{}: play made no picture", case.name));
+    let picture = read(&shot);
+    let _ = std::fs::remove_dir_all(&tmp);
+    picture
+}
+
+/// How many pixels differ by more than `threshold` in some channel, and
+/// the diff picture (red where they differ, the expected one dimmed).
+fn compare(actual: &Picture, expected: &Picture, threshold: u8) -> (usize, Picture) {
+    let mut count = 0;
+    let px = actual
+        .px
+        .iter()
+        .zip(&expected.px)
+        .map(|(a, e)| {
+            let off = a.iter().zip(e).any(|(a, e)| a.abs_diff(*e) > threshold);
+            if off {
+                count += 1;
+                [255, 0, 0, 255]
+            } else {
+                [e[0] / 3, e[1] / 3, e[2] / 3, 255]
+            }
+        })
+        .collect();
+    (
+        count,
+        Picture {
+            w: actual.w,
+            h: actual.h,
+            px,
+        },
+    )
+}
+
+#[test]
+#[ignore = "opens a hidden window: run with `make pictures` where there is a display"]
+fn every_demo_and_kit_game_draws_as_approved() {
+    let approve = flag("EMBER_PICTURE_APPROVE");
+    let strict = flag("EMBER_PICTURE_STRICT");
+    let (threshold, max) = if strict {
+        (0, 0.0)
+    } else {
+        (CHANNEL_THRESHOLD, MAX_DIFFERING)
+    };
+    let mut failures = Vec::new();
+
+    for case in CASES {
+        let actual = draw(case);
+        let path = approved_dir().join(format!("{}.png", case.name));
+        if approve {
+            write(&path, &actual);
+            println!("approved {}", path.display());
+            continue;
+        }
+        if !path.exists() {
+            let out = out_dir().join(format!("{}.actual.png", case.name));
+            write(&out, &actual);
+            failures.push(format!(
+                "{}: no approved picture (run `make pictures-approve`); actual: {}",
+                case.name,
+                out.display()
+            ));
+            continue;
+        }
+        let expected = read(&path);
+        if (expected.w, expected.h) != (actual.w, actual.h) {
+            let out = out_dir().join(format!("{}.actual.png", case.name));
+            write(&out, &actual);
+            failures.push(format!(
+                "{}: size {}x{}, approved {}x{}; actual: {}",
+                case.name,
+                actual.w,
+                actual.h,
+                expected.w,
+                expected.h,
+                out.display()
+            ));
+            continue;
+        }
+        let (count, diff) = compare(&actual, &expected, threshold);
+        let share = count as f64 / actual.px.len() as f64;
+        println!(
+            "{}: {count} pixels differ ({:.3}%)",
+            case.name,
+            share * 100.0
+        );
+        if share > max || (strict && count > 0) {
+            let dir = out_dir();
+            write(&dir.join(format!("{}.actual.png", case.name)), &actual);
+            write(&dir.join(format!("{}.expected.png", case.name)), &expected);
+            write(&dir.join(format!("{}.diff.png", case.name)), &diff);
+            failures.push(format!(
+                "{}: {count} pixels differ ({:.3}%, allowed {:.2}%); see {}/{}.{{actual,expected,diff}}.png",
+                case.name,
+                share * 100.0,
+                max * 100.0,
+                dir.display(),
+                case.name
+            ));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "pictures differ from the approved ones (intended? `make pictures-approve`):\n{}",
+        failures.join("\n")
+    );
+}
+
+/// Every approved picture belongs to a case: a case removed from the list
+/// does not leave its file behind.
+#[test]
+fn approved_folder_holds_only_cases() {
+    let names: Vec<String> = CASES.iter().map(|c| format!("{}.png", c.name)).collect();
+    let Ok(dir) = std::fs::read_dir(approved_dir()) else {
+        return;
+    };
+    for entry in dir {
+        let file = entry.unwrap().file_name().to_string_lossy().into_owned();
+        if file.ends_with(".png") {
+            assert!(
+                names.contains(&file),
+                "{file} has no case in picture_approval.rs"
+            );
+        }
+    }
+    for case in CASES {
+        assert!(
+            root().join(case.game).join("game.eproject").exists(),
+            "{}: no game at {}",
+            case.name,
+            case.game
+        );
+    }
+}
