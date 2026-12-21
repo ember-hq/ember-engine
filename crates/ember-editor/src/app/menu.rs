@@ -12,6 +12,7 @@
 
 use super::docks::DockSide;
 use super::gizmo::Mode;
+use super::help_view::HelpTarget;
 use super::start::StartMode;
 use super::style::{self, CONTROL_H, ROW_H, space};
 use super::zoom::{ViewCommand, shift_key};
@@ -198,11 +199,24 @@ fn menus() -> Vec<(&'static str, Vec<Entry>)> {
         ),
         (
             "Help",
-            crate::demo::BUILT_IN
-                .iter()
-                .enumerate()
-                .map(|(i, d)| Item(d.title, key(""), C::PlayDemo(i)))
-                .collect(),
+            [
+                Item("Help", key("F1"), C::OpenHelp(HelpTarget::Context)),
+                Item("What's New", key(""), C::OpenHelp(HelpTarget::WhatsNew)),
+                Item(
+                    "All Changes",
+                    key(""),
+                    C::OpenHelp(HelpTarget::Page("changes/index".into())),
+                ),
+                Separator,
+            ]
+            .into_iter()
+            .chain(
+                crate::demo::BUILT_IN
+                    .iter()
+                    .enumerate()
+                    .map(|(i, d)| Item(d.title, key(""), C::PlayDemo(i))),
+            )
+            .collect(),
         ),
     ]
 }

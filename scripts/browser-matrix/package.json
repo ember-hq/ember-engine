@@ -1,0 +1,17 @@
+{
+  "name": "ember-browser-matrix",
+  "private": true,
+  "description": "Plays Ember's web builds in headless Chromium, Firefox and WebKit (make browsers).",
+  "type": "module",
+  "license": "MIT OR Apache-2.0",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "matrix": "node matrix.mjs",
+    "install-browsers": "playwright-core install chromium firefox webkit"
+  },
+  "dependencies": {
+    "playwright-core": "1.60.0"
+  }
+}

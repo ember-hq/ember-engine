@@ -52,6 +52,11 @@ def states(args):
         ("editor-appearance", "Editor Settings: Appearance"),
         ("editor-layout", "Editor Settings: Layout"),
         ("unsaved", "Unsaved changes"),
+        ("help", "Help: start page"),
+        ("help-node", "Help: a node's page"),
+        ("help-guide", "Help: a guide"),
+        ("help-whats-new", "Help: What's new"),
+        ("help-search", "Help: a search"),
     ]:
         yield (f"dialog-{d}", title, {"EMBER_EDITOR_DIALOG": d}, ["dialog"])
     for tab in ["output", "console", "shell", "profiler"]:

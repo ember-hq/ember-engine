@@ -9,6 +9,18 @@ the starter kit.
 
 ### Added
 
+- **Help in the editor** (ADR-117), offline. F1 opens it; with a node
+  selected, on that node's page (its properties, signals and methods).
+  Help › What's New and All Changes show the release notes, and the
+  first game opened after an update shows What's new once
+  (`help.last_seen_version` in the editor's settings). A searchable list
+  holds every node, the Luau API, the guides and the changes; links,
+  Back (Alt+←) and the arrows move between pages. The node pages are
+  made from the node classes, so a new node gets its page by itself; a
+  test fails when a built-in node has no summary or a property no
+  description. `make help-docs` (`ember-editor docs <folder>`) writes the
+  pages as Markdown files with an `index.json`, for the website. See
+  `docs/guides/help.md`.
 - **Pixel-perfect camera** (ADR-112). Project Settings gets a *Whole-number
   scale* (`scale: Integer`): the canvas is grown by 1x, 2x, 3x… only, centred,
   with bars, so every art pixel is the same size. `Camera2D` gets `pixel_snap`
@@ -85,6 +97,15 @@ the starter kit.
   uploads the actual, expected and diff pictures. `make pictures` runs them;
   `make pictures-approve` approves new ones after an intended change. See
   `docs/guides/picture-tests.md`.
+- **Browser matrix.** Web builds of four games (the player demo, the look
+  and lit checks, the Platformer template) are played in headless
+  Chromium, Firefox and WebKit in CI. A console error, a page error or a
+  blank canvas fails the job; a table of frame times goes to the job's
+  summary (software GL there, so not real-device numbers). `make browsers`
+  runs it on your computer. See `docs/guides/browser-matrix.md`.
+- **Frame times in the web page** (ADR-116). Every web build's page keeps
+  its frame times in `window.__ember`: type `__ember.stats()` in the
+  browser's console to see the mean and p95 frame time.
 
 ### Fixed
 
