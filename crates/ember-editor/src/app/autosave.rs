@@ -134,15 +134,15 @@ pub fn offer_text(offers: &Offers, now: u64) -> AlertText {
         .map(|i| name(&i.rel))
         .collect();
     if !changed.is_empty() {
-        let list = match changed.as_slice() {
-            [one] => one.clone(),
-            many => format!("{} files", many.len()),
+        let (list, it) = match changed.as_slice() {
+            [one] => (one.clone(), "it"),
+            many => (format!("{} files", many.len()), "them"),
         };
-        let extra = format!(" {list} changed on disk since; saving replaces it.");
+        let extra = format!(" {list} changed on disk after that; saving replaces {it}.");
         if message.chars().count() + extra.chars().count() <= MESSAGE_CHARS {
             message.push_str(&extra);
         } else {
-            message.push_str(" Some changed on disk since.");
+            message.push_str(" Some changed on disk after that.");
         }
     }
     let tail = " Restore opens them unsaved.";

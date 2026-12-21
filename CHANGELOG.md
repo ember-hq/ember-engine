@@ -9,6 +9,15 @@ the starter kit.
 
 ### Added
 
+- **Autosave and crash recovery** (ADR-112). While scenes or scripts are
+  unsaved, the editor keeps recovery copies in its own folder (every 30 s
+  and a moment after a change; Editor Settings › General › Saving turns it
+  off or sets the time). After a crash or a forced quit, the next start
+  asks: Restore (the work opens as unsaved changes), Discard, or Later. It
+  says if a file changed on disk since. An autosave never writes your
+  game's files; a Save, a clean quit or Don't save removes the copy. Two
+  editor windows, a moved game, a deleted game and a damaged copy are
+  handled. See `docs/guides/autosave.md`.
 - **Aseprite files, read by Ember.** `.aseprite` and `.ase` files work as
   sprites with no Aseprite program and no export. Drag one from the
   Project tab onto the scene: an `AnimatedSprite` plays its first tag, and
