@@ -495,6 +495,17 @@ mod tests {
         assert_eq!(write_project(PROJECT, &before, &before), PROJECT);
     }
 
+    #[test]
+    fn mouse_touch_is_written_at_the_top_level() {
+        let before = Project::from_ron(PROJECT).unwrap();
+        let mut after = before.clone();
+        after.mouse_touch = true;
+        let text = write_project(PROJECT, &before, &after);
+        assert!(text.contains("\n    mouse_touch: true,\n)"), "{text}");
+        assert!(text.starts_with("// A game.\n"));
+        assert_eq!(Project::from_ron(&text).unwrap(), after);
+    }
+
     const ACTIONS: &str = r#"// Inputs.
 (
     actions: [
