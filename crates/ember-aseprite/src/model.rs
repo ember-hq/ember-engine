@@ -196,6 +196,32 @@ impl AseClip {
     }
 }
 
+/// How many columns the sheet of `n` frames of `w × h` has: all in one
+/// row when that is at most [`crate::SHEET_MAX_WIDTH`] wide, else the
+/// count that makes its longest side shortest.
+pub fn sheet_columns(w: u32, h: u32, n: u32) -> u32 {
+    let (w, h, n) = (
+        u64::from(w.max(1)),
+        u64::from(h.max(1)),
+        u64::from(n.max(1)),
+    );
+    if n * w <= u64::from(crate::SHEET_MAX_WIDTH) {
+        return n as u32;
+    }
+    let side = |c: u64| (c * w).max(n.div_ceil(c) * h);
+    (1..=n).min_by_key(|&c| side(c)).unwrap_or(1) as u32
+}
+
+/// The sheet's width and height for `n` frames of `w × h`.
+pub fn sheet_size(w: u32, h: u32, n: u32) -> (u64, u64) {
+    let columns = sheet_columns(w, h, n);
+    let rows = n.max(1).div_ceil(columns);
+    (
+        u64::from(columns) * u64::from(w),
+        u64::from(rows) * u64::from(h),
+    )
+}
+
 /// All frames in one picture: frame `n` is at column `n % columns`,
 /// row `n / columns`, each `frame_width × frame_height`, no gaps.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -359,12 +385,13 @@ impl AseFile {
             .map_or(100, |f| u32::from(f.duration_ms))
     }
 
-    /// All frames in one picture, in a grid up to [`crate::SHEET_MAX_WIDTH`]
-    /// wide (one row when they fit).
+    /// All frames in one picture: one row when they fit in
+    /// [`crate::SHEET_MAX_WIDTH`], else a near-square grid (see
+    /// [`sheet_columns`]).
     pub fn sheet(&self) -> Sheet {
         let (w, h) = (self.width, self.height);
         let n = self.frames.len() as u32;
-        let columns = (crate::SHEET_MAX_WIDTH / w.max(1)).clamp(1, n.max(1));
+        let columns = sheet_columns(w, h, n);
         let rows = n.max(1).div_ceil(columns);
         let (sw, sh) = (columns * w, rows * h);
         let mut rgba = vec![0u8; sw as usize * sh as usize * 4];

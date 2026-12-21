@@ -136,6 +136,13 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<AseFile, AseError> {
     if width > MAX_SIDE || height > MAX_SIDE {
         return Err(AseError::TooBig(format!("{width} × {height} pixels")));
     }
+    let (sheet_w, sheet_h) = crate::model::sheet_size(width, height, frame_count as u32);
+    if sheet_w.max(sheet_h) > u64::from(crate::SHEET_MAX_SIDE) {
+        return Err(AseError::TooBig(format!(
+            "{frame_count} frames of {width} × {height} pixels make a sheet of {sheet_w} × {sheet_h}, over {} on a side",
+            crate::SHEET_MAX_SIDE
+        )));
+    }
     let frame_bytes = u64::from(width) * u64::from(height) * 4;
     if frame_bytes * frame_count as u64 > MAX_BYTES {
         return Err(AseError::TooBig(format!(

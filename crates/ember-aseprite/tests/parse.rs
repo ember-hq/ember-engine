@@ -435,7 +435,7 @@ fn the_sheet_lays_frames_in_a_grid() {
     assert_eq!(&s.rgba[8..12], &GREEN);
     assert_eq!(&s.rgba[16..20], &BLUE);
 
-    // Frames wider than the sheet allows wrap to a new row.
+    // Too wide for one row: the grid whose longest side is shortest.
     let mut b = AseBuilder::rgba(1000, 1);
     let layer = b.layer("art");
     for _ in 0..3 {
@@ -443,7 +443,27 @@ fn the_sheet_lays_frames_in_a_grid() {
         b.cel(f, layer, 0, 0, 1, 1, &RED);
     }
     let s = AseFile::parse(&b.build()).unwrap().sheet();
-    assert_eq!((s.columns, s.width, s.height), (2, 2000, 2));
+    assert_eq!((s.columns, s.width, s.height), (1, 1000, 3));
+}
+
+#[test]
+fn big_frames_pack_near_square_and_too_big_sheets_are_refused() {
+    use ember_aseprite::{SHEET_MAX_SIDE, sheet_size};
+    // 16 frames of 1100 px: 4 × 4, not one column 17,600 px tall.
+    assert_eq!(sheet_size(1100, 1100, 16), (4400, 4400));
+    // 128 frames of 512 px: 8192 on a side at most.
+    let (w, h) = sheet_size(512, 512, 128);
+    assert!(w.max(h) <= u64::from(SHEET_MAX_SIDE), "{w} × {h}");
+    // 100 frames of 1000 px cannot fit: refused before any pixel is read.
+    let mut b = AseBuilder::rgba(1000, 1000);
+    b.layer("art");
+    for _ in 0..100 {
+        b.frame(100);
+    }
+    assert!(matches!(
+        AseFile::parse(&b.build()),
+        Err(AseError::TooBig(_))
+    ));
 }
 
 #[test]
