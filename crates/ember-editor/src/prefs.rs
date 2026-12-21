@@ -113,6 +113,17 @@ impl EditorSettings {
             .unwrap_or(fallback)
     }
 
+    /// `help.last_seen_version`: the editor version whose What's new
+    /// was shown (D13, ADR-117).
+    pub fn help_last_seen_version(&self) -> Option<&str> {
+        self.get("help", "last_seen_version")
+            .and_then(Value::as_str)
+    }
+
+    pub fn set_help_last_seen_version(&mut self, version: &str) {
+        self.set("help", "last_seen_version", version);
+    }
+
     /// `general.play_default`: where the Play button (F5) runs the game.
     pub fn play_default(&self) -> PlayDefault {
         match self.get("general", "play_default").and_then(Value::as_str) {

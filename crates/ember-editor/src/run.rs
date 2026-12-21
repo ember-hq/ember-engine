@@ -331,6 +331,10 @@ pub fn launch(classes: ClassDB) {
             crate::recent::remember(&store, &opened.project.name, &opened.dir);
             let title = format!("Ember Editor — {}", opened.project.name);
             let mut app = opened.app.with_storage(store);
+            // What's new in this version, once (D13).
+            if std::env::var_os("EMBER_EDITOR_DIALOG").is_none() {
+                app.offer_whats_new();
+            }
             // Dev aid, with `EMBER_SCREENSHOT`: a picture of the open scene as
             // Play shows it.
             if std::env::var_os("EMBER_EDITOR_PLAY").is_some() {
