@@ -4,7 +4,7 @@
 use ember_assets::project::CanvasScale;
 use ember_core::math::Rect;
 use ember_core::{Color, MainLoop, Variant};
-use ember_scene::{Camera2D, CanvasLayer, Node, Node2D, NodeName, NodeTree, SceneLoop, Shape2D};
+use ember_scene::{Camera2D, CanvasLayer, Node2D, NodeName, NodeTree, SceneLoop, Shape2D};
 use ember_servers::{Camera2d, MockAudio, MockRenderer, Picture, RecordedCall, RenderFeature};
 use glam::Vec2;
 
