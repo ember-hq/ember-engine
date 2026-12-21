@@ -16,6 +16,7 @@
 //   --frames <n>         frames timed per run, 30 to 600 (default: 300)
 //   --no-build           use the builds already in <out>/web
 //   --opt                build with wasm-opt (default: --no-opt, faster)
+//   --build-only         build, do not play
 //   --out <dir>          builds, screenshots, results.json
 //                        (default: target/browser-matrix)
 //   --allow <file>       known harmless browser messages
@@ -53,7 +54,7 @@ const MIN_COLOURS = 3;
 
 function usage(code) {
     const text = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8')
-        .split('\n').slice(1, 29).map((l) => l.replace(/^\/\/ ?/, '')).join('\n');
+        .split('\n').slice(1, 30).map((l) => l.replace(/^\/\/ ?/, '')).join('\n');
     console.log(text);
     process.exit(code);
 }
@@ -63,6 +64,7 @@ const options = {
     browsers: ALL_BROWSERS,
     frames: 300,
     build: true,
+    buildOnly: false,
     opt: false,
     out: path.join(ROOT, 'target/browser-matrix'),
     allow: path.join(HERE, 'allow.txt'),
@@ -82,6 +84,7 @@ while (args.length > 0) {
     else if (arg === '--frames') options.frames = Number(value(arg));
     else if (arg === '--no-build') options.build = false;
     else if (arg === '--opt') options.opt = true;
+    else if (arg === '--build-only') options.buildOnly = true;
     else if (arg === '--out') options.out = path.resolve(value(arg));
     else if (arg === '--allow') options.allow = path.resolve(value(arg));
     else if (arg === '--inject-error') options.injectError = value(arg);
@@ -135,6 +138,7 @@ if (options.build) {
         }
     }
 }
+if (options.buildOnly) process.exit(0);
 for (const game of games) {
     if (!fs.existsSync(path.join(WEB, game.name, 'index.html'))) {
         console.error(`no web build in ${path.join(WEB, game.name)}: run without --no-build`);
