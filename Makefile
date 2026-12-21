@@ -12,7 +12,7 @@ ENGINE_FLAGS := $(addprefix -p ,$(ENGINE))
 .DEFAULT_GOAL := help
 .PHONY: help setup setup-wasi hooks build release example ui-demo editor edit \
         edit-script game-check classes shot demo demo-record \
-        test test-engine test-pictures test-crate test-count \
+        test test-engine test-pictures pictures pictures-approve test-crate test-count \
         check check-web fix fmt fmt-check layers macroquad gates ci \
         doc icons player player-web player-serve web-check export-players \
         status branches stats outdated clean
@@ -97,6 +97,13 @@ test-engine: ## Tests of the engine crates only
 
 test-pictures: ## The render and play runs (they open a hidden window: need a display)
 	$(CARGO) test -p ember-editor --test pictures -- --ignored
+
+pictures: ## Draw every demo and kit game and compare with the approved pictures (needs a display)
+	$(CARGO) test -p ember-editor --test picture_approval -- --ignored --nocapture
+
+pictures-approve: ## After an intended change: approve the new pictures (then look at them, commit them)
+	EMBER_PICTURE_APPROVE=1 $(CARGO) test -p ember-editor --test picture_approval -- --ignored --nocapture
+	@echo "Approved pictures are in crates/ember-editor/tests/approved/ - look at them, then commit."
 
 test-crate: _need-crate ## One engine crate: make test-crate CRATE=ember-scene [FILTER=signal]
 	$(CARGO) test -p $(CRATE) $(FILTER)
