@@ -497,3 +497,63 @@ fn broken_files_fail_with_a_message_and_do_not_panic() {
         Err(AseError::Unsupported(_))
     ));
 }
+
+#[test]
+fn a_cel_wider_than_any_canvas_is_refused() {
+    let mut b = AseBuilder::rgba(1, 1);
+    let l = b.layer("l");
+    let f = b.frame(100);
+    b.cel(f, l, 0, 0, 16385, 1, &flat(RED, 16385));
+    assert!(matches!(
+        AseFile::parse(&b.build()),
+        Err(AseError::TooBig(_))
+    ));
+}
+
+#[test]
+fn only_the_part_of_a_cel_on_the_canvas_is_drawn() {
+    // A 4 × 1 cel of red, green, blue, red at x = -2 on a 2 × 1 canvas
+    // shows blue, red. Linked into a second frame at x = 0 (the
+    // builder's linked cels sit there), it shows red, green.
+    let mut b = AseBuilder::rgba(2, 1);
+    let l = b.layer("l");
+    let f = b.frame(100);
+    let pixels: Vec<u8> = [RED, GREEN, BLUE, RED].concat();
+    b.cel(f, l, -2, 0, 4, 1, &pixels);
+    let g = b.frame(100);
+    b.cel_linked(g, l, f);
+    let file = AseFile::parse(&b.build()).unwrap();
+    assert_eq!([px(&file, 0, 0, 0), px(&file, 0, 1, 0)], [BLUE, RED]);
+    assert_eq!([px(&file, 1, 0, 0), px(&file, 1, 1, 0)], [RED, GREEN]);
+}
+
+#[test]
+fn a_huge_repeat_count_does_not_write_out_billions_of_frames() {
+    let mut b = AseBuilder::rgba(1, 1);
+    b.layer("l");
+    b.frame(100);
+    b.frame(100);
+    b.tag_with("run", 0, 1, Direction::PingPong, u16::MAX);
+    let file = AseFile::parse(&b.build()).unwrap();
+    let frames = &file.clips()[0].frames;
+    assert!(
+        !frames.is_empty() && frames.len() <= 65536,
+        "{}",
+        frames.len()
+    );
+}
+
+#[test]
+fn a_slice_wider_than_i32_does_not_panic_on_its_nine_patch() {
+    let key = SliceKey {
+        frame: 0,
+        x: 0,
+        y: 0,
+        w: u32::MAX,
+        h: u32::MAX,
+        center: Some((4, 4, 8, 8)),
+        pivot: None,
+    };
+    let nine = key.nine_patch().unwrap();
+    assert_eq!((nine.left, nine.top), (4, 4));
+}

@@ -20,6 +20,9 @@ pub fn is_aseprite_path(path: &str) -> bool {
         .is_some_and(|ext| ext == "ase" || ext == "aseprite")
 }
 
+/// The most ticks a clip may have.
+const MAX_TICKS: usize = 1 << 20;
+
 fn gcd(a: u32, b: u32) -> u32 {
     if b == 0 { a } else { gcd(b, a % b) }
 }
@@ -35,8 +38,12 @@ pub fn clip_from(c: &AseClip) -> SpriteClip {
         times
     };
     let mut frames = Vec::new();
-    for (&frame, &time) in c.frames.iter().zip(&times) {
+    'frames: for (&frame, &time) in c.frames.iter().zip(&times) {
         for _ in 0..(time / step).max(1) {
+            // Long times on many frames stop here, not in gigabytes.
+            if frames.len() >= MAX_TICKS {
+                break 'frames;
+            }
             frames.push(frame);
         }
     }

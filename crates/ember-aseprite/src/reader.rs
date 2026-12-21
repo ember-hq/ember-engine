@@ -155,6 +155,9 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<AseFile, AseError> {
         pixel_ratio: if pw == 0 || ph == 0 { (1, 1) } else { (pw, ph) },
     };
     let mut all_cels: Vec<Vec<Cel>> = Vec::with_capacity(frame_count);
+    let mut budget = MAX_BYTES;
+    // The old palette chunks are only read when the file has no new one.
+    let mut new_palette = false;
 
     for _ in 0..frame_count {
         let frame_size = c.u32("frame size")? as usize;
@@ -199,7 +202,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<AseFile, AseError> {
                     target = Target::Layer(file.layers.len() - 1);
                 }
                 0x2005 => {
-                    if let Some(cel) = read_cel(&mut body, depth, file.layers.len())? {
+                    if let Some(cel) = read_cel(&mut body, depth, file.layers.len(), &mut budget)? {
                         cels.push(cel);
                     }
                     target = Target::None;
@@ -213,9 +216,16 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<AseFile, AseError> {
                     file.slices.push(read_slice(&mut body)?);
                     target = Target::Slice(file.slices.len() - 1);
                 }
-                0x2019 => read_palette(&mut body, &mut file.palette)?,
-                0x0004 => read_old_palette(&mut body, &mut file.palette, false)?,
-                0x0011 => read_old_palette(&mut body, &mut file.palette, true)?,
+                0x2019 => {
+                    read_palette(&mut body, &mut file.palette)?;
+                    new_palette = true;
+                }
+                0x0004 if !new_palette => {
+                    read_old_palette(&mut body, &mut file.palette, false)?;
+                }
+                0x0011 if !new_palette => {
+                    read_old_palette(&mut body, &mut file.palette, true)?;
+                }
                 0x2020 => {
                     let text = read_user_text(&mut body)?;
                     apply_user_data(&mut file, &mut target, text);
@@ -272,7 +282,14 @@ fn bytes_per_pixel(depth: ColorDepth) -> usize {
     }
 }
 
-fn read_cel(c: &mut Cursor, depth: ColorDepth, layers: usize) -> Result<Option<Cel>, AseError> {
+/// `budget` is what is left of [`MAX_BYTES`] for the pixels of every cel
+/// read so far: a small file cannot unpack into gigabytes.
+fn read_cel(
+    c: &mut Cursor,
+    depth: ColorDepth,
+    layers: usize,
+    budget: &mut u64,
+) -> Result<Option<Cel>, AseError> {
     let layer = usize::from(c.u16("cel layer")?);
     let x = i32::from(c.i16("cel x")?);
     let y = i32::from(c.i16("cel y")?);
@@ -292,7 +309,13 @@ fn read_cel(c: &mut Cursor, depth: ColorDepth, layers: usize) -> Result<Option<C
                 u32::from(c.u16("cel width")?),
                 u32::from(c.u16("cel height")?),
             );
+            if w > MAX_SIDE || h > MAX_SIDE {
+                return Err(AseError::TooBig(format!("a cel of {w} × {h} pixels")));
+            }
             let want = w as usize * h as usize * bpp;
+            *budget = budget.checked_sub(want as u64).ok_or_else(|| {
+                AseError::TooBig("the cels hold more pixels than a sprite may".into())
+            })?;
             let data = if kind == 0 {
                 c.take(want, "cel pixels")?.to_vec()
             } else {
@@ -428,7 +451,8 @@ fn read_palette(c: &mut Cursor, palette: &mut Vec<[u8; 4]>) -> Result<(), AseErr
 }
 
 /// The two old palette chunks: packets of "skip n, then n colours of
-/// RGB" (0 colours is 256). `six_bit` colours go 0..=63.
+/// RGB" (0 colours is 256). `six_bit` colours go 0..=63. Colours past
+/// the 256th are left out: an index is one byte.
 fn read_old_palette(
     c: &mut Cursor,
     palette: &mut Vec<[u8; 4]>,
@@ -444,6 +468,9 @@ fn read_old_palette(
         };
         for _ in 0..n {
             let rgb = c.take(3, "palette colour")?;
+            if at >= 256 {
+                continue;
+            }
             let up = |v: u8| if six_bit { (v << 2) | (v >> 4) } else { v };
             if at >= palette.len() {
                 palette.resize(at + 1, [0, 0, 0, 255]);
@@ -480,32 +507,37 @@ fn apply_user_data(file: &mut AseFile, target: &mut Target, text: Option<String>
     }
 }
 
-/// One cel's pixels as RGBA, where the file's colour depth is read with
-/// the palette as it stands.
-fn cel_rgba(
+/// Pixel `i` of a cel as RGBA, where the file's colour depth is read
+/// with the palette as it stands.
+fn cel_pixel(
     data: &[u8],
+    i: usize,
     depth: ColorDepth,
     palette: &[[u8; 4]],
     transparent: Option<u8>,
-) -> Vec<[u8; 4]> {
+) -> [u8; 4] {
     match depth {
-        ColorDepth::Rgba => data.as_chunks::<4>().0.to_vec(),
-        ColorDepth::Grayscale => data
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|p| [p[0], p[0], p[0], p[1]])
-            .collect(),
-        ColorDepth::Indexed => data
-            .iter()
-            .map(|&i| {
-                if Some(i) == transparent {
-                    [0, 0, 0, 0]
-                } else {
-                    palette.get(usize::from(i)).copied().unwrap_or([0, 0, 0, 0])
-                }
-            })
-            .collect(),
+        ColorDepth::Rgba => [
+            data[i * 4],
+            data[i * 4 + 1],
+            data[i * 4 + 2],
+            data[i * 4 + 3],
+        ],
+        ColorDepth::Grayscale => {
+            let (v, a) = (data[i * 2], data[i * 2 + 1]);
+            [v, v, v, a]
+        }
+        ColorDepth::Indexed => {
+            let index = data[i];
+            if Some(index) == transparent {
+                [0, 0, 0, 0]
+            } else {
+                palette
+                    .get(usize::from(index))
+                    .copied()
+                    .unwrap_or([0, 0, 0, 0])
+            }
+        }
     }
 }
 
@@ -561,20 +593,18 @@ fn draw_frame(
         // The index that is clear counts on every layer but the
         // background.
         let transparent = (!layer.background).then_some(file.transparent_index);
-        let pixels = cel_rgba(data, file.color_depth, &file.palette, transparent);
         let opacity = ((u32::from(cel.opacity) * u32::from(layer_opacity(file, cel.layer)) + 127)
             / 255) as u8;
-        for row in 0..h as i32 {
+        // Only the part of the cel on the canvas is read: a huge cel
+        // linked into many frames costs what it shows.
+        let rows = (-cel.y).max(0)..(height as i32 - cel.y).min(h as i32);
+        let cols = (-cel.x).max(0)..(width as i32 - cel.x).min(w as i32);
+        for row in rows {
             let y = cel.y + row;
-            if y < 0 || y >= height as i32 {
-                continue;
-            }
-            for col in 0..w as i32 {
+            for col in cols.clone() {
                 let x = cel.x + col;
-                if x < 0 || x >= width as i32 {
-                    continue;
-                }
-                let src = pixels[(row as usize) * w as usize + col as usize];
+                let i = (row as usize) * w as usize + col as usize;
+                let src = cel_pixel(data, i, file.color_depth, &file.palette, transparent);
                 if src[3] == 0 {
                     continue;
                 }
