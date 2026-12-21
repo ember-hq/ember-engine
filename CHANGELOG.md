@@ -44,6 +44,15 @@ the starter kit.
   `set_material_param("lut", "art/x.png")`), the shader gets `lut_size`.
 - `ember-player/passcheck`, a small game that shows all of these (keys 1 to 6),
   native and on the web.
+- **Parallax layers** (ADR-114). A new node, `ParallaxLayer`, moves its
+  children slower or faster than the camera: `scroll_factor` 0 keeps a sky
+  still, 0.5 makes far hills glide, more than 1 rushes bushes past in front.
+  `repeat_size` repeats a strip of art without end, `fog_amount` and
+  `fog_color` fade a far layer into the mist, `scroll_offset` lets a script
+  make clouds drift. A layer draws as one block at its `z`. In the editor it
+  stays where you put it; with `pixel_snap` it lands on whole pixels too.
+  Same look on desktop and on the web. See `docs/guides/parallax.md`, and
+  `ember-player/parallaxcheck`, a small game with five layers.
 - **Autosave and crash recovery** (ADR-113). While scenes or scripts are
   unsaved, the editor keeps recovery copies in its own folder (every 30 s
   and a moment after a change; Editor Settings › General › Saving turns it
