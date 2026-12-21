@@ -302,7 +302,9 @@ impl RecoveryStore {
                     let orphan = m.as_ref().is_none_or(|m| {
                         crate::project::project_dir(Path::new(&m.project)).is_none()
                     });
-                    let age = std::fs::metadata(&dir)
+                    // The manifest's time (a folder's time is not the copy's age).
+                    let age = std::fs::metadata(dir.join(MANIFEST))
+                        .or_else(|_| std::fs::metadata(&dir))
                         .and_then(|m| m.modified())
                         .ok()
                         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
@@ -828,7 +830,10 @@ mod tests {
         assert_eq!(store.prune(), 0, "young copies stay");
         assert!(session.exists());
         let old = std::time::SystemTime::now() - std::time::Duration::from_secs(40 * 86_400);
-        std::fs::File::open(&session)
+        // A file, not the folder: Windows will not open a folder to write.
+        std::fs::File::options()
+            .write(true)
+            .open(session.join(MANIFEST))
             .unwrap()
             .set_modified(old)
             .unwrap();
