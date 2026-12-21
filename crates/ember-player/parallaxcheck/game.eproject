@@ -1,0 +1,17 @@
+// The parallax check (v0.5 A6): a pinned sky, misty far mountains and
+// hills that repeat, the world, and bushes in front, under a camera that
+// drives right on its own. Play it natively (ember-player) or on the web
+// (scripts/build-player-web.sh crates/ember-player/parallaxcheck);
+// `ember-editor play` makes its approved picture.
+(
+    format: 1,
+    name: "Ember Parallax Check",
+    slug: "ember-parallax-check",
+    version: "0.1.0",
+    window: (
+        width: 960,
+        height: 540,
+        virtual_resolution: Some((320, 180)),
+    ),
+    main_scene: "scenes/main.escene",
+)

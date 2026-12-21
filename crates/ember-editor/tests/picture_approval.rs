@@ -89,6 +89,15 @@ const CASES: &[Case] = &[
         hands: None,
         max_differing: Some(WEBCHECK_MAX_DIFFERING),
     },
+    // The parallax check (A6): layers at their speeds, two of them fogged,
+    // after the camera drove 80 pixels right.
+    Case {
+        name: "parallaxcheck-drive",
+        game: "crates/ember-player/parallaxcheck",
+        frame: 120,
+        hands: None,
+        max_differing: None,
+    },
     // The New Game templates.
     Case {
         name: "platformer-start",
