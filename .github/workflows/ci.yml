@@ -49,6 +49,44 @@ jobs:
       - name: tests
         run: cargo test --workspace --locked --no-fail-fast
 
+  # Approved pictures of every demo and kit game (Q6): each is drawn with
+  # the editor's headless `play` and compared with tests/approved/. The
+  # approved pictures come from macOS; Linux (Mesa software GL under
+  # Xvfb) is checked with a small tolerance (docs/guides/picture-tests.md).
+  pictures:
+    name: pictures (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev xvfb libgl1-mesa-dri libglx-mesa0
+      - uses: Swatinem/rust-cache@v2
+      - name: pictures (Linux, virtual display, software GL)
+        if: runner.os == 'Linux'
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          EMBER_PICTURE_OUT: ${{ github.workspace }}/picture-diffs
+        run: xvfb-run -a -s "-screen 0 1280x720x24" cargo test --locked -p ember-editor --test picture_approval -- --ignored --nocapture
+      - name: pictures (macOS)
+        if: runner.os == 'macOS'
+        env:
+          EMBER_PICTURE_OUT: ${{ github.workspace }}/picture-diffs
+        run: cargo test --locked -p ember-editor --test picture_approval -- --ignored --nocapture
+      # The actual, expected and diff pictures of what failed.
+      - name: Upload the pictures that differ
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: picture-diffs-${{ matrix.os }}
+          path: picture-diffs/
+          if-no-files-found: ignore
+
   web:
     name: web build
     runs-on: ubuntu-latest
