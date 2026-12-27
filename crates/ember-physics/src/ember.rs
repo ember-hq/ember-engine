@@ -37,7 +37,7 @@ use crate::hull::compute_hull;
 use crate::id::{BodyId, JointId, ShapeId};
 use crate::joint::{
     create_revolute_joint, create_weld_joint, destroy_joint, joint_get_constraint_force,
-    joint_get_constraint_torque, joint_is_valid,
+    joint_get_constraint_torque, joint_get_type, joint_is_valid, joint_wake_bodies,
 };
 use crate::math_functions::{
     Rot, Transform, VEC2_ZERO, Vec2, inv_rotate_vector, inv_transform_point, length, make_rot,
@@ -784,6 +784,42 @@ impl PhysicsWorld {
             },
         );
         Some(handle)
+    }
+
+    /// Change a joint's limits, motor or springiness in place, keeping
+    /// where its angle counts from (v0.5 P1): a hinge whose motor turns on
+    /// is not a new hinge. `false` (nothing changed) when `kind` is not
+    /// the joint's kind (a hinge cannot become a weld) or the joint is
+    /// gone. The bodies wake.
+    pub fn set_joint_kind(&mut self, handle: u64, kind: JointKind) -> bool {
+        use crate::revolute_joint as r;
+        use crate::weld_joint as w;
+        let Some(id) = self.joint_id(handle) else {
+            return false;
+        };
+        let world = &mut self.world;
+        match (joint_get_type(world, id), kind) {
+            (crate::joint::JointType::Revolute, JointKind::Revolute { limits, motor }) => {
+                r::revolute_joint_enable_limit(world, id, limits.is_some());
+                if let Some((lower, upper)) = limits {
+                    r::revolute_joint_set_limits(world, id, lower.min(upper), upper.max(lower));
+                }
+                r::revolute_joint_enable_motor(world, id, motor.is_some());
+                if let Some(m) = motor {
+                    r::revolute_joint_set_motor_speed(world, id, m.speed);
+                    r::revolute_joint_set_max_motor_torque(world, id, m.max_torque.max(0.0));
+                }
+            }
+            (crate::joint::JointType::Weld, JointKind::Weld { stiffness, damping }) => {
+                w::weld_joint_set_linear_hertz(world, id, stiffness.max(0.0));
+                w::weld_joint_set_angular_hertz(world, id, stiffness.max(0.0));
+                w::weld_joint_set_linear_damping_ratio(world, id, damping.max(0.0));
+                w::weld_joint_set_angular_damping_ratio(world, id, damping.max(0.0));
+            }
+            _ => return false,
+        }
+        joint_wake_bodies(world, id);
+        true
     }
 
     /// Change when a joint breaks (`f32::INFINITY`: never).

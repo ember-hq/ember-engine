@@ -175,6 +175,11 @@ pub enum RecordedCall {
         lights: Vec<Light>,
         shadows: Vec<Outlines>,
     },
+    /// Lights kept off what was drawn so far (ADR-129).
+    DrawUnlit {
+        ambient: Color,
+        lights: Vec<Light>,
+    },
     DrawText {
         text: String,
         pos: Vec2,
@@ -831,6 +836,13 @@ impl RenderingServer for MockRenderer {
             ambient,
             lights: lights.to_vec(),
             shadows: shadows.to_vec(),
+        });
+    }
+
+    fn draw_unlit(&mut self, ambient: Color, lights: &[Light], _shadows: &[Outlines]) {
+        self.calls.push(RecordedCall::DrawUnlit {
+            ambient,
+            lights: lights.to_vec(),
         });
     }
 

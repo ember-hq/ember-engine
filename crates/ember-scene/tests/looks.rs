@@ -6,7 +6,7 @@ use ember_core::math::Rect;
 use ember_core::{Color, MainLoop, Variant};
 use ember_scene::{
     AnimatedSprite, CanvasLayer, Darkness2D, DrawContext, Light2D, Node2D, NodeName, NodeTree,
-    Particles2D, SceneLoop, Shape2D, Sprite,
+    ParallaxLayer, Particles2D, SceneLoop, Shape2D, Sprite,
 };
 use ember_servers::{
     BlendMode, MockAudio, MockRenderer, Picture, RecordedCall, RenderFeature, RenderingServer,
@@ -140,6 +140,93 @@ fn lights_shine_where_they_stand_and_only_on_their_own_canvas() {
     assert_eq!((l.center, l.radius), (Vec2::new(15.0, 20.0), 60.0));
     assert!((l.direction - std::f32::consts::FRAC_PI_2).abs() < 1e-5);
     assert!((l.spread - std::f32::consts::FRAC_PI_2).abs() < 1e-5);
+}
+
+/// The order of the drawing calls that matter for lights.
+fn light_order(calls: &[RecordedCall]) -> Vec<&'static str> {
+    calls
+        .iter()
+        .filter_map(|c| match c {
+            RecordedCall::DrawRect { .. } => Some("rect"),
+            RecordedCall::DrawCircle { .. } => Some("circle"),
+            RecordedCall::DrawUnlit { .. } => Some("unlit"),
+            RecordedCall::DrawLights { .. } => Some("lights"),
+            _ => None,
+        })
+        .collect()
+}
+
+/// v0.5 P1 (ADR-129): a far layer with `lit` off is kept from the
+/// darkness's lights once it is drawn, before the lit world.
+#[test]
+fn a_layer_with_lit_off_is_kept_from_the_lights() {
+    let scene = |lit: bool| {
+        let mut tree = NodeTree::with_root(Node2D::new());
+        let root = tree.root().unwrap();
+        let mut far = ParallaxLayer::new(Vec2::splat(0.2));
+        far.z = -10.0;
+        far.lit = lit;
+        let far = tree.insert(far);
+        tree.attach(far, root).unwrap();
+        let hills = tree.insert(Shape2D::circle(40.0, Color::WHITE));
+        tree.attach(hills, far).unwrap();
+        for node in [
+            Box::new(Shape2D::default()) as Box<dyn ember_scene::Node>,
+            Box::new(Light2D::new(30.0, Color::WHITE)),
+            Box::new(Darkness2D::new(Color::BLACK)),
+        ] {
+            let id = tree.insert_boxed(node);
+            tree.attach(id, root).unwrap();
+        }
+        tree
+    };
+    assert_eq!(
+        light_order(&draw(&scene(true))),
+        ["circle", "rect", "lights"]
+    );
+    let calls = draw(&scene(false));
+    assert_eq!(light_order(&calls), ["circle", "unlit", "rect", "lights"]);
+    let (unlit, lit) = calls.iter().fold((None, None), |(u, l), c| match c {
+        RecordedCall::DrawUnlit { ambient, lights } => (Some((*ambient, lights.clone())), l),
+        RecordedCall::DrawLights {
+            ambient, lights, ..
+        } => (u, Some((*ambient, lights.clone()))),
+        _ => (u, l),
+    });
+    assert_eq!(unlit, lit, "the same darkness and lights");
+}
+
+/// A backdrop canvas layer behind the world can be unlit too; a layer
+/// above the darkness changes nothing.
+#[test]
+fn an_unlit_backdrop_layer_and_a_layer_above_the_dark() {
+    let mut tree = NodeTree::with_root(Node2D::new());
+    let root = tree.root().unwrap();
+    let mut back = CanvasLayer::new(-1);
+    back.lit = false;
+    let back = tree.insert(back);
+    tree.attach(back, root).unwrap();
+    let sky = tree.insert(Shape2D::circle(40.0, Color::WHITE));
+    tree.attach(sky, back).unwrap();
+    let mut near = ParallaxLayer::new(Vec2::splat(1.2));
+    near.z = 80.0;
+    near.lit = false;
+    let near = tree.insert(near);
+    tree.attach(near, root).unwrap();
+    let front = tree.insert(Shape2D::circle(4.0, Color::WHITE));
+    tree.attach(front, near).unwrap();
+    for node in [
+        Box::new(Shape2D::default()) as Box<dyn ember_scene::Node>,
+        Box::new(Light2D::new(30.0, Color::WHITE)),
+        Box::new(Darkness2D::new(Color::BLACK)),
+    ] {
+        let id = tree.insert_boxed(node);
+        tree.attach(id, root).unwrap();
+    }
+    assert_eq!(
+        light_order(&draw(&tree)),
+        ["circle", "unlit", "rect", "lights", "circle"]
+    );
 }
 
 /// v0.5 E1: a light without a glow draws nothing of its own, as before.

@@ -43,6 +43,10 @@ pub struct Tile {
     /// tile that stops bodies but lets light through (a low fence,
     /// glass). A tile that does not collide never casts.
     pub casts_shadow: bool,
+    /// A colliding tile that stops a `KinematicBody2D` only from above
+    /// (v0.5 P1): it jumps up through it and lands on it (a log bridge,
+    /// a shelf). Off by default. Rigid bodies take it as solid.
+    pub one_way: bool,
 }
 
 impl Tile {
@@ -55,6 +59,7 @@ impl Tile {
             color,
             collides: true,
             casts_shadow: true,
+            one_way: false,
         }
     }
 
@@ -67,6 +72,7 @@ impl Tile {
             color: Color::WHITE,
             collides: true,
             casts_shadow: true,
+            one_way: false,
         }
     }
 
@@ -77,15 +83,22 @@ impl Tile {
 }
 
 /// Which tile a terrain cell takes from its neighbours (ADR-079): the
-/// 4-neighbour rule. A map cell is *terrain* when its symbol is one of
-/// `edges` or a variant. Its *mask* says which of its four neighbours
-/// are terrain too: up 1, right 2, down 4, left 8 (cells past the map
-/// are not). `edges[mask]` is its tile, unless a variant of that tile
-/// takes the cell.
+/// 4-neighbour rule, or the 8-neighbour *blob* rule (v0.5 P1). A map
+/// cell is *terrain* when its symbol is one of the rule's tiles or a
+/// variant. Its *mask* says which neighbours are terrain too: up 1,
+/// right 2, down 4, left 8, and for the blob rule the corners up-right
+/// 16, down-right 32, down-left 64, up-left 128 (cells past the map are
+/// not). With 16 `edges` the sides pick the tile; with 47 (`blob`) a
+/// corner counts only when both sides next to it are terrain too, which
+/// leaves 47 cases ([`BLOB_MASKS`], in that order). A variant of the
+/// tile may take the cell instead.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Autotile {
-    /// One symbol per mask, 0 to 15.
+    /// One symbol per 4-neighbour mask, 0 to 15. For a blob rule, the
+    /// blob tiles of those masks (no corners).
     pub edges: [char; 16],
+    /// Empty, or the 47 blob tiles, one per [`BLOB_MASKS`] entry.
+    pub blob: Vec<char>,
     /// `(base, variant, per_mille)`: on about `per_mille` of 1000 cells
     /// that would take `base`, `variant` instead (fills, cracks, moss).
     /// A cell's choice comes from a hash of its position, so it is the
@@ -93,14 +106,70 @@ pub struct Autotile {
     pub variants: Vec<(char, char, u32)>,
 }
 
+/// The 47 blob masks, from small to big: each 8-neighbour mask whose
+/// corners all have both their sides (v0.5 P1). A blob rule's tiles
+/// come in this order.
+pub const BLOB_MASKS: [u8; 47] = blob_masks();
+
+const fn blob_masks() -> [u8; 47] {
+    let mut out = [0u8; 47];
+    let mut n = 0;
+    let mut m = 0u32;
+    while m < 256 {
+        let mask = m as u8;
+        if blob_reduce(mask) == mask {
+            out[n] = mask;
+            n += 1;
+        }
+        m += 1;
+    }
+    out
+}
+
+/// `mask` without the corners whose two sides are not both set.
+pub const fn blob_reduce(mask: u8) -> u8 {
+    let (up, right, down, left) = (mask & 1 != 0, mask & 2 != 0, mask & 4 != 0, mask & 8 != 0);
+    let mut out = mask & 15;
+    if up && right {
+        out |= mask & 16;
+    }
+    if down && right {
+        out |= mask & 32;
+    }
+    if down && left {
+        out |= mask & 64;
+    }
+    if up && left {
+        out |= mask & 128;
+    }
+    out
+}
+
+/// Where `mask` (reduced) is in [`BLOB_MASKS`].
+fn blob_index(mask: u8) -> usize {
+    BLOB_MASKS
+        .binary_search(&blob_reduce(mask))
+        .unwrap_or_default()
+}
+
 impl Autotile {
-    /// `edges` from a 16-character string.
+    /// A rule from a string of 16 symbols (one per 4-neighbour mask) or
+    /// 47 (one per blob mask, [`BLOB_MASKS`]).
     pub fn new(edges: &str) -> Option<Self> {
         let chars: Vec<char> = edges.chars().collect();
-        Some(Self {
-            edges: chars.try_into().ok()?,
-            variants: Vec::new(),
-        })
+        match chars.len() {
+            16 => Some(Self {
+                edges: chars.try_into().ok()?,
+                blob: Vec::new(),
+                variants: Vec::new(),
+            }),
+            47 => Some(Self {
+                edges: std::array::from_fn(|m| chars[blob_index(m as u8)]),
+                blob: chars,
+                variants: Vec::new(),
+            }),
+            _ => None,
+        }
     }
 
     pub fn with_variant(mut self, base: char, variant: char, per_mille: u32) -> Self {
@@ -108,9 +177,54 @@ impl Autotile {
         self
     }
 
+    /// The 8-neighbour rule: corners count.
+    pub fn is_blob(&self) -> bool {
+        self.blob.len() == 47
+    }
+
+    /// The rule's tiles as written in a `.etileset`: 16 or 47 symbols.
+    pub fn edges_text(&self) -> String {
+        if self.is_blob() {
+            self.blob.iter().collect()
+        } else {
+            self.edges.iter().collect()
+        }
+    }
+
+    /// Set the tile of the 4-neighbour `mask` (0 to 15); for a blob
+    /// rule, the blob tile of that mask with no corners.
+    pub fn set_edge(&mut self, mask: usize, symbol: char) {
+        if let Some(e) = self.edges.get_mut(mask) {
+            *e = symbol;
+            if self.is_blob() {
+                self.blob[blob_index(mask as u8)] = symbol;
+            }
+        }
+    }
+
+    /// Change every `old` tile of the rule (edges, blob, variants) to
+    /// `new`.
+    pub fn rename(&mut self, old: char, new: char) {
+        for e in self.edges.iter_mut().chain(self.blob.iter_mut()) {
+            if *e == old {
+                *e = new;
+            }
+        }
+        for v in &mut self.variants {
+            if v.0 == old {
+                v.0 = new;
+            }
+            if v.1 == old {
+                v.1 = new;
+            }
+        }
+    }
+
     /// `symbol` is one of the terrain's tiles.
     pub fn contains(&self, symbol: char) -> bool {
-        self.edges.contains(&symbol) || self.variants.iter().any(|v| v.1 == symbol)
+        self.edges.contains(&symbol)
+            || self.blob.contains(&symbol)
+            || self.variants.iter().any(|v| v.1 == symbol)
     }
 
     /// A cell's stable number in `0..1000`.
@@ -130,9 +244,14 @@ impl Autotile {
         self.pick_at(mask, col as i64, row as i64)
     }
 
-    /// [`Self::pick`] for any cell (v0.5 T1).
+    /// [`Self::pick`] for any cell (v0.5 T1). `mask` may carry the
+    /// corner bits; a 4-neighbour rule leaves them out.
     pub fn pick_at(&self, mask: u8, col: i64, row: i64) -> char {
-        let base = self.edges[(mask & 15) as usize];
+        let base = if self.is_blob() {
+            self.blob[blob_index(mask)]
+        } else {
+            self.edges[(mask & 15) as usize]
+        };
         let h = Self::hash_at(col, row);
         let mut upto = 0;
         for &(b, variant, share) in &self.variants {
@@ -144,6 +263,26 @@ impl Autotile {
             }
         }
         base
+    }
+
+    /// The cells whose tile may change when `(x, y)` does: it and its
+    /// four sides, and the corners too for a blob rule.
+    pub fn around(&self, x: i64, y: i64) -> impl Iterator<Item = (i64, i64)> + use<> {
+        let n = if self.is_blob() { 9 } else { 5 };
+        [
+            (0, 0),
+            (0, -1),
+            (1, 0),
+            (0, 1),
+            (-1, 0),
+            (1, -1),
+            (1, 1),
+            (-1, 1),
+            (-1, -1),
+        ]
+        .into_iter()
+        .take(n)
+        .map(move |(dx, dy)| (x + dx, y + dy))
     }
 }
 
@@ -213,6 +352,12 @@ struct TileWire {
     collides: bool,
     #[serde(default = "yes", skip_serializing_if = "is_yes")]
     casts_shadow: bool,
+    #[serde(default, skip_serializing_if = "is_no")]
+    one_way: bool,
+}
+
+fn is_no(b: &bool) -> bool {
+    !*b
 }
 
 fn yes() -> bool {
@@ -303,13 +448,13 @@ impl TileSet {
         }
         if let Some(a) = &self.autotile {
             let known = |s: char| self.tile(s).is_some();
-            if let Some(s) = a.edges.iter().find(|s| !known(**s)) {
+            if let Some(s) = a.edges.iter().chain(&a.blob).find(|s| !known(**s)) {
                 return Err(SceneError::Parse(format!(
                     "autotile edge `{s}` is not a tile"
                 )));
             }
             for &(base, variant, share) in &a.variants {
-                if !a.edges.contains(&base) {
+                if !a.edges.contains(&base) && !a.blob.contains(&base) {
                     return Err(SceneError::Parse(format!(
                         "autotile variant `{variant}`: `{base}` is not an edge"
                     )));
@@ -325,7 +470,7 @@ impl TileSet {
                     )));
                 }
             }
-            for base in a.edges {
+            for &base in a.edges.iter().chain(&a.blob) {
                 let sum: u32 = a.variants.iter().filter(|v| v.0 == base).map(|v| v.2).sum();
                 if sum > 1000 {
                     return Err(SceneError::Parse(format!(
@@ -352,7 +497,7 @@ impl TileSet {
                     variants: a.variants,
                     ..Autotile::new(&a.edges).ok_or_else(|| {
                         SceneError::Parse(format!(
-                            "autotile edges {:?}: 16 symbols, one per mask",
+                            "autotile edges {:?}: 16 symbols (one per mask) or 47 (blob)",
                             a.edges
                         ))
                     })?
@@ -369,6 +514,7 @@ impl TileSet {
                     color: Color::new(t.color.0, t.color.1, t.color.2, t.color.3),
                     collides: t.collides,
                     casts_shadow: t.casts_shadow,
+                    one_way: t.one_way,
                 })
                 .collect(),
             texture_id: None,
@@ -385,7 +531,7 @@ impl TileSet {
             spacing: self.spacing,
             margin: self.margin,
             autotile: self.autotile.as_ref().map(|a| AutotileWire {
-                edges: a.edges.iter().collect(),
+                edges: a.edges_text(),
                 variants: a.variants.clone(),
             }),
             tiles: self
@@ -398,6 +544,7 @@ impl TileSet {
                     color: (t.color.r, t.color.g, t.color.b, t.color.a),
                     collides: t.collides,
                     casts_shadow: t.casts_shadow,
+                    one_way: t.one_way,
                 })
                 .collect(),
         };
@@ -697,17 +844,23 @@ impl TileMap {
         self.index(usize::try_from(col).ok()?, usize::try_from(row).ok()?)
     }
 
-    /// The 4-neighbour mask of `(col, row)` under `rule`: up 1, right
-    /// 2, down 4, left 8 for each neighbour that is terrain.
+    /// The neighbour mask of `(col, row)` under `rule`: up 1, right 2,
+    /// down 4, left 8, up-right 16, down-right 32, down-left 64, up-left
+    /// 128 for each neighbour that is terrain.
     pub fn terrain_mask(&self, rule: &Autotile, col: usize, row: usize) -> u8 {
         let is = |c: Option<usize>, r: Option<usize>| match (c, r) {
             (Some(c), Some(r)) => self.cell(c, r).is_some_and(|s| rule.contains(s)),
             _ => false,
         };
-        (is(Some(col), row.checked_sub(1)) as u8)
+        let (up, left) = (row.checked_sub(1), col.checked_sub(1));
+        (is(Some(col), up) as u8)
             | (is(Some(col + 1), Some(row)) as u8) << 1
             | (is(Some(col), Some(row + 1)) as u8) << 2
-            | (is(col.checked_sub(1), Some(row)) as u8) << 3
+            | (is(left, Some(row)) as u8) << 3
+            | (is(Some(col + 1), up) as u8) << 4
+            | (is(Some(col + 1), Some(row + 1)) as u8) << 5
+            | (is(left, Some(row + 1)) as u8) << 6
+            | (is(left, up) as u8) << 7
     }
 
     /// Paint terrain with `rule` (ADR-079): `on` makes `(col, row)`
@@ -732,14 +885,10 @@ impl TileMap {
             self.set_cell(col, row, Some(now));
             changed.push((col, row));
         }
-        let around = [
-            Some((col, row)),
-            row.checked_sub(1).map(|r| (col, r)),
-            Some((col + 1, row)),
-            Some((col, row + 1)),
-            col.checked_sub(1).map(|c| (c, row)),
-        ];
-        for (c, r) in around.into_iter().flatten() {
+        let around = rule
+            .around(col as i64, row as i64)
+            .filter_map(|(c, r)| Some((usize::try_from(c).ok()?, usize::try_from(r).ok()?)));
+        for (c, r) in around {
             let Some(s) = self.cell(c, r) else { continue };
             if !rule.contains(s) {
                 continue;
@@ -967,11 +1116,16 @@ impl TileMap {
 
     /// The colliding runs of one row, as [`Self::collision_runs`].
     fn row_runs(&self, row: i64, out: &mut Vec<Rect>) {
+        self.row_runs_of(row, false, out);
+    }
+
+    /// The runs of `row`'s colliding tiles that are `one_way` or not.
+    fn row_runs_of(&self, row: i64, one_way: bool, out: &mut Vec<Rect>) {
         let Some(set) = self.tile_set() else { return };
         let collides = |col: i64| {
             self.get_cell(col, row)
                 .and_then(|c| set.tile(c))
-                .is_some_and(|t| t.collides)
+                .is_some_and(|t| t.collides && t.one_way == one_way)
         };
         for (from, to) in crate::tile_grid::runs_in_row(0, self.width as i64, collides) {
             out.push(Rect::new(
@@ -1309,5 +1463,9 @@ impl crate::tile_collision::TileCollider for TileMap {
 
     fn collision_row_runs(&self, row: i64, out: &mut Vec<Rect>) {
         self.row_runs(row, out);
+    }
+
+    fn collision_row_one_way(&self, row: i64, out: &mut Vec<Rect>) {
+        self.row_runs_of(row, true, out);
     }
 }

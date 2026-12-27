@@ -71,7 +71,7 @@ pub use camera::{Camera2D, FrameTarget, WorldView, whole_zoom};
 pub use canvas::CanvasItem;
 pub(crate) use canvas::tint;
 pub use canvas_layer::CanvasLayer;
-pub use carvable::{CarvableSprite, ConvexShapeSource, SpriteCarved, SpriteSplit};
+pub use carvable::{CarvableSprite, ConvexShapeSource, SpriteCarved, SpriteSplit, read_images};
 pub use decals::{Decals2D, MAX_DECAL_PICTURES, Stamp};
 pub use label::{Label2D, TextAlign};
 pub use light::{Darkness2D, Light2D, Occluder2D};

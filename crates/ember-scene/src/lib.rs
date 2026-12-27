@@ -76,7 +76,7 @@ pub use library::{
     ScatterSetup, ScreenEffect, Shape2D, ShapeKind, SlideCollision, Sprite, SpriteCarved,
     SpriteSplit, StaticBody2D, TextAlign, Timeout, Timer, Tween, TweenFinished, WeldJoint2D,
     WorldSeedNode, WorldView, load_texture_by_path, preview_procgen, preview_procgen_of,
-    scatter_setup, world_seed,
+    read_images, scatter_setup, world_seed,
 };
 // Pixel UI: the 9-slice node and its slicing (v0.5 E1).
 pub use library::{

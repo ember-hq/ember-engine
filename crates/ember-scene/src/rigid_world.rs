@@ -696,13 +696,16 @@ impl RigidWorld {
             }
             return true;
         };
-        if let Some(j) = self.joints.get(&id) {
+        if let Some(j) = self.joints.get_mut(&id) {
             let same = j.a == a
                 && j.b == b
-                && j.kind == kind
                 && j.collide == link.collide_connected
                 && rigid.has_joint(j.handle);
-            if same {
+            // A new motor speed or limit changes the joint in place
+            // (v0.5 P1): made again, a hinge would count its angle from
+            // where it is now and the bodies' turn would jump.
+            if same && (j.kind == kind || rigid.set_joint_kind(j.handle, kind)) {
+                j.kind = kind;
                 rigid.set_joint_break(j.handle, never(link.break_force), never(link.break_torque));
                 return true;
             }
@@ -768,17 +771,31 @@ fn map_pieces(tree: &NodeTree, id: NodeId, m: &Material, k: f32) -> Vec<RigidPie
     rows.sort_unstable();
     let mut runs = Vec::new();
     for row in rows {
-        map.collision_row_runs(row, &mut runs);
+        map.collision_row_pieces(row, &mut runs);
     }
     runs.into_iter()
-        .map(|r| {
+        .map(|piece| {
+            let r = piece.rect;
             let center = global.transform_point2(Vec2::new(r.x + r.w / 2.0, r.y + r.h / 2.0));
-            RigidPiece {
-                shape: PieceShape::Box {
+            let shape = if piece.drop == [0.0; 2] {
+                PieceShape::Box {
                     half_size: (Vec2::new(r.w, r.h) * scale / 2.0).abs() * k,
                     center: center * k,
                     angle: 0.0,
-                },
+                }
+            } else {
+                // A ramp (a SurfaceLayer2D's smooth surface): its hull.
+                let mut points: Vec<Vec2> = Vec::with_capacity(4);
+                for p in piece.corners() {
+                    let p = global.transform_point2(p) * k;
+                    if !points.iter().any(|q| q.distance_squared(p) < 1e-10) {
+                        points.push(p);
+                    }
+                }
+                PieceShape::Polygon { points }
+            };
+            RigidPiece {
+                shape,
                 density: m.density,
                 friction: m.friction,
                 restitution: m.restitution,
@@ -849,6 +866,11 @@ pub(crate) fn split_carved_bodies(tree: &mut NodeTree, order: &[NodeId]) -> Vec<
             if tree.attach(new_body, parent).is_err() || tree.reparent(sprite, new_body).is_err() {
                 tree.remove(new_body);
                 continue;
+            }
+            // The copy is in the body's groups (v0.5 P1): a game that
+            // tags its wood finds every piece.
+            for group in tree.groups_of(id).to_vec() {
+                tree.add_to_group(new_body, &group);
             }
             made.push(new_body);
         }

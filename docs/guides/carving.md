@@ -46,7 +46,10 @@ trunk:carve_wedge(vec2(70, 130), vec2(-1, -0.6), vec2(-1, 0.2))
 ```
 
 Each call returns the pixels it cut (0 when it missed). The picture, the
-collision and any split follow before the frame is drawn.
+collision and any split follow before the frame is drawn. A sprite a script
+has just made (`tree.new("CarvableSprite", { texture = … })`) or given a
+new `texture` already has its pixels for these calls and the ones below:
+no frame where `area()` is 0.
 
 Reading what is left:
 
@@ -62,7 +65,8 @@ Reading what is left:
 With `splits` on (the default), a cut that leaves two or more separate
 pieces keeps the **biggest** one in the node. Each other piece becomes a
 new `CarvableSprite` beside it, named `Log_1`, `Log_2`, …, with its part
-of the picture. Pieces smaller than `min_piece_area` pixels (6) are
+of the picture. It keeps the same `texture` name (so `piece.texture` says
+what wood it is), the node's settings and its groups. Pieces smaller than `min_piece_area` pixels (6) are
 crumbs and simply vanish.
 
 Pixels that touch only at a corner are apart (`connectivity` **Four**), so

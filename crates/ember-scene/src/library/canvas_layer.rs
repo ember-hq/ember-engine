@@ -26,6 +26,9 @@ pub struct CanvasLayer {
     /// `position` is the layer's offset on the screen.
     pub transform: Transform2D,
     pub visible: bool,
+    /// Off: the lights of a Darkness2D do not reach the layer (a
+    /// backdrop behind the world, v0.5 P1).
+    pub lit: bool,
 }
 
 impl Default for CanvasLayer {
@@ -35,6 +38,7 @@ impl Default for CanvasLayer {
             layer: 1,
             transform: Transform2D::IDENTITY,
             visible: true,
+            lit: true,
         }
     }
 }
@@ -70,7 +74,7 @@ impl Object for CanvasLayer {
     }
 }
 
-const PROPERTIES: &[&str] = &["layer", "offset", "rotation", "scale", "visible"];
+const PROPERTIES: &[&str] = &["layer", "offset", "rotation", "scale", "visible", "lit"];
 
 impl NodeName for CanvasLayer {
     fn name(&self) -> &str {
@@ -93,6 +97,7 @@ impl NodeName for CanvasLayer {
             "rotation" => t.rotation.to_variant(),
             "scale" => t.scale.to_variant(),
             "visible" => self.visible.to_variant(),
+            "lit" => self.lit.to_variant(),
             _ => return None,
         })
     }
@@ -111,6 +116,7 @@ impl NodeName for CanvasLayer {
             "rotation" => put(&mut t.rotation, value),
             "scale" => put(&mut t.scale, value),
             "visible" => put(&mut self.visible, value),
+            "lit" => put(&mut self.lit, value),
             _ => false,
         }
     }
@@ -129,6 +135,10 @@ impl NodeName for CanvasLayer {
             "rotation" => "Turns the whole layer, in radians.",
             "scale" => "Grows or shrinks the whole layer: 1 is its own size.",
             "visible" => "Off hides the layer and everything on it.",
+            "lit" => {
+                "Off: the lights of a Darkness2D do not reach this layer; it is darkened flat. \
+                 For a backdrop behind the world (layer below 0)."
+            }
             _ => crate::common_property_doc(key),
         }
     }
@@ -155,5 +165,9 @@ impl Node for CanvasLayer {
 
     fn canvas_layer(&self) -> Option<i32> {
         Some(self.layer)
+    }
+
+    fn unlit(&self) -> bool {
+        !self.lit
     }
 }

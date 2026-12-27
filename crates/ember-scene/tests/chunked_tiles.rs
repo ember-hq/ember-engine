@@ -252,6 +252,36 @@ fn autotiles_join_over_chunk_borders() {
 }
 
 #[test]
+fn a_blob_edit_re_picks_the_corner_cells_over_chunk_borders() {
+    let blob = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstu";
+    let mut set = TileSet::new();
+    for c in blob.chars() {
+        set = set.with_tile(Tile::solid(c, &c.to_string(), ember_core::Color::WHITE));
+    }
+    set.autotile = Autotile::new(blob);
+    let mut m = ChunkedTileMap::new(Vec2::splat(16.0), 4)
+        .with_tile_set(Arc::new(set))
+        .with_generator(|req: &ChunkRequest, out: &mut ChunkBuffer<'_>| {
+            let r = req.rect;
+            out.fill_rect(r.x, 0, r.w, 3, Some('A'));
+        });
+    m.rebase_distance = 0.0;
+    while m.update_view(Rect::new(0.0, 0.0, 10.0, 10.0)) > 0 {}
+    let tile = |mask: u8| {
+        let i = ember_scene::tiles::BLOB_MASKS
+            .iter()
+            .position(|x| *x == mask)
+            .unwrap();
+        blob.chars().nth(i).unwrap()
+    };
+    assert_eq!(m.get_cell(3, 1), Some(tile(255)), "inside the band");
+    // Cell (4, 0) is in the next chunk, up-right of (3, 1).
+    let changed = m.place(4, 0, None);
+    assert!(changed.contains(&(3, 1)), "{changed:?}");
+    assert_eq!(m.get_cell(3, 1), Some(tile(255 - 16)));
+}
+
+#[test]
 fn a_chunk_without_a_generator_is_asked_for_and_filled_by_a_handler() {
     #[derive(ember_macros::Node, Default)]
     #[class_name = "Filler"]

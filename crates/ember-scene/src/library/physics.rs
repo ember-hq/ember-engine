@@ -144,6 +144,11 @@ pub struct CollisionShape2D {
     pub disabled: bool,
     #[export]
     pub casts_shadow: bool,
+    /// On: under a static or kinematic body, it stops a KinematicBody2D
+    /// only from above (a log bridge, a shelf): it jumps up through and
+    /// lands on top. Rigid bodies take it as solid.
+    #[export]
+    pub one_way_collision: bool,
 }
 
 impl Default for CollisionShape2D {
@@ -159,6 +164,7 @@ impl Default for CollisionShape2D {
             points: Vec::new(),
             disabled: false,
             casts_shadow: false,
+            one_way_collision: false,
         }
     }
 }
@@ -344,7 +350,8 @@ impl Node for CollisionShape2D {
         let (shape, center) = self.world_shape(space);
         let at = Affine2::from_translation(center);
         match shape {
-            Shape::Aabb { half_size } => {
+            // A collision shape is never a ramp; its box is near enough.
+            Shape::Aabb { half_size } | Shape::Ramp { half_size, .. } => {
                 let rect = Rect::new(
                     -half_size.x,
                     -half_size.y,

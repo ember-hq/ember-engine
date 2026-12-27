@@ -41,3 +41,28 @@ flash.glow = 1.5
 -- …then each frame:
 flash.glow = math.max(0, flash.glow - dt * 6)
 ```
+
+## Keeping lights off far layers
+
+A light under a `Darkness2D` brightens everything drawn before the
+darkness, whatever its depth: a lantern in the foreground paints a halo
+on mountains a mile behind. Turn **`lit` off** on the far layer
+(`ParallaxLayer`, or a `CanvasLayer` drawn behind the world, `layer`
+below 0):
+
+```lua
+self:get_node("Mountains").lit = false
+```
+
+That layer, and everything drawn before it, is darkened flat to the
+darkness's `color`; the lights reach only what is drawn after it (the
+world in front). It works by order, so an unlit layer belongs at the
+back: give it the lowest `z`. A layer above the darkness's `z` is not
+darkened at all, `lit` or not. A glow (`glow` above 0) is drawn where the
+light stands and is not affected.
+
+(The tree keeps the lights out by darkening what is drawn so far by the
+darkness's colour over the light map, so that the darkness's own pass
+then leaves it at that colour, ADR-129. It costs one more light map a
+frame, only in scenes that use it.)
+

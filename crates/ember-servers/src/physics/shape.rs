@@ -29,6 +29,20 @@ pub enum Shape {
     Aabb { half_size: Vec2 },
     /// A circle, from its radius.
     Circle { radius: f32 },
+    /// A box whose top edge slopes (v0.5 P1): the box `half_size`, its
+    /// top-left corner lowered by `drop[0]` and its top-right corner by
+    /// `drop[1]` (each 0 to `2 × half_size.y`). A piece of ground that
+    /// slopes, such as a snow layer's surface.
+    ///
+    /// `joined[0]` (`joined[1]`) says another piece of the same surface
+    /// continues past its left (right) side: nothing is pushed out
+    /// through that side, so a body sliding along the surface never
+    /// catches on the seam between two pieces.
+    Ramp {
+        half_size: Vec2,
+        drop: [f32; 2],
+        joined: [bool; 2],
+    },
 }
 
 impl Shape {
@@ -37,7 +51,28 @@ impl Shape {
         match self {
             Shape::Aabb { half_size } => Aabb::from_center_half(Vec2::ZERO, *half_size),
             Shape::Circle { radius } => Aabb::from_center_half(Vec2::ZERO, Vec2::splat(*radius)),
+            Shape::Ramp { half_size, .. } => Aabb::from_center_half(Vec2::ZERO, *half_size),
         }
+    }
+
+    /// A box's or ramp's corners from its centre, clockwise on screen
+    /// (y down) from the top-left; `None` for a circle. A ramp whose
+    /// side drops to the bottom keeps that corner twice.
+    pub fn corners(&self) -> Option<[Vec2; 4]> {
+        let (h, drop) = match *self {
+            Shape::Aabb { half_size } => (half_size, [0.0, 0.0]),
+            Shape::Ramp {
+                half_size, drop, ..
+            } => (half_size, drop),
+            Shape::Circle { .. } => return None,
+        };
+        let full = 2.0 * h.y;
+        Some([
+            Vec2::new(-h.x, -h.y + drop[0].clamp(0.0, full)),
+            Vec2::new(h.x, -h.y + drop[1].clamp(0.0, full)),
+            Vec2::new(h.x, h.y),
+            Vec2::new(-h.x, h.y),
+        ])
     }
 
     /// The shape's box placed at `center`.
@@ -54,6 +89,7 @@ impl Shape {
         match self {
             Shape::Aabb { half_size } => Circle::new(Vec2::ZERO, half_size.min_element()),
             Shape::Circle { radius } => Circle::new(Vec2::ZERO, *radius),
+            Shape::Ramp { half_size, .. } => Circle::new(Vec2::ZERO, half_size.min_element()),
         }
     }
 }
@@ -143,7 +179,98 @@ pub fn contact(center_a: Vec2, a: &Shape, center_b: Vec2, b: &Shape) -> Option<C
         (Shape::Circle { radius: r_a }, Shape::Circle { radius: r_b }) => {
             circle_vs_circle_contact(pos_a, r_a, pos_b, r_b)
         }
+        (_, Shape::Ramp { joined, .. }) => convex_contact(pos_a, a, pos_b, b, joined),
+        (Shape::Ramp { joined, .. }, _) => {
+            convex_contact(pos_b, b, pos_a, a, joined).map(|c| Contact {
+                normal: -c.normal,
+                penetration: c.penetration,
+            })
+        }
     }
+}
+
+/// A box or ramp `b` (corners placed at `center_b`) against any shape
+/// `a`, by separating axes: the edges' normals of both, and for a
+/// circle the line from `b`'s nearest corner to its centre. `a` is
+/// pushed along the shallowest way out, never through a side of `b`
+/// that `joined` says another piece continues (ADR-129).
+fn convex_contact(
+    center_a: Vec2,
+    a: &Shape,
+    center_b: Vec2,
+    b: &Shape,
+    joined: [bool; 2],
+) -> Option<Contact> {
+    let pb = b.corners()?.map(|p| p + center_b);
+    let pa = a.corners().map(|c| c.map(|p| p + center_a));
+    let mut axes: Vec<Vec2> = Vec::with_capacity(9);
+    let add_edges = |poly: &[Vec2; 4], axes: &mut Vec<Vec2>| {
+        for i in 0..4 {
+            let e = poly[(i + 1) % 4] - poly[i];
+            if let Some(n) = Vec2::new(-e.y, e.x).try_normalize()
+                && !axes.iter().any(|m| m.dot(n).abs() > 1.0 - 1e-6)
+            {
+                axes.push(n);
+            }
+        }
+    };
+    add_edges(&pb, &mut axes);
+    let radius = match (a, pa) {
+        (_, Some(pa)) => {
+            add_edges(&pa, &mut axes);
+            None
+        }
+        (Shape::Circle { radius }, None) => {
+            let near = pb.iter().copied().min_by(|p, q| {
+                p.distance_squared(center_a)
+                    .total_cmp(&q.distance_squared(center_a))
+            })?;
+            if let Some(n) = (center_a - near).try_normalize() {
+                axes.push(n);
+            }
+            Some(*radius)
+        }
+        _ => return None,
+    };
+    let project = |poly: &[Vec2; 4], n: Vec2| {
+        poly.iter()
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), p| {
+                let d = p.dot(n);
+                (lo.min(d), hi.max(d))
+            })
+    };
+    let mut best: Option<Contact> = None;
+    for n in axes {
+        let (b_lo, b_hi) = project(&pb, n);
+        let (a_lo, a_hi) = match (radius, &pa) {
+            (Some(r), _) => {
+                let c = center_a.dot(n);
+                (c - r, c + r)
+            }
+            (None, Some(pa)) => project(pa, n),
+            _ => return None,
+        };
+        // Pushing `a` along +n takes `b_hi - a_lo`; along -n `a_hi - b_lo`.
+        let (plus, minus) = (b_hi - a_lo, a_hi - b_lo);
+        let strict = radius.is_none();
+        if plus < 0.0 || minus < 0.0 || (strict && (plus <= 0.0 || minus <= 0.0)) {
+            return None;
+        }
+        for (normal, depth) in [(n, plus), (-n, minus)] {
+            // Never out through a joined side.
+            let sideways = normal.x.abs() > 1.0 - 1e-4;
+            if sideways && ((normal.x < 0.0 && joined[0]) || (normal.x > 0.0 && joined[1])) {
+                continue;
+            }
+            if best.is_none_or(|c| depth < c.penetration) {
+                best = Some(Contact {
+                    normal,
+                    penetration: depth,
+                });
+            }
+        }
+    }
+    best
 }
 
 /// AABB vs AABB: the normal and the smallest depth.
@@ -259,7 +386,51 @@ pub fn segment_hit(from: Vec2, d: Vec2, shape: &Shape, center: Vec2) -> Option<(
     match shape {
         Shape::Aabb { .. } => ray_aabb(from, d, &shape.aabb_at(center)),
         Shape::Circle { radius } => ray_circle(from, d, &Circle::new(center, *radius)),
+        Shape::Ramp { .. } => ray_convex(from, d, &shape.corners()?.map(|p| p + center)),
     }
+}
+
+/// Segment `from + t * d`, `t` in `[0, 1]`, against a convex quad whose
+/// corners go clockwise on screen (Cyrus–Beck).
+fn ray_convex(from: Vec2, d: Vec2, poly: &[Vec2; 4]) -> Option<(f32, Vec2)> {
+    let (mut t_min, mut t_max) = (0.0_f32, 1.0_f32);
+    let mut normal = Vec2::ZERO;
+    let mut inside = true;
+    for i in 0..4 {
+        let (p, q) = (poly[i], poly[(i + 1) % 4]);
+        let e = q - p;
+        // Clockwise on screen with y down: the outward normal.
+        let Some(n) = Vec2::new(e.y, -e.x).try_normalize() else {
+            continue;
+        };
+        let dist = (from - p).dot(n);
+        let along = d.dot(n);
+        if dist > 0.0 {
+            inside = false;
+        }
+        if along.abs() < f32::EPSILON {
+            if dist > 0.0 {
+                return None;
+            }
+            continue;
+        }
+        let t = -dist / along;
+        if along < 0.0 {
+            if t > t_min {
+                t_min = t;
+                normal = n;
+            }
+        } else {
+            t_max = t_max.min(t);
+        }
+        if t_min > t_max {
+            return None;
+        }
+    }
+    if inside {
+        return Some((0.0, -d.normalize_or_zero()));
+    }
+    Some((t_min, normal))
 }
 
 /// Segment `from + t * d`, `t` in `[0, 1]`, against a box (slab method).
@@ -612,5 +783,100 @@ mod tests {
         .expect("should collide");
         // The normal points roughly up.
         assert!(c.normal.y < 0.0);
+    }
+
+    /// A ramp 10 wide rising to the right: its top from y -2 (left) to
+    /// y -5 (right), its bottom at 5, centred on the origin.
+    fn ramp(joined: [bool; 2]) -> Shape {
+        Shape::Ramp {
+            half_size: Vec2::splat(5.0),
+            drop: [3.0, 0.0],
+            joined,
+        }
+    }
+
+    #[test]
+    fn a_box_on_a_ramp_is_pushed_out_along_its_top() {
+        let probe = Shape::Aabb {
+            half_size: Vec2::splat(1.0),
+        };
+        // The box's bottom at y -2, x -1 to 1: its right corner is 1.8
+        // under the top (-3.8 at x 1), 1.8 × cos(atan 0.3) along it.
+        let c = contact(Vec2::new(0.0, -3.0), &probe, Vec2::ZERO, &ramp([false; 2])).unwrap();
+        let n = Vec2::new(-3.0, -10.0).normalize();
+        assert!((c.normal - n).length() < 1e-4, "{:?}", c.normal);
+        assert!((c.penetration - 1.8 * n.y.abs()).abs() < 1e-4, "{c:?}");
+        // Above the top: nothing.
+        assert!(contact(Vec2::new(0.0, -5.0), &probe, Vec2::ZERO, &ramp([false; 2])).is_none());
+        // Swapped, the normal turns round.
+        let back = contact(Vec2::ZERO, &ramp([false; 2]), Vec2::new(0.0, -3.0), &probe).unwrap();
+        assert_eq!(back.normal, -c.normal);
+    }
+
+    /// A box just past a ramp's left side, low: through an open side it
+    /// is pushed back out sideways; through a joined side it goes up.
+    #[test]
+    fn a_joined_side_never_pushes_sideways() {
+        let probe = Shape::Aabb {
+            half_size: Vec2::splat(1.0),
+        };
+        let at = Vec2::new(-5.8, -1.5);
+        let open = contact(at, &probe, Vec2::ZERO, &ramp([false; 2])).unwrap();
+        assert_eq!(open.normal, Vec2::new(-1.0, 0.0));
+        let joined = contact(at, &probe, Vec2::ZERO, &ramp([true, false])).unwrap();
+        assert!(joined.normal.y < -0.9, "{joined:?}");
+        // A circle the same.
+        let ball = Shape::Circle { radius: 1.0 };
+        let c = contact(
+            Vec2::new(-5.5, -1.8),
+            &ball,
+            Vec2::ZERO,
+            &ramp([true, false]),
+        )
+        .unwrap();
+        assert!(c.normal.x > -0.9, "{c:?}");
+    }
+
+    #[test]
+    fn a_circle_rests_on_a_ramp() {
+        let ball = Shape::Circle { radius: 1.0 };
+        let n = Vec2::new(-3.0, -10.0).normalize();
+        // Centre 0.5 above the top's line at x 0 (-3.5), along its normal.
+        let at = Vec2::new(0.0, -3.5) + n * 0.5;
+        let c = contact(at, &ball, Vec2::ZERO, &ramp([false; 2])).unwrap();
+        assert!((c.normal - n).length() < 1e-4, "{c:?}");
+        assert!((c.penetration - 0.5).abs() < 1e-4, "{c:?}");
+        assert!(contact(at + n * 0.6, &ball, Vec2::ZERO, &ramp([false; 2])).is_none());
+    }
+
+    #[test]
+    fn a_ray_meets_a_ramp_on_its_slope() {
+        let (t, n) = segment_hit(
+            Vec2::new(0.0, -10.0),
+            Vec2::new(0.0, 20.0),
+            &ramp([false; 2]),
+            Vec2::ZERO,
+        )
+        .unwrap();
+        assert!((t - 6.5 / 20.0).abs() < 1e-5, "{t}");
+        assert!((n - Vec2::new(-3.0, -10.0).normalize()).length() < 1e-4);
+        assert!(
+            segment_hit(
+                Vec2::new(-10.0, -4.5),
+                Vec2::new(4.0, 0.0),
+                &ramp([false; 2]),
+                Vec2::ZERO
+            )
+            .is_none()
+        );
+        let (t, n) = segment_hit(
+            Vec2::new(-10.0, 0.0),
+            Vec2::new(20.0, 0.0),
+            &ramp([false; 2]),
+            Vec2::ZERO,
+        )
+        .unwrap();
+        assert!((t - 0.25).abs() < 1e-5);
+        assert_eq!(n, Vec2::new(-1.0, 0.0));
     }
 }

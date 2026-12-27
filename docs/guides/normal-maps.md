@@ -56,10 +56,24 @@ Tips for pixel art:
   rounded edge. Smooth gradients of normals read as soft clay.
 - Turning and mirroring a node turns and mirrors its normals with it.
 
+## Tile maps
+
+A `TileMap` or `ChunkedTileMap` takes a `normal_map` of its tile set's
+picture, with the same cells, like a sprite. Each tile's cell of the normal
+map is drawn on its own, so make each tile's normals **for that tile**:
+a normal map computed over the whole sheet at once puts bevels where
+tiles meet on the sheet (a cell beside an empty one gets a rim on that
+side), and those rims show as lines between tiles at night. For a blob
+set, compute each tile's normals with its neighbours in place, then crop
+it. The cost is small: one draw call for the whole map's normals (a
+640×360 view of two chunked maps adds under 0.1 ms a frame on an M2).
+
 ## Limits
 
-- Shapes and text drawn on top of a normal-mapped sprite, below the
-  `Darkness2D`, take that sprite's relief. Sprites do not (they cover it).
+- Text, lines, circles and outlines drawn on top of a normal-mapped
+  sprite, below the `Darkness2D`, take that sprite's relief. Sprites,
+  filled rectangles (`Shape2D` rects) and meshes (`SurfaceLayer2D` snow,
+  triangles) do not: they cover it and are lit flat (v0.5 P1).
 - Nodes drawn through a shader that works on a layer (a `material` with a
   screen effect) are lit flat.
 - Only light is shaded: there are no shiny highlights.

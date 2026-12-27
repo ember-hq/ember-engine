@@ -1178,6 +1178,18 @@ impl crate::tile_collision::TileCollider for ChunkedTileMap {
     /// One row across every chunk held in its band, runs merged over
     /// chunk borders so a body slides on without catching.
     fn collision_row_runs(&self, row: i64, out: &mut Vec<Rect>) {
+        self.row_runs_of(row, false, out);
+    }
+
+    fn collision_row_one_way(&self, row: i64, out: &mut Vec<Rect>) {
+        self.row_runs_of(row, true, out);
+    }
+}
+
+impl ChunkedTileMap {
+    /// The runs of `row`'s colliding tiles that are `one_way` or not,
+    /// joined over chunk borders.
+    fn row_runs_of(&self, row: i64, one_way: bool, out: &mut Vec<Rect>) {
         let Some(set) = self.tile_set() else { return };
         let n = i64::from(self.chunk_size);
         let band = clamp_i32(row.div_euclid(n));
@@ -1191,7 +1203,7 @@ impl crate::tile_collision::TileCollider for ChunkedTileMap {
         let collides = |x: i64| {
             self.get_cell(x, row)
                 .and_then(|c| set.tile(c))
-                .is_some_and(|t| t.collides)
+                .is_some_and(|t| t.collides && t.one_way == one_way)
         };
         let mut runs: Vec<(i64, i64)> = Vec::new();
         for cx in cols {

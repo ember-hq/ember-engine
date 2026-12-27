@@ -128,3 +128,10 @@ Every property reads and writes like any other (`layer.scroll_factor`,
   needs the shift added by hand.
 - Layers inside layers add their shifts; the outer one sets the draw order
   and the fog.
+
+## At night
+
+Lights under a `Darkness2D` reach every layer drawn before the darkness.
+Turn `lit` off on far layers so a lantern does not paint a halo on the
+mountains; see `lights.md`, *Keeping lights off far layers*.
+

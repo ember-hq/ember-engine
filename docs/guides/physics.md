@@ -111,6 +111,12 @@ joint). Leave `node_a` empty to pin `node_b` to the world.
   speed 0 brakes it (a door that closes slowly, a tree's holding wood).
 * `force()`, `torque()`, `angle()` from Luau read it after each step.
 
+Changing the limits or the motor while the game runs (`hinge.motor_speed =
+-90`, `hinge.limit_enabled = true`) changes the joint in place: its angle
+keeps counting from where it started, so the bodies do not jump. Changing
+`node_a`, `node_b` or `collide_connected` makes a new joint, whose angle
+counts from where the bodies are then.
+
 `WeldJoint2D` holds both bodies as one; `stiffness` and `damping` above 0
 make it springy.
 
@@ -136,6 +142,22 @@ past `break_torque`, and the trunk falls free.
 
 Set `broken` to true yourself to cut a joint from a script.
 
+## One-way platforms
+
+A log bridge or a shelf that a walker jumps up through and lands on:
+
+- a `CollisionShape2D` with `one_way_collision` on, under a `StaticBody2D`
+  (or a moving `KinematicBody2D`);
+- or a tile with `one_way: true` in the `.etileset`:
+  `(symbol: '=', name: "log", one_way: true)`. Its runs are kept apart
+  from the solid tiles.
+
+A `KinematicBody2D` stops on it only when it comes down onto its top
+(a contact whose normal is a floor, no deeper than the body fell in that
+step); from below or the side it passes through. Up is the body's
+`up_direction`. Rigid bodies take it as solid (a crate rests on the bridge
+but cannot jump through it).
+
 ## Changing a body's shape (carving)
 
 Put a `CarvableSprite` under a `RigidBody2D` and the sprite's solid
@@ -146,7 +168,7 @@ the body keeps where it is and how fast it moves, only its mass changes
 
 When a carve splits the sprite in two (`split`), the new piece gets a
 body of its own at the next step: a copy of the first body (same
-density, friction, layers, velocity, awake) named `Tree_1`, `Tree_2`…
+density, friction, layers, velocity, awake, groups) named `Tree_1`, `Tree_2`…
 beside it, with the piece moved under it. A body with a set `mass` shares
 it between the pieces by their area. So a saw cut through a fallen trunk
 gives two logs that roll and stack on their own.

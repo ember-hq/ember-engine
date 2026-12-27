@@ -336,6 +336,57 @@ fn a_felled_tree_breaks_its_hinge_when_the_notch_closes() {
 }
 
 #[test]
+fn a_hinge_motor_and_limits_change_in_place() {
+    // A plank pinned at its middle, turned by a motor at 90°/s. A new
+    // speed or new limits from code keep the angle (the joint is not
+    // made again, which would count it from 0 again, v0.5 P1).
+    let mut w = World::new();
+    let root = w.root;
+    let plank = w.add(root, RigidBody2D::new().named("Plank"));
+    w.add(plank, CollisionShape2D::rect(Vec2::new(128.0, 8.0)));
+    let hinge = w.add(
+        root,
+        HingeJoint2D::new()
+            .between("", "../Plank")
+            .with_motor(90.0, 50.0),
+    );
+    let angle = |w: &World| w.tree.get_as::<HingeJoint2D>(hinge).unwrap().angle();
+    w.steps(30);
+    let turned = angle(&w);
+    assert!(
+        (turned - 45.0).abs() < 3.0,
+        "half a second at 90°/s: {turned}"
+    );
+    w.tree
+        .get_as_mut::<HingeJoint2D>(hinge)
+        .unwrap()
+        .motor_speed = -90.0;
+    w.steps(1);
+    let after = angle(&w);
+    assert!(
+        (after - turned).abs() < 3.0,
+        "kept its angle: {turned} then {after}"
+    );
+    w.steps(20);
+    assert!(angle(&w) < after - 20.0, "and turns back: {}", angle(&w));
+    // Limits that take effect from the same zero.
+    let now = angle(&w);
+    {
+        let h = w.tree.get_as_mut::<HingeJoint2D>(hinge).unwrap();
+        h.limit_enabled = true;
+        h.lower_angle = now - 5.0;
+        h.upper_angle = now + 30.0;
+    }
+    w.steps(60);
+    let stopped = angle(&w);
+    assert!(
+        (stopped - (now - 5.0)).abs() < 2.0,
+        "stopped at its new lower limit {}: {stopped}",
+        now - 5.0
+    );
+}
+
+#[test]
 fn a_weld_holds_until_it_is_pulled_too_hard() {
     let mut w = World::new();
     let root = w.root;

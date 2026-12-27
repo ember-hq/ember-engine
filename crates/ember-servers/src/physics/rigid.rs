@@ -210,6 +210,12 @@ pub trait RigidServer {
     fn destroy_joint(&mut self, joint: u64);
     fn has_joint(&self, joint: u64) -> bool;
     fn set_joint_break(&mut self, joint: u64, force: f32, torque: f32);
+    /// Change a joint's limits, motor or springiness in place, keeping
+    /// where its angle counts from and waking its bodies. `false` when
+    /// it cannot (another kind of joint, or gone): then make a new one.
+    fn set_joint_kind(&mut self, _joint: u64, _kind: RigidJointKind) -> bool {
+        false
+    }
     /// Newtons carried in the last step.
     fn joint_force(&self, joint: u64) -> f32;
     /// Newton metres carried in the last step.
@@ -321,6 +327,17 @@ impl EmberRigid {
     }
 }
 
+/// The physics crate's joint kind for `kind`.
+fn joint_kind(kind: RigidJointKind) -> phys::JointKind {
+    match kind {
+        RigidJointKind::Hinge { limits, motor } => phys::JointKind::Revolute {
+            limits,
+            motor: motor.map(|(speed, max_torque)| phys::Motor { speed, max_torque }),
+        },
+        RigidJointKind::Weld { stiffness, damping } => phys::JointKind::Weld { stiffness, damping },
+    }
+}
+
 impl RigidServer for EmberRigid {
     fn set_gravity(&mut self, gravity: Vec2) {
         self.world.set_gravity(to_p(gravity));
@@ -399,15 +416,7 @@ impl RigidServer for EmberRigid {
     }
 
     fn create_joint(&mut self, def: &RigidJointDef) -> Option<u64> {
-        let kind = match def.kind {
-            RigidJointKind::Hinge { limits, motor } => phys::JointKind::Revolute {
-                limits,
-                motor: motor.map(|(speed, max_torque)| phys::Motor { speed, max_torque }),
-            },
-            RigidJointKind::Weld { stiffness, damping } => {
-                phys::JointKind::Weld { stiffness, damping }
-            }
-        };
+        let kind = joint_kind(def.kind);
         self.world.create_joint(&phys::JointSettings {
             a: def.a,
             b: def.b,
@@ -429,6 +438,10 @@ impl RigidServer for EmberRigid {
 
     fn set_joint_break(&mut self, joint: u64, force: f32, torque: f32) {
         self.world.set_joint_break(joint, force, torque);
+    }
+
+    fn set_joint_kind(&mut self, joint: u64, kind: RigidJointKind) -> bool {
+        self.world.set_joint_kind(joint, joint_kind(kind))
     }
 
     fn joint_force(&self, joint: u64) -> f32 {

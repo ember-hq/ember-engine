@@ -306,6 +306,14 @@ pub trait RenderingServer {
     /// default does nothing.
     fn draw_lights(&mut self, _ambient: Color, _lights: &[Light], _shadows: &[Outlines]) {}
 
+    /// Keep `lights` off everything drawn so far (v0.5 P1, ADR-129): it
+    /// is darkened so that the next [`draw_lights`](Self::draw_lights)
+    /// with the same `ambient`, lights and shadows leaves it at `ambient`,
+    /// as if no light reached it. The tree calls it after the last
+    /// `lit: false` layer under a `Darkness2D`. The default does nothing
+    /// (the lights reach it).
+    fn draw_unlit(&mut self, _ambient: Color, _lights: &[Light], _shadows: &[Outlines]) {}
+
     // --- Shaders (v0.4 L2, ADR-097) ---
 
     /// Compile a custom shader. An error says what is wrong, at the

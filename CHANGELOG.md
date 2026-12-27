@@ -9,6 +9,15 @@ the starter kit.
 
 ### Added
 
+- **Polish for the demo game** (ADR-129). `SurfaceLayer2D.smooth_top`
+  draws snow as slopes between columns and `smooth_collision` lets a
+  capsule glide over footprints (a new sloped `Shape::Ramp` in the
+  kinematic world, convex pieces in the rigid one). `ParallaxLayer.lit`
+  and `CanvasLayer.lit` keep far layers out of the lights (they take the
+  ambient only). Autotiles with 47 edges are blob sets that look at the
+  corners too. One-way platforms: a tile with `one_way: true` or a
+  `CollisionShape2D` with `one_way_collision` stops a kinematic body only
+  from above.
 - **What the demo game needed** (ADR-128). Luau gets keys, pad buttons
   and mouse buttons by name, outside actions (`input.key_down("F")`,
   `key_pressed`, `key_released`, `button_*`, `mouse_*`), the text typed
@@ -338,6 +347,12 @@ the starter kit.
 
 ### Fixed
 
+- A `CarvableSprite` made or given a texture by a script has its pixels
+  in that same call (no frame of 0); a split-off piece keeps the texture
+  name and the groups. A hinge or weld whose motor, limits or springiness
+  change is changed in place, so a hinge's angle no longer starts again
+  from 0. Rectangles and meshes drawn over a normal-mapped tile are lit
+  flat instead of by the tile's bumps (ADR-129).
 - **A CanvasLayer drawn after a UiRoot stays on the screen.** A UiRoot
   leaving screen space put the world camera back even inside a
   CanvasLayer, so a later layer moved with the `Camera2D` (on a notched

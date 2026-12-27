@@ -550,6 +550,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `rotation` | number | `0` | Turns the whole layer, in radians. |
 | `scale` | vector | `vec2(1, 1)` | Grows or shrinks the whole layer: 1 is its own size. |
 | `visible` | bool | `true` | Off hides the layer and everything on it. |
+| `lit` | bool | `true` | Off: the lights of a Darkness2D do not reach this layer; it is darkened flat. For a backdrop behind the world (layer below 0). |
 
 ### CarvableSprite
 
@@ -614,6 +615,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `points` | array | `{}` | The polygon's corners, in the node's own pixels: at most 8, making a convex shape (a dent is filled in). |
 | `disabled` | bool | `false` | On: the shape takes no part in collisions or areas. |
 | `casts_shadow` | bool | `false` | On: it stops the light of a Light2D whose shadows are on, and leaves a shadow behind it. |
+| `one_way_collision` | bool | `false` | On: under a static or kinematic body, it stops a KinematicBody2D only from above (a log bridge, a shelf): it jumps up through and lands on top. Rigid bodies take it as solid. |
 
 ### Darkness2D
 
@@ -879,6 +881,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `fog_amount` | number | `0` | How misty the layer looks, from 0 (as painted) to 1 (all fog colour). Far layers want more. |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 | `z` | number | `0` | Where the whole layer draws among the world: lower is behind. Its children's own z only sort them inside the layer. |
+| `lit` | bool | `true` | Off: the lights of a Darkness2D do not reach the layer (a far background); it and everything behind it are darkened flat. |
 
 ### Particles2D
 
@@ -1197,11 +1200,13 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `fall_rate` | number | `0` | Snow added everywhere, in pixels per second. 0: none. |
 | `collides` | bool | `true` | Bodies stand on it, on the map's collision layer. |
 | `collision_slope` | number | `0.5` | The steepest bodies feel it rise, in pixels per pixel, so a walker climbs out of footprints and dug edges. 0: the columns' own steps. |
+| `smooth_collision` | bool | `false` | Bodies stand on a smooth line through the columns instead of their flat steps, so a walker glides over small steps at any speed. |
 | `color` | color | `{ r = 0.9300000071525574, g = 0.949999988079071, b = 1, a = 1 }` | The snow's colour near the top. |
 | `top_color` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | The thin top edge's colour. |
 | `shade_color` | color | `{ r = 0.7200000286102295, g = 0.7900000214576721, b = 0.9200000166893005, a = 1 }` | The snow's colour at the bottom, against the ground. |
 | `pressed_color` | color | `{ r = 0.6600000262260437, g = 0.7300000190734863, b = 0.8700000047683716, a = 1 }` | Packed snow's colour: footprints and tracks. |
 | `edge_width` | number | `1` | How thick the top edge is, in pixels. |
+| `smooth_top` | bool | `false` | Draw the top as a smooth line through the columns instead of flat steps: at a close zoom the edge slopes gently instead of showing blocks. |
 | `edits` | table | `{}` | The depths changed since they were made, by chunk. Saved; only chunks with changes are written. |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 | `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
