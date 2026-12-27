@@ -1,0 +1,14 @@
+// The ramps of `make perf` (v0.5 Q11, ADR-131): each scene grows its
+// tree in steps and the frames of each step are timed. Change one only
+// with a new baseline: perf/baselines/.
+(
+    format: 1,
+    name: "Perf: Ramps",
+    slug: "perf-ramp",
+    version: "0.1.0",
+    window: (
+        width: 960,
+        height: 540,
+    ),
+    main_scene: "scenes/sprites.escene",
+)

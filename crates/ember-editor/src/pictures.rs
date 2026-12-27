@@ -989,7 +989,7 @@ fn plan(shoot: &Shoot) -> Result<Plan, (i32, String)> {
 
 /// `ember-editor render` and `play`: returns the exit code.
 pub fn run(shoot: Shoot, classes: ClassDB) -> i32 {
-    play_scene(shoot, classes, false).0
+    play_scene(shoot, classes, None).0
 }
 
 /// What a timed run measured (`ember-editor perf`, ADR-124).
@@ -1002,17 +1002,45 @@ pub struct Timed {
     pub frames: Vec<(f64, f64)>,
     /// Nodes in the tree after the last frame.
     pub nodes: usize,
+    /// Nodes in the tree after each frame: a ramp's steps are read from
+    /// it (ADR-131).
+    pub nodes_at: Vec<usize>,
+    /// Each frame's allocations during its work: (how many, the bytes
+    /// asked for). Empty when the program does not count them
+    /// ([`crate::alloc_count`]).
+    pub allocs: Vec<(u64, u64)>,
+    /// The profiler's frames (ADR-099): the last `profile_frames` of the
+    /// run, played with the profiler on and not timed.
+    pub profiles: Vec<ember_scene::FrameProfile>,
+    /// How many frames at the end are played with the profiler on, on
+    /// top of the frames asked for. Set before the run.
+    pub profile_frames: u32,
+    /// What the game's scripts printed starting with `perf: `, without
+    /// it: a game's own numbers (ADR-131).
+    pub notes: Vec<String>,
     /// What the renderer sent the GPU in the last whole frame (Q10).
     pub render: ember_render_macroquad::RenderStats,
 }
 
-/// [`run`], timing each frame: the exit code and the times.
-pub fn run_timed(shoot: Shoot, classes: ClassDB) -> (i32, Timed) {
-    let (code, timed) = play_scene(shoot, classes, true);
+/// What a script prints for `ember-editor perf` to keep ([`Timed::notes`]).
+pub const PERF_NOTE: &str = "perf: ";
+
+/// [`run`], timing each frame: the exit code and the times. After the
+/// shoot's frames, `profile_frames` more are played with the profiler
+/// on ([`Timed::profiles`]).
+pub fn run_timed(shoot: Shoot, classes: ClassDB, profile_frames: u32) -> (i32, Timed) {
+    let (code, timed) = play_scene(
+        shoot,
+        classes,
+        Some(Timed {
+            profile_frames,
+            ..Timed::default()
+        }),
+    );
     (code, timed.unwrap_or_default())
 }
 
-fn play_scene(shoot: Shoot, classes: ClassDB, timed: bool) -> (i32, Option<Timed>) {
+fn play_scene(shoot: Shoot, classes: ClassDB, timed: Option<Timed>) -> (i32, Option<Timed>) {
     let plan = match plan(&shoot) {
         Ok(p) => p,
         Err((code, why)) => {
@@ -1056,7 +1084,7 @@ fn play_scene(shoot: Shoot, classes: ClassDB, timed: bool) -> (i32, Option<Timed
         printed: Rc::new(RefCell::new(Vec::new())),
         errors: 0,
         pictures: 0,
-        timed: timed.then(Timed::default),
+        timed,
     }));
     let (outcome, inner) = (code.clone(), session.clone());
     ember_render_macroquad::run_hidden("Ember", move || {
@@ -1237,15 +1265,31 @@ impl Session {
         let input = self.plan.hands.input(frame);
         let game = self.game.as_mut()?;
         game.set_input(input);
+        // The frames past the ones asked for: the profiler's, not timed.
+        let asked = self.plan.frames;
+        let profiled = self.timed.is_some() && frame > asked;
+        if self.timed.is_some() && frame == asked + 1 {
+            game.tree.set_profiling(true);
+        }
+        let allocs = crate::alloc_count::counts();
         let start = std::time::Instant::now();
         let going = self.stepper.frame(game, FIXED_DT);
         if let Some(t) = self.timed.as_mut() {
             let work = start.elapsed().as_secs_f64() * 1000.0;
+            let allocs = allocs.zip(crate::alloc_count::counts());
             game.rendering_mut().wait_for_gpu();
-            t.frames
-                .push((work, start.elapsed().as_secs_f64() * 1000.0));
-            t.nodes = game.tree.len();
-            t.render = game.rendering().frame_stats();
+            if profiled {
+                t.profiles.push(game.tree.profile().clone());
+            } else {
+                t.frames
+                    .push((work, start.elapsed().as_secs_f64() * 1000.0));
+                t.nodes = game.tree.len();
+                t.nodes_at.push(t.nodes);
+                if let Some(((n0, b0), (n1, b1))) = allocs {
+                    t.allocs.push((n1 - n0, b1 - b0));
+                }
+                t.render = game.rendering().frame_stats();
+            }
         }
         self.log();
         if !going {
@@ -1255,7 +1299,8 @@ impl Session {
         if self.plan.snaps.contains(&frame) {
             self.snap(frame);
         }
-        (frame >= self.plan.frames).then(|| self.finish())
+        let profiled = self.timed.as_ref().map_or(0, |t| t.profile_frames);
+        (frame >= self.plan.frames + profiled).then(|| self.finish())
     }
 
     /// The scene, built and readied as `ember-player` does it.
@@ -1289,6 +1334,12 @@ impl Session {
             return;
         };
         let mut lines: Vec<String> = self.printed.borrow_mut().drain(..).collect();
+        if let Some(t) = self.timed.as_mut() {
+            t.notes.extend(lines.iter().filter_map(|line| {
+                let note = line.strip_prefix("print: ")?.strip_prefix(PERF_NOTE)?;
+                Some(note.to_string())
+            }));
+        }
         lines.extend(
             game.take_warnings()
                 .into_iter()

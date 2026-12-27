@@ -20,6 +20,7 @@
 //! - [`bridge`], [`mcp`]: the editor bridge an MCP client reaches the
 //!   open window through, and `ember-editor mcp` (ADR-103).
 
+pub mod alloc_count;
 pub mod app;
 pub mod bridge;
 pub mod check;

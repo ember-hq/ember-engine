@@ -68,6 +68,41 @@ fn pcall_does_not_outlive_the_time_limit() {
     host.describe(PATH).unwrap_err();
 }
 
+/// The clock is read once in a while, not at every turn (v0.5 Q12): a
+/// loop still stops close to its limit, and the script after it starts
+/// with its own time.
+#[test]
+fn the_time_limit_is_kept_closely_and_the_next_entry_starts_afresh() {
+    let host = LuaHost::from_sources([
+        (PATH, "while true do end"),
+        (
+            "scripts/b.luau",
+            "local n = 0 for i = 1, 200000 do n = n + i end",
+        ),
+    ])
+    .unwrap()
+    .with_time_limit(Duration::from_millis(50));
+    let start = std::time::Instant::now();
+    host.describe(PATH).unwrap_err();
+    let took = start.elapsed();
+    assert!(took >= Duration::from_millis(50), "{took:?}");
+    assert!(took < Duration::from_secs(2), "stopped late: {took:?}");
+    // Not stopped for what the first script did.
+    host.describe("scripts/b.luau").unwrap();
+}
+
+/// A script that ends before the clock is ever read is not stopped, and
+/// a short one that calls back and forth is neither.
+#[test]
+fn a_short_script_under_a_limit_runs_to_its_end() {
+    let text = "local function f(n) if n == 0 then return 0 end return 1 + f(n - 1) end\n\
+                for i = 1, 500 do assert(f(100) == 100) end";
+    let host = LuaHost::from_sources([(PATH, text)])
+        .unwrap()
+        .with_time_limit(Duration::from_secs(5));
+    host.describe(PATH).unwrap();
+}
+
 /// A save is written beside the old one, then takes its place.
 #[test]
 fn a_save_leaves_no_temporary_file() {

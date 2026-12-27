@@ -272,6 +272,7 @@ fn the_tools_are_described_and_none_reaches_a_shell_or_a_file() {
             "play_game",
             "stop_game",
             "game_console",
+            "measure_game",
             "undo",
             "redo"
         ]

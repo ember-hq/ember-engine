@@ -4,11 +4,14 @@
 writes how long their frames take and how much memory they use. Compared
 with a baseline saved on the same machine, it fails when a change made a
 case slower. It is not part of `make ci`: the numbers depend on the
-machine (ADR-124).
+machine (ADR-124). Since v0.5 it also says how many of a thing fit in a
+frame, what a frame allocates, where the CPU's time goes and what single
+calls cost (ADR-131), and it times a game of your own the same way
+(`make perf-game`, or the bridge's `measure_game`).
 
 ## What is measured
 
-Eleven cases (`ember-editor perf --list`):
+Seventeen cases (`ember-editor perf --list`):
 
 | Case | What it stresses |
 |---|---|
@@ -17,6 +20,11 @@ Eleven cases (`ember-editor perf --list`):
 | `particles` (`perf/particles`) | 32 emitters, about 12,000 particles alive |
 | `tilemap` (`perf/tilemap`) | a 512×256 TileMap with collision, the camera panning |
 | `luau` (`perf/luau`) | 1500 scripted nodes moving each frame, one script doing table work |
+| `ramp-sprites` (`perf/ramp`) | a ramp: 1000 to 50,000 sprites of one texture under a parent that moves |
+| `ramp-movers` | a ramp: the same sprites, each moved every frame by one Luau script (the bunny test) |
+| `ramp-nodes`, `ramp-deep` | ramps: 1000 to 100,000 plain nodes, right under one parent or in chains twenty deep |
+| `calls` (`perf/calls`) | 2000 nodes whose script's callbacks do nothing (4000 calls a frame), and single calls between Luau and the engine, timed in loops |
+| `micro` | small costs in Rust, no window: a signal's `emit` with 0, 1, 10 and 100 handlers, a node made and removed |
 | `editor` | the editor on a game of 2000 sprites, the pointer over the view |
 | `demo`, `platformer`, `litcheck`, `passcheck`, `parallaxcheck` | the kit games |
 
@@ -37,8 +45,99 @@ each number is the median.
 | Open | building the scene before the first frame (the editor: opening the game) |
 | Peak memory | the case's process at its biggest (not measured on Windows) |
 | Draw calls | the renderer's guess of the GPU draw calls in the last frame (below) |
+| Allocations a frame | what the frame's work asks the allocator for, and the kilobytes asked (below) |
 
 A frame much longer than its work is spent sending draws and on the GPU.
+
+After the timed frames, 60 more are played with the profiler on
+(ADR-099) and not timed: the table *Where the CPU's time goes* gives
+their mean scripts, physics, process, UI and draw, and the slowest
+script with its calls a frame. The profiler is off while frames are
+timed, so it costs them nothing.
+
+## Ramps: how many fit in a frame
+
+A ramp is a scene whose script grows the tree in steps (1000, 2000,
+5000… sprites) and holds each step for 90 frames. `perf` reads the steps
+from the tree's size: a step is the frames where it holds, without the
+first 15 (the tree settling after it grew). Each step gets its mean and
+p95 frame and its mean work, and the ramp one line:
+
+```text
+ramp-sprites: at 60 FPS, about 40600 nodes.
+```
+
+That is the node count whose mean frame is 16.7 ms, on the line between
+the two steps round it (`more than N` when the last step still fits).
+It is a frame with the GPU waited for, in a hidden window: a ceiling to
+compare runs with, not a promise for a game, whose sprites also carry
+scripts, physics and more than one texture. A ramp's row in the main
+table, and what `--compare` checks, is its last step.
+
+Two ramps differ only in who moves the sprites: `ramp-sprites` (their
+parent) and `ramp-movers` (one Luau script, a `position` written for
+each). The gap between them is what moving things from Luau costs.
+
+## Allocations
+
+`ember-editor`'s program counts what it asks the allocator for
+(`alloc_count.rs`: the system's allocator with two counters in front),
+and `perf` reads the counters round each frame's work. The column is the
+mean of the timed frames: how many allocations, and the kilobytes they
+asked for. Every allocation made through Rust counts, the Luau VM's
+included; memory C code takes itself (the GL driver) does not. A
+`realloc` counts as one allocation of the new size, so a list that grows
+by doubling to 1 MB reads as about 2 MB.
+
+Read it as a lead, not a verdict: many allocations a frame for few nodes
+(`calls`: about three for each script call) or many kilobytes for few
+allocations (a ramp: big lists built again each frame) show where to
+look. `--compare` fails when the count grows past the tolerance and by
+more than 50.
+
+## Small costs
+
+The `calls` case times single calls from Luau, during its warm-up: a
+loop of 100,000 of the same call, timed with `perf.clock()`, the best of
+five rounds, with the empty loop's own time taken off. The `micro` case
+does the same in Rust for a typed signal's `emit` and for the tree's
+bookkeeping. They are in the table *Small costs*, in nanoseconds, and
+`--compare` checks each (past the tolerance and 5 ns).
+
+`ember-editor perf`, `play` and `test`, and the editor's Play, stop a
+script callback that runs for five seconds. The hook that does it counts
+the turns of a Luau loop and reads the clock once in 64 (ADR-132): a
+count for every turn, which `ember-player` and an exported game, with no
+limit set, do not pay.
+
+## A game of your own
+
+```bash
+make perf-game PROJECT=games/my-game
+make perf-game PROJECT=games/my-game PERF="--scene scenes/night.escene --frames 600 --input tests/walk.input"
+```
+
+plays the game's main scene (or `--scene`) as a perf case: the same
+table, three runs, the median. `--warmup N` sets the frames played
+first (30), `--input` gives the player's hands (an input script, as for
+`ember-editor play`), and `--baseline <file>` with `--save-baseline` or
+`--compare` keeps the game's own baseline.
+
+A game's scripts add numbers of their own by printing them:
+
+```luau
+local t = perf.clock()
+rebuild_forest()
+print(string.format("perf: rebuild the forest %.2f ms", (perf.clock() - t) * 1000))
+```
+
+A printed line `perf: <name> <value> <unit>` is kept with the case, shown
+in *Small costs* and compared with the baseline's number of that name.
+A name printed more than once keeps its last value.
+
+From an MCP client, the bridge's `measure_game` tool does one such run
+on the open game and answers with the same numbers as JSON
+(`crates/ember-editor/BRIDGE.md`): call it before and after a change.
 
 ## Draw calls: why a frame is slow on the GPU
 
@@ -76,7 +175,7 @@ can do:
 ## Run it
 
 ```bash
-make perf                                   # all cases, ~1 minute
+make perf                                   # all cases, several minutes
 make perf PERF="--only sprites,lights --runs 1"
 ```
 
@@ -176,6 +275,12 @@ each. It now closes one frame with both passes' draws.
 
 ## Known limits
 
+- A ramp's steps grow by a factor of two to five, and what fits at 60
+  FPS is read on a straight line between two of them: where the cost
+  grows faster than the count, the true number is lower than the line
+  says.
+- The allocation count is the editor program's; `ember-player` does not
+  count.
 - The draw call guess counts the breaks the renderer knows of; text and
   shapes switching textures inside macroquad are not seen, so a UI
   (the `editor` case) sends more than it says.

@@ -140,7 +140,16 @@ pub(crate) struct Shared {
     limit: Cell<Option<Duration>>,
     /// When the running entry has to be done.
     deadline: Rc<Cell<Option<Instant>>>,
+    /// The running entry was seen past its deadline: every turn of it
+    /// is an error from then on, so `pcall` cannot go on.
+    overtime: Rc<Cell<bool>>,
 }
+
+/// The time limit's hook reads the clock once in this many turns (a
+/// turn: a loop going round, or a call). Reading it at every turn made
+/// an empty loop turn cost 20 ns; counted this way it costs 9 (v0.5
+/// Q12, ADR-132), and a script is stopped at most 64 turns late.
+const CLOCK_EVERY: u32 = 64;
 
 impl Shared {
     /// Run `f`, one entry into Lua, under the time limit if there is
@@ -150,8 +159,10 @@ impl Shared {
             return f();
         };
         self.deadline.set(Some(Instant::now() + limit));
+        self.overtime.set(false);
         let result = f();
         self.deadline.set(None);
+        self.overtime.set(false);
         result
     }
 
@@ -316,6 +327,7 @@ impl LuaHost {
             saves: Rc::default(),
             limit: Cell::new(None),
             deadline: Rc::default(),
+            overtime: Rc::default(),
         });
         crate::api::register(&shared.vm.borrow(), &shared)?;
         let methods = crate::node::methods(&shared)?;
@@ -373,13 +385,24 @@ impl LuaHost {
     /// Builder: stop a script that runs for more than `limit` in one go
     /// (its top level, or one callback) with a script error. Without it
     /// a loop that never ends hangs the program: the editor sets one.
-    /// Costs a little on every turn of a loop. Native only: the web has
-    /// no clock to ask here.
+    /// Costs a count on every turn of a loop, and the clock read once in
+    /// `CLOCK_EVERY` turns. Native only: the web has no clock to ask
+    /// here.
     pub fn with_time_limit(self, limit: Duration) -> Self {
         self.shared.limit.set(Some(limit));
         let deadline = self.shared.deadline.clone();
+        let overtime = self.shared.overtime.clone();
+        let turns = Cell::new(0u32);
         self.shared.lua.set_interrupt(move |lua| {
-            if deadline.get().is_some_and(|at| Instant::now() >= at) {
+            let turn = turns.get().wrapping_add(1);
+            turns.set(turn);
+            if !overtime.get()
+                && turn.is_multiple_of(CLOCK_EVERY)
+                && deadline.get().is_some_and(|at| Instant::now() >= at)
+            {
+                overtime.set(true);
+            }
+            if overtime.get() {
                 return Err(located(
                     lua,
                     format!(

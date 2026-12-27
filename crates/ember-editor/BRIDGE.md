@@ -51,6 +51,7 @@ or the editor stops it too. A new session gets a new token.
 | `read_output` | The last lines of Output |
 | `play_game`, `stop_game` | Play (the main scene, or the open one) and Stop |
 | `game_console` | A line of Luau in the running game, as the Console tab |
+| `measure_game` | Times the game with no window, in its own process: frame times, where the CPU's time goes, allocations, draw calls (`docs/guides/performance.md`) |
 | `undo`, `redo` | As Cmd+Z and Shift+Cmd+Z |
 
 Nothing is saved unless the client calls `editor.save()` in Luau, or you
@@ -70,7 +71,10 @@ plays, editing tools are refused, as the editor's panels are.
   reachable), no file outside the game folder, and runs no script that a
   scene or project file names: only the Luau the client sends, in the same
   sandbox as the editor's console (no `os`, `io`, `require`, network).
-  Play runs the game's own scripts, as the Play button does.
+  Play runs the game's own scripts, as the Play button does, and so does
+  `measure_game`, in a process of its own: the editor's own program, with
+  no window, playing the game folder as saved (an input script it is given
+  must be a file of that folder).
 - **Seen and undone.** While a client is connected the chip says so. Every
   change is an undo step and a line in Output.
 - The editor never asks for, stores or logs a password.

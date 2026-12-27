@@ -1,0 +1,16 @@
+(
+    format: 1,
+    uid: "uid://perf_ramp_movers",
+    nodes: [
+        (
+            name: "Main",
+            class: "Node2D",
+            script: "scripts/movers.luau",
+        ),
+        (
+            name: "Field",
+            class: "Node2D",
+            parent: ".",
+        ),
+    ],
+)

@@ -1,0 +1,26 @@
+(
+    format: 1,
+    uid: "uid://perf_calls_main",
+    nodes: [
+        (
+            name: "Main",
+            class: "Node2D",
+            script: "scripts/calls.luau",
+        ),
+        (
+            name: "Child",
+            class: "Node2D",
+            parent: ".",
+        ),
+        (
+            name: "Holder",
+            class: "Node2D",
+            parent: ".",
+        ),
+        (
+            name: "Scratch",
+            class: "Node2D",
+            parent: ".",
+        ),
+    ],
+)
