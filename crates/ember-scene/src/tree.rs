@@ -34,6 +34,9 @@ struct NodeSlot {
     /// Its transform, kept while the node is checked out: where its
     /// children are then (v0.4 Q2).
     out_transform: Option<ember_core::math::Transform2D>,
+    /// In the tree's `touched` list: a script wrote one of its
+    /// properties in this pass (v0.5 Q12, ADR-131).
+    touched: bool,
 }
 
 enum DeferredCmd {
@@ -255,6 +258,7 @@ impl NodeTree {
             sounds: Vec::new(),
             out_name: None,
             out_transform: None,
+            touched: false,
         })
     }
 
@@ -1332,8 +1336,15 @@ impl NodeTree {
 
     /// A script set a property of `id`: it catches up at the end of the
     /// pass ([`Node::catch_up`]).
+    ///
+    /// The slot says whether the node is in the list already: looking
+    /// through the list instead made a pass that wrote to `n` nodes cost
+    /// `n²` (50,000 sprites moved from Luau: 566 ms a frame, ADR-131).
     pub fn touch(&mut self, id: NodeId) {
-        if !self.touched.contains(&id) {
+        if let Some(slot) = self.nodes.get_mut(id)
+            && !slot.touched
+        {
+            slot.touched = true;
             self.touched.push(id);
         }
     }
@@ -1344,7 +1355,15 @@ impl NodeTree {
         if self.touched.is_empty() {
             return;
         }
-        for id in std::mem::take(&mut self.touched) {
+        let touched = std::mem::take(&mut self.touched);
+        // The marks first: a node touched again by a `catch_up` below
+        // joins the next list, as it did when the list was looked through.
+        for &id in &touched {
+            if let Some(slot) = self.nodes.get_mut(id) {
+                slot.touched = false;
+            }
+        }
+        for id in touched {
             self.with_node(id, servers, 0.0, None, |node, ctx| node.catch_up(ctx));
         }
         self.flush(servers);
@@ -1803,6 +1822,7 @@ impl NodeTree {
             sounds: Vec::new(),
             out_name: None,
             out_transform: None,
+            touched: false,
         });
         self.pending.push(DeferredCmd::Activate(id));
         if let Some(parent) = parent {
