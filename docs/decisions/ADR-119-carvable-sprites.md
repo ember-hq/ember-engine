@@ -103,6 +103,18 @@ as this round, so the collision side must not depend on P1's code.
    Today the pieces are spawned as siblings of the carvable, so under a
    body they stay part of it until P1 does that.
 
+   *Wave 3 note (2026-12-27): built.* The rigid world reads
+   `convex_shapes()` when `shapes_version()` moves and turns the metres
+   back into the sprite's pixels with the node's own `pixels_per_metre`,
+   then into the body's pixels, so the project's pixels per metre alone
+   sets the scale (the node's value only matters to other Rust users).
+   A carvable child replaces the body's `CollisionShape2D` children.
+   Before each rigid step, a `RigidBody2D` holding two or more carvables
+   (after a split) is cut into bodies: each extra carvable moves under a
+   copy of the body (pose, velocities, material, layers, awake), named
+   `Body_1`, `Body_2`… A body with a set `mass` shares it by area; with
+   `mass` 0 each piece's mass comes from its area × `density` as before.
+
 ## Timings
 
 `cargo run --release -p ember-core --example carve_bench` (native: M2 Pro;

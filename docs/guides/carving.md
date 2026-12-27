@@ -100,7 +100,7 @@ end
 | `connectivity` | `Four` | Whether a corner holds two pixels together. |
 | `min_piece_area` | `6` | Smaller pieces are crumbs: cleared. |
 | `simplify` | `0.75` | How far, in pixels, the outline for a rigid body may stray from the pixels. |
-| `pixels_per_metre` | `100` | For the shapes a rigid body gets. |
+| `pixels_per_metre` | `100` | The metres of `convex_shapes()` for your own Rust code. Rigid bodies use the project's pixels per metre, not this. |
 | `centered`, `offset`, `modulate`, `filter` | | As on `Sprite`. |
 
 ## What is saved
@@ -113,12 +113,16 @@ your own save and play them again.
 
 ## Collision
 
-Today a carvable under a body collides with a set of rectangles that
-cover its solid pixels exactly. They follow the node's place and scale,
-but not its rotation: keep collision carvables upright.
+A carvable under a body collides. For character movement
+(`move_and_slide`, areas) it is a set of rectangles that cover its solid
+pixels exactly; they follow the node's place, scale and rotation (a
+turned carvable collides with the box around each rectangle).
 
-The node also builds convex pieces of its outline in metres, for the
-rigid bodies of engine round P1 (ADR-119 says how they plug in).
+For rigid bodies it is its convex pieces, rebuilt after each cut: a
+carvable wall under a `StaticBody2D` holds crates up, and under a
+`RigidBody2D` the carvable **is** the body's shape. A piece split off a
+rigid body's carvable gets a body of its own (see
+[rigid bodies](physics.md#changing-a-bodys-shape-carving)).
 
 ## Speed
 

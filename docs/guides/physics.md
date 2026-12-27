@@ -27,8 +27,9 @@ from its `CollisionShape2D` children: boxes (turn them with `rotation`),
 circles, capsules (`radius` and `height`) and convex polygons (`points`,
 up to 8 corners). Several shapes make one compound body.
 
-`StaticBody2D`, `KinematicBody2D` and `TileMap` collision all hold rigid
-bodies up. A kinematic body moved by your script carries the bodies on it.
+`StaticBody2D`, `KinematicBody2D`, `TileMap` and `ChunkedTileMap`
+collision all hold rigid bodies up (an endless map's chunks too, as they
+load, and a dug cell lets the body fall in). A kinematic body moved by your script carries the bodies on it.
 
 ## Units
 
@@ -53,6 +54,10 @@ What you set on nodes stays in the units you see:
 | `mass` | kilograms (0: from the shapes' area × `density`) |
 | `density` | kilograms a square metre |
 | `break_force`, `break_torque`, `max_motor_torque` | newtons, newton metres |
+
+The same three numbers are on the editor's **Project Settings ›
+Physics** card; saving changes them in `game.eproject` in place, comments
+kept.
 
 Pick a real size for things (a log 50 cm long is 12 pixels at 24 px/m)
 and real densities (wood 500–800, water 1000): they then fall and swing
@@ -132,10 +137,27 @@ Set `broken` to true yourself to cut a joint from a script.
 
 ## Changing a body's shape (carving)
 
-`RigidBody2D.set_pieces` (Rust) replaces the body's shapes with convex
-pieces in the body's own pixels. The body keeps where it is and how fast
-it moves; only its mass changes. Pieces too thin or with more than 8
-corners are left out.
+Put a `CarvableSprite` under a `RigidBody2D` and the sprite's solid
+pixels are the body's shape: its `CollisionShape2D` children are then
+left out. Each chop or carve rebuilds the shape at the next physics step;
+the body keeps where it is and how fast it moves, only its mass changes
+(from the wood left × `density`).
+
+When a carve splits the sprite in two (`split`), the new piece gets a
+body of its own at the next step: a copy of the first body (same
+density, friction, layers, velocity, awake) named `Tree_1`, `Tree_2`…
+beside it, with the piece moved under it. A body with a set `mass` shares
+it between the pieces by their area. So a saw cut through a fallen trunk
+gives two logs that roll and stack on their own.
+
+`set_pieces` replaces a body's shapes with your own convex pieces, in the
+body's own pixels (Luau: `body:set_pieces({{vec2(-8, -8), vec2(8, -8),
+vec2(0, 8)}})`; `{}` goes back to the body's shapes). Pieces too thin or
+with more than 8 corners are left out.
+
+`crates/ember-player/fellcheck` puts it all together: a tree felled with
+a notch and a back cut on a hinge, then sawn into logs, on a procgen
+ground made in chunks.
 
 ## Determinism
 

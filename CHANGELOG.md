@@ -70,6 +70,16 @@ the starter kit.
   outlines, convex pieces in metres for rigid bodies) is in
   `ember_core::carve`. `ember-player/carvecheck` is a small game to try
   it: chop a trunk, saw a log. See `docs/guides/carving.md`.
+- **The four new pieces work together.** A `CarvableSprite` under a
+  `RigidBody2D` is the body's shape, rebuilt after each cut, and a piece
+  split off gets a rigid body of its own (a saw cut through a fallen trunk
+  makes two logs); carvables under static bodies hold rigid bodies too,
+  turned or not. `ChunkedTileMap` chunks hold rigid bodies as they load.
+  Luau gets `body:set_pieces(pieces)`. Project Settings has a Physics
+  card (pixels per metre, gravity, sub-steps). In Rust, `NoiseGround`
+  fills a `ChunkedTileMap` from a `NoiseLayer` and
+  `ScatterSetup::chunk_points` gives a chunk's scattered points.
+  `ember-player/fellcheck` fells a tree on a procgen ground with all four.
 - **Help in the editor** (ADR-117), offline. F1 opens it; with a node
   selected, on that node's page (its properties, signals and methods).
   Help › What's New and All Changes show the release notes, and the

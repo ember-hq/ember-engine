@@ -105,6 +105,10 @@ after your handler ran; from then on every change is an edit.
 `chunk_dropped(cx, cy)` tells you a chunk went: free the trees or props you
 placed on it.
 
+A chunk's solid cells hold rigid bodies up as soon as it is made, and a
+cell you dig out lets them fall in (see [rigid bodies](physics.md)). For a
+ground from noise, see [procedural generation](procedural-generation.md#on-a-chunkedtilemap).
+
 ### Making chunks in Rust (procedural nodes)
 
 ```rust
@@ -119,7 +123,8 @@ let map = ChunkedTileMap::new(Vec2::splat(16.0), 32).with_generator(
 ```
 
 Or `map.set_generator(Arc::new(my_node_generator))`: a procedural node does
-it from its `ready`. A generator runs on the main thread, one chunk at a
+it from its `ready`. `NoiseGround` is one ready made: ground columns from a
+`NoiseLayer`, a tile per depth band. A generator runs on the main thread, one chunk at a
 time, within `generate_budget_ms` per frame.
 
 ### What is saved
