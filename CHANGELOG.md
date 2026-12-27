@@ -362,6 +362,16 @@ the starter kit.
 
 ### Fixed
 
+- **A script that writes to many nodes in one frame no longer slows
+  down with the square of their number** (ADR-131): 50,000 sprites moved
+  by one Luau script took 566 ms a frame and take 40. About 21,200 fit
+  in a 60 FPS frame, from 6,700.
+- **The script time limit costs less** (ADR-131). The editor's Play,
+  `ember-editor play`, `test` and `perf` stop a callback that runs for
+  five seconds; the check read the clock at every turn of a Luau loop
+  and now reads it once in 64. An empty loop turn went from 20 ns to 9,
+  the `luau` stress case's work from 4.65 ms to 4.01. Exported games set
+  no limit and were not affected.
 - A `CarvableSprite` made or given a texture by a script has its pixels
   in that same call (no frame of 0); a split-off piece keeps the texture
   name and the groups. A hinge or weld whose motor, limits or springiness

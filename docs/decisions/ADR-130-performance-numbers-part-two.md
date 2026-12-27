@@ -132,7 +132,8 @@ The demo game ("Let's Make Some Firewood", its first morning played by
 about 200 draw calls, 6700 allocations a frame.
 
 What the numbers found. None is fixed in this round: this one only
-measures, and its baseline is the *before* of the fixes.
+measures. Findings 1 and 2 are fixed in round Q12 (ADR-131), which has
+the numbers after; the table above is the *before*.
 
 1. **Writing a property of many nodes from Luau is quadratic.**
    `NodeTree::touch` keeps the nodes a script wrote to in a list and
@@ -164,9 +165,9 @@ measures, and its baseline is the *before* of the fixes.
    reference scenes) are met by every case but the two ramps' last
    steps.
 
-`make perf` takes several minutes instead of one. Most of it is
-`ramp-movers`' last step until finding 1 below is fixed: 150 frames of
-566 ms, three times, is over four minutes. The ramps hold up to 1.4 GB
+`make perf` takes several minutes instead of one. Most of it was
+`ramp-movers`' last step until finding 1 below was fixed (ADR-131): 150
+frames of 566 ms, three times, is over four minutes. The ramps hold up to 1.4 GB
 for a moment (100,000 nodes).
 
 The numbers are the editor's way of playing: `perf`, `play`, `test` and

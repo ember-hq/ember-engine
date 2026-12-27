@@ -105,10 +105,10 @@ bookkeeping. They are in the table *Small costs*, in nanoseconds, and
 `--compare` checks each (past the tolerance and 5 ns).
 
 `ember-editor perf`, `play` and `test`, and the editor's Play, stop a
-script callback that runs for five seconds; the hook that does it reads
-the clock at every turn of a Luau loop. `ember-player` and an exported
-game set no such limit, so a loop-heavy script runs faster there than
-these numbers say.
+script callback that runs for five seconds. The hook that does it counts
+the turns of a Luau loop and reads the clock once in 64 (ADR-131): a
+count for every turn, which `ember-player` and an exported game, with no
+limit set, do not pay.
 
 ## A game of your own
 
@@ -277,8 +277,8 @@ each. It now closes one frame with both passes' draws.
 
 - A ramp's steps grow by a factor of two to five, and what fits at 60
   FPS is read on a straight line between two of them: where the cost
-  grows faster than the count (`ramp-movers` in 0.5), the true number is
-  lower than the line says.
+  grows faster than the count, the true number is lower than the line
+  says.
 - The allocation count is the editor program's; `ember-player` does not
   count.
 - The draw call guess counts the breaks the renderer knows of; text and
