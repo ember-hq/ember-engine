@@ -1978,3 +1978,23 @@ end
     let seed = i64::from(WorldSeed::from_text("snowy pines").value());
     assert_eq!(g.field(root, "seed"), Some(Variant::Int(seed)));
 }
+
+/// v0.5 G1: the procedural generation guide's chunk filler runs as
+/// written, and gives air above the ground and stone deep down.
+#[test]
+fn the_procgen_guides_chunk_filler_runs() {
+    let guide = include_str!("../../../docs/guides/procedural-generation.md");
+    let start = guide.find("local seed = 2026").unwrap();
+    let end = start + guide[start..].find("```").unwrap();
+    let source = format!(
+        "{}\nexport = {{ top = \"\", deep = \"\" }}\nfunction ready(self)\n    self.top = cell(0, -20) or \"air\"\n    self.deep = cell(0, 40) or \"air\"\nend\n",
+        &guide[start..end]
+    );
+    let tree = rooted("scripts/a.luau");
+    let mut g = Game::new(tree, &[("scripts/a.luau", source.as_str())]);
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    let root = g.tree.root().unwrap();
+    assert_eq!(g.field(root, "top"), Some(Variant::String("air".into())));
+    assert_eq!(g.field(root, "deep"), Some(Variant::String("stone".into())));
+}
