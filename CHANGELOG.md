@@ -9,6 +9,18 @@ the starter kit.
 
 ### Added
 
+- **Text is the engine's** (ADR-137, the third step towards a second
+  backend, ADR-134). Fonts are read, measured and rasterized by the
+  engine (`ember_servers::text::Fonts`); a backend only draws the
+  glyphs. A line of text is then the same width whatever draws it, and
+  the built-in font is a file of the engine's own (ProggyClean, as
+  before). Text looks as it did: the editor's is the same to the pixel,
+  and in four of the approved pictures one to three letters of the
+  built-in font moved by one pixel, where the GPU used to round a
+  letter sitting exactly between two pixels either way. The engine now
+  places that font on whole pixels itself, so it is the same on every
+  GPU. The editor holds about 20 MB less memory.
+
 - **A window that names no backend** (ADR-136, the second step towards
   a second backend, ADR-134). For a game built in Rust:
   `ember::open_window(config, |renderer, audio| game)` opens the window
