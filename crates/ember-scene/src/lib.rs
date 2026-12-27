@@ -53,11 +53,11 @@ mod test_support;
 // self-alias pattern (tokio, bytemuck, serde use it).
 extern crate self as ember_scene;
 
+pub use app_life::{AppEvent, AppLife, AppLifeSettings};
 pub use chunked_tiles::{
     CellRect, ChunkBuffer, ChunkDropped, ChunkGenerator, ChunkKey, ChunkNeeded, ChunkRequest,
     ChunkStats, ChunkedTileMap, OriginShifted,
 };
-pub use app_life::{AppEvent, AppLife, AppLifeSettings};
 pub use class_db::{
     BUILTIN_CLASSES, BUILTIN_GROUPS, ClassDbNodes, NodeGroup, builtin_classes, register_builtin,
 };
