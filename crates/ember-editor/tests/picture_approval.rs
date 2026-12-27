@@ -41,6 +41,20 @@ const MAX_DIFFERING: f64 = 0.001;
 /// the same machine draws it the same every run.
 const WEBCHECK_MAX_DIFFERING: f64 = 0.005;
 
+/// The carve check's clicks (pixels of the 320 × 180 picture): eight axe
+/// strokes at the trunk's foot, four from each side, then a saw cut.
+const CARVECHECK_HANDS: &str = "\
+5 click 40 128
+8 click 40 128
+11 click 40 128
+14 click 40 128
+17 click 100 128
+20 click 100 128
+23 click 100 128
+26 click 100 128
+32 click 200 137
+";
+
 /// Where one case's pictures come from.
 struct Case {
     /// The picture's file name (without `.png`) in `tests/approved/`.
@@ -96,6 +110,16 @@ const CASES: &[Case] = &[
         game: "crates/ember-player/parallaxcheck",
         frame: 120,
         hands: None,
+        max_differing: None,
+    },
+    // The carve check (C1): a notch chopped into the trunk from both
+    // sides, the lower log sawn in two, the upper one notched from its
+    // carved_mask.
+    Case {
+        name: "carvecheck-chop-saw",
+        game: "crates/ember-player/carvecheck",
+        frame: 60,
+        hands: Some(CARVECHECK_HANDS),
         max_differing: None,
     },
     // The New Game templates.
