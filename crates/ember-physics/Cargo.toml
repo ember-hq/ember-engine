@@ -1,0 +1,24 @@
+[package]
+name = "ember-physics"
+version.workspace = true
+edition.workspace = true
+description = "Ember's own 2D rigid-body physics library: a fork of box2d-rust 1.4.0 (a pure Rust port of Box2D v3.1 by Erin Catto)."
+license = "MIT"
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# Large-world mode (Box2D's BOX2D_DOUBLE_PRECISION). Ember uses f32 and
+# never turns it on; it is kept so the fork's own tests still cover it.
+double-precision = []
+
+[dependencies]
+
+[[example]]
+name = "benchmark"
+path = "examples/benchmark/main.rs"
+
+[[example]]
+name = "demo_scenes"
+path = "examples/demo_scenes.rs"
