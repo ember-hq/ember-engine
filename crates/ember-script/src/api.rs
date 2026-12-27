@@ -430,6 +430,21 @@ fn physics(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
             },
         )?,
     )?;
+    let s = shared.clone();
+    t.raw_set(
+        "wind_at",
+        lua.create_function(move |_, at: Vector| {
+            let v = s.with_ctx(|ctx, _| ctx.wind_at(Vec2::new(at.x(), at.y())))?;
+            Ok(vector(v))
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "gust_at",
+        lua.create_function(move |_, at: Vector| {
+            s.with_ctx(|ctx, _| ctx.tree().wind_field().gust_at(Vec2::new(at.x(), at.y())))
+        })?,
+    )?;
     Ok(t)
 }
 

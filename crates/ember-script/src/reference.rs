@@ -343,6 +343,18 @@ pub const ENTRIES: &[Entry] = &[
         "The first body on the line, or `nil`: `hit.node`, `hit.point`, `hit.normal` (the side it hit, pointing back) and `hit.distance`. `mask` is the collision layers to meet (all by default).",
     ),
     table(
+        "physics",
+        "wind_at",
+        "physics.wind_at(position) → vec2",
+        "The wind at a world point, in pixels a second: the sum of the scene's `WindZone2D`s, gusts and swirls included (v0.5 W1). `vec2(0, 0)` without one.",
+    ),
+    table(
+        "physics",
+        "gust_at",
+        "physics.gust_at(position) → number",
+        "How strong the gust is at a world point, 0 (calm) to 1 (a full gust): what a rustle or a sway can follow.",
+    ),
+    table(
         "time",
         "now",
         "time.now() → number",
@@ -722,6 +734,37 @@ pub const ENTRIES: &[Entry] = &[
         "shake",
         "camera:shake(intensity, seconds)",
         "Shakes the view by up to `intensity` world units, fading out. A stronger shake goes on.",
+    ),
+    class(
+        "Camera2D",
+        "zoom_to",
+        "camera:zoom_to(factor, seconds?, ease?)",
+        "Glides `zoom` to `factor` over `seconds` (0.5 by default; 0 at once), along an ease named as a `Tween`'s (`\"QuadInOut\"` by default). With `whole_zoom` on, the view steps through whole zooms, so pixels stay sharp.",
+    ),
+    class(
+        "Camera2D",
+        "frame",
+        "camera:frame(targets, margin?, seconds?)",
+        "Keeps every target (a `vec2` or a node, followed as it moves) in view: moves to their middle and zooms out as far as they need, with `margin` canvas pixels of room (16), never in past `zoom`; blends there over `seconds` (0.5). For a falling tree: `{stump, top}`.",
+    ),
+    class(
+        "Camera2D",
+        "release",
+        "camera:release(seconds?)",
+        "Stops framing: back to the camera's own view over `seconds` (0.5).",
+    ),
+    class(
+        "Decals2D",
+        "stamp",
+        "decals:stamp(texture?, position, rotation?)",
+        "Leaves a mark: the picture at `texture` (a path; `nil` or `\"\"`, the layer's own) centred on a world point, turned `rotation` radians. Past `max_stamps` the oldest goes. An error past 64 different pictures.",
+    ),
+    class("Decals2D", "clear", "decals:clear()", "Forgets every mark."),
+    class(
+        "Sky2D",
+        "ambient",
+        "sky:ambient() → color",
+        "The light of the hour (`time_of_day`): what its `darkness` is set to.",
     ),
 ];
 
