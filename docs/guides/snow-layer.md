@@ -210,6 +210,14 @@ kept.
 | `top_color` | white | the thin top edge |
 | `pressed_color` | grey-blue | packed snow (prints, tracks) |
 | `edge_width` | 1 | the top edge's thickness, px |
+| `smooth_top` | off | draw the top as a smooth line, not column steps |
+
+**Close-ups.** Each column is drawn flat, so a camera zoomed in a lot
+(a 4x or 8x close-up) shows the columns as blocks. Turn `smooth_top` on:
+the top becomes a line through the middles of the columns, their depths
+a little smoothed with their neighbours (for drawing only: digging,
+collision and `surface_y` still read the columns). The edge then slopes
+gently at screen pixels. A cliff in the ground under it stays upright.
 
 It is lit flat (no normal map). Only chunks that changed rebuild their
 mesh, and only chunks in view are drawn.

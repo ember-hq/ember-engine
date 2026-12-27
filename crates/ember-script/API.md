@@ -1202,6 +1202,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `shade_color` | color | `{ r = 0.7200000286102295, g = 0.7900000214576721, b = 0.9200000166893005, a = 1 }` | The snow's colour at the bottom, against the ground. |
 | `pressed_color` | color | `{ r = 0.6600000262260437, g = 0.7300000190734863, b = 0.8700000047683716, a = 1 }` | Packed snow's colour: footprints and tracks. |
 | `edge_width` | number | `1` | How thick the top edge is, in pixels. |
+| `smooth_top` | bool | `false` | Draw the top as a smooth line through the columns instead of flat steps: at a close zoom the edge slopes gently instead of showing blocks. |
 | `edits` | table | `{}` | The depths changed since they were made, by chunk. Saved; only chunks with changes are written. |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 | `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |

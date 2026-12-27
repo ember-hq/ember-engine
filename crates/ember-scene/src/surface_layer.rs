@@ -336,7 +336,7 @@ impl Clone for Meshes {
 /// `base_depth`, `depth_noise`, `noise_size`, `stream`, `repose`,
 /// `sink`, `press_keep`, `fall_rate`, `collides`, `collision_slope`,
 /// `color`, `top_color`, `shade_color`, `pressed_color`, `edge_width`,
-/// `edits`, `visible`, `z`. It has no place of its own: it draws where
+/// `smooth_top`, `collision_smooth`, `edits`, `visible`, `z`. It has no place of its own: it draws where
 /// its map is.
 #[derive(Clone)]
 pub struct SurfaceLayer2D {
@@ -387,6 +387,11 @@ pub struct SurfaceLayer2D {
     pub pressed_color: Color,
     /// The top edge's thickness, in pixels.
     pub edge_width: f32,
+    /// Draw the top as a line through the columns' middles (the depths
+    /// a little smoothed, for drawing only) instead of flat steps: at a
+    /// close zoom the edge is a gentle slope at screen pixels, not
+    /// blocks a column wide. Off: the columns' own steps (v0.5 P1).
+    pub smooth_top: bool,
     generator: Option<Arc<dyn SurfaceGenerator>>,
     chunks: BTreeMap<i32, Chunk>,
     /// Per chunk, by column in the chunk: `(loose − base, packed)` ticks.
@@ -443,6 +448,7 @@ impl Default for SurfaceLayer2D {
             shade_color: Color::rgb(0.72, 0.79, 0.92),
             pressed_color: Color::rgb(0.66, 0.73, 0.87),
             edge_width: 1.0,
+            smooth_top: false,
             generator: None,
             chunks: BTreeMap::new(),
             edits: BTreeMap::new(),
@@ -1390,6 +1396,9 @@ impl SurfaceLayer2D {
 
     /// The triangles of chunk `key`, in the layer's own space.
     fn chunk_mesh(&self, geo: Geo, key: i32, chunk: &Chunk) -> Vec<ColorVertex> {
+        if self.smooth_top {
+            return self.smooth_chunk_mesh(geo, key);
+        }
         let mut out = Vec::new();
         let n = geo.columns_per_chunk();
         let first = i64::from(key) * n;
@@ -1445,6 +1454,157 @@ impl SurfaceLayer2D {
             i = j;
         }
         out
+    }
+
+    /// Column `col`'s drawn depth and packed depth in pixels, smoothed
+    /// with its neighbours on the same ground (1, 2, 1), and its rest
+    /// row. `None` where nothing is held or there is no ground.
+    fn smoothed_column(&self, col: i64) -> Option<(f32, f32, i64)> {
+        let (l, p, rest) = self.column(col)?;
+        let rest = rest?;
+        let own = (px(i64::from(l) + i64::from(p)), px(i64::from(p)));
+        let side = |c: i64| match self.column(c) {
+            Some((l, p, Some(r))) if r == rest => {
+                (px(i64::from(l) + i64::from(p)), px(i64::from(p)))
+            }
+            _ => own,
+        };
+        let (a, b) = (side(col - 1), side(col + 1));
+        let depth = (a.0 + 2.0 * own.0 + b.0) / 4.0;
+        let packed = ((a.1 + 2.0 * own.1 + b.1) / 4.0).min(depth);
+        Some((depth, packed, rest))
+    }
+
+    /// `smooth_top`'s triangles of chunk `key`: per run of columns on
+    /// the same ground, the top is a line through the columns' middles
+    /// (from smoothed depths), flat over the outer half of the run's end
+    /// columns; the bands (top edge, loose, packed) follow it. Flat
+    /// stretches are one quad.
+    fn smooth_chunk_mesh(&self, geo: Geo, key: i32) -> Vec<ColorVertex> {
+        let mut out = Vec::new();
+        let n = geo.columns_per_chunk();
+        let first = i64::from(key) * n;
+        let cw = geo.column_width();
+        let edge = self.edge_width.max(0.0);
+        let cols: Vec<Option<(f32, f32, i64)>> = (first - 1..first + n + 1)
+            .map(|c| self.smoothed_column(c))
+            .collect();
+        // A vertex of the profile: x, rest row, depth, packed.
+        let mut run: Vec<(f32, i64, f32, f32)> = Vec::new();
+        let flush = |run: &mut Vec<(f32, i64, f32, f32)>, out: &mut Vec<ColorVertex>| {
+            // Drop the middle of flat stretches.
+            let mut kept: Vec<(f32, i64, f32, f32)> = Vec::with_capacity(run.len());
+            for (i, v) in run.iter().enumerate() {
+                let flat = i > 0
+                    && i + 1 < run.len()
+                    && run[i - 1].2 == v.2
+                    && run[i + 1].2 == v.2
+                    && run[i - 1].3 == v.3
+                    && run[i + 1].3 == v.3;
+                if !flat {
+                    kept.push(*v);
+                }
+            }
+            for w in kept.windows(2) {
+                self.smooth_segment(geo, edge, w[0], w[1], out);
+            }
+            run.clear();
+        };
+        for i in 0..n as usize {
+            let at = i + 1;
+            let Some((d, p, rest)) = cols[at] else {
+                flush(&mut run, &mut out);
+                continue;
+            };
+            let x0 = self.column_local_x(geo, first + i as i64);
+            let mid = x0 + cw / 2.0;
+            let same = |c: Option<(f32, f32, i64)>| c.filter(|c| c.2 == rest);
+            // Left edge: halfway to the neighbour on the same ground,
+            // else flat (a cliff stays upright).
+            if run.is_empty() {
+                let (ld, lp) =
+                    same(cols[at - 1]).map_or((d, p), |c| ((c.0 + d) / 2.0, (c.1 + p) / 2.0));
+                run.push((x0, rest, ld, lp));
+            }
+            run.push((mid, rest, d, p));
+            let next = same(cols[at + 1]);
+            let (rd, rp) = next.map_or((d, p), |c| ((c.0 + d) / 2.0, (c.1 + p) / 2.0));
+            run.push((x0 + cw, rest, rd, rp));
+            if next.is_none() {
+                flush(&mut run, &mut out);
+            }
+        }
+        flush(&mut run, &mut out);
+        out
+    }
+
+    /// One stretch of `smooth_top`'s profile, from vertex `a` to `b`.
+    fn smooth_segment(
+        &self,
+        geo: Geo,
+        edge: f32,
+        a: (f32, i64, f32, f32),
+        b: (f32, i64, f32, f32),
+        out: &mut Vec<ColorVertex>,
+    ) {
+        if a.2 <= 0.0 && b.2 <= 0.0 {
+            return;
+        }
+        let bottom = self.row_local_y(geo, a.1);
+        // Per end: top, edge's foot, packed snow's top, and colours.
+        let bands = |(_, _, depth, packed): (f32, i64, f32, f32)| {
+            let top = bottom - depth;
+            let e = edge.min(depth);
+            let foot = top + e;
+            let packed_top = (bottom - packed).max(foot);
+            let loose = (depth - packed).min(e);
+            let edge_color = if e > 0.0 {
+                mix(self.top_color, self.pressed_color, (e - loose) / e)
+            } else {
+                self.top_color
+            };
+            let share = if depth > 0.0 {
+                (packed_top - top) / depth
+            } else {
+                0.0
+            };
+            (
+                top,
+                foot,
+                packed_top,
+                edge_color,
+                mix(self.color, self.shade_color, share),
+            )
+        };
+        let (ta, fa, ka, ea, la) = bands(a);
+        let (tb, fb, kb, eb, lb) = bands(b);
+        let (x0, x1) = (a.0, b.0);
+        let low = mix(self.pressed_color, self.shade_color, 0.5);
+        if a.3 > 0.0 || b.3 > 0.0 {
+            trapezoid(
+                out,
+                x0,
+                x1,
+                (ka, kb),
+                (bottom, bottom),
+                (self.pressed_color, self.pressed_color),
+                (low, low),
+            );
+        }
+        if ka > fa || kb > fb {
+            trapezoid(
+                out,
+                x0,
+                x1,
+                (fa, fb),
+                (ka, kb),
+                (self.color, self.color),
+                (la, lb),
+            );
+        }
+        if fa > ta || fb > tb {
+            trapezoid(out, x0, x1, (ta, tb), (fa, fb), (ea, eb), (ea, eb));
+        }
     }
 
     /// The local rectangle the held chunks may draw in.
@@ -1595,6 +1755,24 @@ fn mix(a: Color, b: Color, t: f32) -> Color {
     )
 }
 
+/// A quad from `x0` to `x1` whose top runs from `top.0` to `top.1` and
+/// bottom from `bottom.0` to `bottom.1`, coloured per corner.
+fn trapezoid(
+    out: &mut Vec<ColorVertex>,
+    x0: f32,
+    x1: f32,
+    top: (f32, f32),
+    bottom: (f32, f32),
+    top_color: (Color, Color),
+    bottom_color: (Color, Color),
+) {
+    let a = ColorVertex::new(Vec2::new(x0, top.0), top_color.0);
+    let b = ColorVertex::new(Vec2::new(x1, top.1), top_color.1);
+    let c = ColorVertex::new(Vec2::new(x1, bottom.1), bottom_color.1);
+    let d = ColorVertex::new(Vec2::new(x0, bottom.0), bottom_color.0);
+    out.extend([a, b, c, a, c, d]);
+}
+
 fn quad(out: &mut Vec<ColorVertex>, x0: f32, x1: f32, y0: f32, y1: f32, top: Color, bottom: Color) {
     let (a, b) = (Vec2::new(x0, y0), Vec2::new(x1, y0));
     let (c, d) = (Vec2::new(x1, y1), Vec2::new(x0, y1));
@@ -1727,6 +1905,7 @@ const PROPERTIES: &[&str] = &[
     "shade_color",
     "pressed_color",
     "edge_width",
+    "smooth_top",
     "edits",
     "visible",
     "z",
@@ -1768,6 +1947,7 @@ impl NodeName for SurfaceLayer2D {
             "shade_color" => Variant::Color(self.shade_color),
             "pressed_color" => Variant::Color(self.pressed_color),
             "edge_width" => self.edge_width.to_variant(),
+            "smooth_top" => Variant::Bool(self.smooth_top),
             "edits" => self.edits_variant(),
             "visible" => Variant::Bool(self.visible),
             "z" => Variant::Float(f64::from(self.z)),
@@ -1805,6 +1985,7 @@ impl NodeName for SurfaceLayer2D {
             "shade_color" => take(value, &mut self.shade_color),
             "pressed_color" => take(value, &mut self.pressed_color),
             "edge_width" => take(value, &mut self.edge_width),
+            "smooth_top" => take(value, &mut self.smooth_top),
             "edits" => self.set_edits_variant(value).then_some(()),
             "visible" => take(value, &mut self.visible),
             "z" => match value {
@@ -1882,6 +2063,10 @@ impl NodeName for SurfaceLayer2D {
             "shade_color" => "The snow's colour at the bottom, against the ground.",
             "pressed_color" => "Packed snow's colour: footprints and tracks.",
             "edge_width" => "How thick the top edge is, in pixels.",
+            "smooth_top" => {
+                "Draw the top as a smooth line through the columns instead of flat steps: \
+                 at a close zoom the edge slopes gently instead of showing blocks."
+            }
             "edits" => {
                 "The depths changed since they were made, by chunk. Saved; only chunks with \
                  changes are written."
@@ -1968,7 +2153,17 @@ impl Node for SurfaceLayer2D {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         meshes.retain(|k, _| self.chunks.contains_key(k));
-        let stamp = |rev: u64| rev.max(self.layout);
+        // A smooth top reads the neighbour chunks' border columns.
+        let rev = |k: i32| self.chunks.get(&k).map_or(0, |c| c.rev);
+        let stamp = |key: i32, own: u64| {
+            let r = if self.smooth_top {
+                own.max(rev(key.saturating_sub(1)))
+                    .max(rev(key.saturating_add(1)))
+            } else {
+                own
+            };
+            r.max(self.layout)
+        };
         for (&key, chunk) in &self.chunks {
             if let Some(v) = view {
                 let x0 = self.column_local_x(geo, i64::from(key) * n);
@@ -1979,9 +2174,12 @@ impl Node for SurfaceLayer2D {
             }
             let fresh = meshes
                 .get(&key)
-                .is_some_and(|(r, _)| *r == stamp(chunk.rev));
+                .is_some_and(|(r, _)| *r == stamp(key, chunk.rev));
             if !fresh {
-                meshes.insert(key, (stamp(chunk.rev), self.chunk_mesh(geo, key, chunk)));
+                meshes.insert(
+                    key,
+                    (stamp(key, chunk.rev), self.chunk_mesh(geo, key, chunk)),
+                );
             }
             let (_, mesh) = &meshes[&key];
             if !mesh.is_empty() {
@@ -2000,4 +2198,111 @@ fn bounds_of(to: Affine2, rect: Rect) -> Rect {
         hi = hi.max(p);
     }
     Rect::new(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::TileSet;
+
+    /// Flat stone at row 4 (64 px), 32 cells wide; a layer of even 4 px
+    /// snow with no repose, columns 2 px.
+    fn flat() -> (TileMap, SurfaceLayer2D) {
+        let set = TileSet::from_ron("(tile_size: (16.0, 16.0), tiles: [(symbol: '#')])").unwrap();
+        let mut m = TileMap::from_rows(&["", "", "", "", &"#".repeat(32)], Vec2::splat(16.0))
+            .with_tile_set(Arc::new(set));
+        m.collision_layer = 1;
+        let mut l = SurfaceLayer2D::new();
+        l.depth_noise = 0.0;
+        l.base_depth = 4.0;
+        l.repose = 0.0;
+        l.follow(&m, WorldSeed(1));
+        (m, l)
+    }
+
+    /// The topmost y the triangles cover at `x`.
+    fn top_at(mesh: &[ColorVertex], x: f32) -> Option<f32> {
+        let mut top: Option<f32> = None;
+        for t in mesh.chunks(3) {
+            for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+                let (p, q) = (t[a].pos, t[b].pos);
+                let (lo, hi) = if p.x <= q.x { (p, q) } else { (q, p) };
+                if hi.x - lo.x < 1e-6 || x < lo.x || x > hi.x {
+                    continue;
+                }
+                let y = lo.y + (hi.y - lo.y) * (x - lo.x) / (hi.x - lo.x);
+                top = Some(top.map_or(y, |v: f32| v.min(y)));
+            }
+        }
+        top
+    }
+
+    fn mesh(l: &SurfaceLayer2D) -> Vec<ColorVertex> {
+        let geo = l.geo.unwrap();
+        l.chunks
+            .iter()
+            .flat_map(|(&k, c)| l.chunk_mesh(geo, k, c))
+            .collect()
+    }
+
+    /// A staircase of 2 px steps: flat steps by default, a gentle line
+    /// with `smooth_top`, the same snow either way.
+    #[test]
+    fn a_smooth_top_draws_a_slope_where_the_columns_step() {
+        let (_, mut l) = flat();
+        for i in 0..8 {
+            l.set_columns((40 + i, 41 + i), 4.0 + 2.0 * i as f32);
+        }
+        let steps = mesh(&l);
+        l.smooth_top = true;
+        let smooth = mesh(&l);
+        let jump = |m: &[ColorVertex]| {
+            let mut most = 0.0f32;
+            let mut x = 70.1;
+            while x < 90.0 {
+                let (a, b) = (top_at(m, x).unwrap(), top_at(m, x + 0.25).unwrap());
+                most = most.max((a - b).abs());
+                x += 0.25;
+            }
+            most
+        };
+        assert!((jump(&steps) - 2.0).abs() < 1e-4, "steps: {}", jump(&steps));
+        assert!(jump(&smooth) <= 0.26, "smooth: {}", jump(&smooth));
+        // Flat snow far away is one quad per band in both.
+        assert_eq!(top_at(&smooth, 20.0), Some(60.0));
+        assert_eq!(top_at(&steps, 20.0), Some(60.0));
+        // The middle of a step's column sits at its smoothed depth.
+        let mid = 40.0 * 2.0 + 4.0 * 2.0 + 1.0;
+        let want = 64.0 - (10.0 + 2.0 * 12.0 + 14.0) / 4.0;
+        assert!((top_at(&smooth, mid).unwrap() - want).abs() < 1e-4);
+    }
+
+    /// A cliff in the ground stays upright, and a hole with no snow
+    /// draws nothing.
+    #[test]
+    fn a_smooth_top_keeps_cliffs_and_holes() {
+        let set = TileSet::from_ron("(tile_size: (16.0, 16.0), tiles: [(symbol: '#')])").unwrap();
+        let mut m = TileMap::from_rows(
+            &["", "", "", "    ####", &"#".repeat(16)],
+            Vec2::splat(16.0),
+        )
+        .with_tile_set(Arc::new(set));
+        m.collision_layer = 1;
+        let mut l = SurfaceLayer2D::new();
+        l.depth_noise = 0.0;
+        l.base_depth = 4.0;
+        l.repose = 0.0;
+        l.smooth_top = true;
+        l.follow(&m, WorldSeed(1));
+        let mesh = mesh(&l);
+        assert_eq!(top_at(&mesh, 63.0), Some(60.0), "below the cliff");
+        assert_eq!(top_at(&mesh, 65.0), Some(44.0), "on the step");
+        l.set_columns((10, 13), 0.0);
+        let mesh2 = super::tests::mesh(&l);
+        assert!(
+            top_at(&mesh2, 23.0).is_none_or(|y| y >= 64.0 - 1e-4),
+            "dug to the ground"
+        );
+        assert!(top_at(&mesh2, 19.5).unwrap() > 60.0, "tapers into the hole");
+    }
 }
