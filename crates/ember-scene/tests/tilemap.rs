@@ -434,6 +434,76 @@ fn terrain_takes_the_tile_its_neighbours_call_for() {
     assert_eq!(map.cell(3, 0), Some('A'));
 }
 
+/// 47 tile symbols, one per blob mask.
+const BLOB: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstu";
+
+fn blob_terrain() -> (TileSet, ember_scene::tiles::Autotile) {
+    let mut set = TileSet::new();
+    for (i, s) in BLOB.chars().chain("v".chars()).enumerate() {
+        set = set.with_tile(Tile::atlas(s, &format!("t{i}"), i as u32 % 8, i as u32 / 8));
+    }
+    let rule = ember_scene::tiles::Autotile::new(BLOB)
+        .unwrap()
+        .with_variant('u', 'v', 250);
+    set.autotile = Some(rule.clone());
+    (set, rule)
+}
+
+/// The blob tile of `mask`.
+fn blob_tile(mask: u8) -> char {
+    use ember_scene::tiles::BLOB_MASKS;
+    let i = BLOB_MASKS.iter().position(|m| *m == mask).unwrap();
+    BLOB.chars().nth(i).unwrap()
+}
+
+#[test]
+fn the_blob_rule_looks_at_the_corners_too() {
+    use ember_scene::tiles::{BLOB_MASKS, blob_reduce};
+    assert_eq!((BLOB_MASKS[0], BLOB_MASKS[46]), (0, 255));
+    // A corner without both its sides does not count.
+    assert_eq!(blob_reduce(16 | 1), 1);
+    assert_eq!(blob_reduce(16 | 1 | 2), 19);
+    let (set, rule) = blob_terrain();
+    assert!(rule.is_blob());
+    let mut map = TileMap::new(5, 5, Vec2::splat(8.0));
+    for r in 1..4 {
+        for c in 1..4 {
+            map.paint_terrain(&rule, c, r, true);
+        }
+    }
+    let centre = |map: &TileMap| map.cell(2, 2).unwrap();
+    assert!(['u', 'v'].contains(&centre(&map)), "all eight around");
+    assert_eq!(
+        map.cell(1, 1),
+        Some(blob_tile(2 | 4 | 32)),
+        "top-left corner"
+    );
+    assert_eq!(
+        map.cell(2, 1),
+        Some(blob_tile(2 | 4 | 8 | 32 | 64)),
+        "top side"
+    );
+    // Taking the block's top-right cell away changes the centre: its
+    // up-right corner is gone (the 4-neighbour rule would not see it).
+    map.paint_terrain(&rule, 3, 1, false);
+    assert_eq!(centre(&map), blob_tile(255 - 16));
+    assert_eq!(map.cell(2, 1), Some(blob_tile(4 | 8 | 64)));
+    // The variant takes about a quarter of the full cells, by hash.
+    let mut big = TileMap::new(40, 40, Vec2::splat(8.0));
+    big.fill(Some('u'));
+    assert!(big.retile(&rule) > 0);
+    let inner: Vec<char> = (1..39)
+        .flat_map(|r| (1..39).map(move |c| (c, r)))
+        .map(|(c, r)| big.cell(c, r).unwrap())
+        .collect();
+    let v = inner.iter().filter(|c| **c == 'v').count() as f32 / inner.len() as f32;
+    assert!((v - 0.25).abs() < 0.05, "{v}");
+    // Files keep the 47.
+    let text = set.to_ron();
+    assert!(text.contains(&format!("edges: \"{BLOB}\"")), "{text}");
+    assert_eq!(TileSet::from_ron(&text).unwrap(), set);
+}
+
 #[test]
 fn variants_follow_the_cell_hash_and_files_keep_the_rule() {
     let (set, rule) = terrain();

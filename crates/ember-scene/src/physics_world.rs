@@ -23,6 +23,7 @@ struct Registered {
     /// The body the shape belongs to.
     owner: NodeId,
     layer: u32,
+    one_way: bool,
 }
 
 /// What changed in one area during a step.
@@ -56,6 +57,8 @@ pub(crate) struct PhysicsWorld {
     areas: HashMap<NodeId, Vec<NodeId>>,
     /// Shapes already warned about (no collision object above them).
     warned: HashSet<NodeId>,
+    /// The handles of shapes with `one_way_collision` (v0.5 P1).
+    one_way: HashSet<u64>,
 }
 
 impl PhysicsWorld {
@@ -118,20 +121,25 @@ impl PhysicsWorld {
             } else {
                 shape.world_shape(tree.global_transform(id))
             };
+            let one_way = shape.one_way_collision;
             match self.shapes.get(&id) {
-                Some(r) if r.owner == body && r.layer == layer => {
+                Some(r) if r.owner == body && r.layer == layer && r.one_way == one_way => {
                     physics.update(r.handle, s, center);
                 }
                 _ => {
                     self.drop_shape(id, physics);
                     let handle = physics.register(s, center, CollisionMask::from_bits(layer));
                     self.owners.insert(handle, body);
+                    if one_way {
+                        self.one_way.insert(handle);
+                    }
                     self.shapes.insert(
                         id,
                         Registered {
                             handle,
                             owner: body,
                             layer,
+                            one_way,
                         },
                     );
                 }
@@ -216,7 +224,14 @@ impl PhysicsWorld {
         if let Some(r) = self.shapes.remove(&id) {
             physics.unregister(r.handle);
             self.owners.remove(&r.handle);
+            self.one_way.remove(&r.handle);
         }
+    }
+
+    /// `handle` stops kinematic bodies only from above: a one-way tile's
+    /// or a `one_way_collision` shape's (v0.5 P1).
+    pub(crate) fn is_one_way(&self, handle: u64) -> bool {
+        self.one_way.contains(&handle) || self.maps.is_one_way(handle)
     }
 
     /// The server handles of `body`'s shapes, with each shape node.
@@ -337,6 +352,9 @@ fn shape_name(tree: &NodeTree, id: NodeId) -> String {
 
 /// A contact this shallow is a touch, not an overlap to push out of.
 const TOUCH: f32 = 1e-4;
+/// How deep (pixels) past what it fell in a sub-step a body may be in a
+/// one-way surface and still land on it.
+const ONE_WAY_SLACK: f32 = 0.5;
 /// At most this many sub-steps per `move_and_slide`.
 const MAX_STEPS: usize = 64;
 
@@ -404,12 +422,22 @@ pub(crate) fn slide(
     let mut pos = origin;
     let mut velocity = body.velocity;
     for _ in 0..steps {
-        pos += velocity * dt / steps as f32;
+        let step = velocity * dt / steps as f32;
+        pos += step;
+        // How far this sub-step went down: a one-way surface holds only
+        // what came onto it from above (v0.5 P1).
+        let fell = (-step.dot(up)).max(0.0);
         for _ in 0..body.max_slides.max(1) {
             let mut deepest: Option<(u64, Contact)> = None;
             for (_, shape, offset) in &shapes {
                 for (handle, c) in physics.query_contacts(shape, pos + *offset, mask) {
                     if own.contains(&handle) || c.penetration <= TOUCH {
+                        continue;
+                    }
+                    if world.is_one_way(handle)
+                        && (c.normal.dot(up) < floor_cos.max(0.5)
+                            || c.penetration > fell + ONE_WAY_SLACK)
+                    {
                         continue;
                     }
                     if deepest.is_none_or(|(_, d)| c.penetration > d.penetration) {

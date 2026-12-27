@@ -39,8 +39,16 @@ pub(crate) trait TileCollider {
     fn collision_row_pieces(&self, row: i64, out: &mut Vec<RowPiece>) {
         let mut runs = Vec::new();
         self.collision_row_runs(row, &mut runs);
-        out.extend(runs.into_iter().map(RowPiece::boxed));
+        out.extend(runs.drain(..).map(RowPiece::boxed));
+        self.collision_row_one_way(row, &mut runs);
+        out.extend(runs.into_iter().map(|r| RowPiece {
+            one_way: true,
+            ..RowPiece::boxed(r)
+        }));
     }
+    /// The runs of `row`'s one-way tiles (v0.5 P1), apart from the
+    /// others: they stop kinematic bodies only from above.
+    fn collision_row_one_way(&self, _row: i64, _out: &mut Vec<Rect>) {}
 }
 
 /// One colliding piece of a row (v0.5 P1, ADR-129): the box `rect`, its
@@ -52,6 +60,8 @@ pub(crate) struct RowPiece {
     pub rect: Rect,
     pub drop: [f32; 2],
     pub joined: [bool; 2],
+    /// Stops kinematic bodies only from above (a one-way tile).
+    pub one_way: bool,
 }
 
 impl RowPiece {
@@ -60,6 +70,7 @@ impl RowPiece {
             rect,
             drop: [0.0; 2],
             joined: [false; 2],
+            one_way: false,
         }
     }
 
@@ -131,6 +142,8 @@ struct MapBodies {
 #[derive(Default)]
 pub(crate) struct TileBodies {
     maps: HashMap<NodeId, MapBodies>,
+    /// The handles of one-way pieces.
+    one_way: HashSet<u64>,
 }
 
 impl TileBodies {
@@ -186,6 +199,7 @@ impl TileBodies {
                 for h in old.handles {
                     physics.unregister(h);
                     owners.remove(&h);
+                    self.one_way.remove(&h);
                 }
             }
             runs.clear();
@@ -196,6 +210,9 @@ impl TileBodies {
                     let (shape, center) = piece.placed(global);
                     let h = physics.register(shape, center, CollisionMask::from_bits(layer));
                     owners.insert(h, id);
+                    if piece.one_way {
+                        self.one_way.insert(h);
+                    }
                     h
                 })
                 .collect();
@@ -213,6 +230,7 @@ impl TileBodies {
                 for h in old.handles {
                     physics.unregister(h);
                     owners.remove(&h);
+                    self.one_way.remove(&h);
                 }
             }
         }
@@ -230,9 +248,15 @@ impl TileBodies {
                 for h in row.handles {
                     physics.unregister(h);
                     owners.remove(&h);
+                    self.one_way.remove(&h);
                 }
             }
         }
+    }
+
+    /// `handle` is a one-way piece's.
+    pub(crate) fn is_one_way(&self, handle: u64) -> bool {
+        self.one_way.contains(&handle)
     }
 
     /// The maps registered now.

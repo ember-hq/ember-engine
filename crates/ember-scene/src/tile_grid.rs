@@ -17,14 +17,23 @@ pub(crate) trait Grid {
     fn put(&mut self, x: i64, y: i64, symbol: char) -> bool;
 }
 
-/// The 4-neighbour mask of `(x, y)` under `rule` (ADR-079): up 1,
-/// right 2, down 4, left 8 for each neighbour that is terrain.
+/// The neighbour mask of `(x, y)` under `rule` (ADR-079): up 1, right
+/// 2, down 4, left 8, and for a blob rule up-right 16, down-right 32,
+/// down-left 64, up-left 128, for each neighbour that is terrain.
 pub(crate) fn mask(grid: &impl Grid, rule: &Autotile, x: i64, y: i64) -> u8 {
     let is = |x: i64, y: i64| grid.get(x, y).is_some_and(|s| rule.contains(s));
-    (is(x, y - 1) as u8)
+    let sides = (is(x, y - 1) as u8)
         | (is(x + 1, y) as u8) << 1
         | (is(x, y + 1) as u8) << 2
-        | (is(x - 1, y) as u8) << 3
+        | (is(x - 1, y) as u8) << 3;
+    if !rule.is_blob() {
+        return sides;
+    }
+    sides
+        | (is(x + 1, y - 1) as u8) << 4
+        | (is(x + 1, y + 1) as u8) << 5
+        | (is(x - 1, y + 1) as u8) << 6
+        | (is(x - 1, y - 1) as u8) << 7
 }
 
 /// Re-pick the terrain cell `(x, y)`, if it is one. `true` if it changed.
@@ -39,8 +48,9 @@ pub(crate) fn repick(grid: &mut impl Grid, rule: &Autotile, x: i64, y: i64) -> b
     pick != s && grid.put(x, y, pick)
 }
 
-/// Write `symbol` at `(x, y)`, then let it and its four neighbours that
-/// are terrain take the tile their neighbours call for (with a `rule`).
+/// Write `symbol` at `(x, y)`, then let it and its neighbours that are
+/// terrain (four, or eight for a blob rule) take the tile their
+/// neighbours call for (with a `rule`).
 /// Returns every cell that changed.
 pub(crate) fn place(
     grid: &mut impl Grid,
@@ -54,7 +64,7 @@ pub(crate) fn place(
         changed.push((x, y));
     }
     if let Some(rule) = rule {
-        for (cx, cy) in [(x, y), (x, y - 1), (x + 1, y), (x, y + 1), (x - 1, y)] {
+        for (cx, cy) in rule.around(x, y) {
             if repick(grid, rule, cx, cy) && !changed.contains(&(cx, cy)) {
                 changed.push((cx, cy));
             }

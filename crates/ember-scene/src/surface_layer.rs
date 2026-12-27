@@ -1958,6 +1958,7 @@ impl SurfaceLayer2D {
                 rect: Rect::new(x0, top, x1 - x0, bottom - top),
                 drop: [t0 - top, t1 - top],
                 joined: [jl, jr],
+                one_way: false,
             });
         }
     }

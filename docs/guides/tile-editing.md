@@ -34,7 +34,32 @@ local middle = map:cell_center(x, y)
 
 With an **autotile** in the tile set (ADR-079), a changed cell and its four
 neighbours take the tile their neighbours call for, so the edges of a dug
-hole look right at once. A `TileMap` ignores cells outside it
+hole look right at once.
+
+### Blob tiles (corners too)
+
+An autotile `edges` of **47** symbols instead of 16 is a *blob* set: the
+cell looks at its eight neighbours, so an inside corner (ground on both
+sides but not on the diagonal) gets its own tile. A corner counts only when
+both sides next to it are terrain too, which leaves 47 cases. Their order,
+as `index:mask` with the neighbours that are terrain (U up 1, R right 2,
+D down 4, L left 8, UR 16, DR 32, DL 64, UL 128):
+
+0:0 —; 1:1 U; 2:2 R; 3:3 U R; 4:4 D; 5:5 U D; 6:6 R D; 7:7 U R D; 8:8 L; 9:9 U L; 10:10 R L; 11:11 U R L; 12:12 D L; 13:13 U D L; 14:14 R D L; 15:15 U R D L; 16:19 U R UR; 17:23 U R D UR; 18:27 U R L UR; 19:31 U R D L UR; 20:38 R D DR; 21:39 U R D DR; 22:46 R D L DR; 23:47 U R D L DR; 24:55 U R D UR DR; 25:63 U R D L UR DR; 26:76 D L DL; 27:77 U D L DL; 28:78 R D L DL; 29:79 U R D L DL; 30:95 U R D L UR DL; 31:110 R D L DR DL; 32:111 U R D L DR DL; 33:127 U R D L UR DR DL; 34:137 U L UL; 35:139 U R L UL; 36:141 U D L UL; 37:143 U R D L UL; 38:155 U R L UR UL; 39:159 U R D L UR UL; 40:175 U R D L DR UL; 41:191 U R D L UR DR UL; 42:205 U D L DL UL; 43:207 U R D L DL UL; 44:223 U R D L UR DL UL; 45:239 U R D L DR DL UL; 46:255 U R D L UR DR DL UL
+
+Index 0 is a lone cell, 46 a cell inside the ground. Variants work as with
+16 edges: `variants: [('u', 'v', 250)]` gives a quarter of the full inside
+cells the tile `v`, picked by a hash of the cell so the same cell always
+gets the same one. An edit re-picks the eight cells around it, over chunk
+borders too. In Rust: `Autotile::new(47 symbols)`, `BLOB_MASKS`,
+`blob_reduce(mask)`.
+
+```ron
+autotile: Some((
+    edges: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstu",
+    variants: [('u', 'v', 250)],
+)),
+``` A `TileMap` ignores cells outside it
 (`world_to_cell` gives `nil` there).
 
 From Rust: `map.place(x, y, Some('#'))`, `erase_cell`, `fill_rect`,

@@ -142,6 +142,22 @@ past `break_torque`, and the trunk falls free.
 
 Set `broken` to true yourself to cut a joint from a script.
 
+## One-way platforms
+
+A log bridge or a shelf that a walker jumps up through and lands on:
+
+- a `CollisionShape2D` with `one_way_collision` on, under a `StaticBody2D`
+  (or a moving `KinematicBody2D`);
+- or a tile with `one_way: true` in the `.etileset`:
+  `(symbol: '=', name: "log", one_way: true)`. Its runs are kept apart
+  from the solid tiles.
+
+A `KinematicBody2D` stops on it only when it comes down onto its top
+(a contact whose normal is a floor, no deeper than the body fell in that
+step); from below or the side it passes through. Up is the body's
+`up_direction`. Rigid bodies take it as solid (a crate rests on the bridge
+but cannot jump through it).
+
 ## Changing a body's shape (carving)
 
 Put a `CarvableSprite` under a `RigidBody2D` and the sprite's solid

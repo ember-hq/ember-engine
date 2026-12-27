@@ -385,3 +385,73 @@ fn tile_sets_save_which_tiles_collide() {
     );
     assert_eq!(TileSet::from_ron(&text).unwrap(), set);
 }
+
+// --- One-way platforms (v0.5 P1) ---
+
+/// A body jumps from under a one-way platform (top at y = 0), passes up
+/// through it, falls back and lands on it; a run along it stays on.
+fn jump_through(w: &mut World) {
+    let body = w.body(Vec2::new(40.0, 30.0), CollisionShape2D::capsule(5.0, 20.0));
+    w.kb_mut(body).velocity = Vec2::new(0.0, -420.0);
+    let d = w.driver(body, Vec2::new(0.0, 980.0), None);
+    w.steps(12);
+    let y = w.kb(body).transform.position.y;
+    assert!(y < -15.0, "went up through: {y}");
+    w.steps(120);
+    let b = w.kb(body);
+    assert!(
+        close(b.transform.position.y, -10.0),
+        "landed on top: {:?}",
+        b.transform.position
+    );
+    assert!(b.is_on_floor());
+    w.tree.get_as_mut::<Driver>(d).unwrap().run = Some(60.0);
+    w.steps(60);
+    let b = w.kb(body);
+    assert!(
+        close(b.transform.position.y, -10.0),
+        "{:?}",
+        b.transform.position
+    );
+    assert!(b.transform.position.x > 90.0);
+}
+
+#[test]
+fn a_one_way_shape_is_jumped_through_and_stood_on() {
+    let mut w = World::new();
+    let root = w.root;
+    let bridge = w.add(root, StaticBody2D::new().at(Vec2::new(80.0, 4.0)));
+    let mut log = CollisionShape2D::rect(Vec2::new(200.0, 8.0));
+    log.one_way_collision = true;
+    w.add(bridge, log);
+    jump_through(&mut w);
+}
+
+#[test]
+fn a_one_way_tile_is_jumped_through_and_stood_on() {
+    let mut w = World::new();
+    let root = w.root;
+    let set = TileSet::from_ron(
+        r#"(tile_size: (16.0, 16.0), tiles: [
+            (symbol: '#', name: "ground"),
+            (symbol: '=', name: "log", one_way: true),
+        ])"#,
+    )
+    .unwrap();
+    assert!(set.to_ron().contains("one_way: true"));
+    let mut m = TileMap::new(0, 0, Vec2::splat(16.0));
+    m.set_rows(&["===========", "", "", "", "#.........."]);
+    m.set_tile_set(Arc::new(set));
+    m.collision_layer = 1;
+    let map = w.add(root, m);
+    assert_eq!(
+        w.tree
+            .get_as::<TileMap>(map)
+            .unwrap()
+            .collision_runs()
+            .len(),
+        1,
+        "the one-way run is kept apart"
+    );
+    jump_through(&mut w);
+}

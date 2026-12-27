@@ -615,6 +615,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `points` | array | `{}` | The polygon's corners, in the node's own pixels: at most 8, making a convex shape (a dent is filled in). |
 | `disabled` | bool | `false` | On: the shape takes no part in collisions or areas. |
 | `casts_shadow` | bool | `false` | On: it stops the light of a Light2D whose shadows are on, and leaves a shadow behind it. |
+| `one_way_collision` | bool | `false` | On: under a static or kinematic body, it stops a KinematicBody2D only from above (a log bridge, a shelf): it jumps up through and lands on top. Rigid bodies take it as solid. |
 
 ### Darkness2D
 

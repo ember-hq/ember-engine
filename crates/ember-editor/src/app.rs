@@ -2723,7 +2723,7 @@ impl EditorApp {
                 .autotile
                 .as_mut()
                 .ok_or("This tile set has no autotile")?;
-            rule.edges[slot] = symbol;
+            rule.set_edge(slot, symbol);
             d.slot = (slot + 1 < 16).then_some(slot + 1);
             Ok(format!("Slot {slot}: {symbol}"))
         }
@@ -2918,19 +2918,7 @@ impl EditorApp {
                             s.tiles[i].symbol = new;
                             // The autotile rule follows the tile.
                             if let Some(rule) = &mut s.autotile {
-                                for e in &mut rule.edges {
-                                    if *e == old {
-                                        *e = new;
-                                    }
-                                }
-                                for v in &mut rule.variants {
-                                    if v.0 == old {
-                                        v.0 = new;
-                                    }
-                                    if v.1 == old {
-                                        v.1 = new;
-                                    }
-                                }
+                                rule.rename(old, new);
                             }
                             Ok(format!(
                                 "{old} is now {new}: maps that use {old} need it too"

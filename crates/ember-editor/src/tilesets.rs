@@ -40,7 +40,7 @@ pub fn tile_line(t: &Tile) -> String {
 
 /// The autotile rule on one line.
 pub fn autotile_line(a: &Autotile) -> String {
-    let edges: String = a.edges.iter().collect();
+    let edges = a.edges_text();
     if a.variants.is_empty() {
         return format!("(edges: {edges:?})");
     }

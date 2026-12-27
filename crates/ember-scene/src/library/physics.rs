@@ -144,6 +144,11 @@ pub struct CollisionShape2D {
     pub disabled: bool,
     #[export]
     pub casts_shadow: bool,
+    /// On: under a static or kinematic body, it stops a KinematicBody2D
+    /// only from above (a log bridge, a shelf): it jumps up through and
+    /// lands on top. Rigid bodies take it as solid.
+    #[export]
+    pub one_way_collision: bool,
 }
 
 impl Default for CollisionShape2D {
@@ -159,6 +164,7 @@ impl Default for CollisionShape2D {
             points: Vec::new(),
             disabled: false,
             casts_shadow: false,
+            one_way_collision: false,
         }
     }
 }
