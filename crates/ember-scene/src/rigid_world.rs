@@ -8,13 +8,19 @@
 //!    while there is a rigid body) a static or kinematic copy of every
 //!    `StaticBody2D`, `KinematicBody2D` and colliding tile map, so rigid
 //!    bodies meet them;
-//! 2. swaps a body's pieces in when its shapes changed (no jump);
+//! 2. swaps a body's pieces in when its shapes changed (no jump): a
+//!    body with a `CarvableSprite` child takes the sprite's convex pieces
+//!    instead of its `CollisionShape2D`s, again whenever the sprite's
+//!    `shapes_version` moves (v0.5 wave 3);
 //! 3. makes or drops the joints of `HingeJoint2D` / `WeldJoint2D`;
 //! 4. hands the server the pushes queued by code, and steps it with the
 //!    project's sub-steps;
 //! 5. writes each rigid body's place, turn, speed and sleep back, and
 //!    each joint's force, torque and angle;
 //! 6. returns what to emit: `body_entered` / `body_exited` and `broken`.
+//!
+//! Before that, [`split_carved_bodies`] gives each piece a carvable
+//! sprite split off under a rigid body its own rigid body.
 //!
 //! Everything walks the live tree in pass order and keeps its maps
 //! sorted, so the same scene gives the same world on every run.
@@ -26,6 +32,7 @@ use crate::library::physics::{
 };
 use crate::library::rigid::{Push, RigidBody2D, as_joint, as_joint_mut};
 use crate::tile_collision::as_collider;
+use crate::{CarvableSprite, ConvexShapeSource};
 use crate::{NodeId, NodeTree};
 use ember_servers::PhysicsServer;
 use ember_servers::physics::{
@@ -124,6 +131,9 @@ pub(crate) struct RigidWorld {
     joints: BTreeMap<NodeId, Joint>,
     /// The world anchor of a joint whose `node_a` is empty.
     anchors: BTreeMap<NodeId, u64>,
+    /// Each carvable sprite's convex pieces in its own pixels, with the
+    /// `shapes_version` they came from.
+    carved: BTreeMap<NodeId, (u64, Vec<Vec<Vec2>>)>,
 }
 
 fn angle_of(m: &Affine2) -> f32 {
@@ -178,12 +188,14 @@ struct Material {
     mask: u32,
 }
 
-/// The pieces of the body `id`: its enabled `CollisionShape2D` children,
-/// then any `extra` pieces (body-local pixels).
+/// The pieces of the body `id`: its enabled `CollisionShape2D` children
+/// (or, when it has some, its carvable sprites' convex pieces `carved`
+/// instead), then any `extra` pieces (body-local pixels both).
 fn pieces_of(
     tree: &NodeTree,
     id: NodeId,
     scale: Vec2,
+    carved: &[Vec<Vec2>],
     extra: &[Vec<Vec2>],
     m: &Material,
     k: f32,
@@ -201,6 +213,9 @@ fn pieces_of(
         });
     };
     for &child in tree.children(id) {
+        if !carved.is_empty() {
+            break;
+        }
         let Some(shape) = tree.get_as::<CollisionShape2D>(child) else {
             continue;
         };
@@ -211,7 +226,7 @@ fn pieces_of(
             push(p);
         }
     }
-    for points in extra {
+    for points in carved.iter().chain(extra) {
         if points.len() >= 3 {
             push(PieceShape::Polygon {
                 points: points.iter().map(|p| *p * scale * k).collect(),
@@ -267,6 +282,8 @@ impl RigidWorld {
                 self.owners.remove(&b.handle);
             }
         }
+
+        self.carved.retain(|id, _| tree.contains(*id));
 
         // 3. Joints.
         let mut joints_seen = Vec::new();
@@ -418,6 +435,7 @@ impl RigidWorld {
         let global = tree.global_transform(id);
         let scale = scale_of(&global);
         let pose = (global.translation * k, angle_of(&global));
+        let carved = self.carved_of(tree, id);
         let (role, pieces, def, mass) = if let Some(n) = tree.get_as::<RigidBody2D>(id) {
             let m = Material {
                 density: n.density,
@@ -440,7 +458,7 @@ impl RigidWorld {
                 ccd: n.ccd,
                 fixed_rotation: n.lock_rotation,
             };
-            let pieces = pieces_of(tree, id, scale, &n.pieces, &m, k);
+            let pieces = pieces_of(tree, id, scale, &carved, &n.pieces, &m, k);
             (Role::Rigid, pieces, def, n.mass.max(0.0))
         } else {
             let (role, layer) = if let Some(n) = tree.get_as::<StaticBody2D>(id) {
@@ -476,7 +494,7 @@ impl RigidWorld {
             let pieces = if role == Role::Map {
                 map_pieces(tree, id, &m, k)
             } else {
-                pieces_of(tree, id, scale, &[], &m, k)
+                pieces_of(tree, id, scale, &carved, &[], &m, k)
             };
             if pieces.is_empty() {
                 return false;
@@ -582,6 +600,45 @@ impl RigidWorld {
             Role::Map => {}
         }
         true
+    }
+
+    /// The convex pieces of `body`'s `CarvableSprite` children in the
+    /// body's own (unscaled) pixels; empty when it has none, or none
+    /// with pieces yet. A sprite's pieces are read again only when its
+    /// `shapes_version` moved. The sprite's metres come back to pixels
+    /// at its own `pixels_per_metre`, so the project's alone decides the
+    /// rigid world's scale.
+    fn carved_of(&mut self, tree: &NodeTree, body: NodeId) -> Vec<Vec<Vec2>> {
+        let mut out = Vec::new();
+        for &child in tree.children(body) {
+            let Some(sprite) = tree.get_as::<CarvableSprite>(child) else {
+                continue;
+            };
+            let version = sprite.shapes_version();
+            let fresh = self.carved.get(&child).is_some_and(|(v, _)| *v == version);
+            if !fresh {
+                let ppm = if sprite.pixels_per_metre > 0.0 {
+                    sprite.pixels_per_metre
+                } else {
+                    100.0
+                };
+                let polys = sprite
+                    .convex_shapes()
+                    .pieces
+                    .iter()
+                    .map(|p| p.iter().map(|v| *v * ppm).collect())
+                    .collect();
+                self.carved.insert(child, (version, polys));
+            }
+            let local = sprite.transform.to_affine();
+            let (_, polys) = &self.carved[&child];
+            out.extend(polys.iter().map(|p: &Vec<Vec2>| {
+                p.iter()
+                    .map(|v| local.transform_point2(*v))
+                    .collect::<Vec<Vec2>>()
+            }));
+        }
+        out
     }
 
     /// Bring the joint of node `id` in step; `false` if `id` is no joint.
@@ -721,4 +778,76 @@ fn map_pieces(tree: &NodeTree, id: NodeId, m: &Material, k: f32) -> Vec<RigidPie
             }
         })
         .collect()
+}
+
+/// Give each carvable sprite that split off under a rigid body its own
+/// rigid body (v0.5 wave 3). A `CarvableSprite` keeps its largest piece
+/// and puts the others beside it, under the same body; here every
+/// carvable child after the first moves into a copy of the body: the
+/// same settings, place, turn and speeds, beside the body under its
+/// parent. A body with a `mass` shares it out by the pieces' areas; one
+/// without weighs its pieces by `density`. The new bodies' ids.
+pub(crate) fn split_carved_bodies(tree: &mut NodeTree, order: &[NodeId]) -> Vec<NodeId> {
+    let mut made = Vec::new();
+    for &id in order {
+        let Some(body) = tree.get_as::<RigidBody2D>(id) else {
+            continue;
+        };
+        let sprites: Vec<NodeId> = tree
+            .children(id)
+            .iter()
+            .copied()
+            .filter(|c| tree.get_as::<CarvableSprite>(*c).is_some())
+            .collect();
+        if sprites.len() < 2 {
+            continue;
+        }
+        let Some(parent) = tree.parent(id) else {
+            continue;
+        };
+        let template = body.clone();
+        let area = |tree: &NodeTree, s: NodeId| {
+            tree.get_as::<CarvableSprite>(s)
+                .map_or(0.0, |c| c.area() as f32)
+        };
+        let total: f32 = sprites.iter().map(|s| area(tree, *s)).sum();
+        let mut kept_mass = template.mass;
+        for &sprite in &sprites[1..] {
+            let mut copy = template.clone();
+            copy.pieces.clear();
+            copy.pushes.clear();
+            // Awake, so it keeps the body's speeds.
+            copy.sleeping = false;
+            if template.mass > 0.0 && total > 0.0 {
+                copy.mass = template.mass * area(tree, sprite) / total;
+                kept_mass -= copy.mass;
+            }
+            let base = crate::NodeName::name(&template).to_string();
+            let mut n = 1;
+            let name = loop {
+                let name = format!("{base}_{n}");
+                let taken = tree
+                    .children(parent)
+                    .iter()
+                    .any(|c| tree.get(*c).is_some_and(|node| node.name() == name));
+                if !taken {
+                    break name;
+                }
+                n += 1;
+            };
+            let copy = copy.named(&name);
+            let new_body = tree.insert(copy);
+            if tree.attach(new_body, parent).is_err() || tree.reparent(sprite, new_body).is_err() {
+                tree.remove(new_body);
+                continue;
+            }
+            made.push(new_body);
+        }
+        if template.mass > 0.0
+            && let Some(b) = tree.get_as_mut::<RigidBody2D>(id)
+        {
+            b.mass = kept_mass.max(0.0);
+        }
+    }
+    made
 }

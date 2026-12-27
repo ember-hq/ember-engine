@@ -1173,6 +1173,11 @@ impl NodeTree {
         use crate::library::rigid::JointBroken;
         use crate::rigid_world::RigidSignal;
         let order = self.pass_lists().bodies.clone();
+        let order = if crate::rigid_world::split_carved_bodies(self, &order).is_empty() {
+            order
+        } else {
+            self.pass_lists().bodies.clone()
+        };
         let mut world = std::mem::take(&mut self.rigid);
         let signals = world.step(self, &order, &mut *servers.physics, dt);
         self.rigid = world;
