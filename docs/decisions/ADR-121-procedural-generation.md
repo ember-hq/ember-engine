@@ -124,11 +124,62 @@ things with spacing.
   Rust, through the nodes, and from Luau.
 - The procgen check game (`crates/ember-player/procgencheck`) and two
   approved pictures.
+- Editor previews (G2): `ember-scene/tests/procgen_preview.rs` and
+  `ember-editor/tests/app_procgen.rs` check that the edit view uses the
+  scene's seed, that its points and drawing equal a game's for the same
+  view, that unchanged settings make nothing again, that a dragged slider
+  remakes the preview every frame, and that the file saves unchanged.
 
 Speed (release, Apple M-series, one core): 1D noise with 4 octaves about
 22 ns a sample; a 64 × 64 chunk of 2D noise, 4 octaves, about 0.18 ms; a
 512-pixel stretch of a three-kind tree scatter on noise ground about
 0.03 ms; a dense 256 × 256 area scatter (radius 6, 305 points) about 1 ms.
+
+## Editor previews (v0.5 G2)
+
+No `process` runs in the editor's edit view, and a node cannot see
+others while it draws, so in G1 a `NoiseLayer` previewed with seed 0 and
+a `Scatter2D` showed nothing until Play. G2 resolves the scene in the
+document layer, the way T1's endless tile maps stream their chunks:
+
+- Each editor frame (not while playing), `Document::preview_procgen(view)`
+  finds the `NoiseLayer`s and `Scatter2D`s (from the memoized node list),
+  reads the scene's `WorldSeed` once, and calls
+  `ember_scene::preview_procgen_of` with the edit view in scene units.
+  `NoiseLayer::edit_preview(seed, view)` and the scatter's own update set
+  the seed, the followed window and the points, exactly as `process` does
+  in a game, through the same code (`snap_range`), so the edit view shows
+  the game's points for the same view (a test compares them, and the
+  drawn triangles, vertex for vertex).
+- **Cache by value, not by revision**: each node keeps what it made with
+  its key (the concrete noise or the whole `ScatterSetup`, the snapped
+  range, the overlay flag) and makes it again only when the key differs:
+  a setting it reads, the seed, or the view crossing a step (the
+  preview's `preview_step`, 256 px for a scatter). Comparing a key costs
+  microseconds, so idle frames and pans inside a step are free, and any
+  change, from the inspector, a script, undo or the MCP bridge, is seen
+  without the editor having to know which properties matter. A count of
+  remakes (`preview_remakes()`) lets tests prove nothing is made again.
+- A very wide edit view (zoomed far out) is cut around its centre: 256
+  cells across a Field, 2048 points along a line, 8192 px a side for a
+  scatter, so the edit view stays fast at any zoom. Games are not cut.
+- Dragging an inspector slider is a gesture that sets the value every
+  frame; the next frame's preview remakes what it reads (the inspector
+  asks in one frame, the editor applies it in the next). The editor keeps
+  the last remake's time in `EditorApp::procgen_ms`.
+- **Inspector**: a `NoiseLayer` shows a thumbnail (its line, filled like
+  Ground, or its 2D field in greys) over its preview size with the
+  scene's seed, updated in place on each edit; a `WorldSeed` shows its
+  code with Copy, New seed (a clock-mixed SplitMix64, one undo step) and a
+  field taking a code, a number or any word (Use or Enter).
+- **Rule overlay**: `Scatter2D.preview_rules` (a saved property, off by
+  default, so old scenes save as they were) tints, in each kind's colour,
+  a band under the ground where its rules and mask allow it, and the
+  keep-out ranges in red (cells for an Area scatter). It is a node
+  property rather than an editor toggle so it needs no new command or
+  menu, works per scatter, and shows while playing too. The core's
+  `Scatter::allowed_at(x, y, surface)` answers it with the same checks
+  the scatter uses (the fingerprints did not move).
 
 ## Consequences
 
@@ -138,8 +189,7 @@ Speed (release, Apple M-series, one core): 1D noise with 4 octaves about
 - Neighbour rules are local spans, not "near another birch" (that would
   need an order and break chunks). Soft preferences (a weight that grows
   with a mask) are a natural next step, as is a seamless Poisson-disc
-  variant with denser packing, simplex noise, and an inspector picture of
-  a `NoiseLayer` (today the preview draws in the scene).
+  variant with denser packing, and simplex noise.
 - `Scatter2D` places markers, not scenes: a script spawns scenes at the
   points (`tree.spawn`), chunk by chunk. Spawning from the node needs the
   class database inside a node's `process`, which the engine does not hand
