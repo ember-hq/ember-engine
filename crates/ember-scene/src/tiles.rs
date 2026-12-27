@@ -115,14 +115,25 @@ impl Autotile {
 
     /// A cell's stable number in `0..1000`.
     pub fn hash(col: usize, row: usize) -> u32 {
+        Self::hash_at(col as i64, row as i64)
+    }
+
+    /// [`Self::hash`] for any cell, left of or above `(0, 0)` too (an
+    /// endless map's, v0.5 T1). The same number for the same cell.
+    pub fn hash_at(col: i64, row: i64) -> u32 {
         (((col as u64).wrapping_mul(73_856_093) ^ (row as u64).wrapping_mul(19_349_663)) % 1000)
             as u32
     }
 
     /// The tile for a terrain cell at `(col, row)` with `mask`.
     pub fn pick(&self, mask: u8, col: usize, row: usize) -> char {
+        self.pick_at(mask, col as i64, row as i64)
+    }
+
+    /// [`Self::pick`] for any cell (v0.5 T1).
+    pub fn pick_at(&self, mask: u8, col: i64, row: i64) -> char {
         let base = self.edges[(mask & 15) as usize];
-        let h = Self::hash(col, row);
+        let h = Self::hash_at(col, row);
         let mut upto = 0;
         for &(b, variant, share) in &self.variants {
             if b == base {
@@ -479,6 +490,14 @@ pub struct TileMap {
     height: usize,
     cells: Vec<char>,
     material_slot: MaterialSlot,
+    /// Bumped by every change of a cell (v0.5 T1, ADR-120).
+    revision: u64,
+    /// The revision at which rows were added or dropped, or every cell
+    /// may have changed (new rows, a new tile set).
+    layout: u64,
+    /// Per row, the revision of its last change: the physics world
+    /// rebuilds only the rows that changed since it last looked.
+    row_revs: Vec<u64>,
 }
 
 impl Default for TileMap {
@@ -503,6 +522,9 @@ impl Default for TileMap {
             height: 0,
             cells: Vec::new(),
             material_slot: MaterialSlot::default(),
+            revision: 0,
+            layout: 0,
+            row_revs: Vec::new(),
         }
     }
 }
@@ -515,6 +537,7 @@ impl TileMap {
             width,
             height,
             cells: vec![EMPTY; width * height],
+            row_revs: vec![0; height],
             ..Self::default()
         }
     }
@@ -547,7 +570,7 @@ impl TileMap {
     }
 
     pub fn with_tile_set(mut self, set: Arc<TileSet>) -> Self {
-        self.tile_set = Some(set);
+        self.set_tile_set(set);
         self
     }
 
@@ -589,11 +612,89 @@ impl TileMap {
         }
         match self.index(col, row) {
             Some(i) => {
-                self.cells[i] = symbol;
+                if self.cells[i] != symbol {
+                    self.cells[i] = symbol;
+                    self.revision += 1;
+                    self.row_revs[row] = self.revision;
+                }
                 true
             }
             None => false,
         }
+    }
+
+    /// Every cell may have changed, and rows may have come or gone.
+    fn changed_all(&mut self) {
+        self.revision += 1;
+        self.layout = self.revision;
+        self.row_revs = vec![self.revision; self.height];
+    }
+
+    // --- Game edits (v0.5 T1, ADR-120) ---
+
+    /// The symbol at `(col, row)`, any cell: `None` when empty or
+    /// outside the map.
+    pub fn get_cell(&self, col: i64, row: i64) -> Option<char> {
+        let (c, r) = (usize::try_from(col).ok()?, usize::try_from(row).ok()?);
+        self.cell(c, r)
+    }
+
+    /// Put `symbol` at `(col, row)` as a game edit (`None` empties it):
+    /// with an autotile in the set, the cell and its four neighbours
+    /// that are terrain then take the tile their neighbours call for
+    /// (ADR-079). Returns every cell that changed; nothing outside the
+    /// map, or for a control character.
+    pub fn place(&mut self, col: i64, row: i64, symbol: Option<char>) -> Vec<(i64, i64)> {
+        let symbol = symbol.unwrap_or(EMPTY);
+        if symbol.is_control() || self.get_index(col, row).is_none() {
+            return Vec::new();
+        }
+        let rule = self.autotile();
+        crate::tile_grid::place(self, rule.as_ref(), col, row, symbol)
+    }
+
+    /// Empty `(col, row)`, as [`Self::place`] with `None`.
+    pub fn erase_cell(&mut self, col: i64, row: i64) -> Vec<(i64, i64)> {
+        self.place(col, row, None)
+    }
+
+    /// Put `symbol` in every cell of the `w × h` rectangle from `(col,
+    /// row)` that is in the map, then fix the autotile terrain in and
+    /// around it. Returns how many cells changed.
+    pub fn fill_rect(&mut self, col: i64, row: i64, w: i64, h: i64, symbol: Option<char>) -> usize {
+        let symbol = symbol.unwrap_or(EMPTY);
+        if symbol.is_control() {
+            return 0;
+        }
+        let rule = self.autotile();
+        crate::tile_grid::fill(self, rule.as_ref(), (col, row), (w, h), symbol)
+    }
+
+    /// The used cells of the `w × h` rectangle from `(col, row)`, row by
+    /// row: `(col, row, symbol)`.
+    pub fn cells_in_rect(&self, col: i64, row: i64, w: i64, h: i64) -> Vec<(i64, i64, char)> {
+        let mut out = Vec::new();
+        let (x0, y0) = (col.max(0), row.max(0));
+        let x1 = (col + w.max(0)).min(self.width as i64);
+        let y1 = (row + h.max(0)).min(self.height as i64);
+        for r in y0..y1 {
+            for c in x0..x1 {
+                if let Some(s) = self.get_cell(c, r) {
+                    out.push((c, r, s));
+                }
+            }
+        }
+        out
+    }
+
+    /// The set's autotile rule, if it has one (cloned: edits borrow the
+    /// map mutably).
+    fn autotile(&self) -> Option<Autotile> {
+        self.tile_set().and_then(|s| s.autotile.clone())
+    }
+
+    fn get_index(&self, col: i64, row: i64) -> Option<usize> {
+        self.index(usize::try_from(col).ok()?, usize::try_from(row).ok()?)
     }
 
     /// The 4-neighbour mask of `(col, row)` under `rule`: up 1, right
@@ -678,6 +779,7 @@ impl TileMap {
     pub fn fill(&mut self, symbol: Option<char>) {
         let s = symbol.filter(|c| !c.is_control()).unwrap_or(EMPTY);
         self.cells.fill(s);
+        self.changed_all();
     }
 
     /// Change the size, keeping what fits from the top-left; new cells
@@ -692,6 +794,7 @@ impl TileMap {
         self.width = width;
         self.height = height;
         self.cells = cells;
+        self.changed_all();
     }
 
     /// Every non-empty cell, row by row: `(col, row, symbol)`.
@@ -779,12 +882,15 @@ impl TileMap {
             cells.clear();
         }
         self.cells = cells;
+        self.changed_all();
     }
 
     // --- Tile set ---
 
     pub fn set_tile_set(&mut self, set: Arc<TileSet>) {
         self.tile_set = Some(set);
+        // Which tiles collide may differ.
+        self.changed_all();
     }
 
     pub fn tile_set(&self) -> Option<&TileSet> {
@@ -852,31 +958,29 @@ impl TileMap {
     /// a floor from catching on the seams between cells. Empty without
     /// a tile set.
     pub fn collision_runs(&self) -> Vec<Rect> {
-        let Some(set) = self.tile_set() else {
-            return Vec::new();
-        };
-        let collides = |c: Option<char>| c.and_then(|c| set.tile(c)).is_some_and(|t| t.collides);
         let mut runs = Vec::new();
         for row in 0..self.height {
-            let mut col = 0;
-            while col < self.width {
-                if !collides(self.cell(col, row)) {
-                    col += 1;
-                    continue;
-                }
-                let start = col;
-                while col < self.width && collides(self.cell(col, row)) {
-                    col += 1;
-                }
-                runs.push(Rect::new(
-                    start as f32 * self.cell_size.x,
-                    row as f32 * self.cell_size.y,
-                    (col - start) as f32 * self.cell_size.x,
-                    self.cell_size.y,
-                ));
-            }
+            self.row_runs(row as i64, &mut runs);
         }
         runs
+    }
+
+    /// The colliding runs of one row, as [`Self::collision_runs`].
+    fn row_runs(&self, row: i64, out: &mut Vec<Rect>) {
+        let Some(set) = self.tile_set() else { return };
+        let collides = |col: i64| {
+            self.get_cell(col, row)
+                .and_then(|c| set.tile(c))
+                .is_some_and(|t| t.collides)
+        };
+        for (from, to) in crate::tile_grid::runs_in_row(0, self.width as i64, collides) {
+            out.push(Rect::new(
+                from as f32 * self.cell_size.x,
+                row as f32 * self.cell_size.y,
+                (to - from) as f32 * self.cell_size.x,
+                self.cell_size.y,
+            ));
+        }
     }
 
     /// The whole map's parent-space rectangle.
@@ -1081,59 +1185,21 @@ impl Node for TileMap {
             .transform_point2(light.center)
             .div_euclid(self.cell_size);
         let solid = |col: i64, row: i64| {
-            if col < 0 || row < 0 || (col as f32, row as f32) == (lamp.x, lamp.y) {
+            if (col as f32, row as f32) == (lamp.x, lamp.y) {
                 return false;
             }
-            self.cell(col as usize, row as usize)
+            self.get_cell(col, row)
                 .and_then(|c| set.tile(c))
                 .is_some_and(Tile::casts)
         };
-        // Solid on the right of a to b, as `Outlines::push_edge` wants;
-        // a mirrored map turns it the other way.
-        let mut edge = |a: Vec2, b: Vec2| {
-            let (a, b) = (
-                space.transform_point2(a * self.cell_size),
-                space.transform_point2(b * self.cell_size),
-            );
-            if det > 0.0 {
-                out.push_edge(a, b)
-            } else {
-                out.push_edge(b, a)
-            }
-        };
         let (cols, rows) = self.cells_in(space, light.bounds());
-        if cols.is_empty() || rows.is_empty() {
-            return;
-        }
-        let (c0, c1) = (cols.start as i64, cols.end as i64);
-        let (r0, r1) = (rows.start as i64, rows.end as i64);
-        // Horizontal faces, on the line between row `r - 1` and row `r`.
-        face_runs(
-            r0..=r1,
-            c0..c1,
-            |r, c| (solid(c, r - 1), solid(c, r)),
-            |r, from, to, above| {
-                let (a, b) = (
-                    Vec2::new(from as f32, r as f32),
-                    Vec2::new(to as f32, r as f32),
-                );
-                // Solid above: the face looks down, and runs back.
-                if above { edge(b, a) } else { edge(a, b) }
-            },
-        );
-        // Vertical faces, on the line between column `c - 1` and `c`.
-        face_runs(
-            c0..=c1,
-            r0..r1,
-            |c, r| (solid(c - 1, r), solid(c, r)),
-            |c, from, to, left| {
-                let (a, b) = (
-                    Vec2::new(c as f32, from as f32),
-                    Vec2::new(c as f32, to as f32),
-                );
-                // Solid on the left: the face looks right, and runs down.
-                if left { edge(a, b) } else { edge(b, a) }
-            },
+        crate::tile_grid::push_faces(
+            space,
+            self.cell_size,
+            cols.start as i64..cols.end as i64,
+            rows.start as i64..rows.end as i64,
+            solid,
+            out,
         );
     }
 
@@ -1203,33 +1269,45 @@ impl Node for TileMap {
     }
 }
 
-/// The faces on each of `lines`, merged into runs along it: where one
-/// side of the line is solid and the other is not (`sides(line, i)`),
-/// and the same side all along. `emit(line, from, to, first)` gets each
-/// run, `first` when the solid side is the line's lower-numbered one.
-fn face_runs(
-    lines: std::ops::RangeInclusive<i64>,
-    along: std::ops::Range<i64>,
-    sides: impl Fn(i64, i64) -> (bool, bool),
-    mut emit: impl FnMut(i64, i64, i64, bool),
-) {
-    for line in lines {
-        let mut run: Option<(i64, bool)> = None;
-        for i in along.start..=along.end {
-            let side = match (i < along.end).then(|| sides(line, i)) {
-                Some((true, false)) => Some(true),
-                Some((false, true)) => Some(false),
-                _ => None,
-            };
-            if let Some((from, first)) = run
-                && side != Some(first)
-            {
-                emit(line, from, i, first);
-                run = None;
-            }
-            if run.is_none() {
-                run = side.map(|first| (i, first));
-            }
+impl crate::tile_grid::Grid for TileMap {
+    fn get(&self, x: i64, y: i64) -> Option<char> {
+        self.get_cell(x, y)
+    }
+
+    fn put(&mut self, x: i64, y: i64, symbol: char) -> bool {
+        let Some(i) = self.get_index(x, y) else {
+            return false;
+        };
+        let was = self.cells[i];
+        self.set_cell(x as usize, y as usize, Some(symbol));
+        was != symbol
+    }
+}
+
+impl crate::tile_collision::TileCollider for TileMap {
+    fn collision_layer(&self) -> u32 {
+        self.collision_layer
+    }
+
+    fn collision_cell_size(&self) -> Vec2 {
+        self.cell_size
+    }
+
+    fn collision_revision(&self) -> u64 {
+        self.revision
+    }
+
+    fn collision_layout(&self) -> u64 {
+        self.layout
+    }
+
+    fn collision_rows(&self, f: &mut dyn FnMut(i64, u64)) {
+        for (row, rev) in self.row_revs.iter().enumerate() {
+            f(row as i64, *rev);
         }
+    }
+
+    fn collision_row_runs(&self, row: i64, out: &mut Vec<Rect>) {
+        self.row_runs(row, out);
     }
 }

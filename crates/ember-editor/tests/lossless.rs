@@ -56,7 +56,39 @@ const COVERED: &[(&str, &str)] = &[
         "crates/ember-editor/tests/lossless.rs",
     ),
     (
+        "crates/ember-player/procgencheck/scenes/main.escene",
+        "crates/ember-editor/tests/lossless.rs",
+    ),
+    (
+        "crates/ember-player/chunkcheck/scenes/main.escene",
+        "crates/ember-editor/tests/lossless.rs",
+    ),
+    (
+        "crates/ember-player/physicscheck/scenes/main.escene",
+        "crates/ember-editor/tests/lossless.rs",
+    ),
+    (
+        "crates/ember-player/carvecheck/scenes/main.escene",
+        "crates/ember-editor/tests/lossless.rs",
+    ),
+    (
+        "crates/ember-player/fellcheck/scenes/main.escene",
+        "crates/ember-editor/tests/lossless.rs",
+    ),
+    (
+        "crates/ember-player/snowcheck/scenes/main.escene",
+        "crates/ember-editor/tests/lossless.rs",
+    ),
+    (
         "crates/ember-player/touchcheck/scenes/main.escene",
+        "crates/ember-editor/tests/lossless.rs",
+    ),
+    (
+        "crates/ember-player/appcheck/scenes/main.escene",
+        "crates/ember-editor/tests/lossless.rs",
+    ),
+    (
+        "crates/ember-player/safecheck/scenes/main.escene",
         "crates/ember-editor/tests/lossless.rs",
     ),
     (
@@ -65,6 +97,10 @@ const COVERED: &[(&str, &str)] = &[
     ),
     (
         "crates/ember-player/webcheck/scenes/main.escene",
+        "crates/ember-editor/tests/lossless.rs",
+    ),
+    (
+        "crates/ember-player/wintercheck/scenes/main.escene",
         "crates/ember-editor/tests/lossless.rs",
     ),
     (
@@ -163,6 +199,165 @@ fn the_parallax_check_game_saves_unchanged() {
     assert_eq!(saved, text);
 }
 
+/// The procgen check's game (v0.5 G1): its seed, noise layers, scatters
+/// and their kinds open and save byte for byte.
+#[test]
+fn the_procgen_check_game_saves_unchanged() {
+    let game = repo().join("crates/ember-player/procgencheck");
+    let dir = std::env::temp_dir().join(format!("ember-procgencheck-{}", std::process::id()));
+    for rel in ["scenes/main.escene", "scripts/forest.luau"] {
+        std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
+        std::fs::copy(game.join(rel), dir.join(rel)).unwrap();
+    }
+    let path = dir.join("scenes/main.escene");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut doc = Document::open(&path, ember_scene::builtin_classes()).unwrap();
+    doc.save().unwrap();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(saved, text);
+}
+
+/// The physics check's game (v0.5 P1): its rigid bodies and joints
+/// (densities, limits, motor, break limits) open and save byte for byte.
+#[test]
+fn the_physics_check_game_saves_unchanged() {
+    let game = repo().join("crates/ember-player/physicscheck");
+    let dir = std::env::temp_dir().join(format!("ember-physicscheck-{}", std::process::id()));
+    for rel in ["scenes/main.escene", "scripts/check.luau"] {
+        std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
+        std::fs::copy(game.join(rel), dir.join(rel)).unwrap();
+    }
+    let path = dir.join("scenes/main.escene");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut doc = Document::open(&path, ember_scene::builtin_classes()).unwrap();
+    doc.save().unwrap();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(saved, text);
+}
+
+/// The chunk check's game (v0.5 T1): its endless map (chunk size and
+/// rows, seed, rebase distance, no edits) opens and saves byte for byte,
+/// though the edit view made chunks around it.
+#[test]
+fn the_chunk_check_game_saves_unchanged() {
+    let game = repo().join("crates/ember-player/chunkcheck");
+    let dir = std::env::temp_dir().join(format!("ember-chunkcheck-{}", std::process::id()));
+    for rel in [
+        "game.eproject",
+        "scenes/main.escene",
+        "scripts/forest.luau",
+        "tiles/forest.etileset",
+    ] {
+        std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
+        std::fs::copy(game.join(rel), dir.join(rel)).unwrap();
+    }
+    let path = dir.join("scenes/main.escene");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut doc = Document::open(&path, ember_scene::builtin_classes()).unwrap();
+    doc.resolve_tile_sets();
+    doc.stream_chunks(ember_core::math::Rect::new(-200.0, 0.0, 900.0, 400.0));
+    let id = doc
+        .tree()
+        .find(doc.tree().root().unwrap(), "World/Ground")
+        .unwrap();
+    let held = doc
+        .tree()
+        .get_as::<ember_scene::ChunkedTileMap>(id)
+        .unwrap()
+        .loaded_chunks()
+        .len();
+    assert!(held > 0, "the edit view shows chunks");
+    doc.save().unwrap();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(saved, text);
+}
+
+/// The snow check's game (v0.5 W2): its snow layer (no edits) opens and
+/// saves byte for byte, though the edit view laid it over the map's
+/// chunks.
+#[test]
+fn the_snow_check_game_saves_unchanged() {
+    let game = repo().join("crates/ember-player/snowcheck");
+    let dir = std::env::temp_dir().join(format!("ember-snowcheck-{}", std::process::id()));
+    for rel in [
+        "game.eproject",
+        "scenes/main.escene",
+        "scripts/snow.luau",
+        "scripts/walker.luau",
+        "tiles/ground.etileset",
+    ] {
+        std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
+        std::fs::copy(game.join(rel), dir.join(rel)).unwrap();
+    }
+    let path = dir.join("scenes/main.escene");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut doc = Document::open(&path, ember_scene::builtin_classes()).unwrap();
+    doc.resolve_tile_sets();
+    let root = doc.tree().root().unwrap();
+    doc.stream_chunks(ember_core::math::Rect::new(-200.0, 0.0, 900.0, 400.0));
+    let snow = doc.tree().find(root, "World/Snow").unwrap();
+    let layer = doc
+        .tree()
+        .get_as::<ember_scene::SurfaceLayer2D>(snow)
+        .unwrap();
+    assert!(
+        !layer.loaded_chunks().is_empty(),
+        "the edit view shows snow"
+    );
+    // Its starting depth from the noise; no ground under it, as the
+    // map's chunks are made by the script, which the edit view does not
+    // run.
+    assert!(layer.depth_at(100.0) > 0.0);
+    assert_eq!(layer.ground_y(100.0), None);
+    doc.save().unwrap();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(saved, text);
+}
+
+/// The carve check's game (v0.5 C1): its carvable sprites (a normal map,
+/// a `carved_mask`, groups) open and save byte for byte.
+#[test]
+fn the_carve_check_game_saves_unchanged() {
+    let game = repo().join("crates/ember-player/carvecheck");
+    let dir = std::env::temp_dir().join(format!("ember-carvecheck-{}", std::process::id()));
+    for rel in ["scenes/main.escene", "scripts/yard.luau"] {
+        std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
+        std::fs::copy(game.join(rel), dir.join(rel)).unwrap();
+    }
+    let path = dir.join("scenes/main.escene");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut doc = Document::open(&path, ember_scene::builtin_classes()).unwrap();
+    doc.save().unwrap();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(saved, text);
+}
+
+/// The fell check's game (v0.5 wave 3): a chunked map, a noise layer
+/// with a flat stretch, a scatter, a rigid body holding a carvable
+/// sprite and a hinge with a motor and break limits open and save byte
+/// for byte.
+#[test]
+fn the_fell_check_game_saves_unchanged() {
+    let game = repo().join("crates/ember-player/fellcheck");
+    let dir = std::env::temp_dir().join(format!("ember-fellcheck-{}", std::process::id()));
+    for rel in ["scenes/main.escene", "scripts/fell.luau", "art/trunk.png"] {
+        std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
+        std::fs::copy(game.join(rel), dir.join(rel)).unwrap();
+    }
+    let path = dir.join("scenes/main.escene");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut doc = Document::open(&path, ember_scene::builtin_classes()).unwrap();
+    doc.save().unwrap();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(saved, text);
+}
+
 /// The look check's game (v0.5 A5): its screen passes and its palette swap
 /// (picture parameters, a `visible` flag) open and save byte for byte.
 #[test]
@@ -219,6 +414,48 @@ fn the_touch_check_game_saves_unchanged() {
     let game = repo().join("crates/ember-player/touchcheck");
     let dir = std::env::temp_dir().join(format!("ember-touchcheck-{}", std::process::id()));
     for rel in ["scenes/main.escene", "scripts/yard.luau"] {
+        std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
+        std::fs::copy(game.join(rel), dir.join(rel)).unwrap();
+    }
+    let path = dir.join("scenes/main.escene");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut classes = ember_scene::builtin_classes();
+    ember_ui::register_classes(&mut classes);
+    let mut doc = Document::open(&path, classes).unwrap();
+    doc.save().unwrap();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(saved, text);
+}
+
+/// The app-life check's game (v0.5 H3): its saplings and labels open
+/// and save byte for byte.
+#[test]
+fn the_app_check_game_saves_unchanged() {
+    let game = repo().join("crates/ember-player/appcheck");
+    let dir = std::env::temp_dir().join(format!("ember-appcheck-{}", std::process::id()));
+    for rel in ["scenes/main.escene", "scripts/clearing.luau"] {
+        std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
+        std::fs::copy(game.join(rel), dir.join(rel)).unwrap();
+    }
+    let path = dir.join("scenes/main.escene");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut classes = ember_scene::builtin_classes();
+    ember_ui::register_classes(&mut classes);
+    let mut doc = Document::open(&path, classes).unwrap();
+    doc.save().unwrap();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(saved, text);
+}
+
+/// The safe area check's game (v0.5 H2): a `UiRoot` and its HUD open
+/// and save byte for byte.
+#[test]
+fn the_safe_area_check_game_saves_unchanged() {
+    let game = repo().join("crates/ember-player/safecheck");
+    let dir = std::env::temp_dir().join(format!("ember-safecheck-{}", std::process::id()));
+    for rel in ["scenes/main.escene", "scripts/hud.luau"] {
         std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
         std::fs::copy(game.join(rel), dir.join(rel)).unwrap();
     }

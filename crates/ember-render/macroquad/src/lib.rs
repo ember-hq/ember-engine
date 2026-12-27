@@ -16,6 +16,7 @@
 //! macroquad::window::next_frame().await;
 //! ```
 
+mod app;
 mod batch;
 mod convert;
 pub mod gamepad;

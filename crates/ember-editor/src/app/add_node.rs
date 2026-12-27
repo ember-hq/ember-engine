@@ -116,6 +116,16 @@ pub fn class_info(class: &str) -> ClassInfo {
             "Plays a music track on a loop, fading in and out when the track changes.",
             None,
         ),
+        "WorldSeed" => (
+            "The seed a generated world is made from",
+            "One number that makes a whole generated world: every NoiseLayer and Scatter2D draws from it, so the same seed always makes the same world. Show its short code to players so they can share it.",
+            None,
+        ),
+        "ScatterKind" => (
+            "One kind of thing a Scatter2D places",
+            "Goes under a Scatter2D: one kind of thing it places (a birch, a rock), with the space it keeps around itself and where it may stand: height, slope, crest or hollow, a noise mask, and its ages.",
+            None,
+        ),
         "Node2D" => (
             "A place in the world: position, rotation, scale",
             "A point in the world with nothing drawn. Its children move, turn and scale with it: a pivot, a spawn point, a group that moves together.",
@@ -129,6 +139,16 @@ pub fn class_info(class: &str) -> ClassInfo {
         "ParallaxLayer" => (
             "A depth layer that scrolls slower or faster",
             "Moves its children slower or faster than the camera, so the scene has depth: far hills, a still sky, leaves in front. It can repeat a strip endlessly and fade it into mist.",
+            None,
+        ),
+        "NoiseLayer" => (
+            "Smooth noise: hills, patches, veins",
+            "A field of smooth random values from the world's seed: hills along the ground, patches of dry soil, ore veins, fog. Scripts and Scatter2D read it; its preview draws it as a line, ground or a field so it can be tuned by eye.",
+            None,
+        ),
+        "Scatter2D" => (
+            "Places things by rules, with spacing",
+            "Places trees, rocks or bushes by the rules of its ScatterKind children, never closer than their spacing, standing on a NoiseLayer's ground. The same seed places the same things, and an endless world asks for each new stretch as it comes.",
             None,
         ),
         "Path2D" => (
@@ -146,6 +166,11 @@ pub fn class_info(class: &str) -> ClassInfo {
             "Draws an image from the project, whole or a region of it, at its place. It can be flipped, tinted and centred.",
             CANVAS,
         ),
+        "CarvableSprite" => (
+            "A picture you can cut pixel by pixel",
+            "Draws an image you can cut while the game runs: axe bites, saw cuts, holes. What it collides with follows the cuts, and a cut that goes all the way through splits it into pieces.",
+            CANVAS,
+        ),
         "AnimatedSprite" => (
             "Plays frames from a sprite sheet",
             "Draws the frames of a sprite sheet's animations one after another, and emits animation_finished when one that does not loop ends.",
@@ -154,6 +179,16 @@ pub fn class_info(class: &str) -> ClassInfo {
         "TileMap" => (
             "Paints a level from a tile set",
             "A grid of tiles from a tile set, painted with the brush in the scene view. Its tiles can collide and cast shadows.",
+            CANVAS,
+        ),
+        "ChunkedTileMap" => (
+            "An endless tile map made as you walk",
+            "A tile map without edges, made in chunks around the camera by code (a generator or the chunk_needed signal) and dropped far away. Only the cells a game changed are saved. Its tiles can collide and cast shadows.",
+            CANVAS,
+        ),
+        "SurfaceLayer2D" => (
+            "Snow, sand or mud lying on a tile map",
+            "A thin layer on the top of a TileMap or ChunkedTileMap, a depth in pixels per narrow column: dig it, add to it, press footprints into it. It falls to new ground when a tile under it is dug, bodies stand on it, and only the changes are saved.",
             CANVAS,
         ),
         "Shape2D" => (
@@ -165,6 +200,26 @@ pub fn class_info(class: &str) -> ClassInfo {
             "Text in the world",
             "Draws text at a place in the world, with a font, a size, a colour and an alignment. For text on the screen, use a Label under a UiRoot.",
             CANVAS,
+        ),
+        "WindZone2D" => (
+            "Wind with gusts for the whole scene",
+            "Blows wind with gusts that roll across the world. Particles with a wind factor, Snowfall2D, shaders with a wind parameter (the sway material) and scripts (physics.wind_at) follow it.",
+            None,
+        ),
+        "Sky2D" => (
+            "A sky from night to day, with stars",
+            "Fills the view with a sky that turns through night, dawn, day and dusk by its time of day, with twinkling stars on clear nights. It can set a Darkness2D to the light of the hour.",
+            None,
+        ),
+        "Snowfall2D" => (
+            "Endless snow in layers of depth",
+            "Snow everywhere the camera looks, in near and far layers, from light snow to a blizzard. The wind carries it, and it can thicken a whiteout pass.",
+            None,
+        ),
+        "Decals2D" => (
+            "Marks left in the world: footprints, tracks",
+            "Keeps marks stamped from a script (decals:stamp) at world points: footprints, drag lines, chop marks. It keeps a set number, draws only what the camera sees, and can let them fade.",
+            None,
         ),
         "Particles2D" => (
             "Sparks, smoke and dust from one emitter",
@@ -193,7 +248,7 @@ pub fn class_info(class: &str) -> ClassInfo {
         ),
         "CollisionShape2D" => (
             "Gives its body or area a shape",
-            "A rectangle or a circle that gives the body or area it is under its shape for collisions.",
+            "A rectangle, circle, capsule or polygon that gives the body or area it is under its shape for collisions. Several under one RigidBody2D make one body.",
             None,
         ),
         "Area2D" => (
@@ -210,6 +265,21 @@ pub fn class_info(class: &str) -> ClassInfo {
             "A body moved by code: players, enemies",
             "A body a script moves with move_and_slide: it slides along walls and knows when it is on the floor. Give it a CollisionShape2D.",
             BODY,
+        ),
+        "RigidBody2D" => (
+            "A body the physics moves: falls, rolls, stacks",
+            "A body moved by the physics: gravity pulls it, it bounces off and rests on other bodies, joints hold it, and scripts push it with apply_impulse. Give it one or more CollisionShape2D.",
+            BODY,
+        ),
+        "HingeJoint2D" => (
+            "Pins two bodies so they turn around it",
+            "Joins two bodies at its place so they turn around it: a door, a seesaw, a felled tree on its stump. It can limit the angle, turn with a motor, and break when pulled too hard.",
+            None,
+        ),
+        "WeldJoint2D" => (
+            "Glues two bodies together until it breaks",
+            "Joins two bodies at its place so they move as one: a branch on a trunk, a plank on a post. It breaks when pulled or twisted too hard.",
+            None,
         ),
         "CanvasLayer" => (
             "A screen layer for HUDs and menus",
@@ -843,6 +913,11 @@ impl Control for ClassCard {
     }
     fn base_mut(&mut self) -> &mut ControlBase {
         &mut self.base
+    }
+
+    /// It only shows the highlighted class: a click is for the list.
+    fn wants_mouse(&self) -> bool {
+        false
     }
 
     fn draw_control(&self, ui: &mut UiDrawContext) {

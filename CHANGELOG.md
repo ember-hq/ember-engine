@@ -19,6 +19,133 @@ the starter kit.
   frame and the lights benchmark from 41.7 ms to 1.2 ms (270 ms to the
   60 Hz floor in WebKit). The renderer counts what each frame sends the
   GPU (`RenderStats`), and `make perf` writes a draw call guess per case.
+
+- **Snow layer** (ADR-127): the new `SurfaceLayer2D` lies on a `TileMap`
+  or `ChunkedTileMap` as a smooth layer of snow (or sand, mud, ash) with a
+  depth per 2 px column, in eighths of a pixel. It follows the map's chunks
+  and origin, starts from seeded noise (or a Rust generator, or a Luau
+  `surface_needed` handler), and saves only what the game changed
+  (`edits`). Scripts `dig`, `add`, `press` (footprints: loose snow packed
+  down, drawn darker), `set_depth`, `fall` (snowfall, the hook for weather)
+  and read `depth_at`, `packed_at`, `surface_y`, `ground_y`. Snow slides
+  down when it stands too high (`repose`), falls when the tile under it is
+  dug, and is lifted by a tile placed on the ground. Kinematic and rigid
+  bodies stand on it (`sink` for soft snow, `collision_slope` turns small
+  steps into ramps); only changed chunks rebuild their collision and mesh.
+  `surface_changed` tells scripts what changed, once a frame. The edit view
+  shows it over the map. `ember-player/snowcheck` is an endless snowy strip
+  with a walker leaving prints, mouse digging and building, and snowfall.
+  See `docs/guides/snow-layer.md`.
+- **Snow that settles in the wind**: a `Snowfall2D` with `surface` naming a
+  `SurfaceLayer2D` builds snow on it at `surface_rate` × intensity² pixels a
+  second (light snow slow, a blizzard fast), and the `WindZone2D` wind drifts
+  it by `drift`: deeper on the lee side of rises, thinner on slopes facing
+  the wind, the same on every machine. From Rust,
+  `SurfaceLayer2D::fall_drifted`.
+- **Procedural generation** (ADR-121): worlds made from a seed. Four new
+  nodes: `WorldSeed` holds one number for the whole world (with a short code
+  to show and share, `"3F7K-Q2M"`); `NoiseLayer` gives smooth noise in 1D
+  and 2D (value or gradient, octaves, ridges, warp, flat stretches) and
+  draws a preview as a line, filled ground or a field, so you tune it by
+  eye; `Scatter2D` places things with spacing by the rules of its
+  `ScatterKind` children (height, slope, crest or hollow, depth, a noise
+  mask, ages), on a `NoiseLayer`'s ground. The same seed makes the same
+  world, native and web, and any stretch can be made alone, so an endless
+  world is made chunk by chunk without seams. Luau gets a `procgen` table
+  (`noise`, `scatter`, `random`, `hash`, `cover` for snow by slope and wind,
+  `flattest` for a cabin's spot) and `layer:sample(x)`,
+  `scatter:points(x0, x1)`, `world:code()`. In Rust: `ember_core::procgen`.
+  `ember-player/procgencheck` is an endless snowy forest to walk through.
+  See `docs/guides/procedural-generation.md`.
+- **Tile edits and endless maps** (ADR-120). Scripts change tile maps while
+  the game runs: `map:set_cell(x, y, "stone")`, `get_cell`, `erase_cell`,
+  `fill_rect`, `cells_in_rect`, `world_to_cell`, `cell_to_world` and
+  `cell_center`, with autotiles fixed around each change (Rust: `place`,
+  `fill_rect`…). A change only re-registers the collision of its row. The
+  new `ChunkedTileMap` has no edge: it is made in chunks around the camera
+  by a Luau handler of `chunk_needed` or a Rust `ChunkGenerator`, a few
+  chunks a frame so nothing stutters, and drops chunks far behind. Only
+  the cells a game changed are saved (`edits`, per chunk). Collision and
+  shadows run on over chunk borders, and far from the start the world
+  moves back near the camera (`rebase_distance`), so positions stay
+  precise on a long walk. The edit view shows the chunks around it.
+  `ember-player/chunkcheck` is a small endless snowy strip to try it. See
+  `docs/guides/tile-editing.md`.
+- **Rigid-body physics** (ADR-118), Ember's own library `ember-physics`
+  (forked from box2d-rust, a Rust port of Box2D; MIT, credits kept). New
+  nodes: `RigidBody2D` falls, bounces, rolls, piles up and sleeps (mass or
+  density, friction, bounce, damping, gravity scale, continuous collision
+  for fast things); Luau pushes it with `apply_impulse`, `apply_force`,
+  `apply_torque` and `apply_torque_impulse`, and its `body_entered` /
+  `body_exited` signals say what it touches. `HingeJoint2D` (limits,
+  motor) and `WeldJoint2D` pin two bodies, or one to the world, and break
+  past `break_force` / `break_torque` with a `broken` signal; `force()`,
+  `torque()` and `angle()` read them. `CollisionShape2D` gets `Capsule`
+  and convex `Polygon` kinds (up to 8 corners); several shapes make one
+  body. Static and kinematic bodies and tile maps hold rigid bodies up.
+  Project setting `physics.pixels_per_metre` (32 by default), with
+  `gravity` and `sub_steps`; one fixed step, deterministic.
+  `ember-player/physicscheck` fells a tree on a breaking hinge, piles logs
+  and tips a seesaw. See `docs/guides/physics.md`.
+- **Carvable sprites** (ADR-119): a new `CarvableSprite` node is a picture
+  you cut pixel by pixel while the game runs. Luau cuts it with
+  `bite(point, direction, depth, width)` (an axe stroke from one side),
+  `carve_line` (a saw), `carve_circle`, `carve_polygon` and `carve_wedge`
+  (a felling notch), in world positions, and reads what is left with
+  `area()`, `pixel_solid(x, y)`, `count_solid` and `to_pixel`. Its normal
+  map is cut with it, so lights still shade the cut faces. A cut that goes
+  all the way through splits it: the node keeps the biggest piece, and
+  each other piece becomes a new `CarvableSprite` beside it. The `carved`
+  and `split(pieces)` signals tell your script. Under a `StaticBody2D`,
+  `KinematicBody2D` or `Area2D` it collides along its cuts. An optional
+  `carved_mask` picture makes it start already cut. Cuts made while
+  playing are not saved in the scene. The geometry (masks, cuts,
+  outlines, convex pieces in metres for rigid bodies) is in
+  `ember_core::carve`. `ember-player/carvecheck` is a small game to try
+  it: chop a trunk, saw a log. See `docs/guides/carving.md`.
+- **The four new pieces work together.** A `CarvableSprite` under a
+  `RigidBody2D` is the body's shape, rebuilt after each cut, and a piece
+  split off gets a rigid body of its own (a saw cut through a fallen trunk
+  makes two logs); carvables under static bodies hold rigid bodies too,
+  turned or not. `ChunkedTileMap` chunks hold rigid bodies as they load.
+  Luau gets `body:set_pieces(pieces)`. Project Settings has a Physics
+  card (pixels per metre, gravity, sub-steps). In Rust, `NoiseGround`
+  fills a `ChunkedTileMap` from a `NoiseLayer` and
+  `ScatterSetup::chunk_points` gives a chunk's scattered points.
+  `ember-player/fellcheck` fells a tree on a procgen ground with all four.
+- **Procedural previews in the editor** (ADR-121): tune a generated world
+  without pressing Play. The edit view draws `NoiseLayer`s and `Scatter2D`
+  trees with the scene's `WorldSeed`, over the part of the world you look
+  at, and they follow inspector sliders while you drag. A `NoiseLayer` shows
+  a thumbnail in the inspector; a `WorldSeed` shows its code with Copy, New
+  seed and a field for a code or any word. `Scatter2D.preview_rules` tints
+  where each kind may stand and the keep-out ranges.
+- **Away and back** (ADR-123). A game hears when it goes to the background
+  and comes back: scripts define `app_paused(self)` (save here),
+  `app_resumed(self, away)`, `app_focus(self, focused)` and `app_quit(self)`
+  (the window is closing; it now gets that last frame). A hidden browser
+  tab still gets one frame to save in. `app.time_away()` says how long the
+  game was away, also since it was last closed, so a garden can grow
+  overnight; `app.now()` is the clock, `app.vibrate(ms)` shakes an Android
+  phone from the browser. Project settings `pause_when_hidden` and
+  `mute_when_hidden` pause the game and silence it while hidden. The frame
+  after coming back has no time, so physics does not jump. The editor
+  copies unsaved work as soon as its window loses the focus.
+  `ember-player/appcheck` is a small game to try it. See
+  `docs/guides/app-life.md`.
+- **Safe area** (ADR-122). A `UiRoot` now keeps its controls clear of a
+  phone's notch, rounded corners and home bar (its new `safe_area`, on by
+  default; off for a backdrop that should reach under the notch). On the
+  web the player reads the browser's `env(safe-area-inset-*)`; on a
+  desktop the safe area is the whole window, so nothing moves. Scripts
+  read `window.safe_area()` and `window.orientation()`, nodes
+  `ctx.safe_area()`. Project Settings › Touch gets *Phone preview*
+  (`safe_area_preview`): Play, a run from the folder and picture tests
+  draw a pretend phone over the game, never an export; in a desktop
+  browser `?ember_insets=t,r,b,l` pretends too. *Which way up*
+  (`orientation`) asks the phone's browser to keep to it in fullscreen.
+  `ember-player/safecheck` is a small game to try it. See
+  `docs/guides/safe-area.md`.
 - **Performance numbers** (ADR-124). `make perf` plays fixed benchmark
   scenes for 300 frames each, window hidden, real renderer: many sprites,
   lights with normal maps, particles, a big TileMap, Luau-heavy scripts
@@ -32,6 +159,25 @@ the starter kit.
   numbers depend on the machine. `make perf-web` plays the same scenes in
   headless Chromium and WebKit through the browser matrix. Behind them:
   `ember-editor perf`. See `docs/guides/performance.md`.
+- **A winter world** (ADR-125): wind, weather, marks, a zooming camera and a
+  night sky, for any outdoor game. `WindZone2D` blows a seeded wind with gusts
+  that roll across the world and swirls, everywhere or in a box; zones add up,
+  and `physics.wind_at(pos)` / `physics.gust_at(pos)` read it (Rust:
+  `NodeTree::wind_at`). `Particles2D.wind_factor` carries particles with it,
+  and a shader `vec2` parameter named `wind` gets it: the new **`sway`**
+  material bends trees and grass by whole pixels. `Snowfall2D` snows in
+  layers of depth wherever the camera looks, from light snow to a blizzard
+  (`intensity`, blended), one batch a frame, and drives the new **`whiteout`**
+  screen pass; **`frost`** grows ice in from the screen's edges.
+  `Particles2D::breath()` and `snow_puff()` are presets. `Decals2D` keeps
+  marks stamped from Luau (`stamp(texture, pos, rotation)`): footprints that
+  can fill in, drawn by chunk. `Camera2D` gets `zoom_to(factor, seconds,
+  ease)`, `frame(targets, margin, seconds)` / `release` and `whole_zoom`
+  (1x to 8x close-ups and 1/2 pull-backs with sharp pixels). `Sky2D` turns
+  through night, dawn, day and dusk with twinkling seeded stars and sets a
+  `Darkness2D` to the hour's light. A `RigidBody2D` with `wind_drag` above
+  0 (0 by default) is pushed by the wind too. `ember-player/wintercheck`
+  shows it all. See `docs/guides/weather.md`.
 - **Help in the editor** (ADR-117), offline. F1 opens it; with a node
   selected, on that node's page (its properties, signals and methods).
   Help › What's New and All Changes show the release notes, and the

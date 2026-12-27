@@ -84,9 +84,17 @@ pub struct NodeTree {
     view_set: bool,
     /// Sounds of removed nodes, stopped by the next `flush`.
     orphan_sounds: Vec<SoundId>,
+    /// Textures a node made for itself (`own_texture`, v0.5 C1), and those
+    /// of removed nodes, destroyed by the next `flush`.
+    owned_textures: std::collections::HashMap<NodeId, Vec<ember_servers::TextureId>>,
+    orphan_textures: Vec<ember_servers::TextureId>,
     /// Body shapes registered with the `PhysicsServer`, and what each
     /// `Area2D` held after the last step (ADR-070).
     physics: crate::physics_world::PhysicsWorld,
+    /// Rigid bodies and joints in the server's rigid world (v0.5 P1,
+    /// ADR-118), with the project's physics settings. Kept through scene
+    /// changes.
+    rigid: crate::rigid_world::RigidWorld,
     /// Each scripted node's script (ADR-068).
     scripts: std::collections::HashMap<NodeId, crate::script::ScriptRef>,
     /// Instances of removed scripted nodes, freed by the next `flush`.
@@ -118,6 +126,17 @@ pub struct NodeTree {
     /// On-screen touch controls, the gesture recogniser and the mouse
     /// finger (v0.5 H1, ADR-115). Kept through scene changes.
     touch: crate::touch::TouchControls,
+    /// The app's life: shown, focused, closing (v0.5 H3, ADR-123).
+    /// Kept through scene changes.
+    app: crate::app_life::AppLife,
+    /// The part of the screen no notch, corner or home bar covers, in
+    /// screen units (v0.5 H2, ADR-122); `None`: all of it.
+    safe_area: Option<ember_core::math::Rect>,
+    /// The winds `WindZone2D`s gave (v0.5 W1, ADR-125): what queries read
+    /// this frame, what zones said during it, and the shared list.
+    winds: Vec<(NodeId, crate::library::Wind)>,
+    winds_next: Vec<(NodeId, Option<crate::library::Wind>)>,
+    wind_list: Arc<[crate::library::Wind]>,
 }
 
 /// What each pass walks, in pass order (persistent nodes first, then the
@@ -252,6 +271,9 @@ impl NodeTree {
             };
             self.signals.remove_target(nid);
             self.orphan_sounds.extend(slot.sounds.iter().copied());
+            if let Some(textures) = self.owned_textures.remove(&nid) {
+                self.orphan_textures.extend(textures);
+            }
             self.process_modes.remove(&nid);
             if let Some(instance) = self.scripts.remove(&nid).and_then(|s| s.instance()) {
                 self.freed_scripts.push(instance);
@@ -281,6 +303,9 @@ impl NodeTree {
         self.scene_change = None;
         self.persistent.clear();
         self.root = None;
+        self.winds.clear();
+        self.winds_next.clear();
+        self.wind_list = Arc::from([]);
         self.shape += 1;
     }
 
@@ -795,6 +820,49 @@ impl NodeTree {
         &mut self.touch
     }
 
+    /// The app's life: paused, focused, time away (v0.5 H3, ADR-123).
+    pub fn app_life(&self) -> &crate::app_life::AppLife {
+        &self.app
+    }
+
+    pub fn app_life_mut(&mut self) -> &mut crate::app_life::AppLife {
+        &mut self.app
+    }
+
+    /// Give `event` to every ready node, top-down in pass order, and to
+    /// its script's function for it (`app_paused`, …), paused tree or
+    /// not (ADR-123). A node added by a handler hears the next one.
+    pub fn app_event(&mut self, servers: &mut Servers, event: crate::app_life::AppEvent) {
+        self.flush(servers);
+        let order: Vec<NodeId> = self
+            .pass_tops()
+            .into_iter()
+            .flat_map(|top| self.preorder(top))
+            .filter(|&id| self.nodes.get(id).is_some_and(|s| s.ready && !s.pending))
+            .collect();
+        let hook = Some(crate::script::Callback::App(event));
+        for id in order {
+            self.with_node(id, servers, 0.0, hook, |node, ctx| {
+                node.app_event(event, ctx)
+            });
+        }
+        self.flush(servers);
+    }
+
+    /// The part of the screen no notch, rounded corner or home bar
+    /// covers, in screen units (those of the viewport and of a `UiRoot`),
+    /// as the loop last set it (v0.5 H2, ADR-122). `None`: the whole
+    /// screen. [`NodeContext::safe_area`](crate::NodeContext::safe_area)
+    /// gives it with the viewport filled in.
+    pub fn safe_area(&self) -> Option<ember_core::math::Rect> {
+        self.safe_area
+    }
+
+    /// Set by the loop each frame (`SceneLoop`, the editor's Play).
+    pub fn set_safe_area(&mut self, area: Option<ember_core::math::Rect>) {
+        self.safe_area = area;
+    }
+
     /// Seconds since the tree started (ADR-050): the sum of every
     /// `process` `dt` so far, the current one included, so it reads the
     /// same in `process`, `physics_process` and `draw` of one frame.
@@ -1039,6 +1107,25 @@ impl NodeTree {
         }
     }
 
+    /// Tie `texture` to `id`: a texture the node made for itself (a
+    /// carvable sprite's, v0.5 C1). When the node leaves the tree, the
+    /// next `flush` destroys it. `false` for an unknown node.
+    pub fn own_texture(&mut self, id: NodeId, texture: ember_servers::TextureId) -> bool {
+        if !self.nodes.contains_key(id) {
+            return false;
+        }
+        self.owned_textures.entry(id).or_default().push(texture);
+        true
+    }
+
+    /// Untie a texture [`own_texture`](Self::own_texture) tied: the node
+    /// destroyed it itself.
+    pub fn release_texture(&mut self, id: NodeId, texture: ember_servers::TextureId) {
+        if let Some(list) = self.owned_textures.get_mut(&id) {
+            list.retain(|t| *t != texture);
+        }
+    }
+
     /// Untie a sound [`own_sound`](Self::own_sound) tied (it stopped).
     pub fn release_sound(&mut self, id: NodeId, sound: SoundId) {
         if let Some(slot) = self.nodes.get_mut(id) {
@@ -1076,7 +1163,59 @@ impl NodeTree {
         if !self.view_set {
             self.view = None;
         }
+        self.settle_winds();
         self.frame += 1;
+    }
+
+    /// A `WindZone2D` says what it blows this frame (`None`: nothing).
+    /// Queries see it from the end of this `process` on, so every node
+    /// reads the same wind in a frame, whatever its place in the tree. A
+    /// zone that says nothing (paused) keeps its last wind while it is in
+    /// the tree.
+    pub fn publish_wind(&mut self, id: NodeId, wind: Option<crate::library::Wind>) {
+        match self.winds_next.iter_mut().find(|(n, _)| *n == id) {
+            Some(slot) => slot.1 = wind,
+            None => self.winds_next.push((id, wind)),
+        }
+    }
+
+    fn settle_winds(&mut self) {
+        let next = std::mem::take(&mut self.winds_next);
+        if next.is_empty()
+            && self
+                .winds
+                .iter()
+                .all(|(id, _)| self.nodes.contains_key(*id))
+        {
+            return;
+        }
+        let old = std::mem::take(&mut self.winds);
+        let mut list: Vec<(NodeId, crate::library::Wind)> = old
+            .into_iter()
+            .filter(|(id, _)| self.nodes.contains_key(*id) && !next.iter().any(|(n, _)| n == id))
+            .collect();
+        list.extend(next.into_iter().filter_map(|(id, w)| Some((id, w?))));
+        list.truncate(crate::library::MAX_WIND_ZONES);
+        let winds: Vec<_> = list.iter().map(|(_, w)| *w).collect();
+        if *self.wind_list != *winds {
+            self.wind_list = Arc::from(winds);
+        }
+        self.winds = list;
+    }
+
+    /// The winds as of now and the tree's clock (v0.5 W1): what
+    /// [`Self::wind_at`] reads; cheap to keep.
+    pub fn wind_field(&self) -> crate::library::WindField {
+        crate::library::WindField::new(self.wind_list.clone(), self.time)
+    }
+
+    /// The summed wind at a world point, in pixels a second; zero without
+    /// a `WindZone2D`. What a physics step pushes bodies with.
+    pub fn wind_at(&self, pos: Vec2) -> Vec2 {
+        self.wind_list
+            .iter()
+            .map(|w| w.velocity_at(pos, self.time))
+            .sum()
     }
 
     /// Fixed-step pass; same order as `process`.
@@ -1117,9 +1256,57 @@ impl NodeTree {
             node.physics_process(fixed_dt, ctx)
         });
         self.flush(servers);
+        self.step_rigid(servers, fixed_dt);
         self.sync_physics(servers);
         self.detect_areas(servers);
         self.flush(servers);
+    }
+
+    /// The project's physics settings (v0.5 P1): pixels per metre,
+    /// gravity, sub-steps.
+    pub fn physics_settings(&self) -> crate::PhysicsSettings {
+        self.rigid.settings
+    }
+
+    /// Set the physics settings; rigid bodies use them from the next
+    /// step. `SceneLoop` sets the project's.
+    pub fn set_physics_settings(&mut self, settings: crate::PhysicsSettings) {
+        self.rigid.settings = settings;
+    }
+
+    /// One step of the rigid world (v0.5 P1, ADR-118), then its signals:
+    /// `body_entered` / `body_exited` from rigid bodies, `broken` from
+    /// joints.
+    fn step_rigid(&mut self, servers: &mut Servers, dt: f32) {
+        use crate::library::physics::{BodyEntered, BodyExited};
+        use crate::library::rigid::JointBroken;
+        use crate::rigid_world::RigidSignal;
+        let order = self.pass_lists().bodies.clone();
+        let order = if crate::rigid_world::split_carved_bodies(self, &order).is_empty() {
+            order
+        } else {
+            self.pass_lists().bodies.clone()
+        };
+        let mut world = std::mem::take(&mut self.rigid);
+        let signals = world.step(self, &order, &mut *servers.physics, dt);
+        self.rigid = world;
+        if signals.is_empty() {
+            return;
+        }
+        let mut ctx = NodeContext::new(self, servers, NodeId::default(), 0.0);
+        for signal in signals {
+            match signal {
+                RigidSignal::Entered { body, other } => ctx.emit(BodyEntered {
+                    area: body,
+                    body: other,
+                }),
+                RigidSignal::Exited { body, other } => ctx.emit(BodyExited {
+                    area: body,
+                    body: other,
+                }),
+                RigidSignal::Broken { joint } => ctx.emit(JointBroken { joint }),
+            }
+        }
     }
 
     /// A script set a property of `id`: it catches up at the end of the
@@ -1203,8 +1390,16 @@ impl NodeTree {
             let bodies = wants(|n| {
                 let any = n.as_any();
                 any.is::<crate::TileMap>()
+                    || any.is::<crate::ChunkedTileMap>()
+                    || any.is::<crate::SurfaceLayer2D>()
+                    || any.is::<crate::CarvableSprite>()
                     || any.is::<crate::library::physics::CollisionShape2D>()
                     || any.is::<crate::library::physics::Area2D>()
+                    || any.is::<crate::library::physics::StaticBody2D>()
+                    || any.is::<crate::library::physics::KinematicBody2D>()
+                    || any.is::<crate::library::rigid::RigidBody2D>()
+                    || any.is::<crate::library::rigid::HingeJoint2D>()
+                    || any.is::<crate::library::rigid::WeldJoint2D>()
             });
             self.passes = Some(PassLists {
                 shape: self.shape,
@@ -1223,6 +1418,7 @@ impl NodeTree {
     /// reads this tree's [`time`](Self::time).
     pub fn draw(&self, ctx: &mut DrawContext) {
         ctx.set_time(self.time);
+        ctx.set_wind(self.wind_field());
         let screen = ctx.camera();
         let mut parallax = None;
         let mut world = screen;
@@ -1491,6 +1687,9 @@ impl NodeTree {
     pub fn flush(&mut self, servers: &mut Servers) {
         for sound in std::mem::take(&mut self.orphan_sounds) {
             servers.audio.stop(sound);
+        }
+        for texture in std::mem::take(&mut self.orphan_textures) {
+            servers.rendering.destroy_texture(texture);
         }
         let freed = std::mem::take(&mut self.freed_scripts);
         if let Some(host) = servers.scripts {
@@ -2171,7 +2370,17 @@ fn draw_shaded(ctx: &mut DrawContext, node: &dyn Node, space: Affine2) {
     };
     let mut buf = [[0.0; 4]; ember_servers::shader::MAX_PARAMS];
     let time = ctx.time();
-    let Some(material) = m.resolve(time, &mut buf) else {
+    // The wind where it is (v0.5 W1): a screen pass reads the middle of
+    // the view's.
+    let wind = match m.shading {
+        Shading::Screen if !ctx.wind().is_calm() => {
+            let v = ctx.viewport();
+            let middle = ctx.screen_to_world(Vec2::new(v.x + v.w / 2.0, v.y + v.h / 2.0));
+            ctx.wind_at(middle)
+        }
+        _ => ctx.wind_here(),
+    };
+    let Some(material) = m.resolve_in_wind(time, wind, &mut buf) else {
         set_blend(ctx, node);
         node.draw(ctx);
         return;

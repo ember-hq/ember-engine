@@ -1,4 +1,5 @@
 pub mod app;
+pub mod carve;
 pub mod class_db;
 pub mod clock;
 pub mod color;
@@ -13,9 +14,11 @@ pub mod main_loop;
 pub mod math;
 pub mod object;
 pub mod perf;
+pub mod procgen;
 pub mod rng;
 pub mod time;
 pub mod variant;
+pub mod wall;
 
 pub use app::GameState;
 pub use class_db::ClassDB;
@@ -24,8 +27,8 @@ pub use error::CoreError;
 pub use grid::Grid;
 pub use hash::{hash_u32, hash_u32_2, hash_u32_3};
 pub use image::Image;
-pub use main_loop::{CursorIcon, FrameStepper, MainLoop, PlatformRequest};
-pub use math::{Aabb, Circle, reflect};
+pub use main_loop::{CursorIcon, FrameStepper, MainLoop, Orientation, PlatformRequest};
+pub use math::{Aabb, Circle, Insets, reflect};
 pub use object::Object;
 pub use rng::Rng;
 pub use time::{Cooldown, TickTimer};

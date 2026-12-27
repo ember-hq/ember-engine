@@ -1201,6 +1201,11 @@ impl Session {
         } else {
             game.with_viewport_following_window()
         };
+        // The pretend phone (v0.5 H2), as in a run from the folder.
+        game = game.with_safe_area_preview(
+            window.safe_area_preview,
+            (window.width as f32, window.height as f32),
+        );
         let assets = Arc::new(assets);
         game = game.with_assets(assets.clone());
         ember_ui::register_script_signals();

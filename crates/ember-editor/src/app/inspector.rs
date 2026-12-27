@@ -40,6 +40,7 @@
 //! too). A pick is one undo step; the reset button puts back "As its
 //! parent".
 
+use super::procgen_view::{self, ProcgenView};
 use super::prop_row::{
     self, Group, Mark, PropRow, RowAct, RowSpec, RowsUi, angle_of, class_title, humanise,
 };
@@ -50,6 +51,7 @@ use super::{
 };
 use crate::icons::{Icon, IconSheet, class_icon};
 use crate::{Document, value};
+use ember_core::procgen::WorldSeed;
 use ember_core::{Color, Variant};
 use ember_macros::Node;
 use ember_scene::{ClassDbNodes, NodeContext, NodeId, NodeTree, ProcessMode, PropertyHint};
@@ -83,6 +85,7 @@ const TRANSFORM_KEYS: &[&str] = &["position", "rotation", "scale", "z", "visible
 pub const RESOURCE_KEYS: &[(&str, crate::files::FileKind)] = &[
     ("texture", crate::files::FileKind::Image),
     ("normal_map", crate::files::FileKind::Image),
+    ("carved_mask", crate::files::FileKind::Image),
     ("font", crate::files::FileKind::Font),
     ("stream", crate::files::FileKind::Sound),
     ("frames", crate::files::FileKind::Sprites),
@@ -151,6 +154,9 @@ pub struct Extras {
     /// The clips and slices of its Aseprite file, when its `frames` is
     /// one (v0.5 A1).
     pub clips: Option<ClipsView>,
+    /// A `WorldSeed`'s code and buttons, a `NoiseLayer`'s thumbnail
+    /// (v0.5 G2).
+    pub procgen: Option<super::procgen_view::ProcgenView>,
 }
 
 /// An Aseprite file's tags and slices, as the inspector lists them.
@@ -211,6 +217,11 @@ pub enum Action {
     AddGroup,
     Disconnect(usize),
     Connect(String),
+    /// A `WorldSeed`'s buttons (v0.5 G2): copy its code, a new random
+    /// seed, the seed of the code or word typed.
+    CopySeed,
+    NewSeed,
+    UseSeedText,
 }
 
 /// What the inspector asks of the editor beyond a typed value (v0.4
@@ -238,6 +249,10 @@ pub enum InspectCommand {
     },
     /// Set `node`'s process mode (the Node section's list, ADR-109).
     ProcessMode { node: NodeId, mode: ProcessMode },
+    /// Set a `WorldSeed`'s seed, one undo step (v0.5 G2).
+    SetSeed { node: NodeId, seed: u32 },
+    /// Say `text` in the status line.
+    Note(String),
 }
 
 /// What the picker chooses for.
@@ -422,6 +437,11 @@ pub struct Inspector {
     /// The Node section's process mode row, while a node is shown.
     pub mode_row: Option<PropRow>,
     pub group_field: Option<NodeId>,
+    /// A `WorldSeed`'s code, its text field, a `NoiseLayer`'s thumbnail
+    /// (v0.5 G2).
+    pub seed_label: Option<NodeId>,
+    pub seed_field: Option<NodeId>,
+    pub thumb: Option<NodeId>,
     /// The enum list, the colour picker, scrubs and hover.
     pub ui: RowsUi,
     pub icons: Option<IconSheet>,
@@ -717,6 +737,9 @@ impl Inspector {
             param_rows: Vec::new(),
             mode_row: None,
             group_field: None,
+            seed_label: None,
+            seed_field: None,
+            thumb: None,
             ui,
             icons: None,
             shown: Extras::default(),
@@ -929,7 +952,12 @@ impl Inspector {
     /// capitals; a click folds it) and a body for its rows, under
     /// `self.list`. Returns the rows' `VBox`: rows go there folded or
     /// not (a folded body is hidden, its rows kept).
-    fn spawn_section(&mut self, ctx: &mut NodeContext, title: &str, caption: bool) -> NodeId {
+    pub(super) fn spawn_section(
+        &mut self,
+        ctx: &mut NodeContext,
+        title: &str,
+        caption: bool,
+    ) -> NodeId {
         let key = self.fold_key(title);
         let folded = self.folded.contains(&key);
         let p = style::palette();
@@ -1340,6 +1368,9 @@ impl Inspector {
                         )
                     }),
                     e.clips.clone(),
+                    e.procgen
+                        .as_ref()
+                        .map(super::procgen_view::ProcgenView::shape),
                     e.groups.clone(),
                     e.signals.clone(),
                     e.incoming.clone(),
@@ -1368,6 +1399,9 @@ impl Inspector {
                 prop_row::refresh(tree, row, focused);
             }
         }
+        if let Some(view) = &extras.procgen {
+            self.refresh_procgen(tree, view);
+        }
         self.shown = extras.clone();
     }
 
@@ -1394,10 +1428,13 @@ impl Inspector {
         self.export_rows.clear();
         self.param_rows.clear();
         self.group_field = None;
+        self.seed_label = None;
+        self.seed_field = None;
+        self.thumb = None;
     }
 
     /// A small icon button (a text one without the sheet).
-    fn icon_button(&self, icon: Icon, text: &str, tip: &str) -> Button {
+    pub(super) fn icon_button(&self, icon: Icon, text: &str, tip: &str) -> Button {
         let mut b = Button::new(text)
             .flat()
             .with_align(Alignment::Center)
@@ -1426,6 +1463,9 @@ impl Inspector {
         }
         if let Some(clips) = &extras.clips {
             self.spawn_clips(ctx, clips);
+        }
+        if let Some(view) = &extras.procgen {
+            self.spawn_procgen(ctx, view);
         }
         let list = self.spawn_section(ctx, "Script", false);
         let fold = self.fold_key("Script");
@@ -2138,6 +2178,15 @@ impl ember_scene::Node for Inspector {
             let Some(mut i) = node_mut::<Inspector>(ctx.tree(), me).cloned() else {
                 return;
             };
+            if let (Some(node), true) = (i.node, i.seed_field == Some(ev.input)) {
+                if let Some(seed) = procgen_view::seed_from_text(&ev.text) {
+                    ctx.emit(CommandRequested {
+                        sender: me,
+                        command: EditorCommand::Inspect(InspectCommand::SetSeed { node, seed }),
+                    });
+                }
+                return;
+            }
             if i.group_field == Some(ev.input) {
                 ctx.emit(CommandRequested {
                     sender: me,
@@ -2190,6 +2239,14 @@ impl EditorApp {
         self.inspector_stale = true;
         match command {
             InspectCommand::Refresh => {}
+            InspectCommand::Note(text) => self.status = text,
+            InspectCommand::SetSeed { node, seed } => {
+                let r = self
+                    .doc
+                    .set_property(node, "seed", &Variant::Int(i64::from(seed)));
+                let code = WorldSeed(seed).code();
+                self.report(&format!("World seed {code} (Ctrl+Z to undo)"), r);
+            }
             InspectCommand::Drag {
                 node,
                 key,
@@ -2335,6 +2392,36 @@ fn sheet_click(ctx: &mut NodeContext, me: NodeId, button: NodeId) -> Option<Opti
             Action::Connect(signal) => {
                 let _ = node;
                 C::StartConnect(signal)
+            }
+            Action::CopySeed | Action::NewSeed | Action::UseSeedText => {
+                let seed = match &i.shown.procgen {
+                    Some(ProcgenView::Seed { seed, .. }) => *seed,
+                    _ => return Some(None),
+                };
+                match action {
+                    Action::CopySeed => {
+                        let code = WorldSeed(seed).code();
+                        ctx.copy_text(code.clone());
+                        C::Inspect(InspectCommand::Note(format!("Copied the seed {code}")))
+                    }
+                    Action::NewSeed => C::Inspect(InspectCommand::SetSeed {
+                        node,
+                        seed: procgen_view::next_seed(seed),
+                    }),
+                    _ => {
+                        let text = i
+                            .seed_field
+                            .and_then(|f| node_mut::<TextInput>(ctx.tree(), f))
+                            .map(|f| f.text().to_string())
+                            .unwrap_or_default();
+                        match procgen_view::seed_from_text(&text) {
+                            Some(seed) => C::Inspect(InspectCommand::SetSeed { node, seed }),
+                            None => C::Inspect(InspectCommand::Note(
+                                "Type a seed code or any word first".into(),
+                            )),
+                        }
+                    }
+                }
             }
         }))
     } else if button == i.picker_cancel || button == i.connect_cancel {

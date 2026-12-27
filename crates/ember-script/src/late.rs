@@ -9,8 +9,11 @@
 use crate::host::Shared;
 use crate::node::{NodeHandle, located};
 use ember_scene::{
-    AnimatedSprite, AudioPlayer, Camera2D, MusicPlayer, Node, Particles2D, Timer, Tween,
+    AnimatedSprite, AudioPlayer, Camera2D, CarvableSprite, ChunkedTileMap, Decals2D, FrameTarget,
+    HingeJoint2D, MusicPlayer, Node, NoiseLayer, Particles2D, RigidBody2D, Scatter2D, Sky2D,
+    SurfaceLayer2D, TileMap, Timer, Tween, WeldJoint2D, WorldSeedNode,
 };
+use glam::Vec2;
 use mlua::{AnyUserData, IntoLua, Lua, Table, Value, Vector};
 use std::rc::Rc;
 
@@ -49,7 +52,87 @@ const BY_CLASS: &[(&str, &[&str])] = &[
     ("Particles2D", &["restart"]),
     ("AudioPlayer", &["play", "stop"]),
     ("MusicPlayer", &["play", "stop", "is_playing"]),
-    ("Camera2D", &["shake"]),
+    ("Camera2D", &["shake", "zoom_to", "frame", "release"]),
+    ("Decals2D", &["stamp", "clear"]),
+    ("Sky2D", &["ambient"]),
+    ("NoiseLayer", &["sample", "sample2", "noise"]),
+    ("Scatter2D", &["points"]),
+    ("WorldSeed", &["code", "set_text"]),
+    ("TileMap", TILE_EDITS),
+    ("ChunkedTileMap", CHUNKED),
+    ("SurfaceLayer2D", SURFACE),
+    (
+        "RigidBody2D",
+        &[
+            "apply_impulse",
+            "apply_force",
+            "apply_torque",
+            "apply_torque_impulse",
+            "is_sleeping",
+            "set_pieces",
+        ],
+    ),
+    ("HingeJoint2D", &["force", "torque", "angle", "is_broken"]),
+    ("WeldJoint2D", &["force", "torque", "is_broken"]),
+    (
+        "CarvableSprite",
+        &[
+            "carve_circle",
+            "carve_polygon",
+            "carve_line",
+            "carve_wedge",
+            "bite",
+            "pixel_solid",
+            "count_solid",
+            "area",
+            "to_pixel",
+        ],
+    ),
+];
+
+/// What both tile maps take (v0.5 T1, ADR-120).
+const TILE_EDITS: &[&str] = &[
+    "set_cell",
+    "get_cell",
+    "erase_cell",
+    "fill_rect",
+    "cells_in_rect",
+    "world_to_cell",
+    "cell_to_world",
+    "cell_center",
+];
+
+/// A `ChunkedTileMap`'s: the tile edits, and its chunks.
+const CHUNKED: &[&str] = &[
+    "set_cell",
+    "get_cell",
+    "erase_cell",
+    "fill_rect",
+    "cells_in_rect",
+    "world_to_cell",
+    "cell_to_world",
+    "cell_center",
+    "chunk_of",
+    "chunk_rect",
+    "is_chunk_loaded",
+    "loaded_chunks",
+    "edited_chunks",
+    "origin_cell",
+];
+
+/// A `SurfaceLayer2D`'s (v0.5 W2, ADR-127): its depths, by world x.
+const SURFACE: &[&str] = &[
+    "dig",
+    "add",
+    "press",
+    "set_depth",
+    "fall",
+    "depth_at",
+    "packed_at",
+    "surface_y",
+    "ground_y",
+    "column_at",
+    "column_x",
 ];
 
 /// `node`'s class among [`BY_CLASS`].
@@ -63,6 +146,18 @@ fn class_of(node: &dyn Node) -> Option<&'static str> {
         _ if n.is::<AudioPlayer>() => "AudioPlayer",
         _ if n.is::<MusicPlayer>() => "MusicPlayer",
         _ if n.is::<Camera2D>() => "Camera2D",
+        _ if n.is::<NoiseLayer>() => "NoiseLayer",
+        _ if n.is::<Scatter2D>() => "Scatter2D",
+        _ if n.is::<WorldSeedNode>() => "WorldSeed",
+        _ if n.is::<TileMap>() => "TileMap",
+        _ if n.is::<ChunkedTileMap>() => "ChunkedTileMap",
+        _ if n.is::<SurfaceLayer2D>() => "SurfaceLayer2D",
+        _ if n.is::<RigidBody2D>() => "RigidBody2D",
+        _ if n.is::<HingeJoint2D>() => "HingeJoint2D",
+        _ if n.is::<WeldJoint2D>() => "WeldJoint2D",
+        _ if n.is::<CarvableSprite>() => "CarvableSprite",
+        _ if n.is::<Decals2D>() => "Decals2D",
+        _ if n.is::<Sky2D>() => "Sky2D",
         _ => return None,
     })
 }
@@ -246,6 +341,100 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
             Ok(Value::Table(t))
         })?,
     )?;
+    // A `RigidBody2D`'s pushes (v0.5 P1), applied at the next step.
+    type Push = fn(&mut RigidBody2D, Vec2, Option<Vec2>);
+    let pushes: [(&str, Push); 2] = [
+        ("apply_impulse", RigidBody2D::apply_impulse),
+        ("apply_force", RigidBody2D::apply_force),
+    ];
+    for (name, push) in pushes {
+        t.raw_set(
+            name,
+            lua.create_function(
+                move |lua, (ud, by, at): (AnyUserData, Vector, Option<Vector>)| {
+                    on(lua, &ud, name, |n| {
+                        let body = cast::<RigidBody2D>(n)?;
+                        let at = at.map(|v| Vec2::new(v.x(), v.y()));
+                        push(body, Vec2::new(by.x(), by.y()), at);
+                        Some(())
+                    })
+                },
+            )?,
+        )?;
+    }
+    type Turn = fn(&mut RigidBody2D, f32);
+    let turns: [(&str, Turn); 2] = [
+        ("apply_torque", RigidBody2D::apply_torque),
+        ("apply_torque_impulse", RigidBody2D::apply_torque_impulse),
+    ];
+    for (name, turn) in turns {
+        t.raw_set(
+            name,
+            lua.create_function(move |lua, (ud, amount): (AnyUserData, f32)| {
+                on(lua, &ud, name, |n| {
+                    turn(cast::<RigidBody2D>(n)?, amount);
+                    Some(())
+                })
+            })?,
+        )?;
+    }
+    t.raw_set(
+        "is_sleeping",
+        lua.create_function(|lua, ud: AnyUserData| {
+            on(lua, &ud, "is_sleeping", |n| {
+                cast::<RigidBody2D>(n).map(|b| b.is_sleeping())
+            })
+        })?,
+    )?;
+    // Pieces from code (wave 3): convex polygons, body-local pixels.
+    t.raw_set(
+        "set_pieces",
+        lua.create_function(|lua, (ud, pieces): (AnyUserData, Vec<Vec<Vector>>)| {
+            let pieces: Vec<Vec<Vec2>> = pieces
+                .iter()
+                .map(|p| p.iter().map(|v| Vec2::new(v.x(), v.y())).collect())
+                .collect();
+            on(lua, &ud, "set_pieces", |n| {
+                cast::<RigidBody2D>(n)?.set_pieces(pieces);
+                Some(())
+            })
+        })?,
+    )?;
+    // A joint's readings (v0.5 P1).
+    type Reading = (fn(&HingeJoint2D) -> f32, Option<fn(&WeldJoint2D) -> f32>);
+    let readings: [(&str, Reading); 3] = [
+        ("force", (HingeJoint2D::force, Some(WeldJoint2D::force))),
+        ("torque", (HingeJoint2D::torque, Some(WeldJoint2D::torque))),
+        ("angle", (HingeJoint2D::angle, None)),
+    ];
+    for (name, (hinge, weld)) in readings {
+        t.raw_set(
+            name,
+            lua.create_function(move |lua, ud: AnyUserData| {
+                on(lua, &ud, name, |n| {
+                    let any = n.as_any();
+                    if let Some(j) = any.downcast_ref::<HingeJoint2D>() {
+                        return Some(hinge(j));
+                    }
+                    Some(weld?(any.downcast_ref::<WeldJoint2D>()?))
+                })
+            })?,
+        )?;
+    }
+    t.raw_set(
+        "is_broken",
+        lua.create_function(|lua, ud: AnyUserData| {
+            on(lua, &ud, "is_broken", |n| {
+                let any = n.as_any();
+                any.downcast_ref::<HingeJoint2D>()
+                    .map(HingeJoint2D::is_broken)
+                    .or_else(|| {
+                        any.downcast_ref::<WeldJoint2D>()
+                            .map(WeldJoint2D::is_broken)
+                    })
+            })
+        })?,
+    )?;
     t.raw_set(
         "shake",
         lua.create_function(|lua, (ud, intensity, duration): (AnyUserData, f32, f32)| {
@@ -253,6 +442,286 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
                 cast::<Camera2D>(n)?.shake(intensity, duration);
                 Some(())
             })
+        })?,
+    )?;
+
+    // --- Procedural generation (v0.5 G1, ADR-121) ---
+
+    let s = shared.clone();
+    let layer = move |lua: &Lua, ud: &AnyUserData, method: &str| {
+        let node = on(lua, ud, method, |n| {
+            cast::<NoiseLayer>(n).map(|l| l.clone())
+        })?;
+        let seed = s.with_ctx(|ctx, _| ember_scene::world_seed(ctx.tree()))?;
+        Ok::<_, mlua::Error>(node.layer(seed))
+    };
+    let l = layer.clone();
+    t.raw_set(
+        "sample",
+        lua.create_function(move |lua, (ud, x): (AnyUserData, f64)| {
+            Ok(l(lua, &ud, "sample")?.sample1(x))
+        })?,
+    )?;
+    let l = layer.clone();
+    t.raw_set(
+        "sample2",
+        lua.create_function(move |lua, (ud, x, y): (AnyUserData, f64, f64)| {
+            Ok(l(lua, &ud, "sample2")?.sample2(x, y))
+        })?,
+    )?;
+    t.raw_set(
+        "noise",
+        lua.create_function(move |lua, ud: AnyUserData| {
+            Ok(crate::procgen::NoiseUd(layer(lua, &ud, "noise")?))
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "points",
+        lua.create_function(
+            move |lua, (ud, x0, x1, y0, y1): (AnyUserData, f64, f64, Option<f64>, Option<f64>)| {
+                let id = id_of(lua, &ud, "points")?;
+                let node = on(lua, &ud, "points", |n| {
+                    cast::<Scatter2D>(n).map(|s| s.clone())
+                })?;
+                let setup = s
+                    .with_ctx(|ctx, _| node.setup(ctx.tree(), id))?
+                    .ok_or_else(|| located(lua, "`points`: that node is not a Scatter2D".into()))?;
+                let pts = setup.points((x0, y0.unwrap_or(0.0)), (x1, y1.unwrap_or(0.0)));
+                let names: Vec<&str> = setup
+                    .scatter
+                    .kinds
+                    .iter()
+                    .map(|k| k.name.as_str())
+                    .collect();
+                crate::procgen::points_table(lua, &pts, &names)
+            },
+        )?,
+    )?;
+    t.raw_set(
+        "code",
+        lua.create_function(|lua, ud: AnyUserData| {
+            on(lua, &ud, "code", |n| {
+                cast::<WorldSeedNode>(n).map(|w| w.world_seed().code())
+            })
+        })?,
+    )?;
+    t.raw_set(
+        "set_text",
+        lua.create_function(|lua, (ud, text): (AnyUserData, String)| {
+            on(lua, &ud, "set_text", |n| {
+                let w = cast::<WorldSeedNode>(n)?;
+                w.seed = ember_core::procgen::WorldSeed::from_text(&text).value();
+                Some(w.seed)
+            })
+        })?,
+    )?;
+    tiles(lua, &t)?;
+    surface(lua, &t)?;
+
+    // --- CarvableSprite (v0.5 C1): world positions in, a frame's catch-up out ---
+
+    let s = shared.clone();
+    t.raw_set(
+        "carve_circle",
+        lua.create_function(move |lua, (ud, c, r): (AnyUserData, Vector, f32)| {
+            carve(lua, &s, &ud, "carve_circle", |n, w| {
+                n.carve_circle(w.point(c), r)
+            })
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "carve_polygon",
+        lua.create_function(move |lua, (ud, pts): (AnyUserData, Vec<Vector>)| {
+            carve(lua, &s, &ud, "carve_polygon", |n, w| {
+                let pts: Vec<Vec2> = pts.iter().map(|p| w.point(*p)).collect();
+                n.carve_polygon(&pts)
+            })
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "carve_line",
+        lua.create_function(
+            move |lua, (ud, a, b, width): (AnyUserData, Vector, Vector, f32)| {
+                carve(lua, &s, &ud, "carve_line", |n, w| {
+                    n.carve_line(w.point(a), w.point(b), width)
+                })
+            },
+        )?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "carve_wedge",
+        lua.create_function(
+            move |lua, (ud, apex, da, db): (AnyUserData, Vector, Vector, Vector)| {
+                carve(lua, &s, &ud, "carve_wedge", |n, w| {
+                    n.carve_wedge(w.point(apex), w.dir(da), w.dir(db))
+                })
+            },
+        )?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "bite",
+        lua.create_function(
+            move |lua, (ud, p, d, depth, width): (AnyUserData, Vector, Vector, f32, f32)| {
+                carve(lua, &s, &ud, "bite", |n, w| {
+                    n.bite(w.point(p), w.dir(d), depth, width)
+                })
+            },
+        )?,
+    )?;
+    t.raw_set(
+        "pixel_solid",
+        lua.create_function(|lua, (ud, x, y): (AnyUserData, f32, f32)| {
+            on(lua, &ud, "pixel_solid", |n| {
+                cast::<CarvableSprite>(n).map(|c| c.pixel_solid(x.floor() as i32, y.floor() as i32))
+            })
+        })?,
+    )?;
+    t.raw_set(
+        "count_solid",
+        lua.create_function(|lua, (ud, x, y, w, h): (AnyUserData, f32, f32, f32, f32)| {
+            on(lua, &ud, "count_solid", |n| {
+                let c = cast::<CarvableSprite>(n)?;
+                let at = |v: f32| v.max(0.0) as u32;
+                Some(c.count_solid(at(x), at(y), at(w), at(h)))
+            })
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "to_pixel",
+        lua.create_function(move |lua, (ud, at): (AnyUserData, Vector)| {
+            let mut p = Vec2::ZERO;
+            carve(lua, &s, &ud, "to_pixel", |n, w| {
+                p = n.to_pixel(w.point(at));
+                0
+            })?;
+            Ok(Vector::new(p.x, p.y, 0.0))
+        })?,
+    )?;
+    t.raw_set(
+        "area",
+        lua.create_function(|lua, ud: AnyUserData| {
+            on(lua, &ud, "area", |n| {
+                cast::<CarvableSprite>(n).map(|c| c.area())
+            })
+        })?,
+    )?;
+    // --- The winter world (v0.5 W1, ADR-125) ---
+
+    t.raw_set(
+        "zoom_to",
+        lua.create_function(
+            |lua, (ud, factor, seconds, ease): (AnyUserData, f32, Option<f32>, Option<String>)| {
+                let ease = match ease {
+                    None => ember_scene::tween::Ease::QuadInOut,
+                    Some(name) => {
+                        let v = ember_core::Variant::String(name.clone());
+                        <ember_scene::tween::Ease as ember_core::VariantValue>::from_variant(&v)
+                            .ok_or_else(|| {
+                                located(lua, format!("`zoom_to`: no ease called {name:?}"))
+                            })?
+                    }
+                };
+                on(lua, &ud, "zoom_to", |n| {
+                    cast::<Camera2D>(n)?.zoom_to(factor, seconds.unwrap_or(0.5), ease);
+                    Some(())
+                })
+            },
+        )?,
+    )?;
+    t.raw_set(
+        "frame",
+        lua.create_function(
+            |lua, (ud, list, margin, seconds): (AnyUserData, Table, Option<f32>, Option<f32>)| {
+                let mut targets = Vec::new();
+                for v in list.sequence_values::<Value>() {
+                    match v? {
+                        Value::Vector(p) => {
+                            targets.push(FrameTarget::Point(glam::Vec2::new(p.x(), p.y())))
+                        }
+                        Value::UserData(h) => match h.borrow::<NodeHandle>() {
+                            Ok(h) => targets.push(FrameTarget::Node(h.id)),
+                            Err(_) => {
+                                return Err(located(
+                                    lua,
+                                    "`frame`: a target is a vec2 or a node".into(),
+                                ));
+                            }
+                        },
+                        _ => {
+                            return Err(located(
+                                lua,
+                                "`frame`: a target is a vec2 or a node".into(),
+                            ));
+                        }
+                    }
+                }
+                on(lua, &ud, "frame", |n| {
+                    cast::<Camera2D>(n)?.frame(
+                        targets,
+                        margin.unwrap_or(16.0),
+                        seconds.unwrap_or(0.5),
+                    );
+                    Some(())
+                })
+            },
+        )?,
+    )?;
+    t.raw_set(
+        "release",
+        lua.create_function(|lua, (ud, seconds): (AnyUserData, Option<f32>)| {
+            on(lua, &ud, "release", |n| {
+                cast::<Camera2D>(n)?.release(seconds.unwrap_or(0.5));
+                Some(())
+            })
+        })?,
+    )?;
+    t.raw_set(
+        "stamp",
+        lua.create_function(
+            |lua, (ud, texture, pos, rotation): (AnyUserData, Option<String>, Vector, Option<f32>)| {
+                let done = on(lua, &ud, "stamp", |n| {
+                    Some(cast::<Decals2D>(n)?.stamp(
+                        texture.as_deref().unwrap_or(""),
+                        glam::Vec2::new(pos.x(), pos.y()),
+                        rotation.unwrap_or(0.0),
+                    ))
+                })?;
+                if done {
+                    Ok(())
+                } else {
+                    Err(located(
+                        lua,
+                        format!(
+                            "`stamp`: a decal layer stamps with {} pictures at most",
+                            ember_scene::MAX_DECAL_PICTURES
+                        ),
+                    ))
+                }
+            },
+        )?,
+    )?;
+    t.raw_set(
+        "clear",
+        lua.create_function(|lua, ud: AnyUserData| {
+            on(lua, &ud, "clear", |n| {
+                cast::<Decals2D>(n)?.clear();
+                Some(())
+            })
+        })?,
+    )?;
+    t.raw_set(
+        "ambient",
+        lua.create_function(|lua, ud: AnyUserData| {
+            let c = on(lua, &ud, "ambient", |n| {
+                cast::<Sky2D>(n).map(|s| s.ambient())
+            })?;
+            crate::bridge::to_lua(lua, &ember_core::Variant::Color(c))
         })?,
     )?;
 
@@ -366,8 +835,375 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
     Ok(t)
 }
 
+/// World space to a node's own space.
+struct ToLocal(glam::Affine2);
+
+impl ToLocal {
+    fn point(&self, v: Vector) -> Vec2 {
+        self.0.transform_point2(Vec2::new(v.x(), v.y()))
+    }
+    fn dir(&self, v: Vector) -> Vec2 {
+        self.0.transform_vector2(Vec2::new(v.x(), v.y()))
+    }
+}
+
+/// Cut the `CarvableSprite` of `ud` with `f`, given the map from world
+/// space to its own; it catches up (texture, shapes, split, signals)
+/// before the frame is drawn. The pixels cut.
+fn carve(
+    lua: &Lua,
+    shared: &Rc<Shared>,
+    ud: &AnyUserData,
+    method: &str,
+    f: impl FnOnce(&mut CarvableSprite, &ToLocal) -> u32,
+) -> mlua::Result<u32> {
+    let id = id_of(lua, ud, method)?;
+    let to_local = shared.with_ctx(|ctx, frame| {
+        // SAFETY: the running frame's node, lent by `LuaHost::run` for as
+        // long as the frame is set; only read, here.
+        let place = unsafe { &*frame.node }.transform().copied();
+        ctx.tree().note_place(frame.id, place);
+        ctx.tree().global_transform(id).inverse()
+    })?;
+    let w = ToLocal(to_local);
+    let n = on(lua, ud, method, |n| {
+        cast::<CarvableSprite>(n).map(|c| f(c, &w))
+    })?;
+    shared.with_ctx(|ctx, _| ctx.tree().touch(id))?;
+    Ok(n)
+}
+
 fn id_of(lua: &Lua, ud: &AnyUserData, method: &str) -> mlua::Result<ember_scene::NodeId> {
     ud.borrow::<NodeHandle>()
         .map(|h| h.id)
         .map_err(|_| located(lua, format!("`{method}` takes a node (call it with `:`)")))
+}
+
+// --- Tile maps (v0.5 T1, ADR-120) ---
+
+/// A tile map, either kind.
+enum Map<'a> {
+    Grid(&'a mut TileMap),
+    Endless(&'a mut ChunkedTileMap),
+}
+
+fn map_of(node: &mut dyn Node) -> Option<Map<'_>> {
+    if node.as_any().is::<TileMap>() {
+        return cast::<TileMap>(node).map(Map::Grid);
+    }
+    cast::<ChunkedTileMap>(node).map(Map::Endless)
+}
+
+impl Map<'_> {
+    fn set(&self) -> Option<&ember_scene::TileSet> {
+        match self {
+            Map::Grid(m) => m.tile_set(),
+            Map::Endless(m) => m.tile_set(),
+        }
+    }
+
+    fn get(&self, x: i64, y: i64) -> Option<char> {
+        match self {
+            Map::Grid(m) => m.get_cell(x, y),
+            Map::Endless(m) => m.get_cell(x, y),
+        }
+    }
+}
+
+/// A tile argument: a symbol (`"#"`), a tile's name (`"stone"`), or
+/// `nil` / `""` for none.
+fn tile_arg(lua: &Lua, map: &Map, method: &str, tile: &Option<String>) -> mlua::Result<char> {
+    let name = tile.as_deref().unwrap_or("");
+    ember_scene::tile_symbol(map.set(), name).ok_or_else(|| {
+        located(
+            lua,
+            format!("`{method}`: no tile {name:?} in the map's tile set"),
+        )
+    })
+}
+
+/// A cell coordinate from Lua: a whole number.
+fn cell(lua: &Lua, method: &str, v: f64) -> mlua::Result<i64> {
+    if v.is_finite() && v.fract() == 0.0 && v.abs() < 9.0e15 {
+        Ok(v as i64)
+    } else {
+        Err(located(
+            lua,
+            format!("`{method}`: {v} is not a whole cell number"),
+        ))
+    }
+}
+
+/// Run `f` on the tile map of `ud`.
+fn on_map<R>(
+    lua: &Lua,
+    ud: &AnyUserData,
+    method: &str,
+    f: impl FnOnce(Map<'_>) -> mlua::Result<R>,
+) -> mlua::Result<R> {
+    let h = ud
+        .borrow::<NodeHandle>()
+        .map_err(|_| located(lua, format!("`{method}` takes a node (call it with `:`)")))?;
+    let mut f = Some(f);
+    let got = h.with_node(|n| map_of(n).map(|m| (f.take().expect("once"))(m)))?;
+    got.unwrap_or_else(|| Err(located(lua, format!("that node has no `{method}`"))))
+}
+
+fn chunked<R>(
+    lua: &Lua,
+    ud: &AnyUserData,
+    method: &str,
+    f: impl FnOnce(&mut ChunkedTileMap) -> R,
+) -> mlua::Result<R> {
+    on(lua, ud, method, |n| cast::<ChunkedTileMap>(n).map(f))
+}
+
+fn tiles(lua: &Lua, t: &Table) -> mlua::Result<()> {
+    t.raw_set(
+        "set_cell",
+        lua.create_function(
+            |lua, (ud, x, y, tile): (AnyUserData, f64, f64, Option<String>)| {
+                let (x, y) = (cell(lua, "set_cell", x)?, cell(lua, "set_cell", y)?);
+                on_map(lua, &ud, "set_cell", |map| {
+                    let s = tile_arg(lua, &map, "set_cell", &tile)?;
+                    Ok(!match map {
+                        Map::Grid(m) => m.place(x, y, Some(s)),
+                        Map::Endless(m) => m.place(x, y, Some(s)),
+                    }
+                    .is_empty())
+                })
+            },
+        )?,
+    )?;
+    t.raw_set(
+        "erase_cell",
+        lua.create_function(|lua, (ud, x, y): (AnyUserData, f64, f64)| {
+            let (x, y) = (cell(lua, "erase_cell", x)?, cell(lua, "erase_cell", y)?);
+            on_map(lua, &ud, "erase_cell", |map| {
+                Ok(!match map {
+                    Map::Grid(m) => m.erase_cell(x, y),
+                    Map::Endless(m) => m.erase_cell(x, y),
+                }
+                .is_empty())
+            })
+        })?,
+    )?;
+    t.raw_set(
+        "get_cell",
+        lua.create_function(|lua, (ud, x, y): (AnyUserData, f64, f64)| {
+            let (x, y) = (cell(lua, "get_cell", x)?, cell(lua, "get_cell", y)?);
+            on_map(lua, &ud, "get_cell", |map| {
+                Ok(map.get(x, y).map(|c| c.to_string()))
+            })
+        })?,
+    )?;
+    t.raw_set(
+        "fill_rect",
+        lua.create_function(
+            |lua, (ud, x, y, w, h, tile): (AnyUserData, f64, f64, f64, f64, Option<String>)| {
+                let m = "fill_rect";
+                let (x, y) = (cell(lua, m, x)?, cell(lua, m, y)?);
+                let (w, h) = (cell(lua, m, w)?, cell(lua, m, h)?);
+                on_map(lua, &ud, m, |map| {
+                    let s = tile_arg(lua, &map, m, &tile)?;
+                    Ok(match map {
+                        Map::Grid(g) => g.fill_rect(x, y, w, h, Some(s)),
+                        Map::Endless(e) => e.fill_rect(x, y, w, h, Some(s)),
+                    })
+                })
+            },
+        )?,
+    )?;
+    t.raw_set(
+        "cells_in_rect",
+        lua.create_function(|lua, (ud, x, y, w, h): (AnyUserData, f64, f64, f64, f64)| {
+            let m = "cells_in_rect";
+            let (x, y) = (cell(lua, m, x)?, cell(lua, m, y)?);
+            let (w, h) = (cell(lua, m, w)?, cell(lua, m, h)?);
+            let cells = on_map(lua, &ud, m, |map| {
+                Ok(match map {
+                    Map::Grid(g) => g.cells_in_rect(x, y, w, h),
+                    Map::Endless(e) => e.cells_in_rect(x, y, w, h),
+                })
+            })?;
+            let list = lua.create_table_with_capacity(cells.len(), 0)?;
+            for (cx, cy, s) in cells {
+                let c = lua.create_table_with_capacity(0, 3)?;
+                c.raw_set("x", cx)?;
+                c.raw_set("y", cy)?;
+                c.raw_set("tile", s.to_string())?;
+                list.raw_push(c)?;
+            }
+            Ok(list)
+        })?,
+    )?;
+    t.raw_set(
+        "world_to_cell",
+        lua.create_function(|lua, (ud, at): (AnyUserData, Vector)| {
+            let p = glam::Vec2::new(at.x(), at.y());
+            let got = on_map(lua, &ud, "world_to_cell", |map| {
+                Ok(match map {
+                    Map::Grid(g) => g.world_to_cell(p).map(|(x, y)| (x as i64, y as i64)),
+                    Map::Endless(e) => e.world_to_cell(p),
+                })
+            })?;
+            Ok(match got {
+                Some((x, y)) => (Some(x), Some(y)),
+                None => (None, None),
+            })
+        })?,
+    )?;
+    for (name, center) in [("cell_to_world", false), ("cell_center", true)] {
+        t.raw_set(
+            name,
+            lua.create_function(move |lua, (ud, x, y): (AnyUserData, f64, f64)| {
+                let (x, y) = (cell(lua, name, x)?, cell(lua, name, y)?);
+                let p = on_map(lua, &ud, name, |map| {
+                    Ok(match map {
+                        Map::Grid(g) => {
+                            let local = (glam::Vec2::new(x as f32, y as f32)
+                                + if center { 0.5 } else { 0.0 })
+                                * g.cell_size;
+                            g.transform.apply(local)
+                        }
+                        Map::Endless(e) if center => e.cell_center(x, y),
+                        Map::Endless(e) => e.cell_to_world(x, y),
+                    })
+                })?;
+                Ok(Vector::new(p.x, p.y, 0.0))
+            })?,
+        )?;
+    }
+    t.raw_set(
+        "chunk_of",
+        lua.create_function(|lua, (ud, x, y): (AnyUserData, f64, f64)| {
+            let (x, y) = (cell(lua, "chunk_of", x)?, cell(lua, "chunk_of", y)?);
+            chunked(lua, &ud, "chunk_of", |m| m.chunk_of(x, y))
+        })?,
+    )?;
+    t.raw_set(
+        "chunk_rect",
+        lua.create_function(|lua, (ud, cx, cy): (AnyUserData, i32, i32)| {
+            let r = chunked(lua, &ud, "chunk_rect", |m| m.chunk_rect((cx, cy)))?;
+            Ok((r.x, r.y, r.w, r.h))
+        })?,
+    )?;
+    t.raw_set(
+        "is_chunk_loaded",
+        lua.create_function(|lua, (ud, cx, cy): (AnyUserData, i32, i32)| {
+            chunked(lua, &ud, "is_chunk_loaded", |m| m.is_chunk_loaded((cx, cy)))
+        })?,
+    )?;
+    for (name, edited) in [("loaded_chunks", false), ("edited_chunks", true)] {
+        t.raw_set(
+            name,
+            lua.create_function(move |lua, ud: AnyUserData| {
+                let keys = chunked(lua, &ud, name, |m| {
+                    if edited {
+                        m.edited_chunks()
+                    } else {
+                        m.loaded_chunks()
+                    }
+                })?;
+                let list = lua.create_table_with_capacity(keys.len(), 0)?;
+                for (x, y) in keys {
+                    list.raw_push(Vector::new(x as f32, y as f32, 0.0))?;
+                }
+                Ok(list)
+            })?,
+        )?;
+    }
+    t.raw_set(
+        "origin_cell",
+        lua.create_function(|lua, ud: AnyUserData| {
+            chunked(lua, &ud, "origin_cell", |m| m.origin())
+        })?,
+    )?;
+    Ok(())
+}
+
+// --- Surface layers (v0.5 W2, ADR-127) ---
+
+fn layer<R>(
+    lua: &Lua,
+    ud: &AnyUserData,
+    method: &str,
+    f: impl FnOnce(&mut SurfaceLayer2D) -> R,
+) -> mlua::Result<R> {
+    on(lua, ud, method, |n| cast::<SurfaceLayer2D>(n).map(f))
+}
+
+fn surface(lua: &Lua, t: &Table) -> mlua::Result<()> {
+    type Edit = fn(&mut SurfaceLayer2D, f32, f32, f32) -> f32;
+    let edits: [(&str, Edit); 3] = [
+        ("dig", SurfaceLayer2D::dig),
+        ("add", SurfaceLayer2D::add),
+        ("press", SurfaceLayer2D::press),
+    ];
+    for (name, edit) in edits {
+        t.raw_set(
+            name,
+            lua.create_function(
+                move |lua, (ud, x, amount, width): (AnyUserData, f32, f32, Option<f32>)| {
+                    layer(lua, &ud, name, |l| edit(l, x, amount, width.unwrap_or(0.0)))
+                },
+            )?,
+        )?;
+    }
+    t.raw_set(
+        "set_depth",
+        lua.create_function(
+            |lua, (ud, x, depth, width): (AnyUserData, f32, f32, Option<f32>)| {
+                layer(lua, &ud, "set_depth", |l| {
+                    l.set_depth(x, depth, width.unwrap_or(0.0))
+                })
+            },
+        )?,
+    )?;
+    t.raw_set(
+        "fall",
+        lua.create_function(|lua, (ud, amount): (AnyUserData, f32)| {
+            layer(lua, &ud, "fall", |l| l.fall(amount))
+        })?,
+    )?;
+    type Read = fn(&SurfaceLayer2D, f32) -> f32;
+    let reads: [(&str, Read); 2] = [
+        ("depth_at", SurfaceLayer2D::depth_at),
+        ("packed_at", SurfaceLayer2D::packed_at),
+    ];
+    for (name, read) in reads {
+        t.raw_set(
+            name,
+            lua.create_function(move |lua, (ud, x): (AnyUserData, f32)| {
+                layer(lua, &ud, name, |l| read(l, x))
+            })?,
+        )?;
+    }
+    type Find = fn(&SurfaceLayer2D, f32) -> Option<f32>;
+    let finds: [(&str, Find); 2] = [
+        ("surface_y", SurfaceLayer2D::surface_y),
+        ("ground_y", SurfaceLayer2D::ground_y),
+    ];
+    for (name, find) in finds {
+        t.raw_set(
+            name,
+            lua.create_function(move |lua, (ud, x): (AnyUserData, f32)| {
+                layer(lua, &ud, name, |l| find(l, x))
+            })?,
+        )?;
+    }
+    t.raw_set(
+        "column_at",
+        lua.create_function(|lua, (ud, x): (AnyUserData, f32)| {
+            layer(lua, &ud, "column_at", |l| l.column_at(x))
+        })?,
+    )?;
+    t.raw_set(
+        "column_x",
+        lua.create_function(|lua, (ud, col): (AnyUserData, f64)| {
+            let col = cell(lua, "column_x", col)?;
+            layer(lua, &ud, "column_x", |l| l.column_x(col))
+        })?,
+    )?;
+    Ok(())
 }

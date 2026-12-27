@@ -103,7 +103,11 @@ pub const TABLES: &[(&str, &str)] = &[
     ),
     (
         "window",
-        "The game's window: windowed or fullscreen (ADR-093).",
+        "The game's window: windowed or fullscreen (ADR-093), and the part of it a phone's notch, rounded corners and home bar leave clear (v0.5 H2).",
+    ),
+    (
+        "app",
+        "The app's life (v0.5 H3, ADR-123): in the background or not, focused or not, and how long it was away. A script hears the changes in its own functions: `app_paused(self)` (save here: a phone or a browser may close the game without another frame), `app_resumed(self, away)` (seconds away, wall clock), `app_focus(self, focused)` and `app_quit(self)` (the window is closing: its last frame).",
     ),
     (
         "clipboard",
@@ -120,6 +124,10 @@ pub const TABLES: &[(&str, &str)] = &[
     (
         "saves",
         "The save kit on the same store (ADR-094): each save checked, with rolling backups, a version and steps from older ones, and a save code to copy or keep as a file. Works outside callbacks too.",
+    ),
+    (
+        "procgen",
+        "Procedural generation (v0.5 G1, ADR-121): seeds, noise, random streams and scatters. Pure and deterministic: the same seed gives the same numbers every run, native and web, and any chunk of a world can be made alone from (seed, coordinates). A seed is a whole number from 0 to 4294967295; a stream is a name (`\"trees\"`), so each part of the world has its own numbers. Works outside callbacks too. See docs/guides/procedural-generation.md.",
     ),
 ];
 
@@ -343,6 +351,18 @@ pub const ENTRIES: &[Entry] = &[
         "The first body on the line, or `nil`: `hit.node`, `hit.point`, `hit.normal` (the side it hit, pointing back) and `hit.distance`. `mask` is the collision layers to meet (all by default).",
     ),
     table(
+        "physics",
+        "wind_at",
+        "physics.wind_at(position) → vec2",
+        "The wind at a world point, in pixels a second: the sum of the scene's `WindZone2D`s, gusts and swirls included (v0.5 W1). `vec2(0, 0)` without one.",
+    ),
+    table(
+        "physics",
+        "gust_at",
+        "physics.gust_at(position) → number",
+        "How strong the gust is at a world point, 0 (calm) to 1 (a full gust): what a rustle or a sway can follow.",
+    ),
+    table(
         "time",
         "now",
         "time.now() → number",
@@ -401,6 +421,48 @@ pub const ENTRIES: &[Entry] = &[
         "is_fullscreen",
         "window.is_fullscreen() → boolean",
         "Whether the game fills the screen. On the web, Escape leaves fullscreen and this sees it.",
+    ),
+    table(
+        "app",
+        "time_away",
+        "app.time_away() → number",
+        "Seconds the game was last away (wall clock): from its last pause to when it came back, so far while paused, and before any pause, from when it last ran to its start (0 the first time). A sapling grows by it.",
+    ),
+    table(
+        "app",
+        "now",
+        "app.now() → number?",
+        "Seconds since 1970 (the wall clock), for times kept in a save: `planted_at = app.now()`. The player can set the clock back: treat a time earlier than the saved one as no time.",
+    ),
+    table(
+        "app",
+        "is_paused",
+        "app.is_paused() → boolean",
+        "Whether the game is in the background: a hidden tab, a minimised window (macOS), a phone's home screen.",
+    ),
+    table(
+        "app",
+        "is_focused",
+        "app.is_focused() → boolean",
+        "Whether the game's window or tab has the keyboard.",
+    ),
+    table(
+        "app",
+        "vibrate",
+        "app.vibrate(ms?)",
+        "Shakes the phone for `ms` milliseconds (40 by default, at most 5000), after this frame. Android browsers only for now; nothing elsewhere.",
+    ),
+    table(
+        "window",
+        "safe_area",
+        "window.safe_area() → { position, size, top, right, bottom, left }",
+        "The part of the screen no notch, rounded corner or home bar covers, in screen units (those of `tree.view_size()` and a `CanvasLayer`): `position` and `size` as vectors, and how far in each side is. The whole screen on a desktop, unless the project's phone preview is on. A `UiRoot` keeps its controls inside it by itself.",
+    ),
+    table(
+        "window",
+        "orientation",
+        "window.orientation() → string",
+        "`\"portrait\"` when the screen is taller than wide, else `\"landscape\"`.",
     ),
     table(
         "clipboard",
@@ -503,6 +565,54 @@ pub const ENTRIES: &[Entry] = &[
         "has",
         "storage.has(key) → bool",
         "Whether a value is saved under `key`.",
+    ),
+    table(
+        "procgen",
+        "code",
+        "procgen.code(seed) → string",
+        "The seed as a short code to show and share: `\"3F7K-Q2M\"`.",
+    ),
+    table(
+        "procgen",
+        "seed",
+        "procgen.seed(text) → number",
+        "A seed from what a player typed: a code (any case, dashes skipped), a whole number, or any other text, hashed (`\"snowy pines\"`).",
+    ),
+    table(
+        "procgen",
+        "noise",
+        "procgen.noise(seed, stream, opts?) → noise",
+        "A smooth noise field. `opts`: `kind` (`\"Gradient\"` or `\"Value\"`), `scale` (the biggest bumps' size in world units, 100), `octaves` (3), `lacunarity` (2), `gain` (0.5), `ridged`, `warp` (world units), `amplitude` (1), `offset` (0), `flats` (`{ vec2(x, half_width) }` held level) and `flat_blend` (48). Its methods: `n:sample(x)` (1D, the value is `offset + amplitude × noise`, the noise in -1..1), `n:sample2(x, y)`, `n:slope(x, h?)` (rise per world unit), `n:fill(x0, step, count) → {number}` (a chunk's row).",
+    ),
+    table(
+        "procgen",
+        "random",
+        "procgen.random(seed, stream, x?, y?) → generator",
+        "A random generator of the stream, or of its whole coordinates `x` (and `y`): a chunk's own. Its methods: `r:next()` (0 to 1), `r:range(a, b)`, `r:int(a, b)` (both ends in), `r:chance(p) → bool`, `r:pick(weights) → index?` (from 1).",
+    ),
+    table(
+        "procgen",
+        "hash",
+        "procgen.hash(seed, stream, x, y?) → number",
+        "One number from 0 to 1 for whole coordinates: the same every time, in any order.",
+    ),
+    table(
+        "procgen",
+        "scatter",
+        "procgen.scatter(seed, stream, opts) → scatter",
+        "Kinds placed by rules, with spacing. `opts.kinds`: a list of `{ name, radius, weight, height, slope, relief, depth, mask, mask_range, age, age_bias }`, each range a `vec2(min, max)` and `mask` a noise. `opts`: `mode` (`\"Line\"` or `\"Area\"`), `ground` (a noise: the ground's y), `tries` (4), `cell`, `relief_reach` (96), `slope_step` (4), `keep_out` (`{ vec2(from, to) }`). Its method `s:points(x0, x1, y0?, y1?)` gives `{ x, y, kind, name, age, radius, roll, id }`s, sorted; two stretches that meet give what their whole gives.",
+    ),
+    table(
+        "procgen",
+        "cover",
+        "procgen.cover(ground, x, depth, max_slope, wind?) → number",
+        "How deep snow or sand lies at `x` on `ground` (a noise): `depth` on flat ground, none from `max_slope` up, more on the side away from the `wind` (-1 to 1, toward +x when above 0).",
+    ),
+    table(
+        "procgen",
+        "flattest",
+        "procgen.flattest(ground, x0, x1, width, step?) → number?",
+        "Where the flattest `width`-wide stretch of `ground` (a noise) between `x0` and `x1` starts, checked every `step` (8): a spot for a cabin. `nil` when the range is too narrow.",
     ),
     node(
         "get_node",
@@ -718,10 +828,407 @@ pub const ENTRIES: &[Entry] = &[
         "Whether it plays, or is waiting for its clip.",
     ),
     class(
+        "CarvableSprite",
+        "carve_circle",
+        "sprite:carve_circle(center, radius) → number",
+        "Cuts a disc: `center` a world position, `radius` in the picture's pixels. Returns the pixels cut. The texture, the collision and any split follow before the frame is drawn.",
+    ),
+    class(
+        "CarvableSprite",
+        "carve_polygon",
+        "sprite:carve_polygon(points) → number",
+        "Cuts inside a polygon: `points` a list of world positions (3 or more). Returns the pixels cut.",
+    ),
+    class(
+        "CarvableSprite",
+        "carve_line",
+        "sprite:carve_line(from, to, width) → number",
+        "Cuts a line `width` picture pixels wide between two world positions, round at the ends: a saw. A line right across splits the sprite.",
+    ),
+    class(
+        "CarvableSprite",
+        "carve_wedge",
+        "sprite:carve_wedge(apex, dir_a, dir_b) → number",
+        "Cuts the wedge between two rays from `apex` (world), out to the picture's edge: a felling notch. The opening must be under 180°.",
+    ),
+    class(
+        "CarvableSprite",
+        "bite",
+        "sprite:bite(point, direction, depth, width) → number",
+        "One axe stroke: from `point` (world) along `direction`, at the first solid pixel, cuts a V `width` pixels wide and `depth` deep. 0 when it meets nothing.",
+    ),
+    class(
+        "CarvableSprite",
+        "pixel_solid",
+        "sprite:pixel_solid(x, y) → bool",
+        "Whether the picture's pixel `(x, y)` is still there (from the top-left, in the picture's pixels).",
+    ),
+    class(
+        "CarvableSprite",
+        "count_solid",
+        "sprite:count_solid(x, y, w, h) → number",
+        "The solid pixels left in a rectangle of the picture: how thick the hinge between two cuts is.",
+    ),
+    class(
+        "CarvableSprite",
+        "to_pixel",
+        "sprite:to_pixel(point) → vector",
+        "A world position as a position in the picture, in its pixels from the top-left: what `pixel_solid` and `count_solid` take. `sprite:pixel_solid(p.x, p.y)` says whether a click hit wood.",
+    ),
+    class(
+        "CarvableSprite",
+        "area",
+        "sprite:area() → number",
+        "The solid pixels left.",
+    ),
+    class(
         "Camera2D",
         "shake",
         "camera:shake(intensity, seconds)",
         "Shakes the view by up to `intensity` world units, fading out. A stronger shake goes on.",
+    ),
+    class(
+        "NoiseLayer",
+        "sample",
+        "layer:sample(x) → number",
+        "Its 1D value at `x`, with the scene's `WorldSeed`: `offset + amplitude × noise`, its flat stretches held level.",
+    ),
+    class(
+        "NoiseLayer",
+        "sample2",
+        "layer:sample2(x, y) → number",
+        "Its 2D value at `(x, y)`, with the scene's `WorldSeed`.",
+    ),
+    class(
+        "NoiseLayer",
+        "noise",
+        "layer:noise() → noise",
+        "The layer as it is now, as a `procgen.noise`: fast to sample in a loop (a chunk's cells).",
+    ),
+    class(
+        "Scatter2D",
+        "points",
+        "scatter:points(x0, x1, y0?, y1?) → {point}",
+        "The points its `ScatterKind`s place from `x0` to `x1` (and `y0` to `y1` for an Area), each `{ x, y, kind, name, age, radius, roll, id }` (`kind` from 1, `id` a stable string to save what happened to it). Any stretch gives what the whole world has there: ask for each new chunk.",
+    ),
+    class(
+        "WorldSeed",
+        "code",
+        "world:code() → string",
+        "Its seed as a short code to show and share: `\"3F7K-Q2M\"`.",
+    ),
+    class(
+        "WorldSeed",
+        "set_text",
+        "world:set_text(text) → number",
+        "Sets its seed from what a player typed (a code, a number or any text) and gives it. The layers and scatters follow from the next frame.",
+    ),
+    class(
+        "TileMap",
+        "set_cell",
+        "map:set_cell(x, y, tile) → bool",
+        "Puts `tile` (a symbol like `#` or a tile's name) in cell `x`, `y`; `nil` or an empty text empties it. Autotile terrain around it takes the tiles it calls for. Whether anything changed; cells outside the map are left alone.",
+    ),
+    class(
+        "TileMap",
+        "get_cell",
+        "map:get_cell(x, y) → string?",
+        "The symbol in cell `x`, `y`, or `nil` when it is empty or outside the map.",
+    ),
+    class(
+        "TileMap",
+        "erase_cell",
+        "map:erase_cell(x, y) → bool",
+        "Empties cell `x`, `y` (autotiles around it follow). Whether anything changed.",
+    ),
+    class(
+        "TileMap",
+        "fill_rect",
+        "map:fill_rect(x, y, w, h, tile) → number",
+        "Puts `tile` in the `w` × `h` cells from `x`, `y` (`nil` empties them). How many cells changed.",
+    ),
+    class(
+        "TileMap",
+        "cells_in_rect",
+        "map:cells_in_rect(x, y, w, h) → table",
+        "The used cells of the `w` × `h` cells from `x`, `y`, row by row: `{ x, y, tile }` each.",
+    ),
+    class(
+        "TileMap",
+        "world_to_cell",
+        "map:world_to_cell(position) → x?, y?",
+        "The cell under a position in the map's parent space (the world, for a map at the top). `nil` outside the map.",
+    ),
+    class(
+        "TileMap",
+        "cell_to_world",
+        "map:cell_to_world(x, y) → vector",
+        "The parent-space position of cell `x`, `y`'s top-left corner.",
+    ),
+    class(
+        "TileMap",
+        "cell_center",
+        "map:cell_center(x, y) → vector",
+        "The parent-space position of cell `x`, `y`'s centre.",
+    ),
+    class(
+        "ChunkedTileMap",
+        "set_cell",
+        "map:set_cell(x, y, tile) → bool",
+        "As on a `TileMap`, for any cell, left of and above cell 0 too. On a chunk not made yet it is kept and used when the chunk is made. Inside a `chunk_needed` handler it is part of what the chunk is made of, not an edit.",
+    ),
+    class(
+        "ChunkedTileMap",
+        "get_cell",
+        "map:get_cell(x, y) → string?",
+        "The symbol in cell `x`, `y`; for a chunk not held, only what an edit put there.",
+    ),
+    class(
+        "ChunkedTileMap",
+        "erase_cell",
+        "map:erase_cell(x, y) → bool",
+        "Empties cell `x`, `y`, as on a `TileMap`.",
+    ),
+    class(
+        "ChunkedTileMap",
+        "fill_rect",
+        "map:fill_rect(x, y, w, h, tile) → number",
+        "Fills the `w` × `h` cells from `x`, `y`, as on a `TileMap`: the fast way to make a chunk in `chunk_needed`.",
+    ),
+    class(
+        "ChunkedTileMap",
+        "cells_in_rect",
+        "map:cells_in_rect(x, y, w, h) → table",
+        "The known used cells of the rectangle, as on a `TileMap` (at most a million cells looked at).",
+    ),
+    class(
+        "ChunkedTileMap",
+        "world_to_cell",
+        "map:world_to_cell(position) → x, y",
+        "The cell under a position in the map's parent space. Never `nil`: the map has no edge.",
+    ),
+    class(
+        "ChunkedTileMap",
+        "cell_to_world",
+        "map:cell_to_world(x, y) → vector",
+        "The parent-space position of cell `x`, `y`'s top-left corner (counted from the origin cell, which moves when the camera goes far).",
+    ),
+    class(
+        "ChunkedTileMap",
+        "cell_center",
+        "map:cell_center(x, y) → vector",
+        "The parent-space position of cell `x`, `y`'s centre.",
+    ),
+    class(
+        "ChunkedTileMap",
+        "chunk_of",
+        "map:chunk_of(x, y) → cx, cy",
+        "The chunk holding cell `x`, `y`.",
+    ),
+    class(
+        "ChunkedTileMap",
+        "chunk_rect",
+        "map:chunk_rect(cx, cy) → x, y, w, h",
+        "The cells of chunk `cx`, `cy`.",
+    ),
+    class(
+        "ChunkedTileMap",
+        "is_chunk_loaded",
+        "map:is_chunk_loaded(cx, cy) → bool",
+        "Whether chunk `cx`, `cy` is held now.",
+    ),
+    class(
+        "ChunkedTileMap",
+        "loaded_chunks",
+        "map:loaded_chunks() → table",
+        "The chunks held now, as vectors (`c.x`, `c.y`), sorted.",
+    ),
+    class(
+        "ChunkedTileMap",
+        "edited_chunks",
+        "map:edited_chunks() → table",
+        "The chunks with edits (cells changed since they were made), as vectors, sorted.",
+    ),
+    class(
+        "ChunkedTileMap",
+        "origin_cell",
+        "map:origin_cell() → x, y",
+        "The cell at the map's own (0, 0). It moves by whole chunks when the camera goes far (`rebase_distance`), and the world moves back with it.",
+    ),
+    class(
+        "SurfaceLayer2D",
+        "dig",
+        "layer:dig(x, amount, width?) → number",
+        "Takes up to `amount` pixels of snow off the columns `width` pixels wide around world x (loose snow first, then packed); no `width`: the one column at `x`. Returns how much it took, in square pixels. Steep edges slide (`repose`).",
+    ),
+    class(
+        "SurfaceLayer2D",
+        "add",
+        "layer:add(x, amount, width?) → number",
+        "Adds up to `amount` pixels of loose snow around world x, up to `max_depth`. Returns how much it added, in square pixels.",
+    ),
+    class(
+        "SurfaceLayer2D",
+        "press",
+        "layer:press(x, amount, width?) → number",
+        "Presses up to `amount` pixels of loose snow down around world x: a footprint or a track. `press_keep` of it stays, packed (drawn in `pressed_color`). Returns how far the surface went down, in square pixels.",
+    ),
+    class(
+        "SurfaceLayer2D",
+        "set_depth",
+        "layer:set_depth(x, depth, width?)",
+        "Sets the columns around world x to `depth` pixels of loose snow. Inside a `surface_needed` handler it sets the starting depth, not an edit.",
+    ),
+    class(
+        "SurfaceLayer2D",
+        "fall",
+        "layer:fall(amount) → bool",
+        "Adds `amount` pixels of loose snow to every column held, up to `max_depth`: snowfall. Less than an eighth of a pixel is carried to the next call, so a weather script can call it every frame with `rate * dt`. True if any column changed.",
+    ),
+    class(
+        "SurfaceLayer2D",
+        "depth_at",
+        "layer:depth_at(x) → number",
+        "The snow's depth at world x, in pixels (0 where nothing is held).",
+    ),
+    class(
+        "SurfaceLayer2D",
+        "packed_at",
+        "layer:packed_at(x) → number",
+        "The packed part of the depth at world x, in pixels.",
+    ),
+    class(
+        "SurfaceLayer2D",
+        "surface_y",
+        "layer:surface_y(x) → number?",
+        "The world y of the top of the snow at world x (of the ground where there is none); `nil` where nothing is held or there is no ground.",
+    ),
+    class(
+        "SurfaceLayer2D",
+        "ground_y",
+        "layer:ground_y(x) → number?",
+        "The world y of the ground under the snow at world x.",
+    ),
+    class(
+        "SurfaceLayer2D",
+        "column_at",
+        "layer:column_at(x) → number?",
+        "The column under world x: a whole number that never moves (columns are `column_width` pixels from the map's first cell).",
+    ),
+    class(
+        "SurfaceLayer2D",
+        "column_x",
+        "layer:column_x(column) → number?",
+        "The world x of a column's middle: to set depths in a `surface_needed` handler.",
+    ),
+    class(
+        "RigidBody2D",
+        "apply_impulse",
+        "body:apply_impulse(impulse, at?)",
+        "Pushes the body once at the next step. `impulse` is a `vector` in pixel units: 100 on a 1 kg body adds 100 pixels a second. `at` is a point in the world (pixels); without it the push goes through the centre of mass and does not spin the body.",
+    ),
+    class(
+        "RigidBody2D",
+        "apply_force",
+        "body:apply_force(force, at?)",
+        "Pushes the body during the next step (pixel units). Call it every physics step for a steady push, like wind or a rocket.",
+    ),
+    class(
+        "RigidBody2D",
+        "apply_torque",
+        "body:apply_torque(torque)",
+        "Turns the body during the next step (pixel units, clockwise when positive). Call it every physics step for a steady turn.",
+    ),
+    class(
+        "RigidBody2D",
+        "apply_torque_impulse",
+        "body:apply_torque_impulse(impulse)",
+        "Spins the body once (pixel units, clockwise when positive).",
+    ),
+    class(
+        "RigidBody2D",
+        "is_sleeping",
+        "body:is_sleeping()",
+        "The body stopped and fell asleep. A push or a hit wakes it; so does setting `sleeping` to false.",
+    ),
+    class(
+        "RigidBody2D",
+        "set_pieces",
+        "body:set_pieces(pieces)",
+        "Gives the body more pieces: a list of convex polygons, each a list of up to 8 `vector` corners in the body's own pixels. They join its shapes at the next step, which works the mass out again; the body keeps its place, turn and speed. `{}` takes them away. A `CarvableSprite` child does this itself.",
+    ),
+    class(
+        "HingeJoint2D",
+        "force",
+        "joint:force()",
+        "The force the joint carried in the last step, in newtons.",
+    ),
+    class(
+        "HingeJoint2D",
+        "torque",
+        "joint:torque()",
+        "The torque the joint carried in the last step, in newton metres.",
+    ),
+    class(
+        "HingeJoint2D",
+        "angle",
+        "joint:angle()",
+        "The angle between the two bodies after the last step, in degrees from where they started (clockwise is positive).",
+    ),
+    class(
+        "HingeJoint2D",
+        "is_broken",
+        "joint:is_broken()",
+        "The joint broke (or `broken` was set) and holds nothing.",
+    ),
+    class(
+        "WeldJoint2D",
+        "force",
+        "joint:force()",
+        "The force the weld carried in the last step, in newtons.",
+    ),
+    class(
+        "WeldJoint2D",
+        "torque",
+        "joint:torque()",
+        "The torque the weld carried in the last step, in newton metres.",
+    ),
+    class(
+        "WeldJoint2D",
+        "is_broken",
+        "joint:is_broken()",
+        "The weld broke (or `broken` was set) and holds nothing.",
+    ),
+    class(
+        "Camera2D",
+        "zoom_to",
+        "camera:zoom_to(factor, seconds?, ease?)",
+        "Glides `zoom` to `factor` over `seconds` (0.5 by default; 0 at once), along an ease named as a `Tween`'s (`\"QuadInOut\"` by default). With `whole_zoom` on, the view steps through whole zooms, so pixels stay sharp.",
+    ),
+    class(
+        "Camera2D",
+        "frame",
+        "camera:frame(targets, margin?, seconds?)",
+        "Keeps every target (a `vec2` or a node, followed as it moves) in view: moves to their middle and zooms out as far as they need, with `margin` canvas pixels of room (16), never in past `zoom`; blends there over `seconds` (0.5). For a falling tree: `{stump, top}`.",
+    ),
+    class(
+        "Camera2D",
+        "release",
+        "camera:release(seconds?)",
+        "Stops framing: back to the camera's own view over `seconds` (0.5).",
+    ),
+    class(
+        "Decals2D",
+        "stamp",
+        "decals:stamp(texture?, position, rotation?)",
+        "Leaves a mark: the picture at `texture` (a path; `nil` or `\"\"`, the layer's own) centred on a world point, turned `rotation` radians. Past `max_stamps` the oldest goes. An error past 64 different pictures.",
+    ),
+    class("Decals2D", "clear", "decals:clear()", "Forgets every mark."),
+    class(
+        "Sky2D",
+        "ambient",
+        "sky:ambient() → color",
+        "The light of the hour (`time_of_day`): what its `darkness` is set to.",
     ),
 ];
 
@@ -737,6 +1244,41 @@ pub const SIGNALS: &[(&str, &str, &str)] = &[
     ("particles_finished", "Particles2D", "—"),
     ("body_entered", "Area2D", "the body"),
     ("body_exited", "Area2D", "the body"),
+    (
+        "chunk_needed",
+        "ChunkedTileMap",
+        "the chunk's x and y, its first cell's x and y, its width and height in cells, and the map's seed",
+    ),
+    ("chunk_dropped", "ChunkedTileMap", "the chunk's x and y"),
+    (
+        "origin_shifted",
+        "ChunkedTileMap",
+        "how far everything beside the map moved (a vector)",
+    ),
+    (
+        "surface_needed",
+        "SurfaceLayer2D",
+        "the chunk, its first column, how many columns, and the seed",
+    ),
+    (
+        "surface_changed",
+        "SurfaceLayer2D",
+        "the chunk, and the changed span's first and last world x",
+    ),
+    ("body_entered", "RigidBody2D", "the body it touches"),
+    (
+        "body_exited",
+        "RigidBody2D",
+        "the body it no longer touches",
+    ),
+    ("broken", "HingeJoint2D", "—"),
+    ("broken", "WeldJoint2D", "—"),
+    (
+        "carved",
+        "CarvableSprite",
+        "the pixels cut since the last one",
+    ),
+    ("split", "CarvableSprite", "a list of the new pieces"),
     ("clicked", "Button", "—"),
     ("text_changed", "TextInput", "the text"),
     ("text_submitted", "TextInput", "the text (Enter)"),
@@ -771,6 +1313,8 @@ signals = { \"died\" }                       -- signals this script may emit
 function ready(self) end                    -- once, when the node enters the tree
 function process(self, dt) end              -- every frame
 function physics_process(self, dt) end      -- every fixed step (1/60 s)
+function app_paused(self) end               -- the game went to the background: save
+function app_resumed(self, away) end        -- back, after `away` seconds
 function jump(self, height) end             -- your own: self:jump(3), other:call(\"jump\", 3)
 ```
 
@@ -792,7 +1336,7 @@ the fixed script reloads it: nodes keep their fields, a stopped script
 starts again from `ready`.
 
 Engine tables and node methods work only inside a callback; `vec2`, `float`,
-`int`, `print`, `require`, `storage` and `saves` work anywhere.
+`int`, `print`, `require`, `storage`, `saves` and `procgen` work anywhere.
 ";
 
 const HANDLES: &str = "\

@@ -3,7 +3,7 @@
 
 CARGO   ?= cargo
 PYTHON  ?= python3
-ENGINE  := ember-core ember-aseprite ember-macros ember-servers ember-render-macroquad ember-audio-macroquad \
+ENGINE  := ember-core ember-physics ember-aseprite ember-macros ember-servers ember-render-macroquad ember-audio-macroquad \
            ember-input ember-scene ember-ui ember-assets ember-script ember-editor ember ember-player
 PORT    ?= 8000
 PROJECT ?= crates/ember-player/demo
@@ -81,10 +81,13 @@ shot: ## A picture of a game's scene, no window: make shot PROJECT=<folder> [SCE
 	@test -n "$(PROJECT)" || { echo "Missing PROJECT=<folder>"; exit 1; }
 	@$(CARGO) run -q -p ember-editor -- render $(PROJECT) $(if $(filter command line,$(origin SCENE)),$(SCENE)) -o $(SHOT)
 
-ui-shots: ## Pictures of every piece of the editor's UI, both themes: make ui-shots PROJECT=<folder> [ARGS="--select Player --file art/hero.png"]
+ui-shots: ## Pictures of the editor's UI: make ui-shots PROJECT=<folder> [ONLY=dialog-help*,bottom-*] [THEME=dark] [ARGS="--select Player --file art/hero.png"]
 	@test -n "$(PROJECT)" || { echo "Missing PROJECT=<folder>"; exit 1; }
 	@$(CARGO) build -q -p ember-editor
-	@$(PYTHON) scripts/ui-shots.py $(PROJECT) $(ARGS)
+	@$(PYTHON) scripts/ui-shots.py $(PROJECT) $(if $(ONLY),--only "$(ONLY)") $(if $(THEME),--theme $(THEME)) $(ARGS)
+
+ui-shots-list: ## The pages make ui-shots can picture, for ONLY=
+	@$(PYTHON) scripts/ui-shots.py . --list --file any --select any
 
 DEMO ?= demos/first-scene.luau
 DEMO_GAME ?= $(PROJECT)

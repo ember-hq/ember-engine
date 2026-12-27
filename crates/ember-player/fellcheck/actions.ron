@@ -1,0 +1,6 @@
+// A click chops or saws (a tap on a phone does too: the script reads taps).
+(
+    actions: [
+        (name: "cut", mouse: [Left]),
+    ],
+)

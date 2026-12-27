@@ -1,0 +1,9 @@
+// Plain colour tiles, no picture: snow on top, soil, then stone.
+(
+    tile_size: (8.0, 8.0),
+    tiles: [
+        (symbol: 's', name: "snow", color: (0.93, 0.95, 1.0, 1.0)),
+        (symbol: 'd', name: "soil", color: (0.45, 0.32, 0.22, 1.0)),
+        (symbol: '#', name: "stone", color: (0.42, 0.44, 0.5, 1.0)),
+    ],
+)

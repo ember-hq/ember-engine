@@ -1,0 +1,6 @@
+// Space plants a sapling; so does a tap (a click, with mouse_touch).
+(
+    actions: [
+        (name: "plant", keys: [Space]),
+    ],
+)

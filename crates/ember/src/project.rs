@@ -95,6 +95,10 @@ pub struct LoadedProject {
     /// run ([`ProjectRun::dev_run`]) or when `game.eproject` says
     /// `dev_console: true`; off in an export otherwise.
     pub dev_console: bool,
+    /// The project's pretend phone (`safe_area_preview`, v0.5 H2) drawn
+    /// over the game: on for a dev run ([`ProjectRun::dev_run`]), never
+    /// in an export, where a real phone gives its own safe area.
+    pub safe_area_preview: bool,
 }
 
 impl LoadedProject {
@@ -159,6 +163,7 @@ impl LoadedProject {
 
         Ok(Self {
             dev_console: project.dev_console,
+            safe_area_preview: false,
             project,
             classes: Arc::new(classes),
             tree,
@@ -183,7 +188,7 @@ impl LoadedProject {
 
     /// The loop that plays the project on `rendering` and `audio`: the
     /// classes for scene changes, the action map, the mouse as a finger
-    /// (`mouse_touch`), and the virtual
+    /// (`mouse_touch`), the physics settings, and the virtual
     /// resolution if the project has one (else the viewport follows the
     /// window).
     pub fn scene_loop<R: RenderingServer, A: AudioServer>(
@@ -199,7 +204,17 @@ impl LoadedProject {
             });
         let mut game = SceneLoop::new(self.tree, rendering, audio, Rect::new(0.0, 0.0, vw, vh))
             .with_class_db(self.classes)
-            .with_mouse_touch(self.project.mouse_touch);
+            .with_mouse_touch(self.project.mouse_touch)
+            .with_physics_settings(physics_settings(&self.project.physics))
+            .with_app_life(ember_scene::AppLifeSettings {
+                pause_when_hidden: self.project.pause_when_hidden,
+                mute_when_hidden: self.project.mute_when_hidden,
+            })
+            .with_orientation(w.orientation);
+        if self.safe_area_preview {
+            game =
+                game.with_safe_area_preview(w.safe_area_preview, (w.width as f32, w.height as f32));
+        }
         if let Some(map) = self.actions {
             game = game.with_action_map(map);
         }
@@ -253,7 +268,8 @@ impl LoadedProject {
         let game = self
             .scene_loop(rendering, audio)
             .with_assets(assets.clone())
-            .with_dev_console(dev_console);
+            .with_dev_console(dev_console)
+            .with_app_storage(storage.clone());
         attach_scripts(game, scripted, classes, assets, storage)
     }
 }
@@ -511,6 +527,7 @@ impl ProjectRun {
             setup(&mut loaded.tree);
         }
         loaded.dev_console |= self.dev;
+        loaded.safe_area_preview |= self.dev;
         Ok((loaded, assets))
     }
 
@@ -584,6 +601,15 @@ impl ProjectRun {
 /// those `register` adds (ADR-067).
 pub fn run_project(root: impl Into<PathBuf>, register: impl FnOnce(&mut ClassDB) + 'static) {
     ProjectRun::new(root).classes(register).run();
+}
+
+/// The scene layer's physics settings from the project's (v0.5 P1).
+pub fn physics_settings(p: &ember_assets::project::ProjectPhysics) -> ember_scene::PhysicsSettings {
+    ember_scene::PhysicsSettings {
+        pixels_per_metre: p.pixels_per_metre,
+        gravity: p.gravity,
+        sub_steps: p.sub_steps,
+    }
 }
 
 #[cfg(test)]

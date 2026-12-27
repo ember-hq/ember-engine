@@ -9,4 +9,5 @@ publish.workspace = true
 
 [dependencies]
 ember-core.workspace = true
+ember-physics.workspace = true
 glam.workspace = true

@@ -1,0 +1,22 @@
+// The winter check (v0.5 W1): a snowy clearing with pines that sway in the
+// gusts, snow in three layers of depth, footprints behind a walker, a sky
+// that turns to a clear starry night. C cycles light snow, blizzard and a
+// clear night; Z zooms close up and back; F adds frost; X frames the tall
+// pine; Left and Right walk. Play it natively (ember-player) or on the web
+// (scripts/build-player-web.sh crates/ember-player/wintercheck);
+// `ember-editor play` makes its approved pictures.
+(
+    format: 1,
+    name: "Ember Winter Check",
+    slug: "ember-winter-check",
+    version: "0.1.0",
+    window: (
+        width: 960,
+        height: 540,
+        virtual_resolution: Some((320, 180)),
+        sharp_pixels: true,
+        scale: Integer,
+    ),
+    main_scene: "scenes/main.escene",
+    actions: Some("actions.ron"),
+)

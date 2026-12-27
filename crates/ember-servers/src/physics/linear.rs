@@ -1,14 +1,21 @@
 //! `LinearPhysics`: O(n) queries over a flat list of shapes (ADR-028),
 //! answered by the shared narrow phase (ADR-066).
 //! Fine below ~300 shapes; spatial indexing is v0.2.
+//!
+//! It also holds the rigid-body world ([`EmberRigid`], ADR-118), made the
+//! first time [`PhysicsServer::rigid`] is called.
 
-use super::{CollisionMask, Contact, PhysicsServer, RayHit, Shape, contact, overlaps, segment_hit};
+use super::{
+    CollisionMask, Contact, EmberRigid, PhysicsServer, RayHit, RigidServer, Shape, contact,
+    overlaps, segment_hit,
+};
 use glam::Vec2;
 
 #[derive(Default)]
 pub struct LinearPhysics {
     next: u64,
     shapes: Vec<(u64, Shape, Vec2, CollisionMask)>,
+    rigid: Option<Box<EmberRigid>>,
 }
 
 impl LinearPhysics {
@@ -81,6 +88,14 @@ impl PhysicsServer for LinearPhysics {
 
     /// Nothing to rebuild: there is no index.
     fn rebuild(&mut self) {}
+
+    fn rigid(&mut self) -> Option<&mut dyn RigidServer> {
+        Some(self.rigid.get_or_insert_with(Box::default).as_mut())
+    }
+
+    fn rigid_ref(&self) -> Option<&dyn RigidServer> {
+        self.rigid.as_deref().map(|r| r as &dyn RigidServer)
+    }
 }
 
 #[cfg(test)]

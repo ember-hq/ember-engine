@@ -57,6 +57,7 @@ pub mod output;
 pub mod pace;
 pub mod palette;
 pub mod preview;
+pub mod procgen_view;
 pub mod profiler_view;
 pub mod project_tab;
 pub mod prop_row;
@@ -287,6 +288,10 @@ pub enum EditorCommand {
     ToggleWholeScale,
     /// The project's "Mouse plays a finger" (v0.5 H1).
     ToggleMouseTouch,
+    /// The project's pretend phone (v0.5 H2).
+    SetSafeAreaPreview(ember_assets::project::SafeAreaPreview),
+    /// Which way up the project plays (v0.5 H2).
+    SetOrientation(ember_core::Orientation),
     NextCanvasFit,
     /// A window-shape picture card (D7.7).
     SetCanvasFit(ember_assets::project::CanvasFit),
@@ -596,6 +601,9 @@ pub struct EditorApp {
     pub status: String,
     pending: Vec<Request>,
     inspector_stale: bool,
+    /// How long the last procedural preview that made something took,
+    /// in milliseconds (v0.5 G2): what a slider drag costs a frame.
+    pub procgen_ms: f32,
     outline_stale: bool,
     quit_armed: bool,
     panels: Option<Panels>,
@@ -606,6 +614,10 @@ pub struct EditorApp {
     /// In Play the mouse plays one finger, as the project asks
     /// (`mouse_touch`, v0.5 H1).
     pub mouse_touch: bool,
+    /// Play draws the project's pretend phone over the game and keeps
+    /// its safe area clear of it (`safe_area_preview`, v0.5 H2), with
+    /// the project's window size its own insets are measured on.
+    pub safe_area_preview: (ember_assets::project::SafeAreaPreview, Vec2),
     /// The brush tool, used while a `TileMap` is selected (ADR-055).
     pub tool: Tool,
     /// The tile the brush paints.
@@ -891,12 +903,14 @@ impl EditorApp {
             status: "Click a node to inspect it".into(),
             pending: Vec::new(),
             inspector_stale: true,
+            procgen_ms: 0.0,
             outline_stale: true,
             quit_armed: false,
             panels: None,
             viewport: None,
             sharp_pixels: false,
             mouse_touch: false,
+            safe_area_preview: (ember_assets::project::SafeAreaPreview::Off, Vec2::ZERO),
             tool: Tool::Select,
             tile: None,
             hover: None,
@@ -1524,6 +1538,16 @@ impl EditorApp {
         // The game lays out and centres its camera on its own canvas,
         // not the editor's window.
         let canvas = game_canvas(self.viewport, &self.layout);
+        // The pretend phone's safe area (v0.5 H2), in canvas units.
+        let phone = {
+            let (preview, window) = self.safe_area_preview;
+            (!preview.is_off() && self.viewport.is_some()).then(|| {
+                preview
+                    .insets((canvas.w, canvas.h), (window.x, window.y))
+                    .shrink(canvas)
+            })
+        };
+        play.set_safe_area(phone);
         let step = play.frame(
             dt,
             &mut ember_servers::Canvas::new(rendering, canvas),
@@ -1588,6 +1612,33 @@ impl EditorApp {
     pub fn with_mouse_touch(mut self, on: bool) -> Self {
         self.mouse_touch = on;
         self
+    }
+
+    /// Draw the project's pretend phone in Play (its
+    /// `safe_area_preview`, v0.5 H2); `window` is the project's window
+    /// size.
+    pub fn with_safe_area_preview(
+        mut self,
+        preview: ember_assets::project::SafeAreaPreview,
+        window: (u32, u32),
+    ) -> Self {
+        self.safe_area_preview = (preview, Vec2::new(window.0 as f32, window.1 as f32));
+        self
+    }
+
+    /// The pretend phone on the game's canvas, in canvas units: its
+    /// insets and its corners' radius. `None` when the project has none.
+    pub fn phone_preview(&self) -> Option<(ember_core::math::Insets, f32)> {
+        let (preview, window) = self.safe_area_preview;
+        if preview.is_off() {
+            return None;
+        }
+        let size = self.viewport?;
+        let screen = (size.x, size.y);
+        Some((
+            preview.insets(screen, (window.x, window.y)),
+            preview.corner_radius(screen),
+        ))
     }
 
     /// Frame the game's resolution in the preview.
@@ -1710,6 +1761,31 @@ impl EditorApp {
         out
     }
 
+    /// The edit view in scene units.
+    fn edit_view_rect(&self) -> Rect {
+        let area = self.layout.preview();
+        let camera = preview_camera(self.viewport, &self.layout);
+        let a = camera.screen_to_world(Vec2::new(area.x, area.y));
+        let b = camera.screen_to_world(Vec2::new(area.x + area.w, area.y + area.h));
+        let (lo, hi) = (a.min(b), a.max(b));
+        Rect::new(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y)
+    }
+
+    /// Procedural nodes preview in the edit view with the scene's seed,
+    /// over the view (v0.5 G2, ADR-121): nothing runs their `process`
+    /// there. What did not change is kept, so idle frames and pans cost
+    /// next to nothing.
+    fn preview_procgen(&mut self) {
+        if self.play.is_some() {
+            return;
+        }
+        let view = self.edit_view_rect();
+        let start = std::time::Instant::now();
+        if self.doc.preview_procgen(view) > 0 {
+            self.procgen_ms = start.elapsed().as_secs_f32() * 1000.0;
+        }
+    }
+
     /// What the inspector shows for the selection beyond its
     /// properties (E4).
     fn extras(&mut self) -> inspector::Extras {
@@ -1774,6 +1850,7 @@ impl EditorApp {
             incoming,
             material: self.material_view(id),
             clips: self.clips_view(id),
+            procgen: procgen_view::procgen_view(&self.doc, id),
         }
     }
 
@@ -3140,6 +3217,10 @@ impl EditorApp {
                         self.viewport = Some(Vec2::new(cw as f32, ch as f32));
                         self.sharp_pixels = w.sharp_pixels && w.virtual_resolution.is_some();
                         self.mouse_touch = saved.project.mouse_touch;
+                        self.safe_area_preview = (
+                            w.safe_area_preview,
+                            Vec2::new(w.width as f32, w.height as f32),
+                        );
                         self.project = Some((dir, saved.project.name.clone()));
                         self.files_stale = true;
                         self.settings = None;
@@ -3169,6 +3250,16 @@ impl EditorApp {
             C::ToggleMouseTouch => {
                 if let Some(d) = self.settings.as_mut() {
                     d.project.mouse_touch = !d.project.mouse_touch;
+                }
+            }
+            C::SetSafeAreaPreview(preview) => {
+                if let Some(d) = self.settings.as_mut() {
+                    d.project.window.safe_area_preview = preview;
+                }
+            }
+            C::SetOrientation(orientation) => {
+                if let Some(d) = self.settings.as_mut() {
+                    d.project.window.orientation = orientation;
                 }
             }
             C::ToggleWholeScale => {
@@ -4308,6 +4399,8 @@ impl EditorApp {
                 | EditorCommand::ToggleSharpPixels
                 | EditorCommand::ToggleWholeScale
                 | EditorCommand::ToggleMouseTouch
+                | EditorCommand::SetSafeAreaPreview(_)
+                | EditorCommand::SetOrientation(_)
                 | EditorCommand::NextCanvasFit
                 | EditorCommand::SetCanvasFit(_)
                 | EditorCommand::EditAction(..)
@@ -5396,6 +5489,14 @@ impl Node for EditorApp {
         self.sync(ctx);
     }
 
+    /// Leaving the window copies unsaved work at once (ADR-113, ADR-123).
+    fn app_event(&mut self, event: ember_scene::AppEvent, ctx: &mut NodeContext) {
+        use ember_scene::AppEvent as E;
+        if let E::FocusChanged(false) | E::Paused | E::Quitting = event {
+            self.autosave_on_leave(ctx.tree());
+        }
+    }
+
     fn process(&mut self, dt: f32, ctx: &mut NodeContext) {
         // Draw less while nothing moves; a game playing here keeps it up.
         let busy = self.play.is_some() || self.backstage.is_some();
@@ -5617,7 +5718,13 @@ impl Node for EditorApp {
                         }
                         // The editor's window, pointer and pace stay the
                         // editor's.
-                        R::Fullscreen(_) | R::Cursor(_) | R::FrameCap(_) | R::Maximize => {}
+                        // A desktop does not shake or turn.
+                        R::Fullscreen(_)
+                        | R::Cursor(_)
+                        | R::FrameCap(_)
+                        | R::Maximize
+                        | R::Vibrate(_)
+                        | R::Orientation(_) => {}
                     }
                 }
             }
@@ -5940,12 +6047,31 @@ impl Node for EditorApp {
         }
         // Nodes added, or whose file path was edited, load now.
         self.ready_doc(ctx.render());
+        // Endless maps show their chunks around the edit view (v0.5 T1).
+        if self.play.is_none() {
+            let area = self.layout.preview();
+            let camera = preview_camera(self.viewport, &self.layout);
+            let a = camera.screen_to_world(Vec2::new(area.x, area.y));
+            let b = camera.screen_to_world(Vec2::new(area.x + area.w, area.y + area.h));
+            let lo = a.min(b);
+            let hi = a.max(b);
+            self.doc
+                .stream_chunks(Rect::new(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y));
+        }
+        self.preview_procgen();
         self.sync(ctx);
     }
 
     fn draw(&self, ctx: &mut DrawContext) {
         if let Some(play) = &self.play {
-            preview::draw_play(ctx, play, self.viewport, self.sharp_pixels, &self.layout);
+            preview::draw_play(
+                ctx,
+                play,
+                self.viewport,
+                self.sharp_pixels,
+                self.phone_preview(),
+                &self.layout,
+            );
             if let Some(id) = self.live_selected() {
                 preview::draw_live_selection(ctx, play.tree(), id, self.viewport, &self.layout);
             }
@@ -6271,7 +6397,8 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
             .register::<ClassList>()
             .register::<ClassCard>()
             .register::<TopicList>()
-            .register::<PageView>(),
+            .register::<PageView>()
+            .register::<procgen_view::NoiseThumbView>(),
     );
     // The editor picks the pointer itself (`show_cursor`): the UI's
     // shape (a splitter's arrows) and the scene view's.
@@ -6432,6 +6559,10 @@ pub const BUILTIN_SIGNALS: &[(&str, &[&str])] = &[
     ("PathFollow2D", &["path_ended"]),
     ("Particles2D", &["particles_finished"]),
     ("Area2D", &["body_entered", "body_exited"]),
+    ("RigidBody2D", &["body_entered", "body_exited"]),
+    ("HingeJoint2D", &["broken"]),
+    ("WeldJoint2D", &["broken"]),
+    ("SurfaceLayer2D", &["surface_needed", "surface_changed"]),
 ];
 
 /// The line (from 0) a Luau error names: `file:12: …` or
@@ -6538,6 +6669,22 @@ pub fn save_settings(
         p if p.ends_with(".png") && dir.join(p).is_file() => Some(p.to_string()),
         p => return Err(format!("Behind the canvas: no .png picture at {p}")),
     };
+    // Rigid-body physics (v0.5 wave 3).
+    let number = |text: &str, what: &str, range: std::ops::RangeInclusive<f32>| {
+        text.parse::<f32>()
+            .ok()
+            .filter(|v| v.is_finite() && range.contains(v))
+            .ok_or_else(|| format!("{what}: a number from {} to {}", range.start(), range.end()))
+    };
+    let physics = &mut project.physics;
+    physics.pixels_per_metre = number(&typed.pixels_per_metre, "Pixels per metre", 1.0..=1000.0)?;
+    physics.gravity = number(&typed.gravity, "Gravity", -1000.0..=1000.0)?;
+    physics.sub_steps = typed
+        .sub_steps
+        .parse::<u32>()
+        .ok()
+        .filter(|n| (1..=16).contains(n))
+        .ok_or("Sub-steps: a whole number from 1 to 16")?;
     // A map made here goes to actions.ron.
     if draft.actions.is_some() && project.actions.is_none() {
         project.actions = Some("actions.ron".into());

@@ -91,19 +91,23 @@ async fn run_inner<L: MainLoop + InputSink>(
     confirm_close: bool,
     mut platform: Platform,
 ) {
-    if confirm_close {
-        prevent_quit();
-    }
+    // The close button always comes to the loop: with `confirm_close`
+    // the game decides (ADR-045); without, the game gets one last frame
+    // to save (`AppState::quitting`, v0.5 H3) and the loop ends.
+    prevent_quit();
     if !game.init() {
         return;
     }
     let mut stepper = FrameStepper::new();
     let mut window = (0.0, 0.0);
+    let mut insets = None;
     let screenshot = Screenshot::from_env();
     let mut frames = 0u32;
     let mut pads = crate::gamepad::Gamepads::new();
     #[cfg(not(target_arch = "wasm32"))]
     let mut stats = FrameStats::from_env();
+    let mut was_hidden = false;
+    crate::app::set_running(true);
     loop {
         #[cfg(not(target_arch = "wasm32"))]
         let started = std::time::Instant::now();
@@ -112,10 +116,25 @@ async fn run_inner<L: MainLoop + InputSink>(
             window = size;
             game.resize(size.0, size.1);
         }
+        // The safe area (v0.5 H2): sent once, then when it changes.
+        let now = platform.safe_insets();
+        if insets != Some(now) {
+            insets = Some(now);
+            game.set_safe_insets(now);
+        }
         let dt = get_frame_time();
         let mut input = poll_input();
         pads.fill(&mut input);
-        input.close_requested = confirm_close && is_quit_requested();
+        let close = is_quit_requested();
+        input.close_requested = confirm_close && close;
+        input.app.quitting = !confirm_close && close;
+        // Back from hidden (a tab, a phone): the time away is not game
+        // time (ADR-123).
+        if was_hidden && !input.app.hidden {
+            stepper.resume();
+        }
+        was_hidden = input.app.hidden;
+        let quitting = input.app.quitting;
         input.fullscreen = platform.fullscreen();
         input.pasted = platform.pasted();
         input.files = platform.files();
@@ -123,7 +142,7 @@ async fn run_inner<L: MainLoop + InputSink>(
         game.set_input(input);
         let going = stepper.frame(&mut game, dt);
         platform.apply(game.take_requests());
-        if !going {
+        if !going || quitting {
             break;
         }
         frames += 1;
@@ -147,6 +166,7 @@ async fn run_inner<L: MainLoop + InputSink>(
         }
         next_frame().await;
     }
+    crate::app::set_running(false);
     game.finalize();
 }
 
@@ -394,6 +414,7 @@ fn install_page_hooks() {
     #[cfg(target_arch = "wasm32")]
     {
         ember_core::perf::set_clock(macroquad::miniquad::date::now);
+        ember_core::wall::set_clock(macroquad::miniquad::date::now);
         ember_core::log::set_sink(to_console);
     }
 }

@@ -261,6 +261,9 @@ impl RenderingServer for Canvas<'_> {
     fn set_texture_filter(&mut self, id: TextureId, filter: TextureFilter) {
         self.inner.set_texture_filter(id, filter);
     }
+    fn update_texture(&mut self, id: TextureId, x: u32, y: u32, image: &Image) -> bool {
+        self.inner.update_texture(id, x, y, image)
+    }
     fn create_font(&mut self, bytes: &[u8]) -> Result<FontId, ServerError> {
         self.inner.create_font(bytes)
     }

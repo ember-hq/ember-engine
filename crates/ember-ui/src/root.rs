@@ -66,6 +66,9 @@ pub struct UiRoot {
     options_asked: Vec<NodeId>,
     /// Its touch controls (v0.5 H1), as of the tree's shape.
     touch: TouchList,
+    /// Lay its controls out in the safe area, clear of a phone's notch,
+    /// corners and home bar (v0.5 H2, ADR-122), not the whole screen.
+    safe_area: bool,
 }
 
 /// The touch controls under a root, in tree order, found again when
@@ -151,6 +154,27 @@ impl UiRoot {
             options: OptionLists::default(),
             options_asked: Vec::new(),
             touch: TouchList::default(),
+            safe_area: true,
+        }
+    }
+
+    /// Lay the controls out in the safe area (`true`, the default) or on
+    /// the whole screen (a backdrop that should reach under the notch).
+    pub fn set_safe_area(&mut self, on: bool) {
+        self.safe_area = on;
+    }
+
+    pub fn safe_area(&self) -> bool {
+        self.safe_area
+    }
+
+    /// The rectangle its controls are laid out in: the safe area or the
+    /// viewport.
+    fn content(&self, ctx: &NodeContext) -> ember_core::math::Rect {
+        if self.safe_area {
+            ctx.safe_area()
+        } else {
+            ctx.viewport()
         }
     }
 
@@ -322,9 +346,10 @@ impl NodeName for UiRoot {
         self.name = name;
     }
 
-    /// Saved (U4): `theme` (`"dark"` or `"light"`) and `keyboard`.
+    /// Saved (U4): `theme` (`"dark"` or `"light"`), `keyboard` and
+    /// `safe_area` (v0.5 H2).
     fn property_list(&self) -> &'static [&'static str] {
-        &["theme", "keyboard"]
+        &["theme", "keyboard", "safe_area"]
     }
 
     fn get_property(&self, key: &str) -> Option<ember_core::Variant> {
@@ -339,6 +364,7 @@ impl NodeName for UiRoot {
                 .into(),
             ),
             "keyboard" => Variant::Bool(self.keyboard),
+            "safe_area" => Variant::Bool(self.safe_area),
             _ => return None,
         })
     }
@@ -349,6 +375,7 @@ impl NodeName for UiRoot {
             ("theme", Variant::String(s)) if s == "dark" => self.set_theme(Theme::dark()),
             ("theme", Variant::String(s)) if s == "light" => self.set_theme(Theme::light()),
             ("keyboard", Variant::Bool(b)) => self.keyboard = *b,
+            ("safe_area", Variant::Bool(b)) => self.safe_area = *b,
             _ => return false,
         }
         true
@@ -394,6 +421,7 @@ impl Node for UiRoot {
 
     fn process(&mut self, dt: f32, ctx: &mut NodeContext) {
         let viewport = ctx.render().viewport();
+        let content = self.content(ctx);
         let me = ctx.current_id();
         let mut input = ctx.input().clone();
         self.clicks.wheel_mods = crate::KeyMods::of(&input);
@@ -412,7 +440,7 @@ impl Node for UiRoot {
             input.keys_down.retain(|k| !held.contains(k));
         }
         let (tree, render) = ctx.tree_and_render();
-        layout_children(tree, &self.registry, render, me, viewport, &self.theme);
+        layout_children(tree, &self.registry, render, me, content, &self.theme);
         self.touch.sync(tree, &self.registry, me);
         let request = self.focus_request.take();
         self.clicks.now += f64::from(dt.max(0.0));
@@ -478,17 +506,26 @@ impl Node for UiRoot {
             if ev.root != me {
                 return;
             }
-            let Some((registry, theme, mut touch)) = ctx
-                .tree()
-                .get_as_mut::<UiRoot>(me)
-                .map(|r| (r.registry.clone(), Arc::clone(&r.theme), r.touch.clone()))
+            let Some((registry, theme, mut touch, safe)) =
+                ctx.tree().get_as_mut::<UiRoot>(me).map(|r| {
+                    (
+                        r.registry.clone(),
+                        Arc::clone(&r.theme),
+                        r.touch.clone(),
+                        r.safe_area,
+                    )
+                })
             else {
                 return;
             };
-            let viewport = ctx.render().viewport();
+            let content = if safe {
+                ctx.safe_area()
+            } else {
+                ctx.viewport()
+            };
             let (tree, render) = ctx.tree_and_render();
             if needs_layout(tree, &registry, me) {
-                layout_children(tree, &registry, render, me, viewport, &theme);
+                layout_children(tree, &registry, render, me, content, &theme);
                 // A control moved: its zone moves with it.
                 touch.sync(tree, &registry, me);
                 if let Some(r) = tree.get_as_mut::<UiRoot>(me) {

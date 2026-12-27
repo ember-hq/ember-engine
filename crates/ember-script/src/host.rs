@@ -746,8 +746,17 @@ impl ScriptHost for LuaHost {
         };
         let mut args = MultiValue::new();
         args.push_back(Value::UserData(this));
-        if let Callback::Process(dt) | Callback::PhysicsProcess(dt) = callback {
-            args.push_back(Value::Number(f64::from(dt)));
+        match callback {
+            Callback::Process(dt) | Callback::PhysicsProcess(dt) => {
+                args.push_back(Value::Number(f64::from(dt)));
+            }
+            Callback::App(ember_scene::AppEvent::Resumed { away }) => {
+                args.push_back(Value::Number(away));
+            }
+            Callback::App(ember_scene::AppEvent::FocusChanged(focused)) => {
+                args.push_back(Value::Boolean(focused));
+            }
+            _ => {}
         }
         self.run(instance, &function, args, node, ctx)
             .map(|_| ())

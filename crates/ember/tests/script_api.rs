@@ -19,6 +19,9 @@ fn every_engine_signal_is_documented() {
     ember::ui::register_script_signals();
     let mut documented: Vec<String> = SIGNALS.iter().map(|(n, ..)| n.to_string()).collect();
     documented.sort();
+    // One entry per class that emits it (`body_entered`: Area2D and
+    // RigidBody2D).
+    documented.dedup();
     assert_eq!(ember::scene::engine_signals(), documented);
 }
 

@@ -41,6 +41,33 @@ const MAX_DIFFERING: f64 = 0.001;
 /// the same machine draws it the same every run.
 const WEBCHECK_MAX_DIFFERING: f64 = 0.005;
 
+/// The carve check's clicks (pixels of the 320 × 180 picture): eight axe
+/// strokes at the trunk's foot, four from each side, then a saw cut.
+const CARVECHECK_HANDS: &str = "\
+5 click 40 128
+8 click 40 128
+11 click 40 128
+14 click 40 128
+17 click 100 128
+20 click 100 128
+23 click 100 128
+26 click 100 128
+32 click 200 137
+";
+
+/// The fell check's clicks (wave 3): three axe strokes from the right
+/// (the notch), three from the left (the back cut, the last one refused),
+/// then, once the tree lies, a saw cut across its trunk.
+const FELLCHECK_HANDS: &str = "\
+5 click 100 130
+8 click 100 130
+11 click 100 130
+14 click 30 130
+17 click 30 130
+20 click 30 130
+200 click 110 145
+";
+
 /// Where one case's pictures come from.
 struct Case {
     /// The picture's file name (without `.png`) in `tests/approved/`.
@@ -96,6 +123,102 @@ const CASES: &[Case] = &[
         game: "crates/ember-player/parallaxcheck",
         frame: 120,
         hands: None,
+        max_differing: None,
+    },
+    // The procgen check (G1): the forest of the default seed, then a new
+    // world (N) walked 40 frames to the right.
+    Case {
+        name: "procgencheck-forest",
+        game: "crates/ember-player/procgencheck",
+        frame: 10,
+        hands: None,
+        max_differing: None,
+    },
+    Case {
+        name: "procgencheck-new-world",
+        game: "crates/ember-player/procgencheck",
+        frame: 60,
+        hands: Some("5 tap new_world\n20 hold right 40\n"),
+        max_differing: None,
+    },
+    // The chunk check (T1): an endless strip made by a Luau rule as the
+    // walker goes right, with the pit and ledge its demo digs and builds.
+    Case {
+        name: "chunkcheck-walk",
+        game: "crates/ember-player/chunkcheck",
+        frame: 120,
+        hands: None,
+        max_differing: None,
+    },
+    // The physics check (v0.5 P1): the felled tree halfway down on its
+    // hinge, the logs in their crib, the crate on the tipped seesaw.
+    Case {
+        name: "physicscheck-fall",
+        game: "crates/ember-player/physicscheck",
+        frame: 120,
+        hands: None,
+        max_differing: None,
+    },
+    // The carve check (C1): a notch chopped into the trunk from both
+    // sides, the lower log sawn in two, the upper one notched from its
+    // carved_mask.
+    Case {
+        name: "carvecheck-chop-saw",
+        game: "crates/ember-player/carvecheck",
+        frame: 60,
+        hands: Some(CARVECHECK_HANDS),
+        max_differing: None,
+    },
+    // The fell check (wave 3): the tree felled on the procgen ground,
+    // lying past its stump, sawn into two rigid logs.
+    Case {
+        name: "fellcheck-felled",
+        game: "crates/ember-player/fellcheck",
+        frame: 240,
+        hands: Some(FELLCHECK_HANDS),
+        max_differing: None,
+    },
+    // The snow check (W2): the walker's packed footprints in the snow
+    // layer, the demo's trench and soil pit, a pit whose snow fell in,
+    // and a mound.
+    Case {
+        name: "snowcheck-walk",
+        game: "crates/ember-player/snowcheck",
+        frame: 150,
+        hands: None,
+        max_differing: None,
+    },
+    // The safe area check (H2): a phone held sideways, pretended, its
+    // notch, corners and home bar over the sky, the HUD clear of them.
+    Case {
+        name: "safecheck-phone",
+        game: "crates/ember-player/safecheck",
+        frame: 10,
+        hands: None,
+        max_differing: None,
+    },
+    // The winter check (W1): light snow, swaying pines, footprints; a
+    // blizzard with its whiteout and frost; a clear night with stars, a
+    // lantern and the camera pulled back to frame the tall pine.
+    Case {
+        name: "wintercheck-snow",
+        game: "crates/ember-player/wintercheck",
+        frame: 110,
+        hands: Some("5 hold right 100\n"),
+        max_differing: None,
+    },
+    Case {
+        name: "wintercheck-blizzard",
+        game: "crates/ember-player/wintercheck",
+        frame: 150,
+        hands: Some("5 tap weather\n10 tap frost\n30 hold right 80\n"),
+        max_differing: None,
+    },
+    Case {
+        name: "wintercheck-night",
+        game: "crates/ember-player/wintercheck",
+        frame: 150,
+        hands: Some("5 tap weather\n8 tap weather\n12 hold left 40\n70 tap frame\n"),
         max_differing: None,
     },
     // The New Game templates.

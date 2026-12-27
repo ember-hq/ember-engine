@@ -38,6 +38,13 @@ pub enum PlatformRequest {
     /// menu bar, beside the Dock): not fullscreen. On macOS; elsewhere
     /// the window keeps its size, as miniquad cannot read the screen's.
     Maximize,
+    /// Shake the phone for this many milliseconds (v0.5 H3): the web's
+    /// `navigator.vibrate`, where the browser has it (Android browsers;
+    /// not Safari or desktops). Does nothing natively.
+    Vibrate(u32),
+    /// Which way up the game plays (v0.5 H2, ADR-122): a web page asks
+    /// the screen for it in fullscreen; a desktop window ignores it.
+    Orientation(Orientation),
 }
 
 /// The shape of the mouse pointer ([`PlatformRequest::Cursor`]): the
@@ -71,6 +78,35 @@ pub enum CursorIcon {
     Help,
 }
 
+/// Which way up a game plays (v0.5 H2, ADR-122): phone exports lock
+/// to it; a web page asks the screen for it in fullscreen.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
+pub enum Orientation {
+    /// Either way: the game follows the phone.
+    #[default]
+    Any,
+    /// Taller than wide.
+    Portrait,
+    /// Wider than tall.
+    Landscape,
+}
+
+impl Orientation {
+    pub const ALL: [Self; 3] = [Self::Any, Self::Portrait, Self::Landscape];
+
+    /// The way a screen of `width` × `height` is held: `Portrait` when
+    /// taller than wide, else `Landscape` (a square too).
+    pub fn of(width: f32, height: f32) -> Self {
+        if height > width {
+            Self::Portrait
+        } else {
+            Self::Landscape
+        }
+    }
+}
+
 /// Fixed physics tick, in seconds.
 pub const FIXED_DT: f32 = 1.0 / 60.0;
 
@@ -100,6 +136,13 @@ pub trait MainLoop {
     /// then whenever it changes (ADR-041). Headless runs never call it.
     fn resize(&mut self, _width: f32, _height: f32) {}
 
+    /// The part of the window a phone's notch, rounded corners or home
+    /// bar cover, in the window's pixels (those of
+    /// [`resize`](Self::resize)): once before the first `process`, then
+    /// whenever it changes (v0.5 H2, ADR-122). A desktop window has
+    /// none, so its runner may never call it.
+    fn set_safe_insets(&mut self, _insets: crate::math::Insets) {}
+
     /// Errors the game kept running past since the last call (a failing
     /// script, ADR-068), for a runner to show where `eprintln!` reaches
     /// no one: the web runner sends them to the browser console after
@@ -126,6 +169,8 @@ pub trait MainLoop {
 #[derive(Debug, Clone, Default)]
 pub struct FrameStepper {
     accumulator: f32,
+    /// The next frame's time counts as none ([`resume`](Self::resume)).
+    resumed: bool,
 }
 
 impl FrameStepper {
@@ -139,13 +184,25 @@ impl FrameStepper {
         self.accumulator
     }
 
+    /// The game was away (a hidden tab draws no frames, a phone stops
+    /// the app): the time since its last frame is not game time. The
+    /// next frame runs with a `dt` of 0 and no physics step, and the
+    /// time carried over is dropped, so nothing jumps or tunnels through
+    /// a wall on the way back (v0.5 H3, ADR-123).
+    pub fn resume(&mut self) {
+        self.accumulator = 0.0;
+        self.resumed = true;
+    }
+
     /// Run one frame: `physics_process` 0..N times, then `process`, then
     /// `draw` (skipped when `process` asks to quit).
     ///
     /// `frame_dt` is clamped to `[0, MAX_FRAME_DT]`; a negative or NaN
-    /// time counts as `0`. Returns `false` when the game asked to quit.
+    /// time counts as `0`, and so does the first frame after
+    /// [`resume`](Self::resume). Returns `false` when the game asked to
+    /// quit.
     pub fn frame<L: MainLoop + ?Sized>(&mut self, game: &mut L, frame_dt: f32) -> bool {
-        let dt = if frame_dt > 0.0 {
+        let dt = if frame_dt > 0.0 && !std::mem::take(&mut self.resumed) {
             frame_dt.min(MAX_FRAME_DT)
         } else {
             0.0
@@ -249,6 +306,21 @@ mod tests {
         s.frame(&mut g, FIXED_DT * 0.6);
         assert_eq!(g.0, 1);
         assert!(s.accumulator() >= 0.0 && s.accumulator() < FIXED_DT);
+    }
+
+    #[test]
+    fn the_frame_after_a_resume_has_no_time() {
+        let mut g = Steps::default();
+        let mut s = FrameStepper::new();
+        s.frame(&mut g, FIXED_DT * 0.9);
+        s.resume();
+        // Back after a minute away: the frame time says so, but it is
+        // not game time.
+        assert!(s.frame(&mut g, 60.0));
+        assert_eq!(g.0, 0, "no physics step for the time away");
+        assert_eq!(s.accumulator(), 0.0, "the carried time is dropped");
+        s.frame(&mut g, FIXED_DT);
+        assert_eq!(g.0, 1, "the frame after counts again");
     }
 
     #[test]

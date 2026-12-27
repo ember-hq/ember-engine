@@ -1,0 +1,41 @@
+@@ -9,8 +9,10 @@
+ use crate::host::Shared;
+ use crate::node::{NodeHandle, located};
+ use ember_scene::{
+-    AnimatedSprite, AudioPlayer, Camera2D, MusicPlayer, Node, Particles2D, Timer, Tween,
++    AnimatedSprite, AudioPlayer, Camera2D, CarvableSprite, MusicPlayer, Node, Particles2D, Timer,
++    Tween,
+ };
++use glam::Vec2;
+ use mlua::{AnyUserData, IntoLua, Lua, Table, Value, Vector};
+ use std::rc::Rc;
+ 
+@@ -50,6 +52,20 @@
+     ("AudioPlayer", &["play", "stop"]),
+     ("MusicPlayer", &["play", "stop", "is_playing"]),
+     ("Camera2D", &["shake"]),
++    (
++        "CarvableSprite",
++        &[
++            "carve_circle",
++            "carve_polygon",
++            "carve_line",
++            "carve_wedge",
++            "bite",
++            "pixel_solid",
++            "count_solid",
++            "area",
++            "to_pixel",
++        ],
++    ),
+ ];
+ 
+ /// `node`'s class among [`BY_CLASS`].
+@@ -63,6 +79,7 @@
+         _ if n.is::<AudioPlayer>() => "AudioPlayer",
+         _ if n.is::<MusicPlayer>() => "MusicPlayer",
+         _ if n.is::<Camera2D>() => "Camera2D",
++        _ if n.is::<CarvableSprite>() => "CarvableSprite",
+         _ => return None,
+     })
+ }

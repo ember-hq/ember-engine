@@ -159,6 +159,7 @@ impl KeepReport {
 const FILE_KEYS: &[&str] = &[
     "texture",
     "normal_map",
+    "carved_mask",
     "font",
     "stream",
     "frames",

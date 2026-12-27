@@ -23,6 +23,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 
 use ember_core::Image;
+pub use ember_core::Orientation;
 
 use crate::AssetError;
 use crate::asset::decode_png;
@@ -70,6 +71,44 @@ pub struct Project {
     /// default.
     #[serde(default, skip_serializing_if = "is_default")]
     pub mouse_touch: bool,
+    /// Rigid-body physics (v0.5 P1, ADR-118): how many pixels make a
+    /// metre, gravity, sub-steps.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub physics: ProjectPhysics,
+    /// Pause the game while nobody sees it (v0.5 H3, ADR-123): a hidden
+    /// tab, a minimised window, a phone's home screen. Only `Always`
+    /// nodes run until it is shown again. Off by default.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub pause_when_hidden: bool,
+    /// Silence every sound and music while the game is hidden (v0.5 H3).
+    /// Off by default.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub mute_when_hidden: bool,
+}
+
+/// The project's rigid-body physics numbers (v0.5 P1, ADR-118). The
+/// physics runs in metres; `pixels_per_metre` turns the game's pixels
+/// into metres. `physics: (pixels_per_metre: 24.0)` in `game.eproject`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectPhysics {
+    /// How many pixels make one metre (32 by default). Rigid bodies move
+    /// best when what moves is between 0.1 and 10 metres.
+    pub pixels_per_metre: f32,
+    /// Gravity down the screen, in metres per second squared (9.81).
+    pub gravity: f32,
+    /// Solver sub-steps per physics step (4): more is stiffer and slower.
+    pub sub_steps: u32,
+}
+
+impl Default for ProjectPhysics {
+    fn default() -> Self {
+        Self {
+            pixels_per_metre: 32.0,
+            gravity: 9.81,
+            sub_steps: 4,
+        }
+    }
 }
 
 /// What the editor's Export copies of the game: every file of its folder
@@ -133,6 +172,82 @@ pub struct ProjectWindow {
     /// page; a script can still ask for fullscreen there.
     #[serde(skip_serializing_if = "is_default")]
     pub fullscreen: bool,
+    /// Which way up the game plays (v0.5 H2, ADR-122): phone exports
+    /// lock to it, and the web page asks for it in fullscreen.
+    #[serde(skip_serializing_if = "is_default")]
+    pub orientation: Orientation,
+    /// A phone's notch, corners and home bar drawn over the game, and
+    /// its safe area made smaller to match, in the editor's Play and in
+    /// a run from a folder (v0.5 H2, ADR-122). Never in an export: a
+    /// real phone gives its own.
+    #[serde(skip_serializing_if = "is_default")]
+    pub safe_area_preview: SafeAreaPreview,
+}
+
+/// A pretend phone screen for trying the safe area without a phone
+/// (v0.5 H2, ADR-122).
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub enum SafeAreaPreview {
+    /// No pretend phone: the window's own safe area (none on a desktop).
+    #[default]
+    Off,
+    /// A phone held upright: a notch at the top, a home bar at the
+    /// bottom, rounded corners.
+    Phone,
+    /// A phone held sideways: the notch on the left, room kept on the
+    /// right too, a home bar at the bottom.
+    PhoneSideways,
+    /// Insets of your own, `(top, right, bottom, left)` in the window's
+    /// units as `width` and `height` set them (they grow with the
+    /// window).
+    Insets(f32, f32, f32, f32),
+}
+
+/// The pretend phone's insets, from a phone of 393 × 852 points with a
+/// 59-point notch band and a 34-point home bar (21 sideways).
+const PHONE_LONG: f32 = 852.0;
+const PHONE_SHORT: f32 = 393.0;
+
+impl SafeAreaPreview {
+    /// The editor's list, in order (`Insets` is written by hand).
+    pub const PRESETS: [Self; 3] = [Self::Off, Self::Phone, Self::PhoneSideways];
+
+    pub fn is_off(&self) -> bool {
+        *self == Self::Off
+    }
+
+    /// Its insets on a screen of `screen` units (window pixels, or the
+    /// editor's canvas), where the project's own window is `window`
+    /// (`width`, `height`): the phones take the same share of any
+    /// screen; `Insets` grow with it from `window`.
+    pub fn insets(&self, screen: (f32, f32), window: (f32, f32)) -> ember_core::math::Insets {
+        use ember_core::math::Insets;
+        let (w, h) = screen;
+        match *self {
+            Self::Off => Insets::ZERO,
+            Self::Phone => Insets::new(h * 59.0 / PHONE_LONG, 0.0, h * 34.0 / PHONE_LONG, 0.0),
+            Self::PhoneSideways => {
+                let side = w * 59.0 / PHONE_LONG;
+                Insets::new(0.0, side, h * 21.0 / PHONE_SHORT, side)
+            }
+            Self::Insets(top, right, bottom, left) => {
+                let sx = if window.0 > 0.0 { w / window.0 } else { 1.0 };
+                let sy = if window.1 > 0.0 { h / window.1 } else { 1.0 };
+                Insets::new(top, right, bottom, left).scaled(sx, sy)
+            }
+        }
+        .sanitized()
+    }
+
+    /// The corners' radius on that screen: a phone's, a share of its
+    /// short side; none for `Off` and for `Insets`.
+    pub fn corner_radius(&self, screen: (f32, f32)) -> f32 {
+        let short = screen.0.min(screen.1);
+        match self {
+            Self::Phone | Self::PhoneSideways => short * 55.0 / PHONE_SHORT,
+            Self::Off | Self::Insets(..) => 0.0,
+        }
+    }
 }
 
 fn is_default<T: Default + PartialEq>(v: &T) -> bool {
@@ -217,6 +332,8 @@ impl Default for ProjectWindow {
             max_canvas: None,
             backdrop: None,
             fullscreen: false,
+            orientation: Orientation::Any,
+            safe_area_preview: SafeAreaPreview::Off,
         }
     }
 }
@@ -245,6 +362,9 @@ impl Project {
             export: ProjectExport::default(),
             dev_console: false,
             mouse_touch: false,
+            physics: ProjectPhysics::default(),
+            pause_when_hidden: false,
+            mute_when_hidden: false,
         }
     }
 
@@ -300,6 +420,13 @@ impl Project {
             && (vw == 0 || vh == 0)
         {
             return bad("`virtual_resolution` needs a width and a height".into());
+        }
+        let physics = &self.physics;
+        if !(physics.pixels_per_metre > 0.0 && physics.pixels_per_metre.is_finite()) {
+            return bad("`physics.pixels_per_metre` must be above 0".into());
+        }
+        if !(1..=16).contains(&physics.sub_steps) {
+            return bad("`physics.sub_steps` must be from 1 to 16".into());
         }
         check_path("main_scene", &self.main_scene, "escene")?;
         if let Some(p) = &self.actions {
@@ -666,12 +793,33 @@ mod tests {
             max_canvas: Some((960, 1400)),
             backdrop: Some("assets/sides.png".into()),
             fullscreen: true,
+            orientation: Orientation::Portrait,
+            safe_area_preview: SafeAreaPreview::Insets(40.0, 0.0, 20.0, 0.0),
         };
         p.actions = Some("actions.ron".into());
         p.icon = Some("assets/icon.png".into());
         let text = p.to_ron();
         assert!(!text.contains('\r'));
         assert_eq!(Project::from_ron(&text).unwrap(), p);
+    }
+
+    #[test]
+    fn the_phone_previews_take_a_share_of_any_screen() {
+        use ember_core::math::Insets;
+        let upright = SafeAreaPreview::Phone.insets((393.0, 852.0), (1.0, 1.0));
+        assert_eq!(upright, Insets::new(59.0, 0.0, 34.0, 0.0));
+        let sideways = SafeAreaPreview::PhoneSideways.insets((852.0, 393.0), (1.0, 1.0));
+        assert_eq!(sideways, Insets::new(0.0, 59.0, 21.0, 59.0));
+        let own =
+            SafeAreaPreview::Insets(10.0, 0.0, 5.0, 2.0).insets((200.0, 100.0), (100.0, 50.0));
+        assert_eq!(own, Insets::new(20.0, 0.0, 10.0, 4.0));
+        assert!(
+            SafeAreaPreview::Off
+                .insets((9.0, 9.0), (9.0, 9.0))
+                .is_zero()
+        );
+        assert_eq!(SafeAreaPreview::Off.corner_radius((393.0, 852.0)), 0.0);
+        assert_eq!(SafeAreaPreview::Phone.corner_radius((393.0, 852.0)), 55.0);
     }
 
     #[test]

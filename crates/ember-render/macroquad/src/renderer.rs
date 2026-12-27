@@ -1889,6 +1889,28 @@ impl RenderingServer for MacroquadRenderer {
         self.textures.remove(&id);
     }
 
+    fn update_texture(&mut self, id: TextureId, x: u32, y: u32, image: &Image) -> bool {
+        let Ok(texture) = self.texture(id) else {
+            return false;
+        };
+        let (w, h) = (image.width(), image.height());
+        let fits = x
+            .checked_add(w)
+            .is_some_and(|r| r as f32 <= texture.width())
+            && y.checked_add(h)
+                .is_some_and(|b| b as f32 <= texture.height());
+        if w == 0 || h == 0 || !fits {
+            return false;
+        }
+        let part = macroquad::texture::Image {
+            bytes: image.as_bytes().to_vec(),
+            width: w as u16,
+            height: h as u16,
+        };
+        texture.update_part(&part, x as i32, y as i32, w as i32, h as i32);
+        true
+    }
+
     fn set_texture_filter(&mut self, id: TextureId, filter: TextureFilter) {
         if let Ok(texture) = self.texture(id) {
             texture.set_filter(match filter {
