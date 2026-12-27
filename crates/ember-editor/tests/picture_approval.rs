@@ -98,6 +98,15 @@ const CASES: &[Case] = &[
         hands: None,
         max_differing: None,
     },
+    // The safe area check (H2): a phone held sideways, pretended, its
+    // notch, corners and home bar over the sky, the HUD clear of them.
+    Case {
+        name: "safecheck-phone",
+        game: "crates/ember-player/safecheck",
+        frame: 10,
+        hands: None,
+        max_differing: None,
+    },
     // The New Game templates.
     Case {
         name: "platformer-start",
