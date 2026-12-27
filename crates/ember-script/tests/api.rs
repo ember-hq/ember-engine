@@ -2185,3 +2185,54 @@ end
     assert_eq!(m.edited_chunks(), vec![(0, 1)]);
     assert_eq!(g.field(root, "saved"), Some(Variant::Int(1)));
 }
+
+/// Wave 3: a script gives a rigid body convex pieces from Luau
+/// (`set_pieces`, body-local pixels), and takes them away again.
+#[test]
+fn a_script_sets_a_rigid_bodys_pieces() {
+    let mut tree = rooted("scripts/a.luau");
+    let body = spawn(&mut tree, ember_scene::RigidBody2D::new().named("Body"));
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            r#"
+function ready(self)
+    local body = self:get_node("Body")
+    body:set_pieces({
+        { vec2(-10, -10), vec2(10, -10), vec2(10, 10), vec2(-10, 10) },
+        { vec2(10, -5), vec2(20, 0), vec2(10, 5) },
+    })
+end
+export = { n = int(0) }
+function process(self, dt)
+    self.n += 1
+    if self.n == 2 then
+        self:get_node("Body"):set_pieces({})
+    end
+end
+"#,
+        )],
+    );
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    let pieces = g
+        .tree
+        .get_as::<ember_scene::RigidBody2D>(body)
+        .unwrap()
+        .pieces()
+        .to_vec();
+    assert_eq!(pieces.len(), 2);
+    assert_eq!(pieces[0][2], Vec2::new(10.0, 10.0));
+    assert_eq!(
+        pieces[1],
+        [
+            Vec2::new(10.0, -5.0),
+            Vec2::new(20.0, 0.0),
+            Vec2::new(10.0, 5.0)
+        ]
+    );
+    g.frames(1);
+    let body = g.tree.get_as::<ember_scene::RigidBody2D>(body).unwrap();
+    assert!(body.pieces().is_empty(), "an empty list takes them away");
+}

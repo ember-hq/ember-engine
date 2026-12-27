@@ -66,6 +66,7 @@ const BY_CLASS: &[(&str, &[&str])] = &[
             "apply_torque",
             "apply_torque_impulse",
             "is_sleeping",
+            "set_pieces",
         ],
     ),
     ("HingeJoint2D", &["force", "torque", "angle", "is_broken"]),
@@ -361,6 +362,20 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
         lua.create_function(|lua, ud: AnyUserData| {
             on(lua, &ud, "is_sleeping", |n| {
                 cast::<RigidBody2D>(n).map(|b| b.is_sleeping())
+            })
+        })?,
+    )?;
+    // Pieces from code (wave 3): convex polygons, body-local pixels.
+    t.raw_set(
+        "set_pieces",
+        lua.create_function(|lua, (ud, pieces): (AnyUserData, Vec<Vec<Vector>>)| {
+            let pieces: Vec<Vec<Vec2>> = pieces
+                .iter()
+                .map(|p| p.iter().map(|v| Vec2::new(v.x(), v.y())).collect())
+                .collect();
+            on(lua, &ud, "set_pieces", |n| {
+                cast::<RigidBody2D>(n)?.set_pieces(pieces);
+                Some(())
             })
         })?,
     )?;

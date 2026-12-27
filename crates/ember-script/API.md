@@ -304,6 +304,7 @@ On a node of that class only. A script's own field or function of the same name 
 | RigidBody2D | `body:apply_torque(torque)` | Turns the body during the next step (pixel units, clockwise when positive). Call it every physics step for a steady turn. |
 | RigidBody2D | `body:apply_torque_impulse(impulse)` | Spins the body once (pixel units, clockwise when positive). |
 | RigidBody2D | `body:is_sleeping()` | The body stopped and fell asleep. A push or a hit wakes it; so does setting `sleeping` to false. |
+| RigidBody2D | `body:set_pieces(pieces)` | Gives the body more pieces: a list of convex polygons, each a list of up to 8 `vector` corners in the body's own pixels. They join its shapes at the next step, which works the mass out again; the body keeps its place, turn and speed. `{}` takes them away. A `CarvableSprite` child does this itself. |
 | HingeJoint2D | `joint:force()` | The force the joint carried in the last step, in newtons. |
 | HingeJoint2D | `joint:torque()` | The torque the joint carried in the last step, in newton metres. |
 | HingeJoint2D | `joint:angle()` | The angle between the two bodies after the last step, in degrees from where they started (clockwise is positive). |

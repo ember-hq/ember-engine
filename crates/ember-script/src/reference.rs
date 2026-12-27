@@ -1028,6 +1028,12 @@ pub const ENTRIES: &[Entry] = &[
         "The body stopped and fell asleep. A push or a hit wakes it; so does setting `sleeping` to false.",
     ),
     class(
+        "RigidBody2D",
+        "set_pieces",
+        "body:set_pieces(pieces)",
+        "Gives the body more pieces: a list of convex polygons, each a list of up to 8 `vector` corners in the body's own pixels. They join its shapes at the next step, which works the mass out again; the body keeps its place, turn and speed. `{}` takes them away. A `CarvableSprite` child does this itself.",
+    ),
+    class(
         "HingeJoint2D",
         "force",
         "joint:force()",
