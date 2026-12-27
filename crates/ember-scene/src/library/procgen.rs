@@ -1003,9 +1003,11 @@ impl Scatter2D {
         let tint = |c: Color, a: f32| Color::new(c.r, c.g, c.b, a);
         let red = Color::new(0.95, 0.25, 0.2, 0.28);
         let mut tris: Vec<ColorVertex> = Vec::new();
-        let mut quad = |x0: f32, ya: f32, x1: f32, yb: f32, c: Color| {
-            let (a, b) = (Vec2::new(x0, ya), Vec2::new(x1, ya));
-            let (cc, d) = (Vec2::new(x1, yb), Vec2::new(x0, yb));
+        // From x0 to x1: its top from (x0, top.0) to (x1, top.1), as tall
+        // as `h` (a band following the ground, or a box).
+        let mut quad = |x0: f32, x1: f32, top: (f32, f32), h: f32, c: Color| {
+            let (a, b) = (Vec2::new(x0, top.0), Vec2::new(x1, top.1));
+            let (cc, d) = (Vec2::new(x1, top.1 + h), Vec2::new(x0, top.0 + h));
             for p in [a, b, cc, a, cc, d] {
                 tris.push(ColorVertex::new(p, c));
             }
@@ -1015,14 +1017,14 @@ impl Scatter2D {
                 for w in self.bands.windows(2) {
                     let (a, b) = (w[0], w[1]);
                     if a.kept_out {
-                        quad(a.x, y0, b.x, y1, red);
+                        quad(a.x, b.x, (y0, y0), y1 - y0, red);
                         continue;
                     }
-                    let ground = a.ground.min(b.ground);
                     for (i, look) in self.looks.iter().enumerate().take(32) {
                         if a.kinds & (1 << i) != 0 {
-                            let top = ground + 2.0 + i as f32 * BAND_H;
-                            quad(a.x, top, b.x, top + BAND_H - 1.0, tint(look.color, 0.7));
+                            let down = 2.0 + i as f32 * BAND_H;
+                            let top = (a.ground + down, b.ground + down);
+                            quad(a.x, b.x, top, BAND_H - 1.0, tint(look.color, 0.7));
                         }
                     }
                 }
@@ -1043,7 +1045,7 @@ impl Scatter2D {
                     } else {
                         continue;
                     };
-                    quad(b.x, b.y, b.x + step, b.y + step, c);
+                    quad(b.x, b.x + step, (b.y, b.y), step, c);
                 }
             }
         }
