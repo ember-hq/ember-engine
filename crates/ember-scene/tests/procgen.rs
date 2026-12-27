@@ -277,3 +277,29 @@ fn the_nodes_save_and_load() {
     assert_eq!(pine.marker, ScatterMarker::Tree);
     assert_eq!(pine.age, Vec2::new(0.0, 150.0));
 }
+
+#[test]
+fn a_noise_preview_following_the_camera_covers_the_view() {
+    let (mut tree, hills, _) = forest(2);
+    let root = tree.root().unwrap();
+    add(&mut tree, root, Camera2D::new().at(Vec2::new(5000.0, 250.0)));
+    tree.get_as_mut::<NoiseLayer>(hills).unwrap().follow_camera = true;
+    let mut g = run(tree);
+    g.process(0.016);
+    g.rendering_mut().take_calls();
+    g.draw();
+    let v = g
+        .rendering()
+        .calls()
+        .iter()
+        .find_map(|c| match c {
+            RecordedCall::DrawTriangles { vertices, .. } => Some(vertices.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let layer = g.tree.get_as::<NoiseLayer>(hills).unwrap();
+    // The view shows x 4680..5320 and y 70..430, in 8-pixel steps.
+    assert_eq!(v[0].pos, Vec2::new(4680.0, layer.sample(4680.0) as f32));
+    assert_eq!(v[2].pos, Vec2::new(4688.0, 432.0));
+    assert_eq!(v.last().unwrap().pos.x, 5312.0);
+}

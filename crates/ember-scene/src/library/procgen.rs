@@ -144,6 +144,7 @@ impl LayerNoise {
 struct PreviewKey {
     layer: LayerNoise,
     mode: NoisePreview,
+    origin: Vec2,
     size: Vec2,
     step: f32,
 }
@@ -157,8 +158,9 @@ struct PreviewKey {
 /// Scripts sample it (`layer:sample(x)`, `layer:sample2(x, y)`) and a
 /// `Scatter2D` stands on it (`ground`) or masks with it. Its value is
 /// `offset + amplitude * noise`, the noise in -1..1. `preview` draws it in
-/// the node's own space, from (0, 0) to `preview_size`: leave the node at
-/// (0, 0) to see it where the world uses it.
+/// the node's own space, from (0, 0) to `preview_size` (or over the
+/// camera's view with `follow_camera`): leave the node at (0, 0) to see it
+/// where the world uses it.
 #[derive(Node, Debug, Clone)]
 #[class_name = "NoiseLayer"]
 pub struct NoiseLayer {
@@ -216,6 +218,10 @@ pub struct NoiseLayer {
     /// The area the preview covers, from the node's (0, 0).
     #[export]
     pub preview_size: Vec2,
+    /// On: the preview covers the camera's view and follows it, endlessly, instead
+    /// of preview_size.
+    #[export]
+    pub follow_camera: bool,
     /// The preview's detail in pixels: a line point or a field cell every that many.
     #[export]
     pub preview_step: f32,
@@ -232,6 +238,8 @@ pub struct NoiseLayer {
     /// The preview's values, made while the game runs (the editor makes
     /// them as it draws).
     cache: Option<(PreviewKey, Vec<f32>)>,
+    /// The view the preview follows (`follow_camera`): its corner and size.
+    window: Option<(Vec2, Vec2)>,
 }
 
 impl Default for NoiseLayer {
@@ -254,12 +262,14 @@ impl Default for NoiseLayer {
             flat_blend: 48.0,
             preview: NoisePreview::None,
             preview_size: Vec2::new(640.0, 360.0),
+            follow_camera: false,
             preview_step: 8.0,
             color: Color::rgb(0.86, 0.9, 0.96),
             low_color: Color::rgb(0.08, 0.1, 0.16),
             z: 0.0,
             seed: WorldSeed(0),
             cache: None,
+            window: None,
         }
     }
 }
@@ -344,8 +354,20 @@ impl NoiseLayer {
         self.layer(self.seed).sample2(x, y)
     }
 
-    fn read_seed(&mut self, ctx: &mut NodeContext) {
+    /// Reads the scene's seed and the camera, and makes the preview's
+    /// values again if they changed.
+    fn refresh(&mut self, ctx: &mut NodeContext) {
         self.seed = world_seed(ctx.tree());
+        self.window = if self.follow_camera {
+            let step = f64::from(self.preview_step.max(1.0));
+            let ((x0, y0), (x1, y1)) = view_range(ctx, self.transform.position, step);
+            Some((
+                Vec2::new(x0 as f32, y0 as f32),
+                Vec2::new((x1 - x0) as f32, (y1 - y0) as f32),
+            ))
+        } else {
+            None
+        };
         let key = self.preview_key();
         if self.cache.as_ref().is_none_or(|(k, _)| *k != key) {
             let values = self.preview_values(&key);
@@ -354,10 +376,14 @@ impl NoiseLayer {
     }
 
     fn preview_key(&self) -> PreviewKey {
+        let (origin, size) = self
+            .window
+            .unwrap_or((Vec2::ZERO, self.preview_size.max(Vec2::ZERO)));
         PreviewKey {
             layer: self.layer(self.seed),
             mode: self.preview,
-            size: self.preview_size.max(Vec2::ZERO),
+            origin,
+            size,
             step: self.preview_step.max(1.0),
         }
     }
@@ -365,13 +391,14 @@ impl NoiseLayer {
     /// The preview's values: one per line point, or one per field cell.
     fn preview_values(&self, key: &PreviewKey) -> Vec<f32> {
         let step = f64::from(key.step.max(1.0));
+        let (ox, oy) = (f64::from(key.origin.x), f64::from(key.origin.y));
         let (w, h) = (f64::from(key.size.x), f64::from(key.size.y));
         match key.mode {
             NoisePreview::None => Vec::new(),
             NoisePreview::Line | NoisePreview::Ground => {
                 let n = (w / step).ceil() as usize + 1;
                 (0..n)
-                    .map(|i| key.layer.sample1((i as f64 * step).min(w)) as f32)
+                    .map(|i| key.layer.sample1(ox + (i as f64 * step).min(w)) as f32)
                     .collect()
             }
             NoisePreview::Field => {
@@ -379,7 +406,8 @@ impl NoiseLayer {
                 let mut out = Vec::with_capacity(cols * rows);
                 for r in 0..rows {
                     for c in 0..cols {
-                        let (x, y) = ((c as f64 + 0.5) * step, (r as f64 + 0.5) * step);
+                        let x = ox + (c as f64 + 0.5) * step;
+                        let y = oy + (r as f64 + 0.5) * step;
                         out.push(key.layer.noise.raw2(x, y) as f32);
                     }
                 }
@@ -400,16 +428,16 @@ impl Node for NoiseLayer {
         self.visible
     }
     fn ready(&mut self, ctx: &mut NodeContext) {
-        self.read_seed(ctx);
+        self.refresh(ctx);
     }
     fn process(&mut self, _dt: f32, ctx: &mut NodeContext) {
-        self.read_seed(ctx);
+        self.refresh(ctx);
     }
     fn catch_up(&mut self, ctx: &mut NodeContext) {
-        self.read_seed(ctx);
+        self.refresh(ctx);
     }
     fn local_bounds(&self) -> Option<Rect> {
-        (self.preview != NoisePreview::None)
+        (self.preview != NoisePreview::None && !self.follow_camera)
             .then(|| Rect::new(0.0, 0.0, self.preview_size.x, self.preview_size.y))
     }
 
@@ -427,9 +455,8 @@ impl Node for NoiseLayer {
             }
         };
         let r = ctx.render();
-        let step = key.step;
-        let key = &key;
-        let x_at = |i: usize| (i as f32 * step).min(key.size.x);
+        let (step, o) = (key.step, key.origin);
+        let x_at = |i: usize| o.x + (i as f32 * step).min(key.size.x);
         match key.mode {
             NoisePreview::None => {}
             NoisePreview::Line => {
@@ -440,7 +467,7 @@ impl Node for NoiseLayer {
                 }
             }
             NoisePreview::Ground => {
-                let bottom = key.size.y;
+                let bottom = o.y + key.size.y;
                 let mut tris = Vec::with_capacity(values.len() * 6);
                 for (i, w) in values.windows(2).enumerate() {
                     let (x0, x1) = (x_at(i), x_at(i + 1));
@@ -454,25 +481,40 @@ impl Node for NoiseLayer {
             }
             NoisePreview::Field => {
                 let cols = (key.size.x / step).ceil().max(1.0) as usize;
+                let (lo, hi) = (self.low_color, self.color);
                 for (i, v) in values.iter().enumerate() {
                     let (c, row) = (i % cols, i / cols);
-                    let t = (v + 1.0) * 0.5;
-                    let t = t.clamp(0.0, 1.0);
-                    let (lo, hi) = (self.low_color, self.color);
+                    let t = ((v + 1.0) * 0.5).clamp(0.0, 1.0);
                     let col = Color::new(
                         lo.r + (hi.r - lo.r) * t,
                         lo.g + (hi.g - lo.g) * t,
                         lo.b + (hi.b - lo.b) * t,
                         lo.a + (hi.a - lo.a) * t,
                     );
-                    r.draw_rect(
-                        Rect::new(c as f32 * step, row as f32 * step, step, step),
-                        col,
-                    );
+                    let at = Vec2::new(o.x + c as f32 * step, o.y + row as f32 * step);
+                    r.draw_rect(Rect::new(at.x, at.y, step, step), col);
                 }
             }
         }
     }
+}
+
+/// The part of the world the camera shows this frame, in the space of a
+/// node placed at `at` (its parents' places not counted), widened out to
+/// whole `step`s so it changes only when the view crosses one.
+fn view_range(ctx: &mut NodeContext, at: Vec2, step: f64) -> Span2 {
+    let view = ctx.viewport();
+    // The camera this frame shows: a Camera2D's view, else the renderer's.
+    let cam = match ctx.tree().view() {
+        Some(v) => v.camera(Vec2::new(view.w, view.h)),
+        None => ctx.camera(),
+    };
+    let zoom = cam.zoom.max(f32::MIN_POSITIVE);
+    let (left, right) = (cam.offset.x - at.x, cam.offset.x + view.w / zoom - at.x);
+    let (top, bottom) = (cam.offset.y - at.y, cam.offset.y + view.h / zoom - at.y);
+    let down = |v: f32| (f64::from(v) / step).floor() * step;
+    let up = |v: f32| (f64::from(v) / step).ceil() * step;
+    ((down(left), down(top)), (up(right), up(bottom)))
 }
 
 /// How a [`ScatterKind`]'s points are drawn by its `Scatter2D`'s preview.
@@ -790,24 +832,7 @@ impl Scatter2D {
     fn range(&self, ctx: &mut NodeContext) -> ((f64, f64), (f64, f64)) {
         let at = self.transform.position;
         if self.follow_camera {
-            let view = ctx.viewport();
-            // The camera this frame shows: a Camera2D's view, else the
-            // renderer's.
-            let cam = match ctx.tree().view() {
-                Some(v) => v.camera(Vec2::new(view.w, view.h)),
-                None => ctx.camera(),
-            };
-            let zoom = cam.zoom.max(f32::MIN_POSITIVE);
-            let (left, right) = (cam.offset.x, cam.offset.x + view.w / zoom);
-            let (top, bottom) = (cam.offset.y, cam.offset.y + view.h / zoom);
-            let snap = |v: f32, up: bool| {
-                let v = f64::from(v) / FOLLOW_STEP;
-                (if up { v.ceil() } else { v.floor() }) * FOLLOW_STEP
-            };
-            (
-                (snap(left - at.x, false), snap(top - at.y, false)),
-                (snap(right - at.x, true), snap(bottom - at.y, true)),
-            )
+            view_range(ctx, at, FOLLOW_STEP)
         } else {
             (
                 (0.0, 0.0),
