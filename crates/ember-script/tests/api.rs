@@ -1526,6 +1526,9 @@ function process(self, dt)
     local tracks = self:get_node("Tracks")
     tracks:stamp(nil, vec2(5, 5), 0.5)
     tracks:stamp("", vec2(6, 5))
+    tracks:stamp("", vec2(7, 5), 0, 0.5)
+    tracks:stamp("", vec2(8, 5), 0, vec2(2, -1))
+    assert(not pcall(function() tracks:stamp("", vec2(8, 5), 0, "big") end))
 end
 function ready(self)
     local cam = self:get_node("Cam")
@@ -1553,7 +1556,19 @@ end
             .get_as::<ember_scene::Decals2D>(decals)
             .unwrap()
             .len(),
-        6
+        12
+    );
+    let scales: Vec<Vec2> = g
+        .tree
+        .get_as::<ember_scene::Decals2D>(decals)
+        .unwrap()
+        .stamps_in(ember_core::math::Rect::new(-100.0, -100.0, 200.0, 200.0))
+        .map(|s| s.scale)
+        .take(4)
+        .collect();
+    assert_eq!(
+        scales,
+        [Vec2::ONE, Vec2::ONE, Vec2::splat(0.5), Vec2::new(2.0, -1.0)]
     );
     let c = g.tree.get_as::<ember_scene::Camera2D>(cam).unwrap();
     assert!(c.is_zooming() && !c.is_framing());

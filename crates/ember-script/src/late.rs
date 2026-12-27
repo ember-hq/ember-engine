@@ -707,12 +707,32 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
     t.raw_set(
         "stamp",
         lua.create_function(
-            |lua, (ud, texture, pos, rotation): (AnyUserData, Option<String>, Vector, Option<f32>)| {
+            |lua,
+             (ud, texture, pos, rotation, scale): (
+                AnyUserData,
+                Option<String>,
+                Vector,
+                Option<f32>,
+                Value,
+            )| {
+                let scale = match scale {
+                    Value::Nil => Vec2::ONE,
+                    Value::Vector(v) => Vec2::new(v.x(), v.y()),
+                    Value::Number(k) => Vec2::splat(k as f32),
+                    Value::Integer(k) => Vec2::splat(k as f32),
+                    _ => {
+                        return Err(located(
+                            lua,
+                            "`stamp`: the scale is a number or a vec2".into(),
+                        ));
+                    }
+                };
                 let done = on(lua, &ud, "stamp", |n| {
-                    Some(cast::<Decals2D>(n)?.stamp(
+                    Some(cast::<Decals2D>(n)?.stamp_scaled(
                         texture.as_deref().unwrap_or(""),
                         glam::Vec2::new(pos.x(), pos.y()),
                         rotation.unwrap_or(0.0),
+                        scale,
                     ))
                 })?;
                 if done {

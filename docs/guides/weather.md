@@ -167,7 +167,14 @@ leaves marks:
 -- A footprint each stride, the feet a little apart.
 tracks:stamp(nil, feet + vec2(0, if left then 0 else 2))
 tracks:stamp("art/drag.png", log_end, angle)   -- another picture, turned
+tracks:stamp("art/chip.png", at, 0, 1 / 8)      -- an eighth of its size
+tracks:stamp("art/chip.png", at, 0, vec2(-1, 1)) -- mirrored left to right
 ```
+
+The fourth argument, `scale` (v0.5 E1), is a number or a `vec2`: a chip drawn
+for an 8× close-up is stamped at `1 / 8` to lie at the size it had in the
+world. A negative axis mirrors the mark. From Rust: `stamp_scaled(texture, pos,
+rotation, scale)`.
 
 `nil` or `""` uses the layer's own `texture` (none: a `size` square of
 `color`). Marks are kept in squares of `chunk_size` pixels and only the squares

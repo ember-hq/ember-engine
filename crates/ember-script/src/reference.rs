@@ -1349,8 +1349,8 @@ pub const ENTRIES: &[Entry] = &[
     class(
         "Decals2D",
         "stamp",
-        "decals:stamp(texture?, position, rotation?)",
-        "Leaves a mark: the picture at `texture` (a path; `nil` or `\"\"`, the layer's own) centred on a world point, turned `rotation` radians. Past `max_stamps` the oldest goes. An error past 64 different pictures.",
+        "decals:stamp(texture?, position, rotation?, scale?)",
+        "Leaves a mark: the picture at `texture` (a path; `nil` or `\"\"`, the layer's own) centred on a world point, turned `rotation` radians, `scale` times its size (a number or a `vec2`; 1 by default, a negative axis mirrors it). Past `max_stamps` the oldest goes. An error past 64 different pictures.",
     ),
     class("Decals2D", "clear", "decals:clear()", "Forgets every mark."),
     class(
