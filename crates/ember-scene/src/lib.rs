@@ -54,11 +54,12 @@ pub use error::SceneError;
 pub use library::{
     Area2D, AudioPlayer, BodyEntered, BodyExited, Camera2D, CanvasItem, CanvasLayer,
     CollisionObject2D, CollisionShape2D, CollisionShapeKind, Darkness2D, KinematicBody2D, Label2D,
-    LayerNoise, Light2D, LoadedTexture, MusicPlayer, NoiseLayer, NoisePreview, Occluder2D,
-    Parallax, ParallaxLayer, ParallaxView, Particles2D, ParticlesFinished, Path2D, PathEnded,
-    PathFollow2D, PlainNode, Scatter2D, ScatterKind, ScatterMarker, ScatterSetup, ScreenEffect,
-    Shape2D, ShapeKind, SlideCollision, Sprite, StaticBody2D, TextAlign, Timeout, Timer, Tween,
-    TweenFinished, WorldSeedNode, WorldView, load_texture_by_path, scatter_setup, world_seed,
+    LayerNoise, Light2D, LoadedTexture, MusicPlayer, NoiseLayer, NoisePreview, NoiseThumb,
+    Occluder2D, Parallax, ParallaxLayer, ParallaxView, Particles2D, ParticlesFinished, Path2D,
+    PathEnded, PathFollow2D, PlainNode, Scatter2D, ScatterKind, ScatterMarker, ScatterSetup,
+    ScreenEffect, Shape2D, ShapeKind, SlideCollision, Sprite, StaticBody2D, TextAlign, Timeout,
+    Timer, Tween, TweenFinished, WorldSeedNode, WorldView, load_texture_by_path, preview_procgen,
+    preview_procgen_of, scatter_setup, world_seed,
 };
 pub use material::{MaterialName, MaterialParams, MaterialRef, MaterialSlot, Shading};
 pub use node::{Node, NodeId, NodeName, PropertyHint, common_property_doc};

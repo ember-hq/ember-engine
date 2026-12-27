@@ -67,8 +67,8 @@ pub use physics::{
 };
 pub use plain::PlainNode;
 pub use procgen::{
-    LayerNoise, NoiseLayer, NoisePreview, Scatter2D, ScatterKind, ScatterMarker, ScatterSetup,
-    WorldSeedNode, scatter_setup, world_seed,
+    LayerNoise, NoiseLayer, NoisePreview, NoiseThumb, Scatter2D, ScatterKind, ScatterMarker,
+    ScatterSetup, WorldSeedNode, preview_procgen, preview_procgen_of, scatter_setup, world_seed,
 };
 pub use screen::ScreenEffect;
 pub use shape::{Shape2D, ShapeKind};

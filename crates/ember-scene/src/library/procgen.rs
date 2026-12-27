@@ -140,6 +140,25 @@ impl LayerNoise {
     }
 }
 
+/// A small picture of a [`NoiseLayer`]: see [`NoiseLayer::thumbnail`].
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct NoiseThumb {
+    /// `true`: `values` are 2D cells, row by row; else one per column, a
+    /// line.
+    pub field: bool,
+    pub cols: usize,
+    pub rows: usize,
+    /// Each from 0 (lowest) to 1 (highest).
+    pub values: Vec<f32>,
+}
+
+/// The most cells across a Field preview following the edit view.
+const EDIT_FIELD_CELLS: f32 = 256.0;
+/// The most points along a Line or Ground preview following the edit view.
+const EDIT_LINE_POINTS: f32 = 2048.0;
+/// The widest a scatter following the edit view fills, in pixels a side.
+const EDIT_SCATTER_SPAN: f32 = 8192.0;
+
 #[derive(Debug, Clone, PartialEq)]
 struct PreviewKey {
     layer: LayerNoise,
@@ -240,6 +259,9 @@ pub struct NoiseLayer {
     cache: Option<(PreviewKey, Vec<f32>)>,
     /// The view the preview follows (`follow_camera`): its corner and size.
     window: Option<(Vec2, Vec2)>,
+    /// How many times the preview's values were made: what tests read
+    /// to see an unchanged layer is not made again.
+    remakes: u64,
 }
 
 impl Default for NoiseLayer {
@@ -270,6 +292,7 @@ impl Default for NoiseLayer {
             seed: WorldSeed(0),
             cache: None,
             window: None,
+            remakes: 0,
         }
     }
 }
@@ -364,10 +387,96 @@ impl NoiseLayer {
         } else {
             None
         };
+        self.update_cache();
+    }
+
+    /// Make the preview's values again if what they show changed.
+    fn update_cache(&mut self) -> bool {
         let key = self.preview_key(self.window);
-        if self.cache.as_ref().is_none_or(|(k, _)| *k != key) {
-            let values = self.preview_values(&key);
-            self.cache = Some((key, values));
+        if self.cache.as_ref().is_some_and(|(k, _)| *k == key) {
+            return false;
+        }
+        let values = self.preview_values(&key);
+        self.cache = Some((key, values));
+        self.remakes += 1;
+        true
+    }
+
+    /// The preview in the editor's edit view, where no process runs
+    /// (v0.5 G2, ADR-121): drawn with `seed` (the scene's `WorldSeed`)
+    /// and, with `follow_camera`, over `view`, the edit view, as a game's
+    /// camera would show it. A very
+    /// wide view is cut to the part around its centre the preview can
+    /// draw quickly. `true` when the values were made again.
+    ///
+    /// `view` is in world units; like the game's preview, only the node's
+    /// own position is taken away, not its parents'.
+    pub fn edit_preview(&mut self, seed: WorldSeed, view: Rect) -> bool {
+        self.seed = seed;
+        self.window = if self.follow_camera {
+            let step = self.preview_step.max(1.0);
+            let cells = match self.preview {
+                NoisePreview::Field => EDIT_FIELD_CELLS,
+                _ => EDIT_LINE_POINTS,
+            };
+            let view = around_centre(view, Vec2::splat(step * cells));
+            Some(window_of(snap_range(
+                view,
+                self.transform.position,
+                f64::from(step),
+            )))
+        } else {
+            None
+        };
+        self.update_cache()
+    }
+
+    /// How many times the preview's values were made (tests).
+    pub fn preview_remakes(&self) -> u64 {
+        self.remakes
+    }
+
+    /// A small picture of the layer with `seed`, `cols` × `rows`, over
+    /// its preview area from the node's (0, 0): the inspector's
+    /// thumbnail (v0.5 G2). A Field preview gives its 2D values, any other
+    /// its 1D line.
+    pub fn thumbnail(&self, seed: WorldSeed, cols: usize, rows: usize) -> NoiseThumb {
+        let layer = self.layer(seed);
+        let size = self.preview_size.max(Vec2::splat(1.0));
+        let (w, h) = (f64::from(size.x), f64::from(size.y));
+        let (cols, rows) = (cols.max(2), rows.max(1));
+        if self.preview == NoisePreview::Field {
+            let mut values = Vec::with_capacity(cols * rows);
+            for r in 0..rows {
+                for c in 0..cols {
+                    let x = (c as f64 + 0.5) * w / cols as f64;
+                    let y = (r as f64 + 0.5) * h / rows as f64;
+                    values.push(((layer.noise.raw2(x, y) + 1.0) * 0.5).clamp(0.0, 1.0) as f32);
+                }
+            }
+            return NoiseThumb {
+                field: true,
+                cols,
+                rows,
+                values,
+            };
+        }
+        // The line: 0 at offset - amplitude, 1 at offset + amplitude.
+        let (lo, span) = (
+            f64::from(self.offset - self.amplitude.abs()),
+            f64::from(2.0 * self.amplitude.abs()).max(1e-9),
+        );
+        let values = (0..cols)
+            .map(|c| {
+                let x = c as f64 * w / (cols - 1) as f64;
+                ((layer.sample1(x) - lo) / span).clamp(0.0, 1.0) as f32
+            })
+            .collect();
+        NoiseThumb {
+            field: false,
+            cols,
+            rows,
+            values,
         }
     }
 
@@ -507,11 +616,30 @@ fn view_range(ctx: &mut NodeContext, at: Vec2, step: f64) -> Span2 {
         None => ctx.camera(),
     };
     let zoom = cam.zoom.max(f32::MIN_POSITIVE);
-    let (left, right) = (cam.offset.x - at.x, cam.offset.x + view.w / zoom - at.x);
-    let (top, bottom) = (cam.offset.y - at.y, cam.offset.y + view.h / zoom - at.y);
+    let shown = Rect::new(cam.offset.x, cam.offset.y, view.w / zoom, view.h / zoom);
+    snap_range(shown, at, step)
+}
+
+/// The part of the world `view` shows, in the space of a node placed at
+/// `at`, widened out to whole `step`s (see [`view_range`]).
+fn snap_range(view: Rect, at: Vec2, step: f64) -> Span2 {
+    let (left, right) = (view.x - at.x, view.x + view.w - at.x);
+    let (top, bottom) = (view.y - at.y, view.y + view.h - at.y);
     let down = |v: f32| (f64::from(v) / step).floor() * step;
     let up = |v: f32| (f64::from(v) / step).ceil() * step;
     ((down(left), down(top)), (up(right), up(bottom)))
+}
+
+/// `view`, cut to at most `max` around its centre.
+fn around_centre(view: Rect, max: Vec2) -> Rect {
+    let size = Vec2::new(view.w.min(max.x), view.h.min(max.y));
+    let centre = Vec2::new(view.x + view.w * 0.5, view.y + view.h * 0.5);
+    Rect::new(
+        centre.x - size.x * 0.5,
+        centre.y - size.y * 0.5,
+        size.x,
+        size.y,
+    )
 }
 
 /// A range as a corner and a size.
@@ -766,13 +894,42 @@ pub struct Scatter2D {
     /// On: its points are drawn with their kinds' markers.
     #[export]
     pub preview: bool,
+    /// On: tinted bands show where each kind may stand (its rules and mask), in
+    /// its marker's colour under the ground, and the keep-out ranges in red. To
+    /// tune by eye.
+    #[export]
+    pub preview_rules: bool,
     #[export]
     pub z: f32,
-    /// What the points were made from: the setup and the range.
-    made: Option<(ScatterSetup, Span2)>,
+    /// What the points were made from: the setup, the range and whether
+    /// the rule bands were asked for.
+    made: Option<(ScatterSetup, Span2, bool)>,
     points: Vec<Point>,
     looks: Vec<Look>,
+    /// The rule overlay's samples (`preview_rules`).
+    bands: Vec<Band>,
+    /// How many times the points were made (tests).
+    remakes: u64,
 }
+
+/// One sample of the rule overlay: a spot, the ground there, which kinds
+/// may stand there and whether a keep-out covers it. A Line scatter's
+/// samples run along x; an Area's are cells of `BAND_CELLS` a side.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Band {
+    x: f32,
+    y: f32,
+    ground: f32,
+    kinds: u32,
+    kept_out: bool,
+}
+
+/// The most samples along a Line scatter's rule overlay.
+const BAND_SAMPLES: f64 = 1024.0;
+/// The most cells a side of an Area scatter's rule overlay.
+const BAND_CELLS: f64 = 64.0;
+/// The height of one kind's band under the ground, in pixels.
+const BAND_H: f32 = 5.0;
 
 impl Default for Scatter2D {
     fn default() -> Self {
@@ -791,10 +948,13 @@ impl Default for Scatter2D {
             slope_step: 4.0,
             keep_out: Vec::new(),
             preview: true,
+            preview_rules: false,
             z: 0.0,
             made: None,
             points: Vec::new(),
             looks: Vec::new(),
+            bands: Vec::new(),
+            remakes: 0,
         }
     }
 }
@@ -833,47 +993,231 @@ impl Scatter2D {
         &self.points
     }
 
-    /// The range the preview covers now.
-    fn range(&self, ctx: &mut NodeContext) -> ((f64, f64), (f64, f64)) {
-        let at = self.transform.position;
-        if self.follow_camera {
-            view_range(ctx, at, FOLLOW_STEP)
-        } else {
-            (
-                (0.0, 0.0),
-                (f64::from(self.region.x), f64::from(self.region.y)),
-            )
+    /// The rule overlay: each kind's band where it may stand, keep-outs
+    /// in red (`preview_rules`).
+    fn draw_bands(&self, ctx: &mut DrawContext) {
+        let Some((_, ((_, y0), (_, y1)), _)) = &self.made else {
+            return;
+        };
+        let (y0, y1) = (*y0 as f32, *y1 as f32);
+        let tint = |c: Color, a: f32| Color::new(c.r, c.g, c.b, a);
+        let red = Color::new(0.95, 0.25, 0.2, 0.28);
+        let mut tris: Vec<ColorVertex> = Vec::new();
+        let mut quad = |x0: f32, ya: f32, x1: f32, yb: f32, c: Color| {
+            let (a, b) = (Vec2::new(x0, ya), Vec2::new(x1, ya));
+            let (cc, d) = (Vec2::new(x1, yb), Vec2::new(x0, yb));
+            for p in [a, b, cc, a, cc, d] {
+                tris.push(ColorVertex::new(p, c));
+            }
+        };
+        match self.mode {
+            ScatterMode::Line => {
+                for w in self.bands.windows(2) {
+                    let (a, b) = (w[0], w[1]);
+                    if a.kept_out {
+                        quad(a.x, y0, b.x, y1, red);
+                        continue;
+                    }
+                    let ground = a.ground.min(b.ground);
+                    for (i, look) in self.looks.iter().enumerate().take(32) {
+                        if a.kinds & (1 << i) != 0 {
+                            let top = ground + 2.0 + i as f32 * BAND_H;
+                            quad(a.x, top, b.x, top + BAND_H - 1.0, tint(look.color, 0.7));
+                        }
+                    }
+                }
+            }
+            ScatterMode::Area => {
+                let step = match self.bands.as_slice() {
+                    [a, b, ..] if b.x > a.x => b.x - a.x,
+                    _ => return,
+                };
+                for b in &self.bands {
+                    let c = if b.kept_out {
+                        red
+                    } else if let Some(look) = (0..self.looks.len().min(32))
+                        .find(|i| b.kinds & (1 << i) != 0)
+                        .and_then(|i| self.looks.get(i))
+                    {
+                        tint(look.color, 0.25)
+                    } else {
+                        continue;
+                    };
+                    quad(b.x, b.y, b.x + step, b.y + step, c);
+                }
+            }
         }
+        if !tris.is_empty() {
+            ctx.render().draw_triangles(&tris);
+        }
+    }
+
+    /// How many times the points were made (tests).
+    pub fn preview_remakes(&self) -> u64 {
+        self.remakes
+    }
+
+    /// The range the preview covers now.
+    fn range(&self, ctx: &mut NodeContext) -> Span2 {
+        if self.follow_camera {
+            view_range(ctx, self.transform.position, FOLLOW_STEP)
+        } else {
+            self.region_range()
+        }
+    }
+
+    fn region_range(&self) -> Span2 {
+        (
+            (0.0, 0.0),
+            (f64::from(self.region.x), f64::from(self.region.y)),
+        )
     }
 
     fn remake(&mut self, ctx: &mut NodeContext) {
         let id = ctx.current_id();
-        let (from, to) = self.range(ctx);
+        let range = self.range(ctx);
         let tree = ctx.tree();
-        let kinds: Vec<Look> = tree
-            .children(id)
-            .iter()
-            .filter_map(|&k| tree.get_as::<ScatterKind>(k))
-            .map(|k| Look {
-                marker: k.marker,
-                color: k.color,
-                size: k.size,
-                oldest: k.age.y.max(k.age.x),
-            })
-            .collect();
+        let looks = looks_of(tree, id);
         let Some(setup) = setup_from(self, tree, id) else {
             return;
         };
-        let fresh = self
+        self.update(setup, range, looks);
+    }
+
+    /// Make the points (and the rule bands) again if their setup or
+    /// range changed; `true` when they were.
+    fn update(&mut self, setup: ScatterSetup, range: Span2, looks: Vec<Look>) -> bool {
+        self.looks = looks;
+        let rules = self.preview_rules;
+        if self
             .made
             .as_ref()
-            .is_none_or(|(s, range)| *s != setup || *range != (from, to));
-        if fresh {
-            self.points = setup.points(from, to);
-            self.made = Some((setup, (from, to)));
+            .is_some_and(|(s, r, b)| *s == setup && *r == range && *b == rules)
+        {
+            return false;
         }
-        self.looks = kinds;
+        let (from, to) = range;
+        self.points = setup.points(from, to);
+        self.bands = if rules {
+            bands_of(&setup, range)
+        } else {
+            Vec::new()
+        };
+        self.made = Some((setup, range, rules));
+        self.remakes += 1;
+        true
     }
+}
+
+/// What each `ScatterKind` under `id` is drawn with, in order.
+fn looks_of(tree: &NodeTree, id: NodeId) -> Vec<Look> {
+    tree.children(id)
+        .iter()
+        .filter_map(|&k| tree.get_as::<ScatterKind>(k))
+        .map(|k| Look {
+            marker: k.marker,
+            color: k.color,
+            size: k.size,
+            oldest: k.age.y.max(k.age.x),
+        })
+        .collect()
+}
+
+/// The rule overlay's samples over `range`.
+fn bands_of(setup: &ScatterSetup, ((x0, y0), (x1, y1)): Span2) -> Vec<Band> {
+    let ground = setup.ground.as_ref();
+    let surface = |x: f64| ground.map_or(0.0, |g| g.sample1(x));
+    let s: &dyn Fn(f64) -> f64 = &surface;
+    let band = |x: f64, y: f64| {
+        let a = setup.scatter.allowed_at(x, y, Some(s));
+        Band {
+            x: x as f32,
+            y: y as f32,
+            ground: a.ground as f32,
+            kinds: a.kinds,
+            kept_out: a.kept_out,
+        }
+    };
+    let (w, h) = ((x1 - x0).max(0.0), (y1 - y0).max(0.0));
+    match setup.scatter.mode {
+        ScatterMode::Line => {
+            let step = (w / BAND_SAMPLES).max(4.0);
+            let n = (w / step).ceil() as usize;
+            (0..=n)
+                .map(|i| band((x0 + i as f64 * step).min(x1), 0.0))
+                .collect()
+        }
+        ScatterMode::Area => {
+            let step = (w.max(h) / BAND_CELLS).max(8.0);
+            let (cols, rows) = ((w / step).ceil() as usize, (h / step).ceil() as usize);
+            let mut out = Vec::with_capacity(cols * rows);
+            for r in 0..rows {
+                for c in 0..cols {
+                    out.push(band(x0 + c as f64 * step, y0 + r as f64 * step));
+                }
+            }
+            out
+        }
+    }
+}
+
+/// Make every procedural preview in `tree` for the editor's edit view,
+/// where no process runs (v0.5 G2, ADR-121): each `NoiseLayer` draws
+/// with the scene's `WorldSeed`, and each `Scatter2D` makes its points
+/// (and rule bands) on its ground, over its `region` or, following the
+/// camera, over `view` (the edit view, in world units) as a game's camera
+/// showing it would (like a game's, only the node's own position is
+/// taken away, not its parents'). Nothing is made again unless a setting, the seed or
+/// the view (past a step) changed. Returns how many previews were made
+/// again.
+pub fn preview_procgen(tree: &mut NodeTree, view: Rect) -> usize {
+    let seed = world_seed(tree);
+    let mut layers = Vec::new();
+    let mut scatters = Vec::new();
+    for (id, node) in tree.iter() {
+        let any = node.as_any();
+        if any.is::<NoiseLayer>() {
+            layers.push(id);
+        } else if any.is::<Scatter2D>() {
+            scatters.push(id);
+        }
+    }
+    preview_procgen_of(tree, seed, view, &layers, &scatters)
+}
+
+/// [`preview_procgen`] for the layers and scatters already found.
+pub fn preview_procgen_of(
+    tree: &mut NodeTree,
+    seed: WorldSeed,
+    view: Rect,
+    layers: &[NodeId],
+    scatters: &[NodeId],
+) -> usize {
+    let mut made = 0;
+    for &id in layers {
+        if let Some(layer) = tree.get_as_mut::<NoiseLayer>(id) {
+            made += usize::from(layer.edit_preview(seed, view));
+        }
+    }
+    for &id in scatters {
+        let Some(node) = tree.get_as::<Scatter2D>(id) else {
+            continue;
+        };
+        let range = if node.follow_camera {
+            let view = around_centre(view, Vec2::splat(EDIT_SCATTER_SPAN));
+            snap_range(view, node.transform.position, FOLLOW_STEP)
+        } else {
+            node.region_range()
+        };
+        let looks = looks_of(tree, id);
+        let Some(setup) = setup_from(node, tree, id) else {
+            continue;
+        };
+        if let Some(node) = tree.get_as_mut::<Scatter2D>(id) {
+            made += usize::from(node.update(setup, range, looks));
+        }
+    }
+    made
 }
 
 /// The setup of `node`, whose place in `tree` is `id`: it may be checked
@@ -937,6 +1281,9 @@ impl Node for Scatter2D {
     }
 
     fn draw(&self, ctx: &mut DrawContext) {
+        if self.preview_rules {
+            self.draw_bands(ctx);
+        }
         if !self.preview {
             return;
         }
