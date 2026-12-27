@@ -9,6 +9,24 @@ the starter kit.
 
 ### Added
 
+- **A second renderer: wgpu, drawing its first pictures** (ADR-139,
+  stage 1 of ADR-134; the first step of 0.5). A new crate,
+  `ember-render-wgpu`, draws sprites, tile maps, particles, every
+  shape, text, clipping, transforms and the four blend modes with the
+  system's own graphics API (Metal, Vulkan, Direct3D 12), to a picture
+  with no window and no display. The editor's tools take it as
+  `--backend wgpu` (`play` to a picture, `test`, `perf`), and
+  `make pictures-wgpu` draws the games it can so far. It is held to the
+  same approved pictures as OpenGL: the demo game, the platformer, the
+  empty game and five of the kit's checks match them to the pixel on
+  macOS, two more within a few pixels. Not yet: layers, pictures,
+  materials and a game's shaders, lights (the next stages; a game that
+  uses them is drawn without them), and a window. Nothing changes for a
+  game: the player and the web build still draw with macroquad and do
+  not build wgpu. The engine's shapes are now cut into triangles by
+  its own code (`ember_servers::mesh::shapes`), the same way macroquad
+  cuts them.
+
 - **A shader is checked with no window, the same on every system**
   (ADR-138, the last step before a second backend, ADR-134).
   `ember-editor check` now compiles every `.eshader` of a game and says
