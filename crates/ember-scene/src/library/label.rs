@@ -46,9 +46,12 @@ impl VariantValue for TextAlign {
 /// A line break (`\n`) starts a new line; a `wrap_width` also breaks
 /// lines at spaces (v0.4.2).
 ///
-/// `font` is an asset path (`.ttf` / `.otf`) loaded in `ready` through
-/// the loop's `AssetServer`; empty uses the renderer's default font.
-/// A `material` draws it through a shader (v0.4 L2).
+/// `font` is an asset path (`.ttf` / `.otf`, or a bitmap pixel font
+/// `.fnt`, v0.5 E1) loaded in `ready` through the loop's `AssetServer`;
+/// empty uses the renderer's default font. A bitmap font draws at a
+/// whole scale of its native size, glyphs on whole units
+/// ([`ember_servers::bitmap_font`]). A `material` draws it through a
+/// shader (v0.4 L2).
 #[derive(Node, Debug, Clone)]
 #[class_name = "Label2D"]
 pub struct Label2D {
@@ -65,11 +68,12 @@ pub struct Label2D {
     /// How far apart lines are, times the font size.
     #[export]
     pub line_spacing: f32,
-    /// The font file it uses (.ttf or .otf, from the project). Empty: the
-    /// default font.
+    /// The font file it uses (.ttf or .otf, or a pixel font's .fnt, from the
+    /// project). Empty: the default font.
     #[export]
     pub font: String,
-    /// How tall the letters are, in pixels.
+    /// How tall the letters are, in pixels. A pixel font (.fnt) draws at a
+    /// whole multiple of its own size: the nearest one, at least 1.
     #[export]
     pub font_size: f32,
     /// Where the text sits against the node's place: Left starts there, Center
@@ -189,9 +193,11 @@ impl Label2D {
         lines
     }
 
-    /// From one line's top to the next's.
+    /// From one line's top to the next's: `line_spacing` times the size
+    /// drawn (a pixel font's whole multiple of its own size).
     pub fn line_step(&self) -> f32 {
-        self.font_size * self.line_spacing.max(0.0)
+        ember_servers::bitmap_font::drawn_size(self.font_id, self.font_size)
+            * self.line_spacing.max(0.0)
     }
 
     /// One line's box in the label's own space, from `metrics`.
@@ -285,10 +291,7 @@ impl Node for Label2D {
                 // whole units keep every glyph on the art's pixels.
                 baseline = baseline.round();
             }
-            match font {
-                Some(font) => r.draw_text_with_font(font, line, baseline, size, self.color),
-                None => r.draw_text(line, baseline, size, self.color),
-            }
+            ember_servers::bitmap_font::draw_text(r, font, line, baseline, size, self.color);
         }
     }
 }

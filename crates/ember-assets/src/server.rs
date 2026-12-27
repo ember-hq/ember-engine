@@ -338,6 +338,7 @@ impl AssetServer {
         }
 
         let bytes = self.read(&key)?;
+        let read_file = |path: &str| self.read(&normalize(path)?);
         let modified = self.modified(&key);
         let known = state.registry.uid_for_path(&key).is_some();
         let uid = state.registry.assign(&key, fnv1a(&bytes));
@@ -352,6 +353,7 @@ impl AssetServer {
                 .audio
                 .as_deref_mut()
                 .map(|a| a as &mut dyn AudioServer),
+            read_file: Some(&read_file),
         };
         let value = T::load(&bytes, &mut ctx)?;
         if !known && !self.read_only {
@@ -412,6 +414,7 @@ impl AssetServer {
             (arc, uid)
         };
         let bytes = self.read(key)?;
+        let read_file = |path: &str| self.read(&normalize(path)?);
         let modified = self.modified(key);
         let mut ctx = AssetLoadContext {
             path: Path::new(key),
@@ -424,6 +427,7 @@ impl AssetServer {
                 .audio
                 .as_deref_mut()
                 .map(|a| a as &mut dyn AudioServer),
+            read_file: Some(&read_file),
         };
         let mut guard = arc.write().unwrap_or_else(PoisonError::into_inner);
         T::reload(&mut guard, &bytes, &mut ctx)?;

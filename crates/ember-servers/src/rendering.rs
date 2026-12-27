@@ -372,9 +372,13 @@ pub trait RenderingServer {
     /// in `text`: "new game" is shorter than "help", so each starts its
     /// baseline elsewhere. Place lines of text with this one, and a lone
     /// symbol to centre with `measure_text`. All 0 for an empty text.
+    /// A [bitmap font](crate::bitmap_font) is measured from its metrics.
     fn measure_line(&self, font: Option<FontId>, text: &str, size: f32) -> TextMetrics {
         if text.is_empty() {
             return TextMetrics::default();
+        }
+        if let Some(bitmap) = font.and_then(crate::bitmap_font::get) {
+            return bitmap.measure_line(text, size);
         }
         let measure = |text: &str| match font {
             Some(font) => self.measure_text_with_font(font, text, size),

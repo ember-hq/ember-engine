@@ -15,6 +15,36 @@ pub struct AssetLoadContext<'a> {
     pub rendering: Option<&'a mut dyn RenderingServer>,
     /// `Some` only when loaded through `load_audio` (ADR-038).
     pub audio: Option<&'a mut dyn AudioServer>,
+    /// Reads another file of the project, by its path from the project's
+    /// root: an asset made of several files (a bitmap font's pages, v0.5
+    /// E1). `Some` when loaded through an `AssetServer`.
+    pub read_file: Option<&'a ReadFile<'a>>,
+}
+
+/// How an [`AssetLoadContext`] reads another file of the project.
+pub type ReadFile<'a> = dyn Fn(&str) -> Result<Vec<u8>, AssetError> + 'a;
+
+/// `file` named from inside `from` (a file's path from the root): in
+/// the same folder, `..` going up. `None` past the root.
+pub(crate) fn sibling(from: &Path, file: &str) -> Option<String> {
+    let mut parts: Vec<String> = from
+        .parent()
+        .map(|p| {
+            p.components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    for part in file.split(['/', '\\']) {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            p => parts.push(p.to_string()),
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("/"))
 }
 
 pub trait Asset: Send + Sync + Sized + 'static {
@@ -105,19 +135,79 @@ impl Asset for Texture {
     }
 }
 
-/// A font registered with the renderer (`.ttf`, `.otf`). Load it with
-/// `AssetServer::font` (ADR-038).
+/// A font registered with the renderer (`.ttf`, `.otf`), or a bitmap
+/// pixel font (`.fnt`, BMFont text format, v0.5 E1): its atlas pages
+/// are loaded beside it as textures drawn sharp, and it is registered
+/// in [`ember_servers::bitmap_font`], so its `id` goes wherever a TTF
+/// font's does. Load it with `AssetServer::font` (ADR-038).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Font {
     pub id: FontId,
 }
 
+fn is_fnt(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("fnt"))
+}
+
+/// Read the `.fnt` at `ctx.path` and load its pages as textures.
+fn load_bitmap_font(
+    bytes: &[u8],
+    ctx: &mut AssetLoadContext,
+) -> Result<ember_servers::BitmapFont, AssetError> {
+    let path = ctx.path.display().to_string();
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| AssetError::Parse(format!("{path}: not a BMFont text file (not UTF-8)")))?;
+    let data = ember_servers::BitmapFontData::parse(text)
+        .map_err(|e| AssetError::Parse(format!("{path}: {e}")))?;
+    let read = ctx
+        .read_file
+        .ok_or_else(|| AssetError::Io(format!("{path}: its pages cannot be read here")))?;
+    let mut images = Vec::with_capacity(data.pages.len());
+    for page in &data.pages {
+        let file = sibling(ctx.path, page)
+            .ok_or_else(|| AssetError::InvalidPath(format!("{path}: page `{page}`")))?;
+        let png = read(&file).map_err(|e| match e {
+            AssetError::NotFound(_) => AssetError::NotFound(format!("{file} (a page of {path})")),
+            other => other,
+        })?;
+        images.push(decode_png(&png)?);
+    }
+    let rendering = ctx
+        .rendering
+        .as_deref_mut()
+        .ok_or(AssetError::NeedsRenderer(path))?;
+    let mut pages = Vec::with_capacity(images.len());
+    for image in &images {
+        match rendering.create_texture(image) {
+            Ok(id) => {
+                rendering.set_texture_filter(id, ember_servers::TextureFilter::Nearest);
+                pages.push(id);
+            }
+            Err(e) => {
+                for id in pages {
+                    rendering.destroy_texture(id);
+                }
+                return Err(AssetError::Server(e.to_string()));
+            }
+        }
+    }
+    Ok(ember_servers::BitmapFont::new(data, pages))
+}
+
 impl Asset for Font {
     fn extensions() -> &'static [&'static str] {
-        &["ttf", "otf"]
+        &["ttf", "otf", "fnt"]
     }
 
     fn load(bytes: &[u8], ctx: &mut AssetLoadContext) -> Result<Self, AssetError> {
+        if is_fnt(ctx.path) {
+            let font = load_bitmap_font(bytes, ctx)?;
+            return Ok(Self {
+                id: ember_servers::bitmap_font::register(font),
+            });
+        }
         let path = ctx.path.display().to_string();
         let rendering = ctx
             .rendering
@@ -129,11 +219,22 @@ impl Asset for Font {
         Ok(Self { id })
     }
 
+    /// A bitmap font keeps its id: what drew with it draws the new one.
     fn reload(
         current: &mut Self,
         bytes: &[u8],
         ctx: &mut AssetLoadContext,
     ) -> Result<(), AssetError> {
+        if is_fnt(ctx.path) && ember_servers::bitmap_font::is_bitmap(current.id) {
+            let font = load_bitmap_font(bytes, ctx)?;
+            let old = ember_servers::bitmap_font::replace(current.id, font);
+            if let (Some(old), Some(r)) = (old, ctx.rendering.as_deref_mut()) {
+                for &page in &old.pages {
+                    r.destroy_texture(page);
+                }
+            }
+            return Ok(());
+        }
         let fresh = Self::load(bytes, ctx)?;
         if let Some(r) = ctx.rendering.as_deref_mut() {
             r.destroy_font(current.id);
