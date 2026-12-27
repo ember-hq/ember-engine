@@ -299,7 +299,8 @@ On a node of that class only. A script's own field or function of the same name 
 | AnimatedSprite | `sprite:is_playing() → bool` | Whether the clip is moving. |
 | AnimatedSprite | `sprite:is_finished() → bool` | Whether a clip that does not loop has reached its end. |
 | AnimatedSprite | `sprite:slice(name) → table?` | The Aseprite slice `name` at the frame shown, as `{ x, y, w, h }` in the sprite's own pixels (turned with `flip_h`, `flip_v` and `centered`): a hit box to give a `CollisionShape2D`. A slice with a nine-patch centre adds `left`, `top`, `right`, `bottom`: the margins. `nil` when the sprite has no such slice or its `frames` is not an Aseprite file. |
-| Particles2D | `particles:restart()` | Clears the particles and emits again: how a `one_shot` fires once more. |
+| Particles2D | `particles:restart(keep?)` | Clears the particles and emits again: how a `one_shot` fires once more. With `keep` true the particles alive stay and the random pattern goes on, so a one-shot fires again while its last burst is still in the air. |
+| Particles2D | `particles:burst(count, at?)` | Sends `count` particles out at its next step, emitting or not, without clearing those alive: from `at` (a world `vec2`) or the node, through its `emission_shape`. No more than its pool has free (`amount` minus those alive). |
 | AudioPlayer | `sound:play()` | Plays its clip from the start, over any playing. |
 | AudioPlayer | `sound:stop()` | Stops the last one played. |
 | MusicPlayer | `music:play()` | Starts it, over `fade_in`. Its `volume` may change while it plays. |
@@ -370,7 +371,8 @@ On a node of that class only. A script's own field or function of the same name 
 | Camera2D | `camera:zoom_to(factor, seconds?, ease?)` | Glides `zoom` to `factor` over `seconds` (0.5 by default; 0 at once), along an ease named as a `Tween`'s (`"QuadInOut"` by default). With `whole_zoom` on, the view steps through whole zooms, so pixels stay sharp. |
 | Camera2D | `camera:frame(targets, margin?, seconds?)` | Keeps every target (a `vec2` or a node, followed as it moves) in view: moves to their middle and zooms out as far as they need, with `margin` canvas pixels of room (16), never in past `zoom`; blends there over `seconds` (0.5). For a falling tree: `{stump, top}`. |
 | Camera2D | `camera:release(seconds?)` | Stops framing: back to the camera's own view over `seconds` (0.5). |
-| Decals2D | `decals:stamp(texture?, position, rotation?)` | Leaves a mark: the picture at `texture` (a path; `nil` or `""`, the layer's own) centred on a world point, turned `rotation` radians. Past `max_stamps` the oldest goes. An error past 64 different pictures. |
+| Camera2D | `camera:shown_zoom() → number` | The zoom the view shows this frame: `zoom`, or what a `frame` pulled it back to, made whole with `whole_zoom`. The camera's `nudge` and `camera:shake` move the view after its limits; `offset` stays inside them. |
+| Decals2D | `decals:stamp(texture?, position, rotation?, scale?)` | Leaves a mark: the picture at `texture` (a path; `nil` or `""`, the layer's own) centred on a world point, turned `rotation` radians, `scale` times its size (a number or a `vec2`; 1 by default, a negative axis mirrors it). Past `max_stamps` the oldest goes. An error past 64 different pictures. |
 | Decals2D | `decals:clear()` | Forgets every mark. |
 | Sky2D | `sky:ambient() → color` | The light of the hour (`time_of_day`): what its `darkness` is set to. |
 
@@ -505,6 +507,14 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `selected` | bool | `false` | On: it shows as the current one (a list row, a tab, a tool). |
 | `hint` | string | `""` | Dim text at the right edge: a shortcut, a detail. |
 | `tint` | nil | `nil` | The colour of an accent button. Empty: the theme's accent. |
+| `font` | string | `""` | Its own font file (.ttf or .otf, or a pixel font's .fnt). Empty: the theme's font. A pixel font draws at a whole multiple of its own size. |
+| `skin` | string | `""` | A picture the control is drawn from instead of the theme's colours, cut in nine: an image file from the project. Empty: the theme's look. |
+| `skin_margins` | string | `"0, 0, 0, 0"` | How far in from each side the skin's corners reach, in pixels: left, top, right, bottom. The corners stay as drawn; the rest stretches. |
+| `skin_normal` | string | `""` | The part of the skin drawn normally: x, y, width, height, in pixels. Empty: the whole picture. |
+| `skin_hover` | string | `""` | The part of the skin drawn under the pointer. Empty: the normal one. |
+| `skin_pressed` | string | `""` | The part of the skin drawn while pressed. Empty: the hover one. |
+| `skin_disabled` | string | `""` | The part of the skin drawn while disabled. Empty: the normal one. |
+| `skin_focus` | string | `""` | A part of the skin drawn over the control while it has the keyboard's focus. Empty: the theme's focus ring. |
 | `anchors` | string | `"top_left"` | Where it sits in its parent: a preset (top_left, center, full_rect…) or four fractions left, top, right, bottom. Ignored inside a box. |
 | `offset` | vector | `vec2(0, 0)` | Moves it from where its anchors put it, in pixels. |
 | `min_size` | vector | `vec2(0, 0)` | The smallest width and height it may take, in pixels. |
@@ -520,7 +530,8 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
 | `current` | bool | `true` | On: this camera moves the view. Only one camera should be current. |
 | `zoom` | number | `1` | How much bigger the world looks: 1 is normal, 2 is twice as big. |
-| `offset` | vector | `vec2(0, 0)` | Moves the view from what it follows, in world pixels. |
+| `offset` | vector | `vec2(0, 0)` | Moves the view from what it follows, in world pixels. The limits keep it in; use nudge for a push they must not stop. |
+| `nudge` | vector | `vec2(0, 0)` | Moves the view after the limits, in world pixels, like the shake: a kick or a game's own shake that the limits do not eat. (0, 0): none. |
 | `pixel_snap` | bool | `false` | On: the view is rounded to whole canvas pixels, so no pixel swims or shimmers when the camera moves in small steps. Use a whole zoom (1, 2, 3) with it. Off: the view can sit between pixels, as before. |
 | `smooth_scroll` | bool | `true` | With pixel_snap on and sharp pixels in the project: the part of a pixel the snap took away is shown by moving the picture a whole window pixel at a time, so slow scrolling stays smooth. The HUD is then drawn over the world at window resolution. Off: the classic pixel-snapped look, the world moves a whole canvas pixel at a time. |
 | `follow` | string | `""` | The node to keep in the middle, as a path from the camera (../Player). Empty: the camera's own place. |
@@ -697,6 +708,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `size` | nil | `nil` | How tall the letters are, in pixels. Empty: the theme's size. |
 | `color` | nil | `nil` | The text's colour. Empty: the theme's. |
 | `align` | string | `"left"` | Where the text sits in the label's box. |
+| `font` | string | `""` | Its own font file (.ttf or .otf, or a pixel font's .fnt). Empty: the theme's font. A pixel font draws at a whole multiple of its own size. |
 | `anchors` | string | `"top_left"` | Where it sits in its parent: a preset (top_left, center, full_rect…) or four fractions left, top, right, bottom. Ignored inside a box. |
 | `offset` | vector | `vec2(0, 0)` | Moves it from where its anchors put it, in pixels. |
 | `min_size` | vector | `vec2(0, 0)` | The smallest width and height it may take, in pixels. |
@@ -713,8 +725,8 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `text` | string | `""` | The text it draws. A line break starts a new line. |
 | `wrap_width` | number | `0` | Lines wider than this break at a space, in pixels. 0: lines break only where the text has a line break. |
 | `line_spacing` | number | `1.25` | How far apart lines are, times the font size. |
-| `font` | string | `""` | The font file it uses (.ttf or .otf, from the project). Empty: the default font. |
-| `font_size` | number | `16` | How tall the letters are, in pixels. |
+| `font` | string | `""` | The font file it uses (.ttf or .otf, or a pixel font's .fnt, from the project). Empty: the default font. |
+| `font_size` | number | `16` | How tall the letters are, in pixels. A pixel font (.fnt) draws at a whole multiple of its own size: the nearest one, at least 1. |
 | `align` | string | `"Left"` | Where the text sits against the node's place: Left starts there, Center is centred on it, Right ends there. |
 | `color` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | The colour of the text. |
 | `material` | string | `""` | The shader it is drawn through: a built-in (outline, flash, dissolve, water, crt, palette_swap) or a project .eshader file. Empty: none. |
@@ -737,6 +749,8 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `shadows` | bool | `false` | On, walls, shapes and occluders that cast a shadow stop this light. Off until asked for: each shadow costs a little. |
 | `shadow_blur` | number | `0` | Softens the shadows' edges: how big the lamp looks, in pixels. 0 gives sharp edges. |
 | `height` | number | `24` | How high the light hangs over the picture, in pixels. Only what has a normal_map cares: a low light grazes it and shows its relief, a high one lights it nearly flat (ADR-111). |
+| `glow` | number | `0` | Adds the light's colour over the picture, blended additively, even with no Darkness2D: 1 adds it at full strength at the centre, fading to nothing at radius. 0 (the default): no glow. |
+| `z` | number | `0` | Where it is drawn among the others, for its glow: it brightens what has a lower z. |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 
 ### MusicPlayer
@@ -749,6 +763,26 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `fade_out` | number | `0` | Seconds it takes to fade out when it stops. 0 cuts it at once. |
 | `autoplay` | bool | `false` | Starts the music as soon as it has loaded. |
 | `sync` | string | `""` | A name shared by the players of one piece. Players with the same name start together, so the layers stay in time. Empty: starts alone. |
+
+### NinePatch
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `texture` | string | `""` | The picture it is cut from: an image file from the project. |
+| `region_position` | vector | `vec2(0, 0)` | The top-left of the part of the picture to use, in texture pixels. |
+| `region_size` | vector | `vec2(0, 0)` | How much of the picture to use, in texture pixels. (0, 0) uses all of it. |
+| `margins` | string | `"4, 4, 4, 4"` | How far in from each side the corners reach, in texture pixels: left, top, right, bottom. The corners stay as drawn; the rest fills. |
+| `size` | vector | `vec2(64, 32)` | The size of the box it draws, in pixels. |
+| `centered` | bool | `true` | On: the box is centred on the node. Off: its top-left corner is there. |
+| `fill` | string | `"Stretch"` | Stretch: the edges and the middle are stretched to fill. Tile: they repeat as drawn. |
+| `draw_center` | bool | `true` | Off: the middle is left empty, only the frame is drawn. |
+| `modulate` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | Tints the picture: white keeps its colours, and its alpha fades it. |
+| `filter` | string | `"Nearest"` | Nearest keeps pixel art sharp when it grows. Linear smooths it. |
+| `visible` | bool | `true` | Off hides the node and its children. They still run. |
+| `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
 
 ### Node2D
 
@@ -822,6 +856,9 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `padding` | string | `"0"` | Room kept inside its edges: one number for all sides, or left, top, right, bottom. |
 | `transparent` | bool | `false` | On: it draws nothing, only holds and places its children. |
 | `clip` | bool | `false` | On: its own size only, and its children are cut at its edges (a row that slides open). |
+| `skin` | string | `""` | A picture the control is drawn from instead of the theme's colours, cut in nine: an image file from the project. Empty: the theme's look. |
+| `skin_margins` | string | `"0, 0, 0, 0"` | How far in from each side the skin's corners reach, in pixels: left, top, right, bottom. The corners stay as drawn; the rest stretches. |
+| `skin_normal` | string | `""` | The part of the skin drawn normally: x, y, width, height, in pixels. Empty: the whole picture. |
 | `anchors` | string | `"top_left"` | Where it sits in its parent: a preset (top_left, center, full_rect…) or four fractions left, top, right, bottom. Ignored inside a box. |
 | `offset` | vector | `vec2(0, 0)` | Moves it from where its anchors put it, in pixels. |
 | `min_size` | vector | `vec2(0, 0)` | The smallest width and height it may take, in pixels. |
@@ -864,6 +901,15 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `size` | number | `2` | Each particle's radius, in pixels. |
 | `color_start` | color | `{ r = 1, g = 0.800000011920929, b = 0.30000001192092896, a = 1 }` | A particle's colour when it is born. |
 | `color_end` | color | `{ r = 1, g = 0.30000001192092896, b = 0.10000000149011612, a = 0 }` | A particle's colour when it dies. It fades there over its lifetime. |
+| `color_mid` | color | `{ r = 1, g = 0.550000011920929, b = 0.20000000298023224, a = 0.5 }` | A colour on the way from color_start to color_end, reached at color_mid_at. |
+| `color_mid_at` | number | `0` | Where in a particle's life it has color_mid, from 0 to 1. 0 (the default): no middle colour, it fades straight from start to end. |
+| `emission_shape` | string | `"Point"` | Where particles come out: Point (the node's origin), Line, Rect or Circle, sized by emission_extents and turned with the node. |
+| `emission_extents` | vector | `vec2(8, 8)` | The size of the emission shape, in pixels: a Line runs from minus this to this, a Rect reaches this far either side, a Circle has these radii. |
+| `pixel` | bool | `false` | On: each particle is a square of whole pixels (size × 2 wide, at least 1), snapped to the pixel grid, for pixel art. Off: a round dot of radius size. |
+| `collide` | string | `"None"` | What a particle does when it reaches the ground: None (falls through), Stop (lies there), Bounce or Die. |
+| `ground` | string | `""` | The ground particles land on: a TileMap, ChunkedTileMap (its colliding tiles; every tile without a tile set) or SurfaceLayer2D, as a path from this node. Empty: the flat line at ground_y. |
+| `ground_y` | number | `0` | The world y of a flat ground, used when ground is empty and collide is on. |
+| `bounce` | number | `0.4` | How much speed a bouncing particle keeps, from 0 to 1. |
 | `seed` | integer | `1` | Picks the random pattern. The same seed gives the same particles each time. |
 | `local_coords` | bool | `false` | On: particles move with the node. Off: they stay in the world, so a moving emitter leaves a trail. |
 | `wind_factor` | number | `0` | How much the scene's wind (a WindZone2D) carries the particles: 1 moves them with the air, 0 (the default) ignores it. |
@@ -1099,6 +1145,14 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `blend` | string | `"Alpha"` | How it mixes with what is under it: Alpha lays it over, Add makes it glow, Multiply darkens, Screen lightens softly. |
 | `material` | string | `""` | The shader it is drawn through: a built-in (outline, flash, dissolve, water, crt, palette_swap) or a project .eshader file. Empty: none. It sees the texture. |
 | `material_params` | table | `{}` | The values the scene gives the shader's parameters, by name. The others keep the shader's defaults. |
+| `bend` | number | `0` | Sways the picture: how many pixels its top row moves sideways, its bottom row staying put (a tree or grass bending). 0: none. |
+| `bend_curve` | number | `1` | How the bend grows from the bottom row to the top: 1 is a straight slant, more keeps the lower part stiff and bends the top (1.6 for a tree). |
+| `wind_bend` | number | `0` | Adds to the bend with the wind where the sprite stands: pixels of bend for each pixel a second of a WindZone2D's wind (0.05 bends a sprite 2 px in a 40 px/s wind). 0: the wind does not bend it. |
+| `wave_amplitude` | number | `0` | A wave up the picture's rows, in pixels sideways: a flag, a heat haze, water. 0: none. |
+| `wave_length` | number | `32` | How many rows of the picture one wave spans. |
+| `wave_speed` | number | `1` | How many waves pass a row each second. 0 holds it still. |
+| `wave_phase` | number | `0` | Where the wave starts, in waves (0 to 1), so sprites side by side do not sway together. |
+| `strip_height` | number | `1` | How tall each strip is, in texture pixels, while it bends or waves. 1 bends smoothest; more draws fewer strips. |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 | `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
 
