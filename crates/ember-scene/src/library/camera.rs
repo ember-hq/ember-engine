@@ -99,6 +99,12 @@ impl WorldView {
 /// `zoom` times bigger, moved by `offset`. With `limits` on, the view
 /// stays inside `limit_min`..`limit_max`. [`Self::shake`] shakes it.
 ///
+/// `offset` moves what the camera looks at, so the limits keep it in;
+/// the shake and `nudge` (v0.5 E1) move the view after the limits, so a
+/// game's own shake or kick is never eaten by them. [`Self::shown_zoom`]
+/// (Luau `camera:shown_zoom()`) is the zoom the view shows, framing and
+/// `whole_zoom` included.
+///
 /// Only a camera with `current` on moves the view (the last one to run
 /// wins). The UI is not moved: `UiRoot` draws in screen space. Without a
 /// current camera the world is drawn as before, unmoved.
@@ -114,9 +120,14 @@ pub struct Camera2D {
     /// How much bigger the world looks: 1 is normal, 2 is twice as big.
     #[export]
     pub zoom: f32,
-    /// Moves the view from what it follows, in world pixels.
+    /// Moves the view from what it follows, in world pixels. The limits keep
+    /// it in; use nudge for a push they must not stop.
     #[export]
     pub offset: Vec2,
+    /// Moves the view after the limits, in world pixels, like the shake: a
+    /// kick or a game's own shake that the limits do not eat. (0, 0): none.
+    #[export]
+    pub nudge: Vec2,
     /// On: the view is rounded to whole canvas pixels, so no pixel swims or
     /// shimmers when the camera moves in small steps. Use a whole zoom (1, 2,
     /// 3) with it. Off: the view can sit between pixels, as before.
@@ -218,6 +229,7 @@ impl Default for Camera2D {
             current: true,
             zoom: 1.0,
             offset: Vec2::ZERO,
+            nudge: Vec2::ZERO,
             pixel_snap: false,
             smooth_scroll: true,
             follow: String::new(),
@@ -336,7 +348,8 @@ impl Camera2D {
     }
 
     /// The zoom the view shows: the camera's, or the framing's, made whole
-    /// with `whole_zoom`.
+    /// with `whole_zoom`: what the tree's world view gets from this
+    /// camera this frame. Luau: `camera:shown_zoom()`.
     pub fn shown_zoom(&self) -> f32 {
         let zoom = match self.framed {
             Some((_, z, w)) => self.zoom + (z - self.zoom) * w,
@@ -417,7 +430,8 @@ impl Camera2D {
     }
 
     /// The view this camera gives, before limits and shake are applied
-    /// by the canvas size.
+    /// by the canvas size. Its `shake` holds the `nudge`; the shake's own
+    /// offset is added when the camera publishes it.
     pub fn view(&self) -> Option<WorldView> {
         let own = self.center? + self.offset;
         let center = match self.framed {
@@ -432,7 +446,7 @@ impl Camera2D {
             center,
             zoom: self.shown_zoom(),
             limits,
-            shake: Vec2::ZERO,
+            shake: self.nudge,
             snap: self.pixel_snap,
             smooth: self.smooth_scroll,
         })
@@ -459,7 +473,7 @@ impl Camera2D {
         }
         let shake = self.shake.offset();
         if let Some(mut view) = self.view() {
-            view.shake = shake;
+            view.shake += shake;
             ctx.tree().set_view(Some(view));
         }
     }

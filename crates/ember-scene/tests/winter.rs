@@ -352,6 +352,59 @@ fn framing_never_zooms_in_past_the_camera() {
     assert_eq!(g.tree.view().unwrap().zoom, 1.0);
 }
 
+/// v0.5 E1: the zoom a camera says it shows is the tree's, framing and
+/// whole zooms included.
+#[test]
+fn a_camera_says_the_zoom_it_shows_while_framing() {
+    use ember_scene::FrameTarget;
+    let mut c = ember_scene::Camera2D::new().at(Vec2::new(320.0, 180.0));
+    c.zoom = 2.0;
+    c.whole_zoom = true;
+    let mut g = camera_game(c);
+    assert_eq!(cam(&mut g).shown_zoom(), 2.0);
+    cam(&mut g).frame(
+        vec![
+            FrameTarget::Point(Vec2::new(300.0, 340.0)),
+            FrameTarget::Point(Vec2::new(300.0, -560.0)),
+        ],
+        20.0,
+        0.5,
+    );
+    let mut seen = Vec::new();
+    for _ in 0..60 {
+        g.process(1.0 / 60.0);
+        let shown = cam(&mut g).shown_zoom();
+        assert_eq!(shown, g.tree.view().unwrap().zoom);
+        seen.push(shown);
+    }
+    // 320 / 900 fits; the whole share under it is a third.
+    assert_eq!(*seen.last().unwrap(), 1.0 / 3.0);
+    assert_eq!(cam(&mut g).zoom, 2.0, "zoom itself never moved");
+}
+
+/// v0.5 E1: `offset` is kept inside the limits; `nudge` and the shake
+/// move the view past them.
+#[test]
+fn a_nudge_moves_the_view_past_the_limits_and_offset_does_not() {
+    let canvas = Vec2::new(640.0, 360.0);
+    let shown = |offset: Vec2, nudge: Vec2| {
+        let mut c = ember_scene::Camera2D::new()
+            .at(Vec2::new(320.0, 180.0))
+            .limited(Vec2::ZERO, canvas);
+        c.offset = offset;
+        c.nudge = nudge;
+        let g = camera_game(c);
+        g.tree.view().unwrap().camera(canvas).offset
+    };
+    let still = shown(Vec2::ZERO, Vec2::ZERO);
+    assert_eq!(still, Vec2::ZERO);
+    assert_eq!(shown(Vec2::new(12.0, -5.0), Vec2::ZERO), still, "eaten");
+    assert_eq!(
+        shown(Vec2::ZERO, Vec2::new(12.0, -5.0)),
+        Vec2::new(12.0, -5.0)
+    );
+}
+
 #[test]
 fn the_sky_sets_its_darkness_to_the_light_of_the_hour() {
     use ember_scene::{Darkness2D, Sky2D};

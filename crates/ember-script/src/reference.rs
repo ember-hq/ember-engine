@@ -1341,6 +1341,12 @@ pub const ENTRIES: &[Entry] = &[
         "Stops framing: back to the camera's own view over `seconds` (0.5).",
     ),
     class(
+        "Camera2D",
+        "shown_zoom",
+        "camera:shown_zoom() → number",
+        "The zoom the view shows this frame: `zoom`, or what a `frame` pulled it back to, made whole with `whole_zoom`. The camera's `nudge` and `camera:shake` move the view after its limits; `offset` stays inside them.",
+    ),
+    class(
         "Decals2D",
         "stamp",
         "decals:stamp(texture?, position, rotation?)",

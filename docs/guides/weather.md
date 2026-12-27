@@ -208,6 +208,20 @@ sharp, but thin lines can drop out, so keep pull-backs short (a tree's fall)
 or at 1/2 at most. Without `whole_zoom` the zoom glides smoothly and art pixels
 are uneven while it moves.
 
+**The zoom on screen.** While `frame` pulls back, or with `whole_zoom` on, the
+zoom the view shows is not the `zoom` property. `cam:shown_zoom()` gives it
+(v0.5 E1): what to size a hint or a hit-stop effect by, in canvas pixels.
+
+**A kick past the limits.** `offset` moves what the camera looks at, so with
+`limits` on it is kept inside them: at a wall, a shake through `offset` is
+eaten. `cam:shake(intensity, seconds)` and the **`nudge`** property (world
+pixels, v0.5 E1) move the view after the limits instead, so a game's own shake,
+recoil or kick always shows:
+
+```lua
+cam.nudge = vec2(math.random(-2, 2), math.random(-2, 2)) * trauma
+```
+
 ## Sky and night
 
 **Add Node › CanvasItem › Sky2D**, at the back (`z` -100). It fills the view

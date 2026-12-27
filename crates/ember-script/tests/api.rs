@@ -1533,6 +1533,7 @@ function ready(self)
     cam:frame({ vec2(0, 0), vec2(10, 10), self:get_node("Tracks") }, 8, 0)
     cam:release(0)
     cam:zoom_to(2, 1, "Linear")
+    assert(cam:shown_zoom() == 4)
 end
 "#,
         )],

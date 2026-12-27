@@ -52,7 +52,10 @@ const BY_CLASS: &[(&str, &[&str])] = &[
     ("Particles2D", &["restart", "burst"]),
     ("AudioPlayer", &["play", "stop"]),
     ("MusicPlayer", &["play", "stop", "is_playing"]),
-    ("Camera2D", &["shake", "zoom_to", "frame", "release"]),
+    (
+        "Camera2D",
+        &["shake", "zoom_to", "frame", "release", "shown_zoom"],
+    ),
     ("Decals2D", &["stamp", "clear"]),
     ("Sky2D", &["ambient"]),
     ("NoiseLayer", &["sample", "sample2", "noise"]),
@@ -690,6 +693,14 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
             on(lua, &ud, "release", |n| {
                 cast::<Camera2D>(n)?.release(seconds.unwrap_or(0.5));
                 Some(())
+            })
+        })?,
+    )?;
+    t.raw_set(
+        "shown_zoom",
+        lua.create_function(|lua, ud: AnyUserData| {
+            on(lua, &ud, "shown_zoom", |n| {
+                cast::<Camera2D>(n).map(|c| c.shown_zoom())
             })
         })?,
     )?;
