@@ -247,6 +247,28 @@ On a node of that class only. A script's own field or function of the same name 
 | MusicPlayer | `music:stop()` | Stops it, over `fade_out`. |
 | MusicPlayer | `music:is_playing() → bool` | Whether it plays, or is waiting for its clip. |
 | Camera2D | `camera:shake(intensity, seconds)` | Shakes the view by up to `intensity` world units, fading out. A stronger shake goes on. |
+| TileMap | `map:set_cell(x, y, tile) → bool` | Puts `tile` (a symbol like `#` or a tile's name) in cell `x`, `y`; `nil` or an empty text empties it. Autotile terrain around it takes the tiles it calls for. Whether anything changed; cells outside the map are left alone. |
+| TileMap | `map:get_cell(x, y) → string?` | The symbol in cell `x`, `y`, or `nil` when it is empty or outside the map. |
+| TileMap | `map:erase_cell(x, y) → bool` | Empties cell `x`, `y` (autotiles around it follow). Whether anything changed. |
+| TileMap | `map:fill_rect(x, y, w, h, tile) → number` | Puts `tile` in the `w` × `h` cells from `x`, `y` (`nil` empties them). How many cells changed. |
+| TileMap | `map:cells_in_rect(x, y, w, h) → table` | The used cells of the `w` × `h` cells from `x`, `y`, row by row: `{ x, y, tile }` each. |
+| TileMap | `map:world_to_cell(position) → x?, y?` | The cell under a position in the map's parent space (the world, for a map at the top). `nil` outside the map. |
+| TileMap | `map:cell_to_world(x, y) → vector` | The parent-space position of cell `x`, `y`'s top-left corner. |
+| TileMap | `map:cell_center(x, y) → vector` | The parent-space position of cell `x`, `y`'s centre. |
+| ChunkedTileMap | `map:set_cell(x, y, tile) → bool` | As on a `TileMap`, for any cell, left of and above cell 0 too. On a chunk not made yet it is kept and used when the chunk is made. Inside a `chunk_needed` handler it is part of what the chunk is made of, not an edit. |
+| ChunkedTileMap | `map:get_cell(x, y) → string?` | The symbol in cell `x`, `y`; for a chunk not held, only what an edit put there. |
+| ChunkedTileMap | `map:erase_cell(x, y) → bool` | Empties cell `x`, `y`, as on a `TileMap`. |
+| ChunkedTileMap | `map:fill_rect(x, y, w, h, tile) → number` | Fills the `w` × `h` cells from `x`, `y`, as on a `TileMap`: the fast way to make a chunk in `chunk_needed`. |
+| ChunkedTileMap | `map:cells_in_rect(x, y, w, h) → table` | The known used cells of the rectangle, as on a `TileMap` (at most a million cells looked at). |
+| ChunkedTileMap | `map:world_to_cell(position) → x, y` | The cell under a position in the map's parent space. Never `nil`: the map has no edge. |
+| ChunkedTileMap | `map:cell_to_world(x, y) → vector` | The parent-space position of cell `x`, `y`'s top-left corner (counted from the origin cell, which moves when the camera goes far). |
+| ChunkedTileMap | `map:cell_center(x, y) → vector` | The parent-space position of cell `x`, `y`'s centre. |
+| ChunkedTileMap | `map:chunk_of(x, y) → cx, cy` | The chunk holding cell `x`, `y`. |
+| ChunkedTileMap | `map:chunk_rect(cx, cy) → x, y, w, h` | The cells of chunk `cx`, `cy`. |
+| ChunkedTileMap | `map:is_chunk_loaded(cx, cy) → bool` | Whether chunk `cx`, `cy` is held now. |
+| ChunkedTileMap | `map:loaded_chunks() → table` | The chunks held now, as vectors (`c.x`, `c.y`), sorted. |
+| ChunkedTileMap | `map:edited_chunks() → table` | The chunks with edits (cells changed since they were made), as vectors, sorted. |
+| ChunkedTileMap | `map:origin_cell() → x, y` | The cell at the map's own (0, 0). It moves by whole chunks when the camera goes far (`rebase_distance`), and the world moves back with it. |
 
 ## Engine signals
 
@@ -261,6 +283,9 @@ Connect a script function to them by name: `self:connect("Start", "clicked", "on
 | `particles_finished` | Particles2D | — |
 | `body_entered` | Area2D | the body |
 | `body_exited` | Area2D | the body |
+| `chunk_needed` | ChunkedTileMap | the chunk's x and y, its first cell's x and y, its width and height in cells, and the map's seed |
+| `chunk_dropped` | ChunkedTileMap | the chunk's x and y |
+| `origin_shifted` | ChunkedTileMap | how far everything beside the map moved (a vector) |
 | `clicked` | Button | — |
 | `text_changed` | TextInput | the text |
 | `text_submitted` | TextInput | the text (Enter) |
@@ -401,6 +426,31 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `rotation` | number | `0` | Turns the whole layer, in radians. |
 | `scale` | vector | `vec2(1, 1)` | Grows or shrinks the whole layer: 1 is its own size. |
 | `visible` | bool | `true` | Off hides the layer and everything on it. |
+
+### ChunkedTileMap
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the map's origin cell is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `cell_size` | vector | `vec2(16, 16)` | The width and height of one cell, in pixels. |
+| `tile_set` | string | `""` | The tile set file (.etileset): its symbols and the picture they come from. |
+| `normal_map` | string | `""` | A normal map of the tile set's picture, with the same cells. A Light2D shades the tiles with it. Empty: lit flat. |
+| `modulate` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | Tints every tile: white keeps their colours, and its alpha fades them. |
+| `collision_layer` | integer | `0` | The layers its solid tiles are on, as bits (1, 2, 4…). 0: bodies pass through. |
+| `casts_shadow` | bool | `true` | On: it stops the light of a Light2D whose shadows are on, and leaves a shadow behind it. |
+| `chunk_size` | integer | `32` | How many cells wide and tall one chunk is. 32 suits most games. |
+| `chunk_rows` | integer | `0` | 0: the map goes on forever up and down. Otherwise only that many rows of chunks are made, from the top row down: endless sideways only. |
+| `load_radius` | integer | `1` | How many chunks around the camera's view are made ahead of time. |
+| `unload_radius` | integer | `2` | Chunks farther than this many from the view are dropped (their edits are kept). |
+| `chunks_per_frame` | integer | `2` | The most chunks made in one frame ahead of the view, so no frame stutters. |
+| `generate_budget_ms` | number | `2` | The most milliseconds per frame spent making chunks ahead of the view. |
+| `seed` | integer | `0` | Given to the generator: the same seed makes the same world. |
+| `rebase_distance` | number | `16384` | When the camera is this many pixels from the origin, the world moves back to it, so far-away places stay precise. 0: never. |
+| `edits` | table | `{}` | The cells changed since the generator made them, by chunk. Saved; only chunks with changes are written. |
+| `visible` | bool | `true` | Off hides the node and its children. They still run. |
+| `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
 
 ### CollisionShape2D
 

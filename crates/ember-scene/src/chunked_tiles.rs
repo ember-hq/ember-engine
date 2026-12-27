@@ -889,6 +889,13 @@ impl ChunkedTileMap {
         }
     }
 
+    /// Finish chunk `key` if it was asked for and its handlers ran.
+    pub fn finish_chunk(&mut self, key: ChunkKey) {
+        if self.chunks.get(&key).is_some_and(|c| c.generating) {
+            self.finish(key);
+        }
+    }
+
     /// Finish chunks asked for with `chunk_needed` (their handlers ran).
     pub fn finish_generating(&mut self) {
         let mut keys: Vec<ChunkKey> = self
@@ -1500,7 +1507,16 @@ impl Node for ChunkedTileMap {
         }
         for event in std::mem::take(&mut self.pending) {
             match event {
-                Pending::Needed(request) => ctx.emit_deferred(ChunkNeeded { node: me, request }),
+                Pending::Needed(request) => {
+                    ctx.emit_deferred(ChunkNeeded { node: me, request });
+                    // Finished right after its handlers ran: what a game
+                    // changes from then on is an edit.
+                    ctx.tree().queue_emit(Box::new(move |ctx| {
+                        if let Some(map) = ctx.tree().get_as_mut::<ChunkedTileMap>(me) {
+                            map.finish_chunk(request.chunk);
+                        }
+                    }));
+                }
                 Pending::Dropped(chunk) => ctx.emit_deferred(ChunkDropped { node: me, chunk }),
             }
         }

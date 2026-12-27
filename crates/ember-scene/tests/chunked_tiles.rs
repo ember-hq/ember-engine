@@ -285,11 +285,10 @@ fn a_chunk_without_a_generator_is_asked_for_and_filled_by_a_handler() {
     let m = tree.get_as::<ChunkedTileMap>(map).unwrap();
     // 800 × 600 at 128 px a chunk: 7 × 5.
     assert_eq!(m.loaded_chunks().len(), 35);
-    assert!(m.is_chunk_generating((0, 0)));
     assert_eq!(m.get_cell(3, 6), Some('#'), "filled at the end of the pass");
-    tree.process(&mut h.servers(), DT);
-    let m = tree.get_as_mut::<ChunkedTileMap>(map).unwrap();
+    // Finished right after its handlers: from now on, changes are edits.
     assert!(!m.is_chunk_generating((0, 0)));
+    let m = tree.get_as_mut::<ChunkedTileMap>(map).unwrap();
     assert!(m.edited_chunks().is_empty());
     m.place(3, 6, None);
     assert_eq!(m.edited_chunks(), vec![(0, 0)]);
