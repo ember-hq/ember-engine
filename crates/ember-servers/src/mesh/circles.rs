@@ -1,5 +1,7 @@
-//! Circles as one batch (v0.3 U5): [`RenderingServer::draw_circles`]
-//! on macroquad.
+//! Circles as one batch (v0.3 U5): what a backend draws for
+//! [`RenderingServer::draw_circles`], and a sprite's corners. Written
+//! for macroquad's batcher, whose limits the chunks keep to; any backend
+//! can take the same triangles.
 //!
 //! macroquad's `draw_circle` is always a 20-sided fan (21 vertices, 60
 //! indices), built and handed to its batcher one call at a time, and a
@@ -10,7 +12,7 @@
 //! is written into one vertex and index buffer, cut into chunks the
 //! batcher takes whole.
 //!
-//! [`RenderingServer::draw_circles`]: ember_servers::RenderingServer::draw_circles
+//! [`RenderingServer::draw_circles`]: crate::RenderingServer::draw_circles
 
 use std::f32::consts::PI;
 

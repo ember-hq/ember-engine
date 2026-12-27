@@ -29,7 +29,7 @@ pub type Quad = [(f32, f32); 4];
 
 /// How close two quads may come and still count as apart, in surface
 /// units: more than the corners here and the GPU's differ by.
-const MARGIN: f32 = 0.05;
+pub const MARGIN: f32 = 0.05;
 
 /// A grid cell's side, in surface units.
 const CELL: f32 = 32.0;
