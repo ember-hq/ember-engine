@@ -337,6 +337,10 @@ fn valid_name(name: &str) -> bool {
     !name.is_empty() && !name.contains('/') && name != "." && name != ".."
 }
 
+/// How long the procedural previews may take a frame before a big
+/// scatter leaves the rest of its chunks for the next frames (v0.5 G2).
+pub const PROCGEN_BUDGET: std::time::Duration = std::time::Duration::from_millis(6);
+
 /// The tree shape and root [`Document::node_ids`] walked at, and what it
 /// found.
 type IdsMemo = ((u64, NodeId), Arc<[NodeId]>);
@@ -851,7 +855,19 @@ impl Document {
             return 0;
         }
         let seed = ember_scene::world_seed(&self.tree);
-        ember_scene::preview_procgen_of(&mut self.tree, seed, view, &layers, &scatters)
+        // A big scatter makes what fits in this frame, nearest the middle
+        // first, and the rest in the next ones (its older points stay
+        // shown meanwhile): a dragged slider never stalls the editor.
+        let deadline = std::time::Instant::now() + PROCGEN_BUDGET;
+        let out_of_time = || std::time::Instant::now() >= deadline;
+        ember_scene::preview_procgen_of(
+            &mut self.tree,
+            seed,
+            view,
+            &layers,
+            &scatters,
+            &out_of_time,
+        )
     }
 
     pub fn undo_stack(&self) -> &[Command] {

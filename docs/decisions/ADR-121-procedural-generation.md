@@ -160,6 +160,16 @@ document layer, the way T1's endless tile maps stream their chunks:
   change, from the inspector, a script, undo or the MCP bridge, is seen
   without the editor having to know which properties matter. A count of
   remakes (`preview_remakes()`) lets tests prove nothing is made again.
+- **Chunks and a frame budget**: a `Scatter2D` keeps its points by chunk
+  of 256 px (cut to its range; a Line's run along x only) and puts them
+  back together in the order the whole range gives, which the core's
+  seamless chunks make exact. A pan makes only the chunks it brings in.
+  After a change, the editor gives the scatters 6 ms a frame
+  (`PROCGEN_BUDGET`): chunks nearest the middle are made first, the rest
+  on the next frames, and their older points stay shown meanwhile, so a
+  slider dragged over a big Area scatter never stalls the editor. The
+  scene crate takes the budget as an `out_of_time` callback and reads no
+  clock (it runs on the web too); a game makes every chunk at once.
 - A very wide edit view (zoomed far out) is cut around its centre: 256
   cells across a Field, 2048 points along a line, 8192 px a side for a
   scatter, so the edit view stays fast at any zoom. Games are not cut.
@@ -167,6 +177,14 @@ document layer, the way T1's endless tile maps stream their chunks:
   frame; the next frame's preview remakes what it reads (the inspector
   asks in one frame, the editor applies it in the next). The editor keeps
   the last remake's time in `EditorApp::procgen_ms`.
+- Timings (release, Apple M-series, while other builds ran): a 1280 × 720
+  view with a 4-octave Ground layer, a Field layer, a three-kind tree
+  scatter and a radius-10 Area stone scatter, both with rule overlays:
+  idle frames under 1 µs; dragging the ground's `feature_size` at most
+  about 7 ms a frame (the stones fill over two frames); dragging a pine's
+  `radius` under 5 ms; panning 10 px a frame 0.6 ms on average, 3 ms when
+  a step brings new chunks. The editor test's simple forest: 0.02 ms for a
+  radius drag, 0.06 ms for the ground's amplitude.
 - **Inspector**: a `NoiseLayer` shows a thumbnail (its line, filled like
   Ground, or its 2D field in greys) over its preview size with the
   scene's seed, updated in place on each edit; a `WorldSeed` shows its

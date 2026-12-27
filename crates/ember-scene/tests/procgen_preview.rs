@@ -8,7 +8,8 @@ use ember_core::procgen::WorldSeed;
 use ember_core::{Color, MainLoop, Variant};
 use ember_scene::{
     Camera2D, Node, Node2D, NodeId, NodeTree, NoiseLayer, NoisePreview, Scatter2D, ScatterKind,
-    ScatterMarker, SceneLoop, WorldSeedNode, preview_procgen, scatter_setup,
+    ScatterMarker, SceneLoop, WorldSeedNode, preview_procgen, preview_procgen_of, scatter_setup,
+    world_seed,
 };
 use ember_servers::{ColorVertex, MockAudio, MockRenderer, RecordedCall};
 use glam::Vec2;
@@ -260,4 +261,95 @@ fn the_thumbnail_pictures_the_layer() {
         .iter()
         .fold((1.0_f32, 0.0_f32), |(a, b), v| (a.min(*v), b.max(*v)));
     assert!(hi - lo > 0.2, "{lo}..{hi}");
+}
+
+/// Stones in the soil under the hills: an Area scatter following the view.
+fn stones(tree: &mut NodeTree) -> NodeId {
+    let root = tree.root().unwrap();
+    let mut s = Scatter2D::new("stones")
+        .named("Stones")
+        .on_ground("../Hills");
+    s.mode = ember_core::procgen::ScatterMode::Area;
+    s.follow_camera = true;
+    let id = add(tree, root, s);
+    let mut stone = ScatterKind::new("Stone", 12.0);
+    stone.depth = Vec2::new(8.0, 1.0e6);
+    add(tree, id, stone);
+    id
+}
+
+#[test]
+fn a_pan_makes_only_the_chunks_it_brings_in() {
+    let (mut tree, _, trees) = forest(6);
+    set(&mut tree, trees, "follow_camera", Variant::Bool(true));
+    let area = stones(&mut tree);
+    preview_procgen(&mut tree, VIEW);
+    let (line0, area0) = (
+        scatter(&tree, trees).chunks_made(),
+        scatter(&tree, area).chunks_made(),
+    );
+    // 4608..5376: three chunks along x; and two rows of them in y (0..512).
+    assert_eq!(line0, 3);
+    assert_eq!(area0, 6);
+    let whole = |t: &NodeTree, id: NodeId, from: (f64, f64), to: (f64, f64)| {
+        scatter_setup(t, id).unwrap().points(from, to)
+    };
+    assert_eq!(
+        scatter(&tree, trees).points(),
+        &whole(&tree, trees, (4608.0, 0.0), (5376.0, 0.0))[..]
+    );
+    assert_eq!(
+        scatter(&tree, area).points(),
+        &whole(&tree, area, (4608.0, 0.0), (5376.0, 512.0))[..]
+    );
+    // One step right: one more chunk along x, one column of two.
+    let right = Rect::new(VIEW.x + 256.0, VIEW.y, VIEW.w, VIEW.h);
+    preview_procgen(&mut tree, right);
+    assert_eq!(scatter(&tree, trees).chunks_made(), line0 + 1);
+    assert_eq!(scatter(&tree, area).chunks_made(), area0 + 2);
+    assert_eq!(
+        scatter(&tree, area).points(),
+        &whole(&tree, area, (4864.0, 0.0), (5632.0, 512.0))[..],
+        "the chunks together are the whole"
+    );
+}
+
+#[test]
+fn out_of_time_a_scatter_goes_on_next_call_showing_its_older_points() {
+    let (mut tree, hills, _) = forest(6);
+    let area = stones(&mut tree);
+    let layers = [hills];
+    let scatters = [area];
+    let seed = world_seed(&tree);
+    let all_time = || false;
+    preview_procgen_of(&mut tree, seed, VIEW, &layers, &scatters, &all_time);
+    let before = scatter(&tree, area).points().to_vec();
+    assert!(!scatter(&tree, area).preview_pending());
+    // A wider gap between stones, with no time at all: one chunk a call.
+    let stone = tree.children(area)[0];
+    set(&mut tree, stone, "radius", Variant::Float(20.0));
+    let no_time = || true;
+    let made = scatter(&tree, area).chunks_made();
+    preview_procgen_of(&mut tree, seed, VIEW, &layers, &scatters, &no_time);
+    let s = scatter(&tree, area);
+    assert_eq!(s.chunks_made(), made + 1);
+    assert!(s.preview_pending());
+    // The other chunks still show their older stones.
+    let kept = s.points().iter().filter(|p| before.contains(p)).count();
+    assert!(kept > before.len() / 2, "{kept} of {}", before.len());
+    for _ in 0..8 {
+        preview_procgen_of(&mut tree, seed, VIEW, &layers, &scatters, &no_time);
+    }
+    let s = scatter(&tree, area);
+    assert!(!s.preview_pending());
+    assert_eq!(s.chunks_made(), made + 6);
+    let want = scatter_setup(&tree, area)
+        .unwrap()
+        .points((4608.0, 0.0), (5376.0, 512.0));
+    assert_eq!(s.points(), &want[..]);
+    // Done: nothing more to make.
+    assert_eq!(
+        preview_procgen_of(&mut tree, seed, VIEW, &layers, &scatters, &no_time),
+        0
+    );
 }

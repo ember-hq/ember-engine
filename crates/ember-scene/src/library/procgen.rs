@@ -12,6 +12,7 @@ use ember_core::{Color, Variant, VariantValue};
 use ember_macros::Node;
 use ember_servers::ColorVertex;
 use glam::Vec2;
+use std::collections::HashMap;
 
 /// The seed of a whole generated world. Put one in a scene: every
 /// `NoiseLayer` and `Scatter2D` draws from it, each from its own named
@@ -910,6 +911,18 @@ pub struct Scatter2D {
     bands: Vec<Band>,
     /// How many times the points were made (tests).
     remakes: u64,
+    /// The points by chunk of `FOLLOW_STEP` (each with its range, cut
+    /// to the range shown), for `chunk_setup`: a pan makes only the
+    /// chunks it brings in.
+    chunks: HashMap<(i64, i64), (Span2, Vec<Point>)>,
+    chunk_setup: Option<ScatterSetup>,
+    /// Chunks of an older setup, drawn until theirs are made again (the
+    /// editor makes as many as fit in a frame while a slider is dragged).
+    stale: HashMap<(i64, i64), (Span2, Vec<Point>)>,
+    /// Some chunks are still to make.
+    pending: bool,
+    /// How many chunks were made (tests).
+    chunks_made: u64,
 }
 
 /// One sample of the rule overlay: a spot, the ground there, which kinds
@@ -955,6 +968,11 @@ impl Default for Scatter2D {
             looks: Vec::new(),
             bands: Vec::new(),
             remakes: 0,
+            chunks: HashMap::new(),
+            chunk_setup: None,
+            stale: HashMap::new(),
+            pending: false,
+            chunks_made: 0,
         }
     }
 }
@@ -1059,6 +1077,18 @@ impl Scatter2D {
         self.remakes
     }
 
+    /// How many chunks of points were made (tests): a pan makes only the
+    /// new ones.
+    pub fn chunks_made(&self) -> u64 {
+        self.chunks_made
+    }
+
+    /// Some of its chunks are still to be made (a preview cut short by
+    /// the editor's frame budget); the next call goes on.
+    pub fn preview_pending(&self) -> bool {
+        self.pending
+    }
+
     /// The range the preview covers now.
     fn range(&self, ctx: &mut NodeContext) -> Span2 {
         if self.follow_camera {
@@ -1083,28 +1113,83 @@ impl Scatter2D {
         let Some(setup) = setup_from(self, tree, id) else {
             return;
         };
-        self.update(setup, range, looks);
+        self.update(setup, range, looks, &|| false);
     }
 
     /// Make the points (and the rule bands) again if their setup or
     /// range changed; `true` when they were.
-    fn update(&mut self, setup: ScatterSetup, range: Span2, looks: Vec<Look>) -> bool {
+    fn update(
+        &mut self,
+        setup: ScatterSetup,
+        range: Span2,
+        looks: Vec<Look>,
+        out_of_time: &dyn Fn() -> bool,
+    ) -> bool {
         self.looks = looks;
         let rules = self.preview_rules;
-        if self
-            .made
-            .as_ref()
-            .is_some_and(|(s, r, b)| *s == setup && *r == range && *b == rules)
-        {
+        let same = |made: &Option<(ScatterSetup, Span2, bool)>| {
+            made.as_ref()
+                .is_some_and(|(s, r, b)| *s == setup && *r == range && *b == rules)
+        };
+        if same(&self.made) && !self.pending {
             return false;
         }
-        let (from, to) = range;
-        self.points = setup.points(from, to);
-        self.bands = if rules {
-            bands_of(&setup, range)
-        } else {
-            Vec::new()
-        };
+        // Another setup: what was made is kept on screen, by chunk, until
+        // each chunk is made again.
+        if self.chunk_setup.as_ref() != Some(&setup) {
+            for (k, v) in self.chunks.drain() {
+                self.stale.insert(k, v);
+            }
+            self.chunk_setup = Some(setup.clone());
+        }
+        let mode = setup.scatter.mode;
+        let wanted = chunks_of(range, mode);
+        let keep: std::collections::HashSet<(i64, i64)> = wanted.iter().map(|(k, _)| *k).collect();
+        self.chunks
+            .retain(|k, (r, _)| keep.contains(k) && wanted.iter().any(|(w, wr)| w == k && wr == r));
+        self.stale.retain(|k, _| keep.contains(k));
+        let mut made_any = false;
+        let mut pending = false;
+        for (key, r) in &wanted {
+            if self.chunks.contains_key(key) {
+                continue;
+            }
+            if made_any && out_of_time() {
+                pending = true;
+                continue;
+            }
+            let points = setup.points(r.0, r.1);
+            self.chunks.insert(*key, (*r, points));
+            self.chunks_made += 1;
+            made_any = true;
+        }
+        let mut points: Vec<Point> = Vec::new();
+        for (key, _) in &wanted {
+            if let Some((_, p)) = self.chunks.get(key).or_else(|| self.stale.get(key)) {
+                points.extend_from_slice(p);
+            }
+        }
+        // The order the whole range gives.
+        match mode {
+            ScatterMode::Line => points.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.id.cmp(&b.id))),
+            ScatterMode::Area => points.sort_by(|a, b| {
+                a.y.total_cmp(&b.y)
+                    .then(a.x.total_cmp(&b.x))
+                    .then(a.id.cmp(&b.id))
+            }),
+        }
+        self.points = points;
+        if !pending {
+            self.stale.clear();
+        }
+        self.pending = pending;
+        if !same(&self.made) || !pending {
+            self.bands = if rules {
+                bands_of(&setup, range)
+            } else {
+                Vec::new()
+            };
+        }
         self.made = Some((setup, range, rules));
         self.remakes += 1;
         true
@@ -1123,6 +1208,45 @@ fn looks_of(tree: &NodeTree, id: NodeId) -> Vec<Look> {
             oldest: k.age.y.max(k.age.x),
         })
         .collect()
+}
+
+/// The chunks of `FOLLOW_STEP` covering `range`, each cut to it, nearest
+/// the middle first. A Line scatter's chunks run along x only.
+fn chunks_of(((x0, y0), (x1, y1)): Span2, mode: ScatterMode) -> Vec<((i64, i64), Span2)> {
+    let s = FOLLOW_STEP;
+    let cells = |a: f64, b: f64| {
+        let (lo, hi) = ((a / s).floor() as i64, (b / s).ceil() as i64);
+        lo..hi.max(lo + 1)
+    };
+    let rows = match mode {
+        ScatterMode::Line => 0..1,
+        ScatterMode::Area => cells(y0, y1),
+    };
+    let mut out = Vec::new();
+    for cy in rows {
+        for cx in cells(x0, x1) {
+            let (ax, bx) = ((cx as f64 * s).max(x0), ((cx + 1) as f64 * s).min(x1));
+            let (ay, by) = match mode {
+                ScatterMode::Line => (0.0, 0.0),
+                ScatterMode::Area => ((cy as f64 * s).max(y0), ((cy + 1) as f64 * s).min(y1)),
+            };
+            if bx > ax && (mode == ScatterMode::Line || by > ay) {
+                out.push(((cx, cy), ((ax, ay), (bx, by))));
+            }
+        }
+    }
+    let (mx, my) = ((x0 + x1) * 0.5, (y0 + y1) * 0.5);
+    let far = |r: &Span2| {
+        let (cx, cy) = ((r.0.0 + r.1.0) * 0.5, (r.0.1 + r.1.1) * 0.5);
+        (cx - mx).abs()
+            + if mode == ScatterMode::Area {
+                (cy - my).abs()
+            } else {
+                0.0
+            }
+    };
+    out.sort_by(|a, b| far(&a.1).total_cmp(&far(&b.1)).then(a.0.cmp(&b.0)));
+    out
 }
 
 /// The rule overlay's samples over `range`.
@@ -1184,16 +1308,21 @@ pub fn preview_procgen(tree: &mut NodeTree, view: Rect) -> usize {
             scatters.push(id);
         }
     }
-    preview_procgen_of(tree, seed, view, &layers, &scatters)
+    preview_procgen_of(tree, seed, view, &layers, &scatters, &|| false)
 }
 
-/// [`preview_procgen`] for the layers and scatters already found.
+/// [`preview_procgen`] for the layers and scatters already found. A
+/// scatter makes its chunks nearest the middle first and, once
+/// `out_of_time()` says so, leaves the rest for the next call, showing
+/// the chunks it made before for them meanwhile (at least one chunk is
+/// made each call): the editor keeps a slider drag within a frame.
 pub fn preview_procgen_of(
     tree: &mut NodeTree,
     seed: WorldSeed,
     view: Rect,
     layers: &[NodeId],
     scatters: &[NodeId],
+    out_of_time: &dyn Fn() -> bool,
 ) -> usize {
     let mut made = 0;
     for &id in layers {
@@ -1216,7 +1345,7 @@ pub fn preview_procgen_of(
             continue;
         };
         if let Some(node) = tree.get_as_mut::<Scatter2D>(id) {
-            made += usize::from(node.update(setup, range, looks));
+            made += usize::from(node.update(setup, range, looks, out_of_time));
         }
     }
     made
