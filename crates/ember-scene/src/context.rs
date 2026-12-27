@@ -667,7 +667,14 @@ pub struct DrawContext<'a> {
     /// The camera before the tree's view was applied, and with it.
     screen: Option<Camera2d>,
     world: Option<Camera2d>,
+    /// How many [`enter_screen_space`](Self::enter_screen_space) calls
+    /// are open: screen space nests (a `UiRoot` in a `CanvasLayer`), and
+    /// only the last `leave` goes back to the world camera.
+    screen_depth: u32,
     pass: DrawPass,
+    /// The game draws sharp pixels (`sharp_pixels` with a virtual
+    /// resolution): text and other placed art snap to whole units.
+    sharp_pixels: bool,
     /// The tree's winds (v0.5 W1): a shader's `wind` parameter reads them.
     wind: crate::library::WindField,
 }
@@ -692,7 +699,9 @@ impl<'a> DrawContext<'a> {
             time: 0.0,
             screen: None,
             world: None,
+            screen_depth: 0,
             pass: DrawPass::All,
+            sharp_pixels: false,
             wind: crate::library::WindField::default(),
         }
     }
@@ -701,6 +710,20 @@ impl<'a> DrawContext<'a> {
     pub fn with_pass(mut self, pass: DrawPass) -> Self {
         self.pass = pass;
         self
+    }
+
+    /// The game draws sharp pixels (v0.5 E1): `SceneLoop` sets it with
+    /// the project's `sharp_pixels` and a virtual resolution.
+    pub fn with_sharp_pixels(mut self, on: bool) -> Self {
+        self.sharp_pixels = on;
+        self
+    }
+
+    /// True while a sharp-pixel game is drawn: a node may place its art on
+    /// whole units (a centred `Label2D` does), so nothing lands between
+    /// two pixels and blurs.
+    pub fn sharp_pixels(&self) -> bool {
+        self.sharp_pixels
     }
 
     pub(crate) fn pass(&self) -> DrawPass {
@@ -716,13 +739,17 @@ impl<'a> DrawContext<'a> {
     pub(crate) fn clear_cameras(&mut self) {
         self.screen = None;
         self.world = None;
+        self.screen_depth = 0;
     }
 
     /// Draw in screen space (the canvas, ignoring a `Camera2D`) until
     /// [`leave_screen_space`](Self::leave_screen_space): for a HUD under
     /// a moving camera (`UiRoot` does this). Nothing changes when the
     /// tree has no view.
+    /// Calls nest: inside a canvas layer (already screen space), a
+    /// `UiRoot`'s `leave` keeps the screen camera for what comes after it.
     pub fn enter_screen_space(&mut self) {
+        self.screen_depth += 1;
         if let Some(screen) = self.screen {
             self.rendering.set_camera(screen);
         }
@@ -731,6 +758,10 @@ impl<'a> DrawContext<'a> {
     /// Back to the world camera after
     /// [`enter_screen_space`](Self::enter_screen_space).
     pub fn leave_screen_space(&mut self) {
+        self.screen_depth = self.screen_depth.saturating_sub(1);
+        if self.screen_depth > 0 {
+            return;
+        }
         if let Some(world) = self.world {
             self.rendering.set_camera(world);
         }

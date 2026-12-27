@@ -245,8 +245,12 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
             None
         };
         let before = self.rendering.draw_count();
-        self.tree
-            .draw(&mut DrawContext::new(&mut self.rendering).with_pass(pass));
+        let sharp = self.sharp_pixels && self.virtual_resolution.is_some();
+        self.tree.draw(
+            &mut DrawContext::new(&mut self.rendering)
+                .with_pass(pass)
+                .with_sharp_pixels(sharp),
+        );
         if profiling {
             let secs = match (start, ember_core::perf::now()) {
                 (Some(a), Some(b)) => b - a,

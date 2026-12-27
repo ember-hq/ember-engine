@@ -19,6 +19,13 @@ const BACK: Color = Color::new(0.0, 0.0, 1.0, 1.0);
 /// A world moved by a camera, a HUD on layer 1 under a moved Node2D,
 /// and a backdrop on layer -1.
 fn game() -> SceneLoop<MockRenderer, MockAudio> {
+    game_with(|_, _, _| {})
+}
+
+/// [`game`], with `more(tree, root, hud)` adding nodes before it starts.
+fn game_with(
+    more: impl FnOnce(&mut NodeTree, ember_scene::NodeId, ember_scene::NodeId),
+) -> SceneLoop<MockRenderer, MockAudio> {
     let mut tree = NodeTree::with_root(Node2D::new());
     let root = tree.root().unwrap();
     let world = tree.insert(rect("World", 50.0, WORLD).at(Vec2::new(500.0, 300.0)));
@@ -38,6 +45,7 @@ fn game() -> SceneLoop<MockRenderer, MockAudio> {
     tree.attach(back, root).unwrap();
     let sky = tree.insert(rect("Sky", 0.0, BACK));
     tree.attach(sky, back).unwrap();
+    more(&mut tree, root, hud);
     let mut game = SceneLoop::new(
         tree,
         MockRenderer::new(),
@@ -119,4 +127,54 @@ fn a_layer_saves_its_properties() {
     assert_eq!(l.layer, -3);
     assert!(!l.set_property("layer", &ember_core::Variant::Float(2.0)));
     assert!(ember_scene::builtin_classes().is_registered("CanvasLayer"));
+}
+
+/// Draws in screen space as a `UiRoot` does: enters it in `draw`, leaves
+/// it after its children.
+#[derive(ember_macros::Node)]
+#[class_name = "ScreenBox"]
+pub struct ScreenBox {
+    pub name: String,
+}
+
+impl ember_scene::Node for ScreenBox {
+    fn draw(&self, ctx: &mut ember_scene::DrawContext) {
+        ctx.enter_screen_space();
+    }
+    fn draw_after_children(&self, ctx: &mut ember_scene::DrawContext) {
+        ctx.leave_screen_space();
+    }
+    fn draws_with_children(&self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn a_layer_after_a_ui_root_in_a_layer_stays_in_screen_space() {
+    const TOP: Color = Color::new(1.0, 1.0, 0.0, 1.0);
+    // On layer 1, after the score: a node that enters and leaves screen
+    // space itself. Layer 2 comes after it.
+    let mut game = game_with(|tree, root, hud| {
+        let ui = tree.insert(ScreenBox { name: "Ui".into() });
+        tree.attach(ui, hud).unwrap();
+        let top = tree.insert(CanvasLayer::new(2));
+        tree.attach(top, root).unwrap();
+        let mark = tree.insert(rect("Mark", 0.0, TOP).at(Vec2::new(10.0, 10.0)));
+        tree.attach(mark, top).unwrap();
+    });
+    game.draw();
+    let calls = game.rendering().calls().to_vec();
+    let at = calls
+        .iter()
+        .position(|c| matches!(c, RecordedCall::DrawRect { color, .. } if *color == TOP))
+        .unwrap();
+    let camera = calls[..at]
+        .iter()
+        .rev()
+        .find_map(|c| match c {
+            RecordedCall::SetCamera(cam) => Some(*cam),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(camera, Camera2d::IDENTITY, "not the zoomed world's camera");
 }

@@ -267,6 +267,7 @@ impl Node for Label2D {
         if self.text.is_empty() {
             return;
         }
+        let sharp = ctx.sharp_pixels();
         let r = ctx.render();
         let (font, size) = (self.font_id, self.font_size);
         let lines = self.lines(|s| r.measure_line(font, s, size).width);
@@ -278,7 +279,12 @@ impl Node for Label2D {
             let rect = self.local_rect(metrics);
             // `draw_text` takes the baseline, `offset_y` below the top.
             let top = i as f32 * self.line_step();
-            let baseline = Vec2::new(rect.x, top + metrics.offset_y);
+            let mut baseline = Vec2::new(rect.x, top + metrics.offset_y);
+            if sharp {
+                // A centred line of odd width starts half a pixel in:
+                // whole units keep every glyph on the art's pixels.
+                baseline = baseline.round();
+            }
             match font {
                 Some(font) => r.draw_text_with_font(font, line, baseline, size, self.color),
                 None => r.draw_text(line, baseline, size, self.color),

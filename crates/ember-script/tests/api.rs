@@ -2500,3 +2500,43 @@ fn place_camera(tree: &mut NodeTree, id: NodeId, at: Vec2) {
         .transform
         .position = at;
 }
+
+const FLAKE: &str = r#"(
+    format: 1,
+    uid: "uid://flake",
+    nodes: [
+        (name: "Flake", class: "Shape2D", properties: { "size": Vec2(2.0, 2.0) }),
+    ],
+)"#;
+
+#[test]
+fn a_node_spawned_in_process_keeps_the_position_set_that_frame() {
+    let spawner = r#"
+export = { read = "", later = "" }
+function process(self, dt)
+  if self.flake == nil then
+    self.flake = tree.spawn("scenes/flake.escene")
+    self.flake.position = vec2(12, 34)
+    self.read = tostring(self.flake.position)
+  else
+    self.later = tostring(self.flake.position)
+  end
+end
+"#;
+    let (tree, ids) = tree_of(&[("Spawner", Some("scripts/spawner.luau")), ("Holder", None)]);
+    let mut g = Game::project(
+        tree,
+        &[
+            ("scripts/spawner.luau", spawner.as_bytes()),
+            ("scenes/flake.escene", FLAKE.as_bytes()),
+        ],
+    );
+    g.frames(2);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    let flake = g.tree.children(ids[0])[0];
+    assert_eq!(
+        g.tree.get_as::<Shape2D>(flake).unwrap().transform.position,
+        Vec2::new(12.0, 34.0)
+    );
+    assert_eq!(g.field(ids[0], "read"), g.field(ids[0], "later"));
+}
