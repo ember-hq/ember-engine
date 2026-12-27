@@ -118,6 +118,9 @@ pub struct NodeTree {
     /// On-screen touch controls, the gesture recogniser and the mouse
     /// finger (v0.5 H1, ADR-115). Kept through scene changes.
     touch: crate::touch::TouchControls,
+    /// The part of the screen no notch, corner or home bar covers, in
+    /// screen units (v0.5 H2, ADR-122); `None`: all of it.
+    safe_area: Option<ember_core::math::Rect>,
 }
 
 /// What each pass walks, in pass order (persistent nodes first, then the
@@ -793,6 +796,20 @@ impl NodeTree {
 
     pub fn touch_controls_mut(&mut self) -> &mut crate::touch::TouchControls {
         &mut self.touch
+    }
+
+    /// The part of the screen no notch, rounded corner or home bar
+    /// covers, in screen units (those of the viewport and of a `UiRoot`),
+    /// as the loop last set it (v0.5 H2, ADR-122). `None`: the whole
+    /// screen. [`NodeContext::safe_area`](crate::NodeContext::safe_area)
+    /// gives it with the viewport filled in.
+    pub fn safe_area(&self) -> Option<ember_core::math::Rect> {
+        self.safe_area
+    }
+
+    /// Set by the loop each frame (`SceneLoop`, the editor's Play).
+    pub fn set_safe_area(&mut self, area: Option<ember_core::math::Rect>) {
+        self.safe_area = area;
     }
 
     /// Seconds since the tree started (ADR-050): the sum of every

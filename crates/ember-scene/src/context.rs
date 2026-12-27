@@ -102,6 +102,17 @@ impl<'a> NodeContext<'a> {
         self.rendering.viewport()
     }
 
+    /// The part of the viewport no notch, rounded corner or home bar
+    /// covers (v0.5 H2, ADR-122): the tree's safe area inside the
+    /// viewport, else the whole viewport.
+    pub fn safe_area(&self) -> Rect {
+        let viewport = self.viewport();
+        self.tree
+            .safe_area()
+            .and_then(|area| area.intersect(&viewport))
+            .unwrap_or(viewport)
+    }
+
     /// The renderer's camera as it is now (ADR-040): the last one set,
     /// by `ctx.render().set_camera` in this pass or by the last draw.
     pub fn camera(&self) -> Camera2d {

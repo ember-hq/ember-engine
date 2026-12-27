@@ -26,6 +26,7 @@
 //! | `time.now()` / `time.delta()` / `time.frame()` | the tree's clock |
 //! | `perf.frame()` / `perf.scripts(n?)` / `perf.slowest()` / `perf.stop()` / `perf.clock()` | the profiler (v0.4 D3) |
 //! | `window.set_fullscreen(on)` / `window.is_fullscreen()` | after the frame (ADR-093) |
+//! | `window.safe_area()` / `window.orientation()` | clear of a notch; which way up (v0.5 H2) |
 //! | `clipboard.copy(text)` | after the frame; on the web, after a click if need be |
 //! | `files.export(name, text)` / `files.exported()` | a text file to Downloads, or a download |
 //! | `files.pick(accept?)` / `files.opened()` | the web's picker; files dropped or picked |
@@ -344,6 +345,34 @@ fn window(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
     t.raw_set(
         "is_fullscreen",
         lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.is_fullscreen()))?,
+    )?;
+    // The safe area (v0.5 H2, ADR-122), in screen units.
+    let s = shared.clone();
+    t.raw_set(
+        "safe_area",
+        lua.create_function(move |lua, ()| {
+            let (area, view) = s.with_ctx(|ctx, _| (ctx.safe_area(), ctx.viewport()))?;
+            let inset = ember_core::math::Insets::between(view, area);
+            let out = lua.create_table()?;
+            out.raw_set("position", Vector::new(area.x, area.y, 0.0))?;
+            out.raw_set("size", Vector::new(area.w, area.h, 0.0))?;
+            out.raw_set("top", inset.top)?;
+            out.raw_set("right", inset.right)?;
+            out.raw_set("bottom", inset.bottom)?;
+            out.raw_set("left", inset.left)?;
+            Ok(out)
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "orientation",
+        lua.create_function(move |_, ()| {
+            let view = s.with_ctx(|ctx, _| ctx.viewport())?;
+            Ok(match ember_core::Orientation::of(view.w, view.h) {
+                ember_core::Orientation::Portrait => "portrait",
+                _ => "landscape",
+            })
+        })?,
     )?;
     Ok(t)
 }

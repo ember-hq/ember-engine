@@ -99,6 +99,7 @@ async fn run_inner<L: MainLoop + InputSink>(
     }
     let mut stepper = FrameStepper::new();
     let mut window = (0.0, 0.0);
+    let mut insets = None;
     let screenshot = Screenshot::from_env();
     let mut frames = 0u32;
     let mut pads = crate::gamepad::Gamepads::new();
@@ -111,6 +112,12 @@ async fn run_inner<L: MainLoop + InputSink>(
         if size != window {
             window = size;
             game.resize(size.0, size.1);
+        }
+        // The safe area (v0.5 H2): sent once, then when it changes.
+        let now = platform.safe_insets();
+        if insets != Some(now) {
+            insets = Some(now);
+            game.set_safe_insets(now);
         }
         let dt = get_frame_time();
         let mut input = poll_input();

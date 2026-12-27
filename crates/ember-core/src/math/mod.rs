@@ -6,12 +6,14 @@
 
 pub mod aabb;
 pub mod circle;
+pub mod insets;
 pub mod rect;
 pub mod transform;
 pub mod vec;
 
 pub use aabb::Aabb;
 pub use circle::Circle;
+pub use insets::Insets;
 pub use rect::Rect;
 pub use transform::Transform2D;
 pub use vec::reflect;

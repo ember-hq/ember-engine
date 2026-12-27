@@ -95,6 +95,10 @@ pub struct LoadedProject {
     /// run ([`ProjectRun::dev_run`]) or when `game.eproject` says
     /// `dev_console: true`; off in an export otherwise.
     pub dev_console: bool,
+    /// The project's pretend phone (`safe_area_preview`, v0.5 H2) drawn
+    /// over the game: on for a dev run ([`ProjectRun::dev_run`]), never
+    /// in an export, where a real phone gives its own safe area.
+    pub safe_area_preview: bool,
 }
 
 impl LoadedProject {
@@ -159,6 +163,7 @@ impl LoadedProject {
 
         Ok(Self {
             dev_console: project.dev_console,
+            safe_area_preview: false,
             project,
             classes: Arc::new(classes),
             tree,
@@ -199,7 +204,12 @@ impl LoadedProject {
             });
         let mut game = SceneLoop::new(self.tree, rendering, audio, Rect::new(0.0, 0.0, vw, vh))
             .with_class_db(self.classes)
-            .with_mouse_touch(self.project.mouse_touch);
+            .with_mouse_touch(self.project.mouse_touch)
+            .with_orientation(w.orientation);
+        if self.safe_area_preview {
+            game =
+                game.with_safe_area_preview(w.safe_area_preview, (w.width as f32, w.height as f32));
+        }
         if let Some(map) = self.actions {
             game = game.with_action_map(map);
         }
@@ -511,6 +521,7 @@ impl ProjectRun {
             setup(&mut loaded.tree);
         }
         loaded.dev_console |= self.dev;
+        loaded.safe_area_preview |= self.dev;
         Ok((loaded, assets))
     }
 

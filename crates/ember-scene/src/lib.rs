@@ -19,6 +19,8 @@ pub mod music;
 pub mod node;
 pub mod node2d;
 pub mod packed;
+// The safe area and the pretend phone (v0.5 H2, ADR-122).
+pub mod safe_area;
 pub mod scene;
 pub mod scene_change;
 pub mod scene_loop;
