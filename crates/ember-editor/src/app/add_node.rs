@@ -196,6 +196,26 @@ pub fn class_info(class: &str) -> ClassInfo {
             "Draws text at a place in the world, with a font, a size, a colour and an alignment. For text on the screen, use a Label under a UiRoot.",
             CANVAS,
         ),
+        "WindZone2D" => (
+            "Wind with gusts for the whole scene",
+            "Blows wind with gusts that roll across the world. Particles with a wind factor, Snowfall2D, shaders with a wind parameter (the sway material) and scripts (physics.wind_at) follow it.",
+            None,
+        ),
+        "Sky2D" => (
+            "A sky from night to day, with stars",
+            "Fills the view with a sky that turns through night, dawn, day and dusk by its time of day, with twinkling stars on clear nights. It can set a Darkness2D to the light of the hour.",
+            None,
+        ),
+        "Snowfall2D" => (
+            "Endless snow in layers of depth",
+            "Snow everywhere the camera looks, in near and far layers, from light snow to a blizzard. The wind carries it, and it can thicken a whiteout pass.",
+            None,
+        ),
+        "Decals2D" => (
+            "Marks left in the world: footprints, tracks",
+            "Keeps marks stamped from a script (decals:stamp) at world points: footprints, drag lines, chop marks. It keeps a set number, draws only what the camera sees, and can let them fade.",
+            None,
+        ),
         "Particles2D" => (
             "Sparks, smoke and dust from one emitter",
             "Emits many small particles that move, fade and change colour: sparks, smoke, dust. A one-shot burst emits particles_finished when it ends.",

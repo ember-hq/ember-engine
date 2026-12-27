@@ -126,6 +126,24 @@ the starter kit.
   numbers depend on the machine. `make perf-web` plays the same scenes in
   headless Chromium and WebKit through the browser matrix. Behind them:
   `ember-editor perf`. See `docs/guides/performance.md`.
+- **A winter world** (ADR-125): wind, weather, marks, a zooming camera and a
+  night sky, for any outdoor game. `WindZone2D` blows a seeded wind with gusts
+  that roll across the world and swirls, everywhere or in a box; zones add up,
+  and `physics.wind_at(pos)` / `physics.gust_at(pos)` read it (Rust:
+  `NodeTree::wind_at`). `Particles2D.wind_factor` carries particles with it,
+  and a shader `vec2` parameter named `wind` gets it: the new **`sway`**
+  material bends trees and grass by whole pixels. `Snowfall2D` snows in
+  layers of depth wherever the camera looks, from light snow to a blizzard
+  (`intensity`, blended), one batch a frame, and drives the new **`whiteout`**
+  screen pass; **`frost`** grows ice in from the screen's edges.
+  `Particles2D::breath()` and `snow_puff()` are presets. `Decals2D` keeps
+  marks stamped from Luau (`stamp(texture, pos, rotation)`): footprints that
+  can fill in, drawn by chunk. `Camera2D` gets `zoom_to(factor, seconds,
+  ease)`, `frame(targets, margin, seconds)` / `release` and `whole_zoom`
+  (1x to 8x close-ups and 1/2 pull-backs with sharp pixels). `Sky2D` turns
+  through night, dawn, day and dusk with twinkling seeded stars and sets a
+  `Darkness2D` to the hour's light. `ember-player/wintercheck` shows it all.
+  See `docs/guides/weather.md`.
 - **Help in the editor** (ADR-117), offline. F1 opens it; with a node
   selected, on that node's page (its properties, signals and methods).
   Help › What's New and All Changes show the release notes, and the

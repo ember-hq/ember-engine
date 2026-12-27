@@ -1,7 +1,8 @@
 //! `Camera2D` and the world view it gives the tree (ADR-069).
 
 use crate::fx::ScreenShake;
-use crate::{Node, NodeContext};
+use crate::tween::Ease;
+use crate::{Node, NodeContext, NodeId};
 use ember_core::math::{Rect, Transform2D};
 use ember_macros::Node;
 use ember_servers::Camera2d;
@@ -147,8 +148,66 @@ pub struct Camera2D {
     /// is on.
     #[export]
     pub limit_max: Vec2,
+    /// On: the zoom the view shows is a whole number (2, 3, 8) or a whole
+    /// share (1/2, 1/3), so every art pixel stays the same size while a zoom
+    /// moves or a framing fits. Use it with pixel_snap.
+    #[export]
+    pub whole_zoom: bool,
     center: Option<Vec2>,
     shake: ScreenShake,
+    /// A zoom on its way ([`Self::zoom_to`]).
+    zooming: Option<ZoomMove>,
+    /// Targets kept in view ([`Self::frame`]).
+    framing: Option<Framing>,
+    /// What the framing shows this frame: centre, zoom, and how far it
+    /// has taken over (0 the camera's own view, 1 the framing).
+    framed: Option<(Vec2, f32, f32)>,
+}
+
+/// A zoom moving from one factor to another.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ZoomMove {
+    from: f32,
+    to: f32,
+    elapsed: f32,
+    seconds: f32,
+    ease: Ease,
+}
+
+/// What [`Camera2D::frame`] keeps in view: a world point, or a node
+/// (followed as it moves).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FrameTarget {
+    Point(Vec2),
+    Node(NodeId),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Framing {
+    targets: Vec<FrameTarget>,
+    /// Pixels of room around them, in canvas pixels.
+    margin: f32,
+    /// Seconds to blend in (and out, when released).
+    seconds: f32,
+    /// How far it has taken over, 0 to 1.
+    weight: f32,
+    /// Released: blending back out.
+    leaving: bool,
+}
+
+/// The zoom the view shows for `zoom` with whole zooms on: a whole number
+/// from 1 up, a whole share (1/2, 1/3) below; rounded down, so what is
+/// framed still fits.
+pub fn whole_zoom(zoom: f32) -> f32 {
+    if !zoom.is_finite() || zoom <= 0.0 {
+        return 1.0;
+    }
+    if zoom >= 1.0 {
+        // A hair of slack: 2.9999 from a tween is 3.
+        (zoom + 1e-3).floor()
+    } else {
+        1.0 / (1.0 / zoom - 1e-3).ceil()
+    }
 }
 
 impl Default for Camera2D {
@@ -166,8 +225,12 @@ impl Default for Camera2D {
             limits: false,
             limit_min: Vec2::ZERO,
             limit_max: Vec2::new(1024.0, 1024.0),
+            whole_zoom: false,
             center: None,
             shake: ScreenShake::new(),
+            zooming: None,
+            framing: None,
+            framed: None,
         }
     }
 }
@@ -211,6 +274,142 @@ impl Camera2D {
         self.shake.is_active()
     }
 
+    /// Glide `zoom` to `factor` over `seconds`, along `ease` (v0.5 W1).
+    /// 0 seconds: at once. A zoom on its way is replaced, from where it
+    /// is. With `whole_zoom` the view steps through whole zooms on the
+    /// way, so pixels stay sharp.
+    pub fn zoom_to(&mut self, factor: f32, seconds: f32, ease: Ease) {
+        let factor = factor.max(1.0 / 64.0);
+        if seconds <= 0.0 {
+            self.zoom = factor;
+            self.zooming = None;
+            return;
+        }
+        self.zooming = Some(ZoomMove {
+            from: self.zoom,
+            to: factor,
+            elapsed: 0.0,
+            seconds,
+            ease,
+        });
+    }
+
+    /// Whether a [`Self::zoom_to`] is on its way.
+    pub fn is_zooming(&self) -> bool {
+        self.zooming.is_some()
+    }
+
+    /// Keep every target in view (v0.5 W1): the view moves to their
+    /// middle and zooms out as far as needed for all of them to fit, with
+    /// `margin` canvas pixels of room, but never in further than `zoom`.
+    /// It blends there over `seconds`, and keeps following moving nodes
+    /// (a falling tree's top and its stump) until [`Self::release`].
+    pub fn frame(&mut self, targets: Vec<FrameTarget>, margin: f32, seconds: f32) {
+        let weight = match &self.framing {
+            Some(f) => f.weight,
+            None => 0.0,
+        };
+        self.framing = Some(Framing {
+            targets,
+            margin: margin.max(0.0),
+            seconds: seconds.max(0.0),
+            weight: if seconds <= 0.0 { 1.0 } else { weight },
+            leaving: false,
+        });
+    }
+
+    /// Stop framing: blend back to the camera's own view over `seconds`.
+    pub fn release(&mut self, seconds: f32) {
+        if let Some(f) = &mut self.framing {
+            f.leaving = true;
+            f.seconds = seconds.max(0.0);
+            if seconds <= 0.0 {
+                self.framing = None;
+                self.framed = None;
+            }
+        }
+    }
+
+    /// Whether a framing holds the view (or is blending out).
+    pub fn is_framing(&self) -> bool {
+        self.framing.is_some()
+    }
+
+    /// The zoom the view shows: the camera's, or the framing's, made whole
+    /// with `whole_zoom`.
+    pub fn shown_zoom(&self) -> f32 {
+        let zoom = match self.framed {
+            Some((_, z, w)) => self.zoom + (z - self.zoom) * w,
+            None => self.zoom,
+        };
+        if self.whole_zoom {
+            whole_zoom(zoom)
+        } else {
+            zoom
+        }
+    }
+
+    fn tick_zoom(&mut self, dt: f32) {
+        if let Some(m) = &mut self.zooming {
+            m.elapsed += dt.max(0.0);
+            let t = m.ease.apply(m.elapsed / m.seconds);
+            self.zoom = m.from + (m.to - m.from) * t;
+            if m.elapsed >= m.seconds {
+                self.zoom = m.to;
+                self.zooming = None;
+            }
+        }
+    }
+
+    fn tick_framing(&mut self, dt: f32, ctx: &mut NodeContext) {
+        let Some(f) = &mut self.framing else {
+            self.framed = None;
+            return;
+        };
+        let step = if f.seconds <= 0.0 {
+            1.0
+        } else {
+            dt.max(0.0) / f.seconds
+        };
+        f.weight = if f.leaving {
+            (f.weight - step).max(0.0)
+        } else {
+            (f.weight + step).min(1.0)
+        };
+        if f.leaving && f.weight <= 0.0 {
+            self.framing = None;
+            self.framed = None;
+            return;
+        }
+        let mut lo = Vec2::splat(f32::INFINITY);
+        let mut hi = Vec2::splat(f32::NEG_INFINITY);
+        for t in &f.targets {
+            let p = match *t {
+                FrameTarget::Point(p) => Some(p),
+                FrameTarget::Node(id) => ctx
+                    .tree()
+                    .contains(id)
+                    .then(|| ctx.tree().global_position(id)),
+            };
+            if let Some(p) = p {
+                lo = lo.min(p);
+                hi = hi.max(p);
+            }
+        }
+        if !lo.is_finite() {
+            // Nothing left to frame: hold the last view.
+            return;
+        }
+        let v = ctx.viewport();
+        let room = (Vec2::new(v.w, v.h) - Vec2::splat(f.margin * 2.0)).max(Vec2::ONE);
+        let span = (hi - lo).max(Vec2::splat(1e-3));
+        let fit = (room.x / span.x).min(room.y / span.y);
+        let zoom = fit.min(self.zoom).max(1.0 / 64.0);
+        // Smoothstep, so it starts and lands softly.
+        let w = f.weight * f.weight * (3.0 - 2.0 * f.weight);
+        self.framed = Some(((lo + hi) / 2.0, zoom, w));
+    }
+
     /// The world point the camera looks at (before limits and shake),
     /// once it has run.
     pub fn center(&self) -> Option<Vec2> {
@@ -220,14 +419,18 @@ impl Camera2D {
     /// The view this camera gives, before limits and shake are applied
     /// by the canvas size.
     pub fn view(&self) -> Option<WorldView> {
-        let center = self.center? + self.offset;
+        let own = self.center? + self.offset;
+        let center = match self.framed {
+            Some((c, _, w)) => own + (c - own) * w,
+            None => own,
+        };
         let limits = self.limits.then(|| {
             let (a, b) = (self.limit_min, self.limit_max);
             Rect::new(a.x, a.y, (b.x - a.x).max(0.0), (b.y - a.y).max(0.0))
         });
         Some(WorldView {
             center,
-            zoom: self.zoom,
+            zoom: self.shown_zoom(),
             limits,
             shake: Vec2::ZERO,
             snap: self.pixel_snap,
@@ -287,6 +490,8 @@ impl Node for Camera2D {
         };
         self.center = Some(center);
         self.shake.tick(dt);
+        self.tick_zoom(dt);
+        self.tick_framing(dt, ctx);
         self.publish(ctx);
     }
 }

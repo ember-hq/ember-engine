@@ -90,6 +90,12 @@ impl<'a> NodeContext<'a> {
         self.tree.time()
     }
 
+    /// The summed wind at a world point, in pixels a second (v0.5 W1,
+    /// ADR-125); zero without a `WindZone2D`.
+    pub fn wind_at(&self, pos: Vec2) -> Vec2 {
+        self.tree.wind_at(pos)
+    }
+
     /// Completed `process` passes (`NodeTree::frame`).
     pub fn frame(&self) -> u64 {
         self.tree.frame()
@@ -662,6 +668,8 @@ pub struct DrawContext<'a> {
     screen: Option<Camera2d>,
     world: Option<Camera2d>,
     pass: DrawPass,
+    /// The tree's winds (v0.5 W1): a shader's `wind` parameter reads them.
+    wind: crate::library::WindField,
 }
 
 /// Which nodes a [`NodeTree::draw`](crate::NodeTree::draw) draws: all of
@@ -685,6 +693,7 @@ impl<'a> DrawContext<'a> {
             screen: None,
             world: None,
             pass: DrawPass::All,
+            wind: crate::library::WindField::default(),
         }
     }
 
@@ -735,6 +744,30 @@ impl<'a> DrawContext<'a> {
 
     pub(crate) fn set_time(&mut self, time: f64) {
         self.time = time;
+    }
+
+    pub(crate) fn set_wind(&mut self, wind: crate::library::WindField) {
+        self.wind = wind;
+    }
+
+    /// The tree's winds as `NodeTree::draw` gave them (v0.5 W1, ADR-125).
+    pub fn wind(&self) -> &crate::library::WindField {
+        &self.wind
+    }
+
+    /// The wind at a world point, in pixels a second; zero drawn outside
+    /// a tree or without a `WindZone2D`.
+    pub fn wind_at(&self, pos: Vec2) -> Vec2 {
+        self.wind.at(pos)
+    }
+
+    /// The wind where the current transform's origin is (the node being
+    /// drawn).
+    pub fn wind_here(&self) -> Vec2 {
+        if self.wind.is_calm() {
+            return Vec2::ZERO;
+        }
+        self.wind.at(self.rendering.transform().translation)
     }
 
     pub fn render(&mut self) -> &mut dyn RenderingServer {
