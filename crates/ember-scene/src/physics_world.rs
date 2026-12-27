@@ -94,7 +94,12 @@ impl PhysicsWorld {
                 continue;
             }
             seen.insert(id);
-            let (s, center) = shape.world_shape(tree.global_transform(id));
+            // A rigid body turns: register the box around its turned shape.
+            let (s, center) = if tree.get_as::<crate::RigidBody2D>(body).is_some() {
+                shape.turned_world_shape(tree.global_transform(id))
+            } else {
+                shape.world_shape(tree.global_transform(id))
+            };
             match self.shapes.get(&id) {
                 Some(r) if r.owner == body && r.layer == layer => {
                     physics.update(r.handle, s, center);

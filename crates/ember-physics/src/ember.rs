@@ -554,6 +554,8 @@ impl PhysicsWorld {
         }
         body_apply_mass_from_shapes(&mut self.world, id);
         self.apply_mass(handle, id);
+        // New pieces may rest or press differently: let the solver see.
+        body_set_awake(&mut self.world, id, true);
         refused
     }
 

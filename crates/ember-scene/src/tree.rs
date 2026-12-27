@@ -87,6 +87,10 @@ pub struct NodeTree {
     /// Body shapes registered with the `PhysicsServer`, and what each
     /// `Area2D` held after the last step (ADR-070).
     physics: crate::physics_world::PhysicsWorld,
+    /// Rigid bodies and joints in the server's rigid world (v0.5 P1,
+    /// ADR-118), with the project's physics settings. Kept through scene
+    /// changes.
+    rigid: crate::rigid_world::RigidWorld,
     /// Each scripted node's script (ADR-068).
     scripts: std::collections::HashMap<NodeId, crate::script::ScriptRef>,
     /// Instances of removed scripted nodes, freed by the next `flush`.
@@ -1117,9 +1121,52 @@ impl NodeTree {
             node.physics_process(fixed_dt, ctx)
         });
         self.flush(servers);
+        self.step_rigid(servers, fixed_dt);
         self.sync_physics(servers);
         self.detect_areas(servers);
         self.flush(servers);
+    }
+
+    /// The project's physics settings (v0.5 P1): pixels per metre,
+    /// gravity, sub-steps.
+    pub fn physics_settings(&self) -> crate::PhysicsSettings {
+        self.rigid.settings
+    }
+
+    /// Set the physics settings; rigid bodies use them from the next
+    /// step. `SceneLoop` sets the project's.
+    pub fn set_physics_settings(&mut self, settings: crate::PhysicsSettings) {
+        self.rigid.settings = settings;
+    }
+
+    /// One step of the rigid world (v0.5 P1, ADR-118), then its signals:
+    /// `body_entered` / `body_exited` from rigid bodies, `broken` from
+    /// joints.
+    fn step_rigid(&mut self, servers: &mut Servers, dt: f32) {
+        use crate::library::physics::{BodyEntered, BodyExited};
+        use crate::library::rigid::JointBroken;
+        use crate::rigid_world::RigidSignal;
+        let order = self.pass_lists().bodies.clone();
+        let mut world = std::mem::take(&mut self.rigid);
+        let signals = world.step(self, &order, &mut *servers.physics, dt);
+        self.rigid = world;
+        if signals.is_empty() {
+            return;
+        }
+        let mut ctx = NodeContext::new(self, servers, NodeId::default(), 0.0);
+        for signal in signals {
+            match signal {
+                RigidSignal::Entered { body, other } => ctx.emit(BodyEntered {
+                    area: body,
+                    body: other,
+                }),
+                RigidSignal::Exited { body, other } => ctx.emit(BodyExited {
+                    area: body,
+                    body: other,
+                }),
+                RigidSignal::Broken { joint } => ctx.emit(JointBroken { joint }),
+            }
+        }
     }
 
     /// A script set a property of `id`: it catches up at the end of the
@@ -1205,6 +1252,11 @@ impl NodeTree {
                 any.is::<crate::TileMap>()
                     || any.is::<crate::library::physics::CollisionShape2D>()
                     || any.is::<crate::library::physics::Area2D>()
+                    || any.is::<crate::library::physics::StaticBody2D>()
+                    || any.is::<crate::library::physics::KinematicBody2D>()
+                    || any.is::<crate::library::rigid::RigidBody2D>()
+                    || any.is::<crate::library::rigid::HingeJoint2D>()
+                    || any.is::<crate::library::rigid::WeldJoint2D>()
             });
             self.passes = Some(PassLists {
                 shape: self.shape,
