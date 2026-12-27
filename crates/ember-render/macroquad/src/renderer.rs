@@ -138,6 +138,11 @@ struct PendingNormal {
     /// The colour picture drawn just before for the same place: its
     /// alpha cuts the normal map's.
     mask: Option<TextureId>,
+    /// A flat spot of triangles (shapes, meshes) instead of a quad, in
+    /// surface units with their alpha (v0.5 P1): what a mesh drawn over
+    /// a normal-mapped sprite covers is lit flat, not by the relief
+    /// under it.
+    triangles: Vec<Vertex>,
 }
 
 /// The relief picture: a picture the size of the light map where each
@@ -413,6 +418,7 @@ impl MacroquadRenderer {
         if !flat
             && let Some(last) = self.normals.pending.last()
             && last.flat
+            && last.triangles.is_empty()
             && last.rect == rect
         {
             mask = self.normals.pending.pop().map(|p| p.texture);
@@ -431,6 +437,36 @@ impl MacroquadRenderer {
             ],
             flat,
             mask,
+            triangles: Vec::new(),
+        });
+    }
+
+    /// Note the triangles `vertices` (surface units) as a flat spot over
+    /// the relief picture, as [`note_normal`](Self::note_normal) does for
+    /// a sprite: only when something is under it to cover.
+    fn note_flat_triangles(&mut self, vertices: &[Vertex]) {
+        if !self.layers.is_empty() || self.blend != BlendMode::Alpha || vertices.is_empty() {
+            return;
+        }
+        let key = self.surface_key();
+        if self.normals.filled != Some(key) && self.normals.pending.is_empty() {
+            return;
+        }
+        if self.normals.key != Some(key) {
+            self.normals.pending.clear();
+            self.normals.key = Some(key);
+        }
+        let current = self.transforms.current();
+        self.normals.pending.push(PendingNormal {
+            texture: TextureId::new(0),
+            rect: macroquad::math::Rect::new(0.0, 0.0, 0.0, 0.0),
+            source: None,
+            model: self.model_pushed.then(|| self.camera.to_affine() * current),
+            basis: [1.0, 0.0, 0.0, 1.0],
+            flip: [1.0, 1.0, 1.0, 0.0],
+            flat: true,
+            mask: None,
+            triangles: vertices.to_vec(),
         });
     }
 
@@ -469,6 +505,30 @@ impl MacroquadRenderer {
         // material's textures when it draws its queue, not per draw.
         let mut uniforms = None;
         for p in pending {
+            if !p.triangles.is_empty() {
+                if uniforms != Some((p.basis, p.flip)) {
+                    material.set_uniform("basis", p.basis);
+                    material.set_uniform("flip", p.flip);
+                    uniforms = Some((p.basis, p.flip));
+                    self.stats.material_changes += 1;
+                }
+                self.stats.vertices += p.triangles.len() as u64;
+                if let Some(m) = p.model {
+                    Self::model_matrix(Some(m));
+                }
+                // SAFETY: as in `apply_scissor`.
+                let gl = unsafe { get_internal_gl() };
+                gl.quad_gl.texture(None);
+                gl.quad_gl.draw_mode(DrawMode::Triangles);
+                for chunk in p.triangles.chunks(TRIANGLE_BATCH) {
+                    let indices: Vec<u16> = (0..chunk.len() as u16).collect();
+                    gl.quad_gl.geometry(chunk, &indices);
+                }
+                if p.model.is_some() {
+                    Self::model_matrix(None);
+                }
+                continue;
+            }
             let Ok(texture) = self.texture(p.texture).cloned() else {
                 continue;
             };
@@ -1203,6 +1263,26 @@ impl RenderingServer for MacroquadRenderer {
         self.begin_draw();
         let r = self.draw_cam.rect_to_screen(rect);
         draw_rectangle(r.x, r.y, r.w, r.h, color_to_mq(color));
+        if !self.normals.pending.is_empty() || self.normals.filled.is_some() {
+            let mq = color_to_mq(color);
+            let c = [255, 255, 255, (mq.a * 255.0) as u8];
+            let v = |x: f32, y: f32| Vertex {
+                position: vec3(x, y, 0.0),
+                uv: vec2(0.0, 0.0),
+                color: c,
+                normal: vec4(0.0, 0.0, 0.0, 0.0),
+            };
+            let (x0, y0, x1, y1) = (r.x, r.y, r.x + r.w, r.y + r.h);
+            let quad = [
+                v(x0, y0),
+                v(x1, y0),
+                v(x1, y1),
+                v(x0, y0),
+                v(x1, y1),
+                v(x0, y1),
+            ];
+            self.note_flat_triangles(&quad);
+        }
     }
 
     fn draw_rect_outline(&mut self, rect: Rect, thickness: f32, color: Color) {
@@ -1463,6 +1543,7 @@ impl RenderingServer for MacroquadRenderer {
             gl.quad_gl.texture(None);
             gl.quad_gl.draw_mode(DrawMode::Triangles);
             gl.quad_gl.geometry(&verts, &indices);
+            self.note_flat_triangles(&verts);
         }
         self.circle_vertices = verts;
     }
