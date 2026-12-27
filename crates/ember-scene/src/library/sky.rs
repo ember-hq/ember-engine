@@ -24,7 +24,10 @@ pub const MAX_STARS: u32 = 1000;
 ///
 /// `ambient` is the light of the hour (`*_ambient`): with `darkness`
 /// naming a `Darkness2D`, its colour follows it, so the lit world darkens
-/// at night and lamps show. `bands` above 1 draws the gradient in that
+/// at night and lamps show. The darkness darkens the sky too (it is drawn
+/// before it), so the sky then brightens its own colours by as much and
+/// shows them as given; a star can only be as bright as the night's
+/// ambient lets it, so snowy nights want a fairly light `night_ambient`. `bands` above 1 draws the gradient in that
 /// many flat bands, as pixel art often does.
 #[derive(Node, Debug, Clone)]
 #[class_name = "Sky2D"]
@@ -98,7 +101,8 @@ pub struct Sky2D {
     pub visible: bool,
     #[export]
     pub z: f32,
-    /// The darkness colour last set, so a still sky sets nothing.
+    /// The darkness colour last set, so a still sky sets nothing; the
+    /// sky makes up for it when it draws.
     darkness_set: Option<Color>,
 }
 
@@ -117,7 +121,7 @@ impl Default for Sky2D {
             day_bottom: Color::new(0.796875, 0.875, 0.953125, 1.0),
             dusk_top: Color::new(0.203125, 0.203125, 0.421875, 1.0),
             dusk_bottom: Color::new(0.875, 0.5, 0.421875, 1.0),
-            night_ambient: Color::new(0.15625, 0.203125, 0.359375, 1.0),
+            night_ambient: Color::new(0.3125, 0.359375, 0.53125, 1.0),
             dawn_ambient: Color::new(0.75, 0.6875, 0.703125, 1.0),
             day_ambient: Color::new(1.0, 1.0, 1.0, 1.0),
             dusk_ambient: Color::new(0.703125, 0.546875, 0.59375, 1.0),
@@ -336,7 +340,18 @@ impl Node for Sky2D {
         let a = cam.screen_to_world(Vec2::new(v.x, v.y));
         let b = cam.screen_to_world(Vec2::new(v.x + v.w, v.y + v.h));
         let view = Rect::new(a.x, a.y, b.x - a.x, b.y - a.y);
-        let look = self.look();
+        let mut look = self.look();
+        // Under the darkness it sets, the sky is darkened by the ambient
+        // like the world: show its own colours by brightening them first.
+        let lift = |c: Color, by: Color| {
+            let up = |c: f32, by: f32| if by > 0.0 { (c / by).min(1.0) } else { c };
+            Color::new(up(c.r, by.r), up(c.g, by.g), up(c.b, by.b), c.a)
+        };
+        let under = self.darkness_set;
+        if let Some(by) = under {
+            look.top = lift(look.top, by);
+            look.bottom = lift(look.bottom, by);
+        }
         let mut verts = Vec::with_capacity(6 * 2 + 6 * self.star_count.min(MAX_STARS) as usize);
         let mut quad = |p: Vec2, size: Vec2, top: Color, bottom: Color| {
             let (q, r, s) = (
@@ -373,6 +388,7 @@ impl Node for Sky2D {
         let mut stars = Vec::new();
         self.star_points(view, look.night, ctx.time(), &mut stars);
         for (p, s, c) in stars {
+            let c = under.map_or(c, |by| lift(c, by));
             quad(p, Vec2::splat(s), c, c);
         }
         let r = ctx.render();
