@@ -31,6 +31,7 @@ use macroquad::prelude::*;
 use crate::batch;
 use crate::convert::{color_to_mq, rect_to_mq};
 use crate::looks::{self, Kind, Looks, Target};
+use crate::queue::{self, Queue};
 use crate::shaders::{Frame, Shaders};
 use crate::stats::RenderStats;
 
@@ -92,17 +93,14 @@ pub struct MacroquadRenderer {
     /// This frame's counts, and the last whole frame's (Q10, ADR-126).
     stats: RenderStats,
     last_stats: RenderStats,
-    /// The texture of the sprite drawn last, for `stats`.
-    last_sprite: Option<TextureId>,
     /// `draws` when the frame began.
     stats_start: u64,
-    /// Whether sprites under a model matrix may be drawn placed (Q10,
-    /// [`Self::draw_placed`]); off for the effect and material sprites,
-    /// whose own shaders draw them.
-    may_place: bool,
-    /// The turn and scale of the run of placed sprites being drawn:
-    /// macroquad has the `Placed` material and that model matrix.
-    placed: Option<glam::Mat2>,
+    /// Whether sprites may wait in `queued` (Q10, [`Self::queue_sprite`]);
+    /// off for the effect and material sprites, whose own shaders draw
+    /// them.
+    may_queue: bool,
+    /// The sprites drawn since anything else was (Q10, ADR-126).
+    queued: Queue<Queued>,
 }
 
 /// Measures by font (`None`: the default), size and the screen's scale
@@ -121,6 +119,13 @@ const MEASURED_MAX: usize = 8192;
 /// A surface's size in whole units and whether it is sharp: what the
 /// relief picture was drawn for.
 type SurfaceKey = (u32, u32, bool);
+
+/// A sprite waiting in the queue: its texture and its four vertices
+/// (Q10).
+struct Queued {
+    texture: Texture2D,
+    vertices: [Vertex; 4],
+}
 
 /// A normal map (or a flat spot) waiting to be written into the relief
 /// picture: what [`MacroquadRenderer::draw_normal_map`] noted, placed
@@ -303,10 +308,9 @@ impl MacroquadRenderer {
             offscreen: None,
             stats: RenderStats::default(),
             last_stats: RenderStats::default(),
-            last_sprite: None,
             stats_start: 0,
-            may_place: true,
-            placed: None,
+            may_queue: true,
+            queued: Queue::default(),
         }
     }
 
@@ -336,6 +340,7 @@ impl MacroquadRenderer {
     /// it). `None` for a renderer that draws on the window, or before
     /// its first frame.
     pub fn read_pixels(&mut self) -> Option<Image> {
+        self.draw_queued();
         let (w, h, target) = self.offscreen.as_ref()?.target.get()?.clone();
         // SAFETY: as in `apply_scissor`. The flush runs the draws still
         // batched, so the picture holds the whole frame.
@@ -358,6 +363,7 @@ impl MacroquadRenderer {
     /// whole cost (ADR-124). It stalls the pipeline on purpose; a game
     /// never calls it.
     pub fn wait_for_gpu(&mut self) {
+        self.draw_queued();
         // SAFETY: as in `apply_scissor`.
         unsafe { get_internal_gl() }.flush();
         // SAFETY: a plain GL call on the thread that owns the context,
@@ -590,7 +596,7 @@ impl MacroquadRenderer {
     /// the surface's units; [`sync_transform`](Self::sync_transform)
     /// puts it back.
     fn unmodel(&mut self) {
-        self.end_placed();
+        self.draw_queued();
         if self.model_pushed {
             Self::model_matrix(None);
             self.model_pushed = false;
@@ -616,15 +622,6 @@ impl MacroquadRenderer {
     fn sync_transform(&mut self) {
         let current = self.transforms.current();
         let folded = self.camera.folded(current);
-        if self.placed.is_some() {
-            // In a run of placed sprites macroquad keeps the run's model
-            // matrix: the next sprite goes on with it if it has the same
-            // turn and scale, and any other draw ends the run first
-            // ([`Self::end_placed`] puts this transform's matrix on).
-            self.draw_cam = folded.unwrap_or(Camera2d::IDENTITY);
-            self.model_pushed = folded.is_none();
-            return;
-        }
         if self.model_pushed {
             Self::model_matrix(None);
             self.model_pushed = false;
@@ -721,32 +718,26 @@ impl MacroquadRenderer {
         self.rounded_mesh = mesh;
     }
 
-    /// A sprite under a model matrix, drawn so that it shares a draw
-    /// call with the sprites around it (Q10, ADR-126). macroquad starts
-    /// a draw call for each new model matrix, so 4000 sprites under a
-    /// turning parent were 4000 draw calls. Here the model matrix keeps
-    /// only its turn and scale, which such sprites share, and its move
-    /// goes with each vertex ([`Kind::Placed`]'s shader puts it back):
+    /// Queue a sprite (Q10, ADR-126): it waits with the sprites around
+    /// it until something else is drawn, then [`Self::draw_queued`]
+    /// draws them in as few draw calls as the picture allows. Under a
+    /// model matrix (a turn, a flip) the sprite keeps the matrix's turn
+    /// and scale, which sprites under one parent share, and gives its
+    /// move with each vertex ([`Kind::Placed`]'s shader puts it back):
     /// the GPU gets the same numbers as before and draws the same
-    /// pixels. The corners are macroquad's own ([`batch::sprite_corners`]).
-    /// `false` when it cannot (another blend, a layer, no shader).
-    fn draw_placed(&mut self, tex: &Texture2D, dst: Rect, src: Option<Rect>, tint: Color) -> bool {
-        if self.blend != BlendMode::Alpha || self.looks.layered {
+    /// pixels, without a draw call per matrix. The corners are
+    /// macroquad's own ([`batch::sprite_corners`]). `false` when the
+    /// sprite cannot wait (another blend, a layer).
+    fn queue_sprite(
+        &mut self,
+        texture: TextureId,
+        tex: &Texture2D,
+        dst: Rect,
+        src: Option<Rect>,
+        tint: Color,
+    ) -> bool {
+        if !self.may_queue || self.blend != BlendMode::Alpha || self.looks.layered {
             return false;
-        }
-        let m = self.camera.to_affine() * self.transforms.current();
-        let linear = m.matrix2;
-        if self.placed != Some(linear) {
-            let Some(placed) = self.looks.material(Kind::Placed) else {
-                return false;
-            };
-            // Off comes the whole model matrix (or the last run's turn).
-            Self::model_matrix(None);
-            Self::model_matrix(Some(Affine2::from_mat2(linear)));
-            if self.placed.is_none() {
-                gl_use_material(&placed);
-            }
-            self.placed = Some(linear);
         }
         let corners = batch::sprite_corners(
             (tex.width(), tex.height()),
@@ -754,37 +745,96 @@ impl MacroquadRenderer {
             src.map(|r| (r.x, r.y, r.w, r.h)),
         );
         let color = color_to_mq(tint);
-        let t = vec4(m.translation.x, m.translation.y, 0.0, 0.0);
-        let vertices = corners.map(|(x, y, u, v)| {
+        let model = self
+            .model_pushed
+            .then(|| self.camera.to_affine() * self.transforms.current());
+        let mut quad = [(0.0, 0.0); 4];
+        let mut vertices = [Vertex::new(0.0, 0.0, 0.0, 0.0, 0.0, color); 4];
+        for (i, (x, y, u, v)) in corners.into_iter().enumerate() {
             let mut vertex = Vertex::new(x, y, 0.0, u, v, color);
-            vertex.normal = t;
-            vertex
-        });
-        // SAFETY: as in `apply_scissor`: main thread, between draw calls,
-        // the reference is not held past this call.
-        let gl = unsafe { get_internal_gl() };
-        gl.quad_gl.texture(Some(tex));
-        gl.quad_gl.draw_mode(DrawMode::Triangles);
-        gl.quad_gl.geometry(&vertices, &batch::QUAD_INDICES);
+            quad[i] = match model {
+                Some(m) => {
+                    vertex.normal = vec4(m.translation.x, m.translation.y, 0.0, 0.0);
+                    m.transform_point2(Vec2::new(x, y)).into()
+                }
+                None => (x, y),
+            };
+            vertices[i] = vertex;
+        }
+        if model.is_some() {
+            self.stats.placed += 1;
+        }
+        let kind = queue::Kind {
+            texture: texture.raw(),
+            turn: model.map(|m| m.matrix2.to_cols_array()),
+        };
+        let s = self.surface();
+        let item = Queued {
+            texture: tex.clone(),
+            vertices,
+        };
+        self.queued.push(kind, quad, item, s.width, s.height);
         true
     }
 
-    /// End a run of placed sprites: the whole model matrix and the
-    /// blend's material again, as every other draw expects them.
-    fn end_placed(&mut self) {
-        if self.placed.take().is_some() {
-            Self::model_matrix(None);
-            if self.model_pushed {
-                Self::model_matrix(Some(self.camera.to_affine() * self.transforms.current()));
-            }
-            self.looks.use_blend(self.blend);
+    /// Draw the queued sprites, batch by batch, and empty the queue. The
+    /// model matrix and the blend's material are as they were after.
+    fn draw_queued(&mut self) {
+        if self.queued.is_empty() {
+            return;
         }
+        let placed = self.looks.material(Kind::Placed);
+        // Off comes this transform's model matrix: each batch has its own.
+        if self.model_pushed {
+            Self::model_matrix(None);
+        }
+        let mut last: Option<queue::Kind> = None;
+        let mut batches = 0;
+        let mut queued = std::mem::take(&mut self.queued);
+        for (kind, sprites) in queued.batches() {
+            batches += 1;
+            if last.is_some_and(|l| l.texture != kind.texture) {
+                self.stats.texture_switches += 1;
+            }
+            if last.is_none_or(|l| l.turn != kind.turn) {
+                if last.is_some_and(|l| l.turn.is_some()) {
+                    Self::model_matrix(None);
+                }
+                match (kind.turn, &placed) {
+                    (Some(turn), Some(material)) => {
+                        let linear = glam::Mat2::from_cols_array(&turn);
+                        Self::model_matrix(Some(Affine2::from_mat2(linear)));
+                        gl_use_material(material);
+                    }
+                    _ => gl_use_default_material(),
+                }
+            }
+            last = Some(kind);
+            // SAFETY: as in `apply_scissor`: main thread, between draw
+            // calls, the reference is not held past this call.
+            let gl = unsafe { get_internal_gl() };
+            gl.quad_gl.draw_mode(DrawMode::Triangles);
+            for sprite in sprites {
+                gl.quad_gl.texture(Some(&sprite.texture));
+                gl.quad_gl.geometry(&sprite.vertices, &batch::QUAD_INDICES);
+            }
+        }
+        self.stats.batches += batches;
+        if last.is_some_and(|l| l.turn.is_some()) {
+            Self::model_matrix(None);
+        }
+        queued.clear();
+        self.queued = queued;
+        if self.model_pushed {
+            Self::model_matrix(Some(self.camera.to_affine() * self.transforms.current()));
+        }
+        self.looks.use_blend(self.blend);
     }
 
-    /// Count a draw request, and end a run of placed sprites before it.
+    /// Count a draw request, and draw the queued sprites before it.
     fn begin_draw(&mut self) {
         self.draws += 1;
-        self.end_placed();
+        self.draw_queued();
     }
 
     /// Push `m` as macroquad's model matrix, or pop the one pushed.
@@ -885,7 +935,6 @@ impl RenderingServer for MacroquadRenderer {
     fn begin_frame(&mut self, viewport: Rect) {
         self.last_stats = std::mem::take(&mut self.stats);
         self.stats_start = self.draws;
-        self.last_sprite = None;
         self.shaders.new_frame();
         self.normals.pending.clear();
         self.normals.key = None;
@@ -906,7 +955,7 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn end_frame(&mut self) {
-        self.end_placed();
+        self.draw_queued();
         self.stats.draws = self.draws - self.stats_start;
         if !self.layers.is_empty() {
             // Unbalanced: what they held is dropped.
@@ -939,7 +988,7 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn set_camera(&mut self, camera: Camera2d) {
-        self.end_placed();
+        self.draw_queued();
         self.camera = camera;
         self.sync_transform();
     }
@@ -957,11 +1006,13 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn push_clip_rect(&mut self, rect: Rect) {
+        self.draw_queued();
         let effective = self.clip.push(rect);
         self.apply_scissor(Some(effective));
     }
 
     fn pop_clip_rect(&mut self) {
+        self.draw_queued();
         let current = self.clip.pop();
         self.apply_scissor(current);
     }
@@ -1262,24 +1313,20 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn draw_sprite(&mut self, texture: TextureId, dst: Rect, src: Option<Rect>, tint: Color) {
-        self.draws += 1; // not `begin_draw`: a run of placed sprites goes on
+        self.draws += 1; // not `begin_draw`: the queue goes on
         let Ok(tex) = self.texture(texture).cloned() else {
             return;
         };
         self.stats.sprites += 1;
         self.stats.vertices += 4;
-        if self.last_sprite.is_some_and(|t| t != texture) {
-            self.stats.texture_switches += 1;
-        }
-        self.last_sprite = Some(texture);
         let dst_mq = self.draw_cam.rect_to_screen(dst);
         let src_mq = src.map(rect_to_mq);
         self.note_normal(texture, dst, src, true);
-        if self.model_pushed && self.may_place && self.draw_placed(&tex, dst_mq, src, tint) {
-            self.stats.placed += 1;
+        if self.queue_sprite(texture, &tex, dst_mq, src, tint) {
             return;
         }
-        self.end_placed();
+        self.draw_queued();
+        self.stats.batches += 1;
         if self.model_pushed {
             self.stats.model_draws += 1;
         }
@@ -1337,15 +1384,15 @@ impl RenderingServer for MacroquadRenderer {
         let dst = Rect::new(dst.x - px, dst.y - py, dst.w + px * 2.0, dst.h + py * 2.0);
         let src = Rect::new(src.x - sx, src.y - sy, src.w + sx * 2.0, src.h + sy * 2.0);
         gl_use_material(&material);
-        self.may_place = false;
+        self.may_queue = false;
         self.draw_sprite(texture, dst, Some(src), tint);
-        self.may_place = true;
+        self.may_queue = true;
         self.looks.use_blend(self.blend);
     }
 
     fn set_blend(&mut self, blend: BlendMode) {
         if blend != self.blend {
-            self.end_placed();
+            self.draw_queued();
             self.blend = blend;
             self.looks.use_blend(blend);
         }
@@ -1356,7 +1403,7 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn begin_picture(&mut self, picture: Picture, width: u32, height: u32, clear: Color) -> bool {
-        self.end_placed();
+        self.draw_queued();
         if self.inside.is_some() || !self.layers.is_empty() || width == 0 || height == 0 {
             return false;
         }
@@ -1376,7 +1423,7 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn end_picture(&mut self) {
-        self.end_placed();
+        self.draw_queued();
         let Some(inside) = self.inside.take() else {
             return;
         };
@@ -1575,7 +1622,7 @@ impl RenderingServer for MacroquadRenderer {
         tint: Color,
         material: &Material,
     ) {
-        self.end_placed();
+        self.draw_queued();
         let Ok(tex) = self.texture(texture).cloned() else {
             return;
         };
@@ -1616,14 +1663,14 @@ impl RenderingServer for MacroquadRenderer {
         let (sx, sy) = (src.w.signum() * m, src.h.signum() * m);
         let dst = Rect::new(dst.x - px, dst.y - py, dst.w + px * 2.0, dst.h + py * 2.0);
         let src = Rect::new(src.x - sx, src.y - sy, src.w + sx * 2.0, src.h + sy * 2.0);
-        self.may_place = false;
+        self.may_queue = false;
         self.draw_sprite(texture, dst, Some(src), tint);
-        self.may_place = true;
+        self.may_queue = true;
         self.looks.use_blend(self.blend);
     }
 
     fn begin_layer(&mut self, area: Rect) -> bool {
-        self.end_placed();
+        self.draw_queued();
         let s = self.surface();
         let reach = grow(area, shader::MARGIN);
         if self.layers.len() >= MAX_LAYERS
@@ -1659,7 +1706,7 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn end_layer(&mut self, material: &Material) {
-        self.end_placed();
+        self.draw_queued();
         let Some(layer) = self.layers.pop() else {
             return;
         };
@@ -1697,7 +1744,7 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn draw_screen_material(&mut self, area: Rect, material: &Material) {
-        self.end_placed();
+        self.draw_queued();
         let s = self.surface();
         let Some(area) = intersection(area, Rect::new(0.0, 0.0, s.width, s.height)) else {
             return;
@@ -1889,6 +1936,7 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn read_back(&mut self, area: Rect) -> Option<Image> {
+        self.draw_queued();
         if self.offscreen.is_some() {
             // One pixel per unit, top row first already.
             let frame = self.read_pixels()?;

@@ -18,10 +18,14 @@ pub struct RenderStats {
     /// each vertex, so that they share draw calls.
     pub sprites: u64,
     pub placed: u64,
-    /// Draws under a model matrix that macroquad got as is: each new
-    /// matrix starts a draw call.
+    /// Batches of sprites drawn: the queue's (sprites gathered by
+    /// texture, ADR-126) and each sprite that could not wait (an effect,
+    /// a material, another blend).
+    pub batches: u64,
+    /// Sprites drawn under a model matrix that macroquad got as is: each
+    /// new matrix starts a draw call.
     pub model_draws: u64,
-    /// A sprite with another texture than the sprite just before.
+    /// Sprite batches drawn with another texture than the one before.
     pub texture_switches: u64,
     /// A material picked, or one of its uniforms or textures set.
     pub material_changes: u64,
@@ -35,25 +39,24 @@ pub struct RenderStats {
 }
 
 impl RenderStats {
-    /// An upper guess of the GPU draw calls: one, plus one for each
-    /// thing that starts a new one.
+    /// A guess of the GPU draw calls: a sprite batch each, and one for
+    /// each other thing that starts one. Text and shapes changing
+    /// textures inside macroquad are not seen, so a UI sends more.
     pub fn draw_calls_guess(&self) -> u64 {
-        1 + self.model_draws
-            + self.texture_switches
-            + self.material_changes
-            + self.flushes
-            + self.target_switches
+        (self.batches + self.material_changes + self.flushes + self.target_switches).max(1)
     }
 
-    /// One line for a log: `sprites 4000 (0 on the CPU), …`.
+    /// One line for a log: `~2 draw calls: 4000 draws, …`.
     pub fn line(&self) -> String {
         format!(
-            "~{} draw calls: {} draws, {} sprites ({} placed), {} under a model matrix, \
-             {} texture switches, {} material changes, {} flushes, {} target switches, {} vertices",
+            "~{} draw calls: {} draws, {} sprites ({} placed) in {} batches, {} under a model \
+             matrix, {} texture switches, {} material changes, {} flushes, {} target switches, \
+             {} vertices",
             self.draw_calls_guess(),
             self.draws,
             self.sprites,
             self.placed,
+            self.batches,
             self.model_draws,
             self.texture_switches,
             self.material_changes,
@@ -69,17 +72,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_guess_adds_every_break_to_one() {
+    fn the_guess_adds_batches_and_breaks() {
         let s = RenderStats {
-            model_draws: 3,
+            batches: 3,
             texture_switches: 2,
             material_changes: 1,
             flushes: 4,
             target_switches: 5,
             ..Default::default()
         };
-        assert_eq!(s.draw_calls_guess(), 16);
-        assert!(s.line().starts_with("~16 draw calls"));
+        assert_eq!(s.draw_calls_guess(), 13);
+        assert!(s.line().starts_with("~13 draw calls"));
         assert_eq!(RenderStats::default().draw_calls_guess(), 1);
     }
 }

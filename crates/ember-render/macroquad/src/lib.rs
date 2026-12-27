@@ -22,6 +22,7 @@ pub mod gamepad;
 mod input;
 mod looks;
 pub mod platform;
+mod queue;
 mod renderer;
 mod run;
 mod shaders;
