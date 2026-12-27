@@ -1903,7 +1903,7 @@ fn a_script_fills_chunks_from_chunk_needed() {
         &[(
             "scripts/a.luau",
             r##"
-export = { asked = 0, noise = 0 }
+export = { asked = 0, noise = 0, saved = 0 }
 function ready(self)
     self:connect("World", "chunk_needed", "fill")
     self.noise = math.noise(0.5, 0.25, seed or 0)
@@ -1920,6 +1920,10 @@ function process(self, dt)
     local map = self:get_node("World")
     if map:is_chunk_loaded(0, 1) and #map:edited_chunks() == 0 and self.asked > 0 then
         map:erase_cell(3, 12)
+        -- A save: the edits as a table, and back.
+        local edits = map.edits
+        self.saved = #edits["0,1"]
+        map.edits = edits
     end
 end
 "##,
@@ -1929,10 +1933,12 @@ end
     assert_eq!(g.errors(), Vec::<String>::new());
     let root = g.tree.root().unwrap();
     // The view (no frame drawn: a point at 0, 0) and one chunk around it,
-    // in chunk rows 0 and 1.
-    assert_eq!(g.field(root, "asked"), Some(Variant::Int(6)));
+    // in chunk rows 0 and 1: six; then six again, as setting `edits` makes
+    // the chunks again.
+    assert_eq!(g.field(root, "asked"), Some(Variant::Int(12)));
     let m = g.tree.get_as::<ember_scene::ChunkedTileMap>(map).unwrap();
     assert_eq!(m.get_cell(3, 12), None);
     assert_eq!(m.get_cell(4, 15), Some('#'));
     assert_eq!(m.edited_chunks(), vec![(0, 1)]);
+    assert_eq!(g.field(root, "saved"), Some(Variant::Int(1)));
 }
