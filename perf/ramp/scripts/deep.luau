@@ -1,4 +1,4 @@
--- A ramp (ADR-130): plain Node2Ds in chains twenty deep (each the
+-- A ramp (ADR-131): plain Node2Ds in chains twenty deep (each the
 -- child of the one before), under one parent that moves: the same
 -- count as the `nodes` ramp, the tree deep instead of flat.
 local STEPS = { 1000, 10000, 50000, 100000 }

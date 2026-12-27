@@ -6,7 +6,7 @@ with a baseline saved on the same machine, it fails when a change made a
 case slower. It is not part of `make ci`: the numbers depend on the
 machine (ADR-124). Since v0.5 it also says how many of a thing fit in a
 frame, what a frame allocates, where the CPU's time goes and what single
-calls cost (ADR-130), and it times a game of your own the same way
+calls cost (ADR-131), and it times a game of your own the same way
 (`make perf-game`, or the bridge's `measure_game`).
 
 ## What is measured
@@ -106,7 +106,7 @@ bookkeeping. They are in the table *Small costs*, in nanoseconds, and
 
 `ember-editor perf`, `play` and `test`, and the editor's Play, stop a
 script callback that runs for five seconds. The hook that does it counts
-the turns of a Luau loop and reads the clock once in 64 (ADR-131): a
+the turns of a Luau loop and reads the clock once in 64 (ADR-132): a
 count for every turn, which `ember-player` and an exported game, with no
 limit set, do not pay.
 

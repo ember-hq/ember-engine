@@ -1,4 +1,4 @@
-//! Small costs, timed in loops (v0.5 Q11, ADR-130): the `micro` case of
+//! Small costs, timed in loops (v0.5 Q11, ADR-131): the `micro` case of
 //! `ember-editor perf`.
 //!
 //! What one call costs where a frame's time does not show it: a typed

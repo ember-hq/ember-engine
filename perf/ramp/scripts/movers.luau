@@ -1,4 +1,4 @@
--- A ramp (ADR-130), the bunny test: sprites of one texture, each moved
+-- A ramp (ADR-131), the bunny test: sprites of one texture, each moved
 -- every frame by this one script (a read of nothing, a write of
 -- `position`), bouncing off the window's edges. What a swarm costs when
 -- a game moves it from Luau.

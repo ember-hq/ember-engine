@@ -1,5 +1,5 @@
 //! A node whose property a script wrote catches up once, at the end of
-//! the pass (`NodeTree::touch`, `Node::catch_up`; v0.5 Q12, ADR-131).
+//! the pass (`NodeTree::touch`, `Node::catch_up`; v0.5 Q12, ADR-132).
 
 mod common;
 use common::*;

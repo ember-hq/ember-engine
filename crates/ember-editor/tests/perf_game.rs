@@ -1,5 +1,5 @@
 //! `ember-editor perf --game` and the bridge's `measure` (v0.5 Q11,
-//! ADR-130), through the real program: a game folder is played in a
+//! ADR-131), through the real program: a game folder is played in a
 //! process of its own and its numbers come back.
 //!
 //! The run opens a hidden window, so it needs a display: the tests are

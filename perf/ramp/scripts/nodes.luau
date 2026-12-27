@@ -1,4 +1,4 @@
--- A ramp (ADR-130): plain Node2Ds, all right under one parent that
+-- A ramp (ADR-131): plain Node2Ds, all right under one parent that
 -- moves. Nothing is drawn and no script runs for them: what the tree
 -- itself costs per node, each frame.
 local STEPS = { 1000, 10000, 50000, 100000 }

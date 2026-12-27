@@ -1,4 +1,4 @@
--- What single calls cost (ADR-130). During the warm-up, one test a
+-- What single calls cost (ADR-131). During the warm-up, one test a
 -- frame: a loop of the same call, timed with `perf.clock()`, the best
 -- of five rounds, the empty loop's own time taken off. Each prints
 -- `perf: <name> <value> ns`, which `ember-editor perf` keeps. Then the

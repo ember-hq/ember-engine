@@ -1,4 +1,4 @@
-//! Counting what the program asks the allocator for (v0.5 Q11, ADR-130).
+//! Counting what the program asks the allocator for (v0.5 Q11, ADR-131).
 //!
 //! `ember-editor`'s binary installs [`Counting`] as its allocator: the
 //! system's, with two counters in front. `ember-editor perf` reads them

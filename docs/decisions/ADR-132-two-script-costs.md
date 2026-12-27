@@ -1,11 +1,11 @@
-# ADR-131: Two script costs the numbers found: a write to many nodes, the time limit's clock
+# ADR-132: Two script costs the numbers found: a write to many nodes, the time limit's clock
 
 Status: proposed 2026-12-27 (engine v0.5, round Q12).
 Move this page to the design notes' v0.5 decisions page when it is accepted.
 
 ## Context
 
-The measuring round (ADR-130) found two costs in the way scripts run,
+The measuring round (ADR-131) found two costs in the way scripts run,
 both small to fix and both confirmed by a trial before this round:
 
 1. `NodeTree::touch` is called at every property a script writes on a
@@ -45,7 +45,7 @@ same five seconds.
 
 ## Consequences
 
-M2 Pro, release, median of 3 runs, before (ADR-130's baseline) and
+M2 Pro, release, median of 3 runs, before (ADR-131's baseline) and
 after, the same afternoon:
 
 | | Before | After |
@@ -65,7 +65,7 @@ step was most of it.
 
 `ramp-movers` at 50,000 is now 40 ms, of which the script is 18 ms (a
 `vec2` and a write for each sprite), the sprites' own process 6 ms and
-the draw 13 ms. What is left of ADR-130's findings, for a later round
+the draw 13 ms. What is left of ADR-131's findings, for a later round
 if a game asks: the draw pass's cost and memory per node (3), the
 allocations of a script callback and of a property written (4).
 

@@ -22,7 +22,7 @@
 //! when a case got slower or bigger than the tolerance allows.
 //! `--save-baseline` writes the run as that baseline.
 //!
-//! Since Q11 (ADR-130) a case also says how many allocations a frame
+//! Since Q11 (ADR-131) a case also says how many allocations a frame
 //! makes ([`crate::alloc_count`]) and where the CPU's time goes (the
 //! profiler of ADR-099, on for [`PROFILE_FRAMES`] frames played after
 //! the timed ones). *Ramps* grow their tree in steps and time each step;
@@ -98,7 +98,7 @@ pub enum Kind {
         dir: &'static str,
         hands: Option<&'static str>,
     },
-    /// A ramp (ADR-130): a scene of a game folder whose script grows the
+    /// A ramp (ADR-131): a scene of a game folder whose script grows the
     /// tree in steps. It plays `frames` frames (not `--frames`) and each
     /// step, the frames where the tree's size holds, is timed.
     Ramp {
@@ -335,7 +335,7 @@ pub struct CaseResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draw_calls: Option<u64>,
     /// What a frame's work asks the allocator for, on average (Q11,
-    /// ADR-130); `None` when the program does not count.
+    /// ADR-131); `None` when the program does not count.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allocs: Option<Allocs>,
     /// Where the CPU's time goes, from the profiler's frames.
@@ -1246,7 +1246,7 @@ numbers mean nothing.
                      macos-aarch64)
   --list             list the cases and stop
 
-A game of your own, timed the same way (ADR-130):
+A game of your own, timed the same way (ADR-131):
 
   --game <folder>    time this game folder instead of the suite
   --scene <scene>    its scene to play (default: its main scene)
@@ -1576,7 +1576,7 @@ fn run_one(args: &PerfArgs, json: &Path, classes: ClassDB) -> i32 {
 // ─── A game measured for the bridge ───
 
 /// What the bridge's `measure` op asks for (the MCP tool
-/// `measure_game`, ADR-130).
+/// `measure_game`, ADR-131).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MeasureAsk {
     /// The program that plays it: this one (`std::env::current_exe`).

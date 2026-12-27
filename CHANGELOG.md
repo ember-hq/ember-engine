@@ -17,7 +17,7 @@ the starter kit.
   they name. A picture opens in its own tab: the wheel zooms in whole
   steps, a drag pans, a double click shows its true size.
 
-- **Performance numbers, part two** (ADR-130). `make perf` gains six
+- **Performance numbers, part two** (ADR-131). `make perf` gains six
   cases: four *ramps* that grow their tree in steps and say how many fit
   in a 60 FPS frame (`ramp-sprites`, `ramp-movers`, the same sprites
   moved by one Luau script, `ramp-nodes` and `ramp-deep`, up to 100,000
@@ -378,10 +378,10 @@ the starter kit.
   with "…" and no longer runs into its size.
 
 - **A script that writes to many nodes in one frame no longer slows
-  down with the square of their number** (ADR-131): 50,000 sprites moved
+  down with the square of their number** (ADR-132): 50,000 sprites moved
   by one Luau script took 566 ms a frame and take 40. About 21,200 fit
   in a 60 FPS frame, from 6,700.
-- **The script time limit costs less** (ADR-131). The editor's Play,
+- **The script time limit costs less** (ADR-132). The editor's Play,
   `ember-editor play`, `test` and `perf` stop a callback that runs for
   five seconds; the check read the clock at every turn of a Luau loop
   and now reads it once in 64. An empty loop turn went from 20 ns to 9,

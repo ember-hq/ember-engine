@@ -5,7 +5,7 @@
 //! A game opens its own scenes through `ember_editor::run` (ADR-039).
 
 /// The system's allocator, counting: `ember-editor perf` reports the
-/// allocations a frame makes (ADR-130).
+/// allocations a frame makes (ADR-131).
 #[global_allocator]
 static ALLOCATOR: ember_editor::alloc_count::Counting = ember_editor::alloc_count::Counting;
 

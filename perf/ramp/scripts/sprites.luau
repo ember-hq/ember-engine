@@ -1,4 +1,4 @@
--- A ramp (ADR-130): sprites of one texture, scattered and overlapping,
+-- A ramp (ADR-131): sprites of one texture, scattered and overlapping,
 -- under a parent that moves, so each one's place changes every frame
 -- and no script runs for them. `ember-editor perf` times the frames of
 -- each step; a step is the frames where the tree's size holds.

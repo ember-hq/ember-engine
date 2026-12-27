@@ -148,7 +148,7 @@ pub(crate) struct Shared {
 /// The time limit's hook reads the clock once in this many turns (a
 /// turn: a loop going round, or a call). Reading it at every turn made
 /// an empty loop turn cost 20 ns; counted this way it costs 9 (v0.5
-/// Q12, ADR-131), and a script is stopped at most 64 turns late.
+/// Q12, ADR-132), and a script is stopped at most 64 turns late.
 const CLOCK_EVERY: u32 = 64;
 
 impl Shared {

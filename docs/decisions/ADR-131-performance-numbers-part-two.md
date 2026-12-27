@@ -1,4 +1,4 @@
-# ADR-130: Performance numbers, part two: ramps, allocations, the CPU's parts, small costs, any game
+# ADR-131: Performance numbers, part two: ramps, allocations, the CPU's parts, small costs, any game
 
 Status: proposed 2026-12-27 (engine v0.5, round Q11).
 Move this page to the design notes' v0.5 decisions page when it is accepted.
@@ -132,7 +132,7 @@ The demo game ("Let's Make Some Firewood", its first morning played by
 about 200 draw calls, 6700 allocations a frame.
 
 What the numbers found. None is fixed in this round: this one only
-measures. Findings 1 and 2 are fixed in round Q12 (ADR-131), which has
+measures. Findings 1 and 2 are fixed in round Q12 (ADR-132), which has
 the numbers after; the table above is the *before*.
 
 1. **Writing a property of many nodes from Luau is quadratic.**
@@ -166,7 +166,7 @@ the numbers after; the table above is the *before*.
    steps.
 
 `make perf` takes several minutes instead of one. Most of it was
-`ramp-movers`' last step until finding 1 below was fixed (ADR-131): 150
+`ramp-movers`' last step until finding 1 below was fixed (ADR-132): 150
 frames of 566 ms, three times, is over four minutes. The ramps hold up to 1.4 GB
 for a moment (100,000 nodes).
 

@@ -1003,7 +1003,7 @@ pub struct Timed {
     /// Nodes in the tree after the last frame.
     pub nodes: usize,
     /// Nodes in the tree after each frame: a ramp's steps are read from
-    /// it (ADR-130).
+    /// it (ADR-131).
     pub nodes_at: Vec<usize>,
     /// Each frame's allocations during its work: (how many, the bytes
     /// asked for). Empty when the program does not count them
@@ -1016,7 +1016,7 @@ pub struct Timed {
     /// top of the frames asked for. Set before the run.
     pub profile_frames: u32,
     /// What the game's scripts printed starting with `perf: `, without
-    /// it: a game's own numbers (ADR-130).
+    /// it: a game's own numbers (ADR-131).
     pub notes: Vec<String>,
     /// What the renderer sent the GPU in the last whole frame (Q10).
     pub render: ember_render_macroquad::RenderStats,

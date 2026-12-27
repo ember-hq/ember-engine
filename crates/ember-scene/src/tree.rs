@@ -35,7 +35,7 @@ struct NodeSlot {
     /// children are then (v0.4 Q2).
     out_transform: Option<ember_core::math::Transform2D>,
     /// In the tree's `touched` list: a script wrote one of its
-    /// properties in this pass (v0.5 Q12, ADR-131).
+    /// properties in this pass (v0.5 Q12, ADR-132).
     touched: bool,
 }
 
@@ -1339,7 +1339,7 @@ impl NodeTree {
     ///
     /// The slot says whether the node is in the list already: looking
     /// through the list instead made a pass that wrote to `n` nodes cost
-    /// `n²` (50,000 sprites moved from Luau: 566 ms a frame, ADR-131).
+    /// `n²` (50,000 sprites moved from Luau: 566 ms a frame, ADR-132).
     pub fn touch(&mut self, id: NodeId) {
         if let Some(slot) = self.nodes.get_mut(id)
             && !slot.touched
