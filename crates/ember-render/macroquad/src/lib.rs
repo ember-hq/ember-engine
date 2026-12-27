@@ -17,6 +17,8 @@
 //! ```
 
 mod app;
+#[cfg(not(target_arch = "wasm32"))]
+mod backend;
 mod batch;
 mod convert;
 pub mod gamepad;
@@ -27,9 +29,11 @@ mod queue;
 mod renderer;
 mod run;
 mod shaders;
-mod stats;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use backend::Macroquad;
 pub use ember_servers as servers;
+pub use ember_servers::RenderStats;
 pub use input::poll_input;
 pub use platform::Platform;
 pub use renderer::MacroquadRenderer;
@@ -39,7 +43,6 @@ pub use run::{
     FetchStep, Fetched, WindowConfig, WindowIcon, run, run_window, run_window_fetching,
     run_window_with,
 };
-pub use stats::RenderStats;
 
 // Re-export macroquad, the only path to it outside the two backend
 // crates. No game imports it (checked by `make macroquad`).

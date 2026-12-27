@@ -12,6 +12,7 @@
 //! uses them. See `tests/contract.rs` for the trait-shape verification.
 
 pub mod audio;
+pub mod backend;
 // Bitmap pixel fonts: BMFont .fnt metrics, drawn as sprites (v0.5 E1).
 pub mod bitmap_font;
 pub mod bounds;
@@ -25,10 +26,12 @@ pub mod physics;
 pub mod rendering;
 pub mod rounded;
 pub mod shader;
+pub mod stats;
 pub mod transform;
 pub mod types;
 
 pub use audio::AudioServer;
+pub use backend::{Backend, Headless};
 pub use bitmap_font::{BitmapFont, BitmapFontData};
 pub use bounds::BoundsRecorder;
 pub use camera::Camera2d;
@@ -47,6 +50,7 @@ pub use shader::{
     Builtin, Material, ParamKind, ShaderCode, ShaderError, ShaderId, ShaderParam, ShaderRef,
     ShaderTarget,
 };
+pub use stats::RenderStats;
 pub use transform::TransformStack;
 pub use types::{
     AudioClipId, AudioFeature, Circle, ColorVertex, FontId, RenderFeature, SoundId, TextMetrics,

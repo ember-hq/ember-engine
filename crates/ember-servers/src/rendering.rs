@@ -20,7 +20,8 @@
 
 use crate::{
     BlendMode, Camera2d, Circle, FontId, Light, Material, Outlines, Picture, RenderFeature,
-    ServerError, ShaderCode, ShaderId, SpriteFx, TextMetrics, TextureFilter, TextureId,
+    RenderStats, ServerError, ShaderCode, ShaderId, SpriteFx, TextMetrics, TextureFilter,
+    TextureId,
 };
 use ember_core::math::Rect;
 use ember_core::{Color, Image};
@@ -448,6 +449,18 @@ pub trait RenderingServer {
     /// read back.
     fn read_back(&mut self, _area: Rect) -> Option<Image> {
         None
+    }
+
+    /// Send the draws still held back and wait until the GPU has drawn
+    /// them: what `ember-editor perf` times as a frame's whole cost
+    /// (ADR-124). It stalls the pipeline on purpose; a game never calls
+    /// it. Nothing to do for a server with no GPU behind it.
+    fn wait_for_gpu(&mut self) {}
+
+    /// What the last whole frame sent the GPU (Q10, ADR-126). All zeros
+    /// for a server that does not count.
+    fn frame_stats(&self) -> RenderStats {
+        RenderStats::default()
     }
 }
 
