@@ -7,6 +7,7 @@ members = [
     "crates/ember-macros",
     "crates/ember-servers",
     "crates/ember-render/macroquad",
+    "crates/ember-render/wgpu",
     "crates/ember-audio/macroquad",
     "crates/ember-input",
     "crates/ember-scene",
@@ -32,6 +33,7 @@ ember-physics          = { path = "crates/ember-physics" }
 ember-macros           = { path = "crates/ember-macros" }
 ember-servers          = { path = "crates/ember-servers" }
 ember-render-macroquad = { path = "crates/ember-render/macroquad" }
+ember-render-wgpu      = { path = "crates/ember-render/wgpu" }
 ember-audio-macroquad  = { path = "crates/ember-audio/macroquad" }
 ember-input            = { path = "crates/ember-input" }
 ember-scene            = { path = "crates/ember-scene" }
@@ -76,6 +78,13 @@ macroquad = { version = "0.4", features = ["audio"] }
 # The engine's own text (ADR-137): the rasterizer macroquad uses, so the
 # two agree to the pixel while both are here.
 fontdue = "0.9"
+# The second backend (ADR-134, ADR-139): each system's own graphics API.
+# Its own defaults less the browser's WebGPU, which is a later stage.
+wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "metal", "vulkan", "dx12", "gles"] }
+# Waits for wgpu's two start-up calls, which are futures.
+pollster = "0.4"
+# A vertex as the bytes the GPU reads.
+bytemuck = { version = "1", features = ["derive"] }
 # Reads a shader with no GPU: the check every system runs, and the way
 # to wgpu's shading language (ADR-138). Only its GLSL reader and its
 # WGSL writer.

@@ -1,0 +1,19 @@
+[package]
+name = "ember-render-wgpu"
+version.workspace = true
+edition.workspace = true
+description = "Ember's second rendering backend: wgpu (Metal, Vulkan, Direct3D 12)."
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ember-core.workspace = true
+ember-servers.workspace = true
+glam.workspace = true
+wgpu.workspace = true
+pollster.workspace = true
+bytemuck.workspace = true
+
+[dev-dependencies]
+glam.workspace = true

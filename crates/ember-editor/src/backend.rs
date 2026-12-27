@@ -7,6 +7,7 @@
 //! runs a generic function with it. A new backend is a line in each.
 
 pub use ember_render_macroquad::Macroquad;
+pub use ember_render_wgpu::Wgpu;
 pub use ember_servers::{Backend, Headless};
 
 /// The variable that names the backend when `--backend` does not.
@@ -40,17 +41,21 @@ pub enum Which {
     /// OpenGL through macroquad: what a player's window draws with.
     #[default]
     Macroquad,
+    /// The system's own graphics API through wgpu (ADR-139): the
+    /// backend in the making. It draws pictures with no window.
+    Wgpu,
     /// No GPU and no pictures: the game and its scripts run, nothing is
     /// drawn. For a machine with no display.
     Headless,
 }
 
 impl Which {
-    pub const ALL: [Self; 2] = [Self::Macroquad, Self::Headless];
+    pub const ALL: [Self; 3] = [Self::Macroquad, Self::Wgpu, Self::Headless];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Macroquad => Macroquad::NAME,
+            Self::Wgpu => Wgpu::NAME,
             Self::Headless => Headless::NAME,
         }
     }
@@ -59,6 +64,7 @@ impl Which {
     pub fn draws(self) -> bool {
         match self {
             Self::Macroquad => Macroquad::DRAWS,
+            Self::Wgpu => Wgpu::DRAWS,
             Self::Headless => Headless::DRAWS,
         }
     }
@@ -98,6 +104,10 @@ macro_rules! with_backend {
                 type $b = $crate::backend::Macroquad;
                 $body
             }
+            $crate::backend::Which::Wgpu => {
+                type $b = $crate::backend::Wgpu;
+                $body
+            }
             $crate::backend::Which::Headless => {
                 type $b = $crate::backend::Headless;
                 $body
@@ -117,6 +127,7 @@ mod tests {
         }
         assert_eq!(Which::default(), Which::Macroquad);
         assert!(Which::Macroquad.draws());
+        assert!(Which::Wgpu.draws());
         assert!(!Which::Headless.draws());
     }
 
@@ -124,7 +135,7 @@ mod tests {
     fn an_unknown_name_says_which_exist() {
         let why = Which::parse("vulkan").unwrap_err();
         assert!(why.contains("vulkan"), "{why}");
-        assert!(why.contains("macroquad, headless"), "{why}");
+        assert!(why.contains("macroquad, wgpu, headless"), "{why}");
     }
 
     /// Every `.rs` file under `dir`, with its text.
@@ -156,6 +167,9 @@ mod tests {
             concat!("Macroquad", "Renderer"),
             concat!("Macroquad", "Audio"),
             concat!("macroquad", "::"),
+            concat!("ember_render_", "wgpu"),
+            concat!("Wgpu", "Renderer"),
+            concat!("wgpu", "::"),
         ];
         for (file, text) in &files {
             if file.ends_with("src/backend.rs") || file.ends_with("src\\backend.rs") {
