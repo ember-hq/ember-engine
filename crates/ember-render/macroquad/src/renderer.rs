@@ -1663,7 +1663,7 @@ impl RenderingServer for MacroquadRenderer {
             None => gl_use_default_material(),
         };
         let shown = dst.w * self.surface().scale;
-        let texture = match looks::grow_by(w, shown) {
+        let texture = match ember_servers::mesh::place::grow_by(w, shown) {
             Some(by) => {
                 let (gw, gh) = (w * by, h * by);
                 let big = self.grown.sized(gw, gh, FilterMode::Linear);

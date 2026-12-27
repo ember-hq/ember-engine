@@ -520,18 +520,6 @@ pub fn draw_target(texture: &Texture2D, dst: Rect) {
     );
 }
 
-/// The whole number a `size`-pixel picture is grown by, sharp, before it
-/// is brought down to `shown` pixels: `None` when it can be drawn at that
-/// size directly (a whole number already, or smaller than the picture).
-pub fn grow_by(size: u32, shown: f32) -> Option<u32> {
-    let scale = shown / size as f32;
-    if scale <= 1.0 || (scale - scale.round()).abs() * (size as f32) < 0.5 {
-        return None;
-    }
-    let most = (4096 / size.max(1)).max(1);
-    Some((scale.ceil() as u32).min(most))
-}
-
 /// One light as triangles of the glow picture, in pixels: `place` maps
 /// the world to them and `scale` is how many a unit covers.
 pub fn light_mesh(light: &Light, center: Vec2, radius: f32) -> (Vec<(Vec2, Vec2, f32)>, Vec<u16>) {
@@ -640,14 +628,6 @@ mod tests {
             assert!(!source.contains("RELIEF"), "{kind:?}");
             assert!(source.starts_with("#version 100"));
         }
-    }
-
-    #[test]
-    fn a_picture_is_grown_to_the_next_whole_number() {
-        assert_eq!(grow_by(270, 540.0), None, "twice: sharp as it is");
-        assert_eq!(grow_by(270, 700.0), Some(3));
-        assert_eq!(grow_by(270, 200.0), None);
-        assert_eq!(grow_by(1920, 5000.0), Some(2), "never over 4096 pixels");
     }
 
     #[test]
