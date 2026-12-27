@@ -39,6 +39,15 @@ impl NoiseKind {
     }
 }
 
+impl crate::VariantValue for NoiseKind {
+    fn to_variant(&self) -> crate::Variant {
+        crate::Variant::String(self.name().into())
+    }
+    fn from_variant(v: &crate::Variant) -> Option<Self> {
+        Self::from_name(v.as_str()?)
+    }
+}
+
 /// The settings of a [`Noise`]. All sizes are in world units.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NoiseParams {

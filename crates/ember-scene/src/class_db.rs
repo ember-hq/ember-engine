@@ -180,9 +180,13 @@ pub const BUILTIN_GROUPS: &[(&str, NodeGroup)] = &[
     ("Tween", NodeGroup::Node),
     ("AudioPlayer", NodeGroup::Node),
     ("MusicPlayer", NodeGroup::Node),
+    ("WorldSeed", NodeGroup::Node),
+    ("ScatterKind", NodeGroup::Node),
     ("Node2D", NodeGroup::Node2D),
     ("Camera2D", NodeGroup::Node2D),
     ("ParallaxLayer", NodeGroup::Node2D),
+    ("NoiseLayer", NodeGroup::Node2D),
+    ("Scatter2D", NodeGroup::Node2D),
     ("Path2D", NodeGroup::Node2D),
     ("PathFollow2D", NodeGroup::Node2D),
     ("Sprite", NodeGroup::CanvasItem),
@@ -209,9 +213,13 @@ pub const BUILTIN_CLASSES: &[&str] = &[
     "Tween",
     "AudioPlayer",
     "MusicPlayer",
+    "WorldSeed",
+    "ScatterKind",
     "Node2D",
     "Camera2D",
     "ParallaxLayer",
+    "NoiseLayer",
+    "Scatter2D",
     "Path2D",
     "PathFollow2D",
     "Sprite",
@@ -251,9 +259,13 @@ pub fn register_builtin(classes: &mut ClassDB) {
     add::<crate::Tween>(classes);
     add::<crate::AudioPlayer>(classes);
     add::<crate::MusicPlayer>(classes);
+    add::<crate::WorldSeedNode>(classes);
+    add::<crate::ScatterKind>(classes);
     add::<crate::Node2D>(classes);
     add::<crate::Camera2D>(classes);
     add::<crate::ParallaxLayer>(classes);
+    add::<crate::NoiseLayer>(classes);
+    add::<crate::Scatter2D>(classes);
     add::<crate::Path2D>(classes);
     add::<crate::PathFollow2D>(classes);
     add::<crate::Sprite>(classes);

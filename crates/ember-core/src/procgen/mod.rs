@@ -11,7 +11,7 @@
 //! | [`Noise`] | value or gradient noise in 1D and 2D, fBm octaves, ridges, domain warp |
 //! | [`scatter_line`] / [`scatter_area`] | blue-noise points with per-kind spacing, seamless across chunks |
 //! | [`Scatter`] | kinds placed by rules: height, slope, relief, depth, masks, keep-out, ages |
-//! | [`ground_at`], [`cover_depth`], [`flattest`] | the ground's slope and relief, snow by slope and wind, a flat spot to build on |
+//! | [`ground_at`], [`cover_depth`], [`flattest`], [`flatten`] | the ground's slope and relief, snow by slope and wind, finding and making a flat spot to build on |
 //!
 //! ## Filling a chunk
 //!
@@ -32,15 +32,16 @@
 mod noise;
 mod scatter;
 mod seed;
+mod terrain;
 
 pub use noise::{Noise, NoiseKind, NoiseParams, base1, base2};
 pub use scatter::{
-    Candidate, Ground, KindRule, Point, Proposal, Scatter, ScatterMode, Span, cover_depth,
-    flattest, ground_at, scatter_area, scatter_line,
+    Candidate, KindRule, Point, Proposal, Scatter, ScatterMode, Span, scatter_area, scatter_line,
 };
 pub use seed::{
     Pcg32, Stream, WorldSeed, fnv1a64, mix, mix2, mix3, pick_weighted, splitmix64, unit,
 };
+pub use terrain::{Flat, Ground, cover_depth, flatten, flattest, ground_at};
 
 /// A fingerprint of everything a seed makes with the default settings: a
 /// stretch of 1D and 2D noise of both kinds (with ridges and a warp) and

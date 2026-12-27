@@ -1,0 +1,943 @@
+//! Procedural generation nodes (v0.5 G1, ADR-121): `WorldSeed`,
+//! `NoiseLayer`, `Scatter2D` and its `ScatterKind`s. The maths is in
+//! [`ember_core::procgen`]; these nodes set it up in a scene, preview it,
+//! and answer scripts.
+
+use crate::{DrawContext, Node, NodeContext, NodeId, NodeTree};
+use ember_core::math::{Rect, Transform2D};
+use ember_core::procgen::{
+    Flat, KindRule, Noise, NoiseKind, NoiseParams, Point, Scatter, ScatterMode, Span, WorldSeed,
+};
+use ember_core::{Color, Variant, VariantValue};
+use ember_macros::Node;
+use ember_servers::ColorVertex;
+use glam::Vec2;
+
+/// The seed of a whole generated world. Put one in a scene: every
+/// `NoiseLayer` and `Scatter2D` draws from it, each from its own named
+/// stream, so the same seed always makes the same world, and a new game
+/// can ask for a new one (`world.seed = math.random(0, 4294967295)`).
+/// `seed:code()` gives a short code to show and share (`"3F7K-Q2M"`),
+/// `seed:set_text(t)` reads one back, or any word.
+#[derive(Node, Debug, Clone)]
+#[class_name = "WorldSeed"]
+pub struct WorldSeedNode {
+    name: String,
+    /// The world's seed, 0 to 4294967295. The same number makes the same world.
+    #[export]
+    pub seed: u32,
+}
+
+impl Default for WorldSeedNode {
+    fn default() -> Self {
+        Self {
+            name: "WorldSeed".into(),
+            seed: 0,
+        }
+    }
+}
+
+impl WorldSeedNode {
+    pub fn new(seed: u32) -> Self {
+        Self {
+            seed,
+            ..Self::default()
+        }
+    }
+
+    pub fn world_seed(&self) -> WorldSeed {
+        WorldSeed(self.seed)
+    }
+}
+
+impl Node for WorldSeedNode {
+    fn wants_process(&self) -> bool {
+        false
+    }
+    fn wants_physics_process(&self) -> bool {
+        false
+    }
+}
+
+/// The seed of the first `WorldSeed` in `tree` (from its root), or 0.
+pub fn world_seed(tree: &NodeTree) -> WorldSeed {
+    let Some(root) = tree.root() else {
+        return WorldSeed(0);
+    };
+    let id = if tree.get_as::<WorldSeedNode>(root).is_some() {
+        Some(root)
+    } else {
+        tree.find_by_class::<WorldSeedNode>(root)
+    };
+    id.and_then(|id| tree.get_as::<WorldSeedNode>(id))
+        .map_or(WorldSeed(0), WorldSeedNode::world_seed)
+}
+
+/// What a [`NoiseLayer`] draws, to tune it by eye (in the editor too).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum NoisePreview {
+    /// Nothing: the layer only answers scripts and other nodes.
+    #[default]
+    None,
+    /// Its 1D values as a line: `y` is the value at each `x`.
+    Line,
+    /// The same line, filled down to the bottom of `preview_size`: ground.
+    Ground,
+    /// Its 2D values as a grid of cells from `low_color` to `color`.
+    Field,
+}
+
+impl VariantValue for NoisePreview {
+    fn to_variant(&self) -> Variant {
+        Variant::String(
+            match self {
+                Self::None => "None",
+                Self::Line => "Line",
+                Self::Ground => "Ground",
+                Self::Field => "Field",
+            }
+            .into(),
+        )
+    }
+    fn from_variant(v: &Variant) -> Option<Self> {
+        Some(match v.as_str()? {
+            "None" => Self::None,
+            "Line" => Self::Line,
+            "Ground" => Self::Ground,
+            "Field" => Self::Field,
+            _ => return None,
+        })
+    }
+}
+
+/// A [`NoiseLayer`] made concrete with a seed: its noise and its flat
+/// spots. Pure and cheap to copy around; what scripts and scatters sample.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayerNoise {
+    pub noise: Noise,
+    pub flats: Vec<Flat>,
+    pub flat_blend: f64,
+}
+
+impl LayerNoise {
+    /// The 1D value at `x`, the flat spots held level.
+    pub fn sample1(&self, x: f64) -> f64 {
+        if self.flats.is_empty() {
+            return self.noise.sample1(x);
+        }
+        let n = self.noise;
+        ember_core::procgen::flatten(&|x| n.sample1(x), x, &self.flats, self.flat_blend)
+    }
+
+    /// The 2D value at `(x, y)` (flat spots do not apply).
+    pub fn sample2(&self, x: f64, y: f64) -> f64 {
+        self.noise.sample2(x, y)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct PreviewKey {
+    layer: LayerNoise,
+    mode: NoisePreview,
+    size: Vec2,
+    step: f32,
+}
+
+/// A field of smooth noise: hills along a side view (1D), patches of dry
+/// ground, ore or fog (2D). Its numbers come from the scene's
+/// `WorldSeed` and its own `stream` name, so two layers with different
+/// streams never look alike, and the same seed always gives the same
+/// values, native or web.
+///
+/// Scripts sample it (`layer:sample(x)`, `layer:sample2(x, y)`) and a
+/// `Scatter2D` stands on it (`ground`) or masks with it. Its value is
+/// `offset + amplitude * noise`, the noise in -1..1. `preview` draws it in
+/// the node's own space, from (0, 0) to `preview_size`: leave the node at
+/// (0, 0) to see it where the world uses it.
+#[derive(Node, Debug, Clone)]
+#[class_name = "NoiseLayer"]
+pub struct NoiseLayer {
+    name: String,
+    #[transform]
+    pub transform: Transform2D,
+    /// Off: the preview is hidden with everything under it. Sampling still works.
+    #[export]
+    pub visible: bool,
+    /// The name of its random stream: layers with different names are unrelated,
+    /// whatever the seed.
+    #[export]
+    pub stream: String,
+    /// Value is soft and blobby; Gradient (Perlin-style) has fewer grid marks.
+    #[export(enum = "Value,Gradient")]
+    pub kind: NoiseKind,
+    /// The size of the biggest bumps, in pixels: 200 makes a hill about every 200
+    /// pixels.
+    #[export]
+    pub scale: f32,
+    /// How many layers of finer detail are added on top, 1 to 12.
+    #[export]
+    pub octaves: u32,
+    /// How much finer each octave is than the one before (usually 2).
+    #[export]
+    pub lacunarity: f32,
+    /// How much weaker each octave is than the one before (usually 0.5).
+    #[export]
+    pub gain: f32,
+    /// On: the noise folds into sharp crests: ridges, ravines, veins.
+    #[export]
+    pub ridged: bool,
+    /// How far another noise pushes this one around, in pixels: 0 is off, about
+    /// half the scale twists it.
+    #[export]
+    pub warp: f32,
+    /// What the noise (-1 to 1) is multiplied by: 60 makes hills 60 pixels up
+    /// and down.
+    #[export]
+    pub amplitude: f32,
+    /// What is added after amplitude: where the middle of the hills is.
+    #[export]
+    pub offset: f32,
+    /// Stretches held level along x, each (centre x, half width): a cabin's spot.
+    /// 1D values only.
+    #[export]
+    pub flats: Vec<Vec2>,
+    /// How many pixels a flat stretch takes to ease back into the hills.
+    #[export]
+    pub flat_blend: f32,
+    /// What it draws: None, Line (the 1D values), Ground (the line filled
+    /// below) or Field (the 2D values as cells).
+    #[export(enum = "None,Line,Ground,Field")]
+    pub preview: NoisePreview,
+    /// The area the preview covers, from the node's (0, 0).
+    #[export]
+    pub preview_size: Vec2,
+    /// The preview's detail in pixels: a line point or a field cell every that many.
+    #[export]
+    pub preview_step: f32,
+    /// The line's or the ground's colour; the field's colour at its highest.
+    #[export]
+    pub color: Color,
+    /// The field's colour at its lowest.
+    #[export]
+    pub low_color: Color,
+    #[export]
+    pub z: f32,
+    /// The seed it drew with last: the scene's `WorldSeed`, read each frame.
+    seed: WorldSeed,
+    /// The preview's values, made while the game runs (the editor makes
+    /// them as it draws).
+    cache: Option<(PreviewKey, Vec<f32>)>,
+}
+
+impl Default for NoiseLayer {
+    fn default() -> Self {
+        Self {
+            name: "NoiseLayer".into(),
+            transform: Transform2D::IDENTITY,
+            visible: true,
+            stream: "noise".into(),
+            kind: NoiseKind::Gradient,
+            scale: 200.0,
+            octaves: 3,
+            lacunarity: 2.0,
+            gain: 0.5,
+            ridged: false,
+            warp: 0.0,
+            amplitude: 1.0,
+            offset: 0.0,
+            flats: Vec::new(),
+            flat_blend: 48.0,
+            preview: NoisePreview::None,
+            preview_size: Vec2::new(640.0, 360.0),
+            preview_step: 8.0,
+            color: Color::rgb(0.86, 0.9, 0.96),
+            low_color: Color::rgb(0.08, 0.1, 0.16),
+            z: 0.0,
+            seed: WorldSeed(0),
+            cache: None,
+        }
+    }
+}
+
+impl NoiseLayer {
+    /// A layer drawing from `stream`, bumps `scale` pixels wide.
+    pub fn new(stream: &str, scale: f32) -> Self {
+        Self {
+            stream: stream.into(),
+            scale,
+            ..Self::default()
+        }
+    }
+
+    pub fn named(mut self, name: &str) -> Self {
+        self.name = name.into();
+        self
+    }
+
+    /// Builder: values span `offset ± amplitude`.
+    pub fn ranged(mut self, offset: f32, amplitude: f32) -> Self {
+        self.offset = offset;
+        self.amplitude = amplitude;
+        self
+    }
+
+    /// Builder: what the preview draws, over `size` pixels.
+    pub fn previewed(mut self, mode: NoisePreview, size: Vec2) -> Self {
+        self.preview = mode;
+        self.preview_size = size;
+        self
+    }
+
+    /// The seed it drew with last (the scene's `WorldSeed`).
+    pub fn seed(&self) -> WorldSeed {
+        self.seed
+    }
+
+    /// Draw from `seed` until the next frame reads the scene's again.
+    pub fn set_seed(&mut self, seed: WorldSeed) {
+        self.seed = seed;
+    }
+
+    /// Its settings as the core's.
+    pub fn params(&self) -> NoiseParams {
+        NoiseParams {
+            kind: self.kind,
+            scale: f64::from(self.scale.max(0.001)),
+            octaves: self.octaves.clamp(1, 12),
+            lacunarity: f64::from(self.lacunarity),
+            gain: f64::from(self.gain),
+            ridged: self.ridged,
+            warp: f64::from(self.warp),
+            amplitude: f64::from(self.amplitude),
+            offset: f64::from(self.offset),
+        }
+    }
+
+    /// The layer made concrete with `seed`.
+    pub fn layer(&self, seed: WorldSeed) -> LayerNoise {
+        LayerNoise {
+            noise: Noise::new(seed.stream(&self.stream), self.params()),
+            flats: self
+                .flats
+                .iter()
+                .map(|f| Flat {
+                    x: f64::from(f.x),
+                    half_width: f64::from(f.y),
+                })
+                .collect(),
+            flat_blend: f64::from(self.flat_blend.max(0.0)),
+        }
+    }
+
+    /// The 1D value at `x` with its last seed.
+    pub fn sample(&self, x: f64) -> f64 {
+        self.layer(self.seed).sample1(x)
+    }
+
+    /// The 2D value at `(x, y)` with its last seed.
+    pub fn sample2(&self, x: f64, y: f64) -> f64 {
+        self.layer(self.seed).sample2(x, y)
+    }
+
+    fn read_seed(&mut self, ctx: &mut NodeContext) {
+        self.seed = world_seed(ctx.tree());
+        let key = self.preview_key();
+        if self.cache.as_ref().is_none_or(|(k, _)| *k != key) {
+            let values = self.preview_values(&key);
+            self.cache = Some((key, values));
+        }
+    }
+
+    fn preview_key(&self) -> PreviewKey {
+        PreviewKey {
+            layer: self.layer(self.seed),
+            mode: self.preview,
+            size: self.preview_size.max(Vec2::ZERO),
+            step: self.preview_step.max(1.0),
+        }
+    }
+
+    /// The preview's values: one per line point, or one per field cell.
+    fn preview_values(&self, key: &PreviewKey) -> Vec<f32> {
+        let step = f64::from(key.step.max(1.0));
+        let (w, h) = (f64::from(key.size.x), f64::from(key.size.y));
+        match key.mode {
+            NoisePreview::None => Vec::new(),
+            NoisePreview::Line | NoisePreview::Ground => {
+                let n = (w / step).ceil() as usize + 1;
+                (0..n)
+                    .map(|i| key.layer.sample1((i as f64 * step).min(w)) as f32)
+                    .collect()
+            }
+            NoisePreview::Field => {
+                let (cols, rows) = ((w / step).ceil() as usize, (h / step).ceil() as usize);
+                let mut out = Vec::with_capacity(cols * rows);
+                for r in 0..rows {
+                    for c in 0..cols {
+                        let (x, y) = ((c as f64 + 0.5) * step, (r as f64 + 0.5) * step);
+                        out.push(key.layer.noise.raw2(x, y) as f32);
+                    }
+                }
+                out
+            }
+        }
+    }
+}
+
+impl Node for NoiseLayer {
+    fn wants_physics_process(&self) -> bool {
+        false
+    }
+    fn z(&self) -> f32 {
+        self.z
+    }
+    fn visible(&self) -> bool {
+        self.visible
+    }
+    fn ready(&mut self, ctx: &mut NodeContext) {
+        self.read_seed(ctx);
+    }
+    fn process(&mut self, _dt: f32, ctx: &mut NodeContext) {
+        self.read_seed(ctx);
+    }
+    fn catch_up(&mut self, ctx: &mut NodeContext) {
+        self.read_seed(ctx);
+    }
+    fn local_bounds(&self) -> Option<Rect> {
+        (self.preview != NoisePreview::None)
+            .then(|| Rect::new(0.0, 0.0, self.preview_size.x, self.preview_size.y))
+    }
+
+    fn draw(&self, ctx: &mut DrawContext) {
+        if self.preview == NoisePreview::None {
+            return;
+        }
+        let key = self.preview_key();
+        let made;
+        let values = match &self.cache {
+            Some((k, v)) if *k == key => v,
+            _ => {
+                made = self.preview_values(&key);
+                &made
+            }
+        };
+        let r = ctx.render();
+        let step = key.step;
+        let key = &key;
+        let x_at = |i: usize| (i as f32 * step).min(key.size.x);
+        match key.mode {
+            NoisePreview::None => {}
+            NoisePreview::Line => {
+                for (i, w) in values.windows(2).enumerate() {
+                    let a = Vec2::new(x_at(i), w[0]);
+                    let b = Vec2::new(x_at(i + 1), w[1]);
+                    r.draw_line(a, b, 2.0, self.color);
+                }
+            }
+            NoisePreview::Ground => {
+                let bottom = key.size.y;
+                let mut tris = Vec::with_capacity(values.len() * 6);
+                for (i, w) in values.windows(2).enumerate() {
+                    let (x0, x1) = (x_at(i), x_at(i + 1));
+                    let (a, b) = (Vec2::new(x0, w[0]), Vec2::new(x1, w[1]));
+                    let (c, d) = (Vec2::new(x1, bottom), Vec2::new(x0, bottom));
+                    for p in [a, b, c, a, c, d] {
+                        tris.push(ColorVertex::new(p, self.color));
+                    }
+                }
+                r.draw_triangles(&tris);
+            }
+            NoisePreview::Field => {
+                let cols = (key.size.x / step).ceil().max(1.0) as usize;
+                for (i, v) in values.iter().enumerate() {
+                    let (c, row) = (i % cols, i / cols);
+                    let t = (v + 1.0) * 0.5;
+                    let t = t.clamp(0.0, 1.0);
+                    let (lo, hi) = (self.low_color, self.color);
+                    let col = Color::new(
+                        lo.r + (hi.r - lo.r) * t,
+                        lo.g + (hi.g - lo.g) * t,
+                        lo.b + (hi.b - lo.b) * t,
+                        lo.a + (hi.a - lo.a) * t,
+                    );
+                    r.draw_rect(
+                        Rect::new(c as f32 * step, row as f32 * step, step, step),
+                        col,
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// How a [`ScatterKind`]'s points are drawn by its `Scatter2D`'s preview.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ScatterMarker {
+    /// Not drawn.
+    None,
+    /// A dot `size.x` wide.
+    #[default]
+    Dot,
+    /// A trunk and a crown, `size.x` wide and up to `size.y` tall, taller with age.
+    Tree,
+    /// A low block `size` big, sitting on the point.
+    Rock,
+}
+
+impl VariantValue for ScatterMarker {
+    fn to_variant(&self) -> Variant {
+        Variant::String(
+            match self {
+                Self::None => "None",
+                Self::Dot => "Dot",
+                Self::Tree => "Tree",
+                Self::Rock => "Rock",
+            }
+            .into(),
+        )
+    }
+    fn from_variant(v: &Variant) -> Option<Self> {
+        Some(match v.as_str()? {
+            "None" => Self::None,
+            "Dot" => Self::Dot,
+            "Tree" => Self::Tree,
+            "Rock" => Self::Rock,
+            _ => return None,
+        })
+    }
+}
+
+/// A span saved as `(min, max)`.
+fn span(v: Vec2) -> Span {
+    Span::new(f64::from(v.x), f64::from(v.y))
+}
+
+/// Allows everything a span can say.
+const WIDE: Vec2 = Vec2::new(-1.0e6, 1.0e6);
+
+/// One kind of thing a `Scatter2D` places (birch, pine, a rock), under it.
+/// A spot keeps the kinds whose ranges it fits (each range is
+/// `(min, max)`), picks one by `weight`, and keeps `radius` pixels from
+/// every other point. The kind's name is the node's name.
+#[derive(Node, Debug, Clone)]
+#[class_name = "ScatterKind"]
+pub struct ScatterKind {
+    name: String,
+    /// The space it keeps around itself, in pixels: no other point stands closer.
+    #[export]
+    pub radius: f32,
+    /// How often it is chosen among the kinds allowed at a spot. 0 turns it off.
+    #[export]
+    pub weight: f32,
+    /// The ground's y it may stand at (min, max), in pixels, down positive.
+    #[export]
+    pub height: Vec2,
+    /// How steep the ground may be (min, max): 0 is flat, 1 is 45°.
+    #[export]
+    pub slope: Vec2,
+    /// How much higher than the ground around it (min, max), in pixels: above 0 a
+    /// crest, below 0 a sheltered hollow.
+    #[export]
+    pub relief: Vec2,
+    /// How far below the ground (min, max), in pixels: Area scatters only.
+    #[export]
+    pub depth: Vec2,
+    /// A NoiseLayer (a path from this node) whose value must fall in mask_range:
+    /// dry ground, a clearing. Empty: no mask.
+    #[export]
+    pub mask: String,
+    /// The mask's allowed values (min, max).
+    #[export]
+    pub mask_range: Vec2,
+    /// The ages it is drawn with (min, max), in the game's own unit (years).
+    #[export]
+    pub age: Vec2,
+    /// How ages spread: 1 evenly, 2 or more mostly young (a natural forest), below
+    /// 1 mostly old.
+    #[export]
+    pub age_bias: f32,
+    /// How its points are drawn when the scatter previews: None, Dot, Tree or Rock.
+    #[export(enum = "None,Dot,Tree,Rock")]
+    pub marker: ScatterMarker,
+    /// The marker's colour.
+    #[export]
+    pub color: Color,
+    /// The marker's size in pixels: a Tree's width and its height at the oldest age.
+    #[export]
+    pub size: Vec2,
+}
+
+impl Default for ScatterKind {
+    fn default() -> Self {
+        Self {
+            name: "ScatterKind".into(),
+            radius: 32.0,
+            weight: 1.0,
+            height: WIDE,
+            slope: Vec2::new(0.0, 100.0),
+            relief: WIDE,
+            depth: WIDE,
+            mask: String::new(),
+            mask_range: Vec2::new(-1.0e6, 1.0e6),
+            age: Vec2::ZERO,
+            age_bias: 1.0,
+            marker: ScatterMarker::Dot,
+            color: Color::rgb(0.4, 0.75, 0.45),
+            size: Vec2::new(8.0, 32.0),
+        }
+    }
+}
+
+impl ScatterKind {
+    pub fn new(name: &str, radius: f32) -> Self {
+        Self {
+            name: name.into(),
+            radius,
+            ..Self::default()
+        }
+    }
+
+    /// Its rule for the core scatter, with its mask made concrete.
+    pub fn rule(&self, mask: Option<Noise>) -> KindRule {
+        KindRule {
+            name: self.name.clone(),
+            radius: f64::from(self.radius.max(0.0)),
+            weight: f64::from(self.weight),
+            height: span(self.height),
+            slope: span(self.slope),
+            relief: span(self.relief),
+            depth: span(self.depth),
+            mask: mask.map(|n| (n, span(self.mask_range))),
+            age: span(self.age),
+            age_bias: f64::from(self.age_bias),
+        }
+    }
+}
+
+impl Node for ScatterKind {
+    fn wants_process(&self) -> bool {
+        false
+    }
+    fn wants_physics_process(&self) -> bool {
+        false
+    }
+}
+
+/// A scatter made concrete: its rules and the ground it stands on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScatterSetup {
+    pub scatter: Scatter,
+    pub ground: Option<LayerNoise>,
+}
+
+impl ScatterSetup {
+    /// The points in `from..to` (see [`Scatter::points`]).
+    pub fn points(&self, from: (f64, f64), to: (f64, f64)) -> Vec<Point> {
+        match &self.ground {
+            Some(g) => self.scatter.points(from, to, Some(&|x| g.sample1(x))),
+            None => self.scatter.points(from, to, None),
+        }
+    }
+}
+
+/// The setup of the `Scatter2D` at `id` in `tree`: its `ScatterKind`
+/// children in order, its ground and masks, with the scene's seed.
+pub fn scatter_setup(tree: &NodeTree, id: NodeId) -> Option<ScatterSetup> {
+    setup_from(tree.get_as::<Scatter2D>(id)?, tree, id)
+}
+
+/// A box, `(from, to)`, in world units.
+type Span2 = ((f64, f64), (f64, f64));
+
+/// What a kind's marker needs, read when the points are made.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Look {
+    marker: ScatterMarker,
+    color: Color,
+    size: Vec2,
+    oldest: f32,
+}
+
+/// Places things by rules: trees by species, rocks, bushes, ore. Its
+/// `ScatterKind` children say what may stand where and how far apart;
+/// its `ground` (a `NoiseLayer`'s 1D values) is the surface they stand on.
+/// Line scatters along x on the ground; Area anywhere in a box (stones in
+/// the soil, with each kind's depth).
+///
+/// The same seed always places the same points, and any stretch of the
+/// world gives the points the whole world would there: an endless world
+/// asks for each new chunk as it comes (`scatter:points(x0, x1)` from a
+/// script) and the chunks meet without seams. `preview` draws its
+/// points over `region` (from the node's (0, 0)), or around the camera
+/// with `follow_camera`, while the game runs.
+#[derive(Node, Debug, Clone)]
+#[class_name = "Scatter2D"]
+pub struct Scatter2D {
+    name: String,
+    #[transform]
+    pub transform: Transform2D,
+    /// Off: the preview is hidden with everything under it.
+    #[export]
+    pub visible: bool,
+    /// The name of its random stream: scatters with different names never place
+    /// alike.
+    #[export]
+    pub stream: String,
+    /// Line: along x, on the ground. Area: anywhere in the region.
+    #[export(enum = "Line,Area")]
+    pub mode: ScatterMode,
+    /// A NoiseLayer (a path from this node) whose 1D values are the ground's y.
+    /// Empty: flat ground at y 0.
+    #[export]
+    pub ground: String,
+    /// The area the preview fills, from the node's (0, 0): a Line uses its width.
+    #[export]
+    pub region: Vec2,
+    /// On: the preview fills the camera's view and follows it, endlessly.
+    #[export]
+    pub follow_camera: bool,
+    /// Candidate spots per cell, 1 to 16: more pack the points closer.
+    #[export]
+    pub tries: u32,
+    /// The candidate grid's cell, in pixels. 0 uses the smallest kind radius.
+    #[export]
+    pub cell: f32,
+    /// How far each side the ground is compared with for a kind's relief, in pixels.
+    #[export]
+    pub relief_reach: f32,
+    /// How far each side the ground's slope is measured, in pixels.
+    #[export]
+    pub slope_step: f32,
+    /// Stretches of x where nothing is placed, each (from, to): the cabin, a path.
+    #[export]
+    pub keep_out: Vec<Vec2>,
+    /// On: its points are drawn with their kinds' markers.
+    #[export]
+    pub preview: bool,
+    #[export]
+    pub z: f32,
+    /// What the points were made from: the setup and the range.
+    made: Option<(ScatterSetup, Span2)>,
+    points: Vec<Point>,
+    looks: Vec<Look>,
+}
+
+impl Default for Scatter2D {
+    fn default() -> Self {
+        Self {
+            name: "Scatter2D".into(),
+            transform: Transform2D::IDENTITY,
+            visible: true,
+            stream: "scatter".into(),
+            mode: ScatterMode::Line,
+            ground: String::new(),
+            region: Vec2::new(640.0, 360.0),
+            follow_camera: false,
+            tries: 4,
+            cell: 0.0,
+            relief_reach: 96.0,
+            slope_step: 4.0,
+            keep_out: Vec::new(),
+            preview: true,
+            z: 0.0,
+            made: None,
+            points: Vec::new(),
+            looks: Vec::new(),
+        }
+    }
+}
+
+/// The width of a follow-camera preview's steps: it remakes its points
+/// only when the view crosses one.
+const FOLLOW_STEP: f64 = 256.0;
+
+impl Scatter2D {
+    pub fn new(stream: &str) -> Self {
+        Self {
+            stream: stream.into(),
+            ..Self::default()
+        }
+    }
+
+    pub fn named(mut self, name: &str) -> Self {
+        self.name = name.into();
+        self
+    }
+
+    /// Builder: stand on the `NoiseLayer` at `path`.
+    pub fn on_ground(mut self, path: &str) -> Self {
+        self.ground = path.into();
+        self
+    }
+
+    /// The points the preview made last (in the node's own space).
+    pub fn points(&self) -> &[Point] {
+        &self.points
+    }
+
+    /// The range the preview covers now.
+    fn range(&self, ctx: &mut NodeContext) -> ((f64, f64), (f64, f64)) {
+        let at = self.transform.position;
+        if self.follow_camera {
+            let view = ctx.viewport();
+            // The camera this frame shows: a Camera2D's view, else the
+            // renderer's.
+            let cam = match ctx.tree().view() {
+                Some(v) => v.camera(Vec2::new(view.w, view.h)),
+                None => ctx.camera(),
+            };
+            let zoom = cam.zoom.max(f32::MIN_POSITIVE);
+            let (left, right) = (cam.offset.x, cam.offset.x + view.w / zoom);
+            let (top, bottom) = (cam.offset.y, cam.offset.y + view.h / zoom);
+            let snap = |v: f32, up: bool| {
+                let v = f64::from(v) / FOLLOW_STEP;
+                (if up { v.ceil() } else { v.floor() }) * FOLLOW_STEP
+            };
+            (
+                (snap(left - at.x, false), snap(top - at.y, false)),
+                (snap(right - at.x, true), snap(bottom - at.y, true)),
+            )
+        } else {
+            (
+                (0.0, 0.0),
+                (f64::from(self.region.x), f64::from(self.region.y)),
+            )
+        }
+    }
+
+    fn remake(&mut self, ctx: &mut NodeContext) {
+        let id = ctx.current_id();
+        let (from, to) = self.range(ctx);
+        let tree = ctx.tree();
+        let kinds: Vec<Look> = tree
+            .children(id)
+            .iter()
+            .filter_map(|&k| tree.get_as::<ScatterKind>(k))
+            .map(|k| Look {
+                marker: k.marker,
+                color: k.color,
+                size: k.size,
+                oldest: k.age.y.max(k.age.x),
+            })
+            .collect();
+        let Some(setup) = setup_from(self, tree, id) else {
+            return;
+        };
+        let fresh = self
+            .made
+            .as_ref()
+            .is_none_or(|(s, range)| *s != setup || *range != (from, to));
+        if fresh {
+            self.points = setup.points(from, to);
+            self.made = Some((setup, (from, to)));
+        }
+        self.looks = kinds;
+    }
+}
+
+/// The setup of `node`, whose place in `tree` is `id`: it may be checked
+/// out of the tree (running), so its settings come from `node` and its
+/// children, ground and masks from the tree.
+fn setup_from(node: &Scatter2D, tree: &NodeTree, id: NodeId) -> Option<ScatterSetup> {
+    let seed = world_seed(tree);
+    let layer_at = |from: NodeId, path: &str| {
+        if path.is_empty() {
+            return None;
+        }
+        let at = tree.find(from, path)?;
+        tree.get_as::<NoiseLayer>(at).map(|l| l.layer(seed))
+    };
+    let kinds = tree
+        .children(id)
+        .iter()
+        .filter_map(|&k| {
+            let kind = tree.get_as::<ScatterKind>(k)?;
+            Some(kind.rule(layer_at(k, &kind.mask).map(|l| l.noise)))
+        })
+        .collect();
+    let mut scatter = Scatter::new(seed.stream(&node.stream), kinds);
+    scatter.mode = node.mode;
+    scatter.tries = node.tries.clamp(1, 16);
+    scatter.cell = f64::from(node.cell.max(0.0));
+    scatter.relief_reach = f64::from(node.relief_reach.max(0.0));
+    scatter.slope_step = f64::from(node.slope_step.max(0.01));
+    scatter.keep_out = node
+        .keep_out
+        .iter()
+        .map(|r| (f64::from(r.x), -1.0e12, f64::from(r.y), 1.0e12))
+        .collect();
+    Some(ScatterSetup {
+        scatter,
+        ground: layer_at(id, &node.ground),
+    })
+}
+
+impl Node for Scatter2D {
+    fn wants_physics_process(&self) -> bool {
+        false
+    }
+    fn z(&self) -> f32 {
+        self.z
+    }
+    fn visible(&self) -> bool {
+        self.visible
+    }
+    fn ready(&mut self, ctx: &mut NodeContext) {
+        self.remake(ctx);
+    }
+    fn process(&mut self, _dt: f32, ctx: &mut NodeContext) {
+        self.remake(ctx);
+    }
+    fn catch_up(&mut self, ctx: &mut NodeContext) {
+        self.remake(ctx);
+    }
+    fn local_bounds(&self) -> Option<Rect> {
+        (!self.follow_camera).then(|| Rect::new(0.0, 0.0, self.region.x, self.region.y))
+    }
+
+    fn draw(&self, ctx: &mut DrawContext) {
+        if !self.preview {
+            return;
+        }
+        let r = ctx.render();
+        for p in &self.points {
+            let Some(look) = self.looks.get(p.kind) else {
+                continue;
+            };
+            let at = Vec2::new(p.x as f32, p.y as f32);
+            let size = look.size.max(Vec2::splat(1.0));
+            match look.marker {
+                ScatterMarker::None => {}
+                ScatterMarker::Dot => r.draw_circle(at, size.x * 0.5, look.color),
+                ScatterMarker::Rock => r.draw_rect(
+                    Rect::new(at.x - size.x * 0.5, at.y - size.y, size.x, size.y),
+                    look.color,
+                ),
+                ScatterMarker::Tree => {
+                    let grown = if look.oldest > 0.0 {
+                        (p.age as f32 / look.oldest).clamp(0.0, 1.0)
+                    } else {
+                        1.0
+                    };
+                    let h = size.y * (0.25 + 0.75 * grown);
+                    let w = size.x * (0.4 + 0.6 * grown);
+                    let trunk = (w * 0.18).max(1.0);
+                    let bark = Color::new(
+                        look.color.r * 0.45,
+                        look.color.g * 0.4,
+                        look.color.b * 0.35,
+                        look.color.a,
+                    );
+                    r.draw_rect(Rect::new(at.x - trunk * 0.5, at.y - h, trunk, h), bark);
+                    let crown = at.y - h * 0.3;
+                    r.draw_triangle(
+                        Vec2::new(at.x - w * 0.5, crown),
+                        Vec2::new(at.x + w * 0.5, crown),
+                        Vec2::new(at.x, at.y - h),
+                        look.color,
+                    );
+                }
+            }
+        }
+    }
+}
