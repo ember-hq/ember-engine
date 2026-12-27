@@ -76,6 +76,10 @@ macroquad = { version = "0.4", features = ["audio"] }
 # The engine's own text (ADR-137): the rasterizer macroquad uses, so the
 # two agree to the pixel while both are here.
 fontdue = "0.9"
+# Reads a shader with no GPU: the check every system runs, and the way
+# to wgpu's shading language (ADR-138). Only its GLSL reader and its
+# WGSL writer.
+naga = { version = "31", default-features = false, features = ["glsl-in", "wgsl-out"] }
 dotenvy   = "0.15"
 
 futures = "0.3"
