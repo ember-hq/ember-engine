@@ -612,6 +612,8 @@ impl Document {
                 s.follow_texture_reload(rendering);
             } else if let Some(s) = self.tree.get_as_mut::<ember_scene::TileMap>(id) {
                 s.follow_texture_reload(rendering);
+            } else if let Some(s) = self.tree.get_as_mut::<ember_scene::ChunkedTileMap>(id) {
+                s.follow_texture_reload(rendering);
             }
         }
         let failed = done
@@ -2079,6 +2081,29 @@ impl Document {
         }
     }
 
+    /// Make the chunks of every `ChunkedTileMap` around `view`, a
+    /// world rectangle (the edit view's), and drop those far from it
+    /// (v0.5 T1, ADR-120): with the map's generator if it has one, else
+    /// empty with its saved edits. The scene is not changed.
+    pub fn stream_chunks(&mut self, view: Rect) {
+        let maps: Vec<NodeId> = self
+            .tree
+            .iter()
+            .filter(|(_, n)| n.as_any().is::<ember_scene::ChunkedTileMap>())
+            .map(|(id, _)| id)
+            .collect();
+        for id in maps {
+            let global = self.tree.global_transform(id);
+            if global.matrix2.determinant().abs() < 1e-9 {
+                continue;
+            }
+            let local = rect_through(global.inverse(), view);
+            if let Some(map) = self.tree.get_as_mut::<ember_scene::ChunkedTileMap>(id) {
+                map.preview_view(local);
+            }
+        }
+    }
+
     /// The folder of the scene file, if the document has one.
     pub fn scene_dir(&self) -> Option<PathBuf> {
         self.path
@@ -2148,9 +2173,45 @@ pub fn resolve_tile_sets_in(tree: &mut NodeTree, dir: &Path) {
             map.set_tile_set(set);
         }
     }
+    // Endless maps too (v0.5 T1).
+    let chunked: Vec<NodeId> = tree
+        .iter()
+        .filter(|(_, n)| {
+            n.as_any()
+                .downcast_ref::<ember_scene::ChunkedTileMap>()
+                .is_some_and(|m| m.tile_set().is_none() && !m.tile_set_path.is_empty())
+        })
+        .map(|(id, _)| id)
+        .collect();
+    for id in chunked {
+        let Some(rel) = tree
+            .get_as::<ember_scene::ChunkedTileMap>(id)
+            .map(|m| m.tile_set_path.clone())
+        else {
+            continue;
+        };
+        let set = found
+            .entry(rel.clone())
+            .or_insert_with(|| load_tile_set(dir, &rel))
+            .clone();
+        if let (Some(set), Some(map)) = (set, tree.get_as_mut::<ember_scene::ChunkedTileMap>(id)) {
+            map.set_tile_set(set);
+        }
+    }
 }
 
 const ROWS: &str = "rows";
+
+/// The bounding rectangle of `rect` mapped through `to`.
+fn rect_through(to: glam::Affine2, rect: Rect) -> Rect {
+    let (mut lo, mut hi) = (Vec2::INFINITY, Vec2::NEG_INFINITY);
+    for (x, y) in [(0.0, 0.0), (rect.w, 0.0), (0.0, rect.h), (rect.w, rect.h)] {
+        let p = to.transform_point2(Vec2::new(rect.x + x, rect.y + y));
+        lo = lo.min(p);
+        hi = hi.max(p);
+    }
+    Rect::new(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y)
+}
 
 /// `rel` read from `dir` or the first folder above it that has it.
 fn load_tile_set(dir: &Path, rel: &str) -> Option<Arc<TileSet>> {

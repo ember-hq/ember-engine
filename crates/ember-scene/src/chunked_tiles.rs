@@ -787,6 +787,19 @@ impl ChunkedTileMap {
     /// `chunk_needed` (sent by `process`). Returns how many were made or
     /// asked for.
     pub fn update_view(&mut self, view: Rect) -> usize {
+        self.stream(view, true)
+    }
+
+    /// [`Self::update_view`] for a tool's view of the scene (the
+    /// editor), which runs no scripts: without a generator, new chunks
+    /// are empty, with their edits; nothing is asked for or announced.
+    pub fn preview_view(&mut self, view: Rect) -> usize {
+        let made = self.stream(view, false);
+        self.pending.clear();
+        made
+    }
+
+    fn stream(&mut self, view: Rect, ask: bool) -> usize {
         let keep = self.chunks_around(view, self.unload_radius.max(self.load_radius));
         let dropped: Vec<ChunkKey> = self
             .chunks
@@ -832,7 +845,7 @@ impl ChunkedTileMap {
                 }
                 margin += 1;
             }
-            self.make_chunk(key);
+            self.make_chunk(key, ask);
             made += 1;
             if let (Some(t0), Some(t1)) = (start, ember_core::perf::now()) {
                 ms = (t1 - t0) * 1000.0;
@@ -847,7 +860,7 @@ impl ChunkedTileMap {
 
     /// Make chunk `key` now: with the generator, finished at once;
     /// without, empty and asked for.
-    fn make_chunk(&mut self, key: ChunkKey) {
+    fn make_chunk(&mut self, key: ChunkKey, ask: bool) {
         let request = self.request(key);
         let size = (request.rect.w * request.rect.h) as usize;
         let mut cells = vec![EMPTY; size];
@@ -856,10 +869,11 @@ impl ChunkedTileMap {
                 generator.generate(&request, &mut ChunkBuffer::new(request.rect, &mut cells));
                 false
             }
-            None => {
+            None if ask => {
                 self.pending.push(Pending::Needed(request));
                 true
             }
+            None => false,
         };
         self.chunks.insert(
             key,

@@ -188,6 +188,7 @@ pub const BUILTIN_GROUPS: &[(&str, NodeGroup)] = &[
     ("Sprite", NodeGroup::CanvasItem),
     ("AnimatedSprite", NodeGroup::CanvasItem),
     ("TileMap", NodeGroup::CanvasItem),
+    ("ChunkedTileMap", NodeGroup::CanvasItem),
     ("Shape2D", NodeGroup::CanvasItem),
     ("Label2D", NodeGroup::CanvasItem),
     ("Particles2D", NodeGroup::CanvasItem),
@@ -217,6 +218,7 @@ pub const BUILTIN_CLASSES: &[&str] = &[
     "Sprite",
     "AnimatedSprite",
     "TileMap",
+    "ChunkedTileMap",
     "Shape2D",
     "Label2D",
     "Particles2D",
@@ -259,6 +261,7 @@ pub fn register_builtin(classes: &mut ClassDB) {
     add::<crate::Sprite>(classes);
     add::<crate::AnimatedSprite>(classes);
     add::<crate::TileMap>(classes);
+    add::<crate::ChunkedTileMap>(classes);
     add::<crate::Shape2D>(classes);
     add::<crate::Label2D>(classes);
     add::<crate::Particles2D>(classes);
