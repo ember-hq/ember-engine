@@ -209,8 +209,8 @@ impl Particles2D {
             gravity: Vec2::new(0.0, -6.0),
             drag: 1.5,
             size: 1.5,
-            color_start: Color::new(0.95, 0.97, 1.0, 0.55),
-            color_end: Color::new(0.95, 0.97, 1.0, 0.0),
+            color_start: Color::new(0.953125, 0.96875, 1.0, 0.546875),
+            color_end: Color::new(0.953125, 0.96875, 1.0, 0.0),
             wind_factor: 0.6,
             ..Self::default()
         }
@@ -233,8 +233,8 @@ impl Particles2D {
             gravity: Vec2::new(0.0, 60.0),
             drag: 0.8,
             size: 1.0,
-            color_start: Color::new(1.0, 1.0, 1.0, 0.95),
-            color_end: Color::new(0.9, 0.94, 1.0, 0.0),
+            color_start: Color::new(1.0, 1.0, 1.0, 0.953125),
+            color_end: Color::new(0.90625, 0.9375, 1.0, 0.0),
             wind_factor: 0.8,
             ..Self::default()
         }

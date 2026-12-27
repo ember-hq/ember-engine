@@ -39,30 +39,40 @@ pub struct Sky2D {
     /// The hour the sun goes down: dusk's colours are there.
     #[export]
     pub sunset: f32,
+    /// The top of the sky at night.
     #[export]
     pub night_top: Color,
+    /// The bottom of the sky at night, at the horizon.
     #[export]
     pub night_bottom: Color,
+    /// The top of the sky at sunrise.
     #[export]
     pub dawn_top: Color,
+    /// The bottom of the sky at sunrise, where the sun comes up.
     #[export]
     pub dawn_bottom: Color,
+    /// The top of the sky by day.
     #[export]
     pub day_top: Color,
+    /// The bottom of the sky by day, paler near the horizon.
     #[export]
     pub day_bottom: Color,
+    /// The top of the sky at sunset.
     #[export]
     pub dusk_top: Color,
+    /// The bottom of the sky at sunset.
     #[export]
     pub dusk_bottom: Color,
     /// The light at night: what the darkness turns things.
     #[export]
     pub night_ambient: Color,
+    /// The light at sunrise.
     #[export]
     pub dawn_ambient: Color,
     /// The light by day. White changes nothing.
     #[export]
     pub day_ambient: Color,
+    /// The light at sunset.
     #[export]
     pub dusk_ambient: Color,
     /// How bright the stars are on a clear night, 0 to 1. 0: none (clouds).
@@ -99,18 +109,18 @@ impl Default for Sky2D {
             time_of_day: 12.0,
             sunrise: 7.0,
             sunset: 17.0,
-            night_top: Color::new(0.02, 0.03, 0.09, 1.0),
-            night_bottom: Color::new(0.08, 0.1, 0.2, 1.0),
-            dawn_top: Color::new(0.24, 0.3, 0.52, 1.0),
-            dawn_bottom: Color::new(0.93, 0.66, 0.55, 1.0),
-            day_top: Color::new(0.45, 0.62, 0.85, 1.0),
-            day_bottom: Color::new(0.8, 0.88, 0.95, 1.0),
-            dusk_top: Color::new(0.2, 0.2, 0.42, 1.0),
-            dusk_bottom: Color::new(0.88, 0.5, 0.42, 1.0),
-            night_ambient: Color::new(0.16, 0.2, 0.36, 1.0),
-            dawn_ambient: Color::new(0.75, 0.68, 0.7, 1.0),
+            night_top: Color::new(0.015625, 0.03125, 0.09375, 1.0),
+            night_bottom: Color::new(0.078125, 0.09375, 0.203125, 1.0),
+            dawn_top: Color::new(0.234375, 0.296875, 0.515625, 1.0),
+            dawn_bottom: Color::new(0.9375, 0.65625, 0.546875, 1.0),
+            day_top: Color::new(0.453125, 0.625, 0.84375, 1.0),
+            day_bottom: Color::new(0.796875, 0.875, 0.953125, 1.0),
+            dusk_top: Color::new(0.203125, 0.203125, 0.421875, 1.0),
+            dusk_bottom: Color::new(0.875, 0.5, 0.421875, 1.0),
+            night_ambient: Color::new(0.15625, 0.203125, 0.359375, 1.0),
+            dawn_ambient: Color::new(0.75, 0.6875, 0.703125, 1.0),
             day_ambient: Color::new(1.0, 1.0, 1.0, 1.0),
-            dusk_ambient: Color::new(0.7, 0.55, 0.6, 1.0),
+            dusk_ambient: Color::new(0.703125, 0.546875, 0.59375, 1.0),
             stars: 1.0,
             star_count: 140,
             twinkle: 0.5,

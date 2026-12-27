@@ -98,7 +98,7 @@ impl Default for Decals2D {
         Self {
             name: "Decals2D".into(),
             texture: String::new(),
-            color: Color::new(0.62, 0.7, 0.82, 0.8),
+            color: Color::new(0.625, 0.703125, 0.8125, 0.796875),
             size: Vec2::new(3.0, 2.0),
             max_stamps: 2048,
             chunk_size: 256.0,
