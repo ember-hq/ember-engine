@@ -380,3 +380,41 @@ fn a_small_frame_costs() {
     println!("a frame, submitted: {:.0} us", time(false, 2000));
     println!("a frame, GPU done:  {:.0} us", time(true, 2000));
 }
+
+/// Not a check: prints what the renderer alone spends on many sprites,
+/// queued and then sent. `cargo test --release -p ember-render-wgpu --
+/// --ignored --nocapture many_sprites`.
+#[test]
+#[ignore = "prints timings"]
+fn many_sprites_cost() {
+    let Some(mut r) = renderer() else { return };
+    let tex = four(&mut r);
+    for count in [10_000u32, 50_000] {
+        let mut queued = 0.0;
+        let mut sent = 0.0;
+        let frames = 60;
+        for n in 0..frames + 10 {
+            let start = std::time::Instant::now();
+            r.begin_frame(Rect::new(0.0, 0.0, W as f32, H as f32));
+            for i in 0..count {
+                let x = (i % 60) as f32;
+                let y = (i / 60 % 30) as f32;
+                r.draw_sprite(tex, Rect::new(x, y, 4.0, 4.0), None, WHITE);
+            }
+            let mid = std::time::Instant::now();
+            r.end_frame();
+            let end = std::time::Instant::now();
+            r.wait_for_gpu();
+            // The first frames grow the buffers: not counted.
+            if n >= 10 {
+                queued += (mid - start).as_secs_f64();
+                sent += (end - mid).as_secs_f64();
+            }
+        }
+        println!(
+            "{count} sprites: queued in {:.2} ms, placed and sent in {:.2} ms",
+            queued * 1e3 / f64::from(frames),
+            sent * 1e3 / f64::from(frames)
+        );
+    }
+}
