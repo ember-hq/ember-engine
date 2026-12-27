@@ -25,6 +25,7 @@ pub mod platform;
 mod renderer;
 mod run;
 mod shaders;
+mod stats;
 
 pub use ember_servers as servers;
 pub use input::poll_input;
@@ -36,6 +37,7 @@ pub use run::{
     FetchStep, Fetched, WindowConfig, WindowIcon, run, run_window, run_window_fetching,
     run_window_with,
 };
+pub use stats::RenderStats;
 
 // Re-export macroquad, the only path to it outside the two backend
 // crates. No game imports it (checked by `make macroquad`).

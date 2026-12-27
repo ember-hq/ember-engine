@@ -32,6 +32,7 @@ use crate::batch;
 use crate::convert::{color_to_mq, rect_to_mq};
 use crate::looks::{self, Kind, Looks, Target};
 use crate::shaders::{Frame, Shaders};
+use crate::stats::RenderStats;
 
 /// How deep layers nest (a shaded node on a shaded node…).
 const MAX_LAYERS: usize = 4;
@@ -88,6 +89,20 @@ pub struct MacroquadRenderer {
     /// deletes its texture at once while text already queued this frame
     /// still points at it: see [`Self::ready_glyphs`].
     glyphs: std::cell::RefCell<(HashSet<Glyph>, bool)>,
+    /// This frame's counts, and the last whole frame's (Q10, ADR-126).
+    stats: RenderStats,
+    last_stats: RenderStats,
+    /// The texture of the sprite drawn last, for `stats`.
+    last_sprite: Option<TextureId>,
+    /// `draws` when the frame began.
+    stats_start: u64,
+    /// Whether sprites under a model matrix may be drawn placed (Q10,
+    /// [`Self::draw_placed`]); off for the effect and material sprites,
+    /// whose own shaders draw them.
+    may_place: bool,
+    /// The turn and scale of the run of placed sprites being drawn:
+    /// macroquad has the `Placed` material and that model matrix.
+    placed: Option<glam::Mat2>,
 }
 
 /// Measures by font (`None`: the default), size and the screen's scale
@@ -136,6 +151,10 @@ struct Normals {
     key: Option<SurfaceKey>,
     /// What the picture was cleared and drawn for this frame.
     filled: Option<SurfaceKey>,
+    /// The mask the `NormalWrite` material has this frame, and whether
+    /// draws that read it wait in macroquad's queue (Q10).
+    mask: Option<TextureId>,
+    masked_queued: bool,
 }
 
 /// A layer being drawn on: the size of the surface under it.
@@ -282,7 +301,18 @@ impl MacroquadRenderer {
             measured: Default::default(),
             glyphs: Default::default(),
             offscreen: None,
+            stats: RenderStats::default(),
+            last_stats: RenderStats::default(),
+            last_sprite: None,
+            stats_start: 0,
+            may_place: true,
+            placed: None,
         }
+    }
+
+    /// What the last whole frame sent the GPU (Q10, ADR-126).
+    pub fn frame_stats(&self) -> RenderStats {
+        self.last_stats
     }
 
     /// A renderer that draws every frame on a picture of `width` ×
@@ -422,6 +452,7 @@ impl MacroquadRenderer {
             .sized(size(s.width), size(s.height), FilterMode::Nearest);
         self.unmodel();
         set_camera(&looks::over(&target, s.width, s.height));
+        self.stats.target_switches += 1;
         // SAFETY: as in `apply_scissor`.
         unsafe { get_internal_gl() }.quad_gl.scissor(None);
         if !drawn {
@@ -429,15 +460,39 @@ impl MacroquadRenderer {
             clear_background(macroquad::color::Color::new(0.5, 0.5, 1.0, 0.0));
         }
         gl_use_material(&material);
+        // Normal maps that need the same uniforms and mask go into one
+        // draw call (Q10, ADR-126): a uniform is set only when it
+        // changes (setting one starts a draw call), and the queue is
+        // drawn only before the mask changes, since macroquad reads a
+        // material's textures when it draws its queue, not per draw.
+        let mut uniforms = None;
         for p in pending {
             let Ok(texture) = self.texture(p.texture).cloned() else {
                 continue;
             };
-            material.set_uniform("basis", p.basis);
-            material.set_uniform("flip", p.flip);
-            let mask = p.mask.and_then(|id| self.texture(id).ok().cloned());
-            if let Some(m) = &mask {
-                material.set_texture("Mask", m.clone());
+            if uniforms != Some((p.basis, p.flip)) {
+                material.set_uniform("basis", p.basis);
+                material.set_uniform("flip", p.flip);
+                uniforms = Some((p.basis, p.flip));
+                self.stats.material_changes += 1;
+            }
+            self.stats.vertices += 4;
+            if let Some(id) = p.mask
+                && self.normals.mask != Some(id)
+                && let Ok(m) = self.texture(id).cloned()
+            {
+                if self.normals.masked_queued {
+                    // SAFETY: as in `apply_scissor`.
+                    unsafe { get_internal_gl() }.flush();
+                    self.stats.flushes += 1;
+                }
+                material.set_texture("Mask", m);
+                self.normals.mask = Some(id);
+                self.normals.masked_queued = false;
+                self.stats.material_changes += 1;
+            }
+            if p.mask.is_some() {
+                self.normals.masked_queued = true;
             }
             if let Some(m) = p.model {
                 Self::model_matrix(Some(m));
@@ -455,12 +510,6 @@ impl MacroquadRenderer {
             );
             if p.model.is_some() {
                 Self::model_matrix(None);
-            }
-            if mask.is_some() {
-                // macroquad reads a material's textures when it draws its
-                // queue, not per draw: draw this one with its own mask now.
-                // SAFETY: as in `apply_scissor`.
-                unsafe { get_internal_gl() }.flush();
             }
         }
         self.normals.filled = Some(key);
@@ -541,6 +590,7 @@ impl MacroquadRenderer {
     /// the surface's units; [`sync_transform`](Self::sync_transform)
     /// puts it back.
     fn unmodel(&mut self) {
+        self.end_placed();
         if self.model_pushed {
             Self::model_matrix(None);
             self.model_pushed = false;
@@ -554,6 +604,7 @@ impl MacroquadRenderer {
         {
             gl_use_material(&m);
             *in_use = Some(kind);
+            self.stats.material_changes += 1;
         }
     }
 
@@ -565,6 +616,15 @@ impl MacroquadRenderer {
     fn sync_transform(&mut self) {
         let current = self.transforms.current();
         let folded = self.camera.folded(current);
+        if self.placed.is_some() {
+            // In a run of placed sprites macroquad keeps the run's model
+            // matrix: the next sprite goes on with it if it has the same
+            // turn and scale, and any other draw ends the run first
+            // ([`Self::end_placed`] puts this transform's matrix on).
+            self.draw_cam = folded.unwrap_or(Camera2d::IDENTITY);
+            self.model_pushed = folded.is_none();
+            return;
+        }
         if self.model_pushed {
             Self::model_matrix(None);
             self.model_pushed = false;
@@ -617,7 +677,7 @@ impl MacroquadRenderer {
         fade: Option<f32>,
         color: Color,
     ) {
-        self.draws += 1;
+        self.begin_draw();
         let pixels = self.pixels_per_unit();
         if !(pixels.is_finite() && pixels > 0.0) {
             return;
@@ -659,6 +719,72 @@ impl MacroquadRenderer {
         }
         self.circle_vertices = verts;
         self.rounded_mesh = mesh;
+    }
+
+    /// A sprite under a model matrix, drawn so that it shares a draw
+    /// call with the sprites around it (Q10, ADR-126). macroquad starts
+    /// a draw call for each new model matrix, so 4000 sprites under a
+    /// turning parent were 4000 draw calls. Here the model matrix keeps
+    /// only its turn and scale, which such sprites share, and its move
+    /// goes with each vertex ([`Kind::Placed`]'s shader puts it back):
+    /// the GPU gets the same numbers as before and draws the same
+    /// pixels. The corners are macroquad's own ([`batch::sprite_corners`]).
+    /// `false` when it cannot (another blend, a layer, no shader).
+    fn draw_placed(&mut self, tex: &Texture2D, dst: Rect, src: Option<Rect>, tint: Color) -> bool {
+        if self.blend != BlendMode::Alpha || self.looks.layered {
+            return false;
+        }
+        let m = self.camera.to_affine() * self.transforms.current();
+        let linear = m.matrix2;
+        if self.placed != Some(linear) {
+            let Some(placed) = self.looks.material(Kind::Placed) else {
+                return false;
+            };
+            // Off comes the whole model matrix (or the last run's turn).
+            Self::model_matrix(None);
+            Self::model_matrix(Some(Affine2::from_mat2(linear)));
+            if self.placed.is_none() {
+                gl_use_material(&placed);
+            }
+            self.placed = Some(linear);
+        }
+        let corners = batch::sprite_corners(
+            (tex.width(), tex.height()),
+            (dst.x, dst.y, dst.w, dst.h),
+            src.map(|r| (r.x, r.y, r.w, r.h)),
+        );
+        let color = color_to_mq(tint);
+        let t = vec4(m.translation.x, m.translation.y, 0.0, 0.0);
+        let vertices = corners.map(|(x, y, u, v)| {
+            let mut vertex = Vertex::new(x, y, 0.0, u, v, color);
+            vertex.normal = t;
+            vertex
+        });
+        // SAFETY: as in `apply_scissor`: main thread, between draw calls,
+        // the reference is not held past this call.
+        let gl = unsafe { get_internal_gl() };
+        gl.quad_gl.texture(Some(tex));
+        gl.quad_gl.draw_mode(DrawMode::Triangles);
+        gl.quad_gl.geometry(&vertices, &batch::QUAD_INDICES);
+        true
+    }
+
+    /// End a run of placed sprites: the whole model matrix and the
+    /// blend's material again, as every other draw expects them.
+    fn end_placed(&mut self) {
+        if self.placed.take().is_some() {
+            Self::model_matrix(None);
+            if self.model_pushed {
+                Self::model_matrix(Some(self.camera.to_affine() * self.transforms.current()));
+            }
+            self.looks.use_blend(self.blend);
+        }
+    }
+
+    /// Count a draw request, and end a run of placed sprites before it.
+    fn begin_draw(&mut self) {
+        self.draws += 1;
+        self.end_placed();
     }
 
     /// Push `m` as macroquad's model matrix, or pop the one pushed.
@@ -757,10 +883,15 @@ impl Default for MacroquadRenderer {
 
 impl RenderingServer for MacroquadRenderer {
     fn begin_frame(&mut self, viewport: Rect) {
+        self.last_stats = std::mem::take(&mut self.stats);
+        self.stats_start = self.draws;
+        self.last_sprite = None;
         self.shaders.new_frame();
         self.normals.pending.clear();
         self.normals.key = None;
         self.normals.filled = None;
+        self.normals.mask = None;
+        self.normals.masked_queued = false;
         self.viewport = viewport;
         self.clip.clear();
         if let Some(s) = &mut self.offscreen {
@@ -775,6 +906,8 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn end_frame(&mut self) {
+        self.end_placed();
+        self.stats.draws = self.draws - self.stats_start;
         if !self.layers.is_empty() {
             // Unbalanced: what they held is dropped.
             self.layers.clear();
@@ -806,6 +939,7 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn set_camera(&mut self, camera: Camera2d) {
+        self.end_placed();
         self.camera = camera;
         self.sync_transform();
     }
@@ -860,13 +994,13 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn draw_rect(&mut self, rect: Rect, color: Color) {
-        self.draws += 1;
+        self.begin_draw();
         let r = self.draw_cam.rect_to_screen(rect);
         draw_rectangle(r.x, r.y, r.w, r.h, color_to_mq(color));
     }
 
     fn draw_rect_outline(&mut self, rect: Rect, thickness: f32, color: Color) {
-        self.draws += 1;
+        self.begin_draw();
         let r = self.draw_cam.rect_to_screen(rect);
         let t = self.draw_cam.length(thickness);
         draw_rectangle_lines(r.x, r.y, r.w, r.h, t, color_to_mq(color));
@@ -900,7 +1034,7 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn draw_rect_rotated(&mut self, rect: Rect, rotation_radians: f32, color: Color) {
-        self.draws += 1;
+        self.begin_draw();
         let r = self.draw_cam.rect_to_screen(rect);
         draw_rectangle_ex(
             r.x,
@@ -916,14 +1050,14 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn draw_circle(&mut self, center: Vec2, radius: f32, color: Color) {
-        self.draws += 1;
+        self.begin_draw();
         let c = self.draw_cam.world_to_screen(center);
         let r = self.draw_cam.length(radius);
         draw_circle(c.x, c.y, r, color_to_mq(color));
     }
 
     fn draw_circles(&mut self, circles: &[Circle]) {
-        self.draws += 1;
+        self.begin_draw();
         if circles.is_empty() {
             return;
         }
@@ -977,7 +1111,7 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn draw_circle_outline(&mut self, center: Vec2, radius: f32, thickness: f32, color: Color) {
-        self.draws += 1;
+        self.begin_draw();
         let c = self.draw_cam.world_to_screen(center);
         let (r, t) = (
             self.draw_cam.length(radius),
@@ -994,7 +1128,7 @@ impl RenderingServer for MacroquadRenderer {
         rotation: f32,
         color: Color,
     ) {
-        self.draws += 1;
+        self.begin_draw();
         let c = self.draw_cam.world_to_screen(center);
         let r = self.draw_cam.length(radius);
         draw_poly(
@@ -1016,7 +1150,7 @@ impl RenderingServer for MacroquadRenderer {
         thickness: f32,
         color: Color,
     ) {
-        self.draws += 1;
+        self.begin_draw();
         let c = self.draw_cam.world_to_screen(center);
         let (r, t) = (
             self.draw_cam.length(radius),
@@ -1036,7 +1170,7 @@ impl RenderingServer for MacroquadRenderer {
         segments: u8,
         color: Color,
     ) {
-        self.draws += 1;
+        self.begin_draw();
         let c = self.draw_cam.world_to_screen(center);
         let (r, t) = (
             self.draw_cam.length(radius),
@@ -1047,7 +1181,7 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn draw_ellipse(&mut self, center: Vec2, radii: Vec2, rotation: f32, color: Color) {
-        self.draws += 1;
+        self.begin_draw();
         let c = self.draw_cam.world_to_screen(center);
         let r = radii * self.draw_cam.zoom;
         let deg = rotation.to_degrees();
@@ -1062,7 +1196,7 @@ impl RenderingServer for MacroquadRenderer {
         thickness: f32,
         color: Color,
     ) {
-        self.draws += 1;
+        self.begin_draw();
         let c = self.draw_cam.world_to_screen(center);
         let (r, t) = (radii * self.draw_cam.zoom, self.draw_cam.length(thickness));
         let deg = rotation.to_degrees();
@@ -1070,7 +1204,7 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn draw_line(&mut self, a: Vec2, b: Vec2, thickness: f32, color: Color) {
-        self.draws += 1;
+        self.begin_draw();
         let (a, b) = (
             self.draw_cam.world_to_screen(a),
             self.draw_cam.world_to_screen(b),
@@ -1080,7 +1214,7 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn draw_triangle(&mut self, a: Vec2, b: Vec2, c: Vec2, color: Color) {
-        self.draws += 1;
+        self.begin_draw();
         let cam = self.draw_cam;
         draw_triangle(
             cam.world_to_screen(a),
@@ -1091,7 +1225,7 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn draw_triangles(&mut self, vertices: &[ColorVertex]) {
-        self.draws += 1;
+        self.begin_draw();
         let whole = vertices.len() / 3 * 3;
         if whole == 0 {
             return;
@@ -1128,13 +1262,27 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn draw_sprite(&mut self, texture: TextureId, dst: Rect, src: Option<Rect>, tint: Color) {
-        self.draws += 1;
+        self.draws += 1; // not `begin_draw`: a run of placed sprites goes on
         let Ok(tex) = self.texture(texture).cloned() else {
             return;
         };
+        self.stats.sprites += 1;
+        self.stats.vertices += 4;
+        if self.last_sprite.is_some_and(|t| t != texture) {
+            self.stats.texture_switches += 1;
+        }
+        self.last_sprite = Some(texture);
         let dst_mq = self.draw_cam.rect_to_screen(dst);
         let src_mq = src.map(rect_to_mq);
         self.note_normal(texture, dst, src, true);
+        if self.model_pushed && self.may_place && self.draw_placed(&tex, dst_mq, src, tint) {
+            self.stats.placed += 1;
+            return;
+        }
+        self.end_placed();
+        if self.model_pushed {
+            self.stats.model_draws += 1;
+        }
         draw_texture_ex(
             &tex,
             dst_mq.x,
@@ -1160,7 +1308,7 @@ impl RenderingServer for MacroquadRenderer {
         tint: Color,
         fx: SpriteFx,
     ) {
-        self.draws += 1;
+        self.begin_draw();
         // The effects are made for the plain blend; a glow has no outline.
         if fx.is_none() || self.blend != BlendMode::Alpha {
             return self.draw_sprite(texture, dst, src, tint);
@@ -1189,12 +1337,15 @@ impl RenderingServer for MacroquadRenderer {
         let dst = Rect::new(dst.x - px, dst.y - py, dst.w + px * 2.0, dst.h + py * 2.0);
         let src = Rect::new(src.x - sx, src.y - sy, src.w + sx * 2.0, src.h + sy * 2.0);
         gl_use_material(&material);
+        self.may_place = false;
         self.draw_sprite(texture, dst, Some(src), tint);
+        self.may_place = true;
         self.looks.use_blend(self.blend);
     }
 
     fn set_blend(&mut self, blend: BlendMode) {
         if blend != self.blend {
+            self.end_placed();
             self.blend = blend;
             self.looks.use_blend(blend);
         }
@@ -1205,6 +1356,7 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn begin_picture(&mut self, picture: Picture, width: u32, height: u32, clear: Color) -> bool {
+        self.end_placed();
         if self.inside.is_some() || !self.layers.is_empty() || width == 0 || height == 0 {
             return false;
         }
@@ -1224,6 +1376,7 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn end_picture(&mut self) {
+        self.end_placed();
         let Some(inside) = self.inside.take() else {
             return;
         };
@@ -1233,7 +1386,7 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn draw_picture(&mut self, picture: Picture, dst: Rect) {
-        self.draws += 1;
+        self.begin_draw();
         let Picture::Canvas = picture;
         let Some((w, h, small)) = self.canvas.get().cloned() else {
             return;
@@ -1265,7 +1418,7 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn draw_lights(&mut self, ambient: Color, lights: &[Light], shadows: &[Outlines]) {
-        self.draws += 1;
+        self.begin_draw();
         let (Some(_), Some(multiply)) = (
             self.looks.material(Kind::Add),
             self.looks.material(Kind::Multiply),
@@ -1304,6 +1457,7 @@ impl RenderingServer for MacroquadRenderer {
         // Lights are placed by the camera alone, not by a node's transform.
         self.unmodel();
         set_camera(&looks::over(&map, w, h));
+        self.stats.target_switches += 2;
         // SAFETY: as in `apply_scissor`.
         unsafe { get_internal_gl() }.quad_gl.scissor(None);
         // Alpha 1 everywhere: no shadow yet (ADR-101).
@@ -1343,6 +1497,8 @@ impl RenderingServer for MacroquadRenderer {
                 _ => Vec::new(),
             };
             if shaded {
+                let piece_vertices: usize = pieces.iter().map(|p| p.0.len()).sum();
+                self.stats.vertices += 2 * (piece_vertices + soft.len()) as u64;
                 self.use_kind(Kind::ShadowMask, &mut in_use);
                 looks::draw_pieces(&pieces, 0.0);
                 if !soft.is_empty() {
@@ -1362,6 +1518,7 @@ impl RenderingServer for MacroquadRenderer {
                 && let Some(t) = self.looks.material(through_kind)
             {
                 let height = self.camera.length(light.height);
+                self.stats.material_changes += 6;
                 for m in [m, t] {
                     m.set_uniform("light", [center.x, center.y, height.max(0.001), 0.0]);
                     m.set_uniform("view", [w, h, 0.0, 0.0]);
@@ -1382,6 +1539,7 @@ impl RenderingServer for MacroquadRenderer {
                         Vertex::new(p.x, p.y, 0.0, uv.x, uv.y, color)
                     })
                     .collect();
+                self.stats.vertices += vertices.len() as u64;
                 // SAFETY: as in `apply_scissor`.
                 let gl = unsafe { get_internal_gl() };
                 gl.quad_gl.texture(Some(&glow));
@@ -1417,6 +1575,7 @@ impl RenderingServer for MacroquadRenderer {
         tint: Color,
         material: &Material,
     ) {
+        self.end_placed();
         let Ok(tex) = self.texture(texture).cloned() else {
             return;
         };
@@ -1457,11 +1616,14 @@ impl RenderingServer for MacroquadRenderer {
         let (sx, sy) = (src.w.signum() * m, src.h.signum() * m);
         let dst = Rect::new(dst.x - px, dst.y - py, dst.w + px * 2.0, dst.h + py * 2.0);
         let src = Rect::new(src.x - sx, src.y - sy, src.w + sx * 2.0, src.h + sy * 2.0);
+        self.may_place = false;
         self.draw_sprite(texture, dst, Some(src), tint);
+        self.may_place = true;
         self.looks.use_blend(self.blend);
     }
 
     fn begin_layer(&mut self, area: Rect) -> bool {
+        self.end_placed();
         let s = self.surface();
         let reach = grow(area, shader::MARGIN);
         if self.layers.len() >= MAX_LAYERS
@@ -1497,6 +1659,7 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn end_layer(&mut self, material: &Material) {
+        self.end_placed();
         let Some(layer) = self.layers.pop() else {
             return;
         };
@@ -1534,6 +1697,7 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn draw_screen_material(&mut self, area: Rect, material: &Material) {
+        self.end_placed();
         let s = self.surface();
         let Some(area) = intersection(area, Rect::new(0.0, 0.0, s.width, s.height)) else {
             return;
@@ -1561,7 +1725,7 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn draw_text(&mut self, text: &str, pos: Vec2, size: f32, color: Color) {
-        self.draws += 1;
+        self.begin_draw();
         let p = self.text_origin(pos);
         let size = self.draw_cam.length(size);
         let font_id = self.default_font.filter(|id| self.fonts.contains_key(id));
@@ -1593,7 +1757,7 @@ impl RenderingServer for MacroquadRenderer {
         size: f32,
         color: Color,
     ) {
-        self.draws += 1;
+        self.begin_draw();
         let p = self.text_origin(pos);
         let size = self.draw_cam.length(size);
         if !self.fonts.contains_key(&font) {

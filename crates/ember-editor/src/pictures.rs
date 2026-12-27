@@ -1002,6 +1002,8 @@ pub struct Timed {
     pub frames: Vec<(f64, f64)>,
     /// Nodes in the tree after the last frame.
     pub nodes: usize,
+    /// What the renderer sent the GPU in the last whole frame (Q10).
+    pub render: ember_render_macroquad::RenderStats,
 }
 
 /// [`run`], timing each frame: the exit code and the times.
@@ -1141,6 +1143,7 @@ impl Session {
             t.frames
                 .push((work, start.elapsed().as_secs_f64() * 1000.0));
             t.nodes = game.tree.len();
+            t.render = game.rendering().frame_stats();
         }
         self.log();
         if !going {
