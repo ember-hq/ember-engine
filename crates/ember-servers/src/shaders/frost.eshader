@@ -1,0 +1,31 @@
+// Frost (built in, v0.5 W1, a screen pass): ice crystals growing in from
+// the edges and corners of the view, for the cold. A game drives `amount`
+// from 0 (none) to 1 (deep frost) as its hero gets cold.
+uniform float amount = 0.0; // [0, 1] How far the frost reaches in. 0: none
+uniform vec4 color = vec4(0.86, 0.94, 1.0, 1.0); // The ice's colour
+uniform float size = 5.0; // [2, 32] How big one crystal is, in pixels
+uniform float opacity = 0.8; // [0, 1] How much the ice hides what is behind it
+
+float hash(vec2 p) {
+    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
+vec4 fragment() {
+    vec2 px = floor(LOCAL * SIZE);
+    float s = max(size, 1.0);
+    // Two sizes of crystal, each one cell of one flat value.
+    float rough = hash(floor(px / s)) * 0.6 + hash(floor(px / (s * 0.4)) + 31.0) * 0.4;
+    // How far from the nearest edge, as a share of the short side; the
+    // corners count as nearer, so the frost grows in from them.
+    vec2 e = min(LOCAL, 1.0 - LOCAL) * SIZE / min(SIZE.x, SIZE.y);
+    float edge = 1.0 / (1.0 / max(e.x, 0.0001) + 1.0 / max(e.y, 0.0001));
+    float reach = clamp(amount, 0.0, 1.0) * 0.3;
+    float t = 0.0;
+    if (reach > 0.0) {
+        t = clamp((reach - edge + (rough - 0.5) * reach * 0.9) / (reach * 0.4), 0.0, 1.0);
+    }
+    // The ice bends the picture a little.
+    vec4 c = pick(UV + (rough - 0.5) * t * 2.0 * PIXEL_SIZE);
+    float ice = t * opacity * (0.55 + 0.45 * rough);
+    return vec4(mix(c.rgb, color.rgb, ice * color.a), c.a);
+}

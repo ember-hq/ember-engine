@@ -1,0 +1,164 @@
+//! v0.5 W1 (ADR-125): the winter world. Wind a `WindZone2D` gives the
+//! tree, read by particles, shaders and queries.
+
+use ember_core::math::Rect;
+use ember_core::{MainLoop, Variant};
+use ember_scene::{
+    ClassDbNodes, Node, Node2D, NodeTree, Particles2D, SceneLoop, Sprite, WindZone2D,
+    builtin_classes,
+};
+use ember_servers::{Builtin, MockAudio, MockRenderer, RecordedCall, ShaderRef};
+use glam::Vec2;
+
+/// A 640 × 360 game with what `build` adds under the root, set up and
+/// run one frame.
+fn game(
+    build: impl FnOnce(&mut NodeTree, ember_scene::NodeId),
+) -> SceneLoop<MockRenderer, MockAudio> {
+    let mut tree = NodeTree::with_root(Node2D::new());
+    let root = tree.root().unwrap();
+    build(&mut tree, root);
+    let mut g = SceneLoop::new(
+        tree,
+        MockRenderer::new(),
+        MockAudio::new(),
+        Rect::new(0.0, 0.0, 640.0, 360.0),
+    );
+    g.init();
+    g.process(1.0 / 60.0);
+    g.draw();
+    g
+}
+
+fn add(tree: &mut NodeTree, parent: ember_scene::NodeId, node: impl Node) -> ember_scene::NodeId {
+    let id = tree.insert(node);
+    tree.attach(id, parent).unwrap();
+    id
+}
+
+fn steady(strength: f32) -> WindZone2D {
+    let mut z = WindZone2D::new().blowing(Vec2::X, strength);
+    z.gust_strength = 0.0;
+    z.turbulence = 0.0;
+    z
+}
+
+#[test]
+fn a_wind_zone_gives_the_tree_its_wind() {
+    let mut g = game(|t, root| {
+        add(t, root, steady(50.0));
+    });
+    assert_eq!(g.tree.wind_at(Vec2::new(10.0, 20.0)), Vec2::new(50.0, 0.0));
+    // Several add up; one switched off stops.
+    let root = g.tree.root().unwrap();
+    let second = add(&mut g.tree, root, steady(10.0));
+    g.process(1.0 / 60.0);
+    assert_eq!(g.tree.wind_at(Vec2::ZERO), Vec2::new(60.0, 0.0));
+    g.tree
+        .get_mut(second)
+        .unwrap()
+        .set_property("enabled", &Variant::Bool(false));
+    g.process(1.0 / 60.0);
+    assert_eq!(g.tree.wind_at(Vec2::ZERO), Vec2::new(50.0, 0.0));
+    // Removed: gone.
+    let first = g.tree.find_by_class::<WindZone2D>(root).unwrap();
+    g.tree.remove(first);
+    g.tree.remove(second);
+    g.process(1.0 / 60.0);
+    assert_eq!(g.tree.wind_at(Vec2::ZERO), Vec2::ZERO);
+}
+
+#[test]
+fn a_paused_tree_keeps_its_wind() {
+    let mut g = game(|t, root| {
+        add(t, root, steady(50.0));
+    });
+    g.tree.set_paused(true);
+    g.process(1.0 / 60.0);
+    g.process(1.0 / 60.0);
+    assert_eq!(g.tree.wind_at(Vec2::ZERO), Vec2::new(50.0, 0.0));
+}
+
+#[test]
+fn a_zone_with_a_size_blows_only_in_its_box() {
+    let g = game(|t, root| {
+        let mut z = steady(40.0);
+        z.size = Vec2::new(100.0, 100.0);
+        z.falloff = 0.0;
+        z.transform.position = Vec2::new(500.0, 0.0);
+        add(t, root, z);
+    });
+    assert_eq!(g.tree.wind_at(Vec2::new(500.0, 10.0)), Vec2::new(40.0, 0.0));
+    assert_eq!(g.tree.wind_at(Vec2::new(0.0, 0.0)), Vec2::ZERO);
+}
+
+#[test]
+fn particles_that_opt_in_ride_the_wind() {
+    let falling = |factor: f32| {
+        let mut p = Particles2D::new().flowing(4, 0.0).one_shot(4);
+        p.speed_min = 0.0;
+        p.speed_max = 0.0;
+        p.lifetime = 10.0;
+        p.wind_factor = factor;
+        p
+    };
+    let mut g = game(|t, root| {
+        add(t, root, steady(60.0));
+        add(t, root, falling(1.0).named("Carried"));
+        add(t, root, falling(0.0).named("Still"));
+    });
+    for _ in 0..60 {
+        g.process(1.0 / 60.0);
+    }
+    let root = g.tree.root().unwrap();
+    let x = |name: &str| {
+        let id = g.tree.find(root, name).unwrap();
+        g.tree.get_as::<Particles2D>(id).unwrap().dots()[0].pos.x
+    };
+    // About a second at 60 px/s (one frame later: the wind is the last
+    // frame's).
+    assert!((x("Carried") - 60.0).abs() < 2.0, "{}", x("Carried"));
+    assert_eq!(x("Still"), 0.0);
+}
+
+#[test]
+fn a_shader_with_a_wind_parameter_gets_the_wind_where_it_is() {
+    let tex = ember_servers::TextureId::new(1);
+    let mut g = game(|t, root| {
+        add(t, root, steady(80.0));
+        let mut s = Sprite::default().with_texture(tex, Vec2::new(16.0, 32.0));
+        s.material = "sway".into();
+        add(t, root, s);
+    });
+    g.process(1.0 / 60.0);
+    g.rendering_mut().take_calls();
+    g.draw();
+    let wind = Builtin::Sway
+        .code()
+        .params
+        .iter()
+        .position(|p| p.name == "wind")
+        .unwrap();
+    let values: Vec<_> = g
+        .rendering()
+        .calls()
+        .iter()
+        .filter_map(|c| match c {
+            RecordedCall::DrawSpriteMaterial { shader, values, .. }
+                if *shader == ShaderRef::Builtin(Builtin::Sway) =>
+            {
+                Some(values.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(values.len(), 1, "{:?}", g.rendering().calls());
+    assert_eq!(values[0][wind], [80.0, 0.0, 0.0, 0.0]);
+}
+
+#[test]
+fn the_wind_zone_is_a_built_in_class() {
+    let db = builtin_classes();
+    let node = db.instantiate_node("WindZone2D").unwrap();
+    assert_eq!(node.get_property("strength"), Some(Variant::Float(30.0)));
+}

@@ -25,6 +25,7 @@
 //! | [`Occluder2D`] | a polygon that only stops light (v0.4 L3b) |
 //! | [`Particles2D`] | a pooled emitter: sparks, smoke ([`ParticlesFinished`]) |
 //! | [`ScreenEffect`] | a shader over what is drawn before it: CRT (v0.4 L2) |
+//! | [`WindZone2D`] | wind with gusts that particles, shaders and scripts read (v0.5 W1) |
 //!
 //! Nodes that name a file (a texture, a font, a clip) load it in `ready`
 //! through the loop's `AssetServer` ([`NodeContext::assets`]); a game
@@ -47,6 +48,7 @@ mod shape;
 mod sprite;
 mod timer;
 mod tween;
+mod wind;
 
 pub use audio::{AudioPlayer, MusicPlayer};
 pub use camera::{Camera2D, WorldView};
@@ -69,6 +71,7 @@ pub use shape::{Shape2D, ShapeKind};
 pub use sprite::Sprite;
 pub use timer::{Timeout, Timer};
 pub use tween::{Tween, TweenFinished};
+pub use wind::{MAX_WIND_ZONES, Wind, WindField, WindZone2D};
 
 use crate::NodeContext;
 use ember_assets::{AudioClip, Font, Handle, Texture};
@@ -88,7 +91,8 @@ pub(crate) fn draw_sprite(
 ) {
     if let Some(m) = material.filter(|m| !m.name.is_empty()) {
         let mut buf = [[0.0; 4]; ember_servers::shader::MAX_PARAMS];
-        if let Some(material) = m.resolve(ctx.time(), &mut buf) {
+        let wind = ctx.wind_here();
+        if let Some(material) = m.resolve_in_wind(ctx.time(), wind, &mut buf) {
             ctx.render()
                 .draw_sprite_material(texture, dst, Some(src), tint, &material);
             return;
