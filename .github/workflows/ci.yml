@@ -123,7 +123,7 @@ jobs:
       # For the native player, which lists a game's files; Mesa for
       # software WebGL.
       - name: Linux libraries
-        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev libgl1-mesa-dri libegl1
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev libgl1-mesa-dri libegl1 xvfb libglx-mesa0
       - name: WASI SDK (Luau's C++)
         run: scripts/setup-wasi.sh
       - uses: actions/setup-node@v4
@@ -161,8 +161,10 @@ jobs:
             echo "::error::the browser matrix passed a page with a console error"
             exit 1
           fi
+      # Firefox with a window, on a virtual display: headless, it finds no
+      # GL driver on Linux ("Exhausted GL driver options") and has no WebGL.
       - name: browser matrix
-        run: node scripts/browser-matrix/matrix.mjs --no-build
+        run: xvfb-run -a -s "-screen 0 1280x720x24" node scripts/browser-matrix/matrix.mjs --no-build --headed firefox
       - name: Upload the screenshots and results
         if: always()
         uses: actions/upload-artifact@v4

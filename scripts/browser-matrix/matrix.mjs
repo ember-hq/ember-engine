@@ -15,6 +15,8 @@
 //   --browsers <list>    chromium,firefox,webkit (default: all three)
 //   --frames <n>         frames timed per run, 30 to 600 (default: 300)
 //   --no-build           use the builds already in <out>/web
+//   --headed <list>      browsers to run with a window, not headless
+//                        (CI: firefox, on a virtual display)
 //   --opt                build with wasm-opt (default: --no-opt, faster)
 //   --build-only         build, do not play
 //   --out <dir>          builds, screenshots, results.json
@@ -62,6 +64,7 @@ function usage(code) {
 const options = {
     games: DEFAULT_GAMES,
     browsers: ALL_BROWSERS,
+    headed: [],
     frames: 300,
     build: true,
     buildOnly: false,
@@ -81,6 +84,7 @@ while (args.length > 0) {
     if (arg === '-h' || arg === '--help') usage(0);
     else if (arg === '--games') options.games = value(arg).split(',').filter(Boolean);
     else if (arg === '--browsers') options.browsers = value(arg).split(',').filter(Boolean);
+    else if (arg === '--headed') options.headed = value(arg).split(',').filter(Boolean);
     else if (arg === '--frames') options.frames = Number(value(arg));
     else if (arg === '--no-build') options.build = false;
     else if (arg === '--opt') options.opt = true;
@@ -90,7 +94,7 @@ while (args.length > 0) {
     else if (arg === '--inject-error') options.injectError = value(arg);
     else { console.error(`unknown option ${arg}`); usage(2); }
 }
-for (const b of options.browsers) {
+for (const b of [...options.browsers, ...options.headed]) {
     if (!ALL_BROWSERS.includes(b)) { console.error(`unknown browser ${b}`); usage(2); }
 }
 if (!Number.isInteger(options.frames) || options.frames < 30 || options.frames > 600) {
@@ -188,15 +192,7 @@ async function loadPlaywright() {
 // when a GPU is there.
 const LAUNCH = {
     chromium: { args: ['--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] },
-    // In-process WebGL: on CI's Mesa 25 the GPU process's sandbox leaves
-    // Firefox with no GL driver at all ("Exhausted GL driver options").
-    firefox: {
-        firefoxUserPrefs: {
-            'webgl.force-enabled': true,
-            'webgl.out-of-process': false,
-            'security.sandbox.gpu.level': 0,
-        },
-    },
+    firefox: { firefoxUserPrefs: { 'webgl.force-enabled': true } },
     webkit: {},
 };
 
@@ -327,7 +323,11 @@ const browsers = {};
 for (const browserName of options.browsers) {
     let browser;
     try {
-        browser = await pw[browserName].launch({ timeout: LOAD_TIMEOUT_MS, ...LAUNCH[browserName] });
+        browser = await pw[browserName].launch({
+            timeout: LOAD_TIMEOUT_MS,
+            headless: !options.headed.includes(browserName),
+            ...LAUNCH[browserName],
+        });
     } catch (e) {
         const text = String(e).split('\n').filter((l) => l.trim());
         const why = text[0] || String(e);
@@ -366,10 +366,12 @@ const cell = (text) => String(text).split(os.homedir()).join('~').replace(/\|/g,
 const onCi = !!process.env.GITHUB_ACTIONS;
 const lines = [];
 const failed = results.filter((r) => !r.ok);
+const windowed = options.browsers.filter((b) => options.headed.includes(b));
+const how = windowed.length === 0 ? 'headless' : `headless (${windowed.join(', ')} with a window)`;
 lines.push(`## Browser matrix ${failed.length === 0 ? '✅' : '❌'}`);
 lines.push('');
 lines.push(`${results.length - failed.length} of ${results.length} runs passed: ${games.length} games × `
-    + `${options.browsers.length} browsers, ${options.frames} frames timed per run, headless, 960×540.`);
+    + `${options.browsers.length} browsers, ${options.frames} frames timed per run, ${how}, 960×540.`);
 lines.push('');
 lines.push('| Game | Browser | Result | Mean frame | p95 frame | Mean work | p95 work | First error |');
 lines.push('|---|---|---|---:|---:|---:|---:|---|');
