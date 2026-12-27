@@ -159,3 +159,22 @@ fn a_game_without_the_feature_draws_the_picture_where_it_was() {
         Camera2d::letterbox_rect(Vec2::new(175.0, 100.0), Vec2::new(16.0, 9.0))
     );
 }
+
+/// A frame drawn in two passes (the world's picture, then the screen
+/// space over it) is one frame of the profiler: both passes' draws, and
+/// the frame's process time, not a second frame with the screen's draw
+/// alone (v0.5 E1).
+#[test]
+fn a_frame_drawn_in_two_passes_closes_one_profile() {
+    let mut g = game(8.3, &[SNAP], CanvasScale::Integer, true);
+    g.tree.set_profiling(true);
+    for _ in 0..3 {
+        g.process(0.016);
+        g.draw();
+    }
+    let f = g.tree.profile().clone();
+    assert_eq!(f.frame, g.tree.frame(), "{f:?}");
+    assert_eq!(f.draw_calls, 2, "the world's shape and the HUD's: {f:?}");
+    assert!(f.total_ms >= f.draw_ms && f.total_ms > 0.0, "{f:?}");
+    assert!(f.process_ms > 0.0, "the process pass is in it: {f:?}");
+}

@@ -773,6 +773,45 @@ fn a_script_error_is_logged_with_its_frame_and_fails() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `perf.frame()` reads real numbers in `play`, with a pixel-art canvas
+/// and a snapped camera too (each frame drawn in two passes, v0.5 E1).
+#[test]
+#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+fn perf_reads_the_frames_numbers_in_play() {
+    let dir = lit_game();
+    write(
+        &dir,
+        "scenes/main.escene",
+        r#"(
+    format: 1,
+    uid: "uid://lit_main",
+    nodes: [
+        (name: "World", class: "Node2D", script: "scripts/main.luau"),
+        (name: "Box", class: "Shape2D", parent: ".", properties: { "size": Vec2(10.0, 10.0) }),
+        (name: "Cam", class: "Camera2D", parent: ".", properties: { "pixel_snap": Bool(true) }),
+    ],
+)"#,
+    );
+    write(
+        &dir,
+        "scripts/main.luau",
+        "local n = 0\nfunction process(self, dt)\n  n += 1\n  \
+           local s = 0\n  for i = 1, 20000 do s += i end\n  \
+           local f = perf.frame()\n  \
+           if n == 4 then print(\"perf\", f.scripts > 0, f.process > 0, f.draw > 0, \
+             f.total >= f.scripts, f.draw_calls > 0, f.nodes) end\n\
+         end\n",
+    );
+    let out = editor(&["play", dir.to_str().unwrap(), "--frames", "4"]);
+    let log = stdout(&out);
+    assert_eq!(out.status.code(), Some(0), "{log}");
+    assert!(
+        log.contains("[4] print: perf\ttrue\ttrue\ttrue\ttrue\ttrue\t3"),
+        "{log}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A white room in the dark with a lamp in the middle: a wall of tiles
 /// on its left, a box with `casts_shadow` on its right (v0.4 L3).
 fn shadow_game(sharp: bool) -> PathBuf {

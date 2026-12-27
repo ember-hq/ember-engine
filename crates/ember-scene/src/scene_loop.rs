@@ -241,10 +241,16 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
     /// Draw the tree, and close the profiler's frame (v0.4 D3): the
     /// draw's time and requests, the node count.
     fn draw_tree(&mut self) {
-        self.draw_tree_pass(DrawPass::All);
+        let drawn = self.draw_tree_pass(DrawPass::All);
+        self.close_profile(drawn);
     }
 
-    fn draw_tree_pass(&mut self, pass: DrawPass) {
+    /// Draw one pass of the tree; when profiling, the time it took and
+    /// the draw requests it made (zeros otherwise). The frame is closed
+    /// once, after its last pass ([`close_profile`](Self::close_profile)):
+    /// a frame drawn in two passes (a snapped camera with smooth
+    /// scrolling) is one frame of the profiler.
+    fn draw_tree_pass(&mut self, pass: DrawPass) -> (f64, u64) {
         let profiling = self.tree.profiling();
         let start = if profiling {
             ember_core::perf::now()
@@ -258,12 +264,20 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
                 .with_pass(pass)
                 .with_sharp_pixels(sharp),
         );
-        if profiling {
-            let secs = match (start, ember_core::perf::now()) {
-                (Some(a), Some(b)) => b - a,
-                _ => 0.0,
-            };
-            let calls = self.rendering.draw_count().saturating_sub(before);
+        if !profiling {
+            return (0.0, 0);
+        }
+        let secs = match (start, ember_core::perf::now()) {
+            (Some(a), Some(b)) => b - a,
+            _ => 0.0,
+        };
+        (secs, self.rendering.draw_count().saturating_sub(before))
+    }
+
+    /// Close the profiler's frame with what its draw passes took.
+    /// Nothing when the profiler is off.
+    fn close_profile(&mut self, (secs, calls): (f64, u64)) {
+        if self.tree.profiling() {
             self.tree.end_profile_frame(secs, calls);
         }
     }
@@ -759,7 +773,7 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for SceneLoop<R, A> {
                     .filter(|view| view.snap && view.smooth)
                     .map(|view| view.pixel_remainder(size));
                 if let Some(rem) = shift {
-                    self.draw_tree_pass(DrawPass::World);
+                    let world = self.draw_tree_pass(DrawPass::World);
                     self.rendering.end_picture();
                     let scale = rect.w / size.x;
                     let moved = Rect::new(
@@ -771,7 +785,8 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for SceneLoop<R, A> {
                     self.rendering.push_clip_rect(rect);
                     self.rendering.draw_picture(Picture::Canvas, moved);
                     self.rendering.set_camera(self.screen_camera());
-                    self.draw_tree_pass(DrawPass::Screen);
+                    let screen = self.draw_tree_pass(DrawPass::Screen);
+                    self.close_profile((world.0 + screen.0, world.1 + screen.1));
                     self.rendering.set_camera(Camera2d::IDENTITY);
                     self.rendering.pop_clip_rect();
                     self.draw_preview();

@@ -112,6 +112,34 @@ number.
 `PERF_BROWSERS=chromium,firefox,webkit` adds Firefox where it starts
 (not headless on macOS 27).
 
+## A game's own numbers: `perf` in Luau
+
+A script reads where its frames' time goes with `perf.frame()` (ADR-099):
+`total`, `scripts`, `physics`, `process`, `ui` and `draw` in milliseconds,
+`draw_calls`, `nodes` and `fps`, plus `perf.scripts(n)` and
+`perf.slowest()`. The first read turns the profiler on and gives zeros;
+from the next frame each read gives the last frame drawn. It reads the
+same in the player, the editor's Play, and `ember-editor play` and
+`render`, so a script can log its own cost in a headless run:
+
+```luau
+if time.frame() % 30 == 0 then
+  local f = perf.frame()
+  print(string.format("frame %.2f ms: scripts %.2f, draw %.2f, %d calls",
+    f.total, f.scripts, f.draw, f.draw_calls))
+end
+```
+
+```bash
+ember-editor play games/my-game --frames 120 | grep "frame "
+```
+
+`fps` in a headless run is how fast the frames were played, not a
+screen's rate. Before 0.5 a pixel-art canvas (`sharp_pixels`) with a
+snapped, smooth-scrolling camera read zeros for everything but `draw`:
+such a frame is drawn in two passes and the profiler closed a frame after
+each. It now closes one frame with both passes' draws.
+
 ## Known limits
 
 - Waiting for the GPU every frame stalls its pipeline, so *frame* is a
