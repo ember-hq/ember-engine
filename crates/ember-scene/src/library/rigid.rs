@@ -119,6 +119,11 @@ pub struct RigidBody2D {
     /// On: it never turns.
     #[export]
     pub lock_rotation: bool,
+    /// How much a `WindZone2D`'s wind pushes it (v0.5 W1): newtons per
+    /// metre a second of wind. 0 (the default) does not feel the wind; a
+    /// light crate takes about 0.5, a sheet or a leaf a few times more.
+    #[export]
+    pub wind_drag: f32,
     /// Pieces given by code (carving), in the body's own pixels: each a
     /// convex polygon of at most 8 corners.
     pub(crate) pieces: Vec<Vec<Vec2>>,
@@ -146,6 +151,7 @@ impl Default for RigidBody2D {
             sleeping: false,
             ccd: false,
             lock_rotation: false,
+            wind_drag: 0.0,
             pieces: Vec::new(),
             pushes: Vec::new(),
         }

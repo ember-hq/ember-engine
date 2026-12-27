@@ -315,10 +315,19 @@ impl RigidWorld {
             }
         }
 
-        // 4. Pushes, then the step.
+        // 4. Pushes (the wind's too), then the step.
         for (&id, body) in &self.bodies {
             if body.role != Role::Rigid {
                 continue;
+            }
+            // The wind (v0.5 W1, ADR-125): pixels a second at the body,
+            // in metres a second, times its `wind_drag`, in newtons.
+            let drag = tree.get_as::<RigidBody2D>(id).map_or(0.0, |n| n.wind_drag);
+            if drag > 0.0 {
+                let wind = tree.wind_at(tree.global_transform(id).translation);
+                if wind != Vec2::ZERO {
+                    rigid.apply_force(body.handle, wind * k * drag, None);
+                }
             }
             let Some(node) = tree.get_as_mut::<RigidBody2D>(id) else {
                 continue;

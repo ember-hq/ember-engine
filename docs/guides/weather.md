@@ -60,6 +60,12 @@ Who follows it:
   | `stiffness` | 2 | How low the bend starts: 1 bends the whole height, more keeps the trunk still. |
   | `pixel` | 1 | 1 moves each row by whole pixels (crisp pixel art), 0 smoothly. |
 
+- **Rigid bodies** with `wind_drag` above 0 (0 by default): before each
+  physics step the wind at the body pushes it through its middle with
+  `wind_drag` newtons per metre a second of wind (the wind in pixels a
+  second over the project's `pixels_per_metre`). About 0.5 nudges a light
+  crate in a strong gust; a sheet or a leaf takes a few times more. A body
+  in the wind never falls asleep. See `physics.md`.
 - **Scripts**: `physics.wind_at(position)` gives the wind (a `vec2`, pixels a
   second) and `physics.gust_at(position)` how strong the gust is, 0 to 1: a
   rustle's volume, a "gust coming" warning, a falling tree pushed sideways.

@@ -75,6 +75,7 @@ the way they look like they should.
 | `can_sleep`, `sleeping` | stopped bodies sleep and cost nothing; set `sleeping` false to wake one |
 | `ccd` | for fast small things (bullets): never passes through a wall |
 | `lock_rotation` | never turns (a character) |
+| `wind_drag` | how much a `WindZone2D`'s wind pushes it: newtons per metre a second of wind; 0 (the default) feels none (see `weather.md`) |
 | `collision_layer`, `collision_mask` | two rigid bodies touch when each one's mask holds the other's layer |
 
 Push it from Luau (pixel units, applied at the next physics step):

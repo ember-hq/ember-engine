@@ -901,6 +901,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `sleeping` | bool | `false` | Asleep now. Set it off to wake the body; on to start it asleep. |
 | `ccd` | bool | `false` | On: fast bodies never pass through other moving bodies (thrown axes, bullets). Against walls and floors it is always on. |
 | `lock_rotation` | bool | `false` | On: it never turns. |
+| `wind_drag` | number | `0` | How much a WindZone2D's wind pushes it (v0.5 W1): newtons per metre a second of wind. 0 (the default) does not feel the wind; a light crate takes about 0.5, a sheet or a leaf a few times more. |
 
 ### Scatter2D
 

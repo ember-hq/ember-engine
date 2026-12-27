@@ -142,8 +142,9 @@ the starter kit.
   ease)`, `frame(targets, margin, seconds)` / `release` and `whole_zoom`
   (1x to 8x close-ups and 1/2 pull-backs with sharp pixels). `Sky2D` turns
   through night, dawn, day and dusk with twinkling seeded stars and sets a
-  `Darkness2D` to the hour's light. `ember-player/wintercheck` shows it all.
-  See `docs/guides/weather.md`.
+  `Darkness2D` to the hour's light. A `RigidBody2D` with `wind_drag` above
+  0 (0 by default) is pushed by the wind too. `ember-player/wintercheck`
+  shows it all. See `docs/guides/weather.md`.
 - **Help in the editor** (ADR-117), offline. F1 opens it; with a node
   selected, on that node's page (its properties, signals and methods).
   Help › What's New and All Changes show the release notes, and the
