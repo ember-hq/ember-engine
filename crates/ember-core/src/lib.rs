@@ -1,4 +1,5 @@
 pub mod app;
+pub mod carve;
 pub mod class_db;
 pub mod clock;
 pub mod color;
