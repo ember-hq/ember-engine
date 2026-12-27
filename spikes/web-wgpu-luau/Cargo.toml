@@ -1,0 +1,35 @@
+# Spike (v0.5 wgpu plan): winit + wgpu + the engine's Luau VM in one
+# wasm-bindgen module. Not part of the engine workspace.
+[package]
+name = "web-wgpu-luau"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+default = ["luau"]
+# The engine's script VM (mlua + Luau C++, built with the WASI SDK).
+luau = ["dep:ember-script"]
+# winit + wgpu on WebGL2.
+gfx = ["dep:wgpu", "dep:winit", "dep:wasm-bindgen-futures", "dep:web-sys"]
+# Also build wgpu's WebGPU backend: the page asks for it first (step 4).
+webgpu = ["gfx", "wgpu/webgpu"]
+
+[dependencies]
+wasm-bindgen = "0.2"
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "webgl", "wgsl"], optional = true }
+winit = { version = "0.30", default-features = false, features = ["rwh_06"], optional = true }
+wasm-bindgen-futures = { version = "0.4", optional = true }
+web-sys = { version = "0.3", features = ["Document", "Window", "Element", "HtmlCanvasElement", "Location"], optional = true }
+ember-script = { path = "../../crates/ember-script", optional = true }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"

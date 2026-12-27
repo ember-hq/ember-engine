@@ -1,0 +1,5 @@
+# The wasm-bindgen CLI installed by build.sh, build outputs, Node packages.
+.tools/
+target/
+dist/
+node_modules/

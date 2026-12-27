@@ -1,0 +1,25 @@
+<!DOCTYPE html><html><body style="background:#14141c">
+<canvas id="spike-canvas" width="640" height="360"></canvas>
+<script type="module">
+window.__spike = { done: false, results: {}, error: null };
+try {
+  const adapter = await navigator.gpu.requestAdapter();
+  const device = await adapter.requestDevice();
+  const canvas = document.getElementById('spike-canvas');
+  const ctx = canvas.getContext('webgpu');
+  const format = navigator.gpu.getPreferredCanvasFormat();
+  ctx.configure({ device, format, alphaMode: 'opaque' });
+  let frames = 0;
+  const frame = () => {
+    const enc = device.createCommandEncoder();
+    const pass = enc.beginRenderPass({ colorAttachments: [{ view: ctx.getCurrentTexture().createView(), clearValue: { r: 0.9, g: 0.4, b: 0.1, a: 1 }, loadOp: 'clear', storeOp: 'store' }] });
+    pass.end();
+    device.queue.submit([enc.finish()]);
+    frames++;
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+  window.__spike.gfx = () => `plain JS WebGPU, format ${format}, frames ${frames}`;
+} catch (e) { window.__spike.error = String(e); console.log('ERR ' + e); }
+window.__spike.done = true;
+</script></body></html>

@@ -1,0 +1,14 @@
+# A spike, not part of the engine: can naga turn the engine's shaders
+# (GLSL ES 1.00) into WGSL? See FINDINGS.md.
+[package]
+name = "shader-naga-spike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Its own workspace: the engine's workspace does not know this crate.
+[workspace]
+
+[dependencies]
+naga = { version = "=31.0.1", features = ["glsl-in", "wgsl-in", "wgsl-out"] }
+ember-servers = { path = "../../crates/ember-servers" }

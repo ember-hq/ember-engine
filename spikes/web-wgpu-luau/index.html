@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Spike: wgpu + Luau under wasm-bindgen</title>
+<style>
+  body { margin: 16px; background: #14141c; color: #d8d8e0; font: 13px/1.5 ui-monospace, Menlo, monospace; }
+  canvas { display: block; width: 640px; height: 360px; background: #000; }
+  pre { margin: 12px 0 0; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<canvas id="spike-canvas" width="640" height="360"></canvas>
+<pre id="log"></pre>
+<script type="module">
+import init, * as spike from './web_wgpu_luau.js';
+
+const pre = document.getElementById('log');
+const say = (line) => { console.log(line); pre.textContent += line + '\n'; };
+window.__spike = { done: false, results: {}, error: null };
+
+const TESTS = [
+    ['compute', 'return 6 * 7'],
+    ['pcall', 'local ok, e = pcall(function() error("inner") end) return ok, e'],
+    ['script error', 'error("boom")'],
+    ['host error under pcall', 'local ok, e = pcall(host_fail, "no") return ok, e'],
+    ['host error', 'host_fail("no")'],
+    ['syntax error', 'return +'],
+    ['print', 'print("hello from Luau print") return "printed"'],
+    ['after errors', 'local t = {} for i = 1, 100 do t[i] = i * i end return #t, t[100], string.rep("ab", 3)'],
+];
+
+try {
+    await init();
+    if (spike.luau_run) {
+        for (const [name, source] of TESTS) {
+            const result = spike.luau_run(source);
+            window.__spike.results[name] = result;
+            say(`luau ${name}: ${result}`);
+        }
+    } else {
+        say('luau: not in this build');
+    }
+    if (spike.gfx_info) {
+        // The renderer starts asynchronously; its line arrives later.
+        window.__spike.gfx = () => spike.gfx_info();
+        // check.mjs swaps the colour script while frames run.
+        if (spike.luau_set_colour_script) {
+            window.__spike.setScript = (source) => spike.luau_set_colour_script(source);
+        }
+    } else {
+        say('gfx: not in this build');
+    }
+} catch (e) {
+    window.__spike.error = String(e && e.stack || e);
+    say('PAGE ERROR: ' + window.__spike.error);
+}
+window.__spike.done = true;
+</script>
+</body>
+</html>
