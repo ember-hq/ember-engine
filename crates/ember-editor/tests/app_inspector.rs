@@ -390,6 +390,9 @@ fn a_material_is_picked_and_its_parameters_edited() {
             "grain",
             "edges",
             "palette_swap",
+            "sway",
+            "whiteout",
+            "frost",
             "shaders/glow.eshader"
         ]
     );

@@ -186,7 +186,8 @@ fn addable_classes_come_from_the_class_db() {
                     "Camera2D",
                     "ParallaxLayer",
                     "Path2D",
-                    "PathFollow2D"
+                    "PathFollow2D",
+                    "WindZone2D"
                 ]
             ),
             (
@@ -198,6 +199,9 @@ fn addable_classes_come_from_the_class_db() {
                     "Shape2D",
                     "Label2D",
                     "Particles2D",
+                    "Sky2D",
+                    "Snowfall2D",
+                    "Decals2D",
                     "Darkness2D",
                     "Light2D",
                     "Occluder2D",
