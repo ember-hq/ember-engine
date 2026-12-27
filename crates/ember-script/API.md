@@ -564,11 +564,11 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 |---|---|---|---|
 | `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
 | `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
-| `scale` | vector | `vec2(1, 1)` | The size of the biggest bumps, in pixels: 200 makes a hill about every 200 pixels. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
 | `visible` | bool | `true` | Off: the preview is hidden with everything under it. Sampling still works. |
 | `stream` | string | `"noise"` | The name of its random stream: layers with different names are unrelated, whatever the seed. |
 | `kind` | string | `"Gradient"` | Value is soft and blobby; Gradient (Perlin-style) has fewer grid marks. |
-| `scale` | vector | `vec2(1, 1)` | The size of the biggest bumps, in pixels: 200 makes a hill about every 200 pixels. |
+| `feature_size` | number | `200` | The size of the biggest bumps, in pixels: 200 makes a hill about every 200 pixels (the noise's scale; scale is the node's own size). |
 | `octaves` | integer | `3` | How many layers of finer detail are added on top, 1 to 12. |
 | `lacunarity` | number | `2` | How much finer each octave is than the one before (usually 2). |
 | `gain` | number | `0.5` | How much weaker each octave is than the one before (usually 0.5). |
@@ -580,6 +580,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `flat_blend` | number | `48` | How many pixels a flat stretch takes to ease back into the hills. |
 | `preview` | string | `"None"` | What it draws: None, Line (the 1D values), Ground (the line filled below) or Field (the 2D values as cells). |
 | `preview_size` | vector | `vec2(640, 360)` | The area the preview covers, from the node's (0, 0). |
+| `follow_camera` | bool | `false` | On: the preview covers the camera's view and follows it, endlessly, instead of preview_size. |
 | `preview_step` | number | `8` | The preview's detail in pixels: a line point or a field cell every that many. |
 | `color` | color | `{ r = 0.8600000143051147, g = 0.8999999761581421, b = 0.9599999785423279, a = 1 }` | The line's or the ground's colour; the field's colour at its highest. |
 | `low_color` | color | `{ r = 0.07999999821186066, g = 0.10000000149011612, b = 0.1599999964237213, a = 1 }` | The field's colour at its lowest. |
