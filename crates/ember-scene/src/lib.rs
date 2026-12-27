@@ -60,7 +60,10 @@ pub use library::{
     TweenFinished, WorldView, load_texture_by_path,
 };
 // The winter world (v0.5 W1, ADR-125).
-pub use library::{MAX_WIND_ZONES, Wind, WindField, WindZone2D};
+pub use library::{
+    MAX_FLAKES_PER_LAYER, MAX_SNOW_LAYERS, MAX_WIND_ZONES, SnowLayer, Snowfall2D, Wind, WindField,
+    WindZone2D,
+};
 pub use material::{MaterialName, MaterialParams, MaterialRef, MaterialSlot, Shading};
 pub use node::{Node, NodeId, NodeName, PropertyHint, common_property_doc};
 pub use node2d::Node2D;

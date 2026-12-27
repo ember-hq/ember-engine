@@ -25,6 +25,7 @@
 //! | [`Occluder2D`] | a polygon that only stops light (v0.4 L3b) |
 //! | [`Particles2D`] | a pooled emitter: sparks, smoke ([`ParticlesFinished`]) |
 //! | [`ScreenEffect`] | a shader over what is drawn before it: CRT (v0.4 L2) |
+//! | [`Snowfall2D`] | endless snow in layers of depth, light to blizzard (v0.5 W1) |
 //! | [`WindZone2D`] | wind with gusts that particles, shaders and scripts read (v0.5 W1) |
 //!
 //! Nodes that name a file (a texture, a font, a clip) load it in `ready`
@@ -45,6 +46,7 @@ pub mod physics;
 mod plain;
 mod screen;
 mod shape;
+mod snowfall;
 mod sprite;
 mod timer;
 mod tween;
@@ -68,6 +70,7 @@ pub use physics::{
 pub use plain::PlainNode;
 pub use screen::ScreenEffect;
 pub use shape::{Shape2D, ShapeKind};
+pub use snowfall::{MAX_FLAKES_PER_LAYER, MAX_SNOW_LAYERS, SnowLayer, Snowfall2D};
 pub use sprite::Sprite;
 pub use timer::{Timeout, Timer};
 pub use tween::{Tween, TweenFinished};

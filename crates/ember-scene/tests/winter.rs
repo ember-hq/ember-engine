@@ -162,3 +162,53 @@ fn the_wind_zone_is_a_built_in_class() {
     let node = db.instantiate_node("WindZone2D").unwrap();
     assert_eq!(node.get_property("strength"), Some(Variant::Float(30.0)));
 }
+
+#[test]
+fn snowfall_draws_one_batch_and_drives_its_whiteout() {
+    use ember_scene::{ScreenEffect, Snowfall2D};
+    let mut g = game(|t, root| {
+        let mut snow = Snowfall2D::new();
+        snow.intensity = 1.0;
+        snow.fog = "../Whiteout".into();
+        add(t, root, snow);
+        add(t, root, ScreenEffect::new("whiteout").named("Whiteout"));
+    });
+    g.rendering_mut().take_calls();
+    g.process(1.0 / 60.0);
+    g.draw();
+    let batches: Vec<usize> = g
+        .rendering()
+        .calls()
+        .iter()
+        .filter_map(|c| match c {
+            RecordedCall::DrawTriangles { vertices, .. } => Some(vertices.len()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(batches.len(), 1);
+    assert!(batches[0] > 6 * 300, "{batches:?}");
+    let root = g.tree.root().unwrap();
+    let fog = g.tree.find(root, "Whiteout").unwrap();
+    let amount = ember_scene::material::material_param(g.tree.get(fog).unwrap(), "amount").unwrap();
+    assert_eq!(amount, Variant::Float(0.7f32 as f64));
+}
+
+#[test]
+fn snowfall_falls_the_same_on_every_run() {
+    use ember_scene::Snowfall2D;
+    let run = || {
+        let mut g = game(|t, root| {
+            let mut z = WindZone2D::new();
+            z.seed = 4;
+            add(t, root, z);
+            add(t, root, Snowfall2D::new());
+        });
+        for _ in 0..120 {
+            g.process(1.0 / 60.0);
+        }
+        g.rendering_mut().take_calls();
+        g.draw();
+        g.rendering().calls().to_vec()
+    };
+    assert_eq!(run(), run());
+}
