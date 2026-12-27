@@ -26,6 +26,7 @@
 //! | `time.now()` / `time.delta()` / `time.frame()` | the tree's clock |
 //! | `perf.frame()` / `perf.scripts(n?)` / `perf.slowest()` / `perf.stop()` / `perf.clock()` | the profiler (v0.4 D3) |
 //! | `window.set_fullscreen(on)` / `window.is_fullscreen()` | after the frame (ADR-093) |
+//! | `app.time_away()` / `app.now()` / `app.is_paused()` / `app.is_focused()` / `app.vibrate(ms?)` | the app's life (v0.5 H3); scripts hear `app_paused`, `app_resumed`, `app_focus`, `app_quit` |
 //! | `clipboard.copy(text)` | after the frame; on the web, after a click if need be |
 //! | `files.export(name, text)` / `files.exported()` | a text file to Downloads, or a download |
 //! | `files.pick(accept?)` / `files.opened()` | the web's picker; files dropped or picked |
@@ -67,6 +68,7 @@ pub(crate) const GLOBALS: &[&str] = &[
     "time",
     "perf",
     "window",
+    "app",
     "clipboard",
     "files",
     "storage",
@@ -103,6 +105,7 @@ pub(crate) fn register(vm: &ScriptVm, shared: &Rc<Shared>) -> crate::Result<()> 
     vm.set_global("time", time(lua, shared)?)?;
     vm.set_global("perf", perf(lua, shared)?)?;
     vm.set_global("window", window(lua, shared)?)?;
+    vm.set_global("app", app(lua, shared)?)?;
     vm.set_global("clipboard", clipboard(lua, shared)?)?;
     vm.set_global("files", files(lua, shared)?)?;
     vm.set_global("storage", crate::storage::table(lua, &shared.saves)?)?;
@@ -347,6 +350,44 @@ fn window(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
     t.raw_set(
         "is_fullscreen",
         lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.is_fullscreen()))?,
+    )?;
+    Ok(t)
+}
+
+/// `app`: the app's life (v0.5 H3, ADR-123): paused, focused, the time
+/// the game was away, the wall clock, a shake.
+fn app(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
+    let t = lua.create_table()?;
+    let s = shared.clone();
+    t.raw_set(
+        "time_away",
+        lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.tree().app_life().time_away()))?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "now",
+        lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.tree().app_life().now()))?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "is_paused",
+        lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.tree().app_life().is_paused()))?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "is_focused",
+        lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.tree().app_life().is_focused()))?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "vibrate",
+        lua.create_function(move |_, ms: Option<f64>| {
+            let ms = ms.unwrap_or(40.0).clamp(0.0, 5000.0) as u32;
+            s.with_ctx(|ctx, _| {
+                ctx.tree()
+                    .request_platform(ember_core::PlatformRequest::Vibrate(ms))
+            })
+        })?,
     )?;
     Ok(t)
 }

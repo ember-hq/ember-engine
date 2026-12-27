@@ -126,6 +126,9 @@ pub struct NodeTree {
     /// On-screen touch controls, the gesture recogniser and the mouse
     /// finger (v0.5 H1, ADR-115). Kept through scene changes.
     touch: crate::touch::TouchControls,
+    /// The app's life: shown, focused, closing (v0.5 H3, ADR-123).
+    /// Kept through scene changes.
+    app: crate::app_life::AppLife,
 }
 
 /// What each pass walks, in pass order (persistent nodes first, then the
@@ -804,6 +807,35 @@ impl NodeTree {
 
     pub fn touch_controls_mut(&mut self) -> &mut crate::touch::TouchControls {
         &mut self.touch
+    }
+
+    /// The app's life: paused, focused, time away (v0.5 H3, ADR-123).
+    pub fn app_life(&self) -> &crate::app_life::AppLife {
+        &self.app
+    }
+
+    pub fn app_life_mut(&mut self) -> &mut crate::app_life::AppLife {
+        &mut self.app
+    }
+
+    /// Give `event` to every ready node, top-down in pass order, and to
+    /// its script's function for it (`app_paused`, …), paused tree or
+    /// not (ADR-123). A node added by a handler hears the next one.
+    pub fn app_event(&mut self, servers: &mut Servers, event: crate::app_life::AppEvent) {
+        self.flush(servers);
+        let order: Vec<NodeId> = self
+            .pass_tops()
+            .into_iter()
+            .flat_map(|top| self.preorder(top))
+            .filter(|&id| self.nodes.get(id).is_some_and(|s| s.ready && !s.pending))
+            .collect();
+        let hook = Some(crate::script::Callback::App(event));
+        for id in order {
+            self.with_node(id, servers, 0.0, hook, |node, ctx| {
+                node.app_event(event, ctx)
+            });
+        }
+        self.flush(servers);
     }
 
     /// Seconds since the tree started (ADR-050): the sum of every

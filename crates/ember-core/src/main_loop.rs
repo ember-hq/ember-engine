@@ -38,6 +38,10 @@ pub enum PlatformRequest {
     /// menu bar, beside the Dock): not fullscreen. On macOS; elsewhere
     /// the window keeps its size, as miniquad cannot read the screen's.
     Maximize,
+    /// Shake the phone for this many milliseconds (v0.5 H3): the web's
+    /// `navigator.vibrate`, where the browser has it (Android browsers;
+    /// not Safari or desktops). Does nothing natively.
+    Vibrate(u32),
 }
 
 /// The shape of the mouse pointer ([`PlatformRequest::Cursor`]): the
@@ -126,6 +130,8 @@ pub trait MainLoop {
 #[derive(Debug, Clone, Default)]
 pub struct FrameStepper {
     accumulator: f32,
+    /// The next frame's time counts as none ([`resume`](Self::resume)).
+    resumed: bool,
 }
 
 impl FrameStepper {
@@ -139,13 +145,25 @@ impl FrameStepper {
         self.accumulator
     }
 
+    /// The game was away (a hidden tab draws no frames, a phone stops
+    /// the app): the time since its last frame is not game time. The
+    /// next frame runs with a `dt` of 0 and no physics step, and the
+    /// time carried over is dropped, so nothing jumps or tunnels through
+    /// a wall on the way back (v0.5 H3, ADR-123).
+    pub fn resume(&mut self) {
+        self.accumulator = 0.0;
+        self.resumed = true;
+    }
+
     /// Run one frame: `physics_process` 0..N times, then `process`, then
     /// `draw` (skipped when `process` asks to quit).
     ///
     /// `frame_dt` is clamped to `[0, MAX_FRAME_DT]`; a negative or NaN
-    /// time counts as `0`. Returns `false` when the game asked to quit.
+    /// time counts as `0`, and so does the first frame after
+    /// [`resume`](Self::resume). Returns `false` when the game asked to
+    /// quit.
     pub fn frame<L: MainLoop + ?Sized>(&mut self, game: &mut L, frame_dt: f32) -> bool {
-        let dt = if frame_dt > 0.0 {
+        let dt = if frame_dt > 0.0 && !std::mem::take(&mut self.resumed) {
             frame_dt.min(MAX_FRAME_DT)
         } else {
             0.0
@@ -249,6 +267,21 @@ mod tests {
         s.frame(&mut g, FIXED_DT * 0.6);
         assert_eq!(g.0, 1);
         assert!(s.accumulator() >= 0.0 && s.accumulator() < FIXED_DT);
+    }
+
+    #[test]
+    fn the_frame_after_a_resume_has_no_time() {
+        let mut g = Steps::default();
+        let mut s = FrameStepper::new();
+        s.frame(&mut g, FIXED_DT * 0.9);
+        s.resume();
+        // Back after a minute away: the frame time says so, but it is
+        // not game time.
+        assert!(s.frame(&mut g, 60.0));
+        assert_eq!(g.0, 0, "no physics step for the time away");
+        assert_eq!(s.accumulator(), 0.0, "the carried time is dropped");
+        s.frame(&mut g, FIXED_DT);
+        assert_eq!(g.0, 1, "the frame after counts again");
     }
 
     #[test]

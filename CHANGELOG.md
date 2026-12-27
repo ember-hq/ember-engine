@@ -87,6 +87,19 @@ the starter kit.
   a thumbnail in the inspector; a `WorldSeed` shows its code with Copy, New
   seed and a field for a code or any word. `Scatter2D.preview_rules` tints
   where each kind may stand and the keep-out ranges.
+- **Away and back** (ADR-123). A game hears when it goes to the background
+  and comes back: scripts define `app_paused(self)` (save here),
+  `app_resumed(self, away)`, `app_focus(self, focused)` and `app_quit(self)`
+  (the window is closing; it now gets that last frame). A hidden browser
+  tab still gets one frame to save in. `app.time_away()` says how long the
+  game was away, also since it was last closed, so a garden can grow
+  overnight; `app.now()` is the clock, `app.vibrate(ms)` shakes an Android
+  phone from the browser. Project settings `pause_when_hidden` and
+  `mute_when_hidden` pause the game and silence it while hidden. The frame
+  after coming back has no time, so physics does not jump. The editor
+  copies unsaved work as soon as its window loses the focus.
+  `ember-player/appcheck` is a small game to try it. See
+  `docs/guides/app-life.md`.
 - **Help in the editor** (ADR-117), offline. F1 opens it; with a node
   selected, on that node's page (its properties, signals and methods).
   Help › What's New and All Changes show the release notes, and the

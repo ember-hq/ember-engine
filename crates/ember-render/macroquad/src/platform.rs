@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 /// The plugin's version: `web/ember_platform.js` declares the same number
 /// (checked by a test).
-pub const PLUGIN_VERSION: u32 = 3;
+pub const PLUGIN_VERSION: u32 = 4;
 
 /// The JS plugin's source, for builds that write the web files themselves.
 pub const PLUGIN_JS: &str = include_str!("../web/ember_platform.js");
@@ -79,6 +79,7 @@ impl Platform {
                 }
                 PlatformRequest::FrameCap(fps) => self.frame_cap = fps.filter(|&f| f > 0),
                 PlatformRequest::Maximize => sys::maximize(),
+                PlatformRequest::Vibrate(ms) => sys::vibrate(ms),
             }
         }
     }
@@ -255,6 +256,9 @@ mod sys {
     #[cfg(not(target_os = "macos"))]
     pub fn maximize() {}
 
+    /// A desktop has nothing to shake.
+    pub fn vibrate(_ms: u32) {}
+
     pub fn copy(text: &str) {
         clipboard::set(text);
     }
@@ -371,6 +375,7 @@ mod sys {
         fn ember_platform_pick(accept: *const u8);
         fn ember_platform_file_len() -> i32;
         fn ember_platform_take_file(out: *mut u8, out_len: usize) -> i32;
+        fn ember_platform_vibrate(ms: u32);
     }
 
     /// `text` up to a NUL, which would end it on the way to JS anyway.
@@ -399,6 +404,10 @@ mod sys {
 
     /// A page is as big as the browser makes it.
     pub fn maximize() {}
+
+    pub fn vibrate(ms: u32) {
+        unsafe { ember_platform_vibrate(ms) }
+    }
 
     /// Through miniquad's own loader (`sapp_set_cursor`, in every
     /// `mq_js_bundle.js`): the plugin needs nothing new.
@@ -481,6 +490,9 @@ mod tests {
             "ember_platform_take_file",
             "ember_platform_pads",
             "ember_platform_pad_names",
+            "ember_platform_app_state",
+            "ember_platform_set_running",
+            "ember_platform_vibrate",
         ] {
             assert!(
                 PLUGIN_JS.contains(&format!("importObject.env.{name} = {name};")),

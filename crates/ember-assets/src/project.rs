@@ -74,6 +74,15 @@ pub struct Project {
     /// metre, gravity, sub-steps.
     #[serde(default, skip_serializing_if = "is_default")]
     pub physics: ProjectPhysics,
+    /// Pause the game while nobody sees it (v0.5 H3, ADR-123): a hidden
+    /// tab, a minimised window, a phone's home screen. Only `Always`
+    /// nodes run until it is shown again. Off by default.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub pause_when_hidden: bool,
+    /// Silence every sound and music while the game is hidden (v0.5 H3).
+    /// Off by default.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub mute_when_hidden: bool,
 }
 
 /// The project's rigid-body physics numbers (v0.5 P1, ADR-118). The
@@ -275,6 +284,8 @@ impl Project {
             dev_console: false,
             mouse_touch: false,
             physics: ProjectPhysics::default(),
+            pause_when_hidden: false,
+            mute_when_hidden: false,
         }
     }
 

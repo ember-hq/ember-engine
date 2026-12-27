@@ -338,6 +338,20 @@ impl EditorApp {
 
     /// The copies are not wanted: the editor quits, or the game closes
     /// with nothing left to ask. Call before leaving for good.
+    /// The editor's window lost the focus or went out of sight (v0.5
+    /// H3, ADR-123): the user may be about to quit it from the Dock or
+    /// the task bar, or the system may close it. Unsaved work is copied
+    /// now, if its copy is not current, rather than at the next tick.
+    pub(super) fn autosave_on_leave(&mut self, tree: &mut NodeTree) {
+        if self.autosave.store.is_none() || !self.autosave.enabled {
+            return;
+        }
+        let seen = self.autosave_seen();
+        if seen.scene_dirty || seen.scripts > 0 {
+            self.autosave_write(tree);
+        }
+    }
+
     pub(super) fn autosave_close(&mut self) {
         self.autosave.close();
     }

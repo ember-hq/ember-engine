@@ -5427,6 +5427,14 @@ impl Node for EditorApp {
         self.sync(ctx);
     }
 
+    /// Leaving the window copies unsaved work at once (ADR-113, ADR-123).
+    fn app_event(&mut self, event: ember_scene::AppEvent, ctx: &mut NodeContext) {
+        use ember_scene::AppEvent as E;
+        if let E::FocusChanged(false) | E::Paused | E::Quitting = event {
+            self.autosave_on_leave(ctx.tree());
+        }
+    }
+
     fn process(&mut self, dt: f32, ctx: &mut NodeContext) {
         // Draw less while nothing moves; a game playing here keeps it up.
         let busy = self.play.is_some() || self.backstage.is_some();
@@ -5648,7 +5656,12 @@ impl Node for EditorApp {
                         }
                         // The editor's window, pointer and pace stay the
                         // editor's.
-                        R::Fullscreen(_) | R::Cursor(_) | R::FrameCap(_) | R::Maximize => {}
+                        // A desktop does not shake.
+                        R::Fullscreen(_)
+                        | R::Cursor(_)
+                        | R::FrameCap(_)
+                        | R::Maximize
+                        | R::Vibrate(_) => {}
                     }
                 }
             }
