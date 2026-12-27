@@ -110,7 +110,10 @@ jobs:
   # runs, not real-device numbers (docs/guides/browser-matrix.md).
   browsers:
     name: browser matrix
-    runs-on: ubuntu-latest
+    # A named Ubuntu, not `latest`: Playwright installs its browsers for
+    # the Ubuntu versions it knows, and `latest` moved to one that the
+    # pinned playwright-core does not know. Move the two together.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
