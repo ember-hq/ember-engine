@@ -69,14 +69,19 @@ pub use error::SceneError;
 pub use library::{
     Area2D, AudioPlayer, BodyEntered, BodyExited, Camera2D, CanvasItem, CanvasLayer,
     CarvableSprite, CollisionObject2D, CollisionShape2D, CollisionShapeKind, ConvexShapeSource,
-    Darkness2D, HingeJoint2D, JointBroken, KinematicBody2D, Label2D, LayerNoise, Light2D,
-    LoadedTexture, MusicPlayer, NoiseGround, NoiseLayer, NoisePreview, NoiseThumb, Occluder2D,
-    Parallax, ParallaxLayer, ParallaxView, Particles2D, ParticlesFinished, Path2D, PathEnded,
-    PathFollow2D, PlainNode, RigidBody2D, Scatter2D, ScatterKind, ScatterMarker, ScatterSetup,
-    ScreenEffect, Shape2D, ShapeKind, SlideCollision, Sprite, SpriteCarved, SpriteSplit,
-    StaticBody2D, TextAlign, Timeout, Timer, Tween, TweenFinished, WeldJoint2D, WorldSeedNode,
-    WorldView, load_texture_by_path, preview_procgen, preview_procgen_of, scatter_setup,
-    world_seed,
+    Darkness2D, EmissionShape, GroundHit, HingeJoint2D, JointBroken, KinematicBody2D, Label2D,
+    LayerNoise, Light2D, LoadedTexture, MusicPlayer, NoiseGround, NoiseLayer, NoisePreview,
+    NoiseThumb, Occluder2D, Parallax, ParallaxLayer, ParallaxView, Particles2D, ParticlesFinished,
+    Path2D, PathEnded, PathFollow2D, PlainNode, RigidBody2D, Scatter2D, ScatterKind, ScatterMarker,
+    ScatterSetup, ScreenEffect, Shape2D, ShapeKind, SlideCollision, Sprite, SpriteCarved,
+    SpriteSplit, StaticBody2D, TextAlign, Timeout, Timer, Tween, TweenFinished, WeldJoint2D,
+    WorldSeedNode, WorldView, load_texture_by_path, preview_procgen, preview_procgen_of,
+    scatter_setup, world_seed,
+};
+// Pixel UI: the 9-slice node and its slicing (v0.5 E1).
+pub use library::{
+    LoadedFont, NinePatch, SliceFill, SliceMargins, draw_nine_slices, load_font_by_path,
+    nine_slices,
 };
 // The winter world (v0.5 W1, ADR-125).
 pub use library::{

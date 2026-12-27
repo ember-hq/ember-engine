@@ -372,6 +372,253 @@ fn particles_fade_from_start_to_end() {
     assert!((p.color_at(p.lifetime / 2.0).a - 0.5).abs() < 1e-4);
 }
 
+// --- Particles2D, v0.5 E1 -------------------------------------------------------
+
+/// Where `n` still particles of a one-shot of `shape` are born.
+fn born_in(shape: ember_scene::EmissionShape, extents: Vec2) -> Vec<Vec2> {
+    let mut p = Particles2D::new().one_shot(64);
+    p.speed_min = 0.0;
+    p.speed_max = 0.0;
+    p.emission_shape = shape;
+    p.emission_extents = extents;
+    p.advance(0.0, glam::Affine2::from_translation(Vec2::new(100.0, 50.0)));
+    p.dots().iter().map(|d| d.pos).collect()
+}
+
+#[test]
+fn particles_come_out_of_a_point_a_line_a_box_or_a_circle() {
+    use ember_scene::EmissionShape as S;
+    let o = Vec2::new(100.0, 50.0);
+    assert!(born_in(S::Point, Vec2::splat(9.0)).iter().all(|p| *p == o));
+    let line = born_in(S::Line, Vec2::new(10.0, 0.0));
+    assert!(
+        line.iter()
+            .all(|p| p.y == 50.0 && (p.x - 100.0).abs() <= 10.0)
+    );
+    assert!(line.iter().any(|p| p.x < 95.0) && line.iter().any(|p| p.x > 105.0));
+    let rect = born_in(S::Rect, Vec2::new(10.0, 4.0));
+    assert!(
+        rect.iter()
+            .all(|p| (p.x - 100.0).abs() <= 10.0 && (p.y - 50.0).abs() <= 4.0)
+    );
+    assert!(rect.iter().any(|p| (p.y - 50.0).abs() > 2.0));
+    let circle = born_in(S::Circle, Vec2::splat(8.0));
+    assert!(circle.iter().all(|p| p.distance(o) <= 8.0 + 1e-3));
+    assert!(circle.iter().any(|p| p.distance(o) > 4.0));
+}
+
+#[test]
+fn a_middle_colour_stop_shapes_the_ramp() {
+    let mut p = Particles2D::default();
+    p.lifetime = 1.0;
+    p.color_start = Color::new(1.0, 0.0, 0.0, 1.0);
+    p.color_mid = Color::new(0.0, 1.0, 0.0, 1.0);
+    p.color_end = Color::new(0.0, 0.0, 1.0, 0.0);
+    let straight = p.color_at(0.25);
+    p.color_mid_at = 0.5;
+    assert_eq!(p.color_at(0.0), p.color_start);
+    assert_eq!(p.color_at(0.5), p.color_mid);
+    assert_eq!(p.color_at(1.0), p.color_end);
+    let quarter = p.color_at(0.25);
+    assert!((quarter.r - 0.5).abs() < 1e-5 && (quarter.g - 0.5).abs() < 1e-5);
+    assert_ne!(quarter, straight);
+}
+
+#[test]
+fn pixel_particles_are_whole_pixel_squares() {
+    let mut w = World::new();
+    let root = w.root;
+    w.add(root, {
+        let mut p = Particles2D::new().one_shot(3);
+        p.speed_min = 0.0;
+        p.speed_max = 0.0;
+        p.pixel = true;
+        p.size = 0.5;
+        p.at(Vec2::new(10.7, 4.2))
+    });
+    w.frames(1);
+    w.h.render.take_calls();
+    w.tree
+        .draw(&mut ember_scene::DrawContext::new(&mut w.h.render));
+    let calls = w.h.render.take_calls();
+    assert!(
+        !calls
+            .iter()
+            .any(|c| matches!(c, RecordedCall::DrawCircles { .. }))
+    );
+    let corners: Vec<Vec2> = calls
+        .into_iter()
+        .flat_map(|c| match c {
+            RecordedCall::DrawTriangles { vertices, .. } => {
+                vertices.into_iter().map(|v| v.pos).collect()
+            }
+            _ => Vec::new(),
+        })
+        .collect();
+    assert_eq!(corners.len(), 3 * 6);
+    assert!(corners.iter().all(|p| *p == p.round()), "{corners:?}");
+    let (lo, hi) = corners
+        .iter()
+        .fold((corners[0], corners[0]), |(a, b), p| (a.min(*p), b.max(*p)));
+    assert_eq!((lo, hi), (Vec2::new(10.0, 4.0), Vec2::new(11.0, 5.0)));
+}
+
+/// A still emitter at (0, 0) dropping particles on `ground` under it.
+fn dropping(collide: ember_scene::GroundHit) -> Particles2D {
+    let mut p = Particles2D::new().one_shot(8);
+    p.speed_min = 0.0;
+    p.speed_max = 0.0;
+    p.gravity = Vec2::new(0.0, 200.0);
+    p.lifetime = 5.0;
+    p.collide = collide;
+    p.ground_y = 20.0;
+    p
+}
+
+#[test]
+fn particles_stop_bounce_or_die_on_a_flat_ground() {
+    use ember_scene::GroundHit;
+    let run = |hit: GroundHit, frames: usize| {
+        let mut w = World::new();
+        let root = w.root;
+        let p = w.add(root, dropping(hit));
+        w.frames(frames);
+        w.tree.get_as::<Particles2D>(p).unwrap().dots().to_vec()
+    };
+    // Without collide they fall through.
+    assert!(run(GroundHit::None, 60).iter().all(|d| d.pos.y > 20.0));
+    let stopped = run(GroundHit::Stop, 60);
+    assert_eq!(stopped.len(), 8);
+    assert!(
+        stopped
+            .iter()
+            .all(|d| d.rest && d.pos.y <= 20.0 && d.pos.y > 19.5),
+        "{stopped:?}"
+    );
+    assert!(run(GroundHit::Die, 60).is_empty());
+    // A bounce goes back up a little, then it lies down.
+    let mut w = World::new();
+    let root = w.root;
+    let p = w.add(root, {
+        let mut p = dropping(GroundHit::Bounce);
+        p.bounce = 0.5;
+        p
+    });
+    let mut went_up = false;
+    for _ in 0..240 {
+        w.frames(1);
+        let d = w.tree.get_as::<Particles2D>(p).unwrap().dots()[0];
+        went_up |= d.vel.y < 0.0;
+        assert!(d.pos.y <= 20.0);
+    }
+    assert!(went_up);
+    assert!(w.tree.get_as::<Particles2D>(p).unwrap().dots()[0].rest);
+}
+
+#[test]
+fn particles_land_on_a_tile_map_found_by_path() {
+    let mut w = World::new();
+    let root = w.root;
+    // Row 3 (y 24..32) is solid; the map sits 100 px right.
+    let mut map =
+        ember_scene::TileMap::from_rows(&["    ", "    ", "    ", "####"], Vec2::splat(8.0))
+            .named("Floor");
+    map.transform.position = Vec2::new(100.0, 0.0);
+    w.add(root, map);
+    let p = w.add(root, {
+        let mut p = dropping(ember_scene::GroundHit::Stop);
+        p.ground = "../Floor".into();
+        p.at(Vec2::new(110.0, 0.0))
+    });
+    // One more beside the map falls on past it.
+    let off = w.add(root, {
+        let mut p = dropping(ember_scene::GroundHit::Stop);
+        p.ground = "../Floor".into();
+        p.at(Vec2::new(10.0, 0.0))
+    });
+    w.frames(60);
+    let dots = w.tree.get_as::<Particles2D>(p).unwrap().dots().to_vec();
+    assert!(
+        dots.iter()
+            .all(|d| d.rest && d.pos.y <= 24.0 && d.pos.y > 23.5),
+        "{dots:?}"
+    );
+    let off = w.tree.get_as::<Particles2D>(off).unwrap().dots().to_vec();
+    assert!(off.iter().all(|d| !d.rest && d.pos.y > 24.0));
+}
+
+#[test]
+fn a_burst_keeps_the_particles_alive_and_can_come_from_elsewhere() {
+    let mut w = World::new();
+    let root = w.root;
+    let p = w.add(root, {
+        let mut p = Particles2D::new().one_shot(20);
+        p.amount = 20;
+        p.emitting = false;
+        p.lifetime = 2.0;
+        p.speed_min = 0.0;
+        p.speed_max = 0.0;
+        p
+    });
+    w.frames(1);
+    assert_eq!(w.tree.get_as::<Particles2D>(p).unwrap().alive(), 0);
+    w.tree.get_as_mut::<Particles2D>(p).unwrap().burst(5, None);
+    w.frames(1);
+    w.tree
+        .get_as_mut::<Particles2D>(p)
+        .unwrap()
+        .burst(4, Some(Vec2::new(30.0, 40.0)));
+    w.frames(1);
+    let e = w.tree.get_as::<Particles2D>(p).unwrap();
+    assert_eq!(e.alive(), 9, "the first five are still there");
+    assert_eq!(
+        e.dots()
+            .iter()
+            .filter(|d| d.pos == Vec2::new(30.0, 40.0))
+            .count(),
+        4
+    );
+    // More than the pool has free: only what fits.
+    w.tree.get_as_mut::<Particles2D>(p).unwrap().burst(50, None);
+    w.frames(1);
+    assert_eq!(w.tree.get_as::<Particles2D>(p).unwrap().alive(), 20);
+    // A one-shot says it finished once they all died.
+    w.frames(150);
+    assert_eq!(w.said(), [("particles", p)]);
+}
+
+#[test]
+fn a_kept_restart_fires_a_one_shot_again_over_the_last_one() {
+    let mut w = World::new();
+    let root = w.root;
+    let p = w.add(root, {
+        let mut p = Particles2D::new().one_shot(10);
+        p.amount = 30;
+        p.lifetime = 2.0;
+        p
+    });
+    w.frames(1);
+    assert_eq!(w.tree.get_as::<Particles2D>(p).unwrap().alive(), 30);
+    // The pool was full: reuse a smaller one to see two bursts add up.
+    {
+        let e = w.tree.get_as_mut::<Particles2D>(p).unwrap();
+        e.restart();
+        e.amount = 12;
+    }
+    w.frames(1);
+    let first: Vec<_> = w.tree.get_as::<Particles2D>(p).unwrap().dots().to_vec();
+    assert_eq!(first.len(), 12);
+    {
+        let e = w.tree.get_as_mut::<Particles2D>(p).unwrap();
+        e.amount = 24;
+        e.restart_keeping();
+    }
+    w.frames(1);
+    let e = w.tree.get_as::<Particles2D>(p).unwrap();
+    assert_eq!(e.alive(), 24, "the first burst stayed");
+    assert_ne!(e.dots()[12].vel, first[0].vel, "the random pattern went on");
+}
+
 // --- Scene files --------------------------------------------------------------
 
 const SCENE: &str = r#"(

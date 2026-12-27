@@ -61,6 +61,7 @@ Who follows it:
   | `stiffness` | 2 | How low the bend starts: 1 bends the whole height, more keeps the trunk still. |
   | `pixel` | 1 | 1 moves each row by whole pixels (crisp pixel art), 0 smoothly. |
 
+- **Sprites** with `wind_bend` above 0 (v0.5 E1): see *Swaying sprites* below.
 - **Rigid bodies** with `wind_drag` above 0 (0 by default): before each
   physics step the wind at the body pushes it through its middle with
   `wind_drag` newtons per metre a second of wind (the wind in pixels a
@@ -71,6 +72,39 @@ Who follows it:
   second) and `physics.gust_at(position)` how strong the gust is, 0 to 1: a
   rustle's volume, a "gust coming" warning, a falling tree pushed sideways.
 - **Rust**: `tree.wind_at(pos)`, `ctx.wind_at(pos)`, `tree.wind_field()`.
+
+### Swaying sprites
+
+A `Sprite` can bend and wave by itself, without a shader (v0.5 E1): it is then
+drawn as horizontal strips `strip_height` texture pixels tall (1 by default),
+each moved sideways by whole pixels, so no pixel is rotated or blurred. One
+sprite replaces a stack of band sprites.
+
+| Property | Default | What it does |
+|---|---|---|
+| `bend` | 0 | How far the top row moves, in pixels; the bottom row stays put. Drive it from a script: a spring after an axe stroke |
+| `bend_curve` | 1 | 1 is a straight slant; more keeps the trunk stiff and bends the crown (1.6 for a tree) |
+| `wind_bend` | 0 | Adds to `bend` with the wind where the sprite stands: pixels per pixel a second of wind (0.05 bends it 2 px in a 40 px/s wind) |
+| `wave_amplitude` | 0 | A sine running up the rows, in pixels: a flag, heat haze, a reflection in water |
+| `wave_length`, `wave_speed`, `wave_phase` | 32, 1, 0 | Rows per wave, waves a second, and where it starts (give neighbours different phases) |
+| `strip_height` | 1 | Texture pixels per strip: more draws fewer strips, in coarser steps |
+
+With all three of `bend`, `wind_bend` and `wave_amplitude` at 0 the sprite is
+one draw, as before. Each strip is a draw of the same texture, so a 64-pixel
+tree at `strip_height` 1 is 64 draws; raise `strip_height` for a forest. A
+sprite's `outline` is drawn around each strip, so leave it off on a swaying
+sprite. The `sway` material above bends each pixel row on the GPU instead,
+with the wind only; the sprite properties take a script's own bend and work
+with any material.
+
+```lua
+-- an axe stroke: the crown swings back and forth
+tree.vel += 40
+-- every frame: a spring pulled back to straight
+tree.vel += (-tree.bend_now * 18 - tree.vel * 3.2) * dt
+tree.bend_now += tree.vel * dt
+sprite.bend = tree.bend_now
+```
 
 ## Snow
 
@@ -167,7 +201,14 @@ leaves marks:
 -- A footprint each stride, the feet a little apart.
 tracks:stamp(nil, feet + vec2(0, if left then 0 else 2))
 tracks:stamp("art/drag.png", log_end, angle)   -- another picture, turned
+tracks:stamp("art/chip.png", at, 0, 1 / 8)      -- an eighth of its size
+tracks:stamp("art/chip.png", at, 0, vec2(-1, 1)) -- mirrored left to right
 ```
+
+The fourth argument, `scale` (v0.5 E1), is a number or a `vec2`: a chip drawn
+for an 8× close-up is stamped at `1 / 8` to lie at the size it had in the
+world. A negative axis mirrors the mark. From Rust: `stamp_scaled(texture, pos,
+rotation, scale)`.
 
 `nil` or `""` uses the layer's own `texture` (none: a `size` square of
 `color`). Marks are kept in squares of `chunk_size` pixels and only the squares
@@ -207,6 +248,20 @@ as 8 × 8 canvas pixels. A pull-back to 1/2 shows every other art pixel: still
 sharp, but thin lines can drop out, so keep pull-backs short (a tree's fall)
 or at 1/2 at most. Without `whole_zoom` the zoom glides smoothly and art pixels
 are uneven while it moves.
+
+**The zoom on screen.** While `frame` pulls back, or with `whole_zoom` on, the
+zoom the view shows is not the `zoom` property. `cam:shown_zoom()` gives it
+(v0.5 E1): what to size a hint or a hit-stop effect by, in canvas pixels.
+
+**A kick past the limits.** `offset` moves what the camera looks at, so with
+`limits` on it is kept inside them: at a wall, a shake through `offset` is
+eaten. `cam:shake(intensity, seconds)` and the **`nudge`** property (world
+pixels, v0.5 E1) move the view after the limits instead, so a game's own shake,
+recoil or kick always shows:
+
+```lua
+cam.nudge = vec2(math.random(-2, 2), math.random(-2, 2)) * trauma
+```
 
 ## Sky and night
 

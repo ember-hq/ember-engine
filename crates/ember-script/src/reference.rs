@@ -129,6 +129,10 @@ pub const TABLES: &[(&str, &str)] = &[
         "procgen",
         "Procedural generation (v0.5 G1, ADR-121): seeds, noise, random streams and scatters. Pure and deterministic: the same seed gives the same numbers every run, native and web, and any chunk of a world can be made alone from (seed, coordinates). A seed is a whole number from 0 to 4294967295; a stream is a name (`\"trees\"`), so each part of the world has its own numbers. Works outside callbacks too. See docs/guides/procedural-generation.md.",
     ),
+    (
+        "assets",
+        "The game's own files (v0.5 E1): whether one is there, before loading it.",
+    ),
 ];
 
 /// Every function a script can call.
@@ -232,6 +236,72 @@ pub const ENTRIES: &[Entry] = &[
     ),
     table(
         "input",
+        "key_down",
+        "input.key_down(key) → bool",
+        "Whether a key is held, by name (`\"F\"`, `\"Space\"`, `\"1\"`, `\"F5\"`, `\"LeftShift\"`), not through an action: for dev keys and tools. A game's controls belong in actions, which players can rebind.",
+    ),
+    table(
+        "input",
+        "key_pressed",
+        "input.key_pressed(key) → bool",
+        "Whether a key went down this frame (see `key_down`).",
+    ),
+    table(
+        "input",
+        "key_released",
+        "input.key_released(key) → bool",
+        "Whether a key came up this frame (see `key_down`).",
+    ),
+    table(
+        "input",
+        "button_down",
+        "input.button_down(button) → bool",
+        "Whether a pad button is held, by name: `South`, `East`, `West`, `North`, `LeftBumper`, `RightBumper`, `LeftTrigger`, `RightTrigger`, `Select`, `Start`, `LeftThumb`, `RightThumb`, `DPadUp`, `DPadDown`, `DPadLeft`, `DPadRight`.",
+    ),
+    table(
+        "input",
+        "button_pressed",
+        "input.button_pressed(button) → bool",
+        "Whether a pad button went down this frame.",
+    ),
+    table(
+        "input",
+        "button_released",
+        "input.button_released(button) → bool",
+        "Whether a pad button came up this frame.",
+    ),
+    table(
+        "input",
+        "mouse_down",
+        "input.mouse_down(button?) → bool",
+        "Whether a mouse button is held: `\"left\"` (the default), `\"right\"` or `\"middle\"`.",
+    ),
+    table(
+        "input",
+        "mouse_pressed",
+        "input.mouse_pressed(button?) → bool",
+        "Whether a mouse button went down this frame.",
+    ),
+    table(
+        "input",
+        "mouse_released",
+        "input.mouse_released(button?) → bool",
+        "Whether a mouse button came up this frame.",
+    ),
+    table(
+        "input",
+        "typed",
+        "input.typed() → string",
+        "The text typed this frame, as the keyboard's layout made it (`é`, shifted symbols), without Backspace, Enter or other keys: `\"\"` when nothing was typed. A focused `TextInput` takes it too.",
+    ),
+    table(
+        "input",
+        "rumble",
+        "input.rumble(strength?, ms?)",
+        "Rumbles the gamepads: `strength` 0 to 1 (0.5), for `ms` milliseconds (120, at most 5000), after this frame. Natively on Linux and Windows, in Chromium browsers on the web; nothing elsewhere. A phone shakes with `app.vibrate`.",
+    ),
+    table(
+        "input",
         "strength",
         "input.strength(action) → number",
         "How strongly an action is held, 0 to 1: 1 from a key or a button, how far a bound stick is pushed past the map's dead zone.",
@@ -271,6 +341,18 @@ pub const ENTRIES: &[Entry] = &[
         "spawn",
         "tree.spawn(scene, parent?) → node",
         "Instances an `.escene` under `parent` (default: the running node). It is readied at the end of the pass.",
+    ),
+    table(
+        "tree",
+        "new",
+        "tree.new(class, props?, parent?) → node",
+        "A node of a built-in (or the game's) class made without a scene file: `tree.new(\"Sprite\", { texture = \"art/bit.png\", position = vec2(4, 8) }, self)`. Each property is checked like `node.key = value`; `name` names it and `script` gives it a script. Without `parent` it waits, not drawn or run, until `parent:add_child(node)` (or `node:free()`). Readied at the end of the pass.",
+    ),
+    table(
+        "tree",
+        "focus",
+        "tree.focus(control?)",
+        "Gives a UI control (a `TextInput`, a `Button`) the keyboard focus, as a click would, from the next frame of its `UiRoot`; `nil` drops the focus.",
     ),
     table(
         "tree",
@@ -381,6 +463,18 @@ pub const ENTRIES: &[Entry] = &[
         "Frames since the tree started.",
     ),
     table(
+        "time",
+        "real_delta",
+        "time.real_delta() → number",
+        "This step's seconds before the time scale: it keeps going while `tree.set_time_scale(0)` freezes the game (a hit-stop), for a script's own timers.",
+    ),
+    table(
+        "time",
+        "real_now",
+        "time.real_now() → number",
+        "Seconds of real time the tree has run, the time scale aside.",
+    ),
+    table(
         "perf",
         "frame",
         "perf.frame() → table",
@@ -451,6 +545,18 @@ pub const ENTRIES: &[Entry] = &[
         "vibrate",
         "app.vibrate(ms?)",
         "Shakes the phone for `ms` milliseconds (40 by default, at most 5000), after this frame. Android browsers only for now; nothing elsewhere.",
+    ),
+    table(
+        "app",
+        "platform",
+        "app.platform() → string",
+        "Where the game runs: `\"web\"` (any browser, a phone's too), `\"macos\"`, `\"windows\"`, `\"linux\"`, `\"ios\"` or `\"android\"`.",
+    ),
+    table(
+        "app",
+        "is_touch",
+        "app.is_touch() → boolean",
+        "Whether the screen is a touch screen: a phone, a browser on a touch device, a finger seen, or the project's mouse playing a finger.",
     ),
     table(
         "window",
@@ -594,7 +700,7 @@ pub const ENTRIES: &[Entry] = &[
         "procgen",
         "hash",
         "procgen.hash(seed, stream, x, y?) → number",
-        "One number from 0 to 1 for whole coordinates: the same every time, in any order.",
+        "One number from 0 to 1 for whole coordinates, or text keys (`\"tree:12:3\"`, v0.5 E1): the same every time, in any order, native and web.",
     ),
     table(
         "procgen",
@@ -613,6 +719,12 @@ pub const ENTRIES: &[Entry] = &[
         "flattest",
         "procgen.flattest(ground, x0, x1, width, step?) → number?",
         "Where the flattest `width`-wide stretch of `ground` (a noise) between `x0` and `x1` starts, checked every `step` (8): a spot for a cabin. `nil` when the range is too narrow.",
+    ),
+    table(
+        "assets",
+        "exists",
+        "assets.exists(path) → boolean",
+        "Whether the game has a file at `path` (from the game folder: `\"art/hero.png\"`), without loading it.",
     ),
     node(
         "get_node",
@@ -638,6 +750,11 @@ pub const ENTRIES: &[Entry] = &[
         "free",
         "h:free()",
         "Removes the node and its children at the end of the pass.",
+    ),
+    node(
+        "add_child",
+        "h:add_child(node)",
+        "Puts `node` under this one, last: a node from `tree.new`, or one moved from elsewhere in the tree. Readied at the end of the pass.",
     ),
     node(
         "is_valid",
@@ -794,8 +911,14 @@ pub const ENTRIES: &[Entry] = &[
     class(
         "Particles2D",
         "restart",
-        "particles:restart()",
-        "Clears the particles and emits again: how a `one_shot` fires once more.",
+        "particles:restart(keep?)",
+        "Clears the particles and emits again: how a `one_shot` fires once more. With `keep` true the particles alive stay and the random pattern goes on, so a one-shot fires again while its last burst is still in the air.",
+    ),
+    class(
+        "Particles2D",
+        "burst",
+        "particles:burst(count, at?)",
+        "Sends `count` particles out at its next step, emitting or not, without clearing those alive: from `at` (a world `vec2`) or the node, through its `emission_shape`. No more than its pool has free (`amount` minus those alive).",
     ),
     class(
         "AudioPlayer",
@@ -1218,10 +1341,16 @@ pub const ENTRIES: &[Entry] = &[
         "Stops framing: back to the camera's own view over `seconds` (0.5).",
     ),
     class(
+        "Camera2D",
+        "shown_zoom",
+        "camera:shown_zoom() → number",
+        "The zoom the view shows this frame: `zoom`, or what a `frame` pulled it back to, made whole with `whole_zoom`. The camera's `nudge` and `camera:shake` move the view after its limits; `offset` stays inside them.",
+    ),
+    class(
         "Decals2D",
         "stamp",
-        "decals:stamp(texture?, position, rotation?)",
-        "Leaves a mark: the picture at `texture` (a path; `nil` or `\"\"`, the layer's own) centred on a world point, turned `rotation` radians. Past `max_stamps` the oldest goes. An error past 64 different pictures.",
+        "decals:stamp(texture?, position, rotation?, scale?)",
+        "Leaves a mark: the picture at `texture` (a path; `nil` or `\"\"`, the layer's own) centred on a world point, turned `rotation` radians, `scale` times its size (a number or a `vec2`; 1 by default, a negative axis mirrors it). Past `max_stamps` the oldest goes. An error past 64 different pictures.",
     ),
     class("Decals2D", "clear", "decals:clear()", "Forgets every mark."),
     class(

@@ -12,9 +12,16 @@
 //! | `input.touches()` | every finger: `{ id, position, phase, control }` |
 //! | `input.gestures()` / `input.gesture(kind)` | this frame's taps, swipes, drags, pinches, pans (v0.5 H1) |
 //! | `input.pasted()` | text the player pasted this frame, or `nil` |
+//! | `input.key_down(k)` / `key_pressed` / `key_released` | a key by name (`"F"`, `"Space"`, `"1"`), not through an action (v0.5 E1) |
+//! | `input.button_down(b)` / `button_pressed` / `button_released` | a pad button by name (`"South"`, `"Start"`) |
+//! | `input.mouse_down(b?)` / `mouse_pressed` / `mouse_released` | a mouse button (`"left"`, `"right"`, `"middle"`) |
+//! | `input.typed()` | the text typed this frame (`""` if none) |
+//! | `input.rumble(strength?, ms?)` | rumble the gamepads, where the platform can |
 //! | `tree.find(path)` | a node by path from the scene's root, or `nil` |
 //! | `tree.group(name)` | the nodes in a group, in join order |
 //! | `tree.spawn(scene, parent?)` | instance an `.escene` under `parent` (default: the running node) |
+//! | `tree.new(class, props?, parent?)` / `parent:add_child(node)` | a node made from Luau, no scene file (v0.5 E1) |
+//! | `tree.focus(control?)` | give a UI control (a `TextInput`) the keyboard focus; `nil` drops it |
 //! | `tree.change_scene(scene)` / `tree.quit()` | at the end of the frame |
 //! | `tree.set_paused(b)` / `tree.is_paused()` | only `"always"` nodes process while paused (`self:set_process_mode`) |
 //! | `tree.set_time_scale(s)` / `tree.time_scale()` | every `dt` times `s` (slow motion, 0 freezes) |
@@ -24,10 +31,13 @@
 //! | `audio.set_master_volume(v)` / `audio.master_volume()` | every sound, 0..1 |
 //! | `physics.ray(from, to, mask?)` | the first body on a line, where and on which side |
 //! | `time.now()` / `time.delta()` / `time.frame()` | the tree's clock |
+//! | `time.real_delta()` / `time.real_now()` | real seconds, the time scale aside (v0.5 E1) |
 //! | `perf.frame()` / `perf.scripts(n?)` / `perf.slowest()` / `perf.stop()` / `perf.clock()` | the profiler (v0.4 D3) |
 //! | `window.set_fullscreen(on)` / `window.is_fullscreen()` | after the frame (ADR-093) |
 //! | `app.time_away()` / `app.now()` / `app.is_paused()` / `app.is_focused()` / `app.vibrate(ms?)` | the app's life (v0.5 H3); scripts hear `app_paused`, `app_resumed`, `app_focus`, `app_quit` |
 //! | `window.safe_area()` / `window.orientation()` | clear of a notch; which way up (v0.5 H2) |
+//! | `app.platform()` / `app.is_touch()` | `"web"`, `"macos"`, `"windows"`, `"linux"`, `"ios"`, `"android"`; a touch screen (v0.5 E1) |
+//! | `assets.exists(path)` | whether the project has that file (v0.5 E1) |
 //! | `clipboard.copy(text)` | after the frame; on the web, after a click if need be |
 //! | `files.export(name, text)` / `files.exported()` | a text file to Downloads, or a download |
 //! | `files.pick(accept?)` / `files.opened()` | the web's picker; files dropped or picked |
@@ -44,7 +54,7 @@ use crate::host::Shared;
 use crate::node::{NodeHandle, located};
 use ember_core::Variant;
 use glam::Vec2;
-use mlua::{AnyUserData, Lua, Table, Value, Vector};
+use mlua::{AnyUserData, FromLua, Lua, Table, Value, Vector};
 use std::rc::Rc;
 
 fn vector(v: Vec2) -> Vector {
@@ -75,6 +85,7 @@ pub(crate) const GLOBALS: &[&str] = &[
     "storage",
     "saves",
     "procgen",
+    "assets",
     "require",
     "print",
 ];
@@ -112,6 +123,7 @@ pub(crate) fn register(vm: &ScriptVm, shared: &Rc<Shared>) -> crate::Result<()> 
     vm.set_global("storage", crate::storage::table(lua, &shared.saves)?)?;
     vm.set_global("saves", crate::save_kit::table(lua, &shared.saves)?)?;
     vm.set_global("procgen", crate::procgen::table(lua)?)?;
+    vm.set_global("assets", assets(lua, shared)?)?;
     vm.set_global("require", require(lua, shared)?)?;
     let s = shared.clone();
     vm.set_global(
@@ -297,7 +309,176 @@ fn input(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
         "gamepads",
         lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.input().gamepads.clone()))?,
     )?;
+    raw_controls(lua, shared, &t)?;
     Ok(t)
+}
+
+/// A key by the name scripts write: `"F"`, `"f"`, `"Space"`, `"space"`,
+/// `"1"` (`Num1`), `"F5"`, `"LeftShift"` — the names of the action map.
+pub(crate) fn key_named(name: &str) -> Option<ember_input::Key> {
+    let name = name.trim();
+    let mut tries = vec![name.to_string()];
+    let mut chars = name.chars();
+    if let (Some(c), None) = (chars.next(), chars.next()) {
+        if c.is_ascii_digit() {
+            tries.insert(0, format!("Num{c}"));
+        } else {
+            tries.insert(0, c.to_ascii_uppercase().to_string());
+        }
+    }
+    let mut cap = name.chars();
+    if let Some(first) = cap.next() {
+        tries.push(first.to_ascii_uppercase().to_string() + cap.as_str());
+    }
+    tries
+        .iter()
+        .filter(|t| !t.starts_with("Unknown") && t.chars().all(|c| c.is_ascii_alphanumeric()))
+        .find_map(|t| ron::from_str::<ember_input::Key>(t).ok())
+}
+
+/// A pad button (`"South"`, `"start"`, `"DPadLeft"`) or a mouse button
+/// (`"left"`, `"Right"`) by name.
+fn named<T: serde_like::FromName>(name: &str) -> Option<T> {
+    let name = name.trim();
+    let mut cap = name.chars();
+    let capitalised = cap
+        .next()
+        .map(|f| f.to_ascii_uppercase().to_string() + cap.as_str())
+        .unwrap_or_default();
+    [name.to_string(), capitalised]
+        .iter()
+        .filter(|t| !t.is_empty() && t.chars().all(|c| c.is_ascii_alphanumeric()))
+        .find_map(|t| T::from_name(t))
+}
+
+mod serde_like {
+    /// A unit enum read from its variant's name (through RON).
+    pub trait FromName: Sized {
+        fn from_name(name: &str) -> Option<Self>;
+    }
+    impl FromName for ember_input::GamepadButton {
+        fn from_name(name: &str) -> Option<Self> {
+            ron::from_str(name).ok()
+        }
+    }
+    impl FromName for ember_input::MouseButton {
+        fn from_name(name: &str) -> Option<Self> {
+            ron::from_str(name).ok()
+        }
+    }
+}
+
+/// v0.5 E1: keys, pad buttons and mouse buttons by name, not through an
+/// action; the text typed this frame; the pads' rumble.
+fn raw_controls(lua: &Lua, shared: &Rc<Shared>, t: &Table) -> mlua::Result<()> {
+    use ember_input::{GamepadButton, Input, Key, MouseButton};
+    type KeyTest = fn(&Input, Key) -> bool;
+    let key_tests: [(&str, KeyTest); 3] = [
+        ("key_down", |i, k| i.keys_down.contains(&k)),
+        ("key_pressed", |i, k| i.keys_pressed.contains(&k)),
+        ("key_released", |i, k| i.keys_released.contains(&k)),
+    ];
+    for (call, test) in key_tests {
+        let s = shared.clone();
+        t.raw_set(
+            call,
+            lua.create_function(move |lua, name: String| {
+                let Some(key) = key_named(&name) else {
+                    return Err(located(
+                        lua,
+                        format!(
+                            "`input.{call}`: no key `{name}` (A to Z, 0 to 9, F1 to F12, Space, \
+                             Enter, Escape, Tab, Left, Up, LeftShift…)"
+                        ),
+                    ));
+                };
+                s.with_ctx(|ctx, _| test(ctx.input(), key))
+            })?,
+        )?;
+    }
+    type PadTest = fn(&Input, GamepadButton) -> bool;
+    let pad_tests: [(&str, PadTest); 3] = [
+        ("button_down", |i, b| i.gamepad_down.contains(&b)),
+        ("button_pressed", |i, b| i.gamepad_pressed.contains(&b)),
+        ("button_released", |i, b| i.gamepad_released.contains(&b)),
+    ];
+    for (call, test) in pad_tests {
+        let s = shared.clone();
+        t.raw_set(
+            call,
+            lua.create_function(move |lua, name: String| {
+                let Some(button) = named::<GamepadButton>(&name) else {
+                    return Err(located(
+                        lua,
+                        format!(
+                            "`input.{call}`: no pad button `{name}` (South, East, West, North, \
+                             Start, Select, LeftBumper, DPadUp…)"
+                        ),
+                    ));
+                };
+                s.with_ctx(|ctx, _| test(ctx.input(), button))
+            })?,
+        )?;
+    }
+    type MouseTest = fn(&Input, MouseButton) -> bool;
+    let mouse_tests: [(&str, MouseTest); 3] = [
+        ("mouse_down", |i, b| match b {
+            MouseButton::Left => i.mouse_left_down,
+            MouseButton::Right => i.mouse_right_down,
+            _ => i.mouse_middle_down,
+        }),
+        ("mouse_pressed", |i, b| match b {
+            MouseButton::Left => i.mouse_left_pressed,
+            MouseButton::Right => i.mouse_right_pressed,
+            _ => i.mouse_middle_pressed,
+        }),
+        ("mouse_released", |i, b| match b {
+            MouseButton::Left => i.mouse_left_released,
+            MouseButton::Right => i.mouse_right_released,
+            _ => i.mouse_middle_released,
+        }),
+    ];
+    for (call, test) in mouse_tests {
+        let s = shared.clone();
+        t.raw_set(
+            call,
+            lua.create_function(move |lua, name: Option<String>| {
+                let name = name.unwrap_or_else(|| "left".into());
+                let Some(button) = named::<MouseButton>(&name) else {
+                    return Err(located(
+                        lua,
+                        format!("`input.{call}`: no mouse button `{name}` (left, right, middle)"),
+                    ));
+                };
+                s.with_ctx(|ctx, _| test(ctx.input(), button))
+            })?,
+        )?;
+    }
+    let s = shared.clone();
+    t.raw_set(
+        "typed",
+        lua.create_function(move |_, ()| {
+            s.with_ctx(|ctx, _| ctx.input().chars_typed.iter().collect::<String>())
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "rumble",
+        lua.create_function(move |_, (strength, ms): (Option<f32>, Option<f64>)| {
+            let strength = strength.unwrap_or(0.5);
+            let strength = if strength.is_finite() {
+                strength.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let ms = ms.unwrap_or(120.0).clamp(0.0, 5000.0) as u32;
+            s.with_ctx(|ctx, _| {
+                ctx.tree()
+                    .request_platform(ember_core::PlatformRequest::Rumble { strength, ms })
+            })
+        })?,
+    )?;
+    Ok(())
 }
 
 /// A gesture as scripts read it: `{ kind, phase, position, start,
@@ -416,6 +597,22 @@ fn app(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
         "is_focused",
         lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.tree().app_life().is_focused()))?,
     )?;
+    t.raw_set(
+        "platform",
+        lua.create_function(|_, ()| Ok(platform_name()))?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "is_touch",
+        lua.create_function(move |_, ()| {
+            s.with_ctx(|ctx, _| {
+                cfg!(any(target_os = "ios", target_os = "android"))
+                    || ctx.input().touch_screen
+                    || !ctx.input().touch_points.is_empty()
+                    || ctx.tree().touch_controls().touch_device()
+            })
+        })?,
+    )?;
     let s = shared.clone();
     t.raw_set(
         "vibrate",
@@ -425,6 +622,37 @@ fn app(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
                 ctx.tree()
                     .request_platform(ember_core::PlatformRequest::Vibrate(ms))
             })
+        })?,
+    )?;
+    Ok(t)
+}
+
+/// The system the game runs on (v0.5 E1): `"web"` for any browser (a
+/// phone's too), else the native system.
+pub(crate) fn platform_name() -> &'static str {
+    if cfg!(target_arch = "wasm32") {
+        "web"
+    } else if cfg!(target_os = "ios") {
+        "ios"
+    } else if cfg!(target_os = "android") {
+        "android"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else if cfg!(target_os = "windows") {
+        "windows"
+    } else {
+        "linux"
+    }
+}
+
+/// `assets`: the project's files (v0.5 E1).
+fn assets(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
+    let t = lua.create_table()?;
+    let s = shared.clone();
+    t.raw_set(
+        "exists",
+        lua.create_function(move |_, path: String| {
+            s.with_ctx(|ctx, _| ctx.assets().is_some_and(|a| a.exists(&path)))
         })?,
     )?;
     Ok(t)
@@ -586,6 +814,30 @@ fn tree(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
     )?;
     let s = shared.clone();
     t.raw_set(
+        "new",
+        lua.create_function(
+            move |lua, (class, props, parent): (String, Option<Table>, Option<AnyUserData>)| {
+                new_node(lua, &s, &class, props, parent)
+            },
+        )?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "focus",
+        lua.create_function(move |lua, target: Option<AnyUserData>| {
+            let id = match target {
+                Some(ud) => Some(
+                    ud.borrow::<NodeHandle>()
+                        .map_err(|_| located(lua, "`tree.focus`: give a node, or nil".into()))?
+                        .id,
+                ),
+                None => None,
+            };
+            s.with_ctx(|ctx, _| ctx.tree().request_ui_focus(id))
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
         "change_scene",
         lua.create_function(move |_, path: String| s.with_ctx(|ctx, _| ctx.change_scene(path)))?,
     )?;
@@ -635,6 +887,100 @@ fn tree(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
         lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.quit()))?,
     )?;
     Ok(t)
+}
+
+/// `tree.new(class, props?, parent?)` (v0.5 E1): a node of a registered
+/// class, its properties set from `props` (each checked like a script's
+/// `node.key = value`; `name` names it, `script` gives it a script),
+/// added under `parent` if one is given, else left floating until
+/// `parent:add_child(node)`.
+fn new_node(
+    lua: &Lua,
+    s: &Rc<Shared>,
+    class: &str,
+    props: Option<Table>,
+    parent: Option<AnyUserData>,
+) -> mlua::Result<Value> {
+    use ember_scene::ClassDbNodes;
+    let classes = s.classes.borrow().clone().ok_or_else(|| {
+        located(
+            lua,
+            "`tree.new`: this game's script host has no classes to build with".into(),
+        )
+    })?;
+    let Some(mut made_node) = classes.instantiate_node(class) else {
+        let known = ember_scene::BUILTIN_CLASSES;
+        let near = known
+            .iter()
+            .find(|k| k.eq_ignore_ascii_case(class))
+            .map(|k| format!(" (did you mean {k}?)"))
+            .unwrap_or_default();
+        return Err(located(
+            lua,
+            format!("`tree.new`: no node class `{class}`{near}"),
+        ));
+    };
+    let mut script = None;
+    if let Some(props) = props {
+        for pair in props.pairs::<String, Value>() {
+            let (key, value) = pair?;
+            match key.as_str() {
+                "name" => {
+                    let name = String::from_lua(value, lua)
+                        .map_err(|_| located(lua, "`tree.new`: `name` is text".into()))?;
+                    made_node.set_name(name);
+                    continue;
+                }
+                "script" => {
+                    let path = String::from_lua(value, lua)
+                        .map_err(|_| located(lua, "`tree.new`: `script` is a path".into()))?;
+                    script = Some(path);
+                    continue;
+                }
+                _ => {}
+            }
+            let Some(current) = made_node.get_property(&key) else {
+                return Err(located(
+                    lua,
+                    format!("`tree.new`: a {class} has no property `{key}`"),
+                ));
+            };
+            let v = crate::bridge::from_lua_like(&value, &current)
+                .map_err(|e| located(lua, format!("`tree.new`: `{key}`: {e}")))?;
+            if !made_node.set_property(&key, &v) {
+                return Err(located(
+                    lua,
+                    format!("`tree.new`: `{key}` would not take {v:?}"),
+                ));
+            }
+        }
+    }
+    let parent = match parent {
+        Some(ud) => Some(
+            ud.borrow::<NodeHandle>()
+                .map_err(|_| located(lua, "`tree.new`: the parent must be a node".into()))?
+                .id,
+        ),
+        None => None,
+    };
+    let made = s.with_ctx(|ctx, _| {
+        let tree = ctx.tree();
+        let id = tree.insert_boxed(made_node);
+        if let Some(path) = script {
+            tree.set_script(id, ember_scene::ScriptRef::new(path));
+        }
+        if let Some(parent) = parent
+            && let Err(e) = tree.attach(id, parent)
+        {
+            tree.remove(id);
+            return Err(e.to_string());
+        }
+        Ok(id)
+    })?;
+    match made {
+        Ok(id) => node(lua, s, id),
+        Err(e) => Err(located(lua, format!("`tree.new`: {e}"))),
+    }
 }
 
 fn audio(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
@@ -699,6 +1045,18 @@ fn time(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
     t.raw_set(
         "frame",
         lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.frame()))?,
+    )?;
+    // Real time, the time scale aside (v0.5 E1): timers that run on
+    // through a hit-stop.
+    let s = shared.clone();
+    t.raw_set(
+        "real_delta",
+        lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.real_delta()))?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "real_now",
+        lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.tree().real_time()))?,
     )?;
     Ok(t)
 }

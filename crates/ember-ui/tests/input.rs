@@ -531,3 +531,18 @@ fn cmd_c_and_cmd_x_put_a_fields_selection_on_the_clipboard() {
         vec![ember_core::PlatformRequest::CopyText("hello".into())]
     );
 }
+
+/// v0.5 E1: a script's `tree.focus` (the tree's UI focus request)
+/// reaches the `UiRoot` the control is under; `None` drops the focus.
+#[test]
+fn the_trees_focus_request_reaches_the_ui_root() {
+    let mut ui = Ui::with_root(UiRoot::default().register::<Recorder>());
+    let b = ui.button("B", 10.0, 60.0);
+    ui.tree.request_ui_focus(Some(b));
+    ui.frame(Input::default());
+    assert_eq!(ui.focused(), Some(b));
+    assert_eq!(ui.tree.ui_focus_request(), None, "taken");
+    ui.tree.request_ui_focus(None);
+    ui.frame(Input::default());
+    assert_eq!(ui.focused(), None);
+}

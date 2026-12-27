@@ -37,6 +37,8 @@ mod registry;
 mod root;
 mod route;
 mod signals;
+// Skins: controls drawn from a picture cut in nine (v0.5 E1).
+pub mod skin;
 pub mod text;
 mod theme;
 pub mod tooltip;
@@ -57,6 +59,7 @@ pub use route::{DOUBLE_CLICK_SLOP, DOUBLE_CLICK_TIME, collect_controls};
 pub use signals::{
     ButtonClicked, FocusChanged, TextChanged, TextSubmitted, ValueChanged, register_script_signals,
 };
+pub use skin::{FontSlot, SkinSlot, UiSkin};
 pub use theme::{
     CARET_BLINK, FontRole, MOTION_TIME, TextRole, Theme, contrast, ease, mix, step_toward,
     with_alpha,

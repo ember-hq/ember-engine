@@ -147,6 +147,13 @@ pub struct Button {
     /// Its text asks for no room: cut with "…" where the button is too
     /// narrow for it (a dropdown in a form's column).
     pub ellipsis: bool,
+    /// Its own font (v0.5 E1), the `font` property: a file's path (`.ttf`,
+    /// `.otf` or a pixel font's `.fnt`), or a font set with
+    /// [`FontSlot::set`](crate::FontSlot::set). It wins over the theme's.
+    pub font_file: crate::FontSlot,
+    /// Its own skin (v0.5 E1), the `skin…` properties: drawn instead of
+    /// the style's fill and border, and instead of `Theme::button_skin`.
+    pub skin: crate::SkinSlot,
     /// Keys and letters pressed on an open dropdown, for its list
     /// ([`take_list_keys`](Self::take_list_keys)).
     list_keys: Vec<Key>,
@@ -205,6 +212,8 @@ impl Button {
             checked: false,
             joined: Joined::NONE,
             ellipsis: false,
+            font_file: crate::FontSlot::default(),
+            skin: crate::SkinSlot::default(),
             list_keys: Vec::new(),
             list_typed: String::new(),
             glow: 0.0,
@@ -357,6 +366,31 @@ impl Button {
     fn click(&mut self) {
         self.base.emit(|id| ButtonClicked { button: id });
     }
+
+    /// The font its text is drawn in: its own, else the theme's for its
+    /// role.
+    fn text_font(&self, theme: &crate::Theme) -> Option<ember_servers::FontId> {
+        self.font_file.id().or(theme.font(self.font))
+    }
+
+    /// The skin it is drawn from: its own, else the theme's for a normal
+    /// or accent button. `None`: the style's colours.
+    fn active_skin(
+        &self,
+        render: &mut dyn ember_servers::RenderingServer,
+        theme: &crate::Theme,
+    ) -> Option<crate::UiSkin> {
+        if self.style == ButtonStyle::Swatch {
+            return None;
+        }
+        if let Some(own) = self.skin.skin(render) {
+            return Some(own);
+        }
+        match self.style {
+            ButtonStyle::Normal | ButtonStyle::Accent => theme.button_skin.clone(),
+            _ => None,
+        }
+    }
 }
 
 impl Default for Button {
@@ -425,7 +459,7 @@ impl Button {
         text_color: Color,
     ) {
         let text = self.shown_text();
-        let font = ui.theme().font(self.font);
+        let font = self.text_font(ui.theme());
         let metrics = (!text.is_empty()).then(|| ui.render().measure_line(font, text, size));
         let text_size = metrics.map_or(Vec2::ZERO, |m| Vec2::new(m.width, m.height));
         let block = self.icon_block(icon, text_size);
@@ -455,7 +489,22 @@ crate::widgets::ui_object!(
     Button,
     "Button",
     [
-        "text", "size", "align", "style", "disabled", "selected", "hint", "tint"
+        "text",
+        "size",
+        "align",
+        "style",
+        "disabled",
+        "selected",
+        "hint",
+        "tint",
+        "font",
+        "skin",
+        "skin_margins",
+        "skin_normal",
+        "skin_hover",
+        "skin_pressed",
+        "skin_disabled",
+        "skin_focus"
     ]
 );
 
@@ -529,7 +578,8 @@ impl Button {
             "selected" => Variant::Bool(self.selected),
             "hint" => Variant::String(self.hint.clone()),
             "tint" => opt_color(self.tint),
-            _ => return None,
+            "font" => Variant::String(self.font_file.path.clone()),
+            _ => return self.skin.property(key),
         })
     }
     fn set_own_property(&mut self, key: &str, v: &ember_core::Variant) -> bool {
@@ -549,7 +599,8 @@ impl Button {
             "selected" => put_bool(&mut self.selected, v),
             "hint" => put_string(&mut self.hint, v),
             "tint" => put_opt_color(&mut self.tint, v),
-            _ => false,
+            "font" => put_string(&mut self.font_file.path, v),
+            _ => self.skin.set_property(key, v),
         }
     }
     fn own_hint(&self, key: &str) -> ember_scene::PropertyHint {
@@ -573,7 +624,7 @@ impl Control for Button {
         let theme = m.theme();
         let size = self.size.unwrap_or(theme.font_size);
         let pad = self.padding.unwrap_or(theme.button_padding);
-        let mut text = m.text_in(&self.text, size, theme.font(self.font));
+        let mut text = m.text_in(&self.text, size, self.text_font(theme));
         if self.ellipsis && self.icon.is_none() {
             text.x = 0.0;
         }
@@ -796,6 +847,19 @@ impl Control for Button {
         };
         // A flat row shows keyboard focus by its fill, not a ring.
         let ring = ring && (self.style != ButtonStyle::Flat || theme.button_focus_ring);
+        if let Some(skin) = self.active_skin(ui.render(), &theme) {
+            // A skin replaces the fill and border; its focus region, when
+            // it has one, replaces the ring.
+            if ring && skin.focus.is_none() {
+                ui.draw_focus_ring(rect, 0.0);
+            }
+            ui.draw_skin(&skin, rect, state);
+            if ring {
+                skin.draw_focus(ui.render(), rect);
+            }
+            self.draw_content(ui, &theme, text_color, disabled, hovered);
+            return;
+        }
         if ring {
             ui.draw_focus_ring(shape, radius);
         }
@@ -823,6 +887,28 @@ impl Control for Button {
         if joined {
             ui.pop_clip();
         }
+        self.draw_content(ui, &theme, text_color, disabled, hovered);
+    }
+
+    /// Load the `font` and `skin` files (again when they changed).
+    fn control_ready(&mut self, ctx: &mut ember_scene::NodeContext) {
+        self.font_file.ready(ctx, &self.name);
+        self.skin.ready(ctx, &self.name);
+    }
+}
+
+impl Button {
+    /// What is drawn over the button's fill: the check mark, the
+    /// chevron, the hint, the icon and the text.
+    fn draw_content(
+        &self,
+        ui: &mut UiDrawContext,
+        theme: &crate::Theme,
+        text_color: Color,
+        disabled: bool,
+        hovered: bool,
+    ) {
+        let rect = self.rect();
         let size = self.size.unwrap_or(theme.font_size);
         let pad = self.padding.unwrap_or(theme.button_padding);
         let mut inner = Rect::new(
@@ -900,7 +986,7 @@ impl Control for Button {
         if self.text.is_empty() {
             return;
         }
-        let font = ui.theme().font(self.font);
+        let font = self.text_font(ui.theme());
         let mut metrics = ui.render().measure_line(font, &self.text, size);
         let mut text = std::borrow::Cow::Borrowed(self.text.as_str());
         if self.ellipsis && metrics.width > inner.w {

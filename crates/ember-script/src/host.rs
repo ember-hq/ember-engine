@@ -145,7 +145,7 @@ pub(crate) struct Shared {
 impl Shared {
     /// Run `f`, one entry into Lua, under the time limit if there is
     /// one. An entry inside another shares its deadline.
-    fn timed<R>(&self, f: impl FnOnce() -> R) -> R {
+    pub(crate) fn timed<R>(&self, f: impl FnOnce() -> R) -> R {
         let Some(limit) = self.limit.get().filter(|_| self.deadline.get().is_none()) else {
             return f();
         };
@@ -195,7 +195,7 @@ impl Shared {
     }
 
     /// Compile `text` as file `path`, not cached.
-    fn compile(&self, path: &str, text: String) -> Result<Rc<Loaded>, String> {
+    pub(crate) fn compile(&self, path: &str, text: String) -> Result<Rc<Loaded>, String> {
         let script = self
             .timed(|| self.vm.borrow_mut().load(path, &text))
             .map_err(|e| e.message)?;
@@ -275,12 +275,31 @@ impl LuaHost {
     /// A host that reads script files through `source` (a path from the
     /// project root → its text, `None` when missing).
     pub fn new(source: impl Fn(&str) -> Option<String> + 'static) -> crate::Result<Self> {
+        Self::made(Box::new(source), None)
+    }
+
+    /// A host for `ember-editor test` (v0.5 E1): [`new`](Self::new)'s,
+    /// plus the `test` and `check` globals ([`testing`](crate::testing)),
+    /// and the runner's side of them.
+    pub fn for_tests(
+        source: impl Fn(&str) -> Option<String> + 'static,
+    ) -> crate::Result<(Self, crate::testing::Tests)> {
+        let state = Rc::new(crate::testing::TestState::default());
+        let host = Self::made(Box::new(source), Some(&state))?;
+        let tests = crate::testing::Tests {
+            shared: host.shared.clone(),
+            state,
+        };
+        Ok((host, tests))
+    }
+
+    fn made(source: Source, tests: Option<&Rc<crate::testing::TestState>>) -> crate::Result<Self> {
         let vm = ScriptVm::new()?;
         let shared = Rc::new(Shared {
             lua: vm.lua().clone(),
             frame: Cell::new(None),
             vm: RefCell::new(vm),
-            source: Box::new(source),
+            source,
             files: RefCell::new(HashMap::new()),
             classes: RefCell::new(None),
             clips: RefCell::new(HashMap::new()),
@@ -303,6 +322,12 @@ impl LuaHost {
         *shared.methods.borrow_mut() = Some(methods);
         let late = crate::late::table(&shared)?;
         *shared.late.borrow_mut() = Some(late);
+        if let Some(state) = tests {
+            let vm = shared.vm.borrow();
+            let (test, check) = crate::testing::register(vm.lua(), state)?;
+            vm.set_global("test", test)?;
+            vm.set_global("check", check)?;
+        }
         shared.vm.borrow_mut().seal()?;
         Ok(Self {
             shared,
@@ -668,7 +693,7 @@ impl Drop for LuaHost {
         s.console_env.borrow_mut().take();
         let _ = s.lua.sandbox(false);
         let globals = s.lua.globals();
-        for name in crate::api::GLOBALS {
+        for name in crate::api::GLOBALS.iter().chain(crate::testing::GLOBALS) {
             let _ = globals.raw_set(*name, Value::Nil);
         }
         // Twice: handles are finalized in the first, freed in the second.

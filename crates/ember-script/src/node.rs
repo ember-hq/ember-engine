@@ -12,7 +12,7 @@
 //! Methods: `h:get_node(path)`, `h:call(method, …)`, `h:emit(signal,
 //! …)` (a scripted node, a signal its script declares in `signals`),
 //! `h:connect(source, signal, method)` (`source` a handle or a path
-//! from `h`), `h:free()`, `h:is_valid()`, `h:set_process_mode("always")`
+//! from `h`), `h:add_child(node)` (v0.5 E1), `h:free()`, `h:is_valid()`, `h:set_process_mode("always")`
 //! (`"inherit"`, `"pausable"`; v0.3 U3; `"disabled"` stops the node,
 //! v0.4) and `h:process_mode()`; for a `KinematicBody2D`,
 //! `h:move_and_slide()` (with the step's `dt`; whether it hit anything)
@@ -408,6 +408,26 @@ pub(crate) fn methods(shared: &Rc<Shared>) -> mlua::Result<Table> {
             })?,
         )?;
     }
+
+    // `parent:add_child(node)` (v0.5 E1): a node from `tree.new`, or one
+    // moved from elsewhere in the tree; readied at the end of the pass.
+    let s = shared.clone();
+    t.raw_set(
+        "add_child",
+        lua.create_function(move |lua, (ud, child): (AnyUserData, AnyUserData)| {
+            let (id, _) = handle(lua, &ud, "add_child")?;
+            let (child, _) = handle(lua, &child, "add_child")?;
+            let done = s.with_ctx(|ctx, _| {
+                let tree = ctx.tree();
+                if tree.parent(child).is_some() {
+                    tree.reparent(child, id)
+                } else {
+                    tree.attach(child, id)
+                }
+            })?;
+            done.map_err(|e| located(lua, format!("`add_child`: {e}")))
+        })?,
+    )?;
 
     let s = shared.clone();
     t.raw_set(

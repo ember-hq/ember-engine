@@ -11,7 +11,7 @@
 
 /// What a game asks of its window (ADR-093). The runner carries it out
 /// after the frame (`MainLoop::take_requests`); a headless run drops it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum PlatformRequest {
     /// Go fullscreen (`true`) or back to a window.
     Fullscreen(bool),
@@ -45,6 +45,12 @@ pub enum PlatformRequest {
     /// Which way up the game plays (v0.5 H2, ADR-122): a web page asks
     /// the screen for it in fullscreen; a desktop window ignores it.
     Orientation(Orientation),
+    /// Rumble the gamepads (v0.5 E1): `strength` 0 to 1, for `ms`
+    /// milliseconds. Natively through gilrs' force feedback where the
+    /// system has it (Linux, Windows); on the web through the Gamepad
+    /// API's `vibrationActuator` (Chromium browsers). Does nothing
+    /// elsewhere, or with no pad that rumbles.
+    Rumble { strength: f32, ms: u32 },
 }
 
 /// The shape of the mouse pointer ([`PlatformRequest::Cursor`]): the

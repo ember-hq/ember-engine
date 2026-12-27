@@ -8,8 +8,8 @@
 //! `require` (S1 session 2); a game's saves through `storage` (v0.3 U1).
 //! Hot reload comes in S2.
 //!
-//! - [`ScriptVm::new`] opens Luau with only `math`, `string`, `table` and
-//!   `vector` (plus Luau's base functions), then sandboxes it: the libraries and the globals
+//! - [`ScriptVm::new`] opens Luau with only `math`, `string`, `table`,
+//!   `vector`, `bit32`, `buffer` and `utf8` (v0.5 E1; plus Luau's base functions), then sandboxes it: the libraries and the globals
 //!   the engine registered become read-only.
 //! - [`ScriptVm::load`] compiles one script file into its own environment, so
 //!   two scripts never see each other's globals. Loading the same path again
@@ -41,6 +41,8 @@ mod procgen;
 pub mod reference;
 mod save_kit;
 mod storage;
+/// The test API of `ember-editor test` (v0.5 E1).
+pub mod testing;
 
 pub use export_docs::export_docs;
 pub use host::{LuaHost, LuauSource, ScriptInfo};
@@ -93,7 +95,13 @@ impl ScriptVm {
     /// Register the engine API with [`ScriptVm::set_global`], then call
     /// [`ScriptVm::seal`] before loading scripts.
     pub fn new() -> Result<Self> {
-        let libs = StdLib::MATH | StdLib::STRING | StdLib::TABLE | StdLib::VECTOR;
+        let libs = StdLib::MATH
+            | StdLib::STRING
+            | StdLib::TABLE
+            | StdLib::VECTOR
+            | StdLib::BIT
+            | StdLib::BUFFER
+            | StdLib::UTF8;
         let lua = Lua::new_with(libs, LuaOptions::default())?;
         // mlua installs a filesystem `require`; scripts get none here (the
         // `LuaHost` adds one limited to `scripts/`). Code loading and

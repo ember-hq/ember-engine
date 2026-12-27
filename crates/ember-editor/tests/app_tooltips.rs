@@ -74,7 +74,9 @@ fn editor() -> Editor {
         tree,
         MockRenderer::new(),
         MockAudio::new(),
-        Rect::new(0.0, 0.0, 1100.0, 1000.0),
+        // Tall enough for a Sprite's whole inspector, its shader's
+        // parameters at the bottom.
+        Rect::new(0.0, 0.0, 1100.0, 1400.0),
     );
     assert!(e.init());
     e.draw();

@@ -49,10 +49,13 @@ const BY_CLASS: &[(&str, &[&str])] = &[
             "slice",
         ],
     ),
-    ("Particles2D", &["restart"]),
+    ("Particles2D", &["restart", "burst"]),
     ("AudioPlayer", &["play", "stop"]),
     ("MusicPlayer", &["play", "stop", "is_playing"]),
-    ("Camera2D", &["shake", "zoom_to", "frame", "release"]),
+    (
+        "Camera2D",
+        &["shake", "zoom_to", "frame", "release", "shown_zoom"],
+    ),
     ("Decals2D", &["stamp", "clear"]),
     ("Sky2D", &["ambient"]),
     ("NoiseLayer", &["sample", "sample2", "noise"]),
@@ -280,13 +283,25 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
     )?;
     t.raw_set(
         "restart",
-        lua.create_function(|lua, ud: AnyUserData| {
+        lua.create_function(|lua, (ud, keep): (AnyUserData, Option<bool>)| {
             on(lua, &ud, "restart", |n| {
                 if let Some(x) = cast::<AnimatedSprite>(n) {
                     x.restart();
+                } else if keep == Some(true) {
+                    cast::<Particles2D>(n)?.restart_keeping();
                 } else {
                     cast::<Particles2D>(n)?.restart();
                 }
+                Some(())
+            })
+        })?,
+    )?;
+    t.raw_set(
+        "burst",
+        lua.create_function(|lua, (ud, count, at): (AnyUserData, u32, Option<Vector>)| {
+            on(lua, &ud, "burst", |n| {
+                let at = at.map(|p| Vec2::new(p.x(), p.y()));
+                cast::<Particles2D>(n)?.burst(count, at);
                 Some(())
             })
         })?,
@@ -682,14 +697,42 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
         })?,
     )?;
     t.raw_set(
+        "shown_zoom",
+        lua.create_function(|lua, ud: AnyUserData| {
+            on(lua, &ud, "shown_zoom", |n| {
+                cast::<Camera2D>(n).map(|c| c.shown_zoom())
+            })
+        })?,
+    )?;
+    t.raw_set(
         "stamp",
         lua.create_function(
-            |lua, (ud, texture, pos, rotation): (AnyUserData, Option<String>, Vector, Option<f32>)| {
+            |lua,
+             (ud, texture, pos, rotation, scale): (
+                AnyUserData,
+                Option<String>,
+                Vector,
+                Option<f32>,
+                Value,
+            )| {
+                let scale = match scale {
+                    Value::Nil => Vec2::ONE,
+                    Value::Vector(v) => Vec2::new(v.x(), v.y()),
+                    Value::Number(k) => Vec2::splat(k as f32),
+                    Value::Integer(k) => Vec2::splat(k as f32),
+                    _ => {
+                        return Err(located(
+                            lua,
+                            "`stamp`: the scale is a number or a vec2".into(),
+                        ));
+                    }
+                };
                 let done = on(lua, &ud, "stamp", |n| {
-                    Some(cast::<Decals2D>(n)?.stamp(
+                    Some(cast::<Decals2D>(n)?.stamp_scaled(
                         texture.as_deref().unwrap_or(""),
                         glam::Vec2::new(pos.x(), pos.y()),
                         rotation.unwrap_or(0.0),
+                        scale,
                     ))
                 })?;
                 if done {

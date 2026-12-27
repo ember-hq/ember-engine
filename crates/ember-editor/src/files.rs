@@ -64,7 +64,7 @@ impl FileKind {
             "etileset" => Self::TileSet,
             "esprites" => Self::Sprites,
             "aseprite" | "ase" => Self::Aseprite,
-            "ttf" | "otf" => Self::Font,
+            "ttf" | "otf" | "fnt" => Self::Font,
             "eshader" => Self::Shader,
             "eproject" => Self::Project,
             "ron" => Self::Data,

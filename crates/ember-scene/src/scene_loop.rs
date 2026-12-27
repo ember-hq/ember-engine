@@ -50,6 +50,11 @@ pub struct SceneLoop<R: RenderingServer, A: AudioServer> {
     viewport_follows_window: bool,
     /// Fills `Input::actions` in `set_input` (ADR-052).
     actions: Option<ActionResolver>,
+    /// The project's action map, before a scene's own is laid over it
+    /// (v0.5 E1).
+    base_actions: Option<ActionMap>,
+    /// The scene path whose actions file was last looked for.
+    actions_scene: Option<Option<String>>,
     /// What scene changes build with (ADR-054).
     classes: Option<Arc<ClassDB>>,
     assets: Option<Arc<AssetServer>>,
@@ -108,6 +113,8 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
             window: Vec2::new(viewport.w, viewport.h),
             viewport_follows_window: false,
             actions: None,
+            base_actions: None,
+            actions_scene: None,
             classes: None,
             assets: None,
             scripts: None,
@@ -234,10 +241,16 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
     /// Draw the tree, and close the profiler's frame (v0.4 D3): the
     /// draw's time and requests, the node count.
     fn draw_tree(&mut self) {
-        self.draw_tree_pass(DrawPass::All);
+        let drawn = self.draw_tree_pass(DrawPass::All);
+        self.close_profile(drawn);
     }
 
-    fn draw_tree_pass(&mut self, pass: DrawPass) {
+    /// Draw one pass of the tree; when profiling, the time it took and
+    /// the draw requests it made (zeros otherwise). The frame is closed
+    /// once, after its last pass ([`close_profile`](Self::close_profile)):
+    /// a frame drawn in two passes (a snapped camera with smooth
+    /// scrolling) is one frame of the profiler.
+    fn draw_tree_pass(&mut self, pass: DrawPass) -> (f64, u64) {
         let profiling = self.tree.profiling();
         let start = if profiling {
             ember_core::perf::now()
@@ -245,14 +258,26 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
             None
         };
         let before = self.rendering.draw_count();
-        self.tree
-            .draw(&mut DrawContext::new(&mut self.rendering).with_pass(pass));
-        if profiling {
-            let secs = match (start, ember_core::perf::now()) {
-                (Some(a), Some(b)) => b - a,
-                _ => 0.0,
-            };
-            let calls = self.rendering.draw_count().saturating_sub(before);
+        let sharp = self.sharp_pixels && self.virtual_resolution.is_some();
+        self.tree.draw(
+            &mut DrawContext::new(&mut self.rendering)
+                .with_pass(pass)
+                .with_sharp_pixels(sharp),
+        );
+        if !profiling {
+            return (0.0, 0);
+        }
+        let secs = match (start, ember_core::perf::now()) {
+            (Some(a), Some(b)) => b - a,
+            _ => 0.0,
+        };
+        (secs, self.rendering.draw_count().saturating_sub(before))
+    }
+
+    /// Close the profiler's frame with what its draw passes took.
+    /// Nothing when the profiler is off.
+    fn close_profile(&mut self, (secs, calls): (f64, u64)) {
+        if self.tree.profiling() {
             self.tree.end_profile_frame(secs, calls);
         }
     }
@@ -307,6 +332,7 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
             ember_core::log_warn!("warning: {e}; keeping the current scene");
             self.scene_error = Some(e);
         }
+        self.sync_scene_actions();
     }
 
     /// Resolve `map`'s named actions into every `Input` this loop is
@@ -390,7 +416,65 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
     /// drop it with `None`. Held actions start over: one held across
     /// the swap reads as pressed again on the next frame.
     pub fn set_action_map(&mut self, map: Option<ActionMap>) {
+        self.base_actions = map.clone();
         self.actions = map.map(ActionResolver::new);
+        // The running scene's own actions go over it again.
+        self.actions_scene = None;
+        self.sync_scene_actions();
+    }
+
+    /// The actions file of a scene: `scenes/forest.escene` brings
+    /// `scenes/forest.actions.ron` (v0.5 E1).
+    pub fn scene_actions_path(scene: &str) -> String {
+        let stem = scene.strip_suffix(".escene").unwrap_or(scene);
+        format!("{stem}.actions.ron")
+    }
+
+    /// When the running scene changed: lay its own actions file, if it
+    /// has one, over the project's map (v0.5 E1). A test scene brings
+    /// the dev keys it needs without editing the project's actions.
+    fn sync_scene_actions(&mut self) {
+        // Looked for once the loop can read files.
+        if self.assets.is_none() {
+            return;
+        }
+        let scene = self.tree.scene_path().map(str::to_string);
+        if self.actions_scene.as_ref() == Some(&scene) {
+            return;
+        }
+        self.actions_scene = Some(scene.clone());
+        let own = scene
+            .zip(self.assets.as_deref())
+            .and_then(|(scene, assets)| {
+                let path = Self::scene_actions_path(&scene);
+                if !assets.exists(&path) {
+                    return None;
+                }
+                match assets
+                    .read_text(&path)
+                    .map_err(|e| e.to_string())
+                    .and_then(|t| ActionMap::from_ron(&t).map_err(|e| e.to_string()))
+                {
+                    Ok(map) => Some(map),
+                    Err(e) => {
+                        ember_core::log_warn!("warning: {path}: {e}; the project's actions only");
+                        None
+                    }
+                }
+            });
+        let map = match (&self.base_actions, own) {
+            (Some(base), Some(own)) => Some(base.merged(&own)),
+            (None, Some(own)) => Some(own),
+            (base, None) => base.clone(),
+        };
+        let same = match (&self.actions, &map) {
+            (Some(r), Some(m)) => r.map() == m,
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            self.actions = map.map(ActionResolver::new);
+        }
     }
 
     pub fn action_map(&self) -> Option<&ActionMap> {
@@ -611,6 +695,7 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for SceneLoop<R, A> {
         };
         self.tree.flush(&mut servers);
         self.apply_scene_change();
+        self.sync_scene_actions();
         true
     }
 
@@ -688,7 +773,7 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for SceneLoop<R, A> {
                     .filter(|view| view.snap && view.smooth)
                     .map(|view| view.pixel_remainder(size));
                 if let Some(rem) = shift {
-                    self.draw_tree_pass(DrawPass::World);
+                    let world = self.draw_tree_pass(DrawPass::World);
                     self.rendering.end_picture();
                     let scale = rect.w / size.x;
                     let moved = Rect::new(
@@ -700,7 +785,8 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for SceneLoop<R, A> {
                     self.rendering.push_clip_rect(rect);
                     self.rendering.draw_picture(Picture::Canvas, moved);
                     self.rendering.set_camera(self.screen_camera());
-                    self.draw_tree_pass(DrawPass::Screen);
+                    let screen = self.draw_tree_pass(DrawPass::Screen);
+                    self.close_profile((world.0 + screen.0, world.1 + screen.1));
                     self.rendering.set_camera(Camera2d::IDENTITY);
                     self.rendering.pop_clip_rect();
                     self.draw_preview();

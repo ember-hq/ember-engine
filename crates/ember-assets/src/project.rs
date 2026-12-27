@@ -629,6 +629,12 @@ pub trait ProjectSource: Send + Sync {
         Ok(())
     }
 
+    /// Whether the project has a file at `path` (v0.5 E1). The default
+    /// reads it; sources override it with a cheaper look.
+    fn exists(&self, path: &str) -> bool {
+        self.read(path).is_ok()
+    }
+
     /// [`read`](Self::read) as UTF-8.
     fn read_text(&self, path: &str) -> Result<String, AssetError> {
         String::from_utf8(self.read(path)?)
@@ -659,6 +665,10 @@ impl ProjectSource for DirSource {
             std::io::ErrorKind::NotFound => AssetError::NotFound(key),
             _ => AssetError::Io(format!("{key}: {e}")),
         })
+    }
+
+    fn exists(&self, path: &str) -> bool {
+        normalize(path).is_ok_and(|key| self.root.join(key).is_file())
     }
 
     fn modified(&self, path: &str) -> Option<SystemTime> {
@@ -704,6 +714,10 @@ impl ProjectSource for MemorySource {
             .get(&key)
             .cloned()
             .ok_or(AssetError::NotFound(key))
+    }
+
+    fn exists(&self, path: &str) -> bool {
+        normalize(path).is_ok_and(|key| self.files.contains_key(&key))
     }
 }
 

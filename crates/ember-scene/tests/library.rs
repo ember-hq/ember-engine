@@ -731,3 +731,49 @@ fn layers_of_one_piece_start_in_the_same_frame_and_follow_their_volume() {
         .count();
     assert_eq!(sets, 1);
 }
+
+/// A centred `Label2D` of odd width starts on a whole pixel when the game
+/// draws sharp pixels (v0.5 E1), and where it always did otherwise.
+#[test]
+fn a_centred_label_snaps_to_whole_pixels_in_a_sharp_game() {
+    use ember_scene::{DrawContext, Label2D, TextAlign};
+    let mut label = Label2D::default();
+    label.text = "abc".into();
+    label.font_size = 5.0;
+    label.align = TextAlign::Center;
+    let tree = NodeTree::with_root(label);
+    let x_of = |tree: &NodeTree, sharp: bool| {
+        let mut r = MockRenderer::new();
+        tree.draw(&mut DrawContext::new(&mut r).with_sharp_pixels(sharp));
+        r.calls()
+            .iter()
+            .find_map(|c| match c {
+                RecordedCall::DrawText { pos, .. } => Some(*pos),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let soft = x_of(&tree, false);
+    let sharp = x_of(&tree, true);
+    assert_ne!(soft.x.fract(), 0.0, "the mock's width makes half a pixel");
+    assert_eq!(sharp, soft.round());
+}
+
+/// A one-pixel sprite scaled to cover the screen from a negative place
+/// (a full-screen dim) is drawn: nothing culls it (v0.5 E1).
+#[test]
+fn a_huge_sprite_at_a_negative_place_is_drawn() {
+    let mut s = Sprite::default().with_texture(TextureId::new(7), Vec2::new(1.0, 1.0));
+    s.centered = false;
+    s.transform.position = Vec2::new(-1000.0, -1000.0);
+    s.transform.scale = Vec2::new(1100.0, 1100.0);
+    let mut h = Harness::new();
+    let mut tree = NodeTree::with_root(Node2D::new());
+    let root = tree.root().unwrap();
+    let cam = tree.insert(Camera2D::new().at(Vec2::new(-400.0, -300.0)));
+    tree.attach(cam, root).unwrap();
+    let dim = tree.insert(s);
+    tree.attach(dim, root).unwrap();
+    tree.draw(&mut ember_scene::DrawContext::new(&mut h.render));
+    assert_eq!(sprites(h.render.calls()).len(), 1);
+}

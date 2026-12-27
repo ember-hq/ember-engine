@@ -24,6 +24,13 @@ use glam::Vec2;
 /// - `filter`: `Nearest` keeps pixel art sharp when scaled.
 /// - `material` draws it through a shader (v0.4 L2), which sees its
 ///   texture; `flash` and `outline` apply when it has none.
+/// - `bend`, `wind_bend` and `wave_amplitude` (v0.5 E1) sway it in one
+///   node: it is drawn as horizontal strips `strip_height` pixels tall,
+///   each moved sideways by whole pixels. `bend` moves the top row that
+///   many pixels and the bottom row not at all (`bend_curve` shapes the
+///   bend between), `wind_bend` adds the wind where it stands, and the
+///   wave runs a sine of `wave_amplitude` pixels up the rows. All 0 (the
+///   default): one draw, as before.
 ///
 /// Draws nothing until it has a texture.
 #[derive(Node, Debug, Clone)]
@@ -84,6 +91,38 @@ pub struct Sprite {
     /// keep the shader's defaults.
     #[export]
     pub material_params: MaterialParams,
+    /// Sways the picture: how many pixels its top row moves sideways, its
+    /// bottom row staying put (a tree or grass bending). 0: none.
+    #[export]
+    pub bend: f32,
+    /// How the bend grows from the bottom row to the top: 1 is a straight
+    /// slant, more keeps the lower part stiff and bends the top (1.6 for a
+    /// tree).
+    #[export]
+    pub bend_curve: f32,
+    /// Adds to the bend with the wind where the sprite stands: pixels of
+    /// bend for each pixel a second of a WindZone2D's wind (0.05 bends a
+    /// sprite 2 px in a 40 px/s wind). 0: the wind does not bend it.
+    #[export]
+    pub wind_bend: f32,
+    /// A wave up the picture's rows, in pixels sideways: a flag, a heat haze,
+    /// water. 0: none.
+    #[export]
+    pub wave_amplitude: f32,
+    /// How many rows of the picture one wave spans.
+    #[export]
+    pub wave_length: f32,
+    /// How many waves pass a row each second. 0 holds it still.
+    #[export]
+    pub wave_speed: f32,
+    /// Where the wave starts, in waves (0 to 1), so sprites side by side do
+    /// not sway together.
+    #[export]
+    pub wave_phase: f32,
+    /// How tall each strip is, in texture pixels, while it bends or waves.
+    /// 1 bends smoothest; more draws fewer strips.
+    #[export]
+    pub strip_height: f32,
     #[export]
     pub visible: bool,
     #[export]
@@ -117,6 +156,14 @@ impl Default for Sprite {
             blend: BlendMode::Alpha,
             material: String::new(),
             material_params: MaterialParams::default(),
+            bend: 0.0,
+            bend_curve: 1.0,
+            wind_bend: 0.0,
+            wave_amplitude: 0.0,
+            wave_length: 32.0,
+            wave_speed: 1.0,
+            wave_phase: 0.0,
+            strip_height: 1.0,
             visible: true,
             z: 0.0,
             loaded: None,
@@ -201,6 +248,71 @@ impl Sprite {
             corner -= Vec2::new(src.w, src.h) / 2.0;
         }
         Some(Rect::new(corner.x, corner.y, src.w, src.h))
+    }
+
+    /// Whether it is drawn in strips (a bend or a wave is set).
+    pub fn sways(&self) -> bool {
+        self.bend != 0.0 || self.wind_bend != 0.0 || self.wave_amplitude != 0.0
+    }
+
+    /// How many whole pixels the row `from_top` pixels below the top of a
+    /// picture `height` tall moves sideways, at `time` seconds in a wind
+    /// blowing `wind` pixels a second sideways.
+    pub fn sway_at(&self, from_top: f32, height: f32, time: f64, wind: f32) -> f32 {
+        let up = if height > 0.0 {
+            (1.0 - from_top / height).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let bend = self.bend + self.wind_bend * wind;
+        let mut dx = bend * up.powf(self.bend_curve.max(0.01));
+        if self.wave_amplitude != 0.0 {
+            let length = self.wave_length.abs().max(1.0) as f64;
+            let turns =
+                from_top as f64 / length - time * self.wave_speed as f64 + self.wave_phase as f64;
+            dx += self.wave_amplitude * (std::f64::consts::TAU * turns.fract()).sin() as f32;
+        }
+        dx.round()
+    }
+
+    /// Draw in strips, each moved by [`Self::sway_at`]. `src` and `dst`
+    /// before flips.
+    fn draw_strips(
+        &self,
+        ctx: &mut DrawContext,
+        texture: TextureId,
+        src: Rect,
+        dst: Rect,
+        tint: Color,
+        fx: SpriteFx,
+    ) {
+        let step = self.strip_height.max(1.0);
+        let wind = if self.wind_bend != 0.0 {
+            ctx.wind_here().x
+        } else {
+            0.0
+        };
+        let time = ctx.time();
+        let mut row = 0.0;
+        while row < src.h {
+            let h = step.min(src.h - row);
+            let top = if self.flip_v { src.h - row - h } else { row };
+            let dx = self.sway_at(top + h / 2.0, dst.h, time, wind);
+            let mut s = Rect::new(src.x, src.y + row, src.w, h);
+            if self.flip_h {
+                s.x += s.w;
+                s.w = -s.w;
+            }
+            if self.flip_v {
+                s.y += s.h;
+                s.h = -s.h;
+            }
+            let d = Rect::new(dst.x + dx, dst.y + top, dst.w, h);
+            let material = self.material().expect("a sprite has one");
+            super::draw_sprite(ctx, texture, d, s, tint, fx, Some(material));
+            self.normal.draw(ctx, d, s);
+            row += h;
+        }
     }
 }
 
@@ -289,6 +401,15 @@ impl Node for Sprite {
         else {
             return;
         };
+        if self.sways() {
+            let fx = SpriteFx {
+                flash: self.flash,
+                outline: self.outline,
+            };
+            let tint = tint(Color::WHITE, self.modulate);
+            self.draw_strips(ctx, texture, src, dst, tint, fx);
+            return;
+        }
         if self.flip_h {
             src.x += src.w;
             src.w = -src.w;

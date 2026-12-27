@@ -109,10 +109,7 @@ impl TextStyle {
 /// `text` measured in `style`'s font and size. A bold style is
 /// `style.bold` wider; the shadow is not counted.
 pub fn measure(r: &dyn RenderingServer, text: &str, style: &TextStyle) -> TextMetrics {
-    let mut m = match style.font {
-        Some(font) => r.measure_text_with_font(font, text, style.size),
-        None => r.measure_text(text, style.size),
-    };
+    let mut m = ember_servers::bitmap_font::measure_text(r, style.font, text, style.size);
     if !text.is_empty() {
         m.width += style.bold;
     }
@@ -144,9 +141,8 @@ pub fn draw(r: &mut dyn RenderingServer, text: &str, pos: Vec2, style: &TextStyl
 }
 
 fn pass(r: &mut dyn RenderingServer, text: &str, at: Vec2, style: &TextStyle, color: Color) {
-    let one = |r: &mut dyn RenderingServer, p: Vec2| match style.font {
-        Some(font) => r.draw_text_with_font(font, text, p, style.size, color),
-        None => r.draw_text(text, p, style.size, color),
+    let one = |r: &mut dyn RenderingServer, p: Vec2| {
+        ember_servers::bitmap_font::draw_text(r, style.font, text, p, style.size, color);
     };
     one(r, at);
     if style.bold > 0.0 {

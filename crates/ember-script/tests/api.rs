@@ -1526,6 +1526,9 @@ function process(self, dt)
     local tracks = self:get_node("Tracks")
     tracks:stamp(nil, vec2(5, 5), 0.5)
     tracks:stamp("", vec2(6, 5))
+    tracks:stamp("", vec2(7, 5), 0, 0.5)
+    tracks:stamp("", vec2(8, 5), 0, vec2(2, -1))
+    assert(not pcall(function() tracks:stamp("", vec2(8, 5), 0, "big") end))
 end
 function ready(self)
     local cam = self:get_node("Cam")
@@ -1533,6 +1536,7 @@ function ready(self)
     cam:frame({ vec2(0, 0), vec2(10, 10), self:get_node("Tracks") }, 8, 0)
     cam:release(0)
     cam:zoom_to(2, 1, "Linear")
+    assert(cam:shown_zoom() == 4)
 end
 "#,
         )],
@@ -1552,11 +1556,74 @@ end
             .get_as::<ember_scene::Decals2D>(decals)
             .unwrap()
             .len(),
-        6
+        12
+    );
+    let scales: Vec<Vec2> = g
+        .tree
+        .get_as::<ember_scene::Decals2D>(decals)
+        .unwrap()
+        .stamps_in(ember_core::math::Rect::new(-100.0, -100.0, 200.0, 200.0))
+        .map(|s| s.scale)
+        .take(4)
+        .collect();
+    assert_eq!(
+        scales,
+        [Vec2::ONE, Vec2::ONE, Vec2::splat(0.5), Vec2::new(2.0, -1.0)]
     );
     let c = g.tree.get_as::<ember_scene::Camera2D>(cam).unwrap();
     assert!(c.is_zooming() && !c.is_framing());
     assert!(c.zoom < 4.0 && c.zoom > 2.0, "{}", c.zoom);
+}
+
+/// v0.5 E1: a script bursts particles without clearing those alive, and
+/// fires a one-shot again keeping its last burst.
+#[test]
+fn scripts_burst_particles_and_keep_them_on_a_restart() {
+    let mut tree = rooted("scripts/a.luau");
+    let sparks = spawn(&mut tree, {
+        let mut p = ember_scene::Particles2D::new().one_shot(4).named("Sparks");
+        p.amount = 12;
+        p.emitting = false;
+        p.lifetime = 10.0;
+        p.speed_min = 0.0;
+        p.speed_max = 0.0;
+        p
+    });
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            r#"
+export = { n = 0 }
+function process(self, dt)
+    self.n += 1
+    local sparks = self:get_node("Sparks")
+    if self.n == 1 then
+        sparks:burst(3)
+        sparks:burst(2, vec2(40, 50))
+    elseif self.n == 3 then
+        sparks:restart(true)
+    end
+end
+"#,
+        )],
+    );
+    g.frames(2);
+    assert_eq!(g.tree.take_script_errors(), Vec::<String>::new());
+    let p = g.tree.get_as::<ember_scene::Particles2D>(sparks).unwrap();
+    assert_eq!(p.alive(), 5);
+    assert_eq!(
+        p.dots()
+            .iter()
+            .filter(|d| d.pos == Vec2::new(40.0, 50.0))
+            .count(),
+        2
+    );
+    g.frames(2);
+    assert_eq!(g.tree.take_script_errors(), Vec::<String>::new());
+    // The kept restart fills what is left of the pool.
+    let p = g.tree.get_as::<ember_scene::Particles2D>(sparks).unwrap();
+    assert_eq!(p.alive(), 12);
 }
 
 #[test]
@@ -2499,4 +2566,177 @@ fn place_camera(tree: &mut NodeTree, id: NodeId, at: Vec2) {
         .unwrap()
         .transform
         .position = at;
+}
+
+const FLAKE: &str = r#"(
+    format: 1,
+    uid: "uid://flake",
+    nodes: [
+        (name: "Flake", class: "Shape2D", properties: { "size": Vec2(2.0, 2.0) }),
+    ],
+)"#;
+
+#[test]
+fn a_node_spawned_in_process_keeps_the_position_set_that_frame() {
+    let spawner = r#"
+export = { read = "", later = "" }
+function process(self, dt)
+  if self.flake == nil then
+    self.flake = tree.spawn("scenes/flake.escene")
+    self.flake.position = vec2(12, 34)
+    self.read = tostring(self.flake.position)
+  else
+    self.later = tostring(self.flake.position)
+  end
+end
+"#;
+    let (tree, ids) = tree_of(&[("Spawner", Some("scripts/spawner.luau")), ("Holder", None)]);
+    let mut g = Game::project(
+        tree,
+        &[
+            ("scripts/spawner.luau", spawner.as_bytes()),
+            ("scenes/flake.escene", FLAKE.as_bytes()),
+        ],
+    );
+    g.frames(2);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    let flake = g.tree.children(ids[0])[0];
+    assert_eq!(
+        g.tree.get_as::<Shape2D>(flake).unwrap().transform.position,
+        Vec2::new(12.0, 34.0)
+    );
+    assert_eq!(g.field(ids[0], "read"), g.field(ids[0], "later"));
+}
+
+/// v0.5 E1: raw keys, pad and mouse buttons, the typed text, rumble,
+/// real time through a hit-stop, the platform, a file check, string
+/// hashes and `bit32`.
+#[test]
+fn scripts_read_raw_controls_real_time_and_the_platform() {
+    use ember_input::{GamepadButton, Key};
+    let script = r#"
+export = { f = false, space = false, one = false, south = false, left = false,
+  typed = "", real = float(0), scaled = float(-1), platform = "", touch = true, has = false,
+  missing = true, same = false, differ = false, bits = 0, bad = "" }
+function process(self, dt)
+  self.f = input.key_down("f")
+  self.space = input.key_pressed("Space")
+  self.one = input.key_down("1")
+  self.south = input.button_pressed("South")
+  self.left = input.mouse_down()
+  self.typed = input.typed()
+  tree.set_time_scale(0)
+  self.real = time.real_delta()
+  self.scaled = dt
+  self.platform = app.platform()
+  self.touch = app.is_touch()
+  self.has = assets.exists("scripts/probe.luau")
+  self.missing = assets.exists("art/none.png")
+  self.same = procgen.hash(1, "s", "tree:3") == procgen.hash(1, "s", "tree:3")
+  self.differ = procgen.hash(1, "s", "tree:3") ~= procgen.hash(1, "s", "tree:4")
+  self.bits = bit32.band(0xFF, 0x0F) + bit32.lshift(1, 4)
+  local ok, e = pcall(input.key_down, "NotAKey")
+  self.bad = tostring(e)
+  input.rumble(0.8, 200)
+end
+"#;
+    let (tree, ids) = tree_of(&[("Probe", Some("scripts/probe.luau"))]);
+    let mut g = Game::project(tree, &[("scripts/probe.luau", script.as_bytes())]);
+    g.input.keys_down = vec![Key::F, Key::Num1];
+    g.input.keys_pressed = vec![Key::Space];
+    g.input.gamepad_pressed = vec![GamepadButton::South];
+    g.input.mouse_left_down = true;
+    g.input.chars_typed = vec!['é', 'a'];
+    // The second frame runs frozen (the first set the scale to 0).
+    g.frames(2);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    let get = |k: &str| g.field(ids[0], k);
+    for k in [
+        "f", "space", "one", "south", "left", "has", "same", "differ",
+    ] {
+        assert_eq!(get(k), Some(Variant::Bool(true)), "{k}");
+    }
+    assert_eq!(get("missing"), Some(Variant::Bool(false)));
+    assert_eq!(get("touch"), Some(Variant::Bool(false)));
+    assert_eq!(get("typed"), Some(Variant::String("éa".into())));
+    assert_eq!(get("real"), Some(Variant::Float(f64::from(DT))));
+    assert_eq!(get("scaled"), Some(Variant::Float(0.0)));
+    assert_eq!(get("bits"), Some(Variant::Int(31)));
+    let platform = get("platform").unwrap();
+    assert!(
+        ["macos", "linux", "windows"].contains(&platform.as_str().unwrap()),
+        "{platform:?}"
+    );
+    assert!(
+        get("bad")
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .contains("no key `NotAKey`"),
+        "{:?}",
+        get("bad")
+    );
+    let requests = g.tree.take_platform_requests();
+    assert!(
+        requests.contains(&ember_core::PlatformRequest::Rumble {
+            strength: 0.8,
+            ms: 200
+        }),
+        "{requests:?}"
+    );
+}
+
+/// v0.5 E1: `tree.new` makes a checked node without a scene file;
+/// `add_child` puts it in; `tree.focus` asks the UI for focus.
+#[test]
+fn scripts_make_nodes_without_a_scene_file() {
+    let script = r#"
+export = { made = "", floating = false, err1 = "", err2 = "", readied = false }
+function ready(self)
+  local a = tree.new("Shape2D", { name = "Dot", position = vec2(3, 4) }, self)
+  local b = tree.new("Shape2D", { size = vec2(2, 2) })
+  self.floating = b:parent() == nil
+  self:add_child(b)
+  b.position = vec2(7, 8)
+  self.made = a:node_name()
+  local ok, e = pcall(tree.new, "Sprit", {})
+  self.err1 = tostring(e)
+  ok, e = pcall(tree.new, "Shape2D", { colour = 1 })
+  self.err2 = tostring(e)
+  local c = tree.new("Node2D", { script = "scripts/child.luau" }, self)
+  tree.focus(c)
+end
+"#;
+    let child = "export = { readied = false }\nfunction ready(self) self.readied = true end\n";
+    let (tree, ids) = tree_of(&[("Maker", Some("scripts/maker.luau"))]);
+    let mut g = Game::project(
+        tree,
+        &[
+            ("scripts/maker.luau", script.as_bytes()),
+            ("scripts/child.luau", child.as_bytes()),
+        ],
+    );
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(g.field(ids[0], "made"), Some(Variant::String("Dot".into())));
+    assert_eq!(g.field(ids[0], "floating"), Some(Variant::Bool(true)));
+    let e1 = g.field(ids[0], "err1").unwrap();
+    assert!(
+        e1.as_str().unwrap().contains("no node class `Sprit`"),
+        "{e1:?}"
+    );
+    let e2 = g.field(ids[0], "err2").unwrap();
+    assert!(
+        e2.as_str().unwrap().contains("no property `colour`"),
+        "{e2:?}"
+    );
+    let kids = g.tree.children(ids[0]).to_vec();
+    assert_eq!(kids.len(), 3);
+    let dot = g.tree.get_as::<Shape2D>(kids[0]).unwrap();
+    assert_eq!(dot.transform.position, Vec2::new(3.0, 4.0));
+    let b = g.tree.get_as::<Shape2D>(kids[1]).unwrap();
+    assert_eq!(b.transform.position, Vec2::new(7.0, 8.0));
+    assert_eq!(b.size, Vec2::new(2.0, 2.0));
+    assert_eq!(g.field(kids[2], "readied"), Some(Variant::Bool(true)));
+    assert_eq!(g.tree.ui_focus_request(), Some(Some(kids[2])));
 }

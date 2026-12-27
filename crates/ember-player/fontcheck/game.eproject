@@ -1,0 +1,21 @@
+// The pixel font check (v0.5 E1): a bitmap pixel font (a BMFont .fnt and
+// its atlas) in Label2D, NinePatch boxes stretched and tiled, and a HUD
+// whose Panel and Button are drawn from 9-slice skins with the pixel font,
+// all in a sharp 320 × 180 canvas. Play it natively (ember-player
+// crates/ember-player/fontcheck) or on the web
+// (scripts/build-player-web.sh crates/ember-player/fontcheck);
+// `ember-editor play` makes its approved picture.
+(
+    format: 1,
+    name: "Ember Pixel Font Check",
+    slug: "ember-pixel-font-check",
+    version: "0.1.0",
+    window: (
+        width: 960,
+        height: 540,
+        virtual_resolution: Some((320, 180)),
+        sharp_pixels: true,
+        scale: Integer,
+    ),
+    main_scene: "scenes/main.escene",
+)

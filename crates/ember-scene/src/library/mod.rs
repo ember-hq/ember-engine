@@ -9,6 +9,7 @@
 //! | [`CarvableSprite`] | a sprite you cut pixel by pixel; its collision follows, a cut through splits it (v0.5 C1) |
 //! | [`Shape2D`] | a filled or outlined rectangle, circle or regular polygon |
 //! | [`Label2D`] | text in the world |
+//! | [`NinePatch`] | a box of any size from a picture cut in nine: corners kept, the rest stretched or tiled (v0.5 E1) |
 //! | [`Camera2D`] | moves the world view: follows a node, keeps to limits, shakes |
 //! | [`ParallaxLayer`] | a depth layer that scrolls slower or faster than the camera, with fog (v0.5 A6) |
 //! | [`WorldSeed`](WorldSeedNode), [`NoiseLayer`], [`Scatter2D`], [`ScatterKind`] | procedural generation: a world's seed, noise fields, things placed by rules (v0.5 G1) |
@@ -48,6 +49,7 @@ mod carvable;
 mod decals;
 mod label;
 mod light;
+mod nine_patch;
 mod parallax;
 mod particles;
 mod path;
@@ -73,9 +75,10 @@ pub use carvable::{CarvableSprite, ConvexShapeSource, SpriteCarved, SpriteSplit}
 pub use decals::{Decals2D, MAX_DECAL_PICTURES, Stamp};
 pub use label::{Label2D, TextAlign};
 pub use light::{Darkness2D, Light2D, Occluder2D};
+pub use nine_patch::{NinePatch, SliceFill, SliceMargins, draw_nine_slices, nine_slices};
 pub(crate) use parallax::rect_in_space;
 pub use parallax::{MAX_COPIES, Parallax, ParallaxLayer, ParallaxView};
-pub use particles::{Dot, Particles2D, ParticlesFinished};
+pub use particles::{Dot, EmissionShape, GroundHit, Particles2D, ParticlesFinished};
 pub use path::{Path2D, PathEnded, PathFollow2D};
 pub use physics::{
     Area2D, BodyEntered, BodyExited, CollisionObject2D, CollisionShape2D, CollisionShapeKind,
@@ -353,6 +356,37 @@ pub fn load_texture_by_path(
         keep: handle,
         sharp: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(t.id.raw())),
     })
+}
+
+/// A font a node outside `ember-scene` loaded by path (a UI control's
+/// `font`, v0.5 E1): a `.ttf` / `.otf`, or a bitmap `.fnt`. Kept loaded
+/// while this value lives.
+#[derive(Clone)]
+pub struct LoadedFont {
+    keep: Handle<Font>,
+}
+
+impl LoadedFont {
+    /// The font's id, as it is now (a bitmap font keeps its id through
+    /// a hot reload; a TTF font may get a new one).
+    pub fn id(&self) -> ember_servers::FontId {
+        self.keep.get().id
+    }
+}
+
+impl std::fmt::Debug for LoadedFont {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoadedFont")
+            .field("id", &self.id())
+            .finish()
+    }
+}
+
+/// Load the font at `path` through the tree's `AssetServer` for node
+/// `node` (named in the warning when it fails). `None` without an
+/// `AssetServer` or when it fails.
+pub fn load_font_by_path(ctx: &mut NodeContext, node: &str, path: &str) -> Option<LoadedFont> {
+    load_font(ctx, node, path).map(|keep| LoadedFont { keep })
 }
 
 /// [`load_texture`] for a font.

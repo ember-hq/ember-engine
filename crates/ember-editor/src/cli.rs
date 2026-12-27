@@ -12,6 +12,7 @@
 //! ember-editor demo <script.luau> [<project>]  play a demo of the editor (a window)
 //! ember-editor docs <folder>                  Help's pages as Markdown files (ADR-117)
 //! ember-editor perf                           frame times of the benchmark scenes (ADR-124)
+//! ember-editor test [<project>]               a game's own Luau tests (v0.5 E1)
 //! ```
 //!
 //! Each returns the process's exit code: 0 when all went well, 1 when
@@ -62,6 +63,9 @@ pub enum Command {
     /// `perf`: the benchmark scenes' frame times and memory (Q9,
     /// ADR-124).
     Perf(crate::perf::PerfArgs),
+    /// `test`: a game's own tests, its `*.test.luau` files and
+    /// `*.test.escene` scenes (v0.5 E1).
+    Test(crate::game_test::TestArgs),
 }
 
 pub const USAGE: &str = "\
@@ -76,7 +80,8 @@ usage: ember-editor run <game folder> <script.luau>
        ember-editor demo <script.luau> [<game folder>] [--speed X] [--theme dark|light]
                          [--window max|editor|WxH] [--work <empty folder>] [--record <folder>]
        ember-editor docs <folder>
-       ember-editor perf [--only a,b] [--runs N] [--frames N] [--compare] [--save-baseline]";
+       ember-editor perf [--only a,b] [--runs N] [--frames N] [--compare] [--save-baseline]
+       ember-editor test [<game folder>] [--filter TEXT] [--frames N] [--json] [--verbose]";
 
 /// `ember-editor render --help` and `play --help`: the usage, and how an
 /// input file is written.
@@ -173,7 +178,7 @@ its commands first and types them only if you agree.";
 /// The words that start a command; any other first argument is a path
 /// to open (`./run` opens a folder named `run`).
 pub const NAMES: &[&str] = &[
-    "run", "classes", "check", "render", "play", "mcp", "export", "demo", "docs", "perf",
+    "run", "classes", "check", "render", "play", "mcp", "export", "demo", "docs", "perf", "test",
 ];
 
 impl Command {
@@ -212,6 +217,16 @@ impl Command {
                 crate::perf::PerfArgs::parse(rest)
                     .map(Self::Perf)
                     .map_err(|e| format!("{e}\n{}", crate::perf::USAGE)),
+            );
+        }
+        if first == "test" {
+            if rest.iter().any(|a| a == "--help" || a == "-h") {
+                return Some(Ok(Self::Help(crate::game_test::HELP)));
+            }
+            return Some(
+                crate::game_test::TestArgs::parse(rest)
+                    .map(Self::Test)
+                    .map_err(|e| format!("{e}\n{USAGE}\n(more: ember-editor test --help)")),
             );
         }
         if first == "export" {
@@ -308,6 +323,7 @@ impl Command {
             Self::Check { project } => crate::check::run(Path::new(&project), classes),
             Self::Pictures(shoot) => crate::pictures::run(shoot, classes),
             Self::Perf(args) => crate::perf::run(args, classes),
+            Self::Test(args) => crate::game_test::run(args, classes),
             Self::Help(text) => {
                 println!("{USAGE}\n\n{text}");
                 0

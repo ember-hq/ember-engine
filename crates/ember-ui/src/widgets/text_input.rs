@@ -655,11 +655,30 @@ impl Control for TextInput {
         } else {
             (self.text.as_str(), theme.text)
         };
-        if focused {
-            ui.draw_focus_ring(rect, radius);
+        if let Some(skin) = theme.field_skin.clone() {
+            // The theme's skin (v0.5 E1): its states for disabled and
+            // hovered, its focus region (or the ring) when focused.
+            let state = if self.disabled {
+                crate::ButtonState::Disabled
+            } else if ui.is_hovered() {
+                crate::ButtonState::Hover
+            } else {
+                crate::ButtonState::Normal
+            };
+            if focused && skin.focus.is_none() {
+                ui.draw_focus_ring(rect, radius);
+            }
+            ui.draw_skin(&skin, rect, state);
+            if focused {
+                skin.draw_focus(ui.render(), rect);
+            }
+        } else {
+            if focused {
+                ui.draw_focus_ring(rect, radius);
+            }
+            ui.draw_background_rounded(rect, radius, bg);
+            ui.draw_border_rounded(rect, radius, 1.0, border);
         }
-        ui.draw_background_rounded(rect, radius, bg);
-        ui.draw_border_rounded(rect, radius, 1.0, border);
         if let (Some(icon), Some(at)) = (self.icon, self.icon_rect()) {
             let tint = if focused {
                 theme.text_secondary

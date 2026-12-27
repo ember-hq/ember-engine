@@ -102,6 +102,10 @@ pub struct Input {
     /// The window is fullscreen (ADR-093). Natively, the mode last asked
     /// for; on the web, what the page is (Escape leaves fullscreen).
     pub fullscreen: bool,
+    /// The screen is a touch screen, as the platform tells it (v0.5 E1):
+    /// a phone build, or a browser on a touch device. `false` where it
+    /// cannot tell; a finger seen still counts (`app.is_touch()`).
+    pub touch_screen: bool,
     /// Text the player pasted this frame: Cmd or Ctrl+V natively, the
     /// browser's paste on the web (ADR-093). A focused text field takes it.
     pub pasted: Option<String>,

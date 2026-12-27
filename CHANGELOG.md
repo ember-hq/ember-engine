@@ -9,6 +9,52 @@ the starter kit.
 
 ### Added
 
+- **What the demo game needed** (ADR-128). Luau gets keys, pad buttons
+  and mouse buttons by name, outside actions (`input.key_down("F")`,
+  `key_pressed`, `key_released`, `button_*`, `mouse_*`), the text typed
+  this frame (`input.typed()`), `tree.focus(control)` to give a
+  `TextInput` the keyboard, and gamepad rumble (`input.rumble(strength,
+  ms)`: gilrs force feedback on Linux and Windows, the Gamepad API in
+  Chromium browsers, nothing elsewhere; `app.vibrate` still shakes a
+  phone). A scene can bring its own actions in `<scene>.actions.ron`,
+  laid over the project's map while it runs. `tree.new(class, props?,
+  parent?)` and `node:add_child(child)` make nodes without a scene file,
+  each property checked. `time.real_delta()` and `time.real_now()` keep
+  going through a hit-stop (`NodeContext::real_delta` in Rust).
+  `app.platform()` (`"web"`, `"macos"`, `"windows"`, `"linux"`, `"ios"`,
+  `"android"`), `app.is_touch()` and `assets.exists(path)`. The sandbox
+  opens `bit32`, `buffer` and `utf8`, and `procgen.hash` takes text keys.
+  See `docs/guides/scripting-extras.md`.
+- **`ember-editor test`**: a game's Luau tests. Every `*.test.luau`
+  file runs without a window (`test(name, fn)`, `check`, `check.equal`,
+  `check.near`, `check.fails`), and every `*.test.escene` plays hidden
+  until it calls `test.pass()` or `test.fail(msg)`. One line per test,
+  `--filter`, `--frames`, `--json`, exit code 0, 1 or 2; `make
+  game-test`. See `docs/guides/testing-games.md`.
+- **Pixel fonts, a NinePatch node and UI skins.** A BMFont `.fnt` loads
+  wherever a TTF does (`Label2D`, the theme, a `Label`'s or `Button`'s
+  `font`), drawn sharp at whole scales; `scripts/make-pixel-font.py`
+  makes one from a grid sheet. `NinePatch` draws a box of any size from a
+  picture cut in nine (stretched or tiled, middle optional), and
+  `UiSkin`s draw buttons, panels and fields the same way, with hover,
+  pressed, disabled and focus pictures. `ember-player/fontcheck` shows
+  them. See `docs/guides/pixel-fonts-and-skins.md`.
+- **Particles2D shapes, ground and bursts**: emission `Point`, `Line`,
+  `Rect` or `Circle`, a middle colour stop, square pixel dots, ground
+  collision (a flat `ground_y` or a tile map or snow layer by path; stop,
+  bounce or die) and `burst(count, at)` / `restart(keep)` that keep the
+  live particles. All off by default. See `docs/guides/particles.md`.
+- **A Light2D that glows on its own**: `glow` adds the light's colour
+  additively, no `Darkness2D` needed (`z` places it). See
+  `docs/guides/lights.md`.
+- **Sprites that bend and wave**: `bend`, `bend_curve`, `wind_bend` and
+  `wave_*` draw a sprite as strips of `strip_height` rows shifted by
+  whole pixels (a tree in the wind). See `docs/guides/weather.md`.
+- **Camera2D and Decals2D**: `camera:shown_zoom()` gives the zoom on
+  screen, `nudge` moves the view past its limits like the shake (offset
+  stays inside them), and `decals:stamp(texture, pos, rotation, scale)`
+  stamps scaled or mirrored marks.
+
 - **Faster sprites and lights** (ADR-126). Sprites of one texture now
   share GPU draw calls even when other sprites are drawn between them,
   as long as they do not overlap those (overlapping sprites keep their
@@ -291,6 +337,17 @@ the starter kit.
   browser's console to see the mean and p95 frame time.
 
 ### Fixed
+
+- **A CanvasLayer drawn after a UiRoot stays on the screen.** A UiRoot
+  leaving screen space put the world camera back even inside a
+  CanvasLayer, so a later layer moved with the `Camera2D` (on a notched
+  phone it looked shifted). Screen space now nests (ADR-128).
+- **Centred `Label2D` text is sharp** in a `sharp_pixels` game: its lines
+  sit on whole units instead of half a pixel off.
+- **`perf.frame()` in a headless or two-pass run**: a snapped, smoothly
+  scrolling pixel camera draws in two passes, and the profiler closed a
+  frame after each, so `perf.frame()` showed zero script, physics and
+  process time. The passes now add up into one frame.
 
 - **A PNG saved while the game plays shows the new picture.** `Sprite`,
   `AnimatedSprite` and `TileMap` kept the id of the texture they first

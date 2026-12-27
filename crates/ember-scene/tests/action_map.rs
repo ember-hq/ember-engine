@@ -132,3 +132,69 @@ fn swapping_or_dropping_the_map() {
     frame(&mut l, held());
     assert_eq!(seen.lock().unwrap().as_slice(), ["right", "", "right", ""]);
 }
+
+/// v0.5 E1: a scene's own `<scene>.actions.ron` is laid over the
+/// project's map while that scene runs, and leaves with it.
+#[test]
+fn a_scene_brings_its_own_actions_file() {
+    use ember_assets::AssetServer;
+    use ember_assets::project::MemorySource;
+    let scene = |uid: &str| {
+        format!(r#"(format: 1, uid: "uid://{uid}", nodes: [(name: "Root", class: "Node2D")])"#)
+    };
+    let source = MemorySource::new()
+        .with("scenes/test.escene", scene("t").into_bytes())
+        .with("scenes/other.escene", scene("o").into_bytes())
+        .with(
+            "scenes/test.actions.ron",
+            r#"(actions: [(name: "jump", keys: [W]), (name: "dev_spawn", keys: [F])])"#,
+        );
+    let assets = Arc::new(AssetServer::from_source(source).unwrap());
+    let mut tree = NodeTree::with_root(Changer {
+        name: "Changer".into(),
+    });
+    tree.set_scene_path(Some("scenes/test.escene".into()));
+    let mut game = SceneLoop::new(
+        tree,
+        MockRenderer::new(),
+        MockAudio::new(),
+        Rect::new(0.0, 0.0, 320.0, 180.0),
+    )
+    .with_class_db(Arc::new(ember_scene::builtin_classes()))
+    .with_action_map(
+        ActionMap::new()
+            .with_key("jump", Key::Space)
+            .with_key("left", Key::A),
+    )
+    .with_assets(assets);
+    game.init();
+    let names = |game: &SceneLoop<MockRenderer, MockAudio>| -> Vec<String> {
+        game.action_map()
+            .unwrap()
+            .actions
+            .iter()
+            .map(|a| a.name.clone())
+            .collect()
+    };
+    assert_eq!(names(&game), ["jump", "left", "dev_spawn"]);
+    assert_eq!(
+        game.action_map().unwrap().get("jump").unwrap().keys,
+        [Key::W]
+    );
+    // The changer asks for the other scene in its `process`.
+    game.process(1.0 / 60.0);
+    assert_eq!(names(&game), ["jump", "left"]);
+}
+
+/// Changes to `scenes/other.escene` on its first `process`.
+#[derive(ember_macros::Node)]
+#[class_name = "Changer"]
+pub struct Changer {
+    pub name: String,
+}
+
+impl Node for Changer {
+    fn process(&mut self, _dt: f32, ctx: &mut NodeContext) {
+        ctx.change_scene("scenes/other.escene");
+    }
+}

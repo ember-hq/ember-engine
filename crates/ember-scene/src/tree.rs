@@ -137,6 +137,18 @@ pub struct NodeTree {
     winds: Vec<(NodeId, crate::library::Wind)>,
     winds_next: Vec<(NodeId, Option<crate::library::Wind>)>,
     wind_list: Arc<[crate::library::Wind]>,
+    /// The pass's step before the time scale (v0.5 E1): what
+    /// `NodeContext::real_delta` reads, so a hit-stop does not freeze
+    /// a script's own timers.
+    real_delta: f32,
+    /// Seconds of real time the tree has processed, time scale aside.
+    real_time: f64,
+    /// The scene file the running scene came from, when it came from one
+    /// (v0.5 E1): its own actions file lies beside it.
+    scene_path: Option<String>,
+    /// A script asked the UI to focus a control, or to drop the focus
+    /// (`tree.focus`, v0.5 E1); the `UiRoot` above it takes it.
+    ui_focus: Option<Option<NodeId>>,
 }
 
 /// What each pass walks, in pass order (persistent nodes first, then the
@@ -933,6 +945,10 @@ impl NodeTree {
         library: &SceneLibrary,
     ) -> Result<NodeId, SceneError> {
         let old: HashSet<NodeId> = self.nodes.keys().collect();
+        let path = match &change {
+            SceneChange::Path(p) => Some(p.clone()),
+            _ => None,
+        };
         let built = change.run(self, library).and_then(|root| {
             let fresh = !old.contains(&root) && self.contains(root);
             if fresh && self.nodes[root].parent.is_none() && !self.is_persistent(root) {
@@ -975,6 +991,8 @@ impl NodeTree {
         self.pending.clear();
         self.deferred_emits.clear();
         self.view = None;
+        self.scene_path = path;
+        self.ui_focus = None;
         self.set_root(new_root);
         self.flush(servers);
         Ok(new_root)
@@ -1149,6 +1167,8 @@ impl NodeTree {
 
     /// Variable-step pass: top-down, child insertion order.
     pub fn process(&mut self, servers: &mut Servers, dt: f32) {
+        self.real_delta = dt.max(0.0);
+        self.real_time += f64::from(self.real_delta);
         let dt = dt * self.time_scale.0;
         let mark = self.profiler.mark();
         self.view_set = false;
@@ -1239,6 +1259,7 @@ impl NodeTree {
     }
 
     fn physics_pass(&mut self, servers: &mut Servers, fixed_dt: f32) {
+        self.real_delta = fixed_dt.max(0.0);
         let fixed_dt = fixed_dt * self.time_scale.0;
         if self.paused {
             self.flush(servers);
@@ -1879,6 +1900,52 @@ impl NodeTree {
 
     pub fn time_scale(&self) -> f32 {
         self.time_scale.0
+    }
+
+    /// The running pass's step in real seconds, before the time scale
+    /// (v0.5 E1): `process`'s frame time, or `physics_process`'s fixed
+    /// step. With a time scale of 0 (a hit-stop) it still moves.
+    pub fn real_delta(&self) -> f32 {
+        self.real_delta
+    }
+
+    /// Seconds of real time processed since the tree started, the time
+    /// scale aside (v0.5 E1).
+    pub fn real_time(&self) -> f64 {
+        self.real_time
+    }
+
+    /// The scene file the running scene was loaded from (`None`: built in
+    /// code, or not known). Set by a change to a path and by the runner
+    /// for the first scene (v0.5 E1).
+    pub fn scene_path(&self) -> Option<&str> {
+        self.scene_path.as_deref()
+    }
+
+    pub fn set_scene_path(&mut self, path: Option<String>) {
+        self.scene_path = path;
+    }
+
+    /// Ask the UI to focus the control `id` (`None`: drop the focus), as
+    /// a click would (v0.5 E1). The `UiRoot` above it takes the request
+    /// in its next `process`.
+    pub fn request_ui_focus(&mut self, id: Option<NodeId>) {
+        self.ui_focus = Some(id);
+    }
+
+    /// The UI focus a script asked for, not taken yet.
+    pub fn ui_focus_request(&self) -> Option<Option<NodeId>> {
+        self.ui_focus
+    }
+
+    /// Take the UI focus request (the `UiRoot` that acts on it).
+    pub fn take_ui_focus_request(&mut self) -> Option<Option<NodeId>> {
+        self.ui_focus.take()
+    }
+
+    /// True if `node` is `ancestor` or under it.
+    pub fn is_within(&self, node: NodeId, ancestor: NodeId) -> bool {
+        self.is_ancestor(ancestor, node)
     }
 
     /// Turn every light's shadows off (`false`) or back on (v0.4 L3,

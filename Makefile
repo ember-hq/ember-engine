@@ -12,7 +12,7 @@ comma := ,
 
 .DEFAULT_GOAL := help
 .PHONY: help setup setup-wasi hooks build release example ui-demo editor edit \
-        edit-script game-check classes help-docs shot demo demo-record \
+        edit-script game-check game-test classes help-docs shot demo demo-record \
         test test-engine test-pictures pictures pictures-approve test-crate test-count \
         check check-web fix fmt fmt-check layers macroquad gates ci \
         perf perf-compare perf-baseline perf-web \
@@ -68,6 +68,10 @@ edit-script: ## Run an editor script on a game: make edit-script PROJECT=<folder
 game-check: ## Find what is wrong in a game's files: make game-check PROJECT=<folder>
 	@test -n "$(PROJECT)" || { echo "Missing PROJECT=<folder>"; exit 1; }
 	@$(CARGO) run -q -p ember-editor -- check $(PROJECT)
+
+game-test: ## Run a game's own Luau tests (*.test.luau, *.test.escene): make game-test PROJECT=<folder> [ARGS="--filter seed"]
+	@test -n "$(PROJECT)" || { echo "Missing PROJECT=<folder>"; exit 1; }
+	@$(CARGO) run -q -p ember-editor -- test $(PROJECT) $(ARGS)
 
 classes: ## Every node class with its properties, signals and methods, as JSON
 	@$(CARGO) run -q -p ember-editor -- classes --json

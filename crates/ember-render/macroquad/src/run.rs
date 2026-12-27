@@ -104,6 +104,7 @@ async fn run_inner<L: MainLoop + InputSink>(
     let screenshot = Screenshot::from_env();
     let mut frames = 0u32;
     let mut pads = crate::gamepad::Gamepads::new();
+    let touch_screen = platform.is_touch();
     #[cfg(not(target_arch = "wasm32"))]
     let mut stats = FrameStats::from_env();
     let mut was_hidden = false;
@@ -139,9 +140,18 @@ async fn run_inner<L: MainLoop + InputSink>(
         input.pasted = platform.pasted();
         input.files = platform.files();
         input.exported = platform.take_exported();
+        input.touch_screen = touch_screen;
         game.set_input(input);
         let going = stepper.frame(&mut game, dt);
-        platform.apply(game.take_requests());
+        let mut requests = game.take_requests();
+        requests.retain(|r| match r {
+            ember_core::PlatformRequest::Rumble { strength, ms } => {
+                pads.rumble(*strength, *ms);
+                false
+            }
+            _ => true,
+        });
+        platform.apply(requests);
         if !going || quitting {
             break;
         }

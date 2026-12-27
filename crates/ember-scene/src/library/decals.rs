@@ -20,6 +20,9 @@ pub struct Stamp {
     /// Which picture (an index into the layer's pictures; `u16::MAX`: the
     /// layer's own `texture`).
     pub picture: u16,
+    /// Its size against the picture's (v0.5 E1): (1, 1) as drawn, (0.125,
+    /// 0.125) an eighth. A negative axis mirrors it.
+    pub scale: Vec2,
     /// The fade clock when it was made.
     pub born: f32,
     /// Makes the order of making: the oldest goes first.
@@ -42,9 +45,11 @@ struct Picture {
 
 /// Marks left in the world: footprints in the snow, drag lines, chop
 /// marks, scorch. [`Self::stamp`] (Luau `decals:stamp(texture, pos,
-/// rotation)`) leaves one, a picture centred on a world point; empty
+/// rotation, scale)`) leaves one, a picture centred on a world point; empty
 /// `texture` uses the layer's own, and with none a `size` square of
-/// `color`. Draw it just above the ground with its `z`.
+/// `color`. [`Self::stamp_scaled`] draws it bigger or smaller (v0.5 E1):
+/// a chip drawn for a close-up, stamped at an eighth when the view goes
+/// back. Draw it just above the ground with its `z`.
 ///
 /// Marks are kept in square chunks of `chunk_size` pixels and only those
 /// the camera sees are drawn, so an endless world costs what is on screen.
@@ -135,6 +140,12 @@ impl Decals2D {
     /// on `pos` (world), turned `rotation` radians. `false` when the layer
     /// already stamps with [`MAX_DECAL_PICTURES`] other pictures.
     pub fn stamp(&mut self, texture: &str, pos: Vec2, rotation: f32) -> bool {
+        self.stamp_scaled(texture, pos, rotation, Vec2::ONE)
+    }
+
+    /// [`Self::stamp`], `scale` times the picture's size (v0.5 E1): 0.5
+    /// on both axes is half as big; a negative axis mirrors it.
+    pub fn stamp_scaled(&mut self, texture: &str, pos: Vec2, rotation: f32, scale: Vec2) -> bool {
         let texture = texture.trim();
         let picture = if texture.is_empty() || texture == self.texture {
             OWN
@@ -156,6 +167,7 @@ impl Decals2D {
             pos,
             rotation,
             picture,
+            scale,
             born: self.clock,
             seq: self.seq,
         };
@@ -346,7 +358,7 @@ impl Node for Decals2D {
             let mut tint = self.color;
             tint.a *= k;
             let picture = self.picture(s.picture);
-            let size = picture.map_or(self.size, |(_, size)| size);
+            let size = picture.map_or(self.size, |(_, size)| size) * s.scale.abs();
             let turned = s.rotation != 0.0;
             let dst = if turned {
                 r.push_transform(Affine2::from_angle_translation(s.rotation, s.pos));
@@ -357,8 +369,16 @@ impl Node for Decals2D {
                 Rect::new(c.x, c.y, size.x, size.y)
             };
             match picture {
-                Some((id, size)) => {
-                    let src = Rect::new(0.0, 0.0, size.x, size.y);
+                Some((id, full)) => {
+                    let mut src = Rect::new(0.0, 0.0, full.x, full.y);
+                    if s.scale.x < 0.0 {
+                        src.x += src.w;
+                        src.w = -src.w;
+                    }
+                    if s.scale.y < 0.0 {
+                        src.y += src.h;
+                        src.h = -src.h;
+                    }
                     r.draw_sprite(id, dst, Some(src), tint);
                 }
                 None => r.draw_rect(dst, tint),
@@ -419,6 +439,18 @@ mod tests {
         d.fade_rate = 1.0;
         d.advance(1.5);
         assert!(d.is_empty());
+    }
+
+    #[test]
+    fn a_stamp_keeps_its_scale() {
+        let mut d = Decals2D::new();
+        d.stamp("", Vec2::ZERO, 0.0);
+        d.stamp_scaled("", Vec2::ONE, 0.0, Vec2::new(0.125, -2.0));
+        let scales: Vec<Vec2> = d
+            .stamps_in(Rect::new(-10.0, -10.0, 20.0, 20.0))
+            .map(|s| s.scale)
+            .collect();
+        assert_eq!(scales, vec![Vec2::ONE, Vec2::new(0.125, -2.0)]);
     }
 
     #[test]

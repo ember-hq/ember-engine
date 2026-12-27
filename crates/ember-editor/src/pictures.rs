@@ -1078,7 +1078,7 @@ fn play_scene(shoot: Shoot, classes: ClassDB, timed: bool) -> (i32, Option<Timed
 }
 
 /// Linux with no display cannot open the window the GL context needs.
-fn display_here() -> Result<(), String> {
+pub(crate) fn display_here() -> Result<(), String> {
     #[cfg(target_os = "linux")]
     if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
         return Err(
@@ -1088,6 +1088,108 @@ fn display_here() -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+/// What a headless run builds its game from (`play`, `render`, `test`).
+pub(crate) struct GameSetup<'a> {
+    pub dir: &'a Path,
+    pub project: &'a Project,
+    /// The scene's path in the game, for messages.
+    pub scene: &'a str,
+    pub packed: &'a PackedScene,
+    pub actions: Option<&'a ActionMap>,
+    /// The picture's size in pixels.
+    pub size: (u32, u32),
+    pub classes: &'a Arc<ClassDB>,
+    /// Where `math.random` starts.
+    pub seed: u32,
+    /// The folder `storage` saves in; `None`: in memory.
+    pub saves: Option<&'a Path>,
+    /// What scripts print and the scene's warnings, as log lines.
+    pub printed: &'a Rc<RefCell<Vec<String>>>,
+}
+
+/// The scene of `setup`, built and readied as `ember-player` does it,
+/// drawn by `renderer`, its scripts run by the host `host` makes from
+/// the game's files (then given the classes, saves, time limit, seed and
+/// print of a headless run).
+pub(crate) fn build_game<R: ember_servers::RenderingServer>(
+    setup: &GameSetup,
+    renderer: R,
+    host: impl FnOnce(Arc<AssetServer>) -> ember_script::Result<ember_script::LuaHost>,
+) -> Result<SceneLoop<R, MockAudio>, String> {
+    // Pictures only read the project: a new uid stays in memory.
+    let assets = AssetServer::new(setup.dir)
+        .map_err(|e| e.to_string())?
+        .read_only();
+    let mut tree = NodeTree::new();
+    let root = setup
+        .packed
+        .instantiate_with(setup.classes, &assets, &mut tree)
+        .map_err(|e| format!("{}: {e}", setup.scene))?;
+    for failed in attach_resources(&mut tree, root, &assets) {
+        setup
+            .printed
+            .borrow_mut()
+            .push(format!("warning: {}: {failed}", setup.scene));
+    }
+    tree.set_root(root);
+    tree.set_scene_path(Some(setup.scene.to_string()));
+    let window = &setup.project.window;
+    let (vw, vh) = window
+        .virtual_resolution
+        .map_or((window.width as f32, window.height as f32), |(x, y)| {
+            (x as f32, y as f32)
+        });
+    let (w, h) = setup.size;
+    let mut game = SceneLoop::new(
+        tree,
+        renderer,
+        MockAudio::new(),
+        Rect::new(0.0, 0.0, vw, vh),
+    )
+    .with_class_db(setup.classes.clone());
+    if let Some(map) = setup.actions.cloned() {
+        game = game.with_action_map(map);
+    }
+    game = if window.virtual_resolution.is_some() {
+        game.with_virtual_resolution(vw, vh)
+            .with_canvas_fit(window.fit)
+            .with_canvas_scale(window.scale)
+            .with_max_canvas(window.max_canvas.map(|(x, y)| (x as f32, y as f32)))
+            .with_sharp_pixels(window.sharp_pixels)
+            .with_backdrop(window.backdrop.as_deref())
+    } else {
+        game.with_viewport_following_window()
+    };
+    // The pretend phone (v0.5 H2), as in a run from the folder.
+    game = game.with_safe_area_preview(
+        window.safe_area_preview,
+        (window.width as f32, window.height as f32),
+    );
+    let assets = Arc::new(assets);
+    game = game.with_assets(assets.clone());
+    ember_ui::register_script_signals();
+    let sink = setup.printed.clone();
+    let mut host = host(assets)
+        .map_err(|e| format!("scripts cannot run: {e}"))?
+        .with_classes(setup.classes.clone());
+    if let Some(saves) = setup.saves {
+        host = host.with_storage(ember_assets::storage::Storage::in_dir(
+            &setup.project.slug,
+            saves,
+        ));
+    }
+    let host = host
+        .with_time_limit(crate::play::SCRIPT_LIMIT)
+        .with_random_seed(setup.seed)
+        .with_print(move |line| sink.borrow_mut().push(format!("print: {line}")));
+    game = game.with_scripts(Box::new(host));
+    if !game.init() {
+        return Err("the game did not start".into());
+    }
+    game.resize(w as f32, h as f32);
+    Ok(game)
 }
 
 /// A run in progress, frame by frame, inside the hidden window.
@@ -1159,73 +1261,24 @@ impl Session {
     /// The scene, built and readied as `ember-player` does it.
     fn build(&mut self) -> Result<Game, String> {
         let plan = &self.plan;
-        // Pictures only read the project: a new uid stays in memory.
-        let assets = AssetServer::new(&plan.dir)
-            .map_err(|e| e.to_string())?
-            .read_only();
-        let mut tree = NodeTree::new();
-        let root = plan
-            .packed
-            .instantiate_with(&self.classes, &assets, &mut tree)
-            .map_err(|e| format!("{}: {e}", plan.scene))?;
-        for failed in attach_resources(&mut tree, root, &assets) {
-            self.printed
-                .borrow_mut()
-                .push(format!("warning: {}: {failed}", plan.scene));
-        }
-        tree.set_root(root);
-        let window = &plan.project.window;
-        let (vw, vh) = window
-            .virtual_resolution
-            .map_or((window.width as f32, window.height as f32), |(x, y)| {
-                (x as f32, y as f32)
-            });
         let (w, h) = plan.size;
-        let mut game = SceneLoop::new(
-            tree,
-            MacroquadRenderer::offscreen(w, h),
-            MockAudio::new(),
-            Rect::new(0.0, 0.0, vw, vh),
-        )
-        .with_class_db(self.classes.clone());
-        if let Some(map) = plan.actions.clone() {
-            game = game.with_action_map(map);
-        }
-        game = if window.virtual_resolution.is_some() {
-            game.with_virtual_resolution(vw, vh)
-                .with_canvas_fit(window.fit)
-                .with_canvas_scale(window.scale)
-                .with_max_canvas(window.max_canvas.map(|(x, y)| (x as f32, y as f32)))
-                .with_sharp_pixels(window.sharp_pixels)
-                .with_backdrop(window.backdrop.as_deref())
-        } else {
-            game.with_viewport_following_window()
+        let setup = GameSetup {
+            dir: &plan.dir,
+            project: &plan.project,
+            scene: &plan.scene,
+            packed: &plan.packed,
+            actions: plan.actions.as_ref(),
+            size: plan.size,
+            classes: &self.classes,
+            seed: self.shoot.seed,
+            saves: Some(&self.saves),
+            printed: &self.printed,
         };
-        // The pretend phone (v0.5 H2), as in a run from the folder.
-        game = game.with_safe_area_preview(
-            window.safe_area_preview,
-            (window.width as f32, window.height as f32),
-        );
-        let assets = Arc::new(assets);
-        game = game.with_assets(assets.clone());
-        ember_ui::register_script_signals();
-        let sink = self.printed.clone();
-        let host = ember_script::LuaHost::with_assets(assets)
-            .map_err(|e| format!("scripts cannot run: {e}"))?
-            .with_classes(self.classes.clone())
-            .with_storage(ember_assets::storage::Storage::in_dir(
-                &plan.project.slug,
-                &self.saves,
-            ))
-            .with_time_limit(crate::play::SCRIPT_LIMIT)
-            .with_random_seed(self.shoot.seed)
-            .with_print(move |line| sink.borrow_mut().push(format!("print: {line}")));
-        game = game.with_scripts(Box::new(host));
-        if !game.init() {
-            return Err("the game did not start".into());
-        }
-        game.resize(w as f32, h as f32);
-        Ok(game)
+        build_game(
+            &setup,
+            MacroquadRenderer::offscreen(w, h),
+            ember_script::LuaHost::with_assets,
+        )
     }
 
     /// Print what happened on this frame: prints, warnings, errors and
