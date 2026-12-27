@@ -367,7 +367,16 @@ fn window(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
     t.raw_set(
         "orientation",
         lua.create_function(move |_, ()| {
-            let view = s.with_ctx(|ctx, _| ctx.viewport())?;
+            // Before the first frame is drawn the viewport is empty:
+            // the safe area is already known then.
+            let view = s.with_ctx(|ctx, _| {
+                let view = ctx.viewport();
+                if view.w > 0.0 && view.h > 0.0 {
+                    view
+                } else {
+                    ctx.safe_area()
+                }
+            })?;
             Ok(match ember_core::Orientation::of(view.w, view.h) {
                 ember_core::Orientation::Portrait => "portrait",
                 _ => "landscape",
