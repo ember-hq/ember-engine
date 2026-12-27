@@ -12,7 +12,8 @@ ember-assets.workspace = true
 ember-core.workspace = true
 ember-macros.workspace = true
 ember-scene.workspace = true
-ember-servers.workspace = true
+# `naga`: `check` compiles every shader with no window (ADR-138).
+ember-servers = { workspace = true, features = ["naga"] }
 ember-input.workspace = true
 ember-ui.workspace = true
 ember-render-macroquad.workspace = true

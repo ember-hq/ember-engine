@@ -543,3 +543,49 @@ fn check_tells_a_shader_range_written_wrong() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn check_compiles_a_shader_with_no_window() {
+    let dir = temp("shader-compile");
+    write(&dir, "game.eproject", PROJECT);
+    write(&dir, "scenes/main.escene", MAIN);
+    // A name that does not exist, and a value of the wrong type: before
+    // ADR-138 only a GPU's driver said so, when the game drew.
+    write(
+        &dir,
+        "shaders/glow.eshader",
+        "uniform float strength = 0.5; // [0, 2] how bright\n\
+         vec4 fragment() {\n\
+         \x20   return pick(UVV) * strength;\n\
+         }\n",
+    );
+    write(
+        &dir,
+        "shaders/tint.eshader",
+        "uniform vec4 tint = vec4(1.0, 1.0, 1.0, 1.0);\n\
+         vec4 fragment() {\n\
+         \x20   vec4 c = pick(UV);\n\
+         \x20   vec3 rgb = c * tint;\n\
+         \x20   return vec4(rgb, c.a);\n\
+         }\n",
+    );
+    // What a game may write stays right.
+    write(
+        &dir,
+        "shaders/fine.eshader",
+        "uniform sampler2D mask;\n\
+         lowp vec4 read(sampler2D s, highp vec2 at) { return texture2D(s, at); }\n\
+         vec4 fragment() {\n\
+         \x20   if (LOCAL.x > 0.5) { return vec4(0.0); }\n\
+         \x20   return read(mask, UV) * pick(UV);\n\
+         }\n",
+    );
+    assert_eq!(
+        lines(&dir),
+        [
+            "shaders/glow.eshader:3: `UVV` is not declared",
+            "shaders/tint.eshader:4: `c * tint` is not of the type it is stored in",
+        ]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

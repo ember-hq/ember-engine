@@ -11,7 +11,7 @@ use std::collections::HashMap;
 
 use ember_servers::{
     BlendMode, Material as Use, ParamKind, ServerError, ShaderCode, ShaderError, ShaderId,
-    ShaderRef, ShaderTarget, TextureId, shader,
+    ShaderRef, ShaderTarget, ShaderVariant, TextureId, shader,
 };
 use macroquad::miniquad::{
     BlendFactor, BlendState, BlendValue, Equation, PipelineParams, UniformDesc, UniformType,
@@ -194,19 +194,11 @@ impl Shaders {
 /// Built-in shaders are compiled with the engine's tests elsewhere; a
 /// failure here is a driver's, said and drawn plainly.
 fn compile(code: &ShaderCode, target: ShaderTarget, lay: Lay) -> Result<Material, ShaderError> {
-    let mut fragment = code.glsl(target);
-    let define = match lay {
-        Lay::Blend(BlendMode::Multiply) => Some("EMBER_MULTIPLY"),
-        Lay::Blend(BlendMode::Screen) => Some("EMBER_SCREEN"),
-        _ => None,
+    let variant = match lay {
+        Lay::Blend(blend) => ShaderVariant::of(blend),
+        Lay::Replace => ShaderVariant::Plain,
     };
-    if let Some(name) = define {
-        fragment = fragment.replacen(
-            "#version 100\n",
-            &format!("#version 100\n#define {name}\n"),
-            1,
-        );
-    }
+    let fragment = code.glsl_for(target, variant);
     let mut uniforms: Vec<UniformDesc> = shader::ENGINE_UNIFORMS
         .iter()
         .map(|n| UniformDesc::new(n, UniformType::Float4))
@@ -284,6 +276,13 @@ fn compile(code: &ShaderCode, target: ShaderTarget, lay: Lay) -> Result<Material
     )
     .map_err(|e| match e {
         macroquad::Error::ShaderError(e) => {
+            // The engine's own check says a mistake the same way on
+            // every system, at the right line. What only this driver
+            // minds, the driver says.
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Err(told) = code.wgsl(target, variant) {
+                return told;
+            }
             let log = match e {
                 macroquad::miniquad::ShaderError::CompilationError { error_message, .. } => {
                     error_message

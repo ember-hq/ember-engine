@@ -53,7 +53,7 @@ pub use rendering::RenderingServer;
 pub use rounded::RoundedMesh;
 pub use shader::{
     Builtin, Material, ParamKind, ShaderCode, ShaderError, ShaderId, ShaderParam, ShaderRef,
-    ShaderTarget,
+    ShaderTarget, ShaderVariant,
 };
 pub use stats::RenderStats;
 pub use transform::TransformStack;

@@ -9,6 +9,23 @@ the starter kit.
 
 ### Added
 
+- **A shader is checked with no window, the same on every system**
+  (ADR-138, the last step before a second backend, ADR-134).
+  `ember-editor check` now compiles every `.eshader` of a game and says
+  a mistake at its line, in plain words
+  (``shaders/glow.eshader:3: `UVV` is not declared``); until now only a
+  GPU's driver could say it, when the game drew, each driver in its own
+  words. A game that draws says it the same way. The engine can also
+  write any shader out in a second form (GLSL 4.50, then WGSL through
+  naga, with the layout of its parameters), which is what a wgpu
+  backend will compile: `.eshader` stays the one language a game
+  writes, and no game's shader changes. All 13 built-in shaders go
+  through in their six variants. Two things a shader can no longer
+  count on: a picture handed to a macro that hands it to another macro,
+  and a `varying` of its own. The check reads GLSL 4.50, so what only
+  GLSL ES forbids (`float k = 1;`) is still the driver's to say. The
+  web build does not carry the check.
+
 - **Text is the engine's** (ADR-137, the third step towards a second
   backend, ADR-134). Fonts are read, measured and rasterized by the
   engine (`ember_servers::text::Fonts`); a backend only draws the
@@ -407,6 +424,10 @@ the starter kit.
   browser's console to see the mean and p95 frame time.
 
 ### Fixed
+
+- **A shader's mistake is told at the right line in a Multiply or
+  Screen blend.** The line that chooses the blend's variant pushed the
+  file's lines down by one, so the message named the line after.
 
 - **A picture in the Project card shows whole** (ADR-130): fitted to the
   card's width at whole scales when it fits, smoothly smaller when it is

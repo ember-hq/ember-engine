@@ -13,3 +13,13 @@ ember-input.workspace = true
 ember-physics.workspace = true
 fontdue.workspace = true
 glam.workspace = true
+naga = { workspace = true, optional = true }
+
+[features]
+# The shader check and the translation to WGSL (ADR-138). The tools and
+# the desktop have it; the web build leaves it out for its size.
+naga = ["dep:naga"]
+
+[dev-dependencies]
+# The tests read the WGSL back, as wgpu will.
+naga = { workspace = true, features = ["wgsl-in"] }

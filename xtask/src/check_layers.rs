@@ -108,6 +108,8 @@ const OWNED: &[(&str, &str)] = &[
     ("mlua", "ember-script"),
     // Fonts are read and rasterized in one place (ADR-137).
     ("fontdue", "ember-servers"),
+    // Shaders are checked and translated in one place (ADR-138).
+    ("naga", "ember-servers"),
 ];
 
 /// What a game may depend on: the facade, and the editor as a
