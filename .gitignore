@@ -37,3 +37,5 @@ __pycache__/
 
 # Node (scripts/browser-matrix)
 node_modules/
+*.rej
+*.orig
