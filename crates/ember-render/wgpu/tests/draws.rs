@@ -8,7 +8,7 @@ use ember_core::math::Rect;
 use ember_core::{Color, Image};
 use ember_render_wgpu::{Wgpu, WgpuRenderer};
 use ember_servers::{
-    Backend, BlendMode, Camera2d, Circle, RenderFeature, RenderingServer, TextureFilter,
+    Backend, BlendMode, Camera2d, Circle, Picture, RenderFeature, RenderingServer, TextureFilter,
 };
 use glam::{Affine2, Vec2};
 
@@ -344,8 +344,8 @@ fn it_says_what_it_does_not_draw_yet() {
     let Some(r) = renderer() else { return };
     assert!(r.supports(RenderFeature::AlphaBlending));
     assert!(r.supports(RenderFeature::BlendModes));
+    assert!(r.supports(RenderFeature::Pictures));
     for later in [
-        RenderFeature::Pictures,
         RenderFeature::Lights,
         RenderFeature::Shadows,
         RenderFeature::CustomShaders,
@@ -354,6 +354,114 @@ fn it_says_what_it_does_not_draw_yet() {
     }
     assert_eq!(r.pixel_density(), 1.0);
     assert!(!r.adapter().is_empty());
+}
+
+const BLUE_PX: [u8; 4] = [0, 0, 255, 255];
+const GREEN_PX: [u8; 4] = [0, 255, 0, 255];
+
+/// A 4 × 4 canvas, green with a red pixel in its top-left corner and a
+/// half-clear blue one in the bottom-right, drawn in `r`'s frame.
+fn small_canvas(r: &mut WgpuRenderer) {
+    assert!(r.begin_picture(Picture::Canvas, 4, 4, GREEN));
+    r.draw_rect(Rect::new(0.0, 0.0, 1.0, 1.0), RED);
+    r.draw_rect(
+        Rect::new(3.0, 3.0, 1.0, 1.0),
+        Color::new(0.0, 0.0, 1.0, 0.5),
+    );
+    r.end_picture();
+}
+
+#[test]
+fn a_picture_is_shown_with_each_of_its_pixels_a_sharp_square() {
+    let Some(mut r) = renderer() else { return };
+    let image = frame(&mut r, |r| {
+        r.set_clear_color(BLUE);
+        small_canvas(r);
+        // Four times its size, at (8, 8): every pixel a 4 × 4 square.
+        r.draw_picture(Picture::Canvas, Rect::new(8.0, 8.0, 16.0, 16.0));
+    });
+    for (x, y) in [(8, 8), (11, 11)] {
+        assert_eq!(at(&image, x, y), RED_PX, "({x}, {y})");
+    }
+    for (x, y) in [(12, 8), (8, 12), (12, 12), (19, 23), (23, 19)] {
+        assert_eq!(at(&image, x, y), GREEN_PX, "({x}, {y})");
+    }
+    // Half-clear blue over the picture's green, laid inside the picture.
+    let [red, green, blue, _] = at(&image, 21, 21);
+    assert!(
+        red == 0 && (126..=129).contains(&green) && (126..=129).contains(&blue),
+        "{:?}",
+        at(&image, 21, 21)
+    );
+    // Around it the frame is as it was cleared.
+    for (x, y) in [(7, 8), (8, 7), (24, 23), (23, 24), (40, 40)] {
+        assert_eq!(at(&image, x, y), BLUE_PX, "({x}, {y})");
+    }
+}
+
+#[test]
+fn a_picture_shown_between_whole_sizes_keeps_its_pixels_sharp() {
+    let Some(mut r) = renderer() else { return };
+    let image = frame(&mut r, |r| {
+        small_canvas(r);
+        // Two and a half times its size: grown three times, sharp, then
+        // brought down. A pixel covers 2.5 frame pixels.
+        r.draw_picture(Picture::Canvas, Rect::new(10.0, 10.0, 10.0, 10.0));
+    });
+    // The middle of a canvas pixel has its colour, pure.
+    assert_eq!(at(&image, 11, 11), RED_PX);
+    assert_eq!(at(&image, 16, 13), GREEN_PX);
+    assert_eq!(at(&image, 13, 16), GREEN_PX);
+    // Where two canvas pixels meet in the middle of a frame pixel (x =
+    // 12.5), that pixel is a mix of the two and its neighbours are not.
+    let [red, green, ..] = at(&image, 12, 11);
+    assert!(red > 40 && green > 40, "{:?}", at(&image, 12, 11));
+    assert_eq!(at(&image, 13, 11), GREEN_PX);
+    assert_eq!(at(&image, 9, 11), BLACK_PX);
+    assert_eq!(at(&image, 20, 11), BLACK_PX);
+}
+
+#[test]
+fn a_picture_leaves_the_frame_as_it_was() {
+    let Some(mut r) = renderer() else { return };
+    let cam = Camera2d {
+        offset: Vec2::new(-4.0, -4.0),
+        ..Camera2d::IDENTITY
+    };
+    let image = frame(&mut r, |r| {
+        // Drawn before the picture: still there after it.
+        r.draw_rect(Rect::new(40.0, 4.0, 8.0, 8.0), RED);
+        r.set_camera(cam);
+        r.push_clip_rect(Rect::new(0.0, 0.0, 32.0, 48.0));
+        assert!(r.begin_picture(Picture::Canvas, 4, 4, GREEN));
+        // Pictures do not nest, and one is not read while it is drawn.
+        assert!(!r.begin_picture(Picture::Canvas, 4, 4, GREEN));
+        assert_eq!(r.camera(), Camera2d::IDENTITY, "a picture starts plain");
+        r.draw_picture(Picture::Canvas, Rect::new(0.0, 0.0, 4.0, 4.0));
+        r.end_picture();
+        assert_eq!(r.camera(), cam, "the frame's camera is back");
+        // The frame's clip is back too: a rect across it is cut at 32.
+        r.draw_rect(Rect::new(20.0, 20.0, 20.0, 4.0), WHITE);
+        r.pop_clip_rect();
+    });
+    assert_eq!(at(&image, 44, 8), RED_PX);
+    assert_eq!(at(&image, 31, 26), [255; 4]);
+    assert_eq!(at(&image, 32, 26), BLACK_PX);
+    // Nothing of the picture reached the frame: it was never shown.
+    assert_eq!(at(&image, 1, 1), BLACK_PX);
+}
+
+#[test]
+fn a_picture_left_open_does_not_outlive_its_frame() {
+    let Some(mut r) = renderer() else { return };
+    let _ = frame(&mut r, |r| {
+        assert!(r.begin_picture(Picture::Canvas, 8, 8, RED));
+    });
+    let image = frame(&mut r, |r| {
+        r.draw_rect(Rect::new(0.0, 0.0, W as f32, H as f32), BLUE);
+    });
+    assert_eq!((image.width(), image.height()), (W, H));
+    assert_eq!(at(&image, W - 1, H - 1), BLUE_PX);
 }
 
 /// Not a check: prints what a small frame costs. `cargo test --release

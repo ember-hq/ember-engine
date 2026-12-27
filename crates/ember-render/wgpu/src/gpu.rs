@@ -18,6 +18,15 @@ pub struct Vertex {
     pub color: [u8; 4],
 }
 
+/// How a draw is laid on what is there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Look {
+    /// Through a blend mode.
+    Blend(BlendMode),
+    /// Whole, in place of what is there, alpha 1: a picture shown.
+    Opaque,
+}
+
 /// The format of a picture drawn off screen and of every texture. Not
 /// an sRGB one: colours are blended as the numbers they are, as the
 /// OpenGL backend blends them.
@@ -39,7 +48,7 @@ pub struct Gpu {
     pub picture_layout: wgpu::BindGroupLayout,
     nearest: wgpu::Sampler,
     linear: wgpu::Sampler,
-    pipelines: Mutex<HashMap<(BlendMode, wgpu::TextureFormat), Arc<wgpu::RenderPipeline>>>,
+    pipelines: Mutex<HashMap<(Look, wgpu::TextureFormat), Arc<wgpu::RenderPipeline>>>,
 }
 
 /// The GPU, found once for the whole program; or why there is none.
@@ -153,21 +162,17 @@ impl Gpu {
         }
     }
 
-    /// The pipeline that draws in `blend` on a target of `format`, made
+    /// The pipeline that draws with `look` on a target of `format`, made
     /// the first time it is asked for.
-    pub fn pipeline(
-        &self,
-        blend: BlendMode,
-        format: wgpu::TextureFormat,
-    ) -> Arc<wgpu::RenderPipeline> {
+    pub fn pipeline(&self, look: Look, format: wgpu::TextureFormat) -> Arc<wgpu::RenderPipeline> {
         let mut pipelines = self.pipelines.lock().unwrap_or_else(|e| e.into_inner());
         pipelines
-            .entry((blend, format))
-            .or_insert_with(|| Arc::new(self.make_pipeline(blend, format)))
+            .entry((look, format))
+            .or_insert_with(|| Arc::new(self.make_pipeline(look, format)))
             .clone()
     }
 
-    fn make_pipeline(&self, blend: BlendMode, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
+    fn make_pipeline(&self, look: Look, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
         use wgpu::{BlendComponent, BlendFactor, BlendOperation};
         let add = |src_factor, dst_factor| BlendComponent {
             src_factor,
@@ -179,15 +184,22 @@ impl Gpu {
         // states, one for one.
         let keep = add(BlendFactor::Zero, BlendFactor::One);
         let over = add(BlendFactor::SrcAlpha, BlendFactor::OneMinusSrcAlpha);
-        let (entry, color, alpha) = match blend {
-            BlendMode::Alpha => ("plain", over, over),
-            BlendMode::Add => ("plain", add(BlendFactor::SrcAlpha, BlendFactor::One), keep),
-            BlendMode::Multiply => ("multiply", add(BlendFactor::Dst, BlendFactor::Zero), keep),
-            BlendMode::Screen => (
-                "screen",
-                add(BlendFactor::One, BlendFactor::OneMinusSrc),
-                keep,
+        let (entry, blend) = match look {
+            Look::Blend(BlendMode::Alpha) => ("plain", Some((over, over))),
+            Look::Blend(BlendMode::Add) => (
+                "plain",
+                Some((add(BlendFactor::SrcAlpha, BlendFactor::One), keep)),
             ),
+            Look::Blend(BlendMode::Multiply) => (
+                "multiply",
+                Some((add(BlendFactor::Dst, BlendFactor::Zero), keep)),
+            ),
+            Look::Blend(BlendMode::Screen) => (
+                "screen",
+                Some((add(BlendFactor::One, BlendFactor::OneMinusSrc), keep)),
+            ),
+            // No blend: what is drawn takes the place of what is there.
+            Look::Opaque => ("opaque", None),
         };
         let attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Unorm8x4];
         self.device
@@ -213,7 +225,7 @@ impl Gpu {
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
-                        blend: Some(wgpu::BlendState { color, alpha }),
+                        blend: blend.map(|(color, alpha)| wgpu::BlendState { color, alpha }),
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                 }),

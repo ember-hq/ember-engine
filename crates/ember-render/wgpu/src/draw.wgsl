@@ -1,6 +1,6 @@
-// Everything stage 1 draws: coloured, textured triangles, already placed
-// in surface units by the engine (ADR-139). A shape reads a white
-// picture.
+// What the renderer draws with no material: coloured, textured
+// triangles, already placed in surface units by the engine (ADR-139). A
+// shape reads a white picture.
 
 struct View {
     // Surface units to clip space: `position * scale + offset`.
@@ -49,4 +49,12 @@ fn multiply(in: Corner) -> @location(0) vec4<f32> {
 fn screen(in: Corner) -> @location(0) vec4<f32> {
     let c = in.color * textureSample(picture, picture_sampler, in.uv);
     return vec4<f32>(c.rgb * c.a, c.a);
+}
+
+// A picture shown whole (ADR-140): its colour as it is, alpha 1, with no
+// blend.
+@fragment
+fn opaque(in: Corner) -> @location(0) vec4<f32> {
+    let c = textureSample(picture, picture_sampler, in.uv);
+    return vec4<f32>(c.rgb * in.color.rgb, 1.0);
 }
