@@ -9,6 +9,18 @@ the starter kit.
 
 ### Added
 
+- **A window that names no backend** (ADR-136, the second step towards
+  a second backend, ADR-134). For a game built in Rust:
+  `ember::open_window(config, |renderer, audio| game)` opens the window
+  and hands the game what draws and what plays, so the game names
+  neither. `run_window` and `run_window_with` still work. Inside the
+  engine, the rules of a frame (a new window size, the close button,
+  coming back from a hidden tab) are now the engine's own and tested
+  with no window (`ember_servers::host`: `Host`, `HostWindow`,
+  `FrameDriver`), and `WindowConfig` is the engine's type. Two names
+  of the macroquad crate changed with it: `WindowConfig::to_conf()` is
+  `conf_of(&config)`, and `run_window_fetching` is `Host::run_fetching`.
+
 - **The tools choose what draws** (ADR-135, the first step towards a
   second backend, ADR-134). `ember-editor play`, `render`, `test` and
   `perf` take `--backend <name>`, or read the `EMBER_BACKEND` variable:
