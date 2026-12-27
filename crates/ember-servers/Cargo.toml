@@ -11,4 +11,5 @@ publish.workspace = true
 ember-core.workspace = true
 ember-input.workspace = true
 ember-physics.workspace = true
+fontdue.workspace = true
 glam.workspace = true
