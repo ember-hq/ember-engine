@@ -87,6 +87,8 @@ fn play_reads_its_options() {
     assert!(shoot(false, "g --window").unwrap().window);
     assert!(!shoot(false, "g").unwrap().window);
     assert!(shoot(true, "g --window").unwrap_err().contains("--window"));
+    let why = shoot(false, "g --window --snap 5").unwrap_err();
+    assert!(why.contains("by hand"), "{why}");
     // `--flag=value`, and `--scene` instead of the second word.
     let s = shoot(false, "g --scene=scenes/a.escene --snap=5 --frames=9").unwrap();
     assert_eq!(s.scene.as_deref(), Some("scenes/a.escene"));

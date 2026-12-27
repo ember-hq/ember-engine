@@ -123,6 +123,19 @@ impl Shoot {
                 _ => return Err(format!("{name}: unknown option {flag}")),
             }
         }
+        // A window is played by a person: nothing counts its frames,
+        // pictures them or plays its keys.
+        if shoot.window
+            && (shoot.frames.is_some()
+                || !shoot.snaps.is_empty()
+                || shoot.input.is_some()
+                || shoot.out.is_some()
+                || shoot.size.is_some())
+        {
+            return Err(format!(
+                "{name}: --window is played by hand: it takes no --frames, --snap, --input, -o or --size"
+            ));
+        }
         let mut words = words.into_iter();
         shoot.project = words
             .next()

@@ -1284,7 +1284,8 @@ numbers mean nothing.
   --save-baseline    write this run as the baseline
   --machine <name>   the baseline's name (default: <os>-<arch>, like
                      macos-aarch64)
-  --backend <b>      what draws: macroquad (default), or headless (nothing
+  --backend <b>      what draws: macroquad (default), wgpu (its first
+                     stage), or headless (nothing
                      drawn, the CPU's work only); else the EMBER_BACKEND
                      variable. Another backend has its own baseline,
                      <machine>-<backend>.json
