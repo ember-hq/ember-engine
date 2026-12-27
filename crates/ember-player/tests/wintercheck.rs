@@ -104,3 +104,61 @@ fn the_winter_check_draws_the_same_on_every_run() {
         assert!(a == b, "frame {} differs", i * 30 + 29);
     }
 }
+
+/// The CPU cost of a blizzard frame (snow, whiteout, frost) against the
+/// same clearing without them, with the mock renderer: what the engine
+/// does before the GPU. `cargo test --release -p ember-player --test
+/// wintercheck -- --ignored --nocapture`.
+#[test]
+#[ignore = "a timing: run it by hand, in release"]
+fn blizzard_frame_cost() {
+    let time = |blizzard: bool| {
+        let mut game = start();
+        let root = game.tree.root().unwrap();
+        for (path, on) in [
+            ("Snow", blizzard),
+            ("Whiteout", blizzard),
+            ("Frost", blizzard),
+        ] {
+            let id = game.tree.find(root, path).unwrap();
+            game.tree
+                .get_mut(id)
+                .unwrap()
+                .set_property("visible", &ember::core::Variant::Bool(on));
+        }
+        let snow = game.tree.find(root, "Snow").unwrap();
+        game.tree
+            .get_mut(snow)
+            .unwrap()
+            .set_property("intensity", &ember::core::Variant::Float(1.0));
+        for f in 0..60 {
+            game.set_input(keys(if f == 1 { &[Key::C] } else { &[] }, &[]));
+            game.process(1.0 / 60.0);
+            game.draw();
+        }
+        let start = std::time::Instant::now();
+        let frames = 600;
+        for _ in 0..frames {
+            game.set_input(Input::default());
+            game.process(1.0 / 60.0);
+            game.rendering_mut().take_calls();
+            game.draw();
+        }
+        let ms = start.elapsed().as_secs_f64() * 1000.0 / frames as f64;
+        let vertices: usize = game
+            .rendering()
+            .calls()
+            .iter()
+            .map(|c| match c {
+                RecordedCall::DrawTriangles { vertices, .. } => vertices.len(),
+                _ => 0,
+            })
+            .sum();
+        (ms, vertices)
+    };
+    let ((calm, a), (storm, b)) = (time(false), time(true));
+    println!(
+        "wintercheck frame (mock renderer): calm {calm:.3} ms ({a} vertices), blizzard {storm:.3} ms ({b} vertices), snow and passes {:.3} ms",
+        storm - calm
+    );
+}
