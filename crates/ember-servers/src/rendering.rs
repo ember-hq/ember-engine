@@ -400,7 +400,8 @@ pub trait RenderingServer {
     }
 
     /// Use `font` for future `draw_text` / `measure_text` calls until
-    /// changed. `None` reverts to the backend's built-in default.
+    /// changed. `None` reverts to the engine's built-in font
+    /// ([`text::BUILTIN_FONT`](crate::text::BUILTIN_FONT)).
     fn set_default_font(&mut self, font: Option<FontId>);
 
     // --- Textures and fonts ---

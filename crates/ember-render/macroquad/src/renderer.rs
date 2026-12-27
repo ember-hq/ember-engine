@@ -10,16 +10,19 @@
 //! caller (the `MainLoop`) is responsible for calling
 //! `macroquad::window::next_frame().await` after `end_frame`.
 //!
-//! ## Font loading
+//! ## Text
 //!
-//! `create_font` parses the bytes with `load_ttf_font_from_bytes`, which
-//! is synchronous on every target, wasm included. A web game embeds its
-//! font (`include_bytes!`) or fetches the bytes itself (ADR-020).
+//! Fonts are the engine's (`ember_servers::text::Fonts`, ADR-137): it
+//! reads them, measures a text and says where each glyph goes. This
+//! file puts the fonts' pages in textures and draws the glyphs from
+//! them, as it draws any picture. A web game embeds its font
+//! (`include_bytes!`) or fetches the bytes itself (ADR-020).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use ember_core::math::Rect;
 use ember_core::{Color, Image};
+use ember_servers::text::{Fonts, GlyphQuad};
 use ember_servers::{
     BlendMode, Camera2d, Circle, ClipStack, ColorVertex, FontId, Light, Material, Outlines,
     Picture, RenderFeature, RenderingServer, RoundedMesh, ServerError, ShaderCode, ShaderId,
@@ -53,9 +56,15 @@ pub struct MacroquadRenderer {
     textures: HashMap<TextureId, Texture2D>,
     /// Draw requests so far (`draw_count`, v0.4 D3).
     draws: u64,
-    fonts: HashMap<FontId, Font>,
+    /// The fonts, their measures and their glyphs (ADR-137).
+    text: Fonts,
+    /// A texture for each page of glyphs drawn from so far, by font
+    /// (`None`: the built-in one) and page.
+    glyph_pages: HashMap<(Option<FontId>, usize), Texture2D>,
+    /// The glyphs of the text being drawn: kept, so a text allocates
+    /// nothing.
+    quads: Vec<GlyphQuad>,
     next_texture: u64,
-    next_font: u64,
     default_font: Option<FontId>,
     capabilities: Vec<RenderFeature>,
     clip: ClipStack,
@@ -80,16 +89,10 @@ pub struct MacroquadRenderer {
     /// Open layers (L2), the last on top, and a picture for each depth.
     layers: Vec<Layer>,
     layer_targets: Vec<Target>,
-    /// Text measured before (v0.5): measuring walks each glyph through
-    /// macroquad's font atlas, and a UI measures the same labels every
-    /// frame. Emptied when the fonts change.
+    /// Text measured before (v0.5): measuring walks each glyph of the
+    /// font, and a UI measures the same labels every frame. Emptied
+    /// when the fonts change.
     measured: std::cell::RefCell<Measured>,
-    /// The glyphs in macroquad's font atlases, by font (`None`:
-    /// macroquad's own), size and character, and whether one was added
-    /// since text was last drawn. A new glyph grows the atlas, which
-    /// deletes its texture at once while text already queued this frame
-    /// still points at it: see [`Self::ready_glyphs`].
-    glyphs: std::cell::RefCell<(HashSet<Glyph>, bool)>,
     /// This frame's counts, and the last whole frame's (Q10, ADR-126).
     stats: RenderStats,
     last_stats: RenderStats,
@@ -111,9 +114,6 @@ type Measured = (
     HashMap<(Option<FontId>, u16, u32), HashMap<String, TextMetrics>>,
     usize,
 );
-
-/// A glyph in a font atlas: font (`None`: macroquad's own), size, character.
-type Glyph = (Option<FontId>, u16, char);
 
 /// Measures kept at most; past it the memory starts again.
 const MEASURED_MAX: usize = 8192;
@@ -227,43 +227,84 @@ impl MacroquadRenderer {
         m
     }
 
-    /// Before drawing `text`: if a glyph was added to a font atlas since
-    /// text was last drawn, get the atlas ready to grow. Growing makes a
-    /// new atlas texture and deletes the old one at once (macroquad 0.4),
-    /// and two things must not point at the old one then:
-    ///
-    /// - text queued earlier in the frame, which would draw from a
-    ///   deleted texture: it is drawn first;
-    /// - miniquad's note of the texture bound last, which it binds again
-    ///   while making the new one (its `delete_texture` leaves the note,
-    ///   0.4.11): "glBindTexture called with an already deleted texture"
-    ///   on the web. An empty shape, drawn from macroquad's white
-    ///   texture, binds that one instead.
-    fn ready_glyphs(&mut self, font: Option<FontId>, text: &str, size: u16) {
-        self.note_glyphs(font, text, size);
-        let glyphs = self.glyphs.get_mut();
-        if !std::mem::take(&mut glyphs.1) {
-            return;
+    /// Draw `text` in `font` (`None`: the built-in one), its baseline
+    /// starting at `pos`: the engine places the glyphs (ADR-137), and
+    /// each is a rectangle of one of the font's pages.
+    fn draw_glyphs(
+        &mut self,
+        font: Option<FontId>,
+        text: &str,
+        pos: Vec2,
+        size: f32,
+        color: Color,
+    ) {
+        self.begin_draw();
+        let p = self.text_origin(pos);
+        let size = self.draw_cam.length(size) as u16;
+        let scale = macroquad::miniquad::window::dpi_scale();
+        let mut quads = std::mem::take(&mut self.quads);
+        quads.clear();
+        // With no model matrix the origin was moved to a whole pixel.
+        let on_pixels = !self.model_pushed;
+        self.text
+            .layout(font, text, size, scale, p, on_pixels, &mut quads);
+        self.upload_glyphs(font);
+        let color = color_to_mq(color);
+        for q in &quads {
+            let Some(page) = self.glyph_pages.get(&(font, q.page)) else {
+                continue;
+            };
+            draw_texture_ex(
+                page,
+                q.dst.x,
+                q.dst.y,
+                color,
+                DrawTextureParams {
+                    dest_size: Some(vec2(q.dst.w, q.dst.h)),
+                    source: Some(rect_to_mq(q.src)),
+                    // The corner macroquad's own text turned about:
+                    // the same arithmetic, so the same pixels.
+                    pivot: Some(vec2(q.dst.x, q.dst.y)),
+                    ..Default::default()
+                },
+            );
         }
-        let font_ref = font.and_then(|id| self.fonts.get(&id));
-        // Measuring adds the glyphs to the atlas; its texture is only
-        // made again when text is next drawn, after the flushes below.
-        measure_text(text, font_ref, size, 1.0);
-        // SAFETY: each only draws macroquad's queue, as `set_camera`
-        // does; nothing else holds the context here.
-        unsafe { get_internal_gl() }.flush();
-        // No area, so no pixel changes, whatever blend or shader is on.
-        draw_rectangle(0.0, 0.0, 0.0, 0.0, BLANK);
-        unsafe { get_internal_gl() }.flush();
+        self.quads = quads;
     }
 
-    /// Note `text`'s glyphs in `font` at `size`: macroquad adds the new
-    /// ones to the font's atlas when it measures or draws the text.
-    fn note_glyphs(&self, font: Option<FontId>, text: &str, size: u16) {
-        let mut glyphs = self.glyphs.borrow_mut();
-        let (known, grew) = &mut *glyphs;
-        for c in text.chars() {
-            *grew |= known.insert((font, size, c));
+    /// Bring `font`'s textures up to its pages: a new page gets a
+    /// texture, a page with new glyphs has their rows sent. A page
+    /// never moves or grows, so text already queued from it this frame
+    /// still reads the same pixels.
+    ///
+    /// A sharp font's pages (the built-in pixel font) are read to the
+    /// nearest pixel, the others are smoothed: the engine says which.
+    fn upload_glyphs(&mut self, font: Option<FontId>) {
+        for dirty in self.text.take_dirty(font) {
+            let key = (font, dirty.page);
+            if let Some(texture) = self.glyph_pages.get(&key) {
+                let Some(rows) = self.text.rows(font, dirty.page, dirty.rows.clone()) else {
+                    continue;
+                };
+                let (w, h) = (rows.width(), rows.height());
+                let part = macroquad::texture::Image {
+                    bytes: rows.as_bytes().to_vec(),
+                    width: w as u16,
+                    height: h as u16,
+                };
+                texture.update_part(&part, 0, dirty.rows.start as i32, w as i32, h as i32);
+            } else if let Some(page) = self.text.page(font, dirty.page) {
+                let texture = Texture2D::from_rgba8(
+                    page.width() as u16,
+                    page.height() as u16,
+                    page.as_bytes(),
+                );
+                texture.set_filter(match self.text.sharp(font) {
+                    true => FilterMode::Nearest,
+                    false => FilterMode::Linear,
+                });
+                self.glyph_pages.insert(key, texture);
+            }
         }
     }
 
@@ -277,9 +318,10 @@ impl MacroquadRenderer {
             current_z: 0.0,
             draws: 0,
             textures: HashMap::new(),
-            fonts: HashMap::new(),
+            text: Fonts::new(),
+            glyph_pages: HashMap::new(),
+            quads: Vec::new(),
             next_texture: 0,
-            next_font: 0,
             default_font: None,
             capabilities: vec![
                 RenderFeature::AlphaBlending,
@@ -304,7 +346,6 @@ impl MacroquadRenderer {
             layers: Vec::new(),
             layer_targets: Vec::new(),
             measured: Default::default(),
-            glyphs: Default::default(),
             offscreen: None,
             stats: RenderStats::default(),
             last_stats: RenderStats::default(),
@@ -352,15 +393,6 @@ impl MacroquadRenderer {
             *alpha = 255;
         }
         Image::from_rgba8(w, h, bytes)
-    }
-
-    /// Adopt a font loaded externally (e.g., before the loop on wasm).
-    /// See ADR-020.
-    pub fn adopt_font(&mut self, font: Font) -> FontId {
-        self.next_font += 1;
-        let id = FontId::new(self.next_font);
-        self.fonts.insert(id, font);
-        id
     }
 
     /// The surface's size as the relief picture keys it.
@@ -559,10 +591,6 @@ impl MacroquadRenderer {
 
     fn texture(&self, id: TextureId) -> Result<&Texture2D, ServerError> {
         self.textures.get(&id).ok_or(ServerError::UnknownHandle)
-    }
-
-    fn font(&self, id: FontId) -> Result<&Font, ServerError> {
-        self.fonts.get(&id).ok_or(ServerError::UnknownHandle)
     }
 
     /// Apply `clip` (screen pixels, top-left origin) as the GL scissor;
@@ -1866,28 +1894,8 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn draw_text(&mut self, text: &str, pos: Vec2, size: f32, color: Color) {
-        self.begin_draw();
-        let p = self.text_origin(pos);
-        let size = self.draw_cam.length(size);
-        let font_id = self.default_font.filter(|id| self.fonts.contains_key(id));
-        self.ready_glyphs(font_id, text, size as u16);
-        if let Some(font_id) = font_id
-            && let Ok(font) = self.font(font_id)
-        {
-            draw_text_ex(
-                text,
-                p.x,
-                p.y,
-                TextParams {
-                    font: Some(font),
-                    font_size: size as u16,
-                    color: color_to_mq(color),
-                    ..Default::default()
-                },
-            );
-            return;
-        }
-        draw_text(text, p.x, p.y, size, color_to_mq(color));
+        let font = self.default_font.filter(|id| self.text.has(*id));
+        self.draw_glyphs(font, text, pos, size, color);
     }
 
     fn draw_text_with_font(
@@ -1898,57 +1906,27 @@ impl RenderingServer for MacroquadRenderer {
         size: f32,
         color: Color,
     ) {
-        self.begin_draw();
-        let p = self.text_origin(pos);
-        let size = self.draw_cam.length(size);
-        if !self.fonts.contains_key(&font) {
-            return;
+        // A font that is gone draws nothing, as before.
+        if self.text.has(font) {
+            self.draw_glyphs(Some(font), text, pos, size, color);
         }
-        self.ready_glyphs(Some(font), text, size as u16);
-        let Ok(font_ref) = self.font(font) else {
-            return;
-        };
-        draw_text_ex(
-            text,
-            p.x,
-            p.y,
-            TextParams {
-                font: Some(font_ref),
-                font_size: size as u16,
-                color: color_to_mq(color),
-                ..Default::default()
-            },
-        );
     }
 
     fn measure_text(&self, text: &str, size: f32) -> TextMetrics {
+        let font = self.default_font.filter(|id| self.text.has(*id));
         self.measured_or(None, text, size, || {
-            let font = self.default_font.filter(|id| self.fonts.contains_key(id));
-            self.note_glyphs(font, text, size as u16);
-            let dims = match self.default_font.and_then(|id| self.fonts.get(&id)) {
-                Some(font) => measure_text(text, Some(font), size as u16, 1.0),
-                None => measure_text(text, None, size as u16, 1.0),
-            };
-            TextMetrics {
-                width: dims.width,
-                height: dims.height,
-                offset_y: dims.offset_y,
-            }
+            let scale = macroquad::miniquad::window::dpi_scale();
+            self.text.measure(font, text, size as u16, scale)
         })
     }
 
     fn measure_text_with_font(&self, font: FontId, text: &str, size: f32) -> TextMetrics {
-        let Ok(font_ref) = self.font(font) else {
+        if !self.text.has(font) {
             return self.measure_text(text, size);
-        };
+        }
         self.measured_or(Some(font), text, size, || {
-            self.note_glyphs(Some(font), text, size as u16);
-            let dims = measure_text(text, Some(font_ref), size as u16, 1.0);
-            TextMetrics {
-                width: dims.width,
-                height: dims.height,
-                offset_y: dims.offset_y,
-            }
+            let scale = macroquad::miniquad::window::dpi_scale();
+            self.text.measure(Some(font), text, size as u16, scale)
         })
     }
 
@@ -2012,24 +1990,15 @@ impl RenderingServer for MacroquadRenderer {
         }
     }
 
-    /// Parses on every target: `load_ttf_font_from_bytes` is synchronous
-    /// on wasm too (only fetching a file is async there).
+    /// Read on every target, the web included: nothing is fetched here.
     fn create_font(&mut self, bytes: &[u8]) -> Result<FontId, ServerError> {
-        let font = load_ttf_font_from_bytes(bytes)
-            .map_err(|e| ServerError::Backend(format!("font loading failed: {e}")))?;
-        self.next_font += 1;
-        let id = FontId::new(self.next_font);
-        self.fonts.insert(id, font);
-        Ok(id)
+        self.text.add(bytes)
     }
 
     fn destroy_font(&mut self, id: FontId) {
-        self.glyphs
-            .get_mut()
-            .0
-            .retain(|(font, _, _)| *font != Some(id));
+        self.text.remove(id);
+        self.glyph_pages.retain(|(font, _), _| *font != Some(id));
         *self.measured.get_mut() = Measured::default();
-        self.fonts.remove(&id);
         if self.default_font == Some(id) {
             self.default_font = None;
         }

@@ -15,6 +15,8 @@ pub mod audio;
 pub mod backend;
 // The window, its frame and its input, as the engine sees them (ADR-136).
 pub mod host;
+// Fonts measured and rasterized by the engine (ADR-137).
+pub mod text;
 // Bitmap pixel fonts: BMFont .fnt metrics, drawn as sprites (v0.5 E1).
 pub mod bitmap_font;
 pub mod bounds;

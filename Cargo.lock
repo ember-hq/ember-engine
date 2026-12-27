@@ -423,6 +423,7 @@ dependencies = [
  "ember-core",
  "ember-input",
  "ember-physics",
+ "fontdue",
  "glam",
 ]
 

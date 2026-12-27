@@ -104,7 +104,11 @@ const ALLOWED: &[(&str, &[&str])] = &[
 ];
 
 /// Third-party crates only one workspace crate may depend on directly.
-const OWNED: &[(&str, &str)] = &[("mlua", "ember-script")];
+const OWNED: &[(&str, &str)] = &[
+    ("mlua", "ember-script"),
+    // Fonts are read and rasterized in one place (ADR-137).
+    ("fontdue", "ember-servers"),
+];
 
 /// What a game may depend on: the facade, and the editor as a
 /// dev-dependency (its `edit` example or tests).

@@ -57,9 +57,9 @@ impl AudioClipId {
 
 /// Metrics returned by `RenderingServer::measure_text`.
 ///
-/// `offset_y` is the baseline offset the backend applies when drawing at
-/// a given Y. Matches macroquad's `TextDimensions` shape so the adapter
-/// is a direct field copy.
+/// `offset_y` is how far the ink rises above the baseline a text is
+/// drawn on. The engine measures ([`text::Fonts`](crate::text::Fonts),
+/// ADR-137), so the numbers are the same under every backend.
 ///
 /// From `measure_text`, the height is the ink of the letters measured;
 /// from `measure_line`, it is a full line's.
