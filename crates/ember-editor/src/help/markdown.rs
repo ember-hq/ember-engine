@@ -5,6 +5,12 @@
 //!
 //! The reader is line based and forgiving: it is fed the repository's
 //! own guides, the Luau reference and the changelog, not any Markdown.
+//!
+//! A game's notes (v0.5, ADR-130) are read with [`parse_note`]: the same
+//! subset and what an Obsidian vault adds to it: the frontmatter as a
+//! property block, `[[wikilinks]]`, pictures (`![](a.png)`,
+//! `![[a.png]]`), callouts (`> [!note] Title`), task lists and lists
+//! nested deeper, indented with spaces or tabs.
 
 /// How a run of text is drawn.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -41,11 +47,17 @@ pub enum Marker {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Item {
-    /// 0 for the list's own items, 1 for the ones under them.
+    /// 0 for the list's own items, 1 for the ones under them, and so
+    /// on (at most [`MAX_DEPTH`]).
     pub depth: u8,
     pub marker: Marker,
+    /// A task's box (`- [ ]`, `- [x]`): whether it is ticked.
+    pub task: Option<bool>,
     pub spans: Vec<Span>,
 }
+
+/// How deep a list nests; deeper items sit at this depth.
+pub const MAX_DEPTH: u8 = 3;
 
 /// A table column's alignment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -77,6 +89,29 @@ pub enum Block {
     },
     Quote(Vec<Span>),
     Rule,
+    /// An Obsidian callout (`> [!tip] Title`): its kind in lower case,
+    /// its title (the kind's name when none is written) and its blocks.
+    Callout {
+        kind: String,
+        title: Vec<Span>,
+        body: Vec<Block>,
+    },
+    /// A picture alone in its paragraph: `![alt](a.png)` or
+    /// `![[a.png|320]]` (the width in pixels after `|`).
+    Image {
+        target: String,
+        alt: String,
+        width: Option<u32>,
+    },
+    /// A note's frontmatter: each key and its value as written (a list
+    /// joined with `, `).
+    Properties(Vec<(String, String)>),
+}
+
+/// A wikilink's target as a span's link holds it: `[[Name#Heading]]`,
+/// to tell it from a Markdown link's path.
+pub fn wiki_target(link: &str) -> Option<&str> {
+    link.strip_prefix("[[")?.strip_suffix("]]")
 }
 
 /// The words of `spans`, without their styles.
@@ -199,6 +234,32 @@ pub fn parse(text: &str) -> Vec<Block> {
             continue;
         }
         if trimmed.starts_with('>') {
+            if let Some((kind, title)) = callout_head(trimmed) {
+                // The lines under the head, one `>` taken off.
+                let mut inner = Vec::new();
+                i += 1;
+                while i < lines.len() && lines[i].trim().starts_with('>') {
+                    let l = lines[i].trim();
+                    let l = l.strip_prefix('>').unwrap_or(l);
+                    inner.push(l.strip_prefix(' ').unwrap_or(l));
+                    i += 1;
+                }
+                let title = if title.is_empty() {
+                    let mut name: Vec<char> = kind.chars().collect();
+                    if let Some(c) = name.first_mut() {
+                        *c = c.to_ascii_uppercase();
+                    }
+                    vec![Span::plain(name.into_iter().collect::<String>())]
+                } else {
+                    inline(title)
+                };
+                blocks.push(Block::Callout {
+                    kind,
+                    title,
+                    body: parse(&inner.join("\n")),
+                });
+                continue;
+            }
             let mut words = Vec::new();
             while i < lines.len() && lines[i].trim().starts_with('>') {
                 let l = lines[i].trim().trim_start_matches('>').trim();
@@ -227,9 +288,177 @@ pub fn parse(text: &str) -> Vec<Block> {
             words.push(t);
             i += 1;
         }
-        blocks.push(Block::Paragraph(inline(&words.join(" "))));
+        let words = words.join(" ");
+        match images_only(&words) {
+            Some(images) => blocks.extend(images),
+            None => blocks.push(Block::Paragraph(inline(&words))),
+        }
     }
     blocks
+}
+
+/// A note's blocks: its frontmatter (`---` lines at the very top) as
+/// [`Block::Properties`], `%%comments%%` dropped, leading tabs read as
+/// four spaces, then [`parse`].
+pub fn parse_note(text: &str) -> Vec<Block> {
+    let (props, body) = frontmatter(text);
+    let body = strip_between(&body, "%%", "%%");
+    let body: String = body
+        .lines()
+        .map(|l| {
+            let tabs = l.len() - l.trim_start_matches('\t').len();
+            format!("{}{}\n", "    ".repeat(tabs), &l[tabs..])
+        })
+        .collect();
+    let mut blocks = Vec::new();
+    if !props.is_empty() {
+        blocks.push(Block::Properties(props));
+    }
+    blocks.extend(parse(&body));
+    blocks
+}
+
+/// The frontmatter's keys and values, and the text after it. A list
+/// value (`[a, b]`, or `- a` lines under the key) is joined with `, `.
+pub fn frontmatter(text: &str) -> (Vec<(String, String)>, String) {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut lines = text.lines();
+    if lines.next().map(str::trim_end) != Some("---") {
+        return (Vec::new(), text.to_string());
+    }
+    let mut props: Vec<(String, String)> = Vec::new();
+    let mut taken = 1;
+    let mut closed = false;
+    for line in lines.by_ref() {
+        taken += 1;
+        let t = line.trim_end();
+        if t == "---" || t == "..." {
+            closed = true;
+            break;
+        }
+        if let Some(item) = t.trim_start().strip_prefix("- ")
+            && line.starts_with([' ', '-'])
+            && let Some((_, value)) = props.last_mut()
+        {
+            if !value.is_empty() {
+                value.push_str(", ");
+            }
+            value.push_str(unquote(item.trim()));
+            continue;
+        }
+        if let Some((key, value)) = t.split_once(':')
+            && !key.starts_with(' ')
+        {
+            let value = value.trim();
+            let value = match value.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
+                Some(list) => list
+                    .split(',')
+                    .map(|v| unquote(v.trim()))
+                    .filter(|v| !v.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                None => unquote(value).to_string(),
+            };
+            props.push((key.trim().to_string(), value));
+        }
+    }
+    if !closed {
+        return (Vec::new(), text.to_string());
+    }
+    let rest: Vec<&str> = text.lines().skip(taken).collect();
+    (props, rest.join("\n"))
+}
+
+fn unquote(v: &str) -> &str {
+    for q in ['"', '\''] {
+        if let Some(inner) = v.strip_prefix(q).and_then(|v| v.strip_suffix(q)) {
+            return inner;
+        }
+    }
+    v
+}
+
+/// `text` without what lies between `open` and `close` (marks too).
+fn strip_between(text: &str, open: &str, close: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(open) {
+        out.push_str(&rest[..at]);
+        match rest[at + open.len()..].find(close) {
+            Some(end) => rest = &rest[at + open.len() + end + close.len()..],
+            None => {
+                out.push_str(&rest[at..]);
+                rest = "";
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `> [!kind] Title` (a `+` or `-` after `]` folds it in Obsidian; it
+/// is read open here): the kind in lower case and the title.
+fn callout_head(trimmed: &str) -> Option<(String, &str)> {
+    let rest = trimmed.strip_prefix('>')?.trim_start().strip_prefix("[!")?;
+    let end = rest.find(']')?;
+    let kind = rest[..end].trim().to_ascii_lowercase();
+    if kind.is_empty() || kind.contains(' ') {
+        return None;
+    }
+    let title = rest[end + 1..].trim_start_matches(['+', '-']).trim();
+    Some((kind, title))
+}
+
+/// A paragraph that holds only pictures (and spaces): one block each.
+fn images_only(text: &str) -> Option<Vec<Block>> {
+    let mut rest = text.trim();
+    let mut out = Vec::new();
+    while !rest.is_empty() {
+        let (image, used) = image_at(rest)?;
+        out.push(image);
+        rest = rest[used..].trim_start();
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// A picture at the start of `text`: `![[a.png|320]]` or
+/// `![alt](a.png "title")`, and the bytes it takes.
+fn image_at(text: &str) -> Option<(Block, usize)> {
+    if let Some(inner) = text.strip_prefix("![[") {
+        let end = inner.find("]]")?;
+        let (target, extra) = match inner[..end].split_once('|') {
+            Some((t, e)) => (t.trim(), Some(e.trim())),
+            None => (inner[..end].trim(), None),
+        };
+        if !is_picture(target) {
+            return None;
+        }
+        let width = extra.and_then(|e| e.split('x').next()?.trim().parse().ok());
+        let alt = extra.filter(|_| width.is_none()).unwrap_or("").to_string();
+        let image = Block::Image {
+            target: target.to_string(),
+            alt,
+            width,
+        };
+        return Some((image, 3 + end + 2));
+    }
+    let inner = text.strip_prefix('!')?;
+    let chars: Vec<char> = inner.chars().collect();
+    let (alt, target, end) = link_at(&chars, 0)?;
+    let used = 1 + chars[..end].iter().map(|c| c.len_utf8()).sum::<usize>();
+    // `![alt|320](a.png)`: Obsidian's width.
+    let (alt, width) = match alt.rsplit_once('|') {
+        Some((a, w)) if w.trim().parse::<u32>().is_ok() => (a.to_string(), w.trim().parse().ok()),
+        _ => (alt, None),
+    };
+    let target = target.replace("%20", " ");
+    Some((Block::Image { target, alt, width }, used))
+}
+
+/// A file name the notes draw as a picture.
+pub fn is_picture(target: &str) -> bool {
+    let t = target.to_ascii_lowercase();
+    t.ends_with(".png")
 }
 
 fn fence_of(trimmed: &str) -> Option<&'static str> {
@@ -349,6 +578,9 @@ fn list(lines: &[&str], start: usize) -> (Vec<Item>, usize) {
         list_item(line).is_some_and(|(ind, m, _)| ind > base || matches!(m, Marker::Bullet) == kind)
     };
     let mut items: Vec<(u8, Marker, String)> = Vec::new();
+    // The indent of each depth so far: an item deeper than the last
+    // goes one down, one back at an indent seen goes back there.
+    let mut indents: Vec<usize> = vec![base];
     let mut i = start;
     while i < lines.len() {
         let line = lines[i];
@@ -378,7 +610,13 @@ fn list(lines: &[&str], start: usize) -> (Vec<Item>, usize) {
             if indent < base || !same(line) {
                 break;
             }
-            let depth = u8::from(indent >= base + 2);
+            while indents.len() > 1 && indent < *indents.last().unwrap_or(&base) {
+                indents.pop();
+            }
+            if indent >= indents.last().unwrap_or(&base) + 2 {
+                indents.push(indent);
+            }
+            let depth = (indents.len() - 1).min(usize::from(MAX_DEPTH)) as u8;
             items.push((depth, marker, words.to_string()));
             i += 1;
             continue;
@@ -398,13 +636,29 @@ fn list(lines: &[&str], start: usize) -> (Vec<Item>, usize) {
     }
     let items = items
         .into_iter()
-        .map(|(depth, marker, words)| Item {
-            depth,
-            marker,
-            spans: inline(&words),
+        .map(|(depth, marker, words)| {
+            let (task, words) = task_of(&words);
+            Item {
+                depth,
+                marker,
+                task,
+                spans: inline(words),
+            }
         })
         .collect();
     (items, i)
+}
+
+/// A task's box at the start of an item's words: `[ ]` or `[x]`.
+fn task_of(words: &str) -> (Option<bool>, &str) {
+    for (mark, done) in [("[ ]", false), ("[x]", true), ("[X]", true)] {
+        if let Some(rest) = words.strip_prefix(mark)
+            && (rest.is_empty() || rest.starts_with(' '))
+        {
+            return (Some(done), rest.trim_start());
+        }
+    }
+    (None, words)
 }
 
 fn starts_fence_or_table(line: &str) -> bool {
@@ -472,6 +726,50 @@ fn inline_into(text: &str, base: &Style, out: &mut Vec<Span>) {
                     }
                 }
             }
+            '!' if base.link.is_none() && next == Some('[') => {
+                // A picture inside text: its words (or its file's name)
+                // as a link to it.
+                let rest: String = chars[i..].iter().collect();
+                match image_at(&rest) {
+                    Some((Block::Image { target, alt, .. }, used)) => {
+                        flush(&mut run, &style, out);
+                        let words = if alt.is_empty() {
+                            target.rsplit('/').next().unwrap_or(&target).to_string()
+                        } else {
+                            alt
+                        };
+                        out.push(Span {
+                            text: words,
+                            style: Style {
+                                link: Some(target),
+                                ..style.clone()
+                            },
+                        });
+                        i += rest[..used].chars().count();
+                    }
+                    _ => {
+                        run.push(c);
+                        i += 1;
+                    }
+                }
+            }
+            '[' if base.link.is_none() && next == Some('[') => match wikilink_at(&chars, i) {
+                Some((words, target, end)) => {
+                    flush(&mut run, &style, out);
+                    out.push(Span {
+                        text: words,
+                        style: Style {
+                            link: Some(format!("[[{target}]]")),
+                            ..style.clone()
+                        },
+                    });
+                    i = end;
+                }
+                None => {
+                    run.push(c);
+                    i += 1;
+                }
+            },
             '[' if base.link.is_none() => match link_at(&chars, i) {
                 Some((words, target, end)) => {
                     flush(&mut run, &style, out);
@@ -617,6 +915,41 @@ fn link_at(chars: &[char], at: usize) -> Option<(String, String, usize)> {
     // `(target "title")`: the title is dropped.
     let target = target.split_whitespace().next().unwrap_or("").to_string();
     Some((words, target, end + 1))
+}
+
+/// `[[Name#Heading|words]]` starting at `at`: the words shown (the
+/// alias, else the name and heading), the target and the index after.
+fn wikilink_at(chars: &[char], at: usize) -> Option<(String, String, usize)> {
+    let from = at + 2;
+    let mut j = from;
+    while j + 1 < chars.len() {
+        if chars[j] == ']' && chars[j + 1] == ']' {
+            break;
+        }
+        if chars[j] == '[' || chars[j] == '\n' {
+            return None;
+        }
+        j += 1;
+    }
+    if j + 1 >= chars.len() {
+        return None;
+    }
+    let inner: String = chars[from..j].iter().collect();
+    let (target, alias) = match inner.split_once('|') {
+        Some((t, a)) => (t.trim().to_string(), Some(a.trim().to_string())),
+        None => (inner.trim().to_string(), None),
+    };
+    if target.is_empty() {
+        return None;
+    }
+    let words = alias
+        .filter(|a| !a.is_empty())
+        .unwrap_or_else(|| match target.split_once('#') {
+            Some(("", h)) => h.trim_start_matches('^').to_string(),
+            Some((n, h)) => format!("{n} › {}", h.trim_start_matches('^')),
+            None => target.clone(),
+        });
+    Some((words, target, j + 2))
 }
 
 /// `text` with each link's target passed through `f`: `Some(target)`
@@ -876,6 +1209,125 @@ mod tests {
         assert_eq!(
             out,
             "See [a](../guides/a.md#x) and the\ntour.\n`[c](c.md)`\n```\n[d](d.md)\n```\n[e](https://e.org)"
+        );
+    }
+
+    #[test]
+    fn a_notes_frontmatter_is_a_property_block() {
+        let b = parse_note(
+            "---\ntitle: \"Decisions\"\ntags: [game/x, decisions]\naliases:\n  - Dec\n  - D\n---\n\n# Decisions",
+        );
+        assert_eq!(
+            b[0],
+            Block::Properties(vec![
+                ("title".into(), "Decisions".into()),
+                ("tags".into(), "game/x, decisions".into()),
+                ("aliases".into(), "Dec, D".into()),
+            ])
+        );
+        assert!(matches!(b[1], Block::Heading { level: 1, .. }));
+        // A rule at the top that never closes is a rule, not properties.
+        assert_eq!(parse_note("---\ntext")[0], Block::Rule);
+        // Help's pages are read without it.
+        assert_eq!(parse("---\na: b\n---")[0], Block::Rule);
+    }
+
+    #[test]
+    fn wikilinks_take_their_alias_or_their_name() {
+        assert_eq!(
+            inline("see [[GDD]], [[GDD#The Loop]], [[Decisions|why]] and [[#Logs]]"),
+            vec![
+                Span::plain("see "),
+                styled("GDD", |s| s.link = Some("[[GDD]]".into())),
+                Span::plain(", "),
+                styled("GDD › The Loop", |s| s.link =
+                    Some("[[GDD#The Loop]]".into())),
+                Span::plain(", "),
+                styled("why", |s| s.link = Some("[[Decisions]]".into())),
+                Span::plain(" and "),
+                styled("Logs", |s| s.link = Some("[[#Logs]]".into())),
+            ]
+        );
+        assert_eq!(wiki_target("[[GDD#Loop]]"), Some("GDD#Loop"));
+        assert_eq!(wiki_target("GDD.md"), None);
+        // Not closed: text.
+        assert_eq!(inline("[[open"), vec![Span::plain("[[open")]);
+    }
+
+    #[test]
+    fn pictures_alone_are_blocks_and_inside_text_are_links() {
+        let b = parse(
+            "![[home_1.png]]\n\n![A map|320](art/map%20big.png \"t\")\n\nsee ![[a.png]] here",
+        );
+        assert_eq!(
+            b[0],
+            Block::Image {
+                target: "home_1.png".into(),
+                alt: String::new(),
+                width: None
+            }
+        );
+        assert_eq!(
+            b[1],
+            Block::Image {
+                target: "art/map big.png".into(),
+                alt: "A map".into(),
+                width: Some(320)
+            }
+        );
+        let Block::Paragraph(spans) = &b[2] else {
+            panic!("{b:?}")
+        };
+        assert_eq!(spans[1], styled("a.png", |s| s.link = Some("a.png".into())));
+        // `![[Note]]` (an embedded note) stays text for now.
+        assert!(matches!(parse("![[Other note]]")[0], Block::Paragraph(_)));
+    }
+
+    #[test]
+    fn callouts_keep_their_kind_title_and_blocks() {
+        let b = parse("> [!WARNING] Not in git\n> Under **copyright**.\n> - one\n\n> [!tip]\n> x");
+        let Block::Callout { kind, title, body } = &b[0] else {
+            panic!("{b:?}")
+        };
+        assert_eq!(kind, "warning");
+        assert_eq!(title, &vec![Span::plain("Not in git")]);
+        assert!(matches!(body[0], Block::Paragraph(_)));
+        assert!(matches!(body[1], Block::List(_)));
+        let Block::Callout { title, .. } = &b[1] else {
+            panic!("{b:?}")
+        };
+        assert_eq!(title, &vec![Span::plain("Tip")]);
+        // A plain quote is still a quote.
+        assert_eq!(parse("> said")[0], Block::Quote(vec![Span::plain("said")]));
+    }
+
+    #[test]
+    fn task_lists_and_deep_lists_indented_with_tabs() {
+        let b = parse_note(
+            "- [x] done\n- [ ] to do\n\t- [ ] under\n\t\t- deeper\n\t\t\t- deepest\n\t\t\t\t- too deep",
+        );
+        let Block::List(items) = &b[0] else {
+            panic!("{b:?}")
+        };
+        let got: Vec<(u8, Option<bool>, String)> = items
+            .iter()
+            .map(|i| (i.depth, i.task, plain_text(&i.spans)))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (0, Some(true), "done".into()),
+                (0, Some(false), "to do".into()),
+                (1, Some(false), "under".into()),
+                (2, None, "deeper".into()),
+                (3, None, "deepest".into()),
+                (3, None, "too deep".into()),
+            ]
+        );
+        // `%%comments%%` are dropped.
+        assert_eq!(
+            parse_note("a %%hidden%% b")[0],
+            Block::Paragraph(vec![Span::plain("a  b")])
         );
     }
 

@@ -39,9 +39,10 @@
 //! [`EditorCommand::File`]: it owns the document, which a rename or a
 //! delete may have to reopen.
 
+use super::image_view::{PictureRef, PixelImage};
 use super::outline::{paint_panel, rect_of, set_small_icon};
 use super::style::{self, CONTROL_H, ROW_H, space};
-use super::{EditorApp, EditorCommand, add, node_mut, place, set_label, set_visible};
+use super::{EditorApp, EditorCommand, add, is_shown, node_mut, place, set_label, set_visible};
 use crate::files::{FileEntry, FileKind, ProjectFiles, all_folders, join, parent_of};
 use crate::icons::{Icon, IconSheet};
 use crate::imports::{Filter, ImportSetting};
@@ -49,7 +50,7 @@ use ember_core::Color;
 use ember_core::math::Rect;
 use ember_input::Key;
 use ember_scene::{NodeContext, NodeId, NodeTree};
-use ember_servers::{SoundId, TextureId};
+use ember_servers::SoundId;
 use ember_ui::prelude::*;
 use glam::Vec2;
 use std::collections::BTreeSet;
@@ -70,8 +71,12 @@ const ROW_ICON: f32 = 20.0;
 const BAR_BUTTON: f32 = CONTROL_H;
 /// The row menu's width.
 const MENU_W: f32 = 212.0;
-/// The card's image preview, and its parts' heights.
-const PREVIEW: f32 = 56.0;
+/// The card's image preview: its least and most height (it takes the
+/// picture's shape in the card's width between them).
+const PREVIEW_MIN: f32 = 72.0;
+const PREVIEW_MAX: f32 = 176.0;
+/// The most the preview scales a small picture up.
+const PREVIEW_MAX_SCALE: f32 = 8.0;
 const CARD_PAD_TOP: f32 = space::PANEL_PAD;
 const CARD_PAD_BOTTOM: f32 = space::PANEL_PAD;
 const CARD_GAP: f32 = space::SECTION_GAP;
@@ -238,13 +243,15 @@ pub struct FileInfo {
     pub rel: String,
     pub kind: Option<FileKind>,
     pub bytes: u64,
-    /// An image's texture and size.
-    pub image: Option<(TextureId, Vec2)>,
+    /// An image, decoded for the card's preview.
+    pub image: Option<PictureRef>,
     pub setting: Option<ImportSetting>,
     /// A sound's length (seconds) and sample rate.
     pub sound: Option<(f32, u32)>,
     /// A scene's node count.
     pub nodes: Option<usize>,
+    /// A note's words (its frontmatter left out).
+    pub words: Option<usize>,
 }
 
 /// The card's widgets.
@@ -252,6 +259,8 @@ pub struct FileInfo {
 pub struct Card {
     pub panel: NodeId,
     pub preview: NodeId,
+    /// The picture in the preview (always there, shown with it).
+    pub image: NodeId,
     pub title: NodeId,
     pub meta: NodeId,
     pub path: NodeId,
@@ -374,7 +383,7 @@ pub fn file_icon(kind: FileKind, open: bool) -> Icon {
         FileKind::Shader => Icon::FileShader,
         FileKind::Project => Icon::FileProject,
         FileKind::Data => Icon::FileData,
-        FileKind::Font => Icon::File,
+        FileKind::Font | FileKind::Note => Icon::File,
     }
 }
 
@@ -393,6 +402,7 @@ pub fn kind_color(kind: FileKind) -> Color {
         FileKind::Project => p.file_project,
         FileKind::Data => p.file_data,
         FileKind::Font => p.file_other,
+        FileKind::Note => p.file_note,
     }
 }
 
@@ -470,6 +480,171 @@ fn name_pieces(name: &str, folder: bool, hit: Option<(usize, usize)>) -> Vec<(St
         })
         .collect()
 }
+
+/// A row's name and its dim detail (an image's size, a sound's
+/// length) at the right, never touching: when the row is too narrow
+/// the detail goes first (the card shows it), then the name is cut
+/// with "…" before its extension.
+pub struct NameLine {
+    name: String,
+    base: ControlBase,
+    /// `(text, lit, extension)`, as [`name_pieces`] cuts them.
+    pub pieces: Vec<(String, bool, bool)>,
+    pub detail: Option<String>,
+    /// The name's face (strong for the open scene).
+    pub font: FontRole,
+    pub selected: bool,
+}
+
+impl NameLine {
+    pub fn new() -> Self {
+        Self {
+            name: "NameLine".into(),
+            base: ControlBase::new(),
+            pieces: Vec::new(),
+            detail: None,
+            font: FontRole::Body,
+            selected: false,
+        }
+    }
+
+    /// The pieces as drawn `room` wide: whole when they fit, else the
+    /// name's end cut for "…" and the extension kept (when even that
+    /// does not fit, the whole line is cut).
+    pub fn fitted(
+        pieces: &[(String, bool, bool)],
+        room: f32,
+        measure: &dyn Fn(&str, bool) -> f32,
+    ) -> Vec<(String, bool, bool)> {
+        let width = |p: &[(String, bool, bool)]| -> f32 {
+            p.iter().map(|(t, lit, _)| measure(t, *lit)).sum()
+        };
+        if width(pieces) <= room {
+            return pieces.to_vec();
+        }
+        let ext: Vec<_> = pieces.iter().filter(|p| p.2).cloned().collect();
+        let stem: Vec<_> = pieces.iter().filter(|p| !p.2).cloned().collect();
+        let ext_w = width(&ext);
+        let dots = measure("…", false);
+        let (keep, tail) = if ext_w + dots < room * 0.6 {
+            (stem, ext)
+        } else {
+            (pieces.to_vec(), Vec::new())
+        };
+        let mut left = room - width(&tail) - dots;
+        let mut out = Vec::new();
+        for (text, lit, e) in keep {
+            let w = measure(&text, lit);
+            if w <= left {
+                left -= w;
+                out.push((text, lit, e));
+                continue;
+            }
+            let mut cut = String::new();
+            for c in text.chars() {
+                let mut next = cut.clone();
+                next.push(c);
+                if measure(&next, lit) > left {
+                    break;
+                }
+                cut = next;
+            }
+            if !cut.is_empty() {
+                out.push((cut, lit, e));
+            }
+            break;
+        }
+        out.push(("…".into(), false, false));
+        out.extend(tail);
+        out
+    }
+}
+
+impl Default for NameLine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+super::atlas::editor_control!(NameLine, "EditorNameLine");
+
+impl Control for NameLine {
+    fn base(&self) -> &ControlBase {
+        &self.base
+    }
+    fn base_mut(&mut self) -> &mut ControlBase {
+        &mut self.base
+    }
+
+    /// No width of its own (the row gives it what is left): only the
+    /// line's height.
+    fn measure(&self, _available: Vec2, m: &Measure) -> Vec2 {
+        let size = m.theme().font_size;
+        Vec2::new(0.0, m.text_in("Ag", size, None).y).max(self.min_size())
+    }
+
+    fn wants_mouse(&self) -> bool {
+        false
+    }
+
+    fn draw_control(&self, ui: &mut UiDrawContext) {
+        let p = style::palette();
+        let theme = ui.theme().clone();
+        let size = theme.font_size;
+        let rect = self.rect();
+        let face = |lit: bool, ext: bool| {
+            if lit {
+                theme.font(FontRole::Strong)
+            } else if ext {
+                theme.font(FontRole::Body)
+            } else {
+                theme.font(self.font)
+            }
+        };
+        let detail_size = DETAIL_SIZE;
+        let (fitted, detail) = {
+            let r = ui.render();
+            let measure = |t: &str, lit: bool| r.measure_line(face(lit, false), t, size).width;
+            let name_w: f32 = self.pieces.iter().map(|(t, l, _)| measure(t, *l)).sum();
+            let detail = self.detail.as_ref().and_then(|d| {
+                let w = r
+                    .measure_line(theme.font(FontRole::Body), d, detail_size)
+                    .width;
+                (name_w + space::MD + w <= rect.w).then(|| (d.clone(), w))
+            });
+            (Self::fitted(&self.pieces, rect.w, &measure), detail)
+        };
+        if let Some((d, w)) = &detail {
+            let font = theme.font(FontRole::Body);
+            let m = ui.render().measure_line(font, d, detail_size);
+            let y = rect.y + ((rect.h - m.height) / 2.0).round() + m.offset_y;
+            let at = Vec2::new((rect.x + rect.w - w).round(), y);
+            ui.draw_text_in(font, d, at, detail_size, p.text_muted);
+        }
+        let m = ui.render().measure_line(theme.font(self.font), "Ag", size);
+        let y = rect.y + ((rect.h - m.height) / 2.0).round() + m.offset_y;
+        let mut x = rect.x;
+        for (text, lit, ext) in &fitted {
+            let colour = if *lit {
+                p.accent_fg
+            } else if *ext || text == "…" {
+                p.text_muted
+            } else if self.selected {
+                p.selection_text
+            } else {
+                p.text
+            };
+            let font = face(*lit, *ext);
+            ui.draw_text_in(font, text, Vec2::new(x, y), size, colour);
+            x += ui.render().measure_line(font, text, size).width;
+        }
+    }
+}
+
+ember_ui::control_node!(NameLine);
+
+/// A row's detail's type size.
+const DETAIL_SIZE: f32 = 11.5;
 
 /// An icon-only button of the bar or the card.
 fn icon_button(tip: &str, fallback: &str) -> Button {
@@ -646,20 +821,29 @@ impl ProjectTab {
                 ))
                 .with_anchors(Anchors::FULL_RECT),
         );
+        // An image's preview, the card's width, over its words.
+        let preview = add(
+            tree,
+            column,
+            Panel::new()
+                .with_background(p.scene_view)
+                .with_border(1.0, Some(p.line))
+                .with_corner_radius(6.0)
+                .with_min_size(Vec2::new(0.0, PREVIEW_MIN))
+                .hidden(),
+        );
+        let image = add(
+            tree,
+            preview,
+            PixelImage::new()
+                .with_pad(space::SM)
+                .with_max_scale(PREVIEW_MAX_SCALE)
+                .with_anchors(Anchors::FULL_RECT),
+        );
         let head = add(
             tree,
             column,
             HBox::new().with_spacing(space::MD).collapsing_hidden(),
-        );
-        let preview = add(
-            tree,
-            head,
-            Panel::new()
-                .with_background(p.scene_view)
-                .with_border(1.0, Some(p.line))
-                .with_corner_radius(8.0)
-                .with_min_size(Vec2::new(PREVIEW, PREVIEW))
-                .hidden(),
         );
         let words = add(
             tree,
@@ -791,6 +975,7 @@ impl ProjectTab {
         Card {
             panel,
             preview,
+            image,
             title,
             meta,
             path,
@@ -858,6 +1043,10 @@ impl ProjectTab {
             if let Some(l) = tree.get_as::<Label>(id) {
                 out.push(l.text.clone());
             }
+            if let Some(n) = tree.get_as::<NameLine>(id) {
+                out.extend(n.pieces.iter().map(|(t, _, _)| t.clone()));
+                out.extend(n.detail.clone());
+            }
             stack.extend(tree.children(id).iter().rev().copied());
         }
         out
@@ -883,6 +1072,17 @@ impl ProjectTab {
     pub fn place(&mut self, tree: &mut NodeTree, top: f32, size: Vec2) {
         self.top = top;
         self.size = size;
+        // The preview takes the picture's shape at the dock's width.
+        if is_shown(tree, self.card.preview) {
+            let want = self.preview_h();
+            if let Some(pn) = node_mut::<Panel>(tree, self.card.preview) {
+                let had = pn.base().min_size.y;
+                if (had - want).abs() > 0.5 {
+                    pn.base_mut().min_size.y = want;
+                    self.card_h += want - had;
+                }
+            }
+        }
         place::<Panel>(tree, self.page, Vec2::new(0.0, top), size);
         place::<HBox>(tree, self.bar, Vec2::ZERO, Vec2::new(size.x, BAR_H));
         let shown = tree.get(self.card.panel).is_some_and(|n| n.visible());
@@ -899,6 +1099,29 @@ impl ProjectTab {
             Vec2::new(0.0, BAR_H + list.y),
             Vec2::new(size.x, card),
         );
+    }
+
+    /// The preview's height: the picture fitted in the card's width
+    /// (whole times when it fits, as [`PixelImage`] draws it), between
+    /// [`PREVIEW_MIN`] and [`PREVIEW_MAX`].
+    fn preview_h(&self) -> f32 {
+        let Some(size) = self
+            .info
+            .as_ref()
+            .and_then(|i| i.image.as_ref())
+            .map(|p| p.0.size())
+        else {
+            return PREVIEW_MIN;
+        };
+        let pad = space::SM;
+        let room = Vec2::new(
+            self.size.x - 2.0 * space::PANEL_PAD - 2.0 * pad,
+            PREVIEW_MAX - 2.0 * pad,
+        );
+        let scale = super::image_view::fit_scale(size, room).min(PREVIEW_MAX_SCALE);
+        (size.y * scale + 2.0 * pad)
+            .round()
+            .clamp(PREVIEW_MIN, PREVIEW_MAX)
     }
 
     fn replace(&mut self, tree: &mut NodeTree) {
@@ -1227,24 +1450,23 @@ impl ProjectTab {
             FontRole::Body
         };
         let hit = match_range(&e.name, self.filter.trim());
-        let mut names = Vec::new();
-        for (text, lit, ext) in name_pieces(&e.name, folder, hit) {
-            let (colour, role) = if lit {
-                (p.accent_fg, FontRole::Strong)
-            } else if ext {
-                (p.text_muted, FontRole::Body)
-            } else {
-                (p.text, font)
-            };
-            let id = ctx.spawn_child(hbox, Label::new(text).with_color(colour).with_font(role));
-            if !ext {
-                names.push((id, lit));
-            }
-        }
-        ctx.spawn_child(hbox, Panel::transparent().expanding());
-        // The tail: the open scene, the one armed for placing, or a
-        // detail when it helps (an image's size, a sound's length).
+        // The name takes the room left by the tail, cut with "…" (its
+        // extension kept) when it is longer.
         let placing = self.placing.as_deref() == Some(e.rel.as_str());
+        let line = NameLine {
+            pieces: name_pieces(&e.name, folder, hit),
+            font,
+            detail: if open || placing {
+                None
+            } else {
+                row_detail(files, e)
+            },
+            ..NameLine::new()
+        };
+        let id = ctx.spawn_child(hbox, line.expanding());
+        let names = vec![(id, false)];
+        // The tail: the open scene, the one armed for placing (a detail,
+        // an image's size or a sound's length, is the name line's).
         if open || placing {
             let dot = Panel::new()
                 .with_background(p.accent)
@@ -1264,11 +1486,6 @@ impl ProjectTab {
                 Label::new(if open { "open" } else { "placing" })
                     .with_size(11.5)
                     .with_color(p.text_muted),
-            );
-        } else if let Some(detail) = row_detail(files, e) {
-            ctx.spawn_child(
-                hbox,
-                Label::new(detail).with_size(11.5).with_color(p.text_muted),
             );
         }
         FileRow {
@@ -1462,6 +1679,10 @@ impl ProjectTab {
                 paint_panel(pn, selected, hovered, false);
             }
             for &(label, lit) in &row.names {
+                if let Some(n) = node_mut::<NameLine>(tree, label) {
+                    n.selected = selected;
+                    continue;
+                }
                 let colour = if lit {
                     p.accent_fg
                 } else if selected {
@@ -1491,20 +1712,12 @@ impl ProjectTab {
 
     /// Show the card of `info` (from `EditorApp`), its image previewed.
     pub fn show_info(&mut self, ctx: &mut NodeContext, info: FileInfo) {
-        if let Some(old) = self.image.take() {
-            ctx.despawn(old);
-        }
-        if let Some((texture, size)) = info.image {
-            let widget = Image::new(texture, size)
-                .with_mode(ImageMode::AspectFit)
-                .with_anchors(Anchors::FULL_RECT);
-            let id = ctx.spawn_child(self.card.preview, widget);
-            if let Some(i) = node_mut::<Image>(ctx.tree(), id) {
-                let base = i.base_mut();
-                base.offset = Vec2::splat(space::SM);
-                base.min_size = Vec2::splat(PREVIEW - 2.0 * space::SM);
-            }
-            self.image = Some(id);
+        let picture = info.image.as_ref().map(|p| p.0.clone());
+        self.image = picture.is_some().then_some(self.card.image);
+        // The card grows by the preview: the selected row stays in view.
+        self.reveal |= picture.is_some();
+        if let Some(v) = node_mut::<PixelImage>(ctx.tree(), self.card.image) {
+            v.set_picture(picture);
         }
         self.setting = info.setting;
         self.info = Some(info);
@@ -1528,7 +1741,8 @@ impl ProjectTab {
         set_label(tree, c.title, entry.name.as_str());
         let mut meta: Vec<String> = Vec::new();
         if let Some(i) = &info {
-            if let Some((_, size)) = i.image {
+            if let Some(p) = &i.image {
+                let size = p.0.size();
                 meta.push(format!("{} × {}", size.x as u32, size.y as u32));
             }
             if let Some((secs, rate)) = i.sound {
@@ -1537,6 +1751,9 @@ impl ProjectTab {
             }
             if let Some(n) = i.nodes {
                 meta.push(format!("{n} node{}", if n == 1 { "" } else { "s" }));
+            }
+            if let Some(n) = i.words {
+                meta.push(format!("{n} word{}", if n == 1 { "" } else { "s" }));
             }
             if kind != FileKind::Folder {
                 meta.push(super::human_size(i.bytes));
@@ -1560,10 +1777,9 @@ impl ProjectTab {
         let loading = info.is_none() && kind != FileKind::Folder;
         set_visible(tree, c.meta, !meta.is_empty() || loading);
         set_visible(tree, c.preview, image);
-        if let Some(i) = self.image
-            && let Some(img) = node_mut::<Image>(tree, i)
-        {
-            img.base_mut().visible = image;
+        let preview_h = self.preview_h();
+        if let Some(pn) = node_mut::<Panel>(tree, c.preview) {
+            pn.base_mut().min_size.y = preview_h;
         }
         // A sound's player.
         let sound = match setting {
@@ -1642,7 +1858,11 @@ impl ProjectTab {
             }
             + LINE_GAP
             + META_H;
-        let head = if image { lines.max(PREVIEW) } else { lines };
+        let head = if image {
+            lines + preview_h + CARD_GAP
+        } else {
+            lines
+        };
         let player = if sound.is_some() {
             2.0 * CARD_GAP + PLAYER_H + VOLUME_H
         } else {
@@ -1682,7 +1902,7 @@ impl ProjectTab {
                 Some(("Open".into(), send(C::OpenScene(rel.clone())), true)),
                 Some(("Place in scene".into(), send(C::PlaceInstance(rel)))),
             ),
-            FileKind::Script | FileKind::Shader => (
+            FileKind::Script | FileKind::Shader | FileKind::Note => (
                 Some(("Open".into(), send(C::OpenScriptFile(rel.clone())), true)),
                 reveal,
             ),
@@ -1694,7 +1914,15 @@ impl ProjectTab {
                 Some(("Open".into(), send(C::OpenTilesFile(rel.clone())), true)),
                 reveal,
             ),
-            FileKind::Image | FileKind::Aseprite => (
+            FileKind::Image => (
+                Some((
+                    "Place in scene".into(),
+                    send(C::PlaceInstance(rel.clone())),
+                    true,
+                )),
+                Some(("Open".to_string(), send(C::OpenScriptFile(rel)))),
+            ),
+            FileKind::Aseprite => (
                 Some((
                     "Place in scene".into(),
                     send(C::PlaceInstance(rel.clone())),
@@ -1828,7 +2056,7 @@ impl ProjectTab {
                     file(FileOp::PlayScene(rel.clone())),
                 ));
             }
-            FileKind::Script | FileKind::Shader => {
+            FileKind::Script | FileKind::Shader | FileKind::Note => {
                 out.push(open_item(C::OpenScriptFile(rel.clone())))
             }
             FileKind::Sprites => out.push(open_item(C::OpenSpritesFile(rel.clone()))),
@@ -1846,6 +2074,7 @@ impl ProjectTab {
                     "",
                     send(C::PlaceInstance(rel.clone())),
                 ));
+                out.push(open_item(C::OpenScriptFile(rel.clone())));
                 let filter = match self.setting_of(&rel) {
                     Some(ImportSetting::Image { filter }) => filter,
                     _ => Filter::Nearest,
@@ -2463,7 +2692,10 @@ pub fn open_command(e: &FileEntry) -> Option<EditorCommand> {
     let rel = e.rel.clone();
     Some(match e.kind {
         FileKind::Scene => C::OpenScene(rel),
-        FileKind::Script | FileKind::Shader => C::OpenScriptFile(rel),
+        // A note and a picture open as tabs of the script view.
+        FileKind::Script | FileKind::Shader | FileKind::Note | FileKind::Image => {
+            C::OpenScriptFile(rel)
+        }
         FileKind::Sprites => C::OpenSpritesFile(rel),
         FileKind::TileSet => C::OpenTilesFile(rel),
         _ => return None,
@@ -2618,18 +2850,12 @@ impl EditorApp {
         let path = files.path(rel);
         let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         let kind = FileKind::of(&path);
+        // Its own decoded copy: drawn crisp or smoothly scaled
+        // whatever the game's filter for it is.
         let image = if kind == Some(FileKind::Image) {
-            match self
-                .doc
-                .resource_assets()
-                .map(|a| a.texture(rel, ctx.render()))
-            {
-                Some(Ok(tex)) => {
-                    let t = tex.get();
-                    Some((t.id, Vec2::new(t.width as f32, t.height as f32)))
-                }
-                _ => None,
-            }
+            super::image_view::Picture::load(&path)
+                .ok()
+                .map(|p| PictureRef(Arc::new(p)))
         } else {
             None
         };
@@ -2646,6 +2872,16 @@ impl EditorApp {
         } else {
             None
         };
+        let words = if kind == Some(FileKind::Note) {
+            std::fs::read_to_string(&path).ok().map(|t| {
+                let (_, body) = crate::help::markdown::frontmatter(&t);
+                body.split_whitespace()
+                    .filter(|w| w.chars().any(char::is_alphanumeric))
+                    .count()
+            })
+        } else {
+            None
+        };
         let setting = files
             .imports()
             .get(rel)
@@ -2658,6 +2894,7 @@ impl EditorApp {
             setting,
             sound,
             nodes,
+            words,
         };
         if let Some(p) = self.panels {
             super::with_panel::<super::Outline>(ctx, p.outline, |o, ctx| {
@@ -2911,6 +3148,27 @@ impl EditorApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_name_is_cut_before_its_extension() {
+        let one = |t: &str, _: bool| t.chars().count() as f32;
+        let pieces = name_pieces("sheet_1_overview.png", false, None);
+        let text =
+            |p: Vec<(String, bool, bool)>| -> String { p.into_iter().map(|(t, _, _)| t).collect() };
+        assert_eq!(
+            text(NameLine::fitted(&pieces, 30.0, &one)),
+            "sheet_1_overview.png"
+        );
+        assert_eq!(
+            text(NameLine::fitted(&pieces, 14.0, &one)),
+            "sheet_1_o….png"
+        );
+        // Too narrow to keep the extension: the line is cut.
+        assert_eq!(text(NameLine::fitted(&pieces, 6.0, &one)), "sheet…");
+        // The filter's match keeps its light.
+        let lit = name_pieces("sheet_1_overview.png", false, Some((0, 5)));
+        assert!(NameLine::fitted(&lit, 12.0, &one)[0].1);
+    }
 
     #[test]
     fn a_match_ignores_case_and_keeps_byte_ranges() {

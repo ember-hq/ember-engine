@@ -38,6 +38,7 @@ pub mod imports;
 pub mod live;
 pub mod locks;
 pub mod mcp;
+pub mod notes;
 pub mod ogg;
 pub mod perf;
 pub mod pictures;

@@ -9,6 +9,14 @@ the starter kit.
 
 ### Added
 
+- **Notes and pictures in the editor** (ADR-130). The Project tab lists
+  Markdown notes (`.md`); a note opens rendered in a tab of the Script
+  view (properties, headings, lists and task lists, tables, callouts,
+  code, pictures) and Edit shows its text to change and save. Wikilinks
+  (`[[Note#Heading]]`) and paths open the note, picture, script or scene
+  they name. A picture opens in its own tab: the wheel zooms in whole
+  steps, a drag pans, a double click shows its true size.
+
 - **Polish for the demo game** (ADR-129). `SurfaceLayer2D.smooth_top`
   draws snow as slopes between columns and `smooth_collision` lets a
   capsule glide over footprints (a new sloped `Shape::Ramp` in the
@@ -346,6 +354,12 @@ the starter kit.
   browser's console to see the mean and p95 frame time.
 
 ### Fixed
+
+- **A picture in the Project card shows whole** (ADR-130): fitted to the
+  card's width at whole scales when it fits, smoothly smaller when it is
+  large, centred, on a checkerboard when it has see-through pixels; it
+  was drawn at its own size and cut by the card. A long file name is cut
+  with "…" and no longer runs into its size.
 
 - A `CarvableSprite` made or given a texture by a script has its pixels
   in that same call (no frame of 0); a split-off piece keeps the texture
