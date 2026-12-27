@@ -201,6 +201,14 @@ pub trait Node: Object + NodeName {
         None
     }
 
+    /// `true` for a node whose subtree the lights of a `Darkness2D` must
+    /// not reach (a `ParallaxLayer` or `CanvasLayer` with `lit` off,
+    /// v0.5 P1, ADR-129): it and everything drawn before it are
+    /// darkened flat, to the darkness's colour. Default `false`.
+    fn unlit(&self) -> bool {
+        false
+    }
+
     /// `Some(colour)` for a node that darkens everything drawn before it
     /// ([`Darkness2D`](crate::Darkness2D), v0.4 L3).
     fn darkness(&self) -> Option<ember_core::Color> {

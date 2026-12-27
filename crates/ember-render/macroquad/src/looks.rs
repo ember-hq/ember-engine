@@ -89,6 +89,18 @@ void main() {
     gl_FragColor = vec4(mix(vec3(1.0), c.rgb, c.a), 1.0);
 }";
 
+/// `ambient` over the light map, at most 1: multiplied in before the
+/// light map is, it leaves the ambient colour (v0.5 P1, ADR-129).
+const UNLIT: &str = "#version 100
+varying highp vec2 uv;
+varying lowp vec4 color;
+uniform sampler2D Texture;
+uniform highp vec4 ambient;
+void main() {
+    highp vec3 light = max(texture2D(Texture, uv).rgb, vec3(1.0 / 255.0));
+    gl_FragColor = vec4(min(ambient.rgb / light, vec3(1.0)), 1.0);
+}";
+
 /// Screen, `1 - (1 - src)(1 - dst)`: the colour goes out times its
 /// alpha, and the blend adds it to what is there times one minus it.
 const SCREEN: &str = "#version 100
@@ -262,11 +274,15 @@ pub enum Kind {
     /// macroquad's own drawing, each vertex carrying its model matrix's
     /// move (Q10).
     Placed,
+    /// Multiplies by `ambient` over the light map: what is drawn before
+    /// a `lit: false` layer's end, so the light map later leaves it at
+    /// the ambient colour (v0.5 P1, ADR-129).
+    Unlit,
 }
 
 #[derive(Default)]
 pub struct Looks {
-    materials: [Option<Option<Material>>; 13],
+    materials: [Option<Option<Material>>; 14],
     glow: Option<Texture2D>,
     /// True while drawing on a layer.
     pub layered: bool,
@@ -337,6 +353,7 @@ fn load(kind: Kind) -> Result<Material, macroquad::Error> {
         Kind::Through => THROUGH,
         Kind::Penumbra => PENUMBRA,
         Kind::Multiply => MULTIPLY,
+        Kind::Unlit => UNLIT,
         Kind::Screen => SCREEN,
         Kind::Opaque => OPAQUE,
         Kind::SpriteFx => SPRITE_FX,
@@ -346,7 +363,7 @@ fn load(kind: Kind) -> Result<Material, macroquad::Error> {
     let source = BlendFactor::Value(BlendValue::SourceAlpha);
     let color = match kind {
         Kind::Add | Kind::AddLit => Some(BlendState::new(Equation::Add, source, BlendFactor::One)),
-        Kind::Multiply => Some(BlendState::new(
+        Kind::Multiply | Kind::Unlit => Some(BlendState::new(
             Equation::Add,
             BlendFactor::Value(BlendValue::DestinationColor),
             BlendFactor::Zero,
@@ -394,6 +411,7 @@ fn load(kind: Kind) -> Result<Material, macroquad::Error> {
         Kind::SpriteFx => &["bounds", "texel", "flash", "outline"],
         Kind::NormalWrite => &["basis", "flip"],
         Kind::AddLit | Kind::ThroughLit => &["light", "view"],
+        Kind::Unlit => &["ambient"],
         _ => &[],
     };
     let uniforms = names

@@ -64,6 +64,10 @@ pub struct ParallaxLayer {
     /// children's own z only sort them inside the layer.
     #[export]
     pub z: f32,
+    /// Off: the lights of a Darkness2D do not reach the layer (a far
+    /// background); it and everything behind it are darkened flat.
+    #[export]
+    pub lit: bool,
 }
 
 impl Default for ParallaxLayer {
@@ -78,6 +82,7 @@ impl Default for ParallaxLayer {
             fog_amount: 0.0,
             visible: true,
             z: 0.0,
+            lit: true,
         }
     }
 }
@@ -142,6 +147,9 @@ impl Node for ParallaxLayer {
     }
     fn parallax(&self) -> Option<Parallax> {
         Some(ParallaxLayer::parallax(self))
+    }
+    fn unlit(&self) -> bool {
+        !self.lit
     }
 }
 

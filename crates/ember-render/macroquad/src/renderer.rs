@@ -936,6 +936,156 @@ impl Default for MacroquadRenderer {
     }
 }
 
+impl MacroquadRenderer {
+    /// Draw the light map of `lights` over `ambient`, then lay it over
+    /// the surface with `over` (multiply: the darkness; unlit: what the
+    /// lights must not reach, ADR-129). The caller has called
+    /// `begin_draw`.
+    fn lights_over(
+        &mut self,
+        ambient: Color,
+        lights: &[Light],
+        shadows: &[Outlines],
+        over: &macroquad::material::Material,
+    ) {
+        if self.looks.material(Kind::Add).is_none() {
+            return;
+        }
+        // The map covers the whole surface: one pixel per canvas pixel in
+        // a picture, half the window's otherwise (light is soft).
+        let surface = self.surface();
+        let (w, h) = (surface.width, surface.height);
+        // With normal maps in the scene the light map has the pixels of
+        // the screen, as the relief picture does (v0.5 A2, ADR-111).
+        let full = if surface.sharp { 1.0 } else { surface.scale };
+        let relief = match (
+            self.flush_normals(full),
+            self.looks.material(Kind::AddLit),
+            self.looks.material(Kind::ThroughLit),
+        ) {
+            (Some(t), Some(_), Some(_)) => Some(t),
+            _ => None,
+        };
+        let per = if relief.is_some() {
+            full
+        } else if surface.sharp {
+            1.0
+        } else {
+            0.5 * surface.scale
+        };
+        let (add_kind, through_kind) = if relief.is_some() {
+            (Kind::AddLit, Kind::ThroughLit)
+        } else {
+            (Kind::Add, Kind::Through)
+        };
+        let size = |v: f32| ((v * per).ceil() as u32).max(1);
+        let map = self.light_map.sized(size(w), size(h), FilterMode::Linear);
+        // Lights are placed by the camera alone, not by a node's transform.
+        self.unmodel();
+        set_camera(&looks::over(&map, w, h));
+        self.stats.target_switches += 2;
+        // SAFETY: as in `apply_scissor`.
+        unsafe { get_internal_gl() }.quad_gl.scissor(None);
+        // Alpha 1 everywhere: no shadow yet (ADR-101).
+        clear_background(color_to_mq(Color::rgba(
+            ambient.r, ambient.g, ambient.b, 1.0,
+        )));
+        let glow = self.looks.glow();
+        let surface = Rect::new(0.0, 0.0, w, h);
+        let mut in_use = None;
+        for (i, light) in lights.iter().enumerate() {
+            if !surface.intersects(&self.camera.rect_to_screen(light.bounds())) {
+                continue;
+            }
+            // What stops it, through the camera: convex pieces, alpha 0 in
+            // the map while it is drawn, then 1 again.
+            let pieces = match shadows.get(i) {
+                Some(casters) if light.shadows && !casters.is_empty() => {
+                    looks::shadow_pieces(&casters.shadows(light.center, light.radius), |p| {
+                        self.camera.world_to_screen(p)
+                    })
+                }
+                _ => Vec::new(),
+            };
+            let shaded = !pieces.is_empty()
+                && self.looks.material(Kind::ShadowMask).is_some()
+                && self.looks.material(through_kind).is_some();
+            // Soft edges, outside the hard ones (ADR-105).
+            let soft = match shadows.get(i) {
+                Some(casters)
+                    if shaded
+                        && light.blur > 0.0
+                        && self.looks.material(Kind::Penumbra).is_some() =>
+                {
+                    let wedges = casters.penumbrae(light.center, light.radius, light.blur);
+                    looks::penumbra_vertices(&wedges, |p| self.camera.world_to_screen(p))
+                }
+                _ => Vec::new(),
+            };
+            if shaded {
+                let piece_vertices: usize = pieces.iter().map(|p| p.0.len()).sum();
+                self.stats.vertices += 2 * (piece_vertices + soft.len()) as u64;
+                self.use_kind(Kind::ShadowMask, &mut in_use);
+                looks::draw_pieces(&pieces, 0.0);
+                if !soft.is_empty() {
+                    self.use_kind(Kind::Penumbra, &mut in_use);
+                    looks::draw_penumbrae(&soft);
+                }
+                self.use_kind(through_kind, &mut in_use);
+            } else {
+                self.use_kind(add_kind, &mut in_use);
+            }
+            let (center, radius) = (
+                self.camera.world_to_screen(light.center),
+                self.camera.length(light.radius),
+            );
+            if let Some(normals) = &relief
+                && let Some(m) = self.looks.material(add_kind)
+                && let Some(t) = self.looks.material(through_kind)
+            {
+                let height = self.camera.length(light.height);
+                self.stats.material_changes += 6;
+                for m in [m, t] {
+                    m.set_uniform("light", [center.x, center.y, height.max(0.001), 0.0]);
+                    m.set_uniform("view", [w, h, 0.0, 0.0]);
+                    m.set_texture("Normals", normals.texture.clone());
+                }
+            }
+            let (points, indices) = looks::light_mesh(light, center, radius);
+            // A colour holds up to 1: a stronger light is drawn again.
+            let mut left = light.energy.min(8.0);
+            while left > 0.0 {
+                let e = left.min(1.0);
+                left -= 1.0;
+                let vertices: Vec<Vertex> = points
+                    .iter()
+                    .map(|(p, uv, strength)| {
+                        let c = light.color;
+                        let color = macroquad::color::Color::new(c.r, c.g, c.b, e * strength);
+                        Vertex::new(p.x, p.y, 0.0, uv.x, uv.y, color)
+                    })
+                    .collect();
+                self.stats.vertices += vertices.len() as u64;
+                // SAFETY: as in `apply_scissor`.
+                let gl = unsafe { get_internal_gl() };
+                gl.quad_gl.texture(Some(&glow));
+                gl.quad_gl.draw_mode(DrawMode::Triangles);
+                gl.quad_gl.geometry(&vertices, &indices);
+            }
+            if shaded {
+                self.use_kind(Kind::ShadowMask, &mut in_use);
+                looks::draw_pieces(&pieces, 1.0);
+                looks::draw_penumbrae(&soft);
+            }
+        }
+        self.back_to_surface();
+        gl_use_material(over);
+        looks::draw_target(&map.texture, macroquad::math::Rect::new(0.0, 0.0, w, h));
+        self.looks.use_blend(self.blend);
+        self.sync_transform();
+    }
+}
+
 impl RenderingServer for MacroquadRenderer {
     fn begin_frame(&mut self, viewport: Rect) {
         self.last_stats = std::mem::take(&mut self.stats);
@@ -1471,144 +1621,20 @@ impl RenderingServer for MacroquadRenderer {
 
     fn draw_lights(&mut self, ambient: Color, lights: &[Light], shadows: &[Outlines]) {
         self.begin_draw();
-        let (Some(_), Some(multiply)) = (
-            self.looks.material(Kind::Add),
-            self.looks.material(Kind::Multiply),
-        ) else {
+        let Some(multiply) = self.looks.material(Kind::Multiply) else {
             return;
         };
-        // The map covers the whole surface: one pixel per canvas pixel in
-        // a picture, half the window's otherwise (light is soft).
-        let surface = self.surface();
-        let (w, h) = (surface.width, surface.height);
-        // With normal maps in the scene the light map has the pixels of
-        // the screen, as the relief picture does (v0.5 A2, ADR-111).
-        let full = if surface.sharp { 1.0 } else { surface.scale };
-        let relief = match (
-            self.flush_normals(full),
-            self.looks.material(Kind::AddLit),
-            self.looks.material(Kind::ThroughLit),
-        ) {
-            (Some(t), Some(_), Some(_)) => Some(t),
-            _ => None,
+        self.lights_over(ambient, lights, shadows, &multiply);
+    }
+
+    fn draw_unlit(&mut self, ambient: Color, lights: &[Light], shadows: &[Outlines]) {
+        self.begin_draw();
+        let Some(unlit) = self.looks.material(Kind::Unlit) else {
+            return;
         };
-        let per = if relief.is_some() {
-            full
-        } else if surface.sharp {
-            1.0
-        } else {
-            0.5 * surface.scale
-        };
-        let (add_kind, through_kind) = if relief.is_some() {
-            (Kind::AddLit, Kind::ThroughLit)
-        } else {
-            (Kind::Add, Kind::Through)
-        };
-        let size = |v: f32| ((v * per).ceil() as u32).max(1);
-        let map = self.light_map.sized(size(w), size(h), FilterMode::Linear);
-        // Lights are placed by the camera alone, not by a node's transform.
-        self.unmodel();
-        set_camera(&looks::over(&map, w, h));
-        self.stats.target_switches += 2;
-        // SAFETY: as in `apply_scissor`.
-        unsafe { get_internal_gl() }.quad_gl.scissor(None);
-        // Alpha 1 everywhere: no shadow yet (ADR-101).
-        clear_background(color_to_mq(Color::rgba(
-            ambient.r, ambient.g, ambient.b, 1.0,
-        )));
-        let glow = self.looks.glow();
-        let surface = Rect::new(0.0, 0.0, w, h);
-        let mut in_use = None;
-        for (i, light) in lights.iter().enumerate() {
-            if !surface.intersects(&self.camera.rect_to_screen(light.bounds())) {
-                continue;
-            }
-            // What stops it, through the camera: convex pieces, alpha 0 in
-            // the map while it is drawn, then 1 again.
-            let pieces = match shadows.get(i) {
-                Some(casters) if light.shadows && !casters.is_empty() => {
-                    looks::shadow_pieces(&casters.shadows(light.center, light.radius), |p| {
-                        self.camera.world_to_screen(p)
-                    })
-                }
-                _ => Vec::new(),
-            };
-            let shaded = !pieces.is_empty()
-                && self.looks.material(Kind::ShadowMask).is_some()
-                && self.looks.material(through_kind).is_some();
-            // Soft edges, outside the hard ones (ADR-105).
-            let soft = match shadows.get(i) {
-                Some(casters)
-                    if shaded
-                        && light.blur > 0.0
-                        && self.looks.material(Kind::Penumbra).is_some() =>
-                {
-                    let wedges = casters.penumbrae(light.center, light.radius, light.blur);
-                    looks::penumbra_vertices(&wedges, |p| self.camera.world_to_screen(p))
-                }
-                _ => Vec::new(),
-            };
-            if shaded {
-                let piece_vertices: usize = pieces.iter().map(|p| p.0.len()).sum();
-                self.stats.vertices += 2 * (piece_vertices + soft.len()) as u64;
-                self.use_kind(Kind::ShadowMask, &mut in_use);
-                looks::draw_pieces(&pieces, 0.0);
-                if !soft.is_empty() {
-                    self.use_kind(Kind::Penumbra, &mut in_use);
-                    looks::draw_penumbrae(&soft);
-                }
-                self.use_kind(through_kind, &mut in_use);
-            } else {
-                self.use_kind(add_kind, &mut in_use);
-            }
-            let (center, radius) = (
-                self.camera.world_to_screen(light.center),
-                self.camera.length(light.radius),
-            );
-            if let Some(normals) = &relief
-                && let Some(m) = self.looks.material(add_kind)
-                && let Some(t) = self.looks.material(through_kind)
-            {
-                let height = self.camera.length(light.height);
-                self.stats.material_changes += 6;
-                for m in [m, t] {
-                    m.set_uniform("light", [center.x, center.y, height.max(0.001), 0.0]);
-                    m.set_uniform("view", [w, h, 0.0, 0.0]);
-                    m.set_texture("Normals", normals.texture.clone());
-                }
-            }
-            let (points, indices) = looks::light_mesh(light, center, radius);
-            // A colour holds up to 1: a stronger light is drawn again.
-            let mut left = light.energy.min(8.0);
-            while left > 0.0 {
-                let e = left.min(1.0);
-                left -= 1.0;
-                let vertices: Vec<Vertex> = points
-                    .iter()
-                    .map(|(p, uv, strength)| {
-                        let c = light.color;
-                        let color = macroquad::color::Color::new(c.r, c.g, c.b, e * strength);
-                        Vertex::new(p.x, p.y, 0.0, uv.x, uv.y, color)
-                    })
-                    .collect();
-                self.stats.vertices += vertices.len() as u64;
-                // SAFETY: as in `apply_scissor`.
-                let gl = unsafe { get_internal_gl() };
-                gl.quad_gl.texture(Some(&glow));
-                gl.quad_gl.draw_mode(DrawMode::Triangles);
-                gl.quad_gl.geometry(&vertices, &indices);
-            }
-            if shaded {
-                self.use_kind(Kind::ShadowMask, &mut in_use);
-                looks::draw_pieces(&pieces, 1.0);
-                looks::draw_penumbrae(&soft);
-            }
-        }
-        self.back_to_surface();
-        gl_use_material(&multiply);
-        looks::draw_target(&map.texture, macroquad::math::Rect::new(0.0, 0.0, w, h));
-        self.looks.use_blend(self.blend);
-        self.sync_transform();
+        unlit.set_uniform("ambient", [ambient.r, ambient.g, ambient.b, 1.0]);
+        self.stats.material_changes += 1;
+        self.lights_over(ambient, lights, shadows, &unlit);
     }
 
     fn create_shader(&mut self, code: &ShaderCode) -> Result<ShaderId, ServerError> {

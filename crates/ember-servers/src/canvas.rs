@@ -204,6 +204,9 @@ impl RenderingServer for Canvas<'_> {
     fn draw_lights(&mut self, ambient: Color, lights: &[Light], shadows: &[Outlines]) {
         self.inner.draw_lights(ambient, lights, shadows);
     }
+    fn draw_unlit(&mut self, ambient: Color, lights: &[Light], shadows: &[Outlines]) {
+        self.inner.draw_unlit(ambient, lights, shadows);
+    }
     fn create_shader(&mut self, code: &ShaderCode) -> Result<ShaderId, ServerError> {
         self.inner.create_shader(code)
     }

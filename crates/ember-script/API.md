@@ -550,6 +550,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `rotation` | number | `0` | Turns the whole layer, in radians. |
 | `scale` | vector | `vec2(1, 1)` | Grows or shrinks the whole layer: 1 is its own size. |
 | `visible` | bool | `true` | Off hides the layer and everything on it. |
+| `lit` | bool | `true` | Off: the lights of a Darkness2D do not reach this layer; it is darkened flat. For a backdrop behind the world (layer below 0). |
 
 ### CarvableSprite
 
@@ -879,6 +880,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `fog_amount` | number | `0` | How misty the layer looks, from 0 (as painted) to 1 (all fog colour). Far layers want more. |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 | `z` | number | `0` | Where the whole layer draws among the world: lower is behind. Its children's own z only sort them inside the layer. |
+| `lit` | bool | `true` | Off: the lights of a Darkness2D do not reach the layer (a far background); it and everything behind it are darkened flat. |
 
 ### Particles2D
 

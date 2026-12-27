@@ -1475,7 +1475,7 @@ impl NodeTree {
                 id,
                 Affine2::IDENTITY,
                 0.0,
-                (0, false),
+                (0, false, false),
                 None,
                 &walk,
                 &mut items,
@@ -1503,19 +1503,59 @@ impl NodeTree {
         let mut band: Option<NodeId> = None;
         let mut fogged: Option<Band> = None;
         let pass = ctx.pass();
-        for item in &items {
+        let drawn = |item: &DrawItem| {
+            self.get(item.id).is_some_and(|node| {
+                pass == DrawPass::All || (item.screen || node.is_ui()) == (pass == DrawPass::Screen)
+            })
+        };
+        // Layers the lights must not reach (ADR-129): once the last of
+        // them before the first darkness is drawn, everything so far is
+        // kept from that darkness's lights.
+        let mut unlit_plan = items
+            .iter()
+            .position(|i| {
+                matches!(i.kind, DrawKind::Node)
+                    && drawn(i)
+                    && self.get(i.id).and_then(|n| n.darkness()).is_some()
+            })
+            .and_then(|dark| {
+                let last = items[..dark].iter().rposition(|i| i.unlit && drawn(i))?;
+                Some((last + 1, dark))
+            });
+        for (index, item) in items.iter().enumerate() {
             let Some(node) = self.get(item.id) else {
                 continue;
             };
-            if pass != DrawPass::All && (item.screen || node.is_ui()) != (pass == DrawPass::Screen)
-            {
+            if !drawn(item) {
                 continue;
             }
+            let mut keep_out_lights =
+                |ctx: &mut DrawContext, pushed: &mut Option<Affine2>, in_screen: bool| {
+                    let Some((_, dark)) = unlit_plan.filter(|(after, _)| index >= *after) else {
+                        return;
+                    };
+                    unlit_plan = None;
+                    let Some(ambient) = self.get(items[dark].id).and_then(|n| n.darkness()) else {
+                        return;
+                    };
+                    if pushed.take().is_some() {
+                        ctx.render().pop_transform();
+                    }
+                    if in_screen {
+                        ctx.leave_screen_space();
+                    }
+                    let (lights, shadows) = self.lights(&items, &items[dark], ctx);
+                    ctx.render().draw_unlit(ambient, &lights, &shadows);
+                    if in_screen {
+                        ctx.enter_screen_space();
+                    }
+                };
             let item_band = item.band.map(|b| b.id);
             if item_band != band {
                 if let Some(open) = fogged.take() {
                     end_fog(ctx, &open);
                 }
+                keep_out_lights(ctx, &mut pushed, in_screen);
                 if let Some(b) = item.band.filter(|b| b.fog.is_some())
                     && ctx.render().begin_layer(shown)
                 {
@@ -1526,6 +1566,7 @@ impl NodeTree {
                 }
                 band = item_band;
             }
+            keep_out_lights(ctx, &mut pushed, in_screen);
             if item.screen != in_screen {
                 if pushed.take().is_some() {
                     ctx.render().pop_transform();
@@ -2182,7 +2223,7 @@ impl NodeTree {
         id: NodeId,
         space: Affine2,
         base_z: f32,
-        canvas: (i32, bool),
+        canvas: (i32, bool, bool),
         band: Option<Band>,
         walk: &Walk,
         out: &mut Vec<DrawItem>,
@@ -2191,6 +2232,8 @@ impl NodeTree {
         if !node.visible() {
             return;
         }
+        let unlit = canvas.2 || node.unlit();
+        let canvas = (canvas.0, canvas.1);
         // A canvas layer starts over: its own layer, screen space, none
         // of its ancestors' transforms.
         let (space, base_z, (layer, screen)) = match node.canvas_layer() {
@@ -2206,6 +2249,7 @@ impl NodeTree {
             space,
             kind,
             band,
+            unlit,
             seq: 0,
         };
         if node.draws_with_children() {
@@ -2253,7 +2297,7 @@ impl NodeTree {
                     _ => own * Affine2::from_translation(Vec2::new(kx as f32, ky as f32) * repeat),
                 };
                 for child in self.children(id) {
-                    self.collect_draws(*child, copy, z, (layer, screen), band, walk, out);
+                    self.collect_draws(*child, copy, z, (layer, screen, unlit), band, walk, out);
                 }
             }
         }
@@ -2344,6 +2388,8 @@ struct DrawItem {
     kind: DrawKind,
     /// The parallax layer it is drawn in, if any (A6).
     band: Option<Band>,
+    /// In a subtree the lights must not reach (`lit` off, ADR-129).
+    unlit: bool,
     /// Its place in tree order, before sorting.
     seq: usize,
 }
