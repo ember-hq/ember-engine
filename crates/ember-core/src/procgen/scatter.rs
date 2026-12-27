@@ -442,10 +442,24 @@ impl Scatter {
             })
     }
 
+    /// Whether a kind's rule reads the ground's slope or relief.
+    fn reads_shape(&self) -> bool {
+        self.kinds
+            .iter()
+            .any(|k| k.slope != Span::ANY || k.relief != Span::ANY)
+    }
+
     /// The kind and radius at a candidate, or `None`.
     fn propose(&self, c: &Candidate, surface: Option<&dyn Fn(f64) -> f64>) -> Option<Proposal> {
         let ground = match surface {
-            Some(s) => ground_at(s, c.x, self.slope_step, self.relief_reach),
+            // Slope and relief cost four more samples: only when a rule
+            // reads them.
+            Some(s) if self.reads_shape() => ground_at(s, c.x, self.slope_step, self.relief_reach),
+            Some(s) => Ground {
+                y: s(c.x),
+                slope: 0.0,
+                relief: 0.0,
+            },
             None => Ground {
                 y: 0.0,
                 slope: 0.0,
