@@ -1140,8 +1140,11 @@ impl RenderingServer for MacroquadRenderer {
         if let Some(s) = &mut self.offscreen {
             s.target.sized(s.width, s.height, FilterMode::Nearest);
             self.back_to_surface();
-            clear_background(BLACK);
         }
+        // The frame starts black because the engine says so (ADR-136),
+        // in a window as on a picture: macroquad clears its window too,
+        // and no other backend is asked to.
+        clear_background(BLACK);
         self.apply_scissor(None);
         self.transforms.clear();
         self.sync_transform();

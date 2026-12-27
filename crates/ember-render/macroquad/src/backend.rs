@@ -3,12 +3,10 @@
 
 use ember_servers::Backend;
 
-use crate::MacroquadRenderer;
+use crate::{Macroquad, MacroquadRenderer};
 
 /// OpenGL through macroquad, in a window nobody sees: see
 /// [`run_hidden`](crate::run_hidden) for what each system shows.
-pub struct Macroquad;
-
 impl Backend for Macroquad {
     type Renderer = MacroquadRenderer;
     const NAME: &'static str = "macroquad";

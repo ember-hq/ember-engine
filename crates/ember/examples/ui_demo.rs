@@ -124,11 +124,8 @@ fn main() {
         }
     });
 
-    let scene = SceneLoop::new(
-        tree,
-        MacroquadRenderer::new(),
-        MacroquadAudio::new(),
-        Rect::new(0.0, 0.0, W, H),
+    open_window(
+        WindowConfig::new("ui_demo", W as i32, H as i32),
+        move |renderer, audio| SceneLoop::new(tree, renderer, audio, Rect::new(0.0, 0.0, W, H)),
     );
-    run_window("ui_demo", W as i32, H as i32, scene);
 }

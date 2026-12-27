@@ -19,12 +19,11 @@ use crate::app::start::{self, StartScreen};
 use crate::app::{EditorApp, WINDOW_H, WINDOW_W, build_app_tree};
 use crate::{Document, value};
 use ember_assets::AssetServer;
-use ember_audio_macroquad::MacroquadAudio;
 use ember_core::ClassDB;
 use ember_core::math::Rect;
 use ember_input::ActionMap;
-use ember_render_macroquad::{MacroquadRenderer, WindowConfig, run_window_with};
 use ember_scene::SceneLoop;
+use ember_servers::WindowConfig;
 use glam::Vec2;
 use std::path::{Path, PathBuf};
 
@@ -187,14 +186,7 @@ pub fn run(mut config: EditorConfig) {
         .with_viewport(config.viewport)
         .with_action_map(config.action_map)
         .with_storage(crate::recent::editor_storage());
-    let editor = SceneLoop::new(
-        build_app_tree(app),
-        MacroquadRenderer::new(),
-        MacroquadAudio::new(),
-        Rect::new(0.0, 0.0, WINDOW_W, WINDOW_H),
-    )
-    // The panels follow the window when it is resized.
-    .with_viewport_following_window();
+    let tree = build_app_tree(app);
     // The close button asks first when there are unsaved changes (ADR-045).
     let window = WindowConfig::new(
         &format!("Ember Editor — {path}"),
@@ -205,7 +197,16 @@ pub fn run(mut config: EditorConfig) {
     // Sharp text and icons on a Retina screen (v0.4 D7.6); games keep
     // their own setting.
     .high_dpi(true);
-    run_window_with(window, editor);
+    crate::backend::open_window(window, move |renderer, audio| {
+        SceneLoop::new(
+            tree,
+            renderer,
+            audio,
+            Rect::new(0.0, 0.0, WINDOW_W, WINDOW_H),
+        )
+        // The panels follow the window when it is resized.
+        .with_viewport_following_window()
+    });
 }
 
 /// What the `ember-editor` command opens (ADR-071).
@@ -458,19 +459,20 @@ fn run_command(args: &[String], classes: ClassDB) -> ClassDB {
 
 /// Open the editor window on `tree`.
 fn open_window(title: &str, tree: ember_scene::NodeTree) {
-    let editor = SceneLoop::new(
-        tree,
-        MacroquadRenderer::new(),
-        MacroquadAudio::new(),
-        Rect::new(0.0, 0.0, WINDOW_W, WINDOW_H),
-    )
-    .with_viewport_following_window()
-    // Shortcuts by the letter typed: Cmd+Z on AZERTY too (v0.4.2).
-    .with_typed_keys();
     let window = WindowConfig::new(title, WINDOW_W as i32, WINDOW_H as i32)
         .confirm_close(true)
         .high_dpi(true);
-    run_window_with(window, editor);
+    crate::backend::open_window(window, move |renderer, audio| {
+        SceneLoop::new(
+            tree,
+            renderer,
+            audio,
+            Rect::new(0.0, 0.0, WINDOW_W, WINDOW_H),
+        )
+        .with_viewport_following_window()
+        // Shortcuts by the letter typed: Cmd+Z on AZERTY too (v0.4.2).
+        .with_typed_keys()
+    });
 }
 
 /// Open `scene` only to read it, its instances and files named from

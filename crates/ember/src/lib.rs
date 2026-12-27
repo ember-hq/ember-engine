@@ -27,13 +27,9 @@
 //!     let mut tree = NodeTree::new();
 //!     let root = tree.insert(Hello { name: "Hello".into() });
 //!     tree.set_root(root);
-//!     let game = SceneLoop::new(
-//!         tree,
-//!         MacroquadRenderer::new(),
-//!         MacroquadAudio::new(),
-//!         Rect::new(0.0, 0.0, 320.0, 240.0),
-//!     );
-//!     run_window("Hello", 320, 240, game);
+//!     open_window(WindowConfig::new("Hello", 320, 240), move |renderer, audio| {
+//!         SceneLoop::new(tree, renderer, audio, Rect::new(0.0, 0.0, 320.0, 240.0))
+//!     });
 //! }
 //! ```
 //!
@@ -43,12 +39,15 @@
 pub use ember_core::MainLoop;
 pub use project::{ProjectRun, run_project};
 
+/// The window a game runs in: [`open_window`] (ADR-136).
+pub mod host;
 /// A dev run feeding the editor's Profiler tab from its own window.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod profile_pipe;
 /// Run a game from its project folder (`game.eproject`, ADR-067).
 pub mod project;
-pub use ember_render_macroquad::{WindowConfig, WindowIcon, run, run_window, run_window_with};
+pub use ember_render_macroquad::{run, run_window, run_window_with};
+pub use host::{WindowConfig, WindowIcon, open_window};
 
 /// The `AssetServer`: textures, fonts, clips, scenes, hot reload.
 pub use ember_assets as assets;
@@ -81,14 +80,13 @@ pub mod __private {
 
 /// What most game code needs: `use ember::prelude::*;`.
 pub mod prelude {
+    pub use crate::host::{WindowConfig, WindowIcon, open_window};
     pub use ember_audio_macroquad::MacroquadAudio;
     pub use ember_core::math::{Rect, Transform2D};
     pub use ember_core::{Color, MainLoop, Object};
     pub use ember_input::prelude::*;
     pub use ember_macros::Node;
-    pub use ember_render_macroquad::{
-        MacroquadRenderer, WindowConfig, WindowIcon, run, run_window, run_window_with,
-    };
+    pub use ember_render_macroquad::{MacroquadRenderer, run, run_window, run_window_with};
     pub use ember_scene::prelude::*;
     pub use ember_servers::{AudioServer, Camera2d, RenderingServer};
     pub use ember_ui::prelude::*;

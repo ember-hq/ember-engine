@@ -596,25 +596,29 @@ pub fn play(args: DemoArgs, classes: ClassDB) -> i32 {
         ..Options::default()
     };
     let player = Player::new(script, &path, opts);
-    let editor = SceneLoop::new(
-        tree,
-        Tap::new(ember_render_macroquad::MacroquadRenderer::new()),
-        ember_audio_macroquad::MacroquadAudio::new(),
-        Rect::new(0.0, 0.0, crate::app::WINDOW_W, crate::app::WINDOW_H),
-    )
-    .with_viewport_following_window();
-    let mut demo = DemoLoop::new(editor, player);
-    if let Some(dir) = &args.record {
-        demo = demo.recording(Recorder::new(dir, &name));
-    }
-    if args.window == WindowSize::Max {
-        demo = demo.maximized();
-    }
+    let recorder = args.record.as_ref().map(|dir| Recorder::new(dir, &name));
+    let maximized = args.window == WindowSize::Max;
     let (w, h) = args.window.opening();
-    let window = ember_render_macroquad::WindowConfig::new(&title, w, h)
+    let window = ember_servers::WindowConfig::new(&title, w, h)
         .confirm_close(true)
         .high_dpi(true);
-    ember_render_macroquad::run_window_with(window, demo);
+    crate::backend::open_window(window, move |renderer, audio| {
+        let editor = SceneLoop::new(
+            tree,
+            Tap::new(renderer),
+            audio,
+            Rect::new(0.0, 0.0, crate::app::WINDOW_W, crate::app::WINDOW_H),
+        )
+        .with_viewport_following_window();
+        let mut demo = DemoLoop::new(editor, player);
+        if let Some(recorder) = recorder {
+            demo = demo.recording(recorder);
+        }
+        if maximized {
+            demo = demo.maximized();
+        }
+        demo
+    });
     0
 }
 

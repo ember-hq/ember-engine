@@ -15,9 +15,8 @@ use ember_core::Object;
 use ember_core::math::Rect;
 use ember_editor::app::style::{self, EditorTheme};
 use ember_editor::app::{WINDOW_H, WINDOW_W};
-use ember_render_macroquad::{MacroquadRenderer, WindowConfig, run_window_with};
 use ember_scene::{Node, NodeContext, NodeId, NodeName, NodeTree, SceneLoop};
-use ember_servers::MockAudio;
+use ember_servers::WindowConfig;
 use ember_ui::prelude::*;
 use glam::Vec2;
 use std::any::Any;
@@ -391,13 +390,14 @@ fn main() {
             list: None,
         },
     );
-    let gallery = SceneLoop::new(
-        tree,
-        MacroquadRenderer::new(),
-        MockAudio::new(),
-        Rect::new(0.0, 0.0, WINDOW_W, WINDOW_H),
-    )
-    .with_viewport_following_window();
     let window = WindowConfig::new("Controls", WINDOW_W as i32, WINDOW_H as i32).high_dpi(true);
-    run_window_with(window, gallery);
+    ember_editor::backend::open_window(window, move |renderer, audio| {
+        SceneLoop::new(
+            tree,
+            renderer,
+            audio,
+            Rect::new(0.0, 0.0, WINDOW_W, WINDOW_H),
+        )
+        .with_viewport_following_window()
+    });
 }

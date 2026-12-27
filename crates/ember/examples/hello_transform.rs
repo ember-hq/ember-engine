@@ -82,8 +82,8 @@ fn build_scene<R: RenderingServer, A: AudioServer>(rendering: R, audio: A) -> Sc
 }
 
 fn main() {
-    let scene = build_scene(MacroquadRenderer::new(), MacroquadAudio::new());
-    run_window("hello_transform", 800, 600, scene);
+    // The window hands over what draws and what plays (ADR-136).
+    open_window(WindowConfig::new("hello_transform", 800, 600), build_scene);
 }
 
 // Headless: the moon's world position follows the sun's and the
