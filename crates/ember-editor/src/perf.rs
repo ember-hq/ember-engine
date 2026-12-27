@@ -443,6 +443,11 @@ pub struct Step {
     pub frames: u32,
     pub frame: Stats,
     pub work: Stats,
+    /// What the program held at the step's last frame, in megabytes
+    /// ([`crate::alloc_count::live`]): two steps apart say what a node
+    /// holds (Q13). `None` when the program does not count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heap_mb: Option<f64>,
 }
 
 /// How a [`Fit`]'s count is meant.
@@ -528,6 +533,14 @@ impl Number {
     }
 }
 
+/// What one more node holds, in bytes: the memory held at a ramp's last
+/// step less its first's, over the nodes between them.
+fn held_a_node(steps: &[Step]) -> Option<f64> {
+    let (first, last) = (steps.first()?, steps.last()?);
+    let more = last.nodes.checked_sub(first.nodes).filter(|&n| n > 0)?;
+    Some((last.heap_mb? - first.heap_mb?) * 1024.0 * 1024.0 / more as f64)
+}
+
 /// The steps of a ramp: each run of frames where the tree's size held,
 /// long enough to time, without its first [`SETTLE`] frames. With each
 /// step, where its timed frames are in the run.
@@ -551,6 +564,10 @@ fn steps_of(timed: &Timed) -> Vec<(Step, std::ops::Range<usize>)> {
                     frames: kept.len() as u32,
                     frame: Stats::of(&frame),
                     work: Stats::of(&work),
+                    heap_mb: timed
+                        .heap_at
+                        .get(end - 1)
+                        .map(|&b| b as f64 / (1024.0 * 1024.0)),
                 },
                 range,
             ));
@@ -684,6 +701,9 @@ impl CaseResult {
                             frames: first.steps[i].frames,
                             frame: stats(&|r| r.steps[i].frame),
                             work: stats(&|r| r.steps[i].work),
+                            heap_mb: first.steps[i]
+                                .heap_mb
+                                .map(|_| med(&|r| r.steps[i].heap_mb.unwrap_or_default())),
                         })
                         .collect()
                 } else {
@@ -1017,7 +1037,8 @@ pub fn markdown(report: &Report, compared: Option<(&Report, &[Change], u32)>) ->
         s.push_str(
             "Each ramp grows its tree in steps; a step's frames are timed once the tree has \
              settled. *At 60 FPS*: the node count whose mean frame is 16.7 ms, on the line \
-             between the two steps round it.\n\n",
+             between the two steps round it. *Held*: the bytes the program has asked the \
+             allocator for and not given back, at the step's last frame.\n\n",
         );
         for c in ramps {
             let _ = writeln!(
@@ -1026,16 +1047,23 @@ pub fn markdown(report: &Report, compared: Option<(&Report, &[Change], u32)>) ->
                 c.name,
                 c.at_60.map_or_else(|| "?".into(), |f| f.text())
             );
-            s.push_str("| Nodes | Mean frame | p95 frame | Mean work |\n|---:|---:|---:|---:|\n");
+            s.push_str(
+                "| Nodes | Mean frame | p95 frame | Mean work | Held |\n|---:|---:|---:|---:|---:|\n",
+            );
             for step in &c.steps {
                 let _ = writeln!(
                     s,
-                    "| {} | {} | {} | {} |",
+                    "| {} | {} | {} | {} | {} |",
                     step.nodes,
                     ms(step.frame.mean),
                     ms(step.frame.p95),
-                    ms(step.work.mean)
+                    ms(step.work.mean),
+                    step.heap_mb
+                        .map_or_else(|| "–".into(), |m| format!("{m:.1} MB"))
                 );
+            }
+            if let Some(bytes) = held_a_node(&c.steps) {
+                let _ = writeln!(s, "\nA node holds about {bytes:.0} bytes.");
             }
             s.push('\n');
         }
@@ -2186,7 +2214,20 @@ mod tests {
                 max: mean,
             },
             work: Stats::default(),
+            heap_mb: Some(10.0 + nodes as f64 * 512.0 / (1024.0 * 1024.0)),
         }
+    }
+
+    #[test]
+    fn what_a_node_holds_is_read_between_the_first_and_last_step() {
+        let steps = [step(1000, 1.0), step(5000, 2.0), step(50_000, 9.0)];
+        let bytes = held_a_node(&steps).unwrap();
+        assert!((bytes - 512.0).abs() < 0.01, "{bytes}");
+        // One step, or a program that does not count: nothing to say.
+        assert_eq!(held_a_node(&steps[..1]), None);
+        let mut blind = steps;
+        blind[2].heap_mb = None;
+        assert_eq!(held_a_node(&blind), None);
     }
 
     fn report(cases: Vec<CaseResult>) -> Report {
