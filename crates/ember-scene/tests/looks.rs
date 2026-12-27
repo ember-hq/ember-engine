@@ -142,6 +142,75 @@ fn lights_shine_where_they_stand_and_only_on_their_own_canvas() {
     assert!((l.spread - std::f32::consts::FRAC_PI_2).abs() < 1e-5);
 }
 
+/// v0.5 E1: a light without a glow draws nothing of its own, as before.
+#[test]
+fn a_light_without_glow_adds_nothing_to_the_picture() {
+    let calls = draw(&tree_of(vec![
+        under_root(Shape2D::default()),
+        under_root(Light2D::new(30.0, Color::WHITE)),
+    ]));
+    assert!(!calls.iter().any(|c| matches!(
+        c,
+        RecordedCall::SetBlend(_) | RecordedCall::DrawTriangles { .. }
+    )));
+}
+
+/// v0.5 E1: a light with a glow adds its colour where it shines, with no
+/// darkness in the scene, fading to nothing at its radius.
+#[test]
+fn a_glowing_light_adds_its_colour_with_no_darkness() {
+    let mut lamp = Light2D::new(30.0, Color::new(1.0, 0.5, 0.2, 1.0)).at(Vec2::new(5.0, 0.0));
+    lamp.glow = 0.8;
+    let calls = draw(&tree_of(vec![
+        under_root(Shape2D::default()),
+        under_root(lamp),
+    ]));
+    let order: Vec<&str> = calls
+        .iter()
+        .filter_map(|c| match c {
+            RecordedCall::SetBlend(BlendMode::Add) => Some("add"),
+            RecordedCall::SetBlend(BlendMode::Alpha) => Some("alpha"),
+            RecordedCall::DrawTriangles { .. } => Some("glow"),
+            RecordedCall::DrawLights { .. } => Some("lights"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(order, ["add", "glow", "alpha"]);
+    let vertices = calls
+        .iter()
+        .find_map(|c| match c {
+            RecordedCall::DrawTriangles { vertices, .. } => Some(vertices.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let strongest = vertices.iter().map(|v| v.color.a).fold(0.0, f32::max);
+    assert!((strongest - 0.8).abs() < 1e-5, "{strongest}");
+    for v in &vertices {
+        let d = v.pos.distance(Vec2::new(5.0, 0.0));
+        assert!(d <= 30.0 + 1e-3);
+        if (d - 30.0).abs() < 1e-3 {
+            assert_eq!(v.color.a, 0.0, "nothing at the radius");
+        }
+        assert_eq!((v.color.r, v.color.g, v.color.b), (1.0, 0.5, 0.2));
+    }
+}
+
+#[test]
+fn a_glowing_beam_stays_inside_its_spread() {
+    let mut beam = Light2D::new(40.0, Color::WHITE);
+    beam.glow = 1.0;
+    beam.spread = 60.0;
+    beam.softness = 0.0;
+    let tris = beam.glow_triangles();
+    assert!(!tris.is_empty());
+    for v in tris.iter().filter(|v| v.pos.length() > 1e-3) {
+        let angle = v.pos.y.atan2(v.pos.x).to_degrees();
+        assert!(angle.abs() <= 30.0 + 1e-3, "{angle}");
+    }
+    beam.glow = 0.0;
+    assert!(beam.glow_triangles().is_empty());
+}
+
 #[test]
 fn the_new_properties_read_and_write_by_name() {
     let mut a = AnimatedSprite::default();

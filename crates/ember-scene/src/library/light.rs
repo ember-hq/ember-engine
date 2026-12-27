@@ -5,7 +5,7 @@ use crate::{DrawContext, Node};
 use ember_core::Color;
 use ember_core::math::{Rect, Transform2D};
 use ember_macros::Node;
-use ember_servers::{Light, Outlines};
+use ember_servers::{BlendMode, ColorVertex, Light, Outlines};
 use glam::{Affine2, Vec2};
 
 /// Darkens everything drawn before it, down to `color`, except where a
@@ -70,7 +70,15 @@ impl Node for Darkness2D {
 }
 
 /// A light in a room darkened by a [`Darkness2D`]; without one it shows
-/// nothing.
+/// nothing, unless it has a `glow`.
+///
+/// `glow` (v0.5 E1, 0 by default) also adds the light's colour over the
+/// picture, blended additively, fading with the same reach, `spread` and
+/// `softness`: a lamp by day, a spark's flash, a hot ember, with no
+/// darkness in the scene. It is drawn where the light stands in the draw
+/// order (its `z`), so it brightens what was drawn before it; under a
+/// darkness it is darkened like the rest (put the light above the
+/// darkness's `z` to keep it bright). It casts no shadow.
 ///
 /// It fades from its origin to `radius`, in `color`. `energy` 1 shows the
 /// picture as painted at the centre; more makes the bright part wider.
@@ -130,9 +138,23 @@ pub struct Light2D {
     /// a high one lights it nearly flat (ADR-111).
     #[export]
     pub height: f32,
+    /// Adds the light's colour over the picture, blended additively, even
+    /// with no Darkness2D: 1 adds it at full strength at the centre, fading
+    /// to nothing at radius. 0 (the default): no glow.
+    #[export]
+    pub glow: f32,
+    /// Where it is drawn among the others, for its glow: it brightens what
+    /// has a lower z.
+    #[export]
+    pub z: f32,
     #[export]
     pub visible: bool,
 }
+
+/// How many slices a glow's circle is cut in.
+const GLOW_SLICES: usize = 32;
+/// How many rings, from the centre out, a glow fades through.
+const GLOW_RINGS: usize = 4;
 
 impl Default for Light2D {
     fn default() -> Self {
@@ -147,6 +169,8 @@ impl Default for Light2D {
             shadows: false,
             shadow_blur: 0.0,
             height: ember_servers::LIGHT_HEIGHT,
+            glow: 0.0,
+            z: 0.0,
             visible: true,
         }
     }
@@ -188,6 +212,51 @@ impl Light2D {
             height: self.height.max(1.0) * scale,
         }
     }
+
+    /// How strong the glow is `t` of the way out (0 the centre, 1 the
+    /// radius): `glow` times the light's falloff, `energy` widening it.
+    pub fn glow_at(&self, t: f32) -> f32 {
+        let fall = (1.0 - t.clamp(0.0, 1.0)).powi(2);
+        self.glow.max(0.0) * (fall * self.energy.max(0.0)).min(1.0)
+    }
+
+    /// How much a beam shines at `angle` radians from its middle: 1 inside,
+    /// fading over `softness` of its half width to 0 at its side.
+    fn beam_at(&self, angle: f32) -> f32 {
+        let half = self.spread.clamp(0.0, 360.0).to_radians() / 2.0;
+        if half >= std::f32::consts::PI {
+            return 1.0;
+        }
+        let soft = (self.softness.clamp(0.0, 1.0) * half).max(1e-4);
+        ((half - angle.abs()) / soft).clamp(0.0, 1.0)
+    }
+
+    /// The glow's triangles, in the node's own space: a fan cut in rings,
+    /// each corner coloured by [`Self::glow_at`] and the beam's sides.
+    pub fn glow_triangles(&self) -> Vec<ColorVertex> {
+        if self.glow <= 0.0 || self.radius <= 0.0 || self.spread <= 0.0 {
+            return Vec::new();
+        }
+        let half = self.spread.clamp(0.0, 360.0).to_radians() / 2.0;
+        let slices = ((GLOW_SLICES as f32 * half / std::f32::consts::PI).ceil() as usize).max(2);
+        let corner = |ring: usize, slice: usize| {
+            let t = ring as f32 / GLOW_RINGS as f32;
+            let angle = -half + 2.0 * half * slice as f32 / slices as f32;
+            let mut c = self.color;
+            c.a *= self.glow_at(t) * self.beam_at(angle);
+            ColorVertex::new(Vec2::from_angle(angle) * self.radius * t, c)
+        };
+        let mut out = Vec::with_capacity(slices * (GLOW_RINGS * 2 - 1) * 3);
+        for slice in 0..slices {
+            out.extend([corner(0, slice), corner(1, slice), corner(1, slice + 1)]);
+            for ring in 1..GLOW_RINGS {
+                let (a, b) = (corner(ring, slice), corner(ring, slice + 1));
+                let (c, d) = (corner(ring + 1, slice), corner(ring + 1, slice + 1));
+                out.extend([a, c, d, a, d, b]);
+            }
+        }
+        out
+    }
 }
 
 impl Node for Light2D {
@@ -211,7 +280,24 @@ impl Node for Light2D {
         Some(self.shine(space))
     }
 
-    fn draw(&self, _ctx: &mut DrawContext) {}
+    fn z(&self) -> f32 {
+        self.z
+    }
+
+    fn blend(&self) -> BlendMode {
+        if self.glow > 0.0 {
+            BlendMode::Add
+        } else {
+            BlendMode::Alpha
+        }
+    }
+
+    fn draw(&self, ctx: &mut DrawContext) {
+        let glow = self.glow_triangles();
+        if !glow.is_empty() {
+            ctx.render().draw_triangles(&glow);
+        }
+    }
 }
 
 /// A shape that only stops light (v0.4 L3b, ADR-105): a closed polygon
