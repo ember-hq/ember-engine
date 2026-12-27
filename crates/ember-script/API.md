@@ -253,6 +253,7 @@ On a node of that class only. A script's own field or function of the same name 
 | CarvableSprite | `sprite:bite(point, direction, depth, width) → number` | One axe stroke: from `point` (world) along `direction`, at the first solid pixel, cuts a V `width` pixels wide and `depth` deep. 0 when it meets nothing. |
 | CarvableSprite | `sprite:pixel_solid(x, y) → bool` | Whether the picture's pixel `(x, y)` is still there (from the top-left, in the picture's pixels). |
 | CarvableSprite | `sprite:count_solid(x, y, w, h) → number` | The solid pixels left in a rectangle of the picture: how thick the hinge between two cuts is. |
+| CarvableSprite | `sprite:to_pixel(point) → vector` | A world position as a position in the picture, in its pixels from the top-left: what `pixel_solid` and `count_solid` take. `sprite:pixel_solid(p.x, p.y)` says whether a click hit wood. |
 | CarvableSprite | `sprite:area() → number` | The solid pixels left. |
 | Camera2D | `camera:shake(intensity, seconds)` | Shakes the view by up to `intensity` world units, fading out. A stronger shake goes on. |
 

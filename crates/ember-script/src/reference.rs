@@ -761,6 +761,12 @@ pub const ENTRIES: &[Entry] = &[
     ),
     class(
         "CarvableSprite",
+        "to_pixel",
+        "sprite:to_pixel(point) → vector",
+        "A world position as a position in the picture, in its pixels from the top-left: what `pixel_solid` and `count_solid` take. `sprite:pixel_solid(p.x, p.y)` says whether a click hit wood.",
+    ),
+    class(
+        "CarvableSprite",
         "area",
         "sprite:area() → number",
         "The solid pixels left.",

@@ -63,6 +63,7 @@ const BY_CLASS: &[(&str, &[&str])] = &[
             "pixel_solid",
             "count_solid",
             "area",
+            "to_pixel",
         ],
     ),
 ];
@@ -340,13 +341,20 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
             on(lua, &ud, "count_solid", |n| {
                 let c = cast::<CarvableSprite>(n)?;
                 let at = |v: f32| v.max(0.0) as u32;
-                Some(c.mask().count_in(ember_core::carve::PixelRect::new(
-                    at(x),
-                    at(y),
-                    at(w),
-                    at(h),
-                )))
+                Some(c.count_solid(at(x), at(y), at(w), at(h)))
             })
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "to_pixel",
+        lua.create_function(move |lua, (ud, at): (AnyUserData, Vector)| {
+            let mut p = Vec2::ZERO;
+            carve(lua, &s, &ud, "to_pixel", |n, w| {
+                p = n.to_pixel(w.point(at));
+                0
+            })?;
+            Ok(Vector::new(p.x, p.y, 0.0))
         })?,
     )?;
     t.raw_set(

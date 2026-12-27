@@ -380,6 +380,13 @@ impl CarvableSprite {
         self.mask.get(x, y)
     }
 
+    /// Solid pixels left in the picture rectangle `x, y, w, h` (from the
+    /// top-left): how thick the hinge between two notches is.
+    pub fn count_solid(&self, x: u32, y: u32, w: u32, h: u32) -> u32 {
+        self.mask
+            .count_in(ember_core::carve::PixelRect::new(x, y, w, h))
+    }
+
     /// Solid pixels left.
     pub fn area(&self) -> u32 {
         self.mask.area()
