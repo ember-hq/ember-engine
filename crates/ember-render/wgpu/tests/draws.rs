@@ -355,3 +355,28 @@ fn it_says_what_it_does_not_draw_yet() {
     assert_eq!(r.pixel_density(), 1.0);
     assert!(!r.adapter().is_empty());
 }
+
+/// Not a check: prints what a small frame costs. `cargo test --release
+/// -p ember-render-wgpu -- --ignored --nocapture a_small_frame`.
+#[test]
+#[ignore = "prints timings"]
+fn a_small_frame_costs() {
+    let Some(mut r) = renderer() else { return };
+    let mut time = |wait: bool, n: u32| {
+        let start = std::time::Instant::now();
+        for _ in 0..n {
+            r.begin_frame(Rect::new(0.0, 0.0, W as f32, H as f32));
+            for i in 0..10 {
+                r.draw_rect(Rect::new(i as f32 * 5.0, 4.0, 4.0, 4.0), RED);
+            }
+            r.end_frame();
+            if wait {
+                r.wait_for_gpu();
+            }
+        }
+        start.elapsed().as_secs_f64() * 1e6 / f64::from(n)
+    };
+    time(true, 200);
+    println!("a frame, submitted: {:.0} us", time(false, 2000));
+    println!("a frame, GPU done:  {:.0} us", time(true, 2000));
+}

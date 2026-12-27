@@ -121,6 +121,8 @@ pub struct WgpuRenderer {
 
     view_buffer: wgpu::Buffer,
     view_bind: wgpu::BindGroup,
+    /// What the view buffer holds: it is written only when it changes.
+    view_sent: Option<[f32; 4]>,
     vertex_buffer: Option<wgpu::Buffer>,
     index_buffer: Option<wgpu::Buffer>,
 
@@ -278,6 +280,7 @@ impl WgpuRenderer {
             default_font: None,
             view_buffer,
             view_bind,
+            view_sent: None,
             vertex_buffer: None,
             index_buffer: None,
             shape: Shape::default(),
@@ -632,8 +635,11 @@ impl WgpuRenderer {
         };
         let (w, h) = self.surface();
         let view: [f32; 4] = [2.0 / w, -2.0 / h, -1.0, 1.0];
-        gpu.queue
-            .write_buffer(&self.view_buffer, 0, bytemuck::cast_slice(&view));
+        if self.view_sent != Some(view) {
+            gpu.queue
+                .write_buffer(&self.view_buffer, 0, bytemuck::cast_slice(&view));
+            self.view_sent = Some(view);
+        }
         let vertices = grown(
             &gpu,
             &mut self.vertex_buffer,
