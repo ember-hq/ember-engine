@@ -628,3 +628,144 @@ fn the_layer_follows_an_origin_shift() {
     assert_eq!((w.layer().depth_at(at), w.layer().surface_y(at)), before);
     let _ = w.walker;
 }
+
+// --- Snowfall and wind (W2 wiring) ---
+
+/// A 512 px plain map, ground on row 3 (48 px) with a block one cell
+/// high on cells 10..16 (x 160..256), and a bare layer on it.
+fn rise() -> (TileMap, SurfaceLayer2D) {
+    let mut m = TileMap::from_rows(
+        &[
+            "                                ",
+            "                                ",
+            "          ######                ",
+            "################################",
+        ],
+        Vec2::splat(16.0),
+    )
+    .with_tile_set(set());
+    m.collision_layer = 1;
+    let mut l = layer();
+    l.base_depth = 0.0;
+    l.max_depth = 64.0;
+    l.follow(&m, SEED);
+    (m, l)
+}
+
+#[test]
+fn drifted_snowfall_without_wind_is_plain_snowfall() {
+    let (_, mut plain) = rise();
+    let (_, mut drifted) = rise();
+    for _ in 0..30 {
+        plain.fall(0.07);
+        drifted.fall_drifted(0.07, &[], 1.0);
+        drifted.fall_drifted(0.0, &[(0, 50.0)], 1.0);
+    }
+    let a: Vec<_> = (0..256).map(|c| plain.column_depth(c)).collect();
+    let b: Vec<_> = (0..256).map(|c| drifted.column_depth(c)).collect();
+    assert_eq!(a, b);
+    assert_eq!(drifted.depth_at(40.0), 2.0);
+    // No drift: even, whatever the wind.
+    let (_, mut calm) = rise();
+    for _ in 0..30 {
+        calm.fall_drifted(0.07, &[(0, 80.0)], 0.0);
+    }
+    assert_eq!(calm.depth_at(258.0), calm.depth_at(156.0));
+}
+
+#[test]
+fn the_wind_piles_snow_on_the_lee_side_of_a_rise() {
+    let (_, mut l) = rise();
+    let samples = l.drift_samples();
+    assert_eq!(samples.len(), 1);
+    assert_eq!(samples[0].0, 0);
+    // Blowing right: the block's left face meets the wind, its right
+    // side is the lee. 0.25 px a call, 40 calls: 10 px on average.
+    for _ in 0..40 {
+        l.fall_drifted(0.25, &[(0, 60.0)], 1.0);
+    }
+    let (flat, top, windward, lee) = (
+        l.depth_at(40.0),
+        l.depth_at(208.0),
+        l.depth_at(156.0),
+        l.depth_at(258.0),
+    );
+    assert_eq!(flat, 10.0, "flat ground: the plain amount");
+    assert_eq!(top, 10.0);
+    assert!(windward < 5.0, "windward {windward}");
+    assert!(lee > 14.0, "lee {lee}");
+    // The other way round, the sides swap.
+    let (_, mut back) = rise();
+    for _ in 0..40 {
+        back.fall_drifted(0.25, &[(0, -60.0)], 1.0);
+    }
+    assert!(back.depth_at(156.0) > 14.0 && back.depth_at(258.0) < 5.0);
+    // The same calls drift the same way.
+    let (_, mut again) = rise();
+    for _ in 0..40 {
+        again.fall_drifted(0.25, &[(0, 60.0)], 1.0);
+    }
+    let a: Vec<_> = (0..256).map(|c| l.column_depth(c)).collect();
+    let b: Vec<_> = (0..256).map(|c| again.column_depth(c)).collect();
+    assert_eq!(a, b);
+    // A footprint still presses into drifted snow, and falling snow
+    // fills it again.
+    let before = l.depth_at(300.0);
+    l.press(300.0, 4.0, 4.0);
+    assert!(l.depth_at(300.0) < before);
+    assert!(l.packed_at(300.0) > 0.0);
+}
+
+#[test]
+fn a_snowfall_node_settles_snow_on_its_layer_in_the_wind() {
+    use ember_scene::{Snowfall2D, WindZone2D};
+    let mut tree = NodeTree::with_root(Node2D::default());
+    let root = tree.root().unwrap();
+    let (m, _) = rise();
+    let map = tree.insert(m.named("Ground"));
+    tree.attach(map, root).unwrap();
+    let mut l = layer();
+    l.base_depth = 0.0;
+    l.max_depth = 64.0;
+    let snow = tree.insert(l.named("Snow"));
+    tree.attach(snow, root).unwrap();
+    let mut wind = WindZone2D::new().blowing(Vec2::X, 60.0);
+    wind.gust_strength = 0.0;
+    wind.turbulence = 0.0;
+    let wind = tree.insert(wind);
+    tree.attach(wind, root).unwrap();
+    let mut fall = Snowfall2D::new();
+    fall.surface = "../Snow".into();
+    fall.intensity = 1.0;
+    fall.blend_seconds = 0.0;
+    fall.surface_rate = 6.0;
+    fall.drift = 1.0;
+    let fall = tree.insert(fall);
+    tree.attach(fall, root).unwrap();
+    let mut h = Harness::new();
+    tree.flush(&mut h.servers());
+    for _ in 0..120 {
+        tree.process(&mut h.servers(), DT);
+        tree.flush(&mut h.servers());
+    }
+    let l = tree.get_as::<SurfaceLayer2D>(snow).unwrap();
+    // 6 px a second at intensity 1 for two seconds: about 12 px.
+    let flat = l.depth_at(40.0);
+    assert!((11.0..=12.5).contains(&flat), "flat {flat}");
+    assert!(l.depth_at(258.0) > flat + 2.0, "lee {}", l.depth_at(258.0));
+    assert!(
+        l.depth_at(156.0) < flat - 2.0,
+        "windward {}",
+        l.depth_at(156.0)
+    );
+    // Light snow is much slower than a blizzard.
+    let mut s = Snowfall2D::new();
+    s.blend_seconds = 0.0;
+    s.intensity = 0.3;
+    s.advance(0.0, Vec2::ZERO);
+    let light = s.settle_amount(1.0);
+    s.intensity = 1.0;
+    s.advance(0.0, Vec2::ZERO);
+    let blizzard = s.settle_amount(1.0);
+    assert!((light - 0.045).abs() < 1e-4 && (blizzard - 0.5).abs() < 1e-6);
+}

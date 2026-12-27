@@ -119,6 +119,38 @@ end
 Fractions under an eighth of a pixel are kept for the next call, so tiny
 amounts every frame add up.
 
+### Snow from a Snowfall2D, drifted by the wind
+
+The simplest weather is a `Snowfall2D` (see `weather.md`) with `surface`
+naming the layer (`"../Snow"`): while it snows, the layer gets
+`surface_rate` × intensity² pixels a second, following the shown
+intensity as it blends:
+
+| Intensity | With the default `surface_rate` 0.5 |
+|---|---|
+| 0.3, light snow | 0.045 px a second: a pixel in about 22 seconds |
+| 0.6 | 0.18 px a second |
+| 1, a blizzard | 0.5 px a second: a pixel in 2 seconds |
+
+The wind (`WindZone2D`, times the snowfall's `wind_factor`) drifts it. For
+each chunk of the layer the snowfall asks for the wind across at the
+chunk's middle; each column then gets `1 ± drift × w × s` times the
+amount, where `w` is that wind over 60 px a second (at most 1) and `s` the
+surface's slope over 8 px each side, doubled (at most 1). So in a strong
+wind the **lee side of a rise piles up** (up to twice the amount) and the
+**slope facing the wind stays thin** (down to none), while flat ground gets
+the plain amount. As a drift fills a hollow the slope evens out and it
+stops growing. `drift` 0 lays it evenly. A share of an eighth of a pixel
+goes to a column by a hash of the column and the call, so the same game
+drifts the same way on every machine.
+
+From Rust: `layer.fall_drifted(amount, &[(chunk, wind_x)], drift)`, with
+the chunks and the points to sample from `layer.drift_samples()`.
+
+Footprints still work on top: `press` packs the drifted snow, and the snow
+that keeps falling fills the print again. A `Decals2D` (`z` above the
+layer's) stamps marks at `surface_y` that fade while it snows.
+
 ## Hearing changes
 
 `surface_changed(chunk, from_x, to_x)` comes once a frame per chunk that

@@ -104,8 +104,8 @@ pub use script::{
 pub use signal::{Handler, ScopedConnection, Signal, SignalTable};
 pub use sprites::{AnimatedSprite, AnimationFinished, SpriteClip, SpriteFrames};
 pub use surface_layer::{
-    GroundColumn, SurfaceChanged, SurfaceGenerator, SurfaceGround, SurfaceLayer2D, SurfaceNeeded,
-    SurfaceRequest, SurfaceSource, preview_surface_layers,
+    DRIFT_FULL_WIND, DRIFT_REACH, GroundColumn, SurfaceChanged, SurfaceGenerator, SurfaceGround,
+    SurfaceLayer2D, SurfaceNeeded, SurfaceRequest, SurfaceSource, preview_surface_layers,
 };
 pub use tile_grid::symbol_of as tile_symbol;
 pub use tiles::{Autotile, TILE_FIELDS, TILE_SET_FIELDS, Tile, TileMap, TileSet};

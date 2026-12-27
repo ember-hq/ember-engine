@@ -25,6 +25,12 @@ the starter kit.
   shows it over the map. `ember-player/snowcheck` is an endless snowy strip
   with a walker leaving prints, mouse digging and building, and snowfall.
   See `docs/guides/snow-layer.md`.
+- **Snow that settles in the wind**: a `Snowfall2D` with `surface` naming a
+  `SurfaceLayer2D` builds snow on it at `surface_rate` × intensity² pixels a
+  second (light snow slow, a blizzard fast), and the `WindZone2D` wind drifts
+  it by `drift`: deeper on the lee side of rises, thinner on slopes facing
+  the wind, the same on every machine. From Rust,
+  `SurfaceLayer2D::fall_drifted`.
 - **Procedural generation** (ADR-121): worlds made from a seed. Four new
   nodes: `WorldSeed` holds one number for the whole world (with a short code
   to show and share, `"3F7K-Q2M"`); `NoiseLayer` gives smooth noise in 1D

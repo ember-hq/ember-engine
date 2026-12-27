@@ -51,6 +51,12 @@ const REPOSE_REACH: i64 = 24;
 const REPOSE_PASSES: usize = 48;
 /// The most columns the collision slope looks at, each side.
 const SLOPE_REACH: i64 = 64;
+/// The wind across, in pixels a second, at which
+/// [`SurfaceLayer2D::fall_drifted`] sorts the snow fully.
+pub const DRIFT_FULL_WIND: f32 = 60.0;
+/// How far each side [`SurfaceLayer2D::fall_drifted`] looks to judge the
+/// surface's slope, in pixels.
+pub const DRIFT_REACH: f32 = 8.0;
 /// Chunk columns of a plain `TileMap`, which has no chunks of its own.
 pub const TILE_MAP_CHUNK: u32 = 32;
 
@@ -393,6 +399,8 @@ pub struct SurfaceLayer2D {
     revision: u64,
     layout: u64,
     fall_carry: f32,
+    /// Calls of `fall_drifted` that added snow: picks its shares of a tick.
+    drift_steps: u64,
     /// Per chunk, the columns changed since the last `surface_changed`.
     changed: BTreeMap<i32, (i64, i64)>,
     pending: Vec<Pending>,
@@ -446,6 +454,7 @@ impl Default for SurfaceLayer2D {
             revision: 0,
             layout: 0,
             fall_carry: 0.0,
+            drift_steps: 0,
             changed: BTreeMap::new(),
             pending: Vec::new(),
             meshes: Meshes::default(),
@@ -849,6 +858,115 @@ impl SurfaceLayer2D {
                 let room = max.saturating_sub(l.saturating_add(p));
                 any |= self.write(col, l + a.min(room), p);
             }
+        }
+        any
+    }
+
+    /// The chunks held, each with the world point at its middle, on its
+    /// surface: where a weather node (`Snowfall2D`) asks for the wind
+    /// before [`Self::fall_drifted`].
+    pub fn drift_samples(&self) -> Vec<(i32, Vec2)> {
+        let Some(geo) = self.geo else {
+            return Vec::new();
+        };
+        let n = geo.columns_per_chunk();
+        let y0 = self.transform.position.y;
+        self.chunks
+            .keys()
+            .filter_map(|&key| {
+                let x = self.column_x(i64::from(key) * n + n / 2)?;
+                Some((key, Vec2::new(x, self.surface_y(x).unwrap_or(y0))))
+            })
+            .collect()
+    }
+
+    /// Snowfall blown by the wind: add `amount` pixels of loose snow on
+    /// average to every held column (up to `max_depth`, carried under a
+    /// tick as [`Self::fall`]), more on the lee side of rises and less
+    /// on slopes facing the wind. `winds` gives, per chunk, the wind
+    /// across in world pixels a second (from [`Self::drift_samples`];
+    /// a chunk left out is calm). `drift` (0 to 1) is how strongly the
+    /// wind sorts it: a column gets `1 ± drift × w × s` times the
+    /// amount, `w` the wind over [`DRIFT_FULL_WIND`] (at most 1) and `s`
+    /// the surface's slope across [`DRIFT_REACH`] pixels each side, in
+    /// pixels per pixel, doubled (at most 1), rising into the wind
+    /// counting as positive. A share of a tick goes to a column by a
+    /// hash of the column and the call, so the same calls drift the
+    /// same way. With no wind it is exactly [`Self::fall`].
+    pub fn fall_drifted(&mut self, amount: f32, winds: &[(i32, f32)], drift: f32) -> bool {
+        if !amount.is_finite() || amount <= 0.0 {
+            return false;
+        }
+        self.fall_carry += amount * TICKS_PER_PIXEL;
+        let whole = self.fall_carry.floor();
+        self.fall_carry -= whole;
+        if whole < 1.0 {
+            return false;
+        }
+        let Some(geo) = self.geo else { return false };
+        self.drift_steps = self.drift_steps.wrapping_add(1);
+        let step = self.drift_steps;
+        let drift = if drift.is_finite() {
+            drift.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        // Columns run left to right in the world unless the map is
+        // mirrored.
+        let across = match (self.column_x(0), self.column_x(1)) {
+            (Some(a), Some(b)) if b < a => -1.0,
+            _ => 1.0,
+        };
+        let n = geo.columns_per_chunk();
+        let reach = ((DRIFT_REACH / geo.column_width()).round() as i64).max(1);
+        let cell_ticks = f64::from(geo.cell.y) * f64::from(TICKS_PER_PIXEL);
+        // The surface's height in ticks, up positive.
+        let height = |c: i64| -> Option<i64> {
+            let (l, p, rest) = self.column(c)?;
+            let ground = -(rest? as f64 * cell_ticks).round() as i64;
+            Some(ground + i64::from(l) + i64::from(p))
+        };
+        let run = 2.0 * reach as f32 * geo.column_width() * TICKS_PER_PIXEL;
+        let mut adds: Vec<(i64, u16)> = Vec::new();
+        for &key in self.chunks.keys() {
+            let wind = winds
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map_or(0.0, |(_, w)| w * across);
+            let strength = drift * (wind.abs() / DRIFT_FULL_WIND).min(1.0);
+            let first = i64::from(key) * n;
+            for col in first..first + n {
+                let Some(here) = height(col) else { continue };
+                let bias = if strength > 0.0 && wind.is_finite() {
+                    let left = height(col - reach).unwrap_or(here);
+                    let right = height(col + reach).unwrap_or(here);
+                    let slope = (right - left) as f32 / run * wind.signum();
+                    1.0 - strength * (slope * 2.0).clamp(-1.0, 1.0)
+                } else {
+                    1.0
+                };
+                let t = whole * bias;
+                let h = ember_core::hash::hash_u32_3(
+                    0x5_70ad,
+                    col as u32,
+                    (col >> 32) as u32,
+                    step as u32,
+                );
+                let dither = (h >> 8) as f32 / (1u32 << 24) as f32;
+                let add = t.floor() + if dither < t.fract() { 1.0 } else { 0.0 };
+                if add >= 1.0 {
+                    adds.push((col, add.min(f32::from(u16::MAX)) as u16));
+                }
+            }
+        }
+        let max = self.max_ticks();
+        let mut any = false;
+        for (col, a) in adds {
+            let Some((l, p, Some(_))) = self.column(col) else {
+                continue;
+            };
+            let room = max.saturating_sub(l.saturating_add(p));
+            any |= self.write(col, l + a.min(room), p);
         }
         any
     }

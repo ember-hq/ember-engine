@@ -1044,6 +1044,9 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `fog` | string | `""` | A ScreenEffect (a whiteout pass) whose amount follows the intensity, as a path from this node. Empty: none. |
 | `fog_from` | number | `0.6` | The intensity where the fog starts. |
 | `fog_max` | number | `0.7` | The fog's amount at intensity 1. |
+| `surface` | string | `""` | A SurfaceLayer2D the snow settles on, as a path from this node. Empty: none. |
+| `surface_rate` | number | `0.5` | How fast it settles on surface in a blizzard, in pixels a second; at intensity i it is this × i² (light snow is slow). |
+| `drift` | number | `0.8` | How strongly the wind drifts the settling snow (0 to 1): 0 lays it evenly, 1 piles it on the lee side of rises in a strong wind. |
 | `seed` | integer | `1` | Picks where the flakes are. The same seed falls the same way. |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 | `z` | number | `10` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |

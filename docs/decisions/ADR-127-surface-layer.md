@@ -91,7 +91,13 @@ it, cheap enough to change every frame (snowfall, a walker's steps).
     every held column (fractions under a tick are carried to the next
     call), and `fall_rate` does it each frame. A weather node (W1's
     `Snowfall2D`, a script) calls `layer:fall(rate * dt)` or `add(x, …)`
-    where its flakes land; the layer does not know about it.
+    where its flakes land; the layer does not know about it. Wired
+    later in the round: `Snowfall2D.surface` names a layer and feeds it
+    `surface_rate × intensity²` px a second through `fall_drifted`,
+    which biases each column by `1 ± drift × wind × slope` (wind at the
+    chunk's middle over 60 px/s, surface slope over ±8 px, both capped
+    at 1), with a hash of the column and the call for the share of a
+    tick: drifts on the lee side, deterministic, no state per column.
 11. **Changes are announced once a frame.** `surface_changed(chunk,
     from_x, to_x)` per changed chunk, at the end of the frame, with the
     changed span in world x (`SurfaceChanged` in Rust).

@@ -48,7 +48,8 @@ Who follows it:
 
 - **Particles** with `wind_factor` above 0 (1 moves them with the air): smoke,
   sparks, falling leaves, breath.
-- **`Snowfall2D`**, by its own `wind_factor`.
+- **`Snowfall2D`**, by its own `wind_factor`: the flakes, and the snow it
+  settles on a `SurfaceLayer2D` (more on the lee side of rises).
 - **Shaders**: a material parameter that is a `vec2` named `wind`, which the
   scene leaves unset, gets the wind where the node is. The built-in **`sway`**
   material bends a sprite's top with it: put it on a tree or tall grass.
@@ -94,6 +95,19 @@ snow.intensity = 1
 
 Put it above the world (`z` 10) and below a `Darkness2D` if the night should
 darken it.
+
+### Snow that settles
+
+With `surface` naming a `SurfaceLayer2D` (a path, `"../Snow"`), the snow
+also builds up on the ground: `surface_rate` (0.5) × intensity² pixels a
+second, so light snow (0.3) settles at a tenth of a blizzard's pace. The
+wind drifts it by `drift` (0.8; 0 lays it evenly): deeper on the lee side of
+rises, thinner on slopes facing the wind. See `snow-layer.md`.
+
+```lua
+snow.surface = "../Ground/Snow"
+snow.intensity = 1          -- about half a pixel a second, drifting downwind
+```
 
 ### The whiteout pass
 
