@@ -1,0 +1,21 @@
+// The physics check (v0.5 P1, ADR-118): a felled tree on its hinge that
+// breaks when the notch closes, a pile of logs in a crib, and a seesaw a
+// crate tips over, at the firewood game's 24 pixels a metre. Play it
+// natively (ember-player) or on the web
+// (scripts/build-player-web.sh crates/ember-player/physicscheck);
+// `ember-editor play` makes its approved picture.
+(
+    format: 1,
+    name: "Ember Physics Check",
+    slug: "ember-physics-check",
+    version: "0.1.0",
+    window: (
+        width: 960,
+        height: 540,
+        virtual_resolution: Some((320, 180)),
+    ),
+    main_scene: "scenes/main.escene",
+    physics: (
+        pixels_per_metre: 24.0,
+    ),
+)

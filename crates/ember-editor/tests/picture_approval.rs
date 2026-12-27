@@ -98,6 +98,15 @@ const CASES: &[Case] = &[
         hands: None,
         max_differing: None,
     },
+    // The physics check (v0.5 P1): the felled tree halfway down on its
+    // hinge, the logs in their crib, the crate on the tipped seesaw.
+    Case {
+        name: "physicscheck-fall",
+        game: "crates/ember-player/physicscheck",
+        frame: 120,
+        hands: None,
+        max_differing: None,
+    },
     // The New Game templates.
     Case {
         name: "platformer-start",
