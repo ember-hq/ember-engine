@@ -379,6 +379,17 @@ impl crate::VariantValue for ScatterMode {
     }
 }
 
+/// What a [`Scatter`]'s rules say at one spot: see [`Scatter::allowed_at`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Allowed {
+    /// A keep-out covers the spot: nothing stands there.
+    pub kept_out: bool,
+    /// The ground's `y` under the spot.
+    pub ground: f64,
+    /// Bit `i` is set when kind `i` may stand there (the first 32 kinds).
+    pub kinds: u32,
+}
+
 /// Rules for placing several kinds of things: each candidate spot keeps
 /// the kinds whose rules allow it, picks one by weight, and keeps its
 /// spacing. Pure: the same rules, seed and range give the same points.
@@ -449,14 +460,15 @@ impl Scatter {
             .any(|k| k.slope != Span::ANY || k.relief != Span::ANY)
     }
 
-    /// The kind and radius at a candidate, or `None`.
-    fn propose(&self, c: &Candidate, surface: Option<&dyn Fn(f64) -> f64>) -> Option<Proposal> {
+    /// What the ground and the spot are at `(x, y)`: the ground under
+    /// `x`, the spot's `y` and its depth below the ground.
+    fn spot(&self, x: f64, y: f64, surface: Option<&dyn Fn(f64) -> f64>) -> (Ground, f64, f64) {
         let ground = match surface {
             // Slope and relief cost four more samples: only when a rule
             // reads them.
-            Some(s) if self.reads_shape() => ground_at(s, c.x, self.slope_step, self.relief_reach),
+            Some(s) if self.reads_shape() => ground_at(s, x, self.slope_step, self.relief_reach),
             Some(s) => Ground {
-                y: s(c.x),
+                y: s(x),
                 slope: 0.0,
                 relief: 0.0,
             },
@@ -468,31 +480,41 @@ impl Scatter {
         };
         let y = match self.mode {
             ScatterMode::Line => ground.y,
-            ScatterMode::Area => c.y,
+            ScatterMode::Area => y,
         };
-        if self.kept_out(c.x, y) {
-            return None;
-        }
         let depth = match self.mode {
             ScatterMode::Line => 0.0,
             ScatterMode::Area => y - ground.y,
         };
+        (ground, y, depth)
+    }
+
+    /// Whether `k`'s rule allows a spot at `(x, y)` on `ground`, `depth`
+    /// below it (its weight not counted).
+    fn rule_allows(&self, k: &KindRule, ground: &Ground, x: f64, y: f64, depth: f64) -> bool {
+        k.height.contains(ground.y)
+            && k.slope.contains(ground.slope)
+            && k.relief.contains(ground.relief)
+            && k.depth.contains(depth)
+            && k.mask.as_ref().is_none_or(|(noise, span)| {
+                span.contains(match self.mode {
+                    ScatterMode::Line => noise.sample1(x),
+                    ScatterMode::Area => noise.sample2(x, y),
+                })
+            })
+    }
+
+    /// The kind and radius at a candidate, or `None`.
+    fn propose(&self, c: &Candidate, surface: Option<&dyn Fn(f64) -> f64>) -> Option<Proposal> {
+        let (ground, y, depth) = self.spot(c.x, c.y, surface);
+        if self.kept_out(c.x, y) {
+            return None;
+        }
         // Small rule lists: a fixed array avoids an allocation per try.
         let mut weights = [0.0_f64; 32];
         let n = self.kinds.len().min(weights.len());
         for (i, k) in self.kinds.iter().take(n).enumerate() {
-            let ok = k.weight > 0.0
-                && k.height.contains(ground.y)
-                && k.slope.contains(ground.slope)
-                && k.relief.contains(ground.relief)
-                && k.depth.contains(depth)
-                && k.mask.as_ref().is_none_or(|(noise, span)| {
-                    span.contains(match self.mode {
-                        ScatterMode::Line => noise.sample1(c.x),
-                        ScatterMode::Area => noise.sample2(c.x, y),
-                    })
-                });
-            if ok {
+            if k.weight > 0.0 && self.rule_allows(k, &ground, c.x, y, depth) {
                 weights[i] = k.weight;
             }
         }
@@ -503,6 +525,25 @@ impl Scatter {
             radius: rule.radius,
             age: rule.age_for(c.age),
         })
+    }
+
+    /// What the rules say at `x` (a line scatter: on the ground there) or
+    /// at `(x, y)` (an area scatter), before spacing: whether a keep-out
+    /// covers it and which kinds may stand there. What the editor's rule
+    /// overlay tints (v0.5 G2).
+    pub fn allowed_at(&self, x: f64, y: f64, surface: Option<&dyn Fn(f64) -> f64>) -> Allowed {
+        let (ground, y, depth) = self.spot(x, y, surface);
+        let mut kinds = 0_u32;
+        for (i, k) in self.kinds.iter().take(32).enumerate() {
+            if k.weight > 0.0 && self.rule_allows(k, &ground, x, y, depth) {
+                kinds |= 1 << i;
+            }
+        }
+        Allowed {
+            kept_out: self.kept_out(x, y),
+            ground: ground.y,
+            kinds,
+        }
     }
 
     /// The points in `x0 <= x < x1` (a line scatter; `y` is the ground's)
@@ -670,6 +711,39 @@ mod tests {
             young += usize::from(p.age < 50.0);
         }
         assert!(young * 3 > pts.len() * 2, "{young} of {}", pts.len());
+    }
+
+    #[test]
+    fn allowed_at_agrees_with_the_points() {
+        let surface = |x: f64| -100.0 * (1.0 - (x / 200.0) * (x / 200.0)).abs();
+        let pine = KindRule {
+            relief: Span::new(1.0, f64::INFINITY),
+            ..KindRule::new("pine", 16.0)
+        };
+        let oak = KindRule {
+            relief: Span::new(f64::NEG_INFINITY, -1.0),
+            ..KindRule::new("oak", 16.0)
+        };
+        let off = KindRule {
+            weight: 0.0,
+            ..KindRule::new("off", 16.0)
+        };
+        let mut sc = Scatter::new(WorldSeed(1).stream("trees"), vec![pine, oak, off]);
+        sc.relief_reach = 40.0;
+        sc.keep_out.push((50.0, 0.0, 80.0, 0.0));
+        let s: &dyn Fn(f64) -> f64 = &surface;
+        for p in sc.points((-150.0, 0.0), (150.0, 0.0), Some(s)) {
+            let a = sc.allowed_at(p.x, 0.0, Some(s));
+            assert!(!a.kept_out);
+            assert_eq!(a.ground, p.y);
+            assert_ne!(a.kinds & (1 << p.kind), 0, "{p:?} {a:?}");
+        }
+        let a = sc.allowed_at(60.0, 0.0, Some(s));
+        assert!(a.kept_out);
+        // A kind of weight 0 is never allowed.
+        for i in -150..150 {
+            assert_eq!(sc.allowed_at(f64::from(i), 0.0, Some(s)).kinds & 4, 0);
+        }
     }
 
     #[test]
