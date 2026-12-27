@@ -690,6 +690,21 @@ impl ScatterSetup {
             None => self.scatter.points(from, to, None),
         }
     }
+
+    /// The points that fall on a `ChunkedTileMap` chunk's cells (wave 3),
+    /// `cell_size` the map's: inside its columns and its rows, so each
+    /// point belongs to exactly one chunk, made alone. For a chunk
+    /// generator or a `chunk_needed` handler to place things.
+    pub fn chunk_points(&self, request: &crate::ChunkRequest, cell_size: Vec2) -> Vec<Point> {
+        let r = request.rect;
+        let (cw, ch) = (f64::from(cell_size.x), f64::from(cell_size.y));
+        let from = (r.x as f64 * cw, r.y as f64 * ch);
+        let to = ((r.x + r.w) as f64 * cw, (r.y + r.h) as f64 * ch);
+        self.points(from, to)
+            .into_iter()
+            .filter(|p| p.x >= from.0 && p.x < to.0 && p.y >= from.1 && p.y < to.1)
+            .collect()
+    }
 }
 
 /// The setup of the `Scatter2D` at `id` in `tree`: its `ScatterKind`
@@ -981,6 +996,90 @@ impl Node for Scatter2D {
                         Vec2::new(at.x, at.y - h),
                         look.color,
                     );
+                }
+            }
+        }
+    }
+}
+
+/// A side-view ground for a `ChunkedTileMap` from a 1D noise (v0.5 wave
+/// 3): each column's top is the noise at its middle (in pixels), and the
+/// cells under it take `layers` in turn, each `(thickness in pixels,
+/// symbol)`; the last one goes down forever. Above the top stays empty.
+///
+/// ```ignore
+/// let hills = layer.layer(world_seed(tree)); // a NoiseLayer's noise
+/// map.set_generator(Arc::new(NoiseGround::new(hills, map.cell_size)
+///     .with_layer(16.0, 's').with_layer(48.0, 'd').with_layer(0.0, '#')));
+/// ```
+///
+/// It reads world pixels from absolute cells, so an origin rebase changes
+/// nothing, and the same noise gives the same chunk every time.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NoiseGround {
+    pub height: LayerNoise,
+    pub cell_size: Vec2,
+    pub layers: Vec<(f32, char)>,
+}
+
+impl NoiseGround {
+    pub fn new(height: LayerNoise, cell_size: Vec2) -> Self {
+        Self {
+            height,
+            cell_size,
+            layers: Vec::new(),
+        }
+    }
+
+    /// One more layer under the last: `thickness` pixels of `symbol`.
+    pub fn with_layer(mut self, thickness: f32, symbol: char) -> Self {
+        self.layers.push((thickness, symbol));
+        self
+    }
+
+    /// The ground's top at world x (pixels): the column's noise.
+    pub fn top_at(&self, x: f64) -> f64 {
+        self.height.sample1(x)
+    }
+
+    /// The symbol at cell (`col`, `row`), `None` for air.
+    pub fn cell(&self, col: i64, row: i64) -> Option<char> {
+        let (cw, ch) = (f64::from(self.cell_size.x), f64::from(self.cell_size.y));
+        let top = self.top_at((col as f64 + 0.5) * cw);
+        let depth = (row as f64 + 0.5) * ch - top;
+        if depth < 0.0 {
+            return None;
+        }
+        let mut below = 0.0;
+        for (i, &(thickness, symbol)) in self.layers.iter().enumerate() {
+            below += f64::from(thickness.max(0.0));
+            if depth < below || i + 1 == self.layers.len() {
+                return Some(symbol);
+            }
+        }
+        None
+    }
+}
+
+impl crate::ChunkGenerator for NoiseGround {
+    fn generate(&self, request: &crate::ChunkRequest, out: &mut crate::ChunkBuffer<'_>) {
+        let r = request.rect;
+        for col in r.x..r.x + r.w {
+            // Runs of one symbol down the column, one fill each.
+            let mut start = r.y;
+            let mut current = self.cell(col, r.y);
+            for row in r.y + 1..=r.y + r.h {
+                let next = if row < r.y + r.h {
+                    self.cell(col, row)
+                } else {
+                    None
+                };
+                if row == r.y + r.h || next != current {
+                    if current.is_some() {
+                        out.fill_rect(col, start, 1, row - start, current);
+                    }
+                    start = row;
+                    current = next;
                 }
             }
         }

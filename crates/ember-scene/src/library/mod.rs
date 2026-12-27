@@ -74,8 +74,8 @@ pub use physics::{
 };
 pub use plain::PlainNode;
 pub use procgen::{
-    LayerNoise, NoiseLayer, NoisePreview, Scatter2D, ScatterKind, ScatterMarker, ScatterSetup,
-    WorldSeedNode, scatter_setup, world_seed,
+    LayerNoise, NoiseGround, NoiseLayer, NoisePreview, Scatter2D, ScatterKind, ScatterMarker,
+    ScatterSetup, WorldSeedNode, scatter_setup, world_seed,
 };
 pub use rigid::{HingeJoint2D, JointBroken, RigidBody2D, WeldJoint2D};
 pub use screen::ScreenEffect;

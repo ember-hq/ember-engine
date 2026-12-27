@@ -64,12 +64,12 @@ pub use library::{
     Area2D, AudioPlayer, BodyEntered, BodyExited, Camera2D, CanvasItem, CanvasLayer,
     CarvableSprite, CollisionObject2D, CollisionShape2D, CollisionShapeKind, ConvexShapeSource,
     Darkness2D, HingeJoint2D, JointBroken, KinematicBody2D, Label2D, LayerNoise, Light2D,
-    LoadedTexture, MusicPlayer, NoiseLayer, NoisePreview, Occluder2D, Parallax, ParallaxLayer,
-    ParallaxView, Particles2D, ParticlesFinished, Path2D, PathEnded, PathFollow2D, PlainNode,
-    RigidBody2D, Scatter2D, ScatterKind, ScatterMarker, ScatterSetup, ScreenEffect, Shape2D,
-    ShapeKind, SlideCollision, Sprite, SpriteCarved, SpriteSplit, StaticBody2D, TextAlign, Timeout,
-    Timer, Tween, TweenFinished, WeldJoint2D, WorldSeedNode, WorldView, load_texture_by_path,
-    scatter_setup, world_seed,
+    LoadedTexture, MusicPlayer, NoiseGround, NoiseLayer, NoisePreview, Occluder2D, Parallax,
+    ParallaxLayer, ParallaxView, Particles2D, ParticlesFinished, Path2D, PathEnded, PathFollow2D,
+    PlainNode, RigidBody2D, Scatter2D, ScatterKind, ScatterMarker, ScatterSetup, ScreenEffect,
+    Shape2D, ShapeKind, SlideCollision, Sprite, SpriteCarved, SpriteSplit, StaticBody2D, TextAlign,
+    Timeout, Timer, Tween, TweenFinished, WeldJoint2D, WorldSeedNode, WorldView,
+    load_texture_by_path, scatter_setup, world_seed,
 };
 pub use material::{MaterialName, MaterialParams, MaterialRef, MaterialSlot, Shading};
 pub use node::{Node, NodeId, NodeName, PropertyHint, common_property_doc};

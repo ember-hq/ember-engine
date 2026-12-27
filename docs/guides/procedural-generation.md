@@ -144,6 +144,60 @@ local function cell(cx, cy)
 end
 ```
 
+### On a ChunkedTileMap
+
+A `ChunkedTileMap` (see the tile editing guide) asks for each chunk with
+`chunk_needed`; answer from the noise, column by column, and place the
+scatter's points that fall on the chunk's cells:
+
+```lua
+-- An endless snowy ground, made chunk by chunk from the seed.
+local seed = 7
+local CELL = 16
+local hills = procgen.noise(seed, "hills", { scale = 240, octaves = 3, amplitude = 40, offset = 120 })
+local trees = procgen.scatter(seed, "trees", {
+    ground = hills,
+    kinds = { { name = "pine", radius = 48 } },
+})
+local planted = {}
+
+function ready(self)
+    self:connect("Ground", "chunk_needed", "make_chunk")
+end
+
+function make_chunk(self, cx, cy, x, y, w, h)
+    local map = self:get_node("Ground")
+    -- The ground: a column's top from the noise, snow, then stone.
+    for col = x, x + w - 1 do
+        local top = math.floor(hills:sample(col * CELL + CELL / 2) / CELL)
+        if top >= y and top < y + h then
+            map:set_cell(col, top, "snow")
+        end
+        local from = math.max(top + 1, y)
+        if from < y + h then
+            map:fill_rect(col, from, 1, y + h - from, "stone")
+        end
+    end
+    -- The trees on this chunk's cells: each point falls on one chunk.
+    local origin = map:cell_to_world(0, 0)
+    for _, p in trees:points(x * CELL, (x + w) * CELL) do
+        if p.y >= y * CELL and p.y < (y + h) * CELL then
+            -- Spawn your tree scene here, at origin + vec2(p.x, p.y).
+            planted[p.id] = origin + vec2(p.x, p.y)
+        end
+    end
+end
+```
+
+The noise and the scatter take world pixels made from cells (`col * CELL`),
+never node positions, so the map moving its origin far from the start
+changes nothing; `map:cell_to_world(0, 0)` turns them back into places.
+A `Scatter2D` node works the same: `self:get_node("Trees"):points(x0, x1)`.
+In Rust, `NoiseGround` is that column filler as a `ChunkGenerator`
+(`map.set_generator(Arc::new(NoiseGround::new(layer.layer(seed),
+map.cell_size).with_layer(16.0, 's').with_layer(0.0, '#')))`), and
+`ScatterSetup::chunk_points(request, cell_size)` gives a chunk's points.
+
 The `procgen` table works anywhere, even at a script's top level:
 
 | Call | |

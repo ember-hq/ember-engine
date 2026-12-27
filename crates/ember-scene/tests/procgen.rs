@@ -307,3 +307,70 @@ fn a_noise_preview_following_the_camera_covers_the_view() {
     assert_eq!(v[2].pos, Vec2::new(4688.0, 432.0));
     assert_eq!(v.last().unwrap().pos.x, 5312.0);
 }
+
+/// Wave 3: a NoiseLayer's noise fills an endless map's chunks
+/// (`NoiseGround`), the same cells chunk by chunk as cell by cell, and a
+/// scatter's points are handed out per chunk, each to exactly one.
+#[test]
+fn procgen_fills_chunked_maps_and_hands_out_points_per_chunk() {
+    use ember_scene::{CellRect, ChunkRequest, ChunkedTileMap, NoiseGround, TileSet};
+    use std::sync::Arc;
+    let (tree, hills, scatter) = forest(7);
+    let g = run(tree);
+    let layer = g
+        .tree
+        .get_as::<NoiseLayer>(hills)
+        .unwrap()
+        .layer(WorldSeed(7));
+    let ground = NoiseGround::new(layer.clone(), Vec2::splat(16.0))
+        .with_layer(16.0, 's')
+        .with_layer(32.0, 'd')
+        .with_layer(0.0, '#');
+    // Column 3's top: snow in the cell holding it, two of soil, then stone.
+    let top = layer.sample1(3.5 * 16.0);
+    let row = (top / 16.0 - 0.5).ceil() as i64;
+    assert_eq!(ground.cell(3, row - 1), None);
+    assert_eq!(ground.cell(3, row), Some('s'));
+    assert_eq!(ground.cell(3, row + 2), Some('d'));
+    assert_eq!(ground.cell(3, row + 40), Some('#'));
+
+    let set = TileSet::from_ron(
+        "(tile_size: (16.0, 16.0), tiles: [(symbol: 's'), (symbol: 'd'), (symbol: '#')])",
+    )
+    .unwrap();
+    let mut map = ChunkedTileMap::new(Vec2::splat(16.0), 8)
+        .with_tile_set(Arc::new(set))
+        .with_generator(ground.clone());
+    map.preview_view(Rect::new(-200.0, 0.0, 600.0, 400.0));
+    assert!(map.loaded_chunks().len() > 4);
+    for &(cx, cy) in map.loaded_chunks().iter() {
+        for col in cx as i64 * 8..cx as i64 * 8 + 8 {
+            for row in cy as i64 * 8..cy as i64 * 8 + 8 {
+                assert_eq!(map.get_cell(col, row), ground.cell(col, row), "{col},{row}");
+            }
+        }
+    }
+
+    // The scatter's points over 8 × 3 chunks: each lands in one chunk.
+    let setup = scatter_setup(&g.tree, scatter).unwrap();
+    let whole = setup.points((0.0, -1e9), (1024.0, 1e9));
+    let mut per_chunk = Vec::new();
+    for cx in 0..8 {
+        for cy in 0..3 {
+            let request = ChunkRequest {
+                chunk: (cx, cy),
+                rect: CellRect {
+                    x: i64::from(cx) * 8,
+                    y: i64::from(cy) * 8,
+                    w: 8,
+                    h: 8,
+                },
+                seed: 0,
+            };
+            per_chunk.extend(setup.chunk_points(&request, Vec2::splat(16.0)));
+        }
+    }
+    per_chunk.sort_by(|a, b| a.x.total_cmp(&b.x));
+    assert!(whole.len() > 3, "{}", whole.len());
+    assert_eq!(per_chunk, whole);
+}

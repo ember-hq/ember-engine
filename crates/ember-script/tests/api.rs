@@ -2236,3 +2236,74 @@ end
     let body = g.tree.get_as::<ember_scene::RigidBody2D>(body).unwrap();
     assert!(body.pieces().is_empty(), "an empty list takes them away");
 }
+
+/// Wave 3: the procedural generation guide's chunked map example runs as
+/// written: chunks come from the noise, column by column, and each tree
+/// of the scatter is planted once, by the chunk whose cells it is on.
+#[test]
+fn the_procgen_guides_chunked_map_runs() {
+    let guide = include_str!("../../../docs/guides/procedural-generation.md");
+    let start = guide
+        .find("-- An endless snowy ground, made chunk by chunk")
+        .unwrap();
+    let end = start + guide[start..].find("```").unwrap();
+    let source = format!(
+        "{}{}",
+        &guide[start..end],
+        r#"
+export = { planted = int(0), expected = int(0), top = int(0) }
+function process(self)
+    local n = 0
+    for _ in planted do n += 1 end
+    self.planted = n
+    self.top = math.floor(hills:sample(3 * CELL + CELL / 2) / CELL)
+    -- Every tree over the loaded columns (they all stand in rows 0..15).
+    local x0, x1 = math.huge, -math.huge
+    for _, c in self:get_node("Ground"):loaded_chunks() do
+        x0 = math.min(x0, c.x * 8 * CELL)
+        x1 = math.max(x1, (c.x + 1) * 8 * CELL)
+    end
+    self.expected = #trees:points(x0, x1)
+end
+"#
+    );
+    let mut tree = rooted("scripts/a.luau");
+    let set = ember_scene::TileSet::from_ron(
+        "(tile_size: (16.0, 16.0), tiles: [(symbol: 's', name: \"snow\"), (symbol: '#', name: \"stone\")])",
+    )
+    .unwrap();
+    let mut chunked = ember_scene::ChunkedTileMap::new(Vec2::splat(16.0), 8)
+        .with_tile_set(std::sync::Arc::new(set))
+        .named("Ground");
+    chunked.load_radius = 1;
+    chunked.chunks_per_frame = 64;
+    let map = spawn(&mut tree, chunked);
+    // A camera far enough down to hold the hills (y 80..160 px).
+    let cam = spawn(&mut tree, ember_scene::Camera2D::new());
+    place_camera(&mut tree, cam, Vec2::new(64.0, 128.0));
+    let mut g = Game::new(tree, &[("scripts/a.luau", source.as_str())]);
+    g.frames(3);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    let root = g.tree.root().unwrap();
+    let Some(Variant::Int(top)) = g.field(root, "top") else {
+        panic!("no top");
+    };
+    let m = g.tree.get_as::<ember_scene::ChunkedTileMap>(map).unwrap();
+    assert!(m.is_chunk_loaded((0, 0)) && m.is_chunk_loaded((0, 1)));
+    assert_eq!(m.get_cell(3, top - 1), None, "air above");
+    assert_eq!(m.get_cell(3, top), Some('s'), "snow on top");
+    assert_eq!(m.get_cell(3, top + 5), Some('#'), "stone under");
+    // Each tree over the loaded columns planted once.
+    let Some(Variant::Int(planted)) = g.field(root, "planted") else {
+        panic!("no count");
+    };
+    assert!(planted >= 2, "{planted}");
+    assert_eq!(g.field(root, "expected"), Some(Variant::Int(planted)));
+}
+
+fn place_camera(tree: &mut NodeTree, id: NodeId, at: Vec2) {
+    tree.get_as_mut::<ember_scene::Camera2D>(id)
+        .unwrap()
+        .transform
+        .position = at;
+}
