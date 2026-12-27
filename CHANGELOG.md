@@ -9,6 +9,22 @@ the starter kit.
 
 ### Added
 
+- **Carvable sprites** (ADR-119): a new `CarvableSprite` node is a picture
+  you cut pixel by pixel while the game runs. Luau cuts it with
+  `bite(point, direction, depth, width)` (an axe stroke from one side),
+  `carve_line` (a saw), `carve_circle`, `carve_polygon` and `carve_wedge`
+  (a felling notch), in world positions, and reads what is left with
+  `area()`, `pixel_solid(x, y)`, `count_solid` and `to_pixel`. Its normal
+  map is cut with it, so lights still shade the cut faces. A cut that goes
+  all the way through splits it: the node keeps the biggest piece, and
+  each other piece becomes a new `CarvableSprite` beside it. The `carved`
+  and `split(pieces)` signals tell your script. Under a `StaticBody2D`,
+  `KinematicBody2D` or `Area2D` it collides along its cuts. An optional
+  `carved_mask` picture makes it start already cut. Cuts made while
+  playing are not saved in the scene. The geometry (masks, cuts,
+  outlines, convex pieces in metres for rigid bodies) is in
+  `ember_core::carve`. `ember-player/carvecheck` is a small game to try
+  it: chop a trunk, saw a log. See `docs/guides/carving.md`.
 - **Help in the editor** (ADR-117), offline. F1 opens it; with a node
   selected, on that node's page (its properties, signals and methods).
   Help › What's New and All Changes show the release notes, and the
