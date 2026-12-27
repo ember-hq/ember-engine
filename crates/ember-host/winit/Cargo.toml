@@ -1,0 +1,19 @@
+[package]
+name = "ember-host-winit"
+version.workspace = true
+edition.workspace = true
+description = "Ember's desktop host for the wgpu backend: a winit window, its input, gamepads."
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ember-core.workspace = true
+ember-input.workspace = true
+ember-servers.workspace = true
+ember-render-wgpu.workspace = true
+ember-gamepads.workspace = true
+glam.workspace = true
+winit.workspace = true
+# The screenshot aid (EMBER_SCREENSHOT) writes a PNG.
+png.workspace = true

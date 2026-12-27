@@ -89,7 +89,7 @@ const KEYS: &[(KeyCode, Key)] = &[
 ];
 
 /// Build this frame's `Input` from macroquad. macroquad has no gamepad
-/// support: the runner adds the pads (`gamepad.rs`, ADR-095).
+/// support: the runner adds the pads (`ember-gamepads`, ADR-095).
 pub fn poll_input() -> Input {
     let events = frame_events();
     let (mx, my) = mouse_position();

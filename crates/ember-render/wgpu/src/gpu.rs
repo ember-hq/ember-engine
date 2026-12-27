@@ -26,8 +26,11 @@ pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 pub struct Gpu {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
+    /// Kept for the windows' surfaces.
+    pub instance: wgpu::Instance,
+    pub adapter: wgpu::Adapter,
     /// What the adapter calls itself, for a message.
-    pub adapter: String,
+    pub adapter_name: String,
     shader: wgpu::ShaderModule,
     layout: wgpu::PipelineLayout,
     /// Group 0: the view.
@@ -130,7 +133,9 @@ impl Gpu {
         Ok(Self {
             nearest: sampler(wgpu::FilterMode::Nearest),
             linear: sampler(wgpu::FilterMode::Linear),
-            adapter: format!("{} ({:?})", info.name, info.backend),
+            adapter_name: format!("{} ({:?})", info.name, info.backend),
+            instance,
+            adapter,
             shader,
             layout,
             view_layout,

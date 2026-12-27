@@ -1284,7 +1284,8 @@ numbers mean nothing.
   --save-baseline    write this run as the baseline
   --machine <name>   the baseline's name (default: <os>-<arch>, like
                      macos-aarch64)
-  --backend <b>      what draws: macroquad (default), or headless (nothing
+  --backend <b>      what draws: macroquad (default), wgpu (its first
+                     stage), or headless (nothing
                      drawn, the CPU's work only); else the EMBER_BACKEND
                      variable. Another backend has its own baseline,
                      <machine>-<backend>.json
@@ -1551,6 +1552,7 @@ fn run_one(args: &PerfArgs, json: &Path, classes: ClassDB) -> i32 {
                 out: None,
                 size: None,
                 seed: 1,
+                window: false,
                 backend: args.backend,
             };
             let (code, timed) = crate::pictures::run_timed(shoot, classes, PROFILE_FRAMES);

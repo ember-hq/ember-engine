@@ -13,10 +13,10 @@ ember-servers.workspace = true
 ember-input.workspace = true
 macroquad.workspace = true
 glam.workspace = true
+# Gamepads (ADR-095), shared with the wgpu host.
+ember-gamepads.workspace = true
 
-# Gamepads natively (ADR-095); the web reads them in ember_platform.js.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-gilrs.workspace = true
 # A shader's mistake told by the engine's own check (ADR-138), where the
 # program can afford its size.
 ember-servers = { workspace = true, features = ["naga"] }

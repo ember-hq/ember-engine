@@ -71,6 +71,7 @@ fn play_reads_its_options() {
             out: Some("shots".into()),
             size: Some((640, 360)),
             seed: 7,
+            window: false,
             backend: Which::Macroquad,
         }
     );
@@ -82,6 +83,12 @@ fn play_reads_its_options() {
         why.contains("metal") && why.contains("macroquad, wgpu, headless"),
         "{why}"
     );
+    // In a real window, for a person (ADR-139); `render` has none.
+    assert!(shoot(false, "g --window").unwrap().window);
+    assert!(!shoot(false, "g").unwrap().window);
+    assert!(shoot(true, "g --window").unwrap_err().contains("--window"));
+    let why = shoot(false, "g --window --snap 5").unwrap_err();
+    assert!(why.contains("by hand"), "{why}");
     // `--flag=value`, and `--scene` instead of the second word.
     let s = shoot(false, "g --scene=scenes/a.escene --snap=5 --frames=9").unwrap();
     assert_eq!(s.scene.as_deref(), Some("scenes/a.escene"));

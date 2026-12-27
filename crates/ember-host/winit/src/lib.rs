@@ -1,0 +1,41 @@
+//! Ember's desktop host for the wgpu backend (ADR-139): a winit window,
+//! its keys, mouse, touches and gamepads, and the loop that runs a game
+//! in it.
+//!
+//! The frame's rules are the engine's (`FrameDriver`, ADR-136); this
+//! crate answers its questions from winit. It is the only crate that
+//! names winit, and it does not name wgpu: the renderer takes the
+//! window as a plain handle.
+//!
+//! A game in this window is silent until the sound stage of ADR-134,
+//! and what the editor needs of a system (the clipboard, opened files)
+//! comes with the editor's own stage. Those requests are left undone.
+
+mod input;
+mod run;
+
+use ember_core::MainLoop;
+use ember_input::InputSink;
+use ember_render_wgpu::WgpuRenderer;
+use ember_servers::WindowConfig;
+use ember_servers::host::{FetchStep, Fetched, Host};
+
+/// A winit window drawn with wgpu.
+pub struct Winit;
+
+impl Host for Winit {
+    type Renderer = WgpuRenderer;
+
+    const NAME: &'static str = "wgpu";
+
+    /// A game's files are read from the disk, where a desktop game has
+    /// them. A failure is written to the log and shown in the window
+    /// until it is closed.
+    fn run_fetching<L, F>(config: WindowConfig, step: F)
+    where
+        L: MainLoop + InputSink + 'static,
+        F: FnMut(&Fetched) -> FetchStep<L, Self::Renderer> + 'static,
+    {
+        run::run(config, step);
+    }
+}

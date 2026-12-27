@@ -75,6 +75,7 @@ usage: ember-editor run <game folder> <script.luau>
        ember-editor render <game folder> [<scene>] [-o shot.png] [--size WxH] [--frames N]
        ember-editor play <game folder> [<scene>] [--frames N] [--snap A,B,…]
                          [--input file] [-o folder] [--size WxH] [--seed N]
+       ember-editor play <game folder> [<scene>] --window [--backend wgpu]
        ember-editor mcp
        ember-editor export [<game folder>] --desktop|--web [-o folder]
        ember-editor demo <script.luau> [<game folder>] [--speed X] [--theme dark|light]
@@ -97,9 +98,14 @@ play options:
   -o folder        where pictures go (default: here); for render, the file
   --size WxH       picture size in pixels (default: the game's window)
   --seed N         where math.random starts (default 1): runs are the same
-  --backend <b>    what draws: macroquad (default), or headless (the game
-                   runs, nothing is drawn, no display needed, no pictures);
-                   else the EMBER_BACKEND variable
+  --backend <b>    what draws: macroquad (default), wgpu (its first stage:
+                   sprites, shapes and text, no layers, lights or game
+                   shaders yet), or headless (the game runs, nothing is
+                   drawn, no display needed, no pictures); else the
+                   EMBER_BACKEND variable
+  --window         play only: the game in a real window, for you to play,
+                   until you close it. No pictures, no input file, no
+                   sound. With --backend wgpu it is the wgpu window
 
 stdout has one line per event, with its frame: [12] print: …, [12] error: …,
 [12] warning: …, [12] asked: …, [30] snap: path. The last line starts done:.

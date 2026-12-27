@@ -57,6 +57,7 @@ pub mod shell;
 pub mod sprites;
 pub mod tilesets;
 pub mod value;
+pub mod window_play;
 
 pub use document::{Clip, Command, Document, EditorError, OutlineRow, Shift};
 pub use play::{PlaySession, PlayStep};
