@@ -1890,7 +1890,7 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn update_texture(&mut self, id: TextureId, x: u32, y: u32, image: &Image) -> bool {
-        let Ok(texture) = self.texture(id) else {
+        let Ok(texture) = self.texture(id).cloned() else {
             return false;
         };
         let (w, h) = (image.width(), image.height());
@@ -1902,6 +1902,9 @@ impl RenderingServer for MacroquadRenderer {
         if w == 0 || h == 0 || !fits {
             return false;
         }
+        // Queued sprites go to macroquad first, as they were before the
+        // queue (ADR-126): the texture changes after what came before.
+        self.draw_queued();
         let part = macroquad::texture::Image {
             bytes: image.as_bytes().to_vec(),
             width: w as u16,
