@@ -19,13 +19,11 @@
 mod app;
 #[cfg(not(target_arch = "wasm32"))]
 mod backend;
-mod batch;
 mod convert;
 pub mod gamepad;
 mod input;
 mod looks;
 pub mod platform;
-mod queue;
 mod renderer;
 mod run;
 mod shaders;

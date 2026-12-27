@@ -373,6 +373,11 @@ fn walking_a_hundred_chunks_keeps_few_chunks_and_every_frame_in_budget() {
     let mut m = map();
     m.chunks_per_frame = 2;
     m.rebase_distance = 0.0;
+    // The count below is what this test holds, so the clock must not
+    // cut a frame's making short: on a slow machine (a CI runner) a
+    // chunk now and then took over the 2 ms and the chunks it left
+    // came due together later, eight in one frame.
+    m.generate_budget_ms = f32::INFINITY;
     let mut w = World::new(m);
     w.frame();
     let start = w.map().stats().made_total;

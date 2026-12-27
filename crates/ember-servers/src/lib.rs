@@ -25,6 +25,7 @@ pub mod canvas;
 pub mod clip;
 pub mod error;
 pub mod looks;
+pub mod mesh;
 pub mod mock;
 pub mod physics;
 pub mod rendering;
