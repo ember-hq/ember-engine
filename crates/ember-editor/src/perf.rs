@@ -235,6 +235,10 @@ pub struct CaseResult {
     pub peak_mb: Option<f64>,
     /// Nodes in the tree at the end.
     pub nodes: usize,
+    /// The renderer's guess of the GPU draw calls in the last frame
+    /// (Q10, ADR-126); not in older reports.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draw_calls: Option<u64>,
 }
 
 impl CaseResult {
@@ -251,6 +255,7 @@ impl CaseResult {
             work: Stats::of(&work),
             peak_mb,
             nodes: timed.nodes,
+            draw_calls: (timed.render.draws > 0).then(|| timed.render.draw_calls_guess()),
         }
     }
 
@@ -277,6 +282,7 @@ impl CaseResult {
                 .peak_mb
                 .map(|_| med(&|r| r.peak_mb.unwrap_or_default())),
             nodes: first.nodes,
+            draw_calls: first.draw_calls,
         })
     }
 }
@@ -449,12 +455,12 @@ pub fn markdown(report: &Report, compared: Option<(&Report, &[Change], u32)>) ->
     );
     let with_base = compared.is_some();
     s.push_str(
-        "| Case | Mean frame | p95 frame | Max frame | Mean work | Open | Peak memory | Nodes |",
+        "| Case | Mean frame | p95 frame | Max frame | Mean work | Open | Peak memory | Nodes | Draw calls |",
     );
     if with_base {
         s.push_str(" vs baseline (mean / p95 / memory) |");
     }
-    s.push_str("\n|---|---:|---:|---:|---:|---:|---:|---:|");
+    s.push_str("\n|---|---:|---:|---:|---:|---:|---:|---:|---:|");
     if with_base {
         s.push_str("---|");
     }
@@ -462,7 +468,7 @@ pub fn markdown(report: &Report, compared: Option<(&Report, &[Change], u32)>) ->
     for c in &report.cases {
         let _ = write!(
             s,
-            "| {} | {} | {} | {} | {} | {} | {} | {} |",
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} |",
             c.name,
             ms(c.frame.mean),
             ms(c.frame.p95),
@@ -472,6 +478,7 @@ pub fn markdown(report: &Report, compared: Option<(&Report, &[Change], u32)>) ->
             c.peak_mb
                 .map_or_else(|| "–".into(), |v| format!("{v:.0} MB")),
             c.nodes,
+            c.draw_calls.map_or_else(|| "–".into(), |d| format!("~{d}")),
         );
         if let Some((_, changes, _)) = compared {
             let mine: Vec<&Change> = changes.iter().filter(|x| x.case == c.name).collect();
@@ -771,6 +778,9 @@ fn run_one(args: &PerfArgs, name: &str, json: &Path, classes: ClassDB) -> i32 {
         );
         return 1;
     }
+    if timed.render.draws > 0 {
+        println!("{name}: render, last frame: {}", timed.render.line());
+    }
     let result = CaseResult::from_timed(name, &timed, case.warmup, peak_rss_mb());
     let text = serde_json::to_string_pretty(&result).unwrap_or_default();
     match write_file(json, &text) {
@@ -853,12 +863,14 @@ fn run_suite(args: &PerfArgs) -> i32 {
         match (why, CaseResult::median(&runs)) {
             (None, Some(r)) => {
                 println!(
-                    "  {:14} {:>9} mean {:>9} p95  work {:>9}  {}",
+                    "  {:14} {:>9} mean {:>9} p95  work {:>9}  {}{}",
                     r.name,
                     ms(r.frame.mean),
                     ms(r.frame.p95),
                     ms(r.work.mean),
-                    r.peak_mb.map_or_else(String::new, |m| format!("{m:.0} MB"))
+                    r.peak_mb.map_or_else(String::new, |m| format!("{m:.0} MB")),
+                    r.draw_calls
+                        .map_or_else(String::new, |d| format!("  ~{d} draw calls"))
                 );
                 results.push(r);
             }
@@ -1126,6 +1138,7 @@ fn time_editor(dir: &Path, frames: u32, classes: ClassDB) -> Result<Timed, Strin
             .frames
             .push((work, start.elapsed().as_secs_f64() * 1000.0));
         s.timed.nodes = editor.tree.len();
+        s.timed.render = editor.rendering().frame_stats();
         going && s.timed.frames.len() < frames as usize
     });
     let mut s = state.borrow_mut();
@@ -1223,6 +1236,7 @@ mod tests {
             },
             peak_mb: Some(mb),
             nodes: 10,
+            draw_calls: None,
         }
     }
 
@@ -1267,8 +1281,10 @@ mod tests {
             load_ms: 4.0,
             frames: vec![(50.0, 60.0), (1.0, 2.0), (1.0, 2.0), (3.0, 4.0)],
             nodes: 7,
+            render: Default::default(),
         };
         let r = CaseResult::from_timed("x", &timed, 1, Some(100.0));
+        assert_eq!(r.draw_calls, None, "no draws counted, no guess");
         assert_eq!(r.frames, 3);
         assert_eq!(r.frame.max, 4.0);
         assert!((r.work.mean - 5.0 / 3.0).abs() < 1e-9);

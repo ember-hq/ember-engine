@@ -42,6 +42,35 @@ void main() {
     at = position.xy;
 }";
 
+/// macroquad's own vertex shader, the model matrix's move taken from
+/// each vertex (`normal.xy`) instead of the uniform (Q10, ADR-126):
+/// sprites that differ only in where they stand share one draw call.
+const VERTEX_PLACED: &str = "#version 100
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 color0;
+attribute vec4 normal;
+varying lowp vec2 uv;
+varying lowp vec4 color;
+uniform mat4 Model;
+uniform mat4 Projection;
+void main() {
+    mat4 model = Model;
+    model[3] = vec4(normal.xy, 0.0, 1.0);
+    gl_Position = Projection * model * vec4(position, 1);
+    color = color0 / 255.0;
+    uv = texcoord;
+}";
+
+/// macroquad's own fragment shader.
+const DEFAULT_FRAGMENT: &str = "#version 100
+varying lowp vec4 color;
+varying lowp vec2 uv;
+uniform sampler2D Texture;
+void main() {
+    gl_FragColor = color * texture2D(Texture, uv) ;
+}";
+
 const PLAIN: &str = "#version 100
 varying highp vec2 uv;
 varying lowp vec4 color;
@@ -230,11 +259,14 @@ pub enum Kind {
     AddLit,
     /// [`Kind::Through`] for a light, shaded by the relief picture.
     ThroughLit,
+    /// macroquad's own drawing, each vertex carrying its model matrix's
+    /// move (Q10).
+    Placed,
 }
 
 #[derive(Default)]
 pub struct Looks {
-    materials: [Option<Option<Material>>; 12],
+    materials: [Option<Option<Material>>; 13],
     glow: Option<Texture2D>,
     /// True while drawing on a layer.
     pub layered: bool,
@@ -308,6 +340,7 @@ fn load(kind: Kind) -> Result<Material, macroquad::Error> {
         Kind::Screen => SCREEN,
         Kind::Opaque => OPAQUE,
         Kind::SpriteFx => SPRITE_FX,
+        Kind::Placed => DEFAULT_FRAGMENT,
     };
     let keep = BlendState::new(Equation::Add, BlendFactor::Zero, BlendFactor::One);
     let source = BlendFactor::Value(BlendValue::SourceAlpha);
@@ -335,6 +368,11 @@ fn load(kind: Kind) -> Result<Material, macroquad::Error> {
         )),
         // Colour is not written; the blend must be on for alpha's.
         Kind::Penumbra => Some(keep),
+        Kind::Placed => Some(BlendState::new(
+            Equation::Add,
+            source,
+            BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
+        )),
         Kind::Opaque | Kind::ShadowMask => None,
     };
     // Over a layer, alpha adds up as "over" does; on the opaque screen
@@ -348,6 +386,8 @@ fn load(kind: Kind) -> Result<Material, macroquad::Error> {
         // The map's alpha times the edge's: a shadow (0) stays one, two
         // soft edges over each other darken it more.
         Kind::Penumbra => Some(BlendState::new(Equation::Add, BlendFactor::Zero, source)),
+        // As macroquad's own pipeline: no blend of its own for alpha.
+        Kind::Placed => None,
         _ => color.map(|_| keep),
     };
     let names: &[&str] = match kind {
@@ -375,10 +415,10 @@ fn load(kind: Kind) -> Result<Material, macroquad::Error> {
     };
     load_material(
         ShaderSource::Glsl {
-            vertex: if matches!(kind, Kind::AddLit | Kind::ThroughLit) {
-                VERTEX_AT
-            } else {
-                VERTEX
+            vertex: match kind {
+                Kind::AddLit | Kind::ThroughLit => VERTEX_AT,
+                Kind::Placed => VERTEX_PLACED,
+                _ => VERTEX,
             },
             fragment,
         },

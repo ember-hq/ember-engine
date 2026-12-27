@@ -36,8 +36,42 @@ each number is the median.
 | Mean work | the engine's frame on the CPU: scripts, physics, nodes, the renderer's calls |
 | Open | building the scene before the first frame (the editor: opening the game) |
 | Peak memory | the case's process at its biggest (not measured on Windows) |
+| Draw calls | the renderer's guess of the GPU draw calls in the last frame (below) |
 
 A frame much longer than its work is spent sending draws and on the GPU.
+
+## Draw calls: why a frame is slow on the GPU
+
+Each GPU draw call costs a buffer upload, a pass and a pipeline, about
+10 µs on an M2 Pro: a few hundred are a few milliseconds. The renderer
+counts what starts one (`RenderStats`, ADR-126) and `perf` writes the
+guess in the *Draw calls* column. To see the counts behind it, run one
+case by hand:
+
+```bash
+target/release/ember-editor perf --case sprites --json /tmp/s.json --frames 30
+# sprites: render, last frame: ~302 draw calls: 4000 draws, 4000 sprites (4000 placed)
+#   in 302 batches, 0 under a model matrix, 301 texture switches, 0 material changes, …
+```
+
+What the renderer does to keep the count low (ADR-126), and what a game
+can do:
+
+- **Sprites of one texture go together.** Sprites wait in a queue and
+  each joins the latest batch of its texture, unless it overlaps a
+  sprite drawn after that batch. Sprites that do not overlap may change
+  places; ones that overlap keep their order, so the picture is the same.
+  A game whose sprites overlap in texture order (a crowd of mixed
+  pictures, `perf/sprites`: flames over stones) still pays a draw call
+  per run: put such pictures on one sheet and draw regions of it.
+- **Turned and flipped sprites batch too.** Under a turning parent each
+  sprite has its own model matrix; the renderer keeps the shared turn on
+  the GPU and gives each sprite's move with its vertices.
+- **Normal maps batch.** The relief pass draws normal maps with the
+  same picture in one draw call.
+- **What still breaks a batch:** another blend, a layer or a material
+  (`material`, `flash`, `outline` draw each sprite with its own shader),
+  a clip change, text and shapes between sprites, a light pass.
 
 ## Run it
 
@@ -142,6 +176,9 @@ each. It now closes one frame with both passes' draws.
 
 ## Known limits
 
+- The draw call guess counts the breaks the renderer knows of; text and
+  shapes switching textures inside macroquad are not seen, so a UI
+  (the `editor` case) sends more than it says.
 - Waiting for the GPU every frame stalls its pipeline, so *frame* is a
   little longer than a game pays. It is the same on every run, which is
   what a comparison needs.
