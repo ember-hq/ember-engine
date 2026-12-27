@@ -211,6 +211,87 @@ fn a_glowing_beam_stays_inside_its_spread() {
     assert!(beam.glow_triangles().is_empty());
 }
 
+/// The sprite draws `(dst, src)` of a tree holding only `sprite`.
+fn sprite_draws(sprite: Sprite) -> Vec<(Rect, Rect)> {
+    draw(&tree_of(vec![under_root(sprite)]))
+        .into_iter()
+        .filter_map(|c| match c {
+            RecordedCall::DrawSprite { dst, src, .. } => Some((dst, src.unwrap())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn eight_by_eight() -> Sprite {
+    Sprite::default().with_texture(TextureId::new(1), Vec2::splat(8.0))
+}
+
+/// v0.5 E1: a sprite with no bend or wave is one draw, as before.
+#[test]
+fn a_still_sprite_is_one_draw() {
+    let draws = sprite_draws(eight_by_eight());
+    assert_eq!(
+        draws,
+        [(
+            Rect::new(-4.0, -4.0, 8.0, 8.0),
+            Rect::new(0.0, 0.0, 8.0, 8.0)
+        )]
+    );
+}
+
+/// v0.5 E1: a bent sprite is drawn in strips moved by whole pixels, the
+/// top the most and the bottom row hardly at all.
+#[test]
+fn a_bent_sprite_is_drawn_in_shifted_strips() {
+    let mut s = eight_by_eight();
+    s.bend = 6.0;
+    s.strip_height = 2.0;
+    let draws = sprite_draws(s.clone());
+    assert_eq!(draws.len(), 4);
+    for (i, (dst, src)) in draws.iter().enumerate() {
+        let row = i as f32 * 2.0;
+        assert_eq!(*src, Rect::new(0.0, row, 8.0, 2.0));
+        assert_eq!((dst.y, dst.w, dst.h), (-4.0 + row, 8.0, 2.0));
+        assert_eq!(dst.x, -4.0 + s.sway_at(row + 1.0, 8.0, 0.0, 0.0));
+        assert_eq!(dst.x, dst.x.round());
+    }
+    let shifts: Vec<f32> = draws.iter().map(|(d, _)| d.x + 4.0).collect();
+    assert!(shifts.windows(2).all(|w| w[0] >= w[1]), "{shifts:?}");
+    assert_eq!(shifts[0], 5.0, "6 × 7/8, rounded");
+    assert_eq!(shifts[3], 1.0, "6 × 1/8, rounded");
+
+    // Turned upside down, the top of the drawn picture still bends most.
+    s.flip_v = true;
+    let flipped = sprite_draws(s);
+    let (top, src) = flipped
+        .iter()
+        .min_by(|a, b| a.0.y.total_cmp(&b.0.y))
+        .unwrap();
+    assert_eq!(top.x + 4.0, 5.0);
+    assert_eq!(
+        *src,
+        Rect::new(0.0, 8.0, 8.0, -2.0),
+        "the last rows, flipped"
+    );
+}
+
+#[test]
+fn a_wave_runs_up_the_rows_and_the_wind_bends() {
+    let mut s = eight_by_eight();
+    s.wave_amplitude = 2.0;
+    s.wave_length = 8.0;
+    s.wave_speed = 1.0;
+    assert_eq!(s.sway_at(2.0, 8.0, 0.0, 0.0), 2.0, "a quarter wave in");
+    assert_eq!(s.sway_at(2.0, 8.0, 0.25, 0.0), 0.0, "a quarter second on");
+    assert_eq!(s.sway_at(6.0, 8.0, 0.0, 0.0), -2.0);
+    let mut w = eight_by_eight();
+    w.wind_bend = 0.1;
+    w.bend_curve = 2.0;
+    assert_eq!(w.sway_at(0.0, 8.0, 0.0, 40.0), 4.0);
+    assert_eq!(w.sway_at(4.0, 8.0, 0.0, 40.0), 1.0, "4 × (1/2)²");
+    assert_eq!(w.sway_at(8.0, 8.0, 0.0, 40.0), 0.0);
+}
+
 #[test]
 fn the_new_properties_read_and_write_by_name() {
     let mut a = AnimatedSprite::default();
