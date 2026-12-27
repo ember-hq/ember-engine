@@ -1551,6 +1551,7 @@ fn run_one(args: &PerfArgs, json: &Path, classes: ClassDB) -> i32 {
                 out: None,
                 size: None,
                 seed: 1,
+                window: false,
                 backend: args.backend,
             };
             let (code, timed) = crate::pictures::run_timed(shoot, classes, PROFILE_FRAMES);

@@ -60,6 +60,9 @@ pub struct Shoot {
     pub out: Option<String>,
     pub size: Option<(u32, u32)>,
     pub seed: u32,
+    /// `play --window`: in a real window, for a person to play, with
+    /// no frame count and no pictures.
+    pub window: bool,
     /// What draws (`--backend`, or the `EMBER_BACKEND` variable).
     pub backend: Which,
 }
@@ -77,6 +80,7 @@ impl Shoot {
             out: None,
             size: None,
             seed: 1,
+            window: false,
             backend: Which::from_env()?,
         };
         let name = if render { "render" } else { "play" };
@@ -115,6 +119,7 @@ impl Shoot {
                     }
                 }
                 ("--input", false) => shoot.input = Some(value()?),
+                ("--window", false) => shoot.window = true,
                 _ => return Err(format!("{name}: unknown option {flag}")),
             }
         }
@@ -906,12 +911,12 @@ fn picture_path(shoot: &Shoot, scene: &str, frame: u32) -> PathBuf {
 type Game<B> = SceneLoop<<B as Backend>::Renderer, MockAudio>;
 
 /// Everything read before the window opens.
-struct Plan {
-    dir: PathBuf,
-    project: Project,
-    scene: String,
-    packed: PackedScene,
-    actions: Option<ActionMap>,
+pub(crate) struct Plan {
+    pub(crate) dir: PathBuf,
+    pub(crate) project: Project,
+    pub(crate) scene: String,
+    pub(crate) packed: PackedScene,
+    pub(crate) actions: Option<ActionMap>,
     hands: Hands,
     frames: u32,
     snaps: BTreeSet<u32>,
@@ -919,7 +924,7 @@ struct Plan {
 }
 
 /// Read the project, the scene and the input file. `Err((code, why))`.
-fn plan(shoot: &Shoot) -> Result<Plan, (i32, String)> {
+pub(crate) fn plan(shoot: &Shoot) -> Result<Plan, (i32, String)> {
     let fail = |e: String| (1, e);
     let dir = crate::project::project_dir(Path::new(&shoot.project)).ok_or_else(|| {
         fail(format!(
@@ -1049,6 +1054,9 @@ pub fn run_timed(shoot: Shoot, classes: ClassDB, profile_frames: u32) -> (i32, T
 }
 
 fn play_scene(shoot: Shoot, classes: ClassDB, timed: Option<Timed>) -> (i32, Option<Timed>) {
+    if shoot.window {
+        return (crate::window_play::play(shoot, classes), None);
+    }
     crate::with_backend!(shoot.backend, B => play_scene_with::<B>(shoot, classes, timed))
 }
 
