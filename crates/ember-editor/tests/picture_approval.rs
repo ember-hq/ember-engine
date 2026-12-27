@@ -178,6 +178,16 @@ const CASES: &[Case] = &[
         hands: Some(FELLCHECK_HANDS),
         max_differing: None,
     },
+    // The snow check (W2): the walker's packed footprints in the snow
+    // layer, the demo's trench and soil pit, a pit whose snow fell in,
+    // and a mound.
+    Case {
+        name: "snowcheck-walk",
+        game: "crates/ember-player/snowcheck",
+        frame: 150,
+        hands: None,
+        max_differing: None,
+    },
     // The safe area check (H2): a phone held sideways, pretended, its
     // notch, corners and home bar over the sky, the HUD clear of them.
     Case {

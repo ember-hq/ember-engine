@@ -30,6 +30,8 @@ pub mod sprites;
 pub mod tiles;
 // Endless tile maps made in chunks, and tile edits (v0.5 T1, ADR-120).
 pub mod chunked_tiles;
+// A thin layer of snow or sand on a tile map (v0.5 W2, ADR-127).
+pub mod surface_layer;
 mod tile_collision;
 mod tile_grid;
 // Touch controls and gestures (v0.5 H1, ADR-115).
@@ -101,6 +103,10 @@ pub use script::{
 };
 pub use signal::{Handler, ScopedConnection, Signal, SignalTable};
 pub use sprites::{AnimatedSprite, AnimationFinished, SpriteClip, SpriteFrames};
+pub use surface_layer::{
+    DRIFT_FULL_WIND, DRIFT_REACH, GroundColumn, SurfaceChanged, SurfaceGenerator, SurfaceGround,
+    SurfaceLayer2D, SurfaceNeeded, SurfaceRequest, SurfaceSource, preview_surface_layers,
+};
 pub use tile_grid::symbol_of as tile_symbol;
 pub use tiles::{Autotile, TILE_FIELDS, TILE_SET_FIELDS, Tile, TileMap, TileSet};
 pub use touch::{

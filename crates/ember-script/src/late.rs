@@ -11,7 +11,7 @@ use crate::node::{NodeHandle, located};
 use ember_scene::{
     AnimatedSprite, AudioPlayer, Camera2D, CarvableSprite, ChunkedTileMap, Decals2D, FrameTarget,
     HingeJoint2D, MusicPlayer, Node, NoiseLayer, Particles2D, RigidBody2D, Scatter2D, Sky2D,
-    TileMap, Timer, Tween, WeldJoint2D, WorldSeedNode,
+    SurfaceLayer2D, TileMap, Timer, Tween, WeldJoint2D, WorldSeedNode,
 };
 use glam::Vec2;
 use mlua::{AnyUserData, IntoLua, Lua, Table, Value, Vector};
@@ -60,6 +60,7 @@ const BY_CLASS: &[(&str, &[&str])] = &[
     ("WorldSeed", &["code", "set_text"]),
     ("TileMap", TILE_EDITS),
     ("ChunkedTileMap", CHUNKED),
+    ("SurfaceLayer2D", SURFACE),
     (
         "RigidBody2D",
         &[
@@ -119,6 +120,21 @@ const CHUNKED: &[&str] = &[
     "origin_cell",
 ];
 
+/// A `SurfaceLayer2D`'s (v0.5 W2, ADR-127): its depths, by world x.
+const SURFACE: &[&str] = &[
+    "dig",
+    "add",
+    "press",
+    "set_depth",
+    "fall",
+    "depth_at",
+    "packed_at",
+    "surface_y",
+    "ground_y",
+    "column_at",
+    "column_x",
+];
+
 /// `node`'s class among [`BY_CLASS`].
 fn class_of(node: &dyn Node) -> Option<&'static str> {
     let n = node.as_any();
@@ -135,6 +151,7 @@ fn class_of(node: &dyn Node) -> Option<&'static str> {
         _ if n.is::<WorldSeedNode>() => "WorldSeed",
         _ if n.is::<TileMap>() => "TileMap",
         _ if n.is::<ChunkedTileMap>() => "ChunkedTileMap",
+        _ if n.is::<SurfaceLayer2D>() => "SurfaceLayer2D",
         _ if n.is::<RigidBody2D>() => "RigidBody2D",
         _ if n.is::<HingeJoint2D>() => "HingeJoint2D",
         _ if n.is::<WeldJoint2D>() => "WeldJoint2D",
@@ -500,6 +517,7 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
         })?,
     )?;
     tiles(lua, &t)?;
+    surface(lua, &t)?;
 
     // --- CarvableSprite (v0.5 C1): world positions in, a frame's catch-up out ---
 
@@ -1099,6 +1117,92 @@ fn tiles(lua: &Lua, t: &Table) -> mlua::Result<()> {
         "origin_cell",
         lua.create_function(|lua, ud: AnyUserData| {
             chunked(lua, &ud, "origin_cell", |m| m.origin())
+        })?,
+    )?;
+    Ok(())
+}
+
+// --- Surface layers (v0.5 W2, ADR-127) ---
+
+fn layer<R>(
+    lua: &Lua,
+    ud: &AnyUserData,
+    method: &str,
+    f: impl FnOnce(&mut SurfaceLayer2D) -> R,
+) -> mlua::Result<R> {
+    on(lua, ud, method, |n| cast::<SurfaceLayer2D>(n).map(f))
+}
+
+fn surface(lua: &Lua, t: &Table) -> mlua::Result<()> {
+    type Edit = fn(&mut SurfaceLayer2D, f32, f32, f32) -> f32;
+    let edits: [(&str, Edit); 3] = [
+        ("dig", SurfaceLayer2D::dig),
+        ("add", SurfaceLayer2D::add),
+        ("press", SurfaceLayer2D::press),
+    ];
+    for (name, edit) in edits {
+        t.raw_set(
+            name,
+            lua.create_function(
+                move |lua, (ud, x, amount, width): (AnyUserData, f32, f32, Option<f32>)| {
+                    layer(lua, &ud, name, |l| edit(l, x, amount, width.unwrap_or(0.0)))
+                },
+            )?,
+        )?;
+    }
+    t.raw_set(
+        "set_depth",
+        lua.create_function(
+            |lua, (ud, x, depth, width): (AnyUserData, f32, f32, Option<f32>)| {
+                layer(lua, &ud, "set_depth", |l| {
+                    l.set_depth(x, depth, width.unwrap_or(0.0))
+                })
+            },
+        )?,
+    )?;
+    t.raw_set(
+        "fall",
+        lua.create_function(|lua, (ud, amount): (AnyUserData, f32)| {
+            layer(lua, &ud, "fall", |l| l.fall(amount))
+        })?,
+    )?;
+    type Read = fn(&SurfaceLayer2D, f32) -> f32;
+    let reads: [(&str, Read); 2] = [
+        ("depth_at", SurfaceLayer2D::depth_at),
+        ("packed_at", SurfaceLayer2D::packed_at),
+    ];
+    for (name, read) in reads {
+        t.raw_set(
+            name,
+            lua.create_function(move |lua, (ud, x): (AnyUserData, f32)| {
+                layer(lua, &ud, name, |l| read(l, x))
+            })?,
+        )?;
+    }
+    type Find = fn(&SurfaceLayer2D, f32) -> Option<f32>;
+    let finds: [(&str, Find); 2] = [
+        ("surface_y", SurfaceLayer2D::surface_y),
+        ("ground_y", SurfaceLayer2D::ground_y),
+    ];
+    for (name, find) in finds {
+        t.raw_set(
+            name,
+            lua.create_function(move |lua, (ud, x): (AnyUserData, f32)| {
+                layer(lua, &ud, name, |l| find(l, x))
+            })?,
+        )?;
+    }
+    t.raw_set(
+        "column_at",
+        lua.create_function(|lua, (ud, x): (AnyUserData, f32)| {
+            layer(lua, &ud, "column_at", |l| l.column_at(x))
+        })?,
+    )?;
+    t.raw_set(
+        "column_x",
+        lua.create_function(|lua, (ud, col): (AnyUserData, f64)| {
+            let col = cell(lua, "column_x", col)?;
+            layer(lua, &ud, "column_x", |l| l.column_x(col))
         })?,
     )?;
     Ok(())

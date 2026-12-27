@@ -1,0 +1,9 @@
+// Plain colour tiles, no picture: soil on top, stone under it. The snow
+// is not tiles: it is the SurfaceLayer2D lying on them.
+(
+    tile_size: (16.0, 16.0),
+    tiles: [
+        (symbol: 'd', name: "soil", color: (0.45, 0.32, 0.22, 1.0)),
+        (symbol: '#', name: "stone", color: (0.42, 0.44, 0.5, 1.0)),
+    ],
+)

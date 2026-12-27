@@ -1,7 +1,7 @@
 //! `Snowfall2D` (v0.5 W1, ADR-125): endless snow in layers of depth.
 
 use crate::material::set_material_param;
-use crate::{DrawContext, Node, NodeContext};
+use crate::{DrawContext, Node, NodeContext, SurfaceLayer2D};
 use ember_core::hash::hash_u32;
 use ember_core::math::Rect;
 use ember_core::{Color, Variant};
@@ -32,6 +32,12 @@ const TILE: f32 = 256.0;
 /// one, so it never pops. With `fog` naming a `ScreenEffect` (a
 /// `whiteout` pass), its `amount` rises from 0 at `fog_from` to `fog_max`
 /// at intensity 1: the blizzard's whiteout.
+///
+/// With `surface` naming a `SurfaceLayer2D`, the snow also settles on
+/// the ground: `surface_rate` × intensity² pixels a second (light snow,
+/// 0.3, a tenth of a blizzard's rate), drifted by the wind across the
+/// layer's chunks by `drift`: deeper on the lee side of rises, thinner
+/// on slopes facing the wind (`SurfaceLayer2D::fall_drifted`).
 ///
 /// The flakes repeat in squares that tile the view, so the snow follows
 /// the camera without end and costs the same anywhere; nothing is kept per
@@ -94,6 +100,18 @@ pub struct Snowfall2D {
     /// The fog's amount at intensity 1.
     #[export]
     pub fog_max: f32,
+    /// A SurfaceLayer2D the snow settles on, as a path from this node.
+    /// Empty: none.
+    #[export]
+    pub surface: String,
+    /// How fast it settles on `surface` in a blizzard, in pixels a
+    /// second; at intensity `i` it is this × i² (light snow is slow).
+    #[export]
+    pub surface_rate: f32,
+    /// How strongly the wind drifts the settling snow (0 to 1): 0 lays
+    /// it evenly, 1 piles it on the lee side of rises in a strong wind.
+    #[export]
+    pub drift: f32,
     /// Picks where the flakes are. The same seed falls the same way.
     #[export]
     pub seed: u32,
@@ -129,6 +147,9 @@ impl Default for Snowfall2D {
             fog: String::new(),
             fog_from: 0.6,
             fog_max: 0.7,
+            surface: String::new(),
+            surface_rate: 0.5,
+            drift: 0.8,
             seed: 1,
             visible: true,
             z: 10.0,
@@ -299,6 +320,51 @@ impl Snowfall2D {
         }
     }
 
+    /// How many pixels settle on `surface` in `dt` seconds at the shown
+    /// intensity: `surface_rate` × intensity² × dt.
+    pub fn settle_amount(&self, dt: f32) -> f32 {
+        let i = self.shown.clamp(0.0, 1.0);
+        (self.surface_rate.max(0.0) * i * i * dt.max(0.0)).min(1.0e3)
+    }
+
+    /// Let the snow settle on `surface`, drifted by the wind at each of
+    /// its chunks.
+    fn feed_surface(&mut self, dt: f32, ctx: &mut NodeContext) {
+        if self.surface.is_empty() {
+            return;
+        }
+        let amount = self.settle_amount(dt);
+        if amount <= 0.0 {
+            return;
+        }
+        let Some(id) = ctx.find(&self.surface) else {
+            return;
+        };
+        let samples = match ctx.tree().get_as::<SurfaceLayer2D>(id) {
+            Some(layer) => layer.drift_samples(),
+            None => {
+                let msg = format!(
+                    "{}: surface {} is not a SurfaceLayer2D",
+                    self.name, self.surface
+                );
+                ctx.tree().script_warning(msg);
+                self.surface = String::new();
+                return;
+            }
+        };
+        let winds: Vec<(i32, f32)> = if self.drift > 0.0 && self.wind_factor != 0.0 {
+            samples
+                .iter()
+                .map(|&(chunk, at)| (chunk, ctx.wind_at(at).x * self.wind_factor))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if let Some(layer) = ctx.tree().get_as_mut::<SurfaceLayer2D>(id) {
+            layer.fall_drifted(amount, &winds, self.drift);
+        }
+    }
+
     fn sync_fog(&mut self, ctx: &mut NodeContext) {
         if self.fog.is_empty() {
             return;
@@ -353,6 +419,7 @@ impl Node for Snowfall2D {
             Vec2::ZERO
         };
         self.advance(dt, wind);
+        self.feed_surface(dt, ctx);
         self.sync_fog(ctx);
     }
 

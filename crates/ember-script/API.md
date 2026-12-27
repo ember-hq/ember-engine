@@ -317,6 +317,17 @@ On a node of that class only. A script's own field or function of the same name 
 | ChunkedTileMap | `map:loaded_chunks() → table` | The chunks held now, as vectors (`c.x`, `c.y`), sorted. |
 | ChunkedTileMap | `map:edited_chunks() → table` | The chunks with edits (cells changed since they were made), as vectors, sorted. |
 | ChunkedTileMap | `map:origin_cell() → x, y` | The cell at the map's own (0, 0). It moves by whole chunks when the camera goes far (`rebase_distance`), and the world moves back with it. |
+| SurfaceLayer2D | `layer:dig(x, amount, width?) → number` | Takes up to `amount` pixels of snow off the columns `width` pixels wide around world x (loose snow first, then packed); no `width`: the one column at `x`. Returns how much it took, in square pixels. Steep edges slide (`repose`). |
+| SurfaceLayer2D | `layer:add(x, amount, width?) → number` | Adds up to `amount` pixels of loose snow around world x, up to `max_depth`. Returns how much it added, in square pixels. |
+| SurfaceLayer2D | `layer:press(x, amount, width?) → number` | Presses up to `amount` pixels of loose snow down around world x: a footprint or a track. `press_keep` of it stays, packed (drawn in `pressed_color`). Returns how far the surface went down, in square pixels. |
+| SurfaceLayer2D | `layer:set_depth(x, depth, width?)` | Sets the columns around world x to `depth` pixels of loose snow. Inside a `surface_needed` handler it sets the starting depth, not an edit. |
+| SurfaceLayer2D | `layer:fall(amount) → bool` | Adds `amount` pixels of loose snow to every column held, up to `max_depth`: snowfall. Less than an eighth of a pixel is carried to the next call, so a weather script can call it every frame with `rate * dt`. True if any column changed. |
+| SurfaceLayer2D | `layer:depth_at(x) → number` | The snow's depth at world x, in pixels (0 where nothing is held). |
+| SurfaceLayer2D | `layer:packed_at(x) → number` | The packed part of the depth at world x, in pixels. |
+| SurfaceLayer2D | `layer:surface_y(x) → number?` | The world y of the top of the snow at world x (of the ground where there is none); `nil` where nothing is held or there is no ground. |
+| SurfaceLayer2D | `layer:ground_y(x) → number?` | The world y of the ground under the snow at world x. |
+| SurfaceLayer2D | `layer:column_at(x) → number?` | The column under world x: a whole number that never moves (columns are `column_width` pixels from the map's first cell). |
+| SurfaceLayer2D | `layer:column_x(column) → number?` | The world x of a column's middle: to set depths in a `surface_needed` handler. |
 | RigidBody2D | `body:apply_impulse(impulse, at?)` | Pushes the body once at the next step. `impulse` is a `vector` in pixel units: 100 on a 1 kg body adds 100 pixels a second. `at` is a point in the world (pixels); without it the push goes through the centre of mass and does not spin the body. |
 | RigidBody2D | `body:apply_force(force, at?)` | Pushes the body during the next step (pixel units). Call it every physics step for a steady push, like wind or a rocket. |
 | RigidBody2D | `body:apply_torque(torque)` | Turns the body during the next step (pixel units, clockwise when positive). Call it every physics step for a steady turn. |
@@ -353,6 +364,8 @@ Connect a script function to them by name: `self:connect("Start", "clicked", "on
 | `chunk_needed` | ChunkedTileMap | the chunk's x and y, its first cell's x and y, its width and height in cells, and the map's seed |
 | `chunk_dropped` | ChunkedTileMap | the chunk's x and y |
 | `origin_shifted` | ChunkedTileMap | how far everything beside the map moved (a vector) |
+| `surface_needed` | SurfaceLayer2D | the chunk, its first column, how many columns, and the seed |
+| `surface_changed` | SurfaceLayer2D | the chunk, and the changed span's first and last world x |
 | `body_entered` | RigidBody2D | the body it touches |
 | `body_exited` | RigidBody2D | the body it no longer touches |
 | `broken` | HingeJoint2D | — |
@@ -1031,6 +1044,9 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `fog` | string | `""` | A ScreenEffect (a whiteout pass) whose amount follows the intensity, as a path from this node. Empty: none. |
 | `fog_from` | number | `0.6` | The intensity where the fog starts. |
 | `fog_max` | number | `0.7` | The fog's amount at intensity 1. |
+| `surface` | string | `""` | A SurfaceLayer2D the snow settles on, as a path from this node. Empty: none. |
+| `surface_rate` | number | `0.5` | How fast it settles on surface in a blizzard, in pixels a second; at intensity i it is this × i² (light snow is slow). |
+| `drift` | number | `0.8` | How strongly the wind drifts the settling snow (0 to 1): 0 lays it evenly, 1 piles it on the lee side of rises in a strong wind. |
 | `seed` | integer | `1` | Picks where the flakes are. The same seed falls the same way. |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 | `z` | number | `10` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
@@ -1082,6 +1098,33 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `min_size` | vector | `vec2(0, 0)` | The smallest width and height it may take, in pixels. |
 | `expand` | bool | `false` | In a VBox or HBox: it takes a share of the room left over. |
 | `visible` | bool | `true` | Off hides it and its children; they take no input. |
+
+### SurfaceLayer2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `map` | string | `""` | The TileMap or ChunkedTileMap it lies on, as a path. Empty: the first one beside it. |
+| `column_width` | number | `2` | How wide one column of snow is, in pixels: 1 or 2 is fine detail. A cell is split into whole columns. |
+| `max_depth` | number | `16` | The deepest the snow gets, in pixels. |
+| `source` | string | `"Noise"` | Where the starting depth comes from: Noise (base_depth, depth_noise) or Script (the surface_needed signal). |
+| `base_depth` | number | `8` | The starting depth's middle, in pixels. |
+| `depth_noise` | number | `4` | How far the starting depth goes up and down, in pixels. |
+| `noise_size` | number | `160` | How long the starting depth's bumps are, in pixels. |
+| `stream` | string | `"snow"` | The name of the starting depth's random stream: layers with other names differ, whatever the seed. |
+| `repose` | number | `3` | After a change, a column stands at most this many pixels above its neighbour: the rest slides down. 0: off. |
+| `sink` | number | `0` | How far bodies sink into loose snow: 0 stands on top, 1 sinks to the ground. |
+| `press_keep` | number | `0.5` | How much of the snow a footprint presses down stays, packed: 0.5 keeps half. |
+| `fall_rate` | number | `0` | Snow added everywhere, in pixels per second. 0: none. |
+| `collides` | bool | `true` | Bodies stand on it, on the map's collision layer. |
+| `collision_slope` | number | `0.5` | The steepest bodies feel it rise, in pixels per pixel, so a walker climbs out of footprints and dug edges. 0: the columns' own steps. |
+| `color` | color | `{ r = 0.9300000071525574, g = 0.949999988079071, b = 1, a = 1 }` | The snow's colour near the top. |
+| `top_color` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | The thin top edge's colour. |
+| `shade_color` | color | `{ r = 0.7200000286102295, g = 0.7900000214576721, b = 0.9200000166893005, a = 1 }` | The snow's colour at the bottom, against the ground. |
+| `pressed_color` | color | `{ r = 0.6600000262260437, g = 0.7300000190734863, b = 0.8700000047683716, a = 1 }` | Packed snow's colour: footprints and tracks. |
+| `edge_width` | number | `1` | How thick the top edge is, in pixels. |
+| `edits` | table | `{}` | The depths changed since they were made, by chunk. Saved; only chunks with changes are written. |
+| `visible` | bool | `true` | Off hides the node and its children. They still run. |
+| `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
 
 ### TextEdit
 

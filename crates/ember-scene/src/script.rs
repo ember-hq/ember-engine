@@ -406,6 +406,35 @@ fn register_builtin_signals(map: &mut HashMap<String, Connector>) {
             |s| vec![ScriptArg::Value(Variant::Vec2(s.moved))],
         ),
     );
+    // A surface layer's (v0.5 W2, ADR-127).
+    map.insert(
+        "surface_needed".into(),
+        connector::<crate::SurfaceNeeded>(
+            |s| s.node,
+            |s| {
+                let r = &s.request;
+                vec![
+                    ScriptArg::Value(Variant::Int(i64::from(r.chunk))),
+                    ScriptArg::Value(Variant::Int(r.first_column)),
+                    ScriptArg::Value(Variant::Int(r.columns as i64)),
+                    ScriptArg::Value(Variant::Int(i64::from(r.seed.0))),
+                ]
+            },
+        ),
+    );
+    map.insert(
+        "surface_changed".into(),
+        connector::<crate::SurfaceChanged>(
+            |s| s.node,
+            |s| {
+                vec![
+                    ScriptArg::Value(Variant::Int(i64::from(s.chunk))),
+                    ScriptArg::Value(Variant::Float(f64::from(s.from_x))),
+                    ScriptArg::Value(Variant::Float(f64::from(s.to_x))),
+                ]
+            },
+        ),
+    );
     map.insert(
         "broken".into(),
         connector::<crate::JointBroken>(|s| s.joint, |_| Vec::new()),
@@ -431,7 +460,9 @@ fn register_builtin_signals(map: &mut HashMap<String, Connector>) {
 /// `path_ended`, `particles_finished`, `body_entered` / `body_exited`
 /// (body; from an `Area2D` or a `RigidBody2D`), `broken` (a joint),
 /// `chunk_needed` (chunk x, y, its cells x, y, w, h, seed),
-/// `chunk_dropped` (chunk x, y), `origin_shifted` (moved), `carved`
+/// `chunk_dropped` (chunk x, y), `origin_shifted` (moved),
+/// `surface_needed` (chunk, first column, columns, seed),
+/// `surface_changed` (chunk, from x, to x), `carved`
 /// (pixels taken) and `split` (the new pieces).
 pub fn register_signal<T: Signal>(
     name: &str,

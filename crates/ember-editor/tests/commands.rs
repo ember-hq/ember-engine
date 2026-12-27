@@ -208,6 +208,7 @@ fn addable_classes_come_from_the_class_db() {
                     "AnimatedSprite",
                     "TileMap",
                     "ChunkedTileMap",
+                    "SurfaceLayer2D",
                     "Shape2D",
                     "Label2D",
                     "Particles2D",

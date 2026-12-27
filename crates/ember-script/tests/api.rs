@@ -2300,6 +2300,85 @@ end
     assert_eq!(g.field(root, "saved"), Some(Variant::Int(1)));
 }
 
+/// v0.5 W2: a script makes a surface layer's starting depths
+/// (`surface_needed`), digs, adds and presses it by world x, reads its
+/// surface, hears `surface_changed`, and saves its edits.
+#[test]
+fn a_script_makes_digs_and_saves_a_snow_layer() {
+    let mut tree = rooted("scripts/a.luau");
+    let set = ember_scene::TileSet::from_ron("(tile_size: (16.0, 16.0), tiles: [(symbol: '#')])")
+        .unwrap();
+    let mut chunked = ember_scene::ChunkedTileMap::new(Vec2::splat(16.0), 8)
+        .with_tile_set(std::sync::Arc::new(set))
+        .named("Ground")
+        .with_generator(
+            |req: &ember_scene::ChunkRequest, out: &mut ember_scene::ChunkBuffer<'_>| {
+                let r = req.rect;
+                out.fill_rect(r.x, 10, r.w, 1000, Some('#'));
+            },
+        );
+    chunked.chunk_rows = 2;
+    chunked.load_radius = 1;
+    chunked.chunks_per_frame = 8;
+    spawn(&mut tree, chunked);
+    let mut snow = ember_scene::SurfaceLayer2D::new().named("Snow");
+    snow.source = ember_scene::SurfaceSource::Script;
+    snow.repose = 0.0;
+    let layer = spawn(&mut tree, snow);
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            r##"
+export = { asked = 0, changed = 0, dug = 0, top = 0, saved = 0, packed = 0 }
+function ready(self)
+    self:connect("Snow", "surface_needed", "base")
+    self:connect("Snow", "surface_changed", "heard")
+end
+function base(self, chunk, first, count, seed)
+    self.asked += 1
+    local snow = self:get_node("Snow")
+    for col = first, first + count - 1 do
+        snow:set_depth(snow:column_x(col), 6)
+    end
+end
+function heard(self, chunk, from_x, to_x)
+    self.changed += 1
+end
+local frames = 0
+function process(self, dt)
+    frames += 1
+    local snow = self:get_node("Snow")
+    if frames == 3 then
+        self.dug = snow:dig(10, 2, 4)
+        snow:add(40, 3)
+        snow:press(70, 4, 2)
+        self.top = snow:surface_y(10)
+        self.packed = snow:packed_at(70)
+        local edits = snow.edits
+        self.saved = #edits["0"]
+        snow.edits = edits
+    end
+end
+"##,
+        )],
+    );
+    g.frames(5);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    let root = g.tree.root().unwrap();
+    assert!(matches!(g.field(root, "asked"), Some(Variant::Int(n)) if n >= 2));
+    assert_eq!(g.field(root, "dug"), Some(Variant::Int(8)));
+    assert_eq!(g.field(root, "top"), Some(Variant::Int(156)));
+    assert_eq!(g.field(root, "packed"), Some(Variant::Int(2)));
+    assert_eq!(g.field(root, "saved"), Some(Variant::Int(3)));
+    assert!(matches!(g.field(root, "changed"), Some(Variant::Int(n)) if n >= 1));
+    let l = g.tree.get_as::<ember_scene::SurfaceLayer2D>(layer).unwrap();
+    assert_eq!(l.depth_at(10.0), 4.0);
+    assert_eq!(l.depth_at(40.0), 9.0);
+    assert_eq!(l.depth_at(100.0), 6.0);
+    assert_eq!(l.edited_chunks(), vec![0]);
+}
+
 /// Wave 3: a script gives a rigid body convex pieces from Luau
 /// (`set_pieces`, body-local pixels), and takes them away again.
 #[test]
