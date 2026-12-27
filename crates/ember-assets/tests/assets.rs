@@ -48,6 +48,22 @@ fn png_loads_into_a_texture_the_renderer_accepts() {
 }
 
 #[test]
+fn image_reads_the_pixels_without_a_renderer_or_the_cache() {
+    let server = AssetServer::new(root()).unwrap();
+    let mut r = MockRenderer::new();
+    // A texture of the same file is cached; the image is apart from it.
+    let _tex = server.texture("sprites/pixel.png", &mut r).unwrap();
+    let image = server.image("sprites/pixel.png").unwrap();
+    assert_eq!((image.width(), image.height()), (2, 2));
+    assert_eq!(image.as_bytes().len(), 16);
+    assert!(matches!(
+        server.image("data.ron"),
+        Err(AssetError::WrongType { .. })
+    ));
+    assert!(server.image("sprites/missing.png").is_err());
+}
+
+#[test]
 fn loads_are_cached_and_type_checked() {
     let server = AssetServer::new(root()).unwrap();
     let mut r = MockRenderer::new();
