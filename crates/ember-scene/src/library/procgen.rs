@@ -45,6 +45,11 @@ impl WorldSeedNode {
         }
     }
 
+    pub fn named(mut self, name: &str) -> Self {
+        self.name = name.into();
+        self
+    }
+
     pub fn world_seed(&self) -> WorldSeed {
         WorldSeed(self.seed)
     }
@@ -768,6 +773,12 @@ impl Scatter2D {
     pub fn on_ground(mut self, path: &str) -> Self {
         self.ground = path.into();
         self
+    }
+
+    /// Its setup, as [`scatter_setup`], for a node lent out of `tree` at
+    /// `id` (a script running on it): its own settings from `self`.
+    pub fn setup(&self, tree: &NodeTree, id: NodeId) -> Option<ScatterSetup> {
+        setup_from(self, tree, id)
     }
 
     /// The points the preview made last (in the node's own space).

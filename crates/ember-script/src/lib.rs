@@ -37,6 +37,7 @@ mod export_docs;
 mod host;
 mod late;
 mod node;
+mod procgen;
 pub mod reference;
 mod save_kit;
 mod storage;

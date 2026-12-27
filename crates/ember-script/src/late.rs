@@ -9,7 +9,8 @@
 use crate::host::Shared;
 use crate::node::{NodeHandle, located};
 use ember_scene::{
-    AnimatedSprite, AudioPlayer, Camera2D, MusicPlayer, Node, Particles2D, Timer, Tween,
+    AnimatedSprite, AudioPlayer, Camera2D, MusicPlayer, Node, NoiseLayer, Particles2D, Scatter2D,
+    Timer, Tween, WorldSeedNode,
 };
 use mlua::{AnyUserData, IntoLua, Lua, Table, Value, Vector};
 use std::rc::Rc;
@@ -50,6 +51,9 @@ const BY_CLASS: &[(&str, &[&str])] = &[
     ("AudioPlayer", &["play", "stop"]),
     ("MusicPlayer", &["play", "stop", "is_playing"]),
     ("Camera2D", &["shake"]),
+    ("NoiseLayer", &["sample", "sample2", "noise"]),
+    ("Scatter2D", &["points"]),
+    ("WorldSeed", &["code", "set_text"]),
 ];
 
 /// `node`'s class among [`BY_CLASS`].
@@ -63,6 +67,9 @@ fn class_of(node: &dyn Node) -> Option<&'static str> {
         _ if n.is::<AudioPlayer>() => "AudioPlayer",
         _ if n.is::<MusicPlayer>() => "MusicPlayer",
         _ if n.is::<Camera2D>() => "Camera2D",
+        _ if n.is::<NoiseLayer>() => "NoiseLayer",
+        _ if n.is::<Scatter2D>() => "Scatter2D",
+        _ if n.is::<WorldSeedNode>() => "WorldSeed",
         _ => return None,
     })
 }
@@ -252,6 +259,78 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
             on(lua, &ud, "shake", |n| {
                 cast::<Camera2D>(n)?.shake(intensity, duration);
                 Some(())
+            })
+        })?,
+    )?;
+
+    // --- Procedural generation (v0.5 G1, ADR-121) ---
+
+    let s = shared.clone();
+    let layer = move |lua: &Lua, ud: &AnyUserData, method: &str| {
+        let node = on(lua, ud, method, |n| {
+            cast::<NoiseLayer>(n).map(|l| l.clone())
+        })?;
+        let seed = s.with_ctx(|ctx, _| ember_scene::world_seed(ctx.tree()))?;
+        Ok::<_, mlua::Error>(node.layer(seed))
+    };
+    let l = layer.clone();
+    t.raw_set(
+        "sample",
+        lua.create_function(move |lua, (ud, x): (AnyUserData, f64)| {
+            Ok(l(lua, &ud, "sample")?.sample1(x))
+        })?,
+    )?;
+    let l = layer.clone();
+    t.raw_set(
+        "sample2",
+        lua.create_function(move |lua, (ud, x, y): (AnyUserData, f64, f64)| {
+            Ok(l(lua, &ud, "sample2")?.sample2(x, y))
+        })?,
+    )?;
+    t.raw_set(
+        "noise",
+        lua.create_function(move |lua, ud: AnyUserData| {
+            Ok(crate::procgen::NoiseUd(layer(lua, &ud, "noise")?))
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "points",
+        lua.create_function(
+            move |lua, (ud, x0, x1, y0, y1): (AnyUserData, f64, f64, Option<f64>, Option<f64>)| {
+                let id = id_of(lua, &ud, "points")?;
+                let node = on(lua, &ud, "points", |n| {
+                    cast::<Scatter2D>(n).map(|s| s.clone())
+                })?;
+                let setup = s
+                    .with_ctx(|ctx, _| node.setup(ctx.tree(), id))?
+                    .ok_or_else(|| located(lua, "`points`: that node is not a Scatter2D".into()))?;
+                let pts = setup.points((x0, y0.unwrap_or(0.0)), (x1, y1.unwrap_or(0.0)));
+                let names: Vec<&str> = setup
+                    .scatter
+                    .kinds
+                    .iter()
+                    .map(|k| k.name.as_str())
+                    .collect();
+                crate::procgen::points_table(lua, &pts, &names)
+            },
+        )?,
+    )?;
+    t.raw_set(
+        "code",
+        lua.create_function(|lua, ud: AnyUserData| {
+            on(lua, &ud, "code", |n| {
+                cast::<WorldSeedNode>(n).map(|w| w.world_seed().code())
+            })
+        })?,
+    )?;
+    t.raw_set(
+        "set_text",
+        lua.create_function(|lua, (ud, text): (AnyUserData, String)| {
+            on(lua, &ud, "set_text", |n| {
+                let w = cast::<WorldSeedNode>(n)?;
+                w.seed = ember_core::procgen::WorldSeed::from_text(&text).value();
+                Some(w.seed)
             })
         })?,
     )?;

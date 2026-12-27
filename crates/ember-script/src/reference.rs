@@ -121,6 +121,10 @@ pub const TABLES: &[(&str, &str)] = &[
         "saves",
         "The save kit on the same store (ADR-094): each save checked, with rolling backups, a version and steps from older ones, and a save code to copy or keep as a file. Works outside callbacks too.",
     ),
+    (
+        "procgen",
+        "Procedural generation (v0.5 G1, ADR-121): seeds, noise, random streams and scatters. Pure and deterministic: the same seed gives the same numbers every run, native and web, and any chunk of a world can be made alone from (seed, coordinates). A seed is a whole number from 0 to 4294967295; a stream is a name (`\"trees\"`), so each part of the world has its own numbers. Works outside callbacks too. See docs/guides/procedural-generation.md.",
+    ),
 ];
 
 /// Every function a script can call.
@@ -504,6 +508,54 @@ pub const ENTRIES: &[Entry] = &[
         "storage.has(key) → bool",
         "Whether a value is saved under `key`.",
     ),
+    table(
+        "procgen",
+        "code",
+        "procgen.code(seed) → string",
+        "The seed as a short code to show and share: `\"3F7K-Q2M\"`.",
+    ),
+    table(
+        "procgen",
+        "seed",
+        "procgen.seed(text) → number",
+        "A seed from what a player typed: a code (any case, dashes skipped), a whole number, or any other text, hashed (`\"snowy pines\"`).",
+    ),
+    table(
+        "procgen",
+        "noise",
+        "procgen.noise(seed, stream, opts?) → noise",
+        "A smooth noise field. `opts`: `kind` (`\"Gradient\"` or `\"Value\"`), `scale` (the biggest bumps' size in world units, 100), `octaves` (3), `lacunarity` (2), `gain` (0.5), `ridged`, `warp` (world units), `amplitude` (1), `offset` (0), `flats` (`{ vec2(x, half_width) }` held level) and `flat_blend` (48). Its methods: `n:sample(x)` (1D, the value is `offset + amplitude × noise`, the noise in -1..1), `n:sample2(x, y)`, `n:slope(x, h?)` (rise per world unit), `n:fill(x0, step, count) → {number}` (a chunk's row).",
+    ),
+    table(
+        "procgen",
+        "random",
+        "procgen.random(seed, stream, x?, y?) → generator",
+        "A random generator of the stream, or of its whole coordinates `x` (and `y`): a chunk's own. Its methods: `r:next()` (0 to 1), `r:range(a, b)`, `r:int(a, b)` (both ends in), `r:chance(p) → bool`, `r:pick(weights) → index?` (from 1).",
+    ),
+    table(
+        "procgen",
+        "hash",
+        "procgen.hash(seed, stream, x, y?) → number",
+        "One number from 0 to 1 for whole coordinates: the same every time, in any order.",
+    ),
+    table(
+        "procgen",
+        "scatter",
+        "procgen.scatter(seed, stream, opts) → scatter",
+        "Kinds placed by rules, with spacing. `opts.kinds`: a list of `{ name, radius, weight, height, slope, relief, depth, mask, mask_range, age, age_bias }`, each range a `vec2(min, max)` and `mask` a noise. `opts`: `mode` (`\"Line\"` or `\"Area\"`), `ground` (a noise: the ground's y), `tries` (4), `cell`, `relief_reach` (96), `slope_step` (4), `keep_out` (`{ vec2(from, to) }`). Its method `s:points(x0, x1, y0?, y1?)` gives `{ x, y, kind, name, age, radius, roll, id }`s, sorted; two stretches that meet give what their whole gives.",
+    ),
+    table(
+        "procgen",
+        "cover",
+        "procgen.cover(ground, x, depth, max_slope, wind?) → number",
+        "How deep snow or sand lies at `x` on `ground` (a noise): `depth` on flat ground, none from `max_slope` up, more on the side away from the `wind` (-1 to 1, toward +x when above 0).",
+    ),
+    table(
+        "procgen",
+        "flattest",
+        "procgen.flattest(ground, x0, x1, width, step?) → number?",
+        "Where the flattest `width`-wide stretch of `ground` (a noise) between `x0` and `x1` starts, checked every `step` (8): a spot for a cabin. `nil` when the range is too narrow.",
+    ),
     node(
         "get_node",
         "h:get_node(path) → node?",
@@ -723,6 +775,42 @@ pub const ENTRIES: &[Entry] = &[
         "camera:shake(intensity, seconds)",
         "Shakes the view by up to `intensity` world units, fading out. A stronger shake goes on.",
     ),
+    class(
+        "NoiseLayer",
+        "sample",
+        "layer:sample(x) → number",
+        "Its 1D value at `x`, with the scene's `WorldSeed`: `offset + amplitude × noise`, its flat stretches held level.",
+    ),
+    class(
+        "NoiseLayer",
+        "sample2",
+        "layer:sample2(x, y) → number",
+        "Its 2D value at `(x, y)`, with the scene's `WorldSeed`.",
+    ),
+    class(
+        "NoiseLayer",
+        "noise",
+        "layer:noise() → noise",
+        "The layer as it is now, as a `procgen.noise`: fast to sample in a loop (a chunk's cells).",
+    ),
+    class(
+        "Scatter2D",
+        "points",
+        "scatter:points(x0, x1, y0?, y1?) → {point}",
+        "The points its `ScatterKind`s place from `x0` to `x1` (and `y0` to `y1` for an Area), each `{ x, y, kind, name, age, radius, roll, id }` (`kind` from 1, `id` a stable string to save what happened to it). Any stretch gives what the whole world has there: ask for each new chunk.",
+    ),
+    class(
+        "WorldSeed",
+        "code",
+        "world:code() → string",
+        "Its seed as a short code to show and share: `\"3F7K-Q2M\"`.",
+    ),
+    class(
+        "WorldSeed",
+        "set_text",
+        "world:set_text(text) → number",
+        "Sets its seed from what a player typed (a code, a number or any text) and gives it. The layers and scatters follow from the next frame.",
+    ),
 ];
 
 /// The engine signals a script connects to by name (`h:connect(source,
@@ -792,7 +880,7 @@ the fixed script reloads it: nodes keep their fields, a stopped script
 starts again from `ready`.
 
 Engine tables and node methods work only inside a callback; `vec2`, `float`,
-`int`, `print`, `require`, `storage` and `saves` work anywhere.
+`int`, `print`, `require`, `storage`, `saves` and `procgen` work anywhere.
 ";
 
 const HANDLES: &str = "\

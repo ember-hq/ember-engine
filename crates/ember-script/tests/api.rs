@@ -1828,3 +1828,153 @@ end
     assert_eq!(g.field(root, "nothing"), Some(Variant::Bool(true)));
     assert_eq!(g.field(root, "left"), Some(Variant::Float(1.0)));
 }
+
+/// v0.5 G1 (ADR-121): `procgen` from Luau gives what the engine gives in
+/// Rust, the same every time, and chunks meet without seams.
+#[test]
+fn procgen_is_seeded_and_seamless_from_luau() {
+    use ember_core::procgen::{Noise, NoiseParams, WorldSeed};
+    let tree = rooted("scripts/a.luau");
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            r#"
+-- At the top level: procgen needs no node.
+local hills = procgen.noise(42, "hills", { scale = 300, amplitude = 60, offset = 250 })
+local at = hills:sample(123)
+export = { at = float(0), code = "", back = int(0), chunks_ok = false, count = int(0),
+           rolls = "", hash_ok = false, flat = float(0), noise_builtin = false }
+function ready(self)
+    self.at = at
+    self.code = procgen.code(12345)
+    self.back = procgen.seed(self.code)
+    local trees = procgen.scatter(42, "trees", {
+        ground = hills,
+        kinds = {
+            { name = "pine", radius = 40, relief = vec2(0, 1e6), age = vec2(0, 150) },
+            { name = "birch", radius = 28, age = vec2(0, 70), age_bias = 2 },
+        },
+    })
+    local whole = trees:points(-1024, 1024)
+    local parts = {}
+    for c = -4, 3 do
+        for _, p in trees:points(c * 256, c * 256 + 256) do
+            table.insert(parts, p)
+        end
+    end
+    local ok = #whole == #parts and #whole > 10
+    for i, p in whole do
+        local q = parts[i]
+        if not q or q.x ~= p.x or q.id ~= p.id or q.name ~= p.name or q.y ~= hills:sample(p.x) then
+            ok = false
+        end
+    end
+    self.chunks_ok = ok
+    self.count = #whole
+    local r = procgen.random(1, "rolls", 3, 4)
+    local s = procgen.random(1, "rolls", 3, 4)
+    self.rolls = tostring(r:int(1, 6) == s:int(1, 6) and r:next() == s:next())
+    local h = procgen.hash(1, "h", 5, 6)
+    self.hash_ok = h == procgen.hash(1, "h", 5, 6) and h >= 0 and h < 1
+    self.flat = procgen.flattest(hills, 0, 2000, 96, 8) or -1
+    self.noise_builtin = math.noise ~= nil
+end
+"#,
+        )],
+    );
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    let root = g.tree.root().unwrap();
+    let hills = Noise::new(
+        WorldSeed(42).stream("hills"),
+        NoiseParams {
+            scale: 300.0,
+            amplitude: 60.0,
+            offset: 250.0,
+            ..NoiseParams::default()
+        },
+    );
+    assert_eq!(
+        g.field(root, "at"),
+        Some(Variant::Float(hills.sample1(123.0)))
+    );
+    assert_eq!(
+        g.field(root, "code"),
+        Some(Variant::String(WorldSeed(12345).code()))
+    );
+    assert_eq!(g.field(root, "back"), Some(Variant::Int(12345)));
+    assert_eq!(g.field(root, "chunks_ok"), Some(Variant::Bool(true)));
+    assert_eq!(g.field(root, "rolls"), Some(Variant::String("true".into())));
+    assert_eq!(g.field(root, "hash_ok"), Some(Variant::Bool(true)));
+    let flat = ember_core::procgen::flattest(&|x| hills.sample1(x), 0.0, 2000.0, 96.0, 8.0);
+    assert_eq!(g.field(root, "flat"), Some(Variant::Float(flat.unwrap())));
+    // Luau's own Perlin noise is there too (unseeded): see ADR-121.
+    assert_eq!(g.field(root, "noise_builtin"), Some(Variant::Bool(true)));
+}
+
+/// v0.5 G1: the nodes' methods: a seed's code, a layer's samples with
+/// the scene's seed, a scatter's points.
+#[test]
+fn scripts_ask_procgen_nodes() {
+    use ember_core::procgen::WorldSeed;
+    let mut tree = rooted("scripts/a.luau");
+    spawn(&mut tree, ember_scene::WorldSeedNode::new(5).named("World"));
+    let hills = spawn(
+        &mut tree,
+        ember_scene::NoiseLayer::new("hills", 300.0)
+            .named("Hills")
+            .ranged(250.0, 60.0),
+    );
+    let trees = spawn(
+        &mut tree,
+        ember_scene::Scatter2D::new("trees")
+            .named("Trees")
+            .on_ground("../Hills"),
+    );
+    let kind = tree.insert(ember_scene::ScatterKind::new("Birch", 30.0));
+    tree.attach(kind, trees).unwrap();
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            r#"
+export = { code = "", at = float(0), fast = float(0), first = float(0), name = "", seed = int(0) }
+function ready(self)
+    local world = self:get_node("World")
+    self.code = world:code()
+    local hills = self:get_node("Hills")
+    self.at = hills:sample(77)
+    self.fast = hills:noise():sample(77)
+    local pts = self:get_node("Trees"):points(0, 640)
+    self.first = pts[1].x
+    self.name = pts[1].name
+    self.seed = world:set_text("snowy pines")
+end
+"#,
+        )],
+    );
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    let root = g.tree.root().unwrap();
+    assert_eq!(
+        g.field(root, "code"),
+        Some(Variant::String(WorldSeed(5).code()))
+    );
+    let layer = g.tree.get_as::<ember_scene::NoiseLayer>(hills).unwrap();
+    let want = layer.layer(WorldSeed(5)).sample1(77.0);
+    assert_eq!(g.field(root, "at"), Some(Variant::Float(want)));
+    assert_eq!(g.field(root, "fast"), Some(Variant::Float(want)));
+    // The script set the seed from text last: put back the one it used.
+    let world = g.tree.find(root, "World").unwrap();
+    g.tree
+        .get_as_mut::<ember_scene::WorldSeedNode>(world)
+        .unwrap()
+        .seed = 5;
+    let setup = ember_scene::scatter_setup(&g.tree, trees).unwrap();
+    let first = setup.points((0.0, 0.0), (640.0, 0.0))[0].x;
+    assert_eq!(g.field(root, "first"), Some(Variant::Float(first)));
+    assert_eq!(g.field(root, "name"), Some(Variant::String("Birch".into())));
+    let seed = i64::from(WorldSeed::from_text("snowy pines").value());
+    assert_eq!(g.field(root, "seed"), Some(Variant::Int(seed)));
+}

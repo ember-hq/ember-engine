@@ -31,9 +31,10 @@
 //! | `files.pick(accept?)` / `files.opened()` | the web's picker; files dropped or picked |
 //! | `storage.get(key, default?)` / `set(key, value)` / `remove(key)` / `has(key)` | the game's saves (`storage.rs`) |
 //! | `saves.setup` / `write` / `read` / `backup` / `restore` / `erase` / `code` / `import` | the save kit: backups, versions, save codes (`save_kit.rs`) |
+//! | `procgen.noise` / `random` / `hash` / `scatter` / `code` / `seed` / `cover` / `flattest` | seeded noise, randomness and scatters, the same native and web (`procgen.rs`, v0.5 G1) |
 //! | `require("scripts/util")` | another file's result, loaded once; only under `scripts/` |
 //!
-//! Everything but `vec2`, `float`, `int`, `storage` and `require` works only inside a node's
+//! Everything but `vec2`, `float`, `int`, `storage`, `procgen` and `require` works only inside a node's
 //! callbacks.
 
 use crate::ScriptVm;
@@ -70,6 +71,7 @@ pub(crate) const GLOBALS: &[&str] = &[
     "files",
     "storage",
     "saves",
+    "procgen",
     "require",
     "print",
 ];
@@ -105,6 +107,7 @@ pub(crate) fn register(vm: &ScriptVm, shared: &Rc<Shared>) -> crate::Result<()> 
     vm.set_global("files", files(lua, shared)?)?;
     vm.set_global("storage", crate::storage::table(lua, &shared.saves)?)?;
     vm.set_global("saves", crate::save_kit::table(lua, &shared.saves)?)?;
+    vm.set_global("procgen", crate::procgen::table(lua)?)?;
     vm.set_global("require", require(lua, shared)?)?;
     let s = shared.clone();
     vm.set_global(
