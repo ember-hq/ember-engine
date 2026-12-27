@@ -41,6 +41,8 @@ mod procgen;
 pub mod reference;
 mod save_kit;
 mod storage;
+/// The test API of `ember-editor test` (v0.5 E1).
+pub mod testing;
 
 pub use export_docs::export_docs;
 pub use host::{LuaHost, LuauSource, ScriptInfo};
