@@ -70,6 +70,15 @@ pub struct Project {
     /// default.
     #[serde(default, skip_serializing_if = "is_default")]
     pub mouse_touch: bool,
+    /// Pause the game while nobody sees it (v0.5 H3, ADR-123): a hidden
+    /// tab, a minimised window, a phone's home screen. Only `Always`
+    /// nodes run until it is shown again. Off by default.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub pause_when_hidden: bool,
+    /// Silence every sound and music while the game is hidden (v0.5 H3).
+    /// Off by default.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub mute_when_hidden: bool,
 }
 
 /// What the editor's Export copies of the game: every file of its folder
@@ -245,6 +254,8 @@ impl Project {
             export: ProjectExport::default(),
             dev_console: false,
             mouse_touch: false,
+            pause_when_hidden: false,
+            mute_when_hidden: false,
         }
     }
 

@@ -5617,7 +5617,12 @@ impl Node for EditorApp {
                         }
                         // The editor's window, pointer and pace stay the
                         // editor's.
-                        R::Fullscreen(_) | R::Cursor(_) | R::FrameCap(_) | R::Maximize => {}
+                        // A desktop does not shake.
+                        R::Fullscreen(_)
+                        | R::Cursor(_)
+                        | R::FrameCap(_)
+                        | R::Maximize
+                        | R::Vibrate(_) => {}
                     }
                 }
             }

@@ -106,6 +106,10 @@ pub const TABLES: &[(&str, &str)] = &[
         "The game's window: windowed or fullscreen (ADR-093).",
     ),
     (
+        "app",
+        "The app's life (v0.5 H3, ADR-123): in the background or not, focused or not, and how long it was away. A script hears the changes in its own functions: `app_paused(self)` (save here: a phone or a browser may close the game without another frame), `app_resumed(self, away)` (seconds away, wall clock), `app_focus(self, focused)` and `app_quit(self)` (the window is closing: its last frame).",
+    ),
+    (
         "clipboard",
         "The system clipboard. What the player pastes is `input.pasted()`.",
     ),
@@ -401,6 +405,36 @@ pub const ENTRIES: &[Entry] = &[
         "is_fullscreen",
         "window.is_fullscreen() → boolean",
         "Whether the game fills the screen. On the web, Escape leaves fullscreen and this sees it.",
+    ),
+    table(
+        "app",
+        "time_away",
+        "app.time_away() → number",
+        "Seconds the game was last away (wall clock): from its last pause to when it came back, so far while paused, and before any pause, from when it last ran to its start (0 the first time). A sapling grows by it.",
+    ),
+    table(
+        "app",
+        "now",
+        "app.now() → number?",
+        "Seconds since 1970 (the wall clock), for times kept in a save: `planted_at = app.now()`. The player can set the clock back: treat a time earlier than the saved one as no time.",
+    ),
+    table(
+        "app",
+        "is_paused",
+        "app.is_paused() → boolean",
+        "Whether the game is in the background: a hidden tab, a minimised window (macOS), a phone's home screen.",
+    ),
+    table(
+        "app",
+        "is_focused",
+        "app.is_focused() → boolean",
+        "Whether the game's window or tab has the keyboard.",
+    ),
+    table(
+        "app",
+        "vibrate",
+        "app.vibrate(ms?)",
+        "Shakes the phone for `ms` milliseconds (40 by default, at most 5000), after this frame. Android browsers only for now; nothing elsewhere.",
     ),
     table(
         "clipboard",
@@ -771,6 +805,8 @@ signals = { \"died\" }                       -- signals this script may emit
 function ready(self) end                    -- once, when the node enters the tree
 function process(self, dt) end              -- every frame
 function physics_process(self, dt) end      -- every fixed step (1/60 s)
+function app_paused(self) end               -- the game went to the background: save
+function app_resumed(self, away) end        -- back, after `away` seconds
 function jump(self, height) end             -- your own: self:jump(3), other:call(\"jump\", 3)
 ```
 

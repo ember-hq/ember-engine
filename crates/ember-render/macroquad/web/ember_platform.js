@@ -27,6 +27,13 @@
 //                                                   u32 button mask (standard layout),
 //                                                   f32 left x, y, right x, y, triggers
 //   ember_platform_pad_names(out, out_len)  -> i32  their names, one per line
+//   ember_platform_app_state()              -> i32  bit 0 hidden, bit 1 focused (ADR-123)
+//   ember_platform_vibrate(ms)                      shake the phone, where the browser can
+//
+// App life (v0.5 H3, ADR-123): a hidden tab draws no frames, so when the
+// tab hides or the page is left the plugin runs one frame itself
+// (miniquad's `frame` export): the game hears `app_paused` and saves
+// while it still can.
 
 (function () {
     if (typeof miniquad_add_plugin !== 'function') {
@@ -294,6 +301,60 @@
         return bytes.length;
     }
 
+    // App life (ADR-123). `pagehide` comes when the page is left (or put
+    // in the back-forward cache); `pageshow` when it comes back.
+    let pageLeft = false;
+
+    function ember_platform_app_state() {
+        const hidden = pageLeft || document.visibilityState === 'hidden';
+        const focused = !hidden && document.hasFocus();
+        return (hidden ? 1 : 0) | (focused ? 2 : 0);
+    }
+
+    // One frame now, outside the browser's frame clock: the game sees
+    // itself hidden and saves. Never inside a frame (events run between).
+    let framing = false;
+    function frameNow() {
+        if (framing || typeof wasm_exports === 'undefined' || !wasm_exports ||
+            typeof wasm_exports.frame !== 'function') {
+            return;
+        }
+        framing = true;
+        try {
+            wasm_exports.frame();
+        } catch (e) {
+            console.warn('ember_platform: frame on hide:', e);
+        } finally {
+            framing = false;
+        }
+    }
+
+    document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'hidden') {
+            frameNow();
+        }
+    });
+    window.addEventListener('pagehide', function () {
+        const wasHidden = document.visibilityState === 'hidden';
+        pageLeft = true;
+        if (!wasHidden) {
+            frameNow();
+        }
+    });
+    window.addEventListener('pageshow', function () {
+        pageLeft = false;
+    });
+
+    function ember_platform_vibrate(ms) {
+        if (navigator.vibrate) {
+            try {
+                navigator.vibrate(ms);
+            } catch (e) {
+                console.warn('ember_platform:', e);
+            }
+        }
+    }
+
     miniquad_add_plugin({
         register_plugin: function (importObject) {
             importObject.env.ember_platform_set_fullscreen = ember_platform_set_fullscreen;
@@ -307,10 +368,12 @@
             importObject.env.ember_platform_take_file = ember_platform_take_file;
             importObject.env.ember_platform_pads = ember_platform_pads;
             importObject.env.ember_platform_pad_names = ember_platform_pad_names;
+            importObject.env.ember_platform_app_state = ember_platform_app_state;
+            importObject.env.ember_platform_vibrate = ember_platform_vibrate;
         },
         // Must equal ember_render_macroquad::platform::PLUGIN_VERSION, which
         // the wasm export `ember_platform_crate_version` returns.
-        version: 3,
+        version: 4,
         name: 'ember_platform',
     });
 })();

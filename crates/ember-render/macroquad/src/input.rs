@@ -91,10 +91,12 @@ const KEYS: &[(KeyCode, Key)] = &[
 /// Build this frame's `Input` from macroquad. macroquad has no gamepad
 /// support: the runner adds the pads (`gamepad.rs`, ADR-095).
 pub fn poll_input() -> Input {
+    let events = frame_events();
     let (mx, my) = mouse_position();
     let mut input = Input {
         mouse_pos: Vec2::new(mx, my),
-        mouse_wheel: frame_wheel(),
+        mouse_wheel: events.wheel,
+        app: crate::app::app_state(events.focus),
         mouse_left_pressed: is_mouse_button_pressed(MouseButton::Left),
         mouse_left_down: is_mouse_button_down(MouseButton::Left),
         mouse_left_released: is_mouse_button_released(MouseButton::Left),
@@ -137,27 +139,39 @@ pub fn poll_input() -> Input {
 }
 
 /// Adds up the wheel events it is shown.
+/// What miniquad's events since the last frame add up to.
 #[derive(Default)]
-struct WheelSum(Vec2);
+struct FrameEvents {
+    wheel: Vec2,
+    /// The last focus change (miniquad says minimised and restored).
+    focus: Option<bool>,
+}
 
-impl macroquad::miniquad::EventHandler for WheelSum {
+impl macroquad::miniquad::EventHandler for FrameEvents {
     fn update(&mut self) {}
     fn draw(&mut self) {}
     fn mouse_wheel_event(&mut self, x: f32, y: f32) {
-        self.0 += Vec2::new(x, y);
+        self.wheel += Vec2::new(x, y);
+    }
+    fn window_minimized_event(&mut self) {
+        self.focus = Some(false);
+    }
+    fn window_restored_event(&mut self) {
+        self.focus = Some(true);
     }
 }
 
-/// Every wheel event since the last frame, added up. macroquad's own
+/// Every wheel event since the last frame, added up (macroquad's own
 /// `mouse_wheel()` keeps only the last one, and a trackpad sends
-/// several a frame: scrolling would stutter and lose distance.
-fn frame_wheel() -> Vec2 {
+/// several a frame: scrolling would stutter and lose distance), and the
+/// last focus change (v0.5 H3).
+fn frame_events() -> FrameEvents {
     use macroquad::input::utils::{register_input_subscriber, repeat_all_miniquad_input};
     static SUBSCRIBER: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     let id = *SUBSCRIBER.get_or_init(register_input_subscriber);
-    let mut sum = WheelSum::default();
-    repeat_all_miniquad_input(&mut sum, id);
-    sum.0
+    let mut events = FrameEvents::default();
+    repeat_all_miniquad_input(&mut events, id);
+    events
 }
 
 /// A position in the screen's pixels, in logical pixels.

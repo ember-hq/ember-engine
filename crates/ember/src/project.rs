@@ -199,7 +199,11 @@ impl LoadedProject {
             });
         let mut game = SceneLoop::new(self.tree, rendering, audio, Rect::new(0.0, 0.0, vw, vh))
             .with_class_db(self.classes)
-            .with_mouse_touch(self.project.mouse_touch);
+            .with_mouse_touch(self.project.mouse_touch)
+            .with_app_life(ember_scene::AppLifeSettings {
+                pause_when_hidden: self.project.pause_when_hidden,
+                mute_when_hidden: self.project.mute_when_hidden,
+            });
         if let Some(map) = self.actions {
             game = game.with_action_map(map);
         }
@@ -253,7 +257,8 @@ impl LoadedProject {
         let game = self
             .scene_loop(rendering, audio)
             .with_assets(assets.clone())
-            .with_dev_console(dev_console);
+            .with_dev_console(dev_console)
+            .with_app_storage(storage.clone());
         attach_scripts(game, scripted, classes, assets, storage)
     }
 }

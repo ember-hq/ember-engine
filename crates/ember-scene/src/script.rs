@@ -39,6 +39,9 @@ pub enum Callback {
     Ready,
     Process(f32),
     PhysicsProcess(f32),
+    /// A change in the app's life (v0.5 H3): `app_paused`,
+    /// `app_resumed(away)`, `app_focus(focused)` or `app_quit`.
+    App(crate::AppEvent),
 }
 
 impl Callback {
@@ -48,6 +51,7 @@ impl Callback {
             Self::Ready => "ready",
             Self::Process(_) => "process",
             Self::PhysicsProcess(_) => "physics_process",
+            Self::App(event) => event.callback_name(),
         }
     }
 }

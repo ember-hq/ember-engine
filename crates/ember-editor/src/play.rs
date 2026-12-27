@@ -347,6 +347,9 @@ impl PlaySession {
             &mut input,
             &mut self.actions,
         );
+        // The editor's window hidden or unfocused: the game hears it
+        // (v0.5 H3, ADR-123). Play neither pauses nor mutes for it.
+        self.tree.app_life_mut().observe(input.app);
         self.backends.steps.feed(&input);
         self.backends.input = input;
     }
@@ -375,6 +378,9 @@ impl PlaySession {
             let mut servers = self
                 .backends
                 .servers(rendering, self.resources.as_ref(), scripts);
+            for event in self.tree.app_life_mut().take_events() {
+                self.tree.app_event(&mut servers, event);
+            }
             self.tree.process(&mut servers, dt);
         });
         match self.apply_scene_change(rendering, classes) {

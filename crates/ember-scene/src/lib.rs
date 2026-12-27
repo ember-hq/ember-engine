@@ -1,6 +1,7 @@
 //! Node, NodeId, NodeTree, NodeContext, PackedScene. The tree the game
 //! lives in.
 
+pub mod app_life;
 pub mod ase_sprites;
 pub mod class_db;
 mod context;
@@ -45,6 +46,7 @@ mod test_support;
 // self-alias pattern (tokio, bytemuck, serde use it).
 extern crate self as ember_scene;
 
+pub use app_life::{AppEvent, AppLife, AppLifeSettings};
 pub use class_db::{
     BUILTIN_CLASSES, BUILTIN_GROUPS, ClassDbNodes, NodeGroup, builtin_classes, register_builtin,
 };
@@ -70,7 +72,7 @@ pub use profiler::{FrameProfile, PIPE_ENV, PIPE_MARK, PIPE_OFF, PIPE_ON, ScriptT
 pub use resources::attach_resources;
 pub use scene::{NodeRecord, SceneWriter};
 pub use scene_change::{SceneBuilder, SceneChange, SceneLibrary};
-pub use scene_loop::{SceneLoop, VirtualResolution};
+pub use scene_loop::{APP_LAST_SEEN_KEY, SceneLoop, VirtualResolution};
 pub use script::{
     Callback, Completion, ConsoleReply, ScriptArg, ScriptHost, ScriptRef, ScriptReload,
     ScriptSignal, connect_script, engine_signals, register_signal,

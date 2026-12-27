@@ -16,6 +16,7 @@ pub mod perf;
 pub mod rng;
 pub mod time;
 pub mod variant;
+pub mod wall;
 
 pub use app::GameState;
 pub use class_db::ClassDB;

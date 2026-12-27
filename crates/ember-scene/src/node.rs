@@ -268,6 +268,10 @@ pub trait Node: Object + NodeName {
     fn ready(&mut self, _ctx: &mut NodeContext) {}
     fn process(&mut self, _dt: f32, _ctx: &mut NodeContext) {}
     fn physics_process(&mut self, _fixed_dt: f32, _ctx: &mut NodeContext) {}
+    /// The app was paused or resumed, lost or got the focus, or is
+    /// closing (v0.5 H3, ADR-123). Every ready node gets it, paused tree
+    /// or not, at the start of the frame after the change.
+    fn app_event(&mut self, _event: crate::AppEvent, _ctx: &mut NodeContext) {}
     /// A script set one of this node's properties during the pass
     /// (`node.texture = ...`): catch up now, so the frame drawn next
     /// shows it, rather than at this node's next `process`.
