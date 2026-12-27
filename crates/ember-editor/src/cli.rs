@@ -97,6 +97,9 @@ play options:
   -o folder        where pictures go (default: here); for render, the file
   --size WxH       picture size in pixels (default: the game's window)
   --seed N         where math.random starts (default 1): runs are the same
+  --backend <b>    what draws: macroquad (default), or headless (the game
+                   runs, nothing is drawn, no display needed, no pictures);
+                   else the EMBER_BACKEND variable
 
 stdout has one line per event, with its frame: [12] print: …, [12] error: …,
 [12] warning: …, [12] asked: …, [30] snap: path. The last line starts done:.

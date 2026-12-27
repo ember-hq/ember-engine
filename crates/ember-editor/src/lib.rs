@@ -22,6 +22,7 @@
 
 pub mod alloc_count;
 pub mod app;
+pub mod backend;
 pub mod bridge;
 pub mod check;
 pub mod cli;

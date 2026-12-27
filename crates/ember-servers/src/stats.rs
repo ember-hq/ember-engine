@@ -1,12 +1,16 @@
-//! What the renderer sent the GPU in a frame (v0.5 Q10, ADR-126): a few
+//! What a renderer sent the GPU in a frame (v0.5 Q10, ADR-126): a few
 //! counters, cheap enough to keep on, read by `ember-editor perf` and
-//! the editor's Profiler tab.
+//! the editor's Profiler tab through
+//! [`RenderingServer::frame_stats`](crate::RenderingServer::frame_stats).
 //!
-//! macroquad gathers draws into one GPU draw call until something
-//! changes between two of them: the texture, the model matrix, the
-//! material or one of its uniforms, the render target, the clip. These
-//! counters say how often each happened, so a frame that sends
-//! thousands of draw calls shows why.
+//! They live here, not in a backend, so that the tools read them from
+//! any backend (ADR-135). A backend counts what it has a notion of and
+//! leaves the rest at zero. The macroquad backend, for one, gathers
+//! draws into one GPU draw call until something changes between two of
+//! them: the texture, the model matrix, the material or one of its
+//! uniforms, the render target, the clip. These counters say how often
+//! each happened, so a frame that sends thousands of draw calls shows
+//! why.
 
 /// The counts of one frame. See the module docs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -22,8 +26,8 @@ pub struct RenderStats {
     /// texture, ADR-126) and each sprite that could not wait (an effect,
     /// a material, another blend).
     pub batches: u64,
-    /// Sprites drawn under a model matrix that macroquad got as is: each
-    /// new matrix starts a draw call.
+    /// Sprites drawn under a model matrix that the backend got as is:
+    /// in the macroquad backend each new matrix starts a draw call.
     pub model_draws: u64,
     /// Sprite batches drawn with another texture than the one before.
     pub texture_switches: u64,
@@ -41,7 +45,7 @@ pub struct RenderStats {
 impl RenderStats {
     /// A guess of the GPU draw calls: a sprite batch each, and one for
     /// each other thing that starts one. Text and shapes changing
-    /// textures inside macroquad are not seen, so a UI sends more.
+    /// textures inside the backend are not seen, so a UI sends more.
     pub fn draw_calls_guess(&self) -> u64 {
         (self.batches + self.material_changes + self.flushes + self.target_switches).max(1)
     }

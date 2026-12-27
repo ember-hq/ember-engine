@@ -46,6 +46,12 @@ impl RenderingServer for Canvas<'_> {
     fn read_back(&mut self, area: Rect) -> Option<Image> {
         self.inner.read_back(area)
     }
+    fn wait_for_gpu(&mut self) {
+        self.inner.wait_for_gpu();
+    }
+    fn frame_stats(&self) -> crate::RenderStats {
+        self.inner.frame_stats()
+    }
     fn viewport(&self) -> Rect {
         self.canvas
     }

@@ -83,6 +83,15 @@ differently which pixels on a slanted edge belong to the polygon: CI showed
 155 pixels (0.27%), all on the two slanted wall edges. It is not time or
 random: one machine draws the same picture every run.
 
+## Another backend
+
+The pictures are drawn by the backend the `EMBER_BACKEND` variable
+names (ADR-135; macroquad when it is not set). Another backend is held
+to the same approved pictures, except those it has in a folder of its
+own, `tests/approved/<backend>/`: that is where `make pictures-approve`
+writes when the variable is set, for the pictures a backend must draw
+differently. The `headless` backend draws nothing and has no pictures.
+
 ## Where it runs
 
 - **CI covers Linux only** (Mesa software GL under Xvfb). GitHub's macOS

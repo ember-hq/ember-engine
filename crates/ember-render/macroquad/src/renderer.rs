@@ -33,7 +33,7 @@ use crate::convert::{color_to_mq, rect_to_mq};
 use crate::looks::{self, Kind, Looks, Target};
 use crate::queue::{self, Queue};
 use crate::shaders::{Frame, Shaders};
-use crate::stats::RenderStats;
+use ember_servers::RenderStats;
 
 /// How deep layers nest (a shaded node on a shaded node…).
 const MAX_LAYERS: usize = 4;
@@ -315,11 +315,6 @@ impl MacroquadRenderer {
         }
     }
 
-    /// What the last whole frame sent the GPU (Q10, ADR-126).
-    pub fn frame_stats(&self) -> RenderStats {
-        self.last_stats
-    }
-
     /// A renderer that draws every frame on a picture of `width` ×
     /// `height` pixels instead of the window, at one pixel per unit
     /// (D5, ADR-100): `ember-editor render` and `play` read it back with
@@ -357,22 +352,6 @@ impl MacroquadRenderer {
             *alpha = 255;
         }
         Image::from_rgba8(w, h, bytes)
-    }
-
-    /// Run the draws still batched and wait until the GPU has drawn
-    /// them (`glFinish`): what `ember-editor perf` times as a frame's
-    /// whole cost (ADR-124). It stalls the pipeline on purpose; a game
-    /// never calls it.
-    pub fn wait_for_gpu(&mut self) {
-        self.draw_queued();
-        // SAFETY: as in `apply_scissor`.
-        unsafe { get_internal_gl() }.flush();
-        // SAFETY: a plain GL call on the thread that owns the context,
-        // between draws.
-        #[cfg(not(target_arch = "wasm32"))]
-        unsafe {
-            macroquad::miniquad::gl::glFinish();
-        }
     }
 
     /// Adopt a font loaded externally (e.g., before the loop on wasm).
@@ -2070,6 +2049,23 @@ impl RenderingServer for MacroquadRenderer {
             macroquad::window::screen_dpi_scale()
         };
         density(screen)
+    }
+
+    /// Runs the draws still batched, then `glFinish`.
+    fn wait_for_gpu(&mut self) {
+        self.draw_queued();
+        // SAFETY: as in `apply_scissor`.
+        unsafe { get_internal_gl() }.flush();
+        // SAFETY: a plain GL call on the thread that owns the context,
+        // between draws.
+        #[cfg(not(target_arch = "wasm32"))]
+        unsafe {
+            macroquad::miniquad::gl::glFinish();
+        }
+    }
+
+    fn frame_stats(&self) -> RenderStats {
+        self.last_stats
     }
 
     fn read_back(&mut self, area: Rect) -> Option<Image> {

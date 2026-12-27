@@ -189,6 +189,12 @@ It builds the editor in release first: debug numbers mean nothing (a
 debug run says so). The table is printed and written to
 `target/perf/perf.md`; `target/perf/results.json` has the same numbers.
 
+`PERF="--backend headless"` times the same cases with nothing drawn
+(ADR-135): no GPU, no window, the engine's own work only. Next to the
+usual run it tells the engine's share of a frame from the backend's.
+Its numbers compare with its own baseline
+(`perf/baselines/<machine>-headless.json`), never with the usual one.
+
 ## Compare with the baseline
 
 ```bash

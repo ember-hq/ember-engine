@@ -272,6 +272,10 @@ pub struct MockRenderer {
     /// What `pixel_density` reports: 1 (`new`), or 2 to stand for a
     /// Retina window. Zero or less reads as 1.
     pub pixel_density: f32,
+    /// When set, a frame's start drops the calls recorded before it:
+    /// for a long run nobody reads the calls of (the headless backend,
+    /// ADR-135), which would otherwise keep every one.
+    pub forget_each_frame: bool,
 }
 
 impl MockRenderer {
@@ -344,6 +348,9 @@ impl RenderingServer for MockRenderer {
     fn begin_frame(&mut self, viewport: Rect) {
         assert!(!self.in_frame, "begin_frame called twice without end_frame");
         assert_eq!(self.layers, 0, "a layer was never ended");
+        if self.forget_each_frame {
+            self.calls.clear();
+        }
         self.viewport = viewport;
         self.in_frame = true;
         self.clip.clear();

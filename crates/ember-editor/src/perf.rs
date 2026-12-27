@@ -31,13 +31,13 @@
 
 pub mod micro;
 
+use crate::backend::{Backend, Which};
 use crate::pictures::{Shoot, Timed};
 use ember_core::math::Rect;
 use ember_core::{ClassDB, FrameStepper, Image, MainLoop};
 use ember_input::{Input, InputSink};
-use ember_render_macroquad::MacroquadRenderer;
 use ember_scene::SceneLoop;
-use ember_servers::MockAudio;
+use ember_servers::{MockAudio, RenderingServer};
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -778,9 +778,17 @@ pub struct Report {
     /// `release` or `debug`: only release numbers mean anything.
     pub profile: String,
     pub runs: u32,
+    /// What drew (ADR-135). A file from before it says nothing: that
+    /// was macroquad.
+    #[serde(default = "macroquad_name")]
+    pub backend: String,
     pub cases: Vec<CaseResult>,
     #[serde(default)]
     pub failed: Vec<Failure>,
+}
+
+fn macroquad_name() -> String {
+    Which::Macroquad.name().into()
 }
 
 impl Report {
@@ -946,7 +954,8 @@ pub fn markdown(report: &Report, compared: Option<(&Report, &[Change], u32)>) ->
     let _ = writeln!(
         s,
         "Ember {} ({}), {} build, {} — {} ({}, {} cores), class `{}`. Each case: {} frames \
-         timed after a warm-up, median of {} run{}, window hidden, real renderer.\n",
+         timed after a warm-up, median of {} run{}, no window on screen, drawn by the \
+         `{}` backend.\n",
         report.engine,
         report.commit.as_deref().unwrap_or("no commit"),
         report.profile,
@@ -962,6 +971,7 @@ pub fn markdown(report: &Report, compared: Option<(&Report, &[Change], u32)>) ->
             .map_or(0, |c| c.frames),
         report.runs,
         if report.runs == 1 { "" } else { "s" },
+        report.backend,
     );
     let with_base = compared.is_some();
     let of_case = |name: &str, whats: &[&str]| -> Option<String> {
@@ -1241,6 +1251,8 @@ pub struct PerfArgs {
     pub input: Option<String>,
     /// `--warmup`: frames of that game played before the timing.
     pub warmup: u32,
+    /// `--backend`, or the `EMBER_BACKEND` variable: what draws.
+    pub backend: Which,
 }
 
 /// Frames a `--game` plays before the timing when `--warmup` does not
@@ -1272,6 +1284,10 @@ numbers mean nothing.
   --save-baseline    write this run as the baseline
   --machine <name>   the baseline's name (default: <os>-<arch>, like
                      macos-aarch64)
+  --backend <b>      what draws: macroquad (default), or headless (nothing
+                     drawn, the CPU's work only); else the EMBER_BACKEND
+                     variable. Another backend has its own baseline,
+                     <machine>-<backend>.json
   --list             list the cases and stop
 
 A game of your own, timed the same way (ADR-131):
@@ -1306,6 +1322,7 @@ impl PerfArgs {
             scene: None,
             input: None,
             warmup: DEFAULT_WARMUP,
+            backend: Which::from_env()?,
         };
         let mut args = args.iter();
         while let Some(arg) = args.next() {
@@ -1349,6 +1366,7 @@ impl PerfArgs {
                 "--scene" => p.scene = Some(value()?),
                 "--input" => p.input = Some(value()?),
                 "--warmup" => p.warmup = number(value()?, 0, 10_000)?,
+                "--backend" => p.backend = Which::parse(&value()?)?,
                 other => return Err(format!("perf: unknown option {other}")),
             }
         }
@@ -1386,9 +1404,12 @@ impl PerfArgs {
     pub fn baseline_path(&self, machine: &Machine) -> PathBuf {
         self.baseline.as_ref().map_or_else(
             || {
-                Path::new(&self.root)
-                    .join("perf/baselines")
-                    .join(format!("{}.json", machine.class))
+                // A backend's numbers compare with its own only.
+                let name = match self.backend {
+                    Which::Macroquad => format!("{}.json", machine.class),
+                    other => format!("{}-{}.json", machine.class, other.name()),
+                };
+                Path::new(&self.root).join("perf/baselines").join(name)
             },
             PathBuf::from,
         )
@@ -1530,6 +1551,7 @@ fn run_one(args: &PerfArgs, json: &Path, classes: ClassDB) -> i32 {
                 out: None,
                 size: None,
                 seed: 1,
+                backend: args.backend,
             };
             let (code, timed) = crate::pictures::run_timed(shoot, classes, PROFILE_FRAMES);
             if code != 0 {
@@ -1570,7 +1592,10 @@ fn run_one(args: &PerfArgs, json: &Path, classes: ClassDB) -> i32 {
                 return 1;
             }
             let total = job.warmup + args.frames;
-            match time_editor(&dir, total, classes) {
+            let timed = crate::with_backend!(args.backend, B => {
+                time_editor::<B>(&dir, total, classes)
+            });
+            match timed {
                 Ok(t) if (t.frames.len() as u32) < total => {
                     eprintln!(
                         "ember-editor: perf: {name}: the editor closed after {} of {total} frames",
@@ -1782,6 +1807,7 @@ fn run_suite(args: &PerfArgs) -> i32 {
             let output = std::process::Command::new(&exe)
                 .arg("perf")
                 .args(child)
+                .args(["--backend", args.backend.name()])
                 .arg("--json")
                 .arg(&json)
                 .args(["--frames", &args.frames.to_string()])
@@ -1851,6 +1877,7 @@ fn run_suite(args: &PerfArgs) -> i32 {
         }
         .into(),
         runs: args.runs,
+        backend: args.backend.name().into(),
         cases: results,
         failed,
     };
@@ -2028,19 +2055,21 @@ pub fn peak_rss_mb() -> Option<f64> {
 
 // ─── The editor case ───
 
-type Editor = SceneLoop<MacroquadRenderer, MockAudio>;
+type Editor<B> = SceneLoop<<B as Backend>::Renderer, MockAudio>;
 
-/// Open the game in `dir` in the editor (window hidden, real renderer)
-/// and play `frames` frames, the pointer moving over the view.
-fn time_editor(dir: &Path, frames: u32, classes: ClassDB) -> Result<Timed, String> {
-    struct State {
-        editor: Option<Editor>,
+/// Open the game in `dir` in the editor (no window to see, drawn by
+/// the backend `B`) and play `frames` frames, the pointer moving over
+/// the view.
+fn time_editor<B: Backend>(dir: &Path, frames: u32, classes: ClassDB) -> Result<Timed, String> {
+    struct State<B: Backend> {
+        editor: Option<Editor<B>>,
         stepper: FrameStepper,
         timed: Timed,
         error: Option<String>,
     }
     let classes = Arc::new(crate::cli::with_library(classes));
-    let state = Rc::new(RefCell::new(State {
+    B::ready()?;
+    let state = Rc::new(RefCell::new(State::<B> {
         editor: None,
         stepper: FrameStepper::new(),
         timed: Timed::default(),
@@ -2048,7 +2077,7 @@ fn time_editor(dir: &Path, frames: u32, classes: ClassDB) -> Result<Timed, Strin
     }));
     let inner = state.clone();
     let dir = dir.to_path_buf();
-    ember_render_macroquad::run_hidden("Ember", move || {
+    B::run_hidden("Ember", move || {
         let mut s = inner.borrow_mut();
         let s = &mut *s;
         if s.editor.is_none() {
@@ -2062,7 +2091,7 @@ fn time_editor(dir: &Path, frames: u32, classes: ClassDB) -> Result<Timed, Strin
             };
             let mut editor = SceneLoop::new(
                 crate::app::build_app_tree(opened.app),
-                MacroquadRenderer::offscreen(EDITOR_W as u32, EDITOR_H as u32),
+                B::offscreen(EDITOR_W as u32, EDITOR_H as u32),
                 MockAudio::new(),
                 Rect::new(0.0, 0.0, EDITOR_W, EDITOR_H),
             );
@@ -2245,6 +2274,7 @@ mod tests {
             date: "2026-12-27".into(),
             profile: "release".into(),
             runs: 3,
+            backend: "macroquad".into(),
             cases,
             failed: Vec::new(),
         }
@@ -2435,9 +2465,15 @@ mod tests {
         assert!(parse("--fast").unwrap_err().contains("unknown option"));
         let m = Machine::here(Some("my-mac"));
         assert_eq!(
-            parse("").unwrap().baseline_path(&m),
+            parse("--backend macroquad").unwrap().baseline_path(&m),
             Path::new(".").join("perf/baselines/my-mac.json")
         );
+        // Another backend's numbers compare with its own (ADR-135).
+        assert_eq!(
+            parse("--backend headless").unwrap().baseline_path(&m),
+            Path::new(".").join("perf/baselines/my-mac-headless.json")
+        );
+        assert!(parse("--backend gl").unwrap_err().contains("not a backend"));
     }
 
     #[test]
