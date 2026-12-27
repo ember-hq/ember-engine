@@ -25,8 +25,10 @@
 //! - every shader (`.eshader`, v0.4 L2) parses, with its parameters'
 //!   ranges written as `[min, max]`, and a node's
 //!   `material` names one built in or a file, its `material_params`
-//!   ones the shader has, of their kind (a GPU's own compiler runs only
-//!   when the game draws);
+//!   ones the shader has, of their kind; its code compiles, by the
+//!   engine's own check (ADR-138: no window, the same on every system;
+//!   a GL driver can still mind what GLSL ES 1.00 forbids, when the game
+//!   draws);
 //! - every tile set (`.etileset`) parses, with no field its tiles or
 //!   the set do not take (v0.4 L3b: a tile's `casts_shadow`);
 //! - then the scene opens as the editor opens it (instance cycles…).
@@ -413,7 +415,8 @@ impl Checker {
         }
     }
 
-    /// A shader file parses (its parameters and `fragment`).
+    /// A shader file parses (its parameters and `fragment`) and its code
+    /// compiles.
     fn shader(&mut self, path: &str) -> Option<ember_servers::ShaderCode> {
         if let Some(known) = self.shaders.get(path) {
             return known.clone();
@@ -424,6 +427,14 @@ impl Checker {
                     for w in &code.warnings {
                         let line = w.line.map_or(0, |l| l as usize);
                         self.problem(path, line, w.message.clone());
+                    }
+                    let compiled = code.wgsl(
+                        ember_servers::ShaderTarget::Picture,
+                        ember_servers::ShaderVariant::Plain,
+                    );
+                    if let Err(e) = compiled {
+                        let line = e.line.map_or(0, |l| l as usize);
+                        self.problem(path, line, e.message);
                     }
                     Some(code)
                 }
