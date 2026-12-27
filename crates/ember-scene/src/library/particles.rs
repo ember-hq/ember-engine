@@ -191,6 +191,55 @@ impl Particles2D {
         self
     }
 
+    /// A preset (v0.5 W1): one breath in the cold, a small puff that
+    /// leaves forward and a little up, rises, slows and fades, carried a
+    /// little by the wind. Point `direction` the way the face looks and
+    /// call [`Self::restart`] on each breath out.
+    pub fn breath() -> Self {
+        Self {
+            name: "Breath".into(),
+            one_shot: true,
+            emitting: false,
+            amount: 6,
+            lifetime: 1.2,
+            direction: Vec2::new(1.0, -0.3),
+            spread: 25.0,
+            speed_min: 8.0,
+            speed_max: 18.0,
+            gravity: Vec2::new(0.0, -6.0),
+            drag: 1.5,
+            size: 1.5,
+            color_start: Color::new(0.95, 0.97, 1.0, 0.55),
+            color_end: Color::new(0.95, 0.97, 1.0, 0.0),
+            wind_factor: 0.6,
+            ..Self::default()
+        }
+    }
+
+    /// A preset (v0.5 W1): a puff of snow shaken off a branch or a roof,
+    /// that falls, spreads and fades. [`Self::restart`] it at each stroke;
+    /// a bigger `amount` and `spread` make a felled tree's powder cloud.
+    pub fn snow_puff() -> Self {
+        Self {
+            name: "SnowPuff".into(),
+            one_shot: true,
+            emitting: false,
+            amount: 24,
+            lifetime: 1.6,
+            direction: Vec2::Y,
+            spread: 70.0,
+            speed_min: 5.0,
+            speed_max: 30.0,
+            gravity: Vec2::new(0.0, 60.0),
+            drag: 0.8,
+            size: 1.0,
+            color_start: Color::new(1.0, 1.0, 1.0, 0.95),
+            color_end: Color::new(0.9, 0.94, 1.0, 0.0),
+            wind_factor: 0.8,
+            ..Self::default()
+        }
+    }
+
     /// The live particles.
     pub fn dots(&self) -> &[Dot] {
         &self.dots

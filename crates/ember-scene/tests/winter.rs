@@ -212,3 +212,24 @@ fn snowfall_falls_the_same_on_every_run() {
     };
     assert_eq!(run(), run());
 }
+
+#[test]
+fn the_breath_preset_puffs_once_per_restart_and_rises() {
+    let mut breath = Particles2D::breath();
+    assert!(!breath.emitting);
+    breath.advance(1.0 / 60.0, glam::Affine2::IDENTITY);
+    assert_eq!(breath.alive(), 0, "nothing until a breath out");
+    breath.restart();
+    breath.advance(1.0 / 60.0, glam::Affine2::IDENTITY);
+    assert_eq!(breath.alive(), 6);
+    for _ in 0..50 {
+        breath.advance(1.0 / 60.0, glam::Affine2::IDENTITY);
+    }
+    assert!(breath.dots().iter().all(|d| d.pos.x > 0.0 && d.pos.y < 0.0));
+    let mut puff = Particles2D::snow_puff();
+    puff.restart();
+    for _ in 0..30 {
+        puff.advance(1.0 / 60.0, glam::Affine2::IDENTITY);
+    }
+    assert!(puff.dots().iter().all(|d| d.pos.y > 0.0), "it falls");
+}
