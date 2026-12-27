@@ -13,6 +13,8 @@
 
 pub mod audio;
 pub mod backend;
+// The window, its frame and its input, as the engine sees them (ADR-136).
+pub mod host;
 // Bitmap pixel fonts: BMFont .fnt metrics, drawn as sprites (v0.5 E1).
 pub mod bitmap_font;
 pub mod bounds;
@@ -38,6 +40,7 @@ pub use camera::Camera2d;
 pub use canvas::Canvas;
 pub use clip::ClipStack;
 pub use error::ServerError;
+pub use host::{FetchStep, Fetched, FrameDriver, Host, HostWindow, WindowConfig, WindowIcon};
 pub use looks::{BlendMode, LIGHT_HEIGHT, Light, Outlines, Picture, SpriteFx};
 pub use mock::{MockAudio, MockRenderer, RecordedAudioCall, RecordedCall};
 pub use physics::{

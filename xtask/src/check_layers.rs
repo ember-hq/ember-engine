@@ -77,7 +77,11 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("ember-audio-macroquad", &["ember-servers", "ember-core"]),
     // The physics server's rigid backend runs on Ember's own physics
     // library (ADR-118).
-    ("ember-servers", &["ember-core", "ember-physics"]),
+    // ember-input: a host hands a game its input (ADR-136).
+    (
+        "ember-servers",
+        &["ember-core", "ember-input", "ember-physics"],
+    ),
     // L0: Ember's own rigid-body library (fork of box2d-rust, ADR-118).
     // It depends on nothing, not even ember-core, so it stays a plain
     // library anyone can read and test alone.
