@@ -6,7 +6,7 @@ breaks a light, the test fails and shows you the difference.
 
 ## What is covered
 
-Eight pictures from six games (`crates/ember-editor/tests/picture_approval.rs`):
+Eleven pictures from seven games (`crates/ember-editor/tests/picture_approval.rs`):
 
 | Game | Pictures |
 |---|---|
@@ -14,6 +14,7 @@ Eight pictures from six games (`crates/ember-editor/tests/picture_approval.rs`):
 | Lit check (`crates/ember-player/litcheck`) | `litcheck-relief` (normal map, frame 30) |
 | Web check (`crates/ember-player/webcheck`) | `webcheck-looks` (frame 90) |
 | Parallax check (`crates/ember-player/parallaxcheck`) | `parallaxcheck-drive` (frame 120) |
+| Winter check (`crates/ember-player/wintercheck`) | `wintercheck-snow` (walking right, frame 110), `wintercheck-blizzard` (frost, frame 150), `wintercheck-night` (stars, framing, frame 150) |
 | Platformer template | `platformer-start` (frame 20), `platformer-run-jump` (frame 100) |
 | Empty template | `empty-start` (frame 1) |
 
