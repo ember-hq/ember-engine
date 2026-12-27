@@ -15,6 +15,13 @@
 
 use ember_input::AppState;
 
+/// Whether the game's loop runs (`true` from its first frame, `false`
+/// after its last): the web plugin runs a frame on hide only then, as
+/// miniquad's `frame` export panics before its window is up.
+pub(crate) fn set_running(on: bool) {
+    sys::set_running(on);
+}
+
 /// This frame's state; `focus_event` is the last focus change miniquad
 /// reported since the last frame, if any (used where nothing better can
 /// be read).
@@ -29,6 +36,11 @@ mod sys {
     unsafe extern "C" {
         // Provided by `web/ember_platform.js`: bit 0 hidden, bit 1 focused.
         fn ember_platform_app_state() -> i32;
+        fn ember_platform_set_running(on: i32);
+    }
+
+    pub fn set_running(on: bool) {
+        unsafe { ember_platform_set_running(i32::from(on)) }
     }
 
     pub fn state(_focus_event: Option<bool>) -> AppState {
@@ -47,9 +59,16 @@ mod sys {
     use macroquad::miniquad::native::apple::frameworks::{
         BOOL, NO, ObjcId, class, msg_send, nil, sel, sel_impl,
     };
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     /// `NSWindowOcclusionStateVisible`.
     const VISIBLE: u64 = 1 << 1;
+
+    /// A window was on screen once: before that (the first frames, while
+    /// AppKit orders it in) it is not hidden, only not shown yet.
+    static SHOWN_ONCE: AtomicBool = AtomicBool::new(false);
+
+    pub fn set_running(_on: bool) {}
 
     pub fn state(_focus_event: Option<bool>) -> AppState {
         // SAFETY: plain AppKit reads on the main thread, where miniquad
@@ -78,8 +97,11 @@ mod sys {
                     break;
                 }
             }
+            if shown {
+                SHOWN_ONCE.store(true, Ordering::Relaxed);
+            }
             AppState {
-                hidden: !shown,
+                hidden: !shown && SHOWN_ONCE.load(Ordering::Relaxed),
                 focused: active != NO && key != nil,
                 quitting: false,
             }
@@ -94,6 +116,8 @@ mod sys {
 
     /// The last focus miniquad reported: a window opens focused.
     static FOCUSED: AtomicBool = AtomicBool::new(true);
+
+    pub fn set_running(_on: bool) {}
 
     pub fn state(focus_event: Option<bool>) -> AppState {
         if let Some(focused) = focus_event {

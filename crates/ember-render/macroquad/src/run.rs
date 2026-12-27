@@ -106,6 +106,7 @@ async fn run_inner<L: MainLoop + InputSink>(
     #[cfg(not(target_arch = "wasm32"))]
     let mut stats = FrameStats::from_env();
     let mut was_hidden = false;
+    crate::app::set_running(true);
     loop {
         #[cfg(not(target_arch = "wasm32"))]
         let started = std::time::Instant::now();
@@ -158,6 +159,7 @@ async fn run_inner<L: MainLoop + InputSink>(
         }
         next_frame().await;
     }
+    crate::app::set_running(false);
     game.finalize();
 }
 

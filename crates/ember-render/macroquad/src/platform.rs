@@ -491,6 +491,7 @@ mod tests {
             "ember_platform_pads",
             "ember_platform_pad_names",
             "ember_platform_app_state",
+            "ember_platform_set_running",
             "ember_platform_vibrate",
         ] {
             assert!(

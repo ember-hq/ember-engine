@@ -28,6 +28,7 @@
 //                                                   f32 left x, y, right x, y, triggers
 //   ember_platform_pad_names(out, out_len)  -> i32  their names, one per line
 //   ember_platform_app_state()              -> i32  bit 0 hidden, bit 1 focused (ADR-123)
+//   ember_platform_set_running(on)                  the game's loop runs (1) or ended (0)
 //   ember_platform_vibrate(ms)                      shake the phone, where the browser can
 //
 // App life (v0.5 H3, ADR-123): a hidden tab draws no frames, so when the
@@ -311,11 +312,18 @@
         return (hidden ? 1 : 0) | (focused ? 2 : 0);
     }
 
+    // The game's loop runs: miniquad's window is up (its `frame` export
+    // panics before) and the game is past loading.
+    let running = false;
+    function ember_platform_set_running(on) {
+        running = on !== 0;
+    }
+
     // One frame now, outside the browser's frame clock: the game sees
     // itself hidden and saves. Never inside a frame (events run between).
     let framing = false;
     function frameNow() {
-        if (framing || typeof wasm_exports === 'undefined' || !wasm_exports ||
+        if (!running || framing || typeof wasm_exports === 'undefined' || !wasm_exports ||
             typeof wasm_exports.frame !== 'function') {
             return;
         }
@@ -369,6 +377,7 @@
             importObject.env.ember_platform_pads = ember_platform_pads;
             importObject.env.ember_platform_pad_names = ember_platform_pad_names;
             importObject.env.ember_platform_app_state = ember_platform_app_state;
+            importObject.env.ember_platform_set_running = ember_platform_set_running;
             importObject.env.ember_platform_vibrate = ember_platform_vibrate;
         },
         // Must equal ember_render_macroquad::platform::PLUGIN_VERSION, which
