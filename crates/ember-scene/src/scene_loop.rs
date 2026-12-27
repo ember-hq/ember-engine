@@ -1,9 +1,9 @@
 //! `SceneLoop`: drives a `NodeTree` as a `MainLoop`.
 
 use crate::{DrawContext, DrawPass, NodeTree, SceneError, SceneLibrary, Servers};
-use ember_assets::project::{CanvasFit, CanvasScale};
+use ember_assets::project::{CanvasFit, CanvasScale, SafeAreaPreview};
 use ember_assets::{AssetServer, Handle, Texture};
-use ember_core::math::Rect;
+use ember_core::math::{Insets, Rect};
 use ember_core::{ClassDB, Color, MainLoop};
 use ember_input::{ActionMap, ActionResolver, Input, InputSink, StepInput};
 use ember_servers::{AudioServer, Camera2d, LinearPhysics, Picture, RenderingServer};
@@ -68,6 +68,12 @@ pub struct SceneLoop<R: RenderingServer, A: AudioServer> {
     app_paused_tree: bool,
     /// Real seconds since the time last seen was written.
     app_since_stamp: f32,
+    /// What covers the window's edges, in window pixels, as the runner
+    /// last said (v0.5 H2, ADR-122).
+    platform_insets: Insets,
+    /// The pretend phone, and the project's window size its own insets
+    /// are measured on.
+    preview: Option<(SafeAreaPreview, Vec2)>,
 }
 
 /// The storage key under which a game's last-seen time is kept
@@ -111,6 +117,8 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
             app_muted: None,
             app_paused_tree: false,
             app_since_stamp: 0.0,
+            platform_insets: Insets::ZERO,
+            preview: None,
         }
     }
 
@@ -322,6 +330,60 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
     pub fn with_physics_settings(mut self, settings: crate::PhysicsSettings) -> Self {
         self.tree.set_physics_settings(settings);
         self
+    }
+
+    /// Draw a pretend phone over the game and keep its safe area clear
+    /// of it (the project's `safe_area_preview`, v0.5 H2): for a run
+    /// from a folder and the editor, never an export. `window` is the
+    /// project's window size, which `Insets` are measured on.
+    pub fn with_safe_area_preview(mut self, preview: SafeAreaPreview, window: (f32, f32)) -> Self {
+        self.preview = (!preview.is_off()).then(|| (preview, Vec2::new(window.0, window.1)));
+        self
+    }
+
+    /// The window's insets now, in its pixels: the platform's, or the
+    /// pretend phone's where they are bigger.
+    pub fn window_insets(&self) -> Insets {
+        match self.preview {
+            Some((preview, base)) => self
+                .platform_insets
+                .max(preview.insets((self.window.x, self.window.y), (base.x, base.y))),
+            None => self.platform_insets,
+        }
+    }
+
+    /// The safe area in screen units (the viewport's): what
+    /// `ctx.safe_area()` and a `UiRoot` read (v0.5 H2, ADR-122).
+    pub fn safe_area(&self) -> Rect {
+        crate::safe_area::safe_rect(
+            self.viewport,
+            self.window,
+            self.window_insets(),
+            self.screen_camera(),
+        )
+    }
+
+    /// Ask the window to stay this way up (the project's `orientation`,
+    /// v0.5 H2): sent with the first frame's requests. A web page asks
+    /// the screen in fullscreen; a desktop window ignores it.
+    pub fn with_orientation(mut self, orientation: ember_core::Orientation) -> Self {
+        if orientation != ember_core::Orientation::Any {
+            self.tree
+                .request_platform(ember_core::PlatformRequest::Orientation(orientation));
+        }
+        self
+    }
+
+    /// The pretend phone over the whole window, if there is one.
+    fn draw_preview(&mut self) {
+        let Some((preview, _)) = self.preview else {
+            return;
+        };
+        let screen = Rect::new(0.0, 0.0, self.window.x, self.window.y);
+        let insets = self.window_insets();
+        let corner = preview.corner_radius((self.window.x, self.window.y));
+        self.rendering.set_camera(Camera2d::IDENTITY);
+        crate::safe_area::draw_phone_frame(&mut self.rendering, screen, insets, corner);
     }
 
     /// Swap the action map at runtime (rebinding), or
@@ -560,6 +622,9 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for SceneLoop<R, A> {
             self.stamp_last_seen();
         }
         self.tree.touch_controls_mut().advance(dt);
+        let safe = self.safe_area();
+        self.tree
+            .set_safe_area((safe != self.viewport).then_some(safe));
         let mut servers = Servers {
             rendering: &mut self.rendering,
             audio: &mut self.audio,
@@ -638,6 +703,7 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for SceneLoop<R, A> {
                     self.draw_tree_pass(DrawPass::Screen);
                     self.rendering.set_camera(Camera2d::IDENTITY);
                     self.rendering.pop_clip_rect();
+                    self.draw_preview();
                     self.draw_dev_console();
                     self.rendering.end_frame();
                     self.audio.flush();
@@ -646,6 +712,7 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for SceneLoop<R, A> {
                 self.draw_tree();
                 self.rendering.end_picture();
                 self.rendering.draw_picture(Picture::Canvas, rect);
+                self.draw_preview();
                 self.draw_dev_console();
                 self.rendering.end_frame();
                 self.audio.flush();
@@ -664,6 +731,7 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for SceneLoop<R, A> {
             self.rendering.pop_clip_rect();
             self.rendering.set_camera(Camera2d::IDENTITY);
         }
+        self.draw_preview();
         self.draw_dev_console();
         self.rendering.end_frame();
         self.audio.flush();
@@ -672,6 +740,10 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for SceneLoop<R, A> {
     fn finalize(&mut self) {
         self.stamp_last_seen();
         self.tree.clear();
+    }
+
+    fn set_safe_insets(&mut self, insets: Insets) {
+        self.platform_insets = insets.sanitized();
     }
 
     fn resize(&mut self, width: f32, height: f32) {

@@ -5,9 +5,9 @@
 //!   Window card (size, Resizable, Open fullscreen) and the Canvas card
 //!   (size, Sharp pixels, the four window-shape pictures, the picture
 //!   behind the canvas), the Touch card (Mouse plays a finger, v0.5
-//!   H1) and the Physics card (pixels per metre, gravity, sub-steps for
-//!   rigid bodies, v0.5 wave 3). Every row says what it does under its
-//!   name.
+//!   H1; Which way up and Phone preview, v0.5 H2) and the Physics card
+//!   (pixels per metre, gravity, sub-steps for rigid bodies, v0.5 wave
+//!   3). Every row says what it does under its name.
 //! * **Input map**: a field and Add action at the top, then a table: an
 //!   action per row, its keys and buttons as keycaps (× unbinds one),
 //!   "Add" listening in place for a key or a pad button, Rename and
@@ -29,7 +29,9 @@ use super::{
 };
 use crate::icons::{Icon, IconSheet};
 use crate::settings::binding_caps;
-use ember_assets::project::{CanvasFit, CanvasScale, Project, ProjectWindow};
+use ember_assets::project::{
+    CanvasFit, CanvasScale, Orientation, Project, ProjectWindow, SafeAreaPreview,
+};
 use ember_input::ActionMap;
 use ember_macros::Node;
 use ember_scene::{NodeContext, NodeId, NodeTree};
@@ -105,6 +107,11 @@ pub struct Fields {
     pub whole_scale: NodeId,
     /// The mouse plays a finger (v0.5 H1).
     pub mouse_touch: NodeId,
+    /// Which way up, one button a choice in `Orientation::ALL`'s order
+    /// (v0.5 H2).
+    pub orientation: [NodeId; 3],
+    /// The pretend phone, in `SafeAreaPreview::PRESETS`' order (v0.5 H2).
+    pub phone: [NodeId; 3],
     /// The window-shape picture cards' buttons, in `CanvasFit::ALL`'s
     /// order.
     pub fits: [NodeId; 4],
@@ -282,6 +289,8 @@ pub fn change_count(d: &SettingsDraft, typed: &Typed) -> usize {
         typed.pixels_per_metre != number_text(o.physics.pixels_per_metre),
         typed.gravity != number_text(o.physics.gravity),
         typed.sub_steps != o.physics.sub_steps.to_string(),
+        w.orientation != ow.orientation,
+        w.safe_area_preview != ow.safe_area_preview,
     ]
     .into_iter()
     .filter(|&c| c)
@@ -320,6 +329,29 @@ pub fn changes_text(n: usize) -> String {
 /// Room in the input table's head and rows: the setting rows' sides
 /// (the tool buttons at the right reach into it, so their icons sit on
 /// that edge), SM above and below.
+/// A row of buttons, one a choice, the picked one lit ([`pick`]).
+fn choices<const N: usize>(tree: &mut NodeTree, row: NodeId, texts: [&str; N]) -> [NodeId; N] {
+    let line = add(tree, row, HBox::new().with_spacing(space::XS));
+    texts.map(|text| add(tree, line, dialog::ghost(text)))
+}
+
+/// Light the picked choice of [`choices`] (the accent), or not.
+fn pick(tree: &mut NodeTree, button: NodeId, on: bool) {
+    let p = style::palette();
+    if let Some(b) = node_mut::<Button>(tree, button) {
+        let (style, color) = if on {
+            (ButtonStyle::Accent, Some(p.accent_text))
+        } else {
+            (ButtonStyle::Normal, None)
+        };
+        if b.style != style {
+            b.style = style;
+            b.text_color = color;
+            b.selected = on;
+        }
+    }
+}
+
 fn table_pad() -> Margins {
     Margins::new(
         PAD_X,
@@ -565,6 +597,22 @@ impl SettingsPanel {
             false,
         );
         let mouse_touch = switch(tree, row, false);
+        let row = shell.row(
+            tree,
+            &card,
+            "Which way up",
+            "How the game is held on a phone. A phone export keeps to it; a web page asks for it in fullscreen.",
+            false,
+        );
+        let orientation = choices(tree, row, ["Either", "Upright", "Sideways"]);
+        let row = shell.row(
+            tree,
+            &card,
+            "Phone preview",
+            "Draw a phone's notch, corners and home bar over Play, so you see your UI keep clear of them. Never in an export.",
+            false,
+        );
+        let phone = choices(tree, row, ["Off", "Upright", "Sideways"]);
 
         // Physics (rigid bodies, ADR-118).
         let sec = shell.section(tree, 0, "Physics");
@@ -667,6 +715,8 @@ impl SettingsPanel {
                 sharp,
                 whole_scale,
                 mouse_touch,
+                orientation,
+                phone,
                 fits: fit_cards.map(|c| c.button),
                 max_w,
                 max_h,
@@ -812,6 +862,16 @@ impl SettingsPanel {
         }
         for (i, fit) in CanvasFit::ALL.into_iter().enumerate() {
             self.fit_cards[i].set_picked(tree, fit == window.fit, None, &[self.fit_labels[i]]);
+        }
+        for (i, o) in Orientation::ALL.into_iter().enumerate() {
+            pick(tree, self.fields.orientation[i], o == window.orientation);
+        }
+        for (i, preview) in SafeAreaPreview::PRESETS.into_iter().enumerate() {
+            pick(
+                tree,
+                self.fields.phone[i],
+                preview == window.safe_area_preview,
+            );
         }
         let typed = self.typed(tree);
         let aspect = aspect_text(&typed.width, &typed.height);
@@ -1027,6 +1087,12 @@ impl SettingsPanel {
                 f.set_text("");
             }
             return Some(C::AddAction(name));
+        }
+        if let Some(i) = self.fields.orientation.iter().position(|&b| b == button) {
+            return Some(C::SetOrientation(Orientation::ALL[i]));
+        }
+        if let Some(i) = self.fields.phone.iter().position(|&b| b == button) {
+            return Some(C::SetSafeAreaPreview(SafeAreaPreview::PRESETS[i]));
         }
         let fit = self.fields.fits.iter().position(|&b| b == button)?;
         Some(C::SetCanvasFit(CanvasFit::ALL[fit]))

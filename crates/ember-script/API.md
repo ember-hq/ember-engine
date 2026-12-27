@@ -134,12 +134,14 @@ The profiler (v0.4 D3): where the last frame's time went, in milliseconds. Readi
 
 ## `window`
 
-The game's window: windowed or fullscreen (ADR-093).
+The game's window: windowed or fullscreen (ADR-093), and the part of it a phone's notch, rounded corners and home bar leave clear (v0.5 H2).
 
 | Call | |
 |---|---|
 | `window.set_fullscreen(on)` | Fullscreen (`true`) or a window, after this frame. On the web, after the player's next click or key if the page may not yet. The editor's Play stays in its window. |
 | `window.is_fullscreen() → boolean` | Whether the game fills the screen. On the web, Escape leaves fullscreen and this sees it. |
+| `window.safe_area() → { position, size, top, right, bottom, left }` | The part of the screen no notch, rounded corner or home bar covers, in screen units (those of `tree.view_size()` and a `CanvasLayer`): `position` and `size` as vectors, and how far in each side is. The whole screen on a desktop, unless the project's phone preview is on. A `UiRoot` keeps its controls inside it by itself. |
+| `window.orientation() → string` | `"portrait"` when the screen is taller than wide, else `"landscape"`. |
 
 ## `app`
 
@@ -1116,6 +1118,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 |---|---|---|---|
 | `theme` | string | `"dark"` | The look of every control under it: dark or light. |
 | `keyboard` | bool | `true` | On: keys move focus and press buttons. Off: only the pointer works, so a game's keys reach the game. |
+| `safe_area` | bool | `true` | On: controls stay clear of a phone's notch, rounded corners and home bar. Off: they use the whole screen (a backdrop that reaches under the notch). |
 
 ### VBox
 

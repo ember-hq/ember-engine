@@ -42,6 +42,9 @@ pub enum PlatformRequest {
     /// `navigator.vibrate`, where the browser has it (Android browsers;
     /// not Safari or desktops). Does nothing natively.
     Vibrate(u32),
+    /// Which way up the game plays (v0.5 H2, ADR-122): a web page asks
+    /// the screen for it in fullscreen; a desktop window ignores it.
+    Orientation(Orientation),
 }
 
 /// The shape of the mouse pointer ([`PlatformRequest::Cursor`]): the
@@ -75,6 +78,35 @@ pub enum CursorIcon {
     Help,
 }
 
+/// Which way up a game plays (v0.5 H2, ADR-122): phone exports lock
+/// to it; a web page asks the screen for it in fullscreen.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
+pub enum Orientation {
+    /// Either way: the game follows the phone.
+    #[default]
+    Any,
+    /// Taller than wide.
+    Portrait,
+    /// Wider than tall.
+    Landscape,
+}
+
+impl Orientation {
+    pub const ALL: [Self; 3] = [Self::Any, Self::Portrait, Self::Landscape];
+
+    /// The way a screen of `width` × `height` is held: `Portrait` when
+    /// taller than wide, else `Landscape` (a square too).
+    pub fn of(width: f32, height: f32) -> Self {
+        if height > width {
+            Self::Portrait
+        } else {
+            Self::Landscape
+        }
+    }
+}
+
 /// Fixed physics tick, in seconds.
 pub const FIXED_DT: f32 = 1.0 / 60.0;
 
@@ -103,6 +135,13 @@ pub trait MainLoop {
     /// The window's size in pixels: once before the first `process`,
     /// then whenever it changes (ADR-041). Headless runs never call it.
     fn resize(&mut self, _width: f32, _height: f32) {}
+
+    /// The part of the window a phone's notch, rounded corners or home
+    /// bar cover, in the window's pixels (those of
+    /// [`resize`](Self::resize)): once before the first `process`, then
+    /// whenever it changes (v0.5 H2, ADR-122). A desktop window has
+    /// none, so its runner may never call it.
+    fn set_safe_insets(&mut self, _insets: crate::math::Insets) {}
 
     /// Errors the game kept running past since the last call (a failing
     /// script, ADR-068), for a runner to show where `eprintln!` reaches

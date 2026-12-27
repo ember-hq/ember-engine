@@ -100,6 +100,19 @@ the starter kit.
   copies unsaved work as soon as its window loses the focus.
   `ember-player/appcheck` is a small game to try it. See
   `docs/guides/app-life.md`.
+- **Safe area** (ADR-122). A `UiRoot` now keeps its controls clear of a
+  phone's notch, rounded corners and home bar (its new `safe_area`, on by
+  default; off for a backdrop that should reach under the notch). On the
+  web the player reads the browser's `env(safe-area-inset-*)`; on a
+  desktop the safe area is the whole window, so nothing moves. Scripts
+  read `window.safe_area()` and `window.orientation()`, nodes
+  `ctx.safe_area()`. Project Settings › Touch gets *Phone preview*
+  (`safe_area_preview`): Play, a run from the folder and picture tests
+  draw a pretend phone over the game, never an export; in a desktop
+  browser `?ember_insets=t,r,b,l` pretends too. *Which way up*
+  (`orientation`) asks the phone's browser to keep to it in fullscreen.
+  `ember-player/safecheck` is a small game to try it. See
+  `docs/guides/safe-area.md`.
 - **Help in the editor** (ADR-117), offline. F1 opens it; with a node
   selected, on that node's page (its properties, signals and methods).
   Help › What's New and All Changes show the release notes, and the

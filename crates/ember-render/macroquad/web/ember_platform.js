@@ -30,11 +30,20 @@
 //   ember_platform_app_state()              -> i32  bit 0 hidden, bit 1 focused (ADR-123)
 //   ember_platform_set_running(on)                  the game's loop runs (1) or ended (0)
 //   ember_platform_vibrate(ms)                      shake the phone, where the browser can
+//   ember_platform_safe_insets(out)         -> i32  1, and 4 f32 at out: top, right,
+//                                                   bottom, left, in canvas pixels
+//                                                   (v0.5 H2, ADR-122)
+//   ember_platform_set_orientation(kind)            0 any, 1 portrait, 2 landscape:
+//                                                   asked of the screen in fullscreen
 //
 // App life (v0.5 H3, ADR-123): a hidden tab draws no frames, so when the
 // tab hides or the page is left the plugin runs one frame itself
 // (miniquad's `frame` export): the game hears `app_paused` and saves
 // while it still can.
+//
+// Page aid for trying the safe area in a desktop browser: a page opened
+// with `?ember_insets=47,0,34,0` (CSS pixels: top, right, bottom, left)
+// takes those instead of the browser's own.
 
 (function () {
     if (typeof miniquad_add_plugin !== 'function') {
@@ -363,6 +372,86 @@
         }
     }
 
+    // The safe area (v0.5 H2, ADR-122): the browser's
+    // env(safe-area-inset-*), which a page with `viewport-fit=cover` gets
+    // on a phone with a notch, read from a hidden probe element whenever
+    // the page's size or orientation changes.
+    const overridden = (function () {
+        try {
+            const asked = new URLSearchParams(window.location.search).get('ember_insets');
+            if (!asked) {
+                return null;
+            }
+            const sides = asked.split(',').map(Number);
+            return sides.length === 4 && sides.every(isFinite) ? sides : null;
+        } catch (e) {
+            return null;
+        }
+    })();
+    let probe = null;
+    let insets = null;
+
+    function readInsets() {
+        if (overridden) {
+            return overridden.slice();
+        }
+        if (probe === null) {
+            probe = document.createElement('div');
+            probe.style.cssText = 'position:fixed;top:0;left:0;width:0;height:0;' +
+                'visibility:hidden;pointer-events:none;' +
+                'padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) ' +
+                'env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);';
+            document.body.appendChild(probe);
+        }
+        const style = getComputedStyle(probe);
+        return ['paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft'].map(function (k) {
+            return parseFloat(style[k]) || 0;
+        });
+    }
+
+    function forgetInsets() {
+        insets = null;
+    }
+    window.addEventListener('resize', forgetInsets);
+    window.addEventListener('orientationchange', forgetInsets);
+    document.addEventListener('fullscreenchange', forgetInsets);
+
+    function ember_platform_safe_insets(out_ptr) {
+        if (insets === null) {
+            insets = readInsets();
+        }
+        // CSS pixels to the canvas's own: miniquad sizes it by the
+        // device's pixel ratio when the game asks for high DPI.
+        const canvas = gameCanvas();
+        const sx = canvas && canvas.clientWidth ? canvas.width / canvas.clientWidth : 1;
+        const sy = canvas && canvas.clientHeight ? canvas.height / canvas.clientHeight : 1;
+        const view = new DataView(wasm_memory.buffer);
+        [insets[0] * sy, insets[1] * sx, insets[2] * sy, insets[3] * sx].forEach(function (v, k) {
+            view.setFloat32(out_ptr + 4 * k, v, true);
+        });
+        return 1;
+    }
+
+    // Which way up the game plays: browsers lock the screen only in
+    // fullscreen (and not every browser: an iPhone's never does).
+    let orientation = 0;
+
+    function lockOrientation() {
+        const screenOrientation = window.screen && window.screen.orientation;
+        if (!orientation || !document.fullscreenElement || !screenOrientation ||
+            !screenOrientation.lock) {
+            return;
+        }
+        const kind = orientation === 1 ? 'portrait' : 'landscape';
+        screenOrientation.lock(kind).catch(function () {});
+    }
+    document.addEventListener('fullscreenchange', lockOrientation);
+
+    function ember_platform_set_orientation(kind) {
+        orientation = kind;
+        lockOrientation();
+    }
+
     miniquad_add_plugin({
         register_plugin: function (importObject) {
             importObject.env.ember_platform_set_fullscreen = ember_platform_set_fullscreen;
@@ -379,6 +468,8 @@
             importObject.env.ember_platform_app_state = ember_platform_app_state;
             importObject.env.ember_platform_set_running = ember_platform_set_running;
             importObject.env.ember_platform_vibrate = ember_platform_vibrate;
+            importObject.env.ember_platform_safe_insets = ember_platform_safe_insets;
+            importObject.env.ember_platform_set_orientation = ember_platform_set_orientation;
         },
         // Must equal ember_render_macroquad::platform::PLUGIN_VERSION, which
         // the wasm export `ember_platform_crate_version` returns.

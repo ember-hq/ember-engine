@@ -129,6 +129,9 @@ pub struct NodeTree {
     /// The app's life: shown, focused, closing (v0.5 H3, ADR-123).
     /// Kept through scene changes.
     app: crate::app_life::AppLife,
+    /// The part of the screen no notch, corner or home bar covers, in
+    /// screen units (v0.5 H2, ADR-122); `None`: all of it.
+    safe_area: Option<ember_core::math::Rect>,
 }
 
 /// What each pass walks, in pass order (persistent nodes first, then the
@@ -836,6 +839,20 @@ impl NodeTree {
             });
         }
         self.flush(servers);
+    }
+
+    /// The part of the screen no notch, rounded corner or home bar
+    /// covers, in screen units (those of the viewport and of a `UiRoot`),
+    /// as the loop last set it (v0.5 H2, ADR-122). `None`: the whole
+    /// screen. [`NodeContext::safe_area`](crate::NodeContext::safe_area)
+    /// gives it with the viewport filled in.
+    pub fn safe_area(&self) -> Option<ember_core::math::Rect> {
+        self.safe_area
+    }
+
+    /// Set by the loop each frame (`SceneLoop`, the editor's Play).
+    pub fn set_safe_area(&mut self, area: Option<ember_core::math::Rect>) {
+        self.safe_area = area;
     }
 
     /// Seconds since the tree started (ADR-050): the sum of every

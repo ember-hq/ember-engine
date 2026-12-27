@@ -103,7 +103,7 @@ pub const TABLES: &[(&str, &str)] = &[
     ),
     (
         "window",
-        "The game's window: windowed or fullscreen (ADR-093).",
+        "The game's window: windowed or fullscreen (ADR-093), and the part of it a phone's notch, rounded corners and home bar leave clear (v0.5 H2).",
     ),
     (
         "app",
@@ -439,6 +439,18 @@ pub const ENTRIES: &[Entry] = &[
         "vibrate",
         "app.vibrate(ms?)",
         "Shakes the phone for `ms` milliseconds (40 by default, at most 5000), after this frame. Android browsers only for now; nothing elsewhere.",
+    ),
+    table(
+        "window",
+        "safe_area",
+        "window.safe_area() → { position, size, top, right, bottom, left }",
+        "The part of the screen no notch, rounded corner or home bar covers, in screen units (those of `tree.view_size()` and a `CanvasLayer`): `position` and `size` as vectors, and how far in each side is. The whole screen on a desktop, unless the project's phone preview is on. A `UiRoot` keeps its controls inside it by itself.",
+    ),
+    table(
+        "window",
+        "orientation",
+        "window.orientation() → string",
+        "`\"portrait\"` when the screen is taller than wide, else `\"landscape\"`.",
     ),
     table(
         "clipboard",

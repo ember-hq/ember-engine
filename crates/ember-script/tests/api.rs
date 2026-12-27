@@ -1704,6 +1704,39 @@ fn a_script_reads_the_size_of_the_screen() {
     assert_eq!(g.field(t, "tall"), Some(Variant::Float(600.0)));
 }
 
+/// v0.5 H2: a HUD asks where the notch leaves room, and which way up.
+#[test]
+fn a_script_reads_the_safe_area_and_the_orientation() {
+    use ember_core::math::Rect;
+    use ember_servers::RenderingServer as _;
+    let mut tree = NodeTree::new();
+    let t = tree.insert(Timer::new(1.0).named("Hud"));
+    tree.set_root(t);
+    tree.set_script(t, ScriptRef::new("scripts/a.luau"));
+    tree.set_safe_area(Some(Rect::new(0.0, 40.0, 270.0, 530.0)));
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            "export = { top = float(0), bottom = float(0), y = float(0), h = float(0), way = \"\" }\n\
+             function process(self)\n\
+               local a = window.safe_area()\n\
+               self.top = a.top self.bottom = a.bottom self.y = a.position.y self.h = a.size.y\n\
+               self.way = window.orientation()\n\
+             end",
+        )],
+    );
+    g.render.begin_frame(Rect::new(0.0, 0.0, 270.0, 600.0));
+    g.render.end_frame();
+    g.frames(1);
+    assert_eq!(g.tree.take_script_errors(), Vec::<String>::new());
+    assert_eq!(g.field(t, "top"), Some(Variant::Float(40.0)));
+    assert_eq!(g.field(t, "bottom"), Some(Variant::Float(30.0)));
+    assert_eq!(g.field(t, "y"), Some(Variant::Float(40.0)));
+    assert_eq!(g.field(t, "h"), Some(Variant::Float(530.0)));
+    assert_eq!(g.field(t, "way"), Some(Variant::String("portrait".into())));
+}
+
 /// `is_valid` is for a node that may be gone: it says so, with no error.
 #[test]
 fn is_valid_is_false_for_a_node_that_was_freed() {
