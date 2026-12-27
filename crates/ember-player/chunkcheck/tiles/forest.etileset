@@ -1,0 +1,11 @@
+// Plain colour tiles, no picture: snow on top, soil, then stone, and the
+// planks a player builds with.
+(
+    tile_size: (16.0, 16.0),
+    tiles: [
+        (symbol: 's', name: "snow", color: (0.93, 0.95, 1.0, 1.0)),
+        (symbol: 'd', name: "soil", color: (0.45, 0.32, 0.22, 1.0)),
+        (symbol: '#', name: "stone", color: (0.42, 0.44, 0.5, 1.0)),
+        (symbol: '=', name: "plank", color: (0.78, 0.55, 0.3, 1.0)),
+    ],
+)

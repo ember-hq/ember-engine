@@ -98,6 +98,15 @@ const CASES: &[Case] = &[
         hands: None,
         max_differing: None,
     },
+    // The chunk check (T1): an endless strip made by a Luau rule as the
+    // walker goes right, with the pit and ledge its demo digs and builds.
+    Case {
+        name: "chunkcheck-walk",
+        game: "crates/ember-player/chunkcheck",
+        frame: 120,
+        hands: None,
+        max_differing: None,
+    },
     // The New Game templates.
     Case {
         name: "platformer-start",
