@@ -246,6 +246,14 @@ On a node of that class only. A script's own field or function of the same name 
 | MusicPlayer | `music:play()` | Starts it, over `fade_in`. Its `volume` may change while it plays. |
 | MusicPlayer | `music:stop()` | Stops it, over `fade_out`. |
 | MusicPlayer | `music:is_playing() → bool` | Whether it plays, or is waiting for its clip. |
+| CarvableSprite | `sprite:carve_circle(center, radius) → number` | Cuts a disc: `center` a world position, `radius` in the picture's pixels. Returns the pixels cut. The texture, the collision and any split follow before the frame is drawn. |
+| CarvableSprite | `sprite:carve_polygon(points) → number` | Cuts inside a polygon: `points` a list of world positions (3 or more). Returns the pixels cut. |
+| CarvableSprite | `sprite:carve_line(from, to, width) → number` | Cuts a line `width` picture pixels wide between two world positions, round at the ends: a saw. A line right across splits the sprite. |
+| CarvableSprite | `sprite:carve_wedge(apex, dir_a, dir_b) → number` | Cuts the wedge between two rays from `apex` (world), out to the picture's edge: a felling notch. The opening must be under 180°. |
+| CarvableSprite | `sprite:bite(point, direction, depth, width) → number` | One axe stroke: from `point` (world) along `direction`, at the first solid pixel, cuts a V `width` pixels wide and `depth` deep. 0 when it meets nothing. |
+| CarvableSprite | `sprite:pixel_solid(x, y) → bool` | Whether the picture's pixel `(x, y)` is still there (from the top-left, in the picture's pixels). |
+| CarvableSprite | `sprite:count_solid(x, y, w, h) → number` | The solid pixels left in a rectangle of the picture: how thick the hinge between two cuts is. |
+| CarvableSprite | `sprite:area() → number` | The solid pixels left. |
 | Camera2D | `camera:shake(intensity, seconds)` | Shakes the view by up to `intensity` world units, fading out. A stronger shake goes on. |
 
 ## Engine signals
@@ -261,6 +269,8 @@ Connect a script function to them by name: `self:connect("Start", "clicked", "on
 | `particles_finished` | Particles2D | — |
 | `body_entered` | Area2D | the body |
 | `body_exited` | Area2D | the body |
+| `carved` | CarvableSprite | the pixels cut since the last one |
+| `split` | CarvableSprite | a list of the new pieces |
 | `clicked` | Button | — |
 | `text_changed` | TextInput | the text |
 | `text_submitted` | TextInput | the text (Enter) |
@@ -401,6 +411,29 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `rotation` | number | `0` | Turns the whole layer, in radians. |
 | `scale` | vector | `vec2(1, 1)` | Grows or shrinks the whole layer: 1 is its own size. |
 | `visible` | bool | `true` | Off hides the layer and everything on it. |
+
+### CarvableSprite
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `texture` | string | `""` | The picture to cut: an image file from the project. The node keeps its own copy. |
+| `normal_map` | string | `""` | A normal map the size of texture (ADR-111), cut with it so lights still shade the cut faces. Empty: lit flat. |
+| `carved_mask` | string | `""` | Optional: a picture the size of texture whose clear pixels start cut, for a log already notched. Empty: the picture starts whole. |
+| `centered` | bool | `true` | On: the picture is centred on the node. Off: its top-left corner is there. |
+| `offset` | vector | `vec2(0, 0)` | Moves the picture from the node's place, in pixels. |
+| `modulate` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | Tints the picture: white keeps its colours, and its alpha fades it. |
+| `filter` | string | `"Nearest"` | Nearest keeps pixel art sharp when it grows. Linear smooths it. |
+| `alpha_threshold` | number | `0.5` | Pixels at least this opaque (0 to 1) are solid and can be cut; the others are already empty. |
+| `splits` | bool | `true` | On: a cut that goes all the way through splits the sprite. It keeps the biggest piece; each other piece becomes a new CarvableSprite beside it. Off: it stays one node. |
+| `connectivity` | string | `"Four"` | Four: pixels that touch only at a corner are apart, so a thin diagonal cut goes through. Eight: a corner holds them together. |
+| `min_piece_area` | number | `6` | Pieces smaller than this many pixels are crumbs: a split clears them instead of making a node for each. |
+| `simplify` | number | `0.75` | How far, in pixels, the collision outline may stray from the pixels to stay simple. 0 follows every pixel step. |
+| `pixels_per_metre` | number | `100` | Pixels in one metre, for the convex shapes a rigid body takes. |
+| `visible` | bool | `true` | Off hides the node and its children. They still run. |
+| `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
 
 ### CollisionShape2D
 

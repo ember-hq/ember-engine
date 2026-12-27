@@ -52,12 +52,14 @@ impl Callback {
     }
 }
 
-/// A value passed to a script method: a plain value, or a node (a node
-/// handle in the script).
+/// A value passed to a script method: a plain value, a node (a node
+/// handle in the script), or a list of nodes (a table of handles, v0.5
+/// C1: the pieces a carvable sprite split into).
 #[derive(Debug, Clone, PartialEq)]
 pub enum ScriptArg {
     Value(Variant),
     Node(NodeId),
+    Nodes(Vec<NodeId>),
 }
 
 impl From<Variant> for ScriptArg {
@@ -359,6 +361,17 @@ fn register_builtin_signals(map: &mut HashMap<String, Connector>) {
         "body_exited".into(),
         connector::<BodyExited>(|s| s.area, |s| vec![ScriptArg::Node(s.body)]),
     );
+    map.insert(
+        "carved".into(),
+        connector::<crate::SpriteCarved>(
+            |s| s.node,
+            |s| vec![ScriptArg::Value(Variant::Int(s.removed as i64))],
+        ),
+    );
+    map.insert(
+        "split".into(),
+        connector::<crate::SpriteSplit>(|s| s.node, |s| vec![ScriptArg::Nodes(s.pieces.clone())]),
+    );
 }
 
 /// Let scripts connect to the engine signal `T` as `name`: `from` says
@@ -367,7 +380,7 @@ fn register_builtin_signals(map: &mut HashMap<String, Connector>) {
 /// a name again replaces it. The engine's own are registered already:
 /// `timeout`, `animation_finished` (clip), `tween_finished`,
 /// `path_ended`, `particles_finished`, `body_entered` / `body_exited`
-/// (body).
+/// (body), `carved` (pixels taken) and `split` (the new pieces).
 pub fn register_signal<T: Signal>(
     name: &str,
     from: fn(&T) -> NodeId,

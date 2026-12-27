@@ -9,8 +9,10 @@
 use crate::host::Shared;
 use crate::node::{NodeHandle, located};
 use ember_scene::{
-    AnimatedSprite, AudioPlayer, Camera2D, MusicPlayer, Node, Particles2D, Timer, Tween,
+    AnimatedSprite, AudioPlayer, Camera2D, CarvableSprite, MusicPlayer, Node, Particles2D, Timer,
+    Tween,
 };
+use glam::Vec2;
 use mlua::{AnyUserData, IntoLua, Lua, Table, Value, Vector};
 use std::rc::Rc;
 
@@ -50,6 +52,19 @@ const BY_CLASS: &[(&str, &[&str])] = &[
     ("AudioPlayer", &["play", "stop"]),
     ("MusicPlayer", &["play", "stop", "is_playing"]),
     ("Camera2D", &["shake"]),
+    (
+        "CarvableSprite",
+        &[
+            "carve_circle",
+            "carve_polygon",
+            "carve_line",
+            "carve_wedge",
+            "bite",
+            "pixel_solid",
+            "count_solid",
+            "area",
+        ],
+    ),
 ];
 
 /// `node`'s class among [`BY_CLASS`].
@@ -63,6 +78,7 @@ fn class_of(node: &dyn Node) -> Option<&'static str> {
         _ if n.is::<AudioPlayer>() => "AudioPlayer",
         _ if n.is::<MusicPlayer>() => "MusicPlayer",
         _ if n.is::<Camera2D>() => "Camera2D",
+        _ if n.is::<CarvableSprite>() => "CarvableSprite",
         _ => return None,
     })
 }
@@ -256,6 +272,92 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
         })?,
     )?;
 
+    // --- CarvableSprite (v0.5 C1): world positions in, a frame's catch-up out ---
+
+    let s = shared.clone();
+    t.raw_set(
+        "carve_circle",
+        lua.create_function(move |lua, (ud, c, r): (AnyUserData, Vector, f32)| {
+            carve(lua, &s, &ud, "carve_circle", |n, w| {
+                n.carve_circle(w.point(c), r)
+            })
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "carve_polygon",
+        lua.create_function(move |lua, (ud, pts): (AnyUserData, Vec<Vector>)| {
+            carve(lua, &s, &ud, "carve_polygon", |n, w| {
+                let pts: Vec<Vec2> = pts.iter().map(|p| w.point(*p)).collect();
+                n.carve_polygon(&pts)
+            })
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "carve_line",
+        lua.create_function(
+            move |lua, (ud, a, b, width): (AnyUserData, Vector, Vector, f32)| {
+                carve(lua, &s, &ud, "carve_line", |n, w| {
+                    n.carve_line(w.point(a), w.point(b), width)
+                })
+            },
+        )?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "carve_wedge",
+        lua.create_function(
+            move |lua, (ud, apex, da, db): (AnyUserData, Vector, Vector, Vector)| {
+                carve(lua, &s, &ud, "carve_wedge", |n, w| {
+                    n.carve_wedge(w.point(apex), w.dir(da), w.dir(db))
+                })
+            },
+        )?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "bite",
+        lua.create_function(
+            move |lua, (ud, p, d, depth, width): (AnyUserData, Vector, Vector, f32, f32)| {
+                carve(lua, &s, &ud, "bite", |n, w| {
+                    n.bite(w.point(p), w.dir(d), depth, width)
+                })
+            },
+        )?,
+    )?;
+    t.raw_set(
+        "pixel_solid",
+        lua.create_function(|lua, (ud, x, y): (AnyUserData, f32, f32)| {
+            on(lua, &ud, "pixel_solid", |n| {
+                cast::<CarvableSprite>(n).map(|c| c.pixel_solid(x.floor() as i32, y.floor() as i32))
+            })
+        })?,
+    )?;
+    t.raw_set(
+        "count_solid",
+        lua.create_function(|lua, (ud, x, y, w, h): (AnyUserData, f32, f32, f32, f32)| {
+            on(lua, &ud, "count_solid", |n| {
+                let c = cast::<CarvableSprite>(n)?;
+                let at = |v: f32| v.max(0.0) as u32;
+                Some(c.mask().count_in(ember_core::carve::PixelRect::new(
+                    at(x),
+                    at(y),
+                    at(w),
+                    at(h),
+                )))
+            })
+        })?,
+    )?;
+    t.raw_set(
+        "area",
+        lua.create_function(|lua, ud: AnyUserData| {
+            on(lua, &ud, "area", |n| {
+                cast::<CarvableSprite>(n).map(|c| c.area())
+            })
+        })?,
+    )?;
+
     // --- Every drawable node: its material (v0.4 L2) ---
 
     t.raw_set(
@@ -364,6 +466,44 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
         })?,
     )?;
     Ok(t)
+}
+
+/// World space to a node's own space.
+struct ToLocal(glam::Affine2);
+
+impl ToLocal {
+    fn point(&self, v: Vector) -> Vec2 {
+        self.0.transform_point2(Vec2::new(v.x(), v.y()))
+    }
+    fn dir(&self, v: Vector) -> Vec2 {
+        self.0.transform_vector2(Vec2::new(v.x(), v.y()))
+    }
+}
+
+/// Cut the `CarvableSprite` of `ud` with `f`, given the map from world
+/// space to its own; it catches up (texture, shapes, split, signals)
+/// before the frame is drawn. The pixels cut.
+fn carve(
+    lua: &Lua,
+    shared: &Rc<Shared>,
+    ud: &AnyUserData,
+    method: &str,
+    f: impl FnOnce(&mut CarvableSprite, &ToLocal) -> u32,
+) -> mlua::Result<u32> {
+    let id = id_of(lua, ud, method)?;
+    let to_local = shared.with_ctx(|ctx, frame| {
+        // SAFETY: the running frame's node, lent by `LuaHost::run` for as
+        // long as the frame is set; only read, here.
+        let place = unsafe { &*frame.node }.transform().copied();
+        ctx.tree().note_place(frame.id, place);
+        ctx.tree().global_transform(id).inverse()
+    })?;
+    let w = ToLocal(to_local);
+    let n = on(lua, ud, method, |n| {
+        cast::<CarvableSprite>(n).map(|c| f(c, &w))
+    })?;
+    shared.with_ctx(|ctx, _| ctx.tree().touch(id))?;
+    Ok(n)
 }
 
 fn id_of(lua: &Lua, ud: &AnyUserData, method: &str) -> mlua::Result<ember_scene::NodeId> {

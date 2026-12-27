@@ -696,7 +696,8 @@ impl CarvableSprite {
             ctx.emit(SpriteCarved { node: me, removed });
         }
         if !pieces.is_empty() {
-            ctx.emit(SpriteSplit { node: me, pieces });
+            // At the end of the pass: the pieces are in the tree by then.
+            ctx.emit_deferred(SpriteSplit { node: me, pieces });
         }
     }
 
