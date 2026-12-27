@@ -19,7 +19,8 @@ use ember_servers::{CollisionMask, PhysicsServer};
 use glam::{Affine2, Vec2};
 use std::collections::{HashMap, HashSet};
 
-/// A node whose cells collide: `TileMap` and `ChunkedTileMap`.
+/// A node whose cells collide: `TileMap`, `ChunkedTileMap`, and the
+/// columns of a `SurfaceLayer2D` (v0.5 W2).
 pub(crate) trait TileCollider {
     /// The layers its colliding cells are on; `0` for none.
     fn collision_layer(&self) -> u32;
@@ -39,6 +40,9 @@ pub(crate) fn as_collider(node: &dyn crate::Node) -> Option<&dyn TileCollider> {
     let any = node.as_any();
     if let Some(map) = any.downcast_ref::<crate::TileMap>() {
         return Some(map);
+    }
+    if let Some(layer) = any.downcast_ref::<crate::SurfaceLayer2D>() {
+        return Some(layer);
     }
     any.downcast_ref::<crate::ChunkedTileMap>()
         .map(|m| m as &dyn TileCollider)
