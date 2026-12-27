@@ -369,6 +369,52 @@ fn draw(case: &Case) -> Picture {
     picture
 }
 
+/// Where two pictures of one size differ, as text: the box round the
+/// differing pixels, the largest difference of a channel, and a map of
+/// the picture in cells of [`MAP_CELL`] pixels (`.` none, `1` to `9`
+/// that many differing pixels, `#` ten or more).
+fn where_they_differ(actual: &Picture, expected: &Picture, threshold: u8) -> String {
+    let (w, h) = (actual.w as usize, actual.h as usize);
+    let (cols, rows) = (w.div_ceil(MAP_CELL), h.div_ceil(MAP_CELL));
+    let mut cells = vec![0u32; cols * rows];
+    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+    let mut largest = 0u8;
+    for (i, (a, e)) in actual.px.iter().zip(&expected.px).enumerate() {
+        let off = a
+            .iter()
+            .zip(e)
+            .map(|(a, e)| a.abs_diff(*e))
+            .max()
+            .unwrap_or(0);
+        if off <= threshold {
+            continue;
+        }
+        let (x, y) = (i % w, i / w);
+        (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+        largest = largest.max(off);
+        cells[(y / MAP_CELL) * cols + x / MAP_CELL] += 1;
+    }
+    if largest == 0 {
+        return "  no pixel differs".into();
+    }
+    let mut text = format!(
+        "  from ({x0}, {y0}) to ({x1}, {y1}) of {w}x{h}, largest difference of a channel {largest} \
+         of 255; a cell is {MAP_CELL}x{MAP_CELL} pixels:"
+    );
+    for row in cells.chunks(cols) {
+        text.push_str("\n  ");
+        text.extend(row.iter().map(|&n| match n {
+            0 => '.',
+            1..=9 => char::from(b'0' + n as u8),
+            _ => '#',
+        }));
+    }
+    text
+}
+
+/// The side of a cell of [`where_they_differ`]'s map, in pixels.
+const MAP_CELL: usize = 5;
+
 /// How many pixels differ by more than `threshold` in some channel, and
 /// the diff picture (red where they differ, the expected one dimmed).
 fn compare(actual: &Picture, expected: &Picture, threshold: u8) -> (usize, Picture) {
@@ -450,12 +496,16 @@ fn every_demo_and_kit_game_draws_as_approved() {
         }
         let (count, diff) = compare(&actual, &expected, threshold);
         let share = count as f64 / actual.px.len() as f64;
+        let wrong = share > max || (strict && count > 0);
         println!(
             "{}: {count} pixels differ ({:.3}%)",
             case.name,
             share * 100.0
         );
-        if share > max || (strict && count > 0) {
+        if wrong {
+            // Where and by how much, in the log: a CI run can be read
+            // without its pictures.
+            println!("{}", where_they_differ(&actual, &expected, threshold));
             let dir = out_dir();
             write(&dir.join(format!("{}.actual.png", case.name)), &actual);
             write(&dir.join(format!("{}.expected.png", case.name)), &expected);
