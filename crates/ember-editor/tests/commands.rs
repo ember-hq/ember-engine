@@ -193,6 +193,7 @@ fn addable_classes_come_from_the_class_db() {
                 "CanvasItem",
                 vec![
                     "Sprite",
+                    "CarvableSprite",
                     "AnimatedSprite",
                     "TileMap",
                     "Shape2D",
