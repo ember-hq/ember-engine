@@ -183,7 +183,7 @@ impl LoadedProject {
 
     /// The loop that plays the project on `rendering` and `audio`: the
     /// classes for scene changes, the action map, the mouse as a finger
-    /// (`mouse_touch`), and the virtual
+    /// (`mouse_touch`), the physics settings, and the virtual
     /// resolution if the project has one (else the viewport follows the
     /// window).
     pub fn scene_loop<R: RenderingServer, A: AudioServer>(
@@ -199,7 +199,8 @@ impl LoadedProject {
             });
         let mut game = SceneLoop::new(self.tree, rendering, audio, Rect::new(0.0, 0.0, vw, vh))
             .with_class_db(self.classes)
-            .with_mouse_touch(self.project.mouse_touch);
+            .with_mouse_touch(self.project.mouse_touch)
+            .with_physics_settings(physics_settings(&self.project.physics));
         if let Some(map) = self.actions {
             game = game.with_action_map(map);
         }
@@ -584,6 +585,15 @@ impl ProjectRun {
 /// those `register` adds (ADR-067).
 pub fn run_project(root: impl Into<PathBuf>, register: impl FnOnce(&mut ClassDB) + 'static) {
     ProjectRun::new(root).classes(register).run();
+}
+
+/// The scene layer's physics settings from the project's (v0.5 P1).
+pub fn physics_settings(p: &ember_assets::project::ProjectPhysics) -> ember_scene::PhysicsSettings {
+    ember_scene::PhysicsSettings {
+        pixels_per_metre: p.pixels_per_metre,
+        gravity: p.gravity,
+        sub_steps: p.sub_steps,
+    }
 }
 
 #[cfg(test)]

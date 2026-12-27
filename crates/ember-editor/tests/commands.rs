@@ -210,7 +210,10 @@ fn addable_classes_come_from_the_class_db() {
                     "CollisionShape2D",
                     "Area2D",
                     "StaticBody2D",
-                    "KinematicBody2D"
+                    "KinematicBody2D",
+                    "RigidBody2D",
+                    "HingeJoint2D",
+                    "WeldJoint2D"
                 ]
             ),
             ("UI", vec!["CanvasLayer"]),

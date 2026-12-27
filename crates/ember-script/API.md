@@ -247,6 +247,18 @@ On a node of that class only. A script's own field or function of the same name 
 | MusicPlayer | `music:stop()` | Stops it, over `fade_out`. |
 | MusicPlayer | `music:is_playing() → bool` | Whether it plays, or is waiting for its clip. |
 | Camera2D | `camera:shake(intensity, seconds)` | Shakes the view by up to `intensity` world units, fading out. A stronger shake goes on. |
+| RigidBody2D | `body:apply_impulse(impulse, at?)` | Pushes the body once at the next step. `impulse` is a `vector` in pixel units: 100 on a 1 kg body adds 100 pixels a second. `at` is a point in the world (pixels); without it the push goes through the centre of mass and does not spin the body. |
+| RigidBody2D | `body:apply_force(force, at?)` | Pushes the body during the next step (pixel units). Call it every physics step for a steady push, like wind or a rocket. |
+| RigidBody2D | `body:apply_torque(torque)` | Turns the body during the next step (pixel units, clockwise when positive). Call it every physics step for a steady turn. |
+| RigidBody2D | `body:apply_torque_impulse(impulse)` | Spins the body once (pixel units, clockwise when positive). |
+| RigidBody2D | `body:is_sleeping()` | The body stopped and fell asleep. A push or a hit wakes it; so does setting `sleeping` to false. |
+| HingeJoint2D | `joint:force()` | The force the joint carried in the last step, in newtons. |
+| HingeJoint2D | `joint:torque()` | The torque the joint carried in the last step, in newton metres. |
+| HingeJoint2D | `joint:angle()` | The angle between the two bodies after the last step, in degrees from where they started (clockwise is positive). |
+| HingeJoint2D | `joint:is_broken()` | The joint broke (or `broken` was set) and holds nothing. |
+| WeldJoint2D | `joint:force()` | The force the weld carried in the last step, in newtons. |
+| WeldJoint2D | `joint:torque()` | The torque the weld carried in the last step, in newton metres. |
+| WeldJoint2D | `joint:is_broken()` | The weld broke (or `broken` was set) and holds nothing. |
 
 ## Engine signals
 
@@ -261,6 +273,10 @@ Connect a script function to them by name: `self:connect("Start", "clicked", "on
 | `particles_finished` | Particles2D | — |
 | `body_entered` | Area2D | the body |
 | `body_exited` | Area2D | the body |
+| `body_entered` | RigidBody2D | the body it touches |
+| `body_exited` | RigidBody2D | the body it no longer touches |
+| `broken` | HingeJoint2D | — |
+| `broken` | WeldJoint2D | — |
 | `clicked` | Button | — |
 | `text_changed` | TextInput | the text |
 | `text_submitted` | TextInput | the text (Enter) |
@@ -410,9 +426,11 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
 | `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
 | `visible` | bool | `true` | Off: hidden with everything under it, in the game and the editor. It still runs, moves and collides. |
-| `shape` | string | `"Rect"` | Rect uses size, Circle uses radius. It gives its parent area or body this shape. |
+| `shape` | string | `"Rect"` | Rect uses size, Circle uses radius, Capsule radius and height, Polygon points. It gives its parent area or body this shape. |
 | `size` | vector | `vec2(32, 32)` | The rectangle's width and height, in pixels, centred on the node. |
-| `radius` | number | `16` | The circle's radius, in pixels. |
+| `radius` | number | `16` | The circle's or capsule's radius, in pixels. |
+| `height` | number | `64` | The capsule's full height, in pixels, ends included. |
+| `points` | array | `{}` | The polygon's corners, in the node's own pixels: at most 8, making a convex shape (a dent is filled in). |
 | `disabled` | bool | `false` | On: the shape takes no part in collisions or areas. |
 | `casts_shadow` | bool | `false` | On: it stops the light of a Light2D whose shadows are on, and leaves a shadow behind it. |
 
@@ -435,6 +453,27 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `min_size` | vector | `vec2(0, 0)` | The smallest width and height it may take, in pixels. |
 | `expand` | bool | `false` | In a VBox or HBox: it takes a share of the room left over. |
 | `visible` | bool | `true` | Off hides it and its children; they take no input. |
+
+### HingeJoint2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `visible` | bool | `true` | Off: hidden with everything under it, in the game and the editor. It still runs, moves and collides. |
+| `node_a` | string | `""` | The path from the joint to the first body. Empty pins node_b to the world. |
+| `node_b` | string | `""` | The path from the joint to the second body. |
+| `collide_connected` | bool | `false` | On: the two bodies still bump into each other. |
+| `limit_enabled` | bool | `false` | On: the angle between the bodies stays between lower_angle and upper_angle. |
+| `lower_angle` | number | `0` | The smallest angle, in degrees from where they started. |
+| `upper_angle` | number | `0` | The largest angle, in degrees from where they started. |
+| `motor_enabled` | bool | `false` | On: a motor turns the bodies at motor_speed. |
+| `motor_speed` | number | `0` | The motor's speed in degrees a second. 0 makes it a brake. |
+| `max_motor_torque` | number | `0` | The most the motor can turn, in newton metres. |
+| `break_force` | number | `0` | It breaks when pulled harder than this, in newtons. 0 never breaks. |
+| `break_torque` | number | `0` | It breaks when twisted harder than this, in newton metres. 0 never breaks. |
+| `broken` | bool | `false` | On: broken, holding nothing. Set it off to join the bodies again. |
 
 ### Image
 
@@ -665,6 +704,30 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `expand` | bool | `false` | In a VBox or HBox: it takes a share of the room left over. |
 | `visible` | bool | `true` | Off hides it and its children; they take no input. |
 
+### RigidBody2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `visible` | bool | `true` | Off: hidden with everything under it, in the game and the editor. It still runs, moves and collides. |
+| `collision_layer` | integer | `1` | The layers it sits on (bit n is layer n + 1). |
+| `collision_mask` | integer | `1` | The layers it collides with. Two rigid bodies collide when each one's mask holds the other's layer. |
+| `mass` | number | `0` | Its weight in kilograms. 0 works it out from its shapes and density. |
+| `density` | number | `1` | Kilograms per square metre of its shapes, when mass is 0. Water is about 1000 per metre of depth; 1 makes a 1 m square weigh 1 kg. |
+| `friction` | number | `0.6` | How much it grips: 0 is ice, 0.5 wood on wood, 1 rubber. |
+| `restitution` | number | `0` | How much it bounces: 0 does not, 1 bounces back as fast. |
+| `linear_damping` | number | `0` | Slows its movement down over time, like air (per second). |
+| `angular_damping` | number | `0` | Slows its spin down over time (per second). |
+| `gravity_scale` | number | `1` | How strongly gravity pulls it: 1 normal, 0 floats, -1 falls up. |
+| `linear_velocity` | vector | `vec2(0, 0)` | How it moves, in pixels a second. Set it to throw the body. |
+| `angular_velocity` | number | `0` | How fast it spins, in degrees a second (clockwise on screen). |
+| `can_sleep` | bool | `true` | On: it may fall asleep when it stops, which saves time. A push or a hit wakes it. |
+| `sleeping` | bool | `false` | Asleep now. Set it off to wake the body; on to start it asleep. |
+| `ccd` | bool | `false` | On: fast bodies never pass through other moving bodies (thrown axes, bullets). Against walls and floors it is always on. |
+| `lock_rotation` | bool | `false` | On: it never turns. |
+
 ### ScreenEffect
 
 | Property | Kind | Default | What it does |
@@ -877,3 +940,20 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `min_size` | vector | `vec2(0, 0)` | The smallest width and height it may take, in pixels. |
 | `expand` | bool | `false` | In a VBox or HBox: it takes a share of the room left over. |
 | `visible` | bool | `true` | Off hides it and its children; they take no input. |
+
+### WeldJoint2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `visible` | bool | `true` | Off: hidden with everything under it, in the game and the editor. It still runs, moves and collides. |
+| `node_a` | string | `""` | The path from the joint to the first body. Empty glues node_b to the world. |
+| `node_b` | string | `""` | The path from the joint to the second body. |
+| `collide_connected` | bool | `false` | On: the two bodies still bump into each other. |
+| `stiffness` | number | `0` | 0 is rigid. Above 0 it bends like a spring, this many times a second. |
+| `damping` | number | `0` | How fast a bending weld stops wobbling: 0 never, 1 at once. |
+| `break_force` | number | `0` | It breaks when pulled harder than this, in newtons. 0 never breaks. |
+| `break_torque` | number | `0` | It breaks when twisted harder than this, in newton metres. 0 never breaks. |
+| `broken` | bool | `false` | On: broken, holding nothing. Set it off to glue the bodies again. |
