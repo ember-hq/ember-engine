@@ -1038,7 +1038,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `color` | color | `{ r = 0.9300000071525574, g = 0.949999988079071, b = 1, a = 1 }` | The snow's colour near the top. |
 | `top_color` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | The thin top edge's colour. |
 | `shade_color` | color | `{ r = 0.7200000286102295, g = 0.7900000214576721, b = 0.9200000166893005, a = 1 }` | The snow's colour at the bottom, against the ground. |
-| `pressed_color` | color | `{ r = 0.7599999904632568, g = 0.8199999928474426, b = 0.9300000071525574, a = 1 }` | Packed snow's colour: footprints and tracks. |
+| `pressed_color` | color | `{ r = 0.6600000262260437, g = 0.7300000190734863, b = 0.8700000047683716, a = 1 }` | Packed snow's colour: footprints and tracks. |
 | `edge_width` | number | `1` | How thick the top edge is, in pixels. |
 | `edits` | table | `{}` | The depths changed since they were made, by chunk. Saved; only chunks with changes are written. |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |

@@ -76,6 +76,10 @@ const COVERED: &[(&str, &str)] = &[
         "crates/ember-editor/tests/lossless.rs",
     ),
     (
+        "crates/ember-player/snowcheck/scenes/main.escene",
+        "crates/ember-editor/tests/lossless.rs",
+    ),
+    (
         "crates/ember-player/touchcheck/scenes/main.escene",
         "crates/ember-editor/tests/lossless.rs",
     ),
