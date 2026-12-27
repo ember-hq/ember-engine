@@ -35,6 +35,10 @@
 //                                                   (v0.5 H2, ADR-122)
 //   ember_platform_set_orientation(kind)            0 any, 1 portrait, 2 landscape:
 //                                                   asked of the screen in fullscreen
+//   ember_platform_rumble(strength, ms)             rumble the pads that can (v0.5 E1):
+//                                                   the Gamepad API's vibrationActuator
+//   ember_platform_is_touch()               -> i32  1 on a touch screen (maxTouchPoints,
+//                                                   a coarse pointer), else 0
 //
 // App life (v0.5 H3, ADR-123): a hidden tab draws no frames, so when the
 // tab hides or the page is left the plugin runs one frame itself
@@ -299,6 +303,35 @@
         return pads.length;
     }
 
+    function ember_platform_rumble(strength, ms) {
+        connectedPads().forEach(function (pad) {
+            const actuator = pad.vibrationActuator;
+            if (!actuator || typeof actuator.playEffect !== 'function') {
+                return;
+            }
+            try {
+                actuator.playEffect('dual-rumble', {
+                    duration: ms,
+                    strongMagnitude: strength,
+                    weakMagnitude: strength,
+                }).catch(function () {});
+            } catch (e) {
+                console.warn('ember_platform:', e);
+            }
+        });
+    }
+
+    function ember_platform_is_touch() {
+        try {
+            if (navigator.maxTouchPoints > 0) {
+                return 1;
+            }
+            return window.matchMedia && window.matchMedia('(pointer: coarse)').matches ? 1 : 0;
+        } catch (e) {
+            return 0;
+        }
+    }
+
     function ember_platform_pad_names(out_ptr, out_len) {
         const names = connectedPads().map(function (p) {
             return p.id.replace(/\n/g, ' ');
@@ -470,10 +503,12 @@
             importObject.env.ember_platform_vibrate = ember_platform_vibrate;
             importObject.env.ember_platform_safe_insets = ember_platform_safe_insets;
             importObject.env.ember_platform_set_orientation = ember_platform_set_orientation;
+            importObject.env.ember_platform_rumble = ember_platform_rumble;
+            importObject.env.ember_platform_is_touch = ember_platform_is_touch;
         },
         // Must equal ember_render_macroquad::platform::PLUGIN_VERSION, which
         // the wasm export `ember_platform_crate_version` returns.
-        version: 4,
+        version: 5,
         name: 'ember_platform',
     });
 })();

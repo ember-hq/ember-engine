@@ -5716,6 +5716,8 @@ impl Node for EditorApp {
                         R::PickFile { accept } => {
                             ctx.pick_file(accept);
                         }
+                        // The game's pad rumbles in Play too.
+                        r @ R::Rumble { .. } => ctx.tree().request_platform(r),
                         // The editor's window, pointer and pace stay the
                         // editor's.
                         // A desktop does not shake or turn.

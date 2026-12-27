@@ -38,6 +38,21 @@ impl Gamepads {
         }
     }
 
+    /// Rumble every pad that can, `strength` 0 to 1 for `ms`
+    /// milliseconds (v0.5 E1, `input.rumble`). Nothing on a system or a
+    /// pad without force feedback.
+    pub fn rumble(&mut self, strength: f32, ms: u32) {
+        let strength = if strength.is_finite() {
+            strength.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        if strength <= 0.0 || ms == 0 {
+            return;
+        }
+        self.sys.rumble(strength, ms.min(5000));
+    }
+
     /// Fills `input`'s gamepad fields from the pads plugged in now.
     pub fn fill(&mut self, input: &mut Input) {
         let pads = self.sys.read();
@@ -135,8 +150,10 @@ fn standard_buttons(mask: u32) -> Vec<GamepadButton> {
 mod sys {
     use super::Pad;
     use ember_input::GamepadButton as B;
+    use gilrs::ff::{BaseEffect, BaseEffectType, EffectBuilder, Repeat, Replay, Ticks};
     use gilrs::{Axis, Button, Gilrs};
     use glam::Vec2;
+    use std::time::{Duration, Instant};
 
     const BUTTONS: [(Button, B); 16] = [
         (Button::South, B::South),
@@ -161,6 +178,8 @@ mod sys {
         /// `None` when the system's gamepad service could not be opened:
         /// the game plays without pads.
         gilrs: Option<Gilrs>,
+        /// Rumbles playing, kept until they end (dropping one stops it).
+        effects: Vec<(Instant, gilrs::ff::Effect)>,
     }
 
     impl Pads {
@@ -173,7 +192,48 @@ mod sys {
                     None
                 }
             };
-            Self { gilrs }
+            Self {
+                gilrs,
+                effects: Vec::new(),
+            }
+        }
+
+        /// Both motors of every pad with force feedback (Linux and
+        /// Windows; gilrs has none on macOS).
+        pub fn rumble(&mut self, strength: f32, ms: u32) {
+            let Some(gilrs) = &mut self.gilrs else {
+                return;
+            };
+            let ids: Vec<_> = gilrs
+                .gamepads()
+                .filter(|(_, pad)| pad.is_connected() && pad.is_ff_supported())
+                .map(|(id, _)| id)
+                .collect();
+            if ids.is_empty() {
+                return;
+            }
+            let magnitude = (strength * f32::from(u16::MAX)) as u16;
+            let length = Ticks::from_ms(ms);
+            let motor = |kind| BaseEffect {
+                kind,
+                scheduling: Replay {
+                    play_for: length,
+                    ..Default::default()
+                },
+                envelope: Default::default(),
+            };
+            let made = EffectBuilder::new()
+                .add_effect(motor(BaseEffectType::Strong { magnitude }))
+                .add_effect(motor(BaseEffectType::Weak { magnitude }))
+                .gamepads(&ids)
+                .repeat(Repeat::For(length))
+                .finish(gilrs);
+            if let Ok(effect) = made
+                && effect.play().is_ok()
+            {
+                let until = Instant::now() + Duration::from_millis(u64::from(ms) + 100);
+                self.effects.push((until, effect));
+            }
         }
 
         pub fn read(&mut self) -> Vec<Pad> {
@@ -182,6 +242,8 @@ mod sys {
             };
             // The events keep gilrs's state of each pad current.
             while gilrs.next_event().is_some() {}
+            let now = Instant::now();
+            self.effects.retain(|(until, _)| *until > now);
             gilrs
                 .gamepads()
                 .filter(|(_, pad)| pad.is_connected())
@@ -223,6 +285,7 @@ mod sys {
     unsafe extern "C" {
         fn ember_platform_pads(out: *mut u8, max: usize) -> i32;
         fn ember_platform_pad_names(out: *mut u8, out_len: usize) -> i32;
+        fn ember_platform_rumble(strength: f32, ms: u32);
     }
 
     pub struct Pads;
@@ -230,6 +293,12 @@ mod sys {
     impl Pads {
         pub fn new() -> Self {
             Self
+        }
+
+        /// The Gamepad API's `vibrationActuator`, where the browser has
+        /// it (Chromium); nothing elsewhere.
+        pub fn rumble(&mut self, strength: f32, ms: u32) {
+            unsafe { ember_platform_rumble(strength, ms) }
         }
 
         pub fn read(&mut self) -> Vec<Pad> {

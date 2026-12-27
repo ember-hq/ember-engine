@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 /// The plugin's version: `web/ember_platform.js` declares the same number
 /// (checked by a test).
-pub const PLUGIN_VERSION: u32 = 4;
+pub const PLUGIN_VERSION: u32 = 5;
 
 /// The JS plugin's source, for builds that write the web files themselves.
 pub const PLUGIN_JS: &str = include_str!("../web/ember_platform.js");
@@ -81,6 +81,8 @@ impl Platform {
                 PlatformRequest::Maximize => sys::maximize(),
                 PlatformRequest::Vibrate(ms) => sys::vibrate(ms),
                 PlatformRequest::Orientation(o) => sys::set_orientation(o),
+                // The loop gives these to its gamepads (`run.rs`).
+                PlatformRequest::Rumble { .. } => {}
             }
         }
     }
@@ -92,6 +94,12 @@ impl Platform {
     /// the page's `env(safe-area-inset-*)`; none on a desktop.
     pub fn safe_insets(&self) -> ember_core::math::Insets {
         sys::safe_insets().sanitized()
+    }
+
+    /// Whether the screen is a touch screen, as the platform tells it
+    /// (v0.5 E1): a phone build, a browser on a touch device.
+    pub fn is_touch(&self) -> bool {
+        sys::is_touch()
     }
 
     pub fn frame_floor(&self) -> Option<std::time::Duration> {
@@ -274,6 +282,11 @@ mod sys {
     /// A desktop has nothing to shake.
     pub fn vibrate(_ms: u32) {}
 
+    /// A phone's own build is a touch screen; a desktop is not known to be.
+    pub fn is_touch() -> bool {
+        cfg!(any(target_os = "ios", target_os = "android"))
+    }
+
     pub fn copy(text: &str) {
         clipboard::set(text);
     }
@@ -393,6 +406,7 @@ mod sys {
         fn ember_platform_vibrate(ms: u32);
         fn ember_platform_safe_insets(out: *mut f32) -> i32;
         fn ember_platform_set_orientation(kind: i32);
+        fn ember_platform_is_touch() -> i32;
     }
 
     /// `text` up to a NUL, which would end it on the way to JS anyway.
@@ -424,6 +438,11 @@ mod sys {
 
     pub fn vibrate(ms: u32) {
         unsafe { ember_platform_vibrate(ms) }
+    }
+
+    /// The page's touch screen, as the browser tells it.
+    pub fn is_touch() -> bool {
+        unsafe { ember_platform_is_touch() == 1 }
     }
 
     /// Through miniquad's own loader (`sapp_set_cursor`, in every
@@ -530,6 +549,8 @@ mod tests {
             "ember_platform_vibrate",
             "ember_platform_safe_insets",
             "ember_platform_set_orientation",
+            "ember_platform_rumble",
+            "ember_platform_is_touch",
         ] {
             assert!(
                 PLUGIN_JS.contains(&format!("importObject.env.{name} = {name};")),
