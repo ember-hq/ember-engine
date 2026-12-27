@@ -28,7 +28,7 @@ demo.wait_for({ text = "Search nodes by name or by what they do" })
 demo.say("Search by name, or by what a node does.")
 demo.type("Sprite")
 demo.wait(1)
-demo.double_click({ text = "Sprite", within = "dialog" })
+demo.double_click({ text = "Sprite", within = "dialog", index = 1 })
 demo.wait_gone({ text = "Search nodes by name or by what they do" })
 demo.wait(1)
 
