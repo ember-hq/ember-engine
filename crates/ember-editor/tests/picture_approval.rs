@@ -41,6 +41,21 @@ const MAX_DIFFERING: f64 = 0.001;
 /// the same machine draws it the same every run.
 const WEBCHECK_MAX_DIFFERING: f64 = 0.005;
 
+/// For the winter check's night picture: 1.2% (691 pixels). Its camera
+/// pulls back to frame the tall pine, so the pines' pixel art is drawn
+/// smaller than it is, with the nearest texel: which texels are left out
+/// is the GL's to decide, and Mesa's software GL and Apple's choose
+/// differently. Linux CI shows 509 pixels (0.88%), all on the pines,
+/// none on the sky, the ground or the lantern's light. The two pictures
+/// of the same game at the camera's own zoom match to the pixel.
+const WINTER_NIGHT_MAX_DIFFERING: f64 = 0.012;
+
+/// For the safe area check: 0.3% (172 pixels). Its labels are laid out
+/// at half pixels (centred text), and the two GLs give the column on
+/// the edge of a glyph to one side or the other. Linux CI shows 103
+/// pixels (0.18%), on four glyphs, none on the shapes or the controls.
+const SAFECHECK_MAX_DIFFERING: f64 = 0.003;
+
 /// The carve check's clicks (pixels of the 320 × 180 picture): eight axe
 /// strokes at the trunk's foot, four from each side, then a saw cut.
 const CARVECHECK_HANDS: &str = "\
@@ -195,7 +210,7 @@ const CASES: &[Case] = &[
         game: "crates/ember-player/safecheck",
         frame: 10,
         hands: None,
-        max_differing: None,
+        max_differing: Some(SAFECHECK_MAX_DIFFERING),
     },
     // The pixel font check (E1): a BMFont pixel font in Label2D, NinePatch
     // boxes stretched and tiled, a HUD Panel and Button drawn from 9-slice
@@ -229,7 +244,7 @@ const CASES: &[Case] = &[
         game: "crates/ember-player/wintercheck",
         frame: 150,
         hands: Some("5 tap weather\n8 tap weather\n12 hold left 40\n70 tap frame\n"),
-        max_differing: None,
+        max_differing: Some(WINTER_NIGHT_MAX_DIFFERING),
     },
     // The New Game templates.
     Case {

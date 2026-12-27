@@ -48,6 +48,16 @@ impl Transform2D {
 
     /// The affine map from this node's space to its parent's.
     pub fn to_affine(&self) -> Affine2 {
+        if self.rotation == 0.0 {
+            // Most nodes are not turned: no sine or cosine for them.
+            // The same bits as the general case gives with a sine of 0
+            // and a cosine of 1 (the signs of its zeros included).
+            return Affine2::from_cols(
+                Vec2::new(self.scale.x, 0.0 * self.scale.x),
+                Vec2::new(-0.0 * self.scale.y, self.scale.y),
+                self.position,
+            );
+        }
         Affine2::from_scale_angle_translation(self.scale, self.rotation, self.position)
     }
 
@@ -63,6 +73,60 @@ mod tests {
 
     fn close(a: Vec2, b: Vec2) -> bool {
         (a - b).length() < 1e-4
+    }
+
+    /// An unturned transform skips the sine and cosine and gives the
+    /// very bits the general formula does, zeros' signs included (a
+    /// mirrored body's angle is read from them).
+    #[test]
+    fn test_no_rotation_gives_the_same_bits_as_the_general_formula() {
+        for scale in [
+            Vec2::ONE,
+            Vec2::new(2.0, 0.5),
+            Vec2::new(-1.0, 1.0),
+            Vec2::new(1.0, -3.0),
+            Vec2::new(-0.25, -4.0),
+        ] {
+            let t = Transform2D::at(Vec2::new(12.5, -7.0)).with_scale(scale);
+            let general = Affine2::from_scale_angle_translation(t.scale, 0.0, t.position);
+            let bits = |m: Affine2| m.to_cols_array().map(f32::to_bits);
+            assert_eq!(bits(t.to_affine()), bits(general), "scale {scale}");
+        }
+    }
+
+    /// The same turn on every system: glam is built with `libm`, so a
+    /// rotation's sine and cosine do not come from the system's C
+    /// library (macOS and Linux differ in the last bit of some). The
+    /// bits below are checked on each system CI runs on.
+    #[test]
+    fn test_a_turn_is_the_same_bits_on_every_system() {
+        let got: Vec<[u32; 4]> = TURNS
+            .iter()
+            .map(|&(angle, _)| {
+                let m = Transform2D::IDENTITY.with_rotation(angle).to_affine();
+                m.matrix2.to_cols_array().map(f32::to_bits)
+            })
+            .collect();
+        let want: Vec<[u32; 4]> = TURNS.iter().map(|&(_, bits)| bits).collect();
+        assert_eq!(got, want, "got {got:#x?}");
+    }
+
+    /// An angle, and its matrix's bits: cosine, sine, minus sine, cosine.
+    const TURNS: &[(f32, [u32; 4])] = &[
+        (0.05236, [0x3f7fa62f, 0x3d565e5b, 0xbd565e5b, 0x3f7fa62f]),
+        (-0.182, [0x3f7bc596, 0xbe395740, 0x3e395740, 0x3f7bc596]),
+        (2.5, [0xbf4d17bf, 0x3f193578, 0xbf193578, 0xbf4d17bf]),
+        (-3.0, [0xbf7d7026, 0xbe1081c3, 0x3e1081c3, 0xbf7d7026]),
+        (0.001, [0x3f7ffff8, 0x3a83126e, 0xba83126e, 0x3f7ffff8]),
+        (100.25, [0x3f75f639, 0xbe8df805, 0x3e8df805, 0x3f75f639]),
+    ];
+
+    /// And the way back: the angle of a direction. The system's own
+    /// arctangent gives `0x3d56775c` for this one on macOS.
+    #[test]
+    fn test_an_angle_is_the_same_bits_on_every_system() {
+        let v = Vec2::new(0.9986295, 0.052336);
+        assert_eq!(v.to_angle().to_bits(), 0x3d56775b);
     }
 
     #[test]

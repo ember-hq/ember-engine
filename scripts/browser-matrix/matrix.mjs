@@ -188,7 +188,15 @@ async function loadPlaywright() {
 // when a GPU is there.
 const LAUNCH = {
     chromium: { args: ['--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] },
-    firefox: { firefoxUserPrefs: { 'webgl.force-enabled': true } },
+    // In-process WebGL: on CI's Mesa 25 the GPU process's sandbox leaves
+    // Firefox with no GL driver at all ("Exhausted GL driver options").
+    firefox: {
+        firefoxUserPrefs: {
+            'webgl.force-enabled': true,
+            'webgl.out-of-process': false,
+            'security.sandbox.gpu.level': 0,
+        },
+    },
     webkit: {},
 };
 
