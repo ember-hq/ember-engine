@@ -1,0 +1,87 @@
+//! The window a game runs in, and what makes its sound (ADR-136).
+//!
+//! This is the one place in `ember` that says which host that is. A
+//! game that opens its window with [`open_window`] is handed its
+//! renderer and its audio and names neither: it is the same code when
+//! the engine draws with something else.
+//!
+//! ```no_run
+//! use ember::prelude::*;
+//!
+//! let window = WindowConfig::new("Hello", 320, 240);
+//! ember::open_window(window, |renderer, audio| {
+//!     let tree = NodeTree::new();
+//!     SceneLoop::new(tree, renderer, audio, Rect::new(0.0, 0.0, 320.0, 240.0))
+//! });
+//! ```
+
+use ember_core::MainLoop;
+use ember_input::InputSink;
+pub use ember_servers::host::{
+    FetchStep, Fetched, FrameDriver, Host, HostWindow, WindowConfig, WindowIcon,
+};
+
+/// What opens the window.
+pub type Window = ember_render_macroquad::Macroquad;
+
+/// What draws in it.
+pub type Renderer = <Window as Host>::Renderer;
+
+/// What plays the sound.
+pub type Audio = ember_audio_macroquad::MacroquadAudio;
+
+/// Open a window and run the game `make` builds, until it ends. `make`
+/// is called once, when the window is open and can be drawn in, with
+/// the renderer and the audio the game is to use.
+pub fn open_window<L>(config: WindowConfig, make: impl FnOnce(Renderer, Audio) -> L + 'static)
+where
+    L: MainLoop + InputSink + 'static,
+{
+    Window::run(config, move |renderer| make(renderer, Audio::new()));
+}
+
+/// [`open_window`] for a game whose files come over the network, after
+/// the window is open (the web): see [`Host::run_fetching`].
+pub fn open_window_fetching<L, F>(config: WindowConfig, step: F)
+where
+    L: MainLoop + InputSink + 'static,
+    F: FnMut(&Fetched) -> FetchStep<L, Renderer> + 'static,
+{
+    Window::run_fetching(config, step);
+}
+
+#[cfg(test)]
+mod tests {
+    /// The door stays shut (ADR-136): in this crate only this file and
+    /// `lib.rs` (the older `run_window` and the prelude's names, kept
+    /// for the games that use them) name a backend.
+    #[test]
+    fn only_two_files_name_a_backend() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        // Written in pieces, so this test does not match itself.
+        let names = [
+            concat!("ember_render_", "macroquad"),
+            concat!("ember_audio_", "macroquad"),
+            concat!("Macroquad", "Renderer"),
+            concat!("Macroquad", "Audio"),
+        ];
+        let mut seen = 0;
+        for entry in std::fs::read_dir(&src).unwrap() {
+            let path = entry.unwrap().path();
+            let file = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            seen += 1;
+            if file == "host.rs" || file == "lib.rs" {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            for name in names {
+                let found: Vec<_> = text.lines().filter(|l| l.contains(name)).collect();
+                assert!(found.is_empty(), "{file} names {name}: {found:?}");
+            }
+        }
+        assert!(seen >= 3, "the crate's sources were not found");
+    }
+}

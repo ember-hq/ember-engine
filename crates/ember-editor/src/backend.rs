@@ -12,6 +12,28 @@ pub use ember_servers::{Backend, Headless};
 /// The variable that names the backend when `--backend` does not.
 pub const ENV: &str = "EMBER_BACKEND";
 
+/// What opens the editor's own window (ADR-136). One host today; it is
+/// named here and nowhere else in the editor.
+pub type WindowHost = Macroquad;
+
+/// What draws in that window.
+pub type WindowRenderer = <WindowHost as ember_servers::Host>::Renderer;
+
+/// What plays the editor's sounds, and a game's in Play.
+pub type WindowAudio = ember_audio_macroquad::MacroquadAudio;
+
+/// Open a window and run what `make` builds in it, until it ends.
+/// `make` is called once the window can be drawn in.
+pub fn open_window<L>(
+    config: ember_servers::WindowConfig,
+    make: impl FnOnce(WindowRenderer, WindowAudio) -> L + 'static,
+) where
+    L: ember_core::MainLoop + ember_input::InputSink + 'static,
+{
+    use ember_servers::Host;
+    WindowHost::run(config, move |renderer| make(renderer, WindowAudio::new()));
+}
+
 /// A backend the tools can be asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Which {
@@ -105,21 +127,42 @@ mod tests {
         assert!(why.contains("macroquad, headless"), "{why}");
     }
 
-    /// The door stays shut: the tools that play a game with no window
-    /// name no backend, only [`Backend`]. A backend's name in one of
-    /// them is a second set of tools in the making.
+    /// Every `.rs` file under `dir`, with its text.
+    fn sources(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                sources(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                out.push((path.display().to_string(), text));
+            }
+        }
+    }
+
+    /// The doors stay shut (ADR-135, ADR-136): this file is the only
+    /// one in the editor that names a backend or a host. Its name in
+    /// another file is a second editor in the making.
     #[test]
-    fn the_tools_name_no_backend() {
-        for (file, source) in [
-            ("pictures.rs", include_str!("pictures.rs")),
-            ("perf.rs", include_str!("perf.rs")),
-            ("game_test.rs", include_str!("game_test.rs")),
-        ] {
-            for name in ["ember_render_macroquad", "MacroquadRenderer", "run_hidden("] {
-                let found: Vec<_> = source
-                    .lines()
-                    .filter(|l| l.contains(name) && !l.contains("B::run_hidden("))
-                    .collect();
+    fn only_this_file_names_a_backend() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        sources(&src, &mut files);
+        assert!(files.len() > 50, "the editor's sources were not found");
+        // Written in pieces, so this file's own test does not match.
+        let names = [
+            concat!("ember_render_", "macroquad"),
+            concat!("ember_audio_", "macroquad"),
+            concat!("Macroquad", "Renderer"),
+            concat!("Macroquad", "Audio"),
+            concat!("macroquad", "::"),
+        ];
+        for (file, text) in &files {
+            if file.ends_with("src/backend.rs") || file.ends_with("src\\backend.rs") {
+                continue;
+            }
+            for name in names {
+                let found: Vec<_> = text.lines().filter(|l| l.contains(name)).collect();
                 assert!(found.is_empty(), "{file} names {name}: {found:?}");
             }
         }

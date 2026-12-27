@@ -1,13 +1,19 @@
 //! The runner: drives a `MainLoop` on macroquad.
 //!
-//! The frame algorithm itself lives in `ember_core::main_loop::FrameStepper`
-//! (tested headlessly there); this file only adds the window, the input
-//! snapshot and the frame pacing.
+//! The frame algorithm lives in `ember_core::main_loop::FrameStepper`,
+//! and what a frame does with a window in
+//! `ember_servers::host::FrameDriver` (ADR-136), both tested with no
+//! window. This file answers the driver's questions from macroquad
+//! ([`MacroquadWindow`]), opens the window and paces the frames.
 
 use crate::input::poll_input;
 use crate::platform::Platform;
-use ember_core::{FrameStepper, Image, MainLoop};
-use ember_input::InputSink;
+use crate::{Macroquad, MacroquadRenderer};
+use ember_core::math::Insets;
+use ember_core::{MainLoop, PlatformRequest};
+use ember_input::{Input, InputSink};
+use ember_servers::host::{FetchStep, Fetched, FrameDriver, Host, HostWindow};
+pub use ember_servers::host::{WindowConfig, WindowIcon};
 use macroquad::Window;
 use macroquad::input::{is_quit_requested, prevent_quit};
 use macroquad::miniquad::conf::Icon;
@@ -86,11 +92,65 @@ pub async fn run<L: MainLoop + InputSink>(game: L) {
     run_inner(game, false, Platform::new(false)).await;
 }
 
-async fn run_inner<L: MainLoop + InputSink>(
-    mut game: L,
-    confirm_close: bool,
-    mut platform: Platform,
-) {
+/// The open macroquad window, as the frame driver asks about it.
+struct MacroquadWindow {
+    platform: Platform,
+    pads: crate::gamepad::Gamepads,
+    touch_screen: bool,
+}
+
+impl MacroquadWindow {
+    fn new(platform: Platform) -> Self {
+        Self {
+            touch_screen: platform.is_touch(),
+            platform,
+            pads: crate::gamepad::Gamepads::new(),
+        }
+    }
+}
+
+impl HostWindow for MacroquadWindow {
+    fn size(&self) -> (f32, f32) {
+        (screen_width(), screen_height())
+    }
+
+    fn safe_insets(&self) -> Insets {
+        self.platform.safe_insets()
+    }
+
+    fn frame_time(&mut self) -> f32 {
+        get_frame_time()
+    }
+
+    fn input(&mut self) -> Input {
+        let mut input = poll_input();
+        self.pads.fill(&mut input);
+        input.fullscreen = self.platform.fullscreen();
+        input.pasted = self.platform.pasted();
+        input.files = self.platform.files();
+        input.exported = self.platform.take_exported();
+        input.touch_screen = self.touch_screen;
+        input
+    }
+
+    fn close_asked(&self) -> bool {
+        is_quit_requested()
+    }
+
+    fn apply(&mut self, mut requests: Vec<PlatformRequest>) {
+        // macroquad knows no gamepads: a rumble goes to ours (ADR-095).
+        requests.retain(|r| match r {
+            PlatformRequest::Rumble { strength, ms } => {
+                self.pads.rumble(*strength, *ms);
+                false
+            }
+            _ => true,
+        });
+        self.platform.apply(requests);
+    }
+}
+
+async fn run_inner<L: MainLoop + InputSink>(mut game: L, confirm_close: bool, platform: Platform) {
     // The close button always comes to the loop: with `confirm_close`
     // the game decides (ADR-045); without, the game gets one last frame
     // to save (`AppState::quitting`, v0.5 H3) and the loop ends.
@@ -98,61 +158,17 @@ async fn run_inner<L: MainLoop + InputSink>(
     if !game.init() {
         return;
     }
-    let mut stepper = FrameStepper::new();
-    let mut window = (0.0, 0.0);
-    let mut insets = None;
+    let mut driver = FrameDriver::new(confirm_close);
+    let mut window = MacroquadWindow::new(platform);
     let screenshot = Screenshot::from_env();
     let mut frames = 0u32;
-    let mut pads = crate::gamepad::Gamepads::new();
-    let touch_screen = platform.is_touch();
     #[cfg(not(target_arch = "wasm32"))]
     let mut stats = FrameStats::from_env();
-    let mut was_hidden = false;
     crate::app::set_running(true);
     loop {
         #[cfg(not(target_arch = "wasm32"))]
         let started = std::time::Instant::now();
-        let size = (screen_width(), screen_height());
-        if size != window {
-            window = size;
-            game.resize(size.0, size.1);
-        }
-        // The safe area (v0.5 H2): sent once, then when it changes.
-        let now = platform.safe_insets();
-        if insets != Some(now) {
-            insets = Some(now);
-            game.set_safe_insets(now);
-        }
-        let dt = get_frame_time();
-        let mut input = poll_input();
-        pads.fill(&mut input);
-        let close = is_quit_requested();
-        input.close_requested = confirm_close && close;
-        input.app.quitting = !confirm_close && close;
-        // Back from hidden (a tab, a phone): the time away is not game
-        // time (ADR-123).
-        if was_hidden && !input.app.hidden {
-            stepper.resume();
-        }
-        was_hidden = input.app.hidden;
-        let quitting = input.app.quitting;
-        input.fullscreen = platform.fullscreen();
-        input.pasted = platform.pasted();
-        input.files = platform.files();
-        input.exported = platform.take_exported();
-        input.touch_screen = touch_screen;
-        game.set_input(input);
-        let going = stepper.frame(&mut game, dt);
-        let mut requests = game.take_requests();
-        requests.retain(|r| match r {
-            ember_core::PlatformRequest::Rumble { strength, ms } => {
-                pads.rumble(*strength, *ms);
-                false
-            }
-            _ => true,
-        });
-        platform.apply(requests);
-        if !going || quitting {
+        if !driver.frame(&mut window, &mut game) {
             break;
         }
         frames += 1;
@@ -161,14 +177,14 @@ async fn run_inner<L: MainLoop + InputSink>(
             eprintln!("screenshot: {}", shot.path);
             break;
         }
-        // A capped frame rate (the editor at rest): wait out the rest of
-        // the frame before handing it to the display.
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(stats) = stats.as_mut() {
             stats.add(started.elapsed());
         }
+        // A capped frame rate (the editor at rest): wait out the rest of
+        // the frame before handing it to the display.
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(floor) = platform.frame_floor() {
+        if let Some(floor) = window.platform.frame_floor() {
             let spent = started.elapsed();
             if spent < floor {
                 std::thread::sleep(floor - spent);
@@ -190,98 +206,29 @@ pub fn run_window<L: MainLoop + InputSink + 'static>(
     run_window_with(WindowConfig::new(title, width, height), game);
 }
 
-/// The window's icon at the three sizes the platforms ask for: 16, 32
-/// and 64 pixels square, RGBA.
-#[derive(Debug, Clone)]
-pub struct WindowIcon {
-    pub small: Image,
-    pub medium: Image,
-    pub big: Image,
-}
-
-/// How `run_window_with` opens the window.
-#[derive(Debug, Clone)]
-pub struct WindowConfig {
-    pub title: String,
-    pub width: i32,
-    pub height: i32,
-    /// Defaults to `true`, as macroquad's own default.
-    pub resizable: bool,
-    /// Draw at the screen's full pixel density (Retina). Sizes, the
-    /// viewport and the mouse stay in logical pixels either way.
-    pub high_dpi: bool,
-    pub icon: Option<WindowIcon>,
-    /// Keep the window open when its close button is pressed and report
-    /// it as `Input::close_requested`; the game quits itself (ADR-045).
-    pub confirm_close: bool,
-    /// Open fullscreen (ADR-093). Desktop only: a web page goes
-    /// fullscreen when the game asks, after a click.
-    pub fullscreen: bool,
-}
-
-impl WindowConfig {
-    pub fn new(title: &str, width: i32, height: i32) -> Self {
-        Self {
-            title: title.to_owned(),
-            width,
-            height,
-            resizable: true,
-            high_dpi: false,
-            icon: None,
-            confirm_close: false,
-            fullscreen: false,
-        }
-    }
-
-    pub fn fullscreen(mut self, on: bool) -> Self {
-        self.fullscreen = on;
-        self
-    }
-
-    pub fn confirm_close(mut self, on: bool) -> Self {
-        self.confirm_close = on;
-        self
-    }
-
-    pub fn high_dpi(mut self, on: bool) -> Self {
-        self.high_dpi = on;
-        self
-    }
-
-    pub fn resizable(mut self, on: bool) -> Self {
-        self.resizable = on;
-        self
-    }
-
-    pub fn with_icon(mut self, icon: WindowIcon) -> Self {
-        self.icon = Some(icon);
-        self
-    }
-
-    /// The macroquad configuration. An icon whose images are not 16, 32
-    /// and 64 pixels square is left out, with a warning.
-    pub fn to_conf(&self) -> Conf {
-        Conf {
-            window_title: self.title.clone(),
-            window_width: self.width,
-            window_height: self.height,
-            window_resizable: self.resizable,
-            high_dpi: self.high_dpi,
-            fullscreen: self.fullscreen,
-            icon: self.icon.as_ref().and_then(|icon| {
-                let converted = to_icon(icon);
-                if converted.is_none() {
-                    eprintln!("⚠️  window icon ignored: images must be 16, 32 and 64 px square");
-                }
-                converted
-            }),
-            ..Conf::default()
-        }
+/// The macroquad configuration for `config`. An icon whose images are
+/// not 16, 32 and 64 pixels square is left out, with a warning.
+pub fn conf_of(config: &WindowConfig) -> Conf {
+    Conf {
+        window_title: config.title.clone(),
+        window_width: config.width,
+        window_height: config.height,
+        window_resizable: config.resizable,
+        high_dpi: config.high_dpi,
+        fullscreen: config.fullscreen,
+        icon: config.icon.as_ref().and_then(|icon| {
+            let converted = to_icon(icon);
+            if converted.is_none() {
+                eprintln!("⚠️  window icon ignored: images must be 16, 32 and 64 px square");
+            }
+            converted
+        }),
+        ..Conf::default()
     }
 }
 
 fn to_icon(icon: &WindowIcon) -> Option<Icon> {
-    fn copy<const N: usize>(image: &Image, side: u32, out: &mut [u8; N]) -> Option<()> {
+    fn copy<const N: usize>(image: &ember_core::Image, side: u32, out: &mut [u8; N]) -> Option<()> {
         (image.width() == side && image.height() == side).then_some(())?;
         out.copy_from_slice(image.as_bytes());
         Some(())
@@ -302,7 +249,7 @@ pub fn run_window_with<L: MainLoop + InputSink + 'static>(config: WindowConfig, 
     install_page_hooks();
     let confirm = config.confirm_close;
     let platform = Platform::new(config.fullscreen);
-    Window::from_config(config.to_conf(), run_inner(game, confirm, platform));
+    Window::from_config(conf_of(&config), run_inner(game, confirm, platform));
 }
 
 /// Call `frame` again and again inside a window nobody sees, until it
@@ -455,57 +402,53 @@ fn to_console(level: ember_core::log::Level, line: &str) {
     }
 }
 
-/// The files fetched so far: path → bytes, or why the fetch failed.
-pub type Fetched = std::collections::HashMap<String, Result<Vec<u8>, String>>;
+/// macroquad as a host (ADR-136): its window, and this file's loop.
+///
+/// A game's files that are not on the disk (the web, where the page
+/// gives the canvas its size before anything is known of the game) are
+/// fetched inside the open window, one `step` at a time. A failure is
+/// shown in the window, in macroquad's own font, until it is closed.
+impl Host for Macroquad {
+    type Renderer = MacroquadRenderer;
 
-/// What [`run_window_fetching`]'s step asks for next.
-pub enum FetchStep<L> {
-    /// Fetch these paths (relative to the page on the web, to the
-    /// working folder natively), then call the step again.
-    Files(Vec<String>),
-    /// Everything is here: play this game.
-    Run(L),
-    /// Stop and show this message in the window.
-    Fail(String),
-}
+    const NAME: &'static str = "macroquad";
 
-/// Open the window, then fetch files until `step` has what it needs and
-/// returns the game (ADR-067: the web player reads its project this way,
-/// since the web has no filesystem). Each call sees every file fetched
-/// so far. A `Fail` stays on screen until the window closes.
-pub fn run_window_fetching<L, F>(config: WindowConfig, mut step: F)
-where
-    L: MainLoop + InputSink + 'static,
-    F: FnMut(&Fetched) -> FetchStep<L> + 'static,
-{
-    install_page_hooks();
-    let confirm = config.confirm_close;
-    let platform = Platform::new(config.fullscreen);
-    Window::from_config(config.to_conf(), async move {
-        let mut fetched = Fetched::new();
-        loop {
-            match step(&fetched) {
-                FetchStep::Files(paths) => {
-                    for path in paths {
-                        let got = macroquad::file::load_file(&path).await.map_err(|e| {
-                            ember_core::log_warn!("fetch {path}: {e}");
-                            e.to_string()
-                        });
-                        fetched.insert(path, got);
+    fn run_fetching<L, F>(config: WindowConfig, mut step: F)
+    where
+        L: MainLoop + InputSink + 'static,
+        F: FnMut(&Fetched) -> FetchStep<L, Self::Renderer> + 'static,
+    {
+        install_page_hooks();
+        let confirm = config.confirm_close;
+        let platform = Platform::new(config.fullscreen);
+        Window::from_config(conf_of(&config), async move {
+            let mut fetched = Fetched::new();
+            loop {
+                match step(&fetched) {
+                    FetchStep::Files(paths) => {
+                        for path in paths {
+                            let got = macroquad::file::load_file(&path).await.map_err(|e| {
+                                ember_core::log_warn!("fetch {path}: {e}");
+                                e.to_string()
+                            });
+                            fetched.insert(path, got);
+                        }
+                    }
+                    FetchStep::Run(make) => {
+                        // The window is open: the renderer can draw.
+                        let game = make(MacroquadRenderer::new());
+                        run_inner(game, confirm, platform).await;
+                        return;
+                    }
+                    FetchStep::Fail(message) => {
+                        ember_core::log_error!("{message}");
+                        show_message(&message).await;
+                        return;
                     }
                 }
-                FetchStep::Run(game) => {
-                    run_inner(game, confirm, platform).await;
-                    return;
-                }
-                FetchStep::Fail(message) => {
-                    ember_core::log_error!("{message}");
-                    show_message(&message).await;
-                    return;
-                }
             }
-        }
-    });
+        });
+    }
 }
 
 /// Draw `message` until the window closes.
@@ -529,13 +472,13 @@ async fn show_message(message: &str) {
 mod tests {
     use super::*;
 
-    fn square(side: u32) -> Image {
-        Image::new(side, side)
+    fn square(side: u32) -> ember_core::Image {
+        ember_core::Image::new(side, side)
     }
 
     #[test]
     fn the_defaults_match_the_old_run_window() {
-        let conf = WindowConfig::new("T", 800, 600).to_conf();
+        let conf = conf_of(&WindowConfig::new("T", 800, 600));
         assert_eq!(conf.window_title, "T");
         assert_eq!((conf.window_width, conf.window_height), (800, 600));
         assert!(conf.window_resizable);
@@ -553,12 +496,13 @@ mod tests {
             medium: square(32),
             big: square(64),
         };
-        let conf = WindowConfig::new("T", 1, 1)
-            .high_dpi(true)
-            .resizable(false)
-            .fullscreen(true)
-            .with_icon(icon)
-            .to_conf();
+        let conf = conf_of(
+            &WindowConfig::new("T", 1, 1)
+                .high_dpi(true)
+                .resizable(false)
+                .fullscreen(true)
+                .with_icon(icon),
+        );
         assert!(conf.high_dpi && conf.fullscreen);
         assert!(!conf.window_resizable);
         let icon = conf.icon.expect("icon kept");
@@ -572,7 +516,7 @@ mod tests {
             medium: square(16),
             big: square(64),
         };
-        let conf = WindowConfig::new("T", 1, 1).with_icon(icon).to_conf();
+        let conf = conf_of(&WindowConfig::new("T", 1, 1).with_icon(icon));
         assert!(conf.icon.is_none());
     }
 }

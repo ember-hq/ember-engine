@@ -30,19 +30,21 @@ mod renderer;
 mod run;
 mod shaders;
 
-#[cfg(not(target_arch = "wasm32"))]
-pub use backend::Macroquad;
 pub use ember_servers as servers;
 pub use ember_servers::RenderStats;
+pub use ember_servers::host::{FetchStep, Fetched, Host};
 pub use input::poll_input;
 pub use platform::Platform;
 pub use renderer::MacroquadRenderer;
 #[cfg(not(target_arch = "wasm32"))]
 pub use run::run_hidden;
-pub use run::{
-    FetchStep, Fetched, WindowConfig, WindowIcon, run, run_window, run_window_fetching,
-    run_window_with,
-};
+pub use run::{WindowConfig, WindowIcon, conf_of, run, run_window, run_window_with};
+
+/// macroquad, by name: the one type its two roles hang on. As a
+/// [`Host`] it opens the window a player sees and runs a game in it;
+/// as a [`Backend`](ember_servers::Backend) (not on the web) it draws
+/// for the tools that need no window.
+pub struct Macroquad;
 
 // Re-export macroquad, the only path to it outside the two backend
 // crates. No game imports it (checked by `make macroquad`).

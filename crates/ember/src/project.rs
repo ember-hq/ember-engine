@@ -27,12 +27,12 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::host::{Audio, FetchStep, Fetched, WindowConfig, WindowIcon};
 use ember_assets::project::{OpenProject, ProjectSource};
 use ember_assets::{AssetError, AssetServer};
 use ember_core::math::Rect;
 use ember_core::{ClassDB, Image};
 use ember_input::ActionMap;
-use ember_render_macroquad::{WindowConfig, WindowIcon};
 use ember_scene::{
     NodeTree, PackedScene, SceneError, SceneLoop, attach_resources, register_builtin,
 };
@@ -387,7 +387,7 @@ pub enum FetchNeed {
 
 /// The next step of fetching a project: [`PROJECT_INDEX`], then every
 /// path it lists. A file that failed to arrive is an error naming it.
-pub fn fetch_need(fetched: &ember_render_macroquad::Fetched) -> Result<FetchNeed, ProjectError> {
+pub fn fetch_need(fetched: &Fetched) -> Result<FetchNeed, ProjectError> {
     let arrived = |path: &str| -> Result<Option<&Vec<u8>>, ProjectError> {
         match fetched.get(path) {
             None => Ok(None),
@@ -549,19 +549,18 @@ impl ProjectRun {
             }
         };
         let config = loaded.window_config();
-        let game = loaded.playing(
-            ember_render_macroquad::MacroquadRenderer::new(),
-            ember_audio_macroquad::MacroquadAudio::new(),
-            assets,
-        );
         // Played from the editor in a window: its Profiler tab follows.
         #[cfg(not(target_arch = "wasm32"))]
         if dev && std::env::var_os(crate::profile_pipe::PROFILE_PIPE_ENV).is_some() {
-            let game = crate::profile_pipe::ProfilePipe::over_stdio(game);
-            return ember_render_macroquad::run_window_with(config, game);
+            return crate::open_window(config, move |renderer, audio| {
+                let game = loaded.playing(renderer, audio, assets);
+                crate::profile_pipe::ProfilePipe::over_stdio(game)
+            });
         }
         let _ = dev;
-        ember_render_macroquad::run_window_with(config, game);
+        crate::open_window(config, move |renderer, audio| {
+            loaded.playing(renderer, audio, assets)
+        });
     }
 }
 
@@ -572,8 +571,7 @@ impl ProjectRun {
     fn run_fetched(self) {
         let mut hooks = Some((self.classes, self.tree));
         let config = WindowConfig::new("Ember", 800, 600);
-        ember_render_macroquad::run_window_fetching(config, move |fetched| {
-            use ember_render_macroquad::FetchStep;
+        crate::host::open_window_fetching(config, move |fetched| {
             let fail = |e: ProjectError| FetchStep::Fail(format!("Cannot run this game:\n{e}"));
             let files = match fetch_need(fetched) {
                 Ok(FetchNeed::Files(paths)) => return FetchStep::Files(paths),
@@ -587,11 +585,9 @@ impl ProjectRun {
             run.classes = classes;
             run.tree = tree;
             match run.load() {
-                Ok((loaded, assets)) => FetchStep::Run(loaded.playing(
-                    ember_render_macroquad::MacroquadRenderer::new(),
-                    ember_audio_macroquad::MacroquadAudio::new(),
-                    assets,
-                )),
+                Ok((loaded, assets)) => FetchStep::Run(Box::new(move |renderer| {
+                    loaded.playing(renderer, Audio::new(), assets)
+                })),
                 Err(e) => fail(e),
             }
         });
@@ -764,7 +760,7 @@ mod tests {
 
     #[test]
     fn a_fetched_project_asks_for_the_index_then_its_files() {
-        use ember_render_macroquad::Fetched;
+        use crate::host::Fetched;
         let mut fetched = Fetched::new();
         let next = |f: &Fetched| match fetch_need(f).unwrap() {
             FetchNeed::Files(p) => p,
