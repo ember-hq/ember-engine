@@ -313,19 +313,19 @@ fn approved_paths(name: &str) -> (PathBuf, PathBuf) {
     }
 }
 
-/// The pictures the wgpu backend draws so far (ADR-139): the games
-/// that need only what its stage 1 holds, which is sprites, shapes,
-/// text, clipping, transforms and the blend modes. On macOS ten of the
-/// twelve match the OpenGL backend's approved pictures to the pixel;
+/// The pictures the wgpu backend draws so far (ADR-139, ADR-140): the
+/// games that need only sprites, shapes, text, clipping, transforms,
+/// the blend modes and the sharp canvas. On macOS ten of them match
+/// the OpenGL backend's approved pictures to the pixel;
 /// `physicscheck-fall` (12 pixels) and `safecheck-phone` (98) differ
 /// on edges that lie on a pixel's very centre, which the two graphics
-/// APIs give to opposite sides.
+/// APIs give to opposite sides. `snowcheck-walk`, whose snow sits on
+/// those centres all along (106 pixels), has an approved picture of
+/// its own in `tests/approved/wgpu/`.
 ///
-/// Not here yet: the games with layers, pictures, materials or a
-/// shader of their own (stage 2) and with lights (stage 3), and
-/// `snowcheck-walk`, whose snow sits on those centres (106 pixels: it
-/// needs an approved picture of its own). A name joins this list when
-/// its game draws right.
+/// Not here yet: the games with layers, materials or a shader of
+/// their own (the rest of stage 2) and with lights (stage 3). A name
+/// joins this list when its game draws right.
 const WGPU_DRAWS: &[&str] = &[
     "demo-title",
     "demo-walk",
@@ -334,6 +334,7 @@ const WGPU_DRAWS: &[&str] = &[
     "chunkcheck-walk",
     "physicscheck-fall",
     "fellcheck-felled",
+    "snowcheck-walk",
     "safecheck-phone",
     "fontcheck-pixel-ui",
     "platformer-start",
