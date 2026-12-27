@@ -178,9 +178,9 @@ pub struct NoiseLayer {
     #[export(enum = "Value,Gradient")]
     pub kind: NoiseKind,
     /// The size of the biggest bumps, in pixels: 200 makes a hill about every 200
-    /// pixels.
+    /// pixels (the noise's scale; `scale` is the node's own size).
     #[export]
-    pub scale: f32,
+    pub feature_size: f32,
     /// How many layers of finer detail are added on top, 1 to 12.
     #[export]
     pub octaves: u32,
@@ -250,7 +250,7 @@ impl Default for NoiseLayer {
             visible: true,
             stream: "noise".into(),
             kind: NoiseKind::Gradient,
-            scale: 200.0,
+            feature_size: 200.0,
             octaves: 3,
             lacunarity: 2.0,
             gain: 0.5,
@@ -275,11 +275,11 @@ impl Default for NoiseLayer {
 }
 
 impl NoiseLayer {
-    /// A layer drawing from `stream`, bumps `scale` pixels wide.
-    pub fn new(stream: &str, scale: f32) -> Self {
+    /// A layer drawing from `stream`, bumps `feature_size` pixels wide.
+    pub fn new(stream: &str, feature_size: f32) -> Self {
         Self {
             stream: stream.into(),
-            scale,
+            feature_size,
             ..Self::default()
         }
     }
@@ -317,7 +317,7 @@ impl NoiseLayer {
     pub fn params(&self) -> NoiseParams {
         NoiseParams {
             kind: self.kind,
-            scale: f64::from(self.scale.max(0.001)),
+            scale: f64::from(self.feature_size.max(0.001)),
             octaves: self.octaves.clamp(1, 12),
             lacunarity: f64::from(self.lacunarity),
             gain: f64::from(self.gain),
@@ -360,25 +360,19 @@ impl NoiseLayer {
         self.seed = world_seed(ctx.tree());
         self.window = if self.follow_camera {
             let step = f64::from(self.preview_step.max(1.0));
-            let ((x0, y0), (x1, y1)) = view_range(ctx, self.transform.position, step);
-            Some((
-                Vec2::new(x0 as f32, y0 as f32),
-                Vec2::new((x1 - x0) as f32, (y1 - y0) as f32),
-            ))
+            Some(window_of(view_range(ctx, self.transform.position, step)))
         } else {
             None
         };
-        let key = self.preview_key();
+        let key = self.preview_key(self.window);
         if self.cache.as_ref().is_none_or(|(k, _)| *k != key) {
             let values = self.preview_values(&key);
             self.cache = Some((key, values));
         }
     }
 
-    fn preview_key(&self) -> PreviewKey {
-        let (origin, size) = self
-            .window
-            .unwrap_or((Vec2::ZERO, self.preview_size.max(Vec2::ZERO)));
+    fn preview_key(&self, window: Option<(Vec2, Vec2)>) -> PreviewKey {
+        let (origin, size) = window.unwrap_or((Vec2::ZERO, self.preview_size.max(Vec2::ZERO)));
         PreviewKey {
             layer: self.layer(self.seed),
             mode: self.preview,
@@ -445,7 +439,10 @@ impl Node for NoiseLayer {
         if self.preview == NoisePreview::None {
             return;
         }
-        let key = self.preview_key();
+        // Following the camera: the view the last frame's `process` saw
+        // (the editor, which runs none, shows `preview_size`).
+        let window = self.window.filter(|_| self.follow_camera);
+        let key = self.preview_key(window);
         let made;
         let values = match &self.cache {
             Some((k, v)) if *k == key => v,
@@ -515,6 +512,14 @@ fn view_range(ctx: &mut NodeContext, at: Vec2, step: f64) -> Span2 {
     let down = |v: f32| (f64::from(v) / step).floor() * step;
     let up = |v: f32| (f64::from(v) / step).ceil() * step;
     ((down(left), down(top)), (up(right), up(bottom)))
+}
+
+/// A range as a corner and a size.
+fn window_of(((x0, y0), (x1, y1)): Span2) -> (Vec2, Vec2) {
+    (
+        Vec2::new(x0 as f32, y0 as f32),
+        Vec2::new((x1 - x0) as f32, (y1 - y0) as f32),
+    )
 }
 
 /// How a [`ScatterKind`]'s points are drawn by its `Scatter2D`'s preview.
@@ -964,7 +969,11 @@ impl Node for Scatter2D {
                         look.color.b * 0.35,
                         look.color.a,
                     );
-                    r.draw_rect(Rect::new(at.x - trunk * 0.5, at.y - h, trunk, h), bark);
+                    let stem = h * 0.45;
+                    r.draw_rect(
+                        Rect::new(at.x - trunk * 0.5, at.y - stem, trunk, stem),
+                        bark,
+                    );
                     let crown = at.y - h * 0.3;
                     r.draw_triangle(
                         Vec2::new(at.x - w * 0.5, crown),

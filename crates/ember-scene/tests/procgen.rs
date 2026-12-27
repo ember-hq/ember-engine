@@ -282,7 +282,11 @@ fn the_nodes_save_and_load() {
 fn a_noise_preview_following_the_camera_covers_the_view() {
     let (mut tree, hills, _) = forest(2);
     let root = tree.root().unwrap();
-    add(&mut tree, root, Camera2D::new().at(Vec2::new(5000.0, 250.0)));
+    add(
+        &mut tree,
+        root,
+        Camera2D::new().at(Vec2::new(5000.0, 250.0)),
+    );
     tree.get_as_mut::<NoiseLayer>(hills).unwrap().follow_camera = true;
     let mut g = run(tree);
     g.process(0.016);
