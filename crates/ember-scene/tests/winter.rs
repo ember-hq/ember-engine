@@ -260,3 +260,94 @@ fn decals_draw_only_what_the_camera_sees() {
         .count();
     assert_eq!(rects, 2, "the far mark is not drawn");
 }
+
+fn camera_game(cam: ember_scene::Camera2D) -> SceneLoop<MockRenderer, MockAudio> {
+    game(|t, root| {
+        add(t, root, cam.named("Cam"));
+    })
+}
+
+fn cam(g: &mut SceneLoop<MockRenderer, MockAudio>) -> &mut ember_scene::Camera2D {
+    let root = g.tree.root().unwrap();
+    let id = g.tree.find(root, "Cam").unwrap();
+    g.tree.get_as_mut::<ember_scene::Camera2D>(id).unwrap()
+}
+
+#[test]
+fn a_camera_zooms_smoothly_and_lands_on_its_factor() {
+    use ember_scene::tween::Ease;
+    let mut g = camera_game(ember_scene::Camera2D::new());
+    cam(&mut g).zoom_to(8.0, 1.0, Ease::QuadInOut);
+    for _ in 0..30 {
+        g.process(1.0 / 60.0);
+    }
+    let half = g.tree.view().unwrap().zoom;
+    assert!(half > 1.0 && half < 8.0, "{half}");
+    assert!(cam(&mut g).is_zooming());
+    for _ in 0..40 {
+        g.process(1.0 / 60.0);
+    }
+    assert_eq!(g.tree.view().unwrap().zoom, 8.0);
+    assert!(!cam(&mut g).is_zooming());
+}
+
+#[test]
+fn with_whole_zoom_the_view_steps_through_whole_zooms() {
+    use ember_scene::tween::Ease;
+    let mut c = ember_scene::Camera2D::new();
+    c.whole_zoom = true;
+    c.pixel_snap = true;
+    let mut g = camera_game(c);
+    cam(&mut g).zoom_to(8.0, 1.0, Ease::Linear);
+    let mut seen = Vec::new();
+    for _ in 0..70 {
+        g.process(1.0 / 60.0);
+        let z = g.tree.view().unwrap().zoom;
+        assert_eq!(z, z.round(), "a whole zoom");
+        if seen.last() != Some(&z) {
+            seen.push(z);
+        }
+    }
+    assert_eq!(seen, vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]);
+    assert_eq!(ember_scene::whole_zoom(0.4), 1.0 / 3.0);
+    assert_eq!(ember_scene::whole_zoom(0.5), 0.5);
+}
+
+#[test]
+fn framing_zooms_out_to_fit_its_targets_and_lets_go() {
+    use ember_scene::FrameTarget;
+    let mut c = ember_scene::Camera2D::new().at(Vec2::new(320.0, 180.0));
+    c.zoom = 2.0;
+    let mut g = camera_game(c);
+    // A tall tree: its stump and its top 900 px apart.
+    let (stump, top) = (Vec2::new(300.0, 340.0), Vec2::new(300.0, -560.0));
+    cam(&mut g).frame(
+        vec![FrameTarget::Point(stump), FrameTarget::Point(top)],
+        20.0,
+        0.5,
+    );
+    for _ in 0..60 {
+        g.process(1.0 / 60.0);
+    }
+    let view = g.tree.view().unwrap();
+    // 360 - 2 × 20 pixels of room for 900 px: zoom 320 / 900.
+    assert!((view.zoom - 320.0 / 900.0).abs() < 1e-4, "{}", view.zoom);
+    assert!((view.center - (stump + top) / 2.0).length() < 1e-3);
+    cam(&mut g).release(0.5);
+    for _ in 0..60 {
+        g.process(1.0 / 60.0);
+    }
+    let view = g.tree.view().unwrap();
+    assert_eq!(view.zoom, 2.0);
+    assert_eq!(view.center, Vec2::new(320.0, 180.0));
+    assert!(!cam(&mut g).is_framing());
+}
+
+#[test]
+fn framing_never_zooms_in_past_the_camera() {
+    use ember_scene::FrameTarget;
+    let mut g = camera_game(ember_scene::Camera2D::new());
+    cam(&mut g).frame(vec![FrameTarget::Point(Vec2::new(10.0, 10.0))], 0.0, 0.0);
+    g.process(1.0 / 60.0);
+    assert_eq!(g.tree.view().unwrap().zoom, 1.0);
+}

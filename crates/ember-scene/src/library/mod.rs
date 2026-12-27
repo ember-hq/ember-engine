@@ -55,7 +55,7 @@ mod tween;
 mod wind;
 
 pub use audio::{AudioPlayer, MusicPlayer};
-pub use camera::{Camera2D, WorldView};
+pub use camera::{Camera2D, FrameTarget, WorldView, whole_zoom};
 pub use canvas::CanvasItem;
 pub(crate) use canvas::tint;
 pub use canvas_layer::CanvasLayer;
