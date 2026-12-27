@@ -10,6 +10,7 @@
 //! | [`Label2D`] | text in the world |
 //! | [`Camera2D`] | moves the world view: follows a node, keeps to limits, shakes |
 //! | [`ParallaxLayer`] | a depth layer that scrolls slower or faster than the camera, with fog (v0.5 A6) |
+//! | [`WorldSeed`](WorldSeedNode), [`NoiseLayer`], [`Scatter2D`], [`ScatterKind`] | procedural generation: a world's seed, noise fields, things placed by rules (v0.5 G1) |
 //! | [`Timer`] | counts down and emits [`Timeout`] |
 //! | [`AudioPlayer`] | plays one sound clip |
 //! | [`MusicPlayer`] | loops a music clip, with fades |
@@ -42,6 +43,7 @@ mod particles;
 mod path;
 pub mod physics;
 mod plain;
+mod procgen;
 mod screen;
 mod shape;
 mod sprite;
@@ -64,6 +66,10 @@ pub use physics::{
     KinematicBody2D, SlideCollision, StaticBody2D,
 };
 pub use plain::PlainNode;
+pub use procgen::{
+    LayerNoise, NoiseLayer, NoisePreview, Scatter2D, ScatterKind, ScatterMarker, ScatterSetup,
+    WorldSeedNode, scatter_setup, world_seed,
+};
 pub use screen::ScreenEffect;
 pub use shape::{Shape2D, ShapeKind};
 pub use sprite::Sprite;

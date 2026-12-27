@@ -36,7 +36,7 @@ the fixed script reloads it: nodes keep their fields, a stopped script
 starts again from `ready`.
 
 Engine tables and node methods work only inside a callback; `vec2`, `float`,
-`int`, `print`, `require`, `storage` and `saves` work anywhere.
+`int`, `print`, `require`, `storage`, `saves` and `procgen` work anywhere.
 
 ## Globals
 
@@ -184,6 +184,21 @@ The save kit on the same store (ADR-094): each save checked, with rolling backup
 | `saves.code(slot) → string?` | The save of `slot` as one line (`EMBER1.…`), to copy (`clipboard.copy`) or keep as a file (`files.export`). |
 | `saves.import(slot, code) → bool, error?` | Writes a save code (pasted, or a file's text) into `slot`; spaces and line breaks in it do not matter. The save it replaces becomes backup 1. `false` and why when it is damaged, another game's, or from a newer build. |
 
+## `procgen`
+
+Procedural generation (v0.5 G1, ADR-121): seeds, noise, random streams and scatters. Pure and deterministic: the same seed gives the same numbers every run, native and web, and any chunk of a world can be made alone from (seed, coordinates). A seed is a whole number from 0 to 4294967295; a stream is a name (`"trees"`), so each part of the world has its own numbers. Works outside callbacks too. See docs/guides/procedural-generation.md.
+
+| Call | |
+|---|---|
+| `procgen.code(seed) → string` | The seed as a short code to show and share: `"3F7K-Q2M"`. |
+| `procgen.seed(text) → number` | A seed from what a player typed: a code (any case, dashes skipped), a whole number, or any other text, hashed (`"snowy pines"`). |
+| `procgen.noise(seed, stream, opts?) → noise` | A smooth noise field. `opts`: `kind` (`"Gradient"` or `"Value"`), `scale` (the biggest bumps' size in world units, 100), `octaves` (3), `lacunarity` (2), `gain` (0.5), `ridged`, `warp` (world units), `amplitude` (1), `offset` (0), `flats` (`{ vec2(x, half_width) }` held level) and `flat_blend` (48). Its methods: `n:sample(x)` (1D, the value is `offset + amplitude × noise`, the noise in -1..1), `n:sample2(x, y)`, `n:slope(x, h?)` (rise per world unit), `n:fill(x0, step, count) → {number}` (a chunk's row). |
+| `procgen.random(seed, stream, x?, y?) → generator` | A random generator of the stream, or of its whole coordinates `x` (and `y`): a chunk's own. Its methods: `r:next()` (0 to 1), `r:range(a, b)`, `r:int(a, b)` (both ends in), `r:chance(p) → bool`, `r:pick(weights) → index?` (from 1). |
+| `procgen.hash(seed, stream, x, y?) → number` | One number from 0 to 1 for whole coordinates: the same every time, in any order. |
+| `procgen.scatter(seed, stream, opts) → scatter` | Kinds placed by rules, with spacing. `opts.kinds`: a list of `{ name, radius, weight, height, slope, relief, depth, mask, mask_range, age, age_bias }`, each range a `vec2(min, max)` and `mask` a noise. `opts`: `mode` (`"Line"` or `"Area"`), `ground` (a noise: the ground's y), `tries` (4), `cell`, `relief_reach` (96), `slope_step` (4), `keep_out` (`{ vec2(from, to) }`). Its method `s:points(x0, x1, y0?, y1?)` gives `{ x, y, kind, name, age, radius, roll, id }`s, sorted; two stretches that meet give what their whole gives. |
+| `procgen.cover(ground, x, depth, max_slope, wind?) → number` | How deep snow or sand lies at `x` on `ground` (a noise): `depth` on flat ground, none from `max_slope` up, more on the side away from the `wind` (-1 to 1, toward +x when above 0). |
+| `procgen.flattest(ground, x0, x1, width, step?) → number?` | Where the flattest `width`-wide stretch of `ground` (a noise) between `x0` and `x1` starts, checked every `step` (8): a spot for a cabin. `nil` when the range is too narrow. |
+
 ## Nodes
 
 A node handle (`self`, `h:get_node(…)`, `tree.find(…)`, a signal's
@@ -247,6 +262,12 @@ On a node of that class only. A script's own field or function of the same name 
 | MusicPlayer | `music:stop()` | Stops it, over `fade_out`. |
 | MusicPlayer | `music:is_playing() → bool` | Whether it plays, or is waiting for its clip. |
 | Camera2D | `camera:shake(intensity, seconds)` | Shakes the view by up to `intensity` world units, fading out. A stronger shake goes on. |
+| NoiseLayer | `layer:sample(x) → number` | Its 1D value at `x`, with the scene's `WorldSeed`: `offset + amplitude × noise`, its flat stretches held level. |
+| NoiseLayer | `layer:sample2(x, y) → number` | Its 2D value at `(x, y)`, with the scene's `WorldSeed`. |
+| NoiseLayer | `layer:noise() → noise` | The layer as it is now, as a `procgen.noise`: fast to sample in a loop (a chunk's cells). |
+| Scatter2D | `scatter:points(x0, x1, y0?, y1?) → {point}` | The points its `ScatterKind`s place from `x0` to `x1` (and `y0` to `y1` for an Area), each `{ x, y, kind, name, age, radius, roll, id }` (`kind` from 1, `id` a stable string to save what happened to it). Any stretch gives what the whole world has there: ask for each new chunk. |
+| WorldSeed | `world:code() → string` | Its seed as a short code to show and share: `"3F7K-Q2M"`. |
+| WorldSeed | `world:set_text(text) → number` | Sets its seed from what a player typed (a code, a number or any text) and gives it. The layers and scatters follow from the next frame. |
 
 ## Engine signals
 
@@ -537,6 +558,34 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 | `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
 
+### NoiseLayer
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `visible` | bool | `true` | Off: the preview is hidden with everything under it. Sampling still works. |
+| `stream` | string | `"noise"` | The name of its random stream: layers with different names are unrelated, whatever the seed. |
+| `kind` | string | `"Gradient"` | Value is soft and blobby; Gradient (Perlin-style) has fewer grid marks. |
+| `feature_size` | number | `200` | The size of the biggest bumps, in pixels: 200 makes a hill about every 200 pixels (the noise's scale; scale is the node's own size). |
+| `octaves` | integer | `3` | How many layers of finer detail are added on top, 1 to 12. |
+| `lacunarity` | number | `2` | How much finer each octave is than the one before (usually 2). |
+| `gain` | number | `0.5` | How much weaker each octave is than the one before (usually 0.5). |
+| `ridged` | bool | `false` | On: the noise folds into sharp crests: ridges, ravines, veins. |
+| `warp` | number | `0` | How far another noise pushes this one around, in pixels: 0 is off, about half the scale twists it. |
+| `amplitude` | number | `1` | What the noise (-1 to 1) is multiplied by: 60 makes hills 60 pixels up and down. |
+| `offset` | number | `0` | What is added after amplitude: where the middle of the hills is. |
+| `flats` | array | `{}` | Stretches held level along x, each (centre x, half width): a cabin's spot. 1D values only. |
+| `flat_blend` | number | `48` | How many pixels a flat stretch takes to ease back into the hills. |
+| `preview` | string | `"None"` | What it draws: None, Line (the 1D values), Ground (the line filled below) or Field (the 2D values as cells). |
+| `preview_size` | vector | `vec2(640, 360)` | The area the preview covers, from the node's (0, 0). |
+| `follow_camera` | bool | `false` | On: the preview covers the camera's view and follows it, endlessly, instead of preview_size. |
+| `preview_step` | number | `8` | The preview's detail in pixels: a line point or a field cell every that many. |
+| `color` | color | `{ r = 0.8600000143051147, g = 0.8999999761581421, b = 0.9599999785423279, a = 1 }` | The line's or the ground's colour; the field's colour at its highest. |
+| `low_color` | color | `{ r = 0.07999999821186066, g = 0.10000000149011612, b = 0.1599999964237213, a = 1 }` | The field's colour at its lowest. |
+| `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
+
 ### Occluder2D
 
 | Property | Kind | Default | What it does |
@@ -664,6 +713,45 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `min_size` | vector | `vec2(200, 16)` | The smallest width and height it may take, in pixels. |
 | `expand` | bool | `false` | In a VBox or HBox: it takes a share of the room left over. |
 | `visible` | bool | `true` | Off hides it and its children; they take no input. |
+
+### Scatter2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `visible` | bool | `true` | Off: the preview is hidden with everything under it. |
+| `stream` | string | `"scatter"` | The name of its random stream: scatters with different names never place alike. |
+| `mode` | string | `"Line"` | Line: along x, on the ground. Area: anywhere in the region. |
+| `ground` | string | `""` | A NoiseLayer (a path from this node) whose 1D values are the ground's y. Empty: flat ground at y 0. |
+| `region` | vector | `vec2(640, 360)` | The area the preview fills, from the node's (0, 0): a Line uses its width. |
+| `follow_camera` | bool | `false` | On: the preview fills the camera's view and follows it, endlessly. |
+| `tries` | integer | `4` | Candidate spots per cell, 1 to 16: more pack the points closer. |
+| `cell` | number | `0` | The candidate grid's cell, in pixels. 0 uses the smallest kind radius. |
+| `relief_reach` | number | `96` | How far each side the ground is compared with for a kind's relief, in pixels. |
+| `slope_step` | number | `4` | How far each side the ground's slope is measured, in pixels. |
+| `keep_out` | array | `{}` | Stretches of x where nothing is placed, each (from, to): the cabin, a path. |
+| `preview` | bool | `true` | On: its points are drawn with their kinds' markers. |
+| `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
+
+### ScatterKind
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `radius` | number | `32` | The space it keeps around itself, in pixels: no other point stands closer. |
+| `weight` | number | `1` | How often it is chosen among the kinds allowed at a spot. 0 turns it off. |
+| `height` | vector | `vec2(-1000000, 1000000)` | The ground's y it may stand at (min, max), in pixels, down positive. |
+| `slope` | vector | `vec2(0, 100)` | How steep the ground may be (min, max): 0 is flat, 1 is 45°. |
+| `relief` | vector | `vec2(-1000000, 1000000)` | How much higher than the ground around it (min, max), in pixels: above 0 a crest, below 0 a sheltered hollow. |
+| `depth` | vector | `vec2(-1000000, 1000000)` | How far below the ground (min, max), in pixels: Area scatters only. |
+| `mask` | string | `""` | A NoiseLayer (a path from this node) whose value must fall in mask_range: dry ground, a clearing. Empty: no mask. |
+| `mask_range` | vector | `vec2(-1000000, 1000000)` | The mask's allowed values (min, max). |
+| `age` | vector | `vec2(0, 0)` | The ages it is drawn with (min, max), in the game's own unit (years). |
+| `age_bias` | number | `1` | How ages spread: 1 evenly, 2 or more mostly young (a natural forest), below 1 mostly old. |
+| `marker` | string | `"Dot"` | How its points are drawn when the scatter previews: None, Dot, Tree or Rock. |
+| `color` | color | `{ r = 0.4000000059604645, g = 0.75, b = 0.44999998807907104, a = 1 }` | The marker's colour. |
+| `size` | vector | `vec2(8, 32)` | The marker's size in pixels: a Tree's width and its height at the oldest age. |
 
 ### ScreenEffect
 
@@ -877,3 +965,9 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `min_size` | vector | `vec2(0, 0)` | The smallest width and height it may take, in pixels. |
 | `expand` | bool | `false` | In a VBox or HBox: it takes a share of the room left over. |
 | `visible` | bool | `true` | Off hides it and its children; they take no input. |
+
+### WorldSeed
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `seed` | integer | `0` | The world's seed, 0 to 4294967295. The same number makes the same world. |

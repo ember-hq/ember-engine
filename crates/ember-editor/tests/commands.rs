@@ -177,7 +177,15 @@ fn addable_classes_come_from_the_class_db() {
         [
             (
                 "Node",
-                vec!["Node", "Timer", "Tween", "AudioPlayer", "MusicPlayer"]
+                vec![
+                    "Node",
+                    "Timer",
+                    "Tween",
+                    "AudioPlayer",
+                    "MusicPlayer",
+                    "WorldSeed",
+                    "ScatterKind"
+                ]
             ),
             (
                 "Node2D",
@@ -185,6 +193,8 @@ fn addable_classes_come_from_the_class_db() {
                     "Node2D",
                     "Camera2D",
                     "ParallaxLayer",
+                    "NoiseLayer",
+                    "Scatter2D",
                     "Path2D",
                     "PathFollow2D"
                 ]

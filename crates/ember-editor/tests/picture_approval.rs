@@ -98,6 +98,22 @@ const CASES: &[Case] = &[
         hands: None,
         max_differing: None,
     },
+    // The procgen check (G1): the forest of the default seed, then a new
+    // world (N) walked 40 frames to the right.
+    Case {
+        name: "procgencheck-forest",
+        game: "crates/ember-player/procgencheck",
+        frame: 10,
+        hands: None,
+        max_differing: None,
+    },
+    Case {
+        name: "procgencheck-new-world",
+        game: "crates/ember-player/procgencheck",
+        frame: 60,
+        hands: Some("5 tap new_world\n20 hold right 40\n"),
+        max_differing: None,
+    },
     // The New Game templates.
     Case {
         name: "platformer-start",

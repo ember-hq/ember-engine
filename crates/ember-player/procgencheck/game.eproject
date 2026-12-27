@@ -1,0 +1,19 @@
+// The procgen check (v0.5 G1): an endless snowy forest made from a seed,
+// with the procedural nodes only (WorldSeed, NoiseLayer, Scatter2D,
+// ScatterKind) and a short script. Left and right walk through it, N
+// makes a new world. Play it natively (ember-player) or on the web
+// (scripts/build-player-web.sh crates/ember-player/procgencheck);
+// `ember-editor play` makes its approved pictures.
+(
+    format: 1,
+    name: "Ember Procgen Check",
+    slug: "ember-procgen-check",
+    version: "0.1.0",
+    window: (
+        width: 960,
+        height: 540,
+        virtual_resolution: Some((320, 180)),
+    ),
+    main_scene: "scenes/main.escene",
+    actions: Some("actions.ron"),
+)

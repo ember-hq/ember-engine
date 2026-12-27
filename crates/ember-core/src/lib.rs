@@ -13,6 +13,7 @@ pub mod main_loop;
 pub mod math;
 pub mod object;
 pub mod perf;
+pub mod procgen;
 pub mod rng;
 pub mod time;
 pub mod variant;

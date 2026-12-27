@@ -1,0 +1,8 @@
+// Left and right walk the camera through the forest; N makes a new world.
+(
+    actions: [
+        (name: "left", keys: [Left, A]),
+        (name: "right", keys: [Right, D]),
+        (name: "new_world", keys: [N]),
+    ],
+)

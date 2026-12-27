@@ -9,6 +9,21 @@ the starter kit.
 
 ### Added
 
+- **Procedural generation** (ADR-121): worlds made from a seed. Four new
+  nodes: `WorldSeed` holds one number for the whole world (with a short code
+  to show and share, `"3F7K-Q2M"`); `NoiseLayer` gives smooth noise in 1D
+  and 2D (value or gradient, octaves, ridges, warp, flat stretches) and
+  draws a preview as a line, filled ground or a field, so you tune it by
+  eye; `Scatter2D` places things with spacing by the rules of its
+  `ScatterKind` children (height, slope, crest or hollow, depth, a noise
+  mask, ages), on a `NoiseLayer`'s ground. The same seed makes the same
+  world, native and web, and any stretch can be made alone, so an endless
+  world is made chunk by chunk without seams. Luau gets a `procgen` table
+  (`noise`, `scatter`, `random`, `hash`, `cover` for snow by slope and wind,
+  `flattest` for a cabin's spot) and `layer:sample(x)`,
+  `scatter:points(x0, x1)`, `world:code()`. In Rust: `ember_core::procgen`.
+  `ember-player/procgencheck` is an endless snowy forest to walk through.
+  See `docs/guides/procedural-generation.md`.
 - **Help in the editor** (ADR-117), offline. F1 opens it; with a node
   selected, on that node's page (its properties, signals and methods).
   Help › What's New and All Changes show the release notes, and the
