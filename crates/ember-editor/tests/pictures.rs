@@ -79,7 +79,7 @@ fn play_reads_its_options() {
     assert_eq!(s.backend, Which::Headless);
     let why = shoot(false, "g --backend metal").unwrap_err();
     assert!(
-        why.contains("metal") && why.contains("macroquad, headless"),
+        why.contains("metal") && why.contains("macroquad, wgpu, headless"),
         "{why}"
     );
     // `--flag=value`, and `--scene` instead of the second word.
