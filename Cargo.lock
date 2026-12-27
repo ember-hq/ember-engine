@@ -421,6 +421,7 @@ name = "ember-servers"
 version = "0.4.3"
 dependencies = [
  "ember-core",
+ "ember-physics",
  "glam",
 ]
 
