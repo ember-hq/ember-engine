@@ -7,7 +7,7 @@ use super::NodeKind;
 pub const CELL: u32 = 20;
 /// Cells per sheet row, and rows.
 pub const COLUMNS: u32 = 16;
-pub const ROWS: u32 = 8;
+pub const ROWS: u32 = 9;
 
 /// Every icon of the sheet, in sheet order (row by row).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -112,6 +112,7 @@ pub enum Icon {
     Label,
     Label2D,
     Light2D,
+    NinePatch,
     NoiseLayer,
     Occluder2D,
     OptionButton,
@@ -144,7 +145,7 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon, in sheet order.
-    pub const ALL: [Icon; 128] = [
+    pub const ALL: [Icon; 129] = [
         Icon::AddNode,
         Icon::Bridge,
         Icon::Brush,
@@ -245,6 +246,7 @@ impl Icon {
         Icon::Label,
         Icon::Label2D,
         Icon::Light2D,
+        Icon::NinePatch,
         Icon::NoiseLayer,
         Icon::Occluder2D,
         Icon::OptionButton,
@@ -378,34 +380,35 @@ impl Icon {
             Icon::Label => (1, 6),
             Icon::Label2D => (2, 6),
             Icon::Light2D => (3, 6),
-            Icon::NoiseLayer => (4, 6),
-            Icon::Occluder2D => (5, 6),
-            Icon::OptionButton => (6, 6),
-            Icon::Panel => (7, 6),
-            Icon::Particles2D => (8, 6),
-            Icon::ProgressBar => (9, 6),
-            Icon::Scatter2D => (10, 6),
-            Icon::ScreenEffect => (11, 6),
-            Icon::Shape2D => (12, 6),
-            Icon::Sky2D => (13, 6),
-            Icon::Snowfall2D => (14, 6),
-            Icon::Sprite => (15, 6),
-            Icon::SurfaceLayer2D => (0, 7),
-            Icon::TextEdit => (1, 7),
-            Icon::TextInput => (2, 7),
-            Icon::TileMap => (3, 7),
-            Icon::TouchButton => (4, 7),
-            Icon::TouchJoystick => (5, 7),
-            Icon::Area2D => (6, 7),
-            Icon::CollisionShape2D => (7, 7),
-            Icon::HingeJoint2D => (8, 7),
-            Icon::KinematicBody2D => (9, 7),
-            Icon::RigidBody2D => (10, 7),
-            Icon::StaticBody2D => (11, 7),
-            Icon::WeldJoint2D => (12, 7),
-            Icon::Path2D => (13, 7),
-            Icon::PathFollow2D => (14, 7),
-            Icon::Tween => (15, 7),
+            Icon::NinePatch => (4, 6),
+            Icon::NoiseLayer => (5, 6),
+            Icon::Occluder2D => (6, 6),
+            Icon::OptionButton => (7, 6),
+            Icon::Panel => (8, 6),
+            Icon::Particles2D => (9, 6),
+            Icon::ProgressBar => (10, 6),
+            Icon::Scatter2D => (11, 6),
+            Icon::ScreenEffect => (12, 6),
+            Icon::Shape2D => (13, 6),
+            Icon::Sky2D => (14, 6),
+            Icon::Snowfall2D => (15, 6),
+            Icon::Sprite => (0, 7),
+            Icon::SurfaceLayer2D => (1, 7),
+            Icon::TextEdit => (2, 7),
+            Icon::TextInput => (3, 7),
+            Icon::TileMap => (4, 7),
+            Icon::TouchButton => (5, 7),
+            Icon::TouchJoystick => (6, 7),
+            Icon::Area2D => (7, 7),
+            Icon::CollisionShape2D => (8, 7),
+            Icon::HingeJoint2D => (9, 7),
+            Icon::KinematicBody2D => (10, 7),
+            Icon::RigidBody2D => (11, 7),
+            Icon::StaticBody2D => (12, 7),
+            Icon::WeldJoint2D => (13, 7),
+            Icon::Path2D => (14, 7),
+            Icon::PathFollow2D => (15, 7),
+            Icon::Tween => (0, 8),
         }
     }
 
@@ -512,6 +515,7 @@ impl Icon {
             Icon::Label => "Label",
             Icon::Label2D => "Label2D",
             Icon::Light2D => "Light2D",
+            Icon::NinePatch => "NinePatch",
             Icon::NoiseLayer => "NoiseLayer",
             Icon::Occluder2D => "Occluder2D",
             Icon::OptionButton => "OptionButton",
@@ -572,6 +576,7 @@ impl Icon {
             Icon::Label => Some(NodeKind::Visual),
             Icon::Label2D => Some(NodeKind::Visual),
             Icon::Light2D => Some(NodeKind::Visual),
+            Icon::NinePatch => Some(NodeKind::Visual),
             Icon::NoiseLayer => Some(NodeKind::Visual),
             Icon::Occluder2D => Some(NodeKind::Visual),
             Icon::OptionButton => Some(NodeKind::Visual),
@@ -633,6 +638,7 @@ impl Icon {
             "Label" => Icon::Label,
             "Label2D" => Icon::Label2D,
             "Light2D" => Icon::Light2D,
+            "NinePatch" => Icon::NinePatch,
             "NoiseLayer" => Icon::NoiseLayer,
             "Occluder2D" => Icon::Occluder2D,
             "OptionButton" => Icon::OptionButton,

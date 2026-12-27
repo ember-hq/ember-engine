@@ -125,3 +125,43 @@ fn pixel_label_lines_step_by_the_drawn_size_and_wrap() {
         "{lines:?}"
     );
 }
+
+// --- NinePatch ------------------------------------------------------
+
+#[test]
+fn a_nine_patch_loads_its_texture_and_draws_nine_pieces() {
+    use ember_scene::{NinePatch, SliceMargins};
+    // The 2 × 2 test picture, cut 1 px in from each side.
+    let patch = NinePatch::new("art/pixel.png")
+        .with_margins(SliceMargins::all(1.0))
+        .sized(Vec2::new(20.0, 10.0))
+        .at(Vec2::new(100.0, 50.0));
+    let mut game = run(NodeTree::with_root(patch));
+    game.draw();
+    let drawn = sprites(game.rendering().calls());
+    // A 2 px picture with 1 px margins has no edges and no middle.
+    assert_eq!(drawn.len(), 4, "the four corners: {drawn:?}");
+    let corners: Vec<Rect> = drawn.iter().map(|d| d.1).collect();
+    assert!(corners.contains(&Rect::new(90.0, 45.0, 1.0, 1.0)));
+    assert!(corners.contains(&Rect::new(109.0, 54.0, 1.0, 1.0)));
+}
+
+#[test]
+fn a_nine_patch_is_a_builtin_class_with_its_properties() {
+    use ember_core::{Variant, VariantValue};
+    use ember_scene::{ClassDbNodes, NinePatch, SliceMargins, builtin_classes};
+    let classes = builtin_classes();
+    let mut node = classes.instantiate_node("NinePatch").expect("registered");
+    assert!(node.set_property("margins", &Variant::String("2, 3, 4, 5".into())));
+    assert!(node.set_property("size", &Variant::Vec2(Vec2::new(48.0, 16.0))));
+    assert!(node.set_property("fill", &Variant::String("Tile".into())));
+    let patch = node.as_any().downcast_ref::<NinePatch>().unwrap();
+    assert_eq!(patch.margins, SliceMargins::new(2.0, 3.0, 4.0, 5.0));
+    assert_eq!(patch.size, Vec2::new(48.0, 16.0));
+    assert_eq!(
+        node.get_property("margins")
+            .as_ref()
+            .and_then(SliceMargins::from_variant),
+        Some(SliceMargins::new(2.0, 3.0, 4.0, 5.0))
+    );
+}

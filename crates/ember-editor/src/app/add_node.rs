@@ -201,6 +201,11 @@ pub fn class_info(class: &str) -> ClassInfo {
             "Draws text at a place in the world, with a font, a size, a colour and an alignment. For text on the screen, use a Label under a UiRoot.",
             CANVAS,
         ),
+        "NinePatch" => (
+            "A box of any size from a picture cut in nine",
+            "Draws a panel, a frame or a speech bubble from a small picture: its corners stay as drawn, its edges and middle stretch or tile to the size. Set how far in the corners reach with margins.",
+            CANVAS,
+        ),
         "WindZone2D" => (
             "Wind with gusts for the whole scene",
             "Blows wind with gusts that roll across the world. Particles with a wind factor, Snowfall2D, shaders with a wind parameter (the sway material) and scripts (physics.wind_at) follow it.",

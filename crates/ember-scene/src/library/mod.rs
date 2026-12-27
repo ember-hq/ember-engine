@@ -9,6 +9,7 @@
 //! | [`CarvableSprite`] | a sprite you cut pixel by pixel; its collision follows, a cut through splits it (v0.5 C1) |
 //! | [`Shape2D`] | a filled or outlined rectangle, circle or regular polygon |
 //! | [`Label2D`] | text in the world |
+//! | [`NinePatch`] | a box of any size from a picture cut in nine: corners kept, the rest stretched or tiled (v0.5 E1) |
 //! | [`Camera2D`] | moves the world view: follows a node, keeps to limits, shakes |
 //! | [`ParallaxLayer`] | a depth layer that scrolls slower or faster than the camera, with fog (v0.5 A6) |
 //! | [`WorldSeed`](WorldSeedNode), [`NoiseLayer`], [`Scatter2D`], [`ScatterKind`] | procedural generation: a world's seed, noise fields, things placed by rules (v0.5 G1) |
@@ -48,6 +49,7 @@ mod carvable;
 mod decals;
 mod label;
 mod light;
+mod nine_patch;
 mod parallax;
 mod particles;
 mod path;
@@ -73,6 +75,7 @@ pub use carvable::{CarvableSprite, ConvexShapeSource, SpriteCarved, SpriteSplit}
 pub use decals::{Decals2D, MAX_DECAL_PICTURES, Stamp};
 pub use label::{Label2D, TextAlign};
 pub use light::{Darkness2D, Light2D, Occluder2D};
+pub use nine_patch::{NinePatch, SliceFill, SliceMargins, draw_nine_slices, nine_slices};
 pub(crate) use parallax::rect_in_space;
 pub use parallax::{MAX_COPIES, Parallax, ParallaxLayer, ParallaxView};
 pub use particles::{Dot, EmissionShape, GroundHit, Particles2D, ParticlesFinished};

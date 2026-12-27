@@ -211,6 +211,7 @@ fn addable_classes_come_from_the_class_db() {
                     "SurfaceLayer2D",
                     "Shape2D",
                     "Label2D",
+                    "NinePatch",
                     "Particles2D",
                     "Sky2D",
                     "Snowfall2D",
