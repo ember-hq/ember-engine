@@ -38,6 +38,7 @@ pub mod live;
 pub mod locks;
 pub mod mcp;
 pub mod ogg;
+pub mod perf;
 pub mod pictures;
 pub mod play;
 pub mod play_window;

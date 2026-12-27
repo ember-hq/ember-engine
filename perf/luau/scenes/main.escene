@@ -1,0 +1,11 @@
+(
+    format: 1,
+    uid: "uid://perf_luau_main",
+    nodes: [
+        (
+            name: "Main",
+            class: "Node2D",
+            script: "scripts/brain.luau",
+        ),
+    ],
+)

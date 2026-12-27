@@ -1,0 +1,14 @@
+(
+    format: 1,
+    uid: "uid://perf_sprites_flame",
+    nodes: [
+        (
+            name: "Flame",
+            class: "Sprite",
+            properties: {
+                "filter": String("Nearest"),
+                "texture": String("art/flame.png"),
+            },
+        ),
+    ],
+)

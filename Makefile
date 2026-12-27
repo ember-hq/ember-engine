@@ -8,12 +8,14 @@ ENGINE  := ember-core ember-aseprite ember-macros ember-servers ember-render-mac
 PORT    ?= 8000
 PROJECT ?= crates/ember-player/demo
 ENGINE_FLAGS := $(addprefix -p ,$(ENGINE))
+comma := ,
 
 .DEFAULT_GOAL := help
 .PHONY: help setup setup-wasi hooks build release example ui-demo editor edit \
         edit-script game-check classes help-docs shot demo demo-record \
         test test-engine test-pictures pictures pictures-approve test-crate test-count \
         check check-web fix fmt fmt-check layers macroquad gates ci \
+        perf perf-compare perf-baseline perf-web \
         doc icons player player-web player-serve web-check browsers export-players \
         status branches stats outdated clean
 
@@ -187,6 +189,36 @@ export-players: ## Build the release editor with both players beside it, for Fil
 	scripts/build-web.sh ember-player --crate-dir crates/ember-player --out target/release/web-player
 	@echo ""
 	@echo "Players ready. Start this editor to export: target/release/ember-editor"
+
+## —— Performance (ADR-124) ————————————————————————————————————————————
+# The benchmark scenes: perf/, the kit games, the editor on a big game.
+# Release build, one process per case, window hidden. Not part of `ci`:
+# the numbers depend on the machine. Options in PERF (ember-editor perf --help).
+PERF ?=
+PERF_BIN := target/release/ember-editor
+perf: ## Frame times and memory of the benchmark scenes: target/perf/perf.md [PERF="--only sprites,editor --runs 1"]
+	$(CARGO) build --release -q -p ember-editor
+	$(PERF_BIN) perf $(PERF)
+
+perf-compare: ## The same, compared with this machine's baseline (perf/baselines/): fails past +25%
+	$(CARGO) build --release -q -p ember-editor
+	$(PERF_BIN) perf --compare $(PERF)
+
+perf-baseline: ## Save a run as this machine's baseline in perf/baselines/ (then commit it)
+	$(CARGO) build --release -q -p ember-editor
+	$(PERF_BIN) perf --save-baseline $(PERF)
+
+# The web: the same scenes in the browser matrix (Q7), frame times from
+# the page's __ember (ADR-116). Firefox does not start headless on macOS 27.
+PERF_GAMES ?= perf/sprites,perf/lights,perf/particles,perf/tilemap,perf/luau,crates/ember-player/demo,crates/ember-editor/templates/platformer
+PERF_BROWSERS ?= chromium,webkit
+perf-web: ## The perf scenes in headless browsers: target/perf/web.md [PERF_BROWSERS=chromium,firefox,webkit]
+	@test -d scripts/browser-matrix/node_modules/playwright-core || \
+		(cd scripts/browser-matrix && npm ci --no-audit --no-fund)
+	cd scripts/browser-matrix && npx --no-install playwright-core install $(subst $(comma), ,$(PERF_BROWSERS))
+	node scripts/browser-matrix/matrix.mjs --games $(PERF_GAMES) --browsers $(PERF_BROWSERS) --frames 60 --out target/perf/web
+	@mkdir -p target/perf && cp target/browser-matrix.md target/perf/web.md
+	@echo "Web frame times: target/perf/web.md"
 
 ## —— Repo ———————————————————————————————————————————————————————————————
 status: ## Git status + unpushed commits on every local branch

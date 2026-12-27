@@ -1,0 +1,16 @@
+(
+    format: 1,
+    uid: "uid://perf_lights_lamp",
+    nodes: [
+        (
+            name: "Lamp",
+            class: "Light2D",
+            properties: {
+                "color": Color(1.0, 0.85, 0.6, 1.0),
+                "energy": Float(1.2),
+                "height": Float(28.0),
+                "radius": Float(180.0),
+            },
+        ),
+    ],
+)

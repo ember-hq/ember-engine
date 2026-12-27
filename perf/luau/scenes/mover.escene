@@ -1,0 +1,20 @@
+(
+    format: 1,
+    uid: "uid://perf_luau_mover",
+    nodes: [
+        (
+            name: "Mover",
+            class: "Node2D",
+            script: "scripts/mover.luau",
+        ),
+        (
+            name: "Dot",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "color": Color(0.9, 0.6, 0.3, 1.0),
+                "size": Vec2(6.0, 6.0),
+            },
+        ),
+    ],
+)

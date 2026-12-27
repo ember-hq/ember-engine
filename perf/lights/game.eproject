@@ -1,0 +1,13 @@
+// A benchmark scene of `make perf` (v0.5 Q9, ADR-124). Change it only
+// with a new baseline: perf/baselines/.
+(
+    format: 1,
+    name: "Perf: Lights",
+    slug: "perf-lights",
+    version: "0.1.0",
+    window: (
+        width: 960,
+        height: 540,
+    ),
+    main_scene: "scenes/main.escene",
+)

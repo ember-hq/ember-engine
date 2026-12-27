@@ -1,0 +1,29 @@
+(
+    format: 1,
+    uid: "uid://perf_tilemap_main",
+    nodes: [
+        (
+            name: "Main",
+            class: "Node2D",
+            script: "scripts/map.luau",
+        ),
+        (
+            name: "Map",
+            class: "TileMap",
+            parent: ".",
+            properties: {
+                "cell_size": Vec2(12.0, 12.0),
+                "collision_layer": Int(1),
+                "tile_set": String("tiles/ground.etileset"),
+            },
+        ),
+        (
+            name: "Camera2D",
+            class: "Camera2D",
+            parent: ".",
+            properties: {
+                "position": Vec2(480.0, 270.0),
+            },
+        ),
+    ],
+)
