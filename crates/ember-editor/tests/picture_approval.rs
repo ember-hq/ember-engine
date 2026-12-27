@@ -197,6 +197,16 @@ const CASES: &[Case] = &[
         hands: None,
         max_differing: None,
     },
+    // The pixel font check (E1): a BMFont pixel font in Label2D, NinePatch
+    // boxes stretched and tiled, a HUD Panel and Button drawn from 9-slice
+    // skins in the pixel font, in a sharp canvas.
+    Case {
+        name: "fontcheck-pixel-ui",
+        game: "crates/ember-player/fontcheck",
+        frame: 10,
+        hands: None,
+        max_differing: None,
+    },
     // The winter check (W1): light snow, swaying pines, footprints; a
     // blizzard with its whiteout and frost; a clear night with stars, a
     // lantern and the camera pulled back to frame the tall pine.

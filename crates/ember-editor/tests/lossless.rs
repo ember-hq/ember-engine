@@ -92,6 +92,10 @@ const COVERED: &[(&str, &str)] = &[
         "crates/ember-editor/tests/lossless.rs",
     ),
     (
+        "crates/ember-player/fontcheck/scenes/main.escene",
+        "crates/ember-editor/tests/lossless.rs",
+    ),
+    (
         "crates/ember-player/litcheck/scenes/main.escene",
         "crates/ember-editor/tests/lossless.rs",
     ),
@@ -641,4 +645,24 @@ fn visible_and_z_written_as_properties_stay_properties() {
     let node = again.tree().get(again.root()).unwrap();
     assert!(node.visible());
     assert_eq!(node.z(), 2.0);
+}
+
+/// The pixel font check's game (v0.5 E1): pixel-font labels, NinePatch
+/// boxes and a skinned HUD open and save byte for byte.
+#[test]
+fn the_pixel_font_check_game_saves_unchanged() {
+    let game = repo().join("crates/ember-player/fontcheck");
+    let dir = std::env::temp_dir().join(format!("ember-fontcheck-{}", std::process::id()));
+    let rel = "scenes/main.escene";
+    std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
+    std::fs::copy(game.join(rel), dir.join(rel)).unwrap();
+    let path = dir.join(rel);
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut classes = ember_scene::builtin_classes();
+    ember_ui::register_classes(&mut classes);
+    let mut doc = Document::open(&path, classes).unwrap();
+    doc.save().unwrap();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(saved, text);
 }
