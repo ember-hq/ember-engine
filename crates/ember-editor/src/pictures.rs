@@ -1009,6 +1009,9 @@ pub struct Timed {
     /// asked for). Empty when the program does not count them
     /// ([`crate::alloc_count`]).
     pub allocs: Vec<(u64, u64)>,
+    /// The bytes the program held after each frame
+    /// ([`crate::alloc_count::live`]). Empty when it does not count.
+    pub heap_at: Vec<u64>,
     /// The profiler's frames (ADR-099): the last `profile_frames` of the
     /// run, played with the profiler on and not timed.
     pub profiles: Vec<ember_scene::FrameProfile>,
@@ -1288,6 +1291,7 @@ impl Session {
                 if let Some(((n0, b0), (n1, b1))) = allocs {
                     t.allocs.push((n1 - n0, b1 - b0));
                 }
+                t.heap_at.extend(crate::alloc_count::live());
                 t.render = game.rendering().frame_stats();
             }
         }

@@ -377,6 +377,17 @@ the starter kit.
   was drawn at its own size and cut by the card. A long file name is cut
   with "…" and no longer runs into its size.
 
+- **Drawing a large tree no longer asks for its whole list again each
+  frame** (ADR-133). `NodeTree::draw` built its list of draws from
+  nothing every frame and sorted it with a second one: 63 MB asked of
+  the allocator a frame for 100,000 nodes, and a peak of 1.4 GB of
+  memory. The list is kept and sorted in place, only when needed: the
+  peak is 147 MB (826 MB to 186 for 50,000 sprites). The 4000-sprite
+  stress case asks for 107 kB a frame, from 2.6 MB.
+- **The clock is no longer read for every draw and every node callback**
+  (ADR-133). The profiler's timing of UI nodes read it whether the
+  profiler was on or not: for nodes that draw nothing it was most of the
+  draw's time.
 - **A script that writes to many nodes in one frame no longer slows
   down with the square of their number** (ADR-132): 50,000 sprites moved
   by one Luau script took 566 ms a frame and take 40. About 21,200 fit

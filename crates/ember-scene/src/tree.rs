@@ -126,6 +126,11 @@ pub struct NodeTree {
     /// The passes' lists as of `shape` (v0.5): walking the whole tree
     /// several times a frame cost the editor most of its time.
     passes: Option<PassLists>,
+    /// The list `draw` fills, kept from one frame to the next: made
+    /// anew each frame it was two items a node asked of the allocator,
+    /// with all the growing on the way (v0.5 Q13, ADR-133). Behind a
+    /// lock because `draw` takes `&self`.
+    draw_items: std::sync::Mutex<Vec<DrawItem>>,
     /// On-screen touch controls, the gesture recogniser and the mouse
     /// finger (v0.5 H1, ADR-115). Kept through scene changes.
     touch: crate::touch::TouchControls,
@@ -1488,7 +1493,12 @@ impl NodeTree {
         };
         // Every visible node, sorted by z (stable: tree order within a
         // z), each drawn in its own space (v0.3 U3).
-        let mut items = Vec::new();
+        let mut items = self
+            .draw_items
+            .lock()
+            .map(|mut kept| std::mem::take(&mut *kept))
+            .unwrap_or_default();
+        items.clear();
         for id in self.pass_tops() {
             self.collect_draws(
                 id,
@@ -1506,14 +1516,20 @@ impl NodeTree {
         // Canvas layers first (the world is 0, U4), then z. A parallax
         // layer is one block at its own z, its nodes by theirs inside it
         // (A6); the rest keep tree order within a z.
-        items.sort_by(|a, b| {
+        let order = |a: &DrawItem, b: &DrawItem| {
             a.layer
                 .cmp(&b.layer)
                 .then(a.band_z().total_cmp(&b.band_z()))
                 .then(a.band_seq().cmp(&b.band_seq()))
                 .then(a.z.total_cmp(&b.z))
                 .then(a.seq.cmp(&b.seq))
-        });
+        };
+        // Most trees are in order as walked (one layer, one z). When
+        // not: no two items compare equal (`seq`), so the sort that
+        // needs no second list gives the same order as a stable one.
+        if !items.is_sorted_by(|a, b| order(a, b).is_le()) {
+            items.sort_unstable_by(order);
+        }
         // The space pushed now: draws in a row in one space share it.
         let mut pushed: Option<Affine2> = None;
         let mut in_screen = false;
@@ -1632,7 +1648,11 @@ impl NodeTree {
                 }
                 DrawKind::Subtree => self.draw_subtree(item.id, item.z, ctx),
             }
-            if let (Some(start), Some(end)) = (ui_start, ui_start.and(ember_core::perf::now())) {
+            // The clock only when this draw is timed: `Option::and` read
+            // it for every item of every frame (v0.5 Q13, ADR-133).
+            if let (Some(start), Some(end)) =
+                (ui_start, ui_start.and_then(|_| ember_core::perf::now()))
+            {
                 self.profiler.add_ui_draw(end - start);
             }
         }
@@ -1651,6 +1671,13 @@ impl NodeTree {
         if self.view.is_some() {
             ctx.render().set_camera(screen);
             ctx.clear_cameras();
+        }
+        // Kept for the next frame, unless the tree shrank a lot.
+        if items.capacity() > items.len() * 4 + 1024 {
+            items.shrink_to(items.len() * 2);
+        }
+        if let Ok(mut kept) = self.draw_items.lock() {
+            *kept = items;
         }
     }
 
@@ -2127,7 +2154,8 @@ impl NodeTree {
             let mut ctx = NodeContext::new(self, servers, id, delta);
             let start = if ui { ember_core::perf::now() } else { None };
             call(node.as_mut(), &mut ctx);
-            if let (Some(start), Some(end)) = (start, start.and(ember_core::perf::now())) {
+            // The clock only when this call is timed (as in `draw`).
+            if let (Some(start), Some(end)) = (start, start.and_then(|_| ember_core::perf::now())) {
                 ctx.tree().profiler.add_ui(end - start);
             }
             if let (Some(instance), Some(hook), Some(host)) = (instance, hook, ctx.scripts()) {
