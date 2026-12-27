@@ -6,9 +6,10 @@ use ember_servers::FontId;
 use glam::Vec2;
 
 /// Which of the theme's fonts a label or button draws its text in.
-/// [`Body`](Self::Body), the default, is the renderer's default font, as
-/// before there were roles; the others fall back to it while the theme
-/// has no font for them.
+/// [`Body`](Self::Body), the default, is `Theme::font_body`: the
+/// renderer's default font unless set, as before there were roles; the
+/// others fall back to the default font while the theme has no font for
+/// them. Any of them may be a bitmap pixel font (`.fnt`, v0.5 E1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FontRole {
     #[default]
@@ -111,6 +112,9 @@ pub struct Theme {
     /// The least height of a list's row: a dropdown's names, a menu's
     /// items. 0: as tall as the text and the button padding.
     pub row_height: f32,
+    /// The font of [`FontRole::Body`] text: labels and buttons (v0.5 E1).
+    /// `None`: the renderer's default font, as before.
+    pub font_body: Option<FontId>,
     /// The font of [`FontRole::Strong`] text; `None`: the default font.
     pub font_strong: Option<FontId>,
     /// The font of [`FontRole::Mono`] text; `None`: the default font.
@@ -149,6 +153,15 @@ pub struct Theme {
     /// it goes. Off by default; the editor sets it from its Reduce
     /// motion setting.
     pub reduce_motion: bool,
+    /// Buttons (the normal and accent styles) drawn from this picture
+    /// instead of the colours above (v0.5 E1). `None`: the colours.
+    pub button_skin: Option<crate::UiSkin>,
+    /// Panels drawn from this picture instead of `panel_bg` and
+    /// `panel_border`. `None`: the colours.
+    pub panel_skin: Option<crate::UiSkin>,
+    /// Text inputs' boxes drawn from this picture instead of `field_bg`
+    /// and `field_border`. `None`: the colours.
+    pub field_skin: Option<crate::UiSkin>,
 }
 
 /// How long a control's small motions take, in seconds: a switch's knob
@@ -244,6 +257,7 @@ impl Theme {
             popup_border: rgb(0x3B, 0x42, 0x52),
             separator: rgb(0x3B, 0x42, 0x52),
             row_height: 0.0,
+            font_body: None,
             font_strong: None,
             font_mono: None,
             knob: rgb(0xFF, 0xFF, 0xFF),
@@ -259,6 +273,9 @@ impl Theme {
             text_strong: rgb(0xFF, 0xFF, 0xFF),
             text_secondary: rgb(0xB8, 0xBF, 0xCC),
             reduce_motion: false,
+            button_skin: None,
+            panel_skin: None,
+            field_skin: None,
         }
     }
 
@@ -301,6 +318,7 @@ impl Theme {
             popup_border: rgb(0xC9, 0xCE, 0xD6),
             separator: rgb(0xC9, 0xCE, 0xD6),
             row_height: 0.0,
+            font_body: None,
             font_strong: None,
             font_mono: None,
             knob: rgb(0xFF, 0xFF, 0xFF),
@@ -316,6 +334,9 @@ impl Theme {
             text_strong: rgb(0x0F, 0x12, 0x18),
             text_secondary: rgb(0x3E, 0x45, 0x52),
             reduce_motion: false,
+            button_skin: None,
+            panel_skin: None,
+            field_skin: None,
         }
     }
 
@@ -323,7 +344,7 @@ impl Theme {
     /// The font `role` draws in (`None`: the renderer's default).
     pub fn font(&self, role: FontRole) -> Option<FontId> {
         match role {
-            FontRole::Body => None,
+            FontRole::Body => self.font_body,
             FontRole::Strong => self.font_strong,
             FontRole::Mono => self.font_mono,
         }

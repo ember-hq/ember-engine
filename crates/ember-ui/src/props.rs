@@ -26,6 +26,11 @@ pub fn property_doc(class: &str, key: &str) -> &'static str {
         ("TextInput", "text") => "The text in the field.",
         ("TextEdit", "text") => "The text in the box, lines and all.",
         (_, "size") => "How tall the letters are, in pixels. Empty: the theme's size.",
+        ("Label" | "Button", "font") => {
+            "Its own font file (.ttf or .otf, or a pixel font's .fnt). Empty: the theme's font. \
+             A pixel font draws at a whole multiple of its own size."
+        }
+        (_, k) if !crate::SkinSlot::doc(k).is_empty() => crate::SkinSlot::doc(k),
         ("Label", "color") => "The text's colour. Empty: the theme's.",
         ("Label", "align") => "Where the text sits in the label's box.",
         ("Button", "align") => "Where the text sits on the button.",

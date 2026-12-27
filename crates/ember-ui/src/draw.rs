@@ -172,6 +172,7 @@ impl<'a, 'b> UiDrawContext<'a, 'b> {
     }
 
     /// [`draw_text`](Self::draw_text) in `font` (`None`: the default).
+    /// A bitmap pixel font draws as sprites from its atlas (v0.5 E1).
     pub fn draw_text_in(
         &mut self,
         font: Option<ember_servers::FontId>,
@@ -180,13 +181,12 @@ impl<'a, 'b> UiDrawContext<'a, 'b> {
         size: f32,
         color: Color,
     ) {
-        match font {
-            Some(font) => self
-                .inner
-                .render()
-                .draw_text_with_font(font, text, pos, size, color),
-            None => self.inner.render().draw_text(text, pos, size, color),
-        }
+        ember_servers::bitmap_font::draw_text(self.inner.render(), font, text, pos, size, color);
+    }
+
+    /// Draw `skin` over `rect` in `state` (v0.5 E1).
+    pub fn draw_skin(&mut self, skin: &crate::UiSkin, rect: Rect, state: crate::ButtonState) {
+        skin.draw(self.inner.render(), rect, state, Color::WHITE);
     }
 }
 

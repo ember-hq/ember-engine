@@ -358,6 +358,37 @@ pub fn load_texture_by_path(
     })
 }
 
+/// A font a node outside `ember-scene` loaded by path (a UI control's
+/// `font`, v0.5 E1): a `.ttf` / `.otf`, or a bitmap `.fnt`. Kept loaded
+/// while this value lives.
+#[derive(Clone)]
+pub struct LoadedFont {
+    keep: Handle<Font>,
+}
+
+impl LoadedFont {
+    /// The font's id, as it is now (a bitmap font keeps its id through
+    /// a hot reload; a TTF font may get a new one).
+    pub fn id(&self) -> ember_servers::FontId {
+        self.keep.get().id
+    }
+}
+
+impl std::fmt::Debug for LoadedFont {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoadedFont")
+            .field("id", &self.id())
+            .finish()
+    }
+}
+
+/// Load the font at `path` through the tree's `AssetServer` for node
+/// `node` (named in the warning when it fails). `None` without an
+/// `AssetServer` or when it fails.
+pub fn load_font_by_path(ctx: &mut NodeContext, node: &str, path: &str) -> Option<LoadedFont> {
+    load_font(ctx, node, path).map(|keep| LoadedFont { keep })
+}
+
 /// [`load_texture`] for a font.
 pub(crate) fn load_font(ctx: &mut NodeContext, node: &str, path: &str) -> Option<Handle<Font>> {
     let assets = ctx.assets()?;

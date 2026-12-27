@@ -58,6 +58,11 @@ pub struct Label {
     pub ellipsis: bool,
     /// Which of the theme's fonts the text is in.
     pub font: crate::FontRole,
+    /// Its own font (v0.5 E1), the `font` property: a file's path (`.ttf`,
+    /// `.otf` or a pixel font's `.fnt`) loaded when it enters the tree,
+    /// or a font set with [`FontSlot::set`](crate::FontSlot::set). It wins
+    /// over the theme's.
+    pub font_file: crate::FontSlot,
     /// A step of the theme's type scale: the size, font and colour
     /// unless `size`, `font` or `color` say otherwise. Read at each
     /// layout and draw, so it follows a theme change.
@@ -75,6 +80,7 @@ impl Label {
             align: Alignment::Left,
             ellipsis: false,
             font: crate::FontRole::Body,
+            font_file: crate::FontSlot::default(),
             role: None,
         }
     }
@@ -98,7 +104,7 @@ impl Label {
         };
         (
             self.size.unwrap_or(size),
-            theme.font(font),
+            self.font_file.id().or(theme.font(font)),
             self.color.unwrap_or(color),
         )
     }
@@ -177,7 +183,7 @@ impl Default for Label {
     }
 }
 
-crate::widgets::ui_object!(Label, "Label", ["text", "size", "color", "align"]);
+crate::widgets::ui_object!(Label, "Label", ["text", "size", "color", "align", "font"]);
 
 impl Label {
     fn own_property(&self, key: &str) -> Option<ember_core::Variant> {
@@ -187,6 +193,7 @@ impl Label {
             "size" => opt_float(self.size),
             "color" => opt_color(self.color),
             "align" => named(self.align, ALIGNMENTS),
+            "font" => ember_core::Variant::String(self.font_file.path.clone()),
             _ => return None,
         })
     }
@@ -197,6 +204,7 @@ impl Label {
             "size" => put_opt_float(&mut self.size, v),
             "color" => put_opt_color(&mut self.color, v),
             "align" => put_named(&mut self.align, v, ALIGNMENTS),
+            "font" => put_string(&mut self.font_file.path, v),
             _ => false,
         }
     }
@@ -251,6 +259,11 @@ impl Control for Label {
         // the top of the text box.
         let baseline = Vec2::new(top_left.x, top_left.y + metrics.offset_y);
         ui.draw_text_in(font, &shown, baseline, size, color);
+    }
+
+    /// Load the `font` file (again when it changed).
+    fn control_ready(&mut self, ctx: &mut ember_scene::NodeContext) {
+        self.font_file.ready(ctx, &self.name);
     }
 }
 

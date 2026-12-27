@@ -79,7 +79,10 @@ pub use library::{
     scatter_setup, world_seed,
 };
 // Pixel UI: the 9-slice node and its slicing (v0.5 E1).
-pub use library::{NinePatch, SliceFill, SliceMargins, draw_nine_slices, nine_slices};
+pub use library::{
+    LoadedFont, NinePatch, SliceFill, SliceMargins, draw_nine_slices, load_font_by_path,
+    nine_slices,
+};
 // The winter world (v0.5 W1, ADR-125).
 pub use library::{
     Decals2D, FrameTarget, MAX_DECAL_PICTURES, MAX_FLAKES_PER_LAYER, MAX_SNOW_LAYERS, MAX_STARS,

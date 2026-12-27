@@ -33,6 +33,9 @@ pub struct Panel {
     /// clipped to it: a row that slides open or shut as its minimum
     /// height changes.
     pub clip: bool,
+    /// Its own skin (v0.5 E1), the `skin…` properties: drawn instead of
+    /// its fill and border, and instead of `Theme::panel_skin`.
+    pub skin: crate::SkinSlot,
 }
 
 impl Panel {
@@ -48,6 +51,7 @@ impl Panel {
             corner_radius: None,
             floating: false,
             clip: false,
+            skin: crate::SkinSlot::default(),
         }
     }
 
@@ -133,7 +137,10 @@ crate::widgets::ui_object!(
         "border_color",
         "padding",
         "transparent",
-        "clip"
+        "clip",
+        "skin",
+        "skin_margins",
+        "skin_normal"
     ]
 );
 
@@ -148,6 +155,7 @@ impl Panel {
             "padding" => margins_value(self.padding),
             "transparent" => Variant::Bool(self.transparent),
             "clip" => Variant::Bool(self.clip),
+            "skin" | "skin_margins" | "skin_normal" => return self.skin.property(key),
             _ => return None,
         })
     }
@@ -160,6 +168,7 @@ impl Panel {
             "padding" => margins_from(v).map(|m| self.padding = m).is_some(),
             "transparent" => put_bool(&mut self.transparent, v),
             "clip" => put_bool(&mut self.clip, v),
+            "skin" | "skin_margins" | "skin_normal" => self.skin.set_property(key, v),
             _ => false,
         }
     }
@@ -197,6 +206,16 @@ impl Control for Panel {
             return;
         }
         let rect = self.rect();
+        // A skin: its own, or the theme's for a plain panel (not
+        // floating, no colour of its own).
+        let skin = self.skin.skin(ui.render()).or_else(|| {
+            let plain = !self.floating && self.background.is_none();
+            plain.then(|| ui.theme().panel_skin.clone()).flatten()
+        });
+        if let Some(skin) = skin {
+            ui.draw_skin(&skin, rect, crate::ButtonState::Normal);
+            return;
+        }
         let radius = self.radius(ui.theme());
         if self.floating && radius > 0.0 {
             ui.draw_shadow(rect, radius);
@@ -213,6 +232,11 @@ impl Control for Panel {
             let color = self.border_color.unwrap_or(line);
             ui.draw_border_rounded(rect, radius, self.border_width, color);
         }
+    }
+
+    /// Load the `skin` file (again when it changed).
+    fn control_ready(&mut self, ctx: &mut ember_scene::NodeContext) {
+        self.skin.ready(ctx, &self.name);
     }
 }
 
