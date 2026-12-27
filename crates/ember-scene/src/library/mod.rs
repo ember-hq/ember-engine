@@ -25,6 +25,7 @@
 //! | [`Occluder2D`] | a polygon that only stops light (v0.4 L3b) |
 //! | [`Particles2D`] | a pooled emitter: sparks, smoke ([`ParticlesFinished`]) |
 //! | [`ScreenEffect`] | a shader over what is drawn before it: CRT (v0.4 L2) |
+//! | [`Decals2D`] | marks left in the world: footprints, drag lines, in chunks (v0.5 W1) |
 //! | [`Snowfall2D`] | endless snow in layers of depth, light to blizzard (v0.5 W1) |
 //! | [`WindZone2D`] | wind with gusts that particles, shaders and scripts read (v0.5 W1) |
 //!
@@ -37,6 +38,7 @@ mod audio;
 mod camera;
 mod canvas;
 mod canvas_layer;
+mod decals;
 mod label;
 mod light;
 mod parallax;
@@ -57,6 +59,7 @@ pub use camera::{Camera2D, WorldView};
 pub use canvas::CanvasItem;
 pub(crate) use canvas::tint;
 pub use canvas_layer::CanvasLayer;
+pub use decals::{Decals2D, MAX_DECAL_PICTURES, Stamp};
 pub use label::{Label2D, TextAlign};
 pub use light::{Darkness2D, Light2D, Occluder2D};
 pub(crate) use parallax::rect_in_space;

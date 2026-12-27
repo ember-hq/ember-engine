@@ -61,8 +61,8 @@ pub use library::{
 };
 // The winter world (v0.5 W1, ADR-125).
 pub use library::{
-    MAX_FLAKES_PER_LAYER, MAX_SNOW_LAYERS, MAX_WIND_ZONES, SnowLayer, Snowfall2D, Wind, WindField,
-    WindZone2D,
+    Decals2D, MAX_DECAL_PICTURES, MAX_FLAKES_PER_LAYER, MAX_SNOW_LAYERS, MAX_WIND_ZONES, SnowLayer,
+    Snowfall2D, Stamp, Wind, WindField, WindZone2D,
 };
 pub use material::{MaterialName, MaterialParams, MaterialRef, MaterialSlot, Shading};
 pub use node::{Node, NodeId, NodeName, PropertyHint, common_property_doc};

@@ -233,3 +233,30 @@ fn the_breath_preset_puffs_once_per_restart_and_rises() {
     }
     assert!(puff.dots().iter().all(|d| d.pos.y > 0.0), "it falls");
 }
+
+#[test]
+fn decals_draw_only_what_the_camera_sees() {
+    use ember_scene::{Camera2D, Decals2D};
+    let mut g = game(|t, root| {
+        add(t, root, Camera2D::new().at(Vec2::new(320.0, 180.0)));
+        add(t, root, Decals2D::new().named("Tracks"));
+    });
+    let root = g.tree.root().unwrap();
+    let id = g.tree.find(root, "Tracks").unwrap();
+    {
+        let d = g.tree.get_as_mut::<Decals2D>(id).unwrap();
+        d.stamp("", Vec2::new(100.5, 300.0), 0.0);
+        d.stamp("", Vec2::new(200.0, 300.0), 0.5);
+        d.stamp("", Vec2::new(5000.0, 300.0), 0.0);
+    }
+    g.process(1.0 / 60.0);
+    g.rendering_mut().take_calls();
+    g.draw();
+    let rects = g
+        .rendering()
+        .calls()
+        .iter()
+        .filter(|c| matches!(c, RecordedCall::DrawRect { .. }))
+        .count();
+    assert_eq!(rects, 2, "the far mark is not drawn");
+}
