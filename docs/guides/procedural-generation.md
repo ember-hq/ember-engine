@@ -108,7 +108,7 @@ You do not need to press Play to tune a world. In the edit view:
 - A selected `NoiseLayer` shows a small picture of itself in the inspector,
   under **Noise**: its line, or its 2D field in greys when `preview` is
   Field.
-- A selected `WorldSeed` shows its code under **World seed**. **Copy** puts
+- A selected `WorldSeed` shows its code under **Seed code**. **Copy** puts
   the code on the clipboard to share; **New seed** makes a new random world
   (Ctrl+Z brings the old one back); type a code, a number or any word in the
   field and press Enter or **Use** for that world.

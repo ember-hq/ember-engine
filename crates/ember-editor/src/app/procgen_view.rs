@@ -1,7 +1,7 @@
 //! The procedural nodes' inspector parts (v0.5 G2, ADR-121).
 //!
 //! ```text
-//!  ▾ WORLD SEED                         (a WorldSeed)
+//!  ▾ SEED CODE                          (a WorldSeed)
 //!    3F7K-Q2M                [Copy] [New seed]
 //!    [ A code or any word        ] [Use]
 //!
@@ -195,12 +195,12 @@ pub fn thumb_triangles(thumb: &NoiseThumb, area: Rect, ink: Color) -> Vec<ColorV
 }
 
 impl Inspector {
-    /// The World seed or Noise section of a procedural node.
+    /// The Seed code or Noise section of a procedural node.
     pub(super) fn spawn_procgen(&mut self, ctx: &mut NodeContext, view: &ProcgenView) {
         let p = style::palette();
         match view {
             ProcgenView::Seed { code, .. } => {
-                let list = self.spawn_section(ctx, "World seed", false);
+                let list = self.spawn_section(ctx, "Seed code", false);
                 let row = ctx.spawn_child(
                     list,
                     HBox::new()
