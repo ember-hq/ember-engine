@@ -1,0 +1,44 @@
+(
+    format: 1,
+    uid: "uid://perf_lights_main",
+    nodes: [
+        (
+            name: "Room",
+            class: "Node2D",
+            script: "scripts/lights.luau",
+        ),
+        (
+            name: "Floor",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "color": Color(0.45, 0.42, 0.38, 1.0),
+                "position": Vec2(480.0, 270.0),
+                "size": Vec2(960.0, 540.0),
+            },
+        ),
+        (
+            name: "Stones",
+            class: "Node2D",
+            parent: ".",
+        ),
+        (
+            name: "Blocks",
+            class: "Node2D",
+            parent: ".",
+        ),
+        (
+            name: "Lamps",
+            class: "Node2D",
+            parent: ".",
+        ),
+        (
+            name: "Dark",
+            class: "Darkness2D",
+            parent: ".",
+            properties: {
+                "color": Color(0.1, 0.1, 0.18, 1.0),
+            },
+        ),
+    ],
+)

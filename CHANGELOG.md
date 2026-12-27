@@ -113,6 +113,19 @@ the starter kit.
   (`orientation`) asks the phone's browser to keep to it in fullscreen.
   `ember-player/safecheck` is a small game to try it. See
   `docs/guides/safe-area.md`.
+- **Performance numbers** (ADR-124). `make perf` plays fixed benchmark
+  scenes for 300 frames each, window hidden, real renderer: many sprites,
+  lights with normal maps, particles, a big TileMap, Luau-heavy scripts
+  (small games in `perf/`), the editor on a game of 2000 sprites, and the
+  kit games. It writes mean, p95 and max frame time (the GPU done), the
+  engine's CPU time, the time to open the scene and peak memory, to
+  `target/perf/results.json` and a table in `target/perf/perf.md`.
+  `make perf-compare` compares with this machine's baseline in
+  `perf/baselines/` and fails when a case got 25% slower (p95: 50%) or
+  bigger; `make perf-baseline` saves one. Not part of `make ci`, since the
+  numbers depend on the machine. `make perf-web` plays the same scenes in
+  headless Chromium and WebKit through the browser matrix. Behind them:
+  `ember-editor perf`. See `docs/guides/performance.md`.
 - **Help in the editor** (ADR-117), offline. F1 opens it; with a node
   selected, on that node's page (its properties, signals and methods).
   Help › What's New and All Changes show the release notes, and the

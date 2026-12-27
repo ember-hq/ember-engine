@@ -1,0 +1,19 @@
+(
+    format: 1,
+    uid: "uid://perf_sprites_main",
+    nodes: [
+        (
+            name: "Main",
+            class: "Node2D",
+            script: "scripts/spawn.luau",
+        ),
+        (
+            name: "Field",
+            class: "Node2D",
+            parent: ".",
+            properties: {
+                "position": Vec2(480.0, 270.0),
+            },
+        ),
+    ],
+)

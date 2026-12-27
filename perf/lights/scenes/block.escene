@@ -1,0 +1,18 @@
+(
+    format: 1,
+    uid: "uid://perf_lights_block",
+    nodes: [
+        (
+            name: "Block",
+            class: "Occluder2D",
+            properties: {
+                "points": Array([
+                    Vec2(-10.0, -10.0),
+                    Vec2(10.0, -10.0),
+                    Vec2(10.0, 10.0),
+                    Vec2(-10.0, 10.0),
+                ]),
+            },
+        ),
+    ],
+)

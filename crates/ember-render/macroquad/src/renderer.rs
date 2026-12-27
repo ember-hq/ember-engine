@@ -323,6 +323,21 @@ impl MacroquadRenderer {
         Image::from_rgba8(w, h, bytes)
     }
 
+    /// Run the draws still batched and wait until the GPU has drawn
+    /// them (`glFinish`): what `ember-editor perf` times as a frame's
+    /// whole cost (ADR-124). It stalls the pipeline on purpose; a game
+    /// never calls it.
+    pub fn wait_for_gpu(&mut self) {
+        // SAFETY: as in `apply_scissor`.
+        unsafe { get_internal_gl() }.flush();
+        // SAFETY: a plain GL call on the thread that owns the context,
+        // between draws.
+        #[cfg(not(target_arch = "wasm32"))]
+        unsafe {
+            macroquad::miniquad::gl::glFinish();
+        }
+    }
+
     /// Adopt a font loaded externally (e.g., before the loop on wasm).
     /// See ADR-020.
     pub fn adopt_font(&mut self, font: Font) -> FontId {

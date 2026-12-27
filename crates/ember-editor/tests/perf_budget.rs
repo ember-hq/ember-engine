@@ -22,7 +22,6 @@ use ember_input::{Input, InputSink};
 use ember_scene::SceneLoop;
 use ember_servers::{MockAudio, MockRenderer};
 use glam::Vec2;
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -45,79 +44,9 @@ fn temp(what: &str) -> PathBuf {
     dir
 }
 
-/// A square PNG of `size` pixels, one colour.
-fn png(path: &Path, size: u32, rgb: [u8; 3]) {
-    let file = std::fs::File::create(path).unwrap();
-    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), size, size);
-    enc.set_color(png::ColorType::Rgba);
-    enc.set_depth(png::BitDepth::Eight);
-    let mut w = enc.write_header().unwrap();
-    let px: Vec<u8> = (0..size * size)
-        .flat_map(|_| [rgb[0], rgb[1], rgb[2], 255])
-        .collect();
-    w.write_image_data(&px).unwrap();
-}
-
-/// Write a game folder whose main scene holds `n` Sprites (in 20 groups,
-/// some nested, some hidden, some off screen) over four textures, and
-/// `n / 2` more files in ten folders (the Project tab lists them all).
+/// A game of `n` Sprites: the one `make perf`'s editor case opens.
 pub fn bench_game(dir: &Path, n: usize) {
-    std::fs::create_dir_all(dir.join("scenes")).unwrap();
-    std::fs::create_dir_all(dir.join("art")).unwrap();
-    std::fs::write(
-        dir.join("game.eproject"),
-        "(\n    format: 1,\n    name: \"Many Nodes\",\n    slug: \"many-nodes\",\n    \
-         version: \"0.0.1\",\n    window: (width: 540, height: 960),\n    \
-         main_scene: \"scenes/main.escene\",\n)\n",
-    )
-    .unwrap();
-    for i in 0..n / 2 {
-        let folder = dir.join(format!("data/set{}", i % 10));
-        std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(folder.join(format!("d{i}.ron")), "()\n").unwrap();
-    }
-    let colours = [[200, 80, 60], [60, 160, 90], [70, 90, 200], [220, 200, 60]];
-    for (i, c) in colours.iter().enumerate() {
-        png(&dir.join(format!("art/t{i}.png")), 64, *c);
-    }
-    let mut s = String::from("(\n    format: 1,\n    uid: \"uid://many_nodes\",\n    nodes: [\n");
-    s.push_str(
-        "        (\n            name: \"Main\",\n            class: \"Node2D\",\n        ),\n",
-    );
-    let groups = 20;
-    for g in 0..groups {
-        let _ = write!(
-            s,
-            "        (\n            name: \"Group{g}\",\n            class: \"Node2D\",\n            \
-             parent: \".\",\n            properties: {{\n                \"z\": Float({g}.0),\n            }},\n        ),\n"
-        );
-    }
-    for i in 0..n {
-        let g = i % groups;
-        // Some sprites sit under another sprite of their group: nesting.
-        let parent = if i % 40 == 29 {
-            format!("Group{g}/S{}", i - groups)
-        } else {
-            format!("Group{g}")
-        };
-        let x = (i * 37 % 1400) as f32 - 300.0;
-        let y = (i * 53 % 2000) as f32 - 400.0;
-        let hidden = if i % 25 == 0 {
-            "                \"visible\": Bool(false),\n"
-        } else {
-            ""
-        };
-        let _ = write!(
-            s,
-            "        (\n            name: \"S{i}\",\n            class: \"Sprite\",\n            \
-             parent: \"{parent}\",\n            properties: {{\n                \
-             \"texture\": String(\"art/t{}.png\"),\n                \
-             \"position\": Vec2({x:.1}, {y:.1}),\n{hidden}            }},\n        ),\n",
-            i % 4
-        );
-    }
-    s.push_str("    ],\n)\n");
-    std::fs::write(dir.join("scenes/main.escene"), s).unwrap();
+    ember_editor::perf::many_sprites_game(dir, n).unwrap();
 }
 
 fn open(n: usize) -> (Editor, PathBuf) {

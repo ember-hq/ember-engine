@@ -1,0 +1,16 @@
+(
+    format: 1,
+    uid: "uid://perf_lights_stone",
+    nodes: [
+        (
+            name: "Stone",
+            class: "Sprite",
+            properties: {
+                "filter": String("Nearest"),
+                "normal_map": String("art/stone_n.png"),
+                "scale": Vec2(0.6, 0.6),
+                "texture": String("art/stone.png"),
+            },
+        ),
+    ],
+)
