@@ -57,6 +57,9 @@ fn save_png(path: &str, image: &ember_core::Image) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// How long a frame lasts while the window is hidden or minimised.
+const UNSEEN_FRAME: Duration = Duration::from_millis(16);
+
 /// Whether the window's surface is as large as its pixels. With
 /// `high_dpi` off a game draws one pixel to a unit, as under macroquad;
 /// only macOS can stretch such a surface over a denser window, so
@@ -317,8 +320,12 @@ where
                 !host.close
             }
         };
+        // A window nobody sees is not paced by the display: without a
+        // wait its frames would spin a whole core.
+        let unseen = host.events.hidden || host.window.is_minimized() == Some(true);
+        let floor = host.floor.or(unseen.then_some(UNSEEN_FRAME));
         // A capped frame rate: wait out the rest of the frame.
-        if let Some(floor) = host.floor {
+        if let Some(floor) = floor {
             let spent = started.elapsed();
             if spent < floor {
                 std::thread::sleep(floor - spent);

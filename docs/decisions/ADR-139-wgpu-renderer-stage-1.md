@@ -114,6 +114,43 @@ allowance and waits for an approved picture of its own.
 The seven other pictures need layers, materials or lights, and are
 drawn without them for now.
 
+### The window is a crate of its own
+
+`crates/ember-host/winit` (`ember-host-winit`) is the `Host` (ADR-136)
+of the wgpu backend on a desktop: a winit window and the loop that runs
+a game in it. It is the only crate that names winit, and it does not
+name wgpu: the renderer takes the window as a plain handle
+(`WgpuRenderer::in_window`) and hands back a `WindowLink`, through which
+the host says the window changed size and may ask for a picture of a
+frame. The game owns the renderer, the host owns the window, and that
+link is all they share.
+
+- **One frame per redraw.** winit calls back; the game is built on the
+  first resume (the window, then the GPU, then the game), and each
+  redraw is one `FrameDriver::frame`. The display paces the frames
+  (vertical sync); a hidden or minimised window waits 16 ms a frame
+  instead of spinning.
+- **One `Input` a frame.** winit hands events one by one; `Events`
+  keeps what is held and what happened since the last frame, and makes
+  the snapshot. Keys are told by where they sit on the keyboard, as
+  under macroquad. A wheel notch counts what macroquad counted on each
+  system, since games scroll by those numbers. A window that loses the
+  focus lets go of every key and button: their releases go elsewhere.
+- **Gamepads are shared.** The gilrs code moved to `ember-gamepads`,
+  used by both hosts: a pad is read one way.
+- **One pixel to a unit unless the game asks.** With `high_dpi` off (a
+  project's default) macroquad drew a Retina window at its logical
+  size. On macOS the wgpu window does the same (the surface is the
+  logical size and the system stretches it). Elsewhere a surface must
+  have the window's own pixels, so there the game is drawn at the
+  window's density.
+- **Silent, for now.** `ember-editor play <game> --window --backend
+  wgpu` plays a game in this window, built as the headless `play`
+  builds it. The tools play no sound; a wgpu window with sound waits
+  for the sound stage (4), and the clipboard and opened files for the
+  editor's (5). `ember-player`, the facade and an exported game still
+  open macroquad's window.
+
 ## Consequences
 
 - The editor's tools now build wgpu (55 more crates in the lock file).
@@ -121,8 +158,8 @@ drawn without them for now.
   Apple M-series laptop, a release build of the editor from nothing:
   101 s before, 105 s with wgpu; its binary 21.3 MB before, 25.7 MB
   with (4.3 MB more, a fifth). naga was already built (ADR-138), which
-  is why the time barely moves. The window (winit) is still to come
-  and is measured with it.
+  is why the time barely moves. With the window (winit, 92 more
+  crates in the lock file) the binary is 26.4 MB, 0.7 MB more.
 - Every stage-1 drawing feature now exists twice, as ADR-134 said it
   would. `mesh::shapes` is a second copy of macroquad's shape cutting,
   kept in step by the pictures.
@@ -134,5 +171,6 @@ drawn without them for now.
 ## Open
 
 - Instanced sprites or the plain triangle list (the numbers decide).
-- The window, input and gamepads (the host crate), and a silent window
-  until the sound stage.
+- The window's input is tested as far as the snapshot it makes of
+  winit's events. Nobody has yet played a game through it on Windows
+  or Linux.
