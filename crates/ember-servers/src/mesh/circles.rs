@@ -121,11 +121,31 @@ pub fn sprite_corners(
     dst: (f32, f32, f32, f32),
     src: Option<(f32, f32, f32, f32)>,
 ) -> [(f32, f32, f32, f32); 4] {
+    let (x, y, w, h) = dst;
+    // macroquad turns each corner about the middle, even by nothing.
+    corners_about(texture, dst, src, (x + w / 2.0, y + h / 2.0))
+}
+
+/// [`sprite_corners`] for a glyph: macroquad's text turned each glyph
+/// about its top-left corner, and the engine's text does as it did
+/// (ADR-137).
+pub fn glyph_corners(
+    page: (f32, f32),
+    dst: (f32, f32, f32, f32),
+    src: (f32, f32, f32, f32),
+) -> [(f32, f32, f32, f32); 4] {
+    corners_about(page, dst, Some(src), (dst.0, dst.1))
+}
+
+fn corners_about(
+    texture: (f32, f32),
+    dst: (f32, f32, f32, f32),
+    src: Option<(f32, f32, f32, f32)>,
+    (px, py): (f32, f32),
+) -> [(f32, f32, f32, f32); 4] {
     let (width, height) = texture;
     let (sx, sy, sw, sh) = src.unwrap_or((0.0, 0.0, width, height));
     let (x, y, w, h) = dst;
-    // macroquad turns each corner about the middle, even by nothing.
-    let (px, py) = (x + w / 2.0, y + h / 2.0);
     let corner = |cx: f32, cy: f32| {
         let (dx, dy) = (cx - px, cy - py);
         (dx * 1.0 - dy * 0.0 + px, dx * 0.0 + dy * 1.0 + py)
