@@ -85,8 +85,8 @@ M2 Pro, release, median of 3 runs of 300 frames (ADR-124):
 
 | Case | Mean frame before | after | Work before | after | Draw calls before | after |
 |---|---:|---:|---:|---:|---:|---:|
-| sprites | 22.9 ms | 3.9 ms | 1.11 ms | 1.2 ms | ~4400 | ~302 |
-| lights | 41.7 ms | 1.2 ms | 40.8 ms | 0.5 ms | ~2484 | ~89 |
+| sprites | 22.9 ms | 3.8 ms | 1.11 ms | 1.2 ms | ~4400 | ~302 |
+| lights | 41.7 ms | 1.1 ms | 40.8 ms | 0.5 ms | ~2484 | ~89 |
 
 WebKit (`make perf-web`, 60 frames): `lights` 270.7 ms to 16.7 ms (the
 browser's 60 Hz floor), `sprites` 24.7 ms to 16.7 ms (work 16.7 to

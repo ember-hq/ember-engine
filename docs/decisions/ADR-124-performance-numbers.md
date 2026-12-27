@@ -103,7 +103,7 @@ the normal-map pass flushes and switches targets in the middle of the
 frame, so the GPU's time shows up there. *Work* is therefore the
 engine's CPU time only for scenes whose renderer does not wait on the
 GPU mid-frame.
-Round Q10 (ADR-126) fixed both: 3.9 ms and 1.2 ms on the same Mac.
+Round Q10 (ADR-126) fixed both: 3.8 ms and 1.1 ms on the same Mac.
 
 Adding a case means a new baseline on every machine that has one. The
 editor case writes its game into `target/perf/editor-game` each run.

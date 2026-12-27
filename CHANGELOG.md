@@ -15,8 +15,8 @@ the starter kit.
   order, so every picture is the same, pixel for pixel), and sprites
   under a turned or flipped parent no longer cost a draw call each.
   Normal maps are written in one draw call instead of flushing for each.
-  On an M2 Pro the 4000-sprite benchmark went from 22.9 ms to 3.9 ms a
-  frame and the lights benchmark from 41.7 ms to 1.2 ms (270 ms to the
+  On an M2 Pro the 4000-sprite benchmark went from 22.9 ms to 3.8 ms a
+  frame and the lights benchmark from 41.7 ms to 1.1 ms (270 ms to the
   60 Hz floor in WebKit). The renderer counts what each frame sends the
   GPU (`RenderStats`), and `make perf` writes a draw call guess per case.
 
