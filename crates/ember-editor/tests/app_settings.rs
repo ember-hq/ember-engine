@@ -140,6 +140,22 @@ fn click(e: &mut Editor, id: NodeId) {
     settle(e);
 }
 
+/// Scroll `scroll` so `id` shows whole.
+fn reveal(e: &mut Editor, scroll: NodeId, id: NodeId) {
+    let view = e.tree.get_as::<ScrollContainer>(scroll).unwrap().rect();
+    let r = rect_of(e, id);
+    let by = if r.y + r.h > view.y + view.h {
+        r.y + r.h - (view.y + view.h) + 8.0
+    } else if r.y < view.y {
+        r.y - view.y - 8.0
+    } else {
+        0.0
+    };
+    let sc = e.tree.get_as_mut::<ScrollContainer>(scroll).unwrap();
+    sc.set_scroll(sc.scroll() + by);
+    settle(e);
+}
+
 fn press(e: &mut Editor, input: Input) {
     step(e, input);
     settle(e);
@@ -320,12 +336,8 @@ fn a_clean_dialog_closes_on_escape_and_the_footer_counts_changes() {
     assert_eq!(footer(&e), "2 changes not saved yet");
     // A window-shape card picks its fit (the body scrolled to it).
     let scroll = settings(&e).shell.scroll;
-    e.tree
-        .get_as_mut::<ScrollContainer>(scroll)
-        .unwrap()
-        .set_scroll(10_000.0);
-    settle(&mut e);
     let wider = settings(&e).fields.fits[2];
+    reveal(&mut e, scroll, wider);
     click(&mut e, wider);
     assert_eq!(
         app(&e).settings.as_ref().unwrap().project.window.fit,
@@ -654,5 +666,53 @@ fn the_canvas_growth_limit_saves_and_clears() {
             .max_canvas,
         None,
         "{written}"
+    );
+}
+
+/// Wave 3: the Physics card shows the project's rigid-body numbers,
+/// refuses bad ones with a note, and saves good ones in a `physics`
+/// block, the file's comments kept.
+#[test]
+fn the_physics_card_saves_pixels_per_metre_gravity_and_sub_steps() {
+    let (mut e, dir) = editor();
+    open_settings(&mut e);
+    let f = settings(&e).fields;
+    let save = settings(&e).save;
+    let text = |e: &Editor, id| e.tree.get_as::<TextInput>(id).unwrap().text().to_string();
+    assert_eq!(text(&e, f.pixels_per_metre), "32");
+    assert_eq!(text(&e, f.gravity), "9.81");
+    assert_eq!(text(&e, f.sub_steps), "4");
+
+    set(&mut e, f.sub_steps, "0");
+    click(&mut e, save);
+    assert!(settings(&e).is_open(&e.tree), "0 sub-steps is refused");
+    let note = app(&e).settings.as_ref().unwrap().note.clone();
+    assert!(note.contains("Sub-steps"), "{note}");
+
+    set(&mut e, f.pixels_per_metre, "24");
+    set(&mut e, f.gravity, "12.5");
+    set(&mut e, f.sub_steps, "8");
+    click(&mut e, save);
+    assert!(!settings(&e).is_open(&e.tree), "{:?}", app(&e).settings);
+    let written = std::fs::read_to_string(dir.join("game.eproject")).unwrap();
+    assert!(written.starts_with("// The test game.\n(\n"), "{written}");
+    assert!(
+        written.contains(
+            "    physics: (\n        sub_steps: 8,\n        gravity: 12.5,\n        pixels_per_metre: 24.0,\n    ),\n"
+        ),
+        "{written}"
+    );
+    let physics = ember_assets::project::Project::from_ron(&written)
+        .unwrap()
+        .physics;
+    assert_eq!(
+        (physics.pixels_per_metre, physics.gravity, physics.sub_steps),
+        (24.0, 12.5, 8)
+    );
+    open_settings(&mut e);
+    assert_eq!(
+        text(&e, f.pixels_per_metre),
+        "24",
+        "opens on the saved numbers"
     );
 }

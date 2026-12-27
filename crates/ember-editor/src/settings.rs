@@ -96,20 +96,50 @@ pub(crate) fn header(text: &str) -> String {
 /// added (in its section). `None` when the file's shape is not one this
 /// understands.
 pub fn set_field(text: &str, key: &str, value: &str, in_window: bool) -> Option<String> {
+    set_section_field(text, key, value, in_window.then_some("window"))
+}
+
+/// The blocks `set_section_field` knows: `key: ( … )` at the top level.
+const SECTIONS: [&str; 2] = ["window", "physics"];
+
+/// [`set_field`] for any section: `section` names the block (`window`,
+/// `physics`) the field lives in, `None` the top level (outside every
+/// block). A block written on one line of plain numbers
+/// (`physics: (pixels_per_metre: 24.0),`) is opened onto lines first.
+pub fn set_section_field(
+    text: &str,
+    key: &str,
+    value: &str,
+    section: Option<&str>,
+) -> Option<String> {
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
-    let window = lines
-        .iter()
-        .position(|l| l.trim_start().starts_with("window:"));
-    let window_end = window.and_then(|w| {
-        let indent = indent_of(&lines[w]);
-        (w + 1..lines.len()).find(|&i| {
+    if let Some(name) = section {
+        open_block(&mut lines, name);
+    }
+    let block = |lines: &[String], name: &str| -> Option<(usize, Option<usize>)> {
+        let start = lines
+            .iter()
+            .position(|l| l.trim_start().starts_with(&format!("{name}:")))?;
+        let indent = indent_of(&lines[start]);
+        let end = (start + 1..lines.len()).find(|&i| {
             let l = &lines[i];
             l.trim_start().starts_with(')') && indent_of(l) == indent
-        })
-    });
-    let in_range = |i: usize| match (window, window_end) {
-        (Some(w), Some(e)) => (i > w && i < e) == in_window,
-        _ => !in_window,
+        });
+        Some((start, end))
+    };
+    let blocks: Vec<(&str, usize, Option<usize>)> = SECTIONS
+        .iter()
+        .filter_map(|n| block(&lines, n).map(|(s, e)| (*n, s, e)))
+        .collect();
+    let inside = |i: usize, (_, s, e): &(&str, usize, Option<usize>)| match e {
+        Some(e) => i > *s && i < *e,
+        None => false,
+    };
+    let own = section.and_then(|n| blocks.iter().find(|b| b.0 == n).copied());
+    let in_range = |i: usize| match (section, own) {
+        (Some(_), Some(b)) => inside(i, &b),
+        (Some(_), None) => false,
+        (None, _) => !blocks.iter().any(|b| inside(i, b)),
     };
     let found = (0..lines.len()).find(|&i| {
         let t = lines[i].trim_start();
@@ -120,29 +150,64 @@ pub fn set_field(text: &str, key: &str, value: &str, in_window: bool) -> Option<
             let pad = &lines[i][..indent_of(&lines[i])];
             lines[i] = format!("{pad}{key}: {value},");
         }
-        None if in_window => match (window, window_end) {
-            (Some(w), Some(_)) => {
-                let pad = " ".repeat(indent_of(&lines[w]) + 4);
-                lines.insert(w + 1, format!("{pad}{key}: {value},"));
+        None => match (section, own) {
+            (Some(_), Some((_, s, Some(_)))) => {
+                let pad = " ".repeat(indent_of(&lines[s]) + 4);
+                lines.insert(s + 1, format!("{pad}{key}: {value},"));
             }
-            _ => {
+            (Some(_), Some((_, _, None))) => return None,
+            (Some(name), None) => {
                 let end = lines.iter().rposition(|l| l.trim() == ")")?;
                 lines.insert(
                     end,
-                    format!("    window: (\n        {key}: {value},\n    ),"),
+                    format!("    {name}: (\n        {key}: {value},\n    ),"),
                 );
             }
+            (None, _) => {
+                let end = lines.iter().rposition(|l| l.trim() == ")")?;
+                lines.insert(end, format!("    {key}: {value},"));
+            }
         },
-        None => {
-            let end = lines.iter().rposition(|l| l.trim() == ")")?;
-            lines.insert(end, format!("    {key}: {value},"));
-        }
     }
     let mut out = lines.join("\n");
     if text.ends_with('\n') {
         out.push('\n');
     }
     Some(out)
+}
+
+/// Open `name: (a: 1, b: 2),` written on one line onto a line per field,
+/// when its fields hold no brackets of their own.
+fn open_block(lines: &mut Vec<String>, name: &str) {
+    let Some(i) = lines
+        .iter()
+        .position(|l| l.trim_start().starts_with(&format!("{name}:")))
+    else {
+        return;
+    };
+    let line = lines[i].trim().to_string();
+    let Some(inner) = line
+        .strip_prefix(&format!("{name}:"))
+        .map(str::trim)
+        .and_then(|r| r.strip_prefix('('))
+        .and_then(|r| r.strip_suffix("),").or_else(|| r.strip_suffix(')')))
+    else {
+        return;
+    };
+    if inner.contains(['(', ')', '[', ']', '"']) {
+        return;
+    }
+    let pad = " ".repeat(indent_of(&lines[i]));
+    let mut block = vec![format!("{pad}{name}: (")];
+    block.extend(
+        inner
+            .split(',')
+            .map(str::trim)
+            .filter(|f| !f.is_empty())
+            .map(|f| format!("{pad}    {f},")),
+    );
+    block.push(format!("{pad}),"));
+    lines.splice(i..=i, block);
 }
 
 fn indent_of(line: &str) -> usize {
@@ -220,6 +285,22 @@ fn edit_project(original: &str, b: &Project, a: &Project) -> Option<String> {
     }
     if b.window.high_dpi != a.window.high_dpi {
         text = set_field(&text, "high_dpi", &ron(&a.window.high_dpi), true)?;
+    }
+    // The rigid-body numbers (wave 3: Project Settings › Physics).
+    let (pb, pa) = (&b.physics, &a.physics);
+    let physics: [(&str, String, String); 3] = [
+        (
+            "pixels_per_metre",
+            ron(&pb.pixels_per_metre),
+            ron(&pa.pixels_per_metre),
+        ),
+        ("gravity", ron(&pb.gravity), ron(&pa.gravity)),
+        ("sub_steps", ron(&pb.sub_steps), ron(&pa.sub_steps)),
+    ];
+    for (key, before, after) in physics {
+        if before != after {
+            text = set_section_field(&text, key, &after, Some("physics"))?;
+        }
     }
     Some(text)
 }
@@ -502,6 +583,60 @@ mod tests {
         after.mouse_touch = true;
         let text = write_project(PROJECT, &before, &after);
         assert!(text.contains("\n    mouse_touch: true,\n)"), "{text}");
+        assert!(text.starts_with("// A game.\n"));
+        assert_eq!(Project::from_ron(&text).unwrap(), after);
+    }
+
+    #[test]
+    fn physics_numbers_change_in_place_with_comments_kept() {
+        let before = Project::from_ron(PROJECT).unwrap();
+        // No physics block yet: one is added.
+        let mut after = before.clone();
+        after.physics.pixels_per_metre = 24.0;
+        let text = write_project(PROJECT, &before, &after);
+        assert!(text.starts_with("// A game.\n// Two lines.\n"));
+        assert!(
+            text.contains("\n    physics: (\n        pixels_per_metre: 24.0,\n    ),\n)"),
+            "{text}"
+        );
+        assert_eq!(Project::from_ron(&text).unwrap(), after);
+        // Then gravity and sub-steps beside it, the comment kept.
+        let commented = text.replace(
+            "        pixels_per_metre: 24.0,\n",
+            "        // The firewood scale.\n        pixels_per_metre: 24.0,\n",
+        );
+        let mut again = after.clone();
+        again.physics.gravity = 12.5;
+        again.physics.sub_steps = 8;
+        let text = write_project(&commented, &after, &again);
+        assert!(text.contains("        // The firewood scale.\n"), "{text}");
+        assert!(text.contains("        gravity: 12.5,\n"), "{text}");
+        assert!(text.contains("        sub_steps: 8,\n"), "{text}");
+        assert_eq!(Project::from_ron(&text).unwrap(), again);
+        // Another setting leaves the physics block as written.
+        let mut renamed = again.clone();
+        renamed.name = "Fell".into();
+        let text2 = write_project(&text, &again, &renamed);
+        assert!(
+            text2.contains("        // The firewood scale.\n"),
+            "{text2}"
+        );
+        assert!(text2.contains("    name: \"Fell\",\n"));
+    }
+
+    #[test]
+    fn a_physics_block_on_one_line_is_opened_to_edit_it() {
+        let one = PROJECT.replace(
+            "    actions: Some(\"actions.ron\"),\n",
+            "    actions: Some(\"actions.ron\"),\n    physics: (pixels_per_metre: 24.0, sub_steps: 2),\n",
+        );
+        let before = Project::from_ron(&one).unwrap();
+        let mut after = before.clone();
+        after.physics.gravity = 20.0;
+        let text = write_project(&one, &before, &after);
+        assert!(text.contains("    physics: (\n"), "{text}");
+        assert!(text.contains("        sub_steps: 2,\n"), "{text}");
+        assert!(text.contains("        gravity: 20.0,\n"), "{text}");
         assert!(text.starts_with("// A game.\n"));
         assert_eq!(Project::from_ron(&text).unwrap(), after);
     }

@@ -6552,6 +6552,22 @@ pub fn save_settings(
         p if p.ends_with(".png") && dir.join(p).is_file() => Some(p.to_string()),
         p => return Err(format!("Behind the canvas: no .png picture at {p}")),
     };
+    // Rigid-body physics (v0.5 wave 3).
+    let number = |text: &str, what: &str, range: std::ops::RangeInclusive<f32>| {
+        text.parse::<f32>()
+            .ok()
+            .filter(|v| v.is_finite() && range.contains(v))
+            .ok_or_else(|| format!("{what}: a number from {} to {}", range.start(), range.end()))
+    };
+    let physics = &mut project.physics;
+    physics.pixels_per_metre = number(&typed.pixels_per_metre, "Pixels per metre", 1.0..=1000.0)?;
+    physics.gravity = number(&typed.gravity, "Gravity", -1000.0..=1000.0)?;
+    physics.sub_steps = typed
+        .sub_steps
+        .parse::<u32>()
+        .ok()
+        .filter(|n| (1..=16).contains(n))
+        .ok_or("Sub-steps: a whole number from 1 to 16")?;
     // A map made here goes to actions.ron.
     if draft.actions.is_some() && project.actions.is_none() {
         project.actions = Some("actions.ron".into());

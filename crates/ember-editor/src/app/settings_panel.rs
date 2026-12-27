@@ -4,8 +4,10 @@
 //! * **General**: the Game card (name, version, first scene), the
 //!   Window card (size, Resizable, Open fullscreen) and the Canvas card
 //!   (size, Sharp pixels, the four window-shape pictures, the picture
-//!   behind the canvas), and the Touch card (Mouse plays a finger, v0.5
-//!   H1). Every row says what it does under its name.
+//!   behind the canvas), the Touch card (Mouse plays a finger, v0.5
+//!   H1) and the Physics card (pixels per metre, gravity, sub-steps for
+//!   rigid bodies, v0.5 wave 3). Every row says what it does under its
+//!   name.
 //! * **Input map**: a field and Add action at the top, then a table: an
 //!   action per row, its keys and buttons as keycaps (× unbinds one),
 //!   "Add" listening in place for a key or a pad button, Rename and
@@ -110,6 +112,10 @@ pub struct Fields {
     pub max_w: NodeId,
     pub max_h: NodeId,
     pub backdrop: NodeId,
+    /// Rigid-body physics (v0.5 wave 3).
+    pub pixels_per_metre: NodeId,
+    pub gravity: NodeId,
+    pub sub_steps: NodeId,
 }
 
 /// The General page's texts, as typed.
@@ -125,6 +131,14 @@ pub struct Typed {
     pub max_w: String,
     pub max_h: String,
     pub backdrop: String,
+    pub pixels_per_metre: String,
+    pub gravity: String,
+    pub sub_steps: String,
+}
+
+/// A physics number as the Physics card shows it: `24`, `9.81`.
+pub fn number_text(v: f32) -> String {
+    format!("{v}")
 }
 
 /// What the action rows show: the map, the listening row, the renamed
@@ -265,6 +279,9 @@ pub fn change_count(d: &SettingsDraft, typed: &Typed) -> usize {
         w.fit != ow.fit,
         w.scale != ow.scale,
         d.project.mouse_touch != o.mouse_touch,
+        typed.pixels_per_metre != number_text(o.physics.pixels_per_metre),
+        typed.gravity != number_text(o.physics.gravity),
+        typed.sub_steps != o.physics.sub_steps.to_string(),
     ]
     .into_iter()
     .filter(|&c| c)
@@ -549,6 +566,34 @@ impl SettingsPanel {
         );
         let mouse_touch = switch(tree, row, false);
 
+        // Physics (rigid bodies, ADR-118).
+        let sec = shell.section(tree, 0, "Physics");
+        let card = shell.card(tree, 0, Some(sec));
+        let row = shell.row(
+            tree,
+            &card,
+            "Pixels per metre",
+            "How many pixels make one metre for rigid bodies. Things move best between 0.1 and 10 metres: a 2 m tree is 48 px at 24.",
+            false,
+        );
+        let pixels_per_metre = text_field(tree, row, "32");
+        let row = shell.row(
+            tree,
+            &card,
+            "Gravity",
+            "How fast rigid bodies fall, in metres per second squared. 9.81 is the Earth's; 0 floats.",
+            false,
+        );
+        let gravity = text_field(tree, row, "9.81");
+        let row = shell.row(
+            tree,
+            &card,
+            "Sub-steps",
+            "Solver passes in each physics step, 1 to 16. More makes stacks and joints stiffer and costs more.",
+            false,
+        );
+        let sub_steps = text_field(tree, row, "4");
+
         // Input map.
         let top = add(
             tree,
@@ -626,6 +671,9 @@ impl SettingsPanel {
                 max_w,
                 max_h,
                 backdrop,
+                pixels_per_metre,
+                gravity,
+                sub_steps,
             },
             fit_cards,
             fit_labels: labels.try_into().expect("four shapes"),
@@ -682,6 +730,12 @@ impl SettingsPanel {
             (self.fields.max_w, mw),
             (self.fields.max_h, mh),
             (self.fields.backdrop, w.backdrop.clone().unwrap_or_default()),
+            (
+                self.fields.pixels_per_metre,
+                number_text(project.physics.pixels_per_metre),
+            ),
+            (self.fields.gravity, number_text(project.physics.gravity)),
+            (self.fields.sub_steps, project.physics.sub_steps.to_string()),
         ] {
             if let Some(f) = node_mut::<TextInput>(tree, id) {
                 f.set_text(text);
@@ -722,6 +776,9 @@ impl SettingsPanel {
             max_w: get(f.max_w),
             max_h: get(f.max_h),
             backdrop: get(f.backdrop),
+            pixels_per_metre: get(f.pixels_per_metre),
+            gravity: get(f.gravity),
+            sub_steps: get(f.sub_steps),
         }
     }
 
