@@ -22,3 +22,7 @@ path = "examples/benchmark/main.rs"
 [[example]]
 name = "demo_scenes"
 path = "examples/demo_scenes.rs"
+
+[[example]]
+name = "step_times"
+path = "examples/step_times.rs"

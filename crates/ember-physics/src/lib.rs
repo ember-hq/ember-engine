@@ -22,6 +22,7 @@ pub mod debug_draw;
 pub mod distance;
 pub mod distance_joint;
 pub mod dynamic_tree;
+pub mod ember;
 pub mod events;
 pub mod geometry;
 pub mod hull;
