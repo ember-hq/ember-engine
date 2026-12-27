@@ -1,0 +1,11 @@
+// C the weather, Z zoom, F frost, X frame the tall pine, Left and Right walk.
+(
+    actions: [
+        (name: "weather", keys: [C]),
+        (name: "zoom", keys: [Z]),
+        (name: "frost", keys: [F]),
+        (name: "frame", keys: [X]),
+        (name: "left", keys: [Left]),
+        (name: "right", keys: [Right]),
+    ],
+)

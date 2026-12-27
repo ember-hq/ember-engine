@@ -98,6 +98,30 @@ const CASES: &[Case] = &[
         hands: None,
         max_differing: None,
     },
+    // The winter check (W1): light snow, swaying pines, footprints; a
+    // blizzard with its whiteout and frost; a clear night with stars, a
+    // lantern and the camera pulled back to frame the tall pine.
+    Case {
+        name: "wintercheck-snow",
+        game: "crates/ember-player/wintercheck",
+        frame: 110,
+        hands: Some("5 hold right 100\n"),
+        max_differing: None,
+    },
+    Case {
+        name: "wintercheck-blizzard",
+        game: "crates/ember-player/wintercheck",
+        frame: 150,
+        hands: Some("5 tap weather\n10 tap frost\n30 hold right 80\n"),
+        max_differing: None,
+    },
+    Case {
+        name: "wintercheck-night",
+        game: "crates/ember-player/wintercheck",
+        frame: 150,
+        hands: Some("5 tap weather\n8 tap weather\n12 hold left 40\n70 tap frame\n"),
+        max_differing: None,
+    },
     // The New Game templates.
     Case {
         name: "platformer-start",
