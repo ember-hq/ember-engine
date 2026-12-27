@@ -128,7 +128,7 @@ pub struct NodeTree {
     passes: Option<PassLists>,
     /// The list `draw` fills, kept from one frame to the next: made
     /// anew each frame it was two items a node asked of the allocator,
-    /// with all the growing on the way (v0.5 Q13, ADR-132). Behind a
+    /// with all the growing on the way (v0.5 Q13, ADR-133). Behind a
     /// lock because `draw` takes `&self`.
     draw_items: std::sync::Mutex<Vec<DrawItem>>,
     /// On-screen touch controls, the gesture recogniser and the mouse
@@ -1649,7 +1649,7 @@ impl NodeTree {
                 DrawKind::Subtree => self.draw_subtree(item.id, item.z, ctx),
             }
             // The clock only when this draw is timed: `Option::and` read
-            // it for every item of every frame (v0.5 Q13, ADR-132).
+            // it for every item of every frame (v0.5 Q13, ADR-133).
             if let (Some(start), Some(end)) =
                 (ui_start, ui_start.and_then(|_| ember_core::perf::now()))
             {

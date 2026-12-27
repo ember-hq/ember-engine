@@ -1,6 +1,6 @@
 //! `NodeTree::draw` keeps its list of draws from one frame to the next
 //! and sorts it only when the walk left it out of order (v0.5 Q13,
-//! ADR-132): a frame must not see what the frame before drew, and the
+//! ADR-133): a frame must not see what the frame before drew, and the
 //! order must be the stable one, by z and then tree order.
 
 mod common;
