@@ -36,7 +36,8 @@ mod terrain;
 
 pub use noise::{Noise, NoiseKind, NoiseParams, base1, base2};
 pub use scatter::{
-    Candidate, KindRule, Point, Proposal, Scatter, ScatterMode, Span, scatter_area, scatter_line,
+    Allowed, Candidate, KindRule, Point, Proposal, Scatter, ScatterMode, Span, scatter_area,
+    scatter_line,
 };
 pub use seed::{
     Pcg32, Stream, WorldSeed, fnv1a64, mix, mix2, mix3, pick_weighted, splitmix64, unit,

@@ -881,6 +881,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `slope_step` | number | `4` | How far each side the ground's slope is measured, in pixels. |
 | `keep_out` | array | `{}` | Stretches of x where nothing is placed, each (from, to): the cabin, a path. |
 | `preview` | bool | `true` | On: its points are drawn with their kinds' markers. |
+| `preview_rules` | bool | `false` | On: tinted bands show where each kind may stand (its rules and mask), in its marker's colour under the ground, and the keep-out ranges in red. To tune by eye. |
 | `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
 
 ### ScatterKind

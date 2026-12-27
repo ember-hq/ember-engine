@@ -344,6 +344,10 @@ fn valid_name(name: &str) -> bool {
     !name.is_empty() && !name.contains('/') && name != "." && name != ".."
 }
 
+/// How long the procedural previews may take a frame before a big
+/// scatter leaves the rest of its chunks for the next frames (v0.5 G2).
+pub const PROCGEN_BUDGET: std::time::Duration = std::time::Duration::from_millis(6);
+
 /// The tree shape and root [`Document::node_ids`] walked at, and what it
 /// found.
 type IdsMemo = ((u64, NodeId), Arc<[NodeId]>);
@@ -833,6 +837,46 @@ impl Document {
     /// stale (v0.5).
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Make the procedural previews for the edit view (v0.5 G2,
+    /// ADR-121), where no process runs: every `NoiseLayer` draws with the
+    /// scene's `WorldSeed`, every `Scatter2D` places its points on its
+    /// ground, over its region or, following the camera, over `view`
+    /// (the edit view in scene units). Each node keeps what it made
+    /// until a setting it reads, the seed or the view (past a step)
+    /// changes, so panning and idle frames cost next to nothing. The
+    /// scene is not changed. Returns how many previews were made again.
+    pub fn preview_procgen(&mut self, view: Rect) -> usize {
+        let ids = self.node_ids();
+        let (mut layers, mut scatters) = (Vec::new(), Vec::new());
+        for &id in ids.iter() {
+            let Some(any) = self.tree.get(id).map(|n| n.as_any()) else {
+                continue;
+            };
+            if any.is::<ember_scene::NoiseLayer>() {
+                layers.push(id);
+            } else if any.is::<ember_scene::Scatter2D>() {
+                scatters.push(id);
+            }
+        }
+        if layers.is_empty() && scatters.is_empty() {
+            return 0;
+        }
+        let seed = ember_scene::world_seed(&self.tree);
+        // A big scatter makes what fits in this frame, nearest the middle
+        // first, and the rest in the next ones (its older points stay
+        // shown meanwhile): a dragged slider never stalls the editor.
+        let deadline = std::time::Instant::now() + PROCGEN_BUDGET;
+        let out_of_time = || std::time::Instant::now() >= deadline;
+        ember_scene::preview_procgen_of(
+            &mut self.tree,
+            seed,
+            view,
+            &layers,
+            &scatters,
+            &out_of_time,
+        )
     }
 
     pub fn undo_stack(&self) -> &[Command] {

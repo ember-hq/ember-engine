@@ -93,6 +93,33 @@ Rock) over `region`, or around the camera with `follow_camera`.
 Typical gaps are 1.5 to 2 times the radius; raise `tries` (up to 16) to
 pack them closer.
 
+## Tuning in the editor
+
+You do not need to press Play to tune a world. In the edit view:
+
+- Every `NoiseLayer` preview and `Scatter2D` uses the scene's `WorldSeed`.
+  Trees stand on their ground with their markers, older trees taller. With
+  `follow_camera` on, they fill the part of the world you look at as you pan
+  and zoom; without it, `preview_size` or `region` from the node's (0, 0).
+  What you see is what the game shows for the same view.
+- Drag a number's label in the inspector (`octaves`, `feature_size`, a
+  kind's `radius`, a rule's range) and the hills and trees follow while you
+  drag. Only what reads the changed value is made again.
+- A selected `NoiseLayer` shows a small picture of itself in the inspector,
+  under **Noise**: its line, or its 2D field in greys when `preview` is
+  Field.
+- A selected `WorldSeed` shows its code under **Seed code**. **Copy** puts
+  the code on the clipboard to share; **New seed** makes a new random world
+  (Ctrl+Z brings the old one back); type a code, a number or any word in the
+  field and press Enter or **Use** for that world.
+- Turn on a scatter's `preview_rules` to see why trees are where they are:
+  under the ground, a band in each kind's colour shows where its rules and
+  mask allow it, and keep-out ranges are tinted red. Area scatters tint
+  cells instead.
+
+Zoomed very far out, the previews cover the middle of the view only, so the
+editor stays quick.
+
 ## Endless worlds: one chunk at a time
 
 Every piece is a pure function of the seed and world coordinates, so a chunk

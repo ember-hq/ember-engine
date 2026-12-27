@@ -80,6 +80,13 @@ the starter kit.
   fills a `ChunkedTileMap` from a `NoiseLayer` and
   `ScatterSetup::chunk_points` gives a chunk's scattered points.
   `ember-player/fellcheck` fells a tree on a procgen ground with all four.
+- **Procedural previews in the editor** (ADR-121): tune a generated world
+  without pressing Play. The edit view draws `NoiseLayer`s and `Scatter2D`
+  trees with the scene's `WorldSeed`, over the part of the world you look
+  at, and they follow inspector sliders while you drag. A `NoiseLayer` shows
+  a thumbnail in the inspector; a `WorldSeed` shows its code with Copy, New
+  seed and a field for a code or any word. `Scatter2D.preview_rules` tints
+  where each kind may stand and the keep-out ranges.
 - **Help in the editor** (ADR-117), offline. F1 opens it; with a node
   selected, on that node's page (its properties, signals and methods).
   Help › What's New and All Changes show the release notes, and the
