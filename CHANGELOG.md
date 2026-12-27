@@ -9,6 +9,16 @@ the starter kit.
 
 ### Added
 
+- **Faster sprites and lights** (ADR-126). Sprites of one texture now
+  share GPU draw calls even when other sprites are drawn between them,
+  as long as they do not overlap those (overlapping sprites keep their
+  order, so every picture is the same, pixel for pixel), and sprites
+  under a turned or flipped parent no longer cost a draw call each.
+  Normal maps are written in one draw call instead of flushing for each.
+  On an M2 Pro the 4000-sprite benchmark went from 22.9 ms to 3.9 ms a
+  frame and the lights benchmark from 41.7 ms to 1.2 ms (270 ms to the
+  60 Hz floor in WebKit). The renderer counts what each frame sends the
+  GPU (`RenderStats`), and `make perf` writes a draw call guess per case.
 - **Performance numbers** (ADR-124). `make perf` plays fixed benchmark
   scenes for 300 frames each, window hidden, real renderer: many sprites,
   lights with normal maps, particles, a big TileMap, Luau-heavy scripts
