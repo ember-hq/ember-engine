@@ -1559,6 +1559,57 @@ end
     assert!(c.zoom < 4.0 && c.zoom > 2.0, "{}", c.zoom);
 }
 
+/// v0.5 E1: a script bursts particles without clearing those alive, and
+/// fires a one-shot again keeping its last burst.
+#[test]
+fn scripts_burst_particles_and_keep_them_on_a_restart() {
+    let mut tree = rooted("scripts/a.luau");
+    let sparks = spawn(&mut tree, {
+        let mut p = ember_scene::Particles2D::new().one_shot(4).named("Sparks");
+        p.amount = 12;
+        p.emitting = false;
+        p.lifetime = 10.0;
+        p.speed_min = 0.0;
+        p.speed_max = 0.0;
+        p
+    });
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            r#"
+export = { n = 0 }
+function process(self, dt)
+    self.n += 1
+    local sparks = self:get_node("Sparks")
+    if self.n == 1 then
+        sparks:burst(3)
+        sparks:burst(2, vec2(40, 50))
+    elseif self.n == 3 then
+        sparks:restart(true)
+    end
+end
+"#,
+        )],
+    );
+    g.frames(2);
+    assert_eq!(g.tree.take_script_errors(), Vec::<String>::new());
+    let p = g.tree.get_as::<ember_scene::Particles2D>(sparks).unwrap();
+    assert_eq!(p.alive(), 5);
+    assert_eq!(
+        p.dots()
+            .iter()
+            .filter(|d| d.pos == Vec2::new(40.0, 50.0))
+            .count(),
+        2
+    );
+    g.frames(2);
+    assert_eq!(g.tree.take_script_errors(), Vec::<String>::new());
+    // The kept restart fills what is left of the pool.
+    let p = g.tree.get_as::<ember_scene::Particles2D>(sparks).unwrap();
+    assert_eq!(p.alive(), 12);
+}
+
 #[test]
 fn a_bad_ease_or_target_is_an_error() {
     let mut tree = rooted("scripts/a.luau");

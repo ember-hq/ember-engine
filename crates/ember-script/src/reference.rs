@@ -911,8 +911,14 @@ pub const ENTRIES: &[Entry] = &[
     class(
         "Particles2D",
         "restart",
-        "particles:restart()",
-        "Clears the particles and emits again: how a `one_shot` fires once more.",
+        "particles:restart(keep?)",
+        "Clears the particles and emits again: how a `one_shot` fires once more. With `keep` true the particles alive stay and the random pattern goes on, so a one-shot fires again while its last burst is still in the air.",
+    ),
+    class(
+        "Particles2D",
+        "burst",
+        "particles:burst(count, at?)",
+        "Sends `count` particles out at its next step, emitting or not, without clearing those alive: from `at` (a world `vec2`) or the node, through its `emission_shape`. No more than its pool has free (`amount` minus those alive).",
     ),
     class(
         "AudioPlayer",

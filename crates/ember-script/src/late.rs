@@ -49,7 +49,7 @@ const BY_CLASS: &[(&str, &[&str])] = &[
             "slice",
         ],
     ),
-    ("Particles2D", &["restart"]),
+    ("Particles2D", &["restart", "burst"]),
     ("AudioPlayer", &["play", "stop"]),
     ("MusicPlayer", &["play", "stop", "is_playing"]),
     ("Camera2D", &["shake", "zoom_to", "frame", "release"]),
@@ -280,13 +280,25 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
     )?;
     t.raw_set(
         "restart",
-        lua.create_function(|lua, ud: AnyUserData| {
+        lua.create_function(|lua, (ud, keep): (AnyUserData, Option<bool>)| {
             on(lua, &ud, "restart", |n| {
                 if let Some(x) = cast::<AnimatedSprite>(n) {
                     x.restart();
+                } else if keep == Some(true) {
+                    cast::<Particles2D>(n)?.restart_keeping();
                 } else {
                     cast::<Particles2D>(n)?.restart();
                 }
+                Some(())
+            })
+        })?,
+    )?;
+    t.raw_set(
+        "burst",
+        lua.create_function(|lua, (ud, count, at): (AnyUserData, u32, Option<Vector>)| {
+            on(lua, &ud, "burst", |n| {
+                let at = at.map(|p| Vec2::new(p.x(), p.y()));
+                cast::<Particles2D>(n)?.burst(count, at);
                 Some(())
             })
         })?,

@@ -75,7 +75,7 @@ pub use label::{Label2D, TextAlign};
 pub use light::{Darkness2D, Light2D, Occluder2D};
 pub(crate) use parallax::rect_in_space;
 pub use parallax::{MAX_COPIES, Parallax, ParallaxLayer, ParallaxView};
-pub use particles::{Dot, Particles2D, ParticlesFinished};
+pub use particles::{Dot, EmissionShape, GroundHit, Particles2D, ParticlesFinished};
 pub use path::{Path2D, PathEnded, PathFollow2D};
 pub use physics::{
     Area2D, BodyEntered, BodyExited, CollisionObject2D, CollisionShape2D, CollisionShapeKind,
