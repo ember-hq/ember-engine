@@ -56,6 +56,10 @@ const COVERED: &[(&str, &str)] = &[
         "crates/ember-editor/tests/lossless.rs",
     ),
     (
+        "crates/ember-player/physicscheck/scenes/main.escene",
+        "crates/ember-editor/tests/lossless.rs",
+    ),
+    (
         "crates/ember-player/touchcheck/scenes/main.escene",
         "crates/ember-editor/tests/lossless.rs",
     ),
@@ -151,6 +155,25 @@ fn the_parallax_check_game_saves_unchanged() {
     let game = repo().join("crates/ember-player/parallaxcheck");
     let dir = std::env::temp_dir().join(format!("ember-parallaxcheck-{}", std::process::id()));
     for rel in ["scenes/main.escene", "scripts/drive.luau"] {
+        std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
+        std::fs::copy(game.join(rel), dir.join(rel)).unwrap();
+    }
+    let path = dir.join("scenes/main.escene");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut doc = Document::open(&path, ember_scene::builtin_classes()).unwrap();
+    doc.save().unwrap();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(saved, text);
+}
+
+/// The physics check's game (v0.5 P1): its rigid bodies and joints
+/// (densities, limits, motor, break limits) open and save byte for byte.
+#[test]
+fn the_physics_check_game_saves_unchanged() {
+    let game = repo().join("crates/ember-player/physicscheck");
+    let dir = std::env::temp_dir().join(format!("ember-physicscheck-{}", std::process::id()));
+    for rel in ["scenes/main.escene", "scripts/check.luau"] {
         std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
         std::fs::copy(game.join(rel), dir.join(rel)).unwrap();
     }
