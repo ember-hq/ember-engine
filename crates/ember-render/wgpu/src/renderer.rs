@@ -111,6 +111,8 @@ pub struct WgpuRenderer {
 
     shape: Shape,
     rounded: RoundedMesh,
+    /// Corners being placed, kept between draws so none allocates.
+    corners: Vec<Vertex>,
     circle_buffers: (Vec<circles::Point>, Vec<u16>),
     quads: Vec<GlyphQuad>,
 
@@ -199,6 +201,7 @@ impl WgpuRenderer {
             index_buffer: None,
             shape: Shape::default(),
             rounded: RoundedMesh::default(),
+            corners: Vec::new(),
             circle_buffers: (Vec::new(), Vec::new()),
             quads: Vec::new(),
             draws: 0,
@@ -359,20 +362,19 @@ impl WgpuRenderer {
     /// Draw the shape built in `self.shape`, in one colour.
     fn emit_shape(&mut self, color: Color) {
         let shape = std::mem::take(&mut self.shape);
+        let mut corners = std::mem::take(&mut self.corners);
         let color = bytes(color);
-        let corners: Vec<Vertex> = shape
-            .points
-            .iter()
-            .map(|p| {
-                let p = self.place(*p);
-                Vertex {
-                    position: [p.x, p.y],
-                    uv: [0.0, 0.0],
-                    color,
-                }
-            })
-            .collect();
+        corners.clear();
+        corners.extend(shape.points.iter().map(|p| {
+            let p = self.place(*p);
+            Vertex {
+                position: [p.x, p.y],
+                uv: [0.0, 0.0],
+                color,
+            }
+        }));
         self.emit(Source::White, &corners, &shape.indices);
+        self.corners = corners;
         self.shape = shape;
         self.shape.clear();
     }
@@ -439,20 +441,18 @@ impl WgpuRenderer {
         mesh.build(rect, radius, stroke, feather, segments);
         let c = bytes(color);
         let cam = self.draw_cam;
-        let corners: Vec<Vertex> = mesh
-            .points
-            .iter()
-            .zip(&mesh.alphas)
-            .map(|(p, a)| {
-                let p = self.place(cam.world_to_screen(*p));
-                Vertex {
-                    position: [p.x, p.y],
-                    uv: [0.0, 0.0],
-                    color: [c[0], c[1], c[2], (color.a * a * 255.0) as u8],
-                }
-            })
-            .collect();
+        let mut corners = std::mem::take(&mut self.corners);
+        corners.clear();
+        corners.extend(mesh.points.iter().zip(&mesh.alphas).map(|(p, a)| {
+            let p = self.place(cam.world_to_screen(*p));
+            Vertex {
+                position: [p.x, p.y],
+                uv: [0.0, 0.0],
+                color: [c[0], c[1], c[2], (color.a * a * 255.0) as u8],
+            }
+        }));
         self.emit(Source::White, &corners, &mesh.indices);
+        self.corners = corners;
         self.rounded = mesh;
     }
 
@@ -599,7 +599,12 @@ impl WgpuRenderer {
             }
         }
         gpu.queue.submit([encoder.finish()]);
-        self.stats.flushes += 1;
+        // A pass before the frame's end (something read the picture or
+        // changed a texture) is counted; the frame's own is not: the
+        // draw calls are already the batches.
+        if self.cleared {
+            self.stats.flushes += 1;
+        }
         self.cleared = true;
         self.vertices.clear();
         self.indices.clear();
@@ -913,23 +918,22 @@ impl RenderingServer for WgpuRenderer {
             }
         });
         let mut buffers = std::mem::take(&mut self.circle_buffers);
-        let mut corners = Vec::new();
-        let mut chunks: Vec<(Vec<Vertex>, Vec<u16>)> = Vec::new();
+        let mut corners = std::mem::take(&mut self.corners);
+        let model = self.model;
         circles::tessellate(screen, pixels, &mut buffers, |points, indices| {
             corners.clear();
             corners.extend(points.iter().map(|p| {
-                let at = self.place(Vec2::new(p.x, p.y));
+                let at = Vec2::new(p.x, p.y);
+                let at = model.map_or(at, |m| m.transform_point2(at));
                 Vertex {
                     position: [at.x, at.y],
                     uv: [0.0, 0.0],
                     color: p.color,
                 }
             }));
-            chunks.push((corners.clone(), indices.to_vec()));
+            self.emit(Source::White, &corners, indices);
         });
-        for (corners, indices) in &chunks {
-            self.emit(Source::White, corners, indices);
-        }
+        self.corners = corners;
         self.circle_buffers = buffers;
     }
 
@@ -1059,21 +1063,25 @@ impl RenderingServer for WgpuRenderer {
         let whole = vertices.len() / 3 * 3;
         let cam = self.draw_cam;
         // Whole triangles, under what sixteen-bit indices can name.
+        let mut corners = std::mem::take(&mut self.corners);
+        let mut indices = std::mem::take(&mut self.shape.indices);
         for chunk in vertices[..whole].chunks(3 * 20_000) {
-            let corners: Vec<Vertex> = chunk
-                .iter()
-                .map(|v| {
-                    let p = self.place(cam.world_to_screen(v.pos));
-                    Vertex {
-                        position: [p.x, p.y],
-                        uv: [0.0, 0.0],
-                        color: bytes(v.color),
-                    }
-                })
-                .collect();
-            let indices: Vec<u16> = (0..chunk.len() as u16).collect();
+            corners.clear();
+            corners.extend(chunk.iter().map(|v| {
+                let p = self.place(cam.world_to_screen(v.pos));
+                Vertex {
+                    position: [p.x, p.y],
+                    uv: [0.0, 0.0],
+                    color: bytes(v.color),
+                }
+            }));
+            indices.clear();
+            indices.extend(0..chunk.len() as u16);
             self.emit(Source::White, &corners, &indices);
         }
+        indices.clear();
+        self.shape.indices = indices;
+        self.corners = corners;
     }
 
     fn draw_sprite(&mut self, texture: TextureId, dst: Rect, src: Option<Rect>, tint: Color) {
