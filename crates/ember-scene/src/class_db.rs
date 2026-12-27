@@ -204,6 +204,9 @@ pub const BUILTIN_GROUPS: &[(&str, NodeGroup)] = &[
     ("Area2D", NodeGroup::Physics),
     ("StaticBody2D", NodeGroup::Physics),
     ("KinematicBody2D", NodeGroup::Physics),
+    ("RigidBody2D", NodeGroup::Physics),
+    ("HingeJoint2D", NodeGroup::Physics),
+    ("WeldJoint2D", NodeGroup::Physics),
     ("CanvasLayer", NodeGroup::Ui),
 ];
 
@@ -238,6 +241,9 @@ pub const BUILTIN_CLASSES: &[&str] = &[
     "Area2D",
     "StaticBody2D",
     "KinematicBody2D",
+    "RigidBody2D",
+    "HingeJoint2D",
+    "WeldJoint2D",
     "CanvasLayer",
 ];
 
@@ -285,6 +291,9 @@ pub fn register_builtin(classes: &mut ClassDB) {
     add::<crate::Area2D>(classes);
     add::<crate::StaticBody2D>(classes);
     add::<crate::KinematicBody2D>(classes);
+    add::<crate::RigidBody2D>(classes);
+    add::<crate::HingeJoint2D>(classes);
+    add::<crate::WeldJoint2D>(classes);
     add::<crate::CanvasLayer>(classes);
 }
 

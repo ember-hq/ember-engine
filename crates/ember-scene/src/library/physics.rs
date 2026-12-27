@@ -75,10 +75,14 @@ pub enum CollisionShapeKind {
     #[default]
     Rect,
     Circle,
+    /// A rounded stick, upright: `radius` wide, `height` tall (v0.5 P1).
+    Capsule,
+    /// A convex polygon through `points`, at most 8 (v0.5 P1).
+    Polygon,
 }
 
 impl CollisionShapeKind {
-    pub const NAMES: [&'static str; 2] = ["Rect", "Circle"];
+    pub const NAMES: [&'static str; 4] = ["Rect", "Circle", "Capsule", "Polygon"];
 }
 
 impl VariantValue for CollisionShapeKind {
@@ -90,17 +94,24 @@ impl VariantValue for CollisionShapeKind {
         match v.as_str()? {
             "Rect" => Some(Self::Rect),
             "Circle" => Some(Self::Circle),
+            "Capsule" => Some(Self::Capsule),
+            "Polygon" => Some(Self::Polygon),
             _ => None,
         }
     }
 }
 
-/// A rectangle (`size`) or circle (`radius`) centred on the node's
-/// origin, given to its parent [`Area2D`] or body. `disabled` takes it
-/// out of every test. Draws nothing in the game; the editor outlines it.
-/// With `casts_shadow`, it stops the light of a `Light2D` whose `shadows`
-/// are on (v0.4 L3), as it stops bodies: scaled, never rotated, and
-/// whether `disabled` or not.
+/// A rectangle (`size`), circle (`radius`), capsule (`radius` and
+/// `height`, upright) or convex polygon (`points`, at most 8) centred on
+/// the node's origin, given to its parent [`Area2D`] or body. `disabled`
+/// takes it out of every test. Draws nothing in the game; the editor
+/// outlines it. With `casts_shadow`, it stops the light of a `Light2D`
+/// whose `shadows` are on (v0.4 L3), as it stops bodies: scaled, never
+/// rotated, and whether `disabled` or not.
+///
+/// A `RigidBody2D` (and static bodies it meets) uses the exact shape,
+/// turned with the node. Areas, `move_and_slide` and raycasts use its
+/// box: a capsule or polygon counts as the box around it.
 #[derive(Node, Debug, Clone)]
 #[class_name = "CollisionShape2D"]
 pub struct CollisionShape2D {
@@ -111,16 +122,23 @@ pub struct CollisionShape2D {
     /// It still runs, moves and collides.
     #[export]
     pub visible: bool,
-    /// Rect uses size, Circle uses radius. It gives its parent area or body
-    /// this shape.
-    #[export(enum = "Rect,Circle")]
+    /// Rect uses size, Circle uses radius, Capsule radius and height, Polygon
+    /// points. It gives its parent area or body this shape.
+    #[export(enum = "Rect,Circle,Capsule,Polygon")]
     pub shape: CollisionShapeKind,
     /// The rectangle's width and height, in pixels, centred on the node.
     #[export]
     pub size: Vec2,
-    /// The circle's radius, in pixels.
+    /// The circle's or capsule's radius, in pixels.
     #[export]
     pub radius: f32,
+    /// The capsule's full height, in pixels, ends included.
+    #[export]
+    pub height: f32,
+    /// The polygon's corners, in the node's own pixels: at most 8, making a
+    /// convex shape (a dent is filled in).
+    #[export]
+    pub points: Vec<Vec2>,
     /// On: the shape takes no part in collisions or areas.
     #[export]
     pub disabled: bool,
@@ -137,6 +155,8 @@ impl Default for CollisionShape2D {
             shape: CollisionShapeKind::Rect,
             size: Vec2::splat(32.0),
             radius: 16.0,
+            height: 64.0,
+            points: Vec::new(),
             disabled: false,
             casts_shadow: false,
         }
@@ -162,6 +182,25 @@ impl CollisionShape2D {
         }
     }
 
+    /// An upright capsule `radius` wide and `height` tall.
+    pub fn capsule(radius: f32, height: f32) -> Self {
+        Self {
+            shape: CollisionShapeKind::Capsule,
+            radius,
+            height,
+            ..Self::default()
+        }
+    }
+
+    /// A convex polygon through `points` (at most 8).
+    pub fn polygon(points: Vec<Vec2>) -> Self {
+        Self {
+            shape: CollisionShapeKind::Polygon,
+            points,
+            ..Self::default()
+        }
+    }
+
     pub fn named(mut self, name: &str) -> Self {
         self.name = name.into();
         self
@@ -172,22 +211,111 @@ impl CollisionShape2D {
         self
     }
 
+    /// Builder: turned by `degrees`.
+    pub fn turned(mut self, degrees: f32) -> Self {
+        self.transform.rotation = degrees.to_radians();
+        self
+    }
+
+    /// The capsule's two end centres, on the node's own Y axis, and its
+    /// radius. A capsule shorter than its width is a circle (both ends
+    /// at the centre).
+    pub fn capsule_ends(&self) -> (Vec2, Vec2, f32) {
+        let r = self.radius.abs();
+        let half = (self.height.abs() / 2.0 - r).max(0.0);
+        (Vec2::new(0.0, -half), Vec2::new(0.0, half), r)
+    }
+
+    /// The box around the shape, in its own space, unscaled.
+    fn own_box(&self) -> Rect {
+        match self.shape {
+            CollisionShapeKind::Rect => Rect::new(
+                -self.size.x / 2.0,
+                -self.size.y / 2.0,
+                self.size.x,
+                self.size.y,
+            ),
+            CollisionShapeKind::Circle => {
+                let r = self.radius;
+                Rect::new(-r, -r, 2.0 * r, 2.0 * r)
+            }
+            CollisionShapeKind::Capsule => {
+                let r = self.radius.abs();
+                let h = self.height.abs().max(2.0 * r);
+                Rect::new(-r, -h / 2.0, 2.0 * r, h)
+            }
+            CollisionShapeKind::Polygon => {
+                let Some(first) = self.points.first() else {
+                    return Rect::new(0.0, 0.0, 0.0, 0.0);
+                };
+                let (min, max) = self
+                    .points
+                    .iter()
+                    .fold((*first, *first), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+                Rect::new(min.x, min.y, max.x - min.x, max.y - min.y)
+            }
+        }
+    }
+
     /// The shape in world space under `global` (the node's global
-    /// transform), and its centre: scaled, never rotated.
+    /// transform), and its centre: scaled, never rotated. A capsule or
+    /// polygon is the box around it.
     pub fn world_shape(&self, global: Affine2) -> (Shape, Vec2) {
         let scale = Vec2::new(
             global.matrix2.x_axis.length(),
             global.matrix2.y_axis.length(),
         );
-        let shape = match self.shape {
-            CollisionShapeKind::Rect => Shape::Aabb {
-                half_size: (self.size * scale / 2.0).abs(),
+        match self.shape {
+            CollisionShapeKind::Rect => (
+                Shape::Aabb {
+                    half_size: (self.size * scale / 2.0).abs(),
+                },
+                global.translation,
+            ),
+            CollisionShapeKind::Circle => (
+                Shape::Circle {
+                    radius: self.radius.abs() * scale.max_element(),
+                },
+                global.translation,
+            ),
+            CollisionShapeKind::Capsule | CollisionShapeKind::Polygon => {
+                let b = self.own_box();
+                let center = Vec2::new(b.x + b.w / 2.0, b.y + b.h / 2.0) * scale;
+                (
+                    Shape::Aabb {
+                        half_size: (Vec2::new(b.w, b.h) * scale / 2.0).abs(),
+                    },
+                    global.translation + center,
+                )
+            }
+        }
+    }
+
+    /// Like [`Self::world_shape`], but turned with the node: the box
+    /// around the turned shape (a circle stays a circle). Rigid bodies
+    /// register with this, so areas see a tumbling log where it is.
+    pub fn turned_world_shape(&self, global: Affine2) -> (Shape, Vec2) {
+        if self.shape == CollisionShapeKind::Circle {
+            return self.world_shape(global);
+        }
+        let b = self.own_box();
+        let corners = [
+            Vec2::new(b.x, b.y),
+            Vec2::new(b.x + b.w, b.y),
+            Vec2::new(b.x + b.w, b.y + b.h),
+            Vec2::new(b.x, b.y + b.h),
+        ];
+        let first = global.transform_point2(corners[0]);
+        let (min, max) = corners.iter().fold((first, first), |(lo, hi), c| {
+            let p = global.transform_point2(*c);
+            (lo.min(p), hi.max(p))
+        });
+        (
+            Shape::Aabb {
+                half_size: (max - min) / 2.0,
             },
-            CollisionShapeKind::Circle => Shape::Circle {
-                radius: self.radius.abs() * scale.max_element(),
-            },
-        };
-        (shape, global.translation)
+            (min + max) / 2.0,
+        )
     }
 }
 
@@ -213,8 +341,9 @@ impl Node for CollisionShape2D {
         out: &mut ember_servers::Outlines,
     ) {
         let area = light.bounds();
-        let at = Affine2::from_translation(space.translation);
-        match self.world_shape(space).0 {
+        let (shape, center) = self.world_shape(space);
+        let at = Affine2::from_translation(center);
+        match shape {
             Shape::Aabb { half_size } => {
                 let rect = Rect::new(
                     -half_size.x,
@@ -238,18 +367,7 @@ impl Node for CollisionShape2D {
     }
 
     fn local_bounds(&self) -> Option<Rect> {
-        Some(match self.shape {
-            CollisionShapeKind::Rect => Rect::new(
-                -self.size.x / 2.0,
-                -self.size.y / 2.0,
-                self.size.x,
-                self.size.y,
-            ),
-            CollisionShapeKind::Circle => {
-                let r = self.radius;
-                Rect::new(-r, -r, 2.0 * r, 2.0 * r)
-            }
-        })
+        Some(self.own_box())
     }
 }
 
@@ -565,6 +683,11 @@ pub(crate) fn shape_owner(node: &dyn Node) -> Option<ShapeOwner> {
         });
     }
     if let Some(body) = any.downcast_ref::<KinematicBody2D>() {
+        return Some(ShapeOwner::Body {
+            layer: body.collision_layer,
+        });
+    }
+    if let Some(body) = any.downcast_ref::<super::rigid::RigidBody2D>() {
         return Some(ShapeOwner::Body {
             layer: body.collision_layer,
         });

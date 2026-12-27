@@ -227,6 +227,13 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
         self
     }
 
+    /// The project's physics settings (v0.5 P1): pixels per metre,
+    /// gravity and sub-steps for rigid bodies.
+    pub fn with_physics_settings(mut self, settings: crate::PhysicsSettings) -> Self {
+        self.tree.set_physics_settings(settings);
+        self
+    }
+
     /// Swap the action map at runtime (rebinding), or
     /// drop it with `None`. Held actions start over: one held across
     /// the swap reads as pressed again on the next frame.

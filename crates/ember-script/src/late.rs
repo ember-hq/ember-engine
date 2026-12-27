@@ -9,9 +9,11 @@
 use crate::host::Shared;
 use crate::node::{NodeHandle, located};
 use ember_scene::{
-    AnimatedSprite, AudioPlayer, Camera2D, ChunkedTileMap, MusicPlayer, Node, NoiseLayer,
-    Particles2D, Scatter2D, TileMap, Timer, Tween, WorldSeedNode,
+    AnimatedSprite, AudioPlayer, Camera2D, ChunkedTileMap, HingeJoint2D, MusicPlayer, Node,
+    NoiseLayer, Particles2D, RigidBody2D, Scatter2D, TileMap, Timer, Tween, WeldJoint2D,
+    WorldSeedNode,
 };
+use glam::Vec2;
 use mlua::{AnyUserData, IntoLua, Lua, Table, Value, Vector};
 use std::rc::Rc;
 
@@ -56,6 +58,18 @@ const BY_CLASS: &[(&str, &[&str])] = &[
     ("WorldSeed", &["code", "set_text"]),
     ("TileMap", TILE_EDITS),
     ("ChunkedTileMap", CHUNKED),
+    (
+        "RigidBody2D",
+        &[
+            "apply_impulse",
+            "apply_force",
+            "apply_torque",
+            "apply_torque_impulse",
+            "is_sleeping",
+        ],
+    ),
+    ("HingeJoint2D", &["force", "torque", "angle", "is_broken"]),
+    ("WeldJoint2D", &["force", "torque", "is_broken"]),
 ];
 
 /// What both tile maps take (v0.5 T1, ADR-120).
@@ -104,6 +118,9 @@ fn class_of(node: &dyn Node) -> Option<&'static str> {
         _ if n.is::<WorldSeedNode>() => "WorldSeed",
         _ if n.is::<TileMap>() => "TileMap",
         _ if n.is::<ChunkedTileMap>() => "ChunkedTileMap",
+        _ if n.is::<RigidBody2D>() => "RigidBody2D",
+        _ if n.is::<HingeJoint2D>() => "HingeJoint2D",
+        _ if n.is::<WeldJoint2D>() => "WeldJoint2D",
         _ => return None,
     })
 }
@@ -285,6 +302,86 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
                 t.raw_set("bottom", nine.bottom)?;
             }
             Ok(Value::Table(t))
+        })?,
+    )?;
+    // A `RigidBody2D`'s pushes (v0.5 P1), applied at the next step.
+    type Push = fn(&mut RigidBody2D, Vec2, Option<Vec2>);
+    let pushes: [(&str, Push); 2] = [
+        ("apply_impulse", RigidBody2D::apply_impulse),
+        ("apply_force", RigidBody2D::apply_force),
+    ];
+    for (name, push) in pushes {
+        t.raw_set(
+            name,
+            lua.create_function(
+                move |lua, (ud, by, at): (AnyUserData, Vector, Option<Vector>)| {
+                    on(lua, &ud, name, |n| {
+                        let body = cast::<RigidBody2D>(n)?;
+                        let at = at.map(|v| Vec2::new(v.x(), v.y()));
+                        push(body, Vec2::new(by.x(), by.y()), at);
+                        Some(())
+                    })
+                },
+            )?,
+        )?;
+    }
+    type Turn = fn(&mut RigidBody2D, f32);
+    let turns: [(&str, Turn); 2] = [
+        ("apply_torque", RigidBody2D::apply_torque),
+        ("apply_torque_impulse", RigidBody2D::apply_torque_impulse),
+    ];
+    for (name, turn) in turns {
+        t.raw_set(
+            name,
+            lua.create_function(move |lua, (ud, amount): (AnyUserData, f32)| {
+                on(lua, &ud, name, |n| {
+                    turn(cast::<RigidBody2D>(n)?, amount);
+                    Some(())
+                })
+            })?,
+        )?;
+    }
+    t.raw_set(
+        "is_sleeping",
+        lua.create_function(|lua, ud: AnyUserData| {
+            on(lua, &ud, "is_sleeping", |n| {
+                cast::<RigidBody2D>(n).map(|b| b.is_sleeping())
+            })
+        })?,
+    )?;
+    // A joint's readings (v0.5 P1).
+    type Reading = (fn(&HingeJoint2D) -> f32, Option<fn(&WeldJoint2D) -> f32>);
+    let readings: [(&str, Reading); 3] = [
+        ("force", (HingeJoint2D::force, Some(WeldJoint2D::force))),
+        ("torque", (HingeJoint2D::torque, Some(WeldJoint2D::torque))),
+        ("angle", (HingeJoint2D::angle, None)),
+    ];
+    for (name, (hinge, weld)) in readings {
+        t.raw_set(
+            name,
+            lua.create_function(move |lua, ud: AnyUserData| {
+                on(lua, &ud, name, |n| {
+                    let any = n.as_any();
+                    if let Some(j) = any.downcast_ref::<HingeJoint2D>() {
+                        return Some(hinge(j));
+                    }
+                    Some(weld?(any.downcast_ref::<WeldJoint2D>()?))
+                })
+            })?,
+        )?;
+    }
+    t.raw_set(
+        "is_broken",
+        lua.create_function(|lua, ud: AnyUserData| {
+            on(lua, &ud, "is_broken", |n| {
+                let any = n.as_any();
+                any.downcast_ref::<HingeJoint2D>()
+                    .map(HingeJoint2D::is_broken)
+                    .or_else(|| {
+                        any.downcast_ref::<WeldJoint2D>()
+                            .map(WeldJoint2D::is_broken)
+                    })
+            })
         })?,
     )?;
     t.raw_set(

@@ -10,9 +10,14 @@
 //! (I1). The scene layer maps `NodeId ↔ u64` (ADR-017).
 
 mod linear;
+pub mod rigid;
 pub mod shape;
 
 pub use linear::LinearPhysics;
+pub use rigid::{
+    EmberRigid, MAX_POLYGON_CORNERS, PieceShape, RigidBodyDef, RigidEvent, RigidJointDef,
+    RigidJointKind, RigidKind, RigidPiece, RigidServer, RigidState,
+};
 pub use shape::{
     Collider, Contact, Shape, collide_contact, collides, contact, overlaps, segment_hit,
     swept_circle_vs_aabb, swept_circle_vs_obb,
@@ -71,4 +76,15 @@ pub trait PhysicsServer {
     ) -> Vec<(u64, Contact)>;
     fn raycast(&self, from: Vec2, to: Vec2, mask: CollisionMask) -> Option<RayHit>;
     fn rebuild(&mut self);
+
+    /// The rigid-body world (v0.5 P1, ADR-118), made on first use. `None`
+    /// for a server without one: rigid bodies then stay where they are.
+    fn rigid(&mut self) -> Option<&mut dyn RigidServer> {
+        None
+    }
+
+    /// The rigid-body world if it was made already.
+    fn rigid_ref(&self) -> Option<&dyn RigidServer> {
+        None
+    }
 }

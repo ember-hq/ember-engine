@@ -14,10 +14,13 @@
 //! | [`Timer`] | counts down and emits [`Timeout`] |
 //! | [`AudioPlayer`] | plays one sound clip |
 //! | [`MusicPlayer`] | loops a music clip, with fades |
-//! | [`CollisionShape2D`] | gives its parent a rectangle or circle (ADR-070) |
+//! | [`CollisionShape2D`] | gives its parent a rectangle, circle, capsule or polygon (ADR-070) |
 //! | [`Area2D`] | reports bodies entering and leaving ([`BodyEntered`], [`BodyExited`]) |
 //! | [`StaticBody2D`] | a wall or floor other things meet |
 //! | [`KinematicBody2D`] | moved by code: `move_and_slide`, `is_on_floor` |
+//! | [`RigidBody2D`] | moved by the physics: falls, rolls, stacks, bounces (v0.5 P1) |
+//! | [`HingeJoint2D`] | pins two bodies so they turn around it; breaks ([`JointBroken`]) |
+//! | [`WeldJoint2D`] | glues two bodies; breaks ([`JointBroken`]) |
 //! | [`Tween`] | animates one property of a node, then emits [`TweenFinished`] |
 //! | [`Path2D`] | a line of points |
 //! | [`PathFollow2D`] | rides its parent path ([`PathEnded`]) |
@@ -44,6 +47,7 @@ mod path;
 pub mod physics;
 mod plain;
 mod procgen;
+pub mod rigid;
 mod screen;
 mod shape;
 mod sprite;
@@ -70,6 +74,7 @@ pub use procgen::{
     LayerNoise, NoiseLayer, NoisePreview, Scatter2D, ScatterKind, ScatterMarker, ScatterSetup,
     WorldSeedNode, scatter_setup, world_seed,
 };
+pub use rigid::{HingeJoint2D, JointBroken, RigidBody2D, WeldJoint2D};
 pub use screen::ScreenEffect;
 pub use shape::{Shape2D, ShapeKind};
 pub use sprite::Sprite;

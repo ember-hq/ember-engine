@@ -70,6 +70,35 @@ pub struct Project {
     /// default.
     #[serde(default, skip_serializing_if = "is_default")]
     pub mouse_touch: bool,
+    /// Rigid-body physics (v0.5 P1, ADR-118): how many pixels make a
+    /// metre, gravity, sub-steps.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub physics: ProjectPhysics,
+}
+
+/// The project's rigid-body physics numbers (v0.5 P1, ADR-118). The
+/// physics runs in metres; `pixels_per_metre` turns the game's pixels
+/// into metres. `physics: (pixels_per_metre: 24.0)` in `game.eproject`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectPhysics {
+    /// How many pixels make one metre (32 by default). Rigid bodies move
+    /// best when what moves is between 0.1 and 10 metres.
+    pub pixels_per_metre: f32,
+    /// Gravity down the screen, in metres per second squared (9.81).
+    pub gravity: f32,
+    /// Solver sub-steps per physics step (4): more is stiffer and slower.
+    pub sub_steps: u32,
+}
+
+impl Default for ProjectPhysics {
+    fn default() -> Self {
+        Self {
+            pixels_per_metre: 32.0,
+            gravity: 9.81,
+            sub_steps: 4,
+        }
+    }
 }
 
 /// What the editor's Export copies of the game: every file of its folder
@@ -245,6 +274,7 @@ impl Project {
             export: ProjectExport::default(),
             dev_console: false,
             mouse_touch: false,
+            physics: ProjectPhysics::default(),
         }
     }
 
@@ -300,6 +330,13 @@ impl Project {
             && (vw == 0 || vh == 0)
         {
             return bad("`virtual_resolution` needs a width and a height".into());
+        }
+        let physics = &self.physics;
+        if !(physics.pixels_per_metre > 0.0 && physics.pixels_per_metre.is_finite()) {
+            return bad("`physics.pixels_per_metre` must be above 0".into());
+        }
+        if !(1..=16).contains(&physics.sub_steps) {
+            return bad("`physics.sub_steps` must be from 1 to 16".into());
         }
         check_path("main_scene", &self.main_scene, "escene")?;
         if let Some(p) = &self.actions {

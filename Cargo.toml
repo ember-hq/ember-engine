@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/ember-core",
+    "crates/ember-physics",
     "crates/ember-aseprite",
     "crates/ember-macros",
     "crates/ember-servers",
@@ -27,6 +28,7 @@ publish = false
 
 [workspace.dependencies]
 ember-core             = { path = "crates/ember-core" }
+ember-physics          = { path = "crates/ember-physics" }
 ember-macros           = { path = "crates/ember-macros" }
 ember-servers          = { path = "crates/ember-servers" }
 ember-render-macroquad = { path = "crates/ember-render/macroquad" }

@@ -37,6 +37,7 @@ pub mod tween;
 // Tile sets and sprite frames named by path, attached after a build (ADR-067).
 mod physics_world;
 mod resources;
+mod rigid_world;
 // Scripts attached to nodes: the tree's side (ADR-068).
 pub mod script;
 
@@ -61,12 +62,13 @@ pub use dev_console::DevConsole;
 pub use error::SceneError;
 pub use library::{
     Area2D, AudioPlayer, BodyEntered, BodyExited, Camera2D, CanvasItem, CanvasLayer,
-    CollisionObject2D, CollisionShape2D, CollisionShapeKind, Darkness2D, KinematicBody2D, Label2D,
-    LayerNoise, Light2D, LoadedTexture, MusicPlayer, NoiseLayer, NoisePreview, Occluder2D,
-    Parallax, ParallaxLayer, ParallaxView, Particles2D, ParticlesFinished, Path2D, PathEnded,
-    PathFollow2D, PlainNode, Scatter2D, ScatterKind, ScatterMarker, ScatterSetup, ScreenEffect,
-    Shape2D, ShapeKind, SlideCollision, Sprite, StaticBody2D, TextAlign, Timeout, Timer, Tween,
-    TweenFinished, WorldSeedNode, WorldView, load_texture_by_path, scatter_setup, world_seed,
+    CollisionObject2D, CollisionShape2D, CollisionShapeKind, Darkness2D, HingeJoint2D, JointBroken,
+    KinematicBody2D, Label2D, LayerNoise, Light2D, LoadedTexture, MusicPlayer, NoiseLayer,
+    NoisePreview, Occluder2D, Parallax, ParallaxLayer, ParallaxView, Particles2D,
+    ParticlesFinished, Path2D, PathEnded, PathFollow2D, PlainNode, RigidBody2D, Scatter2D,
+    ScatterKind, ScatterMarker, ScatterSetup, ScreenEffect, Shape2D, ShapeKind, SlideCollision,
+    Sprite, StaticBody2D, TextAlign, Timeout, Timer, Tween, TweenFinished, WeldJoint2D,
+    WorldSeedNode, WorldView, load_texture_by_path, scatter_setup, world_seed,
 };
 pub use material::{MaterialName, MaterialParams, MaterialRef, MaterialSlot, Shading};
 pub use node::{Node, NodeId, NodeName, PropertyHint, common_property_doc};
@@ -77,6 +79,7 @@ pub use packed::{
 };
 pub use profiler::{FrameProfile, PIPE_ENV, PIPE_MARK, PIPE_OFF, PIPE_ON, ScriptTime};
 pub use resources::attach_resources;
+pub use rigid_world::PhysicsSettings;
 pub use scene::{NodeRecord, SceneWriter};
 pub use scene_change::{SceneBuilder, SceneChange, SceneLibrary};
 pub use scene_loop::{SceneLoop, VirtualResolution};

@@ -218,7 +218,7 @@ pub fn class_info(class: &str) -> ClassInfo {
         ),
         "CollisionShape2D" => (
             "Gives its body or area a shape",
-            "A rectangle or a circle that gives the body or area it is under its shape for collisions.",
+            "A rectangle, circle, capsule or polygon that gives the body or area it is under its shape for collisions. Several under one RigidBody2D make one body.",
             None,
         ),
         "Area2D" => (
@@ -235,6 +235,21 @@ pub fn class_info(class: &str) -> ClassInfo {
             "A body moved by code: players, enemies",
             "A body a script moves with move_and_slide: it slides along walls and knows when it is on the floor. Give it a CollisionShape2D.",
             BODY,
+        ),
+        "RigidBody2D" => (
+            "A body the physics moves: falls, rolls, stacks",
+            "A body moved by the physics: gravity pulls it, it bounces off and rests on other bodies, joints hold it, and scripts push it with apply_impulse. Give it one or more CollisionShape2D.",
+            BODY,
+        ),
+        "HingeJoint2D" => (
+            "Pins two bodies so they turn around it",
+            "Joins two bodies at its place so they turn around it: a door, a seesaw, a felled tree on its stump. It can limit the angle, turn with a motor, and break when pulled too hard.",
+            None,
+        ),
+        "WeldJoint2D" => (
+            "Glues two bodies together until it breaks",
+            "Joins two bodies at its place so they move as one: a branch on a trunk, a plank on a post. It breaks when pulled or twisted too hard.",
+            None,
         ),
         "CanvasLayer" => (
             "A screen layer for HUDs and menus",

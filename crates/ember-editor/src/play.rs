@@ -214,10 +214,18 @@ impl PlaySession {
             ember_ui::register_script_signals();
             let root = r.root().to_path_buf();
             // The game's own saves, as `ember-player` gives them (U1).
-            let store = std::fs::read_to_string(root.join(ember_assets::project::PROJECT_FILE))
+            let project = std::fs::read_to_string(root.join(ember_assets::project::PROJECT_FILE))
                 .ok()
-                .and_then(|t| ember_assets::project::Project::from_ron(&t).ok())
-                .map(|p| ember_assets::storage::Storage::for_game(&p.slug));
+                .and_then(|t| ember_assets::project::Project::from_ron(&t).ok());
+            // The project's physics scale and gravity (v0.5 P1).
+            if let Some(p) = &project {
+                tree.set_physics_settings(ember_scene::PhysicsSettings {
+                    pixels_per_metre: p.physics.pixels_per_metre,
+                    gravity: p.physics.gravity,
+                    sub_steps: p.physics.sub_steps,
+                });
+            }
+            let store = project.map(|p| ember_assets::storage::Storage::for_game(&p.slug));
             let sink = output.clone();
             let made = ember_script::LuaHost::new(move |p| {
                 let held = texts.lock().ok().and_then(|t| t.get(p).cloned());

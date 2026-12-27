@@ -75,7 +75,13 @@ const ALLOWED: &[(&str, &[&str])] = &[
         &["ember-servers", "ember-core", "ember-input"],
     ),
     ("ember-audio-macroquad", &["ember-servers", "ember-core"]),
-    ("ember-servers", &["ember-core"]),
+    // The physics server's rigid backend runs on Ember's own physics
+    // library (ADR-118).
+    ("ember-servers", &["ember-core", "ember-physics"]),
+    // L0: Ember's own rigid-body library (fork of box2d-rust, ADR-118).
+    // It depends on nothing, not even ember-core, so it stays a plain
+    // library anyone can read and test alone.
+    ("ember-physics", &[]),
     ("ember-macros", &[]), // ADR-016: proc-macro hygiene
     ("ember-core", &[]),
     // L3: the script VM (ADR-068); S1 adds the scene, input and asset links.

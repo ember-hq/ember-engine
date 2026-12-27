@@ -400,6 +400,10 @@ fn register_builtin_signals(map: &mut HashMap<String, Connector>) {
             |s| vec![ScriptArg::Value(Variant::Vec2(s.moved))],
         ),
     );
+    map.insert(
+        "broken".into(),
+        connector::<crate::JointBroken>(|s| s.joint, |_| Vec::new()),
+    );
 }
 
 /// Let scripts connect to the engine signal `T` as `name`: `from` says
@@ -408,7 +412,8 @@ fn register_builtin_signals(map: &mut HashMap<String, Connector>) {
 /// a name again replaces it. The engine's own are registered already:
 /// `timeout`, `animation_finished` (clip), `tween_finished`,
 /// `path_ended`, `particles_finished`, `body_entered` / `body_exited`
-/// (body), `chunk_needed` (chunk x, y, its cells x, y, w, h, seed),
+/// (body; from an `Area2D` or a `RigidBody2D`), `broken` (a joint),
+/// `chunk_needed` (chunk x, y, its cells x, y, w, h, seed),
 /// `chunk_dropped` (chunk x, y), `origin_shifted` (moved).
 pub fn register_signal<T: Signal>(
     name: &str,

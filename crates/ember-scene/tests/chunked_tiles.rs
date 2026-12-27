@@ -512,3 +512,42 @@ fn shadows_run_on_over_chunk_borders() {
     let (a, b) = (top[0][0].x, top[0][1].x);
     assert!(a.min(b) < 40.0 && a.max(b) > 40.0, "{a} {b}");
 }
+
+/// Wave 3: an endless map holds rigid bodies too (P1's rigid world reads
+/// its held chunks through T1's tile collider), and a dig under a
+/// resting crate lets it fall into the hole.
+#[test]
+fn a_rigid_crate_rests_on_an_endless_map_and_falls_into_a_dig() {
+    let mut w = World::new(map());
+    // Ground top at row 10 (160 px), a hill every 7 columns: stand on
+    // column 3 (x 48..64), well away from the hills at 0 and 7.
+    let body = w
+        .tree
+        .insert(ember_scene::RigidBody2D::new().at(Vec2::new(56.0, 100.0)));
+    let world = w.tree.parent(w.map).unwrap();
+    w.tree.attach(body, world).unwrap();
+    let shape = w
+        .tree
+        .insert(ember_scene::CollisionShape2D::rect(Vec2::splat(12.0)));
+    w.tree.attach(shape, body).unwrap();
+    for _ in 0..180 {
+        w.frame();
+    }
+    let y = |w: &World| {
+        w.tree
+            .get_as::<ember_scene::RigidBody2D>(body)
+            .unwrap()
+            .transform
+            .position
+            .y
+    };
+    assert!((y(&w) - 154.0).abs() < 1.0, "rests on the snow: {}", y(&w));
+    // Dig a 3-wide, 4-deep pit under it: only that changes, and the
+    // crate falls in.
+    let m = w.tree.get_as_mut::<ChunkedTileMap>(w.map).unwrap();
+    m.fill_rect(2, 10, 3, 4, None);
+    for _ in 0..180 {
+        w.frame();
+    }
+    assert!((y(&w) - 218.0).abs() < 1.5, "fell into the pit: {}", y(&w));
+}
