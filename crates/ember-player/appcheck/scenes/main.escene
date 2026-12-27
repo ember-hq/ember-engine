@@ -1,0 +1,111 @@
+(
+    format: 1,
+    uid: "uid://app_check_main",
+    nodes: [
+        (
+            name: "Clearing",
+            class: "Node2D",
+            script: "scripts/clearing.luau",
+        ),
+        (
+            name: "Ground",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "color": Color(0.16, 0.22, 0.14, 1.0),
+                "position": Vec2(320.0, 180.0),
+                "size": Vec2(2000.0, 2000.0),
+            },
+        ),
+        (
+            name: "Sapling1",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "color": Color(0.45, 0.8, 0.35, 1.0),
+                "position": Vec2(120.0, 230.0),
+                "radius": Float(0.0),
+                "shape": String("Circle"),
+            },
+        ),
+        (
+            name: "Sapling2",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "color": Color(0.45, 0.8, 0.35, 1.0),
+                "position": Vec2(220.0, 230.0),
+                "radius": Float(0.0),
+                "shape": String("Circle"),
+            },
+        ),
+        (
+            name: "Sapling3",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "color": Color(0.45, 0.8, 0.35, 1.0),
+                "position": Vec2(320.0, 230.0),
+                "radius": Float(0.0),
+                "shape": String("Circle"),
+            },
+        ),
+        (
+            name: "Sapling4",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "color": Color(0.45, 0.8, 0.35, 1.0),
+                "position": Vec2(420.0, 230.0),
+                "radius": Float(0.0),
+                "shape": String("Circle"),
+            },
+        ),
+        (
+            name: "Sapling5",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "color": Color(0.45, 0.8, 0.35, 1.0),
+                "position": Vec2(520.0, 230.0),
+                "radius": Float(0.0),
+                "shape": String("Circle"),
+            },
+        ),
+        (
+            name: "Hud",
+            class: "CanvasLayer",
+            parent: ".",
+        ),
+        (
+            name: "Ui",
+            class: "UiRoot",
+            parent: "Hud",
+            properties: {
+                "keyboard": Bool(false),
+            },
+        ),
+        (
+            name: "Said",
+            class: "Label",
+            parent: "Hud/Ui",
+            properties: {
+                "align": String("center"),
+                "anchors": String("top_wide"),
+                "offset": Vec2(0.0, 12.0),
+                "text": String("Plant with Space or a tap"),
+            },
+        ),
+        (
+            name: "Focus",
+            class: "Label",
+            parent: "Hud/Ui",
+            properties: {
+                "align": String("center"),
+                "anchors": String("bottom_wide"),
+                "offset": Vec2(0.0, -36.0),
+                "text": String(""),
+            },
+        ),
+    ],
+)
