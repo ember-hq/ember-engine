@@ -696,13 +696,16 @@ impl RigidWorld {
             }
             return true;
         };
-        if let Some(j) = self.joints.get(&id) {
+        if let Some(j) = self.joints.get_mut(&id) {
             let same = j.a == a
                 && j.b == b
-                && j.kind == kind
                 && j.collide == link.collide_connected
                 && rigid.has_joint(j.handle);
-            if same {
+            // A new motor speed or limit changes the joint in place
+            // (v0.5 P1): made again, a hinge would count its angle from
+            // where it is now and the bodies' turn would jump.
+            if same && (j.kind == kind || rigid.set_joint_kind(j.handle, kind)) {
+                j.kind = kind;
                 rigid.set_joint_break(j.handle, never(link.break_force), never(link.break_torque));
                 return true;
             }
@@ -863,6 +866,11 @@ pub(crate) fn split_carved_bodies(tree: &mut NodeTree, order: &[NodeId]) -> Vec<
             if tree.attach(new_body, parent).is_err() || tree.reparent(sprite, new_body).is_err() {
                 tree.remove(new_body);
                 continue;
+            }
+            // The copy is in the body's groups (v0.5 P1): a game that
+            // tags its wood finds every piece.
+            for group in tree.groups_of(id).to_vec() {
+                tree.add_to_group(new_body, &group);
             }
             made.push(new_body);
         }

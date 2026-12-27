@@ -588,23 +588,29 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
             },
         )?,
     )?;
+    let s = shared.clone();
     t.raw_set(
         "pixel_solid",
-        lua.create_function(|lua, (ud, x, y): (AnyUserData, f32, f32)| {
+        lua.create_function(move |lua, (ud, x, y): (AnyUserData, f32, f32)| {
+            pixels_now(lua, &s, &ud, "pixel_solid")?;
             on(lua, &ud, "pixel_solid", |n| {
                 cast::<CarvableSprite>(n).map(|c| c.pixel_solid(x.floor() as i32, y.floor() as i32))
             })
         })?,
     )?;
+    let s = shared.clone();
     t.raw_set(
         "count_solid",
-        lua.create_function(|lua, (ud, x, y, w, h): (AnyUserData, f32, f32, f32, f32)| {
-            on(lua, &ud, "count_solid", |n| {
-                let c = cast::<CarvableSprite>(n)?;
-                let at = |v: f32| v.max(0.0) as u32;
-                Some(c.count_solid(at(x), at(y), at(w), at(h)))
-            })
-        })?,
+        lua.create_function(
+            move |lua, (ud, x, y, w, h): (AnyUserData, f32, f32, f32, f32)| {
+                pixels_now(lua, &s, &ud, "count_solid")?;
+                on(lua, &ud, "count_solid", |n| {
+                    let c = cast::<CarvableSprite>(n)?;
+                    let at = |v: f32| v.max(0.0) as u32;
+                    Some(c.count_solid(at(x), at(y), at(w), at(h)))
+                })
+            },
+        )?,
     )?;
     let s = shared.clone();
     t.raw_set(
@@ -618,9 +624,11 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
             Ok(Vector::new(p.x, p.y, 0.0))
         })?,
     )?;
+    let s = shared.clone();
     t.raw_set(
         "area",
-        lua.create_function(|lua, ud: AnyUserData| {
+        lua.create_function(move |lua, ud: AnyUserData| {
+            pixels_now(lua, &s, &ud, "area")?;
             on(lua, &ud, "area", |n| {
                 cast::<CarvableSprite>(n).map(|c| c.area())
             })
@@ -893,6 +901,33 @@ impl ToLocal {
 /// Cut the `CarvableSprite` of `ud` with `f`, given the map from world
 /// space to its own; it catches up (texture, shapes, split, signals)
 /// before the frame is drawn. The pixels cut.
+/// Load a carvable sprite's pictures now if its paths changed (a node
+/// made or given a texture this frame): its pixels are there for the
+/// call that follows, not a frame later (v0.5 P1).
+fn pixels_now(lua: &Lua, shared: &Rc<Shared>, ud: &AnyUserData, method: &str) -> mlua::Result<()> {
+    let wanted = on(lua, ud, method, |n| {
+        cast::<CarvableSprite>(n).map(|c| {
+            (
+                c.paths_to_load(),
+                ember_scene::NodeName::name(c).to_string(),
+            )
+        })
+    })?;
+    let (Some(paths), name) = wanted else {
+        return Ok(());
+    };
+    let images = shared.with_ctx(|ctx, _| {
+        ctx.assets()
+            .map(|a| ember_scene::read_images(a, &name, &paths))
+    })?;
+    if let Some(images) = images {
+        on(lua, ud, method, |n| {
+            cast::<CarvableSprite>(n).map(|c| c.load_images(paths, images))
+        })?;
+    }
+    Ok(())
+}
+
 fn carve(
     lua: &Lua,
     shared: &Rc<Shared>,
@@ -900,6 +935,7 @@ fn carve(
     method: &str,
     f: impl FnOnce(&mut CarvableSprite, &ToLocal) -> u32,
 ) -> mlua::Result<u32> {
+    pixels_now(lua, shared, ud, method)?;
     let id = id_of(lua, ud, method)?;
     let to_local = shared.with_ctx(|ctx, frame| {
         // SAFETY: the running frame's node, lent by `LuaHost::run` for as

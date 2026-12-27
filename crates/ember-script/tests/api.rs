@@ -2035,6 +2035,38 @@ end
 }
 
 #[test]
+fn a_carvable_sprite_a_script_makes_has_its_pixels_at_once() {
+    const PIXEL: &[u8] = include_bytes!("../../../assets/test_fixtures/pixel.png");
+    // Made and counted in the same call (v0.5 P1): no frame of 0 pixels.
+    let mut tree = NodeTree::with_root(Node2D::default());
+    let root = tree.root().unwrap();
+    tree.set_script(root, ScriptRef::new("scripts/a.luau"));
+    let script = br#"
+export = { made = -1, counted = -1, cut = -1 }
+local done = false
+function process(self, dt)
+    if done then return end
+    done = true
+    local log = tree.new("CarvableSprite", { texture = "art/log.png" }, self)
+    self.made = log:area()
+    self.counted = log:count_solid(0, 0, 2, 1)
+    self.cut = log:carve_circle(log:global_position(), 3)
+end
+"#;
+    let mut g = Game::project(tree, &[("art/log.png", PIXEL), ("scripts/a.luau", script)]);
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    let int = |g: &Game, k: &str| match g.field(root, k) {
+        Some(Variant::Int(n)) => n,
+        Some(Variant::Float(f)) => f as i64,
+        other => panic!("{k}: {other:?}"),
+    };
+    assert_eq!(int(&g, "made"), 4);
+    assert_eq!(int(&g, "counted"), 2);
+    assert!(int(&g, "cut") > 0, "cut in the frame it was made");
+}
+
+#[test]
 fn a_script_reads_the_slices_of_an_aseprite_sprite() {
     // 4 × 2 pixels; `body` is a hit box, `panel` has a nine-patch centre.
     let mut b = ember_aseprite::builder::AseBuilder::rgba(4, 2);

@@ -140,6 +140,35 @@ fn a_cut_through_splits_the_log_in_two_nodes() {
 }
 
 #[test]
+fn a_split_off_piece_keeps_the_texture_name_and_groups() {
+    // As if loaded from `art/log.png` (v0.5 P1): the piece names the same
+    // picture, so a game can tell what wood it is, and is in the same
+    // groups. It keeps its own cut pixels (it does not load the whole
+    // picture again).
+    let mut s = CarvableSprite::new("art/log.png");
+    s.load_images(
+        ("art/log.png".into(), String::new(), String::new()),
+        (Some(log_image(100, 20)), None, None),
+    );
+    let (mut g, id) = game(s.at(Vec2::new(300.0, 200.0)), false);
+    g.tree.add_to_group(id, "wood");
+    g.tree.add_to_group(id, "birch");
+    log(&mut g, id).carve_line(Vec2::new(-20.0, -20.0), Vec2::new(-20.0, 20.0), 2.0);
+    g.process(0.016);
+    let piece = g.tree.nodes_in_group("wood");
+    assert_eq!(piece.len(), 2, "{piece:?}");
+    let piece = piece[1];
+    assert_eq!(g.tree.groups_of(piece), ["wood", "birch"]);
+    let p = g.tree.get_as::<CarvableSprite>(piece).unwrap();
+    assert_eq!(p.texture, "art/log.png");
+    assert_eq!(p.area(), 29 * 20);
+    g.process(0.016);
+    let p = g.tree.get_as::<CarvableSprite>(piece).unwrap();
+    assert_eq!(p.area(), 29 * 20, "still its own pixels a frame later");
+    assert_eq!(p.size(), Vec2::new(29.0, 20.0));
+}
+
+#[test]
 fn crumbs_are_cleared_not_split_off() {
     let (mut g, id) = game(CarvableSprite::from_image(log_image(30, 30)), false);
     // Cut off a 2×2 bit in the top-left corner: 4 pixels, under 6.

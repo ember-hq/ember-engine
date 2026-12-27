@@ -154,6 +154,7 @@ fn a_split_under_a_rigid_body_gives_each_piece_a_body() {
         b.mass = 12.0;
         b.friction = 0.9;
         body = add(tree, root, b);
+        tree.add_to_group(body, "logs");
         sprite = add(
             tree,
             body,
@@ -178,6 +179,7 @@ fn a_split_under_a_rigid_body_gives_each_piece_a_body() {
     let nb = g.tree.get_as::<RigidBody2D>(new).unwrap();
     assert_eq!(nb.name(), "Log_1");
     assert_eq!(nb.friction, 0.9, "the body's settings");
+    assert_eq!(g.tree.groups_of(new), ["logs"], "and its groups");
     let ob = g.tree.get_as::<RigidBody2D>(body).unwrap();
     // The mass is shared by area: 79 × 20 kept, 39 × 20 moved.
     assert!((ob.mass + nb.mass - 12.0).abs() < 1e-4);

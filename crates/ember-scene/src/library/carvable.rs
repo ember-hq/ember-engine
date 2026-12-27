@@ -491,34 +491,38 @@ impl CarvableSprite {
         self.version += 1;
     }
 
-    /// Load what the paths name, when they changed.
-    fn load(&mut self, ctx: &mut NodeContext) {
+    /// The paths (texture, normal map, carved mask) when they changed
+    /// since they were last loaded: what [`load_images`](Self::load_images)
+    /// wants. `None`: the pictures are current.
+    pub fn paths_to_load(&self) -> Option<(String, String, String)> {
         let paths = (
             self.texture.clone(),
             self.normal_map.clone(),
             self.carved_mask.clone(),
         );
-        if self.loaded == paths || (self.set_by_game && self.texture.is_empty()) {
+        (self.loaded != paths && !(self.set_by_game && self.texture.is_empty())).then_some(paths)
+    }
+
+    /// Load what the paths name, when they changed.
+    fn load(&mut self, ctx: &mut NodeContext) {
+        let Some(paths) = self.paths_to_load() else {
             return;
-        }
+        };
         let Some(assets) = ctx.assets() else {
             return;
         };
-        let read = |path: &str| -> Option<Image> {
-            if path.is_empty() {
-                return None;
-            }
-            match assets.image(path) {
-                Ok(i) => Some(i),
-                Err(e) => {
-                    ember_core::log_warn!("⚠️  {}: {path}: {e}", self.name);
-                    None
-                }
-            }
-        };
-        let image = read(&paths.0);
-        let normal = read(&paths.1);
-        let cut = read(&paths.2);
+        let images = read_images(assets, &self.name, &paths);
+        self.load_images(paths, images);
+    }
+
+    /// Take the pictures `paths` named (as [`read_images`] reads them),
+    /// so the pixels are there at once: a script that made the node this
+    /// frame can count and cut them before its first `process` (v0.5 P1).
+    pub fn load_images(
+        &mut self,
+        paths: (String, String, String),
+        (image, normal, cut): (Option<Image>, Option<Image>, Option<Image>),
+    ) {
         let fits = |i: &Option<Image>, what: &str| match (i, &image) {
             (Some(i), Some(m)) if (i.width(), i.height()) != (m.width(), m.height()) => {
                 ember_core::log_warn!(
@@ -652,6 +656,12 @@ impl CarvableSprite {
                 + Vec2::new(r.w as f32, r.h as f32) / 2.0;
             let mut piece = CarvableSprite {
                 name: format!("{}_{}", self.name, self.split_count),
+                // The same picture's name (v0.5 P1), marked as loaded:
+                // the piece keeps its cropped pixels.
+                texture: self.texture.clone(),
+                normal_map: self.normal_map.clone(),
+                carved_mask: self.carved_mask.clone(),
+                loaded: self.loaded.clone(),
                 transform: Transform2D {
                     position: place.transform_point2(centre),
                     ..self.transform
@@ -682,6 +692,11 @@ impl CarvableSprite {
                 Some(parent) => ctx.spawn_child(parent, piece),
                 None => ctx.spawn(piece),
             };
+            // And the same groups.
+            let me = ctx.current_id();
+            for group in ctx.tree().groups_of(me).to_vec() {
+                ctx.tree().add_to_group(id, &group);
+            }
             spawned.push(id);
         }
         spawned
@@ -714,6 +729,29 @@ impl CarvableSprite {
         let (c, s) = (self.corner(), self.size());
         Some(Rect::new(c.x, c.y, s.x, s.y))
     }
+}
+
+/// The pictures `paths` (texture, normal map, carved mask) name, read
+/// from `assets`; an empty path or a file that cannot be read is `None`
+/// (said once, under `name`).
+pub fn read_images(
+    assets: &ember_assets::AssetServer,
+    name: &str,
+    paths: &(String, String, String),
+) -> (Option<Image>, Option<Image>, Option<Image>) {
+    let read = |path: &str| -> Option<Image> {
+        if path.is_empty() {
+            return None;
+        }
+        match assets.image(path) {
+            Ok(i) => Some(i),
+            Err(e) => {
+                ember_core::log_warn!("⚠️  {name}: {path}: {e}");
+                None
+            }
+        }
+    };
+    (read(&paths.0), read(&paths.1), read(&paths.2))
 }
 
 impl ConvexShapeSource for CarvableSprite {
