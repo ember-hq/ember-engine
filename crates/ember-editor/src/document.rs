@@ -826,6 +826,34 @@ impl Document {
         self.revision
     }
 
+    /// Make the procedural previews for the edit view (v0.5 G2,
+    /// ADR-121), where no process runs: every `NoiseLayer` draws with the
+    /// scene's `WorldSeed`, every `Scatter2D` places its points on its
+    /// ground, over its region or, following the camera, over `view`
+    /// (the edit view in scene units). Each node keeps what it made
+    /// until a setting it reads, the seed or the view (past a step)
+    /// changes, so panning and idle frames cost next to nothing. The
+    /// scene is not changed. Returns how many previews were made again.
+    pub fn preview_procgen(&mut self, view: Rect) -> usize {
+        let ids = self.node_ids();
+        let (mut layers, mut scatters) = (Vec::new(), Vec::new());
+        for &id in ids.iter() {
+            let Some(any) = self.tree.get(id).map(|n| n.as_any()) else {
+                continue;
+            };
+            if any.is::<ember_scene::NoiseLayer>() {
+                layers.push(id);
+            } else if any.is::<ember_scene::Scatter2D>() {
+                scatters.push(id);
+            }
+        }
+        if layers.is_empty() && scatters.is_empty() {
+            return 0;
+        }
+        let seed = ember_scene::world_seed(&self.tree);
+        ember_scene::preview_procgen_of(&mut self.tree, seed, view, &layers, &scatters)
+    }
+
     pub fn undo_stack(&self) -> &[Command] {
         &self.history[..self.cursor]
     }

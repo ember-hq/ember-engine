@@ -57,6 +57,7 @@ pub mod output;
 pub mod pace;
 pub mod palette;
 pub mod preview;
+pub mod procgen_view;
 pub mod profiler_view;
 pub mod project_tab;
 pub mod prop_row;
@@ -596,6 +597,9 @@ pub struct EditorApp {
     pub status: String,
     pending: Vec<Request>,
     inspector_stale: bool,
+    /// How long the last procedural preview that made something took,
+    /// in milliseconds (v0.5 G2): what a slider drag costs a frame.
+    pub procgen_ms: f32,
     outline_stale: bool,
     quit_armed: bool,
     panels: Option<Panels>,
@@ -891,6 +895,7 @@ impl EditorApp {
             status: "Click a node to inspect it".into(),
             pending: Vec::new(),
             inspector_stale: true,
+            procgen_ms: 0.0,
             outline_stale: true,
             quit_armed: false,
             panels: None,
@@ -1710,6 +1715,31 @@ impl EditorApp {
         out
     }
 
+    /// The edit view in scene units.
+    fn edit_view_rect(&self) -> Rect {
+        let area = self.layout.preview();
+        let camera = preview_camera(self.viewport, &self.layout);
+        let a = camera.screen_to_world(Vec2::new(area.x, area.y));
+        let b = camera.screen_to_world(Vec2::new(area.x + area.w, area.y + area.h));
+        let (lo, hi) = (a.min(b), a.max(b));
+        Rect::new(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y)
+    }
+
+    /// Procedural nodes preview in the edit view with the scene's seed,
+    /// over the view (v0.5 G2, ADR-121): nothing runs their `process`
+    /// there. What did not change is kept, so idle frames and pans cost
+    /// next to nothing.
+    fn preview_procgen(&mut self) {
+        if self.play.is_some() {
+            return;
+        }
+        let view = self.edit_view_rect();
+        let start = std::time::Instant::now();
+        if self.doc.preview_procgen(view) > 0 {
+            self.procgen_ms = start.elapsed().as_secs_f32() * 1000.0;
+        }
+    }
+
     /// What the inspector shows for the selection beyond its
     /// properties (E4).
     fn extras(&mut self) -> inspector::Extras {
@@ -1774,6 +1804,7 @@ impl EditorApp {
             incoming,
             material: self.material_view(id),
             clips: self.clips_view(id),
+            procgen: procgen_view::procgen_view(&self.doc, id),
         }
     }
 
@@ -5940,6 +5971,7 @@ impl Node for EditorApp {
         }
         // Nodes added, or whose file path was edited, load now.
         self.ready_doc(ctx.render());
+        self.preview_procgen();
         self.sync(ctx);
     }
 
@@ -6271,7 +6303,8 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
             .register::<ClassList>()
             .register::<ClassCard>()
             .register::<TopicList>()
-            .register::<PageView>(),
+            .register::<PageView>()
+            .register::<procgen_view::NoiseThumbView>(),
     );
     // The editor picks the pointer itself (`show_cursor`): the UI's
     // shape (a splitter's arrows) and the scene view's.
