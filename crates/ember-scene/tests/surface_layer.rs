@@ -532,6 +532,145 @@ fn a_walker_climbs_out_of_its_own_footprint() {
     assert!((p.y - 146.0).abs() < 0.6, "back on top: {p}");
 }
 
+/// The walker driving `body` (the one `walk` added).
+fn walker_of(w: &World) -> NodeId {
+    w.tree
+        .iter()
+        .find(|(_, n)| n.as_any().is::<Walk>())
+        .map(|(id, _)| id)
+        .unwrap()
+}
+
+fn place(w: &World, body: NodeId) -> Vec2 {
+    w.tree
+        .get_as::<KinematicBody2D>(body)
+        .unwrap()
+        .transform
+        .position
+}
+
+/// Random footprints and dug dents, a few pixels deep, over x 120..420.
+fn trample(w: &mut World, seed: u32) {
+    let mut rng = ember_core::rng::Rng::new(seed);
+    for _ in 0..40 {
+        let x = rng.next_f32_range(120.0, 420.0);
+        let width = rng.next_f32_range(2.0, 10.0);
+        let depth = rng.next_f32_range(0.5, 4.0);
+        if rng.next_f32_range(0.0, 1.0) < 0.6 {
+            w.layer_mut().press(x, depth * 2.0, width);
+        } else {
+            w.layer_mut().dig(x, depth, width);
+        }
+    }
+}
+
+/// A capsule walker (its box, in the kinematic world) or a round one
+/// at a slow walk
+/// over random footprints: with `smooth_collision` it glides over every
+/// small step, at each speed and seed (ADR-129).
+#[test]
+fn a_capsule_walker_glides_over_footprints_on_a_smooth_surface() {
+    let shapes = [
+        (CollisionShape2D::capsule(5.0, 20.0), 10.0),
+        (CollisionShape2D::circle(5.0), 5.0),
+    ];
+    for (seed, (shape, half)) in [1, 2, 3, 4].into_iter().zip(shapes.iter().cycle()) {
+        for speed in [20.0, 35.0, 60.0] {
+            let mut w = World::new();
+            w.layer_mut().smooth_collision = true;
+            w.layer_mut().repose = 0.0;
+            w.frame();
+            let body = w.body_with(Vec2::new(130.0, 130.0), false, shape.clone());
+            walk(&mut w, body, 0.0);
+            for _ in 0..30 {
+                w.frame();
+            }
+            trample(&mut w, seed);
+            let walker = walker_of(&w);
+            w.tree.get_as_mut::<Walk>(walker).unwrap().speed = speed;
+            let start = place(&w, body).x;
+            // Long enough to cover 220 px at this speed, and a bit.
+            let frames = (220.0 / speed * 60.0) as usize + 30;
+            let mut stuck = 0;
+            let mut last = start;
+            for _ in 0..frames {
+                w.frame();
+                let x = place(&w, body).x;
+                if x - last < speed * DT * 0.25 {
+                    stuck += 1;
+                }
+                last = x;
+            }
+            let p = place(&w, body);
+            assert!(
+                p.x - start > 215.0,
+                "seed {seed} at {speed} px/s stopped at {p} (from {start})"
+            );
+            assert!(
+                stuck <= 2,
+                "seed {seed} at {speed} px/s: {stuck} slow frames"
+            );
+            // On the snow, not sunk into the soil at 160.
+            assert!(p.y + half < 159.0, "seed {seed}: {p}");
+        }
+    }
+}
+
+/// Smooth or not, a tall wall of snow still stops a walker.
+#[test]
+fn a_tall_snow_wall_still_stops_a_walker() {
+    let mut w = World::new();
+    {
+        let l = w.layer_mut();
+        l.smooth_collision = true;
+        l.collision_slope = 0.0;
+        l.repose = 0.0;
+        l.max_depth = 64.0;
+    }
+    w.frame();
+    // Columns from x 300 on: 40 px of snow, 32 above the rest.
+    let cols = (150, 200);
+    w.layer_mut().set_columns(cols, 40.0);
+    let body = w.body_with(
+        Vec2::new(250.0, 130.0),
+        false,
+        CollisionShape2D::capsule(5.0, 20.0),
+    );
+    walk(&mut w, body, 0.0);
+    for _ in 0..30 {
+        w.frame();
+    }
+    let walker = walker_of(&w);
+    w.tree.get_as_mut::<Walk>(walker).unwrap().speed = 60.0;
+    for _ in 0..120 {
+        w.frame();
+    }
+    let p = place(&w, body);
+    assert!(p.x < 300.0 && p.x > 290.0, "stopped at the wall: {p}");
+    assert!(w.tree.get_as::<KinematicBody2D>(body).unwrap().is_on_wall());
+}
+
+/// The smooth surface's pieces meet without gaps, chunk to chunk.
+#[test]
+fn a_rigid_crate_rests_on_a_smooth_surface() {
+    let mut w = World::new();
+    w.layer_mut().smooth_collision = true;
+    w.frame();
+    trample(&mut w, 9);
+    let body = w.body(Vec2::new(250.0, 100.0), true);
+    for _ in 0..180 {
+        w.frame();
+    }
+    let y = w
+        .tree
+        .get_as::<ember_scene::RigidBody2D>(body)
+        .unwrap()
+        .transform
+        .position
+        .y;
+    assert!(y > 140.0 && y < 155.0, "rests on the snow: {y}");
+}
+
 #[test]
 fn a_rigid_crate_rests_on_the_snow() {
     let mut w = World::new();

@@ -94,12 +94,21 @@ How bodies stand on it:
   soft; packed snow is always firm.
 - `collision_slope` (0.5 px per px): the surface bodies stand on never
   rises faster than that, so a footprint or a dug edge is a small ramp.
-- **Give a walker round feet.** The physics pushes a box out along its
-  shortest axis: a box walker climbs a 1 px step only above about 60 px/s
-  and gets stuck in its own footprint below that. A circle (or capsule)
-  shape for the feet climbs at any speed. Let gravity build up (`vy +=
-  gravity * dt`) rather than setting a large constant fall speed, which
-  pushes into the ramp too hard.
+- `smooth_collision` (off): bodies stand on a smooth surface instead of
+  a box per run of columns: a line through the middles of the columns'
+  firm tops, in sloping pieces (`Ramp` shapes) whose seams never push a
+  body sideways. **Turn it on for a walker.** Any shape (box, capsule,
+  circle) then glides over footprints and dug dents at a slow walk
+  (20 px/s and up); only a step much steeper than 45° (a wall of snow
+  with `collision_slope` 0) stops it. Rigid bodies rest on the same
+  surface.
+- Without it, give a walker round feet. The physics pushes a box out
+  along its shortest axis: a box walker (and a capsule, which the
+  kinematic world sees as its box) climbs a 1 px step only above about
+  60 px/s and gets stuck in its own footprint below that. A circle
+  climbs at any speed. Either way, let gravity build up (`vy += gravity
+  * dt`) rather than setting a large constant fall speed, which pushes
+  into the ramp too hard.
 - `collides` off: nothing stands on it (a film of water, a dusting).
 
 Rigid bodies (crates, logs) rest on it too.

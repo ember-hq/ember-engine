@@ -33,6 +33,69 @@ pub(crate) trait TileCollider {
     fn collision_rows(&self, f: &mut dyn FnMut(i64, u64));
     /// The runs of `row`, in the map's own space.
     fn collision_row_runs(&self, row: i64, out: &mut Vec<Rect>);
+    /// The pieces of `row`, in the map's own space: its runs as boxes,
+    /// unless the collider has sloping pieces (a `SurfaceLayer2D` with
+    /// `smooth_collision`, v0.5 P1).
+    fn collision_row_pieces(&self, row: i64, out: &mut Vec<RowPiece>) {
+        let mut runs = Vec::new();
+        self.collision_row_runs(row, &mut runs);
+        out.extend(runs.into_iter().map(RowPiece::boxed));
+    }
+}
+
+/// One colliding piece of a row (v0.5 P1, ADR-129): the box `rect`, its
+/// top-left corner lowered by `drop[0]` and its top-right by `drop[1]`,
+/// `joined` where the same surface goes on past a side (see
+/// [`Shape::Ramp`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct RowPiece {
+    pub rect: Rect,
+    pub drop: [f32; 2],
+    pub joined: [bool; 2],
+}
+
+impl RowPiece {
+    pub(crate) fn boxed(rect: Rect) -> Self {
+        Self {
+            rect,
+            drop: [0.0; 2],
+            joined: [false; 2],
+        }
+    }
+
+    /// The piece's shape and centre after `global` (whose scale only is
+    /// used for the size: tile colliders do not turn).
+    pub(crate) fn placed(&self, global: Affine2) -> (Shape, Vec2) {
+        let r = self.rect;
+        let scale = Vec2::new(
+            global.matrix2.x_axis.length(),
+            global.matrix2.y_axis.length(),
+        );
+        let center = global.transform_point2(Vec2::new(r.x + r.w / 2.0, r.y + r.h / 2.0));
+        let half_size = (Vec2::new(r.w, r.h) * scale / 2.0).abs();
+        let shape = if self.drop == [0.0; 2] {
+            Shape::Aabb { half_size }
+        } else {
+            Shape::Ramp {
+                half_size,
+                drop: self.drop.map(|d| d * scale.y),
+                joined: self.joined,
+            }
+        };
+        (shape, center)
+    }
+
+    /// The piece's corners in the map's own space, clockwise on screen
+    /// from the top-left (a ramp dropped to its bottom repeats one).
+    pub(crate) fn corners(&self) -> [Vec2; 4] {
+        let r = self.rect;
+        [
+            Vec2::new(r.x, r.y + self.drop[0].clamp(0.0, r.h)),
+            Vec2::new(r.x + r.w, r.y + self.drop[1].clamp(0.0, r.h)),
+            Vec2::new(r.x + r.w, r.y + r.h),
+            Vec2::new(r.x, r.y + r.h),
+        ]
+    }
 }
 
 /// `node` as a [`TileCollider`], if it is one.
@@ -109,10 +172,6 @@ impl TileBodies {
             return;
         }
         entry.revision = revision;
-        let scale = Vec2::new(
-            global.matrix2.x_axis.length(),
-            global.matrix2.y_axis.length(),
-        );
         let mut seen = HashSet::new();
         let mut stale = Vec::new();
         map.collision_rows(&mut |row, rev| {
@@ -130,18 +189,12 @@ impl TileBodies {
                 }
             }
             runs.clear();
-            map.collision_row_runs(row, &mut runs);
+            map.collision_row_pieces(row, &mut runs);
             let handles = runs
                 .iter()
-                .map(|r| {
-                    let center =
-                        global.transform_point2(Vec2::new(r.x + r.w / 2.0, r.y + r.h / 2.0));
-                    let half_size = (Vec2::new(r.w, r.h) * scale / 2.0).abs();
-                    let h = physics.register(
-                        Shape::Aabb { half_size },
-                        center,
-                        CollisionMask::from_bits(layer),
-                    );
+                .map(|piece| {
+                    let (shape, center) = piece.placed(global);
+                    let h = physics.register(shape, center, CollisionMask::from_bits(layer));
                     owners.insert(h, id);
                     h
                 })

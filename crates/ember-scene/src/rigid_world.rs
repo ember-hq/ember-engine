@@ -768,17 +768,31 @@ fn map_pieces(tree: &NodeTree, id: NodeId, m: &Material, k: f32) -> Vec<RigidPie
     rows.sort_unstable();
     let mut runs = Vec::new();
     for row in rows {
-        map.collision_row_runs(row, &mut runs);
+        map.collision_row_pieces(row, &mut runs);
     }
     runs.into_iter()
-        .map(|r| {
+        .map(|piece| {
+            let r = piece.rect;
             let center = global.transform_point2(Vec2::new(r.x + r.w / 2.0, r.y + r.h / 2.0));
-            RigidPiece {
-                shape: PieceShape::Box {
+            let shape = if piece.drop == [0.0; 2] {
+                PieceShape::Box {
                     half_size: (Vec2::new(r.w, r.h) * scale / 2.0).abs() * k,
                     center: center * k,
                     angle: 0.0,
-                },
+                }
+            } else {
+                // A ramp (a SurfaceLayer2D's smooth surface): its hull.
+                let mut points: Vec<Vec2> = Vec::with_capacity(4);
+                for p in piece.corners() {
+                    let p = global.transform_point2(p) * k;
+                    if !points.iter().any(|q| q.distance_squared(p) < 1e-10) {
+                        points.push(p);
+                    }
+                }
+                PieceShape::Polygon { points }
+            };
+            RigidPiece {
+                shape,
                 density: m.density,
                 friction: m.friction,
                 restitution: m.restitution,

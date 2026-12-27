@@ -27,7 +27,7 @@
 //! (`tile_collision.rs`): one "row" per chunk, thin boxes from the
 //! surface down to the tile it rests on.
 
-use crate::tile_collision::TileCollider;
+use crate::tile_collision::{RowPiece, TileCollider};
 use crate::{
     ChunkedTileMap, DrawContext, Node, NodeContext, NodeId, NodeName, NodeTree, PropertyHint,
     TileMap,
@@ -336,7 +336,7 @@ impl Clone for Meshes {
 /// `base_depth`, `depth_noise`, `noise_size`, `stream`, `repose`,
 /// `sink`, `press_keep`, `fall_rate`, `collides`, `collision_slope`,
 /// `color`, `top_color`, `shade_color`, `pressed_color`, `edge_width`,
-/// `smooth_top`, `collision_smooth`, `edits`, `visible`, `z`. It has no place of its own: it draws where
+/// `smooth_top`, `smooth_collision`, `edits`, `visible`, `z`. It has no place of its own: it draws where
 /// its map is.
 #[derive(Clone)]
 pub struct SurfaceLayer2D {
@@ -377,6 +377,11 @@ pub struct SurfaceLayer2D {
     /// pixel: footprints and dug edges become ramps a walker climbs.
     /// `0`: the columns' own steps.
     pub collision_slope: f32,
+    /// Bodies stand on a smooth surface: a line through the columns'
+    /// middles, in sloping pieces whose seams never catch, instead of a
+    /// box per run of columns. A walker glides over small steps (v0.5
+    /// P1, ADR-129).
+    pub smooth_collision: bool,
     /// The body's colour, near the top.
     pub color: Color,
     /// The thin top edge.
@@ -443,6 +448,7 @@ impl Default for SurfaceLayer2D {
             fall_rate: 0.0,
             collides: true,
             collision_slope: 0.5,
+            smooth_collision: false,
             color: Color::rgb(0.93, 0.95, 1.0),
             top_color: Color::rgb(1.0, 1.0, 1.0),
             shade_color: Color::rgb(0.72, 0.79, 0.92),
@@ -1638,7 +1644,11 @@ impl SurfaceLayer2D {
     /// sink and the collision slope; `None` where it has no ground.
     fn firm_tops(&self, geo: Geo, key: i32) -> Vec<(Option<f32>, f32)> {
         let n = geo.columns_per_chunk();
-        let first = i64::from(key) * n;
+        self.firm_tops_of(geo, i64::from(key) * n, n)
+    }
+
+    /// [`firm_tops`](Self::firm_tops) of the `n` columns from `first`.
+    fn firm_tops_of(&self, geo: Geo, first: i64, n: i64) -> Vec<(Option<f32>, f32)> {
         let sink = self.sink.clamp(0.0, 1.0);
         let slope = self.collision_slope.max(0.0) * geo.column_width();
         let reach = if slope > 0.0 {
@@ -1837,6 +1847,20 @@ impl TileCollider for SurfaceLayer2D {
         }
     }
 
+    fn collision_row_pieces(&self, row: i64, out: &mut Vec<RowPiece>) {
+        if !self.smooth_collision {
+            let mut runs = Vec::new();
+            self.collision_row_runs(row, &mut runs);
+            out.extend(runs.into_iter().map(RowPiece::boxed));
+            return;
+        }
+        let Some(geo) = self.geo else { return };
+        let key = clamp_i32(row);
+        if self.chunks.contains_key(&key) {
+            self.smooth_pieces(geo, key, out);
+        }
+    }
+
     /// Thin boxes from the firm top of each run of equal columns down to
     /// the tile it rests on.
     fn collision_row_runs(&self, row: i64, out: &mut Vec<Rect>) {
@@ -1873,6 +1897,72 @@ impl TileCollider for SurfaceLayer2D {
     }
 }
 
+impl SurfaceLayer2D {
+    /// `smooth_collision`'s pieces of chunk `key`: per stretch of columns
+    /// on the same ground, a line through the columns' firm tops at
+    /// their middles (flat over the outer half of the stretch's end
+    /// columns), cut into ramps down to the ground, collinear ones
+    /// merged. The piece from a chunk's last column to the next chunk's
+    /// first belongs to this chunk.
+    fn smooth_pieces(&self, geo: Geo, key: i32, out: &mut Vec<RowPiece>) {
+        let n = geo.columns_per_chunk();
+        let first = i64::from(key) * n;
+        let cw = geo.column_width();
+        // Columns first-1 ..= first+n.
+        let tops = self.firm_tops_of(geo, first - 1, n + 2);
+        let at = |i: i64| tops[(i + 1) as usize];
+        let same = |a: (Option<f32>, f32), b: (Option<f32>, f32)| {
+            a.0.is_some() && b.0.is_some() && a.1 == b.1
+        };
+        // (x0, x1, top0, top1, bottom, joined left, joined right)
+        let mut segs: Vec<(f32, f32, f32, f32, f32, bool, bool)> = Vec::new();
+        for i in 0..n {
+            let (cur, prev, next) = (at(i), at(i - 1), at(i + 1));
+            let Some(top) = cur.0 else { continue };
+            let x0 = self.column_local_x(geo, first + i);
+            let mid = x0 + cw / 2.0;
+            if !same(prev, cur) {
+                segs.push((x0, mid, top, top, cur.1, false, true));
+            }
+            match next.0 {
+                Some(t) if same(cur, next) => {
+                    segs.push((mid, mid + cw, top, t, cur.1, true, true));
+                }
+                _ => segs.push((mid, x0 + cw, top, top, cur.1, true, false)),
+            }
+        }
+        // Merge pieces on one straight line.
+        let mut merged: Vec<(f32, f32, f32, f32, f32, bool, bool)> = Vec::new();
+        for s in segs {
+            if let Some(m) = merged.last_mut() {
+                let slope = |a: f32, b: f32, x0: f32, x1: f32| (b - a) / (x1 - x0);
+                if (m.1 - s.0).abs() < 1e-4
+                    && m.4 == s.4
+                    && (m.3 - s.2).abs() < 1e-4
+                    && (slope(m.2, m.3, m.0, m.1) - slope(s.2, s.3, s.0, s.1)).abs() < 1e-5
+                {
+                    m.1 = s.1;
+                    m.3 = s.3;
+                    m.6 = s.6;
+                    continue;
+                }
+            }
+            merged.push(s);
+        }
+        for (x0, x1, t0, t1, bottom, jl, jr) in merged {
+            let top = t0.min(t1);
+            if bottom - top <= 1e-3 {
+                continue;
+            }
+            out.push(RowPiece {
+                rect: Rect::new(x0, top, x1 - x0, bottom - top),
+                drop: [t0 - top, t1 - top],
+                joined: [jl, jr],
+            });
+        }
+    }
+}
+
 impl Object for SurfaceLayer2D {
     fn class_name() -> &'static str {
         "SurfaceLayer2D"
@@ -1900,6 +1990,7 @@ const PROPERTIES: &[&str] = &[
     "fall_rate",
     "collides",
     "collision_slope",
+    "smooth_collision",
     "color",
     "top_color",
     "shade_color",
@@ -1942,6 +2033,7 @@ impl NodeName for SurfaceLayer2D {
             "fall_rate" => self.fall_rate.to_variant(),
             "collides" => Variant::Bool(self.collides),
             "collision_slope" => self.collision_slope.to_variant(),
+            "smooth_collision" => Variant::Bool(self.smooth_collision),
             "color" => Variant::Color(self.color),
             "top_color" => Variant::Color(self.top_color),
             "shade_color" => Variant::Color(self.shade_color),
@@ -1980,6 +2072,7 @@ impl NodeName for SurfaceLayer2D {
             "fall_rate" => take(value, &mut self.fall_rate),
             "collides" => take(value, &mut self.collides),
             "collision_slope" => take(value, &mut self.collision_slope),
+            "smooth_collision" => take(value, &mut self.smooth_collision),
             "color" => take(value, &mut self.color),
             "top_color" => take(value, &mut self.top_color),
             "shade_color" => take(value, &mut self.shade_color),
@@ -2057,6 +2150,10 @@ impl NodeName for SurfaceLayer2D {
             "collision_slope" => {
                 "The steepest bodies feel it rise, in pixels per pixel, so a walker climbs out \
                  of footprints and dug edges. 0: the columns' own steps."
+            }
+            "smooth_collision" => {
+                "Bodies stand on a smooth line through the columns instead of their flat \
+                 steps, so a walker glides over small steps at any speed."
             }
             "color" => "The snow's colour near the top.",
             "top_color" => "The thin top edge's colour.",

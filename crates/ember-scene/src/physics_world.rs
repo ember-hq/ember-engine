@@ -389,7 +389,7 @@ pub(crate) fn slide(
     let smallest = shapes
         .iter()
         .map(|(_, s, _)| match s {
-            Shape::Aabb { half_size } => half_size.min_element(),
+            Shape::Aabb { half_size } | Shape::Ramp { half_size, .. } => half_size.min_element(),
             Shape::Circle { radius } => *radius,
         })
         .fold(f32::INFINITY, f32::min)

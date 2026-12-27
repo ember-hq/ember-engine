@@ -1197,6 +1197,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `fall_rate` | number | `0` | Snow added everywhere, in pixels per second. 0: none. |
 | `collides` | bool | `true` | Bodies stand on it, on the map's collision layer. |
 | `collision_slope` | number | `0.5` | The steepest bodies feel it rise, in pixels per pixel, so a walker climbs out of footprints and dug edges. 0: the columns' own steps. |
+| `smooth_collision` | bool | `false` | Bodies stand on a smooth line through the columns instead of their flat steps, so a walker glides over small steps at any speed. |
 | `color` | color | `{ r = 0.9300000071525574, g = 0.949999988079071, b = 1, a = 1 }` | The snow's colour near the top. |
 | `top_color` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | The thin top edge's colour. |
 | `shade_color` | color | `{ r = 0.7200000286102295, g = 0.7900000214576721, b = 0.9200000166893005, a = 1 }` | The snow's colour at the bottom, against the ground. |
