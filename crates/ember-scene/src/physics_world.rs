@@ -10,7 +10,8 @@
 use crate::library::physics::{
     Area2D, CollisionShape2D, KinematicBody2D, ShapeOwner, SlideCollision, shape_owner,
 };
-use crate::{NodeId, NodeTree, TileMap};
+use crate::tile_collision::{TileBodies, as_collider};
+use crate::{NodeId, NodeTree};
 use ember_servers::physics::{Contact, Shape};
 use ember_servers::{CollisionMask, PhysicsServer};
 use glam::Vec2;
@@ -31,20 +32,12 @@ pub(crate) enum AreaEvent {
     Exited { area: NodeId, body: NodeId },
 }
 
-/// A tile map's colliding runs, as registered.
-struct MapRuns {
-    layer: u32,
-    /// Each run's shape and centre, in world space.
-    runs: Vec<(Shape, Vec2)>,
-    handles: Vec<u64>,
-}
-
 #[derive(Default)]
 pub(crate) struct PhysicsWorld {
     /// By shape node.
     shapes: HashMap<NodeId, Registered>,
-    /// By tile map with a `collision_layer`.
-    maps: HashMap<NodeId, MapRuns>,
+    /// Tile maps with a `collision_layer`, row by row (v0.5 T1).
+    maps: TileBodies,
     /// Handle → body.
     owners: HashMap<u64, NodeId>,
     /// Area → the bodies in it after the last step, sorted.
@@ -66,10 +59,11 @@ impl PhysicsWorld {
         let mut seen = HashSet::new();
         let mut maps_seen = HashSet::new();
         for &id in order {
-            if let Some(map) = tree.get_as::<TileMap>(id) {
-                if map.collision_layer != 0 {
+            if let Some(map) = tree.get(id).and_then(as_collider) {
+                if map.collision_layer() != 0 {
                     maps_seen.insert(id);
-                    self.sync_map(id, map, tree, physics);
+                    let global = tree.global_transform(id);
+                    self.maps.sync(id, map, global, physics, &mut self.owners);
                 }
                 continue;
             }
@@ -125,73 +119,13 @@ impl PhysicsWorld {
         }
         let gone: Vec<NodeId> = self
             .maps
-            .keys()
+            .ids()
             .filter(|id| !maps_seen.contains(id))
-            .copied()
             .collect();
         for id in gone {
-            self.drop_map(id, physics);
+            self.maps.drop_map(id, physics, &mut self.owners);
         }
         self.warned.retain(|id| tree.contains(*id));
-    }
-
-    /// Register `map`'s colliding runs (ADR-070), again only when they,
-    /// the map's place or its layer changed.
-    fn sync_map(
-        &mut self,
-        id: NodeId,
-        map: &TileMap,
-        tree: &NodeTree,
-        physics: &mut dyn PhysicsServer,
-    ) {
-        let global = tree.global_transform(id);
-        let scale = Vec2::new(
-            global.matrix2.x_axis.length(),
-            global.matrix2.y_axis.length(),
-        );
-        let runs: Vec<(Shape, Vec2)> = map
-            .collision_runs()
-            .into_iter()
-            .map(|r| {
-                let center = global.transform_point2(Vec2::new(r.x + r.w / 2.0, r.y + r.h / 2.0));
-                let half_size = (Vec2::new(r.w, r.h) * scale / 2.0).abs();
-                (Shape::Aabb { half_size }, center)
-            })
-            .collect();
-        let layer = map.collision_layer;
-        if self
-            .maps
-            .get(&id)
-            .is_some_and(|m| m.layer == layer && m.runs == runs)
-        {
-            return;
-        }
-        self.drop_map(id, physics);
-        let handles = runs
-            .iter()
-            .map(|(shape, center)| {
-                let h = physics.register(*shape, *center, CollisionMask::from_bits(layer));
-                self.owners.insert(h, id);
-                h
-            })
-            .collect();
-        self.maps.insert(
-            id,
-            MapRuns {
-                layer,
-                runs,
-                handles,
-            },
-        );
-    }
-
-    fn drop_map(&mut self, id: NodeId, physics: &mut dyn PhysicsServer) {
-        if let Some(m) = self.maps.remove(&id) {
-            for h in m.handles {
-                physics.unregister(h);
-                self.owners.remove(&h);
-            }
-        }
     }
 
     fn drop_shape(&mut self, id: NodeId, physics: &mut dyn PhysicsServer) {

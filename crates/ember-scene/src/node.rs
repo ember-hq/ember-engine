@@ -265,6 +265,11 @@ pub trait Node: Object + NodeName {
 
     // --- Lifecycle: all defaulted ---
 
+    /// The world moved by `moved` (world pixels) under it: an endless
+    /// map moved its origin back near the camera (v0.5 T1, ADR-120).
+    /// Nodes that keep world positions of their own (a camera's glide)
+    /// move them too. Transforms are moved by the map, not here.
+    fn origin_shifted(&mut self, _moved: glam::Vec2) {}
     fn ready(&mut self, _ctx: &mut NodeContext) {}
     fn process(&mut self, _dt: f32, _ctx: &mut NodeContext) {}
     fn physics_process(&mut self, _fixed_dt: f32, _ctx: &mut NodeContext) {}

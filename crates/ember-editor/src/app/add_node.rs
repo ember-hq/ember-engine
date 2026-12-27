@@ -176,6 +176,11 @@ pub fn class_info(class: &str) -> ClassInfo {
             "A grid of tiles from a tile set, painted with the brush in the scene view. Its tiles can collide and cast shadows.",
             CANVAS,
         ),
+        "ChunkedTileMap" => (
+            "An endless tile map made as you walk",
+            "A tile map without edges, made in chunks around the camera by code (a generator or the chunk_needed signal) and dropped far away. Only the cells a game changed are saved. Its tiles can collide and cast shadows.",
+            CANVAS,
+        ),
         "Shape2D" => (
             "A rectangle, circle or polygon, no image needed",
             "Draws a rectangle, a circle or a regular polygon, filled or outlined. Good for prototypes and simple art.",

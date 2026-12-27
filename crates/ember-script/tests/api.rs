@@ -1998,3 +1998,117 @@ fn the_procgen_guides_chunk_filler_runs() {
     assert_eq!(g.field(root, "top"), Some(Variant::String("air".into())));
     assert_eq!(g.field(root, "deep"), Some(Variant::String("stone".into())));
 }
+
+/// v0.5 T1: a script edits a `TileMap`'s cells (with names and
+/// symbols), reads them back and converts between cells and the world.
+#[test]
+fn scripts_edit_tile_map_cells() {
+    let mut tree = rooted("scripts/a.luau");
+    let set = ember_scene::TileSet::from_ron(
+        "(tile_size: (16.0, 16.0), tiles: [(symbol: '#', name: \"stone\"), (symbol: 's', name: \"snow\")])",
+    )
+    .unwrap();
+    let map = spawn(
+        &mut tree,
+        ember_scene::TileMap::new(6, 4, Vec2::splat(16.0))
+            .with_tile_set(std::sync::Arc::new(set))
+            .at(Vec2::new(100.0, 0.0))
+            .named("Map"),
+    );
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            r##"
+export = { got = "", cell = vec2(0, 0), corner = vec2(0, 0), n = 0, out = false }
+function ready(self)
+    local map = self:get_node("Map")
+    map:fill_rect(0, 3, 6, 1, "stone")
+    map:set_cell(2, 2, "s")
+    map:erase_cell(1, 3)
+    self.got = map:get_cell(2, 2) .. (map:get_cell(1, 3) or "-")
+    local x, y = map:world_to_cell(vec2(140, 50))
+    self.cell = vec2(x, y)
+    self.corner = map:cell_to_world(2, 3)
+    self.n = #map:cells_in_rect(0, 0, 6, 4)
+    self.out = map:set_cell(-1, 0, "#")
+end
+"##,
+        )],
+    );
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    let root = g.tree.root().unwrap();
+    assert_eq!(g.field(root, "got"), Some(Variant::String("s-".into())));
+    assert_eq!(
+        g.field(root, "cell"),
+        Some(Variant::Vec2(Vec2::new(2.0, 3.0)))
+    );
+    assert_eq!(
+        g.field(root, "corner"),
+        Some(Variant::Vec2(Vec2::new(132.0, 48.0)))
+    );
+    assert_eq!(g.field(root, "n"), Some(Variant::Int(6)));
+    assert_eq!(g.field(root, "out"), Some(Variant::Bool(false)));
+    let m = g.tree.get_as::<ember_scene::TileMap>(map).unwrap();
+    assert_eq!(m.rows()[3], "# ####");
+}
+
+/// v0.5 T1: a script fills an endless map's chunks from `chunk_needed`
+/// with `math.noise` hills, then digs; only the dig is an edit.
+#[test]
+fn a_script_fills_chunks_from_chunk_needed() {
+    let mut tree = rooted("scripts/a.luau");
+    let set = ember_scene::TileSet::from_ron("(tile_size: (16.0, 16.0), tiles: [(symbol: '#')])")
+        .unwrap();
+    let mut chunked = ember_scene::ChunkedTileMap::new(Vec2::splat(16.0), 8)
+        .with_tile_set(std::sync::Arc::new(set))
+        .named("World");
+    chunked.load_radius = 1;
+    chunked.chunks_per_frame = 8;
+    chunked.chunk_rows = 2;
+    let map = spawn(&mut tree, chunked);
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            r##"
+export = { asked = 0, noise = 0, saved = 0 }
+function ready(self)
+    self:connect("World", "chunk_needed", "fill")
+    self.noise = math.noise(0.5, 0.25, seed or 0)
+end
+function fill(self, cx, cy, x, y, w, h, seed)
+    self.asked += 1
+    local map = self:get_node("World")
+    for col = x, x + w - 1 do
+        local top = 6 + math.floor(math.noise(col / 8, seed) * 3)
+        map:fill_rect(col, top, 1, 16 - top, "#")
+    end
+end
+function process(self, dt)
+    local map = self:get_node("World")
+    if map:is_chunk_loaded(0, 1) and #map:edited_chunks() == 0 and self.asked > 0 then
+        map:erase_cell(3, 12)
+        -- A save: the edits as a table, and back.
+        local edits = map.edits
+        self.saved = #edits["0,1"]
+        map.edits = edits
+    end
+end
+"##,
+        )],
+    );
+    g.frames(3);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    let root = g.tree.root().unwrap();
+    // The view (no frame drawn: a point at 0, 0) and one chunk around it,
+    // in chunk rows 0 and 1: six; then six again, as setting `edits` makes
+    // the chunks again.
+    assert_eq!(g.field(root, "asked"), Some(Variant::Int(12)));
+    let m = g.tree.get_as::<ember_scene::ChunkedTileMap>(map).unwrap();
+    assert_eq!(m.get_cell(3, 12), None);
+    assert_eq!(m.get_cell(4, 15), Some('#'));
+    assert_eq!(m.edited_chunks(), vec![(0, 1)]);
+    assert_eq!(g.field(root, "saved"), Some(Variant::Int(1)));
+}

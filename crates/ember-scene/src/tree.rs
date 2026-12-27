@@ -1203,6 +1203,7 @@ impl NodeTree {
             let bodies = wants(|n| {
                 let any = n.as_any();
                 any.is::<crate::TileMap>()
+                    || any.is::<crate::ChunkedTileMap>()
                     || any.is::<crate::library::physics::CollisionShape2D>()
                     || any.is::<crate::library::physics::Area2D>()
             });

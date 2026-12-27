@@ -24,6 +24,20 @@ the starter kit.
   `scatter:points(x0, x1)`, `world:code()`. In Rust: `ember_core::procgen`.
   `ember-player/procgencheck` is an endless snowy forest to walk through.
   See `docs/guides/procedural-generation.md`.
+- **Tile edits and endless maps** (ADR-120). Scripts change tile maps while
+  the game runs: `map:set_cell(x, y, "stone")`, `get_cell`, `erase_cell`,
+  `fill_rect`, `cells_in_rect`, `world_to_cell`, `cell_to_world` and
+  `cell_center`, with autotiles fixed around each change (Rust: `place`,
+  `fill_rect`…). A change only re-registers the collision of its row. The
+  new `ChunkedTileMap` has no edge: it is made in chunks around the camera
+  by a Luau handler of `chunk_needed` or a Rust `ChunkGenerator`, a few
+  chunks a frame so nothing stutters, and drops chunks far behind. Only
+  the cells a game changed are saved (`edits`, per chunk). Collision and
+  shadows run on over chunk borders, and far from the start the world
+  moves back near the camera (`rebase_distance`), so positions stay
+  precise on a long walk. The edit view shows the chunks around it.
+  `ember-player/chunkcheck` is a small endless snowy strip to try it. See
+  `docs/guides/tile-editing.md`.
 - **Help in the editor** (ADR-117), offline. F1 opens it; with a node
   selected, on that node's page (its properties, signals and methods).
   Help › What's New and All Changes show the release notes, and the

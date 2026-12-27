@@ -1,0 +1,18 @@
+// The chunk check (v0.5 T1): an endless snowy strip, made in chunks by a
+// short Luau rule as the walker goes right, and dropped behind it. The
+// mouse (or a finger) digs with the left button and builds planks with
+// the right one; arrows or A and D walk. Play it natively (ember-player)
+// or on the web (scripts/build-player-web.sh crates/ember-player/chunkcheck);
+// `ember-editor play` makes its approved picture.
+(
+    format: 1,
+    name: "Ember Chunk Check",
+    slug: "ember-chunk-check",
+    version: "0.1.0",
+    window: (
+        width: 960,
+        height: 540,
+        virtual_resolution: Some((320, 180)),
+    ),
+    main_scene: "scenes/main.escene",
+)

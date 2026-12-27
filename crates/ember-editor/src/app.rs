@@ -5940,6 +5940,17 @@ impl Node for EditorApp {
         }
         // Nodes added, or whose file path was edited, load now.
         self.ready_doc(ctx.render());
+        // Endless maps show their chunks around the edit view (v0.5 T1).
+        if self.play.is_none() {
+            let area = self.layout.preview();
+            let camera = preview_camera(self.viewport, &self.layout);
+            let a = camera.screen_to_world(Vec2::new(area.x, area.y));
+            let b = camera.screen_to_world(Vec2::new(area.x + area.w, area.y + area.h));
+            let lo = a.min(b);
+            let hi = a.max(b);
+            self.doc
+                .stream_chunks(Rect::new(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y));
+        }
         self.sync(ctx);
     }
 

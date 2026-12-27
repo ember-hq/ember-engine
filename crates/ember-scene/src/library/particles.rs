@@ -290,6 +290,14 @@ impl Node for Particles2D {
     fn wants_physics_process(&self) -> bool {
         false
     }
+    /// Particles in the world move with it (ADR-120).
+    fn origin_shifted(&mut self, moved: Vec2) {
+        if !self.local_coords {
+            for d in &mut self.dots {
+                d.pos += moved;
+            }
+        }
+    }
     fn material(&self) -> Option<MaterialRef<'_>> {
         Some(MaterialRef {
             name: &self.material,

@@ -9,8 +9,8 @@
 use crate::host::Shared;
 use crate::node::{NodeHandle, located};
 use ember_scene::{
-    AnimatedSprite, AudioPlayer, Camera2D, MusicPlayer, Node, NoiseLayer, Particles2D, Scatter2D,
-    Timer, Tween, WorldSeedNode,
+    AnimatedSprite, AudioPlayer, Camera2D, ChunkedTileMap, MusicPlayer, Node, NoiseLayer,
+    Particles2D, Scatter2D, TileMap, Timer, Tween, WorldSeedNode,
 };
 use mlua::{AnyUserData, IntoLua, Lua, Table, Value, Vector};
 use std::rc::Rc;
@@ -54,6 +54,38 @@ const BY_CLASS: &[(&str, &[&str])] = &[
     ("NoiseLayer", &["sample", "sample2", "noise"]),
     ("Scatter2D", &["points"]),
     ("WorldSeed", &["code", "set_text"]),
+    ("TileMap", TILE_EDITS),
+    ("ChunkedTileMap", CHUNKED),
+];
+
+/// What both tile maps take (v0.5 T1, ADR-120).
+const TILE_EDITS: &[&str] = &[
+    "set_cell",
+    "get_cell",
+    "erase_cell",
+    "fill_rect",
+    "cells_in_rect",
+    "world_to_cell",
+    "cell_to_world",
+    "cell_center",
+];
+
+/// A `ChunkedTileMap`'s: the tile edits, and its chunks.
+const CHUNKED: &[&str] = &[
+    "set_cell",
+    "get_cell",
+    "erase_cell",
+    "fill_rect",
+    "cells_in_rect",
+    "world_to_cell",
+    "cell_to_world",
+    "cell_center",
+    "chunk_of",
+    "chunk_rect",
+    "is_chunk_loaded",
+    "loaded_chunks",
+    "edited_chunks",
+    "origin_cell",
 ];
 
 /// `node`'s class among [`BY_CLASS`].
@@ -70,6 +102,8 @@ fn class_of(node: &dyn Node) -> Option<&'static str> {
         _ if n.is::<NoiseLayer>() => "NoiseLayer",
         _ if n.is::<Scatter2D>() => "Scatter2D",
         _ if n.is::<WorldSeedNode>() => "WorldSeed",
+        _ if n.is::<TileMap>() => "TileMap",
+        _ if n.is::<ChunkedTileMap>() => "ChunkedTileMap",
         _ => return None,
     })
 }
@@ -334,6 +368,7 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
             })
         })?,
     )?;
+    tiles(lua, &t)?;
 
     // --- Every drawable node: its material (v0.4 L2) ---
 
@@ -449,4 +484,247 @@ fn id_of(lua: &Lua, ud: &AnyUserData, method: &str) -> mlua::Result<ember_scene:
     ud.borrow::<NodeHandle>()
         .map(|h| h.id)
         .map_err(|_| located(lua, format!("`{method}` takes a node (call it with `:`)")))
+}
+
+// --- Tile maps (v0.5 T1, ADR-120) ---
+
+/// A tile map, either kind.
+enum Map<'a> {
+    Grid(&'a mut TileMap),
+    Endless(&'a mut ChunkedTileMap),
+}
+
+fn map_of(node: &mut dyn Node) -> Option<Map<'_>> {
+    if node.as_any().is::<TileMap>() {
+        return cast::<TileMap>(node).map(Map::Grid);
+    }
+    cast::<ChunkedTileMap>(node).map(Map::Endless)
+}
+
+impl Map<'_> {
+    fn set(&self) -> Option<&ember_scene::TileSet> {
+        match self {
+            Map::Grid(m) => m.tile_set(),
+            Map::Endless(m) => m.tile_set(),
+        }
+    }
+
+    fn get(&self, x: i64, y: i64) -> Option<char> {
+        match self {
+            Map::Grid(m) => m.get_cell(x, y),
+            Map::Endless(m) => m.get_cell(x, y),
+        }
+    }
+}
+
+/// A tile argument: a symbol (`"#"`), a tile's name (`"stone"`), or
+/// `nil` / `""` for none.
+fn tile_arg(lua: &Lua, map: &Map, method: &str, tile: &Option<String>) -> mlua::Result<char> {
+    let name = tile.as_deref().unwrap_or("");
+    ember_scene::tile_symbol(map.set(), name).ok_or_else(|| {
+        located(
+            lua,
+            format!("`{method}`: no tile {name:?} in the map's tile set"),
+        )
+    })
+}
+
+/// A cell coordinate from Lua: a whole number.
+fn cell(lua: &Lua, method: &str, v: f64) -> mlua::Result<i64> {
+    if v.is_finite() && v.fract() == 0.0 && v.abs() < 9.0e15 {
+        Ok(v as i64)
+    } else {
+        Err(located(
+            lua,
+            format!("`{method}`: {v} is not a whole cell number"),
+        ))
+    }
+}
+
+/// Run `f` on the tile map of `ud`.
+fn on_map<R>(
+    lua: &Lua,
+    ud: &AnyUserData,
+    method: &str,
+    f: impl FnOnce(Map<'_>) -> mlua::Result<R>,
+) -> mlua::Result<R> {
+    let h = ud
+        .borrow::<NodeHandle>()
+        .map_err(|_| located(lua, format!("`{method}` takes a node (call it with `:`)")))?;
+    let mut f = Some(f);
+    let got = h.with_node(|n| map_of(n).map(|m| (f.take().expect("once"))(m)))?;
+    got.unwrap_or_else(|| Err(located(lua, format!("that node has no `{method}`"))))
+}
+
+fn chunked<R>(
+    lua: &Lua,
+    ud: &AnyUserData,
+    method: &str,
+    f: impl FnOnce(&mut ChunkedTileMap) -> R,
+) -> mlua::Result<R> {
+    on(lua, ud, method, |n| cast::<ChunkedTileMap>(n).map(f))
+}
+
+fn tiles(lua: &Lua, t: &Table) -> mlua::Result<()> {
+    t.raw_set(
+        "set_cell",
+        lua.create_function(
+            |lua, (ud, x, y, tile): (AnyUserData, f64, f64, Option<String>)| {
+                let (x, y) = (cell(lua, "set_cell", x)?, cell(lua, "set_cell", y)?);
+                on_map(lua, &ud, "set_cell", |map| {
+                    let s = tile_arg(lua, &map, "set_cell", &tile)?;
+                    Ok(!match map {
+                        Map::Grid(m) => m.place(x, y, Some(s)),
+                        Map::Endless(m) => m.place(x, y, Some(s)),
+                    }
+                    .is_empty())
+                })
+            },
+        )?,
+    )?;
+    t.raw_set(
+        "erase_cell",
+        lua.create_function(|lua, (ud, x, y): (AnyUserData, f64, f64)| {
+            let (x, y) = (cell(lua, "erase_cell", x)?, cell(lua, "erase_cell", y)?);
+            on_map(lua, &ud, "erase_cell", |map| {
+                Ok(!match map {
+                    Map::Grid(m) => m.erase_cell(x, y),
+                    Map::Endless(m) => m.erase_cell(x, y),
+                }
+                .is_empty())
+            })
+        })?,
+    )?;
+    t.raw_set(
+        "get_cell",
+        lua.create_function(|lua, (ud, x, y): (AnyUserData, f64, f64)| {
+            let (x, y) = (cell(lua, "get_cell", x)?, cell(lua, "get_cell", y)?);
+            on_map(lua, &ud, "get_cell", |map| {
+                Ok(map.get(x, y).map(|c| c.to_string()))
+            })
+        })?,
+    )?;
+    t.raw_set(
+        "fill_rect",
+        lua.create_function(
+            |lua, (ud, x, y, w, h, tile): (AnyUserData, f64, f64, f64, f64, Option<String>)| {
+                let m = "fill_rect";
+                let (x, y) = (cell(lua, m, x)?, cell(lua, m, y)?);
+                let (w, h) = (cell(lua, m, w)?, cell(lua, m, h)?);
+                on_map(lua, &ud, m, |map| {
+                    let s = tile_arg(lua, &map, m, &tile)?;
+                    Ok(match map {
+                        Map::Grid(g) => g.fill_rect(x, y, w, h, Some(s)),
+                        Map::Endless(e) => e.fill_rect(x, y, w, h, Some(s)),
+                    })
+                })
+            },
+        )?,
+    )?;
+    t.raw_set(
+        "cells_in_rect",
+        lua.create_function(|lua, (ud, x, y, w, h): (AnyUserData, f64, f64, f64, f64)| {
+            let m = "cells_in_rect";
+            let (x, y) = (cell(lua, m, x)?, cell(lua, m, y)?);
+            let (w, h) = (cell(lua, m, w)?, cell(lua, m, h)?);
+            let cells = on_map(lua, &ud, m, |map| {
+                Ok(match map {
+                    Map::Grid(g) => g.cells_in_rect(x, y, w, h),
+                    Map::Endless(e) => e.cells_in_rect(x, y, w, h),
+                })
+            })?;
+            let list = lua.create_table_with_capacity(cells.len(), 0)?;
+            for (cx, cy, s) in cells {
+                let c = lua.create_table_with_capacity(0, 3)?;
+                c.raw_set("x", cx)?;
+                c.raw_set("y", cy)?;
+                c.raw_set("tile", s.to_string())?;
+                list.raw_push(c)?;
+            }
+            Ok(list)
+        })?,
+    )?;
+    t.raw_set(
+        "world_to_cell",
+        lua.create_function(|lua, (ud, at): (AnyUserData, Vector)| {
+            let p = glam::Vec2::new(at.x(), at.y());
+            let got = on_map(lua, &ud, "world_to_cell", |map| {
+                Ok(match map {
+                    Map::Grid(g) => g.world_to_cell(p).map(|(x, y)| (x as i64, y as i64)),
+                    Map::Endless(e) => e.world_to_cell(p),
+                })
+            })?;
+            Ok(match got {
+                Some((x, y)) => (Some(x), Some(y)),
+                None => (None, None),
+            })
+        })?,
+    )?;
+    for (name, center) in [("cell_to_world", false), ("cell_center", true)] {
+        t.raw_set(
+            name,
+            lua.create_function(move |lua, (ud, x, y): (AnyUserData, f64, f64)| {
+                let (x, y) = (cell(lua, name, x)?, cell(lua, name, y)?);
+                let p = on_map(lua, &ud, name, |map| {
+                    Ok(match map {
+                        Map::Grid(g) => {
+                            let local = (glam::Vec2::new(x as f32, y as f32)
+                                + if center { 0.5 } else { 0.0 })
+                                * g.cell_size;
+                            g.transform.apply(local)
+                        }
+                        Map::Endless(e) if center => e.cell_center(x, y),
+                        Map::Endless(e) => e.cell_to_world(x, y),
+                    })
+                })?;
+                Ok(Vector::new(p.x, p.y, 0.0))
+            })?,
+        )?;
+    }
+    t.raw_set(
+        "chunk_of",
+        lua.create_function(|lua, (ud, x, y): (AnyUserData, f64, f64)| {
+            let (x, y) = (cell(lua, "chunk_of", x)?, cell(lua, "chunk_of", y)?);
+            chunked(lua, &ud, "chunk_of", |m| m.chunk_of(x, y))
+        })?,
+    )?;
+    t.raw_set(
+        "chunk_rect",
+        lua.create_function(|lua, (ud, cx, cy): (AnyUserData, i32, i32)| {
+            let r = chunked(lua, &ud, "chunk_rect", |m| m.chunk_rect((cx, cy)))?;
+            Ok((r.x, r.y, r.w, r.h))
+        })?,
+    )?;
+    t.raw_set(
+        "is_chunk_loaded",
+        lua.create_function(|lua, (ud, cx, cy): (AnyUserData, i32, i32)| {
+            chunked(lua, &ud, "is_chunk_loaded", |m| m.is_chunk_loaded((cx, cy)))
+        })?,
+    )?;
+    for (name, edited) in [("loaded_chunks", false), ("edited_chunks", true)] {
+        t.raw_set(
+            name,
+            lua.create_function(move |lua, ud: AnyUserData| {
+                let keys = chunked(lua, &ud, name, |m| {
+                    if edited {
+                        m.edited_chunks()
+                    } else {
+                        m.loaded_chunks()
+                    }
+                })?;
+                let list = lua.create_table_with_capacity(keys.len(), 0)?;
+                for (x, y) in keys {
+                    list.raw_push(Vector::new(x as f32, y as f32, 0.0))?;
+                }
+                Ok(list)
+            })?,
+        )?;
+    }
+    t.raw_set(
+        "origin_cell",
+        lua.create_function(|lua, ud: AnyUserData| {
+            chunked(lua, &ud, "origin_cell", |m| m.origin())
+        })?,
+    )?;
+    Ok(())
 }

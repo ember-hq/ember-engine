@@ -60,6 +60,10 @@ const COVERED: &[(&str, &str)] = &[
         "crates/ember-editor/tests/lossless.rs",
     ),
     (
+        "crates/ember-player/chunkcheck/scenes/main.escene",
+        "crates/ember-editor/tests/lossless.rs",
+    ),
+    (
         "crates/ember-player/touchcheck/scenes/main.escene",
         "crates/ember-editor/tests/lossless.rs",
     ),
@@ -180,6 +184,44 @@ fn the_procgen_check_game_saves_unchanged() {
     let path = dir.join("scenes/main.escene");
     let text = std::fs::read_to_string(&path).unwrap();
     let mut doc = Document::open(&path, ember_scene::builtin_classes()).unwrap();
+    doc.save().unwrap();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(saved, text);
+}
+
+/// The chunk check's game (v0.5 T1): its endless map (chunk size and
+/// rows, seed, rebase distance, no edits) opens and saves byte for byte,
+/// though the edit view made chunks around it.
+#[test]
+fn the_chunk_check_game_saves_unchanged() {
+    let game = repo().join("crates/ember-player/chunkcheck");
+    let dir = std::env::temp_dir().join(format!("ember-chunkcheck-{}", std::process::id()));
+    for rel in [
+        "game.eproject",
+        "scenes/main.escene",
+        "scripts/forest.luau",
+        "tiles/forest.etileset",
+    ] {
+        std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
+        std::fs::copy(game.join(rel), dir.join(rel)).unwrap();
+    }
+    let path = dir.join("scenes/main.escene");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut doc = Document::open(&path, ember_scene::builtin_classes()).unwrap();
+    doc.resolve_tile_sets();
+    doc.stream_chunks(ember_core::math::Rect::new(-200.0, 0.0, 900.0, 400.0));
+    let id = doc
+        .tree()
+        .find(doc.tree().root().unwrap(), "World/Ground")
+        .unwrap();
+    let held = doc
+        .tree()
+        .get_as::<ember_scene::ChunkedTileMap>(id)
+        .unwrap()
+        .loaded_chunks()
+        .len();
+    assert!(held > 0, "the edit view shows chunks");
     doc.save().unwrap();
     let saved = std::fs::read_to_string(&path).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();

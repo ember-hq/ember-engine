@@ -266,6 +266,12 @@ impl Node for Camera2D {
     fn wants_physics_process(&self) -> bool {
         false
     }
+    /// Its glide goes on from the same place on screen (ADR-120).
+    fn origin_shifted(&mut self, moved: Vec2) {
+        if let Some(c) = &mut self.center {
+            *c += moved;
+        }
+    }
     fn ready(&mut self, ctx: &mut NodeContext) {
         self.center = Some(self.target(ctx));
         self.publish(ctx);

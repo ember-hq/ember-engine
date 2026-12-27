@@ -25,6 +25,10 @@ pub mod scene_loop;
 pub mod signal;
 pub mod sprites;
 pub mod tiles;
+// Endless tile maps made in chunks, and tile edits (v0.5 T1, ADR-120).
+pub mod chunked_tiles;
+mod tile_collision;
+mod tile_grid;
 // Touch controls and gestures (v0.5 H1, ADR-115).
 pub mod touch;
 pub mod tree;
@@ -45,6 +49,10 @@ mod test_support;
 // self-alias pattern (tokio, bytemuck, serde use it).
 extern crate self as ember_scene;
 
+pub use chunked_tiles::{
+    CellRect, ChunkBuffer, ChunkDropped, ChunkGenerator, ChunkKey, ChunkNeeded, ChunkRequest,
+    ChunkStats, ChunkedTileMap, OriginShifted,
+};
 pub use class_db::{
     BUILTIN_CLASSES, BUILTIN_GROUPS, ClassDbNodes, NodeGroup, builtin_classes, register_builtin,
 };
@@ -78,6 +86,7 @@ pub use script::{
 };
 pub use signal::{Handler, ScopedConnection, Signal, SignalTable};
 pub use sprites::{AnimatedSprite, AnimationFinished, SpriteClip, SpriteFrames};
+pub use tile_grid::symbol_of as tile_symbol;
 pub use tiles::{Autotile, TILE_FIELDS, TILE_SET_FIELDS, Tile, TileMap, TileSet};
 pub use touch::{
     TouchControls, TouchFrame, TouchState, TouchZone, TouchZoneKind, route_touch_input,
