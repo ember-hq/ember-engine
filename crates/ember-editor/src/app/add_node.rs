@@ -186,6 +186,11 @@ pub fn class_info(class: &str) -> ClassInfo {
             "A tile map without edges, made in chunks around the camera by code (a generator or the chunk_needed signal) and dropped far away. Only the cells a game changed are saved. Its tiles can collide and cast shadows.",
             CANVAS,
         ),
+        "SurfaceLayer2D" => (
+            "Snow, sand or mud lying on a tile map",
+            "A thin layer on the top of a TileMap or ChunkedTileMap, a depth in pixels per narrow column: dig it, add to it, press footprints into it. It falls to new ground when a tile under it is dug, bodies stand on it, and only the changes are saved.",
+            CANVAS,
+        ),
         "Shape2D" => (
             "A rectangle, circle or polygon, no image needed",
             "Draws a rectangle, a circle or a regular polygon, filled or outlined. Good for prototypes and simple art.",

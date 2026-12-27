@@ -2135,7 +2135,8 @@ impl Document {
     /// Make the chunks of every `ChunkedTileMap` around `view`, a
     /// world rectangle (the edit view's), and drop those far from it
     /// (v0.5 T1, ADR-120): with the map's generator if it has one, else
-    /// empty with its saved edits. The scene is not changed.
+    /// empty with its saved edits. Each `SurfaceLayer2D` then follows its
+    /// map (ADR-127). The scene is not changed.
     pub fn stream_chunks(&mut self, view: Rect) {
         let maps: Vec<NodeId> = self
             .tree
@@ -2153,6 +2154,8 @@ impl Document {
                 map.preview_view(local);
             }
         }
+        // Snow layers lie on what the maps hold now (v0.5 W2).
+        ember_scene::preview_surface_layers(&mut self.tree);
     }
 
     /// The folder of the scene file, if the document has one.

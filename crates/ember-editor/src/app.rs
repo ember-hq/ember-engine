@@ -6492,6 +6492,7 @@ pub const BUILTIN_SIGNALS: &[(&str, &[&str])] = &[
     ("RigidBody2D", &["body_entered", "body_exited"]),
     ("HingeJoint2D", &["broken"]),
     ("WeldJoint2D", &["broken"]),
+    ("SurfaceLayer2D", &["surface_needed", "surface_changed"]),
 ];
 
 /// The line (from 0) a Luau error names: `file:12: …` or
