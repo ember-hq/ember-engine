@@ -890,6 +890,11 @@ impl Control for ClassCard {
         &mut self.base
     }
 
+    /// It only shows the highlighted class: a click is for the list.
+    fn wants_mouse(&self) -> bool {
+        false
+    }
+
     fn draw_control(&self, ui: &mut UiDrawContext) {
         let p = super::style::palette();
         let rect = self.rect();
