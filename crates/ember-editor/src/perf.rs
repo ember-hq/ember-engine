@@ -4,6 +4,7 @@
 //! ember-editor perf [--only a,b] [--runs N] [--frames N] [--out folder]
 //!                   [--compare] [--baseline file] [--tolerance PCT]
 //!                   [--save-baseline] [--machine name] [--list]
+//! ember-editor perf --game <folder> [--scene s] [--input file] [--warmup N]
 //! ```
 //!
 //! Plays a fixed set of scenes ([`SUITE`]: stress scenes in `perf/`,
@@ -20,6 +21,15 @@
 //! machine (`perf/baselines/<os>-<arch>.json`) and fails, exit code 1,
 //! when a case got slower or bigger than the tolerance allows.
 //! `--save-baseline` writes the run as that baseline.
+//!
+//! Since Q11 (ADR-130) a case also says how many allocations a frame
+//! makes ([`crate::alloc_count`]) and where the CPU's time goes (the
+//! profiler of ADR-099, on for [`PROFILE_FRAMES`] frames played after
+//! the timed ones). *Ramps* grow their tree in steps and time each step;
+//! the `calls` and `micro` cases give the cost of single calls
+//! ([`micro`]). `--game` times any game folder the same way.
+
+pub mod micro;
 
 use crate::pictures::{Shoot, Timed};
 use ember_core::math::Rect;
@@ -55,6 +65,26 @@ pub const SLACK_MS: f64 = 0.25;
 /// Under this many megabytes a change in peak memory is noise.
 pub const SLACK_MB: f64 = 16.0;
 
+/// Under this many allocations a frame a change is noise.
+pub const SLACK_ALLOCS: f64 = 50.0;
+
+/// Under this many nanoseconds a change in a small cost is noise.
+pub const SLACK_NS: f64 = 5.0;
+
+/// Frames played with the profiler on after the timed ones, for
+/// [`Parts`]. They are not timed.
+pub const PROFILE_FRAMES: u32 = 60;
+
+/// A frame at 60 frames a second, in milliseconds.
+pub const FRAME_60: f64 = 1000.0 / 60.0;
+
+/// Frames left out at the start of a ramp's step: the tree settling
+/// after it grew.
+pub const SETTLE: usize = 15;
+
+/// The fewest frames a ramp's step needs to be timed (after [`SETTLE`]).
+pub const STEP_MIN: usize = 10;
+
 /// The editor case's window, as the editor opens.
 const EDITOR_W: f32 = 1440.0;
 const EDITOR_H: f32 = 900.0;
@@ -68,8 +98,18 @@ pub enum Kind {
         dir: &'static str,
         hands: Option<&'static str>,
     },
+    /// A ramp (ADR-130): a scene of a game folder whose script grows the
+    /// tree in steps. It plays `frames` frames (not `--frames`) and each
+    /// step, the frames where the tree's size holds, is timed.
+    Ramp {
+        dir: &'static str,
+        scene: &'static str,
+        frames: u32,
+    },
     /// The editor opening a game of this many Sprites (written first).
     Editor { nodes: usize },
+    /// Small costs timed in loops, no window ([`micro`]).
+    Micro,
 }
 
 /// One benchmark scene.
@@ -130,6 +170,61 @@ pub const SUITE: &[Case] = &[
             hands: None,
         },
         warmup: 30,
+    },
+    Case {
+        name: "ramp-sprites",
+        what: "ramp: 1000 to 50,000 sprites of one texture under a moving parent",
+        kind: Kind::Ramp {
+            dir: "perf/ramp",
+            scene: "scenes/sprites.escene",
+            frames: 540,
+        },
+        warmup: 0,
+    },
+    Case {
+        name: "ramp-movers",
+        what: "ramp: 1000 to 50,000 sprites, each moved by one Luau script (the bunny test)",
+        kind: Kind::Ramp {
+            dir: "perf/ramp",
+            scene: "scenes/movers.escene",
+            frames: 540,
+        },
+        warmup: 0,
+    },
+    Case {
+        name: "ramp-nodes",
+        what: "ramp: 1000 to 100,000 plain nodes under one moving parent",
+        kind: Kind::Ramp {
+            dir: "perf/ramp",
+            scene: "scenes/nodes.escene",
+            frames: 360,
+        },
+        warmup: 0,
+    },
+    Case {
+        name: "ramp-deep",
+        what: "ramp: 1000 to 100,000 plain nodes in chains twenty deep",
+        kind: Kind::Ramp {
+            dir: "perf/ramp",
+            scene: "scenes/deep.escene",
+            frames: 360,
+        },
+        warmup: 0,
+    },
+    Case {
+        name: "calls",
+        what: "2000 nodes with empty callbacks (4000 calls a frame); single calls between Luau and the engine",
+        kind: Kind::Game {
+            dir: "perf/calls",
+            hands: None,
+        },
+        warmup: 40,
+    },
+    Case {
+        name: "micro",
+        what: "small costs in Rust: a signal's emit, a node made and removed",
+        kind: Kind::Micro,
+        warmup: 0,
     },
     Case {
         name: "editor",
@@ -239,12 +334,237 @@ pub struct CaseResult {
     /// (Q10, ADR-126); not in older reports.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draw_calls: Option<u64>,
+    /// What a frame's work asks the allocator for, on average (Q11,
+    /// ADR-130); `None` when the program does not count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allocs: Option<Allocs>,
+    /// Where the CPU's time goes, from the profiler's frames.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parts: Option<Parts>,
+    /// A ramp's steps, smallest first. `frame`, `work`, `frames`, `nodes`
+    /// and `allocs` above are then the last step's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<Step>,
+    /// A ramp: how many nodes fit in a frame at 60 frames a second.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_60: Option<Fit>,
+    /// Named numbers: the small costs of `micro`, and what a game's
+    /// scripts printed as `perf: <name> <value> <unit>`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub numbers: Vec<Number>,
+}
+
+/// A frame's allocations, on average.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct Allocs {
+    /// How many.
+    pub count: f64,
+    /// The kilobytes they asked for.
+    pub kb: f64,
+}
+
+impl Allocs {
+    fn of(frames: &[(u64, u64)]) -> Option<Self> {
+        if frames.is_empty() {
+            return None;
+        }
+        let n = frames.len() as f64;
+        Some(Self {
+            count: frames.iter().map(|f| f.0 as f64).sum::<f64>() / n,
+            kb: frames.iter().map(|f| f.1 as f64).sum::<f64>() / n / 1024.0,
+        })
+    }
+}
+
+/// One script file's share of a frame.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScriptShare {
+    pub path: String,
+    /// Milliseconds a frame, on average.
+    pub ms: f64,
+    /// Calls a frame, on average.
+    pub calls: f64,
+}
+
+/// Where the CPU's time goes in a frame, in milliseconds, on average
+/// (the profiler's parts, ADR-099).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Parts {
+    pub scripts: f64,
+    pub physics: f64,
+    pub process: f64,
+    pub ui: f64,
+    pub draw: f64,
+    /// The slowest scripts, at most five.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub slowest: Vec<ScriptShare>,
+}
+
+impl Parts {
+    fn of(frames: &[ember_scene::FrameProfile]) -> Option<Self> {
+        if frames.is_empty() {
+            return None;
+        }
+        let n = frames.len() as f64;
+        let mean =
+            |f: &dyn Fn(&ember_scene::FrameProfile) -> f64| frames.iter().map(f).sum::<f64>() / n;
+        let mut by_script: std::collections::BTreeMap<&str, (f64, f64)> = Default::default();
+        for s in frames.iter().flat_map(|f| &f.scripts) {
+            let e = by_script.entry(s.path.as_str()).or_default();
+            e.0 += s.ms;
+            e.1 += f64::from(s.calls);
+        }
+        let mut slowest: Vec<ScriptShare> = by_script
+            .into_iter()
+            .map(|(path, (ms, calls))| ScriptShare {
+                path: path.to_string(),
+                ms: ms / n,
+                calls: calls / n,
+            })
+            .collect();
+        slowest.sort_by(|a, b| b.ms.total_cmp(&a.ms));
+        slowest.truncate(5);
+        Some(Self {
+            scripts: mean(&|f| f.scripts_ms),
+            physics: mean(&|f| f.physics_ms),
+            process: mean(&|f| f.process_ms),
+            ui: mean(&|f| f.ui_ms),
+            draw: mean(&|f| f.draw_ms),
+            slowest,
+        })
+    }
+}
+
+/// One step of a ramp: the frames where the tree held `nodes` nodes.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Step {
+    pub nodes: usize,
+    /// Frames timed (after [`SETTLE`]).
+    pub frames: u32,
+    pub frame: Stats,
+    pub work: Stats,
+}
+
+/// How a [`Fit`]'s count is meant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Bound {
+    /// Between two steps, on the line between them.
+    About,
+    /// The last step still fits: at least this many.
+    AtLeast,
+    /// The first step does not fit: fewer than this many.
+    Under,
+}
+
+/// How many nodes a ramp holds with its mean frame within [`FRAME_60`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Fit {
+    pub nodes: usize,
+    pub bound: Bound,
+}
+
+impl Fit {
+    /// From a ramp's steps, smallest first.
+    pub fn of(steps: &[Step]) -> Option<Self> {
+        let (first, last) = (steps.first()?, steps.last()?);
+        if first.frame.mean > FRAME_60 {
+            return Some(Self {
+                nodes: first.nodes,
+                bound: Bound::Under,
+            });
+        }
+        for pair in steps.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            if b.frame.mean > FRAME_60 {
+                let along = (FRAME_60 - a.frame.mean) / (b.frame.mean - a.frame.mean);
+                let nodes = a.nodes as f64 + along * (b.nodes - a.nodes) as f64;
+                return Some(Self {
+                    // To the hundred: the line between two steps is no
+                    // finer than that.
+                    nodes: (nodes / 100.0).floor() as usize * 100,
+                    bound: Bound::About,
+                });
+            }
+        }
+        Some(Self {
+            nodes: last.nodes,
+            bound: Bound::AtLeast,
+        })
+    }
+
+    /// `about 23400`, `more than 50002 (the last step)`.
+    pub fn text(&self) -> String {
+        match self.bound {
+            Bound::About => format!("about {}", self.nodes),
+            Bound::AtLeast => format!("more than {} (the last step)", self.nodes),
+            Bound::Under => format!("fewer than {} (the first step)", self.nodes),
+        }
+    }
+}
+
+/// A named number: a small cost, or what a game's script printed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Number {
+    pub name: String,
+    pub value: f64,
+    /// `ns`, `ms`…, as given.
+    pub unit: String,
+}
+
+impl Number {
+    /// From what a script printed after `perf: `: a name, a number and
+    /// a unit (`chop one log 0.42 ms`). `None` for any other text.
+    pub fn parse(note: &str) -> Option<Self> {
+        let mut words = note.trim().rsplitn(3, ' ');
+        let unit = words.next()?;
+        let value = words.next()?.parse::<f64>().ok()?;
+        let name = words.next()?.trim();
+        (!name.is_empty() && value.is_finite()).then(|| Self {
+            name: name.to_string(),
+            value,
+            unit: unit.to_string(),
+        })
+    }
+}
+
+/// The steps of a ramp: each run of frames where the tree's size held,
+/// long enough to time, without its first [`SETTLE`] frames. With each
+/// step, where its timed frames are in the run.
+fn steps_of(timed: &Timed) -> Vec<(Step, std::ops::Range<usize>)> {
+    let mut steps = Vec::new();
+    let sizes = &timed.nodes_at;
+    let mut start = 0;
+    while start < sizes.len() {
+        let mut end = start + 1;
+        while end < sizes.len() && sizes[end] == sizes[start] {
+            end += 1;
+        }
+        if end - start >= SETTLE + STEP_MIN {
+            let range = start + SETTLE..end;
+            let kept = &timed.frames[range.clone()];
+            let work: Vec<f64> = kept.iter().map(|t| t.0).collect();
+            let frame: Vec<f64> = kept.iter().map(|t| t.1).collect();
+            steps.push((
+                Step {
+                    nodes: sizes[start],
+                    frames: kept.len() as u32,
+                    frame: Stats::of(&frame),
+                    work: Stats::of(&work),
+                },
+                range,
+            ));
+        }
+        start = end;
+    }
+    steps
 }
 
 impl CaseResult {
     /// From a timed run: the frames after `warmup`.
     pub fn from_timed(name: &str, timed: &Timed, warmup: u32, peak_mb: Option<f64>) -> Self {
-        let kept = timed.frames.get(warmup as usize..).unwrap_or_default();
+        let from = warmup as usize;
+        let kept = timed.frames.get(from..).unwrap_or_default();
         let work: Vec<f64> = kept.iter().map(|t| t.0).collect();
         let frame: Vec<f64> = kept.iter().map(|t| t.1).collect();
         Self {
@@ -256,6 +576,57 @@ impl CaseResult {
             peak_mb,
             nodes: timed.nodes,
             draw_calls: (timed.render.draws > 0).then(|| timed.render.draw_calls_guess()),
+            allocs: Allocs::of(timed.allocs.get(from..).unwrap_or_default()),
+            parts: Parts::of(&timed.profiles),
+            steps: Vec::new(),
+            at_60: None,
+            numbers: {
+                // A name printed again keeps its place and takes the
+                // new value.
+                let mut numbers: Vec<Number> = Vec::new();
+                for n in timed.notes.iter().filter_map(|n| Number::parse(n)) {
+                    match numbers.iter_mut().find(|x| x.name == n.name) {
+                        Some(old) => *old = n,
+                        None => numbers.push(n),
+                    }
+                }
+                numbers
+            },
+        }
+    }
+
+    /// From a ramp's run: its steps, and the last step's numbers as the
+    /// case's own. `None` when no step was long enough to time.
+    pub fn from_ramp(name: &str, timed: &Timed, peak_mb: Option<f64>) -> Option<Self> {
+        let steps = steps_of(timed);
+        let (last, range) = steps.last()?.clone();
+        let mut result = Self::from_timed(name, timed, 0, peak_mb);
+        result.frames = last.frames;
+        result.frame = last.frame;
+        result.work = last.work;
+        result.nodes = last.nodes;
+        result.allocs = Allocs::of(timed.allocs.get(range).unwrap_or_default());
+        result.steps = steps.into_iter().map(|(s, _)| s).collect();
+        result.at_60 = Fit::of(&result.steps);
+        Some(result)
+    }
+
+    /// A case of numbers only (`micro`).
+    pub fn of_numbers(name: &str, numbers: Vec<Number>, peak_mb: Option<f64>) -> Self {
+        Self {
+            name: name.to_string(),
+            frames: 0,
+            load_ms: 0.0,
+            frame: Stats::default(),
+            work: Stats::default(),
+            peak_mb,
+            nodes: 0,
+            draw_calls: None,
+            allocs: None,
+            parts: None,
+            steps: Vec::new(),
+            at_60: None,
+            numbers,
         }
     }
 
@@ -283,6 +654,61 @@ impl CaseResult {
                 .map(|_| med(&|r| r.peak_mb.unwrap_or_default())),
             nodes: first.nodes,
             draw_calls: first.draw_calls,
+            allocs: first.allocs.map(|_| Allocs {
+                count: med(&|r| r.allocs.unwrap_or_default().count),
+                kb: med(&|r| r.allocs.unwrap_or_default().kb),
+            }),
+            // The parts of the run whose parts sum to the median.
+            parts: {
+                let sum = |r: &CaseResult| {
+                    r.parts
+                        .as_ref()
+                        .map_or(0.0, |p| p.scripts + p.physics + p.process + p.ui + p.draw)
+                };
+                let mut by_sum: Vec<&CaseResult> = runs.iter().collect();
+                by_sum.sort_by(|a, b| sum(a).total_cmp(&sum(b)));
+                by_sum[by_sum.len() / 2].parts.clone()
+            },
+            steps: {
+                let same = runs.iter().all(|r| {
+                    r.steps.len() == first.steps.len()
+                        && r.steps
+                            .iter()
+                            .zip(&first.steps)
+                            .all(|(a, b)| a.nodes == b.nodes)
+                });
+                if same {
+                    (0..first.steps.len())
+                        .map(|i| Step {
+                            nodes: first.steps[i].nodes,
+                            frames: first.steps[i].frames,
+                            frame: stats(&|r| r.steps[i].frame),
+                            work: stats(&|r| r.steps[i].work),
+                        })
+                        .collect()
+                } else {
+                    first.steps.clone()
+                }
+            },
+            at_60: None,
+            numbers: first
+                .numbers
+                .iter()
+                .map(|n| Number {
+                    name: n.name.clone(),
+                    value: med(&|r| {
+                        r.numbers
+                            .iter()
+                            .find(|x| x.name == n.name)
+                            .map_or(n.value, |x| x.value)
+                    }),
+                    unit: n.unit.clone(),
+                })
+                .collect(),
+        })
+        .map(|mut merged| {
+            merged.at_60 = Fit::of(&merged.steps);
+            merged
         })
     }
 }
@@ -347,8 +773,11 @@ impl Report {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Change {
     pub case: String,
-    /// `mean frame`, `p95 frame` or `peak memory`.
-    pub what: &'static str,
+    /// `mean frame`, `p95 frame`, `peak memory`, `allocations a frame`,
+    /// or a number's name.
+    pub what: String,
+    /// `ms`, `MB`, nothing for a count, or the number's own.
+    pub unit: String,
     pub base: f64,
     pub now: f64,
     /// Past the tolerance: a regression.
@@ -366,11 +795,16 @@ impl Change {
     }
 }
 
+/// What [`compare`] calls a frame's allocation count.
+pub const ALLOCATIONS: &str = "allocations a frame";
+
 /// Every compared number of the cases in both runs. A number is worse
 /// when it grew by more than `tolerance` per cent *and* more than the
 /// slack (so a 0.1 ms case does not fail on noise). The p95 frame is
 /// allowed twice the tolerance: it rests on the slowest 15 frames of
 /// 300, and moves about twice as much as the mean from run to run.
+/// Since Q11 the allocations a frame and each named number are compared
+/// too, with the tolerance and their own slack.
 pub fn compare(base: &Report, now: &Report, tolerance: u32) -> Vec<Change> {
     let t = f64::from(tolerance) / 100.0;
     let mut changes = Vec::new();
@@ -378,19 +812,44 @@ pub fn compare(base: &Report, now: &Report, tolerance: u32) -> Vec<Change> {
         let Some(b) = base.case(&c.name) else {
             continue;
         };
-        let mut push = |what, base: f64, now: f64, t: f64, slack: f64| {
+        let mut push = |what: &str, unit: &str, base: f64, now: f64, t: f64, slack: f64| {
             changes.push(Change {
                 case: c.name.clone(),
-                what,
+                what: what.to_string(),
+                unit: unit.to_string(),
                 base,
                 now,
                 worse: now > base * (1.0 + t) && now > base + slack,
             });
         };
-        push("mean frame", b.frame.mean, c.frame.mean, t, SLACK_MS);
-        push("p95 frame", b.frame.p95, c.frame.p95, 2.0 * t, SLACK_MS);
+        // A case of numbers only has no frames to compare.
+        if c.frames > 0 && b.frames > 0 {
+            push("mean frame", "ms", b.frame.mean, c.frame.mean, t, SLACK_MS);
+            push(
+                "p95 frame",
+                "ms",
+                b.frame.p95,
+                c.frame.p95,
+                2.0 * t,
+                SLACK_MS,
+            );
+        }
         if let (Some(bm), Some(cm)) = (b.peak_mb, c.peak_mb) {
-            push("peak memory", bm, cm, t, SLACK_MB);
+            push("peak memory", "MB", bm, cm, t, SLACK_MB);
+        }
+        if let (Some(ba), Some(ca)) = (b.allocs, c.allocs) {
+            push(ALLOCATIONS, "", ba.count, ca.count, t, SLACK_ALLOCS);
+        }
+        for n in &c.numbers {
+            let Some(bn) = b
+                .numbers
+                .iter()
+                .find(|x| x.name == n.name && x.unit == n.unit)
+            else {
+                continue;
+            };
+            let slack = if n.unit == "ns" { SLACK_NS } else { 0.0 };
+            push(&n.name, &n.unit, bn.value, n.value, t, slack);
         }
     }
     changes
@@ -422,7 +881,34 @@ fn ms(v: f64) -> String {
     }
 }
 
-/// The run as a Markdown table; with the baseline's changes when
+/// A count for a table: `412`, `12.5k`.
+fn count(v: f64) -> String {
+    if v >= 10_000.0 {
+        format!("{:.1}k", v / 1000.0)
+    } else {
+        format!("{v:.0}")
+    }
+}
+
+/// `+12%`, with `**slower**` (or `**bigger**`) past the tolerance.
+fn change_text(x: &Change) -> String {
+    let word = if x.what == "peak memory" || x.what == ALLOCATIONS {
+        "bigger"
+    } else {
+        "slower"
+    };
+    format!(
+        "{:+.0}%{}",
+        x.percent(),
+        if x.worse {
+            format!(" **{word}**")
+        } else {
+            String::new()
+        }
+    )
+}
+
+/// The run as Markdown tables; with the baseline's changes when
 /// compared.
 pub fn markdown(report: &Report, compared: Option<(&Report, &[Change], u32)>) -> String {
     let mut s = String::new();
@@ -449,26 +935,43 @@ pub fn markdown(report: &Report, compared: Option<(&Report, &[Change], u32)>) ->
         m.os,
         m.cores,
         m.class,
-        report.cases.first().map_or(0, |c| c.frames),
+        report
+            .cases
+            .iter()
+            .find(|c| c.steps.is_empty() && c.frames > 0)
+            .map_or(0, |c| c.frames),
         report.runs,
         if report.runs == 1 { "" } else { "s" },
     );
     let with_base = compared.is_some();
+    let of_case = |name: &str, whats: &[&str]| -> Option<String> {
+        let (_, changes, _) = compared?;
+        let mine: Vec<String> = changes
+            .iter()
+            .filter(|x| x.case == name && whats.contains(&x.what.as_str()))
+            .map(change_text)
+            .collect();
+        Some(if mine.is_empty() {
+            "new".into()
+        } else {
+            mine.join(" / ")
+        })
+    };
     s.push_str(
-        "| Case | Mean frame | p95 frame | Max frame | Mean work | Open | Peak memory | Nodes | Draw calls |",
+        "| Case | Mean frame | p95 frame | Max frame | Mean work | Open | Peak memory | Nodes | Draw calls | Allocations a frame |",
     );
     if with_base {
-        s.push_str(" vs baseline (mean / p95 / memory) |");
+        s.push_str(" vs baseline (mean / p95 / memory / allocations) |");
     }
-    s.push_str("\n|---|---:|---:|---:|---:|---:|---:|---:|---:|");
+    s.push_str("\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
     if with_base {
         s.push_str("---|");
     }
     s.push('\n');
-    for c in &report.cases {
+    for c in report.cases.iter().filter(|c| c.frames > 0) {
         let _ = write!(
             s,
-            "| {} | {} | {} | {} | {} | {} | {} | {} | {} |",
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
             c.name,
             ms(c.frame.mean),
             ms(c.frame.p95),
@@ -479,41 +982,145 @@ pub fn markdown(report: &Report, compared: Option<(&Report, &[Change], u32)>) ->
                 .map_or_else(|| "–".into(), |v| format!("{v:.0} MB")),
             c.nodes,
             c.draw_calls.map_or_else(|| "–".into(), |d| format!("~{d}")),
+            c.allocs.map_or_else(
+                || "–".into(),
+                |a| format!("{} ({:.0} kB)", count(a.count), a.kb)
+            ),
         );
-        if let Some((_, changes, _)) = compared {
-            let mine: Vec<&Change> = changes.iter().filter(|x| x.case == c.name).collect();
-            if mine.is_empty() {
-                s.push_str(" new |");
-            } else {
-                let parts: Vec<String> = mine
-                    .iter()
-                    .map(|x| {
-                        format!(
-                            "{:+.0}%{}",
-                            x.percent(),
-                            if x.worse { " **slower**" } else { "" }
-                        )
-                    })
-                    .collect();
-                let _ = write!(s, " {} |", parts.join(" / "));
-            }
+        if let Some(text) = of_case(
+            &c.name,
+            &["mean frame", "p95 frame", "peak memory", ALLOCATIONS],
+        ) {
+            let _ = write!(s, " {text} |");
         }
         s.push('\n');
     }
     for f in &report.failed {
-        let _ = writeln!(s, "| {} | **failed**: {} |||||||", f.name, cell(&f.why));
+        let _ = writeln!(s, "| {} | **failed**: {} ||||||||", f.name, cell(&f.why));
     }
     s.push('\n');
     s.push_str(
         "*Frame*: one frame with the GPU done (`glFinish`); *work*: the engine's frame on the \
          CPU (scripts, physics, nodes, draw calls). *Open*: building the scene (the editor: \
-         opening the game). Peak memory is the process's.\n",
+         opening the game). Peak memory is the process's. *Allocations a frame*: what the \
+         frame's work asks the allocator for, the Luau VM's included, and the bytes asked. A \
+         ramp's row is its last step.\n",
     );
+
+    let ramps: Vec<&CaseResult> = report
+        .cases
+        .iter()
+        .filter(|c| !c.steps.is_empty())
+        .collect();
+    if !ramps.is_empty() {
+        s.push_str("\n### Ramps: how many fit in a frame\n\n");
+        s.push_str(
+            "Each ramp grows its tree in steps; a step's frames are timed once the tree has \
+             settled. *At 60 FPS*: the node count whose mean frame is 16.7 ms, on the line \
+             between the two steps round it.\n\n",
+        );
+        for c in ramps {
+            let _ = writeln!(
+                s,
+                "**{}**: at 60 FPS, {} nodes.\n",
+                c.name,
+                c.at_60.map_or_else(|| "?".into(), |f| f.text())
+            );
+            s.push_str("| Nodes | Mean frame | p95 frame | Mean work |\n|---:|---:|---:|---:|\n");
+            for step in &c.steps {
+                let _ = writeln!(
+                    s,
+                    "| {} | {} | {} | {} |",
+                    step.nodes,
+                    ms(step.frame.mean),
+                    ms(step.frame.p95),
+                    ms(step.work.mean)
+                );
+            }
+            s.push('\n');
+        }
+    }
+
+    let parted: Vec<&CaseResult> = report.cases.iter().filter(|c| c.parts.is_some()).collect();
+    if !parted.is_empty() {
+        s.push_str("\n### Where the CPU's time goes\n\n");
+        let _ = writeln!(
+            s,
+            "The profiler's parts (ADR-099), a frame's mean over {PROFILE_FRAMES} frames played \
+             after the timed ones. A ramp's are its last step's.\n"
+        );
+        s.push_str(
+            "| Case | Scripts | Physics | Process | UI | Draw | Slowest script |\n\
+             |---|---:|---:|---:|---:|---:|---|\n",
+        );
+        for c in parted {
+            let Some(p) = &c.parts else { continue };
+            let slowest = p.slowest.first().map_or_else(String::new, |x| {
+                format!(
+                    "`{}` {} ({} calls)",
+                    cell(&x.path),
+                    ms(x.ms),
+                    count(x.calls)
+                )
+            });
+            let _ = writeln!(
+                s,
+                "| {} | {} | {} | {} | {} | {} | {} |",
+                c.name,
+                ms(p.scripts),
+                ms(p.physics),
+                ms(p.process),
+                ms(p.ui),
+                ms(p.draw),
+                slowest
+            );
+        }
+    }
+
+    let numbered: Vec<&CaseResult> = report
+        .cases
+        .iter()
+        .filter(|c| !c.numbers.is_empty())
+        .collect();
+    if !numbered.is_empty() {
+        s.push_str("\n### Small costs\n\n");
+        s.push_str(
+            "One call each, timed in a loop (the best of several rounds in Luau, the median \
+             in Rust).\n\n",
+        );
+        s.push_str("| Case | What | Each |");
+        if with_base {
+            s.push_str(" vs baseline |");
+        }
+        s.push_str("\n|---|---|---:|");
+        if with_base {
+            s.push_str("---|");
+        }
+        s.push('\n');
+        for c in numbered {
+            for n in &c.numbers {
+                let _ = write!(
+                    s,
+                    "| {} | {} | {:.1} {} |",
+                    c.name,
+                    cell(&n.name),
+                    n.value,
+                    cell(&n.unit)
+                );
+                if let Some(text) = of_case(&c.name, &[n.name.as_str()]) {
+                    let _ = write!(s, " {text} |");
+                }
+                s.push('\n');
+            }
+        }
+    }
+
     if let Some((base, changes, tolerance)) = compared {
         let _ = writeln!(
             s,
-            "\nCompared with the `{}` baseline ({}, {}): a mean frame or the peak memory \
-             fails past +{tolerance}%, a p95 frame past +{}% (and {SLACK_MS} ms, {SLACK_MB} MB).",
+            "\nCompared with the `{}` baseline ({}, {}): a mean frame, the peak memory, the \
+             allocations a frame or a small cost fails past +{tolerance}%, a p95 frame past \
+             +{}% (and {SLACK_MS} ms, {SLACK_MB} MB, {SLACK_ALLOCS} allocations, {SLACK_NS} ns).",
             base.machine.class,
             base.commit.as_deref().unwrap_or("no commit"),
             base.date,
@@ -530,10 +1137,14 @@ pub fn markdown(report: &Report, compared: Option<(&Report, &[Change], u32)>) ->
         if !worse.is_empty() {
             s.push_str("\n### Slower than the baseline\n\n");
             for c in worse {
-                let unit = if c.what == "peak memory" { "MB" } else { "ms" };
+                let unit = if c.unit.is_empty() {
+                    String::new()
+                } else {
+                    format!(" {}", c.unit)
+                };
                 let _ = writeln!(
                     s,
-                    "- **{}** {}: {:.2} {unit} → {:.2} {unit} ({:+.0}%)",
+                    "- **{}** {}: {:.2}{unit} → {:.2}{unit} ({:+.0}%)",
                     c.case,
                     c.what,
                     c.base,
@@ -555,12 +1166,17 @@ pub fn markdown(report: &Report, compared: Option<(&Report, &[Change], u32)>) ->
     s
 }
 
+/// `text` with the home folder written `~`.
+fn homeless(text: &str) -> String {
+    match std::env::var_os("HOME").filter(|h| !h.is_empty()) {
+        Some(home) => text.replace(&*home.to_string_lossy(), "~"),
+        None => text.to_string(),
+    }
+}
+
 /// A table cell: one line, no `|`, no home folder.
 fn cell(text: &str) -> String {
-    let mut t = text.replace('|', "\\|").replace('\n', " ");
-    if let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) {
-        t = t.replace(&*home.to_string_lossy(), "~");
-    }
+    let t = homeless(&text.replace('|', "\\|").replace('\n', " "));
     t.chars().take(200).collect()
 }
 
@@ -589,12 +1205,26 @@ pub struct PerfArgs {
     pub save_baseline: bool,
     pub machine: Option<String>,
     pub list: bool,
+    /// `--game`: time this game folder instead of the suite.
+    pub game: Option<String>,
+    /// `--scene`: that game's scene (default: its main scene).
+    pub scene: Option<String>,
+    /// `--input`: that game's input script (ADR-100).
+    pub input: Option<String>,
+    /// `--warmup`: frames of that game played before the timing.
+    pub warmup: u32,
 }
+
+/// Frames a `--game` plays before the timing when `--warmup` does not
+/// say.
+pub const DEFAULT_WARMUP: u32 = 30;
 
 pub const USAGE: &str =
     "usage: ember-editor perf [--only a,b] [--runs N] [--frames N] [--out folder]
                          [--compare] [--baseline file] [--tolerance PCT]
-                         [--save-baseline] [--machine name] [--list]";
+                         [--save-baseline] [--machine name] [--list]
+       ember-editor perf --game <folder> [--scene s] [--input file] [--warmup N]
+                         [--runs N] [--frames N] [--out folder] [--json file]";
 
 pub const HELP: &str = "Play the benchmark scenes (perf/, the kit games, the editor on a big game)
 for a fixed number of frames, each in its own process, window hidden, and
@@ -614,7 +1244,19 @@ numbers mean nothing.
   --save-baseline    write this run as the baseline
   --machine <name>   the baseline's name (default: <os>-<arch>, like
                      macos-aarch64)
-  --list             list the cases and stop";
+  --list             list the cases and stop
+
+A game of your own, timed the same way (ADR-130):
+
+  --game <folder>    time this game folder instead of the suite
+  --scene <scene>    its scene to play (default: its main scene)
+  --input <file>     what the player's hands do (an input script)
+  --warmup N         frames played before the timing (default 30)
+  --json <file>      one run in this process, its numbers written here
+                     (with --game, or with --case: what the suite starts)
+
+A game's scripts can add numbers of their own: a line printed as
+`perf: <name> <value> <unit>` is kept with the case.";
 
 impl PerfArgs {
     pub fn parse(args: &[String]) -> Result<Self, String> {
@@ -632,6 +1274,10 @@ impl PerfArgs {
             save_baseline: false,
             machine: None,
             list: false,
+            game: None,
+            scene: None,
+            input: None,
+            warmup: DEFAULT_WARMUP,
         };
         let mut args = args.iter();
         while let Some(arg) = args.next() {
@@ -671,6 +1317,10 @@ impl PerfArgs {
                 "--save-baseline" => p.save_baseline = true,
                 "--machine" => p.machine = Some(value()?),
                 "--list" => p.list = true,
+                "--game" => p.game = Some(value()?),
+                "--scene" => p.scene = Some(value()?),
+                "--input" => p.input = Some(value()?),
+                "--warmup" => p.warmup = number(value()?, 0, 10_000)?,
                 other => return Err(format!("perf: unknown option {other}")),
             }
         }
@@ -683,8 +1333,23 @@ impl PerfArgs {
                 ));
             }
         }
-        if p.case.is_some() != p.json.is_some() {
+        if p.case.is_some() && p.json.is_none() {
             return Err("perf: --case and --json go together".into());
+        }
+        if p.json.is_some() && p.case.is_none() && p.game.is_none() {
+            return Err("perf: --json goes with --case or --game".into());
+        }
+        if p.game.is_some() {
+            if p.case.is_some() || !p.only.is_empty() {
+                return Err("perf: --game times one game, not the suite's cases".into());
+            }
+            if (p.compare || p.save_baseline) && p.baseline.is_none() {
+                return Err(
+                    "perf: with --game, say where the baseline is (--baseline <file>)".into(),
+                );
+            }
+        } else if p.scene.is_some() || p.input.is_some() {
+            return Err("perf: --scene and --input go with --game".into());
         }
         Ok(p)
     }
@@ -702,6 +1367,85 @@ impl PerfArgs {
     }
 }
 
+/// What one process plays: a case of the suite, or `--game`.
+struct Job {
+    name: String,
+    kind: JobKind,
+    warmup: u32,
+}
+
+enum JobKind {
+    Game {
+        dir: PathBuf,
+        scene: Option<String>,
+        /// An input script's text, written to a file first.
+        hands: Option<String>,
+        /// An input script's file.
+        input: Option<String>,
+        /// A ramp: the frames it plays.
+        ramp: Option<u32>,
+    },
+    Editor {
+        nodes: usize,
+    },
+    Micro,
+}
+
+impl PerfArgs {
+    /// What `--case` or `--game` asks this process to play.
+    fn job(&self) -> Result<Job, String> {
+        if let Some(game) = &self.game {
+            return Ok(Job {
+                name: game_name(Path::new(game)),
+                kind: JobKind::Game {
+                    dir: PathBuf::from(game),
+                    scene: self.scene.clone(),
+                    hands: None,
+                    input: self.input.clone(),
+                    ramp: None,
+                },
+                warmup: self.warmup,
+            });
+        }
+        let name = self.case.as_deref().unwrap_or_default();
+        let case = case(name).ok_or_else(|| format!("perf: no case {name}"))?;
+        let root = Path::new(&self.root);
+        let kind = match case.kind {
+            Kind::Game { dir, hands } => JobKind::Game {
+                dir: root.join(dir),
+                scene: None,
+                hands: hands.map(str::to_string),
+                input: None,
+                ramp: None,
+            },
+            Kind::Ramp { dir, scene, frames } => JobKind::Game {
+                dir: root.join(dir),
+                scene: Some(scene.to_string()),
+                hands: None,
+                input: None,
+                ramp: Some(frames),
+            },
+            Kind::Editor { nodes } => JobKind::Editor { nodes },
+            Kind::Micro => JobKind::Micro,
+        };
+        Ok(Job {
+            name: case.name.to_string(),
+            kind,
+            warmup: case.warmup,
+        })
+    }
+}
+
+/// A game folder's name, for its row: the folder's own.
+fn game_name(dir: &Path) -> String {
+    dir.canonicalize()
+        .ok()
+        .as_deref()
+        .unwrap_or(dir)
+        .file_name()
+        .map_or_else(|| "game".into(), |n| n.to_string_lossy().into_owned())
+}
+
 /// `ember-editor perf`: returns the exit code.
 pub fn run(args: PerfArgs, classes: ClassDB) -> i32 {
     if args.list {
@@ -710,37 +1454,48 @@ pub fn run(args: PerfArgs, classes: ClassDB) -> i32 {
         }
         return 0;
     }
-    match (&args.case, &args.json) {
-        (Some(name), Some(json)) => run_one(&args, name, Path::new(json), classes),
-        _ => run_suite(&args),
+    match &args.json {
+        Some(json) => run_one(&args, Path::new(json), classes),
+        None => run_suite(&args),
     }
 }
 
-/// One case, in this process: its result as JSON in `json`.
-fn run_one(args: &PerfArgs, name: &str, json: &Path, classes: ClassDB) -> i32 {
-    let Some(case) = case(name) else {
-        eprintln!("ember-editor: perf: no case {name}");
-        return 2;
+/// One case (or `--game`), in this process: its result as JSON in
+/// `json`.
+fn run_one(args: &PerfArgs, json: &Path, classes: ClassDB) -> i32 {
+    let job = match args.job() {
+        Ok(job) => job,
+        Err(e) => {
+            eprintln!("ember-editor: {e}");
+            return 2;
+        }
     };
-    let total = case.warmup + args.frames;
-    let root = Path::new(&args.root);
-    let timed = match case.kind {
-        Kind::Game { dir, hands } => {
+    let name = job.name.as_str();
+    let result = match job.kind {
+        JobKind::Micro => CaseResult::of_numbers(name, micro::run(), peak_rss_mb()),
+        JobKind::Game {
+            dir,
+            scene,
+            hands,
+            input,
+            ramp,
+        } => {
             let input = match hands {
                 Some(text) => {
                     let file = Path::new(&args.out).join(format!("{name}.input"));
-                    if let Err(e) = write_file(&file, text) {
+                    if let Err(e) = write_file(&file, &text) {
                         eprintln!("ember-editor: {e}");
                         return 1;
                     }
                     Some(file.display().to_string())
                 }
-                None => None,
+                None => input,
             };
+            let total = ramp.unwrap_or(job.warmup + args.frames);
             let shoot = Shoot {
                 render: false,
-                project: root.join(dir).display().to_string(),
-                scene: None,
+                project: dir.display().to_string(),
+                scene,
                 frames: Some(total),
                 snaps: Vec::new(),
                 input,
@@ -748,22 +1503,59 @@ fn run_one(args: &PerfArgs, name: &str, json: &Path, classes: ClassDB) -> i32 {
                 size: None,
                 seed: 1,
             };
-            let (code, timed) = crate::pictures::run_timed(shoot, classes);
+            let (code, timed) = crate::pictures::run_timed(shoot, classes, PROFILE_FRAMES);
             if code != 0 {
                 eprintln!("ember-editor: perf: {name}: the game reported an error (see above)");
                 return code;
             }
-            timed
+            if (timed.frames.len() as u32) < total {
+                eprintln!(
+                    "ember-editor: perf: {name}: the game ended after {} of {total} frames",
+                    timed.frames.len()
+                );
+                return 1;
+            }
+            if timed.render.draws > 0 {
+                println!("{name}: render, last frame: {}", timed.render.line());
+            }
+            if ramp.is_some() {
+                match CaseResult::from_ramp(name, &timed, peak_rss_mb()) {
+                    Some(r) => r,
+                    None => {
+                        eprintln!(
+                            "ember-editor: perf: {name}: the tree's size never held for \
+                             {} frames: no step to time",
+                            SETTLE + STEP_MIN
+                        );
+                        return 1;
+                    }
+                }
+            } else {
+                CaseResult::from_timed(name, &timed, job.warmup, peak_rss_mb())
+            }
         }
-        Kind::Editor { nodes } => {
+        JobKind::Editor { nodes } => {
             let dir = Path::new(&args.out).join("editor-game");
             let _ = std::fs::remove_dir_all(&dir);
             if let Err(e) = many_sprites_game(&dir, nodes) {
                 eprintln!("ember-editor: perf: {e}");
                 return 1;
             }
+            let total = job.warmup + args.frames;
             match time_editor(&dir, total, classes) {
-                Ok(t) => t,
+                Ok(t) if (t.frames.len() as u32) < total => {
+                    eprintln!(
+                        "ember-editor: perf: {name}: the editor closed after {} of {total} frames",
+                        t.frames.len()
+                    );
+                    return 1;
+                }
+                Ok(t) => {
+                    if t.render.draws > 0 {
+                        println!("{name}: render, last frame: {}", t.render.line());
+                    }
+                    CaseResult::from_timed(name, &t, job.warmup, peak_rss_mb())
+                }
                 Err(e) => {
                     eprintln!("ember-editor: perf: {name}: {e}");
                     return 1;
@@ -771,17 +1563,6 @@ fn run_one(args: &PerfArgs, name: &str, json: &Path, classes: ClassDB) -> i32 {
             }
         }
     };
-    if (timed.frames.len() as u32) < total {
-        eprintln!(
-            "ember-editor: perf: {name}: the game ended after {} of {total} frames",
-            timed.frames.len()
-        );
-        return 1;
-    }
-    if timed.render.draws > 0 {
-        println!("{name}: render, last frame: {}", timed.render.line());
-    }
-    let result = CaseResult::from_timed(name, &timed, case.warmup, peak_rss_mb());
     let text = serde_json::to_string_pretty(&result).unwrap_or_default();
     match write_file(json, &text) {
         Ok(()) => 0,
@@ -790,6 +1571,125 @@ fn run_one(args: &PerfArgs, name: &str, json: &Path, classes: ClassDB) -> i32 {
             1
         }
     }
+}
+
+// ─── A game measured for the bridge ───
+
+/// What the bridge's `measure` op asks for (the MCP tool
+/// `measure_game`, ADR-130).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MeasureAsk {
+    /// The program that plays it: this one (`std::env::current_exe`).
+    pub exe: PathBuf,
+    /// The game's folder.
+    pub game: PathBuf,
+    /// Its scene, from the folder; `None`: the main scene.
+    pub scene: Option<String>,
+    /// An input script's file (ADR-100): what the player's hands do.
+    pub input: Option<PathBuf>,
+    pub frames: u32,
+    pub warmup: u32,
+}
+
+/// The most frames `measure_game` plays, and the longest it waits: under
+/// the bridge's own time for an answer.
+pub const MEASURE_MAX_FRAMES: u32 = 1200;
+pub const MEASURE_TIME: std::time::Duration = std::time::Duration::from_secs(50);
+
+/// Play `ask.game` in a process of its own, window hidden, as
+/// `ember-editor perf --game` does (one run), and give its
+/// [`CaseResult`] as JSON, with `output`: the game's errors and
+/// warnings. Blocks until the run is over: call it off the UI's thread.
+pub fn measure_game(ask: &MeasureAsk) -> Result<serde_json::Value, String> {
+    static RUNS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let run = RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = std::env::temp_dir().join(format!("ember-measure-{}-{run}", std::process::id()));
+    std::fs::create_dir_all(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    let result = measure_in(ask, &tmp);
+    let _ = std::fs::remove_dir_all(&tmp);
+    result
+}
+
+fn measure_in(ask: &MeasureAsk, tmp: &Path) -> Result<serde_json::Value, String> {
+    let io = |e: std::io::Error| format!("{}: {e}", tmp.display());
+    let json = tmp.join("result.json");
+    let log = tmp.join("output.txt");
+    let mut command = std::process::Command::new(&ask.exe);
+    command
+        .arg("perf")
+        .arg("--game")
+        .arg(&ask.game)
+        .arg("--json")
+        .arg(&json)
+        .arg("--out")
+        .arg(tmp)
+        .args(["--frames", &ask.frames.to_string()])
+        .args(["--warmup", &ask.warmup.to_string()]);
+    if let Some(scene) = &ask.scene {
+        command.args(["--scene", scene]);
+    }
+    if let Some(file) = &ask.input {
+        command.arg("--input").arg(file);
+    }
+    // To a file, not a pipe: nobody reads while the game plays.
+    let out = std::fs::File::create(&log).map_err(io)?;
+    let err = out.try_clone().map_err(io)?;
+    let mut child = command
+        .stdin(std::process::Stdio::null())
+        .stdout(out)
+        .stderr(err)
+        .spawn()
+        .map_err(|e| format!("{}: could not start: {e}", ask.exe.display()))?;
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if start.elapsed() > MEASURE_TIME => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!(
+                    "the game did not play {} frames in {} s: ask for fewer frames",
+                    ask.frames + ask.warmup,
+                    MEASURE_TIME.as_secs()
+                ));
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(20)),
+            Err(e) => return Err(format!("waiting for the game: {e}")),
+        }
+    };
+    let printed = std::fs::read_to_string(&log).unwrap_or_default();
+    // What went wrong: the game's errors and warnings (`[12] error: …`)
+    // and the program's own complaints, not what the scripts printed.
+    let output: Vec<String> = printed
+        .lines()
+        .filter(|l| {
+            let text = l
+                .strip_prefix('[')
+                .and_then(|rest| rest.split_once("] "))
+                .map(|(_, text)| text);
+            match text {
+                Some(text) => text.starts_with("error:") || text.starts_with("warning:"),
+                None => l.starts_with("ember-editor:"),
+            }
+        })
+        .map(homeless)
+        .collect();
+    let output = &output[output.len().saturating_sub(40)..];
+    if !status.success() {
+        return Err(format!(
+            "the game could not be measured:\n{}",
+            output.join("\n")
+        ));
+    }
+    let text = std::fs::read_to_string(&json).map_err(|e| format!("no result: {e}"))?;
+    let mut result: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    result["output"] = serde_json::json!(output);
+    result["times"] = serde_json::json!(
+        "milliseconds a frame. frame: with the GPU done; work: the engine on the CPU; parts: \
+         the profiler's, over 60 more frames; allocs: what a frame's work asks the allocator \
+         for; numbers: what the game's scripts printed as `perf: <name> <value> <unit>`"
+    );
+    Ok(result)
 }
 
 /// The suite: each case `runs` times, each run its own process.
@@ -810,10 +1710,29 @@ fn run_suite(args: &PerfArgs) -> i32 {
     let out = Path::new(&args.out);
     let runs_dir = out.join("runs");
     let _ = std::fs::remove_dir_all(&runs_dir);
-    let cases: Vec<&Case> = SUITE
-        .iter()
-        .filter(|c| args.only.is_empty() || args.only.iter().any(|o| o == c.name))
-        .collect();
+    // Each entry: its name, and what tells a child process to play it.
+    let cases: Vec<(String, Vec<String>)> = match &args.game {
+        Some(game) => {
+            let mut child = vec!["--game".to_string(), game.clone()];
+            for (flag, value) in [("--scene", &args.scene), ("--input", &args.input)] {
+                if let Some(v) = value {
+                    child.extend([flag.to_string(), v.clone()]);
+                }
+            }
+            child.extend(["--warmup".to_string(), args.warmup.to_string()]);
+            vec![(game_name(Path::new(game)), child)]
+        }
+        None => SUITE
+            .iter()
+            .filter(|c| args.only.is_empty() || args.only.iter().any(|o| o == c.name))
+            .map(|c| {
+                (
+                    c.name.to_string(),
+                    vec!["--case".to_string(), c.name.to_string()],
+                )
+            })
+            .collect(),
+    };
     let machine = Machine::here(args.machine.as_deref());
     println!(
         "perf: {} case{} × {} run{}, {} frames each, on {} ({})",
@@ -827,14 +1746,14 @@ fn run_suite(args: &PerfArgs) -> i32 {
     );
     let mut results = Vec::new();
     let mut failed = Vec::new();
-    for case in cases {
+    for (case_name, child) in &cases {
         let mut runs = Vec::new();
         let mut why = None;
         for run in 1..=args.runs {
-            let json = runs_dir.join(format!("{}-{run}.json", case.name));
+            let json = runs_dir.join(format!("{case_name}-{run}.json"));
             let output = std::process::Command::new(&exe)
                 .arg("perf")
-                .args(["--case", case.name])
+                .args(child)
                 .arg("--json")
                 .arg(&json)
                 .args(["--frames", &args.frames.to_string()])
@@ -862,23 +1781,29 @@ fn run_suite(args: &PerfArgs) -> i32 {
         }
         match (why, CaseResult::median(&runs)) {
             (None, Some(r)) => {
-                println!(
-                    "  {:14} {:>9} mean {:>9} p95  work {:>9}  {}{}",
-                    r.name,
-                    ms(r.frame.mean),
-                    ms(r.frame.p95),
-                    ms(r.work.mean),
-                    r.peak_mb.map_or_else(String::new, |m| format!("{m:.0} MB")),
-                    r.draw_calls
-                        .map_or_else(String::new, |d| format!("  ~{d} draw calls"))
-                );
+                if r.frames == 0 {
+                    println!("  {:14} {} small costs", r.name, r.numbers.len());
+                } else {
+                    println!(
+                        "  {:14} {:>9} mean {:>9} p95  work {:>9}  {}{}{}",
+                        r.name,
+                        ms(r.frame.mean),
+                        ms(r.frame.p95),
+                        ms(r.work.mean),
+                        r.peak_mb.map_or_else(String::new, |m| format!("{m:.0} MB")),
+                        r.draw_calls
+                            .map_or_else(String::new, |d| format!("  ~{d} draw calls")),
+                        r.at_60
+                            .map_or_else(String::new, |f| format!("  at 60 FPS: {}", f.text()))
+                    );
+                }
                 results.push(r);
             }
             (why, _) => {
                 let why = why.unwrap_or_else(|| "no run finished".into());
-                println!("  {:14} FAILED: {why}", case.name);
+                println!("  {case_name:14} FAILED: {why}");
                 failed.push(Failure {
-                    name: case.name.into(),
+                    name: case_name.clone(),
                     why,
                 });
             }
@@ -888,7 +1813,8 @@ fn run_suite(args: &PerfArgs) -> i32 {
         format: FORMAT,
         machine,
         engine: env!("CARGO_PKG_VERSION").into(),
-        commit: git_commit(Path::new(&args.root)),
+        // A game's own commit, when it is a game that is timed.
+        commit: git_commit(Path::new(args.game.as_deref().unwrap_or(&args.root))),
         date: date_utc(crate::clock::now_secs()),
         profile: if cfg!(debug_assertions) {
             "debug"
@@ -1130,14 +2056,19 @@ fn time_editor(dir: &Path, frames: u32, classes: ClassDB) -> Result<Timed, Strin
             mouse_pos: Vec2::new(500.0 + (i % 50) as f32 * 8.0, 300.0 + (i % 7) as f32 * 20.0),
             ..Input::default()
         });
+        let allocs = crate::alloc_count::counts();
         let start = Instant::now();
         let going = s.stepper.frame(editor, 1.0 / 60.0);
         let work = start.elapsed().as_secs_f64() * 1000.0;
+        if let Some(((n0, b0), (n1, b1))) = allocs.zip(crate::alloc_count::counts()) {
+            s.timed.allocs.push((n1 - n0, b1 - b0));
+        }
         editor.rendering_mut().wait_for_gpu();
         s.timed
             .frames
             .push((work, start.elapsed().as_secs_f64() * 1000.0));
         s.timed.nodes = editor.tree.len();
+        s.timed.nodes_at.push(s.timed.nodes);
         s.timed.render = editor.rendering().frame_stats();
         going && s.timed.frames.len() < frames as usize
     });
@@ -1237,6 +2168,24 @@ mod tests {
             peak_mb: Some(mb),
             nodes: 10,
             draw_calls: None,
+            allocs: None,
+            parts: None,
+            steps: Vec::new(),
+            at_60: None,
+            numbers: Vec::new(),
+        }
+    }
+
+    fn step(nodes: usize, mean: f64) -> Step {
+        Step {
+            nodes,
+            frames: 60,
+            frame: Stats {
+                mean,
+                p95: mean,
+                max: mean,
+            },
+            work: Stats::default(),
         }
     }
 
@@ -1281,7 +2230,13 @@ mod tests {
             load_ms: 4.0,
             frames: vec![(50.0, 60.0), (1.0, 2.0), (1.0, 2.0), (3.0, 4.0)],
             nodes: 7,
-            render: Default::default(),
+            allocs: vec![(900, 4096), (10, 1024), (20, 2048), (30, 3072)],
+            notes: vec![
+                "chop one log 9.5 ms".into(),
+                "not a number".into(),
+                "chop one log 0.5 ms".into(),
+            ],
+            ..Timed::default()
         };
         let r = CaseResult::from_timed("x", &timed, 1, Some(100.0));
         assert_eq!(r.draw_calls, None, "no draws counted, no guess");
@@ -1289,6 +2244,23 @@ mod tests {
         assert_eq!(r.frame.max, 4.0);
         assert!((r.work.mean - 5.0 / 3.0).abs() < 1e-9);
         assert_eq!((r.load_ms, r.nodes, r.peak_mb), (4.0, 7, Some(100.0)));
+        // The warm-up's allocations are left out too.
+        assert_eq!(
+            r.allocs,
+            Some(Allocs {
+                count: 20.0,
+                kb: 2.0
+            })
+        );
+        assert_eq!(r.parts, None, "no profiler frames, no parts");
+        assert_eq!(
+            r.numbers,
+            [Number {
+                name: "chop one log".into(),
+                value: 0.5,
+                unit: "ms".into()
+            }]
+        );
         // A warm-up longer than the run keeps nothing.
         assert_eq!(CaseResult::from_timed("x", &timed, 9, None).frames, 0);
     }
@@ -1327,12 +2299,12 @@ mod tests {
         let worse: Vec<(&str, &str)> = changes
             .iter()
             .filter(|c| c.worse)
-            .map(|c| (c.case.as_str(), c.what))
+            .map(|c| (c.case.as_str(), c.what.as_str()))
             .collect();
         assert_eq!(worse, [("big", "mean frame")]);
         // p95 past twice the tolerance, memory past it.
         let now2 = report(vec![result("big", 10.0, 18.1, 260.0)]);
-        let worse2: Vec<&str> = compare(&base, &now2, 25)
+        let worse2: Vec<String> = compare(&base, &now2, 25)
             .into_iter()
             .filter(|c| c.worse)
             .map(|c| c.what)
@@ -1402,6 +2374,23 @@ mod tests {
         );
         assert!(parse("--runs 0").is_err());
         assert!(parse("--case sprites").unwrap_err().contains("together"));
+        assert!(
+            parse("--json x.json")
+                .unwrap_err()
+                .contains("--case or --game")
+        );
+        let g = parse("--game games/mine --scene scenes/a.escene --warmup 5 --frames 60").unwrap();
+        assert_eq!(g.game.as_deref(), Some("games/mine"));
+        assert_eq!((g.scene.as_deref(), g.warmup), (Some("scenes/a.escene"), 5));
+        assert_eq!(parse("--game x").unwrap().warmup, DEFAULT_WARMUP);
+        assert!(parse("--game x --only sprites").is_err());
+        assert!(
+            parse("--game x --compare")
+                .unwrap_err()
+                .contains("--baseline")
+        );
+        assert!(parse("--game x --compare --baseline b.json").is_ok());
+        assert!(parse("--scene s").unwrap_err().contains("--game"));
         assert!(parse("--fast").unwrap_err().contains("unknown option"));
         let m = Machine::here(Some("my-mac"));
         assert_eq!(
@@ -1416,16 +2405,200 @@ mod tests {
         let mut names = std::collections::BTreeSet::new();
         for c in SUITE {
             assert!(names.insert(c.name), "two cases named {}", c.name);
-            if let Kind::Game { dir, hands } = c.kind {
-                assert!(
-                    root.join(dir).join("game.eproject").is_file(),
-                    "{}: no game in {dir}",
-                    c.name
-                );
-                if let Some(h) = hands {
-                    crate::pictures::InputScript::parse(h).unwrap();
+            match c.kind {
+                Kind::Game { dir, hands } => {
+                    assert!(
+                        root.join(dir).join("game.eproject").is_file(),
+                        "{}: no game in {dir}",
+                        c.name
+                    );
+                    if let Some(h) = hands {
+                        crate::pictures::InputScript::parse(h).unwrap();
+                    }
                 }
+                Kind::Ramp { dir, scene, frames } => {
+                    assert!(
+                        root.join(dir).join(scene).is_file(),
+                        "{}: no scene {scene} in {dir}",
+                        c.name
+                    );
+                    assert!(frames as usize > SETTLE + STEP_MIN);
+                }
+                Kind::Editor { .. } | Kind::Micro => {}
             }
         }
+    }
+
+    #[test]
+    fn a_ramp_is_cut_into_its_steps() {
+        // 30 frames at 100 nodes, 3 growing, 40 at 500, 5 at 900 (too
+        // short to time).
+        let sizes: Vec<usize> = std::iter::repeat_n(100, 30)
+            .chain([200, 300, 400])
+            .chain(std::iter::repeat_n(500, 40))
+            .chain(std::iter::repeat_n(900, 5))
+            .collect();
+        let frames: Vec<(f64, f64)> = sizes
+            .iter()
+            .enumerate()
+            // The first frames of a step are slow: the tree settling.
+            .map(|(i, &n)| {
+                let settling = i == 0 || sizes[i - 1] != n;
+                let ms = n as f64 / 100.0 + if settling { 50.0 } else { 0.0 };
+                (ms / 2.0, ms)
+            })
+            .collect();
+        let timed = Timed {
+            allocs: sizes.iter().map(|&n| (n as u64, 1024)).collect(),
+            nodes_at: sizes,
+            frames,
+            nodes: 900,
+            ..Timed::default()
+        };
+        let r = CaseResult::from_ramp("ramp", &timed, None).unwrap();
+        let steps: Vec<(usize, u32, f64, f64)> = r
+            .steps
+            .iter()
+            .map(|s| (s.nodes, s.frames, s.frame.mean, s.frame.max))
+            .collect();
+        assert_eq!(
+            steps,
+            [
+                (100, 30 - SETTLE as u32, 1.0, 1.0),
+                (500, 40 - SETTLE as u32, 5.0, 5.0)
+            ]
+        );
+        // The case's own numbers are the last step's.
+        assert_eq!((r.nodes, r.frames, r.frame.mean), (500, 25, 5.0));
+        assert_eq!(r.work.mean, 2.5);
+        assert_eq!(
+            r.allocs,
+            Some(Allocs {
+                count: 500.0,
+                kb: 1.0
+            })
+        );
+        assert_eq!(
+            r.at_60,
+            Some(Fit {
+                nodes: 500,
+                bound: Bound::AtLeast
+            })
+        );
+        // No step long enough: no result.
+        let short = Timed {
+            nodes_at: vec![1, 2, 3],
+            frames: vec![(1.0, 1.0); 3],
+            ..Timed::default()
+        };
+        assert!(CaseResult::from_ramp("ramp", &short, None).is_none());
+    }
+
+    #[test]
+    fn what_fits_in_a_frame_is_read_between_two_steps() {
+        // 10 ms at 1000 and 20 ms at 2000: 16.67 ms is two thirds along.
+        let fit = Fit::of(&[step(500, 5.0), step(1000, 10.0), step(2000, 20.0)]).unwrap();
+        assert_eq!((fit.nodes, fit.bound), (1600, Bound::About));
+        assert_eq!(fit.text(), "about 1600");
+        let all = Fit::of(&[step(500, 5.0), step(1000, 10.0)]).unwrap();
+        assert_eq!((all.nodes, all.bound), (1000, Bound::AtLeast));
+        let none = Fit::of(&[step(500, 30.0), step(1000, 60.0)]).unwrap();
+        assert_eq!((none.nodes, none.bound), (500, Bound::Under));
+        assert_eq!(Fit::of(&[]), None);
+    }
+
+    #[test]
+    fn a_script_s_numbers_are_read() {
+        let n = Number::parse("Luau to engine: write node.position 93.5 ns").unwrap();
+        assert_eq!(
+            (n.name.as_str(), n.value, n.unit.as_str()),
+            ("Luau to engine: write node.position", 93.5, "ns")
+        );
+        for not in ["", "93.5 ns", "name ns", "name NaN ns", "started the game"] {
+            assert_eq!(Number::parse(not), None, "{not}");
+        }
+    }
+
+    #[test]
+    fn allocations_and_small_costs_are_compared_too() {
+        let with = |allocs: f64, ns: f64| {
+            let mut r = result("a", 1.0, 1.0, 100.0);
+            r.allocs = Some(Allocs {
+                count: allocs,
+                kb: 1.0,
+            });
+            r.numbers = vec![Number {
+                name: "one call".into(),
+                value: ns,
+                unit: "ns".into(),
+            }];
+            report(vec![r])
+        };
+        let base = with(1000.0, 100.0);
+        let worse = |now: &Report| -> Vec<String> {
+            compare(&base, now, 25)
+                .into_iter()
+                .filter(|c| c.worse)
+                .map(|c| c.what)
+                .collect()
+        };
+        assert!(worse(&with(1200.0, 120.0)).is_empty(), "within 25%");
+        assert_eq!(worse(&with(1300.0, 100.0)), [ALLOCATIONS]);
+        assert_eq!(worse(&with(1000.0, 130.0)), ["one call"]);
+        // Past 25%, but by less than the slack: noise.
+        let small = with(10.0, 4.0);
+        let now = with(40.0, 8.0);
+        assert!(
+            compare(&small, &now, 25).iter().all(|c| !c.worse),
+            "30 allocations and 4 ns more"
+        );
+        let changes = compare(&base, &with(1300.0, 130.0), 25);
+        let md = markdown(&with(1300.0, 130.0), Some((&base, &changes, 25)));
+        assert!(md.contains("+30% **bigger**"), "{md}");
+        assert!(
+            md.contains("| a | one call | 130.0 ns | +30% **slower** |"),
+            "{md}"
+        );
+        assert!(
+            md.contains("**a** one call: 100.00 ns → 130.00 ns (+30%)"),
+            "{md}"
+        );
+        assert!(
+            md.contains("**a** allocations a frame: 1000.00 → 1300.00 (+30%)"),
+            "{md}"
+        );
+        // A case of numbers only has no row of frames, and no frames to
+        // compare.
+        let micro = report(vec![CaseResult::of_numbers(
+            "micro",
+            vec![Number {
+                name: "emit".into(),
+                value: 50.0,
+                unit: "ns".into(),
+            }],
+            None,
+        )]);
+        let md = markdown(&micro, None);
+        assert!(!md.contains("| micro | 0.00 ms"), "{md}");
+        assert!(md.contains("| micro | emit | 50.0 ns |"), "{md}");
+        assert!(compare(&micro, &micro, 25).iter().all(|c| c.what == "emit"));
+    }
+
+    #[test]
+    fn runs_of_a_ramp_merge_step_by_step() {
+        let ramp = |a: f64, b: f64| {
+            let mut r = result("ramp", b, b, 100.0);
+            r.steps = vec![step(1000, a), step(2000, b)];
+            r.at_60 = Fit::of(&r.steps);
+            r
+        };
+        let m = CaseResult::median(&[ramp(10.0, 30.0), ramp(8.0, 18.0), ramp(9.0, 20.0)]).unwrap();
+        let means: Vec<f64> = m.steps.iter().map(|s| s.frame.mean).collect();
+        assert_eq!(means, [9.0, 20.0]);
+        // 9 ms at 1000, 20 ms at 2000: 16.67 ms at about 1697.
+        assert_eq!(
+            m.at_60.map(|f| (f.nodes, f.bound)),
+            Some((1600, Bound::About))
+        );
     }
 }

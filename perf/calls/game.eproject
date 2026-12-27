@@ -1,0 +1,14 @@
+// A benchmark scene of `make perf` (v0.5 Q11, ADR-130): what single
+// calls between Luau and the engine cost. Change it only with a new
+// baseline: perf/baselines/.
+(
+    format: 1,
+    name: "Perf: Calls",
+    slug: "perf-calls",
+    version: "0.1.0",
+    window: (
+        width: 960,
+        height: 540,
+    ),
+    main_scene: "scenes/main.escene",
+)

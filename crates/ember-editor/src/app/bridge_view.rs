@@ -263,6 +263,72 @@ impl EditorApp {
                     .push(OutputLine::Info(format!("Bridge · {who}: Stop")));
                 Ok(self.bridge_status())
             }
+            "measure" => {
+                let Some((game, _)) = self.project.clone() else {
+                    return Some(Err(
+                        "no game is open: measure_game times a game folder".into()
+                    ));
+                };
+                let exe = match std::env::current_exe() {
+                    Ok(exe) => exe,
+                    Err(e) => return Some(Err(format!("the editor cannot find itself: {e}"))),
+                };
+                // An input script of the game's own: a path in its folder,
+                // never one above or beside it.
+                let input = match args["input"].as_str() {
+                    None => None,
+                    Some(path) => {
+                        let inside = std::path::Path::new(path)
+                            .components()
+                            .all(|c| matches!(c, std::path::Component::Normal(_)));
+                        let file = game.join(path);
+                        if !inside || !file.is_file() {
+                            return Some(Err(format!(
+                                "no input script at `{path}` (a path in the game folder, \
+                                 like `tests/walk.input`)"
+                            )));
+                        }
+                        Some(file)
+                    }
+                };
+                let number = |key: &str, default: u64, min: u64, max: u64| {
+                    args[key].as_u64().unwrap_or(default).clamp(min, max) as u32
+                };
+                let ask = crate::perf::MeasureAsk {
+                    exe,
+                    game,
+                    scene: (args["scene"].as_str() == Some("current"))
+                        .then(|| self.scene_name())
+                        .flatten(),
+                    input,
+                    frames: number(
+                        "frames",
+                        u64::from(crate::perf::DEFAULT_FRAMES),
+                        30,
+                        u64::from(crate::perf::MEASURE_MAX_FRAMES),
+                    ),
+                    warmup: number("warmup", u64::from(crate::perf::DEFAULT_WARMUP), 0, 600),
+                };
+                self.output.push(OutputLine::Info(format!(
+                    "Bridge · {who}: Measure ({} frames)",
+                    ask.frames
+                )));
+                // The game plays in its own process: answered from a
+                // thread, the editor's frames going on meanwhile.
+                let reply = call.reply.clone();
+                let unsaved = self.doc.is_dirty();
+                std::thread::spawn(move || {
+                    let _ = reply.send(crate::perf::measure_game(&ask).map(|mut result| {
+                        if unsaved {
+                            result["unsaved"] = json!(
+                                "the open scene has unsaved changes: the files on disk were played"
+                            );
+                        }
+                        result
+                    }));
+                });
+                return None;
+            }
             "undo" | "redo" if self.play.is_some() => editing().map(|()| Value::Null),
             "undo" | "redo" => {
                 let undo = call.op == "undo";

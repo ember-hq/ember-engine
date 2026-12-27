@@ -15,7 +15,7 @@ comma := ,
         edit-script game-check game-test classes help-docs shot demo demo-record \
         test test-engine test-pictures pictures pictures-approve test-crate test-count \
         check check-web fix fmt fmt-check layers macroquad gates ci \
-        perf perf-compare perf-baseline perf-web \
+        perf perf-compare perf-baseline perf-game perf-web \
         doc icons player player-web player-serve web-check browsers export-players \
         status branches stats outdated clean
 
@@ -197,8 +197,9 @@ export-players: ## Build the release editor with both players beside it, for Fil
 	@echo ""
 	@echo "Players ready. Start this editor to export: target/release/ember-editor"
 
-## —— Performance (ADR-124) ————————————————————————————————————————————
-# The benchmark scenes: perf/, the kit games, the editor on a big game.
+## —— Performance (ADR-124, ADR-130) ———————————————————————————————————
+# The benchmark scenes: perf/ (stress scenes, ramps, single calls), the
+# kit games, the editor on a big game.
 # Release build, one process per case, window hidden. Not part of `ci`:
 # the numbers depend on the machine. Options in PERF (ember-editor perf --help).
 PERF ?=
@@ -214,6 +215,11 @@ perf-compare: ## The same, compared with this machine's baseline (perf/baselines
 perf-baseline: ## Save a run as this machine's baseline in perf/baselines/ (then commit it)
 	$(CARGO) build --release -q -p ember-editor
 	$(PERF_BIN) perf --save-baseline $(PERF)
+
+perf-game: ## The same numbers for a game of yours: make perf-game PROJECT=<folder> [PERF="--frames 600 --input hands.txt"]
+	@test -n "$(PROJECT)" || { echo "usage: make perf-game PROJECT=<game folder> [PERF=\"--frames 600\"]"; exit 2; }
+	$(CARGO) build --release -q -p ember-editor
+	$(PERF_BIN) perf --game $(PROJECT) $(PERF)
 
 # The web: the same scenes in the browser matrix (Q7), frame times from
 # the page's __ember (ADR-116). Firefox does not start headless on macOS 27.

@@ -9,6 +9,21 @@ the starter kit.
 
 ### Added
 
+- **Performance numbers, part two** (ADR-130). `make perf` gains six
+  cases: four *ramps* that grow their tree in steps and say how many fit
+  in a 60 FPS frame (`ramp-sprites`, `ramp-movers`, the same sprites
+  moved by one Luau script, `ramp-nodes` and `ramp-deep`, up to 100,000
+  plain nodes), `calls` (single calls between Luau and the engine, timed
+  in loops) and `micro` (a signal's `emit`, a node made and removed).
+  Every case now says how many allocations a frame makes (the editor's
+  program counts them) and where the CPU's time goes (scripts, physics,
+  process, UI, draw, the slowest script), and `--compare` checks the
+  allocations and the small costs too. `ember-editor perf --game
+  <folder>` (`make perf-game PROJECT=…`) times a game of your own the
+  same way, and keeps the numbers its scripts print as `perf: <name>
+  <value> <unit>`. The bridge has a `measure_game` tool: an MCP client
+  times the open game and reads the numbers as JSON. See
+  `docs/guides/performance.md`.
 - **Polish for the demo game** (ADR-129). `SurfaceLayer2D.smooth_top`
   draws snow as slopes between columns and `smooth_collision` lets a
   capsule glide over footprints (a new sloped `Shape::Ramp` in the

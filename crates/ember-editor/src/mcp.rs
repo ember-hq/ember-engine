@@ -44,7 +44,8 @@ appears in their window at once and is one undo step there (they undo it with Cm
 Start with editor_status, then scene_tree. Edit with run_luau (the editor's `editor` Luau \
 table); look with viewport_picture; read errors with read_output. Nothing is saved until \
 `editor.save()`: leave saving to the user unless they ask. While the game plays \
-(play_game), editing is off: use game_console, then stop_game. If a tool says the bridge \
+(play_game), editing is off: use game_console, then stop_game. To know what a change costs, \
+call measure_game before and after it (save first: it plays what is saved). If a tool says the bridge \
 is off, ask the user to choose Run > Editor Bridge (MCP) in the editor.";
 
 /// How the server finds the editor.
@@ -294,6 +295,38 @@ fn tools() -> Vec<Tool> {
                 "type": "object",
                 "properties": { "code": { "type": "string", "description": "Luau source." } },
                 "required": ["code"],
+                "additionalProperties": false
+            }),
+        },
+        Tool {
+            name: "measure_game",
+            title: "Measure the game",
+            op: "measure",
+            read_only: true,
+            description: "Time the game: play it with no window, in a process of its own, for a \
+                fixed number of frames, and say where the time goes (as `ember-editor perf \
+                --game` does). It plays what is saved, so save first; the editor's own Play \
+                is not touched and may be running. scene `main` (default) is the game's main \
+                scene, `current` the open scene as saved. `input` is the path, in the game \
+                folder, of an input script (`tests/walk.input`: one line an event, `10 hold \
+                right 60`, `40 tap jump`), for a game that needs a player. Returns, in \
+                milliseconds a frame: frame (mean, p95, max, with the GPU done), work (the \
+                engine on the CPU), parts (scripts, physics, process, ui, draw, and the \
+                slowest scripts with their calls a frame), allocs (allocations a frame and \
+                their kilobytes), draw_calls, nodes, peak_mb, load_ms, numbers (what the \
+                game's scripts printed as `perf: <name> <value> <unit>`), and output (the \
+                game's errors and warnings). Compare two calls to see what a change did; the \
+                same machine gives the same numbers within about 15%. Takes a few seconds; \
+                fails if the game cannot start or does not finish in 50 s."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "frames": { "type": "integer", "minimum": 30, "maximum": 1200, "description": "Frames timed. Default 300." },
+                    "warmup": { "type": "integer", "minimum": 0, "maximum": 600, "description": "Frames played first, not timed. Default 30." },
+                    "scene": { "type": "string", "enum": ["main", "current"], "description": "Default main." },
+                    "input": { "type": "string", "description": "An input script in the game folder, like tests/walk.input." }
+                },
                 "additionalProperties": false
             }),
         },
