@@ -1,0 +1,18 @@
+// Sway (built in, v0.5 W1): bends the top of a sprite in the wind, as a
+// tree's crown or tall grass does. A WindZone2D in the scene fills `wind`
+// with the wind where the node is; set it yourself to sway by hand.
+uniform vec2 wind = vec2(0.0, 0.0); // The wind where the node is, in pixels a second. Filled from the scene's WindZone2D unless set
+uniform float bend = 3.0; // [0, 4] How far the top moves, in pixels, in a wind of 100 pixels a second
+uniform float flutter = 0.5; // [0, 2] A quick shiver of the top, in pixels, stronger in strong wind
+uniform float stiffness = 2.0; // [1, 4] How low the bend starts: 1 bends the whole height evenly, more keeps the trunk still
+uniform float pixel = 1.0; // [0, 1] 1: each row moves by whole pixels (crisp pixel art). 0: smoothly
+
+vec4 fragment() {
+    float h = pow(clamp(1.0 - LOCAL.y, 0.0, 1.0), max(stiffness, 1.0));
+    float w = wind.x / 100.0;
+    float lean = clamp(w * bend, -4.0, 4.0);
+    float shiver = sin(TIME * 7.0 + LOCAL.y * 9.0) * flutter * min(abs(w), 2.0) * 0.5;
+    float dx = (lean + shiver) * h;
+    dx = mix(dx, floor(dx + 0.5), clamp(pixel, 0.0, 1.0));
+    return pick(UV - vec2(dx, 0.0) * PIXEL_SIZE);
+}

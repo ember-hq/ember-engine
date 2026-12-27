@@ -1,0 +1,11 @@
+(
+    format: 1,
+    uid: "uid://perf_particles_main",
+    nodes: [
+        (
+            name: "Main",
+            class: "Node2D",
+            script: "scripts/emitters.luau",
+        ),
+    ],
+)

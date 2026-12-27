@@ -80,12 +80,20 @@ impl Platform {
                 PlatformRequest::FrameCap(fps) => self.frame_cap = fps.filter(|&f| f > 0),
                 PlatformRequest::Maximize => sys::maximize(),
                 PlatformRequest::Vibrate(ms) => sys::vibrate(ms),
+                PlatformRequest::Orientation(o) => sys::set_orientation(o),
             }
         }
     }
 
     /// The shortest time a frame may take, from the last
     /// [`PlatformRequest::FrameCap`]: `None` when frames are not capped.
+    /// What covers the window's edges now (a phone's notch, corners and
+    /// home bar), in the window's pixels (v0.5 H2, ADR-122): on the web
+    /// the page's `env(safe-area-inset-*)`; none on a desktop.
+    pub fn safe_insets(&self) -> ember_core::math::Insets {
+        sys::safe_insets().sanitized()
+    }
+
     pub fn frame_floor(&self) -> Option<std::time::Duration> {
         self.frame_cap
             .map(|fps| std::time::Duration::from_secs_f64(1.0 / f64::from(fps)))
@@ -221,6 +229,13 @@ mod sys {
     pub fn is_fullscreen() -> Option<bool> {
         None
     }
+
+    /// A desktop window has no notch.
+    pub fn safe_insets() -> ember_core::math::Insets {
+        ember_core::math::Insets::ZERO
+    }
+
+    pub fn set_orientation(_orientation: ember_core::Orientation) {}
 
     /// The window over its screen's visible frame (below the menu bar,
     /// beside the Dock), through miniquad's own objc: miniquad has no
@@ -376,6 +391,8 @@ mod sys {
         fn ember_platform_file_len() -> i32;
         fn ember_platform_take_file(out: *mut u8, out_len: usize) -> i32;
         fn ember_platform_vibrate(ms: u32);
+        fn ember_platform_safe_insets(out: *mut f32) -> i32;
+        fn ember_platform_set_orientation(kind: i32);
     }
 
     /// `text` up to a NUL, which would end it on the way to JS anyway.
@@ -417,6 +434,24 @@ mod sys {
 
     pub fn is_fullscreen() -> Option<bool> {
         Some(unsafe { ember_platform_is_fullscreen() } == 1)
+    }
+
+    /// The page's insets, already in canvas pixels.
+    pub fn safe_insets() -> ember_core::math::Insets {
+        let mut out = [0.0f32; 4];
+        if unsafe { ember_platform_safe_insets(out.as_mut_ptr()) } != 1 {
+            return ember_core::math::Insets::ZERO;
+        }
+        ember_core::math::Insets::new(out[0], out[1], out[2], out[3])
+    }
+
+    pub fn set_orientation(orientation: ember_core::Orientation) {
+        let kind = match orientation {
+            ember_core::Orientation::Any => 0,
+            ember_core::Orientation::Portrait => 1,
+            ember_core::Orientation::Landscape => 2,
+        };
+        unsafe { ember_platform_set_orientation(kind) }
     }
 
     pub fn copy(text: &str) {
@@ -493,6 +528,8 @@ mod tests {
             "ember_platform_app_state",
             "ember_platform_set_running",
             "ember_platform_vibrate",
+            "ember_platform_safe_insets",
+            "ember_platform_set_orientation",
         ] {
             assert!(
                 PLUGIN_JS.contains(&format!("importObject.env.{name} = {name};")),

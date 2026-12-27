@@ -103,7 +103,7 @@ pub const TABLES: &[(&str, &str)] = &[
     ),
     (
         "window",
-        "The game's window: windowed or fullscreen (ADR-093).",
+        "The game's window: windowed or fullscreen (ADR-093), and the part of it a phone's notch, rounded corners and home bar leave clear (v0.5 H2).",
     ),
     (
         "app",
@@ -351,6 +351,18 @@ pub const ENTRIES: &[Entry] = &[
         "The first body on the line, or `nil`: `hit.node`, `hit.point`, `hit.normal` (the side it hit, pointing back) and `hit.distance`. `mask` is the collision layers to meet (all by default).",
     ),
     table(
+        "physics",
+        "wind_at",
+        "physics.wind_at(position) → vec2",
+        "The wind at a world point, in pixels a second: the sum of the scene's `WindZone2D`s, gusts and swirls included (v0.5 W1). `vec2(0, 0)` without one.",
+    ),
+    table(
+        "physics",
+        "gust_at",
+        "physics.gust_at(position) → number",
+        "How strong the gust is at a world point, 0 (calm) to 1 (a full gust): what a rustle or a sway can follow.",
+    ),
+    table(
         "time",
         "now",
         "time.now() → number",
@@ -439,6 +451,18 @@ pub const ENTRIES: &[Entry] = &[
         "vibrate",
         "app.vibrate(ms?)",
         "Shakes the phone for `ms` milliseconds (40 by default, at most 5000), after this frame. Android browsers only for now; nothing elsewhere.",
+    ),
+    table(
+        "window",
+        "safe_area",
+        "window.safe_area() → { position, size, top, right, bottom, left }",
+        "The part of the screen no notch, rounded corner or home bar covers, in screen units (those of `tree.view_size()` and a `CanvasLayer`): `position` and `size` as vectors, and how far in each side is. The whole screen on a desktop, unless the project's phone preview is on. A `UiRoot` keeps its controls inside it by itself.",
+    ),
+    table(
+        "window",
+        "orientation",
+        "window.orientation() → string",
+        "`\"portrait\"` when the screen is taller than wide, else `\"landscape\"`.",
     ),
     table(
         "clipboard",
@@ -1174,6 +1198,37 @@ pub const ENTRIES: &[Entry] = &[
         "is_broken",
         "joint:is_broken()",
         "The weld broke (or `broken` was set) and holds nothing.",
+    ),
+    class(
+        "Camera2D",
+        "zoom_to",
+        "camera:zoom_to(factor, seconds?, ease?)",
+        "Glides `zoom` to `factor` over `seconds` (0.5 by default; 0 at once), along an ease named as a `Tween`'s (`\"QuadInOut\"` by default). With `whole_zoom` on, the view steps through whole zooms, so pixels stay sharp.",
+    ),
+    class(
+        "Camera2D",
+        "frame",
+        "camera:frame(targets, margin?, seconds?)",
+        "Keeps every target (a `vec2` or a node, followed as it moves) in view: moves to their middle and zooms out as far as they need, with `margin` canvas pixels of room (16), never in past `zoom`; blends there over `seconds` (0.5). For a falling tree: `{stump, top}`.",
+    ),
+    class(
+        "Camera2D",
+        "release",
+        "camera:release(seconds?)",
+        "Stops framing: back to the camera's own view over `seconds` (0.5).",
+    ),
+    class(
+        "Decals2D",
+        "stamp",
+        "decals:stamp(texture?, position, rotation?)",
+        "Leaves a mark: the picture at `texture` (a path; `nil` or `\"\"`, the layer's own) centred on a world point, turned `rotation` radians. Past `max_stamps` the oldest goes. An error past 64 different pictures.",
+    ),
+    class("Decals2D", "clear", "decals:clear()", "Forgets every mark."),
+    class(
+        "Sky2D",
+        "ambient",
+        "sky:ambient() → color",
+        "The light of the hour (`time_of_day`): what its `darkness` is set to.",
     ),
 ];
 

@@ -88,11 +88,19 @@ const COVERED: &[(&str, &str)] = &[
         "crates/ember-editor/tests/lossless.rs",
     ),
     (
+        "crates/ember-player/safecheck/scenes/main.escene",
+        "crates/ember-editor/tests/lossless.rs",
+    ),
+    (
         "crates/ember-player/litcheck/scenes/main.escene",
         "crates/ember-editor/tests/lossless.rs",
     ),
     (
         "crates/ember-player/webcheck/scenes/main.escene",
+        "crates/ember-editor/tests/lossless.rs",
+    ),
+    (
+        "crates/ember-player/wintercheck/scenes/main.escene",
         "crates/ember-editor/tests/lossless.rs",
     ),
     (
@@ -427,6 +435,27 @@ fn the_app_check_game_saves_unchanged() {
     let game = repo().join("crates/ember-player/appcheck");
     let dir = std::env::temp_dir().join(format!("ember-appcheck-{}", std::process::id()));
     for rel in ["scenes/main.escene", "scripts/clearing.luau"] {
+        std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
+        std::fs::copy(game.join(rel), dir.join(rel)).unwrap();
+    }
+    let path = dir.join("scenes/main.escene");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut classes = ember_scene::builtin_classes();
+    ember_ui::register_classes(&mut classes);
+    let mut doc = Document::open(&path, classes).unwrap();
+    doc.save().unwrap();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(saved, text);
+}
+
+/// The safe area check's game (v0.5 H2): a `UiRoot` and its HUD open
+/// and save byte for byte.
+#[test]
+fn the_safe_area_check_game_saves_unchanged() {
+    let game = repo().join("crates/ember-player/safecheck");
+    let dir = std::env::temp_dir().join(format!("ember-safecheck-{}", std::process::id()));
+    for rel in ["scenes/main.escene", "scripts/hud.luau"] {
         std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
         std::fs::copy(game.join(rel), dir.join(rel)).unwrap();
     }

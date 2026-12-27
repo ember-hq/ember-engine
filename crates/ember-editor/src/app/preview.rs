@@ -454,6 +454,7 @@ pub fn draw_play(
     play: &PlaySession,
     viewport: Option<Vec2>,
     sharp_pixels: bool,
+    phone: Option<(ember_core::math::Insets, f32)>,
     layout: &EditorLayout,
 ) {
     let area = layout.preview();
@@ -483,6 +484,13 @@ pub fn draw_play(
             ctx.render().end_picture();
             ctx.render().set_camera(Camera2d::IDENTITY);
             ctx.render().draw_picture(Picture::Canvas, canvas);
+        }
+        // The pretend phone over the canvas (v0.5 H2).
+        if let Some((insets, corner)) = phone {
+            let r = ctx.render();
+            r.set_camera(preview);
+            let screen = Rect::new(0.0, 0.0, size.x, size.y);
+            ember_scene::safe_area::draw_phone_frame(r, screen, insets, corner);
         }
         ctx.render().pop_clip_rect();
     } else {

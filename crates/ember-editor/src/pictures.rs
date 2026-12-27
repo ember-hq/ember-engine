@@ -989,16 +989,38 @@ fn plan(shoot: &Shoot) -> Result<Plan, (i32, String)> {
 
 /// `ember-editor render` and `play`: returns the exit code.
 pub fn run(shoot: Shoot, classes: ClassDB) -> i32 {
+    play_scene(shoot, classes, false).0
+}
+
+/// What a timed run measured (`ember-editor perf`, ADR-124).
+#[derive(Debug, Clone, Default)]
+pub struct Timed {
+    /// Milliseconds to build and ready the scene, before frame 1.
+    pub load_ms: f64,
+    /// Each frame: (its work on the CPU, the whole frame with the GPU
+    /// done), in milliseconds.
+    pub frames: Vec<(f64, f64)>,
+    /// Nodes in the tree after the last frame.
+    pub nodes: usize,
+}
+
+/// [`run`], timing each frame: the exit code and the times.
+pub fn run_timed(shoot: Shoot, classes: ClassDB) -> (i32, Timed) {
+    let (code, timed) = play_scene(shoot, classes, true);
+    (code, timed.unwrap_or_default())
+}
+
+fn play_scene(shoot: Shoot, classes: ClassDB, timed: bool) -> (i32, Option<Timed>) {
     let plan = match plan(&shoot) {
         Ok(p) => p,
         Err((code, why)) => {
             eprintln!("ember-editor: {why}");
-            return code;
+            return (code, None);
         }
     };
     if let Err(why) = display_here() {
         eprintln!("ember-editor: {why}");
-        return 1;
+        return (1, None);
     }
     let mut classes = classes;
     ember_scene::register_builtin(&mut classes);
@@ -1032,6 +1054,7 @@ pub fn run(shoot: Shoot, classes: ClassDB) -> i32 {
         printed: Rc::new(RefCell::new(Vec::new())),
         errors: 0,
         pictures: 0,
+        timed: timed.then(Timed::default),
     }));
     let (outcome, inner) = (code.clone(), session.clone());
     ember_render_macroquad::run_hidden("Ember", move || {
@@ -1043,9 +1066,13 @@ pub fn run(shoot: Shoot, classes: ClassDB) -> i32 {
         true
     });
     // The window is gone: free the game before the saves' folder.
-    session.borrow_mut().game = None;
+    let timed = {
+        let mut session = session.borrow_mut();
+        session.game = None;
+        session.timed.take()
+    };
     let _ = std::fs::remove_dir_all(&saves);
-    code.get()
+    (code.get(), timed)
 }
 
 /// Linux with no display cannot open the window the GL context needs.
@@ -1075,6 +1102,8 @@ struct Session {
     printed: Rc<RefCell<Vec<String>>>,
     errors: usize,
     pictures: usize,
+    /// Frame times, when the run is timed (`perf`).
+    timed: Option<Timed>,
 }
 
 impl Session {
@@ -1082,8 +1111,14 @@ impl Session {
     /// `Some(code)` when the run is over.
     fn step(&mut self) -> Option<i32> {
         if self.game.is_none() {
+            let start = std::time::Instant::now();
             match self.build() {
-                Ok(game) => self.game = Some(game),
+                Ok(game) => {
+                    self.game = Some(game);
+                    if let Some(t) = self.timed.as_mut() {
+                        t.load_ms = start.elapsed().as_secs_f64() * 1000.0;
+                    }
+                }
                 Err(e) => {
                     println!("[0] error: {e}");
                     println!("done: the scene did not start");
@@ -1098,7 +1133,15 @@ impl Session {
         let input = self.plan.hands.input(frame);
         let game = self.game.as_mut()?;
         game.set_input(input);
+        let start = std::time::Instant::now();
         let going = self.stepper.frame(game, FIXED_DT);
+        if let Some(t) = self.timed.as_mut() {
+            let work = start.elapsed().as_secs_f64() * 1000.0;
+            game.rendering_mut().wait_for_gpu();
+            t.frames
+                .push((work, start.elapsed().as_secs_f64() * 1000.0));
+            t.nodes = game.tree.len();
+        }
         self.log();
         if !going {
             println!("[{frame}] the game quit");
@@ -1155,6 +1198,11 @@ impl Session {
         } else {
             game.with_viewport_following_window()
         };
+        // The pretend phone (v0.5 H2), as in a run from the folder.
+        game = game.with_safe_area_preview(
+            window.safe_area_preview,
+            (window.width as f32, window.height as f32),
+        );
         let assets = Arc::new(assets);
         game = game.with_assets(assets.clone());
         ember_ui::register_script_signals();

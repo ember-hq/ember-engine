@@ -434,3 +434,35 @@ fn a_freed_body_leaves_the_world() {
     w.steps(240);
     assert!((w.rb(b).transform.position.y - 84.0).abs() < 1.0);
 }
+
+/// v0.5 W1 (ADR-125): a body with `wind_drag` is pushed by a
+/// `WindZone2D`'s wind (newtons per metre a second); one without it
+/// (the default) is not.
+#[test]
+fn a_body_with_wind_drag_feels_the_wind() {
+    let mut w = World::new();
+    w.tree.set_physics_settings(PhysicsSettings {
+        pixels_per_metre: 32.0,
+        gravity: 0.0,
+        ..PhysicsSettings::default()
+    });
+    let root = w.root;
+    // 64 px/s is 2 m/s at 32 px/m.
+    let mut zone = ember_scene::WindZone2D::new().blowing(Vec2::X, 64.0);
+    zone.gust_strength = 0.0;
+    zone.turbulence = 0.0;
+    w.add(root, zone);
+    let still = w.crate_at(Vec2::new(0.0, -200.0), 32.0);
+    let blown = w.crate_at(Vec2::new(0.0, 200.0), 32.0);
+    w.tree.get_as_mut::<RigidBody2D>(blown).unwrap().wind_drag = 1.0;
+    w.tree.flush(&mut w.h.servers());
+    w.tree.process(&mut w.h.servers(), DT);
+    w.steps(30);
+    assert_eq!(w.rb(still).transform.position.x, 0.0);
+    // A 1 m square of density 1 weighs 1 kg: 2 N gives 2 m/s², so half a
+    // second goes ½·2·0.25 m = 0.25 m = 8 px, at 1 m/s = 32 px/s.
+    let x = w.rb(blown).transform.position.x;
+    assert!((x - 8.0).abs() < 1.0, "{x}");
+    let vx = w.rb(blown).linear_velocity.x;
+    assert!((vx - 32.0).abs() < 2.0, "{vx}");
+}

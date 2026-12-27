@@ -1498,6 +1498,87 @@ end
     assert!(int(&g, "hinge") < 60);
 }
 
+/// v0.5 W1 (ADR-125): a script reads the wind, stamps tracks, zooms and
+/// frames the camera, and reads the sky's light.
+#[test]
+fn scripts_drive_the_winter_world() {
+    let mut tree = rooted("scripts/a.luau");
+    let mut zone = ember_scene::WindZone2D::new().blowing(Vec2::X, 50.0);
+    zone.gust_strength = 0.0;
+    zone.turbulence = 0.0;
+    spawn(&mut tree, zone);
+    let decals = spawn(&mut tree, ember_scene::Decals2D::new().named("Tracks"));
+    let cam = spawn(&mut tree, ember_scene::Camera2D::new().named("Cam"));
+    spawn(
+        &mut tree,
+        ember_scene::Sky2D::new().at_hour(12.0).named("Sky"),
+    );
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            r#"
+export = { wind = vec2(0, 0), gust = -1, light = 0 }
+function process(self, dt)
+    self.wind = physics.wind_at(vec2(10, 20))
+    self.gust = physics.gust_at(vec2(10, 20))
+    self.light = self:get_node("Sky"):ambient().r
+    local tracks = self:get_node("Tracks")
+    tracks:stamp(nil, vec2(5, 5), 0.5)
+    tracks:stamp("", vec2(6, 5))
+end
+function ready(self)
+    local cam = self:get_node("Cam")
+    cam:zoom_to(4, 0)
+    cam:frame({ vec2(0, 0), vec2(10, 10), self:get_node("Tracks") }, 8, 0)
+    cam:release(0)
+    cam:zoom_to(2, 1, "Linear")
+end
+"#,
+        )],
+    );
+    g.frames(3);
+    assert_eq!(g.tree.take_script_errors(), Vec::<String>::new());
+    let root = g.tree.root().unwrap();
+    assert_eq!(
+        g.field(root, "wind"),
+        Some(Variant::Vec2(Vec2::new(50.0, 0.0)))
+    );
+    // Whole numbers come back from Luau as ints.
+    assert_eq!(g.field(root, "gust"), Some(Variant::Int(0)));
+    assert_eq!(g.field(root, "light"), Some(Variant::Int(1)));
+    assert_eq!(
+        g.tree
+            .get_as::<ember_scene::Decals2D>(decals)
+            .unwrap()
+            .len(),
+        6
+    );
+    let c = g.tree.get_as::<ember_scene::Camera2D>(cam).unwrap();
+    assert!(c.is_zooming() && !c.is_framing());
+    assert!(c.zoom < 4.0 && c.zoom > 2.0, "{}", c.zoom);
+}
+
+#[test]
+fn a_bad_ease_or_target_is_an_error() {
+    let mut tree = rooted("scripts/a.luau");
+    spawn(&mut tree, ember_scene::Camera2D::new().named("Cam"));
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            r#"
+function ready(self)
+    assert(not pcall(function() self:get_node("Cam"):zoom_to(2, 1, "Wobbly") end))
+    assert(not pcall(function() self:get_node("Cam"):frame({ 3 }) end))
+end
+"#,
+        )],
+    );
+    g.frames(1);
+    assert_eq!(g.tree.take_script_errors(), Vec::<String>::new());
+}
+
 #[test]
 fn a_method_of_another_class_is_not_there_and_a_scripts_own_comes_first() {
     let mut tree = rooted("scripts/a.luau");
@@ -1702,6 +1783,39 @@ fn a_script_reads_the_size_of_the_screen() {
     g.frames(1);
     assert_eq!(g.tree.take_script_errors(), Vec::<String>::new());
     assert_eq!(g.field(t, "tall"), Some(Variant::Float(600.0)));
+}
+
+/// v0.5 H2: a HUD asks where the notch leaves room, and which way up.
+#[test]
+fn a_script_reads_the_safe_area_and_the_orientation() {
+    use ember_core::math::Rect;
+    use ember_servers::RenderingServer as _;
+    let mut tree = NodeTree::new();
+    let t = tree.insert(Timer::new(1.0).named("Hud"));
+    tree.set_root(t);
+    tree.set_script(t, ScriptRef::new("scripts/a.luau"));
+    tree.set_safe_area(Some(Rect::new(0.0, 40.0, 270.0, 530.0)));
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            "export = { top = float(0), bottom = float(0), y = float(0), h = float(0), way = \"\" }\n\
+             function process(self)\n\
+               local a = window.safe_area()\n\
+               self.top = a.top self.bottom = a.bottom self.y = a.position.y self.h = a.size.y\n\
+               self.way = window.orientation()\n\
+             end",
+        )],
+    );
+    g.render.begin_frame(Rect::new(0.0, 0.0, 270.0, 600.0));
+    g.render.end_frame();
+    g.frames(1);
+    assert_eq!(g.tree.take_script_errors(), Vec::<String>::new());
+    assert_eq!(g.field(t, "top"), Some(Variant::Float(40.0)));
+    assert_eq!(g.field(t, "bottom"), Some(Variant::Float(30.0)));
+    assert_eq!(g.field(t, "y"), Some(Variant::Float(40.0)));
+    assert_eq!(g.field(t, "h"), Some(Variant::Float(530.0)));
+    assert_eq!(g.field(t, "way"), Some(Variant::String("portrait".into())));
 }
 
 /// `is_valid` is for a node that may be gone: it says so, with no error.

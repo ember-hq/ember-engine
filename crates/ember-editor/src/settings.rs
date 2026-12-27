@@ -302,6 +302,14 @@ fn edit_project(original: &str, b: &Project, a: &Project) -> Option<String> {
             text = set_section_field(&text, key, &after, Some("physics"))?;
         }
     }
+    // The phone rows (v0.5 H2).
+    if b.window.orientation != a.window.orientation {
+        text = set_field(&text, "orientation", &ron(&a.window.orientation), true)?;
+    }
+    if b.window.safe_area_preview != a.window.safe_area_preview {
+        let value = ron(&a.window.safe_area_preview);
+        text = set_field(&text, "safe_area_preview", &value, true)?;
+    }
     Some(text)
 }
 
@@ -638,6 +646,22 @@ mod tests {
         assert!(text.contains("        sub_steps: 2,\n"), "{text}");
         assert!(text.contains("        gravity: 20.0,\n"), "{text}");
         assert!(text.starts_with("// A game.\n"));
+        assert_eq!(Project::from_ron(&text).unwrap(), after);
+    }
+
+    #[test]
+    fn the_phone_rows_are_written_in_the_window() {
+        use ember_assets::project::{Orientation, SafeAreaPreview};
+        let before = Project::from_ron(PROJECT).unwrap();
+        let mut after = before.clone();
+        after.window.orientation = Orientation::Portrait;
+        after.window.safe_area_preview = SafeAreaPreview::Phone;
+        let text = write_project(PROJECT, &before, &after);
+        assert!(text.contains("        orientation: Portrait,\n"), "{text}");
+        assert!(
+            text.contains("        safe_area_preview: Phone,\n"),
+            "{text}"
+        );
         assert_eq!(Project::from_ron(&text).unwrap(), after);
     }
 

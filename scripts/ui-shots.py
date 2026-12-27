@@ -3,6 +3,12 @@
 
     python3 scripts/ui-shots.py <game folder> [--scene scenes/main.escene]
         [--select Player] [--file art/hero.png] [--out target/ui-shots]
+        [--only dialog-help,bottom-*] [--theme dark] [--list]
+
+`--only` takes the pages to picture (names from `--list`): a page's full
+name is that page alone, a pattern with `*` (`dialog-help*`, `bottom-*`)
+and the start of names (`bottom`, `dialog`) are groups. Without it every
+page is pictured.
 
 Runs the editor once per state (the scene, each dialog, each bottom tab,
 the Project tab, Play, the start screen), in Ember Dark and Ember Light,
@@ -17,6 +23,7 @@ your own editor settings and recent games are not touched.
 
 import argparse
 import concurrent.futures
+import fnmatch
 import html
 import json
 import os
@@ -102,6 +109,23 @@ START_STATES = [
 # The folders of the made-up home the pictures show.
 SAMPLE_HOME = ["Desktop", "Documents", "Downloads", "Games/Coin Run", "Games/Night Garden",
                "Music", "Pictures"]
+
+
+def picked(name, patterns, names=()):
+    """Whether `--only` asks for the page `name`. A pattern that is a
+    page's full name (in `names`) is that page alone."""
+    if not patterns:
+        return True
+    for p in patterns:
+        if "*" in p:
+            if fnmatch.fnmatch(name, p):
+                return True
+        elif p in names:
+            if name == p:
+                return True
+        elif name.startswith(p):
+            return True
+    return False
 
 
 def editor_binary():
@@ -267,28 +291,62 @@ def main():
     ap.add_argument("--out", default=str(ROOT / "target" / "ui-shots"))
     ap.add_argument("--frame", type=int, default=30, help="the frame pictured (default 30)")
     ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--only", action="append", default=[], metavar="PAGES",
+                    help="only these pages, comma-separated: a name, the start of names "
+                         "or a pattern with * (see --list); may be given more than once")
+    ap.add_argument("--theme", choices=["both", *THEMES], default="both",
+                    help="the themes pictured (default both)")
+    ap.add_argument("--list", action="store_true", help="list the pages and stop")
     ap.add_argument("--inline", action="store_true",
                     help="put the pictures in index.html (WebP), so the page works alone, "
                          "e.g. as a Claude artifact")
     args = ap.parse_args()
+    patterns = [p.strip() for o in args.only for p in o.split(",") if p.strip()]
+    pages = [(n, t) for n, t, *_ in states(args)] + [(n, t) for n, t, _ in START_STATES]
+    names = {n for n, _ in pages}
+
+    unknown = [p for p in patterns if not any(picked(n, [p], names) for n, _ in pages)]
+    if unknown:
+        sys.exit(f"ui-shots: no page matches {', '.join(unknown)}: see --list")
+
+    if args.list:
+        width = max(len(n) for n, _ in pages)
+        for n, t in pages:
+            if picked(n, patterns, names):
+                print(f"{n:<{width}}  {t}")
+        if not args.file:
+            print("(project-tab and project-menu need --file; option-list and row-menu need --select)")
+        return
+    themes = THEMES if args.theme == "both" else {args.theme: THEMES[args.theme]}
 
     exe = editor_binary()
     game = Path(args.game).resolve()
     if not (game / "game.eproject").is_file():
         sys.exit(f"ui-shots: {game} has no game.eproject")
     out = Path(args.out).resolve()
-    shutil.rmtree(out, ignore_errors=True)
-    out.mkdir(parents=True)
+    if patterns:
+        # Only the pages asked for are made again; the other pictures stay.
+        out.mkdir(parents=True, exist_ok=True)
+        for n, _ in pages:
+            if picked(n, patterns, names):
+                for t in themes:
+                    for f in [out / f"{n}-{t}.png", *out.glob(f"{n}-{t}-*.png")]:
+                        f.unlink(missing_ok=True)
+    else:
+        shutil.rmtree(out, ignore_errors=True)
+        out.mkdir(parents=True)
     argv = [args.scene] if args.scene else ["."]
     common = {"EMBER_EDITOR_SELECT": args.select} if args.select else {}
 
     jobs = []
     for name, title, env, wanted in states(args):
-        for t, theme in THEMES.items():
-            jobs.append((name, title, t, theme, {**common, **env}, wanted, game, argv))
+        for t, theme in themes.items():
+            if picked(name, patterns, names):
+                jobs.append((name, title, t, theme, {**common, **env}, wanted, game, argv))
     for name, title, env in START_STATES:
-        for t, theme in THEMES.items():
-            jobs.append((name, title, t, theme, env, ["window"], ROOT, []))
+        for t, theme in themes.items():
+            if picked(name, patterns, names):
+                jobs.append((name, title, t, theme, env, ["window"], ROOT, []))
 
     def run(job):
         name, title, t, theme, env, wanted, cwd, run_argv = job
@@ -311,7 +369,7 @@ def main():
             results.setdefault(name, {})[t] = saved
     order = [n for n, *_ in states(args)] + [n for n, *_ in START_STATES]
     page([(n, titles[n], results.get(n, {})) for n in order if n in titles], out, git_label(), args.inline)
-    failed = sum(1 for n in results.values() for t in THEMES if not n.get(t))
+    failed = sum(1 for n in results.values() for t in themes if not n.get(t))
     print(f"ui-shots: {out / 'index.html'}" + (f" ({failed} failed)" if failed else ""))
     sys.exit(1 if failed else 0)
 

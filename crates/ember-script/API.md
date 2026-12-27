@@ -109,6 +109,8 @@ Asking what is there. World points; bodies are where the last physics step left 
 | Call | |
 |---|---|
 | `physics.ray(from, to, mask?) → hit?` | The first body on the line, or `nil`: `hit.node`, `hit.point`, `hit.normal` (the side it hit, pointing back) and `hit.distance`. `mask` is the collision layers to meet (all by default). |
+| `physics.wind_at(position) → vec2` | The wind at a world point, in pixels a second: the sum of the scene's `WindZone2D`s, gusts and swirls included (v0.5 W1). `vec2(0, 0)` without one. |
+| `physics.gust_at(position) → number` | How strong the gust is at a world point, 0 (calm) to 1 (a full gust): what a rustle or a sway can follow. |
 
 ## `time`
 
@@ -134,12 +136,14 @@ The profiler (v0.4 D3): where the last frame's time went, in milliseconds. Readi
 
 ## `window`
 
-The game's window: windowed or fullscreen (ADR-093).
+The game's window: windowed or fullscreen (ADR-093), and the part of it a phone's notch, rounded corners and home bar leave clear (v0.5 H2).
 
 | Call | |
 |---|---|
 | `window.set_fullscreen(on)` | Fullscreen (`true`) or a window, after this frame. On the web, after the player's next click or key if the page may not yet. The editor's Play stays in its window. |
 | `window.is_fullscreen() → boolean` | Whether the game fills the screen. On the web, Escape leaves fullscreen and this sees it. |
+| `window.safe_area() → { position, size, top, right, bottom, left }` | The part of the screen no notch, rounded corner or home bar covers, in screen units (those of `tree.view_size()` and a `CanvasLayer`): `position` and `size` as vectors, and how far in each side is. The whole screen on a desktop, unless the project's phone preview is on. A `UiRoot` keeps its controls inside it by itself. |
+| `window.orientation() → string` | `"portrait"` when the screen is taller than wide, else `"landscape"`. |
 
 ## `app`
 
@@ -337,6 +341,12 @@ On a node of that class only. A script's own field or function of the same name 
 | WeldJoint2D | `joint:force()` | The force the weld carried in the last step, in newtons. |
 | WeldJoint2D | `joint:torque()` | The torque the weld carried in the last step, in newton metres. |
 | WeldJoint2D | `joint:is_broken()` | The weld broke (or `broken` was set) and holds nothing. |
+| Camera2D | `camera:zoom_to(factor, seconds?, ease?)` | Glides `zoom` to `factor` over `seconds` (0.5 by default; 0 at once), along an ease named as a `Tween`'s (`"QuadInOut"` by default). With `whole_zoom` on, the view steps through whole zooms, so pixels stay sharp. |
+| Camera2D | `camera:frame(targets, margin?, seconds?)` | Keeps every target (a `vec2` or a node, followed as it moves) in view: moves to their middle and zooms out as far as they need, with `margin` canvas pixels of room (16), never in past `zoom`; blends there over `seconds` (0.5). For a falling tree: `{stump, top}`. |
+| Camera2D | `camera:release(seconds?)` | Stops framing: back to the camera's own view over `seconds` (0.5). |
+| Decals2D | `decals:stamp(texture?, position, rotation?)` | Leaves a mark: the picture at `texture` (a path; `nil` or `""`, the layer's own) centred on a world point, turned `rotation` radians. Past `max_stamps` the oldest goes. An error past 64 different pictures. |
+| Decals2D | `decals:clear()` | Forgets every mark. |
+| Sky2D | `sky:ambient() → color` | The light of the hour (`time_of_day`): what its `darkness` is set to. |
 
 ## Engine signals
 
@@ -492,6 +502,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `limits` | bool | `false` | On: the view stays inside limit_min and limit_max. |
 | `limit_min` | vector | `vec2(0, 0)` | The top-left corner the view may show, in world pixels, when limits is on. |
 | `limit_max` | vector | `vec2(1024, 1024)` | The bottom-right corner the view may show, in world pixels, when limits is on. |
+| `whole_zoom` | bool | `false` | On: the zoom the view shows is a whole number (2, 3, 8) or a whole share (1/2, 1/3), so every art pixel stays the same size while a zoom moves or a framing fits. Use it with pixel_snap. |
 
 ### CanvasLayer
 
@@ -574,6 +585,20 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `color` | color | `{ r = 0.20000000298023224, g = 0.2199999988079071, b = 0.4000000059604645, a = 1 }` | What no light reaches turns this colour. White changes nothing, black hides it. |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 | `z` | number | `50` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
+
+### Decals2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `texture` | string | `""` | The picture a stamp uses when it names none. Empty: a square of color. |
+| `color` | color | `{ r = 0.625, g = 0.703125, b = 0.8125, a = 0.796875 }` | Multiplies every mark's colour (a square's colour without a texture). |
+| `size` | vector | `vec2(3, 2)` | The square's size, in pixels, when there is no texture. |
+| `max_stamps` | integer | `2048` | The most marks kept. Past that the oldest goes. |
+| `chunk_size` | number | `256` | The side of the squares marks are kept in, in pixels. Only the squares the camera sees are drawn. |
+| `fade_seconds` | number | `0` | How many seconds a mark takes to fade away. 0: marks stay. |
+| `fade_rate` | number | `1` | How fast marks fade: 1 as fade_seconds says, 2 twice as fast, 0 not at all for now. |
+| `visible` | bool | `true` | Off hides the node and its children. They still run. |
+| `z` | number | `1` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
 
 ### HBox
 
@@ -815,6 +840,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `color_end` | color | `{ r = 1, g = 0.30000001192092896, b = 0.10000000149011612, a = 0 }` | A particle's colour when it dies. It fades there over its lifetime. |
 | `seed` | integer | `1` | Picks the random pattern. The same seed gives the same particles each time. |
 | `local_coords` | bool | `false` | On: particles move with the node. Off: they stay in the world, so a moving emitter leaves a trail. |
+| `wind_factor` | number | `0` | How much the scene's wind (a WindZone2D) carries the particles: 1 moves them with the air, 0 (the default) ignores it. |
 | `blend` | string | `"Alpha"` | How it mixes with what is under it: Alpha lays it over, Add makes it glow, Multiply darkens, Screen lightens softly. |
 | `material` | string | `""` | The shader it is drawn through: a built-in (outline, flash, dissolve, water, crt, palette_swap) or a project .eshader file. Empty: none. |
 | `material_params` | table | `{}` | The values the scene gives the shader's parameters, by name. The others keep the shader's defaults. |
@@ -888,6 +914,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `sleeping` | bool | `false` | Asleep now. Set it off to wake the body; on to start it asleep. |
 | `ccd` | bool | `false` | On: fast bodies never pass through other moving bodies (thrown axes, bullets). Against walls and floors it is always on. |
 | `lock_rotation` | bool | `false` | On: it never turns. |
+| `wind_drag` | number | `0` | How much a WindZone2D's wind pushes it (v0.5 W1): newtons per metre a second of wind. 0 (the default) does not feel the wind; a light crate takes about 0.5, a sheet or a leaf a few times more. |
 
 ### Scatter2D
 
@@ -968,6 +995,58 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `casts_shadow` | bool | `false` | On: it stops the light of a Light2D whose shadows are on, and leaves a shadow behind it. |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 | `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
+
+### Sky2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `time_of_day` | number | `12` | The hour, 0 to 24: 0 is midnight, 12 noon. It wraps. |
+| `sunrise` | number | `7` | The hour the sun comes up: dawn's colours are there. |
+| `sunset` | number | `17` | The hour the sun goes down: dusk's colours are there. |
+| `night_top` | color | `{ r = 0.015625, g = 0.03125, b = 0.09375, a = 1 }` | The top of the sky at night. |
+| `night_bottom` | color | `{ r = 0.078125, g = 0.09375, b = 0.203125, a = 1 }` | The bottom of the sky at night, at the horizon. |
+| `dawn_top` | color | `{ r = 0.234375, g = 0.296875, b = 0.515625, a = 1 }` | The top of the sky at sunrise. |
+| `dawn_bottom` | color | `{ r = 0.9375, g = 0.65625, b = 0.546875, a = 1 }` | The bottom of the sky at sunrise, where the sun comes up. |
+| `day_top` | color | `{ r = 0.453125, g = 0.625, b = 0.84375, a = 1 }` | The top of the sky by day. |
+| `day_bottom` | color | `{ r = 0.796875, g = 0.875, b = 0.953125, a = 1 }` | The bottom of the sky by day, paler near the horizon. |
+| `dusk_top` | color | `{ r = 0.203125, g = 0.203125, b = 0.421875, a = 1 }` | The top of the sky at sunset. |
+| `dusk_bottom` | color | `{ r = 0.875, g = 0.5, b = 0.421875, a = 1 }` | The bottom of the sky at sunset. |
+| `night_ambient` | color | `{ r = 0.3125, g = 0.359375, b = 0.53125, a = 1 }` | The light at night: what the darkness turns things. |
+| `dawn_ambient` | color | `{ r = 0.75, g = 0.6875, b = 0.703125, a = 1 }` | The light at sunrise. |
+| `day_ambient` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | The light by day. White changes nothing. |
+| `dusk_ambient` | color | `{ r = 0.703125, g = 0.546875, b = 0.59375, a = 1 }` | The light at sunset. |
+| `stars` | number | `1` | How bright the stars are on a clear night, 0 to 1. 0: none (clouds). |
+| `star_count` | integer | `140` | How many stars. |
+| `twinkle` | number | `0.5` | How much the stars twinkle, 0 to 1. |
+| `seed` | integer | `1` | Picks where the stars are. |
+| `darkness` | string | `""` | A Darkness2D whose colour follows the ambient light, as a path from this node. Empty: none. |
+| `bands` | integer | `0` | Above 1: the gradient is drawn in that many flat bands. 0 or 1: smooth. |
+| `visible` | bool | `true` | Off hides the node and its children. They still run. |
+| `z` | number | `-100` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
+
+### Snowfall2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `intensity` | number | `0.4` | How hard it snows: 0 none, around 0.3 light snow, 1 a blizzard. |
+| `blend_seconds` | number | `3` | How many seconds the snow takes to follow a change of intensity. 0: at once. |
+| `layers` | integer | `3` | How many layers of depth, 1 to 4. |
+| `density` | number | `8` | Flakes in each layer per 100 × 100 pixels, at intensity 1. |
+| `fall_speed` | number | `42` | How fast the nearest flakes fall, in pixels a second. Far ones fall slower. |
+| `flake_size` | number | `2` | The nearest flakes' size, in pixels. The farthest are 1 pixel. |
+| `wobble` | number | `4` | How far each flake sways from side to side as it falls, in pixels. |
+| `near_scroll` | number | `1.25` | How fast the nearest layer scrolls compared with the world: above 1 it rushes past in front. |
+| `far_scroll` | number | `0.4` | How fast the farthest layer scrolls compared with the world: below 1 it is far behind. |
+| `color` | color | `{ r = 1, g = 1, b = 1, a = 0.953125 }` | The nearest flakes' colour. |
+| `far_color` | color | `{ r = 0.796875, g = 0.859375, b = 0.953125, a = 0.5 }` | The farthest flakes' colour: fainter, as seen through the snow. |
+| `wind_factor` | number | `1` | How much the scene's wind carries the snow. 0: it falls straight. |
+| `storm_speed` | number | `1` | How much faster it falls and drifts in a blizzard: at intensity 1 its speeds are this much more (1 doubles them). |
+| `fog` | string | `""` | A ScreenEffect (a whiteout pass) whose amount follows the intensity, as a path from this node. Empty: none. |
+| `fog_from` | number | `0.6` | The intensity where the fog starts. |
+| `fog_max` | number | `0.7` | The fog's amount at intensity 1. |
+| `seed` | integer | `1` | Picks where the flakes are. The same seed falls the same way. |
+| `visible` | bool | `true` | Off hides the node and its children. They still run. |
+| `z` | number | `10` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
 
 ### Sprite
 
@@ -1156,6 +1235,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 |---|---|---|---|
 | `theme` | string | `"dark"` | The look of every control under it: dark or light. |
 | `keyboard` | bool | `true` | On: keys move focus and press buttons. Off: only the pointer works, so a game's keys reach the game. |
+| `safe_area` | bool | `true` | On: controls stay clear of a phone's notch, rounded corners and home bar. Off: they use the whole screen (a backdrop that reaches under the notch). |
 
 ### VBox
 
@@ -1185,6 +1265,25 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `break_force` | number | `0` | It breaks when pulled harder than this, in newtons. 0 never breaks. |
 | `break_torque` | number | `0` | It breaks when twisted harder than this, in newton metres. 0 never breaks. |
 | `broken` | bool | `false` | On: broken, holding nothing. Set it off to glue the bodies again. |
+
+### WindZone2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `direction` | vector | `vec2(1, 0)` | The way it blows. (1, 0) is to the right. |
+| `strength` | number | `30` | The steady wind, in pixels a second. |
+| `gust_strength` | number | `1` | How much a full gust adds, as a share of strength: 1 doubles it, 0 has no gusts. |
+| `gust_interval` | number | `4` | About how many seconds from one gust to the next. |
+| `gust_speed` | number | `160` | How fast a gust rolls across the world, in pixels a second, so trees bend one after the other. 0: everywhere at once. |
+| `turbulence` | number | `8` | Swirls on top of the wind, in pixels a second. 0: smooth wind. |
+| `turbulence_size` | number | `96` | How big one swirl is, in pixels. |
+| `size` | vector | `vec2(0, 0)` | The box it blows in, centred on the node. (0, 0): everywhere. |
+| `falloff` | number | `32` | With a size: how many pixels inside the box's edge the wind fades in. |
+| `seed` | integer | `1` | Picks the gust pattern. The same seed blows the same way each time. |
+| `enabled` | bool | `true` | Off: no wind from this zone. |
 
 ### WorldSeed
 

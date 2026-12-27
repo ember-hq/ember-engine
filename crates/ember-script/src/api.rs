@@ -27,6 +27,7 @@
 //! | `perf.frame()` / `perf.scripts(n?)` / `perf.slowest()` / `perf.stop()` / `perf.clock()` | the profiler (v0.4 D3) |
 //! | `window.set_fullscreen(on)` / `window.is_fullscreen()` | after the frame (ADR-093) |
 //! | `app.time_away()` / `app.now()` / `app.is_paused()` / `app.is_focused()` / `app.vibrate(ms?)` | the app's life (v0.5 H3); scripts hear `app_paused`, `app_resumed`, `app_focus`, `app_quit` |
+//! | `window.safe_area()` / `window.orientation()` | clear of a notch; which way up (v0.5 H2) |
 //! | `clipboard.copy(text)` | after the frame; on the web, after a click if need be |
 //! | `files.export(name, text)` / `files.exported()` | a text file to Downloads, or a download |
 //! | `files.pick(accept?)` / `files.opened()` | the web's picker; files dropped or picked |
@@ -351,6 +352,43 @@ fn window(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
         "is_fullscreen",
         lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.is_fullscreen()))?,
     )?;
+    // The safe area (v0.5 H2, ADR-122), in screen units.
+    let s = shared.clone();
+    t.raw_set(
+        "safe_area",
+        lua.create_function(move |lua, ()| {
+            let (area, view) = s.with_ctx(|ctx, _| (ctx.safe_area(), ctx.viewport()))?;
+            let inset = ember_core::math::Insets::between(view, area);
+            let out = lua.create_table()?;
+            out.raw_set("position", Vector::new(area.x, area.y, 0.0))?;
+            out.raw_set("size", Vector::new(area.w, area.h, 0.0))?;
+            out.raw_set("top", inset.top)?;
+            out.raw_set("right", inset.right)?;
+            out.raw_set("bottom", inset.bottom)?;
+            out.raw_set("left", inset.left)?;
+            Ok(out)
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "orientation",
+        lua.create_function(move |_, ()| {
+            // Before the first frame is drawn the viewport is empty:
+            // the safe area is already known then.
+            let view = s.with_ctx(|ctx, _| {
+                let view = ctx.viewport();
+                if view.w > 0.0 && view.h > 0.0 {
+                    view
+                } else {
+                    ctx.safe_area()
+                }
+            })?;
+            Ok(match ember_core::Orientation::of(view.w, view.h) {
+                ember_core::Orientation::Portrait => "portrait",
+                _ => "landscape",
+            })
+        })?,
+    )?;
     Ok(t)
 }
 
@@ -473,6 +511,21 @@ fn physics(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
                 Ok(Value::Table(out))
             },
         )?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "wind_at",
+        lua.create_function(move |_, at: Vector| {
+            let v = s.with_ctx(|ctx, _| ctx.wind_at(Vec2::new(at.x(), at.y())))?;
+            Ok(vector(v))
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "gust_at",
+        lua.create_function(move |_, at: Vector| {
+            s.with_ctx(|ctx, _| ctx.tree().wind_field().gust_at(Vec2::new(at.x(), at.y())))
+        })?,
     )?;
     Ok(t)
 }

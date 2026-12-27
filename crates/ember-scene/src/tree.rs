@@ -129,6 +129,14 @@ pub struct NodeTree {
     /// The app's life: shown, focused, closing (v0.5 H3, ADR-123).
     /// Kept through scene changes.
     app: crate::app_life::AppLife,
+    /// The part of the screen no notch, corner or home bar covers, in
+    /// screen units (v0.5 H2, ADR-122); `None`: all of it.
+    safe_area: Option<ember_core::math::Rect>,
+    /// The winds `WindZone2D`s gave (v0.5 W1, ADR-125): what queries read
+    /// this frame, what zones said during it, and the shared list.
+    winds: Vec<(NodeId, crate::library::Wind)>,
+    winds_next: Vec<(NodeId, Option<crate::library::Wind>)>,
+    wind_list: Arc<[crate::library::Wind]>,
 }
 
 /// What each pass walks, in pass order (persistent nodes first, then the
@@ -295,6 +303,9 @@ impl NodeTree {
         self.scene_change = None;
         self.persistent.clear();
         self.root = None;
+        self.winds.clear();
+        self.winds_next.clear();
+        self.wind_list = Arc::from([]);
         self.shape += 1;
     }
 
@@ -838,6 +849,20 @@ impl NodeTree {
         self.flush(servers);
     }
 
+    /// The part of the screen no notch, rounded corner or home bar
+    /// covers, in screen units (those of the viewport and of a `UiRoot`),
+    /// as the loop last set it (v0.5 H2, ADR-122). `None`: the whole
+    /// screen. [`NodeContext::safe_area`](crate::NodeContext::safe_area)
+    /// gives it with the viewport filled in.
+    pub fn safe_area(&self) -> Option<ember_core::math::Rect> {
+        self.safe_area
+    }
+
+    /// Set by the loop each frame (`SceneLoop`, the editor's Play).
+    pub fn set_safe_area(&mut self, area: Option<ember_core::math::Rect>) {
+        self.safe_area = area;
+    }
+
     /// Seconds since the tree started (ADR-050): the sum of every
     /// `process` `dt` so far, the current one included, so it reads the
     /// same in `process`, `physics_process` and `draw` of one frame.
@@ -1138,7 +1163,59 @@ impl NodeTree {
         if !self.view_set {
             self.view = None;
         }
+        self.settle_winds();
         self.frame += 1;
+    }
+
+    /// A `WindZone2D` says what it blows this frame (`None`: nothing).
+    /// Queries see it from the end of this `process` on, so every node
+    /// reads the same wind in a frame, whatever its place in the tree. A
+    /// zone that says nothing (paused) keeps its last wind while it is in
+    /// the tree.
+    pub fn publish_wind(&mut self, id: NodeId, wind: Option<crate::library::Wind>) {
+        match self.winds_next.iter_mut().find(|(n, _)| *n == id) {
+            Some(slot) => slot.1 = wind,
+            None => self.winds_next.push((id, wind)),
+        }
+    }
+
+    fn settle_winds(&mut self) {
+        let next = std::mem::take(&mut self.winds_next);
+        if next.is_empty()
+            && self
+                .winds
+                .iter()
+                .all(|(id, _)| self.nodes.contains_key(*id))
+        {
+            return;
+        }
+        let old = std::mem::take(&mut self.winds);
+        let mut list: Vec<(NodeId, crate::library::Wind)> = old
+            .into_iter()
+            .filter(|(id, _)| self.nodes.contains_key(*id) && !next.iter().any(|(n, _)| n == id))
+            .collect();
+        list.extend(next.into_iter().filter_map(|(id, w)| Some((id, w?))));
+        list.truncate(crate::library::MAX_WIND_ZONES);
+        let winds: Vec<_> = list.iter().map(|(_, w)| *w).collect();
+        if *self.wind_list != *winds {
+            self.wind_list = Arc::from(winds);
+        }
+        self.winds = list;
+    }
+
+    /// The winds as of now and the tree's clock (v0.5 W1): what
+    /// [`Self::wind_at`] reads; cheap to keep.
+    pub fn wind_field(&self) -> crate::library::WindField {
+        crate::library::WindField::new(self.wind_list.clone(), self.time)
+    }
+
+    /// The summed wind at a world point, in pixels a second; zero without
+    /// a `WindZone2D`. What a physics step pushes bodies with.
+    pub fn wind_at(&self, pos: Vec2) -> Vec2 {
+        self.wind_list
+            .iter()
+            .map(|w| w.velocity_at(pos, self.time))
+            .sum()
     }
 
     /// Fixed-step pass; same order as `process`.
@@ -1341,6 +1418,7 @@ impl NodeTree {
     /// reads this tree's [`time`](Self::time).
     pub fn draw(&self, ctx: &mut DrawContext) {
         ctx.set_time(self.time);
+        ctx.set_wind(self.wind_field());
         let screen = ctx.camera();
         let mut parallax = None;
         let mut world = screen;
@@ -2292,7 +2370,17 @@ fn draw_shaded(ctx: &mut DrawContext, node: &dyn Node, space: Affine2) {
     };
     let mut buf = [[0.0; 4]; ember_servers::shader::MAX_PARAMS];
     let time = ctx.time();
-    let Some(material) = m.resolve(time, &mut buf) else {
+    // The wind where it is (v0.5 W1): a screen pass reads the middle of
+    // the view's.
+    let wind = match m.shading {
+        Shading::Screen if !ctx.wind().is_calm() => {
+            let v = ctx.viewport();
+            let middle = ctx.screen_to_world(Vec2::new(v.x + v.w / 2.0, v.y + v.h / 2.0));
+            ctx.wind_at(middle)
+        }
+        _ => ctx.wind_here(),
+    };
+    let Some(material) = m.resolve_in_wind(time, wind, &mut buf) else {
         set_blend(ctx, node);
         node.draw(ctx);
         return;

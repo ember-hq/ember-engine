@@ -20,6 +20,8 @@ pub mod music;
 pub mod node;
 pub mod node2d;
 pub mod packed;
+// The safe area and the pretend phone (v0.5 H2, ADR-122).
+pub mod safe_area;
 pub mod scene;
 pub mod scene_change;
 pub mod scene_loop;
@@ -75,6 +77,12 @@ pub use library::{
     StaticBody2D, TextAlign, Timeout, Timer, Tween, TweenFinished, WeldJoint2D, WorldSeedNode,
     WorldView, load_texture_by_path, preview_procgen, preview_procgen_of, scatter_setup,
     world_seed,
+};
+// The winter world (v0.5 W1, ADR-125).
+pub use library::{
+    Decals2D, FrameTarget, MAX_DECAL_PICTURES, MAX_FLAKES_PER_LAYER, MAX_SNOW_LAYERS, MAX_STARS,
+    MAX_WIND_ZONES, Sky2D, SkyLook, SnowLayer, Snowfall2D, Stamp, Wind, WindField, WindZone2D,
+    whole_zoom,
 };
 pub use material::{MaterialName, MaterialParams, MaterialRef, MaterialSlot, Shading};
 pub use node::{Node, NodeId, NodeName, PropertyHint, common_property_doc};

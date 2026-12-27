@@ -9,9 +9,9 @@
 use crate::host::Shared;
 use crate::node::{NodeHandle, located};
 use ember_scene::{
-    AnimatedSprite, AudioPlayer, Camera2D, CarvableSprite, ChunkedTileMap, HingeJoint2D,
-    MusicPlayer, Node, NoiseLayer, Particles2D, RigidBody2D, Scatter2D, SurfaceLayer2D, TileMap,
-    Timer, Tween, WeldJoint2D, WorldSeedNode,
+    AnimatedSprite, AudioPlayer, Camera2D, CarvableSprite, ChunkedTileMap, Decals2D, FrameTarget,
+    HingeJoint2D, MusicPlayer, Node, NoiseLayer, Particles2D, RigidBody2D, Scatter2D, Sky2D,
+    SurfaceLayer2D, TileMap, Timer, Tween, WeldJoint2D, WorldSeedNode,
 };
 use glam::Vec2;
 use mlua::{AnyUserData, IntoLua, Lua, Table, Value, Vector};
@@ -52,7 +52,9 @@ const BY_CLASS: &[(&str, &[&str])] = &[
     ("Particles2D", &["restart"]),
     ("AudioPlayer", &["play", "stop"]),
     ("MusicPlayer", &["play", "stop", "is_playing"]),
-    ("Camera2D", &["shake"]),
+    ("Camera2D", &["shake", "zoom_to", "frame", "release"]),
+    ("Decals2D", &["stamp", "clear"]),
+    ("Sky2D", &["ambient"]),
     ("NoiseLayer", &["sample", "sample2", "noise"]),
     ("Scatter2D", &["points"]),
     ("WorldSeed", &["code", "set_text"]),
@@ -154,6 +156,8 @@ fn class_of(node: &dyn Node) -> Option<&'static str> {
         _ if n.is::<HingeJoint2D>() => "HingeJoint2D",
         _ if n.is::<WeldJoint2D>() => "WeldJoint2D",
         _ if n.is::<CarvableSprite>() => "CarvableSprite",
+        _ if n.is::<Decals2D>() => "Decals2D",
+        _ if n.is::<Sky2D>() => "Sky2D",
         _ => return None,
     })
 }
@@ -605,6 +609,119 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
             on(lua, &ud, "area", |n| {
                 cast::<CarvableSprite>(n).map(|c| c.area())
             })
+        })?,
+    )?;
+    // --- The winter world (v0.5 W1, ADR-125) ---
+
+    t.raw_set(
+        "zoom_to",
+        lua.create_function(
+            |lua, (ud, factor, seconds, ease): (AnyUserData, f32, Option<f32>, Option<String>)| {
+                let ease = match ease {
+                    None => ember_scene::tween::Ease::QuadInOut,
+                    Some(name) => {
+                        let v = ember_core::Variant::String(name.clone());
+                        <ember_scene::tween::Ease as ember_core::VariantValue>::from_variant(&v)
+                            .ok_or_else(|| {
+                                located(lua, format!("`zoom_to`: no ease called {name:?}"))
+                            })?
+                    }
+                };
+                on(lua, &ud, "zoom_to", |n| {
+                    cast::<Camera2D>(n)?.zoom_to(factor, seconds.unwrap_or(0.5), ease);
+                    Some(())
+                })
+            },
+        )?,
+    )?;
+    t.raw_set(
+        "frame",
+        lua.create_function(
+            |lua, (ud, list, margin, seconds): (AnyUserData, Table, Option<f32>, Option<f32>)| {
+                let mut targets = Vec::new();
+                for v in list.sequence_values::<Value>() {
+                    match v? {
+                        Value::Vector(p) => {
+                            targets.push(FrameTarget::Point(glam::Vec2::new(p.x(), p.y())))
+                        }
+                        Value::UserData(h) => match h.borrow::<NodeHandle>() {
+                            Ok(h) => targets.push(FrameTarget::Node(h.id)),
+                            Err(_) => {
+                                return Err(located(
+                                    lua,
+                                    "`frame`: a target is a vec2 or a node".into(),
+                                ));
+                            }
+                        },
+                        _ => {
+                            return Err(located(
+                                lua,
+                                "`frame`: a target is a vec2 or a node".into(),
+                            ));
+                        }
+                    }
+                }
+                on(lua, &ud, "frame", |n| {
+                    cast::<Camera2D>(n)?.frame(
+                        targets,
+                        margin.unwrap_or(16.0),
+                        seconds.unwrap_or(0.5),
+                    );
+                    Some(())
+                })
+            },
+        )?,
+    )?;
+    t.raw_set(
+        "release",
+        lua.create_function(|lua, (ud, seconds): (AnyUserData, Option<f32>)| {
+            on(lua, &ud, "release", |n| {
+                cast::<Camera2D>(n)?.release(seconds.unwrap_or(0.5));
+                Some(())
+            })
+        })?,
+    )?;
+    t.raw_set(
+        "stamp",
+        lua.create_function(
+            |lua, (ud, texture, pos, rotation): (AnyUserData, Option<String>, Vector, Option<f32>)| {
+                let done = on(lua, &ud, "stamp", |n| {
+                    Some(cast::<Decals2D>(n)?.stamp(
+                        texture.as_deref().unwrap_or(""),
+                        glam::Vec2::new(pos.x(), pos.y()),
+                        rotation.unwrap_or(0.0),
+                    ))
+                })?;
+                if done {
+                    Ok(())
+                } else {
+                    Err(located(
+                        lua,
+                        format!(
+                            "`stamp`: a decal layer stamps with {} pictures at most",
+                            ember_scene::MAX_DECAL_PICTURES
+                        ),
+                    ))
+                }
+            },
+        )?,
+    )?;
+    t.raw_set(
+        "clear",
+        lua.create_function(|lua, ud: AnyUserData| {
+            on(lua, &ud, "clear", |n| {
+                cast::<Decals2D>(n)?.clear();
+                Some(())
+            })
+        })?,
+    )?;
+    t.raw_set(
+        "ambient",
+        lua.create_function(|lua, ud: AnyUserData| {
+            let c = on(lua, &ud, "ambient", |n| {
+                cast::<Sky2D>(n).map(|s| s.ambient())
+            })?;
+            crate::bridge::to_lua(lua, &ember_core::Variant::Color(c))
         })?,
     )?;
 

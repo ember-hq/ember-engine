@@ -115,6 +115,10 @@ pub fn property_doc(class: &str, key: &str) -> &'static str {
             "On: keys move focus and press buttons. Off: only the pointer works, so a game's \
              keys reach the game."
         }
+        ("UiRoot", "safe_area") => {
+            "On: controls stay clear of a phone's notch, rounded corners and home bar. \
+             Off: they use the whole screen (a backdrop that reaches under the notch)."
+        }
         _ => "",
     };
     if !own.is_empty() {

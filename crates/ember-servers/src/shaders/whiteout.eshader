@@ -1,0 +1,37 @@
+// Whiteout (built in, v0.5 W1, a screen pass): the drifting snow fog of a
+// blizzard. Thick and thin patches drift across the view; at amount 1 the
+// world is nearly gone. Best on a ScreenEffect under the HUD.
+uniform float amount = 0.5; // [0, 1] How thick the fog is. 0: clear
+uniform vec4 color = vec4(0.86, 0.9, 0.96, 1.0); // The fog's colour
+uniform float billow = 0.4; // [0, 1] How uneven it is: 0 an even veil, 1 thick and thin patches
+uniform float scale = 72.0; // [8, 256] How big one patch is, in pixels
+uniform vec2 drift = vec2(48.0, 6.0); // How fast the patches move, in pixels a second
+uniform float ground = 0.3; // [0, 1] How much thicker it is low in the view
+
+float hash(vec2 p) {
+    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
+float noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = p - i;
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash(i);
+    float b = hash(i + vec2(1.0, 0.0));
+    float c = hash(i + vec2(0.0, 1.0));
+    float d = hash(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+vec4 fragment() {
+    vec4 c = pick(UV);
+    vec2 px = floor(LOCAL * SIZE);
+    float s = max(scale, 1.0);
+    // Wrapped, so hours of play keep the pattern precise.
+    vec2 shift = mod(TIME * drift, vec2(s * 256.0));
+    float n = noise((px - shift) / s) * 0.65 + noise((px - shift * 1.7) / (s * 0.45)) * 0.35;
+    float thick = amount * (1.0 + ground * (LOCAL.y - 0.5));
+    thick *= 1.0 + billow * (n - 0.5) * 2.0;
+    thick = clamp(thick, 0.0, 1.0);
+    return vec4(mix(c.rgb, color.rgb, thick * color.a), c.a);
+}
