@@ -18,8 +18,8 @@
 use ember_core::math::Rect;
 use ember_core::{FrameStepper, MainLoop};
 use ember_editor::app::{WINDOW_H, WINDOW_W, build_app_tree};
+use ember_editor::backend::{Backend, Macroquad};
 use ember_input::{Input, InputSink};
-use ember_render_macroquad::MacroquadRenderer;
 use ember_scene::SceneLoop;
 use ember_servers::MockAudio;
 use std::path::PathBuf;
@@ -52,14 +52,14 @@ fn main() {
         std::process::exit(1);
     }
     let mut pending = Some(app);
-    let mut editor: Option<SceneLoop<MacroquadRenderer, MockAudio>> = None;
+    let mut editor: Option<SceneLoop<<Macroquad as Backend>::Renderer, MockAudio>> = None;
     let mut stepper = FrameStepper::new();
     let until = Instant::now() + Duration::from_secs(seconds);
-    ember_render_macroquad::run_hidden("Ember bridge check", move || {
+    Macroquad::run_hidden("Ember bridge check", move || {
         if let Some(app) = pending.take() {
             let mut e = SceneLoop::new(
                 build_app_tree(app),
-                MacroquadRenderer::offscreen(WINDOW_W as u32, WINDOW_H as u32),
+                Macroquad::offscreen(WINDOW_W as u32, WINDOW_H as u32),
                 MockAudio::new(),
                 Rect::new(0.0, 0.0, WINDOW_W, WINDOW_H),
             );

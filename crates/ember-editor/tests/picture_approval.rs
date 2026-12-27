@@ -283,6 +283,33 @@ fn approved_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/approved")
 }
 
+/// The backend the pictures are drawn with (ADR-135): the
+/// `EMBER_BACKEND` variable, which the `ember-editor play` this test
+/// runs reads too. `None` for the default one, macroquad.
+fn other_backend() -> Option<String> {
+    std::env::var("EMBER_BACKEND")
+        .ok()
+        .map(|b| b.trim().to_string())
+        .filter(|b| !b.is_empty() && b != "macroquad")
+}
+
+/// Where `name`'s approved picture is read from, and where an approval
+/// writes it. Another backend has a folder of its own,
+/// `tests/approved/<backend>/`, for the pictures it must draw
+/// differently; where it has none, the shared picture is the one to
+/// match.
+fn approved_paths(name: &str) -> (PathBuf, PathBuf) {
+    let shared = approved_dir().join(format!("{name}.png"));
+    match other_backend() {
+        None => (shared.clone(), shared),
+        Some(backend) => {
+            let own = approved_dir().join(backend).join(format!("{name}.png"));
+            let read = if own.exists() { own.clone() } else { shared };
+            (read, own)
+        }
+    }
+}
+
 fn out_dir() -> PathBuf {
     match std::env::var_os("EMBER_PICTURE_OUT") {
         Some(dir) => PathBuf::from(dir),
@@ -478,10 +505,10 @@ fn every_demo_and_kit_game_draws_as_approved() {
             case.max_differing.unwrap_or(default_max)
         };
         let actual = draw(case);
-        let path = approved_dir().join(format!("{}.png", case.name));
+        let (path, approve_to) = approved_paths(case.name);
         if approve {
-            write(&path, &actual);
-            println!("approved {}", path.display());
+            write(&approve_to, &actual);
+            println!("approved {}", approve_to.display());
             continue;
         }
         if !path.exists() {
@@ -550,8 +577,20 @@ fn approved_folder_holds_only_cases() {
     let Ok(dir) = std::fs::read_dir(approved_dir()) else {
         return;
     };
+    // The shared pictures, and each backend's own folder of them.
+    let mut files = Vec::new();
     for entry in dir {
-        let file = entry.unwrap().file_name().to_string_lossy().into_owned();
+        let entry = entry.unwrap();
+        if entry.path().is_dir() {
+            for own in std::fs::read_dir(entry.path()).unwrap() {
+                files.push(own.unwrap().file_name());
+            }
+        } else {
+            files.push(entry.file_name());
+        }
+    }
+    for file in files {
+        let file = file.to_string_lossy().into_owned();
         if file.ends_with(".png") {
             assert!(
                 names.contains(&file),

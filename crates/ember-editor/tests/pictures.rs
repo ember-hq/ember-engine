@@ -10,6 +10,7 @@
 //!
 //! (on Linux with no display, under `xvfb-run`).
 
+use ember_editor::backend::Which;
 use ember_editor::cli::Command;
 use ember_editor::pictures::{Control, Hands, InputEvent, InputScript, Shoot, TouchStep};
 use ember_input::{ActionMap, GamepadAxis, GamepadButton, Key, MouseButton};
@@ -55,7 +56,7 @@ fn play_reads_its_options() {
     let s = shoot(
         false,
         "games/mila scenes/hall.escene --frames 120 --snap 30,60,30 --input hands.txt \
-         -o shots --size 640x360 --seed 7",
+         -o shots --size 640x360 --seed 7 --backend macroquad",
     )
     .unwrap();
     assert_eq!(
@@ -70,7 +71,16 @@ fn play_reads_its_options() {
             out: Some("shots".into()),
             size: Some((640, 360)),
             seed: 7,
+            backend: Which::Macroquad,
         }
+    );
+    // What draws, by name (ADR-135).
+    let s = shoot(false, "g --backend headless").unwrap();
+    assert_eq!(s.backend, Which::Headless);
+    let why = shoot(false, "g --backend metal").unwrap_err();
+    assert!(
+        why.contains("metal") && why.contains("macroquad, headless"),
+        "{why}"
     );
     // `--flag=value`, and `--scene` instead of the second word.
     let s = shoot(false, "g --scene=scenes/a.escene --snap=5 --frames=9").unwrap();
@@ -626,6 +636,51 @@ fn render_draws_the_scene_as_the_player_does() {
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(picture(&big).0, 320);
     assert_eq!(picture(&big).1, 240);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The headless backend (ADR-135) plays the game with no window and no
+/// display: the scripts run and the input script is followed, nothing
+/// is drawn, and asking it for a picture is refused before it starts.
+#[test]
+fn play_runs_with_no_display_on_the_headless_backend() {
+    let dir = lit_game();
+    let game = dir.to_str().unwrap();
+    let keys = dir.join("keys.txt");
+    std::fs::write(&keys, "1 hold right 20\n10 tap jump\n").unwrap();
+    let out = editor(&[
+        "play",
+        game,
+        "--frames",
+        "30",
+        "--input",
+        keys.to_str().unwrap(),
+        "--backend",
+        "headless",
+    ]);
+    let log = stdout(&out);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{log}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(log.contains("[0] print: ready"), "{log}");
+    assert!(log.contains("print: jump at"), "{log}");
+    assert!(
+        !dir.join("shots").exists()
+            || std::fs::read_dir(dir.join("shots"))
+                .unwrap()
+                .next()
+                .is_none()
+    );
+
+    let out = editor(&["play", game, "--snap", "5", "--backend", "headless"]);
+    assert_eq!(out.status.code(), Some(2));
+    let why = String::from_utf8_lossy(&out.stderr);
+    assert!(why.contains("headless backend draws no pictures"), "{why}");
+    let out = editor(&["render", game, "-o", "a.png", "--backend", "headless"]);
+    assert_eq!(out.status.code(), Some(2));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

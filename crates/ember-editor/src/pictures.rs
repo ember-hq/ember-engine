@@ -20,6 +20,7 @@
 //! prints, its errors and the pictures taken go to stdout, each line
 //! with its frame: `[12] print: hello`.
 
+use crate::backend::{Backend, Which};
 use ember_assets::AssetServer;
 use ember_assets::project::{DirSource, PROJECT_FILE, Project, ProjectSource};
 use ember_core::main_loop::FIXED_DT;
@@ -29,9 +30,8 @@ use ember_input::{
     ActionMap, GamepadAxis, GamepadButton, Input, InputSink, Key, MouseButton, TouchPhase,
     TouchPoint,
 };
-use ember_render_macroquad::MacroquadRenderer;
 use ember_scene::{NodeTree, PackedScene, SceneLoop, attach_resources};
-use ember_servers::MockAudio;
+use ember_servers::{MockAudio, RenderingServer};
 use glam::Vec2;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -60,6 +60,8 @@ pub struct Shoot {
     pub out: Option<String>,
     pub size: Option<(u32, u32)>,
     pub seed: u32,
+    /// What draws (`--backend`, or the `EMBER_BACKEND` variable).
+    pub backend: Which,
 }
 
 impl Shoot {
@@ -75,6 +77,7 @@ impl Shoot {
             out: None,
             size: None,
             seed: 1,
+            backend: Which::from_env()?,
         };
         let name = if render { "render" } else { "play" };
         let mut words = Vec::new();
@@ -97,6 +100,7 @@ impl Shoot {
             match (flag, render) {
                 ("-o" | "--out", _) => shoot.out = Some(value()?),
                 ("--scene", _) => shoot.scene = Some(value()?),
+                ("--backend", _) => shoot.backend = Which::parse(&value()?)?,
                 ("--frames", _) => shoot.frames = Some(frame_number(&value()?, flag)?),
                 ("--size", _) => shoot.size = Some(size(&value()?)?),
                 ("--seed", _) => {
@@ -897,8 +901,9 @@ fn picture_path(shoot: &Shoot, scene: &str, frame: u32) -> PathBuf {
     }
 }
 
-/// The game, ready to play: what [`run`] builds once the window is open.
-type Game = SceneLoop<MacroquadRenderer, MockAudio>;
+/// The game, ready to play: what [`run`] builds once the backend `B`
+/// can draw.
+type Game<B> = SceneLoop<<B as Backend>::Renderer, MockAudio>;
 
 /// Everything read before the window opens.
 struct Plan {
@@ -1022,7 +1027,7 @@ pub struct Timed {
     /// it: a game's own numbers (ADR-131).
     pub notes: Vec<String>,
     /// What the renderer sent the GPU in the last whole frame (Q10).
-    pub render: ember_render_macroquad::RenderStats,
+    pub render: ember_servers::RenderStats,
 }
 
 /// What a script prints for `ember-editor perf` to keep ([`Timed::notes`]).
@@ -1044,6 +1049,15 @@ pub fn run_timed(shoot: Shoot, classes: ClassDB, profile_frames: u32) -> (i32, T
 }
 
 fn play_scene(shoot: Shoot, classes: ClassDB, timed: Option<Timed>) -> (i32, Option<Timed>) {
+    crate::with_backend!(shoot.backend, B => play_scene_with::<B>(shoot, classes, timed))
+}
+
+/// [`play_scene`], drawn by the backend `B`.
+fn play_scene_with<B: Backend>(
+    shoot: Shoot,
+    classes: ClassDB,
+    timed: Option<Timed>,
+) -> (i32, Option<Timed>) {
     let plan = match plan(&shoot) {
         Ok(p) => p,
         Err((code, why)) => {
@@ -1051,7 +1065,15 @@ fn play_scene(shoot: Shoot, classes: ClassDB, timed: Option<Timed>) -> (i32, Opt
             return (code, None);
         }
     };
-    if let Err(why) = display_here() {
+    if !B::DRAWS && !plan.snaps.is_empty() {
+        eprintln!(
+            "ember-editor: the {} backend draws no pictures: play without --snap, or use \
+             another --backend",
+            B::NAME
+        );
+        return (2, None);
+    }
+    if let Err(why) = B::ready() {
         eprintln!("ember-editor: {why}");
         return (1, None);
     }
@@ -1076,7 +1098,7 @@ fn play_scene(shoot: Shoot, classes: ClassDB, timed: Option<Timed>) -> (i32, Opt
         shoot.seed
     );
     let code = Rc::new(Cell::new(0));
-    let session = Rc::new(RefCell::new(Session {
+    let session = Rc::new(RefCell::new(Session::<B> {
         shoot,
         plan,
         classes,
@@ -1090,7 +1112,7 @@ fn play_scene(shoot: Shoot, classes: ClassDB, timed: Option<Timed>) -> (i32, Opt
         timed,
     }));
     let (outcome, inner) = (code.clone(), session.clone());
-    ember_render_macroquad::run_hidden("Ember", move || {
+    B::run_hidden("Ember", move || {
         let going = inner.borrow_mut().step();
         if let Some(done) = going {
             outcome.set(done);
@@ -1106,19 +1128,6 @@ fn play_scene(shoot: Shoot, classes: ClassDB, timed: Option<Timed>) -> (i32, Opt
     };
     let _ = std::fs::remove_dir_all(&saves);
     (code.get(), timed)
-}
-
-/// Linux with no display cannot open the window the GL context needs.
-pub(crate) fn display_here() -> Result<(), String> {
-    #[cfg(target_os = "linux")]
-    if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
-        return Err(
-            "pictures need a display, and there is none here (no DISPLAY or WAYLAND_DISPLAY): \
-             run it under `xvfb-run`"
-                .into(),
-        );
-    }
-    Ok(())
 }
 
 /// What a headless run builds its game from (`play`, `render`, `test`).
@@ -1223,13 +1232,13 @@ pub(crate) fn build_game<R: ember_servers::RenderingServer>(
     Ok(game)
 }
 
-/// A run in progress, frame by frame, inside the hidden window.
-struct Session {
+/// A run in progress, frame by frame, inside the backend's hidden run.
+struct Session<B: Backend> {
     shoot: Shoot,
     plan: Plan,
     classes: Arc<ClassDB>,
     saves: PathBuf,
-    game: Option<Game>,
+    game: Option<Game<B>>,
     stepper: FrameStepper,
     /// The last frame played (0: the scene is ready, nothing played).
     frame: u32,
@@ -1241,7 +1250,7 @@ struct Session {
     timed: Option<Timed>,
 }
 
-impl Session {
+impl<B: Backend> Session<B> {
     /// One step: build the game on the first call, then play one frame.
     /// `Some(code)` when the run is over.
     fn step(&mut self) -> Option<i32> {
@@ -1308,7 +1317,7 @@ impl Session {
     }
 
     /// The scene, built and readied as `ember-player` does it.
-    fn build(&mut self) -> Result<Game, String> {
+    fn build(&mut self) -> Result<Game<B>, String> {
         let plan = &self.plan;
         let (w, h) = plan.size;
         let setup = GameSetup {
@@ -1325,7 +1334,7 @@ impl Session {
         };
         build_game(
             &setup,
-            MacroquadRenderer::offscreen(w, h),
+            B::offscreen(w, h),
             ember_script::LuaHost::with_assets,
         )
     }
@@ -1369,10 +1378,12 @@ impl Session {
 
     fn snap(&mut self, frame: u32) {
         let path = picture_path(&self.shoot, &self.plan.scene, frame);
+        let (w, h) = self.plan.size;
+        let whole = Rect::new(0.0, 0.0, w as f32, h as f32);
         let saved = self
             .game
             .as_mut()
-            .and_then(|g| g.rendering_mut().read_pixels())
+            .and_then(|g| g.rendering_mut().read_back(whole))
             .ok_or_else(|| "nothing was drawn".to_string())
             .and_then(|image| save_png(&image, &path));
         match saved {

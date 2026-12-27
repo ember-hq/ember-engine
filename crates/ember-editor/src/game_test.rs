@@ -25,13 +25,13 @@
 //! Exit code: 0 all passed, 1 a test failed (or none was found), 2 a bad
 //! command.
 
+use crate::backend::{Backend, Which};
 use crate::pictures::{GameSetup, build_game};
 use ember_assets::AssetServer;
 use ember_assets::project::{PROJECT_FILE, Project};
 use ember_core::main_loop::FIXED_DT;
 use ember_core::{ClassDB, FrameStepper, MainLoop};
 use ember_input::ActionMap;
-use ember_render_macroquad::MacroquadRenderer;
 use ember_scene::{PackedScene, SceneLoop};
 use ember_script::LuaHost;
 use ember_script::testing::Tests;
@@ -82,6 +82,8 @@ options:
   --filter TEXT   only the tests whose `path › name` has TEXT
   --frames N      frames a test scene may play (default 600: ten seconds)
   --json          one JSON object instead of lines
+  --backend <b>   what draws: macroquad (default), or headless (nothing
+                  drawn, no display needed); else the EMBER_BACKEND variable
   --verbose       what each test printed, failed or not (else failed only)
 
 stdout has one line per test: `ok   path › name` or
@@ -96,6 +98,8 @@ pub struct TestArgs {
     pub frames: u32,
     pub json: bool,
     pub verbose: bool,
+    /// What draws the scenes (`--backend`, or `EMBER_BACKEND`).
+    pub backend: Which,
 }
 
 impl TestArgs {
@@ -107,6 +111,7 @@ impl TestArgs {
             frames: DEFAULT_FRAMES,
             json: false,
             verbose: false,
+            backend: Which::from_env()?,
         };
         let mut project = None;
         let mut args = args.iter();
@@ -136,6 +141,7 @@ impl TestArgs {
                         _ => return Err(format!("--frames {v}: a whole number from 1")),
                     };
                 }
+                "--backend" => out.backend = Which::parse(&value()?)?,
                 "--json" if inline.is_none() => out.json = true,
                 "--verbose" | "-v" if inline.is_none() => out.verbose = true,
                 _ => return Err(format!("test: unknown option {flag}")),
@@ -319,7 +325,9 @@ pub fn run(args: TestArgs, classes: ClassDB) -> i32 {
         run_file(&dir, file, &args, &mut report);
     }
     if !scenes.is_empty() {
-        run_scenes(&dir, &project, scenes, &args, classes, &mut report);
+        crate::with_backend!(args.backend, B => {
+            run_scenes::<B>(&dir, &project, scenes, &args, classes, &mut report)
+        });
     }
     let (passed, failed) = report.counts();
     if args.json {
@@ -404,8 +412,9 @@ fn run_file(dir: &Path, file: &str, args: &TestArgs, report: &mut Report) {
     }
 }
 
-/// Test scenes play in one hidden window, one after another.
-fn run_scenes(
+/// Test scenes play in one hidden run of the backend `B`, one after
+/// another.
+fn run_scenes<B: Backend>(
     dir: &Path,
     project: &Project,
     scenes: Vec<String>,
@@ -413,7 +422,7 @@ fn run_scenes(
     classes: ClassDB,
     report: &mut Report,
 ) {
-    if let Err(why) = crate::pictures::display_here() {
+    if let Err(why) = B::ready() {
         for scene in scenes {
             report.add(Outcome {
                 path: scene,
@@ -449,7 +458,7 @@ fn run_scenes(
     let mut classes = classes;
     ember_scene::register_builtin(&mut classes);
     ember_ui::register_classes(&mut classes);
-    let player = Rc::new(RefCell::new(ScenePlayer {
+    let player = Rc::new(RefCell::new(ScenePlayer::<B> {
         dir: dir.to_path_buf(),
         project: project.clone(),
         actions,
@@ -460,19 +469,19 @@ fn run_scenes(
         done: Vec::new(),
     }));
     let inner = player.clone();
-    ember_render_macroquad::run_hidden("Ember", move || inner.borrow_mut().step());
+    B::run_hidden("Ember", move || inner.borrow_mut().step());
     let done = std::mem::take(&mut player.borrow_mut().done);
     for outcome in done {
         report.add(outcome);
     }
 }
 
-type Game = SceneLoop<MacroquadRenderer, MockAudio>;
+type Game<B> = SceneLoop<<B as Backend>::Renderer, MockAudio>;
 
 /// The scene playing now.
-struct Playing {
+struct Playing<B: Backend> {
     path: String,
-    game: Game,
+    game: Game<B>,
     tests: Tests,
     stepper: FrameStepper,
     frame: u32,
@@ -481,18 +490,18 @@ struct Playing {
 }
 
 /// Plays the test scenes, frame by frame, inside the hidden window.
-struct ScenePlayer {
+struct ScenePlayer<B: Backend> {
     dir: PathBuf,
     project: Project,
     actions: Option<ActionMap>,
     classes: Arc<ClassDB>,
     frames: u32,
     queue: VecDeque<String>,
-    current: Option<Playing>,
+    current: Option<Playing<B>>,
     done: Vec<Outcome>,
 }
 
-impl ScenePlayer {
+impl<B: Backend> ScenePlayer<B> {
     /// One step: start the next scene, or play a frame of this one.
     /// `false` when every scene is done.
     fn step(&mut self) -> bool {
@@ -535,7 +544,7 @@ impl ScenePlayer {
     }
 
     /// Build and ready the scene at `path`, its scripts with the test API.
-    fn start(&self, path: &str) -> Result<Playing, (String, Vec<String>)> {
+    fn start(&self, path: &str) -> Result<Playing<B>, (String, Vec<String>)> {
         let printed: Rc<RefCell<Vec<String>>> = Rc::default();
         let fail = |e: String| (e, Vec::new());
         let text = std::fs::read_to_string(self.dir.join(path)).map_err(|e| fail(e.to_string()))?;
@@ -556,7 +565,7 @@ impl ScenePlayer {
         let (w, h) = setup.size;
         let tests: Rc<RefCell<Option<Tests>>> = Rc::default();
         let kept = tests.clone();
-        let built = build_game(&setup, MacroquadRenderer::offscreen(w, h), move |assets| {
+        let built = build_game(&setup, B::offscreen(w, h), move |assets| {
             let (host, tests) = LuaHost::for_tests(move |path| scene_source(&assets, path))?;
             tests.start_scene();
             *kept.borrow_mut() = Some(tests);
@@ -578,7 +587,7 @@ impl ScenePlayer {
         })
     }
 
-    fn finish(&mut self, playing: Playing, end: Result<(), String>) {
+    fn finish(&mut self, playing: Playing<B>, end: Result<(), String>) {
         let Playing {
             path,
             game,
@@ -597,7 +606,7 @@ impl ScenePlayer {
     }
 }
 
-impl Playing {
+impl<B: Backend> Playing<B> {
     /// After a frame (or the start): log what happened, and say whether
     /// the scene is over and how.
     fn check(&mut self, quit: bool) -> Option<Result<(), String>> {

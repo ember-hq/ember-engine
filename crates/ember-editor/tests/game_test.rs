@@ -81,6 +81,7 @@ fn test_is_a_command_with_options() {
             frames: 600,
             json: true,
             verbose: false,
+            backend: ember_editor::backend::Which::Macroquad,
         }
     );
     let Some(Ok(Command::Test(t))) = Command::parse(&args("test --frames=30 -v")) else {
@@ -271,6 +272,53 @@ fn test_scenes_pass_fail_and_time_out() {
     assert!(log.ends_with("1 passed, 2 failed\n"), "{log}");
     let out = editor(&["test", dir.to_str().unwrap(), "--filter", "pass"]);
     assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The same scenes with the headless backend (ADR-135): no window and
+/// no display, so this one runs everywhere, and says the same.
+#[test]
+fn test_scenes_run_with_no_display_on_the_headless_backend() {
+    let dir = scene_game();
+    let game = dir.to_str().unwrap();
+    let out = editor(&["test", game, "--frames", "30", "--backend", "headless"]);
+    let log = stdout(&out);
+    assert_eq!(out.status.code(), Some(1), "{log}");
+    assert!(
+        log.contains("ok   scenes/pass.test.escene (5 frames)\n"),
+        "{log}"
+    );
+    assert!(
+        log.contains("FAIL scenes/fail.test.escene: frame 3: scripts/fail.luau:4: n stays small\n"),
+        "{log}"
+    );
+    assert!(log.ends_with("1 passed, 2 failed\n"), "{log}");
+    // The variable names it too; the option wins over it.
+    let run = |backend: &str, args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_ember-editor"))
+            .args(args)
+            .env("EMBER_BACKEND", backend)
+            .output()
+            .expect("ember-editor runs")
+    };
+    let out = run("headless", &["test", game, "--filter", "pass"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
+    let out = run("no-such", &["test", game, "--filter", "pass"]);
+    assert_eq!(out.status.code(), Some(2));
+    let why = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        why.contains("EMBER_BACKEND") && why.contains("no-such"),
+        "{why}"
+    );
+    let out = run(
+        "no-such",
+        &["test", game, "--filter", "pass", "--backend", "headless"],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "a bad variable is said, not passed over"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
