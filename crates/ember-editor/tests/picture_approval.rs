@@ -55,6 +55,19 @@ const CARVECHECK_HANDS: &str = "\
 32 click 200 137
 ";
 
+/// The fell check's clicks (wave 3): three axe strokes from the right
+/// (the notch), three from the left (the back cut, the last one refused),
+/// then, once the tree lies, a saw cut across its trunk.
+const FELLCHECK_HANDS: &str = "\
+5 click 100 130
+8 click 100 130
+11 click 100 130
+14 click 30 130
+17 click 30 130
+20 click 30 130
+200 click 110 145
+";
+
 /// Where one case's pictures come from.
 struct Case {
     /// The picture's file name (without `.png`) in `tests/approved/`.
@@ -154,6 +167,15 @@ const CASES: &[Case] = &[
         game: "crates/ember-player/carvecheck",
         frame: 60,
         hands: Some(CARVECHECK_HANDS),
+        max_differing: None,
+    },
+    // The fell check (wave 3): the tree felled on the procgen ground,
+    // lying past its stump, sawn into two rigid logs.
+    Case {
+        name: "fellcheck-felled",
+        game: "crates/ember-player/fellcheck",
+        frame: 240,
+        hands: Some(FELLCHECK_HANDS),
         max_differing: None,
     },
     // The New Game templates.
