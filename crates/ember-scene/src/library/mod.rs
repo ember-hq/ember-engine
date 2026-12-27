@@ -26,6 +26,7 @@
 //! | [`Particles2D`] | a pooled emitter: sparks, smoke ([`ParticlesFinished`]) |
 //! | [`ScreenEffect`] | a shader over what is drawn before it: CRT (v0.4 L2) |
 //! | [`Decals2D`] | marks left in the world: footprints, drag lines, in chunks (v0.5 W1) |
+//! | [`Sky2D`] | a sky from night to day by the hour, stars, ambient light (v0.5 W1) |
 //! | [`Snowfall2D`] | endless snow in layers of depth, light to blizzard (v0.5 W1) |
 //! | [`WindZone2D`] | wind with gusts that particles, shaders and scripts read (v0.5 W1) |
 //!
@@ -48,6 +49,7 @@ pub mod physics;
 mod plain;
 mod screen;
 mod shape;
+mod sky;
 mod snowfall;
 mod sprite;
 mod timer;
@@ -73,6 +75,7 @@ pub use physics::{
 pub use plain::PlainNode;
 pub use screen::ScreenEffect;
 pub use shape::{Shape2D, ShapeKind};
+pub use sky::{MAX_STARS, Sky2D, SkyLook};
 pub use snowfall::{MAX_FLAKES_PER_LAYER, MAX_SNOW_LAYERS, SnowLayer, Snowfall2D};
 pub use sprite::Sprite;
 pub use timer::{Timeout, Timer};

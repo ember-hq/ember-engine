@@ -351,3 +351,42 @@ fn framing_never_zooms_in_past_the_camera() {
     g.process(1.0 / 60.0);
     assert_eq!(g.tree.view().unwrap().zoom, 1.0);
 }
+
+#[test]
+fn the_sky_sets_its_darkness_to_the_light_of_the_hour() {
+    use ember_scene::{Darkness2D, Sky2D};
+    let mut g = game(|t, root| {
+        let mut sky = Sky2D::new().at_hour(12.0);
+        sky.darkness = "../Dark".into();
+        add(t, root, sky.named("Sky"));
+        let mut d = Darkness2D::default();
+        ember_scene::NodeName::set_name(&mut d, "Dark".into());
+        add(t, root, d);
+    });
+    let root = g.tree.root().unwrap();
+    let dark = g.tree.find(root, "Dark").unwrap();
+    let color =
+        |g: &SceneLoop<MockRenderer, MockAudio>| g.tree.get(dark).unwrap().darkness().unwrap();
+    assert_eq!(color(&g), ember_core::Color::new(1.0, 1.0, 1.0, 1.0));
+    let sky = g.tree.find(root, "Sky").unwrap();
+    g.tree
+        .get_mut(sky)
+        .unwrap()
+        .set_property("time_of_day", &Variant::Float(1.0));
+    g.process(1.0 / 60.0);
+    assert_eq!(color(&g), Sky2D::new().night_ambient);
+    // It draws a gradient and, at night, stars: one batch.
+    g.rendering_mut().take_calls();
+    g.draw();
+    let tris: Vec<usize> = g
+        .rendering()
+        .calls()
+        .iter()
+        .filter_map(|c| match c {
+            RecordedCall::DrawTriangles { vertices, .. } => Some(vertices.len()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tris.len(), 1);
+    assert!(tris[0] > 6 * 50);
+}
