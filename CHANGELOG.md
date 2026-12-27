@@ -9,6 +9,22 @@ the starter kit.
 
 ### Added
 
+- **Rigid-body physics** (ADR-118), Ember's own library `ember-physics`
+  (forked from box2d-rust, a Rust port of Box2D; MIT, credits kept). New
+  nodes: `RigidBody2D` falls, bounces, rolls, piles up and sleeps (mass or
+  density, friction, bounce, damping, gravity scale, continuous collision
+  for fast things); Luau pushes it with `apply_impulse`, `apply_force`,
+  `apply_torque` and `apply_torque_impulse`, and its `body_entered` /
+  `body_exited` signals say what it touches. `HingeJoint2D` (limits,
+  motor) and `WeldJoint2D` pin two bodies, or one to the world, and break
+  past `break_force` / `break_torque` with a `broken` signal; `force()`,
+  `torque()` and `angle()` read them. `CollisionShape2D` gets `Capsule`
+  and convex `Polygon` kinds (up to 8 corners); several shapes make one
+  body. Static and kinematic bodies and tile maps hold rigid bodies up.
+  Project setting `physics.pixels_per_metre` (32 by default), with
+  `gravity` and `sub_steps`; one fixed step, deterministic.
+  `ember-player/physicscheck` fells a tree on a breaking hinge, piles logs
+  and tips a seesaw. See `docs/guides/physics.md`.
 - **Help in the editor** (ADR-117), offline. F1 opens it; with a node
   selected, on that node's page (its properties, signals and methods).
   Help › What's New and All Changes show the release notes, and the
