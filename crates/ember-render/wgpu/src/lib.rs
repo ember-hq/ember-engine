@@ -11,8 +11,10 @@
 
 mod gpu;
 mod renderer;
+mod window;
 
 pub use renderer::WgpuRenderer;
+pub use window::WindowLink;
 
 use ember_servers::Backend;
 

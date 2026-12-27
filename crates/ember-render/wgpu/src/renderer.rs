@@ -33,6 +33,7 @@ use ember_servers::{
 use glam::{Affine2, Vec2};
 
 use crate::gpu::{FORMAT, Gpu, Vertex};
+use crate::window::WindowLink;
 
 /// A texture on the GPU, with the group that binds it for a draw.
 struct Picture {
@@ -65,14 +66,28 @@ struct Call {
 }
 
 /// What a frame is drawn on.
-struct Target {
-    texture: wgpu::Texture,
-    view: wgpu::TextureView,
+enum Target {
+    /// A picture off screen.
+    Picture {
+        texture: wgpu::Texture,
+        view: wgpu::TextureView,
+    },
+    Window(Box<WindowTarget>),
+}
+
+/// A window's surface, and the frame of it being drawn.
+struct WindowTarget {
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    frame: Option<(wgpu::SurfaceTexture, wgpu::TextureView)>,
+    link: WindowLink,
 }
 
 pub struct WgpuRenderer {
     gpu: Arc<Gpu>,
     target: Target,
+    /// The format draws are written in (never an sRGB one).
+    format: wgpu::TextureFormat,
     width: u32,
     height: u32,
     /// Pixels per unit of the surface: 1 off screen.
@@ -155,6 +170,71 @@ impl WgpuRenderer {
             texture_binding_view_dimension: None,
         });
         let view = texture.create_view(&Default::default());
+        let target = Target::Picture { texture, view };
+        Ok(Self::on(gpu, target, FORMAT, width, height, 1.0))
+    }
+
+    /// A renderer that draws in `window`, `width` × `height` pixels
+    /// with `scale` of them to a unit, and the link its host keeps. Or
+    /// why this machine cannot.
+    pub fn in_window<W: wgpu::WindowHandle + wgpu::rwh::HasDisplayHandle + 'static>(
+        window: W,
+        width: u32,
+        height: u32,
+        scale: f32,
+    ) -> Result<(Self, WindowLink), String> {
+        let gpu = crate::gpu::gpu()?;
+        let surface = gpu
+            .instance
+            .create_surface(window)
+            .map_err(|e| format!("wgpu cannot draw in this window: {e}"))?;
+        let (width, height) = (width.max(1), height.max(1));
+        let caps = surface.get_capabilities(&gpu.adapter);
+        let mut config = surface
+            .get_default_config(&gpu.adapter, width, height)
+            .ok_or_else(|| format!("{} cannot draw in this window", gpu.adapter_name))?;
+        // Colours are blended as the numbers they are (ADR-139): a
+        // plain format where the window has one, else a plain view of
+        // its sRGB one.
+        let plain = caps
+            .formats
+            .iter()
+            .copied()
+            .find(|f| f.remove_srgb_suffix() == *f);
+        config.format = plain.unwrap_or(config.format);
+        let format = config.format.remove_srgb_suffix();
+        if format != config.format {
+            config.view_formats = vec![format];
+        }
+        config.present_mode = wgpu::PresentMode::Fifo;
+        // Read back for a screenshot, where the system lets a window be.
+        if caps.usages.contains(wgpu::TextureUsages::COPY_SRC) {
+            config.usage |= wgpu::TextureUsages::COPY_SRC;
+        }
+        surface.configure(&gpu.device, &config);
+        let link = WindowLink::default();
+        let target = Target::Window(Box::new(WindowTarget {
+            surface,
+            config,
+            frame: None,
+            link: link.clone(),
+        }));
+        let scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
+        Ok((Self::on(gpu, target, format, width, height, scale), link))
+    }
+
+    fn on(
+        gpu: Arc<Gpu>,
+        target: Target,
+        format: wgpu::TextureFormat,
+        width: u32,
+        height: u32,
+        scale: f32,
+    ) -> Self {
         let view_buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("ember view"),
             size: 16,
@@ -170,12 +250,13 @@ impl WgpuRenderer {
             }],
         });
         let white = picture(&gpu, 1, 1, &[255; 4], TextureFilter::Nearest);
-        Ok(Self {
-            target: Target { texture, view },
+        Self {
+            target,
+            format,
             width,
             height,
-            scale: 1.0,
-            viewport: Rect::new(0.0, 0.0, width as f32, height as f32),
+            scale,
+            viewport: Rect::new(0.0, 0.0, width as f32 / scale, height as f32 / scale),
             camera: Camera2d::IDENTITY,
             draw_cam: Camera2d::IDENTITY,
             model: None,
@@ -209,12 +290,12 @@ impl WgpuRenderer {
             stats: RenderStats::default(),
             last_stats: RenderStats::default(),
             gpu,
-        })
+        }
     }
 
     /// What draws: the adapter's name and its API.
     pub fn adapter(&self) -> &str {
-        &self.gpu.adapter
+        &self.gpu.adapter_name
     }
 
     /// The frame as drawn so far, top row first, every pixel opaque (as
@@ -222,6 +303,19 @@ impl WgpuRenderer {
     pub fn read_pixels(&mut self) -> Option<Image> {
         self.flush();
         let (w, h) = (self.width, self.height);
+        let (texture, swapped) = match &self.target {
+            Target::Picture { texture, .. } => (texture.clone(), false),
+            Target::Window(window) => {
+                let readable = window.config.usage.contains(wgpu::TextureUsages::COPY_SRC);
+                let (frame, _) = window.frame.as_ref().filter(|_| readable)?;
+                // Many windows keep blue first.
+                let swapped = matches!(
+                    window.config.format,
+                    wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
+                );
+                (frame.texture.clone(), swapped)
+            }
+        };
         // Rows in a copy start on a multiple of 256 bytes.
         let row = (w * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
             * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
@@ -233,7 +327,7 @@ impl WgpuRenderer {
         });
         let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
         encoder.copy_texture_to_buffer(
-            self.target.texture.as_image_copy(),
+            texture.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
                 buffer: &buffer,
                 layout: wgpu::TexelCopyBufferLayout {
@@ -263,8 +357,11 @@ impl WgpuRenderer {
         }
         drop(data);
         buffer.unmap();
-        for alpha in out.iter_mut().skip(3).step_by(4) {
-            *alpha = 255;
+        for pixel in out.as_chunks_mut::<4>().0 {
+            if swapped {
+                pixel.swap(0, 2);
+            }
+            pixel[3] = 255;
         }
         Image::from_rgba8(w, h, out)
     }
@@ -524,6 +621,15 @@ impl WgpuRenderer {
             return;
         }
         let gpu = self.gpu.clone();
+        let Some(target) = self.target_view() else {
+            // No frame to draw on (a window hidden or being resized):
+            // this one is dropped.
+            self.cleared = true;
+            self.vertices.clear();
+            self.indices.clear();
+            self.calls.clear();
+            return;
+        };
         let (w, h) = self.surface();
         let view: [f32; 4] = [2.0 / w, -2.0 / h, -1.0, 1.0];
         gpu.queue
@@ -556,7 +662,7 @@ impl WgpuRenderer {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("ember frame"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.target.view,
+                    view: &target,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -590,7 +696,7 @@ impl WgpuRenderer {
                 // A texture destroyed since it was drawn with: skipped.
                 let Some(bind) = bind else { continue };
                 if blend != Some(call.blend) {
-                    pass.set_pipeline(&gpu.pipeline(call.blend, FORMAT));
+                    pass.set_pipeline(&gpu.pipeline(call.blend, self.format));
                     blend = Some(call.blend);
                 }
                 pass.set_scissor_rect(x, y, cw, ch);
@@ -609,6 +715,78 @@ impl WgpuRenderer {
         self.vertices.clear();
         self.indices.clear();
         self.calls.clear();
+    }
+
+    /// What this frame is drawn on. A window's frame is asked for the
+    /// first time it is needed; `None` when the window has none to give.
+    fn target_view(&mut self) -> Option<wgpu::TextureView> {
+        let window = match &mut self.target {
+            Target::Picture { view, .. } => return Some(view.clone()),
+            Target::Window(window) => window,
+        };
+        if window.frame.is_none() {
+            let mut tries = 0;
+            let frame = loop {
+                match window.surface.get_current_texture() {
+                    wgpu::CurrentSurfaceTexture::Success(frame)
+                    | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => break frame,
+                    // The surface went stale (a resize the system did
+                    // first): set it up again, once.
+                    wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost
+                        if tries == 0 =>
+                    {
+                        tries += 1;
+                        window.surface.configure(&self.gpu.device, &window.config);
+                    }
+                    _ => return None,
+                }
+            };
+            let view = frame.texture.create_view(&wgpu::TextureViewDescriptor {
+                format: Some(self.format),
+                ..Default::default()
+            });
+            window.frame = Some((frame, view));
+        }
+        window.frame.as_ref().map(|(_, view)| view.clone())
+    }
+
+    /// Take the window's new size, if its host gave one.
+    fn follow_window(&mut self) {
+        let Target::Window(window) = &mut self.target else {
+            return;
+        };
+        let Some((width, height, scale)) = window.link.take_size() else {
+            return;
+        };
+        let (width, height) = (width.max(1), height.max(1));
+        if scale.is_finite() && scale > 0.0 {
+            self.scale = scale;
+        }
+        if (width, height) != (self.width, self.height) {
+            (self.width, self.height) = (width, height);
+            (window.config.width, window.config.height) = (width, height);
+            window.frame = None;
+            window.surface.configure(&self.gpu.device, &window.config);
+        }
+    }
+
+    /// Show the window's frame, giving its host the picture it asked
+    /// for first.
+    fn present(&mut self) {
+        let asked = match &self.target {
+            Target::Window(window) => window.link.capture_asked(),
+            Target::Picture { .. } => return,
+        };
+        let picture = if asked { self.read_pixels() } else { None };
+        let Target::Window(window) = &mut self.target else {
+            return;
+        };
+        if let Some(picture) = picture {
+            window.link.captured(picture);
+        }
+        if let Some((frame, _)) = window.frame.take() {
+            self.gpu.queue.present(frame);
+        }
     }
 
     fn font(&self) -> Option<FontId> {
@@ -750,6 +928,7 @@ impl RenderingServer for WgpuRenderer {
     fn begin_frame(&mut self, viewport: Rect) {
         self.last_stats = std::mem::take(&mut self.stats);
         self.stats_start = self.draws;
+        self.follow_window();
         self.viewport = viewport;
         self.clip.clear();
         self.transforms.clear();
@@ -774,6 +953,7 @@ impl RenderingServer for WgpuRenderer {
             self.sync_transform();
         }
         self.flush();
+        self.present();
     }
 
     fn set_clear_color(&mut self, color: Color) {
