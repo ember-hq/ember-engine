@@ -63,13 +63,25 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: Linux libraries
-        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev xvfb libgl1-mesa-dri libglx-mesa0
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev xvfb libgl1-mesa-dri libglx-mesa0 mesa-vulkan-drivers
       - uses: Swatinem/rust-cache@v2
       - name: pictures (virtual display, software GL)
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
           EMBER_PICTURE_OUT: ${{ github.workspace }}/picture-diffs
         run: xvfb-run -a -s "-screen 0 1280x720x24" cargo test --locked -p ember-editor --test picture_approval -- --ignored --nocapture
+      # The second backend (ADR-139) needs no window and no display:
+      # Mesa's software Vulkan (lavapipe) draws. Its own pixel tests
+      # first, which must find an adapter here, then the games it draws.
+      - name: wgpu draws (software Vulkan, no display)
+        env:
+          EMBER_WGPU_REQUIRED: "1"
+        run: cargo test --locked -p ember-render-wgpu -- --nocapture
+      - name: pictures with wgpu (software Vulkan, no display)
+        env:
+          EMBER_BACKEND: wgpu
+          EMBER_PICTURE_OUT: ${{ github.workspace }}/picture-diffs/wgpu
+        run: cargo test --locked -p ember-editor --test picture_approval -- --ignored --nocapture
       # The actual, expected and diff pictures of what failed.
       - name: Upload the pictures that differ
         if: failure()

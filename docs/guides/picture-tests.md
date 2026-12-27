@@ -92,6 +92,18 @@ own, `tests/approved/<backend>/`: that is where `make pictures-approve`
 writes when the variable is set, for the pictures a backend must draw
 differently. The `headless` backend draws nothing and has no pictures.
 
+`make pictures-wgpu` (`EMBER_BACKEND=wgpu`) draws with the wgpu backend
+(ADR-139). It needs no window and no display, and it draws only the
+games it can so far: the list `WGPU_DRAWS` in `picture_approval.rs`,
+which grows stage by stage. Those games are held to the same approved
+pictures as OpenGL's, and on macOS ten of the twelve match them to the
+pixel. Where they do not, it is an edge lying exactly on a pixel's
+centre: OpenGL gives that pixel to the shape below the edge, Metal,
+Vulkan and Direct3D to the shape above it. Neither is wrong; a game
+that must look the same on both keeps its edges off the half pixel.
+
+`EMBER_PICTURE_ONLY=a,b` draws only the cases named, with any backend.
+
 ## Where it runs
 
 - **CI covers Linux only** (Mesa software GL under Xvfb). GitHub's macOS
