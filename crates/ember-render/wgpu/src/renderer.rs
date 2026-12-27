@@ -686,7 +686,10 @@ impl WgpuRenderer {
                 pass.set_vertex_buffer(0, vertices.slice(..));
                 pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
             }
+            // Only what changed from one call to the next is said again.
             let mut blend = None;
+            let mut clip = None;
+            let mut source = None;
             for call in &self.calls {
                 let (x, y, cw, ch) = call.scissor.unwrap_or((0, 0, self.width, self.height));
                 if cw == 0 || ch == 0 {
@@ -705,8 +708,14 @@ impl WgpuRenderer {
                     pass.set_pipeline(&gpu.pipeline(call.blend, self.format));
                     blend = Some(call.blend);
                 }
-                pass.set_scissor_rect(x, y, cw, ch);
-                pass.set_bind_group(1, bind, &[]);
+                if clip != Some((x, y, cw, ch)) {
+                    pass.set_scissor_rect(x, y, cw, ch);
+                    clip = Some((x, y, cw, ch));
+                }
+                if source != Some(call.source) {
+                    pass.set_bind_group(1, bind, &[]);
+                    source = Some(call.source);
+                }
                 pass.draw_indexed(call.first..call.first + call.count, 0, 0..1);
             }
         }

@@ -34,7 +34,10 @@ the starter kit.
   `ember-gamepads`, which both hosts now share. The window is silent
   (the tools play no sound), and `ember-player` and exported games
   still open macroquad's. `play --window` works with macroquad too.
-  `EMBER_SCREENSHOT=out.png` saves a frame of either window.
+  `EMBER_SCREENSHOT=out.png` saves a frame of either window. The
+  stage's numbers are in ADR-139: the two backends are level in frame
+  time, wgpu holds about 70 MB less, and sprites stay a plain triangle
+  list (instances would save at most 0.6 ms at 50,000 sprites).
 
 - **A shader is checked with no window, the same on every system**
   (ADR-138, the last step before a second backend, ADR-134).

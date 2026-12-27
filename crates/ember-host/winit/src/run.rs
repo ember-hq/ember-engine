@@ -57,7 +57,8 @@ fn save_png(path: &str, image: &ember_core::Image) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// How long a frame lasts while the window is hidden or minimised.
+/// How long the loop waits between frames while the window is hidden
+/// or minimised.
 const UNSEEN_FRAME: Duration = Duration::from_millis(16);
 
 /// Whether the window's surface is as large as its pixels. With
@@ -320,12 +321,8 @@ where
                 !host.close
             }
         };
-        // A window nobody sees is not paced by the display: without a
-        // wait its frames would spin a whole core.
-        let unseen = host.events.hidden || host.window.is_minimized() == Some(true);
-        let floor = host.floor.or(unseen.then_some(UNSEEN_FRAME));
         // A capped frame rate: wait out the rest of the frame.
-        if let Some(floor) = floor {
+        if let Some(floor) = host.floor {
             let spent = started.elapsed();
             if spent < floor {
                 std::thread::sleep(floor - spent);
@@ -374,10 +371,20 @@ where
         }
     }
 
-    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
-        if let Some((host, _)) = &self.open {
-            host.window.request_redraw();
-        }
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let Some((host, _)) = &self.open else {
+            return;
+        };
+        // A window nobody sees is not paced by the display, and some
+        // systems send it no redraw at all: without a wait the loop
+        // would spin a whole core.
+        let unseen = host.events.hidden || host.window.is_minimized() == Some(true);
+        event_loop.set_control_flow(if unseen {
+            ControlFlow::WaitUntil(Instant::now() + UNSEEN_FRAME)
+        } else {
+            ControlFlow::Poll
+        });
+        host.window.request_redraw();
     }
 }
 
