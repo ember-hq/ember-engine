@@ -2,6 +2,10 @@
 //! (through `web/ember_platform.js`). Every pad plugged in drives the same
 //! buttons and sticks, as one player; a pad pulled out lets go of what it
 //! held, so its buttons come up.
+//!
+//! A crate of its own since the wgpu host (ADR-139): a pad is read the
+//! same way under every host, and this is the one crate that names
+//! gilrs (`make gates`).
 
 use ember_input::{GamepadButton, Input};
 use glam::Vec2;

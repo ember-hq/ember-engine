@@ -39,8 +39,10 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "ember-input",
             "ember-core",
             "ember-render-macroquad",
-            // Its tools draw pictures with either backend (ADR-139).
+            // Its tools draw pictures with either backend (ADR-139),
+            // and play a game in either's window.
             "ember-render-wgpu",
+            "ember-host-winit",
             "ember-audio-macroquad",
             "ember-macros",
             // Reads scripts' exports and signals; runs them in Play (v0.3 E4).
@@ -74,7 +76,25 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("ember-input", &["ember-core"]),
     (
         "ember-render-macroquad",
-        &["ember-servers", "ember-core", "ember-input"],
+        &[
+            "ember-servers",
+            "ember-core",
+            "ember-input",
+            "ember-gamepads",
+        ],
+    ),
+    // Gamepads, read the same way under every host (ADR-095, ADR-139).
+    ("ember-gamepads", &["ember-input"]),
+    // The wgpu backend's desktop window (ADR-139).
+    (
+        "ember-host-winit",
+        &[
+            "ember-servers",
+            "ember-core",
+            "ember-input",
+            "ember-gamepads",
+            "ember-render-wgpu",
+        ],
     ),
     // The second backend (ADR-139): what it draws, and nothing of how a
     // game is played.
@@ -117,6 +137,9 @@ const OWNED: &[(&str, &str)] = &[
     ("naga", "ember-servers"),
     // One crate talks to the GPU through wgpu (ADR-139).
     ("wgpu", "ember-render-wgpu"),
+    // One crate opens windows with winit, one reads pads with gilrs.
+    ("winit", "ember-host-winit"),
+    ("gilrs", "ember-gamepads"),
 ];
 
 /// What a game may depend on: the facade, and the editor as a

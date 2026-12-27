@@ -18,6 +18,7 @@ ember-input.workspace = true
 ember-ui.workspace = true
 ember-render-macroquad.workspace = true
 ember-render-wgpu.workspace = true
+ember-host-winit.workspace = true
 ember-audio-macroquad.workspace = true
 glam.workspace = true
 serde.workspace = true

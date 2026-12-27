@@ -1,0 +1,420 @@
+//! The loop: a window opened with winit, a game run in it frame by
+//! frame.
+//!
+//! winit calls back: the window can be made only once the application
+//! has resumed, and a frame is drawn when the window is asked to redraw.
+//! So the game is built on the first resume, and every redraw is one
+//! `FrameDriver::frame`. Frames are paced by the display (the renderer
+//! presents with vertical sync).
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use ember_core::math::Rect;
+use ember_core::{Color, CursorIcon, MainLoop, PlatformRequest};
+use ember_gamepads::Gamepads;
+use ember_input::{Input, InputSink};
+use ember_render_wgpu::{WgpuRenderer, WindowLink};
+use ember_servers::host::{FetchStep, Fetched, FrameDriver, HostWindow};
+use ember_servers::{RenderingServer, WindowConfig};
+use glam::Vec2;
+use winit::application::ApplicationHandler;
+use winit::dpi::LogicalSize;
+use winit::event::WindowEvent;
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::window::{Fullscreen, Window, WindowId};
+
+use crate::input::Events;
+
+/// Dev aid, as under macroquad: with `EMBER_SCREENSHOT=out.png` set,
+/// frame `EMBER_SCREENSHOT_FRAME` (default 30) is saved to that PNG and
+/// the game stops, so a window's look can be checked from a script.
+struct Screenshot {
+    path: String,
+    frame: u32,
+}
+
+impl Screenshot {
+    fn from_env() -> Option<Self> {
+        let path = std::env::var("EMBER_SCREENSHOT").ok()?;
+        let frame = std::env::var("EMBER_SCREENSHOT_FRAME")
+            .ok()
+            .and_then(|f| f.parse().ok())
+            .unwrap_or(30);
+        Some(Self { path, frame })
+    }
+}
+
+fn save_png(path: &str, image: &ember_core::Image) -> Result<(), String> {
+    let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
+    let mut encoder =
+        png::Encoder::new(std::io::BufWriter::new(file), image.width(), image.height());
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+    writer
+        .write_image_data(image.as_bytes())
+        .map_err(|e| e.to_string())
+}
+
+/// Whether the window's surface is as large as its pixels. With
+/// `high_dpi` off a game draws one pixel to a unit, as under macroquad;
+/// only macOS can stretch such a surface over a denser window, so
+/// elsewhere the surface always has the window's own pixels.
+fn dense(config: &WindowConfig) -> bool {
+    config.high_dpi || !cfg!(target_os = "macos")
+}
+
+/// The open window, as the frame driver asks about it.
+struct WinitWindow {
+    window: Arc<Window>,
+    link: WindowLink,
+    events: Events,
+    pads: Gamepads,
+    last: Instant,
+    close: bool,
+    dense: bool,
+    /// The least a frame lasts, when the game capped its rate.
+    floor: Option<Duration>,
+}
+
+impl WinitWindow {
+    /// The surface's size in pixels and its pixels to a unit.
+    fn surface(&self) -> (u32, u32, f32) {
+        let size = self.window.inner_size();
+        let factor = self.window.scale_factor() as f32;
+        if self.dense {
+            (size.width, size.height, factor)
+        } else {
+            let logical = size.to_logical::<f32>(f64::from(factor));
+            (
+                logical.width.round() as u32,
+                logical.height.round() as u32,
+                1.0,
+            )
+        }
+    }
+
+    /// Tell the renderer and the input of the window's size.
+    fn follow_size(&mut self) {
+        let (width, height, scale) = self.surface();
+        self.link.resize(width, height, scale);
+        // The pointer arrives in the window's pixels either way.
+        self.events.scale = self.window.scale_factor() as f32;
+    }
+}
+
+impl HostWindow for WinitWindow {
+    fn size(&self) -> (f32, f32) {
+        let factor = self.window.scale_factor();
+        let size = self.window.inner_size().to_logical::<f32>(factor);
+        (size.width, size.height)
+    }
+
+    fn frame_time(&mut self) -> f32 {
+        let now = Instant::now();
+        let dt = now.duration_since(self.last).as_secs_f32();
+        self.last = now;
+        dt
+    }
+
+    fn input(&mut self) -> Input {
+        let mut input = self.events.take();
+        self.pads.fill(&mut input);
+        input.fullscreen = self.window.fullscreen().is_some();
+        if self.window.is_minimized() == Some(true) {
+            input.app.hidden = true;
+        }
+        input
+    }
+
+    fn close_asked(&self) -> bool {
+        self.close
+    }
+
+    fn apply(&mut self, requests: Vec<PlatformRequest>) {
+        for request in requests {
+            match request {
+                PlatformRequest::Fullscreen(on) => self
+                    .window
+                    .set_fullscreen(on.then_some(Fullscreen::Borderless(None))),
+                PlatformRequest::Cursor(icon) => self.window.set_cursor(cursor(icon)),
+                PlatformRequest::Maximize => self.window.set_maximized(true),
+                PlatformRequest::Rumble { strength, ms } => self.pads.rumble(strength, ms),
+                PlatformRequest::FrameCap(fps) => {
+                    self.floor = fps
+                        .filter(|f| *f > 0)
+                        .map(|f| Duration::from_secs_f64(1.0 / f64::from(f)));
+                }
+                // The clipboard and files are the editor's stage; a
+                // phone's are a phone's.
+                _ => {}
+            }
+        }
+    }
+}
+
+fn cursor(icon: CursorIcon) -> winit::window::CursorIcon {
+    use winit::window::CursorIcon as W;
+    match icon {
+        CursorIcon::Pointer => W::Pointer,
+        CursorIcon::Text => W::Text,
+        CursorIcon::Crosshair => W::Crosshair,
+        CursorIcon::Move => W::Move,
+        CursorIcon::NotAllowed => W::NotAllowed,
+        CursorIcon::ResizeEw => W::EwResize,
+        CursorIcon::ResizeNs => W::NsResize,
+        _ => W::Default,
+    }
+}
+
+/// What the window holds once it is open.
+enum Stage<L> {
+    /// A game, running.
+    Game {
+        game: L,
+        driver: FrameDriver,
+        shot: Option<Screenshot>,
+        frames: u32,
+    },
+    /// A message instead of a game, until the window is closed.
+    Message {
+        renderer: Box<WgpuRenderer>,
+        text: String,
+    },
+}
+
+struct App<L, F> {
+    config: WindowConfig,
+    step: F,
+    open: Option<(WinitWindow, Stage<L>)>,
+}
+
+impl<L, F> App<L, F>
+where
+    L: MainLoop + InputSink + 'static,
+    F: FnMut(&Fetched) -> FetchStep<L, WgpuRenderer> + 'static,
+{
+    /// Open the window and build what it shows. `Err` when not even a
+    /// window or a renderer could be had.
+    fn open(&mut self, event_loop: &ActiveEventLoop) -> Result<(WinitWindow, Stage<L>), String> {
+        let c = &self.config;
+        let mut attributes = Window::default_attributes()
+            .with_title(c.title.clone())
+            .with_inner_size(LogicalSize::new(c.width.max(1), c.height.max(1)))
+            .with_resizable(c.resizable);
+        if c.fullscreen {
+            attributes = attributes.with_fullscreen(Some(Fullscreen::Borderless(None)));
+        }
+        if let Some(icon) = &c.icon {
+            let image = &icon.medium;
+            let made = winit::window::Icon::from_rgba(
+                image.as_bytes().to_vec(),
+                image.width(),
+                image.height(),
+            );
+            attributes = attributes.with_window_icon(made.ok());
+        }
+        let window = event_loop
+            .create_window(attributes)
+            .map(Arc::new)
+            .map_err(|e| format!("no window could be opened: {e}"))?;
+        let mut host = WinitWindow {
+            events: Events::new(window.scale_factor() as f32),
+            link: WindowLink::default(),
+            pads: Gamepads::new(),
+            last: Instant::now(),
+            close: false,
+            dense: dense(c),
+            floor: None,
+            window,
+        };
+        let (width, height, scale) = host.surface();
+        let (renderer, link) = WgpuRenderer::in_window(host.window.clone(), width, height, scale)?;
+        host.link = link;
+
+        // A desktop game's files are on the disk: fetch them at once.
+        let mut fetched = Fetched::new();
+        let stage = loop {
+            match (self.step)(&fetched) {
+                FetchStep::Files(paths) => {
+                    for path in paths {
+                        let got = std::fs::read(&path).map_err(|e| {
+                            ember_core::log_warn!("read {path}: {e}");
+                            e.to_string()
+                        });
+                        fetched.insert(path, got);
+                    }
+                }
+                FetchStep::Run(make) => {
+                    let mut game = make(renderer);
+                    if !game.init() {
+                        return Err(String::new());
+                    }
+                    break Stage::Game {
+                        game,
+                        driver: FrameDriver::new(c.confirm_close),
+                        shot: Screenshot::from_env(),
+                        frames: 0,
+                    };
+                }
+                FetchStep::Fail(text) => {
+                    ember_core::log_error!("{text}");
+                    break Stage::Message {
+                        renderer: Box::new(renderer),
+                        text,
+                    };
+                }
+            }
+        };
+        host.last = Instant::now();
+        Ok((host, stage))
+    }
+
+    /// One frame. `false` when the window should close.
+    fn frame(&mut self) -> bool {
+        let Some((host, stage)) = &mut self.open else {
+            return false;
+        };
+        let started = Instant::now();
+        let going = match stage {
+            Stage::Game {
+                game,
+                driver,
+                shot,
+                frames,
+            } => {
+                *frames += 1;
+                let wanted = shot.as_ref().filter(|s| *frames >= s.frame);
+                if wanted.is_some() {
+                    host.link.capture();
+                }
+                let mut going = driver.frame(host, game);
+                if let Some(shot) = wanted {
+                    match host.link.take_capture() {
+                        Some(image) => match save_png(&shot.path, &image) {
+                            Ok(()) => eprintln!("screenshot: {}", shot.path),
+                            Err(e) => eprintln!("screenshot: {}: {e}", shot.path),
+                        },
+                        None => eprintln!("screenshot: this window cannot be read"),
+                    }
+                    going = false;
+                }
+                if !going {
+                    game.finalize();
+                }
+                going
+            }
+            Stage::Message { renderer, text } => {
+                let (w, h) = host.size();
+                renderer.begin_frame(Rect::new(0.0, 0.0, w, h));
+                renderer.set_clear_color(Color::BLACK);
+                for (i, line) in text.lines().enumerate() {
+                    let at = Vec2::new(24.0, 48.0 + 32.0 * i as f32);
+                    renderer.draw_text(line, at, 28.0, Color::WHITE);
+                }
+                renderer.end_frame();
+                !host.close
+            }
+        };
+        // A capped frame rate: wait out the rest of the frame.
+        if let Some(floor) = host.floor {
+            let spent = started.elapsed();
+            if spent < floor {
+                std::thread::sleep(floor - spent);
+            }
+        }
+        going
+    }
+}
+
+impl<L, F> ApplicationHandler for App<L, F>
+where
+    L: MainLoop + InputSink + 'static,
+    F: FnMut(&Fetched) -> FetchStep<L, WgpuRenderer> + 'static,
+{
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.open.is_some() {
+            return;
+        }
+        match self.open(event_loop) {
+            Ok(open) => {
+                open.0.window.request_redraw();
+                self.open = Some(open);
+            }
+            Err(why) => {
+                if !why.is_empty() {
+                    ember_core::log_error!("{why}");
+                }
+                event_loop.exit();
+            }
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        let Some((host, _)) = &mut self.open else {
+            return;
+        };
+        host.events.note(&event);
+        match event {
+            WindowEvent::CloseRequested => host.close = true,
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => host.follow_size(),
+            _ => {}
+        }
+        if matches!(event, WindowEvent::RedrawRequested) && !self.frame() {
+            self.open = None;
+            event_loop.exit();
+        }
+    }
+
+    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+        if let Some((host, _)) = &self.open {
+            host.window.request_redraw();
+        }
+    }
+}
+
+/// Open the window and run what `step` builds, until it ends.
+pub fn run<L, F>(config: WindowConfig, step: F)
+where
+    L: MainLoop + InputSink + 'static,
+    F: FnMut(&Fetched) -> FetchStep<L, WgpuRenderer> + 'static,
+{
+    let event_loop = match EventLoop::new() {
+        Ok(event_loop) => event_loop,
+        Err(e) => {
+            ember_core::log_error!("no window system to open a window in: {e}");
+            return;
+        }
+    };
+    event_loop.set_control_flow(ControlFlow::Poll);
+    let mut app = App {
+        config,
+        step,
+        open: None,
+    };
+    if let Err(e) = event_loop.run_app(&mut app) {
+        ember_core::log_error!("the window's loop ended badly: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_cursor_of_the_engine_has_one_here() {
+        use winit::window::CursorIcon as W;
+        assert_eq!(cursor(CursorIcon::Default), W::Default);
+        assert_eq!(cursor(CursorIcon::Pointer), W::Pointer);
+        assert_eq!(cursor(CursorIcon::ResizeEw), W::EwResize);
+    }
+
+    #[test]
+    fn a_plain_window_is_one_pixel_to_a_unit_where_the_system_can() {
+        let mut config = WindowConfig::new("t", 320, 180);
+        assert_eq!(dense(&config), !cfg!(target_os = "macos"));
+        config.high_dpi = true;
+        assert!(dense(&config));
+    }
+}

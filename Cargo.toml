@@ -8,6 +8,8 @@ members = [
     "crates/ember-servers",
     "crates/ember-render/macroquad",
     "crates/ember-render/wgpu",
+    "crates/ember-gamepads",
+    "crates/ember-host/winit",
     "crates/ember-audio/macroquad",
     "crates/ember-input",
     "crates/ember-scene",
@@ -36,6 +38,8 @@ ember-render-macroquad = { path = "crates/ember-render/macroquad" }
 ember-render-wgpu      = { path = "crates/ember-render/wgpu" }
 ember-audio-macroquad  = { path = "crates/ember-audio/macroquad" }
 ember-input            = { path = "crates/ember-input" }
+ember-gamepads         = { path = "crates/ember-gamepads" }
+ember-host-winit       = { path = "crates/ember-host/winit" }
 ember-scene            = { path = "crates/ember-scene" }
 ember-ui               = { path = "crates/ember-ui" }
 ember-assets           = { path = "crates/ember-assets" }
@@ -81,6 +85,8 @@ fontdue = "0.9"
 # The second backend (ADR-134, ADR-139): each system's own graphics API.
 # Its own defaults less the browser's WebGPU, which is a later stage.
 wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "metal", "vulkan", "dx12", "gles"] }
+# The wgpu host's window and its events (ADR-139).
+winit = "0.30"
 # Waits for wgpu's two start-up calls, which are futures.
 pollster = "0.4"
 # A vertex as the bytes the GPU reads.

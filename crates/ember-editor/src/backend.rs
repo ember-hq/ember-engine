@@ -6,6 +6,7 @@
 //! option is not given, pick one of [`Which`], and [`with_backend!`]
 //! runs a generic function with it. A new backend is a line in each.
 
+pub use ember_host_winit::Winit;
 pub use ember_render_macroquad::Macroquad;
 pub use ember_render_wgpu::Wgpu;
 pub use ember_servers::{Backend, Headless};
@@ -33,6 +34,33 @@ pub fn open_window<L>(
 {
     use ember_servers::Host;
     WindowHost::run(config, move |renderer| make(renderer, WindowAudio::new()));
+}
+
+/// A game that can be started with whichever renderer its window has.
+pub trait StartGame: 'static {
+    type Game<R: ember_servers::RenderingServer + 'static>: ember_core::MainLoop
+        + ember_input::InputSink
+        + 'static;
+
+    /// Called once, when the window is open and can be drawn in.
+    fn start<R: ember_servers::RenderingServer + 'static>(self, renderer: R) -> Self::Game<R>;
+}
+
+/// Open a window of the backend `which` names and run `game` in it,
+/// until it ends: macroquad's window, or a winit window drawn with wgpu
+/// (ADR-139). The headless backend has none.
+pub fn open_game_window(
+    which: Which,
+    config: ember_servers::WindowConfig,
+    game: impl StartGame,
+) -> Result<(), String> {
+    use ember_servers::Host;
+    match which {
+        Which::Macroquad => Macroquad::run(config, move |renderer| game.start(renderer)),
+        Which::Wgpu => Winit::run(config, move |renderer| game.start(renderer)),
+        Which::Headless => return Err("the headless backend opens no window".into()),
+    }
+    Ok(())
 }
 
 /// A backend the tools can be asked for.
@@ -168,6 +196,8 @@ mod tests {
             concat!("Macroquad", "Audio"),
             concat!("macroquad", "::"),
             concat!("ember_render_", "wgpu"),
+            concat!("ember_host_", "winit"),
+            concat!("winit", "::"),
             concat!("Wgpu", "Renderer"),
             concat!("wgpu", "::"),
         ];

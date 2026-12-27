@@ -20,7 +20,8 @@ mod app;
 #[cfg(not(target_arch = "wasm32"))]
 mod backend;
 mod convert;
-pub mod gamepad;
+/// Gamepads (ADR-095): the crate every host shares.
+pub use ember_gamepads as gamepad;
 mod input;
 mod looks;
 pub mod platform;
