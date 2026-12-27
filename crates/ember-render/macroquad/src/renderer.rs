@@ -99,8 +99,10 @@ pub struct MacroquadRenderer {
     /// off for the effect and material sprites, whose own shaders draw
     /// them.
     may_queue: bool,
-    /// The sprites drawn since anything else was (Q10, ADR-126).
-    queued: Queue<Queued>,
+    /// The sprites drawn since anything else was, as their vertices
+    /// (Q10, ADR-126), and the textures they are drawn with.
+    queued: Queue<[Vertex; 4]>,
+    queued_textures: Vec<(u64, Texture2D)>,
 }
 
 /// Measures by font (`None`: the default), size and the screen's scale
@@ -119,13 +121,6 @@ const MEASURED_MAX: usize = 8192;
 /// A surface's size in whole units and whether it is sharp: what the
 /// relief picture was drawn for.
 type SurfaceKey = (u32, u32, bool);
-
-/// A sprite waiting in the queue: its texture and its four vertices
-/// (Q10).
-struct Queued {
-    texture: Texture2D,
-    vertices: [Vertex; 4],
-}
 
 /// A normal map (or a flat spot) waiting to be written into the relief
 /// picture: what [`MacroquadRenderer::draw_normal_map`] noted, placed
@@ -311,6 +306,7 @@ impl MacroquadRenderer {
             stats_start: 0,
             may_queue: true,
             queued: Queue::default(),
+            queued_textures: Vec::new(),
         }
     }
 
@@ -768,12 +764,15 @@ impl MacroquadRenderer {
             texture: texture.raw(),
             turn: model.map(|m| m.matrix2.to_cols_array()),
         };
+        if !self
+            .queued_textures
+            .iter()
+            .any(|(id, _)| *id == kind.texture)
+        {
+            self.queued_textures.push((kind.texture, tex.clone()));
+        }
         let s = self.surface();
-        let item = Queued {
-            texture: tex.clone(),
-            vertices,
-        };
-        self.queued.push(kind, quad, item, s.width, s.height);
+        self.queued.push(kind, quad, vertices, s.width, s.height);
         true
     }
 
@@ -810,13 +809,18 @@ impl MacroquadRenderer {
                 }
             }
             last = Some(kind);
+            let texture = self
+                .queued_textures
+                .iter()
+                .find(|(id, _)| *id == kind.texture)
+                .map(|(_, t)| t);
             // SAFETY: as in `apply_scissor`: main thread, between draw
             // calls, the reference is not held past this call.
             let gl = unsafe { get_internal_gl() };
             gl.quad_gl.draw_mode(DrawMode::Triangles);
-            for sprite in sprites {
-                gl.quad_gl.texture(Some(&sprite.texture));
-                gl.quad_gl.geometry(&sprite.vertices, &batch::QUAD_INDICES);
+            gl.quad_gl.texture(texture);
+            for vertices in sprites {
+                gl.quad_gl.geometry(vertices, &batch::QUAD_INDICES);
             }
         }
         self.stats.batches += batches;
@@ -825,6 +829,7 @@ impl MacroquadRenderer {
         }
         queued.clear();
         self.queued = queued;
+        self.queued_textures.clear();
         if self.model_pushed {
             Self::model_matrix(Some(self.camera.to_affine() * self.transforms.current()));
         }

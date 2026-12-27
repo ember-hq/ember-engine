@@ -55,6 +55,10 @@ pub struct Queue<T> {
     cells: Vec<Vec<u32>>,
     columns: usize,
     rows: usize,
+    /// How many items are in the grid: it is filled only when a sprite
+    /// looks past the newest batch, so a frame of one texture pays
+    /// nothing for it.
+    indexed: usize,
 }
 
 impl<T> Default for Queue<T> {
@@ -66,6 +70,7 @@ impl<T> Default for Queue<T> {
             cells: Vec::new(),
             columns: 1,
             rows: 1,
+            indexed: 0,
         }
     }
 }
@@ -82,14 +87,21 @@ impl<T> Queue<T> {
             self.reset_grid(width, height);
         }
         let index = self.items.len() as u32;
-        let (c0, r0, c1, r1) = self.cells_of(&quad);
         // The latest batch of this kind, a few batches back at most.
         let newest = self.batches.len();
         let found = (newest.saturating_sub(WINDOW)..newest)
             .rev()
             .find(|&b| self.batches[b].kind == Some(kind));
-        // It may join that batch only if it overlaps nothing drawn after.
+        // It may join that batch only if it overlaps nothing drawn after:
+        // nothing to check when it is the newest.
+        if found.is_some_and(|b| b + 1 < newest) {
+            self.index();
+        }
+        let (c0, r0, c1, r1) = self.cells_of(&quad);
         let joins = found.filter(|&b| {
+            if b + 1 == newest {
+                return true;
+            }
             let mut clear = true;
             'cells: for r in r0..=r1 {
                 for c in c0..=c1 {
@@ -115,11 +127,19 @@ impl<T> Queue<T> {
         };
         self.batches[batch].sprites.push(index);
         self.items.push((item, quad, batch as u32));
-        for r in r0..=r1 {
-            for c in c0..=c1 {
-                self.cells[r * self.columns + c].push(index);
+    }
+
+    /// Put the items not in the grid yet into it.
+    fn index(&mut self) {
+        for i in self.indexed..self.items.len() {
+            let (c0, r0, c1, r1) = self.cells_of(&self.items[i].1);
+            for r in r0..=r1 {
+                for c in c0..=c1 {
+                    self.cells[r * self.columns + c].push(i as u32);
+                }
             }
         }
+        self.indexed = self.items.len();
     }
 
     /// The batches in drawing order, each with its sprites in theirs.
@@ -144,9 +164,12 @@ impl<T> Queue<T> {
             b.kind = None;
             self.spare.push(b);
         }
-        for cell in &mut self.cells {
-            cell.clear();
+        if self.indexed > 0 {
+            for cell in &mut self.cells {
+                cell.clear();
+            }
         }
+        self.indexed = 0;
     }
 
     fn reset_grid(&mut self, width: f32, height: f32) {
