@@ -84,6 +84,10 @@ pub struct NodeTree {
     view_set: bool,
     /// Sounds of removed nodes, stopped by the next `flush`.
     orphan_sounds: Vec<SoundId>,
+    /// Textures a node made for itself (`own_texture`, v0.5 C1), and those
+    /// of removed nodes, destroyed by the next `flush`.
+    owned_textures: std::collections::HashMap<NodeId, Vec<ember_servers::TextureId>>,
+    orphan_textures: Vec<ember_servers::TextureId>,
     /// Body shapes registered with the `PhysicsServer`, and what each
     /// `Area2D` held after the last step (ADR-070).
     physics: crate::physics_world::PhysicsWorld,
@@ -256,6 +260,9 @@ impl NodeTree {
             };
             self.signals.remove_target(nid);
             self.orphan_sounds.extend(slot.sounds.iter().copied());
+            if let Some(textures) = self.owned_textures.remove(&nid) {
+                self.orphan_textures.extend(textures);
+            }
             self.process_modes.remove(&nid);
             if let Some(instance) = self.scripts.remove(&nid).and_then(|s| s.instance()) {
                 self.freed_scripts.push(instance);
@@ -1043,6 +1050,25 @@ impl NodeTree {
         }
     }
 
+    /// Tie `texture` to `id`: a texture the node made for itself (a
+    /// carvable sprite's, v0.5 C1). When the node leaves the tree, the
+    /// next `flush` destroys it. `false` for an unknown node.
+    pub fn own_texture(&mut self, id: NodeId, texture: ember_servers::TextureId) -> bool {
+        if !self.nodes.contains_key(id) {
+            return false;
+        }
+        self.owned_textures.entry(id).or_default().push(texture);
+        true
+    }
+
+    /// Untie a texture [`own_texture`](Self::own_texture) tied: the node
+    /// destroyed it itself.
+    pub fn release_texture(&mut self, id: NodeId, texture: ember_servers::TextureId) {
+        if let Some(list) = self.owned_textures.get_mut(&id) {
+            list.retain(|t| *t != texture);
+        }
+    }
+
     /// Untie a sound [`own_sound`](Self::own_sound) tied (it stopped).
     pub fn release_sound(&mut self, id: NodeId, sound: SoundId) {
         if let Some(slot) = self.nodes.get_mut(id) {
@@ -1251,6 +1277,7 @@ impl NodeTree {
                 let any = n.as_any();
                 any.is::<crate::TileMap>()
                     || any.is::<crate::ChunkedTileMap>()
+                    || any.is::<crate::CarvableSprite>()
                     || any.is::<crate::library::physics::CollisionShape2D>()
                     || any.is::<crate::library::physics::Area2D>()
                     || any.is::<crate::library::physics::StaticBody2D>()
@@ -1544,6 +1571,9 @@ impl NodeTree {
     pub fn flush(&mut self, servers: &mut Servers) {
         for sound in std::mem::take(&mut self.orphan_sounds) {
             servers.audio.stop(sound);
+        }
+        for texture in std::mem::take(&mut self.orphan_textures) {
+            servers.rendering.destroy_texture(texture);
         }
         let freed = std::mem::take(&mut self.freed_scripts);
         if let Some(host) = servers.scripts {

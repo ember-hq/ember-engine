@@ -52,12 +52,14 @@ impl Callback {
     }
 }
 
-/// A value passed to a script method: a plain value, or a node (a node
-/// handle in the script).
+/// A value passed to a script method: a plain value, a node (a node
+/// handle in the script), or a list of nodes (a table of handles, v0.5
+/// C1: the pieces a carvable sprite split into).
 #[derive(Debug, Clone, PartialEq)]
 pub enum ScriptArg {
     Value(Variant),
     Node(NodeId),
+    Nodes(Vec<NodeId>),
 }
 
 impl From<Variant> for ScriptArg {
@@ -404,6 +406,17 @@ fn register_builtin_signals(map: &mut HashMap<String, Connector>) {
         "broken".into(),
         connector::<crate::JointBroken>(|s| s.joint, |_| Vec::new()),
     );
+    map.insert(
+        "carved".into(),
+        connector::<crate::SpriteCarved>(
+            |s| s.node,
+            |s| vec![ScriptArg::Value(Variant::Int(s.removed as i64))],
+        ),
+    );
+    map.insert(
+        "split".into(),
+        connector::<crate::SpriteSplit>(|s| s.node, |s| vec![ScriptArg::Nodes(s.pieces.clone())]),
+    );
 }
 
 /// Let scripts connect to the engine signal `T` as `name`: `from` says
@@ -414,7 +427,8 @@ fn register_builtin_signals(map: &mut HashMap<String, Connector>) {
 /// `path_ended`, `particles_finished`, `body_entered` / `body_exited`
 /// (body; from an `Area2D` or a `RigidBody2D`), `broken` (a joint),
 /// `chunk_needed` (chunk x, y, its cells x, y, w, h, seed),
-/// `chunk_dropped` (chunk x, y), `origin_shifted` (moved).
+/// `chunk_dropped` (chunk x, y), `origin_shifted` (moved), `carved`
+/// (pixels taken) and `split` (the new pieces).
 pub fn register_signal<T: Signal>(
     name: &str,
     from: fn(&T) -> NodeId,

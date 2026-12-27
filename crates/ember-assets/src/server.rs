@@ -6,6 +6,7 @@ use crate::{
     Asset, AssetError, AssetId, AssetLoadContext, AudioClip, Font, Handle, Texture, Uid,
     UidRegistry,
 };
+use ember_core::Image;
 use ember_servers::{AudioServer, RenderingServer};
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
@@ -272,6 +273,15 @@ impl AssetServer {
         audio: &mut dyn AudioServer,
     ) -> Result<Handle<AudioClip>, AssetError> {
         self.load_audio(path, audio)
+    }
+
+    /// The pixels of the picture at `path` (`.png`), on the CPU, read
+    /// again on each call and not cached: for a node that changes its own
+    /// copy (a carvable sprite, v0.5 C1). Its texture is the node's own.
+    pub fn image(&self, path: &str) -> Result<Image, AssetError> {
+        let key = normalize(path)?;
+        Self::check_extension::<Texture>(&key)?;
+        crate::asset::decode_png(&self.read(&key)?)
     }
 
     /// When the file at `path` last changed, where the source knows

@@ -166,6 +166,11 @@ pub fn class_info(class: &str) -> ClassInfo {
             "Draws an image from the project, whole or a region of it, at its place. It can be flipped, tinted and centred.",
             CANVAS,
         ),
+        "CarvableSprite" => (
+            "A picture you can cut pixel by pixel",
+            "Draws an image you can cut while the game runs: axe bites, saw cuts, holes. What it collides with follows the cuts, and a cut that goes all the way through splits it into pieces.",
+            CANVAS,
+        ),
         "AnimatedSprite" => (
             "Plays frames from a sprite sheet",
             "Draws the frames of a sprite sheet's animations one after another, and emits animation_finished when one that does not loop ends.",

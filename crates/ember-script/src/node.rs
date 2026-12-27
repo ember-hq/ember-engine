@@ -100,6 +100,13 @@ pub(crate) fn arg_to_lua(shared: &Rc<Shared>, arg: &ScriptArg) -> mlua::Result<V
         ScriptArg::Node(id) => Ok(Value::UserData(
             shared.lua.create_userdata(NodeHandle::new(shared, *id))?,
         )),
+        ScriptArg::Nodes(ids) => {
+            let list = shared.lua.create_table_with_capacity(ids.len(), 0)?;
+            for id in ids {
+                list.raw_push(NodeHandle::new(shared, *id))?;
+            }
+            Ok(Value::Table(list))
+        }
     }
 }
 

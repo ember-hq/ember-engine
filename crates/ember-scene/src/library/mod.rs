@@ -6,6 +6,7 @@
 //! |---|---|
 //! | [`PlainNode`] (`Node`) | nothing: groups children, carries a script |
 //! | [`Sprite`] | draws a texture, or a region of one |
+//! | [`CarvableSprite`] | a sprite you cut pixel by pixel; its collision follows, a cut through splits it (v0.5 C1) |
 //! | [`Shape2D`] | a filled or outlined rectangle, circle or regular polygon |
 //! | [`Label2D`] | text in the world |
 //! | [`Camera2D`] | moves the world view: follows a node, keeps to limits, shakes |
@@ -39,6 +40,7 @@ mod audio;
 mod camera;
 mod canvas;
 mod canvas_layer;
+mod carvable;
 mod label;
 mod light;
 mod parallax;
@@ -59,6 +61,7 @@ pub use camera::{Camera2D, WorldView};
 pub use canvas::CanvasItem;
 pub(crate) use canvas::tint;
 pub use canvas_layer::CanvasLayer;
+pub use carvable::{CarvableSprite, ConvexShapeSource, SpriteCarved, SpriteSplit};
 pub use label::{Label2D, TextAlign};
 pub use light::{Darkness2D, Light2D, Occluder2D};
 pub(crate) use parallax::rect_in_space;

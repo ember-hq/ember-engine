@@ -1425,6 +1425,79 @@ end
     );
 }
 
+/// v0.5 C1: a script cuts a `CarvableSprite` in world positions, hears
+/// `carved` and `split`, and gets the new piece as a node.
+#[test]
+fn scripts_carve_a_sprite_and_hear_it_split() {
+    let mut tree = rooted("scripts/a.luau");
+    let mut img = ember_core::Image::new(60, 10);
+    for y in 0..10 {
+        for x in 0..60 {
+            img.set_pixel(x, y, ember_core::Color::WHITE);
+        }
+    }
+    let log = spawn(
+        &mut tree,
+        ember_scene::CarvableSprite::from_image(img)
+            .named("Log")
+            .at(Vec2::new(100.0, 50.0)),
+    );
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            r#"
+export = { cut = 0, bitten = 0, pieces = 0, piece_area = 0, solid = true, hinge = 0, left = 0 }
+function ready(self)
+    self:connect("Log", "carved", "on_carved")
+    self:connect("Log", "split", "on_split")
+end
+local done = false
+function process(self, dt)
+    if done then return end
+    done = true
+    local log = self:get_node("Log")
+    -- World x 100 is the picture's middle; the left edge is world x 70.
+    self.bitten = log:bite(vec2(60, 50), vec2(1, 0), 3, 4)
+    log:carve_line(vec2(90, 40), vec2(90, 60), 2)
+    self.solid = log:pixel_solid(0, 0)
+    self.hinge = log:count_solid(0, 4, 60, 1)
+    self.left = log:area()
+end
+function on_carved(self, n)
+    self.cut = self.cut + n
+end
+function on_split(self, pieces)
+    self.pieces = #pieces
+    self.piece_area = pieces[1]:area()
+end
+"#,
+        )],
+    );
+    g.frames(2);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    let root = g.tree.root().unwrap();
+    let int = |g: &Game, k: &str| match g.field(root, k) {
+        Some(Variant::Int(n)) => n,
+        Some(Variant::Float(f)) => f as i64,
+        other => panic!("{k}: {other:?}"),
+    };
+    assert!(int(&g, "bitten") > 0);
+    assert_eq!(int(&g, "pieces"), 1);
+    assert_eq!(g.field(root, "solid"), Some(Variant::Bool(true)));
+    // The cut at world x 90 is picture x 20: the piece left of it.
+    let piece_area = int(&g, "piece_area");
+    let kept = g
+        .tree
+        .get_as::<ember_scene::CarvableSprite>(log)
+        .unwrap()
+        .area() as i64;
+    assert!(piece_area > 100 && piece_area < 200, "{piece_area}");
+    assert_eq!(int(&g, "left"), kept + piece_area, "before the split");
+    assert_eq!(int(&g, "cut"), 600 - kept - piece_area);
+    assert!(int(&g, "hinge") < 60);
+}
+
 #[test]
 fn a_method_of_another_class_is_not_there_and_a_scripts_own_comes_first() {
     let mut tree = rooted("scripts/a.luau");

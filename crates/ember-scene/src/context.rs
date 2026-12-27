@@ -157,6 +157,18 @@ impl<'a> NodeContext<'a> {
         self.tree.own_sound(self.current, sound);
     }
 
+    /// Tie a texture the current node made for itself to it: destroyed
+    /// when the node leaves the tree (`NodeTree::own_texture`).
+    pub fn own_texture(&mut self, texture: ember_servers::TextureId) {
+        self.tree.own_texture(self.current, texture);
+    }
+
+    /// Untie a texture [`own_texture`](Self::own_texture) tied (the node
+    /// destroyed it).
+    pub fn release_texture(&mut self, texture: ember_servers::TextureId) {
+        self.tree.release_texture(self.current, texture);
+    }
+
     /// Untie a sound [`own_sound`](Self::own_sound) tied.
     pub fn release_sound(&mut self, sound: ember_servers::SoundId) {
         self.tree.release_sound(self.current, sound);

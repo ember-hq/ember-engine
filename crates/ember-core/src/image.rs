@@ -39,6 +39,29 @@ impl Image {
         &self.data
     }
 
+    /// The pixels to change in place, R, G, B, A, row by row.
+    pub fn as_bytes_mut(&mut self) -> &mut [u8] {
+        &mut self.data
+    }
+
+    /// The `w × h` pixels from `(x, y)`, as a new image; the part outside
+    /// this one is transparent.
+    pub fn crop(&self, x: u32, y: u32, w: u32, h: u32) -> Image {
+        let mut out = Image::new(w, h);
+        let x1 = x.saturating_add(w).min(self.width);
+        let y1 = y.saturating_add(h).min(self.height);
+        if x1 <= x || y1 <= y {
+            return out;
+        }
+        let row = ((x1 - x) * 4) as usize;
+        for sy in y..y1 {
+            let src = ((sy * self.width + x) * 4) as usize;
+            let dst = (((sy - y) * w) * 4) as usize;
+            out.data[dst..dst + row].copy_from_slice(&self.data[src..src + row]);
+        }
+        out
+    }
+
     pub fn set_pixel(&mut self, x: u32, y: u32, color: crate::Color) {
         if x >= self.width || y >= self.height {
             return;
@@ -54,6 +77,18 @@ impl Image {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crop_copies_a_part_and_pads_outside() {
+        let mut img = Image::new(3, 2);
+        img.set_pixel(2, 1, crate::Color::WHITE);
+        let c = img.crop(1, 1, 3, 2);
+        assert_eq!((c.width(), c.height()), (3, 2));
+        assert_eq!(&c.as_bytes()[4..8], &[255, 255, 255, 255]);
+        assert!(c.as_bytes()[8..].iter().all(|&b| b == 0));
+        img.as_bytes_mut()[0] = 9;
+        assert_eq!(img.as_bytes()[0], 9);
+    }
 
     #[test]
     fn new_image_is_all_transparent() {

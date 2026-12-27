@@ -83,6 +83,7 @@ const TRANSFORM_KEYS: &[&str] = &["position", "rotation", "scale", "z", "visible
 pub const RESOURCE_KEYS: &[(&str, crate::files::FileKind)] = &[
     ("texture", crate::files::FileKind::Image),
     ("normal_map", crate::files::FileKind::Image),
+    ("carved_mask", crate::files::FileKind::Image),
     ("font", crate::files::FileKind::Font),
     ("stream", crate::files::FileKind::Sound),
     ("frames", crate::files::FileKind::Sprites),

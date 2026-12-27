@@ -397,6 +397,14 @@ pub trait RenderingServer {
     /// How `id` is sampled from now on (ADR-048). An unknown id is
     /// ignored.
     fn set_texture_filter(&mut self, id: TextureId, filter: TextureFilter);
+    /// Write `image` into the texture `id` with its top-left at pixel
+    /// `(x, y)`: only that part goes to the GPU again (a carved sprite's
+    /// changed pixels, v0.5 C1). It must fit inside the texture. `false`
+    /// when the server cannot (an unknown id, or a server without it):
+    /// the caller makes a new texture instead.
+    fn update_texture(&mut self, _id: TextureId, _x: u32, _y: u32, _image: &Image) -> bool {
+        false
+    }
     fn create_font(&mut self, bytes: &[u8]) -> Result<FontId, ServerError>;
     fn destroy_font(&mut self, id: FontId);
 

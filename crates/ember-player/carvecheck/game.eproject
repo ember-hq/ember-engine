@@ -1,0 +1,20 @@
+// The carve check (v0.5 C1): a trunk you chop and logs you saw. Click or
+// tap the trunk: an axe bites it from that side, a high stroke then a low
+// one, and a notch opens. Click a log: a saw cuts straight through it and
+// it falls apart in two. The upper log came already notched (its
+// carved_mask). Play it natively (ember-player) or on the web
+// (scripts/build-player-web.sh crates/ember-player/carvecheck);
+// `ember-editor play` makes its approved picture.
+(
+    format: 1,
+    name: "Ember Carve Check",
+    slug: "ember-carve-check",
+    version: "0.1.0",
+    window: (
+        width: 960,
+        height: 540,
+        virtual_resolution: Some((320, 180)),
+    ),
+    main_scene: "scenes/main.escene",
+    actions: Some("actions.ron"),
+)
