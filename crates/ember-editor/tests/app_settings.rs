@@ -656,3 +656,45 @@ fn the_canvas_growth_limit_saves_and_clears() {
         "{written}"
     );
 }
+
+/// v0.5 H2: Which way up and Phone preview, one button a choice, save in
+/// the window, and Play then keeps the game's safe area clear of the
+/// pretend phone.
+#[test]
+fn the_phone_rows_save_and_play_follows_them() {
+    let (mut e, dir) = editor_sized(1100.0, 900.0);
+    open_settings(&mut e);
+    let s = settings(&e);
+    let f = s.fields;
+    // Only the touch rows show: they are in view, unscrolled.
+    let mut sp = settings(&e);
+    sp.shell.filter(&mut e.tree, "phone");
+    settle(&mut e);
+    click(&mut e, f.phone[2]);
+    click(&mut e, f.orientation[2]);
+    let lit = |e: &Editor, id| e.tree.get_as::<Button>(id).unwrap().selected;
+    assert!(lit(&e, f.phone[2]) && !lit(&e, f.phone[0]));
+    assert!(lit(&e, f.orientation[2]) && !lit(&e, f.orientation[0]));
+    let save = settings(&e).save;
+    click(&mut e, save);
+    assert!(!settings(&e).is_open(&e.tree), "{:?}", app(&e).settings);
+    let written = std::fs::read_to_string(dir.join("game.eproject")).unwrap();
+    assert!(written.starts_with("// The test game.\n(\n"));
+    assert!(
+        written.contains("        safe_area_preview: PhoneSideways,\n"),
+        "{written}"
+    );
+    assert!(
+        written.contains("        orientation: Landscape,\n"),
+        "{written}"
+    );
+    // On the 320 × 180 canvas: 59 / 852 of the width each side, 21 / 393
+    // of the height at the bottom.
+    let (insets, corner) = app(&e).phone_preview().expect("a pretend phone");
+    assert!(
+        (insets.left - 320.0 * 59.0 / 852.0).abs() < 1e-3,
+        "{insets:?}"
+    );
+    assert!((insets.bottom - 180.0 * 21.0 / 393.0).abs() < 1e-3);
+    assert!(corner > 0.0);
+}

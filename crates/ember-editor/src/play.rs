@@ -331,6 +331,12 @@ impl PlaySession {
         &self.backends.audio
     }
 
+    /// The game's safe area in canvas units (the project's pretend
+    /// phone, v0.5 H2), or `None` for the whole canvas.
+    pub fn set_safe_area(&mut self, area: Option<ember_core::math::Rect>) {
+        self.tree.set_safe_area(area);
+    }
+
     /// Let the left mouse button play one finger (the project's
     /// `mouse_touch`, v0.5 H1): touch controls and gestures in Play.
     pub fn set_mouse_touch(&mut self, on: bool) {

@@ -287,6 +287,10 @@ pub enum EditorCommand {
     ToggleWholeScale,
     /// The project's "Mouse plays a finger" (v0.5 H1).
     ToggleMouseTouch,
+    /// The project's pretend phone (v0.5 H2).
+    SetSafeAreaPreview(ember_assets::project::SafeAreaPreview),
+    /// Which way up the project plays (v0.5 H2).
+    SetOrientation(ember_core::Orientation),
     NextCanvasFit,
     /// A window-shape picture card (D7.7).
     SetCanvasFit(ember_assets::project::CanvasFit),
@@ -606,6 +610,10 @@ pub struct EditorApp {
     /// In Play the mouse plays one finger, as the project asks
     /// (`mouse_touch`, v0.5 H1).
     pub mouse_touch: bool,
+    /// Play draws the project's pretend phone over the game and keeps
+    /// its safe area clear of it (`safe_area_preview`, v0.5 H2), with
+    /// the project's window size its own insets are measured on.
+    pub safe_area_preview: (ember_assets::project::SafeAreaPreview, Vec2),
     /// The brush tool, used while a `TileMap` is selected (ADR-055).
     pub tool: Tool,
     /// The tile the brush paints.
@@ -897,6 +905,7 @@ impl EditorApp {
             viewport: None,
             sharp_pixels: false,
             mouse_touch: false,
+            safe_area_preview: (ember_assets::project::SafeAreaPreview::Off, Vec2::ZERO),
             tool: Tool::Select,
             tile: None,
             hover: None,
@@ -1524,6 +1533,16 @@ impl EditorApp {
         // The game lays out and centres its camera on its own canvas,
         // not the editor's window.
         let canvas = game_canvas(self.viewport, &self.layout);
+        // The pretend phone's safe area (v0.5 H2), in canvas units.
+        let phone = {
+            let (preview, window) = self.safe_area_preview;
+            (!preview.is_off() && self.viewport.is_some()).then(|| {
+                preview
+                    .insets((canvas.w, canvas.h), (window.x, window.y))
+                    .shrink(canvas)
+            })
+        };
+        play.set_safe_area(phone);
         let step = play.frame(
             dt,
             &mut ember_servers::Canvas::new(rendering, canvas),
@@ -1588,6 +1607,33 @@ impl EditorApp {
     pub fn with_mouse_touch(mut self, on: bool) -> Self {
         self.mouse_touch = on;
         self
+    }
+
+    /// Draw the project's pretend phone in Play (its
+    /// `safe_area_preview`, v0.5 H2); `window` is the project's window
+    /// size.
+    pub fn with_safe_area_preview(
+        mut self,
+        preview: ember_assets::project::SafeAreaPreview,
+        window: (u32, u32),
+    ) -> Self {
+        self.safe_area_preview = (preview, Vec2::new(window.0 as f32, window.1 as f32));
+        self
+    }
+
+    /// The pretend phone on the game's canvas, in canvas units: its
+    /// insets and its corners' radius. `None` when the project has none.
+    pub fn phone_preview(&self) -> Option<(ember_core::math::Insets, f32)> {
+        let (preview, window) = self.safe_area_preview;
+        if preview.is_off() {
+            return None;
+        }
+        let size = self.viewport?;
+        let screen = (size.x, size.y);
+        Some((
+            preview.insets(screen, (window.x, window.y)),
+            preview.corner_radius(screen),
+        ))
     }
 
     /// Frame the game's resolution in the preview.
@@ -3140,6 +3186,10 @@ impl EditorApp {
                         self.viewport = Some(Vec2::new(cw as f32, ch as f32));
                         self.sharp_pixels = w.sharp_pixels && w.virtual_resolution.is_some();
                         self.mouse_touch = saved.project.mouse_touch;
+                        self.safe_area_preview = (
+                            w.safe_area_preview,
+                            Vec2::new(w.width as f32, w.height as f32),
+                        );
                         self.project = Some((dir, saved.project.name.clone()));
                         self.files_stale = true;
                         self.settings = None;
@@ -3169,6 +3219,16 @@ impl EditorApp {
             C::ToggleMouseTouch => {
                 if let Some(d) = self.settings.as_mut() {
                     d.project.mouse_touch = !d.project.mouse_touch;
+                }
+            }
+            C::SetSafeAreaPreview(preview) => {
+                if let Some(d) = self.settings.as_mut() {
+                    d.project.window.safe_area_preview = preview;
+                }
+            }
+            C::SetOrientation(orientation) => {
+                if let Some(d) = self.settings.as_mut() {
+                    d.project.window.orientation = orientation;
                 }
             }
             C::ToggleWholeScale => {
@@ -4308,6 +4368,8 @@ impl EditorApp {
                 | EditorCommand::ToggleSharpPixels
                 | EditorCommand::ToggleWholeScale
                 | EditorCommand::ToggleMouseTouch
+                | EditorCommand::SetSafeAreaPreview(_)
+                | EditorCommand::SetOrientation(_)
                 | EditorCommand::NextCanvasFit
                 | EditorCommand::SetCanvasFit(_)
                 | EditorCommand::EditAction(..)
@@ -5949,7 +6011,14 @@ impl Node for EditorApp {
 
     fn draw(&self, ctx: &mut DrawContext) {
         if let Some(play) = &self.play {
-            preview::draw_play(ctx, play, self.viewport, self.sharp_pixels, &self.layout);
+            preview::draw_play(
+                ctx,
+                play,
+                self.viewport,
+                self.sharp_pixels,
+                self.phone_preview(),
+                &self.layout,
+            );
             if let Some(id) = self.live_selected() {
                 preview::draw_live_selection(ctx, play.tree(), id, self.viewport, &self.layout);
             }
