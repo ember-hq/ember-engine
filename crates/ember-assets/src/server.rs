@@ -160,6 +160,18 @@ impl AssetServer {
         self.source.read(key)
     }
 
+    /// Whether the project has a file at `path` (v0.5 E1, Luau's
+    /// `assets.exists`). A path that leaves the project is `false`.
+    pub fn exists(&self, path: &str) -> bool {
+        self.source.exists(path)
+    }
+
+    /// The project's file at `path` as text, not cached: a small file
+    /// read once (a scene's own action map, v0.5 E1).
+    pub fn read_text(&self, path: &str) -> Result<String, AssetError> {
+        self.source.read_text(path)
+    }
+
     fn modified(&self, key: &str) -> Option<SystemTime> {
         self.source.modified(key)
     }

@@ -1171,6 +1171,7 @@ impl Session {
                 .push(format!("warning: {}: {failed}", plan.scene));
         }
         tree.set_root(root);
+        tree.set_scene_path(Some(plan.scene.clone()));
         let window = &plan.project.window;
         let (vw, vh) = window
             .virtual_resolution

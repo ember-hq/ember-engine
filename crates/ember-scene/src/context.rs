@@ -81,6 +81,13 @@ impl<'a> NodeContext<'a> {
         self.delta
     }
 
+    /// This pass's step in real seconds, before the tree's time scale
+    /// (v0.5 E1): a script's own timers keep running through a
+    /// hit-stop (`tree.set_time_scale(0)`).
+    pub fn real_delta(&self) -> f32 {
+        self.tree.real_delta()
+    }
+
     // --- Frame snapshot (ADR-050) ---
 
     /// Seconds since the tree started: the sum of every `process` `dt`,

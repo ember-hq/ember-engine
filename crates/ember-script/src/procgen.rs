@@ -8,7 +8,7 @@
 //! | `procgen.code(seed)` / `procgen.seed(text)` | a seed's short code; a seed from a code, a number or any text |
 //! | `procgen.noise(seed, stream, opts?)` | a noise field: `n:sample(x)`, `n:sample2(x, y)`, `n:slope(x)`, `n:fill(x0, step, count)` |
 //! | `procgen.random(seed, stream, x?, y?)` | a generator: `r:next()`, `r:range(a, b)`, `r:int(a, b)`, `r:chance(p)`, `r:pick(weights)` |
-//! | `procgen.hash(seed, stream, x, y?)` | one number in `[0, 1)` for whole coordinates |
+//! | `procgen.hash(seed, stream, x, y?)` | one number in `[0, 1)` for whole coordinates or text keys (`"tree:12"`) |
 //! | `procgen.scatter(seed, stream, opts)` | kinds placed by rules: `s:points(x0, x1, y0?, y1?)` |
 //! | `procgen.cover(ground, x, depth, max_slope, wind?)` | snow or sand depth by slope and wind |
 //! | `procgen.flattest(ground, x0, x1, width, step?)` | where the flattest stretch starts |
@@ -124,6 +124,36 @@ fn whole(lua: &Lua, x: f64, what: &str) -> mlua::Result<i64> {
         return Err(located(lua, format!("`{what}`: {x} is not a whole number")));
     }
     Ok(x as i64)
+}
+
+/// A coordinate or key: a whole number, or any text (v0.5 E1), turned
+/// into one by [`text_key`].
+fn key(lua: &Lua, v: &Value, what: &str) -> mlua::Result<i64> {
+    match v {
+        // `mlua::Integer` is `i32` on the web, `i64` natively.
+        #[allow(clippy::useless_conversion)]
+        Value::Integer(i) => Ok(i64::from(*i)),
+        Value::Number(x) => whole(lua, *x, what),
+        Value::String(t) => Ok(text_key(&t.as_bytes())),
+        other => Err(located(
+            lua,
+            format!(
+                "`{what}`: a key is a whole number or text, not {}",
+                other.type_name()
+            ),
+        )),
+    }
+}
+
+/// Text as a whole number, the same on every machine: FNV-1a (64 bits),
+/// kept to 53 bits so it stays exact as a Luau number.
+pub(crate) fn text_key(bytes: &[u8]) -> i64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in bytes {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    (h & ((1 << 53) - 1)) as i64
 }
 
 /// A seed argument: a whole number from 0 to 4294967295.
@@ -243,14 +273,16 @@ pub(crate) fn table(lua: &Lua) -> mlua::Result<Table> {
     )?;
     t.raw_set(
         "hash",
-        lua.create_function(|lua, (seed, name, x, y): (f64, String, f64, Option<f64>)| {
-            let s = stream(lua, seed, &name, "hash")?;
-            let x = whole(lua, x, "procgen.hash")?;
-            Ok(match y {
-                Some(y) => s.unit2(x, whole(lua, y, "procgen.hash")?),
-                None => s.unit(x),
-            })
-        })?,
+        lua.create_function(
+            |lua, (seed, name, x, y): (f64, String, Value, Option<Value>)| {
+                let s = stream(lua, seed, &name, "hash")?;
+                let x = key(lua, &x, "procgen.hash")?;
+                Ok(match y {
+                    Some(y) => s.unit2(x, key(lua, &y, "procgen.hash")?),
+                    None => s.unit(x),
+                })
+            },
+        )?,
     )?;
     t.raw_set(
         "scatter",

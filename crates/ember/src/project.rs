@@ -160,6 +160,7 @@ impl LoadedProject {
             }
         }
         tree.set_root(root);
+        tree.set_scene_path(Some(scene_path.clone()));
 
         Ok(Self {
             dev_console: project.dev_console,

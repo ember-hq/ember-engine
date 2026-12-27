@@ -68,6 +68,17 @@ The game's actions (`actions.ron`) and the pointer.
 | `input.gesture(kind) → table?` | The first gesture of `kind` this frame (as in `gestures()`), or `nil`: `if input.gesture("double_tap") then zoom() end`. |
 | `input.to_world(point) → vector` | A point in screen units, like a finger's `position`, in world units through the camera: `pointer_world()` for any point. |
 | `input.pasted() → string?` | The text the player pasted this frame (Cmd or Ctrl+V, or the browser's paste), or `nil`. A focused text field takes it on its own. |
+| `input.key_down(key) → bool` | Whether a key is held, by name (`"F"`, `"Space"`, `"1"`, `"F5"`, `"LeftShift"`), not through an action: for dev keys and tools. A game's controls belong in actions, which players can rebind. |
+| `input.key_pressed(key) → bool` | Whether a key went down this frame (see `key_down`). |
+| `input.key_released(key) → bool` | Whether a key came up this frame (see `key_down`). |
+| `input.button_down(button) → bool` | Whether a pad button is held, by name: `South`, `East`, `West`, `North`, `LeftBumper`, `RightBumper`, `LeftTrigger`, `RightTrigger`, `Select`, `Start`, `LeftThumb`, `RightThumb`, `DPadUp`, `DPadDown`, `DPadLeft`, `DPadRight`. |
+| `input.button_pressed(button) → bool` | Whether a pad button went down this frame. |
+| `input.button_released(button) → bool` | Whether a pad button came up this frame. |
+| `input.mouse_down(button?) → bool` | Whether a mouse button is held: `"left"` (the default), `"right"` or `"middle"`. |
+| `input.mouse_pressed(button?) → bool` | Whether a mouse button went down this frame. |
+| `input.mouse_released(button?) → bool` | Whether a mouse button came up this frame. |
+| `input.typed() → string` | The text typed this frame, as the keyboard's layout made it (`é`, shifted symbols), without Backspace, Enter or other keys: `""` when nothing was typed. A focused `TextInput` takes it too. |
+| `input.rumble(strength?, ms?)` | Rumbles the gamepads: `strength` 0 to 1 (0.5), for `ms` milliseconds (120, at most 5000), after this frame. Natively on Linux and Windows, in Chromium browsers on the web; nothing elsewhere. A phone shakes with `app.vibrate`. |
 | `input.strength(action) → number` | How strongly an action is held, 0 to 1: 1 from a key or a button, how far a bound stick is pushed past the map's dead zone. |
 | `input.stick(side) → vector` | The `"left"` or `"right"` stick, each part -1 to 1, `y` down like the screen, with no dead zone. With several pads, the one pushed furthest. |
 | `input.trigger(side) → number` | How far the `"left"` or `"right"` trigger is pulled, 0 to 1. |
@@ -82,6 +93,8 @@ The scene tree: finding, spawning, scenes, pause.
 | `tree.find(path) → node?` | A node by path from the scene's root, or `nil`. |
 | `tree.group(name) → {node}` | The nodes in a group, in the order they joined it. |
 | `tree.spawn(scene, parent?) → node` | Instances an `.escene` under `parent` (default: the running node). It is readied at the end of the pass. |
+| `tree.new(class, props?, parent?) → node` | A node of a built-in (or the game's) class made without a scene file: `tree.new("Sprite", { texture = "art/bit.png", position = vec2(4, 8) }, self)`. Each property is checked like `node.key = value`; `name` names it and `script` gives it a script. Without `parent` it waits, not drawn or run, until `parent:add_child(node)` (or `node:free()`). Readied at the end of the pass. |
+| `tree.focus(control?)` | Gives a UI control (a `TextInput`, a `Button`) the keyboard focus, as a click would, from the next frame of its `UiRoot`; `nil` drops the focus. |
 | `tree.change_scene(scene)` | Replaces the running scene at the end of the frame. |
 | `tree.quit()` | Ends the game at the end of the frame. |
 | `tree.set_paused(paused)` | Pauses the tree: only nodes whose process mode comes out `always` run; bodies and areas stand still. |
@@ -121,6 +134,8 @@ The tree's clock.
 | `time.now() → number` | Seconds since the tree started, scaled. |
 | `time.delta() → number` | This step's `dt`. |
 | `time.frame() → integer` | Frames since the tree started. |
+| `time.real_delta() → number` | This step's seconds before the time scale: it keeps going while `tree.set_time_scale(0)` freezes the game (a hit-stop), for a script's own timers. |
+| `time.real_now() → number` | Seconds of real time the tree has run, the time scale aside. |
 
 ## `perf`
 
@@ -156,6 +171,8 @@ The app's life (v0.5 H3, ADR-123): in the background or not, focused or not, and
 | `app.is_paused() → boolean` | Whether the game is in the background: a hidden tab, a minimised window (macOS), a phone's home screen. |
 | `app.is_focused() → boolean` | Whether the game's window or tab has the keyboard. |
 | `app.vibrate(ms?)` | Shakes the phone for `ms` milliseconds (40 by default, at most 5000), after this frame. Android browsers only for now; nothing elsewhere. |
+| `app.platform() → string` | Where the game runs: `"web"` (any browser, a phone's too), `"macos"`, `"windows"`, `"linux"`, `"ios"` or `"android"`. |
+| `app.is_touch() → boolean` | Whether the screen is a touch screen: a phone, a browser on a touch device, a finger seen, or the project's mouse playing a finger. |
 
 ## `clipboard`
 
@@ -212,10 +229,18 @@ Procedural generation (v0.5 G1, ADR-121): seeds, noise, random streams and scatt
 | `procgen.seed(text) → number` | A seed from what a player typed: a code (any case, dashes skipped), a whole number, or any other text, hashed (`"snowy pines"`). |
 | `procgen.noise(seed, stream, opts?) → noise` | A smooth noise field. `opts`: `kind` (`"Gradient"` or `"Value"`), `scale` (the biggest bumps' size in world units, 100), `octaves` (3), `lacunarity` (2), `gain` (0.5), `ridged`, `warp` (world units), `amplitude` (1), `offset` (0), `flats` (`{ vec2(x, half_width) }` held level) and `flat_blend` (48). Its methods: `n:sample(x)` (1D, the value is `offset + amplitude × noise`, the noise in -1..1), `n:sample2(x, y)`, `n:slope(x, h?)` (rise per world unit), `n:fill(x0, step, count) → {number}` (a chunk's row). |
 | `procgen.random(seed, stream, x?, y?) → generator` | A random generator of the stream, or of its whole coordinates `x` (and `y`): a chunk's own. Its methods: `r:next()` (0 to 1), `r:range(a, b)`, `r:int(a, b)` (both ends in), `r:chance(p) → bool`, `r:pick(weights) → index?` (from 1). |
-| `procgen.hash(seed, stream, x, y?) → number` | One number from 0 to 1 for whole coordinates: the same every time, in any order. |
+| `procgen.hash(seed, stream, x, y?) → number` | One number from 0 to 1 for whole coordinates, or text keys (`"tree:12:3"`, v0.5 E1): the same every time, in any order, native and web. |
 | `procgen.scatter(seed, stream, opts) → scatter` | Kinds placed by rules, with spacing. `opts.kinds`: a list of `{ name, radius, weight, height, slope, relief, depth, mask, mask_range, age, age_bias }`, each range a `vec2(min, max)` and `mask` a noise. `opts`: `mode` (`"Line"` or `"Area"`), `ground` (a noise: the ground's y), `tries` (4), `cell`, `relief_reach` (96), `slope_step` (4), `keep_out` (`{ vec2(from, to) }`). Its method `s:points(x0, x1, y0?, y1?)` gives `{ x, y, kind, name, age, radius, roll, id }`s, sorted; two stretches that meet give what their whole gives. |
 | `procgen.cover(ground, x, depth, max_slope, wind?) → number` | How deep snow or sand lies at `x` on `ground` (a noise): `depth` on flat ground, none from `max_slope` up, more on the side away from the `wind` (-1 to 1, toward +x when above 0). |
 | `procgen.flattest(ground, x0, x1, width, step?) → number?` | Where the flattest `width`-wide stretch of `ground` (a noise) between `x0` and `x1` starts, checked every `step` (8): a spot for a cabin. `nil` when the range is too narrow. |
+
+## `assets`
+
+The game's own files (v0.5 E1): whether one is there, before loading it.
+
+| Call | |
+|---|---|
+| `assets.exists(path) → boolean` | Whether the game has a file at `path` (from the game folder: `"art/hero.png"`), without loading it. |
 
 ## Nodes
 
@@ -237,6 +262,7 @@ node. The engine warns about it once; rename the export (`deck_width`).
 | `h:emit(signal, …)` | Emits a signal the script declares in `signals = { … }`. |
 | `h:connect(source, signal, method)` | Calls `h`'s function `method` when `source` (a node or a path from `h`) emits `signal`. |
 | `h:free()` | Removes the node and its children at the end of the pass. |
+| `h:add_child(node)` | Puts `node` under this one, last: a node from `tree.new`, or one moved from elsewhere in the tree. Readied at the end of the pass. |
 | `h:is_valid() → bool` | Whether the node is still in the tree. |
 | `h:set_process_mode(mode)` | `"inherit"` (the default), `"pausable"` or `"always"`: whether the node runs while the tree is paused. `"disabled"` stops it and everything under it, paused tree or not (the editor's pause toggle). Children inherit it. |
 | `h:process_mode() → string` | The node's own mode: `"inherit"`, `"pausable"`, `"always"` or `"disabled"`. Saved in the scene. |

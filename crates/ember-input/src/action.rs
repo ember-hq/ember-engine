@@ -192,6 +192,31 @@ impl ActionMap {
         Ok(())
     }
 
+    /// This map with `over`'s actions laid over it (v0.5 E1, a scene's
+    /// own actions file): an action `over` names replaces this map's of
+    /// that name, a new one is added after this map's. `over`'s
+    /// `swipe_distance`, `mouse_swipe` and `dead_zone` win where they are
+    /// not the defaults.
+    pub fn merged(&self, over: &ActionMap) -> ActionMap {
+        let mut out = self.clone();
+        for action in &over.actions {
+            match out.actions.iter_mut().find(|a| a.name == action.name) {
+                Some(mine) => *mine = action.clone(),
+                None => out.actions.push(action.clone()),
+            }
+        }
+        if over.swipe_distance != Self::DEFAULT_SWIPE_DISTANCE {
+            out.swipe_distance = over.swipe_distance;
+        }
+        if over.mouse_swipe {
+            out.mouse_swipe = true;
+        }
+        if over.dead_zone != Self::DEFAULT_DEAD_ZONE {
+            out.dead_zone = over.dead_zone;
+        }
+        out
+    }
+
     pub fn get(&self, name: &str) -> Option<&Action> {
         self.actions.iter().find(|a| a.name == name)
     }
@@ -448,5 +473,28 @@ impl ActionResolver {
             }
         }
         found
+    }
+}
+
+#[cfg(test)]
+mod merge_tests {
+    use super::*;
+
+    #[test]
+    fn a_scene_map_lays_its_actions_over_the_project_map() {
+        let project = ActionMap::new()
+            .with_key("jump", Key::Space)
+            .with_key("left", Key::A);
+        let mut scene = ActionMap::new()
+            .with_key("jump", Key::W)
+            .with_key("dev_spawn", Key::F);
+        scene.dead_zone = 0.3;
+        let merged = project.merged(&scene);
+        let names: Vec<&str> = merged.actions.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["jump", "left", "dev_spawn"]);
+        assert_eq!(merged.get("jump").unwrap().keys, [Key::W]);
+        assert_eq!(merged.dead_zone, 0.3);
+        assert_eq!(merged.swipe_distance, ActionMap::DEFAULT_SWIPE_DISTANCE);
+        assert!(merged.validate().is_ok());
     }
 }

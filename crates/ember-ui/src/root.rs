@@ -442,6 +442,19 @@ impl Node for UiRoot {
         let (tree, render) = ctx.tree_and_render();
         layout_children(tree, &self.registry, render, me, content, &self.theme);
         self.touch.sync(tree, &self.registry, me);
+        // A script's `tree.focus(control)` (v0.5 E1): taken by the root
+        // the control is under; dropping the focus, by any root.
+        match tree.ui_focus_request() {
+            Some(Some(id)) if tree.is_within(id, me) => {
+                tree.take_ui_focus_request();
+                self.focus_request = Some(Some(id));
+            }
+            Some(None) => {
+                tree.take_ui_focus_request();
+                self.focus_request = Some(None);
+            }
+            _ => {}
+        }
         let request = self.focus_request.take();
         self.clicks.now += f64::from(dt.max(0.0));
         self.clicks.dt = dt.max(0.0);
