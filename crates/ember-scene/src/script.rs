@@ -359,6 +359,47 @@ fn register_builtin_signals(map: &mut HashMap<String, Connector>) {
         "body_exited".into(),
         connector::<BodyExited>(|s| s.area, |s| vec![ScriptArg::Node(s.body)]),
     );
+    // An endless tile map's (v0.5 T1, ADR-120).
+    map.insert(
+        "chunk_needed".into(),
+        connector::<crate::ChunkNeeded>(
+            |s| s.node,
+            |s| {
+                let r = &s.request;
+                [
+                    i64::from(r.chunk.0),
+                    i64::from(r.chunk.1),
+                    r.rect.x,
+                    r.rect.y,
+                    r.rect.w,
+                    r.rect.h,
+                    r.seed,
+                ]
+                .into_iter()
+                .map(|v| ScriptArg::Value(Variant::Int(v)))
+                .collect()
+            },
+        ),
+    );
+    map.insert(
+        "chunk_dropped".into(),
+        connector::<crate::ChunkDropped>(
+            |s| s.node,
+            |s| {
+                vec![
+                    ScriptArg::Value(Variant::Int(i64::from(s.chunk.0))),
+                    ScriptArg::Value(Variant::Int(i64::from(s.chunk.1))),
+                ]
+            },
+        ),
+    );
+    map.insert(
+        "origin_shifted".into(),
+        connector::<crate::OriginShifted>(
+            |s| s.node,
+            |s| vec![ScriptArg::Value(Variant::Vec2(s.moved))],
+        ),
+    );
 }
 
 /// Let scripts connect to the engine signal `T` as `name`: `from` says
@@ -367,7 +408,8 @@ fn register_builtin_signals(map: &mut HashMap<String, Connector>) {
 /// a name again replaces it. The engine's own are registered already:
 /// `timeout`, `animation_finished` (clip), `tween_finished`,
 /// `path_ended`, `particles_finished`, `body_entered` / `body_exited`
-/// (body).
+/// (body), `chunk_needed` (chunk x, y, its cells x, y, w, h, seed),
+/// `chunk_dropped` (chunk x, y), `origin_shifted` (moved).
 pub fn register_signal<T: Signal>(
     name: &str,
     from: fn(&T) -> NodeId,
