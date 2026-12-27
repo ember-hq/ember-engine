@@ -116,6 +116,16 @@ pub fn class_info(class: &str) -> ClassInfo {
             "Plays a music track on a loop, fading in and out when the track changes.",
             None,
         ),
+        "WorldSeed" => (
+            "The seed a generated world is made from",
+            "One number that makes a whole generated world: every NoiseLayer and Scatter2D draws from it, so the same seed always makes the same world. Show its short code to players so they can share it.",
+            None,
+        ),
+        "ScatterKind" => (
+            "One kind of thing a Scatter2D places",
+            "Goes under a Scatter2D: one kind of thing it places (a birch, a rock), with the space it keeps around itself and where it may stand: height, slope, crest or hollow, a noise mask, and its ages.",
+            None,
+        ),
         "Node2D" => (
             "A place in the world: position, rotation, scale",
             "A point in the world with nothing drawn. Its children move, turn and scale with it: a pivot, a spawn point, a group that moves together.",
@@ -129,6 +139,16 @@ pub fn class_info(class: &str) -> ClassInfo {
         "ParallaxLayer" => (
             "A depth layer that scrolls slower or faster",
             "Moves its children slower or faster than the camera, so the scene has depth: far hills, a still sky, leaves in front. It can repeat a strip endlessly and fade it into mist.",
+            None,
+        ),
+        "NoiseLayer" => (
+            "Smooth noise: hills, patches, veins",
+            "A field of smooth random values from the world's seed: hills along the ground, patches of dry soil, ore veins, fog. Scripts and Scatter2D read it; its preview draws it as a line, ground or a field so it can be tuned by eye.",
+            None,
+        ),
+        "Scatter2D" => (
+            "Places things by rules, with spacing",
+            "Places trees, rocks or bushes by the rules of its ScatterKind children, never closer than their spacing, standing on a NoiseLayer's ground. The same seed places the same things, and an endless world asks for each new stretch as it comes.",
             None,
         ),
         "Path2D" => (
