@@ -178,6 +178,16 @@ const CASES: &[Case] = &[
         hands: Some(FELLCHECK_HANDS),
         max_differing: None,
     },
+    // The snow check (W2): the walker's packed footprints in the snow
+    // layer, the demo's trench and soil pit, a pit whose snow fell in,
+    // and a mound.
+    Case {
+        name: "snowcheck-walk",
+        game: "crates/ember-player/snowcheck",
+        frame: 150,
+        hands: None,
+        max_differing: None,
+    },
     // The New Game templates.
     Case {
         name: "platformer-start",

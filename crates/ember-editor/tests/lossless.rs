@@ -263,6 +263,49 @@ fn the_chunk_check_game_saves_unchanged() {
     assert_eq!(saved, text);
 }
 
+/// The snow check's game (v0.5 W2): its snow layer (no edits) opens and
+/// saves byte for byte, though the edit view laid it over the map's
+/// chunks.
+#[test]
+fn the_snow_check_game_saves_unchanged() {
+    let game = repo().join("crates/ember-player/snowcheck");
+    let dir = std::env::temp_dir().join(format!("ember-snowcheck-{}", std::process::id()));
+    for rel in [
+        "game.eproject",
+        "scenes/main.escene",
+        "scripts/snow.luau",
+        "scripts/walker.luau",
+        "tiles/ground.etileset",
+    ] {
+        std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
+        std::fs::copy(game.join(rel), dir.join(rel)).unwrap();
+    }
+    let path = dir.join("scenes/main.escene");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut doc = Document::open(&path, ember_scene::builtin_classes()).unwrap();
+    doc.resolve_tile_sets();
+    let root = doc.tree().root().unwrap();
+    doc.stream_chunks(ember_core::math::Rect::new(-200.0, 0.0, 900.0, 400.0));
+    let snow = doc.tree().find(root, "World/Snow").unwrap();
+    let layer = doc
+        .tree()
+        .get_as::<ember_scene::SurfaceLayer2D>(snow)
+        .unwrap();
+    assert!(
+        !layer.loaded_chunks().is_empty(),
+        "the edit view shows snow"
+    );
+    // Its starting depth from the noise; no ground under it, as the
+    // map's chunks are made by the script, which the edit view does not
+    // run.
+    assert!(layer.depth_at(100.0) > 0.0);
+    assert_eq!(layer.ground_y(100.0), None);
+    doc.save().unwrap();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(saved, text);
+}
+
 /// The carve check's game (v0.5 C1): its carvable sprites (a normal map,
 /// a `carved_mask`, groups) open and save byte for byte.
 #[test]

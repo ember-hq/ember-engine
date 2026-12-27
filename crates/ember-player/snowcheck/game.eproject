@@ -1,0 +1,23 @@
+// The snow check (v0.5 W2): an endless ground of soil and stone made in
+// chunks from procgen noise, under a SurfaceLayer2D of snow a few pixels
+// deep. The walker leaves pressed footprints; the left mouse button digs
+// snow, then the soil under it once no snow is left; the right one adds
+// snow; a slow snowfall fills it all back. Arrows or A and D walk. 24
+// pixels a metre, 16-pixel tiles. `ember-editor play` makes its approved
+// picture.
+(
+    format: 1,
+    name: "Ember Snow Check",
+    slug: "ember-snow-check",
+    version: "0.1.0",
+    window: (
+        width: 960,
+        height: 540,
+        virtual_resolution: Some((320, 180)),
+    ),
+    main_scene: "scenes/main.escene",
+    actions: Some("actions.ron"),
+    physics: (
+        pixels_per_metre: 24.0,
+    ),
+)
