@@ -9,6 +9,17 @@ the starter kit.
 
 ### Added
 
+- **Faster sprites and lights** (ADR-126). Sprites of one texture now
+  share GPU draw calls even when other sprites are drawn between them,
+  as long as they do not overlap those (overlapping sprites keep their
+  order, so every picture is the same, pixel for pixel), and sprites
+  under a turned or flipped parent no longer cost a draw call each.
+  Normal maps are written in one draw call instead of flushing for each.
+  On an M2 Pro the 4000-sprite benchmark went from 22.9 ms to 3.8 ms a
+  frame and the lights benchmark from 41.7 ms to 1.1 ms (270 ms to the
+  60 Hz floor in WebKit). The renderer counts what each frame sends the
+  GPU (`RenderStats`), and `make perf` writes a draw call guess per case.
+
 - **Snow layer** (ADR-127): the new `SurfaceLayer2D` lies on a `TileMap`
   or `ChunkedTileMap` as a smooth layer of snow (or sand, mud, ash) with a
   depth per 2 px column, in eighths of a pixel. It follows the map's chunks

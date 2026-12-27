@@ -109,9 +109,73 @@ pub fn tessellate(
     }
 }
 
+/// A sprite's four corners as macroquad's `draw_texture_ex` makes them
+/// (no turn, no flip, no atlas), the same arithmetic in the same order,
+/// so a sprite placed here lands on the pixels it did there: corner
+/// positions (top left, top right, bottom right, bottom left) and their
+/// texture coordinates. `texture` is the picture's size in pixels.
+pub fn sprite_corners(
+    texture: (f32, f32),
+    dst: (f32, f32, f32, f32),
+    src: Option<(f32, f32, f32, f32)>,
+) -> [(f32, f32, f32, f32); 4] {
+    let (width, height) = texture;
+    let (sx, sy, sw, sh) = src.unwrap_or((0.0, 0.0, width, height));
+    let (x, y, w, h) = dst;
+    // macroquad turns each corner about the middle, even by nothing.
+    let (px, py) = (x + w / 2.0, y + h / 2.0);
+    let corner = |cx: f32, cy: f32| {
+        let (dx, dy) = (cx - px, cy - py);
+        (dx * 1.0 - dy * 0.0 + px, dx * 0.0 + dy * 1.0 + py)
+    };
+    let p = [
+        corner(x, y),
+        corner(x + w, y),
+        corner(x + w, y + h),
+        corner(x, y + h),
+    ];
+    let (u0, v0, u1, v1) = (
+        sx / width,
+        sy / height,
+        (sx + sw) / width,
+        (sy + sh) / height,
+    );
+    [
+        (p[0].0, p[0].1, u0, v0),
+        (p[1].0, p[1].1, u1, v0),
+        (p[2].0, p[2].1, u1, v1),
+        (p[3].0, p[3].1, u0, v1),
+    ]
+}
+
+/// The two triangles of a quad made by [`sprite_corners`].
+pub const QUAD_INDICES: [u16; 6] = [0, 1, 2, 0, 2, 3];
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn corners_follow_the_destination_and_the_source() {
+        let c = sprite_corners(
+            (64.0, 32.0),
+            (10.0, 20.0, 16.0, 8.0),
+            Some((16.0, 0.0, 16.0, 16.0)),
+        );
+        assert_eq!(c[0], (10.0, 20.0, 0.25, 0.0));
+        assert_eq!(c[1], (26.0, 20.0, 0.5, 0.0));
+        assert_eq!(c[2], (26.0, 28.0, 0.5, 0.5));
+        assert_eq!(c[3], (10.0, 28.0, 0.25, 0.5));
+        // No source: the whole picture.
+        let whole = sprite_corners((64.0, 32.0), (0.0, 0.0, 64.0, 32.0), None);
+        assert_eq!((whole[2].2, whole[2].3), (1.0, 1.0));
+        // A flipped source turns the coordinates round.
+        let flipped = sprite_corners(
+            (64.0, 32.0),
+            (0.0, 0.0, 8.0, 8.0),
+            Some((16.0, 0.0, -16.0, 16.0)),
+        );
+        assert_eq!((flipped[0].2, flipped[1].2), (0.25, 0.0));
+    }
 
     fn circle(radius: f32) -> ScreenCircle {
         ScreenCircle {
