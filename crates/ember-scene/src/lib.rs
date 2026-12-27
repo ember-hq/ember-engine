@@ -1,6 +1,7 @@
 //! Node, NodeId, NodeTree, NodeContext, PackedScene. The tree the game
 //! lives in.
 
+pub mod app_life;
 pub mod ase_sprites;
 pub mod class_db;
 mod context;
@@ -19,12 +20,18 @@ pub mod music;
 pub mod node;
 pub mod node2d;
 pub mod packed;
+// The safe area and the pretend phone (v0.5 H2, ADR-122).
+pub mod safe_area;
 pub mod scene;
 pub mod scene_change;
 pub mod scene_loop;
 pub mod signal;
 pub mod sprites;
 pub mod tiles;
+// Endless tile maps made in chunks, and tile edits (v0.5 T1, ADR-120).
+pub mod chunked_tiles;
+mod tile_collision;
+mod tile_grid;
 // Touch controls and gestures (v0.5 H1, ADR-115).
 pub mod touch;
 pub mod tree;
@@ -33,6 +40,7 @@ pub mod tween;
 // Tile sets and sprite frames named by path, attached after a build (ADR-067).
 mod physics_world;
 mod resources;
+mod rigid_world;
 // Scripts attached to nodes: the tree's side (ADR-068).
 pub mod script;
 
@@ -45,6 +53,11 @@ mod test_support;
 // self-alias pattern (tokio, bytemuck, serde use it).
 extern crate self as ember_scene;
 
+pub use app_life::{AppEvent, AppLife, AppLifeSettings};
+pub use chunked_tiles::{
+    CellRect, ChunkBuffer, ChunkDropped, ChunkGenerator, ChunkKey, ChunkNeeded, ChunkRequest,
+    ChunkStats, ChunkedTileMap, OriginShifted,
+};
 pub use class_db::{
     BUILTIN_CLASSES, BUILTIN_GROUPS, ClassDbNodes, NodeGroup, builtin_classes, register_builtin,
 };
@@ -53,11 +66,21 @@ pub use dev_console::DevConsole;
 pub use error::SceneError;
 pub use library::{
     Area2D, AudioPlayer, BodyEntered, BodyExited, Camera2D, CanvasItem, CanvasLayer,
-    CollisionObject2D, CollisionShape2D, CollisionShapeKind, Darkness2D, KinematicBody2D, Label2D,
-    Light2D, LoadedTexture, MusicPlayer, Occluder2D, Parallax, ParallaxLayer, ParallaxView,
-    Particles2D, ParticlesFinished, Path2D, PathEnded, PathFollow2D, PlainNode, ScreenEffect,
-    Shape2D, ShapeKind, SlideCollision, Sprite, StaticBody2D, TextAlign, Timeout, Timer, Tween,
-    TweenFinished, WorldView, load_texture_by_path,
+    CarvableSprite, CollisionObject2D, CollisionShape2D, CollisionShapeKind, ConvexShapeSource,
+    Darkness2D, HingeJoint2D, JointBroken, KinematicBody2D, Label2D, LayerNoise, Light2D,
+    LoadedTexture, MusicPlayer, NoiseGround, NoiseLayer, NoisePreview, NoiseThumb, Occluder2D,
+    Parallax, ParallaxLayer, ParallaxView, Particles2D, ParticlesFinished, Path2D, PathEnded,
+    PathFollow2D, PlainNode, RigidBody2D, Scatter2D, ScatterKind, ScatterMarker, ScatterSetup,
+    ScreenEffect, Shape2D, ShapeKind, SlideCollision, Sprite, SpriteCarved, SpriteSplit,
+    StaticBody2D, TextAlign, Timeout, Timer, Tween, TweenFinished, WeldJoint2D, WorldSeedNode,
+    WorldView, load_texture_by_path, preview_procgen, preview_procgen_of, scatter_setup,
+    world_seed,
+};
+// The winter world (v0.5 W1, ADR-125).
+pub use library::{
+    Decals2D, FrameTarget, MAX_DECAL_PICTURES, MAX_FLAKES_PER_LAYER, MAX_SNOW_LAYERS, MAX_STARS,
+    MAX_WIND_ZONES, Sky2D, SkyLook, SnowLayer, Snowfall2D, Stamp, Wind, WindField, WindZone2D,
+    whole_zoom,
 };
 pub use material::{MaterialName, MaterialParams, MaterialRef, MaterialSlot, Shading};
 pub use node::{Node, NodeId, NodeName, PropertyHint, common_property_doc};
@@ -68,15 +91,17 @@ pub use packed::{
 };
 pub use profiler::{FrameProfile, PIPE_ENV, PIPE_MARK, PIPE_OFF, PIPE_ON, ScriptTime};
 pub use resources::attach_resources;
+pub use rigid_world::PhysicsSettings;
 pub use scene::{NodeRecord, SceneWriter};
 pub use scene_change::{SceneBuilder, SceneChange, SceneLibrary};
-pub use scene_loop::{SceneLoop, VirtualResolution};
+pub use scene_loop::{APP_LAST_SEEN_KEY, SceneLoop, VirtualResolution};
 pub use script::{
     Callback, Completion, ConsoleReply, ScriptArg, ScriptHost, ScriptRef, ScriptReload,
     ScriptSignal, connect_script, engine_signals, register_signal,
 };
 pub use signal::{Handler, ScopedConnection, Signal, SignalTable};
 pub use sprites::{AnimatedSprite, AnimationFinished, SpriteClip, SpriteFrames};
+pub use tile_grid::symbol_of as tile_symbol;
 pub use tiles::{Autotile, TILE_FIELDS, TILE_SET_FIELDS, Tile, TileMap, TileSet};
 pub use touch::{
     TouchControls, TouchFrame, TouchState, TouchZone, TouchZoneKind, route_touch_input,

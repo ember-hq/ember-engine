@@ -1,0 +1,24 @@
+// The safe area check (v0.5 H2): a phone held sideways, pretended
+// (safe_area_preview), with its notch on the left, rounded corners and a
+// home bar. The sky reaches under them; the HUD (a UiRoot) keeps clear,
+// and the script writes the safe area it reads. Play it natively
+// (ember-player crates/ember-player/safecheck), on a phone's browser
+// (scripts/build-player-web.sh crates/ember-player/safecheck), or in a
+// desktop browser with ?ember_insets=0,47,21,47; `ember-editor play`
+// makes its approved picture.
+(
+    format: 1,
+    name: "Ember Safe Area Check",
+    slug: "ember-safe-area-check",
+    version: "0.1.0",
+    window: (
+        width: 852,
+        height: 393,
+        virtual_resolution: Some((320, 180)),
+        fit: Both,
+        orientation: Landscape,
+        safe_area_preview: PhoneSideways,
+    ),
+    main_scene: "scenes/main.escene",
+    mouse_touch: true,
+)

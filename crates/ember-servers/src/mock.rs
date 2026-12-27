@@ -228,6 +228,8 @@ pub enum RecordedCall {
     CreateTexture(TextureId),
     DestroyTexture(TextureId),
     SetTextureFilter(TextureId, crate::TextureFilter),
+    /// `update_texture`: the texture, then the part written (x, y, w, h).
+    UpdateTexture(TextureId, [u32; 4]),
     CreateFont(FontId),
     DestroyFont(FontId),
 }
@@ -908,6 +910,14 @@ impl RenderingServer for MockRenderer {
 
     fn set_texture_filter(&mut self, id: TextureId, filter: crate::TextureFilter) {
         self.calls.push(RecordedCall::SetTextureFilter(id, filter));
+    }
+
+    fn update_texture(&mut self, id: TextureId, x: u32, y: u32, image: &Image) -> bool {
+        self.calls.push(RecordedCall::UpdateTexture(
+            id,
+            [x, y, image.width(), image.height()],
+        ));
+        true
     }
 
     fn create_font(&mut self, _bytes: &[u8]) -> Result<FontId, ServerError> {

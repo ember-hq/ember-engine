@@ -7,8 +7,8 @@ use crate::{Document, PlaySession};
 use ember_core::Color;
 use ember_core::math::Rect;
 use ember_scene::{
-    CollisionShape2D, CollisionShapeKind, DrawContext, NodeId, NodeTree, Occluder2D, Sprite,
-    TileMap,
+    CollisionShape2D, CollisionShapeKind, DrawContext, HingeJoint2D, NodeId, NodeTree, Occluder2D,
+    Sprite, TileMap, WeldJoint2D,
 };
 use ember_servers::{BoundsRecorder, Camera2d, Light, Picture, RenderingServer};
 use glam::{Affine2, Vec2};
@@ -247,6 +247,7 @@ pub fn draw(
         draw_light_preview(ctx, view.screen_to_world(at), view.zoom);
     }
     draw_placeholders(ctx, doc);
+    draw_joints(ctx, doc);
     if let Some(size) = viewport {
         let frame = Rect::new(0.0, 0.0, size.x, size.y);
         let faint = Color::new(1.0, 1.0, 1.0, 0.25);
@@ -347,17 +348,78 @@ fn draw_placeholders(ctx: &mut DrawContext, doc: &Document) {
         let circle = tree
             .get_as::<CollisionShape2D>(id)
             .is_some_and(|s| s.shape == CollisionShapeKind::Circle);
+        let outline = tree.get_as::<CollisionShape2D>(id).and_then(shape_outline);
         let r = ctx.render();
         // The same width on screen at any zoom.
         let width = screen_unit(r.camera(), to_scene);
         r.push_transform(to_scene);
-        if circle {
+        if let Some(points) = outline {
+            for (i, &a) in points.iter().enumerate() {
+                r.draw_line(a, points[(i + 1) % points.len()], width, colour);
+            }
+        } else if circle {
             let c = Vec2::new(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
             r.draw_circle_outline(c, rect.w / 2.0, width, colour);
         } else {
             r.draw_rect_outline(rect, width, colour);
         }
         r.pop_transform();
+    }
+}
+
+/// A capsule's or polygon's outline in its own space (v0.5 P1); `None`
+/// for a rectangle or circle, drawn from their box.
+fn shape_outline(shape: &CollisionShape2D) -> Option<Vec<Vec2>> {
+    match shape.shape {
+        CollisionShapeKind::Polygon if shape.points.len() >= 2 => Some(shape.points.clone()),
+        CollisionShapeKind::Capsule => {
+            let (a, b, radius) = shape.capsule_ends();
+            const HALF: usize = 12;
+            let mut points = Vec::with_capacity(2 * HALF + 2);
+            for (end, from) in [(a, std::f32::consts::PI), (b, 0.0)] {
+                for i in 0..=HALF {
+                    let t = from + std::f32::consts::PI * i as f32 / HALF as f32;
+                    points.push(end + Vec2::new(t.cos(), t.sin()) * radius);
+                }
+            }
+            Some(points)
+        }
+        _ => None,
+    }
+}
+
+/// Each joint's place in the edit view (v0.5 P1): a ring with a dot, and
+/// a faint line to each body it holds.
+fn draw_joints(ctx: &mut DrawContext, doc: &Document) {
+    let tree = doc.tree();
+    for &id in doc.node_ids().iter() {
+        let link = if let Some(j) = tree.get_as::<HingeJoint2D>(id) {
+            (j.visible, j.node_a.clone(), j.node_b.clone())
+        } else if let Some(j) = tree.get_as::<WeldJoint2D>(id) {
+            (j.visible, j.node_a.clone(), j.node_b.clone())
+        } else {
+            continue;
+        };
+        let (visible, a, b) = link;
+        if !visible {
+            continue;
+        }
+        let to_scene = tree.global_transform(id);
+        let at = to_scene.translation;
+        let r = ctx.render();
+        let width = screen_unit(r.camera(), to_scene);
+        let colour = collision();
+        for path in [a, b] {
+            if path.is_empty() {
+                continue;
+            }
+            if let Some(body) = tree.find(id, &path) {
+                let to = tree.global_transform(body).translation;
+                r.draw_line(at, to, width, colour.with_alpha(0.35));
+            }
+        }
+        r.draw_circle_outline(at, 6.0 * width, width, colour);
+        r.draw_circle(at, 2.0 * width, colour);
     }
 }
 
@@ -392,6 +454,7 @@ pub fn draw_play(
     play: &PlaySession,
     viewport: Option<Vec2>,
     sharp_pixels: bool,
+    phone: Option<(ember_core::math::Insets, f32)>,
     layout: &EditorLayout,
 ) {
     let area = layout.preview();
@@ -421,6 +484,13 @@ pub fn draw_play(
             ctx.render().end_picture();
             ctx.render().set_camera(Camera2d::IDENTITY);
             ctx.render().draw_picture(Picture::Canvas, canvas);
+        }
+        // The pretend phone over the canvas (v0.5 H2).
+        if let Some((insets, corner)) = phone {
+            let r = ctx.render();
+            r.set_camera(preview);
+            let screen = Rect::new(0.0, 0.0, size.x, size.y);
+            ember_scene::safe_area::draw_phone_frame(r, screen, insets, corner);
         }
         ctx.render().pop_clip_rect();
     } else {

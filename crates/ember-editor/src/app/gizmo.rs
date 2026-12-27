@@ -166,6 +166,11 @@ pub fn points_of(doc: &Document, id: NodeId) -> Option<(&[Vec2], bool)> {
     if let Some(p) = tree.get_as::<Path2D>(id) {
         return Some((&p.points, p.closed));
     }
+    if let Some(s) = tree.get_as::<CollisionShape2D>(id)
+        && s.shape == CollisionShapeKind::Polygon
+    {
+        return Some((&s.points, true));
+    }
     tree.get_as::<Occluder2D>(id)
         .map(|o| (o.points.as_slice(), true))
 }
@@ -292,9 +297,11 @@ pub fn handles_for(
         if let Some(s) = tree.get_as::<CollisionShape2D>(id) {
             match s.shape {
                 CollisionShapeKind::Rect => out.push((Handle::Size, screen(s.size / 2.0))),
-                CollisionShapeKind::Circle => {
+                CollisionShapeKind::Circle | CollisionShapeKind::Capsule => {
                     out.push((Handle::Radius, screen(Vec2::new(s.radius, 0.0))))
                 }
+                // Its corners are point handles (`points_of`).
+                CollisionShapeKind::Polygon => {}
             }
         }
         if let Some(s) = tree.get_as::<Shape2D>(id) {

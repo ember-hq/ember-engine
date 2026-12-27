@@ -195,10 +195,57 @@ impl MaterialRef<'_> {
         self.slot.material(self.name, self.params, time, buf)
     }
 
+    /// [`Self::resolve`], with a `wind` parameter the scene leaves unset
+    /// given `wind` (v0.5 W1): the wind where the node is.
+    pub fn resolve_in_wind<'b>(
+        &self,
+        time: f64,
+        wind: glam::Vec2,
+        buf: &'b mut [[f32; 4]; MAX_PARAMS],
+    ) -> Option<Material<'b>> {
+        let m = self.slot.material(self.name, self.params, time, buf)?;
+        let code = match m.shader {
+            ShaderRef::Builtin(b) => Some(b.code()),
+            ShaderRef::Custom(_) => None,
+        };
+        let at = match code {
+            Some(code) => wind_param(code, self.params),
+            None => self
+                .slot
+                .shader
+                .as_ref()
+                .and_then(|h| wind_param(&h.get().code, self.params)),
+        };
+        let n = m.values.len();
+        let (shader, time) = (m.shader, m.time);
+        if let Some(i) = at {
+            buf[i] = [wind.x, wind.y, 0.0, 0.0];
+        }
+        Some(Material {
+            shader,
+            values: &buf[..n],
+            time,
+        })
+    }
+
     /// The shader's parameters, if it is known (built in, or loaded).
     pub fn code(&self) -> Option<ShaderCode> {
         self.slot.code(self.name)
     }
+}
+
+/// The parameter that takes the wind (v0.5 W1, ADR-125): a `vec2` called
+/// `wind`, when the scene does not set it itself.
+pub const WIND_PARAM: &str = "wind";
+
+/// Where in a shader's values the wind goes, if it takes it.
+fn wind_param(code: &ShaderCode, params: &MaterialParams) -> Option<usize> {
+    if params.get(WIND_PARAM).is_some() {
+        return None;
+    }
+    code.params
+        .iter()
+        .position(|p| p.name == WIND_PARAM && p.kind == ParamKind::Vec2)
 }
 
 /// What a node's `material` loaded: the shader file, or why not. Not

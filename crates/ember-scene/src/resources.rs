@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use ember_assets::AssetServer;
 
-use crate::{AnimatedSprite, NodeId, NodeTree, SpriteFrames, TileMap, TileSet};
+use crate::{AnimatedSprite, ChunkedTileMap, NodeId, NodeTree, SpriteFrames, TileMap, TileSet};
 
 /// Attach what `root` and its descendants name, through `assets`.
 /// Returns the paths that failed, with why; the nodes stay without.
@@ -30,6 +30,21 @@ pub fn attach_resources(tree: &mut NodeTree, root: NodeId, assets: &AssetServer)
                 Ok(set) => {
                     let set = Arc::new(set.get().clone());
                     if let Some(map) = tree.get_as_mut::<TileMap>(id) {
+                        map.set_tile_set(set);
+                    }
+                }
+                Err(e) => failed.push(format!("{path}: {e}")),
+            }
+        }
+        if let Some(map) = tree.get_as::<ChunkedTileMap>(id)
+            && map.tile_set().is_none()
+            && !map.tile_set_path.is_empty()
+        {
+            let path = map.tile_set_path.clone();
+            match assets.load::<TileSet>(&path) {
+                Ok(set) => {
+                    let set = Arc::new(set.get().clone());
+                    if let Some(map) = tree.get_as_mut::<ChunkedTileMap>(id) {
                         map.set_tile_set(set);
                     }
                 }

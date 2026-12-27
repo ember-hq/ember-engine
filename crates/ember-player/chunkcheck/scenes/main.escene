@@ -1,0 +1,67 @@
+(
+    format: 1,
+    uid: "uid://ember_chunk_check_main",
+    nodes: [
+        (
+            name: "Game",
+            class: "Node2D",
+            script: "scripts/forest.luau",
+        ),
+        (
+            name: "Sky",
+            class: "ParallaxLayer",
+            parent: ".",
+            properties: {
+                "scroll_factor": Vec2(0.0, 0.0),
+                "z": Float(-40.0),
+            },
+        ),
+        (
+            name: "Blue",
+            class: "Shape2D",
+            parent: "Sky",
+            properties: {
+                "color": Color(0.62, 0.74, 0.86, 1.0),
+                "position": Vec2(160.0, 90.0),
+                "size": Vec2(320.0, 180.0),
+            },
+        ),
+        (
+            name: "World",
+            class: "Node2D",
+            parent: ".",
+        ),
+        (
+            name: "Ground",
+            class: "ChunkedTileMap",
+            parent: "World",
+            properties: {
+                "chunk_rows": Int(2),
+                "chunk_size": Int(16),
+                "collision_layer": Int(1),
+                "rebase_distance": Float(4096.0),
+                "seed": Int(7),
+                "tile_set": String("tiles/forest.etileset"),
+            },
+        ),
+        (
+            name: "Walker",
+            class: "Shape2D",
+            parent: "World",
+            properties: {
+                "color": Color(0.95, 0.5, 0.2, 1.0),
+                "position": Vec2(0.0, 150.0),
+                "size": Vec2(8.0, 14.0),
+            },
+        ),
+        (
+            name: "Camera",
+            class: "Camera2D",
+            parent: "World",
+            properties: {
+                "follow": String("../Walker"),
+                "pixel_snap": Bool(true),
+            },
+        ),
+    ],
+)

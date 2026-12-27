@@ -93,10 +93,16 @@ pub enum Builtin {
     /// A sprite material: the colours of its palette swapped for a row
     /// of a palette picture.
     PaletteSwap,
+    /// A sprite material (v0.5 W1, ADR-125): its top bends in the wind.
+    Sway,
+    /// A screen pass (v0.5 W1): a blizzard's drifting snow fog.
+    Whiteout,
+    /// A screen pass (v0.5 W1): frost growing in from the edges.
+    Frost,
 }
 
 impl Builtin {
-    pub const ALL: [Builtin; 10] = [
+    pub const ALL: [Builtin; 13] = [
         Builtin::Outline,
         Builtin::Flash,
         Builtin::Dissolve,
@@ -107,10 +113,13 @@ impl Builtin {
         Builtin::Grain,
         Builtin::Edges,
         Builtin::PaletteSwap,
+        Builtin::Sway,
+        Builtin::Whiteout,
+        Builtin::Frost,
     ];
 
     /// The names a `material` property uses.
-    pub const NAMES: [&'static str; 10] = [
+    pub const NAMES: [&'static str; 13] = [
         "outline",
         "flash",
         "dissolve",
@@ -121,6 +130,9 @@ impl Builtin {
         "grain",
         "edges",
         "palette_swap",
+        "sway",
+        "whiteout",
+        "frost",
     ];
 
     pub fn name(self) -> &'static str {
@@ -148,6 +160,9 @@ impl Builtin {
             Builtin::Grain => include_str!("shaders/grain.eshader"),
             Builtin::Edges => include_str!("shaders/edges.eshader"),
             Builtin::PaletteSwap => include_str!("shaders/palette_swap.eshader"),
+            Builtin::Sway => include_str!("shaders/sway.eshader"),
+            Builtin::Whiteout => include_str!("shaders/whiteout.eshader"),
+            Builtin::Frost => include_str!("shaders/frost.eshader"),
         }
     }
 
@@ -1155,7 +1170,16 @@ vec4 fragment() { return texture2D(lut, UV) * lut_size.x * strength; }
 
     #[test]
     fn the_screen_passes_and_the_palette_swap_are_built_in() {
-        for name in ["grade", "dither", "grain", "edges", "palette_swap"] {
+        for name in [
+            "grade",
+            "dither",
+            "grain",
+            "edges",
+            "palette_swap",
+            "sway",
+            "whiteout",
+            "frost",
+        ] {
             let b = Builtin::named(name).expect(name);
             // GLSL ES 1.00 only: one version line, no newer functions.
             let glsl = b.code().glsl(ShaderTarget::Screen);

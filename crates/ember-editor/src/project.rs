@@ -391,6 +391,10 @@ pub fn open_project_on(
             project.window.sharp_pixels && project.window.virtual_resolution.is_some(),
         )
         .with_mouse_touch(project.mouse_touch)
+        .with_safe_area_preview(
+            project.window.safe_area_preview,
+            (project.window.width, project.window.height),
+        )
         .with_action_map(actions)
         .with_project(dir.clone(), project.name.clone());
     Ok(OpenedProject { project, dir, app })

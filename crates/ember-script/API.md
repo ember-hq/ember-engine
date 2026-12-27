@@ -15,6 +15,8 @@ signals = { "died" }                       -- signals this script may emit
 function ready(self) end                    -- once, when the node enters the tree
 function process(self, dt) end              -- every frame
 function physics_process(self, dt) end      -- every fixed step (1/60 s)
+function app_paused(self) end               -- the game went to the background: save
+function app_resumed(self, away) end        -- back, after `away` seconds
 function jump(self, height) end             -- your own: self:jump(3), other:call("jump", 3)
 ```
 
@@ -36,7 +38,7 @@ the fixed script reloads it: nodes keep their fields, a stopped script
 starts again from `ready`.
 
 Engine tables and node methods work only inside a callback; `vec2`, `float`,
-`int`, `print`, `require`, `storage` and `saves` work anywhere.
+`int`, `print`, `require`, `storage`, `saves` and `procgen` work anywhere.
 
 ## Globals
 
@@ -107,6 +109,8 @@ Asking what is there. World points; bodies are where the last physics step left 
 | Call | |
 |---|---|
 | `physics.ray(from, to, mask?) → hit?` | The first body on the line, or `nil`: `hit.node`, `hit.point`, `hit.normal` (the side it hit, pointing back) and `hit.distance`. `mask` is the collision layers to meet (all by default). |
+| `physics.wind_at(position) → vec2` | The wind at a world point, in pixels a second: the sum of the scene's `WindZone2D`s, gusts and swirls included (v0.5 W1). `vec2(0, 0)` without one. |
+| `physics.gust_at(position) → number` | How strong the gust is at a world point, 0 (calm) to 1 (a full gust): what a rustle or a sway can follow. |
 
 ## `time`
 
@@ -132,12 +136,26 @@ The profiler (v0.4 D3): where the last frame's time went, in milliseconds. Readi
 
 ## `window`
 
-The game's window: windowed or fullscreen (ADR-093).
+The game's window: windowed or fullscreen (ADR-093), and the part of it a phone's notch, rounded corners and home bar leave clear (v0.5 H2).
 
 | Call | |
 |---|---|
 | `window.set_fullscreen(on)` | Fullscreen (`true`) or a window, after this frame. On the web, after the player's next click or key if the page may not yet. The editor's Play stays in its window. |
 | `window.is_fullscreen() → boolean` | Whether the game fills the screen. On the web, Escape leaves fullscreen and this sees it. |
+| `window.safe_area() → { position, size, top, right, bottom, left }` | The part of the screen no notch, rounded corner or home bar covers, in screen units (those of `tree.view_size()` and a `CanvasLayer`): `position` and `size` as vectors, and how far in each side is. The whole screen on a desktop, unless the project's phone preview is on. A `UiRoot` keeps its controls inside it by itself. |
+| `window.orientation() → string` | `"portrait"` when the screen is taller than wide, else `"landscape"`. |
+
+## `app`
+
+The app's life (v0.5 H3, ADR-123): in the background or not, focused or not, and how long it was away. A script hears the changes in its own functions: `app_paused(self)` (save here: a phone or a browser may close the game without another frame), `app_resumed(self, away)` (seconds away, wall clock), `app_focus(self, focused)` and `app_quit(self)` (the window is closing: its last frame).
+
+| Call | |
+|---|---|
+| `app.time_away() → number` | Seconds the game was last away (wall clock): from its last pause to when it came back, so far while paused, and before any pause, from when it last ran to its start (0 the first time). A sapling grows by it. |
+| `app.now() → number?` | Seconds since 1970 (the wall clock), for times kept in a save: `planted_at = app.now()`. The player can set the clock back: treat a time earlier than the saved one as no time. |
+| `app.is_paused() → boolean` | Whether the game is in the background: a hidden tab, a minimised window (macOS), a phone's home screen. |
+| `app.is_focused() → boolean` | Whether the game's window or tab has the keyboard. |
+| `app.vibrate(ms?)` | Shakes the phone for `ms` milliseconds (40 by default, at most 5000), after this frame. Android browsers only for now; nothing elsewhere. |
 
 ## `clipboard`
 
@@ -183,6 +201,21 @@ The save kit on the same store (ADR-094): each save checked, with rolling backup
 | `saves.erase(slot) → bool` | Removes the slot, its backups and its damaged copy: a "delete this save" button. |
 | `saves.code(slot) → string?` | The save of `slot` as one line (`EMBER1.…`), to copy (`clipboard.copy`) or keep as a file (`files.export`). |
 | `saves.import(slot, code) → bool, error?` | Writes a save code (pasted, or a file's text) into `slot`; spaces and line breaks in it do not matter. The save it replaces becomes backup 1. `false` and why when it is damaged, another game's, or from a newer build. |
+
+## `procgen`
+
+Procedural generation (v0.5 G1, ADR-121): seeds, noise, random streams and scatters. Pure and deterministic: the same seed gives the same numbers every run, native and web, and any chunk of a world can be made alone from (seed, coordinates). A seed is a whole number from 0 to 4294967295; a stream is a name (`"trees"`), so each part of the world has its own numbers. Works outside callbacks too. See docs/guides/procedural-generation.md.
+
+| Call | |
+|---|---|
+| `procgen.code(seed) → string` | The seed as a short code to show and share: `"3F7K-Q2M"`. |
+| `procgen.seed(text) → number` | A seed from what a player typed: a code (any case, dashes skipped), a whole number, or any other text, hashed (`"snowy pines"`). |
+| `procgen.noise(seed, stream, opts?) → noise` | A smooth noise field. `opts`: `kind` (`"Gradient"` or `"Value"`), `scale` (the biggest bumps' size in world units, 100), `octaves` (3), `lacunarity` (2), `gain` (0.5), `ridged`, `warp` (world units), `amplitude` (1), `offset` (0), `flats` (`{ vec2(x, half_width) }` held level) and `flat_blend` (48). Its methods: `n:sample(x)` (1D, the value is `offset + amplitude × noise`, the noise in -1..1), `n:sample2(x, y)`, `n:slope(x, h?)` (rise per world unit), `n:fill(x0, step, count) → {number}` (a chunk's row). |
+| `procgen.random(seed, stream, x?, y?) → generator` | A random generator of the stream, or of its whole coordinates `x` (and `y`): a chunk's own. Its methods: `r:next()` (0 to 1), `r:range(a, b)`, `r:int(a, b)` (both ends in), `r:chance(p) → bool`, `r:pick(weights) → index?` (from 1). |
+| `procgen.hash(seed, stream, x, y?) → number` | One number from 0 to 1 for whole coordinates: the same every time, in any order. |
+| `procgen.scatter(seed, stream, opts) → scatter` | Kinds placed by rules, with spacing. `opts.kinds`: a list of `{ name, radius, weight, height, slope, relief, depth, mask, mask_range, age, age_bias }`, each range a `vec2(min, max)` and `mask` a noise. `opts`: `mode` (`"Line"` or `"Area"`), `ground` (a noise: the ground's y), `tries` (4), `cell`, `relief_reach` (96), `slope_step` (4), `keep_out` (`{ vec2(from, to) }`). Its method `s:points(x0, x1, y0?, y1?)` gives `{ x, y, kind, name, age, radius, roll, id }`s, sorted; two stretches that meet give what their whole gives. |
+| `procgen.cover(ground, x, depth, max_slope, wind?) → number` | How deep snow or sand lies at `x` on `ground` (a noise): `depth` on flat ground, none from `max_slope` up, more on the side away from the `wind` (-1 to 1, toward +x when above 0). |
+| `procgen.flattest(ground, x0, x1, width, step?) → number?` | Where the flattest `width`-wide stretch of `ground` (a noise) between `x0` and `x1` starts, checked every `step` (8): a spot for a cabin. `nil` when the range is too narrow. |
 
 ## Nodes
 
@@ -246,7 +279,63 @@ On a node of that class only. A script's own field or function of the same name 
 | MusicPlayer | `music:play()` | Starts it, over `fade_in`. Its `volume` may change while it plays. |
 | MusicPlayer | `music:stop()` | Stops it, over `fade_out`. |
 | MusicPlayer | `music:is_playing() → bool` | Whether it plays, or is waiting for its clip. |
+| CarvableSprite | `sprite:carve_circle(center, radius) → number` | Cuts a disc: `center` a world position, `radius` in the picture's pixels. Returns the pixels cut. The texture, the collision and any split follow before the frame is drawn. |
+| CarvableSprite | `sprite:carve_polygon(points) → number` | Cuts inside a polygon: `points` a list of world positions (3 or more). Returns the pixels cut. |
+| CarvableSprite | `sprite:carve_line(from, to, width) → number` | Cuts a line `width` picture pixels wide between two world positions, round at the ends: a saw. A line right across splits the sprite. |
+| CarvableSprite | `sprite:carve_wedge(apex, dir_a, dir_b) → number` | Cuts the wedge between two rays from `apex` (world), out to the picture's edge: a felling notch. The opening must be under 180°. |
+| CarvableSprite | `sprite:bite(point, direction, depth, width) → number` | One axe stroke: from `point` (world) along `direction`, at the first solid pixel, cuts a V `width` pixels wide and `depth` deep. 0 when it meets nothing. |
+| CarvableSprite | `sprite:pixel_solid(x, y) → bool` | Whether the picture's pixel `(x, y)` is still there (from the top-left, in the picture's pixels). |
+| CarvableSprite | `sprite:count_solid(x, y, w, h) → number` | The solid pixels left in a rectangle of the picture: how thick the hinge between two cuts is. |
+| CarvableSprite | `sprite:to_pixel(point) → vector` | A world position as a position in the picture, in its pixels from the top-left: what `pixel_solid` and `count_solid` take. `sprite:pixel_solid(p.x, p.y)` says whether a click hit wood. |
+| CarvableSprite | `sprite:area() → number` | The solid pixels left. |
 | Camera2D | `camera:shake(intensity, seconds)` | Shakes the view by up to `intensity` world units, fading out. A stronger shake goes on. |
+| NoiseLayer | `layer:sample(x) → number` | Its 1D value at `x`, with the scene's `WorldSeed`: `offset + amplitude × noise`, its flat stretches held level. |
+| NoiseLayer | `layer:sample2(x, y) → number` | Its 2D value at `(x, y)`, with the scene's `WorldSeed`. |
+| NoiseLayer | `layer:noise() → noise` | The layer as it is now, as a `procgen.noise`: fast to sample in a loop (a chunk's cells). |
+| Scatter2D | `scatter:points(x0, x1, y0?, y1?) → {point}` | The points its `ScatterKind`s place from `x0` to `x1` (and `y0` to `y1` for an Area), each `{ x, y, kind, name, age, radius, roll, id }` (`kind` from 1, `id` a stable string to save what happened to it). Any stretch gives what the whole world has there: ask for each new chunk. |
+| WorldSeed | `world:code() → string` | Its seed as a short code to show and share: `"3F7K-Q2M"`. |
+| WorldSeed | `world:set_text(text) → number` | Sets its seed from what a player typed (a code, a number or any text) and gives it. The layers and scatters follow from the next frame. |
+| TileMap | `map:set_cell(x, y, tile) → bool` | Puts `tile` (a symbol like `#` or a tile's name) in cell `x`, `y`; `nil` or an empty text empties it. Autotile terrain around it takes the tiles it calls for. Whether anything changed; cells outside the map are left alone. |
+| TileMap | `map:get_cell(x, y) → string?` | The symbol in cell `x`, `y`, or `nil` when it is empty or outside the map. |
+| TileMap | `map:erase_cell(x, y) → bool` | Empties cell `x`, `y` (autotiles around it follow). Whether anything changed. |
+| TileMap | `map:fill_rect(x, y, w, h, tile) → number` | Puts `tile` in the `w` × `h` cells from `x`, `y` (`nil` empties them). How many cells changed. |
+| TileMap | `map:cells_in_rect(x, y, w, h) → table` | The used cells of the `w` × `h` cells from `x`, `y`, row by row: `{ x, y, tile }` each. |
+| TileMap | `map:world_to_cell(position) → x?, y?` | The cell under a position in the map's parent space (the world, for a map at the top). `nil` outside the map. |
+| TileMap | `map:cell_to_world(x, y) → vector` | The parent-space position of cell `x`, `y`'s top-left corner. |
+| TileMap | `map:cell_center(x, y) → vector` | The parent-space position of cell `x`, `y`'s centre. |
+| ChunkedTileMap | `map:set_cell(x, y, tile) → bool` | As on a `TileMap`, for any cell, left of and above cell 0 too. On a chunk not made yet it is kept and used when the chunk is made. Inside a `chunk_needed` handler it is part of what the chunk is made of, not an edit. |
+| ChunkedTileMap | `map:get_cell(x, y) → string?` | The symbol in cell `x`, `y`; for a chunk not held, only what an edit put there. |
+| ChunkedTileMap | `map:erase_cell(x, y) → bool` | Empties cell `x`, `y`, as on a `TileMap`. |
+| ChunkedTileMap | `map:fill_rect(x, y, w, h, tile) → number` | Fills the `w` × `h` cells from `x`, `y`, as on a `TileMap`: the fast way to make a chunk in `chunk_needed`. |
+| ChunkedTileMap | `map:cells_in_rect(x, y, w, h) → table` | The known used cells of the rectangle, as on a `TileMap` (at most a million cells looked at). |
+| ChunkedTileMap | `map:world_to_cell(position) → x, y` | The cell under a position in the map's parent space. Never `nil`: the map has no edge. |
+| ChunkedTileMap | `map:cell_to_world(x, y) → vector` | The parent-space position of cell `x`, `y`'s top-left corner (counted from the origin cell, which moves when the camera goes far). |
+| ChunkedTileMap | `map:cell_center(x, y) → vector` | The parent-space position of cell `x`, `y`'s centre. |
+| ChunkedTileMap | `map:chunk_of(x, y) → cx, cy` | The chunk holding cell `x`, `y`. |
+| ChunkedTileMap | `map:chunk_rect(cx, cy) → x, y, w, h` | The cells of chunk `cx`, `cy`. |
+| ChunkedTileMap | `map:is_chunk_loaded(cx, cy) → bool` | Whether chunk `cx`, `cy` is held now. |
+| ChunkedTileMap | `map:loaded_chunks() → table` | The chunks held now, as vectors (`c.x`, `c.y`), sorted. |
+| ChunkedTileMap | `map:edited_chunks() → table` | The chunks with edits (cells changed since they were made), as vectors, sorted. |
+| ChunkedTileMap | `map:origin_cell() → x, y` | The cell at the map's own (0, 0). It moves by whole chunks when the camera goes far (`rebase_distance`), and the world moves back with it. |
+| RigidBody2D | `body:apply_impulse(impulse, at?)` | Pushes the body once at the next step. `impulse` is a `vector` in pixel units: 100 on a 1 kg body adds 100 pixels a second. `at` is a point in the world (pixels); without it the push goes through the centre of mass and does not spin the body. |
+| RigidBody2D | `body:apply_force(force, at?)` | Pushes the body during the next step (pixel units). Call it every physics step for a steady push, like wind or a rocket. |
+| RigidBody2D | `body:apply_torque(torque)` | Turns the body during the next step (pixel units, clockwise when positive). Call it every physics step for a steady turn. |
+| RigidBody2D | `body:apply_torque_impulse(impulse)` | Spins the body once (pixel units, clockwise when positive). |
+| RigidBody2D | `body:is_sleeping()` | The body stopped and fell asleep. A push or a hit wakes it; so does setting `sleeping` to false. |
+| RigidBody2D | `body:set_pieces(pieces)` | Gives the body more pieces: a list of convex polygons, each a list of up to 8 `vector` corners in the body's own pixels. They join its shapes at the next step, which works the mass out again; the body keeps its place, turn and speed. `{}` takes them away. A `CarvableSprite` child does this itself. |
+| HingeJoint2D | `joint:force()` | The force the joint carried in the last step, in newtons. |
+| HingeJoint2D | `joint:torque()` | The torque the joint carried in the last step, in newton metres. |
+| HingeJoint2D | `joint:angle()` | The angle between the two bodies after the last step, in degrees from where they started (clockwise is positive). |
+| HingeJoint2D | `joint:is_broken()` | The joint broke (or `broken` was set) and holds nothing. |
+| WeldJoint2D | `joint:force()` | The force the weld carried in the last step, in newtons. |
+| WeldJoint2D | `joint:torque()` | The torque the weld carried in the last step, in newton metres. |
+| WeldJoint2D | `joint:is_broken()` | The weld broke (or `broken` was set) and holds nothing. |
+| Camera2D | `camera:zoom_to(factor, seconds?, ease?)` | Glides `zoom` to `factor` over `seconds` (0.5 by default; 0 at once), along an ease named as a `Tween`'s (`"QuadInOut"` by default). With `whole_zoom` on, the view steps through whole zooms, so pixels stay sharp. |
+| Camera2D | `camera:frame(targets, margin?, seconds?)` | Keeps every target (a `vec2` or a node, followed as it moves) in view: moves to their middle and zooms out as far as they need, with `margin` canvas pixels of room (16), never in past `zoom`; blends there over `seconds` (0.5). For a falling tree: `{stump, top}`. |
+| Camera2D | `camera:release(seconds?)` | Stops framing: back to the camera's own view over `seconds` (0.5). |
+| Decals2D | `decals:stamp(texture?, position, rotation?)` | Leaves a mark: the picture at `texture` (a path; `nil` or `""`, the layer's own) centred on a world point, turned `rotation` radians. Past `max_stamps` the oldest goes. An error past 64 different pictures. |
+| Decals2D | `decals:clear()` | Forgets every mark. |
+| Sky2D | `sky:ambient() → color` | The light of the hour (`time_of_day`): what its `darkness` is set to. |
 
 ## Engine signals
 
@@ -261,6 +350,15 @@ Connect a script function to them by name: `self:connect("Start", "clicked", "on
 | `particles_finished` | Particles2D | — |
 | `body_entered` | Area2D | the body |
 | `body_exited` | Area2D | the body |
+| `chunk_needed` | ChunkedTileMap | the chunk's x and y, its first cell's x and y, its width and height in cells, and the map's seed |
+| `chunk_dropped` | ChunkedTileMap | the chunk's x and y |
+| `origin_shifted` | ChunkedTileMap | how far everything beside the map moved (a vector) |
+| `body_entered` | RigidBody2D | the body it touches |
+| `body_exited` | RigidBody2D | the body it no longer touches |
+| `broken` | HingeJoint2D | — |
+| `broken` | WeldJoint2D | — |
+| `carved` | CarvableSprite | the pixels cut since the last one |
+| `split` | CarvableSprite | a list of the new pieces |
 | `clicked` | Button | — |
 | `text_changed` | TextInput | the text |
 | `text_submitted` | TextInput | the text (Enter) |
@@ -391,6 +489,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `limits` | bool | `false` | On: the view stays inside limit_min and limit_max. |
 | `limit_min` | vector | `vec2(0, 0)` | The top-left corner the view may show, in world pixels, when limits is on. |
 | `limit_max` | vector | `vec2(1024, 1024)` | The bottom-right corner the view may show, in world pixels, when limits is on. |
+| `whole_zoom` | bool | `false` | On: the zoom the view shows is a whole number (2, 3, 8) or a whole share (1/2, 1/3), so every art pixel stays the same size while a zoom moves or a framing fits. Use it with pixel_snap. |
 
 ### CanvasLayer
 
@@ -402,6 +501,54 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `scale` | vector | `vec2(1, 1)` | Grows or shrinks the whole layer: 1 is its own size. |
 | `visible` | bool | `true` | Off hides the layer and everything on it. |
 
+### CarvableSprite
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `texture` | string | `""` | The picture to cut: an image file from the project. The node keeps its own copy. |
+| `normal_map` | string | `""` | A normal map the size of texture (ADR-111), cut with it so lights still shade the cut faces. Empty: lit flat. |
+| `carved_mask` | string | `""` | Optional: a picture the size of texture whose clear pixels start cut, for a log already notched. Empty: the picture starts whole. |
+| `centered` | bool | `true` | On: the picture is centred on the node. Off: its top-left corner is there. |
+| `offset` | vector | `vec2(0, 0)` | Moves the picture from the node's place, in pixels. |
+| `modulate` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | Tints the picture: white keeps its colours, and its alpha fades it. |
+| `filter` | string | `"Nearest"` | Nearest keeps pixel art sharp when it grows. Linear smooths it. |
+| `alpha_threshold` | number | `0.5` | Pixels at least this opaque (0 to 1) are solid and can be cut; the others are already empty. |
+| `splits` | bool | `true` | On: a cut that goes all the way through splits the sprite. It keeps the biggest piece; each other piece becomes a new CarvableSprite beside it. Off: it stays one node. |
+| `connectivity` | string | `"Four"` | Four: pixels that touch only at a corner are apart, so a thin diagonal cut goes through. Eight: a corner holds them together. |
+| `min_piece_area` | number | `6` | Pieces smaller than this many pixels are crumbs: a split clears them instead of making a node for each. |
+| `simplify` | number | `0.75` | How far, in pixels, the collision outline may stray from the pixels to stay simple. 0 follows every pixel step. |
+| `pixels_per_metre` | number | `100` | Pixels in one metre, for the convex shapes a rigid body takes. |
+| `visible` | bool | `true` | Off hides the node and its children. They still run. |
+| `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
+
+### ChunkedTileMap
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the map's origin cell is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `cell_size` | vector | `vec2(16, 16)` | The width and height of one cell, in pixels. |
+| `tile_set` | string | `""` | The tile set file (.etileset): its symbols and the picture they come from. |
+| `normal_map` | string | `""` | A normal map of the tile set's picture, with the same cells. A Light2D shades the tiles with it. Empty: lit flat. |
+| `modulate` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | Tints every tile: white keeps their colours, and its alpha fades them. |
+| `collision_layer` | integer | `0` | The layers its solid tiles are on, as bits (1, 2, 4…). 0: bodies pass through. |
+| `casts_shadow` | bool | `true` | On: it stops the light of a Light2D whose shadows are on, and leaves a shadow behind it. |
+| `chunk_size` | integer | `32` | How many cells wide and tall one chunk is. 32 suits most games. |
+| `chunk_rows` | integer | `0` | 0: the map goes on forever up and down. Otherwise only that many rows of chunks are made, from the top row down: endless sideways only. |
+| `load_radius` | integer | `1` | How many chunks around the camera's view are made ahead of time. |
+| `unload_radius` | integer | `2` | Chunks farther than this many from the view are dropped (their edits are kept). |
+| `chunks_per_frame` | integer | `2` | The most chunks made in one frame ahead of the view, so no frame stutters. |
+| `generate_budget_ms` | number | `2` | The most milliseconds per frame spent making chunks ahead of the view. |
+| `seed` | integer | `0` | Given to the generator: the same seed makes the same world. |
+| `rebase_distance` | number | `16384` | When the camera is this many pixels from the origin, the world moves back to it, so far-away places stay precise. 0: never. |
+| `edits` | table | `{}` | The cells changed since the generator made them, by chunk. Saved; only chunks with changes are written. |
+| `visible` | bool | `true` | Off hides the node and its children. They still run. |
+| `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
+
 ### CollisionShape2D
 
 | Property | Kind | Default | What it does |
@@ -410,9 +557,11 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
 | `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
 | `visible` | bool | `true` | Off: hidden with everything under it, in the game and the editor. It still runs, moves and collides. |
-| `shape` | string | `"Rect"` | Rect uses size, Circle uses radius. It gives its parent area or body this shape. |
+| `shape` | string | `"Rect"` | Rect uses size, Circle uses radius, Capsule radius and height, Polygon points. It gives its parent area or body this shape. |
 | `size` | vector | `vec2(32, 32)` | The rectangle's width and height, in pixels, centred on the node. |
-| `radius` | number | `16` | The circle's radius, in pixels. |
+| `radius` | number | `16` | The circle's or capsule's radius, in pixels. |
+| `height` | number | `64` | The capsule's full height, in pixels, ends included. |
+| `points` | array | `{}` | The polygon's corners, in the node's own pixels: at most 8, making a convex shape (a dent is filled in). |
 | `disabled` | bool | `false` | On: the shape takes no part in collisions or areas. |
 | `casts_shadow` | bool | `false` | On: it stops the light of a Light2D whose shadows are on, and leaves a shadow behind it. |
 
@@ -423,6 +572,20 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `color` | color | `{ r = 0.20000000298023224, g = 0.2199999988079071, b = 0.4000000059604645, a = 1 }` | What no light reaches turns this colour. White changes nothing, black hides it. |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 | `z` | number | `50` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
+
+### Decals2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `texture` | string | `""` | The picture a stamp uses when it names none. Empty: a square of color. |
+| `color` | color | `{ r = 0.625, g = 0.703125, b = 0.8125, a = 0.796875 }` | Multiplies every mark's colour (a square's colour without a texture). |
+| `size` | vector | `vec2(3, 2)` | The square's size, in pixels, when there is no texture. |
+| `max_stamps` | integer | `2048` | The most marks kept. Past that the oldest goes. |
+| `chunk_size` | number | `256` | The side of the squares marks are kept in, in pixels. Only the squares the camera sees are drawn. |
+| `fade_seconds` | number | `0` | How many seconds a mark takes to fade away. 0: marks stay. |
+| `fade_rate` | number | `1` | How fast marks fade: 1 as fade_seconds says, 2 twice as fast, 0 not at all for now. |
+| `visible` | bool | `true` | Off hides the node and its children. They still run. |
+| `z` | number | `1` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
 
 ### HBox
 
@@ -435,6 +598,27 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `min_size` | vector | `vec2(0, 0)` | The smallest width and height it may take, in pixels. |
 | `expand` | bool | `false` | In a VBox or HBox: it takes a share of the room left over. |
 | `visible` | bool | `true` | Off hides it and its children; they take no input. |
+
+### HingeJoint2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `visible` | bool | `true` | Off: hidden with everything under it, in the game and the editor. It still runs, moves and collides. |
+| `node_a` | string | `""` | The path from the joint to the first body. Empty pins node_b to the world. |
+| `node_b` | string | `""` | The path from the joint to the second body. |
+| `collide_connected` | bool | `false` | On: the two bodies still bump into each other. |
+| `limit_enabled` | bool | `false` | On: the angle between the bodies stays between lower_angle and upper_angle. |
+| `lower_angle` | number | `0` | The smallest angle, in degrees from where they started. |
+| `upper_angle` | number | `0` | The largest angle, in degrees from where they started. |
+| `motor_enabled` | bool | `false` | On: a motor turns the bodies at motor_speed. |
+| `motor_speed` | number | `0` | The motor's speed in degrees a second. 0 makes it a brake. |
+| `max_motor_torque` | number | `0` | The most the motor can turn, in newton metres. |
+| `break_force` | number | `0` | It breaks when pulled harder than this, in newtons. 0 never breaks. |
+| `break_torque` | number | `0` | It breaks when twisted harder than this, in newton metres. 0 never breaks. |
+| `broken` | bool | `false` | On: broken, holding nothing. Set it off to join the bodies again. |
 
 ### Image
 
@@ -537,6 +721,34 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 | `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
 
+### NoiseLayer
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `visible` | bool | `true` | Off: the preview is hidden with everything under it. Sampling still works. |
+| `stream` | string | `"noise"` | The name of its random stream: layers with different names are unrelated, whatever the seed. |
+| `kind` | string | `"Gradient"` | Value is soft and blobby; Gradient (Perlin-style) has fewer grid marks. |
+| `feature_size` | number | `200` | The size of the biggest bumps, in pixels: 200 makes a hill about every 200 pixels (the noise's scale; scale is the node's own size). |
+| `octaves` | integer | `3` | How many layers of finer detail are added on top, 1 to 12. |
+| `lacunarity` | number | `2` | How much finer each octave is than the one before (usually 2). |
+| `gain` | number | `0.5` | How much weaker each octave is than the one before (usually 0.5). |
+| `ridged` | bool | `false` | On: the noise folds into sharp crests: ridges, ravines, veins. |
+| `warp` | number | `0` | How far another noise pushes this one around, in pixels: 0 is off, about half the scale twists it. |
+| `amplitude` | number | `1` | What the noise (-1 to 1) is multiplied by: 60 makes hills 60 pixels up and down. |
+| `offset` | number | `0` | What is added after amplitude: where the middle of the hills is. |
+| `flats` | array | `{}` | Stretches held level along x, each (centre x, half width): a cabin's spot. 1D values only. |
+| `flat_blend` | number | `48` | How many pixels a flat stretch takes to ease back into the hills. |
+| `preview` | string | `"None"` | What it draws: None, Line (the 1D values), Ground (the line filled below) or Field (the 2D values as cells). |
+| `preview_size` | vector | `vec2(640, 360)` | The area the preview covers, from the node's (0, 0). |
+| `follow_camera` | bool | `false` | On: the preview covers the camera's view and follows it, endlessly, instead of preview_size. |
+| `preview_step` | number | `8` | The preview's detail in pixels: a line point or a field cell every that many. |
+| `color` | color | `{ r = 0.8600000143051147, g = 0.8999999761581421, b = 0.9599999785423279, a = 1 }` | The line's or the ground's colour; the field's colour at its highest. |
+| `low_color` | color | `{ r = 0.07999999821186066, g = 0.10000000149011612, b = 0.1599999964237213, a = 1 }` | The field's colour at its lowest. |
+| `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
+
 ### Occluder2D
 
 | Property | Kind | Default | What it does |
@@ -615,6 +827,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `color_end` | color | `{ r = 1, g = 0.30000001192092896, b = 0.10000000149011612, a = 0 }` | A particle's colour when it dies. It fades there over its lifetime. |
 | `seed` | integer | `1` | Picks the random pattern. The same seed gives the same particles each time. |
 | `local_coords` | bool | `false` | On: particles move with the node. Off: they stay in the world, so a moving emitter leaves a trail. |
+| `wind_factor` | number | `0` | How much the scene's wind (a WindZone2D) carries the particles: 1 moves them with the air, 0 (the default) ignores it. |
 | `blend` | string | `"Alpha"` | How it mixes with what is under it: Alpha lays it over, Add makes it glow, Multiply darkens, Screen lightens softly. |
 | `material` | string | `""` | The shader it is drawn through: a built-in (outline, flash, dissolve, water, crt, palette_swap) or a project .eshader file. Empty: none. |
 | `material_params` | table | `{}` | The values the scene gives the shader's parameters, by name. The others keep the shader's defaults. |
@@ -665,6 +878,71 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `expand` | bool | `false` | In a VBox or HBox: it takes a share of the room left over. |
 | `visible` | bool | `true` | Off hides it and its children; they take no input. |
 
+### RigidBody2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `visible` | bool | `true` | Off: hidden with everything under it, in the game and the editor. It still runs, moves and collides. |
+| `collision_layer` | integer | `1` | The layers it sits on (bit n is layer n + 1). |
+| `collision_mask` | integer | `1` | The layers it collides with. Two rigid bodies collide when each one's mask holds the other's layer. |
+| `mass` | number | `0` | Its weight in kilograms. 0 works it out from its shapes and density. |
+| `density` | number | `1` | Kilograms per square metre of its shapes, when mass is 0. Water is about 1000 per metre of depth; 1 makes a 1 m square weigh 1 kg. |
+| `friction` | number | `0.6` | How much it grips: 0 is ice, 0.5 wood on wood, 1 rubber. |
+| `restitution` | number | `0` | How much it bounces: 0 does not, 1 bounces back as fast. |
+| `linear_damping` | number | `0` | Slows its movement down over time, like air (per second). |
+| `angular_damping` | number | `0` | Slows its spin down over time (per second). |
+| `gravity_scale` | number | `1` | How strongly gravity pulls it: 1 normal, 0 floats, -1 falls up. |
+| `linear_velocity` | vector | `vec2(0, 0)` | How it moves, in pixels a second. Set it to throw the body. |
+| `angular_velocity` | number | `0` | How fast it spins, in degrees a second (clockwise on screen). |
+| `can_sleep` | bool | `true` | On: it may fall asleep when it stops, which saves time. A push or a hit wakes it. |
+| `sleeping` | bool | `false` | Asleep now. Set it off to wake the body; on to start it asleep. |
+| `ccd` | bool | `false` | On: fast bodies never pass through other moving bodies (thrown axes, bullets). Against walls and floors it is always on. |
+| `lock_rotation` | bool | `false` | On: it never turns. |
+| `wind_drag` | number | `0` | How much a WindZone2D's wind pushes it (v0.5 W1): newtons per metre a second of wind. 0 (the default) does not feel the wind; a light crate takes about 0.5, a sheet or a leaf a few times more. |
+
+### Scatter2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `visible` | bool | `true` | Off: the preview is hidden with everything under it. |
+| `stream` | string | `"scatter"` | The name of its random stream: scatters with different names never place alike. |
+| `mode` | string | `"Line"` | Line: along x, on the ground. Area: anywhere in the region. |
+| `ground` | string | `""` | A NoiseLayer (a path from this node) whose 1D values are the ground's y. Empty: flat ground at y 0. |
+| `region` | vector | `vec2(640, 360)` | The area the preview fills, from the node's (0, 0): a Line uses its width. |
+| `follow_camera` | bool | `false` | On: the preview fills the camera's view and follows it, endlessly. |
+| `tries` | integer | `4` | Candidate spots per cell, 1 to 16: more pack the points closer. |
+| `cell` | number | `0` | The candidate grid's cell, in pixels. 0 uses the smallest kind radius. |
+| `relief_reach` | number | `96` | How far each side the ground is compared with for a kind's relief, in pixels. |
+| `slope_step` | number | `4` | How far each side the ground's slope is measured, in pixels. |
+| `keep_out` | array | `{}` | Stretches of x where nothing is placed, each (from, to): the cabin, a path. |
+| `preview` | bool | `true` | On: its points are drawn with their kinds' markers. |
+| `preview_rules` | bool | `false` | On: tinted bands show where each kind may stand (its rules and mask), in its marker's colour under the ground, and the keep-out ranges in red. To tune by eye. |
+| `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
+
+### ScatterKind
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `radius` | number | `32` | The space it keeps around itself, in pixels: no other point stands closer. |
+| `weight` | number | `1` | How often it is chosen among the kinds allowed at a spot. 0 turns it off. |
+| `height` | vector | `vec2(-1000000, 1000000)` | The ground's y it may stand at (min, max), in pixels, down positive. |
+| `slope` | vector | `vec2(0, 100)` | How steep the ground may be (min, max): 0 is flat, 1 is 45°. |
+| `relief` | vector | `vec2(-1000000, 1000000)` | How much higher than the ground around it (min, max), in pixels: above 0 a crest, below 0 a sheltered hollow. |
+| `depth` | vector | `vec2(-1000000, 1000000)` | How far below the ground (min, max), in pixels: Area scatters only. |
+| `mask` | string | `""` | A NoiseLayer (a path from this node) whose value must fall in mask_range: dry ground, a clearing. Empty: no mask. |
+| `mask_range` | vector | `vec2(-1000000, 1000000)` | The mask's allowed values (min, max). |
+| `age` | vector | `vec2(0, 0)` | The ages it is drawn with (min, max), in the game's own unit (years). |
+| `age_bias` | number | `1` | How ages spread: 1 evenly, 2 or more mostly young (a natural forest), below 1 mostly old. |
+| `marker` | string | `"Dot"` | How its points are drawn when the scatter previews: None, Dot, Tree or Rock. |
+| `color` | color | `{ r = 0.4000000059604645, g = 0.75, b = 0.44999998807907104, a = 1 }` | The marker's colour. |
+| `size` | vector | `vec2(8, 32)` | The marker's size in pixels: a Tree's width and its height at the oldest age. |
+
 ### ScreenEffect
 
 | Property | Kind | Default | What it does |
@@ -704,6 +982,58 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `casts_shadow` | bool | `false` | On: it stops the light of a Light2D whose shadows are on, and leaves a shadow behind it. |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 | `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
+
+### Sky2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `time_of_day` | number | `12` | The hour, 0 to 24: 0 is midnight, 12 noon. It wraps. |
+| `sunrise` | number | `7` | The hour the sun comes up: dawn's colours are there. |
+| `sunset` | number | `17` | The hour the sun goes down: dusk's colours are there. |
+| `night_top` | color | `{ r = 0.015625, g = 0.03125, b = 0.09375, a = 1 }` | The top of the sky at night. |
+| `night_bottom` | color | `{ r = 0.078125, g = 0.09375, b = 0.203125, a = 1 }` | The bottom of the sky at night, at the horizon. |
+| `dawn_top` | color | `{ r = 0.234375, g = 0.296875, b = 0.515625, a = 1 }` | The top of the sky at sunrise. |
+| `dawn_bottom` | color | `{ r = 0.9375, g = 0.65625, b = 0.546875, a = 1 }` | The bottom of the sky at sunrise, where the sun comes up. |
+| `day_top` | color | `{ r = 0.453125, g = 0.625, b = 0.84375, a = 1 }` | The top of the sky by day. |
+| `day_bottom` | color | `{ r = 0.796875, g = 0.875, b = 0.953125, a = 1 }` | The bottom of the sky by day, paler near the horizon. |
+| `dusk_top` | color | `{ r = 0.203125, g = 0.203125, b = 0.421875, a = 1 }` | The top of the sky at sunset. |
+| `dusk_bottom` | color | `{ r = 0.875, g = 0.5, b = 0.421875, a = 1 }` | The bottom of the sky at sunset. |
+| `night_ambient` | color | `{ r = 0.3125, g = 0.359375, b = 0.53125, a = 1 }` | The light at night: what the darkness turns things. |
+| `dawn_ambient` | color | `{ r = 0.75, g = 0.6875, b = 0.703125, a = 1 }` | The light at sunrise. |
+| `day_ambient` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | The light by day. White changes nothing. |
+| `dusk_ambient` | color | `{ r = 0.703125, g = 0.546875, b = 0.59375, a = 1 }` | The light at sunset. |
+| `stars` | number | `1` | How bright the stars are on a clear night, 0 to 1. 0: none (clouds). |
+| `star_count` | integer | `140` | How many stars. |
+| `twinkle` | number | `0.5` | How much the stars twinkle, 0 to 1. |
+| `seed` | integer | `1` | Picks where the stars are. |
+| `darkness` | string | `""` | A Darkness2D whose colour follows the ambient light, as a path from this node. Empty: none. |
+| `bands` | integer | `0` | Above 1: the gradient is drawn in that many flat bands. 0 or 1: smooth. |
+| `visible` | bool | `true` | Off hides the node and its children. They still run. |
+| `z` | number | `-100` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
+
+### Snowfall2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `intensity` | number | `0.4` | How hard it snows: 0 none, around 0.3 light snow, 1 a blizzard. |
+| `blend_seconds` | number | `3` | How many seconds the snow takes to follow a change of intensity. 0: at once. |
+| `layers` | integer | `3` | How many layers of depth, 1 to 4. |
+| `density` | number | `8` | Flakes in each layer per 100 × 100 pixels, at intensity 1. |
+| `fall_speed` | number | `42` | How fast the nearest flakes fall, in pixels a second. Far ones fall slower. |
+| `flake_size` | number | `2` | The nearest flakes' size, in pixels. The farthest are 1 pixel. |
+| `wobble` | number | `4` | How far each flake sways from side to side as it falls, in pixels. |
+| `near_scroll` | number | `1.25` | How fast the nearest layer scrolls compared with the world: above 1 it rushes past in front. |
+| `far_scroll` | number | `0.4` | How fast the farthest layer scrolls compared with the world: below 1 it is far behind. |
+| `color` | color | `{ r = 1, g = 1, b = 1, a = 0.953125 }` | The nearest flakes' colour. |
+| `far_color` | color | `{ r = 0.796875, g = 0.859375, b = 0.953125, a = 0.5 }` | The farthest flakes' colour: fainter, as seen through the snow. |
+| `wind_factor` | number | `1` | How much the scene's wind carries the snow. 0: it falls straight. |
+| `storm_speed` | number | `1` | How much faster it falls and drifts in a blizzard: at intensity 1 its speeds are this much more (1 doubles them). |
+| `fog` | string | `""` | A ScreenEffect (a whiteout pass) whose amount follows the intensity, as a path from this node. Empty: none. |
+| `fog_from` | number | `0.6` | The intensity where the fog starts. |
+| `fog_max` | number | `0.7` | The fog's amount at intensity 1. |
+| `seed` | integer | `1` | Picks where the flakes are. The same seed falls the same way. |
+| `visible` | bool | `true` | Off hides the node and its children. They still run. |
+| `z` | number | `10` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
 
 ### Sprite
 
@@ -865,6 +1195,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 |---|---|---|---|
 | `theme` | string | `"dark"` | The look of every control under it: dark or light. |
 | `keyboard` | bool | `true` | On: keys move focus and press buttons. Off: only the pointer works, so a game's keys reach the game. |
+| `safe_area` | bool | `true` | On: controls stay clear of a phone's notch, rounded corners and home bar. Off: they use the whole screen (a backdrop that reaches under the notch). |
 
 ### VBox
 
@@ -877,3 +1208,45 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `min_size` | vector | `vec2(0, 0)` | The smallest width and height it may take, in pixels. |
 | `expand` | bool | `false` | In a VBox or HBox: it takes a share of the room left over. |
 | `visible` | bool | `true` | Off hides it and its children; they take no input. |
+
+### WeldJoint2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `visible` | bool | `true` | Off: hidden with everything under it, in the game and the editor. It still runs, moves and collides. |
+| `node_a` | string | `""` | The path from the joint to the first body. Empty glues node_b to the world. |
+| `node_b` | string | `""` | The path from the joint to the second body. |
+| `collide_connected` | bool | `false` | On: the two bodies still bump into each other. |
+| `stiffness` | number | `0` | 0 is rigid. Above 0 it bends like a spring, this many times a second. |
+| `damping` | number | `0` | How fast a bending weld stops wobbling: 0 never, 1 at once. |
+| `break_force` | number | `0` | It breaks when pulled harder than this, in newtons. 0 never breaks. |
+| `break_torque` | number | `0` | It breaks when twisted harder than this, in newton metres. 0 never breaks. |
+| `broken` | bool | `false` | On: broken, holding nothing. Set it off to glue the bodies again. |
+
+### WindZone2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `direction` | vector | `vec2(1, 0)` | The way it blows. (1, 0) is to the right. |
+| `strength` | number | `30` | The steady wind, in pixels a second. |
+| `gust_strength` | number | `1` | How much a full gust adds, as a share of strength: 1 doubles it, 0 has no gusts. |
+| `gust_interval` | number | `4` | About how many seconds from one gust to the next. |
+| `gust_speed` | number | `160` | How fast a gust rolls across the world, in pixels a second, so trees bend one after the other. 0: everywhere at once. |
+| `turbulence` | number | `8` | Swirls on top of the wind, in pixels a second. 0: smooth wind. |
+| `turbulence_size` | number | `96` | How big one swirl is, in pixels. |
+| `size` | vector | `vec2(0, 0)` | The box it blows in, centred on the node. (0, 0): everywhere. |
+| `falloff` | number | `32` | With a size: how many pixels inside the box's edge the wind fades in. |
+| `seed` | integer | `1` | Picks the gust pattern. The same seed blows the same way each time. |
+| `enabled` | bool | `true` | Off: no wind from this zone. |
+
+### WorldSeed
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `seed` | integer | `0` | The world's seed, 0 to 4294967295. The same number makes the same world. |

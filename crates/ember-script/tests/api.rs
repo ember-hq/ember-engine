@@ -1425,6 +1425,160 @@ end
     );
 }
 
+/// v0.5 C1: a script cuts a `CarvableSprite` in world positions, hears
+/// `carved` and `split`, and gets the new piece as a node.
+#[test]
+fn scripts_carve_a_sprite_and_hear_it_split() {
+    let mut tree = rooted("scripts/a.luau");
+    let mut img = ember_core::Image::new(60, 10);
+    for y in 0..10 {
+        for x in 0..60 {
+            img.set_pixel(x, y, ember_core::Color::WHITE);
+        }
+    }
+    let log = spawn(
+        &mut tree,
+        ember_scene::CarvableSprite::from_image(img)
+            .named("Log")
+            .at(Vec2::new(100.0, 50.0)),
+    );
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            r#"
+export = { cut = 0, bitten = 0, pieces = 0, piece_area = 0, solid = true, hinge = 0, left = 0 }
+function ready(self)
+    self:connect("Log", "carved", "on_carved")
+    self:connect("Log", "split", "on_split")
+end
+local done = false
+function process(self, dt)
+    if done then return end
+    done = true
+    local log = self:get_node("Log")
+    -- World x 100 is the picture's middle; the left edge is world x 70.
+    self.bitten = log:bite(vec2(60, 50), vec2(1, 0), 3, 4)
+    log:carve_line(vec2(90, 40), vec2(90, 60), 2)
+    self.solid = log:pixel_solid(0, 0)
+    self.hinge = log:count_solid(0, 4, 60, 1)
+    self.left = log:area()
+end
+function on_carved(self, n)
+    self.cut = self.cut + n
+end
+function on_split(self, pieces)
+    self.pieces = #pieces
+    self.piece_area = pieces[1]:area()
+end
+"#,
+        )],
+    );
+    g.frames(2);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    let root = g.tree.root().unwrap();
+    let int = |g: &Game, k: &str| match g.field(root, k) {
+        Some(Variant::Int(n)) => n,
+        Some(Variant::Float(f)) => f as i64,
+        other => panic!("{k}: {other:?}"),
+    };
+    assert!(int(&g, "bitten") > 0);
+    assert_eq!(int(&g, "pieces"), 1);
+    assert_eq!(g.field(root, "solid"), Some(Variant::Bool(true)));
+    // The cut at world x 90 is picture x 20: the piece left of it.
+    let piece_area = int(&g, "piece_area");
+    let kept = g
+        .tree
+        .get_as::<ember_scene::CarvableSprite>(log)
+        .unwrap()
+        .area() as i64;
+    assert!(piece_area > 100 && piece_area < 200, "{piece_area}");
+    assert_eq!(int(&g, "left"), kept + piece_area, "before the split");
+    assert_eq!(int(&g, "cut"), 600 - kept - piece_area);
+    assert!(int(&g, "hinge") < 60);
+}
+
+/// v0.5 W1 (ADR-125): a script reads the wind, stamps tracks, zooms and
+/// frames the camera, and reads the sky's light.
+#[test]
+fn scripts_drive_the_winter_world() {
+    let mut tree = rooted("scripts/a.luau");
+    let mut zone = ember_scene::WindZone2D::new().blowing(Vec2::X, 50.0);
+    zone.gust_strength = 0.0;
+    zone.turbulence = 0.0;
+    spawn(&mut tree, zone);
+    let decals = spawn(&mut tree, ember_scene::Decals2D::new().named("Tracks"));
+    let cam = spawn(&mut tree, ember_scene::Camera2D::new().named("Cam"));
+    spawn(
+        &mut tree,
+        ember_scene::Sky2D::new().at_hour(12.0).named("Sky"),
+    );
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            r#"
+export = { wind = vec2(0, 0), gust = -1, light = 0 }
+function process(self, dt)
+    self.wind = physics.wind_at(vec2(10, 20))
+    self.gust = physics.gust_at(vec2(10, 20))
+    self.light = self:get_node("Sky"):ambient().r
+    local tracks = self:get_node("Tracks")
+    tracks:stamp(nil, vec2(5, 5), 0.5)
+    tracks:stamp("", vec2(6, 5))
+end
+function ready(self)
+    local cam = self:get_node("Cam")
+    cam:zoom_to(4, 0)
+    cam:frame({ vec2(0, 0), vec2(10, 10), self:get_node("Tracks") }, 8, 0)
+    cam:release(0)
+    cam:zoom_to(2, 1, "Linear")
+end
+"#,
+        )],
+    );
+    g.frames(3);
+    assert_eq!(g.tree.take_script_errors(), Vec::<String>::new());
+    let root = g.tree.root().unwrap();
+    assert_eq!(
+        g.field(root, "wind"),
+        Some(Variant::Vec2(Vec2::new(50.0, 0.0)))
+    );
+    // Whole numbers come back from Luau as ints.
+    assert_eq!(g.field(root, "gust"), Some(Variant::Int(0)));
+    assert_eq!(g.field(root, "light"), Some(Variant::Int(1)));
+    assert_eq!(
+        g.tree
+            .get_as::<ember_scene::Decals2D>(decals)
+            .unwrap()
+            .len(),
+        6
+    );
+    let c = g.tree.get_as::<ember_scene::Camera2D>(cam).unwrap();
+    assert!(c.is_zooming() && !c.is_framing());
+    assert!(c.zoom < 4.0 && c.zoom > 2.0, "{}", c.zoom);
+}
+
+#[test]
+fn a_bad_ease_or_target_is_an_error() {
+    let mut tree = rooted("scripts/a.luau");
+    spawn(&mut tree, ember_scene::Camera2D::new().named("Cam"));
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            r#"
+function ready(self)
+    assert(not pcall(function() self:get_node("Cam"):zoom_to(2, 1, "Wobbly") end))
+    assert(not pcall(function() self:get_node("Cam"):frame({ 3 }) end))
+end
+"#,
+        )],
+    );
+    g.frames(1);
+    assert_eq!(g.tree.take_script_errors(), Vec::<String>::new());
+}
+
 #[test]
 fn a_method_of_another_class_is_not_there_and_a_scripts_own_comes_first() {
     let mut tree = rooted("scripts/a.luau");
@@ -1631,6 +1785,39 @@ fn a_script_reads_the_size_of_the_screen() {
     assert_eq!(g.field(t, "tall"), Some(Variant::Float(600.0)));
 }
 
+/// v0.5 H2: a HUD asks where the notch leaves room, and which way up.
+#[test]
+fn a_script_reads_the_safe_area_and_the_orientation() {
+    use ember_core::math::Rect;
+    use ember_servers::RenderingServer as _;
+    let mut tree = NodeTree::new();
+    let t = tree.insert(Timer::new(1.0).named("Hud"));
+    tree.set_root(t);
+    tree.set_script(t, ScriptRef::new("scripts/a.luau"));
+    tree.set_safe_area(Some(Rect::new(0.0, 40.0, 270.0, 530.0)));
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            "export = { top = float(0), bottom = float(0), y = float(0), h = float(0), way = \"\" }\n\
+             function process(self)\n\
+               local a = window.safe_area()\n\
+               self.top = a.top self.bottom = a.bottom self.y = a.position.y self.h = a.size.y\n\
+               self.way = window.orientation()\n\
+             end",
+        )],
+    );
+    g.render.begin_frame(Rect::new(0.0, 0.0, 270.0, 600.0));
+    g.render.end_frame();
+    g.frames(1);
+    assert_eq!(g.tree.take_script_errors(), Vec::<String>::new());
+    assert_eq!(g.field(t, "top"), Some(Variant::Float(40.0)));
+    assert_eq!(g.field(t, "bottom"), Some(Variant::Float(30.0)));
+    assert_eq!(g.field(t, "y"), Some(Variant::Float(40.0)));
+    assert_eq!(g.field(t, "h"), Some(Variant::Float(530.0)));
+    assert_eq!(g.field(t, "way"), Some(Variant::String("portrait".into())));
+}
+
 /// `is_valid` is for a node that may be gone: it says so, with no error.
 #[test]
 fn is_valid_is_false_for_a_node_that_was_freed() {
@@ -1827,4 +2014,410 @@ end
     assert_eq!(g.field(root, "has_nine"), Some(Variant::Bool(false)));
     assert_eq!(g.field(root, "nothing"), Some(Variant::Bool(true)));
     assert_eq!(g.field(root, "left"), Some(Variant::Float(1.0)));
+}
+
+/// v0.5 G1 (ADR-121): `procgen` from Luau gives what the engine gives in
+/// Rust, the same every time, and chunks meet without seams.
+#[test]
+fn procgen_is_seeded_and_seamless_from_luau() {
+    use ember_core::procgen::{Noise, NoiseParams, WorldSeed};
+    let tree = rooted("scripts/a.luau");
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            r#"
+-- At the top level: procgen needs no node.
+local hills = procgen.noise(42, "hills", { scale = 300, amplitude = 60, offset = 250 })
+local at = hills:sample(123)
+export = { at = float(0), code = "", back = int(0), chunks_ok = false, count = int(0),
+           rolls = "", hash_ok = false, flat = float(0), noise_builtin = false }
+function ready(self)
+    self.at = at
+    self.code = procgen.code(12345)
+    self.back = procgen.seed(self.code)
+    local trees = procgen.scatter(42, "trees", {
+        ground = hills,
+        kinds = {
+            { name = "pine", radius = 40, relief = vec2(0, 1e6), age = vec2(0, 150) },
+            { name = "birch", radius = 28, age = vec2(0, 70), age_bias = 2 },
+        },
+    })
+    local whole = trees:points(-1024, 1024)
+    local parts = {}
+    for c = -4, 3 do
+        for _, p in trees:points(c * 256, c * 256 + 256) do
+            table.insert(parts, p)
+        end
+    end
+    local ok = #whole == #parts and #whole > 10
+    for i, p in whole do
+        local q = parts[i]
+        if not q or q.x ~= p.x or q.id ~= p.id or q.name ~= p.name or q.y ~= hills:sample(p.x) then
+            ok = false
+        end
+    end
+    self.chunks_ok = ok
+    self.count = #whole
+    local r = procgen.random(1, "rolls", 3, 4)
+    local s = procgen.random(1, "rolls", 3, 4)
+    self.rolls = tostring(r:int(1, 6) == s:int(1, 6) and r:next() == s:next())
+    local h = procgen.hash(1, "h", 5, 6)
+    self.hash_ok = h == procgen.hash(1, "h", 5, 6) and h >= 0 and h < 1
+    self.flat = procgen.flattest(hills, 0, 2000, 96, 8) or -1
+    self.noise_builtin = math.noise ~= nil
+end
+"#,
+        )],
+    );
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    let root = g.tree.root().unwrap();
+    let hills = Noise::new(
+        WorldSeed(42).stream("hills"),
+        NoiseParams {
+            scale: 300.0,
+            amplitude: 60.0,
+            offset: 250.0,
+            ..NoiseParams::default()
+        },
+    );
+    assert_eq!(
+        g.field(root, "at"),
+        Some(Variant::Float(hills.sample1(123.0)))
+    );
+    assert_eq!(
+        g.field(root, "code"),
+        Some(Variant::String(WorldSeed(12345).code()))
+    );
+    assert_eq!(g.field(root, "back"), Some(Variant::Int(12345)));
+    assert_eq!(g.field(root, "chunks_ok"), Some(Variant::Bool(true)));
+    assert_eq!(g.field(root, "rolls"), Some(Variant::String("true".into())));
+    assert_eq!(g.field(root, "hash_ok"), Some(Variant::Bool(true)));
+    let flat = ember_core::procgen::flattest(&|x| hills.sample1(x), 0.0, 2000.0, 96.0, 8.0);
+    assert_eq!(g.field(root, "flat"), Some(Variant::Float(flat.unwrap())));
+    // Luau's own Perlin noise is there too (unseeded): see ADR-121.
+    assert_eq!(g.field(root, "noise_builtin"), Some(Variant::Bool(true)));
+}
+
+/// v0.5 G1: the nodes' methods: a seed's code, a layer's samples with
+/// the scene's seed, a scatter's points.
+#[test]
+fn scripts_ask_procgen_nodes() {
+    use ember_core::procgen::WorldSeed;
+    let mut tree = rooted("scripts/a.luau");
+    spawn(&mut tree, ember_scene::WorldSeedNode::new(5).named("World"));
+    let hills = spawn(
+        &mut tree,
+        ember_scene::NoiseLayer::new("hills", 300.0)
+            .named("Hills")
+            .ranged(250.0, 60.0),
+    );
+    let trees = spawn(
+        &mut tree,
+        ember_scene::Scatter2D::new("trees")
+            .named("Trees")
+            .on_ground("../Hills"),
+    );
+    let kind = tree.insert(ember_scene::ScatterKind::new("Birch", 30.0));
+    tree.attach(kind, trees).unwrap();
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            r#"
+export = { code = "", at = float(0), fast = float(0), first = float(0), name = "", seed = int(0) }
+function ready(self)
+    local world = self:get_node("World")
+    self.code = world:code()
+    local hills = self:get_node("Hills")
+    self.at = hills:sample(77)
+    self.fast = hills:noise():sample(77)
+    local pts = self:get_node("Trees"):points(0, 640)
+    self.first = pts[1].x
+    self.name = pts[1].name
+    self.seed = world:set_text("snowy pines")
+end
+"#,
+        )],
+    );
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    let root = g.tree.root().unwrap();
+    assert_eq!(
+        g.field(root, "code"),
+        Some(Variant::String(WorldSeed(5).code()))
+    );
+    let layer = g.tree.get_as::<ember_scene::NoiseLayer>(hills).unwrap();
+    let want = layer.layer(WorldSeed(5)).sample1(77.0);
+    assert_eq!(g.field(root, "at"), Some(Variant::Float(want)));
+    assert_eq!(g.field(root, "fast"), Some(Variant::Float(want)));
+    // The script set the seed from text last: put back the one it used.
+    let world = g.tree.find(root, "World").unwrap();
+    g.tree
+        .get_as_mut::<ember_scene::WorldSeedNode>(world)
+        .unwrap()
+        .seed = 5;
+    let setup = ember_scene::scatter_setup(&g.tree, trees).unwrap();
+    let first = setup.points((0.0, 0.0), (640.0, 0.0))[0].x;
+    assert_eq!(g.field(root, "first"), Some(Variant::Float(first)));
+    assert_eq!(g.field(root, "name"), Some(Variant::String("Birch".into())));
+    let seed = i64::from(WorldSeed::from_text("snowy pines").value());
+    assert_eq!(g.field(root, "seed"), Some(Variant::Int(seed)));
+}
+
+/// v0.5 G1: the procedural generation guide's chunk filler runs as
+/// written, and gives air above the ground and stone deep down.
+#[test]
+fn the_procgen_guides_chunk_filler_runs() {
+    let guide = include_str!("../../../docs/guides/procedural-generation.md");
+    let start = guide.find("local seed = 2026").unwrap();
+    let end = start + guide[start..].find("```").unwrap();
+    let source = format!(
+        "{}\nexport = {{ top = \"\", deep = \"\" }}\nfunction ready(self)\n    self.top = cell(0, -20) or \"air\"\n    self.deep = cell(0, 40) or \"air\"\nend\n",
+        &guide[start..end]
+    );
+    let tree = rooted("scripts/a.luau");
+    let mut g = Game::new(tree, &[("scripts/a.luau", source.as_str())]);
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    let root = g.tree.root().unwrap();
+    assert_eq!(g.field(root, "top"), Some(Variant::String("air".into())));
+    assert_eq!(g.field(root, "deep"), Some(Variant::String("stone".into())));
+}
+
+/// v0.5 T1: a script edits a `TileMap`'s cells (with names and
+/// symbols), reads them back and converts between cells and the world.
+#[test]
+fn scripts_edit_tile_map_cells() {
+    let mut tree = rooted("scripts/a.luau");
+    let set = ember_scene::TileSet::from_ron(
+        "(tile_size: (16.0, 16.0), tiles: [(symbol: '#', name: \"stone\"), (symbol: 's', name: \"snow\")])",
+    )
+    .unwrap();
+    let map = spawn(
+        &mut tree,
+        ember_scene::TileMap::new(6, 4, Vec2::splat(16.0))
+            .with_tile_set(std::sync::Arc::new(set))
+            .at(Vec2::new(100.0, 0.0))
+            .named("Map"),
+    );
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            r##"
+export = { got = "", cell = vec2(0, 0), corner = vec2(0, 0), n = 0, out = false }
+function ready(self)
+    local map = self:get_node("Map")
+    map:fill_rect(0, 3, 6, 1, "stone")
+    map:set_cell(2, 2, "s")
+    map:erase_cell(1, 3)
+    self.got = map:get_cell(2, 2) .. (map:get_cell(1, 3) or "-")
+    local x, y = map:world_to_cell(vec2(140, 50))
+    self.cell = vec2(x, y)
+    self.corner = map:cell_to_world(2, 3)
+    self.n = #map:cells_in_rect(0, 0, 6, 4)
+    self.out = map:set_cell(-1, 0, "#")
+end
+"##,
+        )],
+    );
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    let root = g.tree.root().unwrap();
+    assert_eq!(g.field(root, "got"), Some(Variant::String("s-".into())));
+    assert_eq!(
+        g.field(root, "cell"),
+        Some(Variant::Vec2(Vec2::new(2.0, 3.0)))
+    );
+    assert_eq!(
+        g.field(root, "corner"),
+        Some(Variant::Vec2(Vec2::new(132.0, 48.0)))
+    );
+    assert_eq!(g.field(root, "n"), Some(Variant::Int(6)));
+    assert_eq!(g.field(root, "out"), Some(Variant::Bool(false)));
+    let m = g.tree.get_as::<ember_scene::TileMap>(map).unwrap();
+    assert_eq!(m.rows()[3], "# ####");
+}
+
+/// v0.5 T1: a script fills an endless map's chunks from `chunk_needed`
+/// with `math.noise` hills, then digs; only the dig is an edit.
+#[test]
+fn a_script_fills_chunks_from_chunk_needed() {
+    let mut tree = rooted("scripts/a.luau");
+    let set = ember_scene::TileSet::from_ron("(tile_size: (16.0, 16.0), tiles: [(symbol: '#')])")
+        .unwrap();
+    let mut chunked = ember_scene::ChunkedTileMap::new(Vec2::splat(16.0), 8)
+        .with_tile_set(std::sync::Arc::new(set))
+        .named("World");
+    chunked.load_radius = 1;
+    chunked.chunks_per_frame = 8;
+    chunked.chunk_rows = 2;
+    let map = spawn(&mut tree, chunked);
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            r##"
+export = { asked = 0, noise = 0, saved = 0 }
+function ready(self)
+    self:connect("World", "chunk_needed", "fill")
+    self.noise = math.noise(0.5, 0.25, seed or 0)
+end
+function fill(self, cx, cy, x, y, w, h, seed)
+    self.asked += 1
+    local map = self:get_node("World")
+    for col = x, x + w - 1 do
+        local top = 6 + math.floor(math.noise(col / 8, seed) * 3)
+        map:fill_rect(col, top, 1, 16 - top, "#")
+    end
+end
+function process(self, dt)
+    local map = self:get_node("World")
+    if map:is_chunk_loaded(0, 1) and #map:edited_chunks() == 0 and self.asked > 0 then
+        map:erase_cell(3, 12)
+        -- A save: the edits as a table, and back.
+        local edits = map.edits
+        self.saved = #edits["0,1"]
+        map.edits = edits
+    end
+end
+"##,
+        )],
+    );
+    g.frames(3);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    let root = g.tree.root().unwrap();
+    // The view (no frame drawn: a point at 0, 0) and one chunk around it,
+    // in chunk rows 0 and 1: six; then six again, as setting `edits` makes
+    // the chunks again.
+    assert_eq!(g.field(root, "asked"), Some(Variant::Int(12)));
+    let m = g.tree.get_as::<ember_scene::ChunkedTileMap>(map).unwrap();
+    assert_eq!(m.get_cell(3, 12), None);
+    assert_eq!(m.get_cell(4, 15), Some('#'));
+    assert_eq!(m.edited_chunks(), vec![(0, 1)]);
+    assert_eq!(g.field(root, "saved"), Some(Variant::Int(1)));
+}
+
+/// Wave 3: a script gives a rigid body convex pieces from Luau
+/// (`set_pieces`, body-local pixels), and takes them away again.
+#[test]
+fn a_script_sets_a_rigid_bodys_pieces() {
+    let mut tree = rooted("scripts/a.luau");
+    let body = spawn(&mut tree, ember_scene::RigidBody2D::new().named("Body"));
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            r#"
+function ready(self)
+    local body = self:get_node("Body")
+    body:set_pieces({
+        { vec2(-10, -10), vec2(10, -10), vec2(10, 10), vec2(-10, 10) },
+        { vec2(10, -5), vec2(20, 0), vec2(10, 5) },
+    })
+end
+export = { n = int(0) }
+function process(self, dt)
+    self.n += 1
+    if self.n == 2 then
+        self:get_node("Body"):set_pieces({})
+    end
+end
+"#,
+        )],
+    );
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    let pieces = g
+        .tree
+        .get_as::<ember_scene::RigidBody2D>(body)
+        .unwrap()
+        .pieces()
+        .to_vec();
+    assert_eq!(pieces.len(), 2);
+    assert_eq!(pieces[0][2], Vec2::new(10.0, 10.0));
+    assert_eq!(
+        pieces[1],
+        [
+            Vec2::new(10.0, -5.0),
+            Vec2::new(20.0, 0.0),
+            Vec2::new(10.0, 5.0)
+        ]
+    );
+    g.frames(1);
+    let body = g.tree.get_as::<ember_scene::RigidBody2D>(body).unwrap();
+    assert!(body.pieces().is_empty(), "an empty list takes them away");
+}
+
+/// Wave 3: the procedural generation guide's chunked map example runs as
+/// written: chunks come from the noise, column by column, and each tree
+/// of the scatter is planted once, by the chunk whose cells it is on.
+#[test]
+fn the_procgen_guides_chunked_map_runs() {
+    let guide = include_str!("../../../docs/guides/procedural-generation.md");
+    let start = guide
+        .find("-- An endless snowy ground, made chunk by chunk")
+        .unwrap();
+    let end = start + guide[start..].find("```").unwrap();
+    let source = format!(
+        "{}{}",
+        &guide[start..end],
+        r#"
+export = { planted = int(0), expected = int(0), top = int(0) }
+function process(self)
+    local n = 0
+    for _ in planted do n += 1 end
+    self.planted = n
+    self.top = math.floor(hills:sample(3 * CELL + CELL / 2) / CELL)
+    -- Every tree over the loaded columns (they all stand in rows 0..15).
+    local x0, x1 = math.huge, -math.huge
+    for _, c in self:get_node("Ground"):loaded_chunks() do
+        x0 = math.min(x0, c.x * 8 * CELL)
+        x1 = math.max(x1, (c.x + 1) * 8 * CELL)
+    end
+    self.expected = #trees:points(x0, x1)
+end
+"#
+    );
+    let mut tree = rooted("scripts/a.luau");
+    let set = ember_scene::TileSet::from_ron(
+        "(tile_size: (16.0, 16.0), tiles: [(symbol: 's', name: \"snow\"), (symbol: '#', name: \"stone\")])",
+    )
+    .unwrap();
+    let mut chunked = ember_scene::ChunkedTileMap::new(Vec2::splat(16.0), 8)
+        .with_tile_set(std::sync::Arc::new(set))
+        .named("Ground");
+    chunked.load_radius = 1;
+    chunked.chunks_per_frame = 64;
+    let map = spawn(&mut tree, chunked);
+    // A camera far enough down to hold the hills (y 80..160 px).
+    let cam = spawn(&mut tree, ember_scene::Camera2D::new());
+    place_camera(&mut tree, cam, Vec2::new(64.0, 128.0));
+    let mut g = Game::new(tree, &[("scripts/a.luau", source.as_str())]);
+    g.frames(3);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    let root = g.tree.root().unwrap();
+    let Some(Variant::Int(top)) = g.field(root, "top") else {
+        panic!("no top");
+    };
+    let m = g.tree.get_as::<ember_scene::ChunkedTileMap>(map).unwrap();
+    assert!(m.is_chunk_loaded((0, 0)) && m.is_chunk_loaded((0, 1)));
+    assert_eq!(m.get_cell(3, top - 1), None, "air above");
+    assert_eq!(m.get_cell(3, top), Some('s'), "snow on top");
+    assert_eq!(m.get_cell(3, top + 5), Some('#'), "stone under");
+    // Each tree over the loaded columns planted once.
+    let Some(Variant::Int(planted)) = g.field(root, "planted") else {
+        panic!("no count");
+    };
+    assert!(planted >= 2, "{planted}");
+    assert_eq!(g.field(root, "expected"), Some(Variant::Int(planted)));
+}
+
+fn place_camera(tree: &mut NodeTree, id: NodeId, at: Vec2) {
+    tree.get_as_mut::<ember_scene::Camera2D>(id)
+        .unwrap()
+        .transform
+        .position = at;
 }

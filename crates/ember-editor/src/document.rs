@@ -331,11 +331,22 @@ fn fresh_script(s: ScriptRef) -> ScriptRef {
 /// Properties that name a file a node loads in `ready` (ADR-069): an
 /// edit to one runs the node's `ready` again at the next
 /// [`Document::ready`].
-const RELOAD_KEYS: &[&str] = &["texture", "normal_map", "font", "stream", "material"];
+const RELOAD_KEYS: &[&str] = &[
+    "texture",
+    "normal_map",
+    "carved_mask",
+    "font",
+    "stream",
+    "material",
+];
 
 fn valid_name(name: &str) -> bool {
     !name.is_empty() && !name.contains('/') && name != "." && name != ".."
 }
+
+/// How long the procedural previews may take a frame before a big
+/// scatter leaves the rest of its chunks for the next frames (v0.5 G2).
+pub const PROCGEN_BUDGET: std::time::Duration = std::time::Duration::from_millis(6);
 
 /// The tree shape and root [`Document::node_ids`] walked at, and what it
 /// found.
@@ -612,6 +623,8 @@ impl Document {
                 s.follow_texture_reload(rendering);
             } else if let Some(s) = self.tree.get_as_mut::<ember_scene::TileMap>(id) {
                 s.follow_texture_reload(rendering);
+            } else if let Some(s) = self.tree.get_as_mut::<ember_scene::ChunkedTileMap>(id) {
+                s.follow_texture_reload(rendering);
             }
         }
         let failed = done
@@ -824,6 +837,46 @@ impl Document {
     /// stale (v0.5).
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Make the procedural previews for the edit view (v0.5 G2,
+    /// ADR-121), where no process runs: every `NoiseLayer` draws with the
+    /// scene's `WorldSeed`, every `Scatter2D` places its points on its
+    /// ground, over its region or, following the camera, over `view`
+    /// (the edit view in scene units). Each node keeps what it made
+    /// until a setting it reads, the seed or the view (past a step)
+    /// changes, so panning and idle frames cost next to nothing. The
+    /// scene is not changed. Returns how many previews were made again.
+    pub fn preview_procgen(&mut self, view: Rect) -> usize {
+        let ids = self.node_ids();
+        let (mut layers, mut scatters) = (Vec::new(), Vec::new());
+        for &id in ids.iter() {
+            let Some(any) = self.tree.get(id).map(|n| n.as_any()) else {
+                continue;
+            };
+            if any.is::<ember_scene::NoiseLayer>() {
+                layers.push(id);
+            } else if any.is::<ember_scene::Scatter2D>() {
+                scatters.push(id);
+            }
+        }
+        if layers.is_empty() && scatters.is_empty() {
+            return 0;
+        }
+        let seed = ember_scene::world_seed(&self.tree);
+        // A big scatter makes what fits in this frame, nearest the middle
+        // first, and the rest in the next ones (its older points stay
+        // shown meanwhile): a dragged slider never stalls the editor.
+        let deadline = std::time::Instant::now() + PROCGEN_BUDGET;
+        let out_of_time = || std::time::Instant::now() >= deadline;
+        ember_scene::preview_procgen_of(
+            &mut self.tree,
+            seed,
+            view,
+            &layers,
+            &scatters,
+            &out_of_time,
+        )
     }
 
     pub fn undo_stack(&self) -> &[Command] {
@@ -2079,6 +2132,29 @@ impl Document {
         }
     }
 
+    /// Make the chunks of every `ChunkedTileMap` around `view`, a
+    /// world rectangle (the edit view's), and drop those far from it
+    /// (v0.5 T1, ADR-120): with the map's generator if it has one, else
+    /// empty with its saved edits. The scene is not changed.
+    pub fn stream_chunks(&mut self, view: Rect) {
+        let maps: Vec<NodeId> = self
+            .tree
+            .iter()
+            .filter(|(_, n)| n.as_any().is::<ember_scene::ChunkedTileMap>())
+            .map(|(id, _)| id)
+            .collect();
+        for id in maps {
+            let global = self.tree.global_transform(id);
+            if global.matrix2.determinant().abs() < 1e-9 {
+                continue;
+            }
+            let local = rect_through(global.inverse(), view);
+            if let Some(map) = self.tree.get_as_mut::<ember_scene::ChunkedTileMap>(id) {
+                map.preview_view(local);
+            }
+        }
+    }
+
     /// The folder of the scene file, if the document has one.
     pub fn scene_dir(&self) -> Option<PathBuf> {
         self.path
@@ -2148,9 +2224,45 @@ pub fn resolve_tile_sets_in(tree: &mut NodeTree, dir: &Path) {
             map.set_tile_set(set);
         }
     }
+    // Endless maps too (v0.5 T1).
+    let chunked: Vec<NodeId> = tree
+        .iter()
+        .filter(|(_, n)| {
+            n.as_any()
+                .downcast_ref::<ember_scene::ChunkedTileMap>()
+                .is_some_and(|m| m.tile_set().is_none() && !m.tile_set_path.is_empty())
+        })
+        .map(|(id, _)| id)
+        .collect();
+    for id in chunked {
+        let Some(rel) = tree
+            .get_as::<ember_scene::ChunkedTileMap>(id)
+            .map(|m| m.tile_set_path.clone())
+        else {
+            continue;
+        };
+        let set = found
+            .entry(rel.clone())
+            .or_insert_with(|| load_tile_set(dir, &rel))
+            .clone();
+        if let (Some(set), Some(map)) = (set, tree.get_as_mut::<ember_scene::ChunkedTileMap>(id)) {
+            map.set_tile_set(set);
+        }
+    }
 }
 
 const ROWS: &str = "rows";
+
+/// The bounding rectangle of `rect` mapped through `to`.
+fn rect_through(to: glam::Affine2, rect: Rect) -> Rect {
+    let (mut lo, mut hi) = (Vec2::INFINITY, Vec2::NEG_INFINITY);
+    for (x, y) in [(0.0, 0.0), (rect.w, 0.0), (0.0, rect.h), (rect.w, rect.h)] {
+        let p = to.transform_point2(Vec2::new(rect.x + x, rect.y + y));
+        lo = lo.min(p);
+        hi = hi.max(p);
+    }
+    Rect::new(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y)
+}
 
 /// `rel` read from `dir` or the first folder above it that has it.
 fn load_tile_set(dir: &Path, rel: &str) -> Option<Arc<TileSet>> {

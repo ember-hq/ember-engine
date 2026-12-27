@@ -1,0 +1,162 @@
+(
+    format: 1,
+    uid: "uid://ember_fell_check_main",
+    nodes: [
+        (
+            name: "Clearing",
+            class: "Node2D",
+            script: "scripts/fell.luau",
+        ),
+        (
+            name: "WorldSeed",
+            class: "WorldSeed",
+            parent: ".",
+            properties: {
+                "seed": Int(24),
+            },
+        ),
+        (
+            name: "Sky",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "color": Color(0.66, 0.76, 0.88, 1.0),
+                "position": Vec2(160.0, 90.0),
+                "size": Vec2(320.0, 180.0),
+                "z": Float(-10.0),
+            },
+        ),
+        (
+            name: "Hills",
+            class: "NoiseLayer",
+            parent: ".",
+            properties: {
+                "amplitude": Float(32.0),
+                "feature_size": Float(90.0),
+                "flat_blend": Float(24.0),
+                "flats": Array([
+                    Vec2(110.0, 70.0),
+                ]),
+                "octaves": Int(3),
+                "offset": Float(150.0),
+                "stream": String("hills"),
+            },
+        ),
+        (
+            name: "Ground",
+            class: "ChunkedTileMap",
+            parent: ".",
+            properties: {
+                "cell_size": Vec2(8.0, 8.0),
+                "chunk_rows": Int(2),
+                "chunk_size": Int(16),
+                "chunks_per_frame": Int(8),
+                "collision_layer": Int(1),
+                "tile_set": String("tiles/snow.etileset"),
+            },
+        ),
+        (
+            name: "Trees",
+            class: "Scatter2D",
+            parent: ".",
+            properties: {
+                "ground": String("../Hills"),
+                "keep_out": Array([
+                    Vec2(20.0, 236.0),
+                ]),
+                "region": Vec2(320.0, 180.0),
+                "stream": String("trees"),
+                "z": Float(-2.0),
+            },
+        ),
+        (
+            name: "Pine",
+            class: "ScatterKind",
+            parent: "Trees",
+            properties: {
+                "age": Vec2(60.0, 150.0),
+                "color": Color(0.16, 0.32, 0.27, 1.0),
+                "marker": String("Tree"),
+                "radius": Float(16.0),
+                "size": Vec2(16.0, 58.0),
+            },
+        ),
+        (
+            name: "Stump",
+            class: "StaticBody2D",
+            parent: ".",
+            properties: {
+                "position": Vec2(64.0, 147.0),
+            },
+        ),
+        (
+            name: "Shape",
+            class: "CollisionShape2D",
+            parent: "Stump",
+            properties: {
+                "size": Vec2(14.0, 10.0),
+            },
+        ),
+        (
+            name: "Wood",
+            class: "Shape2D",
+            parent: "Stump",
+            properties: {
+                "color": Color(0.42, 0.28, 0.17, 1.0),
+                "size": Vec2(14.0, 10.0),
+            },
+        ),
+        (
+            name: "Tree",
+            class: "RigidBody2D",
+            parent: ".",
+            properties: {
+                "angular_damping": Float(0.05),
+                "density": Float(40.0),
+                "friction": Float(0.6),
+                "position": Vec2(64.0, 82.0),
+                "restitution": Float(0.05),
+            },
+        ),
+        (
+            name: "Crown",
+            class: "Shape2D",
+            parent: "Tree",
+            properties: {
+                "color": Color(0.17, 0.38, 0.27, 1.0),
+                "position": Vec2(0.0, -46.0),
+                "radius": Float(12.0),
+                "rotation": Float(-1.5708),
+                "shape": String("Polygon"),
+                "sides": Int(3),
+            },
+        ),
+        (
+            name: "Trunk",
+            class: "CarvableSprite",
+            parent: "Tree",
+            properties: {
+                "texture": String("art/trunk.png"),
+                "z": Float(1.0),
+            },
+        ),
+        (
+            name: "Hinge",
+            class: "HingeJoint2D",
+            parent: ".",
+            properties: {
+                "break_force": Float(20000.0),
+                "break_torque": Float(1500.0),
+                "limit_enabled": Bool(true),
+                "lower_angle": Float(-5.0),
+                "max_motor_torque": Float(3000.0),
+                "motor_enabled": Bool(true),
+                "motor_speed": Float(0.0),
+                "node_a": String("../Stump"),
+                "node_b": String("../Tree"),
+                "position": Vec2(64.0, 142.0),
+                "upper_angle": Float(70.0),
+            },
+        ),
+    ],
+)

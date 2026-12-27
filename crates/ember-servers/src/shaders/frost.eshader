@@ -1,0 +1,50 @@
+// Frost (built in, v0.5 W1, a screen pass): ice growing in from the edges
+// and corners of the view, with fern-like crystal lines, for the cold. A
+// game drives `amount` from 0 (none) to 1 (deep frost) as its hero gets
+// cold; the middle of the view stays clear.
+uniform float amount = 0.0; // [0, 1] How far the frost reaches in. 0: none
+uniform vec4 color = vec4(0.86, 0.94, 1.0, 1.0); // The ice's colour
+uniform float size = 6.0; // [2, 32] How big the crystals are, in pixels
+uniform float opacity = 0.75; // [0, 1] How much the ice hides what is behind it
+
+float hash(vec2 p) {
+    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
+float noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = p - i;
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+               mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+
+vec4 fragment() {
+    vec2 px = floor(LOCAL * SIZE);
+    float s = max(size, 1.0);
+    // How far from the nearest edge, as a share of the short side; the
+    // corners count as nearer, so the frost grows in from them first.
+    vec2 e = min(LOCAL, 1.0 - LOCAL) * SIZE / min(SIZE.x, SIZE.y);
+    float near = min(e.x, e.y);
+    float corner = 1.0 / (1.0 / max(e.x, 0.0001) + 1.0 / max(e.y, 0.0001));
+    float edge = mix(near, corner, 0.6);
+    // A ragged front: smooth noise at two sizes.
+    float rough = noise(px / (s * 3.0)) * 0.65 + noise(px / s) * 0.35;
+    float reach = clamp(amount, 0.0, 1.0) * 0.26;
+    float t = 0.0;
+    if (reach > 0.0) {
+        t = clamp((reach - edge + (rough - 0.5) * reach * 0.8) / (reach * 0.5), 0.0, 1.0);
+    }
+    // Crystal lines at sixty degrees, broken up by the noise: frost ferns.
+    // The lines are bent by a slow noise, so they do not make a grid.
+    float warp = noise(px / (s * 5.0) + 7.0) * s * 6.0;
+    float a = abs(fract((px.x + px.y * 0.577 + warp) / (s * 1.6)) - 0.5);
+    float b = abs(fract((px.x - px.y * 0.577 - warp) / (s * 1.6)) - 0.5);
+    float fern = step(0.42, max(a, b)) * step(0.55, noise(px / (s * 0.7) + 3.0));
+    // The ice bends the picture a little, never past the view's edge.
+    vec2 half_px = 0.5 / SIZE;
+    vec2 bent = clamp(LOCAL + (rough - 0.5) * t * 2.0 / SIZE, half_px, 1.0 - half_px);
+    vec4 c = pick(uv_at(bent));
+    float ice = t * opacity * (0.55 + 0.45 * fern);
+    return vec4(mix(c.rgb, color.rgb, ice * color.a), c.a);
+}

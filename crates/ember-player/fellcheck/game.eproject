@@ -1,0 +1,24 @@
+// The fell check (v0.5 wave 3): the four new pieces together. A snowy
+// ground made in chunks from procgen noise, a few trees from a Scatter2D,
+// and one tree to fell: a rigid body with a carvable trunk, on a hinge
+// at its stump. Click right of the trunk to chop the notch, left of it
+// for the back cut; when the wood left is thin the tree tips over, and
+// its hinge breaks when the notch closes. Click the fallen trunk to saw
+// it into two logs. 24 pixels a metre. `ember-editor play` makes its
+// approved picture.
+(
+    format: 1,
+    name: "Ember Fell Check",
+    slug: "ember-fell-check",
+    version: "0.1.0",
+    window: (
+        width: 960,
+        height: 540,
+        virtual_resolution: Some((320, 180)),
+    ),
+    main_scene: "scenes/main.escene",
+    actions: Some("actions.ron"),
+    physics: (
+        pixels_per_metre: 24.0,
+    ),
+)

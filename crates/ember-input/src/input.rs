@@ -117,6 +117,9 @@ pub struct Input {
     /// The physical keys, when a [`KeyLayout`](crate::KeyLayout) renamed
     /// `keys_*` by the letters they type (an app's shortcuts, v0.4.2).
     pub physical: Option<Box<crate::layout::PhysicalKeys>>,
+    /// Shown, focused, closing: the app's life this frame (v0.5 H3,
+    /// ADR-123). Shown and focused by default.
+    pub app: crate::app::AppState,
 }
 
 impl Input {

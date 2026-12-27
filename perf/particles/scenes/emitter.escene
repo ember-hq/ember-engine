@@ -1,0 +1,20 @@
+(
+    format: 1,
+    uid: "uid://perf_particles_emitter",
+    nodes: [
+        (
+            name: "Emitter",
+            class: "Particles2D",
+            properties: {
+                "amount": Int(400),
+                "gravity": Vec2(0.0, 40.0),
+                "lifetime": Float(2.0),
+                "rate": Float(200.0),
+                "size": Float(2.0),
+                "speed_max": Float(80.0),
+                "speed_min": Float(30.0),
+                "spread": Float(60.0),
+            },
+        ),
+    ],
+)

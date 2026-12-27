@@ -1,0 +1,10 @@
+// Walk with the arrows or A and D; dig with the left mouse button and
+// build with the right one (a finger digs).
+(
+    actions: [
+        (name: "left", keys: [Left, A]),
+        (name: "right", keys: [Right, D]),
+        (name: "dig", mouse: [Left]),
+        (name: "build", mouse: [Right]),
+    ],
+)

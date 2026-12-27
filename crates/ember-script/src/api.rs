@@ -26,14 +26,17 @@
 //! | `time.now()` / `time.delta()` / `time.frame()` | the tree's clock |
 //! | `perf.frame()` / `perf.scripts(n?)` / `perf.slowest()` / `perf.stop()` / `perf.clock()` | the profiler (v0.4 D3) |
 //! | `window.set_fullscreen(on)` / `window.is_fullscreen()` | after the frame (ADR-093) |
+//! | `app.time_away()` / `app.now()` / `app.is_paused()` / `app.is_focused()` / `app.vibrate(ms?)` | the app's life (v0.5 H3); scripts hear `app_paused`, `app_resumed`, `app_focus`, `app_quit` |
+//! | `window.safe_area()` / `window.orientation()` | clear of a notch; which way up (v0.5 H2) |
 //! | `clipboard.copy(text)` | after the frame; on the web, after a click if need be |
 //! | `files.export(name, text)` / `files.exported()` | a text file to Downloads, or a download |
 //! | `files.pick(accept?)` / `files.opened()` | the web's picker; files dropped or picked |
 //! | `storage.get(key, default?)` / `set(key, value)` / `remove(key)` / `has(key)` | the game's saves (`storage.rs`) |
 //! | `saves.setup` / `write` / `read` / `backup` / `restore` / `erase` / `code` / `import` | the save kit: backups, versions, save codes (`save_kit.rs`) |
+//! | `procgen.noise` / `random` / `hash` / `scatter` / `code` / `seed` / `cover` / `flattest` | seeded noise, randomness and scatters, the same native and web (`procgen.rs`, v0.5 G1) |
 //! | `require("scripts/util")` | another file's result, loaded once; only under `scripts/` |
 //!
-//! Everything but `vec2`, `float`, `int`, `storage` and `require` works only inside a node's
+//! Everything but `vec2`, `float`, `int`, `storage`, `procgen` and `require` works only inside a node's
 //! callbacks.
 
 use crate::ScriptVm;
@@ -66,10 +69,12 @@ pub(crate) const GLOBALS: &[&str] = &[
     "time",
     "perf",
     "window",
+    "app",
     "clipboard",
     "files",
     "storage",
     "saves",
+    "procgen",
     "require",
     "print",
 ];
@@ -101,10 +106,12 @@ pub(crate) fn register(vm: &ScriptVm, shared: &Rc<Shared>) -> crate::Result<()> 
     vm.set_global("time", time(lua, shared)?)?;
     vm.set_global("perf", perf(lua, shared)?)?;
     vm.set_global("window", window(lua, shared)?)?;
+    vm.set_global("app", app(lua, shared)?)?;
     vm.set_global("clipboard", clipboard(lua, shared)?)?;
     vm.set_global("files", files(lua, shared)?)?;
     vm.set_global("storage", crate::storage::table(lua, &shared.saves)?)?;
     vm.set_global("saves", crate::save_kit::table(lua, &shared.saves)?)?;
+    vm.set_global("procgen", crate::procgen::table(lua)?)?;
     vm.set_global("require", require(lua, shared)?)?;
     let s = shared.clone();
     vm.set_global(
@@ -345,6 +352,81 @@ fn window(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
         "is_fullscreen",
         lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.is_fullscreen()))?,
     )?;
+    // The safe area (v0.5 H2, ADR-122), in screen units.
+    let s = shared.clone();
+    t.raw_set(
+        "safe_area",
+        lua.create_function(move |lua, ()| {
+            let (area, view) = s.with_ctx(|ctx, _| (ctx.safe_area(), ctx.viewport()))?;
+            let inset = ember_core::math::Insets::between(view, area);
+            let out = lua.create_table()?;
+            out.raw_set("position", Vector::new(area.x, area.y, 0.0))?;
+            out.raw_set("size", Vector::new(area.w, area.h, 0.0))?;
+            out.raw_set("top", inset.top)?;
+            out.raw_set("right", inset.right)?;
+            out.raw_set("bottom", inset.bottom)?;
+            out.raw_set("left", inset.left)?;
+            Ok(out)
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "orientation",
+        lua.create_function(move |_, ()| {
+            // Before the first frame is drawn the viewport is empty:
+            // the safe area is already known then.
+            let view = s.with_ctx(|ctx, _| {
+                let view = ctx.viewport();
+                if view.w > 0.0 && view.h > 0.0 {
+                    view
+                } else {
+                    ctx.safe_area()
+                }
+            })?;
+            Ok(match ember_core::Orientation::of(view.w, view.h) {
+                ember_core::Orientation::Portrait => "portrait",
+                _ => "landscape",
+            })
+        })?,
+    )?;
+    Ok(t)
+}
+
+/// `app`: the app's life (v0.5 H3, ADR-123): paused, focused, the time
+/// the game was away, the wall clock, a shake.
+fn app(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
+    let t = lua.create_table()?;
+    let s = shared.clone();
+    t.raw_set(
+        "time_away",
+        lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.tree().app_life().time_away()))?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "now",
+        lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.tree().app_life().now()))?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "is_paused",
+        lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.tree().app_life().is_paused()))?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "is_focused",
+        lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.tree().app_life().is_focused()))?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "vibrate",
+        lua.create_function(move |_, ms: Option<f64>| {
+            let ms = ms.unwrap_or(40.0).clamp(0.0, 5000.0) as u32;
+            s.with_ctx(|ctx, _| {
+                ctx.tree()
+                    .request_platform(ember_core::PlatformRequest::Vibrate(ms))
+            })
+        })?,
+    )?;
     Ok(t)
 }
 
@@ -429,6 +511,21 @@ fn physics(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
                 Ok(Value::Table(out))
             },
         )?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "wind_at",
+        lua.create_function(move |_, at: Vector| {
+            let v = s.with_ctx(|ctx, _| ctx.wind_at(Vec2::new(at.x(), at.y())))?;
+            Ok(vector(v))
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "gust_at",
+        lua.create_function(move |_, at: Vector| {
+            s.with_ctx(|ctx, _| ctx.tree().wind_field().gust_at(Vec2::new(at.x(), at.y())))
+        })?,
     )?;
     Ok(t)
 }

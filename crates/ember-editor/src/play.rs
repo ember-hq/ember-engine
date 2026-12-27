@@ -214,10 +214,18 @@ impl PlaySession {
             ember_ui::register_script_signals();
             let root = r.root().to_path_buf();
             // The game's own saves, as `ember-player` gives them (U1).
-            let store = std::fs::read_to_string(root.join(ember_assets::project::PROJECT_FILE))
+            let project = std::fs::read_to_string(root.join(ember_assets::project::PROJECT_FILE))
                 .ok()
-                .and_then(|t| ember_assets::project::Project::from_ron(&t).ok())
-                .map(|p| ember_assets::storage::Storage::for_game(&p.slug));
+                .and_then(|t| ember_assets::project::Project::from_ron(&t).ok());
+            // The project's physics scale and gravity (v0.5 P1).
+            if let Some(p) = &project {
+                tree.set_physics_settings(ember_scene::PhysicsSettings {
+                    pixels_per_metre: p.physics.pixels_per_metre,
+                    gravity: p.physics.gravity,
+                    sub_steps: p.physics.sub_steps,
+                });
+            }
+            let store = project.map(|p| ember_assets::storage::Storage::for_game(&p.slug));
             let sink = output.clone();
             let made = ember_script::LuaHost::new(move |p| {
                 let held = texts.lock().ok().and_then(|t| t.get(p).cloned());
@@ -331,6 +339,12 @@ impl PlaySession {
         &self.backends.audio
     }
 
+    /// The game's safe area in canvas units (the project's pretend
+    /// phone, v0.5 H2), or `None` for the whole canvas.
+    pub fn set_safe_area(&mut self, area: Option<ember_core::math::Rect>) {
+        self.tree.set_safe_area(area);
+    }
+
     /// Let the left mouse button play one finger (the project's
     /// `mouse_touch`, v0.5 H1): touch controls and gestures in Play.
     pub fn set_mouse_touch(&mut self, on: bool) {
@@ -347,6 +361,9 @@ impl PlaySession {
             &mut input,
             &mut self.actions,
         );
+        // The editor's window hidden or unfocused: the game hears it
+        // (v0.5 H3, ADR-123). Play neither pauses nor mutes for it.
+        self.tree.app_life_mut().observe(input.app);
         self.backends.steps.feed(&input);
         self.backends.input = input;
     }
@@ -375,6 +392,9 @@ impl PlaySession {
             let mut servers = self
                 .backends
                 .servers(rendering, self.resources.as_ref(), scripts);
+            for event in self.tree.app_life_mut().take_events() {
+                self.tree.app_event(&mut servers, event);
+            }
             self.tree.process(&mut servers, dt);
         });
         match self.apply_scene_change(rendering, classes) {

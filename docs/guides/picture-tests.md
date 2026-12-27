@@ -6,7 +6,7 @@ breaks a light, the test fails and shows you the difference.
 
 ## What is covered
 
-Eight pictures from six games (`crates/ember-editor/tests/picture_approval.rs`):
+Eighteen pictures from thirteen games (`crates/ember-editor/tests/picture_approval.rs`):
 
 | Game | Pictures |
 |---|---|
@@ -14,6 +14,13 @@ Eight pictures from six games (`crates/ember-editor/tests/picture_approval.rs`):
 | Lit check (`crates/ember-player/litcheck`) | `litcheck-relief` (normal map, frame 30) |
 | Web check (`crates/ember-player/webcheck`) | `webcheck-looks` (frame 90) |
 | Parallax check (`crates/ember-player/parallaxcheck`) | `parallaxcheck-drive` (frame 120) |
+| Procgen check (`crates/ember-player/procgencheck`) | `procgencheck-forest` (frame 10), `procgencheck-new-world` (a new seed, walking right, frame 60) |
+| Chunk check (`crates/ember-player/chunkcheck`) | `chunkcheck-walk` (frame 120) |
+| Physics check (`crates/ember-player/physicscheck`) | `physicscheck-fall` (the tree halfway down, frame 120) |
+| Carve check (`crates/ember-player/carvecheck`) | `carvecheck-chop-saw` (eight axe strokes and a saw cut, frame 60) |
+| Fell check (`crates/ember-player/fellcheck`) | `fellcheck-felled` (notch, back cut, the tree falls, a saw cut makes two logs, frame 240) |
+| Safe area check (`crates/ember-player/safecheck`) | `safecheck-phone` (a pretend phone held sideways, frame 10) |
+| Winter check (`crates/ember-player/wintercheck`) | `wintercheck-snow` (walking right, frame 110), `wintercheck-blizzard` (frost, frame 150), `wintercheck-night` (stars, framing, frame 150) |
 | Platformer template | `platformer-start` (frame 20), `platformer-run-jump` (frame 100) |
 | Empty template | `empty-start` (frame 1) |
 

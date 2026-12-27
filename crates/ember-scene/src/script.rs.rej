@@ -1,0 +1,9 @@
+@@ -412,7 +425,7 @@
+ /// a name again replaces it. The engine's own are registered already:
+ /// `timeout`, `animation_finished` (clip), `tween_finished`,
+ /// `path_ended`, `particles_finished`, `body_entered` / `body_exited`
+-/// (body).
++/// (body), `carved` (pixels taken) and `split` (the new pieces).
+ pub fn register_signal<T: Signal>(
+     name: &str,
+     from: fn(&T) -> NodeId,

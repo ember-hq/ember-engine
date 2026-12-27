@@ -1,0 +1,24 @@
+// The app-life check (v0.5 H3, ADR-123): a clearing whose saplings grow
+// while the game is away, in the background or closed. It saves when it
+// is paused or closed, pauses and goes quiet while hidden, and says how
+// long it was away. Play it natively (ember-player crates/ember-player/appcheck)
+// or in a browser (scripts/build-player-web.sh crates/ember-player/appcheck),
+// then hide the tab, minimise the window or close it, and come back.
+(
+    format: 1,
+    name: "Ember App Check",
+    slug: "ember-app-check",
+    version: "0.1.0",
+    window: (
+        width: 960,
+        height: 540,
+        virtual_resolution: Some((640, 360)),
+        resizable: true,
+        fit: Both,
+    ),
+    main_scene: "scenes/main.escene",
+    actions: Some("actions.ron"),
+    mouse_touch: true,
+    pause_when_hidden: true,
+    mute_when_hidden: true,
+)

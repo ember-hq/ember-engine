@@ -477,6 +477,22 @@ impl Screen {
         let one_region = matches.windows(2).all(|w| {
             self.region_at(w[0].center()).map(|r| r.0) == self.region_at(w[1].center()).map(|r| r.0)
         });
+        // Of equal matches in one region, the one in a control that takes
+        // clicks, when only one is: a list's row (a class in Add Node)
+        // over the same name as the title of the card beside it.
+        if matches.len() > 1 && target.index.is_none() && one_region {
+            let clickable = |c: &Candidate| {
+                self.controls
+                    .iter()
+                    .filter(|r| r.rect.contains(c.center()))
+                    .min_by(|a, b| (a.rect.w * a.rect.h).total_cmp(&(b.rect.w * b.rect.h)))
+                    .is_some_and(|r| r.interactive)
+            };
+            let keep: Vec<&Candidate> = matches.iter().copied().filter(|c| clickable(c)).collect();
+            if keep.len() == 1 {
+                matches = keep;
+            }
+        }
         if matches.len() > 1 && target.index.is_none() && one_region {
             let own = |c: &Candidate| {
                 self.controls

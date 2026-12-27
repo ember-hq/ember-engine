@@ -180,17 +180,27 @@ pub const BUILTIN_GROUPS: &[(&str, NodeGroup)] = &[
     ("Tween", NodeGroup::Node),
     ("AudioPlayer", NodeGroup::Node),
     ("MusicPlayer", NodeGroup::Node),
+    ("WorldSeed", NodeGroup::Node),
+    ("ScatterKind", NodeGroup::Node),
     ("Node2D", NodeGroup::Node2D),
     ("Camera2D", NodeGroup::Node2D),
     ("ParallaxLayer", NodeGroup::Node2D),
+    ("NoiseLayer", NodeGroup::Node2D),
+    ("Scatter2D", NodeGroup::Node2D),
     ("Path2D", NodeGroup::Node2D),
     ("PathFollow2D", NodeGroup::Node2D),
+    ("WindZone2D", NodeGroup::Node2D),
     ("Sprite", NodeGroup::CanvasItem),
+    ("CarvableSprite", NodeGroup::CanvasItem),
     ("AnimatedSprite", NodeGroup::CanvasItem),
     ("TileMap", NodeGroup::CanvasItem),
+    ("ChunkedTileMap", NodeGroup::CanvasItem),
     ("Shape2D", NodeGroup::CanvasItem),
     ("Label2D", NodeGroup::CanvasItem),
     ("Particles2D", NodeGroup::CanvasItem),
+    ("Sky2D", NodeGroup::CanvasItem),
+    ("Snowfall2D", NodeGroup::CanvasItem),
+    ("Decals2D", NodeGroup::CanvasItem),
     ("Darkness2D", NodeGroup::CanvasItem),
     ("Light2D", NodeGroup::CanvasItem),
     ("Occluder2D", NodeGroup::CanvasItem),
@@ -199,6 +209,9 @@ pub const BUILTIN_GROUPS: &[(&str, NodeGroup)] = &[
     ("Area2D", NodeGroup::Physics),
     ("StaticBody2D", NodeGroup::Physics),
     ("KinematicBody2D", NodeGroup::Physics),
+    ("RigidBody2D", NodeGroup::Physics),
+    ("HingeJoint2D", NodeGroup::Physics),
+    ("WeldJoint2D", NodeGroup::Physics),
     ("CanvasLayer", NodeGroup::Ui),
 ];
 
@@ -209,17 +222,27 @@ pub const BUILTIN_CLASSES: &[&str] = &[
     "Tween",
     "AudioPlayer",
     "MusicPlayer",
+    "WorldSeed",
+    "ScatterKind",
     "Node2D",
     "Camera2D",
     "ParallaxLayer",
+    "NoiseLayer",
+    "Scatter2D",
     "Path2D",
     "PathFollow2D",
+    "WindZone2D",
     "Sprite",
+    "CarvableSprite",
     "AnimatedSprite",
     "TileMap",
+    "ChunkedTileMap",
     "Shape2D",
     "Label2D",
     "Particles2D",
+    "Sky2D",
+    "Snowfall2D",
+    "Decals2D",
     "Darkness2D",
     "Light2D",
     "Occluder2D",
@@ -228,6 +251,9 @@ pub const BUILTIN_CLASSES: &[&str] = &[
     "Area2D",
     "StaticBody2D",
     "KinematicBody2D",
+    "RigidBody2D",
+    "HingeJoint2D",
+    "WeldJoint2D",
     "CanvasLayer",
 ];
 
@@ -251,17 +277,27 @@ pub fn register_builtin(classes: &mut ClassDB) {
     add::<crate::Tween>(classes);
     add::<crate::AudioPlayer>(classes);
     add::<crate::MusicPlayer>(classes);
+    add::<crate::WorldSeedNode>(classes);
+    add::<crate::ScatterKind>(classes);
     add::<crate::Node2D>(classes);
     add::<crate::Camera2D>(classes);
     add::<crate::ParallaxLayer>(classes);
+    add::<crate::NoiseLayer>(classes);
+    add::<crate::Scatter2D>(classes);
     add::<crate::Path2D>(classes);
     add::<crate::PathFollow2D>(classes);
+    add::<crate::WindZone2D>(classes);
     add::<crate::Sprite>(classes);
+    add::<crate::CarvableSprite>(classes);
     add::<crate::AnimatedSprite>(classes);
     add::<crate::TileMap>(classes);
+    add::<crate::ChunkedTileMap>(classes);
     add::<crate::Shape2D>(classes);
     add::<crate::Label2D>(classes);
     add::<crate::Particles2D>(classes);
+    add::<crate::Sky2D>(classes);
+    add::<crate::Snowfall2D>(classes);
+    add::<crate::Decals2D>(classes);
     add::<crate::Darkness2D>(classes);
     add::<crate::Light2D>(classes);
     add::<crate::Occluder2D>(classes);
@@ -270,6 +306,9 @@ pub fn register_builtin(classes: &mut ClassDB) {
     add::<crate::Area2D>(classes);
     add::<crate::StaticBody2D>(classes);
     add::<crate::KinematicBody2D>(classes);
+    add::<crate::RigidBody2D>(classes);
+    add::<crate::HingeJoint2D>(classes);
+    add::<crate::WeldJoint2D>(classes);
     add::<crate::CanvasLayer>(classes);
 }
 

@@ -1,0 +1,130 @@
+(
+    format: 1,
+    uid: "uid://ember_carve_check_main",
+    nodes: [
+        (
+            name: "Yard",
+            class: "Node2D",
+            script: "scripts/yard.luau",
+        ),
+        (
+            name: "Sky",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "color": Color(0.62, 0.74, 0.86, 1.0),
+                "position": Vec2(160.0, 90.0),
+                "size": Vec2(320.0, 180.0),
+                "z": Float(-10.0),
+            },
+        ),
+        (
+            name: "Snow",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "color": Color(0.9, 0.92, 0.96, 1.0),
+                "position": Vec2(160.0, 165.0),
+                "size": Vec2(320.0, 30.0),
+                "z": Float(-5.0),
+            },
+        ),
+        (
+            name: "Tree",
+            class: "StaticBody2D",
+            parent: ".",
+            properties: {
+                "position": Vec2(70.0, 83.0),
+            },
+        ),
+        (
+            name: "Trunk",
+            class: "CarvableSprite",
+            parent: "Tree",
+            properties: {
+                "normal_map": String("art/trunk_n.png"),
+                "texture": String("art/trunk.png"),
+            },
+        ),
+        (
+            name: "LegA",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "color": Color(0.36, 0.25, 0.17, 1.0),
+                "position": Vec2(190.0, 155.0),
+                "size": Vec2(4.0, 14.0),
+            },
+        ),
+        (
+            name: "LegB",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "color": Color(0.36, 0.25, 0.17, 1.0),
+                "position": Vec2(250.0, 155.0),
+                "size": Vec2(4.0, 14.0),
+            },
+        ),
+        (
+            name: "Log",
+            class: "CarvableSprite",
+            parent: ".",
+            properties: {
+                "normal_map": String("art/log_n.png"),
+                "position": Vec2(220.0, 137.0),
+                "texture": String("art/log.png"),
+            },
+            groups: [
+                "logs",
+            ],
+        ),
+        (
+            name: "OldLog",
+            class: "CarvableSprite",
+            parent: ".",
+            properties: {
+                "carved_mask": String("art/log_cut.png"),
+                "normal_map": String("art/log_n.png"),
+                "position": Vec2(224.0, 115.0),
+                "texture": String("art/log.png"),
+            },
+            groups: [
+                "logs",
+            ],
+        ),
+        (
+            name: "Dark",
+            class: "Darkness2D",
+            parent: ".",
+            properties: {
+                "color": Color(0.5, 0.52, 0.62, 1.0),
+            },
+        ),
+        (
+            name: "Sun",
+            class: "Light2D",
+            parent: ".",
+            properties: {
+                "color": Color(1.0, 0.95, 0.85, 1.0),
+                "energy": Float(1.2),
+                "height": Float(40.0),
+                "position": Vec2(10.0, 20.0),
+                "radius": Float(360.0),
+            },
+        ),
+        (
+            name: "Hint",
+            class: "Label2D",
+            parent: ".",
+            properties: {
+                "align": String("Center"),
+                "color": Color(0.15, 0.18, 0.25, 1.0),
+                "font_size": Float(8.0),
+                "position": Vec2(160.0, 6.0),
+                "text": String("Click the trunk to chop it, a log to saw it"),
+                "z": Float(60.0),
+            },
+        ),
+    ],
+)
