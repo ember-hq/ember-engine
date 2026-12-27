@@ -38,6 +38,9 @@ pub enum FileKind {
     Project,
     /// Other RON: `actions.ron`.
     Data,
+    /// A Markdown note, `.md` (v0.5, ADR-130): read rendered in the
+    /// script view, its text edited there too.
+    Note,
 }
 
 impl FileKind {
@@ -68,6 +71,7 @@ impl FileKind {
             "eshader" => Self::Shader,
             "eproject" => Self::Project,
             "ron" => Self::Data,
+            "md" | "markdown" => Self::Note,
             _ => return None,
         })
     }
@@ -87,6 +91,7 @@ impl FileKind {
             Self::Shader => "shader",
             Self::Project => "project",
             Self::Data => "data",
+            Self::Note => "note",
         }
     }
 
@@ -101,6 +106,7 @@ impl FileKind {
                 | Self::Sprites
                 | Self::Project
                 | Self::Data
+                | Self::Note
         )
     }
 
@@ -1039,7 +1045,7 @@ fn ogg_info(path: &Path) -> Option<(f32, u32)> {
     let page = tail.windows(4).rposition(|w| w == b"OggS")?;
     let g = tail.get(page + 6..page + 14)?;
     let samples = u64::from_le_bytes([g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7]]);
-    (rate > 0 && samples != u64::MAX).then(|| (samples as f32 / rate as f32, rate))
+    (rate > 0 && samples != u64::MAX).then_some((samples as f32 / rate as f32, rate))
 }
 
 /// Show `path` in the system's file manager (Finder, Explorer, or the

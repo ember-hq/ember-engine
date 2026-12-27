@@ -515,6 +515,7 @@ impl EditorApp {
                             text,
                             saved: on_disk,
                             stamp,
+                            ..Default::default()
                         }),
                     }
                     self.inspector_stale = true;

@@ -257,3 +257,83 @@ fn tabs_outside_changes_and_unsaved_guard() {
         "closing without saving leaves the file"
     );
 }
+
+/// ADR-130: a note opens rendered, its wikilink opens the other note,
+/// Edit shows its text; a picture opens in its tab.
+#[test]
+fn a_note_reads_rendered_follows_its_links_and_a_picture_opens() {
+    use ember_editor::app::help_view::PageView;
+    use ember_editor::app::image_view::PixelImage;
+    use ember_editor::help::markdown::Block;
+    let (mut e, dir) = editor();
+    std::fs::create_dir_all(dir.join("notes/deep")).unwrap();
+    std::fs::write(
+        dir.join("notes/Home.md"),
+        "---\ntitle: Home\n---\n# Home\n\nSee [[Plan#Steps]].\n\n![[pixel.png]]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("notes/deep/Plan.md"),
+        "# Plan\n\n## Steps\n\n- [ ] one\n",
+    )
+    .unwrap();
+    std::fs::copy(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/test_fixtures/pixel.png"),
+        dir.join("notes/pixel.png"),
+    )
+    .unwrap();
+
+    command(
+        &mut e,
+        EditorCommand::OpenScriptFile("notes/Home.md".into()),
+    );
+    let v = view(&e);
+    assert!(e.tree.get(v.note_scroll).unwrap().visible(), "rendered");
+    assert!(!e.tree.get(v.editor).unwrap().visible(), "no code editor");
+    let page = e.tree.get_as::<PageView>(v.note).unwrap();
+    assert!(matches!(page.blocks()[0], Block::Properties(_)));
+    assert!(
+        page.blocks()
+            .iter()
+            .any(|b| matches!(b, Block::Image { .. })),
+        "{:?}",
+        page.blocks()
+    );
+
+    // The wikilink finds the note in another folder.
+    command(
+        &mut e,
+        EditorCommand::FollowNoteLink("[[Plan#Steps]]".into()),
+    );
+    assert_eq!(view(&e).tabs.len(), 2);
+    assert_eq!(
+        app(&e).scripts[app(&e).script_current].path,
+        "notes/deep/Plan.md"
+    );
+
+    // Edit: the text, in the code editor, not checked as Luau.
+    command(&mut e, EditorCommand::ToggleNoteText);
+    let v = view(&e);
+    assert!(e.tree.get(v.editor).unwrap().visible());
+    assert!(!e.tree.get(v.note_scroll).unwrap().visible());
+    assert!(code(&e).text().starts_with("# Plan"));
+    assert!(code(&e).errors.is_empty());
+    command(&mut e, EditorCommand::ToggleNoteText);
+    assert!(e.tree.get(view(&e).note_scroll).unwrap().visible());
+
+    // A link that leads nowhere says so.
+    command(&mut e, EditorCommand::FollowNoteLink("[[Nowhere]]".into()));
+    assert_eq!(view(&e).tabs.len(), 2);
+
+    // A picture: its own tab, drawn true.
+    command(
+        &mut e,
+        EditorCommand::OpenScriptFile("notes/pixel.png".into()),
+    );
+    let v = view(&e);
+    assert_eq!(v.tabs.len(), 3);
+    assert!(e.tree.get(v.picture_box).unwrap().visible());
+    let img = e.tree.get_as::<PixelImage>(v.picture).unwrap();
+    assert!(img.picture().is_some());
+}

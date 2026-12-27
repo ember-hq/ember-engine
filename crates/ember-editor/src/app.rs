@@ -48,6 +48,7 @@ pub mod editor_settings;
 pub mod flame;
 pub mod gizmo;
 pub mod help_view;
+pub mod image_view;
 pub mod inspector;
 pub mod layout;
 pub mod live_view;
@@ -317,6 +318,11 @@ pub enum EditorCommand {
     OpenScriptAt(String, usize),
     ScriptTab(usize),
     CloseScript(usize),
+    /// A note: its text to edit, or rendered again (ADR-130).
+    ToggleNoteText,
+    /// A link of the rendered note: a note, a file, a heading of it or
+    /// a web address.
+    FollowNoteLink(String),
     SaveScript,
     ReloadScript,
     /// Open the shown script in the system's editor for `.luau`.
@@ -575,22 +581,32 @@ pub struct SettingsDraft {
     pub note: String,
 }
 
-/// A Luau file open in the script view (E5).
-#[derive(Debug, Clone, PartialEq)]
+/// A file open in the script view (E5): a Luau script or a shader, and
+/// since v0.5 a note or a picture (ADR-130).
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct OpenScript {
     /// Project-relative path.
     pub path: String,
-    /// The text as edited.
+    /// The text as edited (empty for a picture).
     pub text: String,
     /// The text as on disk.
     pub saved: String,
     /// The file's change time when read or written.
     pub stamp: Option<std::time::SystemTime>,
+    /// A note shows its text to edit rather than rendered.
+    pub note_text: bool,
+    /// A picture, decoded.
+    pub picture: Option<image_view::PictureRef>,
 }
 
 impl OpenScript {
     pub fn is_dirty(&self) -> bool {
         self.text != self.saved
+    }
+
+    /// How the script view shows it.
+    pub fn view(&self) -> script_view::DocView {
+        script_view::DocView::of(&self.path, self.note_text)
     }
 }
 
@@ -703,6 +719,8 @@ pub struct EditorApp {
     /// found in.
     pub script_error: String,
     script_checked: Option<(String, String)>,
+    /// A heading of the rendered note to scroll to once laid out.
+    note_anchor: Option<String>,
     /// A shader file was saved: the edit view reads it again (L2).
     shaders_saved: bool,
     /// Seconds to the next look at pictures changed on disk.
@@ -791,6 +809,9 @@ pub struct EditorApp {
     /// Dev aid (`EMBER_EDITOR_ADD_FILTER`): typed in the Add Node
     /// search the first time it opens.
     pub dev_add_filter: Option<String>,
+    /// The picture tab's zoom at start, for pictures of it
+    /// (`EMBER_EDITOR_ZOOM`).
+    pub dev_picture_zoom: Option<f32>,
     /// Dev aid (`EMBER_EDITOR_PARTS`): the file the UI's parts are
     /// written to ([`dev_parts`]), and what was last written.
     pub dev_parts: Option<std::path::PathBuf>,
@@ -848,6 +869,7 @@ impl EditorApp {
             script_view: false,
             play_script: false,
             script_error: String::new(),
+            note_anchor: None,
             script_checked: None,
             shaders_saved: false,
             ase_watch_in: 0.0,
@@ -893,6 +915,7 @@ impl EditorApp {
             dev_parts_written: None,
             dev_project: None,
             dev_add_filter: None,
+            dev_picture_zoom: None,
             live: live_view::LiveView::default(),
             bridge: crate::bridge::BridgeSlot::default(),
             view_state: zoom::ViewState::default(),
@@ -3348,8 +3371,16 @@ impl EditorApp {
             return;
         };
         let file = root.join(path);
-        match std::fs::read_to_string(&file) {
-            Ok(text) => {
+        let picture = script_view::DocView::of(path, false) == script_view::DocView::Picture;
+        let read = if picture {
+            image_view::Picture::load(&file).map(|p| (String::new(), Some(p)))
+        } else {
+            std::fs::read_to_string(&file)
+                .map(|t| (t, None))
+                .map_err(|e| e.to_string())
+        };
+        match read {
+            Ok((text, picture)) => {
                 let stamp = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
                 if self.script_view {
                     self.store_script_text(ctx.tree());
@@ -3359,6 +3390,8 @@ impl EditorApp {
                     text: text.clone(),
                     saved: text,
                     stamp,
+                    note_text: false,
+                    picture: picture.map(|p| image_view::PictureRef(std::sync::Arc::new(p))),
                 });
                 let i = self.scripts.len() - 1;
                 self.load_script(i, ctx);
@@ -3385,19 +3418,150 @@ impl EditorApp {
         self.tile_view = false;
         if let (Some(p), Some(s)) = (self.panels, self.scripts.get(self.script_current)) {
             let text = s.text.clone();
+            let view = s.view();
             let tree = ctx.tree();
             if let Some(editor) = node_mut::<ScriptPanel>(tree, p.script).map(|v| v.editor)
                 && let Some(e) = node_mut::<TextEdit>(tree, editor)
             {
                 e.set_text(&text);
+                e.plain = view != script_view::DocView::Code;
+                e.errors.clear();
             }
-            let editor = panel_of::<ScriptPanel>(tree, p.script).map(|v| v.editor);
+            self.show_doc(tree);
+            let text_view = matches!(
+                view,
+                script_view::DocView::Code | script_view::DocView::NoteText
+            );
+            let editor = panel_of::<ScriptPanel>(tree, p.script)
+                .map(|v| v.editor)
+                .filter(|_| text_view);
             if let Some(r) = node_mut::<UiRoot>(tree, p.ui_root) {
                 r.request_focus(editor);
             }
         }
         self.script_checked = None;
         self.check_script(ctx.tree());
+    }
+
+    /// Show the current file's note rendered (its pictures found and
+    /// read) or its picture, as its tab shows it.
+    fn show_doc(&mut self, tree: &mut NodeTree) {
+        let Some(p) = self.panels else { return };
+        let Some(s) = self.scripts.get(self.script_current) else {
+            return;
+        };
+        let Some(panel) = panel_of::<ScriptPanel>(tree, p.script).cloned() else {
+            return;
+        };
+        match s.view() {
+            script_view::DocView::Note => {
+                let blocks = crate::help::markdown::parse_note(&s.text);
+                let mut pictures = std::collections::HashMap::new();
+                let wanted = crate::notes::pictures(&blocks);
+                if !wanted.is_empty()
+                    && let Some(root) = self.files_root()
+                {
+                    let files = crate::notes::index(&root);
+                    for target in wanted {
+                        let Some(rel) = crate::notes::picture_file(&files, &s.path, &target) else {
+                            continue;
+                        };
+                        if let Ok(pic) = image_view::Picture::load(&root.join(&rel)) {
+                            pictures.insert(target, std::sync::Arc::new(pic));
+                        }
+                    }
+                }
+                if let Some(v) = node_mut::<help_view::PageView>(tree, panel.note) {
+                    v.set_note(blocks, pictures);
+                }
+                if let Some(sc) = node_mut::<ScrollContainer>(tree, panel.note_scroll) {
+                    sc.set_scroll(0.0);
+                }
+            }
+            script_view::DocView::Picture => {
+                let picture = s.picture.as_ref().map(|p| p.0.clone());
+                if let Some(v) = node_mut::<image_view::PixelImage>(tree, panel.picture) {
+                    v.set_picture(picture);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Follow a link of the rendered note: another note or file (to a
+    /// heading of it), a heading of this one, or a web address.
+    fn follow_note_link(&mut self, target: &str, ctx: &mut NodeContext) {
+        let Some(from) = self
+            .scripts
+            .get(self.script_current)
+            .map(|s| s.path.clone())
+        else {
+            return;
+        };
+        let Some(root) = self.files_root() else {
+            return;
+        };
+        let files = crate::notes::index(&root);
+        match crate::notes::resolve(&files, &from, target) {
+            Some(crate::notes::Target::Web(url)) => {
+                self.status = match crate::files::open_outside(std::path::Path::new(&url)) {
+                    Ok(()) => format!("Opened {url} in the browser"),
+                    Err(e) => format!("Cannot open {url}: {e}"),
+                };
+            }
+            Some(crate::notes::Target::Here(anchor)) => self.note_anchor = Some(anchor),
+            Some(crate::notes::Target::File { rel, anchor }) => {
+                use crate::files::FileKind as K;
+                match K::of_name(&rel) {
+                    Some(K::Note | K::Image | K::Script | K::Shader) => {
+                        self.open_script(&rel, ctx);
+                        self.note_anchor = anchor;
+                    }
+                    Some(K::Scene) => self.request(EditorCommand::OpenScene(rel)),
+                    Some(K::Sprites) => self.request(EditorCommand::OpenSpritesFile(rel)),
+                    Some(K::TileSet) => self.request(EditorCommand::OpenTilesFile(rel)),
+                    _ => {
+                        self.status = format!("{rel}: shown in Project");
+                        if let Some(p) = self.panels {
+                            with_panel::<Outline>(ctx, p.outline, |o, _| {
+                                o.project.reveal_row(&rel);
+                            });
+                        }
+                        self.files_stale = true;
+                    }
+                }
+            }
+            None => {
+                let name = crate::help::markdown::wiki_target(target).unwrap_or(target);
+                self.status = format!("No note or file named “{name}” in the game");
+            }
+        }
+    }
+
+    /// Scroll the rendered note to the heading `note_anchor` once it is
+    /// laid out.
+    fn scroll_note_anchor(
+        note_anchor: &mut Option<String>,
+        panels: Option<Panels>,
+        tree: &mut NodeTree,
+    ) {
+        let (Some(anchor), Some(p)) = (note_anchor.clone(), panels) else {
+            return;
+        };
+        let Some(panel) = panel_of::<ScriptPanel>(tree, p.script).cloned() else {
+            return;
+        };
+        let laid = tree
+            .get_as::<help_view::PageView>(panel.note)
+            .and_then(|v| v.laid());
+        let Some(laid) = laid else { return };
+        if let Some(y) = laid.anchor(&anchor)
+            && let Some(sc) = node_mut::<ScrollContainer>(tree, panel.note_scroll)
+        {
+            // The heading a step below the bar, as at the top.
+            sc.set_scroll((y - style::space::MD).max(0.0));
+        }
+        *note_anchor = None;
     }
 
     /// Copy the editor's text into the shown script.
@@ -3424,6 +3588,10 @@ impl EditorApp {
             self.script_error.clear();
             return;
         };
+        if s.view() != script_view::DocView::Code {
+            self.script_error.clear();
+            return;
+        }
         let key = (s.path.clone(), s.text.clone());
         if self.script_checked.as_ref() == Some(&key) {
             return;
@@ -3519,6 +3687,15 @@ impl EditorApp {
                 continue;
             }
             s.stamp = stamp;
+            if s.view() == script_view::DocView::Picture {
+                // A picture drawn again outside: shown anew.
+                if let Ok(p) = image_view::Picture::load(&file) {
+                    s.picture = Some(image_view::PictureRef(std::sync::Arc::new(p)));
+                    self.status = format!("{} changed outside: reloaded", s.path);
+                    reload_shown |= i == self.script_current;
+                }
+                continue;
+            }
             let Ok(text) = std::fs::read_to_string(&file) else {
                 continue;
             };
@@ -3550,6 +3727,16 @@ impl EditorApp {
                 e.set_caret(line, col);
             }
             self.check_script(tree);
+            // A note rendered, or a picture: drawn from the new file.
+            let scroll = node_mut::<ScriptPanel>(tree, p.script)
+                .map(|v| v.note_scroll)
+                .and_then(|id| tree.get_as::<ScrollContainer>(id).map(|s| (id, s.scroll())));
+            self.show_doc(tree);
+            if let Some((id, at)) = scroll
+                && let Some(s) = node_mut::<ScrollContainer>(tree, id)
+            {
+                s.set_scroll(at);
+            }
         }
     }
 
@@ -3582,6 +3769,15 @@ impl EditorApp {
                 }
             }
             C::ScriptTab(i) => self.show_script(i, ctx),
+            C::ToggleNoteText => {
+                self.store_script_text(ctx.tree());
+                let i = self.script_current;
+                if let Some(s) = self.scripts.get_mut(i) {
+                    s.note_text = !s.note_text;
+                }
+                self.load_script(i, ctx);
+            }
+            C::FollowNoteLink(target) => self.follow_note_link(&target, ctx),
             C::CloseScript(i) => {
                 self.store_script_text(ctx.tree());
                 let Some(s) = self.scripts.get(i) else { return };
@@ -4416,6 +4612,8 @@ impl EditorApp {
                 | EditorCommand::OpenScriptAt(..)
                 | EditorCommand::ScriptTab(_)
                 | EditorCommand::CloseScript(_)
+                | EditorCommand::ToggleNoteText
+                | EditorCommand::FollowNoteLink(_)
                 | EditorCommand::SaveScript
                 | EditorCommand::ReloadScript
                 | EditorCommand::ExternalScript
@@ -4788,7 +4986,31 @@ impl EditorApp {
             && (self.play.is_none() || self.play_script)
             && !self.scripts.is_empty();
         let error = self.script_error.clone();
-        with_panel::<ScriptPanel>(ctx, p.script, |v, ctx| v.show(ctx, shown, &tabs, &error));
+        let view = self
+            .scripts
+            .get(self.script_current)
+            .map(OpenScript::view)
+            .unwrap_or_default();
+        let pointer = self.pointer;
+        let zoom = if view == script_view::DocView::Picture {
+            self.dev_picture_zoom.take()
+        } else {
+            None
+        };
+        with_panel::<ScriptPanel>(ctx, p.script, |v, ctx| {
+            v.show(ctx, shown, &tabs, &error, view);
+            if let Some(z) = zoom
+                && let Some(img) = node_mut::<image_view::PixelImage>(ctx.tree(), v.picture)
+            {
+                img.zoom = Some(z);
+            }
+            if shown {
+                v.frame(ctx.tree(), pointer);
+            }
+        });
+        if shown {
+            Self::scroll_note_anchor(&mut self.note_anchor, self.panels, ctx.tree());
+        }
         let sprites_shown = self.sprite_view && self.play.is_none() && self.sprites.is_some();
         let show = self.sprites.as_ref().map(|d| SpriteShow {
             title: if d.is_dirty() {
@@ -6283,6 +6505,8 @@ pub(crate) fn set_visible(tree: &mut NodeTree, id: NodeId, visible: bool) {
         any.downcast_mut::<Button>().map(|c| c.base_mut())
     } else if any.is::<TextInput>() {
         any.downcast_mut::<TextInput>().map(|c| c.base_mut())
+    } else if any.is::<TextEdit>() {
+        any.downcast_mut::<TextEdit>().map(|c| c.base_mut())
     } else if any.is::<setting_row::SettingRow>() {
         any.downcast_mut::<setting_row::SettingRow>()
             .map(|c| c.base_mut())
@@ -6388,6 +6612,8 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
             .register::<ClassCard>()
             .register::<TopicList>()
             .register::<PageView>()
+            .register::<image_view::PixelImage>()
+            .register::<project_tab::NameLine>()
             .register::<procgen_view::NoiseThumbView>(),
     );
     // The editor picks the pointer itself (`show_cursor`): the UI's

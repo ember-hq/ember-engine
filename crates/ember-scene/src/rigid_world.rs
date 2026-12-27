@@ -136,8 +136,12 @@ pub(crate) struct RigidWorld {
     carved: BTreeMap<NodeId, (u64, Vec<Vec<Vec2>>)>,
 }
 
+/// The angle `m` turns by. Through glam, whose arctangent is the same
+/// on every system (the workspace builds it with `libm`): the system's
+/// own differs in the last bit between macOS and Linux, and a pile of
+/// bodies ends up elsewhere.
 fn angle_of(m: &Affine2) -> f32 {
-    m.matrix2.x_axis.y.atan2(m.matrix2.x_axis.x)
+    m.matrix2.x_axis.to_angle()
 }
 
 fn scale_of(m: &Affine2) -> Vec2 {

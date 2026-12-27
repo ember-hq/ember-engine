@@ -41,6 +41,21 @@ const MAX_DIFFERING: f64 = 0.001;
 /// the same machine draws it the same every run.
 const WEBCHECK_MAX_DIFFERING: f64 = 0.005;
 
+/// For the winter check's night picture: 1.2% (691 pixels). Its camera
+/// pulls back to frame the tall pine, so the pines' pixel art is drawn
+/// smaller than it is, with the nearest texel: which texels are left out
+/// is the GL's to decide, and Mesa's software GL and Apple's choose
+/// differently. Linux CI shows 509 pixels (0.88%), all on the pines,
+/// none on the sky, the ground or the lantern's light. The two pictures
+/// of the same game at the camera's own zoom match to the pixel.
+const WINTER_NIGHT_MAX_DIFFERING: f64 = 0.012;
+
+/// For the safe area check: 0.3% (172 pixels). Its labels are laid out
+/// at half pixels (centred text), and the two GLs give the column on
+/// the edge of a glyph to one side or the other. Linux CI shows 103
+/// pixels (0.18%), on four glyphs, none on the shapes or the controls.
+const SAFECHECK_MAX_DIFFERING: f64 = 0.003;
+
 /// The carve check's clicks (pixels of the 320 × 180 picture): eight axe
 /// strokes at the trunk's foot, four from each side, then a saw cut.
 const CARVECHECK_HANDS: &str = "\
@@ -195,7 +210,7 @@ const CASES: &[Case] = &[
         game: "crates/ember-player/safecheck",
         frame: 10,
         hands: None,
-        max_differing: None,
+        max_differing: Some(SAFECHECK_MAX_DIFFERING),
     },
     // The pixel font check (E1): a BMFont pixel font in Label2D, NinePatch
     // boxes stretched and tiled, a HUD Panel and Button drawn from 9-slice
@@ -229,7 +244,7 @@ const CASES: &[Case] = &[
         game: "crates/ember-player/wintercheck",
         frame: 150,
         hands: Some("5 tap weather\n8 tap weather\n12 hold left 40\n70 tap frame\n"),
-        max_differing: None,
+        max_differing: Some(WINTER_NIGHT_MAX_DIFFERING),
     },
     // The New Game templates.
     Case {
@@ -369,6 +384,52 @@ fn draw(case: &Case) -> Picture {
     picture
 }
 
+/// Where two pictures of one size differ, as text: the box round the
+/// differing pixels, the largest difference of a channel, and a map of
+/// the picture in cells of [`MAP_CELL`] pixels (`.` none, `1` to `9`
+/// that many differing pixels, `#` ten or more).
+fn where_they_differ(actual: &Picture, expected: &Picture, threshold: u8) -> String {
+    let (w, h) = (actual.w as usize, actual.h as usize);
+    let (cols, rows) = (w.div_ceil(MAP_CELL), h.div_ceil(MAP_CELL));
+    let mut cells = vec![0u32; cols * rows];
+    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+    let mut largest = 0u8;
+    for (i, (a, e)) in actual.px.iter().zip(&expected.px).enumerate() {
+        let off = a
+            .iter()
+            .zip(e)
+            .map(|(a, e)| a.abs_diff(*e))
+            .max()
+            .unwrap_or(0);
+        if off <= threshold {
+            continue;
+        }
+        let (x, y) = (i % w, i / w);
+        (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+        largest = largest.max(off);
+        cells[(y / MAP_CELL) * cols + x / MAP_CELL] += 1;
+    }
+    if largest == 0 {
+        return "  no pixel differs".into();
+    }
+    let mut text = format!(
+        "  from ({x0}, {y0}) to ({x1}, {y1}) of {w}x{h}, largest difference of a channel {largest} \
+         of 255; a cell is {MAP_CELL}x{MAP_CELL} pixels:"
+    );
+    for row in cells.chunks(cols) {
+        text.push_str("\n  ");
+        text.extend(row.iter().map(|&n| match n {
+            0 => '.',
+            1..=9 => char::from(b'0' + n as u8),
+            _ => '#',
+        }));
+    }
+    text
+}
+
+/// The side of a cell of [`where_they_differ`]'s map, in pixels.
+const MAP_CELL: usize = 5;
+
 /// How many pixels differ by more than `threshold` in some channel, and
 /// the diff picture (red where they differ, the expected one dimmed).
 fn compare(actual: &Picture, expected: &Picture, threshold: u8) -> (usize, Picture) {
@@ -450,12 +511,16 @@ fn every_demo_and_kit_game_draws_as_approved() {
         }
         let (count, diff) = compare(&actual, &expected, threshold);
         let share = count as f64 / actual.px.len() as f64;
+        let wrong = share > max || (strict && count > 0);
         println!(
             "{}: {count} pixels differ ({:.3}%)",
             case.name,
             share * 100.0
         );
-        if share > max || (strict && count > 0) {
+        if wrong {
+            // Where and by how much, in the log: a CI run can be read
+            // without its pictures.
+            println!("{}", where_they_differ(&actual, &expected, threshold));
             let dir = out_dir();
             write(&dir.join(format!("{}.actual.png", case.name)), &actual);
             write(&dir.join(format!("{}.expected.png", case.name)), &expected);

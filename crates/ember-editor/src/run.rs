@@ -367,6 +367,10 @@ pub fn launch(classes: ClassDB) {
             // `add-node` opens the Add Node dialog (D7.8), its search
             // typed with `EMBER_EDITOR_ADD_FILTER`.
             app.dev_add_filter = std::env::var("EMBER_EDITOR_ADD_FILTER").ok();
+            // Dev aid, with `EMBER_EDITOR_OPEN` on a picture: its zoom.
+            app.dev_picture_zoom = std::env::var("EMBER_EDITOR_ZOOM")
+                .ok()
+                .and_then(|z| z.parse().ok());
             // Dev aid: where each piece of the UI sits, as JSON, for a
             // script that cuts screenshots into parts.
             app.dev_parts = std::env::var_os("EMBER_EDITOR_PARTS").map(Into::into);
@@ -376,11 +380,17 @@ pub fn launch(classes: ClassDB) {
                 Err(_) => {}
             }
             // Dev aid, with `EMBER_SCREENSHOT`: a file of the game open in
-            // its tab (a script, a shader, a sprite sheet, a tile set), as
+            // its tab (a script, a shader, a note, a picture, a sprite
+            // sheet, a tile set), as
             // a double click in the Project tab opens it.
-            if let Ok(rel) = std::env::var("EMBER_EDITOR_OPEN") {
+            if let Ok(open) = std::env::var("EMBER_EDITOR_OPEN") {
+                // A note's heading after `#`: it opens scrolled there.
+                let (rel, anchor) = match open.split_once('#') {
+                    Some((r, a)) => (r.to_string(), Some(a.to_string())),
+                    None => (open, None),
+                };
                 let command = match rel.rsplit('.').next() {
-                    Some("luau" | "eshader") => {
+                    Some("luau" | "eshader" | "md" | "png") => {
                         Some(crate::app::EditorCommand::OpenScriptFile(rel))
                     }
                     Some("esprites") => Some(crate::app::EditorCommand::OpenSpritesFile(rel)),
@@ -389,6 +399,11 @@ pub fn launch(classes: ClassDB) {
                 };
                 if let Some(command) = command {
                     app.request(command);
+                }
+                if let Some(anchor) = anchor {
+                    app.request(crate::app::EditorCommand::FollowNoteLink(format!(
+                        "#{anchor}"
+                    )));
                 }
             }
             if let Some(path) = std::env::var_os("EMBER_EDITOR_SELECT")

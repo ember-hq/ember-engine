@@ -4,7 +4,7 @@
 //! the renderer: text is measured through a function, so it is tested
 //! with made-up widths and drawn by `app::help_view`.
 
-use super::markdown::{Align, Block, Marker, Span, Style, plain_text};
+use super::markdown::{Align, Block, Item, Marker, Span, Style, plain_text};
 use ember_core::math::Rect;
 use glam::Vec2;
 
@@ -24,6 +24,35 @@ pub enum Ink {
     Secondary,
     Link,
     Code,
+    /// A callout's title, in its kind's colour.
+    Tone(Tone),
+}
+
+/// A callout's colour, by its kind (Obsidian's groups).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Tone {
+    /// note, info, todo
+    Note,
+    /// tip, hint, important, success, check, done
+    Tip,
+    /// warning, caution, attention, question, help, faq
+    Warning,
+    /// danger, error, bug, failure, fail, missing
+    Danger,
+    /// quote, cite, example, abstract, summary, tldr, and the rest
+    Quiet,
+}
+
+impl Tone {
+    pub fn of(kind: &str) -> Self {
+        match kind {
+            "note" | "info" | "todo" => Self::Note,
+            "tip" | "hint" | "important" | "success" | "check" | "done" => Self::Tip,
+            "warning" | "caution" | "attention" | "question" | "help" | "faq" => Self::Warning,
+            "danger" | "error" | "bug" | "failure" | "fail" | "missing" => Self::Danger,
+            _ => Self::Quiet,
+        }
+    }
 }
 
 /// A filled shape's colour.
@@ -35,6 +64,16 @@ pub enum Fill {
     Head,
     /// A rule, a table's lines, a quote's bar.
     Line,
+    /// A note's property block.
+    Props,
+    /// A callout's ground and its bar.
+    Callout(Tone),
+    CalloutBar(Tone),
+    /// A task's box: empty, or ticked.
+    TaskBox,
+    TaskDone,
+    /// Where a picture that is not found would be.
+    Missing,
 }
 
 /// The type sizes and the spacing a page is laid out with.
@@ -99,6 +138,8 @@ pub struct Laid {
     pub boxes: Vec<(Rect, usize)>,
     /// Each heading's anchor and its top.
     pub anchors: Vec<(String, f32)>,
+    /// Each picture's rect and its target, as written.
+    pub images: Vec<(Rect, String)>,
 }
 
 impl Laid {
@@ -121,6 +162,26 @@ impl Laid {
 
 /// Measures `text` in a font at a size: its width.
 pub type Measure<'a> = dyn Fn(Font, f32, &str) -> f32 + 'a;
+
+/// A picture's size in pixels by its target, `None` when not found.
+pub type PictureSize<'a> = dyn Fn(&str) -> Option<Vec2> + 'a;
+
+/// The size a picture is drawn at in a page `room` wide: whole times
+/// its pixels when it fits (at most twice: pixel art stays crisp and a
+/// small picture still reads), else scaled down to the width. `width`
+/// is the one the note asks for (`![[a.png|320]]`).
+pub fn picture_size(natural: Vec2, width: Option<u32>, room: f32) -> Vec2 {
+    if natural.x <= 0.0 || natural.y <= 0.0 || room <= 0.0 {
+        return Vec2::ZERO;
+    }
+    let want = width.map_or(natural.x * 2.0, |w| w as f32).min(room);
+    let s = want / natural.x;
+    let scale = if s >= 1.0 { s.floor() } else { s };
+    (natural * scale).round().max(Vec2::ONE)
+}
+
+/// The room around a property block's and a callout's insides.
+const BOX_PAD: f32 = 10.0;
 
 /// Room between blocks, and around code and table cells.
 const GAP: f32 = 12.0;
@@ -395,6 +456,86 @@ pub fn column_widths(natural: &[f32], least: &[f32], room: f32) -> Vec<f32> {
 
 /// Lay `blocks` out `width` wide.
 pub fn lay_out(blocks: &[Block], width: f32, m: &Metrics, measure: &Measure) -> Laid {
+    lay_out_with(blocks, width, m, measure, &|_| None)
+}
+
+/// Put `child` (laid out on its own) into `laid` at (`dx`, `dy`).
+fn merge_in(laid: &mut Laid, child: Laid, dx: f32, dy: f32) {
+    let at = |r: Rect| Rect::new(r.x + dx, r.y + dy, r.w, r.h);
+    let mut link_map = Vec::with_capacity(child.links.len());
+    for l in child.links {
+        let i = match laid.links.iter().position(|x| *x == l) {
+            Some(i) => i,
+            None => {
+                laid.links.push(l);
+                laid.links.len() - 1
+            }
+        };
+        link_map.push(i);
+    }
+    laid.runs.extend(child.runs.into_iter().map(|mut r| {
+        r.x += dx;
+        r.top += dy;
+        r.link = r.link.map(|i| link_map[i]);
+        r
+    }));
+    laid.shapes.extend(child.shapes.into_iter().map(|mut s| {
+        s.rect = at(s.rect);
+        s
+    }));
+    laid.boxes
+        .extend(child.boxes.into_iter().map(|(r, i)| (at(r), link_map[i])));
+    laid.anchors
+        .extend(child.anchors.into_iter().map(|(a, y)| (a, y + dy)));
+    laid.images
+        .extend(child.images.into_iter().map(|(r, t)| (at(r), t)));
+}
+
+/// A list item's mark: a bullet, a number or a task's box. Returns the
+/// x its words start at.
+fn item_mark(f: &mut Flow, item: &Item, left: f32, y: f32) -> f32 {
+    let m = f.m;
+    let line_h = Metrics::line(m.body);
+    if let Some(done) = item.task {
+        let side = (m.body + 1.0).round();
+        let top = (y + (line_h - side) / 2.0).round();
+        f.laid.shapes.push(Shape {
+            rect: Rect::new(left + 2.0, top, side, side),
+            fill: if done { Fill::TaskDone } else { Fill::TaskBox },
+            radius: 3.0,
+        });
+        return left + INDENT.max(side + 8.0);
+    }
+    let mark = match item.marker {
+        Marker::Bullet if item.depth == 0 => "•".to_string(),
+        Marker::Bullet if item.depth == 1 => "◦".to_string(),
+        Marker::Bullet => "▪".to_string(),
+        Marker::Number(n) => format!("{n}."),
+    };
+    let mark_w = (f.measure)(Font::Body, m.body, &mark);
+    let text_x = left + INDENT.max(mark_w + 6.0);
+    f.laid.runs.push(Run {
+        x: left + 2.0,
+        top: y,
+        line_h,
+        text: mark,
+        font: Font::Body,
+        size: m.body,
+        ink: Ink::Secondary,
+        link: None,
+    });
+    text_x
+}
+
+/// Lay `blocks` out `width` wide, pictures at the sizes `pictures`
+/// gives (a note's, ADR-130).
+pub fn lay_out_with(
+    blocks: &[Block],
+    width: f32,
+    m: &Metrics,
+    measure: &Measure,
+    pictures: &PictureSize,
+) -> Laid {
     let mut laid = Laid {
         width,
         ..Laid::default()
@@ -454,24 +595,13 @@ pub fn lay_out(blocks: &[Block], width: f32, m: &Metrics, measure: &Measure) -> 
             Block::List(items) => {
                 for item in items {
                     let left = f32::from(item.depth) * INDENT;
-                    let mark = match item.marker {
-                        Marker::Bullet if item.depth == 0 => "•".to_string(),
-                        Marker::Bullet => "◦".to_string(),
-                        Marker::Number(n) => format!("{n}."),
+                    let text_x = item_mark(&mut f, item, left, y);
+                    let ink = if item.task == Some(true) {
+                        Ink::Secondary
+                    } else {
+                        Ink::Text
                     };
-                    let mark_w = measure(Font::Body, m.body, &mark);
-                    let text_x = left + INDENT.max(mark_w + 6.0);
-                    f.laid.runs.push(Run {
-                        x: left + 2.0,
-                        top: y,
-                        line_h: Metrics::line(m.body),
-                        text: mark,
-                        font: Font::Body,
-                        size: m.body,
-                        ink: Ink::Secondary,
-                        link: None,
-                    });
-                    let bottom = f.text(&item.spans, text_x, width, y, body);
+                    let bottom = f.text(&item.spans, text_x, width, y, (Font::Body, ink, m.body));
                     y = bottom.max(y + Metrics::line(m.body)) + ITEM_GAP;
                 }
                 y += GAP - ITEM_GAP;
@@ -538,7 +668,12 @@ pub fn lay_out(blocks: &[Block], width: f32, m: &Metrics, measure: &Measure) -> 
                 };
                 let mut natural = vec![0.0f32; cols];
                 let mut least = vec![0.0f32; cols];
-                let all = std::iter::once((header, true)).chain(rows.iter().map(|r| (r, false)));
+                // A head of empty cells (`| | |`, a key–value table)
+                // takes no row.
+                let show_head = header.iter().any(|c| !plain_text(c).trim().is_empty());
+                let all = std::iter::once((header, true))
+                    .filter(|_| show_head)
+                    .chain(rows.iter().map(|r| (r, false)));
                 for (row, head) in all {
                     for (c, cell) in row.iter().enumerate().take(cols) {
                         let font = if head { Font::Strong } else { Font::Body };
@@ -557,7 +692,10 @@ pub fn lay_out(blocks: &[Block], width: f32, m: &Metrics, measure: &Measure) -> 
                     })
                     .collect();
                 let top = y;
-                let all = std::iter::once((header, true)).chain(rows.iter().map(|r| (r, false)));
+                let all = std::iter::once((header, true))
+                    .filter(|_| show_head)
+                    .chain(rows.iter().map(|r| (r, false)));
+                let last = rows.len().saturating_sub(usize::from(!show_head));
                 for (r, (row, head)) in all.enumerate() {
                     let row_top = y;
                     let mut bottom = y + Metrics::line(m.body);
@@ -606,7 +744,7 @@ pub fn lay_out(blocks: &[Block], width: f32, m: &Metrics, measure: &Measure) -> 
                         );
                     }
                     y = row_top + h;
-                    if r < rows.len() {
+                    if r < last {
                         f.laid.shapes.push(Shape {
                             rect: Rect::new(0.0, y, width, 1.0),
                             fill: Fill::Line,
@@ -617,6 +755,135 @@ pub fn lay_out(blocks: &[Block], width: f32, m: &Metrics, measure: &Measure) -> 
                 let _ = top;
                 y += GAP;
             }
+            Block::Image {
+                target,
+                alt,
+                width: asked,
+            } => match pictures(target).map(|n| picture_size(n, *asked, width)) {
+                Some(size) if size.x > 0.0 => {
+                    let rect = Rect::new(0.0, y, size.x, size.y);
+                    f.laid.images.push((rect, target.clone()));
+                    let l = f.link_index(target);
+                    f.laid.boxes.push((rect, l));
+                    y += size.y + GAP;
+                }
+                _ => {
+                    let h = Metrics::line(m.body) + 2.0 * CODE_PAD_Y;
+                    let words = if alt.is_empty() {
+                        format!("Picture not found: {target}")
+                    } else {
+                        format!("Picture not found: {target} ({alt})")
+                    };
+                    let top = y;
+                    let spans = [Span::plain(words)];
+                    let bottom = f.text(
+                        &spans,
+                        CODE_PAD_X,
+                        width - CODE_PAD_X,
+                        y + CODE_PAD_Y,
+                        (Font::Body, Ink::Secondary, m.body),
+                    );
+                    let h = h.max(bottom + CODE_PAD_Y - top);
+                    f.laid.shapes.push(Shape {
+                        rect: Rect::new(0.0, top, width, h),
+                        fill: Fill::Missing,
+                        radius: 6.0,
+                    });
+                    y = top + h + GAP;
+                }
+            },
+            Block::Properties(props) => {
+                if props.is_empty() {
+                    continue;
+                }
+                let size = m.code;
+                let line_h = Metrics::line(size);
+                let key_w = props
+                    .iter()
+                    .map(|(k, _)| measure(Font::Body, size, k))
+                    .fold(0.0f32, f32::max)
+                    .min(width * 0.4);
+                let value_x = BOX_PAD + key_w + GAP * 1.5;
+                let top = y;
+                let at = f.laid.shapes.len();
+                let mut ly = y + BOX_PAD - 2.0;
+                for (k, v) in props {
+                    let key = [Span::plain(k.clone())];
+                    f.text(
+                        &key,
+                        BOX_PAD,
+                        BOX_PAD + key_w,
+                        ly,
+                        (Font::Body, Ink::Secondary, size),
+                    );
+                    let value = if v.is_empty() {
+                        vec![Span::plain("—")]
+                    } else {
+                        vec![Span::plain(v.clone())]
+                    };
+                    let bottom = f.text(
+                        &value,
+                        value_x,
+                        width - BOX_PAD,
+                        ly,
+                        (Font::Body, Ink::Text, size),
+                    );
+                    ly = bottom.max(ly + line_h);
+                }
+                let h = ly + BOX_PAD - 2.0 - top;
+                f.laid.shapes.insert(
+                    at,
+                    Shape {
+                        rect: Rect::new(0.0, top, width, h),
+                        fill: Fill::Props,
+                        radius: 6.0,
+                    },
+                );
+                y = top + h + GAP * 1.5;
+            }
+            Block::Callout {
+                kind,
+                title,
+                body: inner,
+            } => {
+                let tone = Tone::of(kind);
+                let top = y;
+                let at = f.laid.shapes.len();
+                let left = BOX_PAD + 4.0;
+                let right = width - BOX_PAD;
+                let mut ly = f.text(
+                    title,
+                    left,
+                    right,
+                    y + BOX_PAD - 2.0,
+                    (Font::Strong, Ink::Tone(tone), m.body),
+                );
+                if !inner.is_empty() {
+                    ly += ITEM_GAP;
+                    let child = lay_out_with(inner, (right - left).max(1.0), m, measure, pictures);
+                    let h = child.height;
+                    merge_in(f.laid, child, left, ly);
+                    ly += h;
+                }
+                let h = ly + BOX_PAD - 2.0 - top;
+                f.laid.shapes.insert(
+                    at,
+                    Shape {
+                        rect: Rect::new(0.0, top, width, h),
+                        fill: Fill::Callout(tone),
+                        radius: 6.0,
+                    },
+                );
+                f.laid.shapes.insert(
+                    at + 1,
+                    Shape {
+                        rect: Rect::new(0.0, top, 3.0, h),
+                        fill: Fill::CalloutBar(tone),
+                        radius: 1.5,
+                    },
+                );
+                y = top + h + GAP;
+            }
         }
     }
     laid.height = (y - GAP).max(0.0);
@@ -625,7 +892,7 @@ pub fn lay_out(blocks: &[Block], width: f32, m: &Metrics, measure: &Measure) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::super::markdown::parse;
+    use super::super::markdown::{parse, parse_note};
     use super::*;
 
     /// Every char 1 wide, at any size (`Mono` too).
@@ -749,5 +1016,79 @@ mod tests {
     #[test]
     fn an_empty_page_has_no_height() {
         assert_eq!(lay_out(&[], 100.0, &metrics(), &chars).height, 0.0);
+    }
+
+    #[test]
+    fn a_picture_is_drawn_whole_times_or_smaller_never_wider() {
+        // Twice when there is room, once when only that fits.
+        assert_eq!(
+            picture_size(Vec2::new(64.0, 32.0), None, 500.0),
+            Vec2::new(128.0, 64.0)
+        );
+        assert_eq!(
+            picture_size(Vec2::new(640.0, 360.0), None, 800.0),
+            Vec2::new(640.0, 360.0)
+        );
+        // Wider than the page: scaled to it.
+        assert_eq!(
+            picture_size(Vec2::new(2400.0, 1460.0), None, 600.0),
+            Vec2::new(600.0, 365.0)
+        );
+        // The width the note asks for, at most the page's.
+        assert_eq!(
+            picture_size(Vec2::new(2400.0, 1460.0), Some(480), 600.0).x,
+            480.0
+        );
+        assert_eq!(
+            picture_size(Vec2::new(100.0, 50.0), Some(1000), 600.0).x,
+            600.0
+        );
+    }
+
+    #[test]
+    fn a_notes_pictures_callouts_and_properties_take_their_room() {
+        let blocks = parse_note(
+            "---\ntitle: T\n---\n![[a.png]]\n\n![[gone.png]]\n\n> [!tip] Hi\n> [[Other]]",
+        );
+        let size = |t: &str| (t == "a.png").then_some(Vec2::new(40.0, 20.0));
+        let laid = lay_out_with(&blocks, 100.0, &metrics(), &chars, &size);
+        // The properties' ground, the missing picture's frame, the
+        // callout's ground and bar.
+        let fills: Vec<Fill> = laid.shapes.iter().map(|s| s.fill).collect();
+        assert!(fills.contains(&Fill::Props));
+        assert!(fills.contains(&Fill::Missing));
+        assert!(fills.contains(&Fill::Callout(Tone::Tip)));
+        assert!(fills.contains(&Fill::CalloutBar(Tone::Tip)));
+        // The picture at twice its size, a link to itself.
+        assert_eq!(laid.images.len(), 1);
+        let (r, t) = &laid.images[0];
+        assert_eq!((r.w, r.h, t.as_str()), (80.0, 40.0, "a.png"));
+        assert_eq!(laid.link_at(Vec2::new(r.x + 1.0, r.y + 1.0)), Some("a.png"));
+        // The callout's link, merged into the page's links.
+        assert!(laid.links.iter().any(|l| l == "[[Other]]"));
+        assert!(
+            lines(&laid)
+                .iter()
+                .any(|l| l.contains("Picture not found: gone.png"))
+        );
+    }
+
+    #[test]
+    fn a_task_has_a_box_and_a_table_without_a_head_no_head_row() {
+        let laid = lay_out(&parse("- [x] done\n- [ ] not"), 100.0, &metrics(), &chars);
+        let boxes: Vec<Fill> = laid
+            .shapes
+            .iter()
+            .map(|s| s.fill)
+            .filter(|f| matches!(f, Fill::TaskBox | Fill::TaskDone))
+            .collect();
+        assert_eq!(boxes, [Fill::TaskDone, Fill::TaskBox]);
+        let laid = lay_out(
+            &parse("| | |\n|---|---|\n| a | b |"),
+            100.0,
+            &metrics(),
+            &chars,
+        );
+        assert!(!laid.shapes.iter().any(|s| s.fill == Fill::Head));
     }
 }

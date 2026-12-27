@@ -539,7 +539,7 @@ mod tests {
         let det = (hard - c).perp_dot(soft - c);
         let s = (p - c).perp_dot(soft - c) / det;
         let t = (hard - c).perp_dot(p - c) / det;
-        (s >= 0.0 && t >= 0.0 && s + t <= 1.0).then(|| t / (s + t))
+        (s >= 0.0 && t >= 0.0 && s + t <= 1.0).then_some(t / (s + t))
     }
 
     #[test]

@@ -116,6 +116,10 @@ browser's clock. It does not include the GPU's time.
 
 ## Known limits
 
+- **Firefox on Linux has no WebGL headless.** With no display it finds
+  no GL driver ("Exhausted GL driver options"). CI runs it with a window
+  on a virtual display: `--headed firefox` under `xvfb-run`. The other
+  two stay headless.
 - **Firefox on macOS 27.** Playwright's Firefox (150, Playwright 1.60) does
   not start headless on macOS 27.2: it stops at "RenderCompositorSWGL
   failed mapping default framebuffer" and Playwright times out. Locally,

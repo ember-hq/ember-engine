@@ -343,6 +343,9 @@ pub struct EditorTheme {
     /// Any other file's icon (a font).
     #[serde(with = "hex")]
     pub file_other: Color,
+    /// A Markdown note's icon (ADR-130).
+    #[serde(with = "hex")]
+    pub file_note: Color,
 
     // --- Over the scene view (D7.5b) ---
     /// The selection's shape handles: a size corner, a radius.
@@ -512,6 +515,7 @@ impl EditorTheme {
             file_shader: rgb(0xE8, 0x8B, 0xB8),
             file_project: rgb(0xF2, 0x8C, 0x38),
             file_data: rgb(0x9A, 0xA0, 0xAA),
+            file_note: rgb(0xB4, 0x9C, 0xE6),
             file_other: rgb(0xA8, 0xAD, 0xB8),
 
             // Over the scene view: a warm white and a light amber for
@@ -627,6 +631,7 @@ impl EditorTheme {
             file_shader: rgb(0xB0, 0x45, 0x7A),
             file_project: rgb(0xC0, 0x60, 0x1A),
             file_data: rgb(0x6B, 0x70, 0x80),
+            file_note: rgb(0x6E, 0x4F, 0xB8),
             file_other: rgb(0x7A, 0x7F, 0x8C),
 
             gizmo_shape: rgb(0x5A, 0x3A, 0x1A),
@@ -819,6 +824,7 @@ impl EditorTheme {
         "file_project",
         "file_data",
         "file_other",
+        "file_note",
         "gizmo_shape",
         "gizmo_point",
         "gizmo_multi",

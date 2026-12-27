@@ -47,7 +47,11 @@ syn         = { version = "2", features = ["full"] }
 quote       = "1"
 proc-macro2 = "1"
 
-glam   = "0.27"
+# `libm`: glam's sines, cosines and arctangents are the same on every
+# system (Rust's own, not the system's C library, whose last bit differs
+# between macOS and Linux): a body's angle, and so a whole pile of them,
+# no longer depends on where the game runs.
+glam   = { version = "0.27", features = ["libm"] }
 serde  = { version = "1", features = ["derive"] }
 ron    = "0.8"
 png    = "0.17"

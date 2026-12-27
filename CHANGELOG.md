@@ -9,6 +9,14 @@ the starter kit.
 
 ### Added
 
+- **Notes and pictures in the editor** (ADR-130). The Project tab lists
+  Markdown notes (`.md`); a note opens rendered in a tab of the Script
+  view (properties, headings, lists and task lists, tables, callouts,
+  code, pictures) and Edit shows its text to change and save. Wikilinks
+  (`[[Note#Heading]]`) and paths open the note, picture, script or scene
+  they name. A picture opens in its own tab: the wheel zooms in whole
+  steps, a drag pans, a double click shows its true size.
+
 - **Performance numbers, part two** (ADR-130). `make perf` gains six
   cases: four *ramps* that grow their tree in steps and say how many fit
   in a 60 FPS frame (`ramp-sprites`, `ramp-movers`, the same sprites
@@ -24,6 +32,7 @@ the starter kit.
   <value> <unit>`. The bridge has a `measure_game` tool: an MCP client
   times the open game and reads the numbers as JSON. See
   `docs/guides/performance.md`.
+
 - **Polish for the demo game** (ADR-129). `SurfaceLayer2D.smooth_top`
   draws snow as slopes between columns and `smooth_collision` lets a
   capsule glide over footprints (a new sloped `Shape::Ramp` in the
@@ -362,6 +371,12 @@ the starter kit.
 
 ### Fixed
 
+- **A picture in the Project card shows whole** (ADR-130): fitted to the
+  card's width at whole scales when it fits, smoothly smaller when it is
+  large, centred, on a checkerboard when it has see-through pixels; it
+  was drawn at its own size and cut by the card. A long file name is cut
+  with "…" and no longer runs into its size.
+
 - **A script that writes to many nodes in one frame no longer slows
   down with the square of their number** (ADR-131): 50,000 sprites moved
   by one Luau script took 566 ms a frame and take 40. About 21,200 fit
@@ -372,6 +387,7 @@ the starter kit.
   and now reads it once in 64. An empty loop turn went from 20 ns to 9,
   the `luau` stress case's work from 4.65 ms to 4.01. Exported games set
   no limit and were not affected.
+
 - A `CarvableSprite` made or given a texture by a script has its pixels
   in that same call (no frame of 0); a split-off piece keeps the texture
   name and the groups. A hinge or weld whose motor, limits or springiness

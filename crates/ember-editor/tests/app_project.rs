@@ -91,6 +91,14 @@ fn idle(e: &mut Editor) -> bool {
     step(e, Input::default())
 }
 
+/// Half a second of frames: the next press on a row is not a double
+/// click (which opens a picture in its tab).
+fn settle(e: &mut Editor) {
+    for _ in 0..30 {
+        idle(e);
+    }
+}
+
 fn app(e: &Editor) -> &EditorApp {
     let root = e.tree.root().unwrap();
     e.tree.get(root).unwrap().as_any().downcast_ref().unwrap()
@@ -543,10 +551,10 @@ fn each_kind_has_its_own_menu() {
         ]
     );
     press(&mut e, &[Key::Escape]);
-    // An image: place it, its filter.
+    // An image: place it, open it in its tab, its filter.
     assert_eq!(
-        words(&menu(&mut e, "scenes/pixel.png"))[..2],
-        ["Place in scene", "Smooth when scaled (Linear)"]
+        words(&menu(&mut e, "scenes/pixel.png"))[..3],
+        ["Place in scene", "Open", "Smooth when scaled (Linear)"]
     );
     press(&mut e, &[Key::Escape]);
     // A sound: play, place, loop, convert.
@@ -749,6 +757,7 @@ fn import_preview_and_drop_an_image_and_a_scene() {
     let at = Vec2::new(p.x + p.w * 0.5, p.y + p.h * 0.5);
     let before = app(&e).doc.outline().len();
     let from = centre(&e, row(&e, "pixel.png"));
+    settle(&mut e);
     drag(&mut e, from, at);
     let doc = &app(&e).doc;
     assert_eq!(doc.outline().len(), before + 1);
@@ -839,6 +848,7 @@ fn import_settings_drops_and_wav_to_ogg_in_the_dock() {
 
     // An image: sharp by default; its menu switches it.
     let r = row(&e, "pixel.png");
+    settle(&mut e);
     click(&mut e, r);
     let t = tab(&e);
     assert!(label(&e, t.card.meta).ends_with("Nearest"));
@@ -846,7 +856,7 @@ fn import_settings_drops_and_wav_to_ogg_in_the_dock() {
     choose(&mut e, "pixel.png", "Smooth when scaled (Linear)");
     assert!(label(&e, tab(&e).card.meta).ends_with("Linear"));
     assert_eq!(
-        menu(&mut e, "pixel.png")[1].0,
+        menu(&mut e, "pixel.png")[2].0,
         "Sharp pixels (Nearest)",
         "the menu offers the way back"
     );
@@ -858,6 +868,7 @@ fn import_settings_drops_and_wav_to_ogg_in_the_dock() {
     let p = layout.preview();
     let at = Vec2::new(p.x + p.w * 0.5, p.y + p.h * 0.5);
     let from = centre(&e, row(&e, "pixel.png"));
+    settle(&mut e);
     drag(&mut e, from, at);
     let sprite = app(&e).selected.unwrap();
     assert_eq!(
