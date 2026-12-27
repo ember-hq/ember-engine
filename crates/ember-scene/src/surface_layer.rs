@@ -141,6 +141,21 @@ impl VariantValue for SurfaceSource {
     }
 }
 
+/// One chunk column of the map a layer lies on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GroundColumn {
+    /// The chunk column `cx`.
+    pub chunk: i32,
+    /// The first row held in it.
+    pub top: i64,
+    /// The row past the last one held.
+    pub bottom: i64,
+    /// Every chunk held in it is finished (none is waiting for its
+    /// `chunk_needed` handlers): a layer chunk is made only over a
+    /// finished column.
+    pub ready: bool,
+}
+
 /// What a layer reads from the map it lies on. `TileMap` and
 /// `ChunkedTileMap` have it.
 pub trait SurfaceGround {
@@ -150,9 +165,8 @@ pub trait SurfaceGround {
     /// The cell at the map's own `(0, 0)`.
     fn ground_origin(&self) -> (i64, i64);
     fn ground_transform(&self) -> Transform2D;
-    /// Every chunk column held, with the rows held in it: `(cx, top row,
-    /// bottom row)`, the bottom one past the last. Sorted by `cx`.
-    fn ground_columns(&self, out: &mut Vec<(i32, i64, i64)>);
+    /// Every chunk column held, sorted by `chunk`.
+    fn ground_columns(&self, out: &mut Vec<GroundColumn>);
     /// Whether cell `(x, y)` holds a colliding tile.
     fn ground_solid(&self, x: i64, y: i64) -> bool;
     /// Moves with every change of a cell, and chunks made or dropped.
@@ -174,16 +188,23 @@ impl SurfaceGround for ChunkedTileMap {
     fn ground_transform(&self) -> Transform2D {
         self.transform
     }
-    fn ground_columns(&self, out: &mut Vec<(i32, i64, i64)>) {
+    fn ground_columns(&self, out: &mut Vec<GroundColumn>) {
         let n = i64::from(self.chunk_size());
         for (cx, cy) in self.loaded_chunks() {
             let (top, bottom) = (i64::from(cy) * n, (i64::from(cy) + 1) * n);
+            let ready = !self.is_chunk_generating((cx, cy));
             match out.last_mut() {
-                Some(last) if last.0 == cx => {
-                    last.1 = last.1.min(top);
-                    last.2 = last.2.max(bottom);
+                Some(last) if last.chunk == cx => {
+                    last.top = last.top.min(top);
+                    last.bottom = last.bottom.max(bottom);
+                    last.ready &= ready;
                 }
-                _ => out.push((cx, top, bottom)),
+                _ => out.push(GroundColumn {
+                    chunk: cx,
+                    top,
+                    bottom,
+                    ready,
+                }),
             }
         }
     }
@@ -214,10 +235,15 @@ impl SurfaceGround for TileMap {
     fn ground_transform(&self) -> Transform2D {
         self.transform
     }
-    fn ground_columns(&self, out: &mut Vec<(i32, i64, i64)>) {
+    fn ground_columns(&self, out: &mut Vec<GroundColumn>) {
         let n = TILE_MAP_CHUNK as usize;
         for cx in 0..self.width().div_ceil(n) {
-            out.push((cx as i32, 0, self.height() as i64));
+            out.push(GroundColumn {
+                chunk: cx as i32,
+                top: 0,
+                bottom: self.height() as i64,
+                ready: true,
+            });
         }
     }
     fn ground_solid(&self, x: i64, y: i64) -> bool {
@@ -407,7 +433,7 @@ impl Default for SurfaceLayer2D {
             color: Color::rgb(0.93, 0.95, 1.0),
             top_color: Color::rgb(1.0, 1.0, 1.0),
             shade_color: Color::rgb(0.72, 0.79, 0.92),
-            pressed_color: Color::rgb(0.76, 0.82, 0.93),
+            pressed_color: Color::rgb(0.66, 0.73, 0.87),
             edge_width: 1.0,
             generator: None,
             chunks: BTreeMap::new(),
@@ -685,7 +711,10 @@ impl SurfaceLayer2D {
         settle: bool,
     ) -> i64 {
         // A chunk being made takes depths over open ground too.
-        let need_ground = settle;
+        let need_ground = !self
+            .locate(cols.0)
+            .and_then(|(k, _)| self.chunks.get(&k))
+            .is_some_and(|c| c.generating);
         let mut lost = 0;
         let mut any = false;
         for col in cols.0..cols.1 {
@@ -749,8 +778,9 @@ impl SurfaceLayer2D {
 
     /// Press the columns `width` pixels wide around world x down by up
     /// to `amount` pixels of loose snow: `press_keep` of it stays,
-    /// packed (a footprint, a track). Returns how much the surface went
-    /// down, in square pixels.
+    /// packed, under the loose snow left (a footprint, a track). Packed
+    /// snow holds its walls: nothing slides into a print. Returns how
+    /// much the surface went down, in square pixels.
     pub fn press(&mut self, x: f32, amount: f32, width: f32) -> f32 {
         let (Some(cols), Some(geo)) = (self.columns_around(x, width), self.geo) else {
             return 0.0;
@@ -764,7 +794,8 @@ impl SurfaceLayer2D {
                 let kept = (f32::from(pressed) * keep).round() as u16;
                 (l - pressed, p.saturating_add(kept))
             },
-            true,
+            // Packed snow holds its walls: no sliding into a print.
+            false,
         );
         px(lost) * geo.column_width()
     }
@@ -1040,7 +1071,7 @@ impl SurfaceLayer2D {
         let gone: Vec<i32> = self
             .chunks
             .keys()
-            .filter(|k| columns.binary_search_by_key(&**k, |c| c.0).is_err())
+            .filter(|k| columns.binary_search_by_key(&**k, |c| c.chunk).is_err())
             .copied()
             .collect();
         for key in gone {
@@ -1053,7 +1084,8 @@ impl SurfaceLayer2D {
         self.ground_rev = Some(rev);
         let mut made = 0;
         let mut fell: Vec<(i64, i64)> = Vec::new();
-        for &(cx, top, bottom) in &columns {
+        for column in &columns {
+            let (cx, top, bottom) = (column.chunk, column.top, column.bottom);
             if let Some(chunk) = self.chunks.get_mut(&cx) {
                 chunk.rows = (top, bottom);
                 if moved_ground {
@@ -1063,10 +1095,14 @@ impl SurfaceLayer2D {
                         let x = first + i as i64;
                         let now = rest_of(ground, x, *rest, top, bottom);
                         if now != *rest {
+                            // Snow that fell or was lifted settles; ground
+                            // that came or went does not move it.
+                            if rest.is_some() && now.is_some() {
+                                let p = i64::from(geo.per_cell);
+                                fell.push((x * p, (x + 1) * p));
+                            }
                             *rest = now;
                             changed = true;
-                            let p = i64::from(geo.per_cell);
-                            fell.push((x * p, (x + 1) * p));
                         }
                     }
                     if changed {
@@ -1076,8 +1112,10 @@ impl SurfaceLayer2D {
                 }
                 continue;
             }
-            self.make_chunk(ground, cx, (top, bottom), ask);
-            made += 1;
+            if column.ready {
+                self.make_chunk(ground, cx, (top, bottom), ask);
+                made += 1;
+            }
         }
         for (a, b) in fell {
             let key = self.locate(a).map(|k| k.0);
@@ -1259,18 +1297,31 @@ impl SurfaceLayer2D {
                 let x1 = x0 + cw * (j - i) as f32;
                 let bottom = self.row_local_y(geo, row);
                 let top = bottom - depth;
-                let share = if l == 0 && p == 0 {
-                    0.0
-                } else {
-                    f32::from(p) / (f32::from(l) + f32::from(p))
-                };
-                let body_top = mix(self.color, self.pressed_color, share);
-                let body_bottom = mix(self.shade_color, self.pressed_color, share * 0.5);
-                let edge_color = mix(self.top_color, self.pressed_color, share);
+                // Packed snow lies under the loose: fresh snow covers a
+                // footprint.
+                let packed_top = bottom - px(i64::from(p));
                 let e = edge.min(depth);
-                quad(&mut out, x0, x1, top + e, bottom, body_top, body_bottom);
+                if p > 0 {
+                    let low = mix(self.pressed_color, self.shade_color, 0.5);
+                    quad(
+                        &mut out,
+                        x0,
+                        x1,
+                        packed_top.max(top + e),
+                        bottom,
+                        self.pressed_color,
+                        low,
+                    );
+                }
+                if l > 0 && packed_top > top + e {
+                    let share = (packed_top - top) / depth;
+                    let low = mix(self.color, self.shade_color, share);
+                    quad(&mut out, x0, x1, top + e, packed_top, self.color, low);
+                }
                 if e > 0.0 {
-                    quad(&mut out, x0, x1, top, top + e, edge_color, edge_color);
+                    let loose = px(i64::from(l)).min(e);
+                    let color = mix(self.top_color, self.pressed_color, (e - loose) / e);
+                    quad(&mut out, x0, x1, top, top + e, color, color);
                 }
             }
             i = j;
