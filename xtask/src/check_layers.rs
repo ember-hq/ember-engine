@@ -39,6 +39,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "ember-input",
             "ember-core",
             "ember-render-macroquad",
+            // Its tools draw pictures with either backend (ADR-139).
+            "ember-render-wgpu",
             "ember-audio-macroquad",
             "ember-macros",
             // Reads scripts' exports and signals; runs them in Play (v0.3 E4).
@@ -74,6 +76,9 @@ const ALLOWED: &[(&str, &[&str])] = &[
         "ember-render-macroquad",
         &["ember-servers", "ember-core", "ember-input"],
     ),
+    // The second backend (ADR-139): what it draws, and nothing of how a
+    // game is played.
+    ("ember-render-wgpu", &["ember-servers", "ember-core"]),
     ("ember-audio-macroquad", &["ember-servers", "ember-core"]),
     // The physics server's rigid backend runs on Ember's own physics
     // library (ADR-118).
@@ -110,6 +115,8 @@ const OWNED: &[(&str, &str)] = &[
     ("fontdue", "ember-servers"),
     // Shaders are checked and translated in one place (ADR-138).
     ("naga", "ember-servers"),
+    // One crate talks to the GPU through wgpu (ADR-139).
+    ("wgpu", "ember-render-wgpu"),
 ];
 
 /// What a game may depend on: the facade, and the editor as a

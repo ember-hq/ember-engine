@@ -1,0 +1,219 @@
+//! The GPU and what every renderer on it shares: the device, the draw
+//! pipelines (one per blend mode and target format), the samplers.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use ember_servers::{BlendMode, TextureFilter};
+
+/// One corner as the GPU reads it: 20 bytes.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Vertex {
+    /// Where, in surface units.
+    pub position: [f32; 2],
+    /// Where in the picture, 0 to 1.
+    pub uv: [f32; 2],
+    /// The tint, 0 to 255 a channel.
+    pub color: [u8; 4],
+}
+
+/// The format of a picture drawn off screen and of every texture. Not
+/// an sRGB one: colours are blended as the numbers they are, as the
+/// OpenGL backend blends them.
+pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+pub struct Gpu {
+    pub device: wgpu::Device,
+    pub queue: wgpu::Queue,
+    /// What the adapter calls itself, for a message.
+    pub adapter: String,
+    shader: wgpu::ShaderModule,
+    layout: wgpu::PipelineLayout,
+    /// Group 0: the view.
+    pub view_layout: wgpu::BindGroupLayout,
+    /// Group 1: a picture and how it is read.
+    pub picture_layout: wgpu::BindGroupLayout,
+    nearest: wgpu::Sampler,
+    linear: wgpu::Sampler,
+    pipelines: Mutex<HashMap<(BlendMode, wgpu::TextureFormat), Arc<wgpu::RenderPipeline>>>,
+}
+
+/// The GPU, found once for the whole program; or why there is none.
+pub fn gpu() -> Result<Arc<Gpu>, String> {
+    static GPU: OnceLock<Result<Arc<Gpu>, String>> = OnceLock::new();
+    GPU.get_or_init(|| Gpu::find().map(Arc::new)).clone()
+}
+
+impl Gpu {
+    fn find() -> Result<Self, String> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::default(),
+            force_fallback_adapter: false,
+            compatible_surface: None,
+            ..Default::default()
+        }))
+        .or_else(|_| {
+            // No GPU: a software one will do (a CI machine).
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::default(),
+                force_fallback_adapter: true,
+                compatible_surface: None,
+                ..Default::default()
+            }))
+        })
+        .map_err(|e| format!("no graphics adapter for wgpu: {e}"))?;
+        let info = adapter.get_info();
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("ember"),
+            // Nothing WebGL2 lacks is asked for (ADR-134).
+            required_limits:
+                wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits()),
+            ..Default::default()
+        }))
+        .map_err(|e| format!("wgpu could not open {}: {e}", info.name))?;
+
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("ember draw"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("draw.wgsl").into()),
+        });
+        let view_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("ember view"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let picture_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("ember picture"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("ember draw"),
+            bind_group_layouts: &[Some(&view_layout), Some(&picture_layout)],
+            immediate_size: 0,
+        });
+        let sampler = |filter: wgpu::FilterMode| {
+            device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("ember picture"),
+                address_mode_u: wgpu::AddressMode::ClampToEdge,
+                address_mode_v: wgpu::AddressMode::ClampToEdge,
+                mag_filter: filter,
+                min_filter: filter,
+                ..Default::default()
+            })
+        };
+        Ok(Self {
+            nearest: sampler(wgpu::FilterMode::Nearest),
+            linear: sampler(wgpu::FilterMode::Linear),
+            adapter: format!("{} ({:?})", info.name, info.backend),
+            shader,
+            layout,
+            view_layout,
+            picture_layout,
+            pipelines: Mutex::new(HashMap::new()),
+            device,
+            queue,
+        })
+    }
+
+    pub fn sampler(&self, filter: TextureFilter) -> &wgpu::Sampler {
+        match filter {
+            TextureFilter::Nearest => &self.nearest,
+            TextureFilter::Linear => &self.linear,
+        }
+    }
+
+    /// The pipeline that draws in `blend` on a target of `format`, made
+    /// the first time it is asked for.
+    pub fn pipeline(
+        &self,
+        blend: BlendMode,
+        format: wgpu::TextureFormat,
+    ) -> Arc<wgpu::RenderPipeline> {
+        let mut pipelines = self.pipelines.lock().unwrap_or_else(|e| e.into_inner());
+        pipelines
+            .entry((blend, format))
+            .or_insert_with(|| Arc::new(self.make_pipeline(blend, format)))
+            .clone()
+    }
+
+    fn make_pipeline(&self, blend: BlendMode, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
+        use wgpu::{BlendComponent, BlendFactor, BlendOperation};
+        let add = |src_factor, dst_factor| BlendComponent {
+            src_factor,
+            dst_factor,
+            operation: BlendOperation::Add,
+        };
+        // What is there keeps its alpha, but under the plain blend,
+        // which lays alpha as it lays colour: the OpenGL backend's own
+        // states, one for one.
+        let keep = add(BlendFactor::Zero, BlendFactor::One);
+        let over = add(BlendFactor::SrcAlpha, BlendFactor::OneMinusSrcAlpha);
+        let (entry, color, alpha) = match blend {
+            BlendMode::Alpha => ("plain", over, over),
+            BlendMode::Add => ("plain", add(BlendFactor::SrcAlpha, BlendFactor::One), keep),
+            BlendMode::Multiply => ("multiply", add(BlendFactor::Dst, BlendFactor::Zero), keep),
+            BlendMode::Screen => (
+                "screen",
+                add(BlendFactor::One, BlendFactor::OneMinusSrc),
+                keep,
+            ),
+        };
+        let attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Unorm8x4];
+        self.device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("ember draw"),
+                layout: Some(&self.layout),
+                vertex: wgpu::VertexState {
+                    module: &self.shader,
+                    entry_point: Some("vertex"),
+                    compilation_options: Default::default(),
+                    buffers: &[Some(wgpu::VertexBufferLayout {
+                        array_stride: size_of::<Vertex>() as u64,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &attributes,
+                    })],
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &self.shader,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(wgpu::BlendState { color, alpha }),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+    }
+}

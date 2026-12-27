@@ -7,3 +7,4 @@
 pub mod circles;
 pub mod place;
 pub mod queue;
+pub mod shapes;

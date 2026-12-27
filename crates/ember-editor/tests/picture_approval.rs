@@ -15,6 +15,9 @@
 //! * `make pictures-approve` (`EMBER_PICTURE_APPROVE=1`) writes the
 //!   approved pictures again after an intended change.
 //! * `EMBER_PICTURE_STRICT=1` asks for an exact match (no tolerance).
+//! * `EMBER_PICTURE_ONLY=a,b` draws only the cases named.
+//! * `EMBER_BACKEND=wgpu` draws with the wgpu backend, the cases it
+//!   draws so far ([`WGPU_DRAWS`]).
 //!
 //! See `docs/guides/picture-tests.md`.
 
@@ -310,6 +313,49 @@ fn approved_paths(name: &str) -> (PathBuf, PathBuf) {
     }
 }
 
+/// The pictures the wgpu backend draws so far (ADR-139): the games
+/// that need only what its stage 1 holds, which is sprites, shapes,
+/// text, clipping, transforms and the blend modes. On macOS ten of the
+/// twelve match the OpenGL backend's approved pictures to the pixel;
+/// `physicscheck-fall` (12 pixels) and `safecheck-phone` (98) differ
+/// on edges that lie on a pixel's very centre, which the two graphics
+/// APIs give to opposite sides.
+///
+/// Not here yet: the games with layers, pictures, materials or a
+/// shader of their own (stage 2) and with lights (stage 3), and
+/// `snowcheck-walk`, whose snow sits on those centres (106 pixels: it
+/// needs an approved picture of its own). A name joins this list when
+/// its game draws right.
+const WGPU_DRAWS: &[&str] = &[
+    "demo-title",
+    "demo-walk",
+    "procgencheck-forest",
+    "procgencheck-new-world",
+    "chunkcheck-walk",
+    "physicscheck-fall",
+    "fellcheck-felled",
+    "safecheck-phone",
+    "fontcheck-pixel-ui",
+    "platformer-start",
+    "platformer-run-jump",
+    "empty-start",
+];
+
+/// Whether `name` is drawn in this run: every case, unless the backend
+/// has a list of its own, or `EMBER_PICTURE_ONLY` names the cases
+/// (`a,b,c`), which wins over the list.
+fn in_this_run(name: &str) -> bool {
+    if let Ok(only) = std::env::var("EMBER_PICTURE_ONLY")
+        && !only.trim().is_empty()
+    {
+        return only.split(',').any(|n| n.trim() == name);
+    }
+    match other_backend().as_deref() {
+        Some("wgpu") => WGPU_DRAWS.contains(&name),
+        _ => true,
+    }
+}
+
 fn out_dir() -> PathBuf {
     match std::env::var_os("EMBER_PICTURE_OUT") {
         Some(dir) => PathBuf::from(dir),
@@ -499,6 +545,10 @@ fn every_demo_and_kit_game_draws_as_approved() {
     let mut failures = Vec::new();
 
     for case in CASES {
+        if !in_this_run(case.name) {
+            println!("{}: not in this run", case.name);
+            continue;
+        }
         let max = if strict {
             max
         } else {

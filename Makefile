@@ -13,7 +13,7 @@ comma := ,
 .DEFAULT_GOAL := help
 .PHONY: help setup setup-wasi hooks build release example ui-demo editor edit \
         edit-script game-check game-test classes help-docs shot demo demo-record \
-        test test-engine test-pictures pictures pictures-approve test-crate test-count \
+        test test-engine test-pictures pictures pictures-wgpu pictures-approve test-crate test-count \
         check check-web fix fmt fmt-check layers macroquad gates ci \
         perf perf-compare perf-baseline perf-game perf-web \
         doc icons player player-web player-serve web-check browsers export-players \
@@ -113,6 +113,9 @@ test-pictures: ## The render and play runs (they open a hidden window: need a di
 
 pictures: ## Draw every demo and kit game and compare with the approved pictures (needs a display)
 	$(CARGO) test -p ember-editor --test picture_approval -- --ignored --nocapture
+
+pictures-wgpu: ## The same with the wgpu backend, the games it draws so far (no display needed)
+	EMBER_BACKEND=wgpu $(CARGO) test -p ember-editor --test picture_approval -- --ignored --nocapture
 
 pictures-approve: ## After an intended change: approve the new pictures (then look at them, commit them)
 	EMBER_PICTURE_APPROVE=1 $(CARGO) test -p ember-editor --test picture_approval -- --ignored --nocapture
