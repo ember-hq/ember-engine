@@ -19,6 +19,25 @@ pub enum Connectivity {
     Eight,
 }
 
+impl Connectivity {
+    /// The names a scene file and the inspector use.
+    pub const NAMES: [&'static str; 2] = ["Four", "Eight"];
+}
+
+impl crate::VariantValue for Connectivity {
+    fn to_variant(&self) -> crate::Variant {
+        crate::Variant::String(Self::NAMES[*self as usize].into())
+    }
+
+    fn from_variant(v: &crate::Variant) -> Option<Self> {
+        match v.as_str()? {
+            "Four" => Some(Self::Four),
+            "Eight" => Some(Self::Eight),
+            _ => None,
+        }
+    }
+}
+
 /// A grid of solid or empty pixels, `width × height`, row by row from the
 /// top-left (y grows down, like the picture it belongs to).
 #[derive(Debug, Clone, PartialEq, Eq)]

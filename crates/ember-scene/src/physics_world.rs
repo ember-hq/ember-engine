@@ -10,7 +10,7 @@
 use crate::library::physics::{
     Area2D, CollisionShape2D, KinematicBody2D, ShapeOwner, SlideCollision, shape_owner,
 };
-use crate::{NodeId, NodeTree, TileMap};
+use crate::{CarvableSprite, NodeId, NodeTree, TileMap};
 use ember_servers::physics::{Contact, Shape};
 use ember_servers::{CollisionMask, PhysicsServer};
 use glam::Vec2;
@@ -31,8 +31,11 @@ pub(crate) enum AreaEvent {
     Exited { area: NodeId, body: NodeId },
 }
 
-/// A tile map's colliding runs, as registered.
+/// A tile map's colliding runs, or a carvable sprite's boxes (v0.5 C1),
+/// as registered.
 struct MapRuns {
+    /// The node its handles report: the map itself, or the sprite's body.
+    owner: NodeId,
     layer: u32,
     /// Each run's shape and centre, in world space.
     runs: Vec<(Shape, Vec2)>,
@@ -70,6 +73,17 @@ impl PhysicsWorld {
                 if map.collision_layer != 0 {
                     maps_seen.insert(id);
                     self.sync_map(id, map, tree, physics);
+                }
+                continue;
+            }
+            if let Some(sprite) = tree.get_as::<CarvableSprite>(id) {
+                let body = tree
+                    .parent(id)
+                    .and_then(|p| Some((p, shape_owner(tree.get(p)?)?)));
+                if let Some((body, ShapeOwner::Body { layer })) = body {
+                    maps_seen.insert(id);
+                    let runs = carvable_boxes(tree, id, sprite);
+                    self.sync_runs(id, body, layer, runs, physics);
                 }
                 continue;
             }
@@ -158,11 +172,23 @@ impl PhysicsWorld {
                 (Shape::Aabb { half_size }, center)
             })
             .collect();
-        let layer = map.collision_layer;
+        self.sync_runs(id, id, map.collision_layer, runs, physics);
+    }
+
+    /// Register `runs` for node `id` on `layer`, their handles reporting
+    /// `owner`; again only when they, the owner or the layer changed.
+    fn sync_runs(
+        &mut self,
+        id: NodeId,
+        owner: NodeId,
+        layer: u32,
+        runs: Vec<(Shape, Vec2)>,
+        physics: &mut dyn PhysicsServer,
+    ) {
         if self
             .maps
             .get(&id)
-            .is_some_and(|m| m.layer == layer && m.runs == runs)
+            .is_some_and(|m| m.owner == owner && m.layer == layer && m.runs == runs)
         {
             return;
         }
@@ -171,13 +197,14 @@ impl PhysicsWorld {
             .iter()
             .map(|(shape, center)| {
                 let h = physics.register(*shape, *center, CollisionMask::from_bits(layer));
-                self.owners.insert(h, id);
+                self.owners.insert(h, owner);
                 h
             })
             .collect();
         self.maps.insert(
             id,
             MapRuns {
+                owner,
                 layer,
                 runs,
                 handles,
@@ -210,6 +237,14 @@ impl PhysicsWorld {
             .collect()
     }
 
+    /// The server handles of the carvable sprites' boxes `body` owns.
+    pub(crate) fn run_handles_of(&self, body: NodeId) -> impl Iterator<Item = u64> + '_ {
+        self.maps
+            .values()
+            .filter(move |m| m.owner == body)
+            .flat_map(|m| m.handles.iter().copied())
+    }
+
     /// The body a server handle belongs to (`None` for a handle the
     /// game registered itself).
     pub(crate) fn body_of(&self, handle: u64) -> Option<NodeId> {
@@ -236,6 +271,18 @@ impl PhysicsWorld {
             if area.monitoring {
                 let mask = CollisionMask::from_bits(area.collision_mask);
                 for &child in tree.children(id) {
+                    if let Some(sprite) = tree.get_as::<CarvableSprite>(child) {
+                        for (s, center) in carvable_boxes(tree, child, sprite) {
+                            for handle in physics.query_overlaps(&s, center, mask) {
+                                if let Some(body) = self.body_of(handle)
+                                    && body != id
+                                {
+                                    bodies.insert(body);
+                                }
+                            }
+                        }
+                        continue;
+                    }
                     let Some(shape) = tree.get_as::<CollisionShape2D>(child) else {
                         continue;
                     };
@@ -272,6 +319,27 @@ impl PhysicsWorld {
         self.areas = lists.iter().cloned().collect();
         (events, lists)
     }
+}
+
+/// A carvable sprite's collision boxes in world space (scaled, never
+/// rotated, like every shape here).
+fn carvable_boxes(tree: &NodeTree, id: NodeId, sprite: &CarvableSprite) -> Vec<(Shape, Vec2)> {
+    let global = tree.global_transform(id);
+    let scale = Vec2::new(
+        global.matrix2.x_axis.length(),
+        global.matrix2.y_axis.length(),
+    );
+    sprite
+        .local_boxes()
+        .map(|(center, half)| {
+            (
+                Shape::Aabb {
+                    half_size: (half * scale).abs(),
+                },
+                global.transform_point2(center),
+            )
+        })
+        .collect()
 }
 
 fn shape_name(tree: &NodeTree, id: NodeId) -> String {
@@ -321,7 +389,12 @@ pub(crate) fn slide(
     body.collisions.clear();
 
     let world = tree.physics_world();
-    let own: HashSet<u64> = world.handles_of(id).iter().map(|(_, h)| *h).collect();
+    let own: HashSet<u64> = world
+        .handles_of(id)
+        .iter()
+        .map(|(_, h)| *h)
+        .chain(world.run_handles_of(id))
+        .collect();
     let mask = CollisionMask::from_bits(body.collision_mask);
     let up = body.up_direction.try_normalize().unwrap_or(Vec2::NEG_Y);
     let floor_cos = body.floor_max_angle.to_radians().cos();
