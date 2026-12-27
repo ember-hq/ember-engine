@@ -9,6 +9,22 @@ the starter kit.
 
 ### Added
 
+- **Snow layer** (ADR-127): the new `SurfaceLayer2D` lies on a `TileMap`
+  or `ChunkedTileMap` as a smooth layer of snow (or sand, mud, ash) with a
+  depth per 2 px column, in eighths of a pixel. It follows the map's chunks
+  and origin, starts from seeded noise (or a Rust generator, or a Luau
+  `surface_needed` handler), and saves only what the game changed
+  (`edits`). Scripts `dig`, `add`, `press` (footprints: loose snow packed
+  down, drawn darker), `set_depth`, `fall` (snowfall, the hook for weather)
+  and read `depth_at`, `packed_at`, `surface_y`, `ground_y`. Snow slides
+  down when it stands too high (`repose`), falls when the tile under it is
+  dug, and is lifted by a tile placed on the ground. Kinematic and rigid
+  bodies stand on it (`sink` for soft snow, `collision_slope` turns small
+  steps into ramps); only changed chunks rebuild their collision and mesh.
+  `surface_changed` tells scripts what changed, once a frame. The edit view
+  shows it over the map. `ember-player/snowcheck` is an endless snowy strip
+  with a walker leaving prints, mouse digging and building, and snowfall.
+  See `docs/guides/snow-layer.md`.
 - **Procedural generation** (ADR-121): worlds made from a seed. Four new
   nodes: `WorldSeed` holds one number for the whole world (with a short code
   to show and share, `"3F7K-Q2M"`); `NoiseLayer` gives smooth noise in 1D
