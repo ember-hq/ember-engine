@@ -162,6 +162,12 @@ ember-editor test games/my-game
 Test files need nothing else: no display, no GPU. Test scenes open a
 hidden window like `ember-editor play`, so a Linux runner without a
 screen runs them under `xvfb-run ember-editor test games/my-game`.
+
+Or with nothing drawn at all: `ember-editor test games/my-game --backend
+headless` (or `EMBER_BACKEND=headless`) plays the scenes with no window
+and no GPU, on any machine. The scripts, the physics and the checks run
+the same; only what depends on a drawn picture or on a text's real
+width does not (text is measured by fixed widths there).
 `--json` gives a machine-readable report to keep as an artifact.
 
 ## Tips

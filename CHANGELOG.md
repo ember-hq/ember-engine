@@ -9,6 +9,19 @@ the starter kit.
 
 ### Added
 
+- **The tools choose what draws** (ADR-135, the first step towards a
+  second backend, ADR-134). `ember-editor play`, `render`, `test` and
+  `perf` take `--backend <name>`, or read the `EMBER_BACKEND` variable:
+  `macroquad` (the default, as before) or `headless`, which runs the
+  game and its scripts with no GPU, no window and no pictures.
+  `ember-editor test --backend headless` runs a game's test scenes on a
+  machine with no display, and `perf --backend headless` times the
+  engine's own work with nothing drawn. For an engine built in Rust:
+  `ember_servers::Backend` is the trait the tools are written against,
+  `RenderingServer` gains `wait_for_gpu` and `frame_stats`, and
+  `RenderStats` is now in `ember-servers` (the macroquad crate still
+  exports it).
+
 - **Notes and pictures in the editor** (ADR-130). The Project tab lists
   Markdown notes (`.md`); a note opens rendered in a tab of the Script
   view (properties, headings, lists and task lists, tables, callouts,
