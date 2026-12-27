@@ -367,6 +367,7 @@ fn an_unsaved_script_comes_back_unsaved_too() {
         text: "print(\"typed, not saved\")\n".into(),
         saved: "print(\"on disk\")\n".into(),
         stamp: None,
+        ..Default::default()
     });
     wait(&mut e, 3);
     assert_eq!(r.copies().len(), 1);

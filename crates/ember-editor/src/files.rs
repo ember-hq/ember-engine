@@ -38,6 +38,9 @@ pub enum FileKind {
     Project,
     /// Other RON: `actions.ron`.
     Data,
+    /// A Markdown note, `.md` (v0.5, ADR-130): read rendered in the
+    /// script view, its text edited there too.
+    Note,
 }
 
 impl FileKind {
@@ -68,6 +71,7 @@ impl FileKind {
             "eshader" => Self::Shader,
             "eproject" => Self::Project,
             "ron" => Self::Data,
+            "md" | "markdown" => Self::Note,
             _ => return None,
         })
     }
@@ -87,6 +91,7 @@ impl FileKind {
             Self::Shader => "shader",
             Self::Project => "project",
             Self::Data => "data",
+            Self::Note => "note",
         }
     }
 
@@ -101,6 +106,7 @@ impl FileKind {
                 | Self::Sprites
                 | Self::Project
                 | Self::Data
+                | Self::Note
         )
     }
 

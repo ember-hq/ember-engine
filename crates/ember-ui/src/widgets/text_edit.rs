@@ -159,6 +159,8 @@ pub struct TextEdit {
     pub errors: Vec<(usize, String)>,
     /// `None` = `Theme::font_size`.
     pub size: Option<f32>,
+    /// Text that is not Luau (a note): drawn in one colour.
+    pub plain: bool,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
     /// The last edit was typing on this line: keep adding to its undo
@@ -180,6 +182,7 @@ impl TextEdit {
             wheel: 0.0,
             errors: Vec::new(),
             size: None,
+            plain: false,
             undo: Vec::new(),
             redo: Vec::new(),
             typing: None,
@@ -686,7 +689,12 @@ impl Control for TextEdit {
                 }
                 xs.push(x);
             }
-            for (token, range) in tokens(text) {
+            let spans = if self.plain {
+                vec![(Token::Plain, 0..text.len())]
+            } else {
+                tokens(text)
+            };
+            for (token, range) in spans {
                 let colour = match token {
                     Token::Plain => theme.text,
                     Token::Keyword => KEYWORD,

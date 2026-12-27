@@ -21,9 +21,10 @@
 //! drawn by [`PageView`] from [`crate::help::layout`].
 
 use super::dialog::{self, FIELD_H, HEADER_H, MARGIN, NAV_PAD, PAGE_PAD, RADIUS, ghost};
+use super::image_view::Picture;
 use super::style::{self, space};
 use super::{EditorApp, Panels, add, is_shown, node_mut, set_label, set_visible};
-use crate::help::layout::{self, Fill, Font, Ink, Laid, Metrics};
+use crate::help::layout::{self, Fill, Font, Ink, Laid, Metrics, Tone};
 use crate::help::markdown::{self, Block};
 use crate::help::{Bundle, Section};
 use crate::icons::IconSheet;
@@ -320,6 +321,12 @@ pub struct PageView {
     pub clip: Rect,
     /// The link under the pointer (its index in the layout's links).
     pub hover: Option<String>,
+    /// A game's note (ADR-130): larger headings, and its pictures by
+    /// their target as written.
+    pub note: bool,
+    pictures: Arc<std::collections::HashMap<String, Arc<Picture>>>,
+    /// Pictures of a page shown before, released at the next draw.
+    retired: Mutex<Vec<Arc<Picture>>>,
     kept: Mutex<Kept>,
 }
 
@@ -333,6 +340,9 @@ impl PageView {
             width: 0.0,
             clip: Rect::default(),
             hover: None,
+            note: false,
+            pictures: Arc::default(),
+            retired: Mutex::new(Vec::new()),
             kept: Mutex::new(Kept::default()),
         }
     }
@@ -341,6 +351,24 @@ impl PageView {
         self.blocks = blocks;
         self.revision += 1;
         self.hover = None;
+    }
+
+    /// Show a note's `blocks` with its `pictures` (by target).
+    pub fn set_note(
+        &mut self,
+        blocks: Vec<Block>,
+        pictures: std::collections::HashMap<String, Arc<Picture>>,
+    ) {
+        if let Ok(mut r) = self.retired.lock() {
+            r.extend(self.pictures.values().cloned());
+        }
+        self.note = true;
+        self.pictures = Arc::new(pictures);
+        self.set_blocks(blocks);
+    }
+
+    pub fn blocks(&self) -> &[Block] {
+        &self.blocks
     }
 
     /// The layout from the last measure, if it is for these blocks.
@@ -367,7 +395,15 @@ impl PageView {
         {
             return l.clone();
         }
-        let laid = Arc::new(layout::lay_out(&self.blocks, width, metrics, measure));
+        let pictures = self.pictures.clone();
+        let size = move |t: &str| pictures.get(t).map(|p| p.size());
+        let laid = Arc::new(layout::lay_out_with(
+            &self.blocks,
+            width,
+            metrics,
+            measure,
+            &size,
+        ));
         if let Ok(mut kept) = self.kept.lock() {
             *kept = Kept {
                 width,
@@ -395,6 +431,39 @@ fn metrics(theme: &Theme) -> Metrics {
     )
 }
 
+/// A note's type sizes: a document's headings, a step apart.
+fn note_metrics(theme: &Theme) -> Metrics {
+    let body = theme.font_size;
+    Metrics {
+        body,
+        code: (theme.font_size_small + body) / 2.0,
+        h1: (body * 1.85).round(),
+        h2: (body * 1.45).round(),
+        h3: (body * 1.15).round(),
+    }
+}
+
+impl PageView {
+    fn metrics_for(&self, theme: &Theme) -> Metrics {
+        if self.note {
+            note_metrics(theme)
+        } else {
+            metrics(theme)
+        }
+    }
+}
+
+/// A callout's colour.
+fn tone_color(p: &style::EditorTheme, tone: Tone) -> Color {
+    match tone {
+        Tone::Note => p.file_script,
+        Tone::Tip => p.success,
+        Tone::Warning => p.warning,
+        Tone::Danger => p.error,
+        Tone::Quiet => p.text_secondary,
+    }
+}
+
 fn font_of(theme: &Theme, font: Font) -> Option<ember_servers::FontId> {
     theme.font(match font {
         Font::Body => FontRole::Body,
@@ -414,7 +483,7 @@ impl Control for PageView {
     fn measure(&self, _available: Vec2, m: &Measure) -> Vec2 {
         let theme = m.theme().clone();
         let measure = |f: Font, size: f32, t: &str| m.text_in(t, size, font_of(&theme, f)).x;
-        let laid = self.lay_out(&measure, &metrics(&theme));
+        let laid = self.lay_out(&measure, &self.metrics_for(&theme));
         Vec2::new(0.0, laid.height)
     }
 
@@ -436,9 +505,19 @@ impl Control for PageView {
                 let r = ui.render();
                 let measure =
                     |f: Font, size: f32, t: &str| r.measure_line(font_of(&theme, f), t, size).width;
-                self.lay_out(&measure, &metrics(&theme))
+                self.lay_out(&measure, &self.metrics_for(&theme))
             }
         };
+        let retired = self
+            .retired
+            .lock()
+            .map(|mut r| std::mem::take(&mut *r))
+            .unwrap_or_default();
+        for old in retired {
+            if Arc::strong_count(&old) == 1 {
+                old.release(ui.render());
+            }
+        }
         let rect = self.rect();
         let origin = Vec2::new(rect.x, rect.y);
         // Only what the scroll shows.
@@ -451,13 +530,29 @@ impl Control for PageView {
             if s.rect.y + s.rect.h < lo || s.rect.y > hi {
                 continue;
             }
+            let r = Rect::new(origin.x + s.rect.x, origin.y + s.rect.y, s.rect.w, s.rect.h);
             let color = match s.fill {
                 // The nav's shade reads on the page in both themes.
-                Fill::Code => p.dialog_nav,
+                Fill::Code | Fill::Props => p.dialog_nav,
                 Fill::Head => p.keycap,
                 Fill::Line => p.line,
+                Fill::Callout(t) => tone_color(&p, t).with_alpha(0.12),
+                Fill::CalloutBar(t) => tone_color(&p, t),
+                Fill::Missing => {
+                    ui.draw_border_rounded(r, s.radius, 1.0, p.line);
+                    continue;
+                }
+                Fill::TaskBox => {
+                    ui.draw_border_rounded(r, s.radius, 1.5, p.text_muted);
+                    continue;
+                }
+                Fill::TaskDone => {
+                    ui.draw_background_rounded(r, s.radius, p.accent);
+                    let c = Vec2::new(r.x + r.w / 2.0, r.y + r.h / 2.0);
+                    ui.draw_check(c, r.w * 0.7, p.accent_text);
+                    continue;
+                }
             };
-            let r = Rect::new(origin.x + s.rect.x, origin.y + s.rect.y, s.rect.w, s.rect.h);
             if s.radius > 0.0 {
                 ui.draw_background_rounded(r, s.radius, color);
             } else {
@@ -484,6 +579,7 @@ impl Control for PageView {
                 Ink::Strong => p.text_strong,
                 Ink::Secondary => p.text_secondary,
                 Ink::Link => p.accent_fg,
+                Ink::Tone(t) => tone_color(&p, t),
             };
             let y = origin.y + run.top + ((run.line_h - h) / 2.0).round() + oy;
             ui.draw_text_in(
@@ -493,6 +589,16 @@ impl Control for PageView {
                 run.size,
                 color,
             );
+        }
+        // A note's pictures.
+        for (r, target) in &laid.images {
+            if r.y + r.h < lo || r.y > hi {
+                continue;
+            }
+            if let Some(pic) = self.pictures.get(target) {
+                let dst = Rect::new(origin.x + r.x, origin.y + r.y, r.w, r.h);
+                pic.draw(ui.render(), dst, Color::WHITE);
+            }
         }
         // The link under the pointer is underlined.
         if let Some(target) = &self.hover

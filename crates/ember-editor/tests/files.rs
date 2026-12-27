@@ -340,7 +340,7 @@ fn import_copies_known_files_and_overwrites_nothing() {
     let (files, root) = game();
     let outside = temp("outside");
     write(&outside, "hero.png", "png");
-    write(&outside, "readme.md", "no");
+    write(&outside, "readme.txt", "no");
     write(&outside, "pack/walk.png", "png");
     write(&outside, "pack/sub/step.wav", "wav");
     write(&outside, "pack/notes.txt", "no");
@@ -357,7 +357,13 @@ fn import_copies_known_files_and_overwrites_nothing() {
             .to_string()
             .contains("exists")
     );
-    assert!(files.import(&outside.join("readme.md"), "art").is_err());
+    assert!(files.import(&outside.join("readme.txt"), "art").is_err());
+    // A note is a file the editor knows (ADR-130).
+    write(&outside, "plan.md", "# Plan");
+    assert_eq!(
+        files.import(&outside.join("plan.md"), "art").unwrap(),
+        ["art/plan.md"]
+    );
     assert!(
         files.import(&root.join("art/sky.png"), "").is_err(),
         "already in the project"
