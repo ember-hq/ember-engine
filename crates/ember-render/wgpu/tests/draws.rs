@@ -8,7 +8,8 @@ use ember_core::math::Rect;
 use ember_core::{Color, Image};
 use ember_render_wgpu::{Wgpu, WgpuRenderer};
 use ember_servers::{
-    Backend, BlendMode, Camera2d, Circle, Picture, RenderFeature, RenderingServer, TextureFilter,
+    Backend, BlendMode, Builtin, Camera2d, Circle, Material, Picture, RenderFeature,
+    RenderingServer, ShaderRef, TextureFilter,
 };
 use glam::{Affine2, Vec2};
 
@@ -462,6 +463,234 @@ fn a_picture_left_open_does_not_outlive_its_frame() {
     });
     assert_eq!((image.width(), image.height()), (W, H));
     assert_eq!(at(&image, W - 1, H - 1), BLUE_PX);
+}
+
+/// A built-in shader's values: its defaults, then `set` by name.
+fn values(shader: Builtin, set: &[(&str, [f32; 4])]) -> Vec<[f32; 4]> {
+    let code = shader.code();
+    let mut out = [[0.0; 4]; 16];
+    let n = code.values(&Default::default(), &mut out);
+    for (name, value) in set {
+        let i = code
+            .params
+            .iter()
+            .position(|p| p.name == *name)
+            .unwrap_or_else(|| panic!("{} has no {name}", code.label));
+        out[i] = *value;
+    }
+    out[..n].to_vec()
+}
+
+fn through(shader: Builtin, values: &[[f32; 4]]) -> Material<'_> {
+    Material {
+        shader: ShaderRef::Builtin(shader),
+        values,
+        time: 0.0,
+    }
+}
+
+const GREEN_PAINT: (&str, [f32; 4]) = ("color", [0.0, 1.0, 0.0, 1.0]);
+
+#[test]
+fn a_layer_is_laid_through_its_shader() {
+    let Some(mut r) = renderer() else { return };
+    let line = values(Builtin::Outline, &[GREEN_PAINT]);
+    let image = frame(&mut r, |r| {
+        assert!(r.begin_layer(Rect::new(8.0, 8.0, 32.0, 24.0)));
+        r.draw_rect(Rect::new(16.0, 16.0, 8.0, 8.0), RED);
+        r.end_layer(&through(Builtin::Outline, &line));
+    });
+    // The square as drawn, and a line one pixel wide around it: the
+    // shader sees the layer's own alpha, one pixel is one pixel, and
+    // down is down.
+    assert_eq!(at(&image, 20, 20), RED_PX);
+    for (x, y) in [(15, 20), (24, 20), (20, 15), (20, 24)] {
+        assert_eq!(at(&image, x, y), GREEN_PX, "the line at {x},{y}");
+    }
+    for (x, y) in [(14, 20), (25, 20), (20, 14), (20, 25), (15, 15)] {
+        assert_eq!(at(&image, x, y), BLACK_PX, "past the line at {x},{y}");
+    }
+}
+
+#[test]
+fn a_layer_lays_half_clear_colour_as_a_plain_draw_does() {
+    let Some(mut r) = renderer() else { return };
+    let half_red = Color::new(1.0, 0.0, 0.0, 0.5);
+    let plain = frame(&mut r, |r| {
+        r.set_clear_color(BLUE);
+        r.draw_rect(Rect::new(8.0, 8.0, 16.0, 16.0), half_red);
+    });
+    let unchanged = values(Builtin::Flash, &[("amount", [0.0; 4])]);
+    let layered = frame(&mut r, |r| {
+        r.set_clear_color(BLUE);
+        assert!(r.begin_layer(Rect::new(0.0, 0.0, 32.0, 32.0)));
+        r.draw_rect(Rect::new(8.0, 8.0, 16.0, 16.0), half_red);
+        // Text and a second draw on top are laid on the layer too.
+        r.draw_rect(Rect::new(40.0, 8.0, 4.0, 4.0), GREEN);
+        r.end_layer(&through(Builtin::Flash, &unchanged));
+    });
+    let (a, b) = (at(&plain, 12, 12), at(&layered, 12, 12));
+    for c in 0..4 {
+        assert!(a[c].abs_diff(b[c]) <= 1, "{a:?} against {b:?}");
+    }
+    assert_eq!(at(&layered, 2, 2), BLUE_PX);
+    // Outside the layer's box and its margin nothing is laid.
+    assert_eq!(at(&layered, 41, 9), BLUE_PX);
+}
+
+#[test]
+fn layers_nest_a_few_deep_and_one_left_open_is_dropped() {
+    let Some(mut r) = renderer() else { return };
+    let paint = values(Builtin::Flash, &[GREEN_PAINT]);
+    let image = frame(&mut r, |r| {
+        let area = Rect::new(0.0, 0.0, 32.0, 32.0);
+        assert!(r.begin_layer(area));
+        r.draw_rect(Rect::new(4.0, 4.0, 4.0, 4.0), RED);
+        assert!(r.begin_layer(area));
+        r.draw_rect(Rect::new(12.0, 4.0, 4.0, 4.0), RED);
+        // The inner one is painted, then is part of the outer one.
+        r.end_layer(&through(Builtin::Flash, &paint));
+        r.end_layer(&through(
+            Builtin::Flash,
+            &values(Builtin::Flash, &[("amount", [0.0; 4])]),
+        ));
+        assert!(!r.begin_layer(Rect::new(0.0, 0.0, 0.0, 8.0)), "no area");
+        assert!(
+            !r.begin_layer(Rect::new(500.0, 0.0, 8.0, 8.0)),
+            "off the frame"
+        );
+    });
+    assert_eq!(at(&image, 5, 5), RED_PX);
+    assert_eq!(at(&image, 13, 5), GREEN_PX);
+    let image = frame(&mut r, |r| {
+        r.draw_rect(Rect::new(0.0, 0.0, 4.0, 4.0), RED);
+        for depth in 0..4 {
+            assert!(r.begin_layer(Rect::new(0.0, 0.0, 32.0, 32.0)), "{depth}");
+        }
+        assert!(!r.begin_layer(Rect::new(0.0, 0.0, 32.0, 32.0)), "a fifth");
+        r.draw_rect(Rect::new(8.0, 8.0, 4.0, 4.0), RED);
+    });
+    // What was under the layers stays; what was on them is not shown.
+    assert_eq!(at(&image, 1, 1), RED_PX);
+    assert_eq!(at(&image, 9, 9), BLACK_PX);
+    let image = frame(&mut r, |r| r.draw_rect(Rect::new(8.0, 8.0, 4.0, 4.0), RED));
+    assert_eq!(at(&image, 9, 9), RED_PX);
+}
+
+#[test]
+fn a_screen_effect_changes_what_is_under_it_and_no_more() {
+    let Some(mut r) = renderer() else { return };
+    let paint = values(Builtin::Flash, &[GREEN_PAINT]);
+    let image = frame(&mut r, |r| {
+        r.draw_rect(Rect::new(0.0, 0.0, W as f32, H as f32), RED);
+        r.draw_rect(
+            Rect::new(4.0, 4.0, 4.0, 4.0),
+            Color::new(1.0, 0.0, 0.0, 0.5),
+        );
+        r.draw_screen_material(
+            Rect::new(0.0, 0.0, 32.0, H as f32),
+            &through(Builtin::Flash, &paint),
+        );
+        r.draw_rect(Rect::new(40.0, 4.0, 4.0, 4.0), BLUE);
+        r.draw_rect(Rect::new(20.0, 4.0, 4.0, 4.0), BLUE);
+    });
+    // The left half is painted and whole (alpha 1), the right is as it
+    // was, and what is drawn after the effect is over it.
+    assert_eq!(at(&image, 5, 5), GREEN_PX);
+    assert_eq!(at(&image, 31, 40), GREEN_PX);
+    assert_eq!(at(&image, 32, 40), RED_PX);
+    assert_eq!(at(&image, 41, 5), BLUE_PX);
+    assert_eq!(at(&image, 21, 5), BLUE_PX);
+    // Grey from red: the effect read the frame, not a blank.
+    let grey = values(Builtin::Grade, &[("saturation", [0.0; 4])]);
+    let image = frame(&mut r, |r| {
+        r.set_clear_color(RED);
+        r.draw_screen_material(
+            Rect::new(-10.0, -10.0, 500.0, 500.0),
+            &through(Builtin::Grade, &grey),
+        );
+    });
+    let px = at(&image, 50, 30);
+    assert!(
+        px[0].abs_diff(76) <= 1 && px[0] == px[1] && px[1] == px[2],
+        "{px:?}"
+    );
+}
+
+#[test]
+fn a_sprite_is_drawn_through_a_shader_that_reads_a_second_picture() {
+    let Some(mut r) = renderer() else { return };
+    let sprite = four(&mut r);
+    // The sprite's four colours on the top row; under each, its swap.
+    #[rustfmt::skip]
+    let rows = [
+        255, 0, 0, 255,      0, 255, 0, 255,  0, 0, 255, 255,  255, 255, 255, 255,
+        255, 255, 255, 255,  0, 0, 255, 255,  0, 255, 0, 255,  255, 0, 0, 255,
+    ];
+    let palette = r
+        .create_texture(&Image::from_rgba8(4, 2, rows.to_vec()).unwrap())
+        .unwrap();
+    r.set_texture_filter(palette, TextureFilter::Nearest);
+    let swap = values(
+        Builtin::PaletteSwap,
+        &[("palette", [palette.raw() as f32, 4.0, 2.0, 1.0])],
+    );
+    let dst = Rect::new(8.0, 8.0, 16.0, 16.0);
+    let image = frame(&mut r, |r| {
+        r.draw_sprite_material(
+            sprite,
+            dst,
+            None,
+            WHITE,
+            &through(Builtin::PaletteSwap, &swap),
+        );
+    });
+    assert_eq!(at(&image, 10, 10), [255, 255, 255, 255], "red to white");
+    assert_eq!(at(&image, 20, 10), BLUE_PX, "green to blue");
+    assert_eq!(at(&image, 10, 20), GREEN_PX, "blue to green");
+    assert_eq!(at(&image, 20, 20), RED_PX, "white to red");
+    assert_eq!(at(&image, 6, 10), BLACK_PX);
+    // A picture that is gone: the sprite as it is.
+    r.destroy_texture(palette);
+    let image = frame(&mut r, |r| {
+        r.draw_sprite_material(
+            sprite,
+            dst,
+            None,
+            WHITE,
+            &through(Builtin::PaletteSwap, &swap),
+        );
+    });
+    assert_eq!(at(&image, 10, 10), RED_PX);
+    // A line around a sprite is drawn past its box.
+    let line = values(Builtin::Outline, &[GREEN_PAINT]);
+    let image = frame(&mut r, |r| {
+        r.draw_sprite_material(sprite, dst, None, WHITE, &through(Builtin::Outline, &line));
+    });
+    assert_eq!(at(&image, 10, 10), RED_PX);
+    assert_eq!(at(&image, 4, 12), GREEN_PX, "left of the sprite");
+    assert_eq!(at(&image, 12, 27), GREEN_PX, "under the sprite");
+}
+
+#[test]
+fn a_layer_in_a_picture_keeps_the_pictures_pixels() {
+    let Some(mut r) = renderer() else { return };
+    let paint = values(Builtin::Flash, &[GREEN_PAINT]);
+    let image = frame(&mut r, |r| {
+        assert!(r.begin_picture(Picture::Canvas, 16, 12, Color::new(0.0, 0.0, 0.0, 1.0)));
+        assert!(r.begin_layer(Rect::new(0.0, 0.0, 16.0, 12.0)));
+        r.draw_rect(Rect::new(2.0, 2.0, 1.0, 1.0), RED);
+        r.end_layer(&through(Builtin::Flash, &paint));
+        r.end_picture();
+        r.draw_picture(Picture::Canvas, Rect::new(0.0, 0.0, W as f32, H as f32));
+    });
+    // One canvas pixel is a sharp 4 × 4 square of the frame.
+    for (x, y) in [(8, 8), (11, 11)] {
+        assert_eq!(at(&image, x, y), GREEN_PX, "{x},{y}");
+    }
+    for (x, y) in [(7, 8), (12, 11), (8, 7), (11, 12)] {
+        assert_eq!(at(&image, x, y), BLACK_PX, "{x},{y}");
+    }
 }
 
 /// Not a check: prints what a small frame costs. `cargo test --release

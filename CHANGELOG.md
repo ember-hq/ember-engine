@@ -27,6 +27,17 @@ the starter kit.
   its own code (`ember_servers::mesh::shapes`), the same way macroquad
   cuts them.
 
+- **Layers, screen effects and the built-in shaders on wgpu** (ADR-140,
+  the second part of stage 2). A sprite, a layer or the whole screen
+  drawn through one of the thirteen built-in shaders now draws on the
+  wgpu backend: the engine's WGSL (ADR-138) under the renderer's own
+  vertex stage, with the blend states OpenGL uses. The parallax check
+  and two of the winter checks join the pictures wgpu must draw, held
+  to OpenGL's approved ones (two of them to the pixel, the blizzard
+  within 2 pixels). Sixteen pictures now. A game's own shaders are the
+  stage's last part; the carve check and the winter night turn out to
+  need only lights, and wait for stage 3.
+
 - **Sharp pixels on wgpu** (ADR-140, the first part of stage 2). The
   wgpu renderer draws the game's canvas off screen and shows it with
   every pixel a sharp square at any window size, by the same rule as

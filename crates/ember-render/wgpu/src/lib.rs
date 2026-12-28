@@ -3,14 +3,16 @@
 //!
 //! Stage 1 of ADR-134 (ADR-139): sprites, shapes, text, clipping, the
 //! transform stack and the four blend modes, drawn to a picture with no
-//! window. The window is the host crate's (the next piece); pictures and
-//! layers, materials and lights are the next stages, and the renderer
-//! says through `supports` that it lacks them.
+//! window or to a window the host crate opens. Stage 2 (ADR-140): the
+//! picture off screen, layers, screen effects and the built-in shaders.
+//! A game's own shaders and lights come next, and the renderer says
+//! through `supports` that it lacks them.
 //!
 //! This is the only crate that names wgpu (`make gates`).
 
 mod gpu;
 mod renderer;
+mod shaders;
 mod window;
 
 pub use renderer::WgpuRenderer;
