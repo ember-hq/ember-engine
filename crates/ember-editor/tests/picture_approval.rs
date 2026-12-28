@@ -325,10 +325,9 @@ fn approved_paths(name: &str) -> (PathBuf, PathBuf) {
 /// snow sits on those centres all along (106 pixels), has an approved
 /// picture of its own in `tests/approved/wgpu/`.
 ///
-/// Not here yet: the game with a shader of its own (`webcheck-looks`,
-/// the rest of stage 2) and the games with lights (`litcheck-relief`,
-/// `carvecheck-chop-saw`, `wintercheck-night`: stage 3). A name joins
-/// this list when its game draws right.
+/// Not here yet: the four games with lights (`litcheck-relief`,
+/// `carvecheck-chop-saw`, `wintercheck-night`, `webcheck-looks`:
+/// stage 3). A name joins this list when its game draws right.
 const WGPU_DRAWS: &[&str] = &[
     "demo-title",
     "demo-walk",

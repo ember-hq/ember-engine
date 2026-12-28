@@ -98,11 +98,10 @@ play options:
   -o folder        where pictures go (default: here); for render, the file
   --size WxH       picture size in pixels (default: the game's window)
   --seed N         where math.random starts (default 1): runs are the same
-  --backend <b>    what draws: macroquad (default), wgpu (its first stage:
-                   sprites, shapes and text, no layers, lights or game
-                   shaders yet), or headless (the game runs, nothing is
-                   drawn, no display needed, no pictures); else the
-                   EMBER_BACKEND variable
+  --backend <b>    what draws: macroquad (default), wgpu (all but lights
+                   and shadows so far), or headless (the game runs,
+                   nothing is drawn, no display needed, no pictures);
+                   else the EMBER_BACKEND variable
   --window         play only: the game in a real window, for you to play,
                    until you close it. No pictures, no input file, no
                    sound. With --backend wgpu it is the wgpu window

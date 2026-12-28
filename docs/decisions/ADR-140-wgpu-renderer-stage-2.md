@@ -6,8 +6,8 @@ Move this page to the design notes' decisions page when it is accepted.
 
 This page is written in parts, as the stage's pull requests land. Part
 one is the picture off screen and its sharp pixels; part two is layers,
-screen effects and the built-in shaders. A game's own shaders add the
-last section.
+screen effects and the built-in shaders; part three is a game's own
+shaders, which ends the stage.
 
 ## Context
 
@@ -185,22 +185,50 @@ checks that the line is where "down" says.
 
 Sixteen pictures now.
 
+## Part three: a game's own shaders
+
+A game's `.eshader` goes the way a built-in one does: the same WGSL
+from the engine, the same program for each way it is read and laid,
+the same block of values. Two things are its own.
+
+- **Its mistakes are told when it is loaded, by the engine.**
+  `create_shader` runs the engine's check (ADR-138: naga, with no GPU)
+  and answers with the first error at the file's own line. That check
+  says the same on every system, which a driver's compiler never did.
+  The OpenGL backend compiles on the GPU at that point; wgpu makes the
+  program at the first draw, and if wgpu then refuses what the check
+  let through, it is a warning and the draw is plain.
+- **Forgotten, it is drawn plainly.** `destroy_shader` drops the code
+  and its programs; a draw already in the frame keeps the program it
+  holds.
+
+`supports(RenderFeature::CustomShaders)` is yes.
+
+### Held to the same pictures
+
+The one game with a shader of its own, the web check, also has a lamp
+with shadows, so `webcheck-looks` cannot match until stage 3. Without
+its two light nodes, with its own tint shader, the water and the
+old-screen effect, both backends draw it the same but for 2 pixels of
+57,600, one step each. A pixel test draws a shader written in the test
+(a colour, a bool and a second picture as parameters) on the screen
+and on a sprite, forgets it, and reads a mistake's line.
+
 ## Consequences
 
 - `supports(RenderFeature::Pictures)` is yes on wgpu. A sharp-pixel
   game is drawn sharp in a wgpu window at any size.
 - A draw call's pipeline is chosen by a look, not a blend mode: a
   blend, opaque, the layer's blend, or a material's own.
-- Sprite materials, layer materials and screen effects with a built-in
-  shader draw on wgpu. A shader of the game's own is still drawn
-  plainly, with the error saying so.
+- Sprite materials, layer materials and screen effects draw on wgpu,
+  with a built-in shader or one of the game's own.
 - One more approved picture to keep, for one backend.
 - `ember-render-wgpu` asks `ember-servers` for its `naga` feature, as
   the editor does.
 
 ## Open
 
-- A game's own shaders, and with them `webcheck-looks`.
 - The pictures that wait for lights (stage 3): the light check, the
-  carve check and `wintercheck-night`.
+  carve check, `wintercheck-night` and `webcheck-looks`. Every other
+  approved picture is drawn by wgpu.
 - Keeping a shaded draw's group between frames, if a game needs it.

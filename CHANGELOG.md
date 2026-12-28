@@ -27,6 +27,14 @@ the starter kit.
   its own code (`ember_servers::mesh::shapes`), the same way macroquad
   cuts them.
 
+- **A game's own shaders on wgpu** (ADR-140, the last part of stage 2).
+  An `.eshader` draws on the wgpu backend as on OpenGL, on a sprite, a
+  layer or the screen. What is wrong with it is told when it is loaded,
+  at the file's line, by the engine's own check: the same words on
+  every system. The web check without its lamp is the same on both
+  backends but for 2 pixels by one step; its approved picture waits for
+  lights, like the three others wgpu does not draw yet.
+
 - **Layers, screen effects and the built-in shaders on wgpu** (ADR-140,
   the second part of stage 2). A sprite, a layer or the whole screen
   drawn through one of the thirteen built-in shaders now draws on the

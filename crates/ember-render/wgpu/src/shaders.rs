@@ -1,5 +1,5 @@
-//! Shaders on wgpu (ADR-140): the built-in ones, each made a program
-//! the first time it is drawn with. A game's own come next.
+//! Shaders on wgpu (ADR-140): the built-in and a game's `.eshader`s,
+//! each made a program the first time it is drawn with.
 //!
 //! The engine writes a shader out as WGSL with no GPU (ADR-138), with
 //! the layout of its one uniform block. A program is that fragment
@@ -14,7 +14,8 @@ use std::sync::Arc;
 
 use ember_servers::shader::{BLOCK_BINDING, UniformBlock, picture_bindings};
 use ember_servers::{
-    BlendMode, Material, ParamKind, ShaderCode, ShaderError, ShaderRef, ShaderTarget, ShaderVariant,
+    BlendMode, Material, ParamKind, ServerError, ShaderCode, ShaderError, ShaderId, ShaderRef,
+    ShaderTarget, ShaderVariant,
 };
 
 use crate::gpu::Gpu;
@@ -108,17 +109,38 @@ type Key = (ShaderRef, ShaderTarget, Lay, wgpu::TextureFormat);
 
 #[derive(Default)]
 pub struct Shaders {
+    /// A game's own, by the id it was given.
+    custom: HashMap<ShaderId, ShaderCode>,
+    next: u64,
     /// `None`: it could not be made, said once.
     compiled: HashMap<Key, Option<Arc<Program>>>,
 }
 
 impl Shaders {
-    /// The code of `shader`, if this backend draws it.
+    /// Take a game's shader. What is wrong with it is told now, at the
+    /// file's line: the engine's own check (ADR-138), which says the
+    /// same on every system. Its programs are made when it is drawn.
+    pub fn create(&mut self, code: &ShaderCode) -> Result<ShaderId, ServerError> {
+        code.wgsl(ShaderTarget::Picture, ShaderVariant::Plain)
+            .map_err(ServerError::from)?;
+        self.next += 1;
+        let id = ShaderId::new(self.next);
+        self.custom.insert(id, code.clone());
+        Ok(id)
+    }
+
+    /// Forget `id`. Draws already in the frame keep their program.
+    pub fn destroy(&mut self, id: ShaderId) {
+        self.custom.remove(&id);
+        self.compiled
+            .retain(|key, _| key.0 != ShaderRef::Custom(id));
+    }
+
+    /// The code of `shader`, if it is still there.
     pub fn code(&self, shader: ShaderRef) -> Option<&ShaderCode> {
         match shader {
             ShaderRef::Builtin(b) => Some(b.code()),
-            // A game's own shaders are the next step: drawn plainly.
-            ShaderRef::Custom(_) => None,
+            ShaderRef::Custom(id) => self.custom.get(&id),
         }
     }
 

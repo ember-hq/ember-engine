@@ -82,7 +82,7 @@ options:
   --filter TEXT   only the tests whose `path › name` has TEXT
   --frames N      frames a test scene may play (default 600: ten seconds)
   --json          one JSON object instead of lines
-  --backend <b>   what draws: macroquad (default), wgpu (its first stage),
+  --backend <b>   what draws: macroquad (default), wgpu (no lights yet),
                   or headless (nothing drawn, no display needed); else the
                   EMBER_BACKEND variable
   --verbose       what each test printed, failed or not (else failed only)

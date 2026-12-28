@@ -20,8 +20,8 @@
 //! pipeline of its own and a block of values, all the frame's blocks in
 //! one buffer.
 //!
-//! Not drawn yet, and said so through `supports`: a game's own shaders
-//! and lights. The trait draws those nodes plainly.
+//! Not drawn yet, and said so through `supports`: lights. The trait
+//! draws those nodes plainly.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -36,8 +36,8 @@ use ember_servers::rounded::{self, RoundedMesh};
 use ember_servers::text::{Fonts, GlyphQuad};
 use ember_servers::{
     BlendMode, Camera2d, Circle, ClipStack, ColorVertex, FontId, Material, ParamKind,
-    RenderFeature, RenderStats, RenderingServer, ServerError, ShaderTarget, TextMetrics,
-    TextureFilter, TextureId, TransformStack, shader,
+    RenderFeature, RenderStats, RenderingServer, ServerError, ShaderCode, ShaderId, ShaderTarget,
+    TextMetrics, TextureFilter, TextureId, TransformStack, shader,
 };
 use glam::{Affine2, Vec2};
 
@@ -1964,6 +1964,14 @@ impl RenderingServer for WgpuRenderer {
         self.emit_with(source, Look::Opaque, &corners, &QUAD_INDICES);
     }
 
+    fn create_shader(&mut self, code: &ShaderCode) -> Result<ShaderId, ServerError> {
+        self.shaders.create(code)
+    }
+
+    fn destroy_shader(&mut self, id: ShaderId) {
+        self.shaders.destroy(id);
+    }
+
     fn draw_sprite_material(
         &mut self,
         texture: TextureId,
@@ -2228,11 +2236,13 @@ impl RenderingServer for WgpuRenderer {
     }
 
     fn supports(&self, feature: RenderFeature) -> bool {
-        // A game's own shaders, lights and shadows are the next steps
-        // (ADR-134).
+        // Lights and shadows are the next stage (ADR-134).
         matches!(
             feature,
-            RenderFeature::AlphaBlending | RenderFeature::BlendModes | RenderFeature::Pictures
+            RenderFeature::AlphaBlending
+                | RenderFeature::BlendModes
+                | RenderFeature::Pictures
+                | RenderFeature::CustomShaders
         )
     }
 
