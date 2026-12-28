@@ -100,13 +100,15 @@ It does not prove:
   resize, no minimise, no focus changes.
 - **the keyboard, the mouse or the clipboard** through the window.
   Nothing is typed or clicked.
-- **frame pacing.** On Linux the window ran about 740 frames a second:
-  a software Vulkan surface on Xvfb does not wait for a display. On
-  Windows it ran about 20 (the software adapter, in a debug build).
+- **frame pacing.** On Linux the window ran 520 to 740 frames a
+  second, run to run: a software Vulkan surface on Xvfb does not wait
+  for a display. On Windows it ran about 20 (the software adapter, in
+  a debug build).
   Neither says anything about vertical sync on a real screen.
 - **dense screens, several screens, fullscreen, resizing.**
 - **`ember-player`.** The window is opened by the editor's `play`
-  tool, with the same host and renderer but no sound.
+  tool. The games people ship run in `ember-player`, which this job
+  does not start.
 
 On Windows and macOS the job also runs the renderer's own pixel tests
 (`cargo test -p ember-render-wgpu`) with `EMBER_WGPU_REQUIRED=1`.
