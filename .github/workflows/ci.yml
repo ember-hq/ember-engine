@@ -232,14 +232,40 @@ jobs:
             Windows) powershell -NoProfile -Command "Get-CimInstance Win32_VideoController | Format-List Name, AdapterCompatibility, DriverVersion, CurrentHorizontalResolution, CurrentVerticalResolution" ;;
             macOS) system_profiler SPDisplaysDataType ;;
           esac
+      - name: TEMPORARY sound devices here (a look, nothing judged)
+        shell: bash
+        continue-on-error: true
+        run: |
+          case "$RUNNER_OS" in
+            Linux) cat /proc/asound/cards || true; ls -l /dev/snd || true; aplay -l || true; aplay -L || true; pactl info || true; systemctl --user status pipewire pulseaudio --no-pager || true ;;
+            Windows) powershell -NoProfile -Command "Get-Service Audiosrv, AudioEndpointBuilder | Format-List Name, Status, StartType; Get-CimInstance Win32_SoundDevice | Format-List Name, Status, Manufacturer; Get-PnpDevice -Class AudioEndpoint, MEDIA -ErrorAction SilentlyContinue | Format-List FriendlyName, Status, Class; Get-WindowsOptionalFeature -Online -FeatureName '*Audio*' -ErrorAction SilentlyContinue | Format-List FeatureName, State; Get-WindowsDriver -Online -ErrorAction SilentlyContinue | Where-Object { \$_.ClassName -eq 'MEDIA' } | Format-List OriginalFileName, ProviderName" ;;
+            macOS) system_profiler SPAudioDataType ;;
+          esac
       - name: window check (virtual display, software Vulkan)
         if: runner.os == 'Linux'
         run: xvfb-run -a -s "-screen 0 1280x720x24" python3 scripts/rig/window-check.py
-      - name: window check
-        if: runner.os != 'Linux'
-        shell: bash
+      - name: TEMPORARY a window with no display
+        if: runner.os == 'Linux'
+        continue-on-error: true
         run: |
-          if command -v python3 >/dev/null; then python3 scripts/rig/window-check.py; else python scripts/rig/window-check.py; fi
+          set +e
+          env -u DISPLAY -u WAYLAND_DISPLAY ./target/debug/ember-editor play crates/ember-player/windowcheck --window --backend wgpu
+          echo "exit code $?"
+      - name: window check (the runner's desktop and its software Direct3D)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: python scripts/rig/window-check.py --screen must
+      - name: window check (the runner's desktop and Metal)
+        if: runner.os == 'macOS'
+        run: python3 scripts/rig/window-check.py
+      # The renderer's own pixel tests, which pass without drawing on a
+      # machine with no adapter: here one is required, and named. Linux
+      # runs them in the pictures job.
+      - name: wgpu draws (an adapter is required)
+        if: runner.os != 'Linux'
+        env:
+          EMBER_WGPU_REQUIRED: "1"
+        run: cargo test --locked -p ember-render-wgpu -- --nocapture
       # The expected pictures, the surface's and the screenshots.
       - name: Upload the pictures
         if: always()
@@ -277,5 +303,15 @@ jobs:
           sudo udevadm control --reload-rules
           sudo chmod a+rw /dev/uinput
           ls -l /dev/uinput
+      # The gate itself: with no pad, the check must fail (exit code 1).
+      - name: the check fails with no pad
+        run: |
+          set +e
+          xvfb-run -a -s "-screen 0 1280x720x24" python3 scripts/rig/pad-check.py --no-pad
+          code=$?
+          if [ "$code" != 1 ]; then
+            echo "::error::the gamepad check ended with $code with no gamepad, not 1"
+            exit 1
+          fi
       - name: gamepad check (virtual display, virtual pad)
         run: xvfb-run -a -s "-screen 0 1280x720x24" python3 scripts/rig/pad-check.py

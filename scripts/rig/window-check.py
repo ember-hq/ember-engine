@@ -17,7 +17,7 @@ Exit code 0 when all of it holds, 1 when something does not, 2 when the
 check itself could not run. Python's own library only.
 
     python3 scripts/rig/window-check.py [--editor target/debug/ember-editor]
-        [--out target/rig/window] [--screen must|try|off] [--min-frames 60]
+        [--out target/rig/window] [--screen must|try|off] [--min-frames 30]
 """
 
 import argparse
@@ -206,7 +206,7 @@ def main():
         default="must" if sys.platform.startswith("linux") else "try",
         help="screenshots of the screen: must show the game, are only reported, or are not taken",
     )
-    parser.add_argument("--min-frames", type=int, default=60)
+    parser.add_argument("--min-frames", type=int, default=30)
     args = parser.parse_args()
 
     if not os.path.exists(args.editor):

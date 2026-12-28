@@ -112,6 +112,11 @@ def tell_about(pad):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--editor", default=os.path.join("target", "debug", "ember-editor"))
+    parser.add_argument(
+        "--no-pad",
+        action="store_true",
+        help="make no pad: the check must then fail (CI runs this to test the check itself)",
+    )
     args = parser.parse_args()
     if not sys.platform.startswith("linux"):
         print("pad-check: Linux only: a pad is made through /dev/uinput")
@@ -119,8 +124,15 @@ def main():
     if not os.path.exists(args.editor):
         print(f"pad-check: no editor at {args.editor} (cargo build -p ember-editor)")
         return 2
+    pad = None
     try:
-        pad = u.Pad()
+        # Opened even for --no-pad: that run must fail for the missing
+        # pad, not for a machine that lets none be made.
+        probe = u.Pad()
+        if args.no_pad:
+            probe.close()
+        else:
+            pad = probe
     except OSError as e:
         print(f"pad-check: this machine lets no pad be made through /dev/uinput: {e}")
         return 2
@@ -134,10 +146,11 @@ def main():
     try:
         if game.wait_for("ready", 60) is None:
             failures.append("the game did not start")
-        seen = game.wait_for("pads 1", 15)
+        seen = game.wait_for("pads 1", 5 if args.no_pad else 15)
         if seen is None:
             failures.append("the game did not see the pad that was plugged in before it started")
-            tell_about(pad)
+            if pad is not None:
+                tell_about(pad)
         else:
             print(f"pad-check: the game calls the pad: {seen[len('pads 1 '):]}")
             for what, act, wanted in STEPS:
@@ -159,7 +172,7 @@ def main():
             pad.key(u.BTN_START, 0)
         # Start ends the game.
         try:
-            code = game.process.wait(timeout=15)
+            code = game.process.wait(timeout=15 if seen else 0.1)
             if code != 0:
                 failures.append(f"the game ended with exit code {code}, not 0")
         except subprocess.TimeoutExpired:

@@ -16,7 +16,7 @@ comma := ,
         test test-engine test-pictures pictures pictures-wgpu pictures-approve test-crate test-count \
         check check-web fix fmt fmt-check layers macroquad gates ci \
         perf perf-compare perf-baseline perf-game perf-web \
-        doc icons player player-web player-serve web-check browsers export-players \
+        doc icons player player-web player-serve web-check browsers window-check pad-check export-players \
         status branches stats outdated clean
 
 ## —— Help ———————————————————————————————————————————————————————————————
@@ -192,6 +192,16 @@ browsers: ## Play four web builds in headless Chromium, Firefox, WebKit: errors 
 		(cd scripts/browser-matrix && npm ci --no-audit --no-fund)
 	cd scripts/browser-matrix && npx --no-install playwright-core install chromium firefox webkit
 	node scripts/browser-matrix/matrix.mjs $(BROWSERS)
+
+# The untouched platforms (docs/guides/untouched-platforms.md): what CI
+# tries on the systems nobody has. Python 3, nothing to install.
+window-check: ## Open the wgpu window on this machine and check what it shows (it takes screenshots where it may)
+	$(CARGO) build -p ember-editor --bin ember-editor
+	python3 scripts/rig/window-check.py
+
+pad-check: ## Linux only: play a game with a virtual gamepad made through /dev/uinput
+	$(CARGO) build -p ember-editor --bin ember-editor
+	python3 scripts/rig/pad-check.py
 
 # File > Export copies prebuilt players found next to the editor (ADR-077).
 export-players: ## Build the release editor with both players beside it, for File > Export
