@@ -112,6 +112,10 @@ const COVERED: &[(&str, &str)] = &[
         "crates/ember-editor/tests/lossless.rs",
     ),
     (
+        "crates/ember-player/tonecheck/scenes/main.escene",
+        "crates/ember-editor/tests/lossless.rs",
+    ),
+    (
         "crates/ember-player/wintercheck/scenes/main.escene",
         "crates/ember-editor/tests/lossless.rs",
     ),
@@ -675,12 +679,12 @@ fn the_pixel_font_check_game_saves_unchanged() {
     assert_eq!(saved, text);
 }
 
-/// The CI rig's two games (docs/guides/untouched-platforms.md): the
-/// window check's picture and the gamepad check's scene open and save
-/// byte for byte.
+/// The CI rig's games (docs/guides/untouched-platforms.md): the window
+/// check's picture and the gamepad and sound checks' scenes open and
+/// save byte for byte.
 #[test]
 fn the_rig_check_games_save_unchanged() {
-    for game in ["windowcheck", "padcheck"] {
+    for game in ["windowcheck", "padcheck", "tonecheck"] {
         let source = repo().join("crates/ember-player").join(game);
         let dir = std::env::temp_dir().join(format!("ember-{game}-{}", std::process::id()));
         let rel = "scenes/main.escene";

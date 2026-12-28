@@ -16,7 +16,7 @@ comma := ,
         test test-engine test-pictures pictures pictures-wgpu pictures-approve test-crate test-count \
         check check-web fix fmt fmt-check layers macroquad gates ci \
         perf perf-compare perf-baseline perf-game perf-web \
-        doc icons player player-web player-serve web-check browsers window-check pad-check export-players \
+        doc icons player player-web player-serve web-check browsers window-check pad-check tone-check export-players \
         status branches stats outdated clean
 
 ## —— Help ———————————————————————————————————————————————————————————————
@@ -202,6 +202,10 @@ window-check: ## Open the wgpu window on this machine and check what it shows (i
 pad-check: ## Linux only: play a game with a virtual gamepad made through /dev/uinput
 	$(CARGO) build -p ember-editor --bin ember-editor
 	python3 scripts/rig/pad-check.py
+
+tone-check: ## Linux only: play a tone into a PulseAudio null sink and judge the recording
+	$(CARGO) build -p ember-editor --bin ember-editor
+	python3 scripts/rig/tone-check.py
 
 # File > Export copies prebuilt players found next to the editor (ADR-077).
 export-players: ## Build the release editor with both players beside it, for File > Export

@@ -1,0 +1,23 @@
+(
+    format: 1,
+    uid: "uid://tone_check_main",
+    nodes: [
+        (
+            name: "Check",
+            class: "Node2D",
+            script: "scripts/check.luau",
+        ),
+        (
+            name: "Title",
+            class: "Label2D",
+            parent: ".",
+            properties: {
+                "align": String("Center"),
+                "color": Color(1.0, 1.0, 1.0, 1.0),
+                "font_size": Float(16.0),
+                "position": Vec2(160.0, 80.0),
+                "text": String("Ember tone check"),
+            },
+        ),
+    ],
+)

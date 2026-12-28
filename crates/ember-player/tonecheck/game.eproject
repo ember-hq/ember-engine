@@ -1,0 +1,15 @@
+// The sound check's game (scripts/rig/tone-check.py,
+// docs/guides/untouched-platforms.md): one second of silence, a tone,
+// silence again, and it ends by itself. CI plays it on Linux into a
+// sound device that is a program, and judges the recording.
+(
+    format: 1,
+    name: "Ember Tone Check",
+    slug: "ember-tone-check",
+    version: "0.1.0",
+    window: (
+        width: 320,
+        height: 180,
+    ),
+    main_scene: "scenes/main.escene",
+)
