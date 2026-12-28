@@ -27,6 +27,17 @@ the starter kit.
   its own code (`ember_servers::mesh::shapes`), the same way macroquad
   cuts them.
 
+- **Sharp pixels on wgpu** (ADR-140, the first part of stage 2). The
+  wgpu renderer draws the game's canvas off screen and shows it with
+  every pixel a sharp square at any window size, by the same rule as
+  OpenGL (the rule now lives in the engine, `mesh::place::grow_by`).
+  Both backends draw a fitted sharp-pixel game byte for byte the same
+  at three odd window sizes. The snow check joins the pictures wgpu
+  must draw, with an approved picture of its own
+  (`tests/approved/wgpu/`): its snow sits on pixel centres, which the
+  two graphics APIs give to opposite sides. Thirteen pictures now.
+  Layers, materials and a game's shaders are the stage's next parts.
+
 - **A game in a wgpu window** (ADR-139). `ember-editor play <game>
   --window --backend wgpu` opens a game in a winit window drawn by
   wgpu, with its keys, mouse, wheel, touches and gamepads. A new crate,

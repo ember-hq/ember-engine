@@ -32,6 +32,18 @@ pub fn scissor_box(r: Rect, dpi: f32) -> (i32, i32, i32, i32) {
     (x0 as i32, y0 as i32, (x1 - x0) as i32, (y1 - y0) as i32)
 }
 
+/// The whole number a `size`-pixel picture is grown by, sharp, before it
+/// is brought down to `shown` pixels: `None` when it can be drawn at that
+/// size directly (a whole number already, or smaller than the picture).
+pub fn grow_by(size: u32, shown: f32) -> Option<u32> {
+    let scale = shown / size as f32;
+    if scale <= 1.0 || (scale - scale.round()).abs() * (size as f32) < 0.5 {
+        return None;
+    }
+    let most = (4096 / size.max(1)).max(1);
+    Some((scale.ceil() as u32).min(most))
+}
+
 #[cfg(test)]
 mod scissor_tests {
     use super::*;
@@ -58,6 +70,14 @@ mod scissor_tests {
             scissor_box(Rect::new(10.0, 20.0, 100.0, 50.0), 2.0),
             (20, 40, 200, 100)
         );
+    }
+
+    #[test]
+    fn a_picture_is_grown_to_the_next_whole_number() {
+        assert_eq!(grow_by(270, 540.0), None, "twice: sharp as it is");
+        assert_eq!(grow_by(270, 700.0), Some(3));
+        assert_eq!(grow_by(270, 200.0), None);
+        assert_eq!(grow_by(1920, 5000.0), Some(2), "never over 4096 pixels");
     }
 }
 

@@ -11,9 +11,12 @@
 //! The node transform is applied here, on the CPU: no model matrix on
 //! the GPU, and so no draw call per matrix.
 //!
-//! Not in stage 1, and said so through `supports`: pictures and layers,
-//! materials and a game's shaders, lights. The trait draws those nodes
-//! plainly.
+//! A picture off screen (the game's canvas, ADR-140) is a second place
+//! draws can land: what the frame holds is sent before draws change
+//! place, and the picture is then shown with its pixels sharp.
+//!
+//! Not drawn yet, and said so through `supports`: layers, materials and
+//! a game's shaders, lights. The trait draws those nodes plainly.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -21,7 +24,7 @@ use std::sync::Arc;
 use ember_core::math::Rect;
 use ember_core::{Color, Image};
 use ember_servers::mesh::circles::{self, QUAD_INDICES, ScreenCircle};
-use ember_servers::mesh::place::{scissor_box, snap_text};
+use ember_servers::mesh::place::{grow_by, scissor_box, snap_text};
 use ember_servers::mesh::queue::{self, Queue};
 use ember_servers::mesh::shapes::Shape;
 use ember_servers::rounded::{self, RoundedMesh};
@@ -32,7 +35,7 @@ use ember_servers::{
 };
 use glam::{Affine2, Vec2};
 
-use crate::gpu::{FORMAT, Gpu, Vertex};
+use crate::gpu::{FORMAT, Gpu, Look, Vertex};
 use crate::window::WindowLink;
 
 /// A texture on the GPU, with the group that binds it for a draw.
@@ -52,6 +55,10 @@ enum Source {
     Texture(u64),
     /// A page of a font's glyphs.
     Glyphs(Option<FontId>, usize),
+    /// The game's canvas, as it was last drawn.
+    Canvas,
+    /// The canvas grown by a whole number.
+    Grown,
 }
 
 /// A run of triangles drawn in one call.
@@ -60,9 +67,26 @@ struct Call {
     first: u32,
     count: u32,
     source: Source,
-    blend: BlendMode,
+    look: Look,
     /// `(x, y, w, h)` in the target's pixels; `None`: all of it.
     scissor: Option<(u32, u32, u32, u32)>,
+}
+
+/// A picture drawn on off screen and read by later draws.
+struct Canvas {
+    picture: Picture,
+    view: wgpu::TextureView,
+}
+
+/// The frame's own surface, kept while draws land on a picture.
+struct Inside {
+    width: u32,
+    height: u32,
+    scale: f32,
+    cleared: bool,
+    clear: Color,
+    clip: ClipStack,
+    camera: Camera2d,
 }
 
 /// What a frame is drawn on.
@@ -88,10 +112,17 @@ pub struct WgpuRenderer {
     target: Target,
     /// The format draws are written in (never an sRGB one).
     format: wgpu::TextureFormat,
+    /// The size of what draws land on now, in pixels: the frame, or the
+    /// picture between `begin_picture` and `end_picture`.
     width: u32,
     height: u32,
-    /// Pixels per unit of the surface: 1 off screen.
+    /// Its pixels per unit: 1 off screen and in a picture.
     scale: f32,
+    /// The game's canvas and its grown copy, once a frame asked.
+    canvas: Option<Canvas>,
+    grown: Option<Canvas>,
+    /// The frame's surface while draws land on the canvas.
+    inside: Option<Inside>,
 
     viewport: Rect,
     camera: Camera2d,
@@ -258,6 +289,9 @@ impl WgpuRenderer {
             width,
             height,
             scale,
+            canvas: None,
+            grown: None,
+            inside: None,
             viewport: Rect::new(0.0, 0.0, width as f32 / scale, height as f32 / scale),
             camera: Camera2d::IDENTITY,
             draw_cam: Camera2d::IDENTITY,
@@ -304,6 +338,10 @@ impl WgpuRenderer {
     /// The frame as drawn so far, top row first, every pixel opaque (as
     /// a window shows it).
     pub fn read_pixels(&mut self) -> Option<Image> {
+        // While draws land on a picture the frame is not whole.
+        if self.inside.is_some() {
+            return None;
+        }
         self.flush();
         let (w, h) = (self.width, self.height);
         let (texture, swapped) = match &self.target {
@@ -369,7 +407,13 @@ impl WgpuRenderer {
         Image::from_rgba8(w, h, out)
     }
 
-    /// The surface's size in units.
+    /// Pixels per unit of the frame itself, also while draws land on a
+    /// picture: text is rasterized for the window, as on OpenGL.
+    fn frame_scale(&self) -> f32 {
+        self.inside.as_ref().map_or(self.scale, |i| i.scale)
+    }
+
+    /// The size in units of what draws land on now.
     fn surface(&self) -> (f32, f32) {
         (
             self.width as f32 / self.scale,
@@ -429,6 +473,11 @@ impl WgpuRenderer {
     /// Add triangles to the frame: `corners` already on the surface,
     /// `indices` into them.
     fn emit(&mut self, source: Source, corners: &[Vertex], indices: &[u16]) {
+        self.emit_with(source, Look::Blend(self.blend), corners, indices);
+    }
+
+    /// [`emit`](Self::emit) with a look of its own.
+    fn emit_with(&mut self, source: Source, look: Look, corners: &[Vertex], indices: &[u16]) {
         if indices.is_empty() {
             return;
         }
@@ -438,9 +487,9 @@ impl WgpuRenderer {
         self.indices
             .extend(indices.iter().map(|i| base + u32::from(*i)));
         self.stats.vertices += corners.len() as u64;
-        let (blend, scissor) = (self.blend, self.scissor());
+        let scissor = self.scissor();
         match self.calls.last_mut() {
-            Some(c) if c.source == source && c.blend == blend && c.scissor == scissor => {
+            Some(c) if c.source == source && c.look == look && c.scissor == scissor => {
                 c.count += indices.len() as u32;
             }
             last => {
@@ -452,7 +501,7 @@ impl WgpuRenderer {
                     first,
                     count: indices.len() as u32,
                     source,
-                    blend,
+                    look,
                     scissor,
                 });
             }
@@ -480,6 +529,17 @@ impl WgpuRenderer {
     }
 
     /// Count a draw request, and draw the queued sprites before it.
+    /// Draws land on the frame again, as it was left; the camera it had
+    /// then, if a picture was open.
+    fn leave_picture(&mut self) -> Option<Camera2d> {
+        let inside = self.inside.take()?;
+        (self.width, self.height, self.scale) = (inside.width, inside.height, inside.scale);
+        self.cleared = inside.cleared;
+        self.clear = inside.clear;
+        self.clip = inside.clip;
+        Some(inside.camera)
+    }
+
     fn begin_draw(&mut self) {
         self.draws += 1;
         self.draw_queued();
@@ -534,7 +594,12 @@ impl WgpuRenderer {
         if !(pixels.is_finite() && pixels > 0.0) {
             return;
         }
-        let edge = 0.5 / pixels;
+        // A picture's pixels are sharp: no fade on its edges.
+        let edge = if self.inside.is_some() {
+            0.0
+        } else {
+            0.5 / pixels
+        };
         let feather = fade.map_or(edge, |f| f.max(edge));
         let segments = rounded::corner_segments(rounded::clamp_radius(rect, radius) * pixels);
         let mut mesh = std::mem::take(&mut self.rounded);
@@ -570,8 +635,15 @@ impl WgpuRenderer {
         let mut quads = std::mem::take(&mut self.quads);
         quads.clear();
         let on_pixels = self.model.is_none();
-        self.text
-            .layout(font, text, size, self.scale, p, on_pixels, &mut quads);
+        self.text.layout(
+            font,
+            text,
+            size,
+            self.frame_scale(),
+            p,
+            on_pixels,
+            &mut quads,
+        );
         self.upload_glyphs(font);
         let color = bytes(color);
         for q in &quads {
@@ -616,15 +688,21 @@ impl WgpuRenderer {
         }
     }
 
-    /// Send what the frame holds to the GPU: one pass over the target,
-    /// cleared first if this frame has not cleared it yet.
+    /// Send what the frame holds to the GPU: one pass over what draws
+    /// land on (the frame, or the picture being drawn), cleared first if
+    /// it has not been yet.
     fn flush(&mut self) {
         self.draw_queued();
         if self.cleared && self.calls.is_empty() {
             return;
         }
-        let gpu = self.gpu.clone();
-        let Some(target) = self.target_view() else {
+        let dest = if self.inside.is_some() {
+            self.canvas.as_ref().map(|c| (c.view.clone(), FORMAT))
+        } else {
+            let format = self.format;
+            self.target_view().map(|view| (view, format))
+        };
+        let Some((view, format)) = dest else {
             // No frame to draw on (a window hidden or being resized):
             // this one is dropped.
             self.cleared = true;
@@ -633,12 +711,53 @@ impl WgpuRenderer {
             self.calls.clear();
             return;
         };
-        let (w, h) = self.surface();
-        let view: [f32; 4] = [2.0 / w, -2.0 / h, -1.0, 1.0];
-        if self.view_sent != Some(view) {
+        let load = if self.cleared {
+            wgpu::LoadOp::Load
+        } else {
+            let c = self.clear;
+            wgpu::LoadOp::Clear(wgpu::Color {
+                r: f64::from(c.r),
+                g: f64::from(c.g),
+                b: f64::from(c.b),
+                a: f64::from(c.a),
+            })
+        };
+        let units = self.surface();
+        self.pass(&view, format, (self.width, self.height), units, load);
+        // A pass before the frame's end (something read the picture or
+        // changed a texture) is counted; the frame's own is not: the
+        // draw calls are already the batches.
+        if self.cleared {
+            self.stats.flushes += 1;
+        }
+        self.cleared = true;
+    }
+
+    /// [`flush`](Self::flush) for a change of place within the frame (a
+    /// picture begun, ended or shown): not a pass the frame's numbers
+    /// count, since its draw calls are already the batches.
+    fn flush_between(&mut self) {
+        let counted = self.stats.flushes;
+        self.flush();
+        self.stats.flushes = counted;
+    }
+
+    /// One render pass: the list drawn on `view`, which is `pixels`
+    /// large and `units` across, then the list emptied.
+    fn pass(
+        &mut self,
+        view: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
+        pixels: (u32, u32),
+        units: (f32, f32),
+        load: wgpu::LoadOp<wgpu::Color>,
+    ) {
+        let gpu = self.gpu.clone();
+        let to_clip: [f32; 4] = [2.0 / units.0, -2.0 / units.1, -1.0, 1.0];
+        if self.view_sent != Some(to_clip) {
             gpu.queue
-                .write_buffer(&self.view_buffer, 0, bytemuck::cast_slice(&view));
-            self.view_sent = Some(view);
+                .write_buffer(&self.view_buffer, 0, bytemuck::cast_slice(&to_clip));
+            self.view_sent = Some(to_clip);
         }
         let vertices = grown(
             &gpu,
@@ -652,23 +771,12 @@ impl WgpuRenderer {
             bytemuck::cast_slice(&self.indices),
             wgpu::BufferUsages::INDEX,
         );
-        let load = if self.cleared {
-            wgpu::LoadOp::Load
-        } else {
-            let c = self.clear;
-            wgpu::LoadOp::Clear(wgpu::Color {
-                r: f64::from(c.r),
-                g: f64::from(c.g),
-                b: f64::from(c.b),
-                a: f64::from(c.a),
-            })
-        };
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("ember frame"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &target,
+                    view,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -687,11 +795,11 @@ impl WgpuRenderer {
                 pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
             }
             // Only what changed from one call to the next is said again.
-            let mut blend = None;
+            let mut look = None;
             let mut clip = None;
             let mut source = None;
             for call in &self.calls {
-                let (x, y, cw, ch) = call.scissor.unwrap_or((0, 0, self.width, self.height));
+                let (x, y, cw, ch) = call.scissor.unwrap_or((0, 0, pixels.0, pixels.1));
                 if cw == 0 || ch == 0 {
                     continue;
                 }
@@ -701,12 +809,14 @@ impl WgpuRenderer {
                     Source::Glyphs(font, page) => {
                         self.glyph_pages.get(&(font, page)).map(|p| &p.bind)
                     }
+                    Source::Canvas => self.canvas.as_ref().map(|c| &c.picture.bind),
+                    Source::Grown => self.grown.as_ref().map(|c| &c.picture.bind),
                 };
                 // A texture destroyed since it was drawn with: skipped.
                 let Some(bind) = bind else { continue };
-                if blend != Some(call.blend) {
-                    pass.set_pipeline(&gpu.pipeline(call.blend, self.format));
-                    blend = Some(call.blend);
+                if look != Some(call.look) {
+                    pass.set_pipeline(&gpu.pipeline(call.look, format));
+                    look = Some(call.look);
                 }
                 if clip != Some((x, y, cw, ch)) {
                     pass.set_scissor_rect(x, y, cw, ch);
@@ -720,16 +830,47 @@ impl WgpuRenderer {
             }
         }
         gpu.queue.submit([encoder.finish()]);
-        // A pass before the frame's end (something read the picture or
-        // changed a texture) is counted; the frame's own is not: the
-        // draw calls are already the batches.
-        if self.cleared {
-            self.stats.flushes += 1;
-        }
-        self.cleared = true;
         self.vertices.clear();
         self.indices.clear();
         self.calls.clear();
+    }
+
+    /// Grow the canvas by a whole number onto its second picture,
+    /// `width` × `height` pixels, each of its pixels a sharp square.
+    fn grow(&mut self, width: u32, height: u32) -> bool {
+        // The list is sent first: it may still read the picture as it
+        // was grown the last time.
+        self.flush_between();
+        sized(
+            &self.gpu,
+            &mut self.grown,
+            width,
+            height,
+            TextureFilter::Linear,
+        );
+        let Some(view) = self.grown.as_ref().map(|g| g.view.clone()) else {
+            return false;
+        };
+        let (w, h) = (width as f32, height as f32);
+        let whole = circles::sprite_corners((w, h), (0.0, 0.0, w, h), None);
+        let whole = whole.map(|(x, y, u, v)| Vertex {
+            position: [x, y],
+            uv: [u, v],
+            color: [255; 4],
+        });
+        self.vertices.extend_from_slice(&whole);
+        self.indices
+            .extend(QUAD_INDICES.iter().map(|i| u32::from(*i)));
+        self.calls.push(Call {
+            first: 0,
+            count: QUAD_INDICES.len() as u32,
+            source: Source::Canvas,
+            look: Look::Opaque,
+            scissor: None,
+        });
+        let clear = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
+        self.pass(&view, FORMAT, (width, height), (w, h), clear);
+        true
     }
 
     /// What this frame is drawn on. A window's frame is asked for the
@@ -831,6 +972,43 @@ fn grown<'a>(
         gpu.queue.write_buffer(buffer, 0, bytes);
     }
     buffer
+}
+
+/// Make `slot` a picture of `width` × `height` pixels that draws can
+/// land on and read with `filter`, unless it is one already.
+fn sized(gpu: &Gpu, slot: &mut Option<Canvas>, width: u32, height: u32, filter: TextureFilter) {
+    if slot
+        .as_ref()
+        .is_some_and(|c| (c.picture.width, c.picture.height) == (width, height))
+    {
+        return;
+    }
+    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("ember canvas"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    let view = texture.create_view(&Default::default());
+    let bind = bind(gpu, &texture, filter);
+    *slot = Some(Canvas {
+        picture: Picture {
+            texture,
+            bind,
+            width,
+            height,
+        },
+        view,
+    });
 }
 
 /// A texture of `width` × `height` RGBA pixels, read with `filter`.
@@ -943,6 +1121,8 @@ impl RenderingServer for WgpuRenderer {
     fn begin_frame(&mut self, viewport: Rect) {
         self.last_stats = std::mem::take(&mut self.stats);
         self.stats_start = self.draws;
+        // A picture left open by the last frame is not this frame's.
+        self.leave_picture();
         self.follow_window();
         self.viewport = viewport;
         self.clip.clear();
@@ -959,6 +1139,7 @@ impl RenderingServer for WgpuRenderer {
     }
 
     fn end_frame(&mut self) {
+        self.end_picture();
         self.draw_queued();
         self.stats.draws = self.draws - self.stats_start;
         self.blend = BlendMode::Alpha;
@@ -1322,6 +1503,89 @@ impl RenderingServer for WgpuRenderer {
         self.blend
     }
 
+    fn begin_picture(
+        &mut self,
+        picture: ember_servers::Picture,
+        width: u32,
+        height: u32,
+        clear: Color,
+    ) -> bool {
+        self.draw_queued();
+        let most = self.gpu.device.limits().max_texture_dimension_2d;
+        if self.inside.is_some() || width == 0 || height == 0 || width.max(height) > most {
+            return false;
+        }
+        let ember_servers::Picture::Canvas = picture;
+        // What the frame holds so far is under the picture: sent first.
+        self.flush_between();
+        sized(
+            &self.gpu,
+            &mut self.canvas,
+            width,
+            height,
+            TextureFilter::Nearest,
+        );
+        self.inside = Some(Inside {
+            width: self.width,
+            height: self.height,
+            scale: self.scale,
+            cleared: self.cleared,
+            clear: self.clear,
+            clip: std::mem::take(&mut self.clip),
+            camera: self.camera,
+        });
+        // One picture pixel to a unit.
+        (self.width, self.height, self.scale) = (width, height, 1.0);
+        self.clear = clear;
+        self.cleared = false;
+        self.set_camera(Camera2d::IDENTITY);
+        true
+    }
+
+    fn end_picture(&mut self) {
+        if self.inside.is_none() {
+            return;
+        }
+        self.flush_between();
+        let camera = self.leave_picture();
+        self.set_camera(camera.unwrap_or(self.camera));
+    }
+
+    fn draw_picture(&mut self, picture: ember_servers::Picture, dst: Rect) {
+        self.begin_draw();
+        let ember_servers::Picture::Canvas = picture;
+        // A picture is not read while draws land on it.
+        if self.inside.is_some() {
+            return;
+        }
+        let Some((w, h)) = self
+            .canvas
+            .as_ref()
+            .map(|c| (c.picture.width, c.picture.height))
+        else {
+            return;
+        };
+        // Shown at a whole number of times its size it is sharp as it
+        // is; else it is first grown to the next whole number, sharp,
+        // and that is brought down smoothly.
+        let shown = dst.w * self.scale;
+        let (source, size) = match grow_by(w, shown) {
+            Some(by) if self.grow(w * by, h * by) => (Source::Grown, (w * by, h * by)),
+            _ => (Source::Canvas, (w, h)),
+        };
+        let corners = circles::sprite_corners(
+            (size.0 as f32, size.1 as f32),
+            (dst.x, dst.y, dst.w, dst.h),
+            None,
+        );
+        let corners = corners.map(|(x, y, u, v)| Vertex {
+            position: [x, y],
+            uv: [u, v],
+            color: [255; 4],
+        });
+        self.emit_with(source, Look::Opaque, &corners, &QUAD_INDICES);
+    }
+
     fn draw_text(&mut self, text: &str, pos: Vec2, size: f32, color: Color) {
         self.draw_glyphs(self.font(), text, pos, size, color);
     }
@@ -1341,14 +1605,15 @@ impl RenderingServer for WgpuRenderer {
 
     fn measure_text(&self, text: &str, size: f32) -> TextMetrics {
         self.text
-            .measure(self.font(), text, size as u16, self.scale)
+            .measure(self.font(), text, size as u16, self.frame_scale())
     }
 
     fn measure_text_with_font(&self, font: FontId, text: &str, size: f32) -> TextMetrics {
         if !self.text.has(font) {
             return self.measure_text(text, size);
         }
-        self.text.measure(Some(font), text, size as u16, self.scale)
+        self.text
+            .measure(Some(font), text, size as u16, self.frame_scale())
     }
 
     fn set_default_font(&mut self, font: Option<FontId>) {
@@ -1427,11 +1692,11 @@ impl RenderingServer for WgpuRenderer {
     }
 
     fn supports(&self, feature: RenderFeature) -> bool {
-        // Stage 1. Pictures, lights, shadows and a game's shaders are
-        // the next stages.
+        // Layers and a game's shaders, lights and shadows are the next
+        // steps (ADR-134).
         matches!(
             feature,
-            RenderFeature::AlphaBlending | RenderFeature::BlendModes
+            RenderFeature::AlphaBlending | RenderFeature::BlendModes | RenderFeature::Pictures
         )
     }
 
@@ -1440,7 +1705,7 @@ impl RenderingServer for WgpuRenderer {
     }
 
     fn pixel_density(&self) -> f32 {
-        self.scale
+        self.frame_scale()
     }
 
     fn read_back(&mut self, area: Rect) -> Option<Image> {
