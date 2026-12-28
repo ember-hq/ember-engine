@@ -603,6 +603,12 @@ the starter kit.
 
 ### Fixed
 
+- **`ember-editor check` no longer fails on a game's test files.** A
+  `*.test.luau` file was run as a game script, where `test` and `check`
+  do not exist, so any game with tests had a problem reported on the
+  first line of each. Test files are now compiled only, like editor
+  scripts: a syntax error is still said, and `ember-editor test` runs
+  them.
 - **A wgpu window nobody sees no longer spins a core.** A window that
   is covered, minimised or on a sleeping screen is not paced by the
   display, and the loop's wait for it never happened: asking the

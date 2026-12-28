@@ -7,8 +7,8 @@
 //!
 //! - `game.eproject`: its main scene and action file exist;
 //! - every script compiles (its top level runs in the sandbox, as the
-//!   inspector reads its exports); editor scripts, in `tools/`, are
-//!   compiled only;
+//!   inspector reads its exports); editor scripts, in `tools/`, and
+//!   test files (`*.test.luau`) are compiled only;
 //! - no two scenes share a `uid` (a file copied outside the editor
 //!   keeps it, and the two then cannot be placed in each other);
 //! - every scene parses; each node's class is known, its parent comes
@@ -499,10 +499,12 @@ impl Checker {
     fn script(&mut self, path: &str) {
         // Editor scripts (ADR-091) live in `tools/`, which exports leave
         // out, and in a plugin's `editor/`; they need `editor`, so they
-        // are compiled, not run.
+        // are compiled, not run. So are test files, which need the
+        // `test` and `check` that `ember-editor test` gives them.
         let plugin_editor = ember_assets::plugins::plugin_of(path)
             .is_some_and(|(_, rel)| rel.starts_with("editor/"));
-        if path.starts_with("tools/") || plugin_editor {
+        let test_file = path.ends_with(crate::game_test::FILE_SUFFIX);
+        if path.starts_with("tools/") || plugin_editor || test_file {
             let source = std::fs::read_to_string(self.dir.join(path)).unwrap_or_default();
             if let Err(e) = ember_script::editor::compile(path, &source) {
                 let (line, message) = split_located(path, &e.message);

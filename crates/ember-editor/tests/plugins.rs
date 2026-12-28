@@ -157,6 +157,23 @@ fn check_reads_the_plugins_that_are_on_and_says_what_is_wrong() {
     );
     write(&root, "plugins/kit/lib.luau", "return {}\n");
     write(&root, "plugins/kit/editor/tools.luau", "editor.save()\n");
+    // Test files need `test` and `check`: compiled, not run. A broken
+    // one is still said.
+    write(
+        &root,
+        "plugins/kit/tests/kit.test.luau",
+        "test(\"one\", function()\n    check.equal(1, 1)\nend)\n",
+    );
+    write(
+        &root,
+        "tests/own.test.luau",
+        "test(\"mine\", function() end)\n",
+    );
+    write(
+        &root,
+        "tests/broken.test.luau",
+        "test(\"cut\", function()\n",
+    );
     // Off: its broken script and its missing scene are nobody's problem.
     write(
         &root,
@@ -202,9 +219,11 @@ fn check_reads_the_plugins_that_are_on_and_says_what_is_wrong() {
         "scripts/main.luau:2",
         "the plugin `old` is not on in this game",
     );
-    assert_eq!(found.len(), 5, "{found:#?}");
+    has("tests/broken.test.luau:2", "");
+    assert_eq!(found.len(), 6, "{found:#?}");
 
     // Fixed: nothing wrong, and the plugin's files were read.
+    std::fs::remove_file(root.join("tests/broken.test.luau")).unwrap();
     write(
         &root,
         "plugins/kit/button.escene",
@@ -224,7 +243,8 @@ fn check_reads_the_plugins_that_are_on_and_says_what_is_wrong() {
     );
     let report = check(&root, ClassDB::new()).unwrap();
     assert_eq!(report.problems, vec![], "{:#?}", report.problems);
-    assert_eq!((report.scenes, report.scripts), (3, 4));
+    // The two test files count among the scripts.
+    assert_eq!((report.scenes, report.scripts), (3, 6));
 
     // A plugin file that does not read is named, not its scripts.
     write(
