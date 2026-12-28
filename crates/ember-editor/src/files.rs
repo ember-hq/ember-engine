@@ -800,15 +800,22 @@ fn under(path: &str, rel: &str, folder: bool) -> bool {
 /// A path the project may use: relative, `/`-separated, no `.` or `..`
 /// parts, no hidden names, no characters other files cannot quote.
 pub fn check_rel(rel: &str) -> Result<(), EditorError> {
+    if rel.contains(['"', '\'', '\n']) {
+        return Err(EditorError::Io(format!("{rel:?}: no quotes in names")));
+    }
+    inside_project(rel)
+}
+
+/// Whether `rel` is a path inside the project at all. Unlike
+/// [`check_rel`] it takes a name the editor would not give, for a file
+/// made elsewhere: `art/anna's_room.png` loads like any other.
+pub fn inside_project(rel: &str) -> Result<(), EditorError> {
     let bad = |why: &str| Err(EditorError::Io(format!("{rel:?}: {why}")));
     if rel.is_empty() {
         return bad("give it a name");
     }
     if rel.starts_with('/') || rel.contains('\\') || rel.contains(':') {
         return bad("a path inside the project, with `/`");
-    }
-    if rel.contains(['"', '\'', '\n']) {
-        return bad("no quotes in names");
     }
     for part in rel.split('/') {
         if part.is_empty() || part == "." || part == ".." {

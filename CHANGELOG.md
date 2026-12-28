@@ -9,6 +9,61 @@ the starter kit.
 
 ### Added
 
+- **Plugins can add to the editor** (ADR-147). A plugin's
+  `editor/main.luau` adds commands to a **Plugins** menu, panels to a
+  Plugins tab in the right dock, and sections to the inspector for the
+  nodes of a class. A panel's `draw` function lists rows (`ui.number`,
+  `ui.choice`, `ui.color`, `ui.button`…) and the editor shows them as it
+  shows its own. Everything one click does is one undo step, undone
+  whole if the script fails. Loading a plugin or drawing its panel
+  changes nothing in the game. Scripts load again when they are saved,
+  and `ember-editor check` says when one does not load. Editor scripts
+  can also read and set the selection: `editor.selection()` and
+  `editor.select(nodes)`.
+- **Plugins from a git address** (ADR-148). Paste a repository's address
+  on the Library page of the Plugins window, or give it to
+  `ember-editor plugins <game> add`. The game gets its own copy, and
+  `plugins.lock` keeps the address and the exact commit. **Check for
+  updates** shows what changed in a newer version, and which files the
+  game changed itself, before anything is replaced. **Restore** gets a
+  lost folder again at the same commit. It uses the `git` program and
+  the sign-ins of your computer, and asks nothing on its own.
+
+## [0.5.0] — 2026-12-28
+
+The desktop has a new renderer. Games, the player and the editor draw
+with wgpu (Metal, Vulkan, Direct3D 12) in a window of winit's, and play
+their sound through the engine's own mixer; web builds still draw with
+macroquad. With it: rigid-body physics, worlds made from a seed, endless
+tile maps, snow, wind and weather, carvable sprites, normal maps, touch
+controls, plugins, and a game's own tests.
+
+**Coming from 0.4.** A game made in the editor opens as it is; its
+scenes and scripts need no change. What may look, sound or build
+differently:
+
+- On the desktop, a sound's `pitch` is heard now, and a volume or a stop
+  is for that one sound (see Changed).
+- Lines and shapes whose edge lies exactly on the centre of a pixel may
+  move by that pixel on the desktop.
+- `ember-editor check` compiles a game's `.eshader` files, so it may
+  find a mistake no driver had told you about. A shader can no longer
+  declare a `varying` of its own, nor hand a picture from one macro to
+  another.
+- A desktop game needs Metal, Vulkan, Direct3D 12 or OpenGL ES 3. A CI
+  machine that draws games needs a Vulkan driver (Mesa's software one
+  will do) in place of Xvfb and OpenGL.
+- In a game built in Rust, `run`, `run_window`, `run_window_with` and
+  `MacroquadRenderer` are deprecated: use
+  `ember::open_window(config, |renderer, audio| game)`. A few names of
+  the backend crates changed too (see Added, *A window that names no
+  backend*, and Changed).
+
+### Added
+
+- **`ember-editor play <game> --window`** plays a game in a real window
+  from the command line, with its sound and your saves of it, as
+  `ember-player` does. The other tools never touch your saves.
 - **Plugins** (ADR-144). A plugin is a folder of Luau scripts, scenes,
   shaders and assets that more than one game can use: a dev menu, a
   pause screen, a set of helpers. A game keeps its plugins under
@@ -29,25 +84,6 @@ the starter kit.
   scene of the game leans on a plugin a build would not have. Nothing is
   compiled: plugins work the same on the desktop and on the web. See
   `docs/guides/plugins.md`.
-- **Plugins can add to the editor** (ADR-147). A plugin's
-  `editor/main.luau` adds commands to a **Plugins** menu, panels to a
-  Plugins tab in the right dock, and sections to the inspector for the
-  nodes of a class. A panel's `draw` function lists rows (`ui.number`,
-  `ui.choice`, `ui.color`, `ui.button`…) and the editor shows them as it
-  shows its own. Everything one click does is one undo step, undone
-  whole if the script fails. Loading a plugin or drawing its panel
-  changes nothing in the game. Scripts load again when they are saved,
-  and `ember-editor check` says when one does not load. Editor scripts
-  can also read and set the selection: `editor.selection()` and
-  `editor.select(nodes)`.
-- **Plugins from a git address** (ADR-148). Paste a repository's address
-  on the Library page of the Plugins window, or give it to
-  `ember-editor plugins <game> add`. The game gets its own copy, and
-  `plugins.lock` keeps the address and the exact commit. **Check for
-  updates** shows what changed in a newer version, and which files the
-  game changed itself, before anything is replaced. **Restore** gets a
-  lost folder again at the same commit. It uses the `git` program and
-  the sign-ins of your computer, and asks nothing on its own.
 - **CI tries what nobody can try by hand.** Ember is made on one Mac,
   so the wgpu window had never been opened on Linux or Windows, no
   sound had reached a Linux sound device, and no real gamepad had ever
@@ -67,129 +103,39 @@ the starter kit.
   `make window-check`, `make tone-check` and `make pad-check` run the
   same checks on your machine. See `docs/guides/untouched-platforms.md`
   for what each job proves and what it does not.
-- **The wgpu window copies, pastes, saves and takes dropped files**
-  (ADR-143, the first piece of stage 5 of ADR-134). A game in the
-  winit window (`ember-editor play <game> --window --backend wgpu`)
-  now has what the macroquad window gives it of the system:
-  `clipboard.copy` reaches the clipboard and Cmd or Ctrl+V fills
-  `input.pasted()`, files dropped on the window come in through
-  `files.opened()`, `files.export` writes to the Downloads folder and
-  `files.exported()` says where. Every pointer shape is shown (the
-  diagonal resizes, busy and help were the arrow), and a screen is
-  known to be a touch screen from the first finger. The window's icon
-  is the 16 px picture in the title bar and the 64 px one in the
-  taskbar on Windows, and the 64 px one on X11. Tried by hand on
-  macOS; on Linux and Windows it is built and unit-tested by CI only.
-  The code behind it is a new crate both hosts share,
-  `ember-platform`: the Downloads folder, safe names and saves, files
-  read as text, and the clipboard, which is arboard's (text only; ten
-  new entries in `Cargo.lock`). The macroquad window calls the same
-  code and behaves as before; on macOS it uses the shared clipboard in
-  place of its own. Nothing changes on the web, and the editor and the
-  player still open macroquad's window. For an engine built in Rust:
-  `ember_render_macroquad::Platform::pasted` now takes the frame's
-  input; the file helpers it exported are still exported.
-
-- **A second renderer: wgpu, drawing its first pictures** (ADR-139,
-  stage 1 of ADR-134; the first step of 0.5). A new crate,
-  `ember-render-wgpu`, draws sprites, tile maps, particles, every
-  shape, text, clipping, transforms and the four blend modes with the
-  system's own graphics API (Metal, Vulkan, Direct3D 12), to a picture
-  with no window and no display. The editor's tools take it as
-  `--backend wgpu` (`play` to a picture, `test`, `perf`), and
-  `make pictures-wgpu` draws the games it can so far. It is held to the
-  same approved pictures as OpenGL: the demo game, the platformer, the
-  empty game and five of the kit's checks match them to the pixel on
-  macOS, two more within a few pixels. Not yet: layers, pictures,
-  materials and a game's shaders, lights (the next stages; a game that
-  uses them is drawn without them), and a window. Nothing changes for a
-  game: the player and the web build still draw with macroquad and do
-  not build wgpu. The engine's shapes are now cut into triangles by
-  its own code (`ember_servers::mesh::shapes`), the same way macroquad
-  cuts them.
-
-- **Relief from normal maps on wgpu** (ADR-141, the last part of stage
-  3). A sprite's `normal_map` is lit by the way its surface faces on the
-  wgpu backend as on OpenGL, turned and flipped with its sprite, with
-  what is drawn over it lit flat. With it wgpu draws all the rendering
-  server asks, and all twenty approved pictures: the carve check to the
-  pixel, the light check but for 2 pixels by one step. A scene of
-  turned, flipped and mirrored stones under a soft shadow and a beam is
-  the same on both backends to the pixel.
-
-- **Lights and shadows on wgpu** (ADR-141, stage 3 of ADR-134). A
-  `Darkness2D` and its `Light2D`s draw on the wgpu backend as on
-  OpenGL: the dark, round lights and beams, lights stronger than the
-  picture, hard and soft shadows, and layers the lights leave alone
-  (`lit: false`). Both backends light a scene from the same triangles,
-  now the engine's own (`ember_servers::mesh::lights`). The winter
-  night at the camera's own zoom is the same on both to the pixel; the
-  web check and the framed night join the pictures wgpu is held to.
-  Not yet: a sprite's normal map, which wgpu lights flat until the
-  stage's last part.
-
-- **A game's own shaders on wgpu** (ADR-140, the last part of stage 2).
-  An `.eshader` draws on the wgpu backend as on OpenGL, on a sprite, a
-  layer or the screen. What is wrong with it is told when it is loaded,
-  at the file's line, by the engine's own check: the same words on
-  every system. The web check without its lamp is the same on both
-  backends but for 2 pixels by one step; its approved picture waits for
-  lights, like the three others wgpu does not draw yet. A sprite's
-  flash and outline draw on wgpu too, through the same path.
-
-- **Layers, screen effects and the built-in shaders on wgpu** (ADR-140,
-  the second part of stage 2). A sprite, a layer or the whole screen
-  drawn through one of the thirteen built-in shaders now draws on the
-  wgpu backend: the engine's WGSL (ADR-138) under the renderer's own
-  vertex stage, with the blend states OpenGL uses. The parallax check
-  and two of the winter checks join the pictures wgpu must draw, held
-  to OpenGL's approved ones (two of them to the pixel, the blizzard
-  within 2 pixels). Sixteen pictures now. A game's own shaders are the
-  stage's last part; the carve check and the winter night turn out to
-  need only lights, and wait for stage 3.
-
-- **Sharp pixels on wgpu** (ADR-140, the first part of stage 2). The
-  wgpu renderer draws the game's canvas off screen and shows it with
-  every pixel a sharp square at any window size, by the same rule as
-  OpenGL (the rule now lives in the engine, `mesh::place::grow_by`).
-  Both backends draw a fitted sharp-pixel game byte for byte the same
-  at three odd window sizes. The snow check joins the pictures wgpu
-  must draw, with an approved picture of its own
-  (`tests/approved/wgpu/`): its snow sits on pixel centres, which the
-  two graphics APIs give to opposite sides. Thirteen pictures now.
-  Layers, materials and a game's shaders are the stage's next parts.
-
-- **A game in a wgpu window** (ADR-139). `ember-editor play <game>
-  --window --backend wgpu` opens a game in a winit window drawn by
-  wgpu, with its keys, mouse, wheel, touches and gamepads. A new crate,
-  `ember-host-winit`, is the window; the gamepad code moved to
-  `ember-gamepads`, which both hosts now share. The window is silent
-  (the tools play no sound), and `ember-player` and exported games
-  still open macroquad's. `play --window` works with macroquad too.
-  `EMBER_SCREENSHOT=out.png` saves a frame of either window. The
-  stage's numbers are in ADR-139: the two backends are level in frame
-  time, wgpu holds about 70 MB less, and sprites stay a plain triangle
-  list (instances would save at most 0.6 ms at 50,000 sprites).
+- **A renderer and a window of their own for the desktop: wgpu and
+  winit** (ADR-134, ADR-139 to ADR-143). Two new crates,
+  `ember-render-wgpu` and `ember-host-winit`, draw and open what
+  macroquad did: everything a game can draw, on Metal, Vulkan, Direct3D
+  12 or OpenGL ES 3, and everything a window owes it (keys, mouse,
+  wheel, touches, gamepads, clipboard, dropped files, saved files,
+  every pointer shape, the icon). It is held to the approved pictures
+  macroquad drew: on macOS thirteen of the twenty are the same to the
+  pixel, and the others differ where an edge lies exactly on a pixel's
+  centre, by a share each picture's test bounds. The snow check has a
+  picture of its own. On an Apple M2 Pro a frame of 4000 sprites takes
+  half the time it took and one of 50,000 a tenth less, small games up
+  to 0.2 ms more, and a game holds about 65 MB less memory. The window
+  waits where the display does not pace it, and draws 60 frames a
+  second when nobody sees it. `EMBER_SCREENSHOT=out.png` saves a frame
+  of it. Shared by both windows, and new crates too: `ember-gamepads`
+  and `ember-platform` (the clipboard, saves and dropped files).
 
 - **A shader is checked with no window, the same on every system**
-  (ADR-138, the last step before a second backend, ADR-134).
+  (ADR-138).
   `ember-editor check` now compiles every `.eshader` of a game and says
   a mistake at its line, in plain words
   (``shaders/glow.eshader:3: `UVV` is not declared``); until now only a
   GPU's driver could say it, when the game drew, each driver in its own
-  words. A game that draws says it the same way. The engine can also
-  write any shader out in a second form (GLSL 4.50, then WGSL through
-  naga, with the layout of its parameters), which is what a wgpu
-  backend will compile: `.eshader` stays the one language a game
-  writes, and no game's shader changes. All 13 built-in shaders go
-  through in their six variants. Two things a shader can no longer
+  words. A game that draws says it the same way. `.eshader` stays the
+  one language a game writes: the engine translates it for wgpu (GLSL
+  4.50, then WGSL through naga). Two things a shader can no longer
   count on: a picture handed to a macro that hands it to another macro,
   and a `varying` of its own. The check reads GLSL 4.50, so what only
   GLSL ES forbids (`float k = 1;`) is still the driver's to say. The
   web build does not carry the check.
 
-- **Text is the engine's** (ADR-137, the third step towards a second
-  backend, ADR-134). Fonts are read, measured and rasterized by the
+- **Text is the engine's** (ADR-137). Fonts are read, measured and rasterized by the
   engine (`ember_servers::text::Fonts`); a backend only draws the
   glyphs. A line of text is then the same width whatever draws it, and
   the built-in font is a file of the engine's own (ProggyClean, as
@@ -200,11 +146,10 @@ the starter kit.
   places that font on whole pixels itself, so it is the same on every
   GPU. The editor holds about 20 MB less memory.
 
-- **A window that names no backend** (ADR-136, the second step towards
-  a second backend, ADR-134). For a game built in Rust:
+- **A window that names no backend** (ADR-136). For a game built in Rust:
   `ember::open_window(config, |renderer, audio| game)` opens the window
   and hands the game what draws and what plays, so the game names
-  neither. `run_window` and `run_window_with` still work. Inside the
+  neither (the older `run_window` is deprecated, see Changed). Inside the
   engine, the rules of a frame (a new window size, the close button,
   coming back from a hidden tab) are now the engine's own and tested
   with no window (`ember_servers::host`: `Host`, `HostWindow`,
@@ -212,11 +157,11 @@ the starter kit.
   of the macroquad crate changed with it: `WindowConfig::to_conf()` is
   `conf_of(&config)`, and `run_window_fetching` is `Host::run_fetching`.
 
-- **The tools choose what draws** (ADR-135, the first step towards a
-  second backend, ADR-134). `ember-editor play`, `render`, `test` and
+- **The tools choose what draws** (ADR-135). `ember-editor play`, `render`, `test` and
   `perf` take `--backend <name>`, or read the `EMBER_BACKEND` variable:
-  `macroquad` (the default, as before) or `headless`, which runs the
-  game and its scripts with no GPU, no window and no pictures.
+  `wgpu` (the default), `macroquad` (as the web draws) or `headless`,
+  which runs the game and its scripts with no GPU, no window and no
+  pictures.
   `ember-editor test --backend headless` runs a game's test scenes on a
   machine with no display, and `perf --backend headless` times the
   engine's own work with nothing drawn. For an engine built in Rust:
@@ -587,7 +532,7 @@ the starter kit.
 
 ### Changed
 
-- **Desktop games draw with wgpu** (ADR-145, stage 5 of ADR-134).
+- **Desktop games draw with wgpu** (ADR-145).
   `ember-player`, every exported desktop game and every game that opens
   its window with `open_window` now has the wgpu window, on Metal,
   Vulkan or Direct3D 12, with OpenGL ES 3 where there is none of them.
@@ -595,20 +540,18 @@ the starter kit.
   `run`, `run_window`, `run_window_with` and `MacroquadRenderer` are
   deprecated: they still open macroquad's window, and go when macroquad
   does. With no window to open, a game says why and ends with exit code
-  1.
+  1, and so does `ember-editor play --window`.
   `EMBER_FRAME_STATS=1` works in the new window too, and leaves out the
   wait for the display.
-- **The editor and its tools draw with wgpu** (ADR-146, the end of
-  stage 5 of ADR-134). The editor's window is the one desktop games
+- **The editor and its tools draw with wgpu** (ADR-146). The editor's window is the one desktop games
   have, so Play shows a game as its export will. `play`, `render`,
   `test` and `perf` draw with wgpu unless told `--backend`, and so need
   no display any more, only a graphics adapter; `--backend macroquad`
   draws as the web still does. A CI machine that ran `ember-editor test`
   under Xvfb needs a Vulkan driver instead (Mesa's software one will
   do). `make pictures` follows, `make pictures-macroquad` draws the
-  web's, and `make pictures-wgpu` is gone.
-- **Sound on the desktop is the engine's own** (ADR-142, stage 4 of
-  ADR-134). A desktop game, the player and the editor now play through
+  web's.
+- **Sound on the desktop is the engine's own** (ADR-142). A desktop game, the player and the editor now play through
   a mixer of the engine's (`ember_servers::mixer`) on the system's
   sound device (a new crate, `ember-audio-cpal`, on cpal), in place of
   macroquad's sound. WAV, Ogg Vorbis and MP3 are decoded by one
@@ -631,9 +574,6 @@ the starter kit.
   a volume or a stop is for the clip. `supports(PitchShift)` tells the
   two apart. Building on Linux needs ALSA's development files
   (`libasound2-dev`), as it did. cpal is under the Apache-2.0 licence.
-- **`ember-editor play --window` has the game's sound** (ADR-142),
-  with either backend: the wgpu window is no longer silent. The other
-  tools (pictures, tests, timings) still play none.
 - **`ember-audio-macroquad` is the web's sound only.** It calls the
   audio of macroquad's JavaScript bundle by bindings of the engine's
   own, and macroquad's `audio` feature and `quad-snd` are out of the
@@ -643,28 +583,9 @@ the starter kit.
 
 ### Fixed
 
-- **On wgpu, a sprite with a material, a flash or an outline hides the
-  relief of what is under it.** Under a light it was shaded by the
-  bumps of the normal-mapped sprite below, as if it were transparent.
-- **`ember-editor play --window` keeps your saves.** The game ran with
-  its saves in memory: it did not find the ones you had, and what you
-  did was lost when the window closed. It now saves in the game's own
-  folder, as `ember-player` and the editor's Play do. `play` without
-  `--window`, `render` and `test` still never touch your saves.
-- **`ember-editor check` no longer fails on a game's test files.** A
-  `*.test.luau` file was run as a game script, where `test` and `check`
-  do not exist, so any game with tests had a problem reported on the
-  first line of each. Test files are now compiled only, like editor
-  scripts: a syntax error is still said, and `ember-editor test` runs
-  them.
-- **A wgpu window nobody sees no longer spins a core.** A window that
-  is covered, minimised or on a sleeping screen is not paced by the
-  display, and the loop's wait for it never happened: asking the
-  window for its next redraw woke the loop at once. The scratch window
-  ran about 19,000 frames a second hidden, on most of a core. It now
-  asks only when a frame is due and runs 60 a second, at 2 to 4% of a
-  core (measured on one Mac, a debug build). A window that is seen is
-  paced by the display as before.
+- **`ember-editor check` finds a file with an apostrophe in its name.**
+  It said `art/anna's_room.png` was not there when it was: it asked the
+  editor's rule for new names, which takes no quotes.
 - **The game's dev console drew its prompt as a box.** The console is
   drawn with the built-in font, which has Latin-1 and the euro sign and
   nothing more, and its prompt was `›`. The prompt is now `>`, and what
@@ -752,26 +673,10 @@ the starter kit.
 - **A normal map saved fully opaque covers only where its sprite
   shows**: the colour picture's alpha cuts the normal map's.
 
-- **A wgpu window that cannot open ends the program with a failure.**
-  `ember-editor play --window --backend wgpu` ended with exit code 0
-  on a machine with no display, so a script that started the game took
-  it for one that ran. `Host::run` and `Host::run_fetching` now return
-  why there was no window; the play tool prints it and ends with 1, as
-  `ember::open_window` does. Found by the CI rig.
 - **No sound device is said once in the log.** With no device to open,
   desktop sound went silent without a word, so a log could not tell a
   game with no sound from a playing one. The game still runs; the
   engine now warns once (`... (the game runs on without sound)`).
-- **The wgpu window paces itself where the display does not.** On a
-  software surface (Xvfb with a software Vulkan) vertical sync paces
-  nothing: a game with no frame cap ran 600 frames a second and spun a
-  whole core. After half a second of frames that each came in under
-  half the display's own, which no paced display does, the window's
-  loop holds a frame to nine tenths of the display's (of a 60 Hz
-  display's where the display gives no rate or one under 60). It lets
-  go at the first frame the display paces. A window its display paces
-  is never made to wait: on macOS a wait inside such a frame was seen
-  to take a 60 Hz window down to 20 frames a second.
 
 ## [0.4.3] — 2026-12-20
 
