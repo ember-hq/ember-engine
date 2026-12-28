@@ -23,6 +23,7 @@
 use crate::backend::{Backend, Which};
 use ember_assets::AssetServer;
 use ember_assets::project::{DirSource, PROJECT_FILE, Project, ProjectSource};
+use ember_assets::storage::Storage;
 use ember_core::main_loop::FIXED_DT;
 use ember_core::math::Rect;
 use ember_core::{ClassDB, FrameStepper, Image, MainLoop, PlatformRequest};
@@ -1164,8 +1165,9 @@ pub(crate) struct GameSetup<'a> {
     pub classes: &'a Arc<ClassDB>,
     /// Where `math.random` starts.
     pub seed: u32,
-    /// The folder `storage` saves in; `None`: in memory.
-    pub saves: Option<&'a Path>,
+    /// Where `storage` and `saves` keep things; `None`: in memory, gone
+    /// with the run.
+    pub saves: Option<Storage>,
     /// What scripts print and the scene's warnings, as log lines.
     pub printed: &'a Rc<RefCell<Vec<String>>>,
 }
@@ -1252,11 +1254,10 @@ where
         .map_err(|e| format!("scripts cannot run: {e}"))?
         .with_classes(setup.classes.clone())
         .with_plugins(plugins);
-    if let Some(saves) = setup.saves {
-        host = host.with_storage(ember_assets::storage::Storage::in_dir(
-            &setup.project.slug,
-            saves,
-        ));
+    if let Some(saves) = &setup.saves {
+        host = host.with_storage(saves.clone());
+        // When it was last played, kept beside the saves (ADR-123).
+        game = game.with_app_storage(saves.clone());
     }
     let host = host
         .with_time_limit(crate::play::SCRIPT_LIMIT)
@@ -1367,7 +1368,7 @@ impl<B: Backend> Session<B> {
             size: plan.size,
             classes: &self.classes,
             seed: self.shoot.seed,
-            saves: Some(&self.saves),
+            saves: Some(Storage::in_dir(&plan.project.slug, &self.saves)),
             printed: &self.printed,
         };
         build_game(

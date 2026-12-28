@@ -109,8 +109,9 @@ play options:
                    no pictures);
                    else the EMBER_BACKEND variable
   --window         play only: the game in a real window, for you to play,
-                   until you close it, with its sound. No pictures, no
-                   input file. With --backend wgpu it is the wgpu window
+                   until you close it, with its sound and your saves of
+                   it. No pictures, no input file. With --backend wgpu
+                   it is the wgpu window
 
 stdout has one line per event, with its frame: [12] print: …, [12] error: …,
 [12] warning: …, [12] asked: …, [30] snap: path. The last line starts done:.
