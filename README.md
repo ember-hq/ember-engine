@@ -100,6 +100,7 @@ Run `make help` for the full list. Web builds go through the shared `scripts/bui
 - Help in the editor (F1), offline, and the docs as Markdown files (`make help-docs`) → [`docs/guides/help.md`](docs/guides/help.md)
 - Scripted tours of the editor (`make demo`, videos with `make demo-record`) → [`docs/guides/demos.md`](docs/guides/demos.md)
 - Approved pictures of the demo and kit games, `make pictures` → [`docs/guides/picture-tests.md`](docs/guides/picture-tests.md)
+- What CI tries on the systems nobody on the team has (the wgpu window, a gamepad), `make window-check` → [`docs/guides/untouched-platforms.md`](docs/guides/untouched-platforms.md)
 - How the engine is built (v0.4) → [`docs/architecture-v0.4.md`](docs/architecture-v0.4.md)
 - Claude (or any MCP client) in the open editor → [`crates/ember-editor/BRIDGE.md`](crates/ember-editor/BRIDGE.md)
 - Rust API → `make doc`

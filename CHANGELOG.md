@@ -9,6 +9,23 @@ the starter kit.
 
 ### Added
 
+- **CI tries what nobody can try by hand.** Ember is made on one Mac,
+  so the wgpu window had never been opened on Linux or Windows, and no
+  real gamepad had ever been plugged in. Two new CI jobs do it on every
+  push. `wgpu window` opens a small game in a real window on Linux (a
+  virtual display, software Vulkan), Windows (software Direct3D 12) and
+  macOS (Metal): the game must end by itself, and screenshots of the
+  screen must show its picture changing, compared with the same frames
+  drawn off screen. `virtual gamepad` makes an Xbox 360 pad through
+  Linux's `/dev/uinput` and checks that its buttons, sticks, triggers
+  and d-pad reach a game's script, with the pad pulled out and plugged
+  back in. On Windows and macOS the renderer's own pixel tests now
+  must find an adapter instead of passing without drawing. Two small
+  games, `ember-player/windowcheck` and `ember-player/padcheck`, and
+  `make window-check` and `make pad-check` run the same checks on your
+  machine. Sound through a device is not tried yet. See
+  `docs/guides/untouched-platforms.md` for what each job proves and
+  what it does not.
 - **A second renderer: wgpu, drawing its first pictures** (ADR-139,
   stage 1 of ADR-134; the first step of 0.5). A new crate,
   `ember-render-wgpu`, draws sprites, tile maps, particles, every

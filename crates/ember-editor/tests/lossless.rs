@@ -104,6 +104,14 @@ const COVERED: &[(&str, &str)] = &[
         "crates/ember-editor/tests/lossless.rs",
     ),
     (
+        "crates/ember-player/windowcheck/scenes/main.escene",
+        "crates/ember-editor/tests/lossless.rs",
+    ),
+    (
+        "crates/ember-player/padcheck/scenes/main.escene",
+        "crates/ember-editor/tests/lossless.rs",
+    ),
+    (
         "crates/ember-player/wintercheck/scenes/main.escene",
         "crates/ember-editor/tests/lossless.rs",
     ),
@@ -665,4 +673,25 @@ fn the_pixel_font_check_game_saves_unchanged() {
     let saved = std::fs::read_to_string(&path).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(saved, text);
+}
+
+/// The CI rig's two games (docs/guides/untouched-platforms.md): the
+/// window check's picture and the gamepad check's scene open and save
+/// byte for byte.
+#[test]
+fn the_rig_check_games_save_unchanged() {
+    for game in ["windowcheck", "padcheck"] {
+        let source = repo().join("crates/ember-player").join(game);
+        let dir = std::env::temp_dir().join(format!("ember-{game}-{}", std::process::id()));
+        let rel = "scenes/main.escene";
+        std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
+        std::fs::copy(source.join(rel), dir.join(rel)).unwrap();
+        let path = dir.join(rel);
+        let text = std::fs::read_to_string(&path).unwrap();
+        let mut doc = Document::open(&path, ember_scene::builtin_classes()).unwrap();
+        doc.save().unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(saved, text, "{game}");
+    }
 }

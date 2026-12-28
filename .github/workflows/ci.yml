@@ -215,7 +215,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev xvfb mesa-vulkan-drivers vulkan-tools libxcursor1 libxrandr2 libxi6 libxkbcommon-x11-0 x11-apps
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: rig
+          shared-key: untouched
       - name: build the editor
         run: cargo build --locked -p ember-editor --bin ember-editor
       # The gate itself: a black, a shuffled or a half-drawn picture
@@ -232,32 +232,16 @@ jobs:
             Windows) powershell -NoProfile -Command "Get-CimInstance Win32_VideoController | Format-List Name, AdapterCompatibility, DriverVersion, CurrentHorizontalResolution, CurrentVerticalResolution" ;;
             macOS) system_profiler SPDisplaysDataType ;;
           esac
-      - name: TEMPORARY sound devices here (a look, nothing judged)
-        shell: bash
-        continue-on-error: true
-        run: |
-          case "$RUNNER_OS" in
-            Linux) cat /proc/asound/cards || true; ls -l /dev/snd || true; aplay -l || true; aplay -L || true; pactl info || true; systemctl --user status pipewire pulseaudio --no-pager || true ;;
-            Windows) powershell -NoProfile -Command "Get-Service Audiosrv, AudioEndpointBuilder | Format-List Name, Status, StartType; Get-CimInstance Win32_SoundDevice | Format-List Name, Status, Manufacturer; Get-PnpDevice -Class AudioEndpoint, MEDIA -ErrorAction SilentlyContinue | Format-List FriendlyName, Status, Class; Get-WindowsOptionalFeature -Online -FeatureName '*Audio*' -ErrorAction SilentlyContinue | Format-List FeatureName, State; Get-WindowsDriver -Online -ErrorAction SilentlyContinue | Where-Object { \$_.ClassName -eq 'MEDIA' } | Format-List OriginalFileName, ProviderName" ;;
-            macOS) system_profiler SPAudioDataType ;;
-          esac
       - name: window check (virtual display, software Vulkan)
         if: runner.os == 'Linux'
         run: xvfb-run -a -s "-screen 0 1280x720x24" python3 scripts/rig/window-check.py
-      - name: TEMPORARY a window with no display
-        if: runner.os == 'Linux'
-        continue-on-error: true
-        run: |
-          set +e
-          env -u DISPLAY -u WAYLAND_DISPLAY ./target/debug/ember-editor play crates/ember-player/windowcheck --window --backend wgpu
-          echo "exit code $?"
       - name: window check (the runner's desktop and its software Direct3D)
         if: runner.os == 'Windows'
         shell: bash
         run: python scripts/rig/window-check.py --screen must
       - name: window check (the runner's desktop and Metal)
         if: runner.os == 'macOS'
-        run: python3 scripts/rig/window-check.py
+        run: python3 scripts/rig/window-check.py --screen must
       # The renderer's own pixel tests, which pass without drawing on a
       # machine with no adapter: here one is required, and named. Linux
       # runs them in the pictures job.
@@ -290,7 +274,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev xvfb mesa-vulkan-drivers libxcursor1 libxrandr2 libxi6 libxkbcommon-x11-0
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: rig
+          shared-key: untouched
       - name: build the editor
         run: cargo build --locked -p ember-editor --bin ember-editor
       # Anyone may make an input device and read one, on this machine
