@@ -32,12 +32,13 @@ impl Host for Winit {
 
     /// A game's files are read from the disk, where a desktop game has
     /// them. A failure is written to the log and shown in the window
-    /// until it is closed.
-    fn run_fetching<L, F>(config: WindowConfig, step: F)
+    /// until it is closed. `Err` when there was no window at all: no
+    /// window system, no window, or nothing to draw in it with.
+    fn run_fetching<L, F>(config: WindowConfig, step: F) -> Result<(), String>
     where
         L: MainLoop + InputSink + 'static,
         F: FnMut(&Fetched) -> FetchStep<L, Self::Renderer> + 'static,
     {
-        run::run(config, step);
+        run::run(config, step)
     }
 }

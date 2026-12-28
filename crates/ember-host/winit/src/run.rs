@@ -237,6 +237,8 @@ struct App<L, F> {
     config: WindowConfig,
     step: F,
     open: Option<(WinitWindow, Stage<L>)>,
+    /// Why no window could be opened, for whoever started the loop.
+    failed: Option<String>,
 }
 
 impl<L, F> App<L, F>
@@ -245,7 +247,8 @@ where
     F: FnMut(&Fetched) -> FetchStep<L, WgpuRenderer> + 'static,
 {
     /// Open the window and build what it shows. `Err` when not even a
-    /// window or a renderer could be had.
+    /// window or a renderer could be had, with the reason; with none
+    /// when the game itself chose not to start.
     fn open(&mut self, event_loop: &ActiveEventLoop) -> Result<(WinitWindow, Stage<L>), String> {
         let c = &self.config;
         let mut attributes = Window::default_attributes()
@@ -397,7 +400,7 @@ where
             }
             Err(why) => {
                 if !why.is_empty() {
-                    ember_core::log_error!("{why}");
+                    self.failed = Some(why);
                 }
                 event_loop.exit();
             }
@@ -438,27 +441,29 @@ where
     }
 }
 
-/// Open the window and run what `step` builds, until it ends.
-pub fn run<L, F>(config: WindowConfig, step: F)
+/// Open the window and run what `step` builds, until it ends. `Err`
+/// when there was no window to run it in, with the reason: the caller
+/// says it and ends with a failure.
+pub fn run<L, F>(config: WindowConfig, step: F) -> Result<(), String>
 where
     L: MainLoop + InputSink + 'static,
     F: FnMut(&Fetched) -> FetchStep<L, WgpuRenderer> + 'static,
 {
-    let event_loop = match EventLoop::new() {
-        Ok(event_loop) => event_loop,
-        Err(e) => {
-            ember_core::log_error!("no window system to open a window in: {e}");
-            return;
-        }
-    };
+    let event_loop =
+        EventLoop::new().map_err(|e| format!("no window system to open a window in: {e}"))?;
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = App {
         config,
         step,
         open: None,
+        failed: None,
     };
-    if let Err(e) = event_loop.run_app(&mut app) {
-        ember_core::log_error!("the window's loop ended badly: {e}");
+    event_loop
+        .run_app(&mut app)
+        .map_err(|e| format!("the window's loop ended badly: {e}"))?;
+    match app.failed {
+        Some(why) => Err(why),
+        None => Ok(()),
     }
 }
 

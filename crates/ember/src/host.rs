@@ -39,11 +39,16 @@ pub type Audio = ember_audio_macroquad::MacroquadAudio;
 /// Open a window and run the game `make` builds, until it ends. `make`
 /// is called once, when the window is open and can be drawn in, with
 /// the renderer and the audio the game is to use.
+///
+/// With no window to open (no display, no graphics adapter) the reason
+/// is written to the log and the program ends with exit code 1.
 pub fn open_window<L>(config: WindowConfig, make: impl FnOnce(Renderer, Audio) -> L + 'static)
 where
     L: MainLoop + InputSink + 'static,
 {
-    Window::run(config, move |renderer| make(renderer, Audio::new()));
+    ended(Window::run(config, move |renderer| {
+        make(renderer, Audio::new())
+    }));
 }
 
 /// [`open_window`] for a game whose files come over the network, after
@@ -53,7 +58,16 @@ where
     L: MainLoop + InputSink + 'static,
     F: FnMut(&Fetched) -> FetchStep<L, Renderer> + 'static,
 {
-    Window::run_fetching(config, step);
+    ended(Window::run_fetching(config, step));
+}
+
+/// A game that had no window to run in did not run: say why and end
+/// the program with a failure, so whoever started it can tell.
+fn ended(result: Result<(), String>) {
+    if let Err(why) = result {
+        ember_core::log_error!("{why}");
+        std::process::exit(1);
+    }
 }
 
 #[cfg(test)]

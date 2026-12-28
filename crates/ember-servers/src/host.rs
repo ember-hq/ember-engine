@@ -228,14 +228,22 @@ pub trait Host: 'static {
     /// Returns when the game has ended, where the system lets a program
     /// see that: on the web it returns at once and the page keeps the
     /// game going.
-    fn run_fetching<L, F>(config: WindowConfig, step: F)
+    ///
+    /// `Err` says why there was no window to run it in (no display, no
+    /// graphics adapter), so the program can end with a failure: a
+    /// script that started it must not read that as a game that ran.
+    fn run_fetching<L, F>(config: WindowConfig, step: F) -> Result<(), String>
     where
         L: MainLoop + InputSink + 'static,
         F: FnMut(&Fetched) -> FetchStep<L, Self::Renderer> + 'static;
 
     /// Open the window and run the game `make` builds, until it ends.
-    /// `make` is called once, when the host can draw.
-    fn run<L>(config: WindowConfig, make: impl FnOnce(Self::Renderer) -> L + 'static)
+    /// `make` is called once, when the host can draw. `Err` as
+    /// [`run_fetching`](Self::run_fetching) gives it.
+    fn run<L>(
+        config: WindowConfig,
+        make: impl FnOnce(Self::Renderer) -> L + 'static,
+    ) -> Result<(), String>
     where
         L: MainLoop + InputSink + 'static,
     {
@@ -243,7 +251,7 @@ pub trait Host: 'static {
         Self::run_fetching(config, move |_| match make.take() {
             Some(make) => FetchStep::Run(make),
             None => FetchStep::Fail("the game was already started".into()),
-        });
+        })
     }
 }
 
@@ -433,7 +441,7 @@ mod tests {
         type Renderer = crate::MockRenderer;
         const NAME: &'static str = "three-frames";
 
-        fn run_fetching<L, F>(config: WindowConfig, mut step: F)
+        fn run_fetching<L, F>(config: WindowConfig, mut step: F) -> Result<(), String>
         where
             L: MainLoop + InputSink + 'static,
             F: FnMut(&Fetched) -> FetchStep<L, Self::Renderer> + 'static,
@@ -459,6 +467,7 @@ mod tests {
                 }
             }
             game.finalize();
+            Ok(())
         }
     }
 
@@ -482,7 +491,8 @@ mod tests {
         let seen = frames.clone();
         ThreeFrames::run(WindowConfig::new("T", 320, 180), move |_renderer| {
             Counting(seen, Input::default())
-        });
+        })
+        .unwrap();
         assert_eq!(frames.get(), 3);
 
         // The fetching way: asked again until the files are there.
@@ -497,7 +507,8 @@ mod tests {
             assert_eq!(asked, 2);
             let seen = seen.clone();
             FetchStep::Run(Box::new(move |_renderer| Counting(seen, Input::default())))
-        });
+        })
+        .unwrap();
         assert_eq!(frames.get(), 3);
     }
 
