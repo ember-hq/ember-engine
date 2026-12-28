@@ -78,7 +78,7 @@ getrandom  = "0.4"
 # (alacritty_terminal, miniquad).
 libc = "0.2"
 
-macroquad = { version = "0.4", features = ["audio"] }
+macroquad = { version = "0.4" }
 # The engine's own text (ADR-137): the rasterizer macroquad uses, so the
 # two agree to the pixel while both are here.
 fontdue = "0.9"
