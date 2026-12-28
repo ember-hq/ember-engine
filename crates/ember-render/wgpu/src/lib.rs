@@ -5,9 +5,8 @@
 //! transform stack and the four blend modes, drawn to a picture with no
 //! window or to a window the host crate opens. Stage 2 (ADR-140): the
 //! picture off screen, layers, screen effects, the built-in shaders
-//! and a game's own. Stage 3 (ADR-141): lights and their shadows;
-//! relief from normal maps comes next, and until then a sprite with a
-//! normal map is lit flat.
+//! and a game's own. Stage 3 (ADR-141): lights, their shadows, and
+//! relief from normal maps. It draws all the rendering server asks.
 //!
 //! This is the only crate that names wgpu (`make gates`).
 

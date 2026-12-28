@@ -27,6 +27,15 @@ the starter kit.
   its own code (`ember_servers::mesh::shapes`), the same way macroquad
   cuts them.
 
+- **Relief from normal maps on wgpu** (ADR-141, the last part of stage
+  3). A sprite's `normal_map` is lit by the way its surface faces on the
+  wgpu backend as on OpenGL, turned and flipped with its sprite, with
+  what is drawn over it lit flat. With it wgpu draws all the rendering
+  server asks, and all twenty approved pictures: the carve check to the
+  pixel, the light check but for 2 pixels by one step. A scene of
+  turned, flipped and mirrored stones under a soft shadow and a beam is
+  the same on both backends to the pixel.
+
 - **Lights and shadows on wgpu** (ADR-141, stage 3 of ADR-134). A
   `Darkness2D` and its `Light2D`s draw on the wgpu backend as on
   OpenGL: the dark, round lights and beams, lights stronger than the
@@ -496,6 +505,15 @@ the starter kit.
   browser's console to see the mean and p95 frame time.
 
 ### Fixed
+
+- **A normal map is cut by its sprite, the first one too.** The first
+  sprite with a normal map in a frame was not cut by its own picture,
+  so a normal map saved opaque lit the floor in the sprite's clear
+  corners as if it were the sprite. Normal maps saved with their
+  sprite's alpha, as the kit's were, did not show it.
+- **A sprite with a normal map drawn after a shape keeps its relief.**
+  With two or more such sprites in a frame and a shape or a plain
+  sprite between them, the one after it could be lit flat.
 
 - **A shader's mistake is told at the right line in a Multiply or
   Screen blend.** The line that chooses the blend's variant pushed the

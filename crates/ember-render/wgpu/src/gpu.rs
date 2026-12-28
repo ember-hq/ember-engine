@@ -206,6 +206,8 @@ impl Gpu {
         // Alpha adds up as "over" does, so a layer's alpha is right; on
         // an opaque screen it stays 1.
         let alpha_over = add(BlendFactor::One, BlendFactor::OneMinusSrcAlpha);
+        let keep = add(BlendFactor::Zero, BlendFactor::One);
+        let mut write_mask = wgpu::ColorWrites::ALL;
         let (color, alpha) = match lay {
             Lay::Blend(BlendMode::Alpha) => (
                 add(BlendFactor::SrcAlpha, BlendFactor::OneMinusSrcAlpha),
@@ -229,6 +231,12 @@ impl Gpu {
                 add(BlendFactor::One, BlendFactor::Zero),
                 add(BlendFactor::One, BlendFactor::Zero),
             ),
+            // As `Look::Blend(Add)` and `Look::Through` lay a light.
+            Lay::Light => (add(BlendFactor::SrcAlpha, BlendFactor::One), keep),
+            Lay::LightThrough => {
+                write_mask = wgpu::ColorWrites::COLOR;
+                (add(BlendFactor::DstAlpha, BlendFactor::One), keep)
+            }
         };
         let layout = self
             .device
@@ -262,7 +270,7 @@ impl Gpu {
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
                         blend: Some(wgpu::BlendState { color, alpha }),
-                        write_mask: wgpu::ColorWrites::ALL,
+                        write_mask,
                     })],
                 }),
                 multiview_mask: None,

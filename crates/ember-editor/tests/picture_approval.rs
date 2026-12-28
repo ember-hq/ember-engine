@@ -16,8 +16,34 @@
 //!   approved pictures again after an intended change.
 //! * `EMBER_PICTURE_STRICT=1` asks for an exact match (no tolerance).
 //! * `EMBER_PICTURE_ONLY=a,b` draws only the cases named.
-//! * `EMBER_BACKEND=wgpu` draws with the wgpu backend, the cases it
-//!   draws so far ([`WGPU_DRAWS`]).
+//! * `EMBER_BACKEND=wgpu` draws every case with the wgpu backend,
+//!   held to the same pictures (below).
+//!
+//! # The wgpu backend's pictures
+//!
+//! wgpu draws all twenty cases (ADR-139 to ADR-141). On macOS thirteen
+//! match the OpenGL backend's approved pictures to the pixel, and
+//! `litcheck-relief` but for 2 pixels by one step. The others differ
+//! where an edge lies on a pixel's very centre, which the two graphics
+//! APIs give to opposite sides:
+//!
+//! * `physicscheck-fall` (12 pixels), `safecheck-phone` (98) and
+//!   `wintercheck-blizzard` (2: the slanted edge of a snow streak, and
+//!   one rounding step).
+//! * `snowcheck-walk`, whose snow sits on those centres all along (106
+//!   pixels): it has an approved picture of its own in
+//!   `tests/approved/wgpu/`, the only one.
+//! * `webcheck-looks` (107): its box's top and bottom lie on the
+//!   centres of the light map's pixels, which are two of the picture's,
+//!   so its shadow starts a row of the map apart; with the box a quarter
+//!   unit lower the two backends differ by 4 pixels, one step each.
+//! * `wintercheck-night` (264 past the threshold): its camera shows the
+//!   world at half size, so every star and every edge of the sky's
+//!   bands is on a centre (66 pixels of stars, and three rows a few
+//!   steps off), and the pines and the walker are drawn smaller than
+//!   they are (198 pixels: which texels are left out, as between the
+//!   two GLs). At the camera's own zoom the same night, with its
+//!   lantern, is the same to the pixel.
 //!
 //! See `docs/guides/picture-tests.md`.
 
@@ -313,66 +339,11 @@ fn approved_paths(name: &str) -> (PathBuf, PathBuf) {
     }
 }
 
-/// The pictures the wgpu backend draws so far (ADR-139 to ADR-141):
-/// the games that need sprites, shapes, text, clipping, transforms,
-/// the blend modes, the sharp canvas, layers, screen effects, shaders,
-/// lights and shadows. On macOS twelve of them match the OpenGL
-/// backend's approved pictures to the pixel; `physicscheck-fall` (12
-/// pixels) and `safecheck-phone` (98) differ on edges that lie on a
-/// pixel's very centre, which the two graphics APIs give to opposite
-/// sides, and `wintercheck-blizzard` on two pixels (the slanted edge
-/// of a snow streak, and one rounding step). `snowcheck-walk`, whose
-/// snow sits on those centres all along (106 pixels), has an approved
-/// picture of its own in `tests/approved/wgpu/`.
-///
-/// The two with lights differ on such centres too. `webcheck-looks`
-/// (107 pixels): its box's top and bottom lie on the centres of the
-/// light map's pixels, which are two of the picture's, so its shadow
-/// starts a row of the map apart; with the box a quarter unit lower the
-/// two backends differ by 4 pixels, one step each. `wintercheck-night`
-/// (264 pixels past the threshold): its camera shows the world at half
-/// size, so every star and every edge of the sky's bands is on a
-/// centre (66 pixels of stars, and three rows a few steps off), and
-/// the pines and the walker are drawn smaller than they are (198
-/// pixels: which texels are left out, as between the two GLs). At the
-/// camera's own zoom the same night, with its lantern, is the same to
-/// the pixel.
-///
-/// Not here yet: the two games lit by normal maps (`litcheck-relief`,
-/// `carvecheck-chop-saw`: the last part of stage 3). A name joins this
-/// list when its game draws right.
-const WGPU_DRAWS: &[&str] = &[
-    "demo-title",
-    "demo-walk",
-    "webcheck-looks",
-    "parallaxcheck-drive",
-    "procgencheck-forest",
-    "procgencheck-new-world",
-    "chunkcheck-walk",
-    "physicscheck-fall",
-    "fellcheck-felled",
-    "snowcheck-walk",
-    "safecheck-phone",
-    "fontcheck-pixel-ui",
-    "wintercheck-snow",
-    "wintercheck-blizzard",
-    "wintercheck-night",
-    "platformer-start",
-    "platformer-run-jump",
-    "empty-start",
-];
-
-/// Whether `name` is drawn in this run: every case, unless the backend
-/// has a list of its own, or `EMBER_PICTURE_ONLY` names the cases
-/// (`a,b,c`), which wins over the list.
+/// Whether `name` is drawn in this run: every case, unless
+/// `EMBER_PICTURE_ONLY` names the cases (`a,b,c`).
 fn in_this_run(name: &str) -> bool {
-    if let Ok(only) = std::env::var("EMBER_PICTURE_ONLY")
-        && !only.trim().is_empty()
-    {
-        return only.split(',').any(|n| n.trim() == name);
-    }
-    match other_backend().as_deref() {
-        Some("wgpu") => WGPU_DRAWS.contains(&name),
+    match std::env::var("EMBER_PICTURE_ONLY") {
+        Ok(only) if !only.trim().is_empty() => only.split(',').any(|n| n.trim() == name),
         _ => true,
     }
 }

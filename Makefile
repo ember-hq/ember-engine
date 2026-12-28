@@ -114,7 +114,7 @@ test-pictures: ## The render and play runs (they open a hidden window: need a di
 pictures: ## Draw every demo and kit game and compare with the approved pictures (needs a display)
 	$(CARGO) test -p ember-editor --test picture_approval -- --ignored --nocapture
 
-pictures-wgpu: ## The same with the wgpu backend, the games it draws so far (no display needed)
+pictures-wgpu: ## The same with the wgpu backend, held to the same pictures (no display needed)
 	EMBER_BACKEND=wgpu $(CARGO) test -p ember-editor --test picture_approval -- --ignored --nocapture
 
 pictures-approve: ## After an intended change: approve the new pictures (then look at them, commit them)

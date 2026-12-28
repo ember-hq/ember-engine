@@ -27,6 +27,12 @@ pub enum Lay {
     Blend(BlendMode),
     /// In its place (a screen effect), its alpha too.
     Replace,
+    /// A light added to the light map by its own alpha; the map's
+    /// alpha stays.
+    Light,
+    /// A light added by the alpha its shadows left in the map, which
+    /// it leaves as it is (ADR-101).
+    LightThrough,
 }
 
 /// What a draw tells the shader besides its parameters.
@@ -144,10 +150,70 @@ vec4 fragment() {
 }
 ";
 
+/// Writes a normal map into the relief picture (ADR-111): the
+/// texture's colours are tangent-space normals (green up), turned by
+/// the sprite's own turn (`basis`) and flips (`flip.xy`) into the
+/// screen's, and its alpha says where there is a surface at all.
+/// `flip.z` writes the flat normal instead: a sprite or a shape with no
+/// normal map drawn over one that has. `mask`, the sprite's colour
+/// picture, cuts the alpha too: a normal map saved fully opaque still
+/// only covers where the sprite shows.
+const NORMALS: &str = "\
+uniform sampler2D mask; // the sprite's colour picture; none: white
+uniform vec4 basis = vec4(1.0, 0.0, 0.0, 1.0); // the sprite's turn
+uniform vec4 flip = vec4(1.0, 1.0, 0.0, 0.0); // its flips; z: flat
+
+vec4 fragment() {
+    vec4 t = texture2D(Texture, UV);
+    float a = min(t.a, texture2D(mask, UV).a);
+    vec3 n = vec3(0.0, 0.0, 1.0);
+    if (flip.z < 0.5) {
+        n = t.rgb * 2.0 - 1.0;
+        n.xy *= flip.xy;
+        vec2 s = vec2(n.x, -n.y);
+        s = vec2(basis.x * s.x + basis.z * s.y, basis.y * s.x + basis.w * s.y);
+        n.xy = vec2(s.x, -s.y);
+    }
+    return vec4(n * 0.5 + 0.5, a * COLOR.a);
+}
+";
+
+/// A light shaded by the relief picture (ADR-111): 1 for a pixel with
+/// no normal (the flat fallback, which is the picture as always), else
+/// how much the normal faces the light, as much as a flat surface does
+/// at that place or less. Where the pixel is comes from where it reads
+/// the fall-off picture: the fan is that picture, twice the light's
+/// radius across.
+const LIT: &str = "\
+uniform sampler2D normals; // the relief picture
+uniform vec4 light = vec4(0.0, 0.0, 1.0, 1.0); // where it is, how high, its radius
+uniform vec4 view = vec4(1.0, 1.0, 0.0, 0.0); // the surface's size; z: shadows fall
+
+float relief() {
+    vec2 d = (0.5 - UV) * 2.0 * light.w;
+    vec4 t = texture2D(normals, (light.xy - d) / view.xy);
+    vec3 n = normalize(t.rgb * 2.0 - 1.0);
+    vec3 l = normalize(vec3(d.x, -d.y, light.z));
+    float lit = clamp(dot(n, l) / l.z, 0.0, 1.0);
+    return mix(1.0, lit, t.a);
+}
+
+vec4 fragment() {
+    vec4 c = COLOR * texture2D(Texture, UV);
+    float r = relief();
+    if (view.z > 0.5) {
+        return vec4(c.rgb * c.a * r, 1.0);
+    }
+    return vec4(c.rgb, c.a * r);
+}
+";
+
 /// The ids the engine's own shaders are kept under: ones no game is
 /// ever given.
 const FX_ID: u64 = u64::MAX;
 const UNLIT_ID: u64 = u64::MAX - 1;
+const NORMALS_ID: u64 = u64::MAX - 2;
+const LIT_ID: u64 = u64::MAX - 3;
 
 #[derive(Default)]
 pub struct Shaders {
@@ -183,6 +249,18 @@ impl Shaders {
     /// colour.
     pub fn unlit(&mut self) -> Option<ShaderRef> {
         self.own(UNLIT_ID, "unlit layer", UNLIT)
+    }
+
+    /// What writes a normal map, or a flat spot, into the relief
+    /// picture: its values are the mask, the basis and the flips.
+    pub fn normals(&mut self) -> Option<ShaderRef> {
+        self.own(NORMALS_ID, "relief", NORMALS)
+    }
+
+    /// A light shaded by the relief picture: its values are that
+    /// picture, the light and the view.
+    pub fn lit(&mut self) -> Option<ShaderRef> {
+        self.own(LIT_ID, "lit light", LIT)
     }
 
     /// One of the engine's own shaders, read the first time it is asked
@@ -244,7 +322,7 @@ fn make(
 ) -> Result<Program, ShaderError> {
     let variant = match lay {
         Lay::Blend(blend) => ShaderVariant::of(blend),
-        Lay::Replace => ShaderVariant::Plain,
+        Lay::Replace | Lay::Light | Lay::LightThrough => ShaderVariant::Plain,
     };
     let wgsl = code.wgsl(target, variant)?;
     // The picture drawn, then each picture parameter.
@@ -349,10 +427,17 @@ mod tests {
         if let Err(e) = made {
             panic!("the sprite effect: {e}");
         }
-        let unlit = ShaderCode::parse("unlit layer", UNLIT).expect("the unlit layer is read");
-        let lay = Lay::Blend(BlendMode::Multiply);
-        if let Err(e) = make(&gpu, &unlit, ShaderTarget::Picture, lay, crate::gpu::FORMAT) {
-            panic!("the unlit layer: {e}");
+        let own = [
+            ("unlit layer", UNLIT, Lay::Blend(BlendMode::Multiply)),
+            ("relief", NORMALS, Lay::Blend(BlendMode::Alpha)),
+            ("lit light", LIT, Lay::Light),
+            ("lit light", LIT, Lay::LightThrough),
+        ];
+        for (label, text, lay) in own {
+            let code = ShaderCode::parse(label, text).unwrap_or_else(|e| panic!("{label}: {e}"));
+            if let Err(e) = make(&gpu, &code, ShaderTarget::Picture, lay, crate::gpu::FORMAT) {
+                panic!("{label}, {lay:?}: {e}");
+            }
         }
         for shader in Builtin::ALL {
             for target in [ShaderTarget::Picture, ShaderTarget::Screen] {

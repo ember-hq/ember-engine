@@ -20,9 +20,9 @@
 //! pipeline of its own and a block of values, all the frame's blocks in
 //! one buffer.
 //!
-//! Lights are a picture of their own, multiplied over what was drawn
-//! (`lights`, ADR-141). Not yet: relief from normal maps, so a sprite
-//! with one is lit flat.
+//! Lights are a picture of their own, multiplied over what was drawn,
+//! and a sprite's normal map is written into a third, the relief the
+//! lights shade by (`lights`, ADR-141).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -77,6 +77,8 @@ enum Source {
     Glow,
     /// The light map, as the last lights left it.
     LightMap,
+    /// The relief picture: the normals of what was drawn.
+    Relief,
 }
 
 /// A run of triangles drawn in one call.
@@ -171,6 +173,7 @@ pub struct WgpuRenderer {
     /// The light map and a light's fall-off, once a frame had lights.
     light_map: Option<Canvas>,
     glow: Option<Picture>,
+    relief: lights::Relief,
     shaders: Shaders,
     /// The list's draws through a shader, and their blocks end to end.
     materials: Vec<MaterialDraw>,
@@ -352,6 +355,7 @@ impl WgpuRenderer {
             seen: None,
             light_map: None,
             glow: None,
+            relief: lights::Relief::default(),
             shaders: Shaders::default(),
             materials: Vec::new(),
             blocks: Vec::new(),
@@ -580,6 +584,7 @@ impl WgpuRenderer {
                 .as_ref()
                 .map(|p| (&p.texture, TextureFilter::Linear)),
             Source::LightMap => canvas(&self.light_map),
+            Source::Relief => canvas(&self.relief.target),
         }
     }
 
@@ -596,6 +601,24 @@ impl WgpuRenderer {
         drawn: Source,
     ) -> Option<u32> {
         let format = self.dest_format();
+        self.material_on(use_, target, lay, frame, drawn, format, &[])
+    }
+
+    /// [`material`](Self::material) for a draw on a picture of the
+    /// renderer's own, in `format`. `own` gives its picture parameters,
+    /// in order, the renderer's pictures to read in place of a game's
+    /// texture.
+    #[allow(clippy::too_many_arguments)]
+    fn material_on(
+        &mut self,
+        use_: &Material,
+        target: ShaderTarget,
+        lay: Lay,
+        frame: &Frame,
+        drawn: Source,
+        format: wgpu::TextureFormat,
+        own: &[Source],
+    ) -> Option<u32> {
         let gpu = self.gpu.clone();
         let program = self
             .shaders
@@ -605,6 +628,15 @@ impl WgpuRenderer {
         let mut sizes = Vec::new();
         for (param, v) in code.params.iter().zip(use_.values) {
             if param.kind != ParamKind::Image {
+                continue;
+            }
+            if let Some(source) = own.get(pictures.len() - 1) {
+                let size = self
+                    .texture_of(*source)
+                    .map(|(t, _)| (t.width(), t.height()));
+                let (w, h) = size.map_or((0.0, 0.0), |(w, h)| (w as f32, h as f32));
+                pictures.push(*source);
+                sizes.push([w, h, 1.0 / w.max(1.0), 1.0 / h.max(1.0)]);
                 continue;
             }
             // `[texture, width, height, 1]` from the node's slot; a
@@ -827,6 +859,7 @@ impl WgpuRenderer {
         self.draws += 1;
         self.draw_queued();
         self.shape.clear();
+        self.relief.before = None;
     }
 
     /// Draw the queued sprites, batch by batch, and empty the queue.
@@ -1146,6 +1179,7 @@ impl WgpuRenderer {
                     Source::Seen => self.seen.as_ref().map(|c| &c.picture.bind),
                     Source::Glow => self.glow.as_ref().map(|p| &p.bind),
                     Source::LightMap => self.light_map.as_ref().map(|c| &c.picture.bind),
+                    Source::Relief => self.relief.target.as_ref().map(|c| &c.picture.bind),
                 };
                 // A texture destroyed since it was drawn with: skipped.
                 let Some(bind) = bind else { continue };
@@ -1570,6 +1604,7 @@ impl RenderingServer for WgpuRenderer {
         self.cleared = false;
         self.queued.clear();
         self.forget_list();
+        self.relief.new_frame();
     }
 
     fn end_frame(&mut self) {
@@ -1660,6 +1695,14 @@ impl RenderingServer for WgpuRenderer {
         self.begin_draw();
         let r = self.draw_cam.rect_to_screen(rect);
         self.shape.rect(r.x, r.y, r.w, r.h);
+        if self.relief_under() {
+            let alpha = bytes(color)[3];
+            let shape = std::mem::take(&mut self.shape);
+            let corners = shape.points.iter().map(|p| self.place(*p));
+            let corners: Vec<(Vec2, u8)> = corners.map(|p| (p, alpha)).collect();
+            self.note_flat(&corners, &shape.indices);
+            self.shape = shape;
+        }
         self.emit_shape(color);
     }
 
@@ -1889,6 +1932,11 @@ impl RenderingServer for WgpuRenderer {
             }));
             indices.clear();
             indices.extend(0..chunk.len() as u16);
+            if self.relief_under() {
+                let spot = corners.iter().map(|v| (Vec2::from(v.position), v.color[3]));
+                let spot: Vec<(Vec2, u8)> = spot.collect();
+                self.note_flat(&spot, &indices);
+            }
             self.emit(Source::White, &corners, &indices);
         }
         indices.clear();
@@ -1913,6 +1961,7 @@ impl RenderingServer for WgpuRenderer {
         if self.model.is_some() {
             self.stats.placed += 1;
         }
+        self.note_sprite(texture, dst, &corners);
         // Sprites wait for each other in the plain blend only (ADR-126).
         if self.blend != BlendMode::Alpha {
             self.draw_queued();
@@ -2029,6 +2078,10 @@ impl RenderingServer for WgpuRenderer {
             color: [255; 4],
         });
         self.emit_with(source, Look::Opaque, &corners, &QUAD_INDICES);
+    }
+
+    fn draw_normal_map(&mut self, normal: TextureId, dst: Rect, src: Option<Rect>) {
+        self.note_normal(normal, dst, src);
     }
 
     fn draw_lights(&mut self, ambient: Color, lights: &[Light], shadows: &[Outlines]) {
