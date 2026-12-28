@@ -579,7 +579,10 @@ mod tests {
             assert!(b.find(id).is_some(), "{id}");
         }
         assert!(b.find("changes/index").is_some());
-        assert!(b.find("changes/unreleased").is_some());
+        // The version being built has its page: a section of its own, or
+        // the one that waits for a release.
+        let own = format!("changes/{}", env!("CARGO_PKG_VERSION"));
+        assert!(b.find(&own).is_some() || b.find("changes/unreleased").is_some());
         assert!(b.find("changes/0.4.3").is_some());
         for (name, _) in GUIDES {
             assert!(b.find(&format!("guides/{name}")).is_some(), "{name}");
@@ -707,13 +710,17 @@ mod tests {
         assert_eq!(b.whats_new_page(), "changes/0.4.3");
         let classes = crate::cli::with_library(ClassDB::new());
         let next = Bundle::build_for(&classes, "9.9.9");
-        assert_eq!(next.whats_new_page(), "changes/unreleased");
+        // A version with no section: what waits for a release, or the
+        // list of changes right after one, when nothing waits.
+        let page = if next.find("changes/unreleased").is_some() {
+            "changes/unreleased"
+        } else {
+            "changes/index"
+        };
+        assert_eq!(next.whats_new_page(), page);
         let index = next.page("index").unwrap();
-        assert!(
-            index
-                .markdown
-                .contains("[What's new in 9.9.9](changes/unreleased.md)")
-        );
+        let link = format!("[What's new in 9.9.9]({page}.md)");
+        assert!(index.markdown.contains(&link));
     }
 
     #[test]
