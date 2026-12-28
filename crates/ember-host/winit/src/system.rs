@@ -20,6 +20,10 @@ pub struct System<B = Clipboard> {
     /// The files dropped on the window since the last frame, oldest
     /// first: winit tells of each in an event of its own.
     dropped: Vec<PathBuf>,
+    /// Where a save goes: `None` is the player's Downloads folder.
+    downloads: Option<PathBuf>,
+    /// Where the last save went, for the next frame's input.
+    exported: Option<Result<String, String>>,
 }
 
 impl System {
@@ -33,6 +37,8 @@ impl<B: TextBoard> System<B> {
         Self {
             board,
             dropped: Vec::new(),
+            downloads: None,
+            exported: None,
         }
     }
 
@@ -48,12 +54,26 @@ impl<B: TextBoard> System<B> {
         self.board.set(text);
     }
 
+    /// `PlatformRequest::SaveFile`: `text` written to the Downloads
+    /// folder under a safe form of `name`, never over a file. Where it
+    /// went, or why it did not, is in the next frame's input.
+    pub fn save(&mut self, name: &str, text: &str) {
+        let name = ember_platform::safe_name(name);
+        let dir = self
+            .downloads
+            .clone()
+            .unwrap_or_else(ember_platform::downloads_dir);
+        self.exported = Some(ember_platform::save_in(&dir, &name, text));
+    }
+
     /// What the system has for this frame's input: the text of a
-    /// paste, told from the keys already in it (`Input::pasted`), and
-    /// the dropped files that are text (`Input::files`). A file left
-    /// out is said why in the log.
+    /// paste, told from the keys already in it (`Input::pasted`), the
+    /// dropped files that are text (`Input::files`), and where the last
+    /// save went (`Input::exported`), once. A file left out is said why
+    /// in the log.
     pub fn fill(&mut self, input: &mut Input) {
         input.pasted = ember_platform::pasted(input, &mut self.board);
+        input.exported = self.exported.take();
         input.files = self
             .dropped
             .drain(..)
@@ -154,6 +174,40 @@ mod tests {
         let mut next = Input::default();
         system.fill(&mut next);
         assert!(next.files.is_empty(), "a drop is told once");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_save_goes_to_the_downloads_folder_and_is_told_on_the_next_frame_once() {
+        let dir = scratch("save");
+        let mut system = system();
+        system.downloads = Some(dir.clone());
+        let mut input = Input::default();
+        system.fill(&mut input);
+        assert_eq!(input.exported, None, "nothing was saved yet");
+        // A folder in the name is dropped: the file lands in Downloads.
+        system.save("../elsewhere/save.txt", "SAVE-1");
+        let mut input = Input::default();
+        system.fill(&mut input);
+        let first = dir.join("save.txt");
+        assert_eq!(input.exported, Some(Ok(first.display().to_string())));
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), "SAVE-1");
+        let mut next = Input::default();
+        system.fill(&mut next);
+        assert_eq!(next.exported, None, "told once");
+        // The same name again is written beside the first.
+        system.save("save.txt", "SAVE-2");
+        let mut input = Input::default();
+        system.fill(&mut input);
+        let second = dir.join("save (2).txt");
+        assert_eq!(input.exported, Some(Ok(second.display().to_string())));
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), "SAVE-1");
+        // A folder that is gone: the game is told why.
+        system.downloads = Some(dir.join("gone"));
+        system.save("save.txt", "SAVE-3");
+        let mut input = Input::default();
+        system.fill(&mut input);
+        assert!(matches!(input.exported, Some(Err(_))));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

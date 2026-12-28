@@ -146,6 +146,7 @@ impl HostWindow for WinitWindow {
                     .window
                     .set_fullscreen(on.then_some(Fullscreen::Borderless(None))),
                 PlatformRequest::CopyText(text) => self.system.copy(&text),
+                PlatformRequest::SaveFile { name, text } => self.system.save(&name, &text),
                 PlatformRequest::Cursor(icon) => self.window.set_cursor(cursor(icon)),
                 PlatformRequest::Maximize => self.window.set_maximized(true),
                 PlatformRequest::Rumble { strength, ms } => self.pads.rumble(strength, ms),
@@ -154,9 +155,11 @@ impl HostWindow for WinitWindow {
                         .filter(|f| *f > 0)
                         .map(|f| Duration::from_secs_f64(1.0 / f64::from(f)));
                 }
-                // A saved file is the editor's stage; a phone's are a
-                // phone's.
-                _ => {}
+                // A desktop has no file picker (files are dropped on the
+                // window), nothing to shake and one way up.
+                PlatformRequest::PickFile { .. }
+                | PlatformRequest::Vibrate(_)
+                | PlatformRequest::Orientation(_) => {}
             }
         }
     }
