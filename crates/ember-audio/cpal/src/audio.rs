@@ -84,11 +84,14 @@ impl Tap {
 
 impl CpalAudio {
     /// Sound on the default output device. With no device, or none it
-    /// can play on, the server is silent: it never fails.
+    /// can play on, the server is silent: it never fails, and says so
+    /// once in the log, where a silent game would otherwise read as a
+    /// playing one.
     pub fn new() -> Self {
         let mut audio = Self::with(RATE, End::Silent);
-        if let Ok(output) = device::open(&audio.feed) {
-            audio.end = End::Device(output);
+        match device::open(&audio.feed) {
+            Ok(output) => audio.end = End::Device(output),
+            Err(why) => ember_core::log_warn!("{why} (the game runs on without sound)"),
         }
         audio
     }
