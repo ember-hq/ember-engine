@@ -506,6 +506,31 @@ impl Checker {
                 }
             }
         }
+        // Each editor script is loaded, as the editor does when the
+        // game opens: loading only registers what it adds (ADR-147).
+        for plugin in crate::plugins::for_scripts(&self.dir).iter() {
+            let root = self.dir.clone();
+            let source =
+                std::rc::Rc::new(move |p: &str| std::fs::read_to_string(root.join(p)).ok());
+            let loaded = ember_script::editor_plugin::PluginEditor::load(
+                &plugin.id,
+                &plugin.settings,
+                source,
+                &mut |_| {},
+            );
+            let Err(e) = loaded else { continue };
+            // A script that does not compile is reported with the others.
+            let path = plugin_path(&plugin.id, ember_script::editor_plugin::MAIN);
+            let source = std::fs::read_to_string(self.dir.join(&path)).unwrap_or_default();
+            if ember_script::editor::compile(&path, &source).is_err() {
+                continue;
+            }
+            let (file, line) =
+                crate::app::output::script_place(&e.message).unwrap_or((path.clone(), 0));
+            let prefix = format!("{file}:{line}: ");
+            let message = e.message.strip_prefix(&prefix).unwrap_or(&e.message);
+            self.problem(&file, line, message.to_string());
+        }
         // What the game set that a plugin does not take.
         if let Ok(plugins) = ProjectPlugins::open(&ember_assets::project::DirSource::new(&self.dir))
         {
