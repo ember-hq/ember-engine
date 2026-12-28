@@ -21,7 +21,13 @@ pub use ember_servers::host::{
     FetchStep, Fetched, FrameDriver, Host, HostWindow, WindowConfig, WindowIcon,
 };
 
-/// What opens the window.
+/// What opens the window: winit's, drawn with wgpu (ADR-145).
+#[cfg(not(target_arch = "wasm32"))]
+pub type Window = ember_host_winit::Winit;
+
+/// What opens the window: the page's canvas, drawn by macroquad until
+/// the web moves too (ADR-134).
+#[cfg(target_arch = "wasm32")]
 pub type Window = ember_render_macroquad::Macroquad;
 
 /// What draws in it.
@@ -72,8 +78,16 @@ fn ended(result: Result<(), String>) {
 
 #[cfg(test)]
 mod tests {
+    /// A desktop game draws with wgpu (ADR-145).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_desktop_window_draws_with_wgpu() {
+        use super::Host;
+        assert_eq!(super::Window::NAME, "wgpu");
+    }
+
     /// The door stays shut (ADR-136): in this crate only this file and
-    /// `lib.rs` (the older `run_window` and the prelude's names, kept
+    /// `lib.rs` (the older `run_window` and `MacroquadRenderer`, kept
     /// for the games that use them) name a backend.
     #[test]
     fn only_two_files_name_a_backend() {
@@ -81,6 +95,8 @@ mod tests {
         // Written in pieces, so this test does not match itself.
         let names = [
             concat!("ember_render_", "macroquad"),
+            concat!("ember_render_", "wgpu"),
+            concat!("ember_host_", "winit"),
             concat!("ember_audio_", "macroquad"),
             concat!("ember_audio_", "cpal"),
             concat!("Cpal", "Audio"),

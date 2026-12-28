@@ -568,6 +568,17 @@ the starter kit.
 
 ### Changed
 
+- **Desktop games draw with wgpu** (ADR-145, stage 5 of ADR-134).
+  `ember-player`, every exported desktop game and every game that opens
+  its window with `open_window` now has the wgpu window, on Metal,
+  Vulkan or Direct3D 12, with OpenGL ES 3 where there is none of them.
+  Web builds are as before, and the editor's own window moves next. A
+  game changes nothing for it. The older `run`, `run_window`,
+  `run_window_with` and `MacroquadRenderer` are deprecated: they still
+  open macroquad's window, and go when macroquad does. With no window
+  to open, a game says why and ends with exit code 1.
+  `EMBER_FRAME_STATS=1` works in the new window too, and leaves out the
+  wait for the display.
 - **Sound on the desktop is the engine's own** (ADR-142, stage 4 of
   ADR-134). A desktop game, the player and the editor now play through
   a mixer of the engine's (`ember_servers::mixer`) on the system's

@@ -14,14 +14,17 @@ ember-ui.workspace = true
 ember-assets.workspace = true
 ember-servers.workspace = true
 ember-input.workspace = true
+# The web's window; on the desktop only the older `run_window` names.
 ember-render-macroquad.workspace = true
 ember-macros.workspace = true
 glam.workspace = true
 ember-script = { workspace = true, optional = true }
 
-# What plays the sound (ADR-142): the system's device on the desktop,
-# the browser on the web.
+# The desktop's window, drawn with wgpu (ADR-145), and what plays the
+# sound (ADR-142): the system's device on the desktop, the browser on
+# the web.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ember-host-winit.workspace = true
 ember-audio-cpal.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
