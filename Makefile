@@ -196,8 +196,8 @@ browsers: ## Play four web builds in headless Chromium, Firefox, WebKit: errors 
 # The untouched platforms (docs/guides/untouched-platforms.md): what CI
 # tries on the systems nobody has. Python 3, nothing to install.
 window-check: ## Open the wgpu window on this machine and check what it shows (it takes screenshots where it may)
-	$(CARGO) build -p ember-editor --bin ember-editor
-	python3 scripts/rig/window-check.py
+	$(CARGO) build -p ember-editor -p ember-player --bins
+	python3 scripts/rig/window-check.py --player target/debug/ember-player
 
 pad-check: ## Linux only: play a game with a virtual gamepad made through /dev/uinput
 	$(CARGO) build -p ember-editor --bin ember-editor
