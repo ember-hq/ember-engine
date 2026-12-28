@@ -40,6 +40,14 @@ the starter kit.
   and `ember-editor check` says when one does not load. Editor scripts
   can also read and set the selection: `editor.selection()` and
   `editor.select(nodes)`.
+- **Plugins from a git address** (ADR-148). Paste a repository's address
+  on the Library page of the Plugins window, or give it to
+  `ember-editor plugins <game> add`. The game gets its own copy, and
+  `plugins.lock` keeps the address and the exact commit. **Check for
+  updates** shows what changed in a newer version, and which files the
+  game changed itself, before anything is replaced. **Restore** gets a
+  lost folder again at the same commit. It uses the `git` program and
+  the sign-ins of your computer, and asks nothing on its own.
 - **CI tries what nobody can try by hand.** Ember is made on one Mac,
   so the wgpu window had never been opened on Linux or Windows, no
   sound had reached a Linux sound device, and no real gamepad had ever
