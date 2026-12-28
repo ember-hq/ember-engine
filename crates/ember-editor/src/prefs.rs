@@ -113,7 +113,7 @@ impl EditorSettings {
             .unwrap_or(fallback)
     }
 
-    /// `plugins.libraries`: the folders the Plugins panel offers plugins
+    /// `plugins.libraries`: the folders the Plugins dialog offers plugins
     /// from (ADR-144), each holding plugin folders. None by default.
     pub fn plugin_libraries(&self) -> Vec<PathBuf> {
         self.get("plugins", "libraries")

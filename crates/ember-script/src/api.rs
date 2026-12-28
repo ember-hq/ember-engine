@@ -1205,7 +1205,7 @@ fn require_refusal(shared: &Shared, name: &str) -> Option<String> {
     if !shared.plugins.borrow().is_enabled(id) {
         return Some(format!(
             "`require`: `{name}`: the plugin `{id}` is not on in this game \
-             (the editor's Plugins panel turns it on)"
+             (the editor's Plugins dialog turns it on)"
         ));
     }
     if rel == "editor" || rel.starts_with("editor/") {

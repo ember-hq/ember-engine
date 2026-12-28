@@ -80,7 +80,7 @@ pub struct PluginManifest {
     /// What the editor's Add Node dialog offers from this plugin.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub nodes: Vec<PluginNode>,
-    /// What the game sets on it, in the editor's Plugins panel.
+    /// What the game sets on it, in the editor's Plugins dialog.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub settings: Vec<PluginSetting>,
 }

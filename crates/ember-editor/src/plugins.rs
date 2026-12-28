@@ -4,7 +4,7 @@
 //!
 //! - [`for_scripts`] and [`start`]: what every run and check of a game
 //!   in the editor gives its scripts, as `ember-player` does.
-//! - [`Listing`]: what the Plugins panel and `ember-editor plugins`
+//! - [`Listing`]: what the Plugins dialog and `ember-editor plugins`
 //!   show: the game's plugins, and those of the library folders that it
 //!   could add or update from.
 //! - [`add`], [`remove`], [`set_enabled`], [`set_setting`]: what they
@@ -57,7 +57,7 @@ pub fn start(
     Ok((Arc::new(plugins), warnings))
 }
 
-/// One plugin, as the Plugins panel lists it.
+/// One plugin, as the Plugins dialog lists it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
     pub id: String,
@@ -326,7 +326,7 @@ pub struct PluginsArgs {
 
 /// `ember-editor plugins --help`.
 pub const HELP: &str = "\
-plugins lists and changes a game's plugins, as the editor's Plugins panel does,
+plugins lists and changes a game's plugins, as the editor's Plugins dialog does,
 with no window. A plugin is a folder of Luau, scenes and assets with a
 plugin.ron, kept in the game under plugins/<id>/; the game's plugins.ron says
 which are on and what the game set on them (docs/guides/plugins.md).

@@ -9,6 +9,25 @@ the starter kit.
 
 ### Added
 
+- **Plugins** (ADR-144). A plugin is a folder of Luau scripts, scenes,
+  shaders and assets that more than one game can use: a dev menu, a
+  pause screen, a set of helpers. A game keeps its plugins under
+  `plugins/<id>/`, each with a `plugin.ron` (name, version, the oldest
+  Ember it needs, settings, a scene to start with the game, scenes to
+  offer in Add Node), and a `plugins.ron` beside `game.eproject` says
+  which are on. In the editor, **File › Plugins…** lists the game's
+  plugins with a switch and their settings, and a Library page adds
+  plugins from folders you name once for every game, and updates them;
+  a copy that is replaced or removed goes to the trash. In a script,
+  `require("plugins/<id>/…")` loads a file of a plugin that is on, and
+  `plugins.enabled`, `plugins.settings` and `plugins.list` read them.
+  An export takes only the plugins that are on, never one marked
+  `ships: false` and never a plugin's `editor/` or `tests/` folder, so
+  a tool for making the game stays out of what players download.
+  `ember-editor plugins` does the same from the command line, and
+  `ember-editor check` reads the plugins that are on. Nothing is
+  compiled: plugins work the same on the desktop and on the web. See
+  `docs/guides/plugins.md`.
 - **CI tries what nobody can try by hand.** Ember is made on one Mac,
   so the wgpu window had never been opened on Linux or Windows, no
   sound had reached a Linux sound device, and no real gamepad had ever

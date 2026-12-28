@@ -135,7 +135,7 @@ pub const TABLES: &[(&str, &str)] = &[
     ),
     (
         "plugins",
-        "The game's plugins (ADR-144): which are on, and what the game set on them in the editor's Plugins panel. A plugin that does not ship is off in an exported game. Works outside callbacks too. See docs/guides/plugins.md.",
+        "The game's plugins (ADR-144): which are on, and what the game set on them in the editor's Plugins dialog. A plugin that does not ship is off in an exported game. Works outside callbacks too. See docs/guides/plugins.md.",
     ),
 ];
 
