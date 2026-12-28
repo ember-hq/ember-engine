@@ -531,6 +531,12 @@ impl Checker {
             let message = e.message.strip_prefix(&prefix).unwrap_or(&e.message);
             self.problem(&file, line, message.to_string());
         }
+        // Where the plugins came from: a file git may have merged badly.
+        if let Err(e) = crate::plugin_git::Lock::load(&self.dir) {
+            let file = ember_assets::plugins::PLUGINS_LOCK;
+            let message = e.strip_prefix(&format!("{file}: ")).unwrap_or(&e);
+            self.problem(file, 0, message.to_string());
+        }
         // What the game set that a plugin does not take.
         if let Ok(plugins) = ProjectPlugins::open(&ember_assets::project::DirSource::new(&self.dir))
         {

@@ -13,7 +13,7 @@
 //! ember-editor docs <folder>                  Help's pages as Markdown files (ADR-117)
 //! ember-editor perf                           frame times of the benchmark scenes (ADR-124)
 //! ember-editor test [<project>]               a game's own Luau tests (v0.5 E1)
-//! ember-editor plugins [<project>] [add|remove|on|off|set …]  a game's plugins (ADR-144)
+//! ember-editor plugins [<project>] [add|updates|update|restore|remove|on|off|set …]  a game's plugins (ADR-144)
 //! ```
 //!
 //! Each returns the process's exit code: 0 when all went well, 1 when
@@ -87,7 +87,8 @@ usage: ember-editor run <game folder> <script.luau>
        ember-editor docs <folder>
        ember-editor perf [--only a,b] [--runs N] [--frames N] [--compare] [--save-baseline]
        ember-editor test [<game folder>] [--filter TEXT] [--frames N] [--json] [--verbose]
-       ember-editor plugins [<game folder>] [add <plugin> | remove <id> | on <id> | off <id>
+       ember-editor plugins [<game folder>] [add <plugin or git address> | updates
+                         | update <id> | restore | remove <id> | on <id> | off <id>
                          | set <id> <setting> <value>] [--library <folder>] [--json]";
 
 /// `ember-editor render --help` and `play --help`: the usage, and how an

@@ -1173,6 +1173,7 @@ mod tests {
             update: None,
             blocked: None,
             lost: false,
+            source: None,
         }
     }
 
@@ -1232,6 +1233,7 @@ mod tests {
         let mut a = Listing {
             rows: vec![row(Ok(PluginManifest::new("Kit")))],
             broken: None,
+            broken_lock: None,
         };
         let before = shape(&a);
         a.rows[0]
