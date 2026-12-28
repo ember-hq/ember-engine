@@ -1,12 +1,10 @@
-//! `AudioServer` implementation on macroquad.
+//! `AudioServer` implementation on macroquad, for the desktop. The
+//! web has its own (`web.rs`).
 //!
-//! ## Async loading
+//! ## Loading
 //!
-//! `load_clip` blocks on `load_sound_from_bytes` on native. On wasm the
-//! browser decodes asynchronously: `load_clip` returns the id at once
-//! and decodes in a macroquad coroutine; the sound is adopted on the
-//! next call once ready. A clip played before then is silently skipped
-//! (ADR-020).
+//! `load_clip` blocks on `load_sound_from_bytes`: a clip is ready when
+//! it returns.
 //!
 //! ## Playback
 //!
@@ -24,12 +22,6 @@ use macroquad::audio::{
 
 pub struct MacroquadAudio {
     clips: HashMap<AudioClipId, Sound>,
-    /// Clips still decoding (wasm only).
-    #[cfg(target_arch = "wasm32")]
-    pending: Vec<(
-        AudioClipId,
-        macroquad::experimental::coroutines::Coroutine<Option<Sound>>,
-    )>,
     sound_to_clip: HashMap<SoundId, AudioClipId>,
     next_clip: u64,
     next_sound: u64,
@@ -41,8 +33,6 @@ impl MacroquadAudio {
     pub fn new() -> Self {
         Self {
             clips: HashMap::new(),
-            #[cfg(target_arch = "wasm32")]
-            pending: Vec::new(),
             sound_to_clip: HashMap::new(),
             next_clip: 0,
             next_sound: 0,
@@ -51,49 +41,14 @@ impl MacroquadAudio {
         }
     }
 
-    /// Move clips that finished decoding into `clips` (wasm only).
-    fn adopt_decoded(&mut self) {
-        #[cfg(target_arch = "wasm32")]
-        self.pending.retain(|(id, job)| {
-            if !job.is_done() {
-                return true;
-            }
-            if let Some(Some(sound)) = job.retrieve() {
-                self.clips.insert(*id, sound);
-            }
-            false
-        });
-    }
-
-    /// Clips still decoding (always 0 on native).
-    #[cfg(target_arch = "wasm32")]
-    pub fn pending_clips(&self) -> usize {
-        self.pending.len()
-    }
-
-    /// Clips still decoding (always 0 on native).
-    #[cfg(not(target_arch = "wasm32"))]
+    /// Clips still decoding: none, a clip is decoded when loaded.
     pub fn pending_clips(&self) -> usize {
         0
     }
 
-    /// Wasm: decode in a coroutine, adopt the sound when it is ready.
-    #[cfg(target_arch = "wasm32")]
-    fn decode(&mut self, bytes: &[u8]) -> Result<AudioClipId, ServerError> {
-        self.next_clip += 1;
-        let id = AudioClipId::new(self.next_clip);
-        let bytes = bytes.to_vec();
-        let job = macroquad::experimental::coroutines::start_coroutine(async move {
-            load_sound_from_bytes(&bytes).await.ok()
-        });
-        self.pending.push((id, job));
-        Ok(id)
-    }
-
-    /// Native: decoding finishes immediately. quad-snd reads only WAV
-    /// and Ogg Vorbis and panics on anything else, so the container is
-    /// checked first and MP3 is turned into WAV (ADR-043).
-    #[cfg(not(target_arch = "wasm32"))]
+    /// quad-snd reads only WAV and Ogg Vorbis and panics on anything
+    /// else, so the container is checked first and MP3 is turned into
+    /// WAV (ADR-043).
     fn decode(&mut self, bytes: &[u8]) -> Result<AudioClipId, ServerError> {
         use crate::mp3::{Container, sniff, to_wav};
         let wav;
@@ -114,9 +69,8 @@ impl MacroquadAudio {
         Ok(self.adopt_clip(sound))
     }
 
-    /// `play` and `play_looped`; a clip still decoding is skipped.
+    /// `play` and `play_looped`; an unknown clip is skipped.
     fn start(&mut self, clip: AudioClipId, volume: f32, looped: bool) -> SoundId {
-        self.adopt_decoded();
         self.next_sound += 1;
         let sound_id = SoundId::new(self.next_sound);
         if let Some(sound) = self.clips.get(&clip) {
@@ -132,8 +86,7 @@ impl MacroquadAudio {
         sound_id
     }
 
-    /// Adopt a sound loaded externally (e.g., before the loop on wasm).
-    /// See ADR-020.
+    /// Adopt a sound loaded by macroquad itself.
     pub fn adopt_clip(&mut self, sound: Sound) -> AudioClipId {
         self.next_clip += 1;
         let id = AudioClipId::new(self.next_clip);
@@ -195,9 +148,7 @@ impl AudioServer for MacroquadAudio {
     }
 
     fn flush(&mut self) {
-        // macroquad flushes automatically on `next_frame`; only adopt
-        // clips that finished decoding.
-        self.adopt_decoded();
+        // macroquad flushes automatically on `next_frame`.
     }
 
     fn load_clip(&mut self, bytes: &[u8]) -> Result<AudioClipId, ServerError> {
