@@ -23,6 +23,7 @@ check itself could not run. Python's own library only.
 import argparse
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import threading
@@ -304,7 +305,7 @@ def main():
         for path in shots.files():
             try:
                 screen = pictures.read_picture(path)
-            except (ValueError, OSError, IndexError, struct_error) as e:
+            except (ValueError, OSError, IndexError, struct.error) as e:
                 print(f"  {os.path.basename(path)}: unreadable ({e})")
                 os.remove(path)
                 continue
@@ -347,9 +348,6 @@ def main():
         return 1
     print("window-check: passed")
     return 0
-
-
-struct_error = __import__("struct").error
 
 if __name__ == "__main__":
     sys.exit(main())
