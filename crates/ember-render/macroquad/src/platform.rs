@@ -6,7 +6,8 @@
 //! just after a click or a key.
 
 use ember_core::{CursorIcon, PlatformRequest};
-use ember_input::OpenedFile;
+use ember_input::{Input, OpenedFile};
+use ember_platform::TextBoard;
 use std::path::PathBuf;
 
 /// The plugin's version: `web/ember_platform.js` declares the same number
@@ -35,6 +36,8 @@ pub struct Platform {
     cursor: CursorIcon,
     /// The most frames a second asked for, if any.
     frame_cap: Option<u32>,
+    /// Where copied text goes, and natively where a paste is read.
+    board: sys::Board,
 }
 
 impl Platform {
@@ -47,6 +50,7 @@ impl Platform {
             seen: Vec::new(),
             cursor: CursorIcon::Default,
             frame_cap: None,
+            board: sys::board(),
         }
     }
 
@@ -65,7 +69,7 @@ impl Platform {
                     sys::set_fullscreen(on);
                 }
                 PlatformRequest::Fullscreen(_) => {}
-                PlatformRequest::CopyText(text) => sys::copy(&text),
+                PlatformRequest::CopyText(text) => self.board.set(&text),
                 PlatformRequest::SaveFile { name, text } => {
                     self.exported = Some(sys::save(&safe_name(&name), &text));
                 }
@@ -117,9 +121,10 @@ impl Platform {
     }
 
     /// Text the player pasted this frame. Natively, the clipboard when
-    /// Cmd+V (macOS) or Ctrl+V was pressed.
-    pub fn pasted(&mut self) -> Option<String> {
-        sys::pasted().filter(|t| !t.is_empty())
+    /// `input` has Cmd+V (macOS) or Ctrl+V pressed; on the web, what
+    /// the page's paste event brought.
+    pub fn pasted(&mut self, input: &Input) -> Option<String> {
+        sys::pasted(input, &mut self.board)
     }
 
     /// Where the last save went, once.
@@ -156,7 +161,6 @@ pub fn miniquad_cursor(icon: CursorIcon) -> macroquad::miniquad::CursorIcon {
 #[cfg(not(target_arch = "wasm32"))]
 mod sys {
     use super::{OpenedFile, as_text, downloads_dir};
-    use macroquad::input::{KeyCode, is_key_down, is_key_pressed, is_key_released};
     use macroquad::miniquad::window;
     use std::path::PathBuf;
 
@@ -221,68 +225,40 @@ mod sys {
         cfg!(any(target_os = "ios", target_os = "android"))
     }
 
-    pub fn copy(text: &str) {
-        clipboard::set(text);
-    }
-
-    pub fn pasted() -> Option<String> {
-        // A quick Cmd+V can press and let go of Command inside one frame,
-        // so "held" is down, or pressed or released this frame.
-        let touched = |k| is_key_down(k) || is_key_pressed(k) || is_key_released(k);
-        let held = |a, b| touched(a) || touched(b);
-        let command = if cfg!(target_os = "macos") {
-            held(KeyCode::LeftSuper, KeyCode::RightSuper)
-        } else {
-            held(KeyCode::LeftControl, KeyCode::RightControl)
-        };
-        let shortcut = command && is_key_pressed(KeyCode::V);
-        shortcut.then(clipboard::get).flatten()
-    }
-
-    /// miniquad 0.4.11's macOS clipboard is empty functions (its working
-    /// code sits unused on the display), so on macOS the general
-    /// pasteboard is reached here through miniquad's own objc.
+    /// The clipboard on macOS is the shared crate's (ADR-143):
+    /// miniquad 0.4.11's is empty functions there.
     #[cfg(target_os = "macos")]
-    mod clipboard {
-        use macroquad::miniquad::native::apple::apple_util::{nsstring_to_string, str_to_nsstring};
-        use macroquad::miniquad::native::apple::frameworks::{
-            NSStringPboardType, ObjcId, class, msg_send, nil, sel, sel_impl,
-        };
+    pub type Board = ember_platform::Clipboard;
 
-        pub fn set(text: &str) {
-            unsafe {
-                let string = str_to_nsstring(text);
-                let board: ObjcId = msg_send![class!(NSPasteboard), generalPasteboard];
-                let _: i64 = msg_send![board, clearContents];
-                let list: ObjcId = msg_send![class!(NSArray), arrayWithObject: string];
-                let _: bool = msg_send![board, writeObjects: list];
-                let () = msg_send![string, release];
-            }
-        }
+    #[cfg(target_os = "macos")]
+    pub fn board() -> Board {
+        ember_platform::Clipboard::new()
+    }
 
-        pub fn get() -> Option<String> {
-            unsafe {
-                let board: ObjcId = msg_send![class!(NSPasteboard), generalPasteboard];
-                let string: ObjcId = msg_send![board, stringForType: NSStringPboardType];
-                if string == nil {
-                    return None;
-                }
-                Some(nsstring_to_string(string)).filter(|s| !s.is_empty())
-            }
-        }
+    /// Elsewhere miniquad's own, which answers through its window.
+    #[cfg(not(target_os = "macos"))]
+    pub struct Board;
+
+    #[cfg(not(target_os = "macos"))]
+    pub fn board() -> Board {
+        Board
     }
 
     #[cfg(not(target_os = "macos"))]
-    mod clipboard {
-        use macroquad::miniquad::window;
-
-        pub fn set(text: &str) {
+    impl ember_platform::TextBoard for Board {
+        fn set(&mut self, text: &str) {
             window::clipboard_set(text);
         }
 
-        pub fn get() -> Option<String> {
+        fn get(&mut self) -> Option<String> {
             window::clipboard_get()
         }
+    }
+
+    /// A desktop sends no paste event: the clipboard is read when the
+    /// player presses the shortcut, by the rule both hosts share.
+    pub fn pasted(input: &ember_input::Input, board: &mut Board) -> Option<String> {
+        ember_platform::pasted(input, board)
     }
 
     pub fn save(name: &str, text: &str) -> Result<String, String> {
@@ -405,14 +381,29 @@ mod sys {
         unsafe { ember_platform_set_orientation(kind) }
     }
 
-    pub fn copy(text: &str) {
-        unsafe { ember_platform_copy(c_text(text).as_ptr().cast()) }
+    /// The page's clipboard, written through the plugin. It is never
+    /// read from here: a page is handed pasted text by a paste event.
+    pub struct Board;
+
+    pub fn board() -> Board {
+        Board
     }
 
-    pub fn pasted() -> Option<String> {
+    impl ember_platform::TextBoard for Board {
+        fn set(&mut self, text: &str) {
+            unsafe { ember_platform_copy(c_text(text).as_ptr().cast()) }
+        }
+
+        fn get(&mut self) -> Option<String> {
+            None
+        }
+    }
+
+    /// What the page's last paste event brought, whatever the keys.
+    pub fn pasted(_input: &ember_input::Input, _board: &mut Board) -> Option<String> {
         let len = unsafe { ember_platform_paste_len() };
         let bytes = taken(len, |out, n| unsafe { ember_platform_take_paste(out, n) })?;
-        String::from_utf8(bytes).ok()
+        String::from_utf8(bytes).ok().filter(|t| !t.is_empty())
     }
 
     pub fn save(name: &str, text: &str) -> Result<String, String> {

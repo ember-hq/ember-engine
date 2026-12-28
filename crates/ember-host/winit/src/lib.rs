@@ -13,6 +13,7 @@
 
 mod input;
 mod run;
+mod system;
 
 use ember_core::MainLoop;
 use ember_input::InputSink;

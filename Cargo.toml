@@ -93,6 +93,10 @@ wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "m
 winit = "0.30"
 # The system's sound device (ADR-142).
 cpal = "0.18"
+# The clipboard of a desktop (ADR-143): text only, so without its
+# pictures; on Wayland by the data-control protocol where the
+# compositor has it, else through X11.
+arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
 # Waits for wgpu's two start-up calls, which are futures.
 pollster = "0.4"
 # A vertex as the bytes the GPU reads.

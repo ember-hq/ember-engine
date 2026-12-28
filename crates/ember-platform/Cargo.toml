@@ -8,4 +8,10 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+ember-core.workspace = true
 ember-input.workspace = true
+
+# A desktop's clipboard. A browser's is its page's, and a phone's is
+# its own stage (ADR-134).
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))'.dependencies]
+arboard.workspace = true

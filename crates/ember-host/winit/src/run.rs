@@ -25,6 +25,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Fullscreen, Window, WindowId};
 
 use crate::input::Events;
+use crate::system::System;
 
 /// Dev aid, as under macroquad: with `EMBER_SCREENSHOT=out.png` set,
 /// frame `EMBER_SCREENSHOT_FRAME` (default 30) is saved to that PNG and
@@ -75,6 +76,7 @@ struct WinitWindow {
     link: WindowLink,
     events: Events,
     pads: Gamepads,
+    system: System,
     last: Instant,
     close: bool,
     dense: bool,
@@ -125,6 +127,7 @@ impl HostWindow for WinitWindow {
     fn input(&mut self) -> Input {
         let mut input = self.events.take();
         self.pads.fill(&mut input);
+        self.system.fill(&mut input);
         input.fullscreen = self.window.fullscreen().is_some();
         if self.window.is_minimized() == Some(true) {
             input.app.hidden = true;
@@ -142,6 +145,7 @@ impl HostWindow for WinitWindow {
                 PlatformRequest::Fullscreen(on) => self
                     .window
                     .set_fullscreen(on.then_some(Fullscreen::Borderless(None))),
+                PlatformRequest::CopyText(text) => self.system.copy(&text),
                 PlatformRequest::Cursor(icon) => self.window.set_cursor(cursor(icon)),
                 PlatformRequest::Maximize => self.window.set_maximized(true),
                 PlatformRequest::Rumble { strength, ms } => self.pads.rumble(strength, ms),
@@ -150,8 +154,7 @@ impl HostWindow for WinitWindow {
                         .filter(|f| *f > 0)
                         .map(|f| Duration::from_secs_f64(1.0 / f64::from(f)));
                 }
-                // The clipboard and files are the editor's stage; a
-                // phone's are a phone's.
+                // Files are the editor's stage; a phone's are a phone's.
                 _ => {}
             }
         }
@@ -227,6 +230,7 @@ where
             events: Events::new(window.scale_factor() as f32),
             link: WindowLink::default(),
             pads: Gamepads::new(),
+            system: System::new(),
             last: Instant::now(),
             close: false,
             dense: dense(c),
