@@ -248,3 +248,34 @@ jobs:
           name: window-check-${{ matrix.os }}
           path: target/rig/window/
           if-no-files-found: ignore
+
+  # A gamepad nobody plugged in: a pad made through /dev/uinput (to the
+  # system, an Xbox 360 pad) must reach a game's script through the
+  # system's device manager, gilrs and the window's host: its buttons,
+  # sticks, triggers and d-pad, pulled out and plugged back in.
+  gamepad:
+    name: virtual gamepad (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Linux libraries
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev xvfb mesa-vulkan-drivers libxcursor1 libxrandr2 libxi6 libxkbcommon-x11-0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rig
+      - name: build the editor
+        run: cargo build --locked -p ember-editor --bin ember-editor
+      # Anyone may make an input device and read one, on this machine
+      # that is thrown away after the job: a desktop gives the person at
+      # the screen the same rights when they log in.
+      - name: let a pad be made and read
+        run: |
+          sudo modprobe uinput
+          printf '%s\n' 'KERNEL=="uinput", MODE="0666"' 'SUBSYSTEM=="input", KERNEL=="event*", MODE="0666"' | sudo tee /etc/udev/rules.d/99-ember-rig.rules
+          sudo udevadm control --reload-rules
+          sudo chmod a+rw /dev/uinput
+          ls -l /dev/uinput
+      - name: gamepad check (virtual display, virtual pad)
+        run: xvfb-run -a -s "-screen 0 1280x720x24" python3 scripts/rig/pad-check.py
