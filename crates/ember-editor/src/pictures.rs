@@ -1173,12 +1173,26 @@ pub(crate) struct GameSetup<'a> {
 /// The scene of `setup`, built and readied as `ember-player` does it,
 /// drawn by `renderer`, its scripts run by the host `host` makes from
 /// the game's files (then given the classes, saves, time limit, seed and
-/// print of a headless run).
+/// print of a headless run). It plays no sound.
 pub(crate) fn build_game<R: ember_servers::RenderingServer>(
     setup: &GameSetup,
     renderer: R,
     host: impl FnOnce(Arc<AssetServer>) -> ember_script::Result<ember_script::LuaHost>,
 ) -> Result<SceneLoop<R, MockAudio>, String> {
+    build_game_heard(setup, renderer, MockAudio::new(), host)
+}
+
+/// [`build_game`], its sound played by `audio`.
+pub(crate) fn build_game_heard<R, A>(
+    setup: &GameSetup,
+    renderer: R,
+    audio: A,
+    host: impl FnOnce(Arc<AssetServer>) -> ember_script::Result<ember_script::LuaHost>,
+) -> Result<SceneLoop<R, A>, String>
+where
+    R: ember_servers::RenderingServer,
+    A: ember_servers::AudioServer,
+{
     // Pictures only read the project: a new uid stays in memory.
     let assets = AssetServer::new(setup.dir)
         .map_err(|e| e.to_string())?
@@ -1203,13 +1217,8 @@ pub(crate) fn build_game<R: ember_servers::RenderingServer>(
             (x as f32, y as f32)
         });
     let (w, h) = setup.size;
-    let mut game = SceneLoop::new(
-        tree,
-        renderer,
-        MockAudio::new(),
-        Rect::new(0.0, 0.0, vw, vh),
-    )
-    .with_class_db(setup.classes.clone());
+    let mut game = SceneLoop::new(tree, renderer, audio, Rect::new(0.0, 0.0, vw, vh))
+        .with_class_db(setup.classes.clone());
     if let Some(map) = setup.actions.cloned() {
         game = game.with_action_map(map);
     }

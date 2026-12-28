@@ -287,6 +287,19 @@ when every voice was a loop fading out (the mixer's part above), and
 three in the web's bindings (a volume that is no number stopped the
 game, and two small leaks), all fixed with a test each.
 
+### Sound in the play window
+
+`ember-editor play --window` was silent, with either backend: the
+tools build a game with a `MockAudio`. The window now builds it with
+the editor's window audio (`CpalAudio`), so the wgpu window sounds,
+which is what this stage was for. The headless tools keep `MockAudio`:
+pictures, tests and timings open no device and stay the same from one
+run to the next.
+
+Run with a trace since taken out, in a macroquad window and a wgpu
+one: the device opened and a tone a script played was a voice in the
+mixer in both.
+
 ## Open
 
 - Nothing was heard. The spike played at volume 0, and what speakers

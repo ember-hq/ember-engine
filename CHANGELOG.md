@@ -530,6 +530,9 @@ the starter kit.
   a volume or a stop is for the clip. `supports(PitchShift)` tells the
   two apart. Building on Linux needs ALSA's development files
   (`libasound2-dev`), as it did. cpal is under the Apache-2.0 licence.
+- **`ember-editor play --window` has the game's sound** (ADR-142),
+  with either backend: the wgpu window is no longer silent. The other
+  tools (pictures, tests, timings) still play none.
 - **`ember-audio-macroquad` is the web's sound only.** It calls the
   audio of macroquad's JavaScript bundle by bindings of the engine's
   own, and macroquad's `audio` feature and `quad-snd` are out of the
