@@ -1051,6 +1051,7 @@ pub fn centred<C: Control + ember_scene::Node>(
 
 /// Dev aid (`EMBER_EDITOR_DIALOG`): open dialog `which` at start, for
 /// pictures of it: `project-general`, `project-input`,
+/// `plugins`, `plugins-library`,
 /// `editor-general`, `editor-appearance`, `editor-layout` or `unsaved`
 /// (two renames that cancel out make the scene unsaved, then Quit asks);
 /// Help (D13): `help` (the start page), `help-node` (Sprite's page),
@@ -1061,6 +1062,12 @@ pub fn preview_dialog(app: &mut super::EditorApp, which: &str) {
     let command = match which {
         "project-general" => C::OpenSettingsPage(SettingsPage::General),
         "project-input" => C::OpenSettingsPage(SettingsPage::Input),
+        "plugins" => C::OpenPlugins {
+            page: super::PluginsPage::Game,
+        },
+        "plugins-library" => C::OpenPlugins {
+            page: super::PluginsPage::Library,
+        },
         "help" => C::OpenHelp(super::HelpTarget::Page("index".into())),
         "help-node" => C::OpenHelp(super::HelpTarget::Page("nodes/Sprite".into())),
         "help-guide" => C::OpenHelp(super::HelpTarget::Page("guides/screen-passes".into())),

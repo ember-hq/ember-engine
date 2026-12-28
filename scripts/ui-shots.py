@@ -55,6 +55,8 @@ def states(args):
         ("add-node", "Add Node"),
         ("project-general", "Project Settings: General"),
         ("project-input", "Project Settings: Input"),
+        ("plugins", "Plugins: In this game"),
+        ("plugins-library", "Plugins: Library"),
         ("editor-general", "Editor Settings: General"),
         ("editor-appearance", "Editor Settings: Appearance"),
         ("editor-layout", "Editor Settings: Layout"),
@@ -135,14 +137,34 @@ def editor_binary():
     return exe
 
 
+SAMPLE_PLUGINS = {
+    "dev-tool": '(name: "Dev Tool", version: "1.0.0", ships: false, description: '
+                '"A menu on F1 with the game\'s numbers, a freeze and a frame step", '
+                'settings: [(name: "key", default: "f1", description: "The key that opens the menu")])',
+    "screen-shake": '(name: "Screen Shake", version: "0.3.0", description: '
+                    '"A camera shake any script starts with one call")',
+    "soft-lights": '(name: "Soft Lights", version: "2.0.0", needs: "99.0", description: '
+                   '"Glow and soft shadows as one scene to drop in")',
+}
+
+
 def shoot(exe, cwd, argv, env_extra, theme, out_png, parts_json, frame):
     """Run the editor until frame `frame`, save it to `out_png`."""
     home = Path(tempfile.mkdtemp(prefix="ui-shots-home-"))
     try:
-        (home / "settings.json").write_text(json.dumps({"appearance": {"theme": theme}}))
         # A made-up home folder: the Open Game browser starts there, so
         # the pictures never show the real one's folders.
         user = home / "home"
+        # A made-up library of plugins for the Plugins dialog: one to
+        # add, and one that needs an engine not made yet.
+        library = user / "ember-plugins"
+        for folder, text in SAMPLE_PLUGINS.items():
+            (library / folder).mkdir(parents=True, exist_ok=True)
+            (library / folder / "plugin.ron").write_text(text)
+        (home / "settings.json").write_text(json.dumps({
+            "appearance": {"theme": theme},
+            "plugins": {"libraries": [str(library)]},
+        }))
         for folder in SAMPLE_HOME:
             (user / folder).mkdir(parents=True, exist_ok=True)
         (user / "Games" / "Coin Run" / "game.eproject").write_text("")

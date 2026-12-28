@@ -449,7 +449,11 @@ impl super::EditorApp {
         let alert = node_mut::<UnsavedAlert>(tree, panels.alert)
             .cloned()
             .is_some_and(|a| a.is_open(tree));
-        alert || self.settings.is_some() || self.prefs.open || self.add_node_open(tree, panels)
+        alert
+            || self.settings.is_some()
+            || self.prefs.open
+            || self.plugins.open
+            || self.add_node_open(tree, panels)
     }
 
     /// The alert's keys while it is open: Return answers Save, Esc

@@ -199,17 +199,24 @@ fn blocked(manifest: &PluginManifest) -> Option<String> {
 }
 
 /// Copy the plugin folder `from` into the game in `root` and turn it
-/// on, or update the game's copy keeping whether it is on and what the
-/// game set on it. Returns its id.
-pub fn add(root: &Path, from: &Path) -> Result<String, String> {
+/// on; or, when the game has it, update the game's copy, keeping
+/// whether it is on and what the game set on it. The copy an update
+/// replaces goes to the folder `trash` ([`crate::files::trash_dir`]):
+/// what was changed in it is not lost for good. Returns the plugin's id.
+pub fn add(root: &Path, from: &Path, trash: &Path) -> Result<String, String> {
     let mut file = PluginsFile::load(root).map_err(|e| e.to_string())?;
     let found = find_plugins(from.parent().unwrap_or(Path::new(".")))
         .into_iter()
-        .find(|f| same_dir(&f.dir, from));
-    if let Some(Ok(manifest)) = found.as_ref().map(|f| &f.manifest)
-        && let Some(why) = blocked(manifest)
-    {
+        .find(|f| same_dir(&f.dir, from))
+        .ok_or_else(|| format!("{}: not a plugin (it has no plugin.ron)", from.display()))?;
+    // Nothing of the game's is touched for a plugin that would not run.
+    let manifest = found.manifest?;
+    if let Some(why) = blocked(&manifest) {
         return Err(format!("{}: {why}", manifest.name));
+    }
+    let mine = root.join(PLUGINS_DIR).join(&found.id);
+    if mine.is_dir() && !same_dir(&mine, from) {
+        to_trash(root, &found.id, trash)?;
     }
     let id = install_plugin(from, root).map_err(|e| e.to_string())?;
     if !file.plugins.contains_key(&id) {
@@ -219,12 +226,24 @@ pub fn add(root: &Path, from: &Path) -> Result<String, String> {
     Ok(id)
 }
 
-/// Take plugin `id` out of the game in `root`: its folder and its line
-/// in `plugins.ron`.
-pub fn remove(root: &Path, id: &str) -> Result<(), String> {
-    if !root.join(PLUGINS_DIR).join(id).is_dir() {
+/// Move the game's copy of plugin `id` to `trash`, as deleting a folder
+/// in the Project tab does.
+fn to_trash(root: &Path, id: &str, trash: &Path) -> Result<(), String> {
+    crate::files::ProjectFiles::new(root)
+        .delete_to(&format!("{PLUGINS_DIR}/{id}"), trash)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// Take plugin `id` out of the game in `root`: its folder goes to
+/// `trash`, and its line leaves `plugins.ron`.
+pub fn remove(root: &Path, id: &str, trash: &Path) -> Result<(), String> {
+    if !ember_assets::plugins::is_plugin_id(id) || !root.join(PLUGINS_DIR).join(id).is_dir() {
         return Err(format!("the game has no plugin `{id}`"));
     }
+    // The file first: a broken plugins.ron stops this before anything moves.
+    PluginsFile::load(root).map_err(|e| e.to_string())?;
+    to_trash(root, id, trash)?;
     remove_plugin(root, id).map_err(|e| e.to_string())
 }
 
@@ -317,7 +336,7 @@ which are on and what the game set on them (docs/guides/plugins.md).
   ember-editor plugins <game folder> add <plugin>   copy a plugin into the game
                                                     and turn it on; again later
                                                     to update the game's copy
-  ember-editor plugins <game folder> remove <id>    delete it from the game
+  ember-editor plugins <game folder> remove <id>    take it out of the game
   ember-editor plugins <game folder> on <id>        turn it on
   ember-editor plugins <game folder> off <id>       turn it off (it stays in
                                                     the game, out of builds)
@@ -329,8 +348,9 @@ which are on and what the game set on them (docs/guides/plugins.md).
                     {\"libraries\": […]} in its settings.json); may come twice
   --json            list as JSON
 
-Adding again replaces the game's copy whole with the library's: what you
-changed inside plugins/<id>/ is lost, what the game set on it is kept.
+Adding again replaces the game's copy whole with the library's; what the game
+set on it is kept. The copy it replaces, like a plugin you remove, goes to the
+trash.
 Exit code: 0 done, 1 it failed (the reason is printed), 2 a bad command.";
 
 impl PluginsArgs {
@@ -395,6 +415,7 @@ pub fn run(args: PluginsArgs) -> i32 {
     libraries.extend(
         crate::prefs::EditorSettings::load(&crate::recent::config_dir()).plugin_libraries(),
     );
+    let trash = crate::files::trash_dir(&root);
     let done = match &args.action {
         Action::List => {
             let listing = Listing::read(&root, &libraries);
@@ -428,16 +449,18 @@ pub fn run(args: PluginsArgs) -> i32 {
             };
             from.and_then(|from| {
                 let had = listing.get(plugin).is_some_and(|row| row.installed);
-                add(&root, &from).map(|id| {
+                add(&root, &from, &trash).map(|id| {
                     if had {
-                        format!("updated {id}")
+                        format!("updated {id} (the copy it replaces is in the trash)")
                     } else {
                         format!("added {id}, turned on")
                     }
                 })
             })
         }
-        Action::Remove(id) => remove(&root, id).map(|()| format!("removed {id}")),
+        Action::Remove(id) => {
+            remove(&root, id, &trash).map(|()| format!("removed {id} (it is in the trash)"))
+        }
         Action::Enable(id, on) => set_enabled(&root, id, *on)
             .map(|()| format!("{id} is {}", if *on { "on" } else { "off" })),
         Action::Set { id, name, value } => manifest_of(&root, id)
@@ -632,6 +655,7 @@ mod tests {
         );
 
         let libraries = [library.clone(), game.join("plugins")];
+        let trash = base.join("trash");
         let list = Listing::read(&game, &libraries);
         assert_eq!(list.broken, None);
         let ids: Vec<(&str, bool)> = list
@@ -658,9 +682,12 @@ mod tests {
         assert!(list.get("future").unwrap().blocked.is_some());
 
         // Add from the library: copied and on. Update: the settings stay.
-        assert_eq!(add(&game, &library.join("dev-tool")).unwrap(), "dev-tool");
-        assert_eq!(add(&game, &library.join("kit")).unwrap(), "kit");
-        assert!(add(&game, &library.join("future")).is_err());
+        assert_eq!(
+            add(&game, &library.join("dev-tool"), &trash).unwrap(),
+            "dev-tool"
+        );
+        assert_eq!(add(&game, &library.join("kit"), &trash).unwrap(), "kit");
+        assert!(add(&game, &library.join("future"), &trash).is_err());
         let list = Listing::read(&game, &libraries);
         assert!(list.get("dev-tool").unwrap().enabled);
         let kit = list.get("kit").unwrap();
@@ -668,10 +695,14 @@ mod tests {
         assert_eq!(kit.manifest.as_ref().unwrap().version, "1.1");
         assert_eq!(kit.value("speed"), Some(SettingValue::Float(2.0)));
         assert!(game.join("plugins/kit/kit.luau").is_file());
+        assert!(
+            trash.join("kit/plugin.ron").is_file(),
+            "the copy the update replaced is in the trash"
+        );
 
         // A plugin turned off by hand stays off through an update.
         set_enabled(&game, "kit", false).unwrap();
-        add(&game, &library.join("kit")).unwrap();
+        add(&game, &library.join("kit"), &trash).unwrap();
         assert!(!Listing::read(&game, &libraries).get("kit").unwrap().enabled);
 
         set_enabled(&game, "own", true).unwrap();
@@ -686,8 +717,12 @@ mod tests {
             Some(SettingValue::Float(3.0))
         );
 
-        remove(&game, "kit").unwrap();
-        assert!(remove(&game, "kit").is_err());
+        remove(&game, "kit", &trash).unwrap();
+        assert!(remove(&game, "kit", &trash).is_err());
+        assert!(
+            trash.join("kit 3/plugin.ron").is_file(),
+            "it is in the trash"
+        );
         let list = Listing::read(&game, &libraries);
         assert!(
             !list.get("kit").unwrap().installed,
