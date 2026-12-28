@@ -4,7 +4,8 @@
 //! The materials and pictures are made the first time they are used: a
 //! game that never asks for one pays nothing.
 
-use ember_servers::{BlendMode, Light, Outlines};
+use ember_servers::BlendMode;
+use ember_servers::mesh::lights::{GLOW, glow_pixels};
 use macroquad::miniquad::{
     BlendFactor, BlendState, BlendValue, Equation, PipelineParams, UniformDesc, UniformType,
 };
@@ -328,22 +329,6 @@ impl Looks {
     }
 }
 
-const GLOW: usize = 128;
-
-fn glow_pixels() -> Vec<u8> {
-    let half = GLOW as f32 / 2.0;
-    let mut out = Vec::with_capacity(GLOW * GLOW * 4);
-    for y in 0..GLOW {
-        for x in 0..GLOW {
-            let (dx, dy) = (x as f32 + 0.5 - half, y as f32 + 0.5 - half);
-            let d2 = ((dx * dx + dy * dy) / (half * half)).min(1.0);
-            let v = ((1.0 - d2) * (1.0 - d2) * 255.0) as u8;
-            out.extend([v, v, v, 255]);
-        }
-    }
-    out
-}
-
 fn load(kind: Kind) -> Result<Material, macroquad::Error> {
     let lit = lit_fragment(kind);
     let fragment = match kind {
@@ -463,19 +448,6 @@ fn lit_fragment(kind: Kind) -> String {
     }
 }
 
-/// How a sprite's turn and flips change its normals, for the
-/// `NormalWrite` shader: `basis` is the columns of its linear part, made
-/// unit length (a flip stays), and `flip` the signs of its source's
-/// width and height (a flipped picture), with the third value 1 for the
-/// flat normal.
-pub fn normal_basis(x_axis: Vec2, y_axis: Vec2) -> [f32; 4] {
-    let (x, y) = (x_axis.normalize_or_zero(), y_axis.normalize_or_zero());
-    if x == Vec2::ZERO || y == Vec2::ZERO {
-        return [1.0, 0.0, 0.0, 1.0];
-    }
-    [x.x, x.y, y.x, y.y]
-}
-
 /// An off-screen picture, made again when its size changes.
 #[derive(Default)]
 pub struct Target {
@@ -520,58 +492,15 @@ pub fn draw_target(texture: &Texture2D, dst: Rect) {
     );
 }
 
-/// One light as triangles of the glow picture, in pixels: `place` maps
-/// the world to them and `scale` is how many a unit covers.
-pub fn light_mesh(light: &Light, center: Vec2, radius: f32) -> (Vec<(Vec2, Vec2, f32)>, Vec<u16>) {
-    let fan = light.fan();
-    let mut points = vec![(center, vec2(0.5, 0.5), 1.0)];
-    for (angle, strength) in &fan {
-        let d = Vec2::from_angle(*angle);
-        // The glow reaches the corners of its picture's circle: the fan
-        // is cut a little outside, where it is black already.
-        points.push((center + d * radius * 1.02, d * 0.51 + 0.5, *strength));
-    }
-    let indices = (1..fan.len() as u16).flat_map(|i| [0, i, i + 1]).collect();
-    (points, indices)
-}
-
-/// Shadow pieces as triangles in pixels, `place` mapping the world to
-/// them: one fan per piece, each small enough for one draw call.
-pub fn shadow_pieces(
-    pieces: &Outlines,
-    place: impl Fn(Vec2) -> Vec2,
-) -> Vec<(Vec<Vec2>, Vec<u16>)> {
-    pieces
+/// Draw soft edges (`lights::penumbra_points`: a place and the uv the
+/// penumbra shader reads), a few at a time: with the penumbra pipeline
+/// they soften the shadow, with the mask one they put the light back
+/// (alpha 1, the vertices' colour).
+pub fn draw_penumbrae(points: &[(Vec2, Vec2)]) {
+    let vertices: Vec<Vertex> = points
         .iter()
-        .map(|piece| {
-            let points = piece.iter().map(|p| place(*p)).collect();
-            let indices = (1..piece.len() as u16 - 1)
-                .flat_map(|i| [0, i, i + 1])
-                .collect();
-            (points, indices)
-        })
-        .collect()
-}
-
-/// Soft shadow edges as triangles in pixels (ADR-105), `place` mapping
-/// the world to them, each `[corner, hard side, soft side]` with the uv
-/// the penumbra shader reads: (0, 0), (0, 1), (1, 1).
-pub fn penumbra_vertices(wedges: &[[Vec2; 3]], place: impl Fn(Vec2) -> Vec2) -> Vec<Vertex> {
-    const UV: [(f32, f32); 3] = [(0.0, 0.0), (0.0, 1.0), (1.0, 1.0)];
-    wedges
-        .iter()
-        .flat_map(|w| w.iter().zip(UV))
-        .map(|(p, (u, v))| {
-            let p = place(*p);
-            Vertex::new(p.x, p.y, 0.0, u, v, WHITE)
-        })
-        .collect()
-}
-
-/// Draw soft edges made by [`penumbra_vertices`], a few at a time: with
-/// the penumbra pipeline they soften the shadow, with the mask one they
-/// put the light back (alpha 1, the vertices' colour).
-pub fn draw_penumbrae(vertices: &[Vertex]) {
+        .map(|(p, uv)| Vertex::new(p.x, p.y, 0.0, uv.x, uv.y, WHITE))
+        .collect();
     // SAFETY: as in the renderer's `apply_scissor`.
     let gl = unsafe { get_internal_gl() };
     gl.quad_gl.texture(None);
@@ -608,19 +537,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_plain_sprite_keeps_its_normals_and_a_turned_one_gets_them_turned() {
-        assert_eq!(
-            normal_basis(vec2(2.0, 0.0), vec2(0.0, 3.0)),
-            [1.0, 0.0, 0.0, 1.0]
-        );
-        assert_eq!(
-            normal_basis(vec2(-1.0, 0.0), vec2(0.0, 1.0)),
-            [-1.0, 0.0, 0.0, 1.0]
-        );
-        assert_eq!(normal_basis(Vec2::ZERO, Vec2::ZERO), [1.0, 0.0, 0.0, 1.0]);
-    }
-
-    #[test]
     fn the_lit_shaders_take_the_relief_part_once() {
         for kind in [Kind::AddLit, Kind::ThroughLit] {
             let source = lit_fragment(kind);
@@ -628,14 +544,5 @@ mod tests {
             assert!(!source.contains("RELIEF"), "{kind:?}");
             assert!(source.starts_with("#version 100"));
         }
-    }
-
-    #[test]
-    fn the_glow_is_bright_in_the_middle_and_black_at_its_edge() {
-        let p = glow_pixels();
-        let at = |x: usize, y: usize| p[(y * GLOW + x) * 4];
-        assert!(at(GLOW / 2, GLOW / 2) > 250);
-        assert_eq!(at(0, GLOW / 2), 0);
-        assert_eq!(at(0, 0), 0);
     }
 }
