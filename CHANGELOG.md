@@ -584,6 +584,14 @@ the starter kit.
 
 ### Fixed
 
+- **A wgpu window nobody sees no longer spins a core.** A window that
+  is covered, minimised or on a sleeping screen is not paced by the
+  display, and the loop's wait for it never happened: asking the
+  window for its next redraw woke the loop at once. The scratch window
+  ran about 19,000 frames a second hidden, on most of a core. It now
+  asks only when a frame is due and runs 60 a second, at 2 to 4% of a
+  core (measured on one Mac, a debug build). A window that is seen is
+  paced by the display as before.
 - **The game's dev console drew its prompt as a box.** The console is
   drawn with the built-in font, which has Latin-1 and the euro sign and
   nothing more, and its prompt was `›`. The prompt is now `>`, and what
