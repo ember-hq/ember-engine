@@ -9,6 +9,26 @@ the starter kit.
 
 ### Added
 
+- **Plugins** (ADR-144). A plugin is a folder of Luau scripts, scenes,
+  shaders and assets that more than one game can use: a dev menu, a
+  pause screen, a set of helpers. A game keeps its plugins under
+  `plugins/<id>/`, each with a `plugin.ron` (name, version, the oldest
+  Ember it needs, settings, a scene to start with the game, scenes to
+  offer in Add Node), and a `plugins.ron` beside `game.eproject` says
+  which are on. In the editor, **File › Plugins…** lists the game's
+  plugins with a switch and their settings, and a Library page adds
+  plugins from folders you name once for every game, and updates them;
+  a copy that is replaced or removed goes to the trash. In a script,
+  `require("plugins/<id>/…")` loads a file of a plugin that is on, and
+  `plugins.enabled`, `plugins.settings` and `plugins.list` read them.
+  An export takes only the plugins that are on, never one marked
+  `ships: false` and never a plugin's `editor/` or `tests/` folder, so
+  a tool for making the game stays out of what players download.
+  `ember-editor plugins` does the same from the command line, and
+  `ember-editor check` reads the plugins that are on, and says when a
+  scene of the game leans on a plugin a build would not have. Nothing is
+  compiled: plugins work the same on the desktop and on the web. See
+  `docs/guides/plugins.md`.
 - **CI tries what nobody can try by hand.** Ember is made on one Mac,
   so the wgpu window had never been opened on Linux or Windows, no
   sound had reached a Linux sound device, and no real gamepad had ever
@@ -584,6 +604,12 @@ the starter kit.
 
 ### Fixed
 
+- **`ember-editor check` no longer fails on a game's test files.** A
+  `*.test.luau` file was run as a game script, where `test` and `check`
+  do not exist, so any game with tests had a problem reported on the
+  first line of each. Test files are now compiled only, like editor
+  scripts: a syntax error is still said, and `ember-editor test` runs
+  them.
 - **A wgpu window nobody sees no longer spins a core.** A window that
   is covered, minimised or on a sleeping screen is not paced by the
   display, and the loop's wait for it never happened: asking the

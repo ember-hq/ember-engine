@@ -940,7 +940,7 @@ fn collect_wavs(dir: &Path, prefix: &str, out: &mut Vec<String>) {
     );
 }
 
-fn move_to_trash(path: &Path, trash: &Path) -> Result<PathBuf, EditorError> {
+pub(crate) fn move_to_trash(path: &Path, trash: &Path) -> Result<PathBuf, EditorError> {
     std::fs::create_dir_all(trash).map_err(|e| io(&trash.display().to_string(), e))?;
     let name = path
         .file_name()

@@ -922,6 +922,7 @@ impl super::EditorApp {
             SettingsPanel => panels.settings,
             UnsavedAlert => panels.alert,
             EditorSettingsPanel => panels.editor_settings,
+            PluginsDialog => panels.plugins,
             AddNodeDialog => panels.add_node,
             OutputPanel => panels.output,
             ShellPanel => panels.shell,

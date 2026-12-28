@@ -7,8 +7,8 @@
 //!
 //! - `game.eproject`: its main scene and action file exist;
 //! - every script compiles (its top level runs in the sandbox, as the
-//!   inspector reads its exports); editor scripts, in `tools/`, are
-//!   compiled only;
+//!   inspector reads its exports); editor scripts, in `tools/`, and
+//!   test files (`*.test.luau`) are compiled only;
 //! - no two scenes share a `uid` (a file copied outside the editor
 //!   keeps it, and the two then cannot be placed in each other);
 //! - every scene parses; each node's class is known, its parent comes
@@ -134,7 +134,8 @@ pub fn check(dir: &Path, mut classes: ClassDB) -> Result<Report, String> {
     let classes = Arc::new(classes);
     let root = dir.clone();
     let host = LuaHost::new(move |p| std::fs::read_to_string(root.join(p)).ok())
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())?
+        .with_plugins(crate::plugins::for_scripts(&dir));
     let mut c = Checker {
         dir,
         classes,
@@ -146,9 +147,18 @@ pub fn check(dir: &Path, mut classes: ClassDB) -> Result<Report, String> {
         roots: Vec::new(),
         unknown_classes: BTreeSet::new(),
         main_scene: None,
+        plugins_out: BTreeMap::new(),
     };
     c.project();
-    let (scenes, scripts, roots) = c.files();
+    // A plugin that is off is not part of the game: its files are not
+    // checked (its scripts could not even `require` one another).
+    let off = c.plugins();
+    let in_game = |path: &String| {
+        ember_assets::plugins::plugin_of(path).is_none_or(|(id, _)| !off.contains(id))
+    };
+    let (mut scenes, mut scripts, roots) = c.files();
+    scenes.retain(in_game);
+    scripts.retain(in_game);
     c.roots = roots;
     for s in &scripts {
         if s.ends_with(".eshader") {
@@ -254,9 +264,24 @@ struct Checker {
     unknown_classes: BTreeSet<String>,
     /// The project's main scene, from the project folder.
     main_scene: Option<String>,
+    /// The plugins whose files a build of the game does not have, and
+    /// why: off, or for making the game only.
+    plugins_out: BTreeMap<String, &'static str>,
 }
 
 impl Checker {
+    /// What is wrong with the scene `rel` naming `path` (a script or
+    /// an instanced scene): it is a file of a plugin no build has,
+    /// which is fine only from that plugin's own scenes and from test
+    /// scenes.
+    fn left_out(&self, rel: &str, path: &str) -> Option<String> {
+        let (id, _) = ember_assets::plugins::plugin_of(path)?;
+        let why = self.plugins_out.get(id)?;
+        let own = ember_assets::plugins::plugin_of(rel).is_some_and(|(of, _)| of == id);
+        (!own && !rel.ends_with(crate::game_test::SCENE_SUFFIX))
+            .then(|| format!("`{path}`: the plugin `{id}` {why}"))
+    }
+
     fn problem(&mut self, file: &str, line: usize, message: impl Into<String>) {
         self.report.problems.push(Problem {
             file: file.to_string(),
@@ -397,10 +422,113 @@ impl Checker {
         }
     }
 
+    /// The game's plugins (ADR-144): what is wrong in `plugins.ron` and
+    /// in the `plugin.ron` of each plugin that is on. Returns the ids of
+    /// the plugins in the game's folder that are not part of the game.
+    fn plugins(&mut self) -> BTreeSet<String> {
+        use ember_assets::plugins::{
+            ENGINE_VERSION, PLUGIN_FILE, PLUGINS_FILE, PluginsFile, ProjectPlugins, game_plugins,
+            plugin_path,
+        };
+        let mut off = BTreeSet::new();
+        let found = game_plugins(&self.dir);
+        let text = std::fs::read_to_string(self.dir.join(PLUGINS_FILE)).unwrap_or_default();
+        let file = match PluginsFile::load(&self.dir) {
+            Ok(file) => file,
+            Err(e) => {
+                self.problem(PLUGINS_FILE, 0, e.to_string());
+                off.extend(found.into_iter().map(|f| f.id));
+                return off;
+            }
+        };
+        for (id, _) in file.plugins.iter().filter(|(_, state)| state.enabled) {
+            if !found.iter().any(|f| &f.id == id) {
+                self.problem(
+                    PLUGINS_FILE,
+                    line_of(&text, &format!("{id:?}")),
+                    format!(
+                        "the plugin `{id}` is on, but `{}` is not there",
+                        plugin_path(id, PLUGIN_FILE)
+                    ),
+                );
+            }
+        }
+        for plugin in found {
+            if !file.is_enabled(&plugin.id) {
+                self.plugins_out
+                    .insert(plugin.id.clone(), "is not on in this game");
+                off.insert(plugin.id);
+                continue;
+            }
+            let path = plugin_path(&plugin.id, PLUGIN_FILE);
+            let manifest = match plugin.manifest {
+                Ok(manifest) => manifest,
+                Err(e) => {
+                    // The message starts with the file's name already.
+                    let message = e
+                        .strip_prefix(&format!("{path}: "))
+                        .unwrap_or(&e)
+                        .to_string();
+                    self.problem(&path, 0, message);
+                    off.insert(plugin.id);
+                    continue;
+                }
+            };
+            let text = std::fs::read_to_string(self.dir.join(&path)).unwrap_or_default();
+            if !manifest.ships {
+                self.plugins_out.insert(
+                    plugin.id.clone(),
+                    "is for making the game (`ships: false`): an export has none of its files",
+                );
+            }
+            if !manifest.runs_here() {
+                self.problem(
+                    &path,
+                    line_of(&text, "needs"),
+                    format!(
+                        "the plugin needs Ember {} and this is Ember {ENGINE_VERSION}",
+                        manifest.needs.as_deref().unwrap_or_default()
+                    ),
+                );
+            }
+            let scenes = manifest
+                .autoload
+                .iter()
+                .map(|scene| ("autoload", scene))
+                .chain(manifest.nodes.iter().map(|node| ("nodes", &node.scene)));
+            for (field, scene) in scenes {
+                if !self.exists(&plugin_path(&plugin.id, scene)) {
+                    self.problem(
+                        &path,
+                        line_of(&text, scene),
+                        format!("`{field}`: the plugin has no scene `{scene}`"),
+                    );
+                }
+            }
+        }
+        // What the game set that a plugin does not take.
+        if let Ok(plugins) = ProjectPlugins::open(&ember_assets::project::DirSource::new(&self.dir))
+        {
+            for note in plugins.notes {
+                let message = note
+                    .strip_prefix(&format!("{PLUGINS_FILE}: "))
+                    .unwrap_or(&note)
+                    .to_string();
+                self.problem(PLUGINS_FILE, 0, message);
+            }
+        }
+        off
+    }
+
     fn script(&mut self, path: &str) {
         // Editor scripts (ADR-091) live in `tools/`, which exports leave
-        // out; they need `editor`, so they are compiled, not run.
-        if path.starts_with("tools/") {
+        // out, and in a plugin's `editor/`; they need `editor`, so they
+        // are compiled, not run. So are test files, which need the
+        // `test` and `check` that `ember-editor test` gives them.
+        let plugin_editor = ember_assets::plugins::plugin_of(path)
+            .is_some_and(|(_, rel)| rel.starts_with("editor/"));
+        let test_file = path.ends_with(crate::game_test::FILE_SUFFIX);
+        if path.starts_with("tools/") || plugin_editor || test_file {
             let source = std::fs::read_to_string(self.dir.join(path)).unwrap_or_default();
             if let Err(e) = ember_script::editor::compile(path, &source) {
                 let (line, message) = split_located(path, &e.message);
@@ -826,6 +954,9 @@ impl Checker {
                     paths.insert(path);
                     continue;
                 }
+                if let Some(why) = self.left_out(rel, &instance) {
+                    self.problem(rel, line, format!("`{}` instances {why}", n.name));
+                }
                 let inner = self.root_of(&instance).unwrap_or_default();
                 let script = if n.script.is_empty() {
                     inner.script
@@ -839,6 +970,11 @@ impl Checker {
                     (!n.script.is_empty()).then(|| join(&root, &n.script)),
                 )
             };
+            if !n.script.is_empty()
+                && let Some(why) = self.left_out(rel, &join(&root, &n.script))
+            {
+                self.problem(rel, line, format!("`{}` has the script {why}", n.name));
+            }
             let Some(node) = self.classes.instantiate_node(&class) else {
                 // An instance's class is its scene's: told there.
                 broken_instance |= !n.instance.is_empty();

@@ -116,13 +116,29 @@ fn tests_are_found_by_name_outside_skipped_folders() {
         "scenes/forest_test.escene",
         "export/web/x.test.luau",
         ".hidden/y.test.luau",
+        "plugins/on/tests/on.test.luau",
+        "plugins/off/tests/off.test.luau",
+        "plugins/off/tests/off.test.escene",
     ] {
         write(&dir, f, "");
     }
+    // A plugin's own tests run only while it is on: off, its files
+    // could not `require` one another.
+    write(&dir, "plugins/on/plugin.ron", r#"(name: "On")"#);
+    write(&dir, "plugins/off/plugin.ron", r#"(name: "Off")"#);
+    write(
+        &dir,
+        "plugins.ron",
+        r#"(plugins: {"on": (), "off": (enabled: false)})"#,
+    );
     let (files, scenes) = find_tests(&dir);
     assert_eq!(
         files,
-        ["scripts/forest/life.test.luau", "tests/a.test.luau"]
+        [
+            "plugins/on/tests/on.test.luau",
+            "scripts/forest/life.test.luau",
+            "tests/a.test.luau"
+        ]
     );
     assert_eq!(scenes, ["scenes/walk.test.escene"]);
     let _ = std::fs::remove_dir_all(&dir);

@@ -133,6 +133,10 @@ pub const TABLES: &[(&str, &str)] = &[
         "assets",
         "The game's own files (v0.5 E1): whether one is there, before loading it.",
     ),
+    (
+        "plugins",
+        "The game's plugins (ADR-144): which are on, and what the game set on them in the editor's Plugins dialog. A plugin that does not ship is off in an exported game. Works outside callbacks too. See docs/guides/plugins.md.",
+    ),
 ];
 
 /// Every function a script can call.
@@ -160,7 +164,25 @@ pub const ENTRIES: &[Entry] = &[
     global(
         "require",
         "require(\"scripts/name\") → value",
-        "Another file's result, run once and shared. Only files under `scripts/`; `.luau` may be left off. A cycle is an error.",
+        "Another file's result, run once and shared. Files under `scripts/`, or in a plugin that is on (`require(\"plugins/dev-tool/menu\")`), but not a plugin's `editor/` folder; `.luau` may be left off. A cycle is an error.",
+    ),
+    table(
+        "plugins",
+        "enabled",
+        "plugins.enabled(id) → boolean",
+        "Whether the plugin `id` (its folder's name under `plugins/`) is on in this game. `false` in an exported game for a plugin that does not ship.",
+    ),
+    table(
+        "plugins",
+        "settings",
+        "plugins.settings(id) → table?",
+        "The plugin's settings by name, each at the game's value or its default (`plugins.settings(\"dev-tool\").open_key`). Read-only. `nil` when the plugin is off.",
+    ),
+    table(
+        "plugins",
+        "list",
+        "plugins.list() → { { id, name, version } }",
+        "The plugins that are on, by id.",
     ),
     table(
         "input",
@@ -1465,7 +1487,7 @@ the fixed script reloads it: nodes keep their fields, a stopped script
 starts again from `ready`.
 
 Engine tables and node methods work only inside a callback; `vec2`, `float`,
-`int`, `print`, `require`, `storage`, `saves` and `procgen` work anywhere.
+`int`, `print`, `require`, `storage`, `saves`, `procgen` and `plugins` work anywhere.
 ";
 
 const HANDLES: &str = "\

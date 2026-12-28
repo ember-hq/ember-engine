@@ -280,6 +280,14 @@ pub fn find_tests(dir: &Path) -> (Vec<String>, Vec<String>) {
     }
     let (mut files, mut scenes) = (Vec::new(), Vec::new());
     walk(dir, "", &mut files, &mut scenes);
+    // A plugin that is off is not part of the game: its own files
+    // could not even `require` one another.
+    let on = crate::plugins::for_scripts(dir);
+    let in_game = |path: &String| {
+        ember_assets::plugins::plugin_of(path).is_none_or(|(id, _)| on.is_enabled(id))
+    };
+    files.retain(in_game);
+    scenes.retain(in_game);
     files.sort();
     scenes.sort();
     (files, scenes)
@@ -353,7 +361,8 @@ pub fn run(args: TestArgs, classes: ClassDB) -> i32 {
 fn run_file(dir: &Path, file: &str, args: &TestArgs, report: &mut Report) {
     let printed: Rc<RefCell<Vec<String>>> = Rc::default();
     let root = dir.to_path_buf();
-    let made = LuaHost::for_tests(move |path| std::fs::read_to_string(root.join(path)).ok());
+    let made = LuaHost::for_tests(move |path| std::fs::read_to_string(root.join(path)).ok())
+        .map(|(host, tests)| (host.with_plugins(crate::plugins::for_scripts(dir)), tests));
     let (host, tests) = match made {
         Ok(made) => made,
         Err(e) => {

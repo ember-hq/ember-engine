@@ -113,6 +113,35 @@ impl EditorSettings {
             .unwrap_or(fallback)
     }
 
+    /// `plugins.libraries`: the folders the Plugins dialog offers plugins
+    /// from (ADR-144), each holding plugin folders. None by default.
+    pub fn plugin_libraries(&self) -> Vec<PathBuf> {
+        self.get("plugins", "libraries")
+            .and_then(Value::as_array)
+            .map(|dirs| {
+                dirs.iter()
+                    .filter_map(Value::as_str)
+                    // Written by hand too: `~` is the home folder, and
+                    // a path from nowhere in particular names no folder.
+                    .map(crate::app::start::expand_home)
+                    .filter(|d| d.is_absolute())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Set the folders plugins are offered from, in order, each once.
+    pub fn set_plugin_libraries(&mut self, dirs: &[PathBuf]) {
+        let mut seen: Vec<String> = Vec::new();
+        for dir in dirs {
+            let dir = dir.to_string_lossy().into_owned();
+            if !dir.trim().is_empty() && !seen.contains(&dir) {
+                seen.push(dir);
+            }
+        }
+        self.set("plugins", "libraries", seen);
+    }
+
     /// `help.last_seen_version`: the editor version whose What's new
     /// was shown (D13, ADR-117).
     pub fn help_last_seen_version(&self) -> Option<&str> {
@@ -390,6 +419,25 @@ mod tests {
         let back = EditorSettings::load(&dir);
         assert_eq!(back.layout(), d);
         assert_eq!(back.sections["play"]["default"], "scene");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn library_folders_written_by_hand_are_whole_paths() {
+        let dir = temp("libraries");
+        std::fs::create_dir_all(&dir).unwrap();
+        let whole = dir.join("kits");
+        let text = serde_json::json!({
+            "plugins": {"libraries": [whole, "~/ember-plugins", "kits/here", "  "]}
+        });
+        std::fs::write(path_in(&dir), text.to_string()).unwrap();
+        let found = EditorSettings::load(&dir).plugin_libraries();
+        // The home folder's `~` is read; a path from nowhere is not.
+        let mut want = vec![whole];
+        if let Some(home) = crate::project::home_dir() {
+            want.push(home.join("ember-plugins"));
+        }
+        assert_eq!(found, want);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

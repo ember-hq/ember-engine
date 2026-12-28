@@ -59,6 +59,13 @@ fn menus() -> Vec<(&'static str, Vec<Entry>)> {
                 Separator,
                 Item("Project Settings…", key(""), C::OpenSettings),
                 Item(
+                    "Plugins…",
+                    key(""),
+                    C::OpenPlugins {
+                        page: super::PluginsPage::Game,
+                    },
+                ),
+                Item(
                     "Export for Desktop",
                     key(""),
                     C::Export(crate::export::Target::Desktop),

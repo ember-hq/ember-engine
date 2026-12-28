@@ -84,6 +84,9 @@ impl EditorApp {
             get(p.editor_settings)
                 .and_then(|n| n.downcast_ref::<super::editor_settings::EditorSettingsPanel>())
                 .map(|s| s.shell.card),
+            get(p.plugins)
+                .and_then(|n| n.downcast_ref::<super::plugins_view::PluginsDialog>())
+                .map(|s| s.shell.card),
             get(p.add_node)
                 .and_then(|n| n.downcast_ref::<super::add_node::AddNodeDialog>())
                 .map(|d| d.card),

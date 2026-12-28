@@ -208,6 +208,19 @@ impl PlaySession {
         }
         let origins = scene_paths(&tree, root);
         let output = Arc::new(Mutex::new(Vec::new()));
+        // The game's plugins (ADR-144), as `ember-player` starts them.
+        let plugins = match &resources {
+            Some(r) => {
+                let (plugins, warnings) =
+                    crate::plugins::start(r.root(), &mut tree, doc.classes(), Some(r))
+                        .map_err(EditorError::Play)?;
+                if let Ok(mut out) = output.lock() {
+                    out.extend(warnings.into_iter().map(OutputLine::Warning));
+                }
+                plugins
+            }
+            None => Arc::default(),
+        };
         let unsaved = Arc::new(Mutex::new(unsaved));
         let texts = unsaved.clone();
         let host = resources.as_ref().map(|r| {
@@ -240,6 +253,7 @@ impl PlaySession {
                     };
                     let host = host
                         .with_classes(doc.shared_classes())
+                        .with_plugins(plugins.clone())
                         .with_time_limit(SCRIPT_LIMIT)
                         .with_print(move |line| {
                             if let Ok(mut out) = sink.lock() {

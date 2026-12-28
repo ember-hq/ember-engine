@@ -1,0 +1,547 @@
+//! The Plugins dialog (ADR-144) in the editor window, headless: File ›
+//! Plugins… lists the game's plugins; a switch turns one on or off and
+//! a control sets it, each written to `plugins.ron` at once; the
+//! Library page adds a folder of plugins, adds one to the game, updates
+//! one and the first page removes one, the old copies going to the
+//! trash. Add Node offers the scenes a plugin that is on names.
+
+use ember_assets::AssetServer;
+use ember_assets::plugins::{PluginsFile, SettingValue};
+use ember_assets::storage::Storage;
+use ember_core::MainLoop;
+use ember_core::math::Rect;
+use ember_editor::Document;
+use ember_editor::app::{
+    AddNodeDialog, EditorApp, EditorCommand, MenuBar, PluginChange, PluginsDialog, build_app_tree,
+    panel,
+};
+use ember_editor::prefs::EditorSettings;
+use ember_input::{Input, InputSink, Key};
+use ember_scene::{NodeId, SceneLoop};
+use ember_servers::{MockAudio, MockRenderer};
+use ember_ui::prelude::*;
+use glam::Vec2;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+type Editor = SceneLoop<MockRenderer, MockAudio>;
+
+const PROJECT: &str = r#"(
+    name: "Tester",
+    slug: "tester",
+    version: "0.1.0",
+    window: (width: 960, height: 540),
+    main_scene: "main.escene",
+)
+"#;
+
+const KIT: &str = r#"(
+    name: "Kit",
+    version: "1.0.0",
+    description: "Helpers every scene can require",
+    nodes: [
+        (name: "Kit Lantern", scene: "lantern.escene", description: "A light that sways"),
+    ],
+    settings: [
+        (name: "speed", default: 1.0, description: "How fast its timers run", min: 0.25, max: 8.0),
+        (name: "shake", default: true, description: "Shake the camera on a hit"),
+    ],
+)
+"#;
+
+const LANTERN: &str =
+    r#"(format: 1, uid: "uid://kit_lantern", nodes: [(name: "Lantern", class: "Node2D")])"#;
+
+fn temp(name: &str) -> PathBuf {
+    static N: AtomicU32 = AtomicU32::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "ember-editor-app-plugins-{name}-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// One trash folder for every test of this binary, set once: the
+/// variable is process-wide, so two values would race.
+fn trash() -> PathBuf {
+    static TRASH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    TRASH
+        .get_or_init(|| {
+            let dir = temp("trash");
+            // SAFETY: set once, before any test of this binary reads it.
+            unsafe { std::env::set_var("EMBER_TRASH_DIR", &dir) };
+            dir
+        })
+        .clone()
+}
+
+fn write(path: PathBuf, text: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+/// A game with the plugin `kit` (on), a library folder with a newer
+/// `kit`, a `shake` and a `future` that needs an engine not made yet,
+/// and the editor open on the game with an empty settings folder.
+fn editor() -> (Editor, PathBuf, PathBuf, PathBuf) {
+    trash();
+    let base = temp("game");
+    let (game, library, config) = (base.join("game"), base.join("library"), base.join("config"));
+    std::fs::create_dir_all(&config).unwrap();
+    write(game.join("game.eproject"), PROJECT);
+    let scene = r#"(format: 1, uid: "uid://main", nodes: [(name: "Main", class: "Node2D")])"#;
+    write(game.join("main.escene"), scene);
+    write(game.join("plugins/kit/plugin.ron"), KIT);
+    write(game.join("plugins/kit/lantern.escene"), LANTERN);
+    write(
+        game.join("plugins.ron"),
+        r#"(format: 1, plugins: {"kit": (enabled: true)})"#,
+    );
+    write(
+        library.join("kit/plugin.ron"),
+        &KIT.replace("1.0.0", "1.1.0"),
+    );
+    write(library.join("kit/lantern.escene"), LANTERN);
+    write(
+        library.join("shake/plugin.ron"),
+        r#"(name: "Screen Shake", version: "0.3.0", description: "A camera shake")"#,
+    );
+    write(
+        library.join("future/plugin.ron"),
+        r#"(name: "Future", version: "1.0.0", needs: "99.0")"#,
+    );
+    let doc = Document::open_with(
+        game.join("main.escene"),
+        ember_scene::builtin_classes(),
+        AssetServer::new(&game).unwrap(),
+    )
+    .unwrap();
+    let app = EditorApp::new(doc)
+        .with_project(game.clone(), "Tester".into())
+        .with_storage(Storage::in_dir("ember-editor", config.clone()));
+    let mut e = SceneLoop::new(
+        build_app_tree(app),
+        MockRenderer::new(),
+        MockAudio::new(),
+        Rect::new(0.0, 0.0, 1200.0, 900.0),
+    );
+    assert!(e.init());
+    e.draw();
+    settle(&mut e);
+    (e, game, library, config)
+}
+
+fn step(e: &mut Editor, input: Input) {
+    e.set_input(input);
+    e.process(1.0 / 60.0);
+    e.draw();
+}
+
+fn settle(e: &mut Editor) {
+    for _ in 0..4 {
+        step(e, Input::default());
+    }
+}
+
+fn app(e: &Editor) -> &EditorApp {
+    let root = e.tree.root().unwrap();
+    e.tree.get(root).unwrap().as_any().downcast_ref().unwrap()
+}
+
+fn request(e: &mut Editor, command: EditorCommand) {
+    let root = e.tree.root().unwrap();
+    e.tree
+        .get_as_mut::<EditorApp>(root)
+        .unwrap()
+        .request(command);
+    settle(e);
+}
+
+fn dialog(e: &Editor) -> PluginsDialog {
+    panel::<PluginsDialog>(&e.tree).unwrap().clone()
+}
+
+fn rect_of(e: &Editor, id: NodeId) -> Rect {
+    if let Some(b) = e.tree.get_as::<Button>(id) {
+        return b.rect();
+    }
+    if let Some(s) = e.tree.get_as::<Switch>(id) {
+        return s.track_rect();
+    }
+    e.tree.get_as::<TextInput>(id).unwrap().rect()
+}
+
+#[track_caller]
+fn click(e: &mut Editor, id: NodeId) {
+    let r = rect_of(e, id);
+    assert!(r.w > 0.0, "laid out");
+    let pos = Vec2::new(r.x + r.w / 2.0, r.y + r.h / 2.0);
+    for (pressed, down, released) in [(true, true, false), (false, false, true)] {
+        step(
+            e,
+            Input {
+                mouse_pos: pos,
+                mouse_left_pressed: pressed,
+                mouse_left_down: down,
+                mouse_left_released: released,
+                ..Input::default()
+            },
+        );
+    }
+    settle(e);
+}
+
+/// Click in the field `id`, select what it holds and type `text` over
+/// it.
+fn type_in(e: &mut Editor, id: NodeId, text: &str) {
+    click(e, id);
+    e.tree.get_as_mut::<TextInput>(id).unwrap().select_all();
+    step(
+        e,
+        Input {
+            chars_typed: text.chars().collect(),
+            ..Input::default()
+        },
+    );
+    settle(e);
+}
+
+fn press(e: &mut Editor, key: Key) {
+    step(
+        e,
+        Input {
+            keys_pressed: vec![key],
+            keys_down: vec![key],
+            ..Input::default()
+        },
+    );
+    settle(e);
+}
+
+fn open_plugins(e: &mut Editor) {
+    let m = panel::<MenuBar>(&e.tree).unwrap().clone();
+    let file = m.menus.iter().find(|m| m.title == "File").unwrap().clone();
+    click(e, file.button);
+    let item = file
+        .items
+        .iter()
+        .map(|(b, _)| *b)
+        .find(|&b| e.tree.get_as::<Button>(b).unwrap().text == "Plugins…")
+        .unwrap();
+    click(e, item);
+    assert!(dialog(e).is_open(&e.tree));
+}
+
+fn file(game: &Path) -> PluginsFile {
+    PluginsFile::load(game).unwrap()
+}
+
+fn version_in(game: &Path, id: &str) -> String {
+    let text = std::fs::read_to_string(game.join("plugins").join(id).join("plugin.ron")).unwrap();
+    let at = text.find("version: \"").unwrap() + 10;
+    text[at..].split('"').next().unwrap().to_string()
+}
+
+#[test]
+fn the_dialog_turns_a_plugin_on_and_off_and_sets_it() {
+    let (mut e, game, _, _) = editor();
+    open_plugins(&mut e);
+    let d = dialog(&e);
+    assert_eq!(d.rows.len(), 1);
+    let kit = d.rows[0].clone();
+    assert_eq!(kit.id, "kit");
+    assert!(e.tree.get_as::<Switch>(kit.switch).unwrap().is_on());
+    assert_eq!(kit.update, None, "no library yet: nothing to update from");
+    let names: Vec<&str> = kit.settings.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["speed", "shake"]);
+
+    // A switch setting is written when flipped.
+    click(&mut e, kit.settings[1].control);
+    assert_eq!(
+        file(&game).plugins["kit"].settings.get("shake"),
+        Some(&SettingValue::Bool(false))
+    );
+    assert_eq!(app(&e).plugins.note, "shake is false");
+
+    // A number is not written at each key: Return keeps it, and the
+    // dialog stays open.
+    let speed = kit.settings[0].control;
+    let kept = |game: &Path| file(game).plugins["kit"].settings.get("speed").cloned();
+    let shown = |e: &Editor| {
+        e.tree
+            .get_as::<TextInput>(speed)
+            .unwrap()
+            .text()
+            .to_string()
+    };
+    type_in(&mut e, speed, "3");
+    assert_eq!(kept(&game), None, "half typed, nothing is written");
+    press(&mut e, Key::Enter);
+    assert_eq!(kept(&game), Some(SettingValue::Float(3.0)));
+    assert!(dialog(&e).is_open(&e.tree));
+    assert_eq!(
+        dialog(&e).rows[0].settings[0].control,
+        speed,
+        "the field is not made again under the keyboard"
+    );
+    // One out of range is refused: the file keeps the last good one,
+    // and the field shows it again.
+    type_in(&mut e, speed, "30");
+    assert_eq!(shown(&e), "30");
+    press(&mut e, Key::Enter);
+    let note = app(&e).plugins.note.clone();
+    assert!(
+        note.starts_with("Not done:") && note.contains("0.25"),
+        "{note}"
+    );
+    assert_eq!(kept(&game), Some(SettingValue::Float(3.0)));
+    assert_eq!(shown(&e), "3");
+    // Anything else done in the dialog keeps what was typed first.
+    type_in(&mut e, speed, "2");
+    click(&mut e, kit.settings[1].control);
+    assert_eq!(kept(&game), Some(SettingValue::Float(2.0)));
+    assert_eq!(
+        file(&game).plugins["kit"].settings.get("shake"),
+        None,
+        "flipped back to its default, which the file does not repeat"
+    );
+    // Escape closes and drops what is half typed; Done keeps it.
+    type_in(&mut e, speed, "7");
+    press(&mut e, Key::Escape);
+    assert!(!dialog(&e).is_open(&e.tree));
+    assert_eq!(kept(&game), Some(SettingValue::Float(2.0)));
+    open_plugins(&mut e);
+    let kit = dialog(&e).rows[0].clone();
+    type_in(&mut e, kit.settings[0].control, "3");
+    let done = dialog(&e).shell.primary;
+    click(&mut e, done);
+    assert!(!dialog(&e).is_open(&e.tree));
+    assert_eq!(kept(&game), Some(SettingValue::Float(3.0)));
+    open_plugins(&mut e);
+    let kit = dialog(&e).rows[0].clone();
+
+    // Off: its settings fold away, and the game keeps what it set.
+    click(&mut e, kit.switch);
+    assert!(!file(&game).is_enabled("kit"));
+    assert_eq!(app(&e).plugins.note, "Kit is off");
+    let d = dialog(&e);
+    assert!(d.rows[0].settings.is_empty());
+    assert!(!e.tree.get_as::<Switch>(d.rows[0].switch).unwrap().is_on());
+    assert_eq!(
+        file(&game).plugins["kit"].settings.get("speed"),
+        Some(&SettingValue::Float(3.0))
+    );
+    click(&mut e, d.rows[0].switch);
+    assert!(file(&game).is_enabled("kit"));
+    assert_eq!(dialog(&e).rows[0].settings.len(), 2);
+
+    // Done closes; there is nothing to save or cancel.
+    let done = dialog(&e).shell.primary;
+    click(&mut e, done);
+    assert!(!dialog(&e).is_open(&e.tree));
+    assert!(!app(&e).plugins.open);
+}
+
+#[test]
+fn the_library_adds_updates_and_the_game_removes() {
+    let (mut e, game, library, config) = editor();
+    let trash = trash();
+    open_plugins(&mut e);
+    let d = dialog(&e);
+    click(&mut e, d.shell.nav[1]);
+    assert!(dialog(&e).available.is_empty(), "no library folder yet");
+
+    // A folder of plugins, typed: kept in the editor's settings.
+    e.tree
+        .get_as_mut::<TextInput>(d.folder_field)
+        .unwrap()
+        .set_text(library.display().to_string());
+    click(&mut e, d.add_folder);
+    assert_eq!(app(&e).plugins.note, "Added the folder: 3 plugins");
+    assert_eq!(
+        EditorSettings::load(&config).plugin_libraries(),
+        vec![library.clone()]
+    );
+    let d = dialog(&e);
+    let ids: Vec<&str> = d.available.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(ids, ["kit", "future", "shake"], "the game's first");
+    let button = |d: &PluginsDialog, id: &str| {
+        d.available
+            .iter()
+            .find(|(i, _)| i == id)
+            .unwrap()
+            .1
+            .unwrap()
+    };
+    assert_eq!(
+        e.tree.get_as::<Button>(button(&d, "kit")).unwrap().text,
+        "Update"
+    );
+    assert!(
+        e.tree
+            .get_as::<Button>(button(&d, "future"))
+            .unwrap()
+            .is_disabled(),
+        "it needs an engine this one is not"
+    );
+
+    // Add copies it into the game and turns it on.
+    click(&mut e, button(&d, "shake"));
+    assert!(game.join("plugins/shake/plugin.ron").is_file());
+    assert!(file(&game).is_enabled("shake"));
+    assert_eq!(app(&e).plugins.note, "Added Screen Shake, and turned it on");
+    let d = dialog(&e);
+    let shake = d.available.iter().find(|(id, _)| id == "shake").unwrap();
+    assert_eq!(shake.1, None, "it is in the game now");
+
+    // A plugin that cannot run here is not copied.
+    click(&mut e, button(&d, "future"));
+    assert!(!game.join("plugins/future").exists());
+
+    // Update takes the library's copy; the game's goes to the trash.
+    assert_eq!(version_in(&game, "kit"), "1.0.0");
+    click(&mut e, button(&d, "kit"));
+    assert_eq!(version_in(&game, "kit"), "1.1.0");
+    assert!(file(&game).is_enabled("kit"));
+    assert!(trash.join("kit/plugin.ron").is_file());
+    let note = app(&e).plugins.note.clone();
+    assert!(note.starts_with("Updated Kit"), "{note}");
+
+    // The first page lists both; Remove takes one out of the game.
+    let d = dialog(&e);
+    click(&mut e, d.shell.nav[0]);
+    let d = dialog(&e);
+    let ids: Vec<&str> = d.rows.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(ids, ["kit", "shake"]);
+    click(&mut e, d.rows[1].remove);
+    assert!(!game.join("plugins/shake").exists());
+    assert!(trash.join("shake/plugin.ron").is_file());
+    assert!(!file(&game).plugins.contains_key("shake"));
+    assert_eq!(dialog(&e).rows.len(), 1);
+
+    // Forget: the editor stops looking in the folder, which stays.
+    let d = dialog(&e);
+    click(&mut e, d.shell.nav[1]);
+    let d = dialog(&e);
+    click(&mut e, d.folders[0]);
+    assert!(EditorSettings::load(&config).plugin_libraries().is_empty());
+    assert!(library.join("kit/plugin.ron").is_file());
+    assert!(dialog(&e).available.is_empty());
+}
+
+#[test]
+fn escape_closes_the_dialog() {
+    let (mut e, _, _, _) = editor();
+    open_plugins(&mut e);
+    step(
+        &mut e,
+        Input {
+            keys_pressed: vec![Key::Escape],
+            keys_down: vec![Key::Escape],
+            ..Input::default()
+        },
+    );
+    settle(&mut e);
+    assert!(!dialog(&e).is_open(&e.tree));
+}
+
+#[test]
+fn add_node_offers_the_scenes_of_a_plugin_that_is_on() {
+    let (mut e, game, _, _) = editor();
+    let add = |e: &Editor| panel::<AddNodeDialog>(&e.tree).unwrap().clone();
+    let search = |e: &mut Editor, text: &str| {
+        request(e, EditorCommand::OpenAddNode);
+        step(
+            e,
+            Input {
+                chars_typed: text.chars().collect(),
+                ..Input::default()
+            },
+        );
+        settle(e);
+    };
+    search(&mut e, "lantern");
+    assert_eq!(add(&e).highlighted(), Some("Kit Lantern"));
+    step(
+        &mut e,
+        Input {
+            keys_pressed: vec![Key::Enter],
+            keys_down: vec![Key::Enter],
+            ..Input::default()
+        },
+    );
+    settle(&mut e);
+    assert!(!add(&e).is_open(&e.tree));
+    let rows = app(&e).doc.outline();
+    let lantern = rows.iter().find(|r| r.name == "Lantern").expect("added");
+    assert_eq!(
+        lantern.instance.as_deref(),
+        Some("plugins/kit/lantern.escene"),
+        "an instance of the plugin's scene"
+    );
+
+    // Off, the plugin offers nothing.
+    std::fs::write(
+        game.join("plugins.ron"),
+        r#"(format: 1, plugins: {"kit": (enabled: false)})"#,
+    )
+    .unwrap();
+    search(&mut e, "lantern");
+    assert_eq!(add(&e).highlighted(), None);
+}
+
+#[test]
+fn a_plugin_whose_scene_is_open_is_not_removed_or_updated() {
+    let (mut e, game, library, _) = editor();
+    request(
+        &mut e,
+        EditorCommand::Plugin(PluginChange::AddLibrary(library.display().to_string())),
+    );
+    let scene = game.join("plugins/kit/lantern.escene");
+    request(
+        &mut e,
+        EditorCommand::OpenScene("plugins/kit/lantern.escene".into()),
+    );
+    assert_eq!(app(&e).doc.path(), Some(scene.as_path()));
+    open_plugins(&mut e);
+    let kit = dialog(&e).rows[0].clone();
+    click(&mut e, kit.remove);
+    let note = app(&e).plugins.note.clone();
+    assert!(note.contains("lantern.escene is open"), "{note}");
+    assert!(scene.is_file());
+    click(&mut e, kit.update.expect("the library has a newer kit"));
+    let note = app(&e).plugins.note.clone();
+    assert!(note.contains("lantern.escene is open"), "{note}");
+    assert_eq!(version_in(&game, "kit"), "1.0.0");
+}
+
+#[test]
+fn a_plugin_that_does_not_read_or_is_not_there_can_be_turned_off() {
+    let (mut e, game, _, _) = editor();
+    write(game.join("plugins/kit/plugin.ron"), "(name: )");
+    write(
+        game.join("plugins.ron"),
+        r#"(format: 1, plugins: {"kit": (), "lost": ()})"#,
+    );
+    open_plugins(&mut e);
+    let d = dialog(&e);
+    let ids: Vec<&str> = d.rows.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(ids, ["kit", "lost"]);
+    // The rows are made again after each change.
+    for i in 0..2 {
+        let row = dialog(&e).rows[i].clone();
+        click(&mut e, row.switch);
+        assert!(!file(&game).is_enabled(&row.id), "{} is off", row.id);
+    }
+    // Off, a plugin that does not read cannot be turned back on.
+    let d = dialog(&e);
+    click(&mut e, d.rows[0].switch);
+    assert!(!file(&game).is_enabled("kit"));
+    // The line with no folder is removed from the file.
+    click(&mut e, d.rows[1].remove);
+    assert!(!file(&game).plugins.contains_key("lost"));
+    assert_eq!(app(&e).plugins.note, "Removed lost from plugins.ron");
+}

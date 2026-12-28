@@ -9,6 +9,8 @@ mod error;
 mod handle;
 mod id;
 pub mod persistence;
+// Plugins: `plugins/<id>/plugin.ron` and the game's `plugins.ron` (ADR-144).
+pub mod plugins;
 // A game as a project folder: `game.eproject` (ADR-067).
 pub mod project;
 mod server;

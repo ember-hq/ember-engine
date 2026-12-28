@@ -11,7 +11,51 @@ use std::sync::Arc;
 
 use ember_assets::AssetServer;
 
-use crate::{AnimatedSprite, ChunkedTileMap, NodeId, NodeTree, SpriteFrames, TileMap, TileSet};
+use crate::{
+    AnimatedSprite, ChunkedTileMap, NodeId, NodeTree, PackedScene, SceneError, SpriteFrames,
+    TileMap, TileSet,
+};
+use ember_core::ClassDB;
+
+/// Build `text`, the scene file at the game path `path`, beside the
+/// running scene and keep it through every scene change: what a plugin
+/// starts the game with (its `autoload`, ADR-144). The scene's root
+/// becomes a persistent node (ADR-059), so any scene finds it by name
+/// with `tree.persistent`. With `assets` its `instance:` entries are
+/// resolved and its tile sets and sprite frames attached. Errors name
+/// `path`; a failed build leaves the tree as it was.
+pub fn add_autoload(
+    tree: &mut NodeTree,
+    classes: &ClassDB,
+    assets: Option<&AssetServer>,
+    path: &str,
+    text: &str,
+) -> Result<NodeId, SceneError> {
+    let named = |e: SceneError| match e {
+        SceneError::Parse(m) => SceneError::Parse(format!("{path}: {m}")),
+        SceneError::DuplicatePersistent(name) => SceneError::Parse(format!(
+            "{path}: its root is named `{name}`, as another scene the game starts with is; \
+             rename one"
+        )),
+        other => SceneError::Parse(format!("{path}: {other}")),
+    };
+    let scene = PackedScene::from_ron(text).map_err(named)?;
+    let root = match assets {
+        Some(assets) => scene.instantiate_with(classes, assets, tree),
+        None => scene.instantiate(classes, tree),
+    }
+    .map_err(named)?;
+    if let Err(e) = tree.make_persistent(root) {
+        let _ = tree.remove(root);
+        return Err(named(e));
+    }
+    if let Some(assets) = assets {
+        for failed in attach_resources(tree, root, assets) {
+            ember_core::log_warn!("⚠️  {path}: {failed}");
+        }
+    }
+    Ok(root)
+}
 
 /// Attach what `root` and its descendants name, through `assets`.
 /// Returns the paths that failed, with why; the nodes stay without.

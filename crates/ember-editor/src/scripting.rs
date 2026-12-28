@@ -57,7 +57,8 @@ impl Workspace {
         })?;
         let root = dir.clone();
         let scripts = LuaHost::new(move |p| std::fs::read_to_string(root.join(p)).ok())
-            .map_err(|e| EditorError::Io(e.to_string()))?;
+            .map_err(|e| EditorError::Io(e.to_string()))?
+            .with_plugins(crate::plugins::for_scripts(&dir));
         Ok(Self {
             dir,
             classes,

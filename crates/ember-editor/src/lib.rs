@@ -19,6 +19,8 @@
 //!   and the pictures made with none (`render`, `play`, ADR-100).
 //! - [`bridge`], [`mcp`]: the editor bridge an MCP client reaches the
 //!   open window through, and `ember-editor mcp` (ADR-103).
+//! - [`plugins`]: a game's plugins, listed, added, turned on and set
+//!   (ADR-144).
 
 pub mod alloc_count;
 pub mod app;
@@ -46,6 +48,7 @@ pub mod perf;
 pub mod pictures;
 pub mod play;
 pub mod play_window;
+pub mod plugins;
 pub mod prefs;
 pub mod project;
 pub mod recent;

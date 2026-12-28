@@ -57,6 +57,7 @@ pub mod outline;
 pub mod output;
 pub mod pace;
 pub mod palette;
+pub mod plugins_view;
 pub mod preview;
 pub mod procgen_view;
 pub mod profiler_view;
@@ -94,6 +95,7 @@ pub use menu::{Menu, MenuBar, MenuState};
 pub use outline::{DockTab, Outline};
 pub use output::{OutputPanel, output_rect};
 pub use palette::{PALETTE_H, Palette, Tool, palette_rect};
+pub use plugins_view::{PluginChange, PluginsDialog, PluginsPage, PluginsState};
 pub use preview::{
     game_camera, node_box, node_rect, pick, preview_camera, preview_zoom, scene_bounds,
 };
@@ -180,6 +182,12 @@ pub enum EditorCommand {
     /// Close it, adding nothing.
     CloseAddNode,
     Add(&'static str),
+    /// Add a scene one of the game's plugins offers as a node (ADR-144):
+    /// the name the plugin gives it, and its path in the game.
+    AddPluginScene {
+        name: &'static str,
+        scene: &'static str,
+    },
     Rename(String),
     Shift(Shift),
     SaveAndQuit,
@@ -311,6 +319,12 @@ pub enum EditorCommand {
     },
     /// A change made in Editor Settings (D7.7).
     EditorSetting(editor_settings::Change),
+    /// File › Plugins…: the game's plugins and the library's (ADR-144).
+    OpenPlugins {
+        page: plugins_view::PluginsPage,
+    },
+    /// A change asked in the Plugins dialog.
+    Plugin(plugins_view::PluginChange),
     /// Open a project-relative `.luau` in the script view.
     OpenScriptFile(String),
     /// Open a script with the caret on a line (1-based): an error's
@@ -467,6 +481,8 @@ pub struct Panels {
     pub alert: NodeId,
     /// Editor Settings (D7.7).
     pub editor_settings: NodeId,
+    /// The Plugins dialog (ADR-144).
+    pub plugins: NodeId,
     /// The Add Node dialog (D7.8).
     pub add_node: NodeId,
     /// Help (D13).
@@ -672,6 +688,8 @@ pub struct EditorApp {
     pub storage: Option<Storage>,
     /// Editor Settings' state, and the theme file's watch (D7.7).
     pub prefs: editor_settings::PrefsState,
+    /// The Plugins dialog's state (ADR-144).
+    pub plugins: plugins_view::PluginsState,
     /// Autosave's copies and the question about what a gone editor left
     /// (D9).
     pub autosave: autosave::Autosave,
@@ -848,6 +866,7 @@ impl EditorApp {
             project: None,
             storage: None,
             prefs: editor_settings::PrefsState::default(),
+            plugins: plugins_view::PluginsState::default(),
             autosave: Default::default(),
             locks: Default::default(),
             files_stale: true,
@@ -1737,8 +1756,13 @@ impl EditorApp {
         {
             return info.clone();
         }
+        let plugins = crate::plugins::for_scripts(&root);
         let info = ember_script::LuaHost::new(move |p| std::fs::read_to_string(root.join(p)).ok())
-            .map(|h| h.with_print(|_| {}).with_time_limit(CHECK_LIMIT))
+            .map(|h| {
+                h.with_print(|_| {})
+                    .with_time_limit(CHECK_LIMIT)
+                    .with_plugins(plugins)
+            })
             .map_err(|e| e.to_string())
             .and_then(|host| host.describe(path));
         self.script_infos
@@ -3597,6 +3621,10 @@ impl EditorApp {
             return;
         }
         let root = self.files_root();
+        let plugins = root
+            .as_deref()
+            .map(crate::plugins::for_scripts)
+            .unwrap_or_default();
         let (path, text) = key.clone();
         let reader_path = path.clone();
         let result = if path.ends_with(".eshader") {
@@ -3613,7 +3641,11 @@ impl EditorApp {
                     std::fs::read_to_string(root.as_ref()?.join(p)).ok()
                 }
             })
-            .map(|h| h.with_print(|_| {}).with_time_limit(CHECK_LIMIT))
+            .map(|h| {
+                h.with_print(|_| {})
+                    .with_time_limit(CHECK_LIMIT)
+                    .with_plugins(plugins)
+            })
             .map_err(|e| e.to_string())
             .and_then(|host| host.describe(&path))
             .map(|_| ())
@@ -4086,6 +4118,12 @@ impl EditorApp {
                 *slot = es;
             }
         }
+        if let Some(mut d) = node_mut::<PluginsDialog>(tree, p.plugins).cloned() {
+            d.set_icons(tree, sheet);
+            if let Some(slot) = node_mut::<PluginsDialog>(tree, p.plugins) {
+                *slot = d;
+            }
+        }
         if let Some(mut a) = node_mut::<AddNodeDialog>(tree, p.add_node).cloned() {
             a.set_icons(tree, sheet);
             if let Some(slot) = node_mut::<AddNodeDialog>(tree, p.add_node) {
@@ -4377,6 +4415,22 @@ impl EditorApp {
         }
     }
 
+    /// Add a plugin's scene (ADR-144) as an instance under the
+    /// selection (or the root): one undoable `AddInstance`.
+    fn add_plugin_scene(&mut self, name: &str, scene: &str) {
+        let parent = self
+            .selected
+            .filter(|&id| self.doc.is_live(id))
+            .unwrap_or_else(|| self.doc.root());
+        match self.doc.add_instance(parent, scene, None) {
+            Ok(id) => {
+                self.report(&format!("Added {name} ({scene})"), Ok(()));
+                self.select(Some(id));
+            }
+            Err(e) => self.status = e.to_string(),
+        }
+    }
+
     fn edit(&mut self, node: NodeId, key: &'static str, edit: Edit) {
         let r = match edit {
             Edit::Set(v) => self.doc.set_property(node, key, &v),
@@ -4448,6 +4502,11 @@ impl EditorApp {
                     self.close_add_node(ctx.tree(), panels, Some(class));
                     self.show_dock(ctx, DockTab::Scene);
                     self.add_class(class);
+                }
+                EditorCommand::AddPluginScene { name, scene } => {
+                    self.close_add_node(ctx.tree(), panels, Some(name));
+                    self.show_dock(ctx, DockTab::Scene);
+                    self.add_plugin_scene(name, scene);
                 }
                 EditorCommand::FocusRename => self.focus_rename(ctx.tree(), panels),
                 EditorCommand::Quit => return self.request_close(ctx.tree(), panels),
@@ -4597,6 +4656,8 @@ impl EditorApp {
                     self.open_editor_settings(page, ctx.tree(), panels);
                 }
                 EditorCommand::EditorSetting(change) => self.editor_setting(change, ctx, panels),
+                EditorCommand::OpenPlugins { page } => self.open_plugins(page, ctx, panels),
+                EditorCommand::Plugin(change) => self.plugin_change(change, ctx, panels),
                 EditorCommand::TogglePlay
                 | EditorCommand::ViewGame
                 | EditorCommand::PlayIn(_)
@@ -5094,6 +5155,10 @@ impl EditorApp {
         if let Some(d) = self.settings.clone() {
             with_panel::<SettingsPanel>(ctx, p.settings, |sp, ctx| sp.sync(ctx, &d));
         }
+        if self.plugins.open {
+            let (state, window) = (self.plugins.clone(), self.layout.window);
+            with_panel::<PluginsDialog>(ctx, p.plugins, |d, ctx| d.sync(ctx, &state, window));
+        }
         if std::mem::take(&mut self.inspector_stale) {
             with_panel::<Inspector>(ctx, p.inspector, |i, ctx| {
                 i.show(ctx, doc, selected, &extras)
@@ -5233,6 +5298,19 @@ impl EditorApp {
             .as_ref()
             .map(|(dir, _)| dir.clone())
             .or_else(|| self.scene_root.clone())
+    }
+
+    /// The open scene's path in the game, when it is saved there.
+    fn current_rel(&self) -> Option<String> {
+        scene_rel_path(&self.files_root()?, self.doc.path()?)
+    }
+
+    /// The game's plugins changed: what was read of its scripts (their
+    /// exports, what is wrong in the open one) went by the old ones.
+    fn plugins_changed(&mut self) {
+        self.script_infos.clear();
+        self.script_checked = None;
+        self.inspector_stale = true;
     }
 
     /// Drag a scene or an image row from the Project tab and drop it on
@@ -5844,6 +5922,12 @@ impl Node for EditorApp {
         if prefs_open && !alerting && !modal {
             self.editor_settings_keys(&input, escape, ctx, panels);
         }
+        // The Plugins dialog (ADR-144).
+        let plugging = self.plugins.open && !playing;
+        if plugging && !alerting && !modal && !prefs_open {
+            self.plugins_keys(&input, escape, ctx.tree(), panels);
+        }
+        let prefs_open = prefs_open || plugging;
         // The Add Node dialog (D7.8).
         let adding = !playing && self.add_node_open(ctx.tree(), panels);
         if adding && !alerting && !modal && !prefs_open {
@@ -6645,6 +6729,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
     let settings = SettingsPanel::build(tree, ui_root, &layout);
     // The alert last: it asks over everything, a dialog too.
     let editor_settings = EditorSettingsPanel::build(tree, ui_root, &layout);
+    let plugins = PluginsDialog::build(tree, ui_root, &layout);
     let add_node = AddNodeDialog::build(tree, ui_root);
     let help = HelpWindow::build(tree, ui_root);
     let alert = UnsavedAlert::build(tree, ui_root);
@@ -6669,6 +6754,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
         docks: add(tree, root, docks),
         alert: add(tree, root, alert),
         editor_settings: add(tree, root, editor_settings),
+        plugins: add(tree, root, plugins),
         add_node: add(tree, root, add_node),
         help: add(tree, root, help),
     };

@@ -65,6 +65,15 @@ const NAME_X: f32 = ROW_INSET + ROW_ICON + space::SM;
 
 /// The size, font and colour of the theme's `role` (custom-drawn text
 /// takes the same type scale as labels).
+/// The icon of a row: its class's, or a scene's for a plugin's entry.
+fn entry_icon(class: &str, scene: bool) -> crate::icons::Icon {
+    if scene {
+        crate::icons::Icon::FileScene
+    } else {
+        class_icon(class, false)
+    }
+}
+
 fn role(ui: &UiDrawContext, role: TextRole) -> (f32, Option<ember_servers::FontId>, Color) {
     let (size, font, color) = ui.theme().text_style(role);
     (size, ui.theme().font(font), color)
@@ -382,13 +391,71 @@ pub const GAME_CLASS: ClassInfo = ClassInfo {
     based_on: None,
 };
 
-/// A class the dialog offers.
+/// A class the dialog offers, or a scene one of the game's plugins
+/// offers as a node (ADR-144).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Entry {
+    /// The class, or the name the plugin gives its scene.
     pub class: &'static str,
-    /// Its Add Node group's title (ADR-069).
+    /// Its Add Node group's title (ADR-069); a plugin's name.
     pub group: &'static str,
     pub info: ClassInfo,
+    /// The scene that is added, for a plugin's entry: an instance of
+    /// it, as one placed from the Project tab.
+    pub scene: Option<&'static str>,
+}
+
+/// `text` kept for the life of the editor: the dialog's entries are
+/// `&'static`, as the classes' names are. Each text is kept once, and
+/// there are only as many as the plugins' `nodes` lines.
+fn keep(text: &str) -> &'static str {
+    static KEPT: std::sync::Mutex<std::collections::BTreeSet<&'static str>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(have) = kept.get(text) {
+        return have;
+    }
+    let leaked: &'static str = Box::leak(text.to_string().into_boxed_str());
+    kept.insert(leaked);
+    leaked
+}
+
+/// The scenes the plugins that are on offer as nodes (`nodes` in their
+/// `plugin.ron`), each plugin a group of its own, after the classes.
+pub fn plugin_entries(plugins: &ember_assets::plugins::ProjectPlugins) -> Vec<Entry> {
+    plugins
+        .iter()
+        .flat_map(|plugin| {
+            let group = keep(&plugin.manifest.name);
+            plugin.manifest.nodes.iter().map(move |node| {
+                let scene = ember_assets::plugins::plugin_path(&plugin.id, &node.scene);
+                let summary = if node.description.is_empty() {
+                    format!("A scene of the plugin {group}")
+                } else {
+                    node.description.clone()
+                };
+                let doc = format!(
+                    "{}Adds the scene {scene} as an instance: the plugin keeps what is in it, \
+                     and the game sets what the scene lets it set.",
+                    if node.description.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{}. ", node.description.trim_end_matches('.'))
+                    }
+                );
+                Entry {
+                    class: keep(&node.name),
+                    group,
+                    info: ClassInfo {
+                        summary: keep(&summary),
+                        doc: keep(&doc),
+                        based_on: None,
+                    },
+                    scene: Some(keep(&scene)),
+                }
+            })
+        })
+        .collect()
 }
 
 /// The entries of `groups` (`Document::addable_groups`), in their order.
@@ -400,6 +467,7 @@ pub fn entries(groups: &[(&'static str, Vec<&'static str>)]) -> Vec<Entry> {
                 class,
                 group,
                 info: class_info(class),
+                scene: None,
             })
         })
         .collect()
@@ -563,6 +631,8 @@ pub enum ListRow {
         class: &'static str,
         summary: &'static str,
         hits: Vec<usize>,
+        /// A plugin's scene, not a class.
+        scene: bool,
     },
 }
 
@@ -589,6 +659,7 @@ pub fn rows(query: &str, entries: &[Entry], recent: &[&'static str]) -> Vec<List
             class: e.class,
             summary: e.info.summary,
             hits,
+            scene: e.scene.is_some(),
         }
     };
     if !query.trim().is_empty() {
@@ -800,6 +871,7 @@ impl Control for ClassList {
                     class,
                     summary,
                     hits,
+                    scene,
                     ..
                 } => {
                     let on = self.highlight == Some(i);
@@ -810,7 +882,7 @@ impl Control for ClassList {
                     }
                     let mid = r.y + r.h / 2.0;
                     if let Some(sheet) = self.icons {
-                        let icon = class_icon(class, false);
+                        let icon = entry_icon(class, *scene);
                         let tint = icon.kind().map_or(p.text_secondary, |k| k.color());
                         sheet.image(icon).draw(
                             ui,
@@ -959,7 +1031,7 @@ impl Control for ClassCard {
             }
             return;
         };
-        let icon = class_icon(e.class, false);
+        let icon = entry_icon(e.class, e.scene.is_some());
         let tint = icon.kind().map_or(p.text_secondary, |k| k.color());
         // The class's tile: its colour, faint, under its icon.
         let tile = Rect::new(x, rect.y + pad, 48.0, 48.0);
@@ -983,6 +1055,7 @@ impl Control for ClassCard {
         );
         y += m.height + space::STACK_GAP;
         let lineage = match e.info.based_on {
+            _ if e.scene.is_some() => format!("A scene of the plugin {}", e.group),
             Some(b) => format!("Based on {b}"),
             None if e.info == GAME_CLASS => "From your game".to_string(),
             None if e.class == "Node" => "What every node is built on".to_string(),
@@ -1016,7 +1089,13 @@ impl Control for ClassCard {
             .iter()
             .find(|(c, _)| *c == e.class)
             .map(|(_, s)| s.join(", "));
-        let mut facts = vec![("Group", e.group.to_string())];
+        let mut facts = match e.scene {
+            Some(scene) => vec![
+                ("Plugin", e.group.to_string()),
+                ("Scene", scene.to_string()),
+            ],
+            None => vec![("Group", e.group.to_string())],
+        };
         if let Some(s) = signals {
             facts.push(("Emits", s));
         }
@@ -1328,6 +1407,21 @@ impl AddNodeDialog {
         }
     }
 
+    /// What adds the highlighted row: its class, or its plugin's scene.
+    pub fn add_command(&self) -> Option<EditorCommand> {
+        let ListRow::Class { entry, .. } = self.rows.get(self.highlight?)? else {
+            return None;
+        };
+        let e = self.entries.get(*entry)?;
+        Some(match e.scene {
+            Some(scene) => EditorCommand::AddPluginScene {
+                name: e.class,
+                scene,
+            },
+            None => EditorCommand::Add(e.class),
+        })
+    }
+
     /// Light row `row` (a class row).
     pub fn set_highlight(&mut self, tree: &mut NodeTree, row: usize) {
         if self.rows.get(row).is_some_and(ListRow::is_class) {
@@ -1447,12 +1541,12 @@ impl ember_scene::Node for AddNodeDialog {
             if let Some(r) = node_mut::<UiRoot>(ctx.tree(), d.ui_root) {
                 r.request_focus(Some(d.search));
             }
-            let add = ev.double.then(|| d.highlighted()).flatten();
+            let add = ev.double.then(|| d.add_command()).flatten();
             store(ctx, me, d);
-            if let Some(class) = add {
+            if let Some(command) = add {
                 ctx.emit(CommandRequested {
                     sender: me,
-                    command: EditorCommand::Add(class),
+                    command,
                 });
             }
         });
@@ -1513,12 +1607,12 @@ impl super::EditorApp {
         let class = self.doc.class_of(parent).unwrap_or("Node");
         let query = self.dev_add_filter.take().unwrap_or_default();
         d.place(tree, &self.layout);
-        d.open(
-            tree,
-            entries(&self.doc.addable_groups()),
-            (&name, class),
-            &query,
-        );
+        let mut offered = entries(&self.doc.addable_groups());
+        // The scenes the game's plugins offer as nodes (ADR-144).
+        if let Some((root, _)) = &self.project {
+            offered.extend(plugin_entries(&crate::plugins::for_scripts(root)));
+        }
+        d.open(tree, offered, (&name, class), &query);
         Self::store_add_dialog(tree, panels, d);
         self.status = format!("Pick a node to add under {name}");
     }
@@ -1586,11 +1680,11 @@ impl super::EditorApp {
         if let Some(l) = node_mut::<ClassList>(tree, d.list) {
             l.hover = hover;
         }
-        let add = pressed(Key::Enter).then(|| d.highlighted()).flatten();
+        let add = pressed(Key::Enter).then(|| d.add_command()).flatten();
         let outside = input.mouse_left_pressed && d.outside(tree, input.mouse_pos);
         Self::store_add_dialog(tree, panels, d);
-        if let Some(class) = add {
-            self.request(EditorCommand::Add(class));
+        if let Some(command) = add {
+            self.request(command);
         } else if escape || outside {
             // Closed with the other requests, after the scene view has
             // seen the click (and left it, the dialog being open).
