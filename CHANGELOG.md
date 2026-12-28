@@ -512,6 +512,14 @@ the starter kit.
   the engine itself writes there with characters the font has not (the
   helpers' `→`, a table cut short with `…`) is spelled plainly (`->`,
   `...`). `Fonts::draws` tells whether a font has a character.
+- **A volume that is not a number could stop a web game.** The browser
+  refuses such a gain, and the error ended the page's frame loop. A
+  volume or a master volume that is no number is now silence.
+- **Two small leaks in a web build's sound.** A clip destroyed while
+  the browser was still decoding it was kept by the page once decoded,
+  and every sound ever played was remembered for a later `stop`. The
+  clip is now let go when the browser is done with it, and only the
+  last 256 sounds played once are remembered (and every looped one).
 
 - **A normal map is cut by its sprite, the first one too.** The first
   sprite with a normal map in a frame was not cut by its own picture,
