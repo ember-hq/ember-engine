@@ -521,7 +521,58 @@ the starter kit.
   its frame times in `window.__ember`: type `__ember.stats()` in the
   browser's console to see the mean and p95 frame time.
 
+### Changed
+
+- **Sound on the desktop is the engine's own** (ADR-142, stage 4 of
+  ADR-134). A desktop game, the player and the editor now play through
+  a mixer of the engine's (`ember_servers::mixer`) on the system's
+  sound device (a new crate, `ember-audio-cpal`, on cpal), in place of
+  macroquad's sound. WAV, Ogg Vorbis and MP3 are decoded by one
+  library. A game hears three things differently on the desktop:
+  - `pitch` is heard (`AudioPlayer`'s `pitch`, `audio.play`'s third
+    argument). It was accepted and ignored: a game that set it will
+    now hear it.
+  - A volume or a stop is for the one sound. It reached every sound
+    playing the same clip.
+  - The master volume is followed by what is already playing. It was
+    applied to the next sound only, so music stayed as loud until its
+    own volume was set again.
+
+  A change of volume and a stop now take 5 ms in place of a cut, so
+  they do not click. With no sound device the game runs silent, as
+  before; if the device goes away, sound goes on unheard and comes
+  back with it. At most 64 sounds play at once: one more takes the
+  place of the oldest that is not looped. **A web build sounds as it
+  did**: the browser decodes and plays, `pitch` is ignored there, and
+  a volume or a stop is for the clip. `supports(PitchShift)` tells the
+  two apart. Building on Linux needs ALSA's development files
+  (`libasound2-dev`), as it did. cpal is under the Apache-2.0 licence.
+- **`ember-editor play --window` has the game's sound** (ADR-142),
+  with either backend: the wgpu window is no longer silent. The other
+  tools (pictures, tests, timings) still play none.
+- **`ember-audio-macroquad` is the web's sound only.** It calls the
+  audio of macroquad's JavaScript bundle by bindings of the engine's
+  own, and macroquad's `audio` feature and `quad-snd` are out of the
+  build. `MacroquadAudio::adopt_clip` and the crate's `mq_audio`
+  re-export are gone with them. `ember::prelude::MacroquadAudio` is
+  kept as another name for `ember::host::Audio`.
+
 ### Fixed
+
+- **The game's dev console drew its prompt as a box.** The console is
+  drawn with the built-in font, which has Latin-1 and the euro sign and
+  nothing more, and its prompt was `›`. The prompt is now `>`, and what
+  the engine itself writes there with characters the font has not (the
+  helpers' `→`, a table cut short with `…`) is spelled plainly (`->`,
+  `...`). `Fonts::draws` tells whether a font has a character.
+- **A volume that is not a number could stop a web game.** The browser
+  refuses such a gain, and the error ended the page's frame loop. A
+  volume or a master volume that is no number is now silence.
+- **Two small leaks in a web build's sound.** A clip destroyed while
+  the browser was still decoding it was kept by the page once decoded,
+  and every sound ever played was remembered for a later `stop`. The
+  clip is now let go when the browser is done with it, and only the
+  last 256 sounds played once are remembered (and every looped one).
 
 - **A normal map is cut by its sprite, the first one too.** The first
   sprite with a normal map in a frame was not cut by its own picture,

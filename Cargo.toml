@@ -11,6 +11,7 @@ members = [
     "crates/ember-gamepads",
     "crates/ember-host/winit",
     "crates/ember-audio/macroquad",
+    "crates/ember-audio/cpal",
     "crates/ember-input",
     "crates/ember-scene",
     "crates/ember-ui",
@@ -37,6 +38,7 @@ ember-servers          = { path = "crates/ember-servers" }
 ember-render-macroquad = { path = "crates/ember-render/macroquad" }
 ember-render-wgpu      = { path = "crates/ember-render/wgpu" }
 ember-audio-macroquad  = { path = "crates/ember-audio/macroquad" }
+ember-audio-cpal       = { path = "crates/ember-audio/cpal" }
 ember-input            = { path = "crates/ember-input" }
 ember-gamepads         = { path = "crates/ember-gamepads" }
 ember-host-winit       = { path = "crates/ember-host/winit" }
@@ -87,6 +89,8 @@ fontdue = "0.9"
 wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "metal", "vulkan", "dx12", "gles"] }
 # The wgpu host's window and its events (ADR-139).
 winit = "0.30"
+# The system's sound device (ADR-142).
+cpal = "0.18"
 # Waits for wgpu's two start-up calls, which are futures.
 pollster = "0.4"
 # A vertex as the bytes the GPU reads.
@@ -97,7 +101,6 @@ bytemuck = { version = "1", features = ["derive"] }
 naga = { version = "31", default-features = false, features = ["glsl-in", "wgsl-out"] }
 dotenvy   = "0.15"
 
-futures = "0.3"
 slotmap = "1"
 
 # Every outside crate built optimised in debug builds too (v0.5): the
@@ -117,9 +120,11 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.hound]
 opt-level = 3
-[profile.dev.package.lewton]
+[profile.dev.package.symphonia-codec-vorbis]
 opt-level = 3
-[profile.dev.package.audrey]
+[profile.dev.package.symphonia-format-ogg]
 opt-level = 3
-[profile.dev.package.quad-snd]
+[profile.dev.package.symphonia-codec-pcm]
+opt-level = 3
+[profile.dev.package.symphonia-format-riff]
 opt-level = 3

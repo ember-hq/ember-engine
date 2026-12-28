@@ -3,7 +3,7 @@
 
 CARGO   ?= cargo
 PYTHON  ?= python3
-ENGINE  := ember-core ember-physics ember-aseprite ember-macros ember-servers ember-render-macroquad ember-audio-macroquad \
+ENGINE  := ember-core ember-physics ember-aseprite ember-macros ember-servers ember-render-macroquad ember-audio-macroquad ember-audio-cpal \
            ember-input ember-scene ember-ui ember-assets ember-script ember-editor ember ember-player
 PORT    ?= 8000
 PROJECT ?= crates/ember-player/demo

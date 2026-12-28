@@ -27,7 +27,13 @@ pub type Window = ember_render_macroquad::Macroquad;
 /// What draws in it.
 pub type Renderer = <Window as Host>::Renderer;
 
-/// What plays the sound.
+/// What plays the sound: the system's sound device (ADR-142). With
+/// no device it is silent and still takes everything it is asked.
+#[cfg(not(target_arch = "wasm32"))]
+pub type Audio = ember_audio_cpal::CpalAudio;
+
+/// What plays the sound: the browser.
+#[cfg(target_arch = "wasm32")]
 pub type Audio = ember_audio_macroquad::MacroquadAudio;
 
 /// Open a window and run the game `make` builds, until it ends. `make`
@@ -62,6 +68,8 @@ mod tests {
         let names = [
             concat!("ember_render_", "macroquad"),
             concat!("ember_audio_", "macroquad"),
+            concat!("ember_audio_", "cpal"),
+            concat!("Cpal", "Audio"),
             concat!("Macroquad", "Renderer"),
             concat!("Macroquad", "Audio"),
         ];

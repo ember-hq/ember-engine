@@ -3,9 +3,8 @@
 //!
 //! The game is built as the headless `play` builds it, so what is
 //! played is what the pictures are taken of. What it prints, its
-//! warnings and its errors go to the terminal as they come. There is no
-//! sound here (the tools play none); `ember-player` is the game as a
-//! player gets it.
+//! warnings and its errors go to the terminal as they come, and its
+//! sound to the system's sound device (ADR-142), with either backend.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -16,8 +15,8 @@ use ember_core::{ClassDB, MainLoop, PlatformRequest};
 use ember_input::{Input, InputSink};
 use ember_servers::{RenderingServer, WindowConfig};
 
-use crate::backend::StartGame;
-use crate::pictures::{GameSetup, Plan, Shoot, build_game, plan};
+use crate::backend::{StartGame, WindowAudio};
+use crate::pictures::{GameSetup, Plan, Shoot, build_game_heard, plan};
 
 /// A game, with what it says sent to the terminal after each frame.
 pub struct Told<L> {
@@ -85,8 +84,7 @@ struct Start {
 }
 
 impl StartGame for Start {
-    type Game<R: RenderingServer + 'static> =
-        Told<ember_scene::SceneLoop<R, ember_servers::MockAudio>>;
+    type Game<R: RenderingServer + 'static> = Told<ember_scene::SceneLoop<R, WindowAudio>>;
 
     fn start<R: RenderingServer + 'static>(self, renderer: R) -> Self::Game<R> {
         let printed = Rc::new(RefCell::new(Vec::new()));
@@ -106,7 +104,8 @@ impl StartGame for Start {
             saves: None,
             printed: &printed,
         };
-        match build_game(&setup, renderer, ember_script::LuaHost::with_assets) {
+        let audio = WindowAudio::new();
+        match build_game_heard(&setup, renderer, audio, ember_script::LuaHost::with_assets) {
             Ok(game) => Told { game, printed },
             Err(why) => {
                 // The window is open and has no game to show: say why

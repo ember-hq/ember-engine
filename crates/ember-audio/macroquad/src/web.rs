@@ -1,9 +1,9 @@
 //! The web's `AudioServer`: the browser decodes and plays, through the
 //! audio part of macroquad's JavaScript bundle (ADR-142).
 //!
-//! The bundle registers nine functions whether or not anything calls
-//! them. quad-snd used to; since macroquad's `audio` feature is off on
-//! the web, the engine calls them by the bindings below (`Browser`).
+//! The bundle registers its audio functions whether or not anything
+//! calls them. quad-snd used to; since macroquad's `audio` feature is
+//! off, the engine calls them by the bindings below (`Browser`).
 //! What a game hears is what it heard: the browser decodes a clip in
 //! the background, so `load_clip` gives its number at once and a clip
 //! played before it is ready is skipped (ADR-020); `pitch` is ignored;
@@ -11,7 +11,7 @@
 //!
 //! The server is written over [`Js`] so its tests run with no browser.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use ember_servers::{AudioClipId, AudioFeature, AudioServer, ServerError, SoundId};
 
@@ -97,13 +97,33 @@ impl Js for Browser {
     }
 }
 
+/// The sounds played once that are remembered for a `stop` or a
+/// volume. The page does not say when one ends, so the oldest is
+/// forgotten: a sound this many plays old has ended.
+const REMEMBERED: usize = 256;
+
+/// A volume as the page takes it. One that is no number is silence, as
+/// on the desktop: the page throws on it, which stops the game.
+fn unit(volume: f32) -> f32 {
+    if volume.is_nan() {
+        0.0
+    } else {
+        volume.clamp(0.0, 1.0)
+    }
+}
+
 /// `AudioServer` over the page's audio.
 pub struct WebAudio<J: Js> {
     js: J,
     clips: HashMap<AudioClipId, u32>,
     /// Clips the browser is still decoding.
     pending: Vec<(AudioClipId, u32)>,
+    /// Buffers of clips destroyed while decoding: the page keeps what
+    /// it decodes after a delete, so they are deleted once decoded.
+    doomed: Vec<u32>,
     sound_to_clip: HashMap<SoundId, AudioClipId>,
+    /// The sounds played once, oldest first (`REMEMBERED`).
+    once: VecDeque<SoundId>,
     next_clip: u64,
     next_sound: u64,
     master_volume: f32,
@@ -130,7 +150,9 @@ impl<J: Js> WebAudio<J> {
             js,
             clips: HashMap::new(),
             pending: Vec::new(),
+            doomed: Vec::new(),
             sound_to_clip: HashMap::new(),
+            once: VecDeque::new(),
             next_clip: 0,
             next_sound: 0,
             master_volume: 1.0,
@@ -152,6 +174,14 @@ impl<J: Js> WebAudio<J> {
             clips.insert(*id, *buffer);
             false
         });
+        let js = &mut self.js;
+        self.doomed.retain(|buffer| {
+            if !js.is_loaded(*buffer) {
+                return true;
+            }
+            js.delete(*buffer);
+            false
+        });
     }
 
     /// `play` and `play_looped`; a clip still decoding is skipped.
@@ -160,9 +190,17 @@ impl<J: Js> WebAudio<J> {
         self.next_sound += 1;
         let sound = SoundId::new(self.next_sound);
         if let Some(buffer) = self.clips.get(&clip) {
-            let volume = volume.clamp(0.0, 1.0) * self.master_volume;
-            self.js.play(*buffer, volume, looped);
+            self.js
+                .play(*buffer, unit(volume) * self.master_volume, looped);
             self.sound_to_clip.insert(sound, clip);
+            if !looped {
+                self.once.push_back(sound);
+                if self.once.len() > REMEMBERED
+                    && let Some(old) = self.once.pop_front()
+                {
+                    self.sound_to_clip.remove(&old);
+                }
+            }
         }
         sound
     }
@@ -187,8 +225,8 @@ impl<J: Js> AudioServer for WebAudio<J> {
             .get(&sound)
             .and_then(|c| self.clips.get(c))
         {
-            let volume = volume.clamp(0.0, 1.0) * self.master_volume;
-            self.js.set_volume(*buffer, volume);
+            self.js
+                .set_volume(*buffer, unit(volume) * self.master_volume);
         }
     }
 
@@ -205,10 +243,11 @@ impl<J: Js> AudioServer for WebAudio<J> {
             self.js.stop(*buffer);
         }
         self.sound_to_clip.clear();
+        self.once.clear();
     }
 
     fn set_master_volume(&mut self, volume: f32) {
-        self.master_volume = volume.clamp(0.0, 1.0);
+        self.master_volume = unit(volume);
     }
 
     fn master_volume(&self) -> f32 {
@@ -231,11 +270,16 @@ impl<J: Js> AudioServer for WebAudio<J> {
         if let Some(buffer) = self.clips.remove(&clip) {
             self.js.delete(buffer);
         }
-        // One the browser never finished is forgotten with its buffer.
-        let js = &mut self.js;
+        // One the browser is still decoding: the page would keep what
+        // it decodes after a delete, so the delete waits for it.
+        let (js, doomed) = (&mut self.js, &mut self.doomed);
         self.pending.retain(|(id, buffer)| {
             if *id == clip {
-                js.delete(*buffer);
+                if js.is_loaded(*buffer) {
+                    js.delete(*buffer);
+                } else {
+                    doomed.push(*buffer);
+                }
             }
             *id != clip
         });
@@ -386,7 +430,7 @@ mod tests {
     }
 
     #[test]
-    fn a_destroyed_clip_is_deleted_decoded_or_not() {
+    fn a_destroyed_clip_is_deleted_at_once_or_when_the_page_has_decoded_it() {
         let (mut audio, page) = audio();
         let (a, b) = (
             audio.load_clip(b"a").unwrap(),
@@ -397,12 +441,56 @@ mod tests {
         page.said();
         audio.destroy_clip(a);
         audio.destroy_clip(b);
-        assert_eq!(page.said(), ["delete 10", "delete 20"]);
+        assert_eq!(page.said(), ["delete 10"]);
         assert!(!audio.is_clip_ready(a));
         assert_eq!(audio.pending_clips(), 0);
         audio.stop(sound);
         audio.play(a, 1.0, 1.0);
         audio.destroy_clip(a);
+        audio.flush();
+        assert!(page.said().is_empty(), "the page is still decoding b");
+        // A delete before then would be undone by the page, which
+        // keeps what it decodes: the clip would never be let go.
+        page.decode(20);
+        audio.flush();
+        assert_eq!(page.said(), ["delete 20"]);
+        audio.flush();
         assert!(page.said().is_empty());
+        assert!(!audio.is_clip_ready(b));
+    }
+
+    #[test]
+    fn a_volume_that_is_no_number_is_silence() {
+        let (mut audio, page) = audio();
+        let clip = audio.load_clip(b"x").unwrap();
+        page.decode(10);
+        page.said();
+        let sound = audio.play(clip, f32::NAN, 1.0);
+        audio.set_volume(sound, f32::NAN);
+        assert_eq!(page.said(), ["play 10 at 0 looped false", "volume 10 0"]);
+        audio.set_master_volume(f32::NAN);
+        assert_eq!(audio.master_volume(), 0.0);
+        audio.play(clip, 1.0, 1.0);
+        assert_eq!(page.said(), ["play 10 at 0 looped false"]);
+    }
+
+    #[test]
+    fn sounds_played_once_are_not_remembered_for_ever() {
+        let (mut audio, page) = audio();
+        let clip = audio.load_clip(b"x").unwrap();
+        page.decode(10);
+        let music = audio.play_looped(clip, 1.0);
+        let first = audio.play(clip, 1.0, 1.0);
+        for _ in 0..(4 * REMEMBERED) {
+            audio.play(clip, 1.0, 1.0);
+        }
+        let last = audio.play(clip, 1.0, 1.0);
+        assert_eq!(audio.sound_to_clip.len(), REMEMBERED + 1);
+        page.said();
+        audio.stop(first);
+        assert!(page.said().is_empty(), "long ended");
+        audio.set_volume(last, 0.5);
+        audio.stop(music);
+        assert_eq!(page.said(), ["volume 10 0.5", "stop 10"]);
     }
 }

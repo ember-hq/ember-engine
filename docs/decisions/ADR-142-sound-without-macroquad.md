@@ -101,7 +101,7 @@ build:
 - **On the web sound stays where it is**: the browser decodes and
   plays, through the audio part of macroquad's JavaScript bundle, which
   does not depend on the feature. The engine calls it by bindings of
-  its own (nine functions) in place of quad-snd's. It moves to the
+  its own (seven functions) in place of quad-snd's. It moves to the
   mixer when the web moves to wasm-bindgen (ADR-134, stage 7).
 
 Looked at and not taken: device code of our own for each system in
@@ -141,6 +141,165 @@ On an M2 Pro, macOS, release build, a scratch project of 300 lines:
 - The same code compiles for `wasm32-unknown-unknown` with cpal's
   `wasm-bindgen` feature. Compiled only: not run in a browser.
 
+### The mixer
+
+`ember_servers::mixer` holds it: `Pcm`, a decoded clip; `Order`, what
+a mixer is told; `Mixer`, which is told and then asked for frames.
+
+- A clip is kept as 16-bit samples with the channels it has, one or
+  two. quad-snd kept 32-bit floats: a clip takes half the memory
+  here. What a
+  decoder gives louder than 1 is cut at 1.
+- The mixer gives stereo frames of floats at the device's rate. A
+  device with more channels or another kind of sample is the device
+  crate's to fill.
+- A voice walks its clip by `clip rate / mixer rate × pitch` a frame
+  and reads on the line between two samples; a loop reads on from its
+  last sample to its first. Pitch is kept between 1/64 and 64, and one
+  that is no pitch (0, less, not a number) plays as recorded.
+- A change of volume moves over 5 ms (`RAMP_SECONDS`), and so does a
+  stop: the sound fades and is then gone. macroquad cuts. A sound
+  starts at its volume at once: the clip's first samples are its
+  attack.
+- **The master volume is for what is playing too**, by the same 5 ms.
+  The trait said "applied to every subsequent `play`", which is what
+  macroquad does: there, turning the master down in a settings screen
+  leaves the music as loud until something sets its volume again. Here
+  it follows. This is the third thing a desktop game hears
+  differently, with pitch and the one sound a volume or a stop is for.
+- What adds up past 1 is cut there, so a device never gets more.
+- 64 voices at most (`MAX_VOICES`). One more takes the place of a
+  voice that is fading out, looped or not (a change of scene stops
+  every loop and starts the next music in the same frame); with none,
+  of the oldest that is not looped, so music and a looped wind are
+  never the ones lost; with nothing but loops the new sound is not
+  played.
+- A sound that ended is gone from the mixer, and an order for it is
+  ignored, as the trait asks.
+- `render` takes no memory and gives none back, so it can run in a
+  device's callback, with one care left to the backend: a clip is
+  shared (`Arc`), and the backend keeps its own hold on it until its
+  sounds are gone, or the callback would be the one to free it.
+
+Twenty tests hold this with no device: a sound is its clip at its
+volume; pitch and a clip of another rate; a loop with no gap; the
+spread of a volume, a stop and the master; one sound and not its clip;
+the cut at 1; the 65th voice; a device changed for one of another
+rate (`set_rate`: what plays keeps its place and its pitch); and the
+same samples whether the frames are asked for one at a time or in
+pieces of 7, 64, 239 or 240.
+
+Debug builds were the open cost: the mixer is the engine's own code,
+which a game's debug build does not optimise. Thirty-two looped voices
+for one second of sound, in pieces of 512 frames as a device asks,
+take 44 ms unoptimised and 10 ms optimised on the M2 Pro; the slowest
+piece (10.7 ms of sound) took 0.9 ms. A timing kept as an ignored
+test.
+
+### The web's bindings
+
+`ember-audio-macroquad` is now the web's sound and nothing else
+(`web.rs`). It names nothing of macroquad's Rust side:
+
+- Seven functions of the page are declared and called: `audio_init`,
+  `audio_add_buffer`, `audio_source_is_loaded`, `audio_play_buffer`,
+  `audio_source_set_volume`, `audio_source_stop` and
+  `audio_source_delete`. The bundle has two more, for one playback's
+  volume and stop, which quad-snd did not use either: a web game
+  sounds as it did, so they wait for the move to the mixer.
+- The crate exports `macroquad_audio_crate_version`, which the bundle
+  asks every plugin for.
+- The browser decodes in the background, as before: a clip's number is
+  given at once, the server asks the page whether it is ready at each
+  flush and each play, and a play before then is skipped (ADR-020).
+  macroquad's coroutines are no longer part of it.
+- The server is written over a small trait (`Js`), and its eight tests
+  run against a page that writes down what it is asked.
+
+Checked in Chromium with a game that plays a 0.2 s WAV every half
+second, built before and after: one audio context, one clip decoded,
+a source started every half second at the gain asked, the same console
+lines. Firefox and WebKit run in the browser matrix, whose games play
+no sound.
+
+### The device
+
+`ember-audio-cpal` holds it, and its `device.rs` is the only file that
+names cpal.
+
+- `CpalAudio::new` never fails. It asks for the default output device
+  with the device's own format, sets the mixer to its rate and plays.
+  With no device, or none it can play on, the server is silent: clips
+  load, sounds get numbers, and orders are dropped so no clip is held
+  by an order nobody reads.
+- The game's thread and the device's meet in a queue of orders (1,024;
+  one more is dropped) that the device's callback empties before it
+  mixes. The lock around the mixer is taken by the callback alone
+  while a device plays. The callback mixes in pieces of 2,048 frames
+  on its stack, and a device of one channel gets the mean, of more
+  than two silence past the second.
+- A destroyed clip is stopped and kept by the server until the mixer
+  has let it go, so the callback never frees a clip.
+- When the default device changes (headphones), cpal follows it. When
+  the stream reports any error but three (it followed the device, it
+  was late once, it was refused a faster thread), it is taken for
+  lost: WASAPI's thread ends on every error it reports, and a stream
+  opened again for nothing costs a second where a dead one kept costs
+  the rest of the game. A lost stream is dropped and opened again once
+  a second from `flush`. Meanwhile the sound goes on unheard: `flush`
+  takes the orders and mixes to nobody, a quarter of a second a frame
+  at most, so what the game stopped is stopped and its music is where
+  it would be when the device is back.
+- Decoding skips an MP3's ID3 tags (symphonia's `id3v1` and `id3v2`
+  parts): without them a cover picture of over a megabyte at the front
+  of a music file made it "not a clip", the search for the sound
+  giving up after a megabyte. A WAV header of absurd numbers overflows
+  inside symphonia's reader, which an unoptimised build turns into a
+  panic: `decode` catches it and gives an error. An Ogg whose page
+  checksum is wrong is an error too, not a clip with a hole.
+- The stream is the first field of `CpalAudio`, so it ends before the
+  clips are dropped and the device's thread never frees one.
+- `CpalAudio::to_buffer` plays into a `Tap` in place of a device: the
+  crate's tests hear what a game would, and a game's sound can be
+  written to a file.
+- The desktop's `ember::host::Audio` and the editor's window audio are
+  `CpalAudio`; the web's is `MacroquadAudio`. The facade picks by
+  target, and `only_two_files_name_a_backend` holds for the new names.
+
+With quad-snd and what it brought gone (fourteen packages, its
+decoders lewton and audrey and the `futures` crate among them) and
+cpal's in, the lock file goes from 386 packages to 389.
+
+Run once in the real player with a trace since taken out: the device
+opened at 48,000 Hz with floats, asked for 512 frames at a time, and a
+tone a script played was a voice in the mixer.
+
+Seventeen tests, one of which opens the machine's own device at
+silence (or finds none, on a build machine) and three of which read a
+real Ogg and a real MP3 when pointed at them, the MP3 once more behind
+a tag of three megabytes.
+
+The mixer, this crate and the web's bindings were read by a second
+reviewer before this part was merged. It found nothing on the device's
+thread or in the mixer's arithmetic, and seven faults at the edges:
+the tag, the panic, the errors taken for harmless, a new sound lost
+when every voice was a loop fading out (the mixer's part above), and
+three in the web's bindings (a volume that is no number stopped the
+game, and two small leaks), all fixed with a test each.
+
+### Sound in the play window
+
+`ember-editor play --window` was silent, with either backend: the
+tools build a game with a `MockAudio`. The window now builds it with
+the editor's window audio (`CpalAudio`), so the wgpu window sounds,
+which is what this stage was for. The headless tools keep `MockAudio`:
+pictures, tests and timings open no device and stay the same from one
+run to the next.
+
+Run with a trace since taken out, in a macroquad window and a wgpu
+one: the device opened and a tone a script played was a voice in the
+mixer in both.
+
 ## Open
 
 - Nothing was heard. The spike played at volume 0, and what speakers
@@ -150,13 +309,17 @@ On an M2 Pro, macOS, release build, a scratch project of 300 lines:
   for Android 8 or later, and for wasm-bindgen in a browser, which the
   web build does not use yet (ADR-134, stage 7). Until then the
   desktop and the web do not sound by the same code, and differ in
-  the ways above.
-- A clip is decoded whole, as today. A minute of 44.1 kHz stereo is
-  21 MB as floats, 10 MB kept as 16-bit: the mixer's part says which.
-  Music streamed from its file is not in this stage.
+  the three ways above.
+- A clip is decoded whole, as today: a minute of 44.1 kHz stereo is
+  10 MB. Music streamed from its file is not in this stage.
 - The step between two samples is a straight line. It is right at
   pitch 1 and close to it; a clip pitched far up will alias.
-- What happens when the device changes (headphones plugged in) or
-  there is none: the device's part.
+- The lost device was written from cpal's errors and tried with a
+  made state, not by pulling a device out: nothing here could lose
+  one. A machine with no device at start stays silent if one is
+  plugged in later.
+- cpal on Windows and Linux was compiled and tested on build machines,
+  which have no sound device: the silent path. Nobody has heard it
+  there.
 - cpal's licence is Apache-2.0 alone, where most of what the engine
   uses is MIT or both. It needs its notice in what is shipped.

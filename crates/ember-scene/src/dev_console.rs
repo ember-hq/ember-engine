@@ -32,6 +32,38 @@ const VALUE: Color = Color::new(0.62, 0.82, 0.98, 1.0);
 const ERROR: Color = Color::new(1.0, 0.45, 0.4, 1.0);
 const PROMPT: Color = Color::new(1.0, 0.6, 0.25, 1.0);
 
+/// What stands before a line typed, and before an error. The console
+/// is drawn in a game's window with the built-in font, which has
+/// Latin-1 and nothing more: a mark it has not is drawn as a box.
+const MARK: &str = ">";
+const FAILED: &str = "×";
+
+/// `text` as the built-in font can draw it: the characters the engine
+/// itself prints and the font has not (in the helpers' descriptions,
+/// in a table cut short, in an error) by their plain spelling. Any
+/// other character is left as it is.
+fn plain(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '…' => out.push_str("..."),
+            '→' => out.push_str("->"),
+            '←' => out.push_str("<-"),
+            '›' => out.push('>'),
+            '‹' => out.push('<'),
+            '—' | '–' | '−' => out.push('-'),
+            '•' => out.push('·'),
+            '“' | '”' => out.push('"'),
+            '‘' | '’' => out.push('\''),
+            '⚠' => out.push('!'),
+            // What makes the sign before it a coloured picture.
+            '\u{fe0f}' => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// The dev console's state: open or not, the line being typed, what
 /// came before.
 #[derive(Debug, Clone, Default)]
@@ -122,13 +154,26 @@ impl DevConsole {
                 self.history.remove(0);
             }
         }
-        self.lines.push((format!("› {line}"), TEXT));
-        self.lines
-            .extend(reply.printed.iter().map(|p| (format!("  {p}"), DIM)));
-        self.lines
-            .extend(reply.value.iter().map(|v| (format!("  {v}"), VALUE)));
-        self.lines
-            .extend(reply.error.iter().map(|e| (format!("  × {e}"), ERROR)));
+        self.lines.push((format!("{MARK} {line}"), TEXT));
+        let said = |text: &String| plain(text);
+        self.lines.extend(
+            reply
+                .printed
+                .iter()
+                .map(|p| (format!("  {}", said(p)), DIM)),
+        );
+        self.lines.extend(
+            reply
+                .value
+                .iter()
+                .map(|v| (format!("  {}", said(v)), VALUE)),
+        );
+        self.lines.extend(
+            reply
+                .error
+                .iter()
+                .map(|e| (format!("  {FAILED} {}", said(e)), ERROR)),
+        );
         if self.lines.len() > KEEP {
             let extra = self.lines.len() - KEEP;
             self.lines.drain(..extra);
@@ -147,7 +192,7 @@ impl DevConsole {
         r.draw_rect(Rect::new(0.0, h - 1.0, window.x, 1.0), PROMPT);
         let pad = 10.0;
         let prompt_y = h - pad - 4.0;
-        r.draw_text("›", Vec2::new(pad, prompt_y), SIZE, PROMPT);
+        r.draw_text(MARK, Vec2::new(pad, prompt_y), SIZE, PROMPT);
         let x = pad + 16.0;
         r.draw_text(&self.line, Vec2::new(x, prompt_y), SIZE, TEXT);
         let before: String = self.line.chars().take(self.caret).collect();
@@ -233,6 +278,32 @@ mod tests {
             keys_down: keys.to_vec(),
             ..Input::default()
         }
+    }
+
+    #[test]
+    fn what_the_console_writes_is_in_the_built_in_font() {
+        let fonts = ember_servers::text::Fonts::new();
+        assert!(!fonts.draws(None, '›'), "the mark it had was a box");
+        let mut c = DevConsole::new();
+        let mut i = keys(&[Key::F1]);
+        c.take_input(&mut i);
+        assert!(c.open && !c.lines.is_empty(), "its first line is there");
+        // What `help()`, a long table and a cycle of `require` say.
+        let reply = ConsoleReply {
+            printed: vec!["spawn(what, at?) → node".into(), "{…}".into()],
+            value: Some("… 3 more, “quoted” – so".into()),
+            error: Some("`require`: a cycle: a → b ⚠️".into()),
+        };
+        c.record("help()", &reply);
+        assert_eq!(c.lines[1].0, "> help()");
+        assert_eq!(c.lines[2].0, "  spawn(what, at?) -> node");
+        assert_eq!(c.lines[5].0, "  × `require`: a cycle: a -> b !");
+        for (line, _) in &c.lines {
+            for ch in line.chars() {
+                assert!(fonts.draws(None, ch), "{ch:?} of {line:?} is a box");
+            }
+        }
+        assert!(MARK.chars().all(|ch| fonts.draws(None, ch)));
     }
 
     #[test]

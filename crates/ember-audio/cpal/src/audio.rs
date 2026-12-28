@@ -1,0 +1,464 @@
+//! [`CpalAudio`]: the `AudioServer` that plays the engine's mixer.
+//!
+//! The server lives on the game's thread and the mixer on the device's:
+//! what a game asks becomes an [`Order`] in a queue the device's
+//! callback empties before it mixes. Clips are shared with the mixer,
+//! and a destroyed one is kept here until its sounds have faded, so the
+//! callback never frees it.
+
+use std::collections::HashMap;
+use std::sync::mpsc::{SyncSender, sync_channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use ember_servers::mixer::{Mixer, Order, Pcm};
+use ember_servers::{AudioClipId, AudioFeature, AudioServer, ServerError, SoundId};
+
+use crate::device::{self, Output};
+use crate::feed::Feed;
+
+/// Orders that can wait for the device's next callback. A game sends a
+/// handful a frame; one more than this is dropped.
+const QUEUE: usize = 1024;
+
+/// The rate the mixer has until a device gives its own.
+const RATE: u32 = 48_000;
+
+/// How long to wait before opening a device again after it was lost.
+const RETRY: Duration = Duration::from_secs(1);
+
+/// The most sound one frame plays unheard while the device is lost, so
+/// a game that was held (a window dragged, a breakpoint) does not mix
+/// minutes at once.
+const UNHEARD: Duration = Duration::from_millis(250);
+
+/// Where the frames go.
+enum End {
+    /// A device plays them.
+    Device(Output),
+    /// A device played them and was lost: tried again from `flush`.
+    /// Meanwhile the sound goes on unheard, mixed from `flush` up to
+    /// `played`, so what the game stops is stopped and its music is
+    /// where it would be when a device is back.
+    Lost { since: Instant, played: Instant },
+    /// There was no device to begin with: nothing is heard.
+    Silent,
+    /// A [`Tap`] takes them.
+    Buffer,
+}
+
+pub struct CpalAudio {
+    /// First, so it is dropped first: the stream ends before the clips
+    /// go, and the device's thread never holds the last of one.
+    end: End,
+    clips: HashMap<AudioClipId, Arc<Pcm>>,
+    /// Destroyed clips whose sounds may still be fading.
+    retired: Vec<Arc<Pcm>>,
+    orders: SyncSender<Order>,
+    feed: Arc<Mutex<Feed>>,
+    master: f32,
+    next_clip: u64,
+    next_sound: u64,
+}
+
+/// What a [`CpalAudio`] made by [`CpalAudio::to_buffer`] plays: asked
+/// for frames as a device would ask.
+pub struct Tap(Arc<Mutex<Feed>>);
+
+impl Tap {
+    /// The next `frames` frames, left and right, from -1 to 1.
+    pub fn render(&self, frames: usize) -> Vec<[f32; 2]> {
+        let mut out = vec![[0.0; 2]; frames];
+        if let Ok(mut feed) = self.0.lock() {
+            feed.fill(&mut out);
+        }
+        out
+    }
+
+    /// How many sounds are playing, those fading out included, as of
+    /// the last `render`.
+    pub fn voices(&self) -> usize {
+        self.0.lock().map_or(0, |feed| feed.mixer.voices())
+    }
+}
+
+impl CpalAudio {
+    /// Sound on the default output device. With no device, or none it
+    /// can play on, the server is silent: it never fails.
+    pub fn new() -> Self {
+        let mut audio = Self::with(RATE, End::Silent);
+        if let Ok(output) = device::open(&audio.feed) {
+            audio.end = End::Device(output);
+        }
+        audio
+    }
+
+    /// Sound into a buffer, at `rate` frames a second: no device is
+    /// opened, and the [`Tap`] gives what would have been played. For
+    /// tests, and for writing a game's sound to a file.
+    pub fn to_buffer(rate: u32) -> (Self, Tap) {
+        let audio = Self::with(rate, End::Buffer);
+        let tap = Tap(audio.feed.clone());
+        (audio, tap)
+    }
+
+    fn with(rate: u32, end: End) -> Self {
+        let (orders, waiting) = sync_channel(QUEUE);
+        let feed = Feed {
+            mixer: Mixer::new(rate),
+            orders: waiting,
+        };
+        Self {
+            clips: HashMap::new(),
+            retired: Vec::new(),
+            orders,
+            feed: Arc::new(Mutex::new(feed)),
+            end,
+            master: 1.0,
+            next_clip: 0,
+            next_sound: 0,
+        }
+    }
+
+    /// The rate of the device that is playing, if one is.
+    pub fn device_rate(&self) -> Option<u32> {
+        match &self.end {
+            End::Device(output) => Some(output.rate),
+            _ => None,
+        }
+    }
+
+    /// Queue `order` for the mixer. With nobody to take it (no device
+    /// from the start) it is dropped, so no clip is held by an order
+    /// never read.
+    fn tell(&mut self, order: Order) {
+        if !matches!(self.end, End::Silent) {
+            let _ = self.orders.try_send(order);
+        }
+    }
+
+    /// Play `time` of sound to nobody: the orders are taken and every
+    /// sound moves on. Only with no device, so the lock is nobody's.
+    fn play_unheard(&mut self, time: Duration) {
+        let Ok(mut feed) = self.feed.lock() else {
+            return;
+        };
+        let frames = (time.as_secs_f64() * f64::from(feed.mixer.rate())) as usize;
+        let mut nobody = [[0.0; 2]; 512];
+        let mut left = frames;
+        loop {
+            let piece = left.min(nobody.len());
+            feed.fill(&mut nobody[..piece]);
+            left -= piece;
+            if left == 0 {
+                break;
+            }
+        }
+    }
+
+    fn start(&mut self, clip: AudioClipId, volume: f32, pitch: f32, looped: bool) -> SoundId {
+        self.next_sound += 1;
+        let sound = SoundId::new(self.next_sound);
+        if let Some(pcm) = self.clips.get(&clip).cloned() {
+            self.tell(Order::Play {
+                sound,
+                of: clip,
+                clip: pcm,
+                volume,
+                pitch,
+                looped,
+            });
+        }
+        sound
+    }
+}
+
+impl Default for CpalAudio {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl AudioServer for CpalAudio {
+    fn play(&mut self, clip: AudioClipId, volume: f32, pitch: f32) -> SoundId {
+        self.start(clip, volume, pitch, false)
+    }
+
+    fn play_looped(&mut self, clip: AudioClipId, volume: f32) -> SoundId {
+        self.start(clip, volume, 1.0, true)
+    }
+
+    fn is_clip_ready(&self, clip: AudioClipId) -> bool {
+        self.clips.contains_key(&clip)
+    }
+
+    fn set_volume(&mut self, sound: SoundId, volume: f32) {
+        self.tell(Order::Volume(sound, volume));
+    }
+
+    fn stop(&mut self, sound: SoundId) {
+        self.tell(Order::Stop(sound));
+    }
+
+    fn stop_all(&mut self) {
+        self.tell(Order::StopAll);
+    }
+
+    /// Here the master volume is for what is playing too (ADR-142).
+    fn set_master_volume(&mut self, volume: f32) {
+        self.master = if volume.is_nan() {
+            0.0
+        } else {
+            volume.clamp(0.0, 1.0)
+        };
+        self.tell(Order::Master(self.master));
+    }
+
+    fn master_volume(&self) -> f32 {
+        self.master
+    }
+
+    /// Once a frame: let go of destroyed clips whose sounds are gone,
+    /// and open the device again if it was lost.
+    fn flush(&mut self) {
+        self.retired.retain(|clip| Arc::strong_count(clip) > 1);
+        let now = Instant::now();
+        if let End::Device(output) = &self.end
+            && output.broken()
+        {
+            // The stream goes with its `Output`: from here the mixer
+            // is this thread's alone.
+            self.end = End::Lost {
+                since: now,
+                played: now,
+            };
+        }
+        let End::Lost { since, played } = self.end else {
+            return;
+        };
+        self.play_unheard(now.duration_since(played).min(UNHEARD));
+        self.end = if now.duration_since(since) < RETRY {
+            End::Lost { since, played: now }
+        } else {
+            match device::open(&self.feed) {
+                Ok(output) => End::Device(output),
+                Err(_) => End::Lost {
+                    since: now,
+                    played: now,
+                },
+            }
+        };
+    }
+
+    fn load_clip(&mut self, bytes: &[u8]) -> Result<AudioClipId, ServerError> {
+        let pcm = crate::decode(bytes).map_err(ServerError::Backend)?;
+        self.next_clip += 1;
+        let id = AudioClipId::new(self.next_clip);
+        self.clips.insert(id, Arc::new(pcm));
+        Ok(id)
+    }
+
+    fn destroy_clip(&mut self, clip: AudioClipId) {
+        if let Some(pcm) = self.clips.remove(&clip) {
+            self.tell(Order::StopClip(clip));
+            self.retired.push(pcm);
+        }
+    }
+
+    fn supports(&self, feature: AudioFeature) -> bool {
+        matches!(feature, AudioFeature::PitchShift)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::decode::wav;
+
+    const RATE: u32 = 8_000;
+    /// More frames than a change of volume takes.
+    const FADE: usize = 100;
+
+    /// A clip that holds `level` (of 32767) for `frames`.
+    fn level(audio: &mut CpalAudio, level: i16, frames: usize) -> AudioClipId {
+        audio
+            .load_clip(&wav(&vec![level; frames], RATE, 1))
+            .unwrap()
+    }
+
+    fn last(frames: &[[f32; 2]]) -> f32 {
+        frames.last().unwrap()[0]
+    }
+
+    fn near(a: f32, b: f32) -> bool {
+        (a - b).abs() < 0.001
+    }
+
+    #[test]
+    fn a_clip_is_loaded_played_and_heard() {
+        let (mut audio, tap) = CpalAudio::to_buffer(RATE);
+        assert!(tap.render(8).iter().all(|f| *f == [0.0; 2]));
+        let clip = level(&mut audio, 16_384, 400);
+        assert!(audio.is_clip_ready(clip));
+        let sound = audio.play(clip, 0.5, 1.0);
+        assert_eq!(sound.raw(), 1);
+        let out = tap.render(800);
+        assert!(
+            near(out[0][0], 0.25) && near(out[399][1], 0.25),
+            "{:?}",
+            out[0]
+        );
+        assert_eq!(out[400], [0.0; 2]);
+        assert_eq!(tap.voices(), 0);
+    }
+
+    #[test]
+    fn pitch_is_heard_and_said_to_be() {
+        let (mut audio, tap) = CpalAudio::to_buffer(RATE);
+        assert!(audio.supports(AudioFeature::PitchShift));
+        assert!(!audio.supports(AudioFeature::PositionalAudio));
+        let clip = level(&mut audio, 16_384, 400);
+        audio.play(clip, 1.0, 2.0);
+        let out = tap.render(800);
+        assert!(out[199][0] > 0.4 && out[200][0] == 0.0, "half as long");
+    }
+
+    #[test]
+    fn a_volume_and_a_stop_are_for_the_one_sound() {
+        let (mut audio, tap) = CpalAudio::to_buffer(RATE);
+        let clip = level(&mut audio, 8_192, 4000);
+        let (a, b, c) = (
+            audio.play_looped(clip, 1.0),
+            audio.play_looped(clip, 1.0),
+            audio.play(clip, 1.0, 1.0),
+        );
+        assert!(near(last(&tap.render(FADE)), 0.75));
+        audio.set_volume(a, 0.0);
+        audio.stop(b);
+        assert!(near(last(&tap.render(FADE)), 0.25), "the third alone");
+        assert_eq!(tap.voices(), 2);
+        audio.stop(c);
+        audio.set_volume(a, 1.0);
+        assert!(near(last(&tap.render(FADE)), 0.25), "the first is back");
+        audio.stop_all();
+        assert_eq!((last(&tap.render(FADE)), tap.voices()), (0.0, 0));
+    }
+
+    #[test]
+    fn the_master_volume_is_kept_and_heard_on_what_plays() {
+        let (mut audio, tap) = CpalAudio::to_buffer(RATE);
+        let clip = level(&mut audio, 16_384, 64);
+        audio.play_looped(clip, 1.0);
+        tap.render(FADE);
+        audio.set_master_volume(0.5);
+        assert_eq!(audio.master_volume(), 0.5);
+        assert!(near(last(&tap.render(FADE)), 0.25));
+        audio.set_master_volume(7.0);
+        assert_eq!(audio.master_volume(), 1.0);
+        audio.set_master_volume(-1.0);
+        assert_eq!(audio.master_volume(), 0.0);
+        assert_eq!(last(&tap.render(FADE)), 0.0);
+    }
+
+    #[test]
+    fn a_destroyed_clip_stops_and_is_let_go_once_its_sounds_are_gone() {
+        let (mut audio, tap) = CpalAudio::to_buffer(RATE);
+        let clip = level(&mut audio, 16_384, 64);
+        let kept = level(&mut audio, 8_192, 64);
+        audio.play_looped(clip, 1.0);
+        audio.play_looped(kept, 1.0);
+        tap.render(FADE);
+        audio.destroy_clip(clip);
+        assert!(!audio.is_clip_ready(clip) && audio.is_clip_ready(kept));
+        // Still fading in the mixer: not let go yet.
+        audio.flush();
+        assert_eq!(audio.retired.len(), 1);
+        assert!(near(last(&tap.render(FADE)), 0.25), "the other plays on");
+        audio.flush();
+        assert!(audio.retired.is_empty());
+        // Played again: a sound number, and nothing more heard.
+        let sound = audio.play(clip, 1.0, 1.0);
+        assert_eq!(sound.raw(), 3);
+        assert_eq!(tap.voices(), 1);
+        audio.destroy_clip(clip);
+    }
+
+    #[test]
+    fn what_is_not_there_is_ignored() {
+        let (mut audio, tap) = CpalAudio::to_buffer(RATE);
+        let unknown = AudioClipId::new(999);
+        assert!(!audio.is_clip_ready(unknown));
+        assert_eq!(audio.play(unknown, 1.0, 1.0).raw(), 1);
+        assert_eq!(audio.play_looped(unknown, 1.0).raw(), 2);
+        audio.stop(SoundId::new(999));
+        audio.set_volume(SoundId::new(999), 0.5);
+        audio.destroy_clip(unknown);
+        audio.stop_all();
+        audio.flush();
+        assert_eq!(tap.voices(), 0);
+        assert!(matches!(
+            audio.load_clip(b"not a sound"),
+            Err(ServerError::Backend(_))
+        ));
+    }
+
+    #[test]
+    fn with_or_without_a_device_it_starts_and_takes_everything() {
+        // On a machine with sound this opens the device and plays
+        // silence; on one without, it is the silent server.
+        let mut audio = CpalAudio::new();
+        if let Some(rate) = audio.device_rate() {
+            assert!(rate >= 8_000, "{rate}");
+        }
+        let clip = level(&mut audio, 0, 64);
+        let sound = audio.play_looped(clip, 0.0);
+        audio.set_volume(sound, 0.0);
+        audio.set_master_volume(0.0);
+        audio.flush();
+        audio.stop(sound);
+        audio.destroy_clip(clip);
+        audio.stop_all();
+        audio.flush();
+    }
+
+    #[test]
+    fn while_a_device_is_lost_the_sound_goes_on_unheard() {
+        let now = Instant::now();
+        let lost = End::Lost {
+            since: now,
+            played: now,
+        };
+        let mut audio = CpalAudio::with(RATE, lost);
+        let (short, long) = (
+            level(&mut audio, 16_384, 480),
+            level(&mut audio, 16_384, 64),
+        );
+        audio.play(short, 1.0, 1.0);
+        let music = audio.play_looped(long, 1.0);
+        let voices = |audio: &CpalAudio| audio.feed.lock().unwrap().mixer.voices();
+        audio.play_unheard(Duration::ZERO);
+        assert_eq!(voices(&audio), 2, "orders are taken with no device");
+        // 480 frames are 10 ms at 48,000: the short one ends unheard.
+        audio.play_unheard(Duration::from_millis(100));
+        assert_eq!(voices(&audio), 1);
+        audio.stop(music);
+        audio.play_unheard(Duration::from_millis(100));
+        assert_eq!(voices(&audio), 0, "what the game stopped is stopped");
+        audio.destroy_clip(long);
+        audio.play_unheard(Duration::from_millis(10));
+        audio.retired.retain(|clip| Arc::strong_count(clip) > 1);
+        assert!(audio.retired.is_empty());
+    }
+
+    #[test]
+    fn with_no_device_no_clip_is_held_by_an_order_nobody_reads() {
+        let mut audio = CpalAudio::with(RATE, End::Silent);
+        let clip = level(&mut audio, 16_384, 64);
+        for _ in 0..(2 * QUEUE) {
+            audio.play_looped(clip, 1.0);
+        }
+        audio.destroy_clip(clip);
+        audio.flush();
+        assert!(audio.retired.is_empty());
+    }
+}
