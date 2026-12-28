@@ -132,8 +132,22 @@ vec4 fragment() {
 }
 ";
 
-/// The id the sprite effect is kept under: one no game is ever given.
+/// What keeps the lights off a layer (ADR-129), read from the light
+/// map: `ambient` over the light, at most 1. Multiplied in before the
+/// light map is, it leaves the ambient colour.
+const UNLIT: &str = "\
+uniform vec4 ambient = vec4(0.0, 0.0, 0.0, 1.0); // the darkness's colour
+
+vec4 fragment() {
+    vec3 light = max(texture2D(Texture, UV).rgb, vec3(1.0 / 255.0));
+    return vec4(min(ambient.rgb / light, vec3(1.0)), 1.0);
+}
+";
+
+/// The ids the engine's own shaders are kept under: ones no game is
+/// ever given.
 const FX_ID: u64 = u64::MAX;
+const UNLIT_ID: u64 = u64::MAX - 1;
 
 #[derive(Default)]
 pub struct Shaders {
@@ -161,9 +175,22 @@ impl Shaders {
     /// are the flash, then the outline. `None` if it cannot be read,
     /// which the tests rule out.
     pub fn fx(&mut self) -> Option<ShaderRef> {
-        let id = ShaderId::new(FX_ID);
+        self.own(FX_ID, "sprite effect", FX)
+    }
+
+    /// What keeps the lights off a layer, as a shader drawn with the
+    /// light map in a multiply blend: its one value is the ambient
+    /// colour.
+    pub fn unlit(&mut self) -> Option<ShaderRef> {
+        self.own(UNLIT_ID, "unlit layer", UNLIT)
+    }
+
+    /// One of the engine's own shaders, read the first time it is asked
+    /// for.
+    fn own(&mut self, id: u64, label: &str, text: &str) -> Option<ShaderRef> {
+        let id = ShaderId::new(id);
         if let std::collections::hash_map::Entry::Vacant(slot) = self.custom.entry(id) {
-            slot.insert(ShaderCode::parse("sprite effect", FX).ok()?);
+            slot.insert(ShaderCode::parse(label, text).ok()?);
         }
         Some(ShaderRef::Custom(id))
     }
@@ -321,6 +348,11 @@ mod tests {
         );
         if let Err(e) = made {
             panic!("the sprite effect: {e}");
+        }
+        let unlit = ShaderCode::parse("unlit layer", UNLIT).expect("the unlit layer is read");
+        let lay = Lay::Blend(BlendMode::Multiply);
+        if let Err(e) = make(&gpu, &unlit, ShaderTarget::Picture, lay, crate::gpu::FORMAT) {
+            panic!("the unlit layer: {e}");
         }
         for shader in Builtin::ALL {
             for target in [ShaderTarget::Picture, ShaderTarget::Screen] {

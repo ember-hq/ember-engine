@@ -58,3 +58,21 @@ fn opaque(in: Corner) -> @location(0) vec4<f32> {
     let c = textureSample(picture, picture_sampler, in.uv);
     return vec4<f32>(c.rgb * in.color.rgb, 1.0);
 }
+
+// A light where shadows may fall (ADR-101): its colour, already times
+// its strength, is added by the alpha the shadows left in the map.
+@fragment
+fn through(in: Corner) -> @location(0) vec4<f32> {
+    let c = in.color * textureSample(picture, picture_sampler, in.uv);
+    return vec4<f32>(c.rgb * c.a, 1.0);
+}
+
+// A shadow's soft edge (ADR-105), in the light map's alpha, which it
+// multiplies: uv is (0, 0) at the corner that casts, (0, 1) on the hard
+// edge and (1, 1) out in the light, so `u / v` goes from none of the
+// light to all of it across the wedge, the same at any distance.
+@fragment
+fn penumbra(in: Corner) -> @location(0) vec4<f32> {
+    let across = clamp(in.uv.x / max(in.uv.y, 0.0001), 0.0, 1.0);
+    return vec4<f32>(0.0, 0.0, 0.0, smoothstep(0.0, 1.0, across));
+}

@@ -30,6 +30,13 @@ pub enum Look {
     Opaque,
     /// Through a shader: the frame's material draw of that number.
     Material(u32),
+    /// Writes only alpha, as given: shadows (0) in the light map, and
+    /// the light again (1) once drawn (ADR-101).
+    ShadowMask,
+    /// Adds a light by the map's alpha, which it leaves as it is.
+    Through,
+    /// Multiplies the map's alpha by a soft shadow edge (ADR-105).
+    Penumbra,
 }
 
 /// The format of a picture drawn off screen and of every texture. Not
@@ -275,6 +282,7 @@ impl Gpu {
         // states, one for one.
         let keep = add(BlendFactor::Zero, BlendFactor::One);
         let over = add(BlendFactor::SrcAlpha, BlendFactor::OneMinusSrcAlpha);
+        let mut write_mask = wgpu::ColorWrites::ALL;
         let (entry, blend) = match look {
             Look::Blend(BlendMode::Alpha) => ("plain", Some((over, over))),
             Look::Blend(BlendMode::Add) => (
@@ -298,6 +306,28 @@ impl Gpu {
             // A material has a pipeline of its own (`material_pipeline`);
             // asked here it is drawn plainly.
             Look::Material(_) => ("plain", Some((over, over))),
+            // The light map's alpha holds the shadows of the light
+            // being drawn: only these two write it, and write no colour.
+            Look::ShadowMask => {
+                write_mask = wgpu::ColorWrites::ALPHA;
+                ("plain", None)
+            }
+            // The map's alpha times the edge's: a shadow (0) stays one,
+            // two soft edges over each other darken it more.
+            Look::Penumbra => {
+                write_mask = wgpu::ColorWrites::ALPHA;
+                (
+                    "penumbra",
+                    Some((keep, add(BlendFactor::Zero, BlendFactor::SrcAlpha))),
+                )
+            }
+            Look::Through => {
+                write_mask = wgpu::ColorWrites::COLOR;
+                (
+                    "through",
+                    Some((add(BlendFactor::DstAlpha, BlendFactor::One), keep)),
+                )
+            }
         };
         let attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Unorm8x4];
         self.device
@@ -324,7 +354,7 @@ impl Gpu {
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
                         blend: blend.map(|(color, alpha)| wgpu::BlendState { color, alpha }),
-                        write_mask: wgpu::ColorWrites::ALL,
+                        write_mask,
                     })],
                 }),
                 multiview_mask: None,

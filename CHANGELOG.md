@@ -27,6 +27,17 @@ the starter kit.
   its own code (`ember_servers::mesh::shapes`), the same way macroquad
   cuts them.
 
+- **Lights and shadows on wgpu** (ADR-141, stage 3 of ADR-134). A
+  `Darkness2D` and its `Light2D`s draw on the wgpu backend as on
+  OpenGL: the dark, round lights and beams, lights stronger than the
+  picture, hard and soft shadows, and layers the lights leave alone
+  (`lit: false`). Both backends light a scene from the same triangles,
+  now the engine's own (`ember_servers::mesh::lights`). The winter
+  night at the camera's own zoom is the same on both to the pixel; the
+  web check and the framed night join the pictures wgpu is held to.
+  Not yet: a sprite's normal map, which wgpu lights flat until the
+  stage's last part.
+
 - **A game's own shaders on wgpu** (ADR-140, the last part of stage 2).
   An `.eshader` draws on the wgpu backend as on OpenGL, on a sprite, a
   layer or the screen. What is wrong with it is told when it is loaded,

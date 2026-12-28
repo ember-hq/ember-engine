@@ -8,8 +8,8 @@ use ember_core::math::Rect;
 use ember_core::{Color, Image};
 use ember_render_wgpu::{Wgpu, WgpuRenderer};
 use ember_servers::{
-    Backend, BlendMode, Builtin, Camera2d, Circle, Material, Picture, RenderFeature,
-    RenderingServer, ShaderCode, ShaderRef, SpriteFx, TextureFilter,
+    Backend, BlendMode, Builtin, Camera2d, Circle, LIGHT_HEIGHT, Light, Material, Outlines,
+    Picture, RenderFeature, RenderingServer, ShaderCode, ShaderRef, SpriteFx, TextureFilter,
 };
 use glam::{Affine2, Vec2};
 
@@ -347,8 +347,10 @@ fn it_says_what_it_does_not_draw_yet() {
     assert!(r.supports(RenderFeature::BlendModes));
     assert!(r.supports(RenderFeature::Pictures));
     assert!(r.supports(RenderFeature::CustomShaders));
-    for later in [RenderFeature::Lights, RenderFeature::Shadows] {
-        assert!(!r.supports(later), "{later:?}");
+    assert!(r.supports(RenderFeature::Lights));
+    assert!(r.supports(RenderFeature::Shadows));
+    for never in [RenderFeature::TextureArray, RenderFeature::Instancing] {
+        assert!(!r.supports(never), "{never:?}");
     }
     assert_eq!(r.pixel_density(), 1.0);
     assert!(!r.adapter().is_empty());
@@ -813,6 +815,239 @@ fn a_layer_in_a_picture_keeps_the_pictures_pixels() {
     });
     assert_eq!(at(&image, 9, 9), BLACK_PX);
     assert_eq!(at(&image, 41, 31), RED_PX);
+}
+
+/// The dark of the light tests, and what it leaves of white: its bytes.
+const DARK: Color = Color::new(0.2, 0.2, 0.4, 1.0);
+const DARK_PX: [u8; 4] = [51, 51, 102, 255];
+
+/// A white light all around `center`, as strong as the picture.
+fn lamp(center: Vec2, radius: f32) -> Light {
+    Light {
+        center,
+        radius,
+        color: WHITE,
+        energy: 1.0,
+        direction: 0.0,
+        spread: std::f32::consts::TAU,
+        softness: 0.0,
+        shadows: false,
+        blur: 0.0,
+        height: LIGHT_HEIGHT,
+    }
+}
+
+/// A box that stops light: `x, y, w, h`.
+fn caster(x: f32, y: f32, w: f32, h: f32) -> Outlines {
+    let mut out = Outlines::new();
+    out.push([
+        Vec2::new(x, y),
+        Vec2::new(x + w, y),
+        Vec2::new(x + w, y + h),
+        Vec2::new(x, y + h),
+    ]);
+    out
+}
+
+/// Whether two pixels are the same within `by` steps a channel.
+fn near(a: [u8; 4], b: [u8; 4], by: u8) -> bool {
+    a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= by)
+}
+
+fn white_frame(r: &mut WgpuRenderer) {
+    r.draw_rect(Rect::new(0.0, 0.0, W as f32, H as f32), WHITE);
+}
+
+#[test]
+fn the_dark_covers_what_no_light_reaches_and_a_light_shows_the_rest() {
+    let Some(mut r) = renderer() else { return };
+    let image = frame(&mut r, |r| {
+        white_frame(r);
+        r.draw_lights(DARK, &[lamp(Vec2::new(20.0, 24.0), 14.0)], &[]);
+        // What is drawn after the lights stays as bright as it is.
+        r.draw_rect(Rect::new(60.0, 44.0, 4.0, 4.0), RED);
+    });
+    // Under the light the picture is as it was painted; away from it,
+    // the dark's colour.
+    assert_eq!(at(&image, 20, 24), [255, 255, 255, 255]);
+    assert!(
+        near(at(&image, 50, 24), DARK_PX, 1),
+        "{:?}",
+        at(&image, 50, 24)
+    );
+    assert!(near(at(&image, 2, 2), DARK_PX, 1));
+    assert_eq!(at(&image, 62, 46), RED_PX);
+    // It fades from the one to the other.
+    let (inner, outer) = (at(&image, 26, 24)[0], at(&image, 31, 24)[0]);
+    assert!(inner > outer && outer > DARK_PX[0], "{inner} {outer}");
+
+    // A stronger light is bright farther out; no light at all is the
+    // dark everywhere.
+    let strong = frame(&mut r, |r| {
+        white_frame(r);
+        let mut light = lamp(Vec2::new(20.0, 24.0), 14.0);
+        light.energy = 3.0;
+        r.draw_lights(DARK, &[light], &[]);
+    });
+    assert!(at(&strong, 31, 24)[0] > outer);
+    let none = frame(&mut r, |r| {
+        white_frame(r);
+        r.draw_lights(DARK, &[], &[]);
+    });
+    assert!(
+        none.as_bytes()
+            .chunks(4)
+            .all(|p| near(p.try_into().unwrap(), DARK_PX, 1))
+    );
+}
+
+#[test]
+fn a_light_follows_the_camera_and_takes_its_colour() {
+    let Some(mut r) = renderer() else { return };
+    let image = frame(&mut r, |r| {
+        white_frame(r);
+        // The world twice as large, moved: (10, 12) lands on (32, 24).
+        r.set_camera(Camera2d {
+            offset: Vec2::new(-6.0, 0.0),
+            zoom: 2.0,
+        });
+        let mut light = lamp(Vec2::new(10.0, 12.0), 6.0);
+        light.color = Color::new(1.0, 0.0, 0.0, 1.0);
+        r.draw_lights(Color::new(0.0, 0.0, 0.0, 1.0), &[light], &[]);
+    });
+    // Red and nothing else, all but full at its middle.
+    let middle = at(&image, 32, 24);
+    assert!(
+        middle[0] > 235 && middle[1] == 0 && middle[2] == 0,
+        "{middle:?}"
+    );
+    // Twelve pixels of radius, not six.
+    assert!(at(&image, 40, 24)[0] > 20);
+    assert_eq!(at(&image, 47, 24), BLACK_PX);
+    assert_eq!(at(&image, 4, 4), BLACK_PX);
+}
+
+#[test]
+fn what_casts_a_shadow_stops_a_light_and_only_that_light() {
+    let Some(mut r) = renderer() else { return };
+    let wall = caster(30.0, 16.0, 4.0, 16.0);
+    let image = frame(&mut r, |r| {
+        white_frame(r);
+        let mut light = lamp(Vec2::new(16.0, 24.0), 40.0);
+        light.shadows = true;
+        r.draw_lights(DARK, &[light], std::slice::from_ref(&wall));
+    });
+    // Behind the wall, the dark; the same distance the other way and
+    // off to the side, the light.
+    assert!(
+        near(at(&image, 44, 24), DARK_PX, 1),
+        "{:?}",
+        at(&image, 44, 24)
+    );
+    assert!(at(&image, 24, 24)[0] > 150);
+    assert!(at(&image, 30, 6)[0] > DARK_PX[0] + 20);
+    let lit_side = at(&image, 30, 42);
+
+    // A light that casts none shines through.
+    let through = frame(&mut r, |r| {
+        white_frame(r);
+        r.draw_lights(
+            DARK,
+            &[lamp(Vec2::new(16.0, 24.0), 40.0)],
+            std::slice::from_ref(&wall),
+        );
+    });
+    assert!(at(&through, 44, 24)[0] > DARK_PX[0] + 20);
+    assert!(near(at(&through, 30, 42), lit_side, 1));
+
+    // A second light is not stopped by the first one's shadows: it
+    // lights what the wall hid.
+    let two = frame(&mut r, |r| {
+        white_frame(r);
+        let mut first = lamp(Vec2::new(16.0, 24.0), 40.0);
+        first.shadows = true;
+        let second = lamp(Vec2::new(48.0, 24.0), 10.0);
+        r.draw_lights(DARK, &[first, second], &[wall.clone(), Outlines::new()]);
+    });
+    assert_eq!(at(&two, 48, 24), [255, 255, 255, 255]);
+    // Past the second light's reach the wall's shadow is still there.
+    assert!(near(at(&two, 61, 24), DARK_PX, 1), "{:?}", at(&two, 61, 24));
+}
+
+#[test]
+fn a_blurred_light_softens_its_shadows_edge() {
+    let Some(mut r) = renderer() else { return };
+    let wall = caster(28.0, 20.0, 4.0, 8.0);
+    let mut draw = |blur: f32| {
+        frame(&mut r, |r| {
+            white_frame(r);
+            let mut light = lamp(Vec2::new(12.0, 24.0), 60.0);
+            light.shadows = true;
+            light.blur = blur;
+            r.draw_lights(DARK, &[light], std::slice::from_ref(&wall));
+        })
+    };
+    let (hard, soft) = (draw(0.0), draw(6.0));
+    // Deep in the shadow both are dark. Down a column behind the wall
+    // the soft edge takes light away outside the hard one, and adds
+    // none anywhere.
+    assert!(near(at(&hard, 56, 24), DARK_PX, 1));
+    assert!(near(at(&soft, 56, 24), DARK_PX, 1));
+    let column =
+        |image: &Image| -> Vec<i32> { (0..H).map(|y| i32::from(at(image, 56, y)[0])).collect() };
+    let (hard, soft) = (column(&hard), column(&soft));
+    assert!(
+        hard.iter().zip(&soft).all(|(h, s)| *s <= h + 1),
+        "{hard:?} {soft:?}"
+    );
+    let taken: i32 = hard.iter().zip(&soft).map(|(h, s)| h - s).sum();
+    assert!(taken > 40, "{taken}");
+}
+
+#[test]
+fn the_lights_are_kept_off_what_was_drawn_before_an_unlit_layers_end() {
+    let Some(mut r) = renderer() else { return };
+    let lights = [lamp(Vec2::new(32.0, 24.0), 20.0)];
+    let image = frame(&mut r, |r| {
+        // The left half is not to be lit; the right half is.
+        r.draw_rect(Rect::new(0.0, 0.0, 32.0, H as f32), WHITE);
+        r.draw_unlit(DARK, &lights, &[]);
+        r.draw_rect(Rect::new(32.0, 0.0, 32.0, H as f32), WHITE);
+        r.draw_lights(DARK, &lights, &[]);
+    });
+    // Right by the light: dark on the left, bright on the right.
+    assert!(
+        near(at(&image, 28, 24), DARK_PX, 2),
+        "{:?}",
+        at(&image, 28, 24)
+    );
+    assert!(at(&image, 35, 24)[0] > 230);
+    assert!(near(at(&image, 2, 2), DARK_PX, 2));
+    assert!(near(at(&image, 62, 46), DARK_PX, 1));
+}
+
+#[test]
+fn lights_in_a_picture_and_under_a_clip_stay_in_their_place() {
+    let Some(mut r) = renderer() else { return };
+    let image = frame(&mut r, |r| {
+        assert!(r.begin_picture(Picture::Canvas, 16, 12, WHITE));
+        r.draw_lights(DARK, &[lamp(Vec2::new(4.0, 6.0), 4.0)], &[]);
+        r.end_picture();
+        r.draw_picture(Picture::Canvas, Rect::new(0.0, 0.0, W as f32, H as f32));
+    });
+    // One canvas pixel is four of the frame's, lit as one.
+    assert_eq!(at(&image, 17, 25), at(&image, 18, 26));
+    assert!(at(&image, 17, 25)[0] > 200);
+    assert!(near(at(&image, 50, 24), DARK_PX, 1));
+
+    let clipped = frame(&mut r, |r| {
+        white_frame(r);
+        r.push_clip_rect(Rect::new(0.0, 0.0, 32.0, H as f32));
+        r.draw_lights(DARK, &[], &[]);
+        r.pop_clip_rect();
+    });
+    assert!(near(at(&clipped, 10, 10), DARK_PX, 1));
+    assert_eq!(at(&clipped, 40, 10), [255, 255, 255, 255]);
 }
 
 /// Not a check: prints what a small frame costs. `cargo test --release

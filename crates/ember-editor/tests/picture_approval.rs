@@ -313,10 +313,10 @@ fn approved_paths(name: &str) -> (PathBuf, PathBuf) {
     }
 }
 
-/// The pictures the wgpu backend draws so far (ADR-139, ADR-140): the
-/// games that need sprites, shapes, text, clipping, transforms, the
-/// blend modes, the sharp canvas, layers, screen effects and the
-/// built-in shaders. On macOS twelve of them match the OpenGL
+/// The pictures the wgpu backend draws so far (ADR-139 to ADR-141):
+/// the games that need sprites, shapes, text, clipping, transforms,
+/// the blend modes, the sharp canvas, layers, screen effects, shaders,
+/// lights and shadows. On macOS twelve of them match the OpenGL
 /// backend's approved pictures to the pixel; `physicscheck-fall` (12
 /// pixels) and `safecheck-phone` (98) differ on edges that lie on a
 /// pixel's very centre, which the two graphics APIs give to opposite
@@ -325,12 +325,26 @@ fn approved_paths(name: &str) -> (PathBuf, PathBuf) {
 /// snow sits on those centres all along (106 pixels), has an approved
 /// picture of its own in `tests/approved/wgpu/`.
 ///
-/// Not here yet: the four games with lights (`litcheck-relief`,
-/// `carvecheck-chop-saw`, `wintercheck-night`, `webcheck-looks`:
-/// stage 3). A name joins this list when its game draws right.
+/// The two with lights differ on such centres too. `webcheck-looks`
+/// (107 pixels): its box's top and bottom lie on the centres of the
+/// light map's pixels, which are two of the picture's, so its shadow
+/// starts a row of the map apart; with the box a quarter unit lower the
+/// two backends differ by 4 pixels, one step each. `wintercheck-night`
+/// (264 pixels past the threshold): its camera shows the world at half
+/// size, so every star and every edge of the sky's bands is on a
+/// centre (66 pixels of stars, and three rows a few steps off), and
+/// the pines and the walker are drawn smaller than they are (198
+/// pixels: which texels are left out, as between the two GLs). At the
+/// camera's own zoom the same night, with its lantern, is the same to
+/// the pixel.
+///
+/// Not here yet: the two games lit by normal maps (`litcheck-relief`,
+/// `carvecheck-chop-saw`: the last part of stage 3). A name joins this
+/// list when its game draws right.
 const WGPU_DRAWS: &[&str] = &[
     "demo-title",
     "demo-walk",
+    "webcheck-looks",
     "parallaxcheck-drive",
     "procgencheck-forest",
     "procgencheck-new-world",
@@ -342,6 +356,7 @@ const WGPU_DRAWS: &[&str] = &[
     "fontcheck-pixel-ui",
     "wintercheck-snow",
     "wintercheck-blizzard",
+    "wintercheck-night",
     "platformer-start",
     "platformer-run-jump",
     "empty-start",
