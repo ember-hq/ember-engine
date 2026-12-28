@@ -6,8 +6,9 @@
 //! just after a click or a key.
 
 use ember_core::{CursorIcon, PlatformRequest};
-use ember_input::OpenedFile;
-use std::path::{Path, PathBuf};
+use ember_input::{Input, OpenedFile};
+use ember_platform::TextBoard;
+use std::path::PathBuf;
 
 /// The plugin's version: `web/ember_platform.js` declares the same number
 /// (checked by a test).
@@ -16,9 +17,8 @@ pub const PLUGIN_VERSION: u32 = 5;
 /// The JS plugin's source, for builds that write the web files themselves.
 pub const PLUGIN_JS: &str = include_str!("../web/ember_platform.js");
 
-/// Files bigger than this are left out (4 MiB): a game takes saves and
-/// level texts, not anything a player might drop.
-pub const MAX_FILE_BYTES: usize = 4 * 1024 * 1024;
+// What is no window library's is shared with the other host (ADR-143).
+pub use ember_platform::{MAX_FILE_BYTES, as_text, downloads_dir, safe_name, unique_path};
 
 /// The window's side of ADR-093, for one run.
 pub struct Platform {
@@ -36,6 +36,8 @@ pub struct Platform {
     cursor: CursorIcon,
     /// The most frames a second asked for, if any.
     frame_cap: Option<u32>,
+    /// Where copied text goes, and natively where a paste is read.
+    board: sys::Board,
 }
 
 impl Platform {
@@ -48,6 +50,7 @@ impl Platform {
             seen: Vec::new(),
             cursor: CursorIcon::Default,
             frame_cap: None,
+            board: sys::board(),
         }
     }
 
@@ -66,7 +69,7 @@ impl Platform {
                     sys::set_fullscreen(on);
                 }
                 PlatformRequest::Fullscreen(_) => {}
-                PlatformRequest::CopyText(text) => sys::copy(&text),
+                PlatformRequest::CopyText(text) => self.board.set(&text),
                 PlatformRequest::SaveFile { name, text } => {
                     self.exported = Some(sys::save(&safe_name(&name), &text));
                 }
@@ -118,9 +121,10 @@ impl Platform {
     }
 
     /// Text the player pasted this frame. Natively, the clipboard when
-    /// Cmd+V (macOS) or Ctrl+V was pressed.
-    pub fn pasted(&mut self) -> Option<String> {
-        sys::pasted().filter(|t| !t.is_empty())
+    /// `input` has Cmd+V (macOS) or Ctrl+V pressed; on the web, what
+    /// the page's paste event brought.
+    pub fn pasted(&mut self, input: &Input) -> Option<String> {
+        sys::pasted(input, &mut self.board)
     }
 
     /// Where the last save went, once.
@@ -154,75 +158,9 @@ pub fn miniquad_cursor(icon: CursorIcon) -> macroquad::miniquad::CursorIcon {
     }
 }
 
-/// `name` as a file name only: no folder, nothing a file system refuses.
-/// An empty or hidden name becomes `save.txt`.
-pub fn safe_name(name: &str) -> String {
-    let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
-    let clean: String = last
-        .chars()
-        .map(|c| {
-            if c.is_control() || "<>:\"|?*".contains(c) {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
-    let clean = clean.trim().trim_end_matches('.').to_string();
-    if clean.is_empty() || clean.starts_with('.') {
-        "save.txt".into()
-    } else {
-        clean
-    }
-}
-
-/// `dir/name`, or `dir/stem (2).ext` and so on if that is taken: a save
-/// never writes over a file.
-pub fn unique_path(dir: &Path, name: &str) -> PathBuf {
-    let first = dir.join(name);
-    if !first.exists() {
-        return first;
-    }
-    let (stem, ext) = match name.rsplit_once('.') {
-        Some((s, e)) if !s.is_empty() => (s, format!(".{e}")),
-        _ => (name, String::new()),
-    };
-    (2..)
-        .map(|n| dir.join(format!("{stem} ({n}){ext}")))
-        .find(|p| !p.exists())
-        .expect("some number is free")
-}
-
-/// The player's Downloads folder, or their home folder without one.
-pub fn downloads_dir() -> PathBuf {
-    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
-    let home = var("HOME")
-        .or_else(|| var("USERPROFILE"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-    let downloads = home.join("Downloads");
-    if downloads.is_dir() { downloads } else { home }
-}
-
-/// A file's bytes as an [`OpenedFile`], or why it is left out.
-pub fn as_text(name: &str, bytes: Vec<u8>) -> Result<OpenedFile, String> {
-    if bytes.len() > MAX_FILE_BYTES {
-        return Err(format!(
-            "{name}: left out, over {} MB",
-            MAX_FILE_BYTES / (1024 * 1024)
-        ));
-    }
-    let text = String::from_utf8(bytes).map_err(|_| format!("{name}: left out, not text"))?;
-    Ok(OpenedFile {
-        name: name.to_string(),
-        text,
-    })
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 mod sys {
-    use super::{OpenedFile, as_text, downloads_dir, unique_path};
-    use macroquad::input::{KeyCode, is_key_down, is_key_pressed, is_key_released};
+    use super::{OpenedFile, as_text, downloads_dir};
     use macroquad::miniquad::window;
     use std::path::PathBuf;
 
@@ -287,74 +225,44 @@ mod sys {
         cfg!(any(target_os = "ios", target_os = "android"))
     }
 
-    pub fn copy(text: &str) {
-        clipboard::set(text);
-    }
-
-    pub fn pasted() -> Option<String> {
-        // A quick Cmd+V can press and let go of Command inside one frame,
-        // so "held" is down, or pressed or released this frame.
-        let touched = |k| is_key_down(k) || is_key_pressed(k) || is_key_released(k);
-        let held = |a, b| touched(a) || touched(b);
-        let command = if cfg!(target_os = "macos") {
-            held(KeyCode::LeftSuper, KeyCode::RightSuper)
-        } else {
-            held(KeyCode::LeftControl, KeyCode::RightControl)
-        };
-        let shortcut = command && is_key_pressed(KeyCode::V);
-        shortcut.then(clipboard::get).flatten()
-    }
-
-    /// miniquad 0.4.11's macOS clipboard is empty functions (its working
-    /// code sits unused on the display), so on macOS the general
-    /// pasteboard is reached here through miniquad's own objc.
+    /// The clipboard on macOS is the shared crate's (ADR-143):
+    /// miniquad 0.4.11's is empty functions there.
     #[cfg(target_os = "macos")]
-    mod clipboard {
-        use macroquad::miniquad::native::apple::apple_util::{nsstring_to_string, str_to_nsstring};
-        use macroquad::miniquad::native::apple::frameworks::{
-            NSStringPboardType, ObjcId, class, msg_send, nil, sel, sel_impl,
-        };
+    pub type Board = ember_platform::Clipboard;
 
-        pub fn set(text: &str) {
-            unsafe {
-                let string = str_to_nsstring(text);
-                let board: ObjcId = msg_send![class!(NSPasteboard), generalPasteboard];
-                let _: i64 = msg_send![board, clearContents];
-                let list: ObjcId = msg_send![class!(NSArray), arrayWithObject: string];
-                let _: bool = msg_send![board, writeObjects: list];
-                let () = msg_send![string, release];
-            }
-        }
+    #[cfg(target_os = "macos")]
+    pub fn board() -> Board {
+        ember_platform::Clipboard::new()
+    }
 
-        pub fn get() -> Option<String> {
-            unsafe {
-                let board: ObjcId = msg_send![class!(NSPasteboard), generalPasteboard];
-                let string: ObjcId = msg_send![board, stringForType: NSStringPboardType];
-                if string == nil {
-                    return None;
-                }
-                Some(nsstring_to_string(string)).filter(|s| !s.is_empty())
-            }
-        }
+    /// Elsewhere miniquad's own, which answers through its window.
+    #[cfg(not(target_os = "macos"))]
+    pub struct Board;
+
+    #[cfg(not(target_os = "macos"))]
+    pub fn board() -> Board {
+        Board
     }
 
     #[cfg(not(target_os = "macos"))]
-    mod clipboard {
-        use macroquad::miniquad::window;
-
-        pub fn set(text: &str) {
+    impl ember_platform::TextBoard for Board {
+        fn set(&mut self, text: &str) {
             window::clipboard_set(text);
         }
 
-        pub fn get() -> Option<String> {
+        fn get(&mut self) -> Option<String> {
             window::clipboard_get()
         }
     }
 
+    /// A desktop sends no paste event: the clipboard is read when the
+    /// player presses the shortcut, by the rule both hosts share.
+    pub fn pasted(input: &ember_input::Input, board: &mut Board) -> Option<String> {
+        ember_platform::pasted(input, board)
+    }
+
     pub fn save(name: &str, text: &str) -> Result<String, String> {
-        let path = unique_path(&downloads_dir(), name);
-        std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
-        Ok(path.display().to_string())
+        ember_platform::save_in(&downloads_dir(), name, text)
     }
 
     /// Natively, files come in by drag and drop only (user, 2026-12-17).
@@ -473,14 +381,29 @@ mod sys {
         unsafe { ember_platform_set_orientation(kind) }
     }
 
-    pub fn copy(text: &str) {
-        unsafe { ember_platform_copy(c_text(text).as_ptr().cast()) }
+    /// The page's clipboard, written through the plugin. It is never
+    /// read from here: a page is handed pasted text by a paste event.
+    pub struct Board;
+
+    pub fn board() -> Board {
+        Board
     }
 
-    pub fn pasted() -> Option<String> {
+    impl ember_platform::TextBoard for Board {
+        fn set(&mut self, text: &str) {
+            unsafe { ember_platform_copy(c_text(text).as_ptr().cast()) }
+        }
+
+        fn get(&mut self) -> Option<String> {
+            None
+        }
+    }
+
+    /// What the page's last paste event brought, whatever the keys.
+    pub fn pasted(_input: &ember_input::Input, _board: &mut Board) -> Option<String> {
         let len = unsafe { ember_platform_paste_len() };
         let bytes = taken(len, |out, n| unsafe { ember_platform_take_paste(out, n) })?;
-        String::from_utf8(bytes).ok()
+        String::from_utf8(bytes).ok().filter(|t| !t.is_empty())
     }
 
     pub fn save(name: &str, text: &str) -> Result<String, String> {
@@ -607,40 +530,5 @@ mod tests {
             PlatformRequest::FrameCap(None),
         ]);
         assert_eq!(p.frame_floor(), None, "the last request wins");
-    }
-
-    #[test]
-    fn a_saved_name_has_no_folder_and_nothing_refused() {
-        assert_eq!(safe_name("butterpaws-save.txt"), "butterpaws-save.txt");
-        assert_eq!(safe_name("../../etc/passwd"), "passwd");
-        assert_eq!(safe_name("C:\\Users\\me\\a.txt"), "a.txt");
-        assert_eq!(safe_name("a:b?.txt"), "a_b_.txt");
-        assert_eq!(safe_name("trail. "), "trail");
-        for empty in ["", "  ", "dir/", ".hidden", ".."] {
-            assert_eq!(safe_name(empty), "save.txt", "{empty:?}");
-        }
-    }
-
-    #[test]
-    fn a_save_never_writes_over_a_file() {
-        let dir = std::env::temp_dir().join(format!("ember-platform-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        assert_eq!(unique_path(&dir, "s.txt"), dir.join("s.txt"));
-        std::fs::write(dir.join("s.txt"), "1").unwrap();
-        assert_eq!(unique_path(&dir, "s.txt"), dir.join("s (2).txt"));
-        std::fs::write(dir.join("s (2).txt"), "2").unwrap();
-        assert_eq!(unique_path(&dir, "s.txt"), dir.join("s (3).txt"));
-        std::fs::write(dir.join("code"), "3").unwrap();
-        assert_eq!(unique_path(&dir, "code"), dir.join("code (2)"));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn only_text_files_of_a_sane_size_come_in() {
-        let ok = as_text("a.txt", b"SAVE-1234".to_vec()).unwrap();
-        assert_eq!((ok.name.as_str(), ok.text.as_str()), ("a.txt", "SAVE-1234"));
-        assert!(as_text("p.png", vec![0x89, 0x50, 0xff, 0xfe]).is_err());
-        assert!(as_text("big.txt", vec![b'a'; MAX_FILE_BYTES + 1]).is_err());
     }
 }

@@ -1,0 +1,17 @@
+[package]
+name = "ember-platform"
+version.workspace = true
+edition.workspace = true
+description = "Ember's calls to the system around a window: the clipboard, dropped files, the Downloads folder. Shared by the hosts."
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ember-core.workspace = true
+ember-input.workspace = true
+
+# A desktop's clipboard. A browser's is its page's, and a phone's is
+# its own stage (ADR-134).
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))'.dependencies]
+arboard.workspace = true

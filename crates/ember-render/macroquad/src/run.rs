@@ -126,7 +126,7 @@ impl HostWindow for MacroquadWindow {
         let mut input = poll_input();
         self.pads.fill(&mut input);
         input.fullscreen = self.platform.fullscreen();
-        input.pasted = self.platform.pasted();
+        input.pasted = self.platform.pasted(&input);
         input.files = self.platform.files();
         input.exported = self.platform.take_exported();
         input.touch_screen = self.touch_screen;

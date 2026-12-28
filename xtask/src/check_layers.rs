@@ -83,10 +83,14 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "ember-core",
             "ember-input",
             "ember-gamepads",
+            "ember-platform",
         ],
     ),
     // Gamepads, read the same way under every host (ADR-095, ADR-139).
     ("ember-gamepads", &["ember-input"]),
+    // The system around a window, asked the same way under every host:
+    // saved and dropped files, the clipboard (ADR-143).
+    ("ember-platform", &["ember-core", "ember-input"]),
     // The wgpu backend's desktop window (ADR-139).
     (
         "ember-host-winit",
@@ -95,6 +99,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "ember-core",
             "ember-input",
             "ember-gamepads",
+            "ember-platform",
             "ember-render-wgpu",
         ],
     ),
@@ -145,6 +150,8 @@ const OWNED: &[(&str, &str)] = &[
     ("gilrs", "ember-gamepads"),
     // One crate reaches the sound device through cpal (ADR-142).
     ("cpal", "ember-audio-cpal"),
+    // One crate reaches the clipboard (ADR-143).
+    ("arboard", "ember-platform"),
 ];
 
 /// What a game may depend on: the facade, and the editor as a

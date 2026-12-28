@@ -9,6 +9,29 @@ the starter kit.
 
 ### Added
 
+- **The wgpu window copies, pastes, saves and takes dropped files**
+  (ADR-143, the first piece of stage 5 of ADR-134). A game in the
+  winit window (`ember-editor play <game> --window --backend wgpu`)
+  now has what the macroquad window gives it of the system:
+  `clipboard.copy` reaches the clipboard and Cmd or Ctrl+V fills
+  `input.pasted()`, files dropped on the window come in through
+  `files.opened()`, `files.export` writes to the Downloads folder and
+  `files.exported()` says where. Every pointer shape is shown (the
+  diagonal resizes, busy and help were the arrow), and a screen is
+  known to be a touch screen from the first finger. The window's icon
+  is the 16 px picture in the title bar and the 64 px one in the
+  taskbar on Windows, and the 64 px one on X11. Tried by hand on
+  macOS; on Linux and Windows it is built and unit-tested by CI only.
+  The code behind it is a new crate both hosts share,
+  `ember-platform`: the Downloads folder, safe names and saves, files
+  read as text, and the clipboard, which is arboard's (text only; ten
+  new entries in `Cargo.lock`). The macroquad window calls the same
+  code and behaves as before; on macOS it uses the shared clipboard in
+  place of its own. Nothing changes on the web, and the editor and the
+  player still open macroquad's window. For an engine built in Rust:
+  `ember_render_macroquad::Platform::pasted` now takes the frame's
+  input; the file helpers it exported are still exported.
+
 - **A second renderer: wgpu, drawing its first pictures** (ADR-139,
   stage 1 of ADR-134; the first step of 0.5). A new crate,
   `ember-render-wgpu`, draws sprites, tile maps, particles, every
