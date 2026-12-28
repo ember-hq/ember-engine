@@ -24,8 +24,11 @@ pub struct Workspace {
     scene: Option<String>,
     /// Reads scripts for their exports (never runs them on a node).
     scripts: LuaHost,
-    /// The open step: the document it began on and its undo mark.
-    step: Option<(u64, usize)>,
+    /// The open steps, a plugin's command around the calls it makes:
+    /// each with the document it began on and its undo mark.
+    steps: Vec<Option<(u64, usize)>>,
+    /// The selected nodes, the main one first.
+    selection: Vec<NodeId>,
     /// Counts opened documents, so a step that opened another one does
     /// not group the new one's history.
     generation: u64,
@@ -65,7 +68,8 @@ impl Workspace {
             doc: None,
             scene: None,
             scripts,
-            step: None,
+            steps: Vec::new(),
+            selection: Vec::new(),
             generation: 0,
         })
     }
@@ -83,7 +87,18 @@ impl Workspace {
     pub fn adopt(&mut self, doc: Document, scene: Option<String>) {
         self.doc = Some(doc);
         self.scene = scene;
+        self.selection.clear();
         self.generation += 1;
+    }
+
+    /// The selected nodes, the main one first: the window's selection,
+    /// lent and taken back with the document.
+    pub fn selected(&self) -> &[NodeId] {
+        &self.selection
+    }
+
+    pub fn set_selected(&mut self, nodes: Vec<NodeId>) {
+        self.selection = nodes;
     }
 
     /// Give the document back, with the scene it is (`editor.open` or
@@ -131,6 +146,7 @@ impl Workspace {
             .map_err(|e| format!("{rel}: {e}"))?;
         self.doc = Some(doc);
         self.scene = Some(rel.to_string());
+        self.selection.clear();
         self.generation += 1;
         Ok(())
     }
@@ -390,6 +406,29 @@ impl SceneEditor for Workspace {
         Ok(out)
     }
 
+    fn selection(&self) -> Vec<String> {
+        let Some(doc) = &self.doc else {
+            return Vec::new();
+        };
+        self.selection
+            .iter()
+            .filter(|&&n| doc.is_live(n))
+            .map(|&n| self.path_of(n))
+            .collect()
+    }
+
+    fn select(&mut self, nodes: &[String]) -> Result<(), String> {
+        let mut ids = Vec::with_capacity(nodes.len());
+        for path in nodes {
+            let id = self.node(path)?;
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        self.selection = ids;
+        Ok(())
+    }
+
     fn add(&mut self, class: &str, parent: &str, name: Option<&str>) -> Result<String, String> {
         let at = self.node(parent)?;
         if self.classes.instantiate_node(class).is_none() {
@@ -540,11 +579,12 @@ impl SceneEditor for Workspace {
 
     fn begin_step(&mut self) {
         let generation = self.generation;
-        self.step = self.doc.as_mut().map(|d| (generation, d.history_mark()));
+        let step = self.doc.as_mut().map(|d| (generation, d.history_mark()));
+        self.steps.push(step);
     }
 
     fn end_step(&mut self, ok: bool) {
-        let Some((generation, mark)) = self.step.take() else {
+        let Some((generation, mark)) = self.steps.pop().flatten() else {
             return;
         };
         if generation != self.generation {

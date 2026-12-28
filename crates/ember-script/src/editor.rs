@@ -53,6 +53,11 @@ pub trait SceneEditor {
     fn scenes(&self) -> Vec<String>;
     /// `under` and the nodes below it, in outline order.
     fn nodes(&self, under: &str) -> Result<Vec<NodeInfo>, String>;
+    /// The paths of the selected nodes, the main one first.
+    fn selection(&self) -> Vec<String>;
+    /// Select these nodes, the first as the main one; none clears it.
+    /// Not an undo step, as a click in the scene is not.
+    fn select(&mut self, nodes: &[String]) -> Result<(), String>;
     /// A new `class` node, last child of `parent`; returns its path.
     fn add(&mut self, class: &str, parent: &str, name: Option<&str>) -> Result<String, String>;
     /// An instance of `scene` (from the project folder), last child of
@@ -122,6 +127,16 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
         "nodes",
         "editor.nodes(under?) -> { node }",
         "The nodes from `under` (default the root) down, in outline order: `{ path, name, class, script?, instance?, locked }`.",
+    ),
+    (
+        "selection",
+        "editor.selection() -> { string }",
+        "The paths of the selected nodes, the main one first; empty with none.",
+    ),
+    (
+        "select",
+        "editor.select(nodes)",
+        "Selects a node by its path, or a list of them; `{}` clears the selection. Not an undo step.",
     ),
     (
         "add",
@@ -231,7 +246,7 @@ pub fn run(
 }
 
 /// `vec2`, `float` and `int`, as in a game.
-fn numbers(lua: &Lua, g: &Table) -> mlua::Result<()> {
+pub(crate) fn numbers(lua: &Lua, g: &Table) -> mlua::Result<()> {
     g.set(
         "vec2",
         lua.create_function(|_, (x, y): (f32, f32)| Ok(Vector::new(x, y, 0.0)))?,
@@ -255,15 +270,12 @@ fn numbers(lua: &Lua, g: &Table) -> mlua::Result<()> {
 type Out<'a> = RefCell<&'a mut dyn FnMut(&str)>;
 type Ed<'a> = RefCell<&'a mut dyn SceneEditor>;
 
-/// The `editor` table and `print`, reaching `editor` and `out` for the
-/// life of `scope`.
-fn api<'scope, 'env, 'a: 'env, 'b: 'env>(
-    lua: &Lua,
+/// `print`, reaching `out` for the life of `scope`.
+pub(crate) fn printer<'scope, 'env, 'b: 'env>(
     scope: &'scope mlua::Scope<'scope, 'env>,
-    editor: &'env Ed<'a>,
     out: &'env Out<'b>,
-) -> mlua::Result<(Table, mlua::Function)> {
-    let print = scope.create_function(|lua, args: mlua::Variadic<Value>| {
+) -> mlua::Result<mlua::Function> {
+    scope.create_function(|lua, args: mlua::Variadic<Value>| {
         let tostring: mlua::Function = lua.globals().get("tostring")?;
         let mut parts = Vec::with_capacity(args.len());
         for v in args {
@@ -271,7 +283,18 @@ fn api<'scope, 'env, 'a: 'env, 'b: 'env>(
         }
         (out.borrow_mut())(&parts.join("\t"));
         Ok(())
-    })?;
+    })
+}
+
+/// The `editor` table and `print`, reaching `editor` and `out` for the
+/// life of `scope`.
+pub(crate) fn api<'scope, 'env, 'a: 'env, 'b: 'env>(
+    lua: &Lua,
+    scope: &'scope mlua::Scope<'scope, 'env>,
+    editor: &'env Ed<'a>,
+    out: &'env Out<'b>,
+) -> mlua::Result<(Table, mlua::Function)> {
+    let print = printer(scope, out)?;
     let t = lua.create_table()?;
     let ed = editor;
 
@@ -321,6 +344,32 @@ fn api<'scope, 'env, 'a: 'env, 'b: 'env>(
                 rows.raw_push(row)?;
             }
             Ok(rows)
+        })?,
+    )?;
+    t.set(
+        "selection",
+        scope.create_function(move |_, ()| Ok(ed.borrow().selection()))?,
+    )?;
+    t.set(
+        "select",
+        scope.create_function(move |lua, nodes: Value| {
+            let nodes = match nodes {
+                Value::String(s) => vec![s.to_string_lossy()],
+                Value::Table(t) => t
+                    .sequence_values::<String>()
+                    .collect::<mlua::Result<Vec<_>>>()?,
+                other => {
+                    return Err(located(
+                        lua,
+                        format!(
+                            "editor.select takes a path or a list of them, not a {}",
+                            other.type_name()
+                        ),
+                    ));
+                }
+            };
+            let r = ed.borrow_mut().select(&nodes);
+            r.map_err(|m| located(lua, m))
         })?,
     )?;
     t.set(
