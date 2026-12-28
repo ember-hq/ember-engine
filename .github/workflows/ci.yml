@@ -299,3 +299,46 @@ jobs:
           fi
       - name: gamepad check (virtual display, virtual pad)
         run: xvfb-run -a -s "-screen 0 1280x720x24" python3 scripts/rig/pad-check.py
+
+  TEMPORARY-soundprobe:
+    name: TEMPORARY sound probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: what is there
+        continue-on-error: true
+        run: |
+          set +e
+          uname -r; lsb_release -a
+          modinfo snd-aloop | head -3; modinfo snd-dummy | head -3
+          sudo apt-get update -qq
+          apt-cache policy "linux-modules-extra-$(uname -r)" pulseaudio pulseaudio-utils pipewire pipewire-pulse pipewire-alsa wireplumber alsa-utils libasound2-plugins | grep -A2 "^[a-z]"
+          id; getent group audio
+      - name: loopback card
+        continue-on-error: true
+        run: |
+          set +e
+          sudo modprobe snd-aloop; echo "modprobe snd-aloop: $?"
+          if [ ! -e /proc/asound/cards ]; then
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"; echo "apt: $?"
+            sudo modprobe snd-aloop; echo "modprobe snd-aloop again: $?"
+          fi
+          cat /proc/asound/cards; ls -l /dev/snd
+          sudo apt-get install -y alsa-utils >/dev/null; aplay -l; aplay -L | head -30
+          sudo chmod a+rw /dev/snd/*
+          arecord -D hw:Loopback,1,0 -f S16_LE -r 48000 -c 2 -d 3 /tmp/loop.wav &
+          sleep 0.5
+          speaker-test -D default -t sine -f 440 -c 2 -l 1 >/tmp/speaker.log 2>&1; echo "speaker-test: $?"; tail -5 /tmp/speaker.log
+          wait; ls -l /tmp/loop.wav
+          python3 -c "
+          import wave,struct
+          w=wave.open('/tmp/loop.wav'); n=w.getnframes(); d=w.readframes(n); s=struct.unpack('<%dh'%(len(d)//2), d)
+          print(w.getframerate(), w.getnchannels(), n, 'peak', max(abs(x) for x in s) if s else None)
+          "
+      - name: file plugin over null, is it paced
+        continue-on-error: true
+        run: |
+          set +e
+          printf '%s\n' 'pcm.rigfile { type file slave.pcm "null" file "/tmp/null.raw" format "raw" }' > ~/.asoundrc
+          timeout 5 speaker-test -D rigfile -t sine -f 440 -c 2 -r 48000 -F S16_LE >/dev/null 2>&1; echo "speaker-test: $?"
+          ls -l /tmp/null.raw; echo "bytes for 5 s of real time at 192000 a second: 960000"
