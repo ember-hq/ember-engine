@@ -681,6 +681,8 @@ fn a_plugins_commands_panel_and_section_work_in_the_window() {
     click(&mut e, tab);
     let i = inspector(&e);
     assert_eq!(i.panel_rows.len(), 1);
+    let label = e.tree.get_as::<Label>(i.panel_rows[0].label).unwrap();
+    assert_eq!(label.text, "How many", "the plugin's own words");
     let field = i.panel_rows[0].fields()[0];
     type_in(&mut e, field, "9");
     press(&mut e, Key::Enter);

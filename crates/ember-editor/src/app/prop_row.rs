@@ -267,6 +267,9 @@ pub enum Group {
 pub struct RowSpec<'a> {
     pub group: Group,
     pub key: &'a str,
+    /// The label and its tooltip, when they are not made from the key:
+    /// a plugin's own words.
+    pub title: Option<&'a str>,
     pub value: &'a Variant,
     pub hint: PropertyHint,
     /// What it does (ADR-108), for the label's tooltip.
@@ -299,6 +302,7 @@ impl<'a> RowSpec<'a> {
         Self {
             group: Group::Property,
             key,
+            title: None,
             value,
             hint: PropertyHint::None,
             doc: "",
@@ -503,12 +507,16 @@ pub fn spawn_row(ctx: &mut NodeContext, list: NodeId, spec: &RowSpec) -> PropRow
             spec.value,
             Variant::Int(_) | Variant::Float(_) | Variant::Vec2(_)
         );
-    let mut label = Label::new(humanise(spec.key))
+    let (text, tip) = match spec.title {
+        Some(title) => (title.to_string(), title.to_string()),
+        None => (humanise(spec.key), PropRow::tooltip(spec.key, spec.doc)),
+    };
+    let mut label = Label::new(text)
         .with_ellipsis()
         .with_color(label_colour)
         .with_size(theme.font_size_small + 1.0)
         .with_min_size(Vec2::new(LABEL_W, ROW_H))
-        .with_tooltip(PropRow::tooltip(spec.key, spec.doc));
+        .with_tooltip(tip);
     if scrubs {
         label = label.with_cursor(CursorIcon::ResizeEw);
     }

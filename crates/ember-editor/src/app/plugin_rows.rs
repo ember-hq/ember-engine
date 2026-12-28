@@ -6,9 +6,7 @@
 use super::inspector::{Action, Inspector, Page};
 use super::prop_row::{self, Group, PropRow, RowAct, RowSpec};
 use super::style::{self, CONTROL_H, ROW_H};
-use super::{
-    Edit, EditorApp, EditorCommand, MenuBar, node_mut, set_label, set_visible, with_panel,
-};
+use super::{Edit, EditorApp, EditorCommand, MenuBar, node_mut, set_visible, with_panel};
 use crate::play::OutputLine;
 use crate::plugin_editors::{self, Ask, Lent, RowRef, Section};
 use ember_core::Variant;
@@ -189,18 +187,13 @@ pub(super) fn spawn(
                 };
                 let spec = RowSpec {
                     group: Group::Plugin,
+                    title: Some(label),
                     hint,
                     range: *range,
                     icons,
                     ..RowSpec::new(&key, value)
                 };
-                let row = prop_row::spawn_row(ctx, list, &spec);
-                // The plugin's own words, not the key made readable.
-                set_label(ctx.tree(), row.label, label.clone());
-                if let Some(l) = node_mut::<Label>(ctx.tree(), row.label) {
-                    l.base_mut().tooltip = label.clone();
-                }
-                rows.push(row);
+                rows.push(prop_row::spawn_row(ctx, list, &spec));
             }
         }
     }
