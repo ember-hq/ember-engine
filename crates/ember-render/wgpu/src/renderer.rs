@@ -304,6 +304,45 @@ impl WgpuRenderer {
             .instance
             .create_surface(window)
             .map_err(|e| format!("wgpu cannot draw in this window: {e}"))?;
+        Self::on_surface(gpu, surface, width, height, scale)
+    }
+
+    /// A renderer that draws in a page's `canvas`, `width` × `height`
+    /// pixels with `scale` of them to a unit, and the link its host
+    /// keeps. Or why this browser cannot.
+    ///
+    /// By the browser's WebGPU, or by WebGL2 where it has none or
+    /// `webgpu` is false. A canvas keeps the first of the two it was
+    /// drawn on with. The renderer sets the canvas's size in pixels;
+    /// its size on the page is the page's own.
+    #[cfg(target_arch = "wasm32")]
+    pub async fn on_canvas(
+        canvas: wgpu::web_sys::HtmlCanvasElement,
+        width: u32,
+        height: u32,
+        scale: f32,
+        webgpu: bool,
+    ) -> Result<(Self, WindowLink), String> {
+        let mut wanted = wgpu::InstanceDescriptor::new_without_display_handle();
+        wanted.backends = wgpu::Backends::GL;
+        if webgpu {
+            wanted.backends |= wgpu::Backends::BROWSER_WEBGPU;
+        }
+        let instance = wgpu::util::new_instance_with_webgpu_detection(wanted).await;
+        let surface = instance
+            .create_surface(wgpu::SurfaceTarget::Canvas(canvas))
+            .map_err(|e| format!("this browser cannot draw with WebGPU or WebGL2: {e}"))?;
+        let gpu = Arc::new(Gpu::open(instance, Some(&surface)).await?);
+        Self::on_surface(gpu, surface, width, height, scale)
+    }
+
+    fn on_surface(
+        gpu: Arc<Gpu>,
+        surface: wgpu::Surface<'static>,
+        width: u32,
+        height: u32,
+        scale: f32,
+    ) -> Result<(Self, WindowLink), String> {
         let (width, height) = (width.max(1), height.max(1));
         let caps = surface.get_capabilities(&gpu.adapter);
         let mut config = surface

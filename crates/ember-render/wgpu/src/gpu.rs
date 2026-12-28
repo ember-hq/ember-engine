@@ -2,7 +2,9 @@
 //! pipelines (one per blend mode and target format), the samplers.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::OnceLock;
+use std::sync::{Arc, Mutex};
 
 use ember_servers::{BlendMode, TextureFilter};
 
@@ -64,39 +66,54 @@ pub struct Gpu {
 }
 
 /// The GPU, found once for the whole program; or why there is none.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn gpu() -> Result<Arc<Gpu>, String> {
     static GPU: OnceLock<Result<Arc<Gpu>, String>> = OnceLock::new();
-    GPU.get_or_init(|| Gpu::find().map(Arc::new)).clone()
+    GPU.get_or_init(|| {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        pollster::block_on(Gpu::open(instance, None)).map(Arc::new)
+    })
+    .clone()
+}
+
+/// A page has no GPU of its own: one is found for a canvas, and the
+/// page cannot wait for it (`WgpuRenderer::on_canvas`).
+#[cfg(target_arch = "wasm32")]
+pub fn gpu() -> Result<Arc<Gpu>, String> {
+    Err("in a page the GPU is found for a canvas".into())
 }
 
 impl Gpu {
-    fn find() -> Result<Self, String> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+    /// Find the GPU and open it. `surface` is what it must draw on:
+    /// WebGL has no GPU without one. A browser answers later, so this
+    /// is a future; elsewhere it is ready at once.
+    pub async fn open(
+        instance: wgpu::Instance,
+        surface: Option<&wgpu::Surface<'static>>,
+    ) -> Result<Self, String> {
+        let options = |software| wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::default(),
-            force_fallback_adapter: false,
-            compatible_surface: None,
+            force_fallback_adapter: software,
+            compatible_surface: surface,
             ..Default::default()
-        }))
-        .or_else(|_| {
+        };
+        let adapter = match instance.request_adapter(&options(false)).await {
+            Ok(adapter) => Ok(adapter),
             // No GPU: a software one will do (a CI machine).
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::default(),
-                force_fallback_adapter: true,
-                compatible_surface: None,
-                ..Default::default()
-            }))
-        })
+            Err(_) => instance.request_adapter(&options(true)).await,
+        }
         .map_err(|e| format!("no graphics adapter for wgpu: {e}"))?;
         let info = adapter.get_info();
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("ember"),
-            // Nothing WebGL2 lacks is asked for (ADR-134).
-            required_limits:
-                wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits()),
-            ..Default::default()
-        }))
-        .map_err(|e| format!("wgpu could not open {}: {e}", info.name))?;
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                label: Some("ember"),
+                // Nothing WebGL2 lacks is asked for (ADR-134).
+                required_limits: wgpu::Limits::downlevel_webgl2_defaults()
+                    .using_resolution(adapter.limits()),
+                ..Default::default()
+            })
+            .await
+            .map_err(|e| format!("wgpu could not open {}: {e}", info.name))?;
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("ember draw"),
