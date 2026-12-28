@@ -2,17 +2,16 @@
 
 Ember is made on one Mac. Nobody on the team has a Linux or a Windows
 machine, or a gamepad. So some things were never tried by a person: the
-wgpu window on Linux and Windows, and a real gamepad on any system. The
-jobs described here make GitHub's machines try them on every push and
-pull request. Each job ends in a pass or a fail; none asks anyone to
+wgpu window on Linux and Windows, sound on a Linux sound device, and a
+real gamepad on any system. The jobs described here make GitHub's
+machines try them on every push and pull request. Each job ends in a pass or a fail; none asks anyone to
 read a log.
 
 | Job (in `.github/workflows/ci.yml`) | What it tries | Where |
 |---|---|---|
 | `wgpu window` | the wgpu window opens, shows the game, and closes | Linux, Windows, macOS |
+| `sound device` | a tone the engine plays reaches a sound device as it should sound | Linux |
 | `virtual gamepad` | a gamepad reaches a game's script | Linux |
-
-Sound through a device is not tried yet: see [Sound](#sound) below.
 
 The scripts are in `scripts/rig/` and need only Python 3: no package,
 no GitHub Action beyond the ones CI already used.
@@ -139,6 +138,119 @@ reported by default (`--screen try`); CI asks for `--screen must` on
 all three. In CI the pictures are the job's artifact
 (`window-check-<system>`).
 
+## Sound through a device
+
+### What the job does
+
+GitHub's Linux runners have no sound card, and their kernel has no
+sound at all (see [What was tried first](#what-was-tried-first)). So
+the device is a program. The job starts PulseAudio, the sound server
+many Linux desktops run, with one **null sink**: a device that plays to
+nobody, at the pace of a real card. ALSA's default device is sent to
+PulseAudio (`~/.asoundrc`), and the engine opens that default through
+cpal, as it does on a desktop.
+
+`scripts/rig/tone-check.py` records what the sink was given (`parec` on
+the sink's monitor) while the sound check's game
+(`crates/ember-player/tonecheck`) runs in a real window. The game is
+silent for a second, plays `sounds/tone.wav` once with
+`audio.play("sounds/tone.wav", 1.0)`, is silent again, and ends by
+itself after three seconds. The tone is half a second of a 1000 Hz sine
+at half of full scale; `scripts/rig/tone.py --make` wrote the file, and
+the check refuses to run if the file is not what that command writes.
+
+### What passes
+
+`scripts/rig/tone.py` judges the recording. All of this must hold:
+
+- the game ends with exit code 0 and prints `ready`, `played`, `done`;
+- there is sound, once, for about half a second (0.4 to 0.6 s), with no
+  hole in it;
+- its pitch is 1000 Hz, within 1% (measured where the wave crosses
+  zero). A device opened at one rate and fed another fails here: 44100
+  and 48000 mixed up give 919 or 1088 Hz;
+- on the left and on the right, 1000 Hz is at half of full scale,
+  within 10%;
+- at least 97% of the sound's energy is that tone: the rest would be
+  noise or distortion, as samples of the wrong kind give;
+- no sample is at full scale (clipping), and none is above the tone's
+  own height by more than 15%;
+- it is silent before and after (under 1% of full scale).
+
+In CI the recording measured 1000.0 Hz at 0.500 of full scale on both
+sides, with 100.0% of the sound being the tone.
+
+Two gates test the check itself. `scripts/rig/tone.py` run alone
+judges recordings it makes: it must pass the tone and refuse silence, a
+wrong pitch, a wrong rate, half the level, a clipped, a holed, a noisy,
+a one-sided and a too-long one. And the job first plays the tone into
+an ALSA device that throws everything away: that run must fail.
+
+The recording is the job's artifact (`tone-check`, `recorded.wav`), to
+listen to.
+
+### What it proves, and what it does not
+
+It proves that the samples the engine mixes reach a sound device, on
+the path a Linux desktop with a sound server uses: the mixer, cpal, the
+ALSA library, the sound server, a device. It proves the pitch, the
+level, both sides, and that nothing is added or cut.
+
+It does not prove:
+
+- **how speakers sound.** Nobody hears it.
+- **a real sound card.** No driver, no hardware buffer, no delay to
+  measure: nothing here says how late a sound is on a real machine.
+- **drop-outs under load.** The null sink never runs dry the way a card
+  does; a game that stutters on a slow machine is not found.
+- **ALSA with no sound server** (cpal on the card itself), and
+  **PipeWire**, which newer desktops run in PulseAudio's place.
+- **music, loops, pitch, volume changes, many sounds at once.** One
+  clip is played once. The mixer's own tests cover those with no
+  device.
+- **Windows and macOS.** See below.
+
+When no device can be opened the engine says nothing: the game runs
+with no sound. So no log would show it; this job is what tells.
+
+### What was tried first
+
+- **A kernel loopback card** (`snd-aloop`), the nearest thing to a real
+  card. Not possible: the runner's kernel (7.0.0-1024-azure, Ubuntu
+  26.04) has no sound modules, `modprobe snd-aloop` says
+  `Module snd-aloop not found`, and apt has no
+  `linux-modules-extra` package for that kernel.
+- **ALSA's `file` plugin over `null`**, which writes what is played to
+  a file with no server at all. It opens, but it is not paced: a
+  program playing to it for 5 seconds wrote 2.35 GB, about 2400 times
+  too fast. A game's clock and its sound would have nothing to do with
+  each other, and the disk would fill.
+
+### Windows and macOS
+
+Not tried. On the Windows runner the sound services run (`Audiosrv`,
+`AudioEndpointBuilder`) and there is no sound device at all
+(`Win32_SoundDevice` and the `AudioEndpoint` and `MEDIA` device classes
+are empty). As far as we know Windows ships no virtual sound device:
+each one is a driver to install (VB-Cable, Scream, or Microsoft's
+sample driver, which must be built and signed first). The job installs
+no third-party driver, so sound on Windows stays a hand check. macOS
+was not looked at: the team's Mac covers it.
+
+### Run it
+
+On a Linux machine with a display and PulseAudio (or PipeWire's
+PulseAudio server), with `parec` and `pactl` installed:
+
+```bash
+pactl load-module module-null-sink sink_name=ember_rig rate=48000
+pactl set-default-sink ember_rig     # the game must play to it
+make tone-check
+```
+
+Put your own default sink back afterwards (`pactl set-default-sink`),
+and unload the null sink (`pactl unload-module module-null-sink`).
+
 ## A virtual gamepad
 
 ### What the job does
@@ -225,33 +337,3 @@ make pad-check
 The pad's device must also be readable by you: a desktop gives a pad to
 the person logged in at the screen; over SSH, or in CI, a rule does it
 (see the job's `let a pad be made and read` step).
-
-## Sound
-
-Not tried yet. The engine's own sound output for the desktop (a mixer
-played through cpal, ADR-142) was not in the repository when these
-jobs were written, so there was nothing to play a tone through.
-
-What the runners have, as CI found (December 2026):
-
-- **Linux**: no sound card and no sound server. `/proc/asound` and
-  `/dev/snd` do not exist; `aplay`, `pactl`, PulseAudio and PipeWire
-  are not installed. Only the ALSA library is there. Its "default"
-  device can be defined in `~/.asoundrc` with no hardware: the `file`
-  plugin over `null` writes what a program plays to a WAV file. That is
-  the plan: play a known tone from a check game, then check the
-  recording (the tone's frequency at the expected level, no clipping,
-  not silence). PulseAudio or PipeWire with a null sink is the second
-  choice, if the `file` plugin does not pace playback.
-- **Windows**: the sound services run (`Audiosrv`,
-  `AudioEndpointBuilder`), and there is no sound device at all
-  (`Win32_SoundDevice` and the `AudioEndpoint` and `MEDIA` device
-  classes are empty). As far as we know Windows ships no virtual sound
-  device: each one is a driver to install (VB-Cable, Scream, or
-  Microsoft's sample driver, which must be built and signed first). So
-  sound on Windows cannot be tried on a runner without a third-party
-  driver, and no job tries.
-
-Such a job will prove that the samples the engine mixes reach a device
-at the right rate and level. It will not prove how speakers sound, nor
-anything about a real sound card's delay or drop-outs.
