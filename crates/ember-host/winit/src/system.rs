@@ -2,37 +2,67 @@
 //! beyond the window itself, and what it hands the game.
 //!
 //! winit knows a window and its events. The clipboard is not one of
-//! them, so it is `ember-platform`'s, the same code the macroquad host
-//! uses; this file keeps what waits between two frames and puts it in
-//! the frame's `Input`.
+//! them, and a dropped file arrives as a path only: both are
+//! `ember-platform`'s, the same code the macroquad host uses. This file
+//! keeps what waits between two frames and puts it in the frame's
+//! `Input`.
+
+use std::path::PathBuf;
 
 use ember_input::Input;
 use ember_platform::{Clipboard, TextBoard};
+use winit::event::WindowEvent;
 
 /// The system's side of a window, for one run. `B` is the clipboard: the
 /// system's, or a test's.
 pub struct System<B = Clipboard> {
     board: B,
+    /// The files dropped on the window since the last frame, oldest
+    /// first: winit tells of each in an event of its own.
+    dropped: Vec<PathBuf>,
 }
 
 impl System {
     pub fn new() -> Self {
-        Self {
-            board: Clipboard::new(),
-        }
+        Self::with(Clipboard::new())
     }
 }
 
 impl<B: TextBoard> System<B> {
+    fn with(board: B) -> Self {
+        Self {
+            board,
+            dropped: Vec::new(),
+        }
+    }
+
+    /// Note one event of the window: a file dropped on it.
+    pub fn note(&mut self, event: &WindowEvent) {
+        if let WindowEvent::DroppedFile(path) = event {
+            self.dropped.push(path.clone());
+        }
+    }
+
     /// `PlatformRequest::CopyText`.
     pub fn copy(&mut self, text: &str) {
         self.board.set(text);
     }
 
-    /// What the system has for this frame's input, read from the keys
-    /// already in it: the text of a paste (`Input::pasted`).
+    /// What the system has for this frame's input: the text of a
+    /// paste, told from the keys already in it (`Input::pasted`), and
+    /// the dropped files that are text (`Input::files`). A file left
+    /// out is said why in the log.
     pub fn fill(&mut self, input: &mut Input) {
         input.pasted = ember_platform::pasted(input, &mut self.board);
+        input.files = self
+            .dropped
+            .drain(..)
+            .filter_map(|path| {
+                ember_platform::read_dropped(&path)
+                    .map_err(|e| ember_core::log_warn!("⚠️  {e}"))
+                    .ok()
+            })
+            .collect();
     }
 }
 
@@ -55,9 +85,15 @@ mod tests {
     }
 
     fn system() -> System<Fake> {
-        System {
-            board: Fake::default(),
-        }
+        System::with(Fake::default())
+    }
+
+    /// A folder of this test's own, emptied.
+    fn scratch(test: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ember-winit-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
     }
 
     /// A frame's input with the paste shortcut pressed in it.
@@ -92,5 +128,32 @@ mod tests {
         input.keys_pressed.clear();
         system.fill(&mut input);
         assert_eq!(input.pasted, None);
+    }
+
+    #[test]
+    fn dropped_files_come_in_once_in_order_and_only_the_text_ones() {
+        let dir = scratch("dropped");
+        std::fs::write(dir.join("a.txt"), "SAVE-1").unwrap();
+        std::fs::write(dir.join("p.png"), [0x89, 0x50, 0xff, 0xfe]).unwrap();
+        std::fs::write(dir.join("b.txt"), "SAVE-2").unwrap();
+        let mut system = system();
+        // Other events are not files.
+        system.note(&WindowEvent::HoveredFile(dir.join("a.txt")));
+        system.note(&WindowEvent::Focused(true));
+        for name in ["a.txt", "p.png", "gone.txt", "b.txt"] {
+            system.note(&WindowEvent::DroppedFile(dir.join(name)));
+        }
+        let mut input = Input::default();
+        system.fill(&mut input);
+        let got: Vec<_> = input
+            .files
+            .iter()
+            .map(|f| (f.name.as_str(), f.text.as_str()))
+            .collect();
+        assert_eq!(got, [("a.txt", "SAVE-1"), ("b.txt", "SAVE-2")]);
+        let mut next = Input::default();
+        system.fill(&mut next);
+        assert!(next.files.is_empty(), "a drop is told once");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -154,7 +154,8 @@ impl HostWindow for WinitWindow {
                         .filter(|f| *f > 0)
                         .map(|f| Duration::from_secs_f64(1.0 / f64::from(f)));
                 }
-                // Files are the editor's stage; a phone's are a phone's.
+                // A saved file is the editor's stage; a phone's are a
+                // phone's.
                 _ => {}
             }
         }
@@ -364,6 +365,7 @@ where
             return;
         };
         host.events.note(&event);
+        host.system.note(&event);
         match event {
             WindowEvent::CloseRequested => host.close = true,
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => host.follow_size(),
