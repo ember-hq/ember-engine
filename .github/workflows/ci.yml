@@ -330,11 +330,7 @@ jobs:
           sleep 0.5
           speaker-test -D default -t sine -f 440 -c 2 -l 1 >/tmp/speaker.log 2>&1; echo "speaker-test: $?"; tail -5 /tmp/speaker.log
           wait; ls -l /tmp/loop.wav
-          python3 -c "
-          import wave,struct
-          w=wave.open('/tmp/loop.wav'); n=w.getnframes(); d=w.readframes(n); s=struct.unpack('<%dh'%(len(d)//2), d)
-          print(w.getframerate(), w.getnchannels(), n, 'peak', max(abs(x) for x in s) if s else None)
-          "
+          python3 -c "import wave,struct; w=wave.open('/tmp/loop.wav'); n=w.getnframes(); d=w.readframes(n); s=struct.unpack('<%dh'%(len(d)//2), d); print(w.getframerate(), w.getnchannels(), n, 'peak', max(abs(x) for x in s) if s else None)"
       - name: file plugin over null, is it paced
         continue-on-error: true
         run: |
