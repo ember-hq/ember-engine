@@ -143,6 +143,8 @@ pub struct Events {
     typed: Vec<char>,
     ctrl: Vec<char>,
     touches: Vec<TouchPoint>,
+    /// A finger was seen: the screen is a touch screen, from then on.
+    touched: bool,
     mods: ModifiersState,
     pub focused: bool,
     pub hidden: bool,
@@ -248,6 +250,7 @@ impl Events {
 
     fn note_touch(&mut self, touch: &Touch) {
         use winit::event::TouchPhase as W;
+        self.touched = true;
         let position = self.units(touch.location.x, touch.location.y);
         let known = self.touches.iter().position(|t| t.id == touch.id);
         let phase = match touch.phase {
@@ -288,6 +291,10 @@ impl Events {
             chars_typed: std::mem::take(&mut self.typed),
             ctrl_chars: std::mem::take(&mut self.ctrl),
             touch_points: self.touches.clone(),
+            // A phone's own build is a touch screen. A desktop is not
+            // known to be one until a finger touches it: winit has no
+            // way to ask.
+            touch_screen: self.touched || cfg!(any(target_os = "ios", target_os = "android")),
             app: AppState {
                 hidden: self.hidden,
                 focused: self.focused,
@@ -427,6 +434,34 @@ mod tests {
         assert_eq!(i.keys_released, vec![Key::Left, Key::Space]);
         assert!(i.mouse_left_released && !i.mouse_left_down);
         assert!(!i.app.focused);
+    }
+
+    #[test]
+    fn a_finger_seen_makes_the_screen_a_touch_screen_for_good() {
+        use winit::dpi::PhysicalPosition;
+        use winit::event::{DeviceId, TouchPhase as W};
+        let phone = cfg!(any(target_os = "ios", target_os = "android"));
+        let mut e = Events::new(2.0);
+        assert_eq!(e.take().touch_screen, phone, "a mouse says nothing");
+        let touch = |phase| {
+            WindowEvent::Touch(Touch {
+                device_id: DeviceId::dummy(),
+                phase,
+                location: PhysicalPosition::new(100.0, 50.0),
+                force: None,
+                id: 7,
+            })
+        };
+        e.note(&touch(W::Started));
+        let i = e.take();
+        assert!(i.touch_screen);
+        assert_eq!(i.touch_points.len(), 1);
+        assert_eq!(i.touch_points[0].position, Vec2::new(50.0, 25.0));
+        e.note(&touch(W::Ended));
+        e.take();
+        let later = e.take();
+        assert!(later.touch_points.is_empty());
+        assert!(later.touch_screen, "the finger left, the screen did not");
     }
 
     #[test]

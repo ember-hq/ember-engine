@@ -11,11 +11,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ember_core::math::Rect;
-use ember_core::{Color, CursorIcon, MainLoop, PlatformRequest};
+use ember_core::{Color, CursorIcon, Image, MainLoop, PlatformRequest};
 use ember_gamepads::Gamepads;
 use ember_input::{Input, InputSink};
 use ember_render_wgpu::{WgpuRenderer, WindowLink};
-use ember_servers::host::{FetchStep, Fetched, FrameDriver, HostWindow};
+use ember_servers::host::{FetchStep, Fetched, FrameDriver, HostWindow, WindowIcon};
 use ember_servers::{RenderingServer, WindowConfig};
 use glam::Vec2;
 use winit::application::ApplicationHandler;
@@ -82,6 +82,9 @@ struct WinitWindow {
     dense: bool,
     /// The least a frame lasts, when the game capped its rate.
     floor: Option<Duration>,
+    /// The pointer's shape now: a request for the same one is not sent
+    /// to the window again.
+    cursor: CursorIcon,
 }
 
 impl WinitWindow {
@@ -147,7 +150,12 @@ impl HostWindow for WinitWindow {
                     .set_fullscreen(on.then_some(Fullscreen::Borderless(None))),
                 PlatformRequest::CopyText(text) => self.system.copy(&text),
                 PlatformRequest::SaveFile { name, text } => self.system.save(&name, &text),
-                PlatformRequest::Cursor(icon) => self.window.set_cursor(cursor(icon)),
+                PlatformRequest::Cursor(icon) => {
+                    if icon != self.cursor {
+                        self.cursor = icon;
+                        self.window.set_cursor(cursor(icon));
+                    }
+                }
                 PlatformRequest::Maximize => self.window.set_maximized(true),
                 PlatformRequest::Rumble { strength, ms } => self.pads.rumble(strength, ms),
                 PlatformRequest::FrameCap(fps) => {
@@ -165,9 +173,12 @@ impl HostWindow for WinitWindow {
     }
 }
 
+/// winit's pointer shape for `icon`: both follow CSS, so each has its
+/// namesake.
 fn cursor(icon: CursorIcon) -> winit::window::CursorIcon {
     use winit::window::CursorIcon as W;
     match icon {
+        CursorIcon::Default => W::Default,
         CursorIcon::Pointer => W::Pointer,
         CursorIcon::Text => W::Text,
         CursorIcon::Crosshair => W::Crosshair,
@@ -175,8 +186,35 @@ fn cursor(icon: CursorIcon) -> winit::window::CursorIcon {
         CursorIcon::NotAllowed => W::NotAllowed,
         CursorIcon::ResizeEw => W::EwResize,
         CursorIcon::ResizeNs => W::NsResize,
-        _ => W::Default,
+        CursorIcon::ResizeNesw => W::NeswResize,
+        CursorIcon::ResizeNwse => W::NwseResize,
+        CursorIcon::Wait => W::Wait,
+        CursorIcon::Help => W::Help,
     }
+}
+
+/// Which pictures of the icon winit is given: the window's, and the
+/// taskbar's where winit has a second place.
+///
+/// winit takes one picture for each place, where miniquad handed over
+/// all three sizes:
+/// - **Windows:** the 16 px one in the title bar and the 64 px one in
+///   the taskbar and the window switcher, as under macroquad.
+/// - **X11:** one picture for every use, so the 64 px one, which the
+///   window manager scales down.
+/// - **macOS and Wayland:** a window has no icon of its own (the Dock
+///   shows the application's, a Wayland desktop the one its launcher
+///   names); winit ignores what it is given.
+fn icon_pictures(icon: &WindowIcon) -> (&Image, Option<&Image>) {
+    if cfg!(target_os = "windows") {
+        (&icon.small, Some(&icon.big))
+    } else {
+        (&icon.big, None)
+    }
+}
+
+fn winit_icon(image: &Image) -> Option<winit::window::Icon> {
+    winit::window::Icon::from_rgba(image.as_bytes().to_vec(), image.width(), image.height()).ok()
 }
 
 /// What the window holds once it is open.
@@ -218,13 +256,15 @@ where
             attributes = attributes.with_fullscreen(Some(Fullscreen::Borderless(None)));
         }
         if let Some(icon) = &c.icon {
-            let image = &icon.medium;
-            let made = winit::window::Icon::from_rgba(
-                image.as_bytes().to_vec(),
-                image.width(),
-                image.height(),
-            );
-            attributes = attributes.with_window_icon(made.ok());
+            let (window, taskbar) = icon_pictures(icon);
+            attributes = attributes.with_window_icon(winit_icon(window));
+            #[cfg(target_os = "windows")]
+            {
+                use winit::platform::windows::WindowAttributesExtWindows;
+                attributes = attributes.with_taskbar_icon(taskbar.and_then(winit_icon));
+            }
+            #[cfg(not(target_os = "windows"))]
+            let _ = taskbar;
         }
         let window = event_loop
             .create_window(attributes)
@@ -239,6 +279,7 @@ where
             close: false,
             dense: dense(c),
             floor: None,
+            cursor: CursorIcon::Default,
             window,
         };
         let (width, height, scale) = host.surface();
@@ -426,11 +467,52 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_cursor_of_the_engine_has_one_here() {
+    fn every_pointer_shape_has_its_own_winit_shape() {
+        use CursorIcon as C;
         use winit::window::CursorIcon as W;
-        assert_eq!(cursor(CursorIcon::Default), W::Default);
-        assert_eq!(cursor(CursorIcon::Pointer), W::Pointer);
-        assert_eq!(cursor(CursorIcon::ResizeEw), W::EwResize);
+        let all = [
+            (C::Default, W::Default),
+            (C::Pointer, W::Pointer),
+            (C::Text, W::Text),
+            (C::Crosshair, W::Crosshair),
+            (C::Move, W::Move),
+            (C::NotAllowed, W::NotAllowed),
+            (C::ResizeEw, W::EwResize),
+            (C::ResizeNs, W::NsResize),
+            (C::ResizeNesw, W::NeswResize),
+            (C::ResizeNwse, W::NwseResize),
+            (C::Wait, W::Wait),
+            (C::Help, W::Help),
+        ];
+        for (i, (ours, theirs)) in all.iter().enumerate() {
+            assert_eq!(cursor(*ours), *theirs);
+            for (other, _) in &all[i + 1..] {
+                assert_ne!(cursor(*ours), cursor(*other), "{ours:?} and {other:?}");
+            }
+        }
+        // A window starts with the arrow, as the host believes.
+        assert_eq!(cursor(C::default()), W::default());
+    }
+
+    #[test]
+    fn the_icon_is_the_size_each_system_shows() {
+        let icon = WindowIcon {
+            small: Image::new(16, 16),
+            medium: Image::new(32, 32),
+            big: Image::new(64, 64),
+        };
+        let (window, taskbar) = icon_pictures(&icon);
+        if cfg!(target_os = "windows") {
+            assert_eq!(window.width(), 16, "the title bar");
+            assert_eq!(taskbar.map(Image::width), Some(64), "the taskbar");
+        } else {
+            assert_eq!(window.width(), 64, "one picture for every use");
+            assert!(taskbar.is_none());
+        }
+        // Each size is a picture winit takes.
+        for image in [&icon.small, &icon.medium, &icon.big] {
+            assert!(winit_icon(image).is_some());
+        }
     }
 
     #[test]
