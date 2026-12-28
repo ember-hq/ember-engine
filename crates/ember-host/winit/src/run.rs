@@ -5,7 +5,9 @@
 //! has resumed, and a frame is drawn when the window is asked to redraw.
 //! So the game is built on the first resume, and every redraw is one
 //! `FrameDriver::frame`. Frames are paced by the display (the renderer
-//! presents with vertical sync).
+//! presents with vertical sync). Where a display does not pace them (a
+//! software surface, a driver told to ignore vertical sync) the loop
+//! does, a little faster than the display would: see [`display_floor`].
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -62,6 +64,34 @@ fn save_png(path: &str, image: &ember_core::Image) -> Result<(), String> {
 /// or minimised.
 const UNSEEN_FRAME: Duration = Duration::from_millis(16);
 
+/// The rate a display is taken to have when it does not say, or says
+/// something no display has.
+const ASSUMED_MILLIHERTZ: u32 = 60_000;
+
+/// How often the display is asked for its rate again: it changes when
+/// the window is dragged to another screen, or the screen's mode is.
+const DISPLAY_ASKED: Duration = Duration::from_secs(1);
+
+/// The least a frame lasts on a display of `millihertz` frames in a
+/// thousand seconds: nine tenths of the display's own frame.
+///
+/// A display that paces its frames never gets there, so this waits
+/// for nothing. One that does not (Xvfb with a software Vulkan ran the
+/// same game at 600 frames a second) is held to a little over its own
+/// rate, where the game would otherwise spin a whole core.
+fn display_floor(millihertz: Option<u32>) -> Duration {
+    let millihertz = millihertz
+        .filter(|m| (10_000..=1_000_000).contains(m))
+        .unwrap_or(ASSUMED_MILLIHERTZ);
+    Duration::from_secs_f64(0.9 * 1000.0 / f64::from(millihertz))
+}
+
+/// The least a frame lasts: the display's floor, or the game's own cap
+/// when that is the slower of the two.
+fn frame_floor(display: Duration, cap: Option<Duration>) -> Duration {
+    cap.map_or(display, |cap| cap.max(display))
+}
+
 /// Whether the window's surface is as large as its pixels. With
 /// `high_dpi` off a game draws one pixel to a unit, as under macroquad;
 /// only macOS can stretch such a surface over a denser window, so
@@ -82,6 +112,10 @@ struct WinitWindow {
     dense: bool,
     /// The least a frame lasts, when the game capped its rate.
     floor: Option<Duration>,
+    /// The least a frame lasts on the display the window is on, and
+    /// when that display was last asked for its rate.
+    display: Duration,
+    display_asked: Instant,
     /// The pointer's shape now: a request for the same one is not sent
     /// to the window again.
     cursor: CursorIcon,
@@ -101,6 +135,14 @@ impl WinitWindow {
                 logical.height.round() as u32,
                 1.0,
             )
+        }
+    }
+
+    /// Ask the display for its rate again, if it has been a while.
+    fn follow_display(&mut self, now: Instant) {
+        if now.duration_since(self.display_asked) >= DISPLAY_ASKED {
+            self.display_asked = now;
+            self.display = display_floor(refresh(&self.window));
         }
     }
 
@@ -171,6 +213,12 @@ impl HostWindow for WinitWindow {
             }
         }
     }
+}
+
+/// The rate of the display `window` is on, in frames in a thousand
+/// seconds, where the system says.
+fn refresh(window: &Window) -> Option<u32> {
+    window.current_monitor()?.refresh_rate_millihertz()
 }
 
 /// winit's pointer shape for `icon`: both follow CSS, so each has its
@@ -274,6 +322,8 @@ where
             .map(Arc::new)
             .map_err(|e| format!("no window could be opened: {e}"))?;
         let mut host = WinitWindow {
+            display: display_floor(refresh(&window)),
+            display_asked: Instant::now(),
             events: Events::new(window.scale_factor() as f32),
             link: WindowLink::default(),
             pads: Gamepads::new(),
@@ -333,6 +383,7 @@ where
             return false;
         };
         let started = Instant::now();
+        host.follow_display(started);
         let going = match stage {
             Stage::Game {
                 game,
@@ -373,12 +424,12 @@ where
                 !host.close
             }
         };
-        // A capped frame rate: wait out the rest of the frame.
-        if let Some(floor) = host.floor {
-            let spent = started.elapsed();
-            if spent < floor {
-                std::thread::sleep(floor - spent);
-            }
+        // A frame the display did not make wait, or a capped frame
+        // rate: wait out the rest of the frame.
+        let floor = frame_floor(host.display, host.floor);
+        let spent = started.elapsed();
+        if going && spent < floor {
+            std::thread::sleep(floor - spent);
         }
         going
     }
@@ -497,6 +548,36 @@ mod tests {
         }
         // A window starts with the arrow, as the host believes.
         assert_eq!(cursor(C::default()), W::default());
+    }
+
+    #[test]
+    fn a_frame_lasts_nearly_as_long_as_the_displays_own() {
+        let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+        // A display that paces its frames is never made to wait: the
+        // floor is under its own frame.
+        for hertz in [50.0, 59.94, 60.0, 120.0, 144.0, 240.0] {
+            let floor = ms(display_floor(Some((hertz * 1000.0) as u32)));
+            let own = 1000.0 / hertz;
+            assert!(floor < own && floor > own * 0.85, "{hertz} Hz: {floor} ms");
+        }
+        // One that does not is held to a little over its rate.
+        assert!((ms(display_floor(Some(60_000))) - 15.0).abs() < 1e-6);
+        // A display that says nothing, or nothing a display is: 60.
+        for odd in [None, Some(0), Some(1), Some(9_999), Some(u32::MAX)] {
+            assert_eq!(display_floor(odd), display_floor(Some(60_000)), "{odd:?}");
+        }
+    }
+
+    #[test]
+    fn a_games_cap_holds_when_it_is_the_slower() {
+        let display = display_floor(Some(60_000));
+        assert_eq!(frame_floor(display, None), display);
+        // 30 frames a second on a 60 Hz display: the cap.
+        let thirty = Duration::from_secs_f64(1.0 / 30.0);
+        assert_eq!(frame_floor(display, Some(thirty)), thirty);
+        // 240 asked of a 60 Hz display: the display's.
+        let fast = Duration::from_secs_f64(1.0 / 240.0);
+        assert_eq!(frame_floor(display, Some(fast)), display);
     }
 
     #[test]
