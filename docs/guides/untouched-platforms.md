@@ -116,6 +116,15 @@ It does not prove:
   rate, as Xvfb), so the job sees about 66 a second and fails over 150.
   That proves the loop's own floor, and nothing about vertical sync on
   a real screen, which no runner has.
+  On Windows the window runs about 23 frames a second, and that is the
+  runner's display, not the engine or the software adapter: a release
+  build runs the same as a debug one, a frame is drawn in under two
+  milliseconds, and about 40 more go to waiting for Windows to take it
+  (the swapchain's frame-latency wait). The display is a Hyper-V
+  virtual one with no vertical blank of its own (Windows gives its
+  rate as 1 in one place and 64 in another). A probe build told not to
+  wait there ran the same window at over 400 frames a second (runs
+  52336243101 and 52338317628).
 - **dense screens, several screens, fullscreen, resizing.**
 - **`ember-player`.** The window is opened by the editor's `play`
   tool. The games people ship run in `ember-player`, which this job
