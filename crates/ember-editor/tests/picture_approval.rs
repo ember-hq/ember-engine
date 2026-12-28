@@ -314,21 +314,25 @@ fn approved_paths(name: &str) -> (PathBuf, PathBuf) {
 }
 
 /// The pictures the wgpu backend draws so far (ADR-139, ADR-140): the
-/// games that need only sprites, shapes, text, clipping, transforms,
-/// the blend modes and the sharp canvas. On macOS ten of them match
-/// the OpenGL backend's approved pictures to the pixel;
-/// `physicscheck-fall` (12 pixels) and `safecheck-phone` (98) differ
-/// on edges that lie on a pixel's very centre, which the two graphics
-/// APIs give to opposite sides. `snowcheck-walk`, whose snow sits on
-/// those centres all along (106 pixels), has an approved picture of
-/// its own in `tests/approved/wgpu/`.
+/// games that need sprites, shapes, text, clipping, transforms, the
+/// blend modes, the sharp canvas, layers, screen effects and the
+/// built-in shaders. On macOS twelve of them match the OpenGL
+/// backend's approved pictures to the pixel; `physicscheck-fall` (12
+/// pixels) and `safecheck-phone` (98) differ on edges that lie on a
+/// pixel's very centre, which the two graphics APIs give to opposite
+/// sides, and `wintercheck-blizzard` on two pixels (the slanted edge
+/// of a snow streak, and one rounding step). `snowcheck-walk`, whose
+/// snow sits on those centres all along (106 pixels), has an approved
+/// picture of its own in `tests/approved/wgpu/`.
 ///
-/// Not here yet: the games with layers, materials or a shader of
-/// their own (the rest of stage 2) and with lights (stage 3). A name
-/// joins this list when its game draws right.
+/// Not here yet: the game with a shader of its own (`webcheck-looks`,
+/// the rest of stage 2) and the games with lights (`litcheck-relief`,
+/// `carvecheck-chop-saw`, `wintercheck-night`: stage 3). A name joins
+/// this list when its game draws right.
 const WGPU_DRAWS: &[&str] = &[
     "demo-title",
     "demo-walk",
+    "parallaxcheck-drive",
     "procgencheck-forest",
     "procgencheck-new-world",
     "chunkcheck-walk",
@@ -337,6 +341,8 @@ const WGPU_DRAWS: &[&str] = &[
     "snowcheck-walk",
     "safecheck-phone",
     "fontcheck-pixel-ui",
+    "wintercheck-snow",
+    "wintercheck-blizzard",
     "platformer-start",
     "platformer-run-jump",
     "empty-start",
