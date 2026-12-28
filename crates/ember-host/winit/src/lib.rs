@@ -7,12 +7,14 @@
 //! names winit, and it does not name wgpu: the renderer takes the
 //! window as a plain handle.
 //!
-//! A game in this window is silent until the sound stage of ADR-134,
-//! and what the editor needs of a system (the clipboard, opened files)
-//! comes with the editor's own stage. Those requests are left undone.
+//! A game in this window is silent until the sound stage of ADR-134.
+//! What it asks of the system around the window (the clipboard, a
+//! saved file, dropped files) is `ember-platform`'s, shared with the
+//! macroquad host (ADR-143); `system` keeps it between two frames.
 
 mod input;
 mod run;
+mod system;
 
 use ember_core::MainLoop;
 use ember_input::InputSink;

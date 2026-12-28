@@ -13,6 +13,7 @@ ember-input.workspace = true
 ember-servers.workspace = true
 ember-render-wgpu.workspace = true
 ember-gamepads.workspace = true
+ember-platform.workspace = true
 glam.workspace = true
 winit.workspace = true
 # The screenshot aid (EMBER_SCREENSHOT) writes a PNG.
