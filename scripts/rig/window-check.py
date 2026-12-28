@@ -13,7 +13,9 @@ It plays crates/ember-player/windowcheck with ember-editor:
 3. in a real window that saves what its own surface holds
    (`EMBER_SCREENSHOT`), which must be the off-screen picture;
 4. on Linux, with no display to open a window on: the tool must say so
-   and end with exit code 1, not as a game that ran.
+   and end with exit code 1, not as a game that ran;
+5. with `--player`, the same picture and the same refusal from
+   `ember-player`, the program a desktop export ships (ADR-145).
 
 With `--max-rate`, the window of step 2 must not run faster than that:
 for a display that paces nothing (Xvfb), where the window's own loop
@@ -24,7 +26,8 @@ Exit code 0 when all of it holds, 1 when something does not, 2 when the
 check itself could not run. Python's own library only.
 
     python3 scripts/rig/window-check.py [--editor target/debug/ember-editor]
-        [--out target/rig/window] [--screen must|try|off] [--min-frames 30]
+        [--player target/debug/ember-player] [--out target/rig/window]
+        [--screen must|try|off] [--min-frames 30]
         [--max-rate 0] [--min-rate 0]
 """
 
@@ -212,6 +215,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     exe = "ember-editor.exe" if sys.platform == "win32" else "ember-editor"
     parser.add_argument("--editor", default=os.path.join("target", "debug", exe))
+    parser.add_argument("--player", help="also check this ember-player's window")
     parser.add_argument("--out", default=os.path.join("target", "rig", "window"))
     parser.add_argument(
         "--screen",
@@ -238,6 +242,9 @@ def main():
 
     if not os.path.exists(args.editor):
         print(f"window-check: no editor at {args.editor} (cargo build -p ember-editor)")
+        return 2
+    if args.player and not os.path.exists(args.player):
+        print(f"window-check: no player at {args.player} (cargo build -p ember-player)")
         return 2
     shutil.rmtree(args.out, ignore_errors=True)
     os.makedirs(args.out)
@@ -348,7 +355,32 @@ def main():
         else:
             notes.append("with no display the tool says so and ends with exit code 1")
 
-    # 5. What the screen showed.
+    # 5. The player opens the same window by itself: no `--backend`.
+    if args.player:
+        surface = os.path.abspath(os.path.join(args.out, "player.png"))
+        env = dict(os.environ, EMBER_SCREENSHOT=surface, EMBER_SCREENSHOT_FRAME="5")
+        code, lines, errors = run_game([args.player, GAME], env)
+        show("player, surface read back", lines, errors)
+        if code != 0:
+            failures.append(f"the player ended with exit code {code}, not 0")
+        if not os.path.exists(surface):
+            failures.append("the player saved no picture of its window")
+        else:
+            differs = pictures.same_picture(pictures.read_picture(surface), expected[0])
+            if differs:
+                failures.append(f"the player's window is not the off-screen picture: {differs}")
+            else:
+                notes.append("the player's window holds the off-screen picture")
+        if sys.platform.startswith("linux"):
+            env = {k: v for k, v in os.environ.items() if k not in NO_DISPLAY}
+            code, lines, errors = run_game([args.player, GAME], env)
+            show("player, no display", lines, errors)
+            if code != 1 or "no window system" not in errors:
+                failures.append(f"with no display the player ended with exit code {code}: {errors.strip()}")
+            else:
+                notes.append("with no display the player says so and ends with exit code 1")
+
+    # 6. What the screen showed.
     seen = {}
     if shots is not None:
         garbled = 0

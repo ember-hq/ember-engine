@@ -6,6 +6,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use ember_core::Image;
 
@@ -16,6 +17,8 @@ struct Shared {
     size: Option<(u32, u32, f32)>,
     capture_asked: bool,
     captured: Option<Image>,
+    /// How long the renderer waited for the display.
+    waited: Duration,
 }
 
 /// The host's end of a renderer that draws in a window.
@@ -38,6 +41,16 @@ impl WindowLink {
     /// then, and on a system whose windows cannot be read.
     pub fn take_capture(&self) -> Option<Image> {
         self.0.borrow_mut().captured.take()
+    }
+
+    /// How long the renderer waited for the display to take a frame,
+    /// since the last call: not the game's work.
+    pub fn take_waited(&self) -> Duration {
+        std::mem::take(&mut self.0.borrow_mut().waited)
+    }
+
+    pub(crate) fn waited(&self, time: Duration) {
+        self.0.borrow_mut().waited += time;
     }
 
     pub(crate) fn take_size(&self) -> Option<(u32, u32, f32)> {

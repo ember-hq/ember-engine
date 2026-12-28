@@ -429,9 +429,9 @@ then **File > Export for Desktop**.
   ```sh
   tar -czf my-game-linux.tar.gz -C export/desktop <slug>
   ```
-  It links to the system's X11, OpenGL, ALSA and udev libraries, which
-  desktop Linux has. Build on an older distribution to run on more of
-  them. On X11, a game that goes fullscreen cannot leave it.
+  It uses the system's X11 or Wayland, Vulkan (or OpenGL ES 3), ALSA
+  and udev libraries, which desktop Linux has. Build on an older
+  distribution to run on more of them.
 
 No Windows or Linux machine? A CI runner can make the export for you,
 with no window: see [From the command line (CI)](#from-the-command-line-ci).

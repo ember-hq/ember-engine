@@ -216,8 +216,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: untouched
-      - name: build the editor
-        run: cargo build --locked -p ember-editor --bin ember-editor
+      - name: build the editor and the player
+        run: cargo build --locked -p ember-editor -p ember-player --bins
       # The gate itself: a black, a shuffled or a half-drawn picture
       # must not pass.
       - name: the comparer refuses broken pictures
@@ -236,17 +236,17 @@ jobs:
         if: runner.os == 'Linux'
         # Xvfb paces nothing and says no rate: the window's loop holds
         # itself to a little over 60 frames a second, where it ran 600.
-        run: xvfb-run -a -s "-screen 0 1280x720x24" python3 scripts/rig/window-check.py --max-rate 150
+        run: xvfb-run -a -s "-screen 0 1280x720x24" python3 scripts/rig/window-check.py --player target/debug/ember-player --max-rate 150
       - name: window check (the runner's desktop and its software Direct3D)
         if: runner.os == 'Windows'
         shell: bash
-        run: python scripts/rig/window-check.py --screen must
+        run: python scripts/rig/window-check.py --player target/debug/ember-player.exe --screen must
       - name: window check (the runner's desktop and Metal)
         if: runner.os == 'macOS'
         # This display paces its frames at about 55 a second: the
         # window's loop must leave them alone (a wait in each took the
         # window down to 20).
-        run: python3 scripts/rig/window-check.py --screen must --min-rate 30
+        run: python3 scripts/rig/window-check.py --player target/debug/ember-player --screen must --min-rate 30
       # The renderer's own pixel tests, which pass without drawing on a
       # machine with no adapter: here one is required, and named. Linux
       # runs them in the pictures job.

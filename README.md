@@ -4,7 +4,7 @@ A 2D game engine in Rust, with a node/scene model, signals, swappable servers an
 
 - **Version**: `0.4.3` (see [CHANGELOG.md](CHANGELOG.md))
 - **Language**: Rust, edition 2024, resolver 3
-- **Backend**: macroquad 0.4 (window, rendering, audio), isolated in two backend crates
+- **Backend**: on the desktop winit and wgpu (Metal, Vulkan, Direct3D 12, OpenGL ES 3) with the engine's own sound mixer over cpal; on the web, and for the editor until it moves (ADR-145), macroquad 0.4. Each library is named by its backend crate only
 - **Math**: glam 0.27 · **Data**: serde + RON (`.escene` scenes, `.ron` content) · **Native config**: dotenvy (`.env`)
 - **Targets**: native (macOS, Linux, Windows) + `wasm32-unknown-unknown`
 - **Quality gate**: `make ci` — rustfmt, clippy with `-D warnings`, the architecture gates and all tests
@@ -19,6 +19,7 @@ Engine crates sit in layers; each may only depend on the layers below it (checke
 | L1 Core | `ember-macros` | `#[derive(Node)]` (with `#[export]` fields), `#[signal]` |
 | L2 Servers | `ember-servers` | `RenderingServer`, `AudioServer`, `Camera2d` traits; looks, lights, shadow outlines and the `.eshader` language |
 | L2 Servers | `ember-input` | `Input` frame snapshot, action map (keys, gamepad buttons, sticks and triggers, mouse, swipes) |
+| L2 Backend | `ember-host-winit`, `ember-render-wgpu`, `ember-audio-cpal` | The desktop: the window and its input, what draws in it, the sound device |
 | L2 Backend | `ember-render-macroquad`, `ember-audio-macroquad` | The only crates that import macroquad; the window, shaders, gamepads (gilrs) and the web page's plugins |
 | L3 Scene | `ember-scene` | `NodeTree`, signals, groups, `PackedScene` / `.escene`, the built-in nodes (lights, `ScreenEffect`…), materials, the profiler, `SceneLoop` |
 | L3 Scene | `ember-ui` | UI nodes: buttons, labels, containers, `ScrollContainer` |

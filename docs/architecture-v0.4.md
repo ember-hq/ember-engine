@@ -19,7 +19,8 @@ the two backend crates import macroquad (`make macroquad`).
 | L2 | `ember-servers` | The `RenderingServer` and `AudioServer` traits, with a plain default for every v0.4 look (`looks.rs`) [090]; the `.eshader` language and its five built-ins (`shader.rs`, `shaders/`) [097]; shadow outlines (`Outlines`) [101]; rounded and soft rects (`rounded.rs`); physics shapes and queries; `MockRenderer` and `MockAudio` for tests |
 | L2 | `ember-input` | `Input`, the frame's snapshot; the action map (keys, mouse, buttons, stick and trigger halves with a dead zone) [095]; `StepInput`, which hands each fixed step the presses since the last one [088] |
 | L2 | `ember-render-macroquad` | The renderer, the window and its loop (`run.rs`), shaders as macroquad materials (`shaders.rs`), lights and pictures (`looks.rs`), gamepads (gilrs, or the page's Gamepad API), and the window's requests (`platform.rs`); the web plugin `web/ember_platform.js` |
-| L2 | `ember-audio-macroquad` | Sound; MP3 turned into WAV natively |
+| L2 | `ember-audio-macroquad` | The web's sound [142] |
+| L2 | `ember-host-winit`, `ember-render-wgpu`, `ember-audio-cpal` | A desktop game's window, renderer and sound device [145] |
 | L3 | `ember-scene` | `NodeTree`, signals (and `ctx.wire` / `ctx.relay`, how a root joins its children [107]), groups, `.escene` (`PackedScene`), the built-in nodes (`library/`: sprites, shapes, tile maps, `Light2D`, `Darkness2D`, `Occluder2D`, `ScreenEffect`…), materials (`material.rs`), the profiler (`profiler.rs`) [099], the player's dev console (`dev_console.rs`) [098], `SceneLoop` |
 | L3 | `ember-ui` | UI controls (buttons, labels, text fields, containers), `UiRoot`, themes (square by default, rounded corners and soft shadows when a theme asks), a tooltip for any control (`tooltip.rs`) [108]; the editor is built from them, with its own look in `ember-editor/src/app/style.rs` |
 | L3 | `ember-assets` | `AssetServer` (textures, fonts, clips, shaders, hot reload); `Storage` (a file per key, or `localStorage`); the save kit (`save_kit.rs`) [094]; `shipped_files`, the files an export ships; `web/ember_storage.js` |
@@ -30,8 +31,9 @@ the two backend crates import macroquad (`make macroquad`).
 
 ## A frame
 
-The runner (`ember_render_macroquad::run`) owns the window. Each frame it
-reads miniquad's events and the gamepads into an `Input`, adds what the
+The runner owns the window: `ember_host_winit` for a desktop game,
+`ember_render_macroquad` for the web and the editor [145]. Each frame it
+reads the window's events and the gamepads into an `Input`, adds what the
 window answered (fullscreen, pasted text, files dropped or picked, where an
 export went), and calls the game's `MainLoop`. `SceneLoop` runs the fixed
 steps (1/60 s, each with the input since the last one), then `process`,

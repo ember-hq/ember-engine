@@ -19,7 +19,9 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "ember-servers",
             "ember-input",
             "ember-core",
+            // The web's window and the desktop's (ADR-145).
             "ember-render-macroquad",
+            "ember-host-winit",
             // The web's sound and the desktop's (ADR-142).
             "ember-audio-macroquad",
             "ember-audio-cpal",

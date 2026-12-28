@@ -577,6 +577,7 @@ dependencies = [
  "ember-audio-cpal",
  "ember-audio-macroquad",
  "ember-core",
+ "ember-host-winit",
  "ember-input",
  "ember-macros",
  "ember-render-macroquad",

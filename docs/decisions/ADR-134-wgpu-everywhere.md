@@ -187,6 +187,9 @@ stated margin.
 
 ### After 0.5
 
+(The order changed with ADR-145: the web, then macroquad removed, then
+phones.)
+
 - **Stage 6, phones.** Android (Vulkan) and iOS (Metal) on wgpu and
   winit, with touch, the safe area and app life through the host trait.
   Built here for the first time: there is no macroquad build to match.
