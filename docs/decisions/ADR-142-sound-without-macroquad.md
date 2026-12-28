@@ -6,7 +6,8 @@ Move this page to the design notes' decisions page when it is accepted.
 
 This page is written in parts, as the stage's pull requests land. Part
 one is the choice of what plays the samples, from a spike. The parts
-after it are the mixer, the device, and sound in a wgpu window.
+after it are the mixer, the web's own bindings, the device, and sound
+in a wgpu window.
 
 ## Context
 
@@ -82,17 +83,45 @@ quad-snd wanted goes away with it.
 cpal is named in one crate only, kept there by the same kind of gate
 as macroquad, wgpu and winit.
 
+### cpal and macroquad's sound cannot share a build
+
+Found when the device crate was first added to the workspace. cpal
+reaches Linux's sound through the crate `alsa-sys`; macroquad's
+`audio` feature brings quad-snd, which reaches it through
+`quad-alsa-sys`. Both declare that they link the system's `alsa`
+library, and Cargo allows one crate to do so in a lock file. The lock
+file covers every platform, so the build is refused on macOS and
+Windows too. kira and rodio would meet the same wall: they use cpal.
+
+So macroquad's `audio` feature is turned off, and quad-snd leaves the
+build:
+
+- **On the desktop every window plays through cpal**, a macroquad
+  window as a wgpu one, from this stage and not from stage 5.
+- **On the web sound stays where it is**: the browser decodes and
+  plays, through the audio part of macroquad's JavaScript bundle, which
+  does not depend on the feature. The engine calls it by bindings of
+  its own (nine functions) in place of quad-snd's. It moves to the
+  mixer when the web moves to wasm-bindgen (ADR-134, stage 7).
+
+Looked at and not taken: device code of our own for each system in
+place of cpal (what quad-snd is, and more than this stage; nothing of
+it could be tried here on Windows or Linux), a patched copy of one of
+the two crates (a `[patch]` does not reach a game that depends on the
+engine), and a wgpu window left silent until macroquad is gone (after
+0.5).
+
 ### What changes for a game
 
-On the new backend, and only there:
+On the desktop, with either backend:
 
 - `pitch` is heard. A game that set it and heard nothing will hear it.
-- `set_volume` and `stop` act on the one sound.
+- `set_volume` and `stop` act on the one sound. With macroquad's sound
+  they acted on every sound of the clip.
 - `supports(PitchShift)` says yes.
 
-The macroquad backend is left as it is. It stays the sound of a
-macroquad window and of the web build until those move (stage 5 and
-after 0.5).
+On the web nothing changes: `pitch` is still ignored there, and a
+volume or a stop is still for the clip.
 
 ### What the spike measured
 
@@ -119,7 +148,9 @@ On an M2 Pro, macOS, release build, a scratch project of 300 lines:
   the end of the stage.
 - Phones and the browser are cpal's word and one compile. cpal asks
   for Android 8 or later, and for wasm-bindgen in a browser, which the
-  web build does not use yet (ADR-134, stage 7).
+  web build does not use yet (ADR-134, stage 7). Until then the
+  desktop and the web do not sound by the same code, and differ in
+  the ways above.
 - A clip is decoded whole, as today. A minute of 44.1 kHz stereo is
   21 MB as floats, 10 MB kept as 16-bit: the mixer's part says which.
   Music streamed from its file is not in this stage.
