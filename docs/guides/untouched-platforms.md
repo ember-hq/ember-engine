@@ -112,8 +112,9 @@ It does not prove:
 - **frame pacing on a real screen.** A software Vulkan surface on Xvfb
   does not wait for a display: the first runs showed 520 to 740 frames
   a second. The window's loop now holds a frame to nine tenths of the
-  display's own (a sixtieth of a second where the display gives no
-  rate, as Xvfb), so the job sees about 66 a second and fails over 150.
+  display's own (of a 60 Hz display's where the display gives no rate,
+  as Xvfb, or one under 60), so the job sees about 66 a second and
+  fails over 150.
   That proves the loop's own floor, and nothing about vertical sync on
   a real screen, which no runner has.
   On Windows the window runs about 23 frames a second, and that is the

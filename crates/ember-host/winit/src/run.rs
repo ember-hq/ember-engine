@@ -64,8 +64,10 @@ fn save_png(path: &str, image: &ember_core::Image) -> Result<(), String> {
 /// or minimised.
 const UNSEEN_FRAME: Duration = Duration::from_millis(16);
 
-/// The rate a display is taken to have when it does not say, or says
-/// something no display has.
+/// The rate a display is taken to have when it does not say, says
+/// something no display has, or says less: a virtual display can give
+/// any number, and a floor from a wrong low one would slow a window
+/// its display paces well. So the floor is never over 15 ms.
 const ASSUMED_MILLIHERTZ: u32 = 60_000;
 
 /// How often the display is asked for its rate again: it changes when
@@ -73,7 +75,8 @@ const ASSUMED_MILLIHERTZ: u32 = 60_000;
 const DISPLAY_ASKED: Duration = Duration::from_secs(1);
 
 /// The least a frame lasts on a display of `millihertz` frames in a
-/// thousand seconds: nine tenths of the display's own frame.
+/// thousand seconds: nine tenths of the display's own frame, or of a
+/// 60 Hz one where the display says less.
 ///
 /// A display that paces its frames never gets there, so this waits
 /// for nothing. One that does not (Xvfb with a software Vulkan ran the
@@ -81,8 +84,8 @@ const DISPLAY_ASKED: Duration = Duration::from_secs(1);
 /// rate, where the game would otherwise spin a whole core.
 fn display_floor(millihertz: Option<u32>) -> Duration {
     let millihertz = millihertz
-        .filter(|m| (10_000..=1_000_000).contains(m))
-        .unwrap_or(ASSUMED_MILLIHERTZ);
+        .filter(|m| *m <= 1_000_000)
+        .map_or(ASSUMED_MILLIHERTZ, |m| m.max(ASSUMED_MILLIHERTZ));
     Duration::from_secs_f64(0.9 * 1000.0 / f64::from(millihertz))
 }
 
@@ -555,15 +558,22 @@ mod tests {
         let ms = |d: Duration| d.as_secs_f64() * 1000.0;
         // A display that paces its frames is never made to wait: the
         // floor is under its own frame.
-        for hertz in [50.0, 59.94, 60.0, 120.0, 144.0, 240.0] {
+        for hertz in [24.0, 50.0, 59.94, 60.0, 120.0, 144.0, 240.0] {
             let floor = ms(display_floor(Some((hertz * 1000.0) as u32)));
             let own = 1000.0 / hertz;
-            assert!(floor < own && floor > own * 0.85, "{hertz} Hz: {floor} ms");
+            assert!(floor < own, "{hertz} Hz: {floor} ms");
+            // From 60 Hz up, one that does not pace is held to a
+            // little over its rate.
+            if hertz >= 60.0 {
+                assert!(floor > own * 0.85, "{hertz} Hz: {floor} ms");
+            }
         }
-        // One that does not is held to a little over its rate.
         assert!((ms(display_floor(Some(60_000))) - 15.0).abs() < 1e-6);
-        // A display that says nothing, or nothing a display is: 60.
-        for odd in [None, Some(0), Some(1), Some(9_999), Some(u32::MAX)] {
+        // A display that says nothing, nothing a display is, or less
+        // than 60: the floor is a 60 Hz display's, never longer, so a
+        // wrong rate cannot slow a window.
+        let odd = [None, Some(0), Some(1), Some(12_000), Some(50_000)];
+        for odd in odd.into_iter().chain([Some(u32::MAX)]) {
             assert_eq!(display_floor(odd), display_floor(Some(60_000)), "{odd:?}");
         }
     }

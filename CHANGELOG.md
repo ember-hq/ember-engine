@@ -685,8 +685,9 @@ the starter kit.
   software surface (Xvfb with a software Vulkan) vertical sync paces
   nothing: a game with no frame cap ran 600 frames a second and spun a
   whole core. A frame now lasts at least nine tenths of the display's
-  own (a sixtieth of a second where the display gives no rate). A
-  display that paces its frames never gets there, so nothing waits.
+  own, or of a 60 Hz display's where the display gives no rate or one
+  under 60, so never over 15 ms. A display that paces its frames never
+  gets there, so nothing waits.
 
 ## [0.4.3] — 2026-12-20
 
