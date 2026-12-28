@@ -33,7 +33,8 @@ the starter kit.
   at the file's line, by the engine's own check: the same words on
   every system. The web check without its lamp is the same on both
   backends but for 2 pixels by one step; its approved picture waits for
-  lights, like the three others wgpu does not draw yet.
+  lights, like the three others wgpu does not draw yet. A sprite's
+  flash and outline draw on wgpu too, through the same path.
 
 - **Layers, screen effects and the built-in shaders on wgpu** (ADR-140,
   the second part of stage 2). A sprite, a layer or the whole screen

@@ -204,6 +204,17 @@ the same block of values. Two things are its own.
 
 `supports(RenderFeature::CustomShaders)` is yes.
 
+### A sprite's flash and outline go the same way
+
+`draw_sprite_fx` (the flash and the outline every sprite can have) was
+a shader of the OpenGL backend's own. On wgpu it is the same code
+written as an engine shader, kept with the game's under an id no game
+is given, and drawn like any material with one texture pixel of room
+for the line. It keeps OpenGL's rule: in a blend other than the plain
+one the sprite is drawn as it is. A copy of the web check with three
+such sprites (painted, lined, both with a turn, a flip and half clear)
+is the same on both backends but for the 2 pixels above.
+
 ### Held to the same pictures
 
 The one game with a shader of its own, the web check, also has a lamp

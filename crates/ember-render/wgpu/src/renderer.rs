@@ -37,7 +37,7 @@ use ember_servers::text::{Fonts, GlyphQuad};
 use ember_servers::{
     BlendMode, Camera2d, Circle, ClipStack, ColorVertex, FontId, Material, ParamKind,
     RenderFeature, RenderStats, RenderingServer, ServerError, ShaderCode, ShaderId, ShaderTarget,
-    TextMetrics, TextureFilter, TextureId, TransformStack, shader,
+    SpriteFx, TextMetrics, TextureFilter, TextureId, TransformStack, shader,
 };
 use glam::{Affine2, Vec2};
 
@@ -745,6 +745,39 @@ impl WgpuRenderer {
         self.clear = inside.clear;
         self.clip = inside.clip;
         Some(inside.camera)
+    }
+
+    /// A sprite through the material draw of that `number`, `by`
+    /// texture pixels more on every side: room for a line or a glow.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_sprite_grown(
+        &mut self,
+        texture: TextureId,
+        size: (f32, f32),
+        dst: Rect,
+        src: Rect,
+        by: f32,
+        tint: Color,
+        number: u32,
+    ) {
+        let (px, py) = (dst.w / src.w.abs() * by, dst.h / src.h.abs() * by);
+        let (sx, sy) = (src.w.signum() * by, src.h.signum() * by);
+        let dst = Rect::new(dst.x - px, dst.y - py, dst.w + px * 2.0, dst.h + py * 2.0);
+        let src = Rect::new(src.x - sx, src.y - sy, src.w + sx * 2.0, src.h + sy * 2.0);
+        self.draws += 1;
+        self.stats.sprites += 1;
+        let dst = self.draw_cam.rect_to_screen(dst);
+        let corners = circles::sprite_corners(
+            size,
+            (dst.x, dst.y, dst.w, dst.h),
+            Some((src.x, src.y, src.w, src.h)),
+        );
+        let corners = self.quad(corners, bytes(tint));
+        if self.model.is_some() {
+            self.stats.placed += 1;
+        }
+        let source = Source::Texture(texture.raw());
+        self.emit_with(source, Look::Material(number), &corners, &QUAD_INDICES);
     }
 
     /// Close the newest layer: its list is drawn on it, and draws land
@@ -1967,6 +2000,54 @@ impl RenderingServer for WgpuRenderer {
         self.emit_with(source, Look::Opaque, &corners, &QUAD_INDICES);
     }
 
+    fn draw_sprite_fx(
+        &mut self,
+        texture: TextureId,
+        dst: Rect,
+        src: Option<Rect>,
+        tint: Color,
+        fx: SpriteFx,
+    ) {
+        // The effects are made for the plain blend; a glow has no outline.
+        if fx.is_none() || self.blend != BlendMode::Alpha {
+            return self.draw_sprite(texture, dst, src, tint);
+        }
+        let size = self.textures.get(&texture.raw());
+        let Some((tw, th)) = size.map(|(p, _)| (p.width as f32, p.height as f32)) else {
+            return;
+        };
+        let src = src.unwrap_or(Rect::new(0.0, 0.0, tw, th));
+        if src.w == 0.0 || src.h == 0.0 {
+            return;
+        }
+        let Some(shader) = self.shaders.fx() else {
+            return self.draw_sprite(texture, dst, Some(src), tint);
+        };
+        let edges = |at: f32, len: f32, of: f32| (at.min(at + len) / of, at.max(at + len) / of);
+        let ((u0, u1), (v0, v1)) = (edges(src.x, src.w, tw), edges(src.y, src.h, th));
+        let frame = Frame {
+            bounds: [u0, v0, u1, v1],
+            texel: [1.0 / tw, 1.0 / th, src.w.abs(), src.h.abs()],
+            premultiplied: false,
+        };
+        let (f, o) = (fx.flash, fx.outline);
+        let values = [[f.r, f.g, f.b, f.a], [o.r, o.g, o.b, o.a]];
+        let material = Material {
+            shader,
+            values: &values,
+            time: 0.0,
+        };
+        self.draw_queued();
+        let source = Source::Texture(texture.raw());
+        let lay = Lay::Blend(self.blend);
+        let Some(number) = self.material(&material, ShaderTarget::Picture, lay, &frame, source)
+        else {
+            return self.draw_sprite(texture, dst, Some(src), tint);
+        };
+        // One texture pixel more on every side, for the outline.
+        self.emit_sprite_grown(texture, (tw, th), dst, src, 1.0, tint, number);
+    }
+
     fn create_shader(&mut self, code: &ShaderCode) -> Result<ShaderId, ServerError> {
         self.shaders.create(code)
     }
@@ -2015,24 +2096,7 @@ impl RenderingServer for WgpuRenderer {
             return self.draw_sprite(texture, dst, Some(src), tint);
         };
         // `MARGIN` texture pixels more on every side.
-        let m = shader::MARGIN;
-        let (px, py) = (dst.w / src.w.abs() * m, dst.h / src.h.abs() * m);
-        let (sx, sy) = (src.w.signum() * m, src.h.signum() * m);
-        let dst = Rect::new(dst.x - px, dst.y - py, dst.w + px * 2.0, dst.h + py * 2.0);
-        let src = Rect::new(src.x - sx, src.y - sy, src.w + sx * 2.0, src.h + sy * 2.0);
-        self.draws += 1;
-        self.stats.sprites += 1;
-        let dst = self.draw_cam.rect_to_screen(dst);
-        let corners = circles::sprite_corners(
-            (tw, th),
-            (dst.x, dst.y, dst.w, dst.h),
-            Some((src.x, src.y, src.w, src.h)),
-        );
-        let corners = self.quad(corners, bytes(tint));
-        if self.model.is_some() {
-            self.stats.placed += 1;
-        }
-        self.emit_with(source, Look::Material(number), &corners, &QUAD_INDICES);
+        self.emit_sprite_grown(texture, (tw, th), dst, src, shader::MARGIN, tint, number);
     }
 
     fn begin_layer(&mut self, area: Rect) -> bool {

@@ -9,7 +9,7 @@ use ember_core::{Color, Image};
 use ember_render_wgpu::{Wgpu, WgpuRenderer};
 use ember_servers::{
     Backend, BlendMode, Builtin, Camera2d, Circle, Material, Picture, RenderFeature,
-    RenderingServer, ShaderCode, ShaderRef, TextureFilter,
+    RenderingServer, ShaderCode, ShaderRef, SpriteFx, TextureFilter,
 };
 use glam::{Affine2, Vec2};
 
@@ -749,6 +749,37 @@ vec4 fragment() {
     assert!(said.contains("shaders/wrong.eshader:4"), "{said}");
     let image = frame(&mut r, |r| r.draw_sprite(sprite, dst, None, WHITE));
     assert_eq!(at(&image, 10, 10), RED_PX);
+}
+
+#[test]
+fn a_sprite_takes_a_flash_and_an_outline() {
+    let Some(mut r) = renderer() else { return };
+    let sprite = four(&mut r);
+    let dst = Rect::new(16.0, 16.0, 16.0, 16.0);
+    let fx = SpriteFx {
+        flash: Color::new(0.0, 1.0, 0.0, 1.0),
+        outline: Color::new(0.0, 0.0, 1.0, 1.0),
+    };
+    let image = frame(&mut r, |r| r.draw_sprite_fx(sprite, dst, None, WHITE, fx));
+    // Painted whole, with a line one texture pixel (8 here) around it.
+    for (x, y) in [(18, 18), (30, 18), (18, 30), (30, 30)] {
+        assert_eq!(at(&image, x, y), GREEN_PX, "{x},{y}");
+    }
+    for (x, y) in [(12, 20), (35, 20), (20, 12), (20, 35)] {
+        assert_eq!(at(&image, x, y), BLUE_PX, "the line at {x},{y}");
+    }
+    for (x, y) in [(6, 20), (41, 20), (20, 6), (20, 41), (12, 12)] {
+        assert_eq!(at(&image, x, y), BLACK_PX, "past the line at {x},{y}");
+    }
+    // No effect, or a blend it is not made for: the sprite as it is.
+    let image = frame(&mut r, |r| {
+        r.draw_sprite_fx(sprite, dst, None, WHITE, SpriteFx::NONE);
+        r.set_blend(BlendMode::Add);
+        r.draw_sprite_fx(sprite, Rect::new(40.0, 16.0, 16.0, 16.0), None, WHITE, fx);
+    });
+    assert_eq!(at(&image, 18, 18), RED_PX);
+    assert_eq!(at(&image, 12, 20), BLACK_PX);
+    assert_eq!(at(&image, 42, 18), RED_PX);
 }
 
 #[test]
