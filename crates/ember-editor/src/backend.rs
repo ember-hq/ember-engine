@@ -26,7 +26,8 @@ pub type WindowRenderer = <WindowHost as ember_servers::Host>::Renderer;
 pub type WindowAudio = ember_audio_cpal::CpalAudio;
 
 /// Open a window and run what `make` builds in it, until it ends.
-/// `make` is called once the window can be drawn in.
+/// `make` is called once the window can be drawn in. With no window to
+/// open, the reason is printed and the program ends with exit code 1.
 pub fn open_window<L>(
     config: ember_servers::WindowConfig,
     make: impl FnOnce(WindowRenderer, WindowAudio) -> L + 'static,
@@ -34,7 +35,10 @@ pub fn open_window<L>(
     L: ember_core::MainLoop + ember_input::InputSink + 'static,
 {
     use ember_servers::Host;
-    WindowHost::run(config, move |renderer| make(renderer, WindowAudio::new()));
+    if let Err(why) = WindowHost::run(config, move |renderer| make(renderer, WindowAudio::new())) {
+        eprintln!("ember-editor: {why}");
+        std::process::exit(1);
+    }
 }
 
 /// A game that can be started with whichever renderer its window has.
@@ -59,9 +63,8 @@ pub fn open_game_window(
     match which {
         Which::Macroquad => Macroquad::run(config, move |renderer| game.start(renderer)),
         Which::Wgpu => Winit::run(config, move |renderer| game.start(renderer)),
-        Which::Headless => return Err("the headless backend opens no window".into()),
+        Which::Headless => Err("the headless backend opens no window".into()),
     }
-    Ok(())
 }
 
 /// A backend the tools can be asked for.

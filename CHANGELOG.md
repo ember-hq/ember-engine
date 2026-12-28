@@ -679,6 +679,27 @@ the starter kit.
 - **A normal map saved fully opaque covers only where its sprite
   shows**: the colour picture's alpha cuts the normal map's.
 
+- **A wgpu window that cannot open ends the program with a failure.**
+  `ember-editor play --window --backend wgpu` ended with exit code 0
+  on a machine with no display, so a script that started the game took
+  it for one that ran. `Host::run` and `Host::run_fetching` now return
+  why there was no window; the play tool prints it and ends with 1, as
+  `ember::open_window` does. Found by the CI rig.
+- **No sound device is said once in the log.** With no device to open,
+  desktop sound went silent without a word, so a log could not tell a
+  game with no sound from a playing one. The game still runs; the
+  engine now warns once (`... (the game runs on without sound)`).
+- **The wgpu window paces itself where the display does not.** On a
+  software surface (Xvfb with a software Vulkan) vertical sync paces
+  nothing: a game with no frame cap ran 600 frames a second and spun a
+  whole core. After half a second of frames that each came in under
+  half the display's own, which no paced display does, the window's
+  loop holds a frame to nine tenths of the display's (of a 60 Hz
+  display's where the display gives no rate or one under 60). It lets
+  go at the first frame the display paces. A window its display paces
+  is never made to wait: on macOS a wait inside such a frame was seen
+  to take a 60 Hz window down to 20 frames a second.
+
 ## [0.4.3] — 2026-12-20
 
 A faster editor for big games, and a clean web console. Nothing a 0.4

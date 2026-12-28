@@ -21,7 +21,8 @@ no GitHub Action beyond the ones CI already used.
 ### What the job does
 
 `scripts/rig/window-check.py` plays the window check's game
-(`crates/ember-player/windowcheck`) three ways with `ember-editor`.
+(`crates/ember-player/windowcheck`) with `ember-editor`, three ways,
+then once more with no display.
 
 The game is a picture a program can recognise: a frame of one colour,
 four colour blocks above, four slots below. One slot is lit. The lit
@@ -40,6 +41,9 @@ fourth, the game prints how many frames it ran and ends by itself with
 3. **In a window that reads itself.** The same, with `EMBER_SCREENSHOT`
    set: on frame 5 the window saves what its own surface holds, and
    ends.
+4. **With no display** (Linux only, where a program can be started
+   without one): the same command with `DISPLAY` and `WAYLAND_DISPLAY`
+   taken away.
 
 ### What passes
 
@@ -51,6 +55,11 @@ fourth, the game prints how many frames it ran and ends by itself with
 - Nothing on its error stream starts with `error:` or says `panicked`.
 - The surface's picture is the off-screen picture of phase 0, pixel for
   pixel (6 levels a channel, half a percent of the pixels may differ).
+- With no display the tool ends with exit code 1, says `no window
+  system to open a window in`, and the game prints nothing.
+- On Linux the window runs no more than 150 frames a second
+  (`--max-rate 150`), and on macOS no fewer than 30 (`--min-rate 30`):
+  see frame pacing below.
 - **Screenshots**: at least three show the game's picture, in at least
   two different phases. A screenshot shows it when the frame colour is
   found on the screen, in the picture's shape, and at most 4% of its
@@ -59,10 +68,11 @@ fourth, the game prints how many frames it ran and ends by itself with
   colours shuffled, a half-drawn one or one stuck on its first frame
   all fail.
 
-The exit code alone would prove nothing: today `ember-editor play
---window` also ends with 0 when no window could be opened at all (it
-prints `no window system to open a window in` and stops). The lines
-the game prints and the screenshots are what tell the two apart.
+The first runs of this job found that `ember-editor play --window`
+ended with 0 when no window could be opened at all. It now ends with
+1, and step 4 keeps it so. The exit code still says only that a window
+opened and the game ended: the lines the game prints and the
+screenshots are what say it ran and was shown.
 
 `scripts/rig/pictures.py` run by itself tests the comparer against
 pictures it makes: it must name the right phase and refuse a black, a
@@ -100,11 +110,28 @@ It does not prove:
   resize, no minimise, no focus changes.
 - **the keyboard, the mouse or the clipboard** through the window.
   Nothing is typed or clicked.
-- **frame pacing.** On Linux the window ran 520 to 740 frames a
-  second, run to run: a software Vulkan surface on Xvfb does not wait
-  for a display. On Windows it ran about 20 (the software adapter, in
-  a debug build).
-  Neither says anything about vertical sync on a real screen.
+- **frame pacing on a real screen.** A software Vulkan surface on Xvfb
+  does not wait for a display: the first runs showed 520 to 740 frames
+  a second. After half a second of such frames the window's loop now
+  holds a frame to nine tenths of the display's own (of a 60 Hz
+  display's where the display gives no rate, as Xvfb, or one under
+  60), so the job sees about 66 a second and fails over 150.
+  The loop must leave alone a window its display does pace: a first
+  version waited in every short frame, and the macOS runner's window
+  fell from 55 frames a second to 20 (run 52344794702). So the macOS
+  job fails under 30.
+  That proves the loop's own floor and that it stays out of the way
+  on the macOS runner, and nothing about vertical sync on a real
+  screen, which no runner has.
+  On Windows the window runs about 23 frames a second, and that is the
+  runner's display, not the engine or the software adapter: a release
+  build runs the same as a debug one, a frame is drawn in under two
+  milliseconds, and about 40 more go to waiting for Windows to take it
+  (the swapchain's frame-latency wait). The display is a Hyper-V
+  virtual one with no vertical blank of its own (Windows gives its
+  rate as 1 in one place and 64 in another). A probe build told not to
+  wait there ran the same window at over 400 frames a second (runs
+  52336243101 and 52338317628).
 - **dense screens, several screens, fullscreen, resizing.**
 - **`ember-player`.** The window is opened by the editor's `play`
   tool. The games people ship run in `ember-player`, which this job
@@ -215,8 +242,11 @@ It does not prove:
   device.
 - **Windows and macOS.** See below.
 
-When no device can be opened the engine says nothing: the game runs
-with no sound. So no log would show it; this job is what tells.
+When no device can be opened the game runs with no sound, and the
+engine says so once in the log (`... (the game runs on without
+sound)`). The first runs of this job found it said nothing. A game
+that opens a device and sends it nothing still shows in no log: this
+job is what tells.
 
 ### What was tried first
 

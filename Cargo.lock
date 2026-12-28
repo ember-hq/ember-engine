@@ -613,6 +613,7 @@ name = "ember-audio-cpal"
 version = "0.4.3"
 dependencies = [
  "cpal",
+ "ember-core",
  "ember-servers",
  "symphonia",
 ]

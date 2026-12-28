@@ -126,7 +126,9 @@ fn window_of(plan: &Plan) -> WindowConfig {
         .fullscreen(w.fullscreen)
 }
 
-/// Play `shoot`'s game in a window until it is closed. The exit code.
+/// Play `shoot`'s game in a window until it is closed. The exit code:
+/// 1 when no window could be opened, so a script that started the game
+/// does not take it for one that ran.
 pub fn play(shoot: Shoot, classes: ClassDB) -> i32 {
     let plan = match plan(&shoot) {
         Ok(plan) => plan,
@@ -151,11 +153,17 @@ pub fn play(shoot: Shoot, classes: ClassDB) -> i32 {
         classes: Arc::new(classes),
         seed: shoot.seed,
     };
-    match crate::backend::open_game_window(shoot.backend, config, start) {
+    let backend = shoot.backend;
+    match crate::backend::open_game_window(backend, config, start) {
         Ok(()) => 0,
         Err(why) => {
             eprintln!("ember-editor: {why}");
-            2
+            // Asking a backend with no window for one is a bad command.
+            if backend == crate::backend::Which::Headless {
+                2
+            } else {
+                1
+            }
         }
     }
 }

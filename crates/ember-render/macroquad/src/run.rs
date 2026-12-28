@@ -413,7 +413,9 @@ impl Host for Macroquad {
 
     const NAME: &'static str = "macroquad";
 
-    fn run_fetching<L, F>(config: WindowConfig, mut step: F)
+    /// Never `Err`: where macroquad cannot open its window it ends the
+    /// program itself.
+    fn run_fetching<L, F>(config: WindowConfig, mut step: F) -> Result<(), String>
     where
         L: MainLoop + InputSink + 'static,
         F: FnMut(&Fetched) -> FetchStep<L, Self::Renderer> + 'static,
@@ -448,6 +450,7 @@ impl Host for Macroquad {
                 }
             }
         });
+        Ok(())
     }
 }
 

@@ -2,7 +2,7 @@
 """The window check (docs/guides/untouched-platforms.md): does the wgpu
 window really open and show the game, on this system?
 
-It plays crates/ember-player/windowcheck three ways with ember-editor:
+It plays crates/ember-player/windowcheck with ember-editor:
 
 1. off screen (`play --backend wgpu --snap`), for the pictures the
    window is held to: one for each of the game's four phases;
@@ -11,13 +11,21 @@ It plays crates/ember-player/windowcheck three ways with ember-editor:
    while this script takes screenshots: they must show the game's
    picture, in more than one phase;
 3. in a real window that saves what its own surface holds
-   (`EMBER_SCREENSHOT`), which must be the off-screen picture.
+   (`EMBER_SCREENSHOT`), which must be the off-screen picture;
+4. on Linux, with no display to open a window on: the tool must say so
+   and end with exit code 1, not as a game that ran.
+
+With `--max-rate`, the window of step 2 must not run faster than that:
+for a display that paces nothing (Xvfb), where the window's own loop
+has to. With `--min-rate` it must not run slower: for a display that
+paces its frames, where the loop must stay out of the way.
 
 Exit code 0 when all of it holds, 1 when something does not, 2 when the
 check itself could not run. Python's own library only.
 
     python3 scripts/rig/window-check.py [--editor target/debug/ember-editor]
         [--out target/rig/window] [--screen must|try|off] [--min-frames 30]
+        [--max-rate 0] [--min-rate 0]
 """
 
 import argparse
@@ -149,6 +157,10 @@ class Screenshots:
         return [os.path.join(self.folder, n) for n in names]
 
 
+# What tells a Linux program where its window system is.
+NO_DISPLAY = ("DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET")
+
+
 def run_game(command, env=None, timeout=120):
     """Run the editor and gather what it says: `(exit code or None when
     it had to be killed, [(seconds since start, line)] of stdout, stderr
@@ -208,6 +220,20 @@ def main():
         help="screenshots of the screen: must show the game, are only reported, or are not taken",
     )
     parser.add_argument("--min-frames", type=int, default=30)
+    parser.add_argument(
+        "--max-rate",
+        type=int,
+        default=0,
+        help="fail when the window runs more frames a second than this (0: any rate). "
+        "For a display that paces nothing, where the window's loop must",
+    )
+    parser.add_argument(
+        "--min-rate",
+        type=int,
+        default=0,
+        help="fail when the window runs fewer frames a second than this (0: any rate). "
+        "For a display that paces its frames, which the window's loop must leave alone",
+    )
     args = parser.parse_args()
 
     if not os.path.exists(args.editor):
@@ -274,7 +300,16 @@ def main():
         failures.append(f"the window ran {ran} frames, fewer than {args.min_frames}")
     if phases and done:
         seconds = said[done[0]] - said[phases[0]]
-        notes.append(f"the window ran {ran} frames in {seconds:.1f} s ({ran / max(seconds, 0.01):.0f} a second)")
+        rate = ran / max(seconds, 0.01)
+        notes.append(f"the window ran {ran} frames in {seconds:.1f} s ({rate:.0f} a second)")
+        if args.min_rate and rate < args.min_rate:
+            failures.append(
+                f"the window ran {rate:.0f} frames a second, fewer than {args.min_rate}: something holds it back"
+            )
+        if args.max_rate and rate > args.max_rate:
+            failures.append(
+                f"the window ran {rate:.0f} frames a second, more than {args.max_rate}: nothing paces it"
+            )
         # Four phases of 1.5 s by the game's own clock.
         if not 4.5 <= seconds <= 60:
             failures.append(f"the four phases took {seconds:.1f} s, not about 6")
@@ -298,7 +333,22 @@ def main():
         else:
             notes.append("the window's surface holds the off-screen picture")
 
-    # 4. What the screen showed.
+    # 4. No window system: the tool must fail, not end as a game that
+    # ran. Only Linux can be asked for a window with no display.
+    if sys.platform.startswith("linux"):
+        env = {k: v for k, v in os.environ.items() if k not in NO_DISPLAY}
+        code, lines, errors = run_game([args.editor, "play", GAME, "--window", "--backend", "wgpu"], env)
+        show("window, no display", lines, errors)
+        if code != 1:
+            failures.append(f"with no display the tool ended with exit code {code}, not 1")
+        elif "no window system" not in errors:
+            failures.append("with no display the tool did not say there is no window system")
+        elif any(line.startswith("print: windowcheck:") for _, line in lines):
+            failures.append("with no display the game ran all the same")
+        else:
+            notes.append("with no display the tool says so and ends with exit code 1")
+
+    # 5. What the screen showed.
     seen = {}
     if shots is not None:
         garbled = 0
