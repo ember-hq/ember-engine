@@ -497,6 +497,15 @@ the starter kit.
 
 ### Fixed
 
+- **A normal map is cut by its sprite, the first one too.** The first
+  sprite with a normal map in a frame was not cut by its own picture,
+  so a normal map saved opaque lit the floor in the sprite's clear
+  corners as if it were the sprite. Normal maps saved with their
+  sprite's alpha, as the kit's were, did not show it.
+- **A sprite with a normal map drawn after a shape keeps its relief.**
+  With two or more such sprites in a frame and a shape or a plain
+  sprite between them, the one after it could be lit flat.
+
 - **A shader's mistake is told at the right line in a Multiply or
   Screen blend.** The line that chooses the blend's variant pushed the
   file's lines down by one, so the message named the line after.

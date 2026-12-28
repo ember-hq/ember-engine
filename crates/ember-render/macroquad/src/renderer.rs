@@ -162,6 +162,10 @@ struct Normals {
     /// draws that read it wait in macroquad's queue (Q10).
     mask: Option<TextureId>,
     masked_queued: bool,
+    /// The sprite drawn just before, where it was not noted as a flat
+    /// spot (nothing under it to cover): its surface, picture and
+    /// place. The normal map that may follow is still cut by it.
+    before: Option<(SurfaceKey, TextureId, macroquad::math::Rect)>,
 }
 
 /// A layer being drawn on: the size of the surface under it.
@@ -409,24 +413,29 @@ impl MacroquadRenderer {
     fn note_normal(&mut self, texture: TextureId, dst: Rect, src: Option<Rect>, flat: bool) {
         // Over a layer, or in a blend that is not the plain one, the
         // relief is not kept: the light shades such draws flat.
+        let before = self.normals.before.take();
         if !self.layers.is_empty() || self.blend != BlendMode::Alpha {
             return;
         }
         let key = self.surface_key();
+        let rect = rect_to_mq(self.draw_cam.rect_to_screen(dst));
         if flat && self.normals.filled != Some(key) && self.normals.pending.is_empty() {
-            return; // nothing under it to cover
+            // Nothing under it to cover, so no flat spot; its picture is
+            // kept for the normal map that may follow.
+            self.normals.before = Some((key, texture, rect));
+            return;
         }
         if self.normals.key != Some(key) {
             self.normals.pending.clear();
             self.normals.key = Some(key);
         }
-        let rect = rect_to_mq(self.draw_cam.rect_to_screen(dst));
         let current = self.transforms.current();
         let sign = |v: f32| if v < 0.0 { -1.0 } else { 1.0 };
         let src_mq = src.map(rect_to_mq);
         let (sx, sy) = src.map_or((1.0, 1.0), |r| (sign(r.w), sign(r.h)));
-        // The colour draw just before this one, for the same place,
-        // was a flat spot this replaces; its picture is the mask.
+        // The colour draw just before this one, for the same place: its
+        // picture is the mask. Where it was noted as a flat spot, this
+        // replaces the spot.
         let mut mask = None;
         if !flat
             && let Some(last) = self.normals.pending.last()
@@ -435,6 +444,10 @@ impl MacroquadRenderer {
             && last.rect == rect
         {
             mask = self.normals.pending.pop().map(|p| p.texture);
+        } else if !flat {
+            mask = before
+                .filter(|(k, _, r)| *k == key && *r == rect)
+                .map(|(_, texture, _)| texture);
         }
         self.normals.pending.push(PendingNormal {
             texture,
@@ -545,12 +558,6 @@ impl MacroquadRenderer {
             let Ok(texture) = self.texture(p.texture).cloned() else {
                 continue;
             };
-            if uniforms != Some((p.basis, p.flip)) {
-                material.set_uniform("basis", p.basis);
-                material.set_uniform("flip", p.flip);
-                uniforms = Some((p.basis, p.flip));
-                self.stats.material_changes += 1;
-            }
             self.stats.vertices += 4;
             if let Some(id) = p.mask
                 && self.normals.mask != Some(id)
@@ -560,6 +567,10 @@ impl MacroquadRenderer {
                     // SAFETY: as in `apply_scissor`.
                     unsafe { get_internal_gl() }.flush();
                     self.stats.flushes += 1;
+                    // Drawing its queue, macroquad leaves the material
+                    // with the uniforms of the last draw in it, not the
+                    // ones set last: they are set again below.
+                    uniforms = None;
                 }
                 material.set_texture("Mask", m);
                 self.normals.mask = Some(id);
@@ -568,6 +579,12 @@ impl MacroquadRenderer {
             }
             if p.mask.is_some() {
                 self.normals.masked_queued = true;
+            }
+            if uniforms != Some((p.basis, p.flip)) {
+                material.set_uniform("basis", p.basis);
+                material.set_uniform("flip", p.flip);
+                uniforms = Some((p.basis, p.flip));
+                self.stats.material_changes += 1;
             }
             if let Some(m) = p.model {
                 Self::model_matrix(Some(m));
@@ -909,6 +926,7 @@ impl MacroquadRenderer {
     fn begin_draw(&mut self) {
         self.draws += 1;
         self.draw_queued();
+        self.normals.before = None;
     }
 
     /// Push `m` as macroquad's model matrix, or pop the one pushed.
@@ -1128,6 +1146,7 @@ impl RenderingServer for MacroquadRenderer {
         self.normals.filled = None;
         self.normals.mask = None;
         self.normals.masked_queued = false;
+        self.normals.before = None;
         self.viewport = viewport;
         self.clip.clear();
         if let Some(s) = &mut self.offscreen {

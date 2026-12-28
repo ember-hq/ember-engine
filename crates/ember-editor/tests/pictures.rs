@@ -1259,6 +1259,73 @@ fn an_opaque_normal_map_covers_only_where_its_sprite_shows() {
 
 #[test]
 #[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+fn a_shape_drawn_between_normal_maps_leaves_the_next_its_relief() {
+    // Two more stones, each of a picture of its own, and a small shape
+    // far from all three: drawn before the last stone or before them
+    // all, the picture is the same. (The shape is written flat; the
+    // stone after it was once written with the shape's numbers.)
+    let dir = relief_game(false);
+    for copy in ["stone2.png", "stone3.png"] {
+        std::fs::copy(dir.join("art/stone.png"), dir.join("art").join(copy)).unwrap();
+    }
+    let main = std::fs::read_to_string(dir.join("scenes/main.escene")).unwrap();
+    let patch = r#"(name: "Patch", class: "Shape2D", parent: ".", properties: {
+            "position": Vec2(12.0, 8.0), "size": Vec2(10.0, 6.0),
+            "color": Color(0.2, 0.6, 0.3, 1.0),
+        }),
+        "#;
+    let second = r#"(name: "Second", class: "Sprite", parent: ".", properties: {
+            "texture": String("art/stone2.png"), "filter": String("Nearest"),
+            "position": Vec2(132.0, 50.0), "normal_map": String("art/stone_n.png"),
+        }),
+        "#;
+    let third = r#"(name: "Third", class: "Sprite", parent: ".", properties: {
+            "texture": String("art/stone3.png"), "filter": String("Nearest"),
+            "position": Vec2(28.0, 50.0), "normal_map": String("art/stone_n.png"),
+        }),
+        "#;
+    let (stone, dark) = (r#"(name: "Stone""#, r#"(name: "Dark""#);
+    write(
+        &dir,
+        "scenes/between.escene",
+        &main.replacen(dark, &format!("{second}{patch}{third}{dark}"), 1),
+    );
+    write(
+        &dir,
+        "scenes/before.escene",
+        &main
+            .replacen(stone, &format!("{patch}{stone}"), 1)
+            .replacen(dark, &format!("{second}{third}{dark}"), 1),
+    );
+    let shoot = |scene: &str| {
+        let shot = dir.join(format!("{scene}.png"));
+        let out = editor(&[
+            "render",
+            dir.to_str().unwrap(),
+            &format!("scenes/{scene}.escene"),
+            "-o",
+            shot.to_str().unwrap(),
+        ]);
+        assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
+        picture(&shot)
+    };
+    let (between, before) = (shoot("between"), shoot("before"));
+    assert_eq!(between.0, before.0);
+    let differing = between
+        .2
+        .iter()
+        .zip(&before.2)
+        .filter(|(a, b)| a != b)
+        .count();
+    assert_eq!(
+        differing, 0,
+        "pixels that depend on when the shape is drawn"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
 fn a_sprite_with_a_material_covers_the_relief_under_it() {
     // An opaque sprite with the built-in outline material over the stone:
     // the light shades it flat, as it does a plain sprite (the material
