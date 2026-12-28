@@ -545,7 +545,7 @@ fn a_missing_game_or_scene_fails_before_any_window() {
 }
 
 #[test]
-#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+#[ignore = "needs a graphics adapter: run with -- --ignored"]
 fn render_and_play_leave_the_game_as_it_was() {
     // No registry yet: the scene's files get uids in memory only.
     let dir = lit_game();
@@ -587,7 +587,7 @@ fn render_and_play_leave_the_game_as_it_was() {
 }
 
 #[test]
-#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+#[ignore = "needs a graphics adapter: run with -- --ignored"]
 fn render_draws_the_scene_as_the_player_does() {
     let dir = lit_game();
     let shot = dir.join("shot.png");
@@ -692,7 +692,7 @@ fn play_runs_with_no_display_on_the_headless_backend() {
 }
 
 #[test]
-#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+#[ignore = "needs a graphics adapter: run with -- --ignored"]
 fn play_moves_fingers_and_a_drag_swipes() {
     let dir = temp("touch");
     write(
@@ -762,7 +762,7 @@ fn play_moves_fingers_and_a_drag_swipes() {
 }
 
 #[test]
-#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+#[ignore = "needs a graphics adapter: run with -- --ignored"]
 fn play_follows_the_hands_and_runs_the_same_twice() {
     let dir = lit_game();
     let game = dir.to_str().unwrap();
@@ -815,7 +815,7 @@ fn play_follows_the_hands_and_runs_the_same_twice() {
 }
 
 #[test]
-#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+#[ignore = "needs a graphics adapter: run with -- --ignored"]
 fn a_script_error_is_logged_with_its_frame_and_fails() {
     let dir = lit_game();
     write(
@@ -838,7 +838,7 @@ fn a_script_error_is_logged_with_its_frame_and_fails() {
 /// `perf.frame()` reads real numbers in `play`, with a pixel-art canvas
 /// and a snapped camera too (each frame drawn in two passes, v0.5 E1).
 #[test]
-#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+#[ignore = "needs a graphics adapter: run with -- --ignored"]
 fn perf_reads_the_frames_numbers_in_play() {
     let dir = lit_game();
     write(
@@ -941,7 +941,7 @@ fn shadow_game(sharp: bool) -> PathBuf {
 }
 
 #[test]
-#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+#[ignore = "needs a graphics adapter: run with -- --ignored"]
 fn walls_and_shapes_cast_shadows_that_can_be_turned_off() {
     for sharp in [false, true] {
         let dir = shadow_game(sharp);
@@ -988,7 +988,7 @@ fn walls_and_shapes_cast_shadows_that_can_be_turned_off() {
 }
 
 #[test]
-#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+#[ignore = "needs a graphics adapter: run with -- --ignored"]
 fn a_blurred_light_softens_its_shadows_edges() {
     // v0.4 L3b (ADR-105): the box's shadow, crossed above its upper edge,
     // goes from dark to lit over more pixels with `shadow_blur`; its core
@@ -1116,7 +1116,7 @@ fn relief_game(sharp: bool) -> PathBuf {
 }
 
 #[test]
-#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+#[ignore = "needs a graphics adapter: run with -- --ignored"]
 fn a_normal_map_shades_a_sprite_by_the_light_and_no_map_changes_nothing() {
     for sharp in [false, true] {
         let dir = relief_game(sharp);
@@ -1196,7 +1196,7 @@ fn write_png(path: &Path, w: u32, h: u32, pixel: impl Fn(u32, u32) -> [u8; 4]) {
 }
 
 #[test]
-#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+#[ignore = "needs a graphics adapter: run with -- --ignored"]
 fn an_opaque_normal_map_covers_only_where_its_sprite_shows() {
     // Over the stone, a sprite that shows only a 4 × 4 corner, with a
     // normal map saved fully opaque and facing down. The stone's relief
@@ -1258,7 +1258,7 @@ fn an_opaque_normal_map_covers_only_where_its_sprite_shows() {
 }
 
 #[test]
-#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+#[ignore = "needs a graphics adapter: run with -- --ignored"]
 fn a_shape_drawn_between_normal_maps_leaves_the_next_its_relief() {
     // Two more stones, each of a picture of its own, and a small shape
     // far from all three: drawn before the last stone or before them
@@ -1325,7 +1325,7 @@ fn a_shape_drawn_between_normal_maps_leaves_the_next_its_relief() {
 }
 
 #[test]
-#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+#[ignore = "needs a graphics adapter: run with -- --ignored"]
 fn a_sprite_with_a_material_covers_the_relief_under_it() {
     // An opaque sprite with the built-in outline material over the stone:
     // the light shades it flat, as it does a plain sprite (the material
@@ -1457,7 +1457,7 @@ fn bar_left(w: u32, pixels: &[[u8; 4]], y: u32, red: bool) -> Option<u32> {
 }
 
 #[test]
-#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+#[ignore = "needs a graphics adapter: run with -- --ignored"]
 fn a_snapped_camera_keeps_pixels_together_and_a_loose_one_lets_them_swim() {
     // 160 × 90 window: the 16 × 9 canvas at 10 screen pixels a pixel.
     let dir = camera_game(160, 90, ", scale: Integer");
@@ -1517,7 +1517,7 @@ fn a_snapped_camera_keeps_pixels_together_and_a_loose_one_lets_them_swim() {
 }
 
 #[test]
-#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+#[ignore = "needs a graphics adapter: run with -- --ignored"]
 fn a_whole_number_scale_makes_every_pixel_the_same_size_with_bars_around() {
     // 175 × 100: fit would give 10.9 times, whole gives 10, bars of 7
     // and 5 screen pixels.
@@ -1744,7 +1744,7 @@ fn near(a: [i32; 3], b: [u8; 4], within: i32) -> bool {
 }
 
 #[test]
-#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+#[ignore = "needs a graphics adapter: run with -- --ignored"]
 fn passes_change_nothing_until_a_scene_asks_for_one() {
     let p = Passes::new();
     let base = p.render("base");
@@ -1784,7 +1784,7 @@ fn passes_change_nothing_until_a_scene_asks_for_one() {
 }
 
 #[test]
-#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+#[ignore = "needs a graphics adapter: run with -- --ignored"]
 fn a_colour_table_changes_colours_and_strength_blends() {
     let p = Passes::new();
     let base = p.render("base");
@@ -1827,7 +1827,7 @@ fn a_colour_table_changes_colours_and_strength_blends() {
 }
 
 #[test]
-#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+#[ignore = "needs a graphics adapter: run with -- --ignored"]
 fn dither_cuts_to_levels_in_a_still_pattern() {
     let p = Passes::new();
     let shot = p.shoot("dither2", "dither", r#""levels": Float(2.0)"#);
@@ -1873,7 +1873,7 @@ fn dither_cuts_to_levels_in_a_still_pattern() {
 }
 
 #[test]
-#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+#[ignore = "needs a graphics adapter: run with -- --ignored"]
 fn grain_adds_noise_that_keeps_the_average() {
     let p = Passes::new();
     let base = p.render("base");
@@ -1903,7 +1903,7 @@ fn grain_adds_noise_that_keeps_the_average() {
 }
 
 #[test]
-#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+#[ignore = "needs a graphics adapter: run with -- --ignored"]
 fn edges_draw_a_line_on_the_lighter_side() {
     let p = Passes::new();
     let shot = p.shoot(
@@ -1939,7 +1939,7 @@ fn edges_draw_a_line_on_the_lighter_side() {
 }
 
 #[test]
-#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+#[ignore = "needs a graphics adapter: run with -- --ignored"]
 fn a_palette_swap_changes_the_sprites_palette_row_by_row() {
     let p = Passes::new();
     let base = p.render("base");

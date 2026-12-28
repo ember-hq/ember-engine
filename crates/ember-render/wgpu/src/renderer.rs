@@ -821,6 +821,16 @@ impl WgpuRenderer {
         tint: Color,
         number: u32,
     ) {
+        // Lit, it covers the relief under it as a plain sprite does: the
+        // sprite itself, not the margin.
+        let own = self.draw_cam.rect_to_screen(dst);
+        let corners = circles::sprite_corners(
+            size,
+            (own.x, own.y, own.w, own.h),
+            Some((src.x, src.y, src.w, src.h)),
+        );
+        let corners = self.quad(corners, bytes(tint));
+        self.note_sprite(texture, own, &corners);
         let (px, py) = (dst.w / src.w.abs() * by, dst.h / src.h.abs() * by);
         let (sx, sy) = (src.w.signum() * by, src.h.signum() * by);
         let dst = Rect::new(dst.x - px, dst.y - py, dst.w + px * 2.0, dst.h + py * 2.0);

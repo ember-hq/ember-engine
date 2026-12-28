@@ -110,8 +110,8 @@ end
 ```
 
 The scene is played as `ember-editor play` plays a scene: the project's
-canvas, one physics step a frame, `math.random` from seed 1, in a hidden
-window (so it needs a display; on Linux with none, `xvfb-run`). It
+canvas, one physics step a frame, `math.random` from seed 1, with no
+window and no display (it needs a graphics adapter: see below). It
 fails on a script error (a failed `check` included), when the game quits
 before `test.pass()`, and after `--frames` frames (600, ten seconds) with
 neither call. `test(name, fn)` is refused in a test scene. `storage` is
@@ -159,9 +159,10 @@ Exit code: **0** every test passed, **1** a test failed or none was found,
 ember-editor test games/my-game
 ```
 
-Test files need nothing else: no display, no GPU. Test scenes open a
-hidden window like `ember-editor play`, so a Linux runner without a
-screen runs them under `xvfb-run ember-editor test games/my-game`.
+Test files need nothing else: no display, no GPU. Test scenes are drawn
+with wgpu, with no window: no display, but a graphics adapter. On a
+Linux runner without one, Mesa's software Vulkan is enough
+(`apt-get install mesa-vulkan-drivers`).
 
 Or with nothing drawn at all: `ember-editor test games/my-game --backend
 headless` (or `EMBER_BACKEND=headless`) plays the scenes with no window

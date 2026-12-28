@@ -572,13 +572,22 @@ the starter kit.
   `ember-player`, every exported desktop game and every game that opens
   its window with `open_window` now has the wgpu window, on Metal,
   Vulkan or Direct3D 12, with OpenGL ES 3 where there is none of them.
-  Web builds are as before, and the editor's own window moves next. A
-  game changes nothing for it. The older `run`, `run_window`,
-  `run_window_with` and `MacroquadRenderer` are deprecated: they still
-  open macroquad's window, and go when macroquad does. With no window
-  to open, a game says why and ends with exit code 1.
+  Web builds are as before. A game changes nothing for it. The older
+  `run`, `run_window`, `run_window_with` and `MacroquadRenderer` are
+  deprecated: they still open macroquad's window, and go when macroquad
+  does. With no window to open, a game says why and ends with exit code
+  1.
   `EMBER_FRAME_STATS=1` works in the new window too, and leaves out the
   wait for the display.
+- **The editor and its tools draw with wgpu** (ADR-146, the end of
+  stage 5 of ADR-134). The editor's window is the one desktop games
+  have, so Play shows a game as its export will. `play`, `render`,
+  `test` and `perf` draw with wgpu unless told `--backend`, and so need
+  no display any more, only a graphics adapter; `--backend macroquad`
+  draws as the web still does. A CI machine that ran `ember-editor test`
+  under Xvfb needs a Vulkan driver instead (Mesa's software one will
+  do). `make pictures` follows, `make pictures-macroquad` draws the
+  web's, and `make pictures-wgpu` is gone.
 - **Sound on the desktop is the engine's own** (ADR-142, stage 4 of
   ADR-134). A desktop game, the player and the editor now play through
   a mixer of the engine's (`ember_servers::mixer`) on the system's
@@ -615,6 +624,9 @@ the starter kit.
 
 ### Fixed
 
+- **On wgpu, a sprite with a material, a flash or an outline hides the
+  relief of what is under it.** Under a light it was shaded by the
+  bumps of the normal-mapped sprite below, as if it were transparent.
 - **`ember-editor play --window` keeps your saves.** The game ran with
   its saves in memory: it did not find the ones you had, and what you
   did was lost when the window closed. It now saves in the game's own

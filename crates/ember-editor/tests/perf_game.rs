@@ -28,7 +28,7 @@ fn ask(game: &str) -> MeasureAsk {
 }
 
 #[test]
-#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+#[ignore = "needs a graphics adapter: run with -- --ignored"]
 fn a_game_is_measured_in_its_own_process() {
     let r = measure_game(&ask("perf/calls")).expect("the game is measured");
     assert_eq!(r["name"], "calls", "{r}");
@@ -63,7 +63,7 @@ fn a_game_is_measured_in_its_own_process() {
 }
 
 #[test]
-#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+#[ignore = "needs a graphics adapter: run with -- --ignored"]
 fn a_scene_and_hands_can_be_given_and_a_missing_game_fails() {
     let mut ramp = ask("perf/ramp");
     ramp.scene = Some("scenes/nodes.escene".into());

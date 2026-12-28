@@ -15,7 +15,9 @@ It plays crates/ember-player/windowcheck with ember-editor:
 4. on Linux, with no display to open a window on: the tool must say so
    and end with exit code 1, not as a game that ran;
 5. with `--player`, the same picture and the same refusal from
-   `ember-player`, the program a desktop export ships (ADR-145).
+   `ember-player`, the program a desktop export ships (ADR-145);
+6. the editor itself (ADR-146), on a copy of the game: its window must
+   save a picture of the editor, not of nothing.
 
 With `--max-rate`, the window of step 2 must not run faster than that:
 for a display that paces nothing (Xvfb), where the window's own loop
@@ -380,7 +382,30 @@ def main():
             else:
                 notes.append("with no display the player says so and ends with exit code 1")
 
-    # 6. What the screen showed.
+    # 6. The editor's own window, on a copy of the game (it may write in
+    # a project it opens) and with a home of its own.
+    copy, home = (os.path.abspath(os.path.join(args.out, d)) for d in ("editor-game", "editor-home"))
+    shutil.copytree(GAME, copy)
+    os.makedirs(home)
+    surface = os.path.abspath(os.path.join(args.out, "editor.png"))
+    env = dict(os.environ, EMBER_SCREENSHOT=surface, EMBER_EDITOR_HOME=home)
+    code, lines, errors = run_game([args.editor, copy], env)
+    show("the editor, surface read back", lines, errors)
+    if code != 0:
+        failures.append(f"the editor ended with exit code {code}, not 0")
+    if not os.path.exists(surface):
+        failures.append("the editor saved no picture of its window")
+    else:
+        width, height, pixels = pictures.read_picture(surface)[:3]
+        # Its panels, icons and smooth text are hundreds of colours; a
+        # window that drew nothing is one.
+        colours = len({bytes(pixels[i : i + 3]) for i in range(0, len(pixels), 3)})
+        if width < 640 or height < 360 or colours < 100:
+            failures.append(f"the editor's window shows no editor: {width}x{height}, {colours} colours")
+        else:
+            notes.append(f"the editor draws in its window: {width}x{height}, {colours} colours")
+
+    # 7. What the screen showed.
     seen = {}
     if shots is not None:
         garbled = 0

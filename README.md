@@ -4,7 +4,7 @@ A 2D game engine in Rust, with a node/scene model, signals, swappable servers an
 
 - **Version**: `0.4.3` (see [CHANGELOG.md](CHANGELOG.md))
 - **Language**: Rust, edition 2024, resolver 3
-- **Backend**: on the desktop winit and wgpu (Metal, Vulkan, Direct3D 12, OpenGL ES 3) with the engine's own sound mixer over cpal; on the web, and for the editor until it moves (ADR-145), macroquad 0.4. Each library is named by its backend crate only
+- **Backend**: on the desktop winit and wgpu (Metal, Vulkan, Direct3D 12, OpenGL ES 3) with the engine's own sound mixer over cpal; on the web, macroquad 0.4 until it moves too (ADR-145). Each library is named by its backend crate only
 - **Math**: glam 0.27 · **Data**: serde + RON (`.escene` scenes, `.ron` content) · **Native config**: dotenvy (`.env`)
 - **Targets**: native (macOS, Linux, Windows) + `wasm32-unknown-unknown`
 - **Quality gate**: `make ci` — rustfmt, clippy with `-D warnings`, the architecture gates and all tests

@@ -81,7 +81,7 @@ fn test_is_a_command_with_options() {
             frames: 600,
             json: true,
             verbose: false,
-            backend: ember_editor::backend::Which::Macroquad,
+            backend: ember_editor::backend::Which::Wgpu,
         }
     );
     let Some(Ok(Command::Test(t))) = Command::parse(&args("test --frames=30 -v")) else {
@@ -264,7 +264,7 @@ fn scene_game() -> PathBuf {
 }
 
 #[test]
-#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+#[ignore = "needs a graphics adapter: run with -- --ignored"]
 fn test_scenes_pass_fail_and_time_out() {
     let dir = scene_game();
     let out = editor(&["test", dir.to_str().unwrap(), "--frames", "30"]);
@@ -339,7 +339,7 @@ fn test_scenes_run_with_no_display_on_the_headless_backend() {
 }
 
 #[test]
-#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+#[ignore = "needs a graphics adapter: run with -- --ignored"]
 fn test_fail_ends_a_scene_with_its_message() {
     let dir = game();
     write(

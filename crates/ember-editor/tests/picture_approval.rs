@@ -8,16 +8,17 @@
 //! `<name>.actual.png`, `<name>.expected.png` and `<name>.diff.png`
 //! (differing pixels red on a dimmed copy of the expected picture).
 //!
-//! The runs open a hidden window, so they need a display: they are
-//! `#[ignore]`d like the other picture runs, and run with
-//! `make pictures` (on Linux with no display, under `xvfb-run`).
+//! The runs need a graphics adapter: they are `#[ignore]`d like the
+//! other picture runs, and run with `make pictures`. wgpu, which draws
+//! them unless told otherwise, needs no display.
 //!
 //! * `make pictures-approve` (`EMBER_PICTURE_APPROVE=1`) writes the
 //!   approved pictures again after an intended change.
 //! * `EMBER_PICTURE_STRICT=1` asks for an exact match (no tolerance).
 //! * `EMBER_PICTURE_ONLY=a,b` draws only the cases named.
-//! * `EMBER_BACKEND=wgpu` draws every case with the wgpu backend,
-//!   held to the same pictures (below).
+//! * `EMBER_BACKEND=macroquad` draws every case as the web does, until
+//!   it moves to wgpu (`make pictures-macroquad`: a hidden window, so
+//!   a display; on Linux with none, under `xvfb-run`).
 //!
 //! # The wgpu backend's pictures
 //!
@@ -314,12 +315,11 @@ fn approved_dir() -> PathBuf {
 
 /// The backend the pictures are drawn with (ADR-135): the
 /// `EMBER_BACKEND` variable, which the `ember-editor play` this test
-/// runs reads too. `None` for the default one, macroquad.
+/// runs reads too, or the tools' default. `None` for macroquad, whose
+/// pictures the shared ones are.
 fn other_backend() -> Option<String> {
-    std::env::var("EMBER_BACKEND")
-        .ok()
-        .map(|b| b.trim().to_string())
-        .filter(|b| !b.is_empty() && b != "macroquad")
+    let backend = ember_editor::backend::Which::from_env().unwrap();
+    (backend != ember_editor::backend::Which::Macroquad).then(|| backend.name().to_string())
 }
 
 /// Where `name`'s approved picture is read from, and where an approval
@@ -524,7 +524,7 @@ fn compare(actual: &Picture, expected: &Picture, threshold: u8) -> (usize, Pictu
 }
 
 #[test]
-#[ignore = "opens a hidden window: run with `make pictures` where there is a display"]
+#[ignore = "needs a graphics adapter: run with `make pictures`"]
 fn every_demo_and_kit_game_draws_as_approved() {
     let approve = flag("EMBER_PICTURE_APPROVE");
     let strict = flag("EMBER_PICTURE_STRICT");
