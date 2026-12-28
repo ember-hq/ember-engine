@@ -24,6 +24,12 @@
 //! (Add copies one into the game and turns it on) and the folders
 //! themselves, which are the editor's settings, not the game's.
 //!
+//! **From a git address** (ADR-148): the Library page takes an address,
+//! and adds the plugin it holds, or lists them when there is a choice.
+//! The first page asks the addresses for newer versions, and shows what
+//! changed before one is taken. Git runs on a thread ([`Job`]) and the
+//! footer says so; closing the dialog drops what it was asked.
+//!
 //! Every change is made at once and written whole
 //! ([`crate::plugins`]); a copy that is replaced or removed goes to
 //! the trash. The rows are made again from the [`Listing`] when it
@@ -35,13 +41,17 @@ use super::setting_row::SettingRow;
 use super::style::{self, space};
 use super::{CommandRequested, EditorCommand, EditorLayout, add, node_mut, set_visible};
 use crate::icons::{Icon, IconSheet};
-use crate::plugins::{Listing, Row};
+use crate::plugin_git::{self, Address, Checked, Offer, Update};
+use crate::plugins::{Listing, Row, blocked};
 use ember_assets::plugins::{PluginSetting, SettingValue};
 use ember_macros::Node;
 use ember_scene::{NodeContext, NodeId, NodeTree};
 use ember_ui::prelude::*;
 use glam::Vec2;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 /// The dialog's pages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -80,6 +90,16 @@ pub enum PluginChange {
     AddLibrary(String),
     /// Forget the library folder at this place in the list.
     RemoveLibrary(usize),
+    /// Get what the git address, as typed, holds.
+    Look(String),
+    /// Put the plugin an address holds, by its id, in the game.
+    Take(String),
+    /// Ask the addresses for newer versions.
+    CheckUpdates,
+    /// Take the newer version of a plugin, as it was shown.
+    Update(String),
+    /// Get again the plugin whose folder is gone.
+    Restore(String),
     Close,
 }
 
@@ -92,6 +112,27 @@ pub struct PluginsState {
     pub libraries: Vec<PathBuf>,
     /// The footer's words: what the last change did, or why it did not.
     pub note: String,
+    /// What git is doing; empty when it is not.
+    pub busy: String,
+    /// What the last address holds, when there was a choice.
+    pub offers: Vec<Offer>,
+    /// The newer versions found, by plugin.
+    pub updates: BTreeMap<String, Update>,
+}
+
+/// Git at work for the dialog: what was asked for which game, and where
+/// the answer comes.
+pub(super) struct Job {
+    root: PathBuf,
+    /// A node of the tree may be read by any thread, a receiver not.
+    answer: Mutex<Receiver<Result<Got, String>>>,
+}
+
+/// What git brought.
+enum Got {
+    Offers(Vec<Offer>),
+    Checked(Vec<Checked>),
+    Missing(Vec<Offer>),
 }
 
 /// The controls of one of the game's plugins.
@@ -100,6 +141,8 @@ pub struct PluginRow {
     pub id: String,
     pub switch: NodeId,
     pub update: Option<NodeId>,
+    /// Gets a folder that is gone again.
+    pub restore: Option<NodeId>,
     pub remove: NodeId,
     pub settings: Vec<SettingControl>,
 }
@@ -125,6 +168,18 @@ pub struct PluginsDialog {
     /// The path typed for a new library folder, and its button.
     pub folder_field: NodeId,
     pub add_folder: NodeId,
+    /// The git address typed, and its button.
+    pub address_field: NodeId,
+    pub add_address: NodeId,
+    /// What the address holds, when there is a choice: each one's id and
+    /// its Add button.
+    pub offers: Vec<(String, Option<NodeId>)>,
+    offers_list: NodeId,
+    /// Check for updates, when a plugin came from an address.
+    pub check: Option<NodeId>,
+    /// The newer versions found, under that button: each plugin's id
+    /// and the button that takes it.
+    pub updates: Vec<(String, NodeId)>,
     /// The game's plugins, as shown.
     pub rows: Vec<PluginRow>,
     /// The library's plugins: their id and their Add or Update button
@@ -136,8 +191,8 @@ pub struct PluginsDialog {
     made: Vec<NodeId>,
     /// The shell's own rows; the listing's come after them.
     fixed_rows: usize,
-    /// The listing the rows were made from, its values left out.
-    shown: Option<(Listing, Vec<PathBuf>)>,
+    /// What the rows were made from, the settings' values left out.
+    shown: Option<Shape>,
     /// The rows were just made: the search is applied to them again.
     refilter: bool,
     /// The width the rows wrap their words to.
@@ -161,10 +216,19 @@ fn pages() -> [PageSpec; 2] {
         PageSpec {
             label: "Library",
             icon: Icon::Folder,
-            hint: "Plugins your folders have for any game",
+            hint: "Plugins to add, from your folders or a git address",
             ready: true,
         },
     ]
+}
+
+/// What decides which rows there are.
+#[derive(Debug, Clone, PartialEq)]
+struct Shape {
+    listing: Listing,
+    libraries: Vec<PathBuf>,
+    offers: Vec<Offer>,
+    updates: BTreeMap<String, Update>,
 }
 
 /// `listing` with every value a game set left out: what the rows are
@@ -205,6 +269,23 @@ fn description_of(row: &Row) -> String {
     }
     if let Some(why) = &row.blocked {
         parts.push(why.clone());
+    }
+    if let Some(source) = &row.source {
+        parts.push(format!("From {}.", source.words()));
+    }
+    parts.join(" ")
+}
+
+/// What is said under a newer version's title.
+fn update_words(update: &Update) -> String {
+    let mut parts = vec![format!("This game has {}.", update.have)];
+    if let Some(why) = update.offer.manifest.as_ref().ok().and_then(blocked) {
+        parts.push(why);
+    }
+    if let Some(warning) = update.warning() {
+        parts.push(format!(
+            "{warning} Updating replaces it; its copy goes to the trash."
+        ));
     }
     parts.join(" ")
 }
@@ -291,6 +372,18 @@ impl PluginsDialog {
         let column = || VBox::new().with_spacing(0.0).collapsing_hidden();
         let game_list = add(tree, shell.pages[0], column());
         let available_list = add(tree, shell.pages[1], column());
+        let sec = shell.section(tree, 1, "From a git address");
+        let card = shell.card(tree, 1, Some(sec));
+        let row = shell.row(
+            tree,
+            &card,
+            "Add from an address",
+            "A git repository that holds plugins, or the page of one of its folders. Add only plugins you trust: one can change your scenes.",
+            false,
+        );
+        let address_field = dialog::text_field(tree, row, "https://github.com/…");
+        let add_address = add(tree, row, dialog::ghost("Add"));
+        let offers_list = add(tree, shell.pages[1], column());
         let sec = shell.section(tree, 1, "Library folders");
         let card = shell.card(tree, 1, Some(sec));
         let row = shell.row(
@@ -313,6 +406,12 @@ impl PluginsDialog {
             folders_list,
             folder_field,
             add_folder,
+            address_field,
+            add_address,
+            offers: Vec::new(),
+            offers_list,
+            check: None,
+            updates: Vec::new(),
             rows: Vec::new(),
             available: Vec::new(),
             folders: Vec::new(),
@@ -344,8 +443,10 @@ impl PluginsDialog {
         self.page = page;
         self.shown = None;
         self.pending = None;
-        if let Some(f) = node_mut::<TextInput>(tree, self.folder_field) {
-            f.set_text("");
+        for field in [self.folder_field, self.address_field] {
+            if let Some(f) = node_mut::<TextInput>(tree, field) {
+                f.set_text("");
+            }
         }
     }
 
@@ -369,14 +470,35 @@ impl PluginsDialog {
                 self.shell.show_page(tree, page);
             }
         }
-        let note = if s.note.is_empty() {
+        let note = if !s.busy.is_empty() {
+            &s.busy
+        } else if s.note.is_empty() {
             "Changes apply at once"
         } else {
             &s.note
         };
         self.shell.set_footer(tree, false, note);
         let row_w = Shell::content_width(Shell::rect_for(window).w);
-        let now = (shape(&s.listing), s.libraries.clone());
+        let now = Shape {
+            listing: shape(&s.listing),
+            libraries: s.libraries.clone(),
+            offers: s.offers.clone(),
+            updates: s.updates.clone(),
+        };
+        // One thing at a time is asked of git.
+        let busy = !s.busy.is_empty();
+        let ask = |d: &Self| {
+            let rows = d.rows.iter().filter_map(|r| r.restore);
+            let ids: Vec<NodeId> = rows.chain(d.check).chain([d.add_address]).collect();
+            ids
+        };
+        for id in ask(self) {
+            if let Some(b) = node_mut::<Button>(tree, id)
+                && b.is_disabled() != busy
+            {
+                b.set_disabled(busy);
+            }
+        }
         if self.shown.as_ref() == Some(&now) && self.row_w == row_w {
             // A change that was refused puts its control back: a
             // plugin's switch, and a setting's switch or field (but not
@@ -524,6 +646,9 @@ impl PluginsDialog {
         self.rows.clear();
         self.available.clear();
         self.folders.clear();
+        self.offers.clear();
+        self.check = None;
+        self.updates.clear();
         self.shell.rows.truncate(self.fixed_rows);
         let p = style::palette();
         // While plugins.ron does not read nothing is changed.
@@ -546,7 +671,41 @@ impl PluginsDialog {
             );
             self.gap(ctx, list, space::MD);
         }
+        if let Some(why) = &s.listing.broken_lock {
+            let card = self.card(ctx, list);
+            self.row(
+                ctx,
+                In { card, page: 0, section: None },
+                "plugins.lock does not read",
+                &format!(
+                    "{} The game runs all the same. Until it is fixed no plugin is added, updated or removed.",
+                    sentence(why)
+                ),
+                true,
+            );
+            self.gap(ctx, list, space::MD);
+        }
         let mine: Vec<&Row> = s.listing.rows.iter().filter(|r| r.installed).collect();
+        if mine.iter().any(|r| r.source.is_some() && !r.lost) {
+            let card = self.card(ctx, list);
+            let control = self.row(
+                ctx,
+                In {
+                    card,
+                    page: 0,
+                    section: None,
+                },
+                "Plugins from a git address",
+                "Asks each address for a newer version. Nothing is taken until you say so.",
+                true,
+            );
+            self.check = Some(centred(ctx, control, dialog::ghost("Check for updates")));
+            for (id, update) in &s.updates {
+                let button = self.update_rows(ctx, card, update, locked);
+                self.updates.push((id.clone(), button));
+            }
+            self.gap(ctx, list, space::MD);
+        }
         if mine.is_empty() {
             self.words(
                 ctx,
@@ -577,6 +736,11 @@ impl PluginsDialog {
                 if locked {
                     b = b.disabled();
                 }
+                centred(ctx, head, b)
+            });
+            let restore = (row.lost && row.source.is_some()).then(|| {
+                let b = dialog::ghost("Restore")
+                    .with_tooltip("Gets the same commit from its address again");
                 centred(ctx, head, b)
             });
             let remove = centred(
@@ -644,6 +808,7 @@ impl PluginsDialog {
                 id: row.id.clone(),
                 switch,
                 update,
+                restore,
                 remove,
                 settings,
             });
@@ -716,6 +881,65 @@ impl PluginsDialog {
             }
         }
 
+        // --- Library: what the address holds ---
+        if !s.offers.is_empty() {
+            let list = self.offers_list;
+            self.gap(ctx, list, space::MD);
+            let card = self.card(ctx, list);
+            for (i, offer) in s.offers.iter().enumerate() {
+                let have = s.listing.get(&offer.id).filter(|r| r.installed && !r.lost);
+                let why = offer.manifest.as_ref().ok().and_then(blocked);
+                let same = have.is_some_and(|r| r.source.as_ref() == Some(&offer.source));
+                let (title, mut words) = match &offer.manifest {
+                    Ok(m) => (
+                        format!("{}  {}", m.name, m.version),
+                        sentence(&m.description),
+                    ),
+                    Err(e) => (
+                        offer.id.clone(),
+                        format!("Its plugin.ron does not read: {}", sentence(e)),
+                    ),
+                };
+                let more = [
+                    why.clone(),
+                    have.filter(|_| !same).map(|r| {
+                        let version = r.manifest.as_ref().map_or("another", |m| &m.version);
+                        format!("This game has {version}; its copy would go to the trash.")
+                    }),
+                ];
+                for part in more.into_iter().flatten() {
+                    words = format!("{words} {part}").trim().to_string();
+                }
+                let control = self.row(
+                    ctx,
+                    In {
+                        card,
+                        page: 1,
+                        section: None,
+                    },
+                    &title,
+                    &words,
+                    i == 0,
+                );
+                let button = if same {
+                    ctx.spawn_child(
+                        control,
+                        Label::new("In this game")
+                            .with_color(p.text_muted)
+                            .with_min_size(Vec2::new(0.0, FIELD_H)),
+                    );
+                    None
+                } else {
+                    let mut b = dialog::ghost(if have.is_some() { "Replace" } else { "Add" });
+                    if locked || why.is_some() || offer.manifest.is_err() {
+                        b = b.disabled();
+                    }
+                    Some(ctx.spawn_child(control, b))
+                };
+                self.offers.push((offer.id.clone(), button));
+            }
+        }
+
         // --- Library: the folders ---
         if !s.libraries.is_empty() {
             let list = self.folders_list;
@@ -754,6 +978,55 @@ impl PluginsDialog {
         }
     }
 
+    /// A plugin's newer version: what changed in it, and the button that
+    /// takes it (returned).
+    fn update_rows(
+        &mut self,
+        ctx: &mut NodeContext,
+        card: (NodeId, NodeId),
+        update: &Update,
+        locked: bool,
+    ) -> NodeId {
+        let at = In {
+            card,
+            page: 0,
+            section: None,
+        };
+        let title = format!("{} {} is out", update.offer.name(), update.version());
+        let words = update_words(update);
+        let control = self.row(ctx, at, &title, &words, false);
+        let mut b = dialog::ghost(&format!("Update to {}", update.version()));
+        if locked || update.offer.manifest.as_ref().is_ok_and(|m| !m.runs_here()) {
+            b = b.disabled();
+        }
+        let button = centred(ctx, control, b);
+        let p = style::palette();
+        let col = ctx.spawn_child(
+            card.1,
+            VBox::new()
+                .with_spacing(space::XXS)
+                .with_padding(Margins::new(space::LG, 0.0, space::LG, space::MD)),
+        );
+        for line in update.change_lines() {
+            ctx.spawn_child(
+                col,
+                Label::new(format!("•  {line}"))
+                    .with_ellipsis()
+                    .with_color(p.text_secondary),
+            );
+        }
+        // The search shows and hides the lines with their version.
+        self.shell.rows.push(SearchRow {
+            page: 0,
+            row: col,
+            line: None,
+            card: card.0,
+            section: None,
+            words: format!("{title} {words}").to_lowercase(),
+        });
+        button
+    }
+
     /// What a click on `button` asks.
     fn on_click(&mut self, tree: &mut NodeTree, button: NodeId) -> Option<EditorCommand> {
         if let Some(action) = self.shell.click(button) {
@@ -779,6 +1052,20 @@ impl PluginsDialog {
                 .map(|f| f.text().trim().to_string())
                 .unwrap_or_default();
             PluginChange::AddLibrary(text)
+        } else if button == self.add_address {
+            let text = tree
+                .get_as::<TextInput>(self.address_field)
+                .map(|f| f.text().trim().to_string())
+                .unwrap_or_default();
+            PluginChange::Look(text)
+        } else if Some(button) == self.check {
+            PluginChange::CheckUpdates
+        } else if let Some((id, _)) = self.offers.iter().find(|(_, b)| *b == Some(button)) {
+            PluginChange::Take(id.clone())
+        } else if let Some((id, _)) = self.updates.iter().find(|(_, b)| *b == button) {
+            PluginChange::Update(id.clone())
+        } else if let Some(r) = self.rows.iter().find(|r| r.restore == Some(button)) {
+            PluginChange::Restore(r.id.clone())
         } else if let Some(i) = self.folders.iter().position(|&b| b == button) {
             PluginChange::RemoveLibrary(i)
         } else if let Some((id, _)) = self.available.iter().find(|(_, b)| *b == Some(button)) {
@@ -907,17 +1194,18 @@ impl ember_scene::Node for PluginsDialog {
         });
         ctx.connect::<TextSubmitted>(me, |ctx, ev| {
             let me = ctx.current_id();
-            let ours = ctx
-                .tree()
-                .get_as::<PluginsDialog>(me)
-                .is_some_and(|p| p.folder_field == ev.input);
-            if ours {
-                emit(
-                    ctx,
-                    Some(EditorCommand::Plugin(PluginChange::AddLibrary(
-                        ev.text.trim().to_string(),
-                    ))),
-                );
+            let text = ev.text.trim().to_string();
+            let ours = ctx.tree().get_as::<PluginsDialog>(me).and_then(|p| {
+                if p.folder_field == ev.input {
+                    Some(PluginChange::AddLibrary(text))
+                } else if p.address_field == ev.input {
+                    Some(PluginChange::Look(text))
+                } else {
+                    None
+                }
+            });
+            if ours.is_some() {
+                emit(ctx, ours.map(EditorCommand::Plugin));
                 return;
             }
             // Return in a setting's field keeps what was typed.
@@ -943,6 +1231,14 @@ impl super::EditorApp {
             self.plugins.libraries = crate::prefs::EditorSettings::load(&dir).plugin_libraries();
         }
         self.plugins.listing = Listing::read(&root, &self.plugins.libraries);
+        // An update is for a copy that came from the address it is of.
+        let listing = &self.plugins.listing;
+        self.plugins.updates.retain(|id, update| {
+            listing
+                .get(id)
+                .and_then(|r| r.source.as_ref())
+                .is_some_and(|s| s.address == update.offer.source.address)
+        });
     }
 
     /// File › Plugins…: open the dialog on `page`.
@@ -961,6 +1257,8 @@ impl super::EditorApp {
             return;
         };
         self.plugins.note.clear();
+        self.plugins.offers.clear();
+        self.plugins.updates.clear();
         self.read_plugins();
         self.plugins.open = true;
         super::with_panel::<PluginsDialog>(ctx, panels.plugins, |d, ctx| {
@@ -994,17 +1292,15 @@ impl super::EditorApp {
             self.plugin_change(typed, ctx, panels);
         }
         let trash = crate::files::trash_dir(&root);
-        // A scene of the plugin that is open would be saved back over
-        // the new copy, or into a folder that is gone.
-        let open_in = |app: &Self, id: &str| {
-            let folder = format!("{}/{id}/", ember_assets::plugins::PLUGINS_DIR);
-            app.current_rel()
-                .filter(|scene| scene.starts_with(&folder))
-                .map(|scene| format!("{scene} is open: open another scene first"))
-        };
         let done: Result<String, String> = match change {
             PluginChange::Close => {
                 self.plugins.open = false;
+                self.plugins.offers.clear();
+                self.plugins.updates.clear();
+                if self.plugin_job.take().is_some() {
+                    self.plugins.busy.clear();
+                    self.status = "The Plugins window was closed: git was not waited for".into();
+                }
                 super::with_panel::<PluginsDialog>(ctx, panels.plugins, |d, ctx| {
                     d.close(ctx.tree())
                 });
@@ -1033,7 +1329,7 @@ impl super::EditorApp {
                 Some(Row {
                     library: Some(from),
                     ..
-                }) => match open_in(self, &id) {
+                }) => match self.plugin_scene_open(&id) {
                     Some(why) => Err(why),
                     None => crate::plugins::add(&root, &from, &trash).map(|done| {
                         // Its files are new to the Project tab.
@@ -1053,7 +1349,7 @@ impl super::EditorApp {
                 let row = self.plugins.listing.get(&id);
                 let lost = row.is_some_and(|r| r.lost);
                 let name = name(&self.plugins.listing, &id);
-                match open_in(self, &id) {
+                match self.plugin_scene_open(&id) {
                     Some(why) => Err(why),
                     None => crate::plugins::remove(&root, &id, &trash).map(|()| {
                         self.files_stale = true;
@@ -1067,6 +1363,42 @@ impl super::EditorApp {
                 }
             }
             PluginChange::AddLibrary(text) => self.add_plugin_library(&text),
+            PluginChange::Look(text) => {
+                let address = if text.is_empty() {
+                    Err("paste an address first".to_string())
+                } else {
+                    Address::parse(&text)
+                };
+                address.and_then(|address| {
+                    self.plugins.offers.clear();
+                    let busy = format!("Getting {}…", plugin_git::short(&address.url));
+                    self.ask_git(&root, busy, move |_| {
+                        plugin_git::look(&address).map(Got::Offers)
+                    })
+                })
+            }
+            PluginChange::CheckUpdates => {
+                self.plugins.updates.clear();
+                self.ask_git(&root, "Asking for newer versions…".into(), |root| {
+                    plugin_git::check(root, None).map(Got::Checked)
+                })
+            }
+            PluginChange::Restore(id) => {
+                let busy = format!("Getting {id} again…");
+                self.ask_git(&root, busy, move |root| {
+                    plugin_git::missing(root, Some(&id)).map(Got::Missing)
+                })
+            }
+            PluginChange::Take(id) => {
+                match self.plugins.offers.iter().find(|o| o.id == id).cloned() {
+                    Some(offer) => self.install_offer(&root, &offer),
+                    None => Err(format!("the address holds no `{id}`")),
+                }
+            }
+            PluginChange::Update(id) => match self.plugins.updates.get(&id).cloned() {
+                Some(update) => self.install_offer(&root, &update.offer),
+                None => Err(format!("there is no newer version of `{id}`")),
+            },
             PluginChange::RemoveLibrary(i) => {
                 let mut dirs = self.plugins.libraries.clone();
                 if i < dirs.len() {
@@ -1090,6 +1422,147 @@ impl super::EditorApp {
         // What a script may `require`, and so what it exports and what
         // is wrong in it, goes by the plugins that are on.
         self.plugins_changed();
+    }
+
+    /// Run `work` for the game in `root` on a thread, git's network
+    /// being slow; [`poll_plugin_job`](Self::poll_plugin_job) takes the
+    /// answer.
+    fn ask_git(
+        &mut self,
+        root: &Path,
+        busy: String,
+        work: impl FnOnce(&Path) -> Result<Got, String> + Send + 'static,
+    ) -> Result<String, String> {
+        if self.plugin_job.is_some() {
+            return Err("git is still at work on the last thing asked".into());
+        }
+        let (send, answer) = channel();
+        let game = root.to_path_buf();
+        std::thread::Builder::new()
+            .name("plugin-git".into())
+            .spawn(move || {
+                // Nobody listens any more when the window was closed.
+                let _ = send.send(work(&game));
+            })
+            .map_err(|e| e.to_string())?;
+        self.plugin_job = Some(Job {
+            root: root.to_path_buf(),
+            answer: Mutex::new(answer),
+        });
+        self.plugins.busy = busy;
+        Ok(String::new())
+    }
+
+    /// Take git's answer when it is there.
+    pub(super) fn poll_plugin_job(&mut self) {
+        let Some(job) = &self.plugin_job else {
+            return;
+        };
+        let answer = job.answer.lock().map(|a| a.try_recv());
+        let got = match answer.unwrap_or(Err(TryRecvError::Disconnected)) {
+            Ok(got) => got,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("git was stopped".into()),
+        };
+        let root = job.root.clone();
+        self.plugin_job = None;
+        self.plugins.busy.clear();
+        // For another game than the one that is open now.
+        if self.project.as_ref().is_none_or(|(now, _)| *now != root) {
+            return;
+        }
+        let done = got.and_then(|got| match got {
+            Got::Offers(offers) => {
+                // One, new to the game: it is what was asked for.
+                if let [offer] = offers.as_slice()
+                    && self
+                        .plugins
+                        .listing
+                        .get(&offer.id)
+                        .is_none_or(|r| !r.installed)
+                {
+                    return self.install_offer(&root, offer);
+                }
+                let n = offers.len();
+                self.plugins.offers = offers;
+                Ok(match n {
+                    1 => "The game has this plugin already: replace it?".to_string(),
+                    n => format!("The address holds {n} plugins: pick one"),
+                })
+            }
+            Got::Checked(checked) => Ok(self.show_updates(checked)),
+            Got::Missing(offers) => match offers.first() {
+                Some(offer) => {
+                    let trash = crate::files::trash_dir(&root);
+                    plugin_git::put_back(&root, offer, &trash).map(|_| {
+                        self.files_stale = true;
+                        self.refresh_scenes();
+                        format!("{} is back, as it was", offer.name())
+                    })
+                }
+                None => Err("its folder is there".into()),
+            },
+        });
+        self.plugins.note = match done {
+            Ok(note) => note,
+            Err(why) => format!("Not done: {why}"),
+        };
+        self.read_plugins();
+        self.plugins_changed();
+    }
+
+    /// Keep the newer versions found; what to say of them.
+    fn show_updates(&mut self, checked: Vec<Checked>) -> String {
+        let all = checked.len();
+        let mut failed = Vec::new();
+        for Checked { id, result } in checked {
+            match result {
+                Ok(Some(update)) => {
+                    self.plugins.updates.insert(id, update);
+                }
+                Ok(None) => {}
+                Err(e) => failed.push(format!("{id}: {e}")),
+            }
+        }
+        let found = match (self.plugins.updates.len(), all) {
+            (0, _) if !failed.is_empty() => "No newer version found".to_string(),
+            (0, 1) => "It is up to date".to_string(),
+            (0, _) => "They are all up to date".to_string(),
+            (1, _) => "1 newer version: see what changed".to_string(),
+            (n, _) => format!("{n} newer versions: see what changed"),
+        };
+        match failed.first() {
+            None => found,
+            Some(first) => format!("{found}. Not asked: {first}"),
+        }
+    }
+
+    /// Put what git brought in the game, and say so.
+    fn install_offer(&mut self, root: &Path, offer: &Offer) -> Result<String, String> {
+        if let Some(why) = self.plugin_scene_open(&offer.id) {
+            return Err(why);
+        }
+        let trash = crate::files::trash_dir(root);
+        let done = plugin_git::install(root, offer, &trash)?;
+        self.plugins.updates.remove(&done.id);
+        // Its files are new to the Project tab.
+        self.files_stale = true;
+        self.refresh_scenes();
+        let (name, version) = (offer.name(), &offer.source.version);
+        Ok(if done.updated {
+            format!("{name} is now {version}: the copy it replaced is in the trash")
+        } else {
+            format!("Added {name} {version}, and turned it on")
+        })
+    }
+
+    /// A scene of the plugin `id` that is open would be saved back over
+    /// the new copy, or into a folder that is gone.
+    fn plugin_scene_open(&self, id: &str) -> Option<String> {
+        let folder = format!("{}/{id}/", ember_assets::plugins::PLUGINS_DIR);
+        self.current_rel()
+            .filter(|scene| scene.starts_with(&folder))
+            .map(|scene| format!("{scene} is open: open another scene first"))
     }
 
     /// Keep `text` (a path, `~` for the home folder) as a library folder.

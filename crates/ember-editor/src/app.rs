@@ -695,6 +695,8 @@ pub struct EditorApp {
     pub plugins: plugins_view::PluginsState,
     /// What the plugins' editor scripts show (ADR-147).
     plugins_ui: plugin_rows::PluginsUi,
+    /// Git at work for the Plugins dialog.
+    plugin_job: Option<plugins_view::Job>,
     /// Autosave's copies and the question about what a gone editor left
     /// (D9).
     pub autosave: autosave::Autosave,
@@ -873,6 +875,7 @@ impl EditorApp {
             prefs: editor_settings::PrefsState::default(),
             plugins: plugins_view::PluginsState::default(),
             plugins_ui: plugin_rows::PluginsUi::default(),
+            plugin_job: None,
             autosave: Default::default(),
             locks: Default::default(),
             files_stale: true,
@@ -6135,6 +6138,7 @@ impl Node for EditorApp {
         }
         self.poll_scripts(dt, tree);
         self.poll_plugins(dt);
+        self.poll_plugin_job();
         // The script view's keys: Ctrl+S saves the script, Ctrl+Z / Y
         // undo its typing, Ctrl+F finds.
         let (save, undo, redo) = if modal {

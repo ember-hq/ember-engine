@@ -604,14 +604,7 @@ impl Repo {
     /// `main/plugins/kit` as a branch or tag and a folder. A branch may
     /// have a `/` in its name.
     fn split_tree(&self, tree: &str) -> Result<(String, String), String> {
-        let cuts = tree.match_indices('/').map(|(i, _)| i);
-        for cut in cuts.chain([tree.len()]) {
-            let (at, folder) = (&tree[..cut], tree[cut..].trim_matches('/'));
-            if self.resolve(at).is_ok() {
-                return Ok((at.to_string(), folder.to_string()));
-            }
-        }
-        Err(format!("it has no branch or tag for `{tree}`"))
+        split(tree, |at| self.resolve(at).is_ok())
     }
 
     /// The commit is here, got now if the clone did not bring it.
@@ -705,6 +698,19 @@ impl Repo {
         let shown = lines.iter().take(CHANGES_SHOWN).map(|l| tidy(l)).collect();
         Some((shown, lines.len()))
     }
+}
+
+/// Cut `tree` after the first part of it that `is_ref` knows.
+fn split(tree: &str, is_ref: impl Fn(&str) -> bool) -> Result<(String, String), String> {
+    let cuts = tree.match_indices('/').map(|(i, _)| i);
+    for cut in cuts.chain([tree.len()]) {
+        let (at, folder) = (&tree[..cut], tree[cut..].trim_matches('/'));
+        if is_ref(at) {
+            check_folder(folder)?;
+            return Ok((at.to_string(), folder.to_string()));
+        }
+    }
+    Err(format!("it has no branch or tag for `{tree}`"))
 }
 
 /// A commit's first line, fit for a row of the window or a terminal.
@@ -1149,6 +1155,17 @@ mod tests {
             assert!(!Address::is_one(folder), "{folder}");
         }
         assert!(Address::is_one("git@github.com:me/kit"));
+    }
+
+    #[test]
+    fn a_pages_address_is_a_branch_and_a_folder() {
+        let split = |tree: &str| split(tree, |at| ["main", "wip/next"].contains(&at));
+        let pair = |a: &str, b: &str| Ok((a.to_string(), b.to_string()));
+        assert_eq!(split("main"), pair("main", ""));
+        assert_eq!(split("main/plugins/kit"), pair("main", "plugins/kit"));
+        assert_eq!(split("wip/next/kit"), pair("wip/next", "kit"));
+        assert!(split("gone/kit").is_err());
+        assert!(split("main/../kit").is_err());
     }
 
     #[test]

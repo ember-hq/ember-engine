@@ -104,8 +104,38 @@ fn the_plugins_command_reads_its_arguments() {
             value: "2".into(),
         }
     );
+    let action = |words: &[&str]| parse(&[&["plugins", "game"], words].concat());
+    let url = "https://example.com/me/kits";
+    let Ok(Action::Get(address)) =
+        action(&["add", url, "--at", "v1", "--folder", "kit/"]).map(|a| a.action)
+    else {
+        panic!("an address is got with git");
+    };
+    assert_eq!(
+        (&*address.url, &*address.at, &*address.folder),
+        (url, "v1", "kit")
+    );
+    assert_eq!(action(&["updates"]).unwrap().action, Action::Updates);
+    assert_eq!(action(&["restore"]).unwrap().action, Action::Restore);
+    assert_eq!(
+        action(&["update", "kit", "--replace"]).unwrap().action,
+        Action::Update {
+            id: "kit".into(),
+            replace: true,
+        }
+    );
     for (words, why) in [
-        (&["plugins", "game", "add"][..], "add takes one plugin"),
+        (
+            &["plugins", "game", "add", "kit", "--at", "v1"][..],
+            "go with add and an address",
+        ),
+        (&["plugins", "game", "add", "http://x.y/z"], "is not taken"),
+        (
+            &["plugins", "game", "on", "kit", "--replace"],
+            "goes with update",
+        ),
+        (&["plugins", "game", "updates", "kit"], "takes nothing more"),
+        (&["plugins", "game", "add"], "add takes one plugin"),
         (&["plugins", "game", "set", "kit", "speed"], "set takes"),
         (
             &["plugins", "game", "paint", "kit"],
