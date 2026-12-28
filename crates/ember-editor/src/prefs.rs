@@ -113,6 +113,33 @@ impl EditorSettings {
             .unwrap_or(fallback)
     }
 
+    /// `plugins.libraries`: the folders the Plugins panel offers plugins
+    /// from (ADR-144), each holding plugin folders. None by default.
+    pub fn plugin_libraries(&self) -> Vec<PathBuf> {
+        self.get("plugins", "libraries")
+            .and_then(Value::as_array)
+            .map(|dirs| {
+                dirs.iter()
+                    .filter_map(Value::as_str)
+                    .filter(|d| !d.trim().is_empty())
+                    .map(PathBuf::from)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Set the folders plugins are offered from, in order, each once.
+    pub fn set_plugin_libraries(&mut self, dirs: &[PathBuf]) {
+        let mut seen: Vec<String> = Vec::new();
+        for dir in dirs {
+            let dir = dir.to_string_lossy().into_owned();
+            if !dir.trim().is_empty() && !seen.contains(&dir) {
+                seen.push(dir);
+            }
+        }
+        self.set("plugins", "libraries", seen);
+    }
+
     /// `help.last_seen_version`: the editor version whose What's new
     /// was shown (D13, ADR-117).
     pub fn help_last_seen_version(&self) -> Option<&str> {

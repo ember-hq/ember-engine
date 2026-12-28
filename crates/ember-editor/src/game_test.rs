@@ -353,7 +353,8 @@ pub fn run(args: TestArgs, classes: ClassDB) -> i32 {
 fn run_file(dir: &Path, file: &str, args: &TestArgs, report: &mut Report) {
     let printed: Rc<RefCell<Vec<String>>> = Rc::default();
     let root = dir.to_path_buf();
-    let made = LuaHost::for_tests(move |path| std::fs::read_to_string(root.join(path)).ok());
+    let made = LuaHost::for_tests(move |path| std::fs::read_to_string(root.join(path)).ok())
+        .map(|(host, tests)| (host.with_plugins(crate::plugins::for_scripts(dir)), tests));
     let (host, tests) = match made {
         Ok(made) => made,
         Err(e) => {

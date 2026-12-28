@@ -1737,8 +1737,13 @@ impl EditorApp {
         {
             return info.clone();
         }
+        let plugins = crate::plugins::for_scripts(&root);
         let info = ember_script::LuaHost::new(move |p| std::fs::read_to_string(root.join(p)).ok())
-            .map(|h| h.with_print(|_| {}).with_time_limit(CHECK_LIMIT))
+            .map(|h| {
+                h.with_print(|_| {})
+                    .with_time_limit(CHECK_LIMIT)
+                    .with_plugins(plugins)
+            })
             .map_err(|e| e.to_string())
             .and_then(|host| host.describe(path));
         self.script_infos
@@ -3597,6 +3602,10 @@ impl EditorApp {
             return;
         }
         let root = self.files_root();
+        let plugins = root
+            .as_deref()
+            .map(crate::plugins::for_scripts)
+            .unwrap_or_default();
         let (path, text) = key.clone();
         let reader_path = path.clone();
         let result = if path.ends_with(".eshader") {
@@ -3613,7 +3622,11 @@ impl EditorApp {
                     std::fs::read_to_string(root.as_ref()?.join(p)).ok()
                 }
             })
-            .map(|h| h.with_print(|_| {}).with_time_limit(CHECK_LIMIT))
+            .map(|h| {
+                h.with_print(|_| {})
+                    .with_time_limit(CHECK_LIMIT)
+                    .with_plugins(plugins)
+            })
             .map_err(|e| e.to_string())
             .and_then(|host| host.describe(&path))
             .map(|_| ())

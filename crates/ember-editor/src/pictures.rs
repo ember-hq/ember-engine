@@ -1210,6 +1210,13 @@ where
     }
     tree.set_root(root);
     tree.set_scene_path(Some(setup.scene.to_string()));
+    // The game's plugins (ADR-144), as `ember-player` starts them.
+    let (plugins, warnings) =
+        crate::plugins::start(setup.dir, &mut tree, setup.classes, Some(&assets))?;
+    setup
+        .printed
+        .borrow_mut()
+        .extend(warnings.into_iter().map(|w| format!("warning: {w}")));
     let window = &setup.project.window;
     let (vw, vh) = window
         .virtual_resolution
@@ -1243,7 +1250,8 @@ where
     let sink = setup.printed.clone();
     let mut host = host(assets)
         .map_err(|e| format!("scripts cannot run: {e}"))?
-        .with_classes(setup.classes.clone());
+        .with_classes(setup.classes.clone())
+        .with_plugins(plugins);
     if let Some(saves) = setup.saves {
         host = host.with_storage(ember_assets::storage::Storage::in_dir(
             &setup.project.slug,
