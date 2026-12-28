@@ -145,6 +145,9 @@ link is all they share.
 - **A hidden window waits.** The display paces a window that is seen.
   One that is hidden or minimised is not paced, and on some systems is
   sent no redraw at all, so the loop itself waits 16 ms a turn.
+  (As first written the wait never happened on macOS: the redraw
+  asked each turn woke the loop at once. Since ADR-143's follow-up
+  the redraw is asked only when a frame is due.)
 - **Silent, for now.** `ember-editor play <game> --window --backend
   wgpu` plays a game in this window, built as the headless `play`
   builds it. The tools play no sound; a wgpu window with sound waits

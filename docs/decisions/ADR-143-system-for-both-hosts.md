@@ -279,11 +279,18 @@ after, in all its forms.
 - **X11 gets one size of the icon**, and the 32 px picture is used
   nowhere. Giving a window manager all three would be code of our own
   on the window's raw handle.
-- **Found on the way, not this page's work:** a wgpu window that is
-  covered by others, or whose screen sleeps, is not paced by the
-  display and is told nothing by macOS, so the loop spins: the scratch
-  game drew about 3,900 frames a second for twenty minutes behind
-  another window, on most of a core. ADR-139's wait covers a window
-  the system says is hidden or minimised, which this one was not.
+- **Found on the way, and fixed after this page:** a wgpu window that
+  is covered by others is not paced by the display, and the loop spun:
+  the scratch game drew about 3,900 frames a second for twenty minutes
+  behind another window, on most of a core. This page first said macOS
+  tells such a window nothing. That was wrong: macOS says it is
+  hidden, and ADR-139's wait was meant for it. The wait never
+  happened, because the loop asked for a redraw each turn and on macOS
+  the asking wakes the loop at once. The loop now asks only when a
+  frame is due, every 16 ms. A scratch window on this Mac, counted
+  each second: 120 frames seen (the display's rate), then hidden about
+  19,000 before the fix and 60 after, at 2 to 4% of a core in a debug
+  build. Not tried: a sleeping screen, a minimised window, Linux and
+  Windows, where the same code runs.
 - The rest of stage 5: the editor and the player on this window by
   default, a native file picker, typing with an input method.
