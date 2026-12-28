@@ -255,8 +255,73 @@ pub trait Host: 'static {
     }
 }
 
+/// Dev aid: with `EMBER_FRAME_STATS` set, a desktop host prints every
+/// two seconds how many frames it drew and how long the game's own work
+/// took (input, `process`, `draw`; not the wait for the display), to
+/// measure what a frame costs (v0.5).
+#[cfg(not(target_arch = "wasm32"))]
+pub struct FrameStats {
+    since: std::time::Instant,
+    frames: u32,
+    work: std::time::Duration,
+    worst: std::time::Duration,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl FrameStats {
+    /// `None` when the variable is not set.
+    pub fn from_env() -> Option<Self> {
+        std::env::var_os("EMBER_FRAME_STATS")?;
+        Some(Self::new())
+    }
+
+    fn new() -> Self {
+        Self {
+            since: std::time::Instant::now(),
+            frames: 0,
+            work: std::time::Duration::ZERO,
+            worst: std::time::Duration::ZERO,
+        }
+    }
+
+    /// One more frame, `work` of it the game's.
+    pub fn add(&mut self, work: std::time::Duration) {
+        self.frames += 1;
+        self.work += work;
+        self.worst = self.worst.max(work);
+        let span = self.since.elapsed();
+        if span.as_secs_f32() >= 2.0 {
+            eprintln!("{}", self.line(span));
+            *self = Self::new();
+        }
+    }
+
+    fn line(&self, span: std::time::Duration) -> String {
+        format!(
+            "frame stats: {:.1} fps, work {:.2} ms a frame (worst {:.2} ms)",
+            self.frames as f32 / span.as_secs_f32(),
+            self.work.as_secs_f64() * 1000.0 / f64::from(self.frames.max(1)),
+            self.worst.as_secs_f64() * 1000.0,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn frame_stats_say_the_rate_and_the_games_own_work() {
+        use std::time::Duration;
+        let mut stats = FrameStats::new();
+        for ms in [2, 4, 6] {
+            stats.add(Duration::from_millis(ms));
+        }
+        assert_eq!(
+            stats.line(Duration::from_millis(50)),
+            "frame stats: 60.0 fps, work 4.00 ms a frame (worst 6.00 ms)"
+        );
+    }
+
     use super::*;
     use ember_core::CursorIcon;
 

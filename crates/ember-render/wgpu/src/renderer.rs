@@ -1308,7 +1308,12 @@ impl WgpuRenderer {
         if window.frame.is_none() {
             let mut tries = 0;
             let frame = loop {
-                match window.surface.get_current_texture() {
+                // The display's pace is kept here: the wait for it is told
+                // to the host apart from the game's work.
+                let asked = std::time::Instant::now();
+                let frame = window.surface.get_current_texture();
+                window.link.waited(asked.elapsed());
+                match frame {
                     wgpu::CurrentSurfaceTexture::Success(frame)
                     | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => break frame,
                     // The surface went stale (a resize the system did

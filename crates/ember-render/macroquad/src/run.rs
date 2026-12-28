@@ -40,53 +40,6 @@ impl Screenshot {
     }
 }
 
-/// Dev aid: with `EMBER_FRAME_STATS` set, the runner prints every two
-/// seconds how many frames it drew and how long the game's own work
-/// took (input, `process`, `draw`; not the wait for the display), to
-/// measure the editor's frame cost (v0.5).
-#[cfg(not(target_arch = "wasm32"))]
-struct FrameStats {
-    since: std::time::Instant,
-    frames: u32,
-    work: std::time::Duration,
-    worst: std::time::Duration,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl FrameStats {
-    fn from_env() -> Option<Self> {
-        std::env::var_os("EMBER_FRAME_STATS")?;
-        Some(Self {
-            since: std::time::Instant::now(),
-            frames: 0,
-            work: std::time::Duration::ZERO,
-            worst: std::time::Duration::ZERO,
-        })
-    }
-
-    fn add(&mut self, work: std::time::Duration) {
-        self.frames += 1;
-        self.work += work;
-        self.worst = self.worst.max(work);
-        let span = self.since.elapsed();
-        if span.as_secs_f32() >= 2.0 {
-            let n = self.frames.max(1);
-            eprintln!(
-                "frame stats: {:.1} fps, work {:.2} ms a frame (worst {:.2} ms)",
-                self.frames as f32 / span.as_secs_f32(),
-                self.work.as_secs_f64() * 1000.0 / f64::from(n),
-                self.worst.as_secs_f64() * 1000.0,
-            );
-            *self = Self {
-                since: std::time::Instant::now(),
-                frames: 0,
-                work: std::time::Duration::ZERO,
-                worst: std::time::Duration::ZERO,
-            };
-        }
-    }
-}
-
 /// Run `game` inside an already-open macroquad context.
 pub async fn run<L: MainLoop + InputSink>(game: L) {
     run_inner(game, false, Platform::new(false)).await;
@@ -163,7 +116,7 @@ async fn run_inner<L: MainLoop + InputSink>(mut game: L, confirm_close: bool, pl
     let screenshot = Screenshot::from_env();
     let mut frames = 0u32;
     #[cfg(not(target_arch = "wasm32"))]
-    let mut stats = FrameStats::from_env();
+    let mut stats = ember_servers::host::FrameStats::from_env();
     crate::app::set_running(true);
     loop {
         #[cfg(not(target_arch = "wasm32"))]

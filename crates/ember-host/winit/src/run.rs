@@ -17,7 +17,7 @@ use ember_core::{Color, CursorIcon, Image, MainLoop, PlatformRequest};
 use ember_gamepads::Gamepads;
 use ember_input::{Input, InputSink};
 use ember_render_wgpu::{WgpuRenderer, WindowLink};
-use ember_servers::host::{FetchStep, Fetched, FrameDriver, HostWindow, WindowIcon};
+use ember_servers::host::{FetchStep, Fetched, FrameDriver, FrameStats, HostWindow, WindowIcon};
 use ember_servers::{RenderingServer, WindowConfig};
 use glam::Vec2;
 use winit::application::ApplicationHandler;
@@ -355,6 +355,7 @@ enum Stage<L> {
         game: L,
         driver: FrameDriver,
         shot: Option<Screenshot>,
+        stats: Option<FrameStats>,
         frames: u32,
     },
     /// A message instead of a game, until the window is closed.
@@ -448,6 +449,7 @@ where
                         game,
                         driver: FrameDriver::new(c.confirm_close),
                         shot: Screenshot::from_env(),
+                        stats: FrameStats::from_env(),
                         frames: 0,
                     };
                 }
@@ -477,6 +479,7 @@ where
                 game,
                 driver,
                 shot,
+                stats,
                 frames,
             } => {
                 *frames += 1;
@@ -485,6 +488,10 @@ where
                     host.link.capture();
                 }
                 let mut going = driver.frame(host, game);
+                let waited = host.link.take_waited();
+                if let Some(stats) = stats {
+                    stats.add(started.elapsed().saturating_sub(waited));
+                }
                 if let Some(shot) = wanted {
                     match host.link.take_capture() {
                         Some(image) => match save_png(&shot.path, &image) {
