@@ -243,7 +243,10 @@ jobs:
         run: python scripts/rig/window-check.py --screen must
       - name: window check (the runner's desktop and Metal)
         if: runner.os == 'macOS'
-        run: python3 scripts/rig/window-check.py --screen must
+        # This display paces its frames at about 55 a second: the
+        # window's loop must leave them alone (a wait in each took the
+        # window down to 20).
+        run: python3 scripts/rig/window-check.py --screen must --min-rate 30
       # The renderer's own pixel tests, which pass without drawing on a
       # machine with no adapter: here one is required, and named. Linux
       # runs them in the pictures job.

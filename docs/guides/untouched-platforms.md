@@ -58,7 +58,8 @@ fourth, the game prints how many frames it ran and ends by itself with
 - With no display the tool ends with exit code 1, says `no window
   system to open a window in`, and the game prints nothing.
 - On Linux the window runs no more than 150 frames a second
-  (`--max-rate 150`): see frame pacing below.
+  (`--max-rate 150`), and on macOS no fewer than 30 (`--min-rate 30`):
+  see frame pacing below.
 - **Screenshots**: at least three show the game's picture, in at least
   two different phases. A screenshot shows it when the frame colour is
   found on the screen, in the picture's shape, and at most 4% of its
@@ -111,12 +112,17 @@ It does not prove:
   Nothing is typed or clicked.
 - **frame pacing on a real screen.** A software Vulkan surface on Xvfb
   does not wait for a display: the first runs showed 520 to 740 frames
-  a second. The window's loop now holds a frame to nine tenths of the
-  display's own (of a 60 Hz display's where the display gives no rate,
-  as Xvfb, or one under 60), so the job sees about 66 a second and
-  fails over 150.
-  That proves the loop's own floor, and nothing about vertical sync on
-  a real screen, which no runner has.
+  a second. After half a second of such frames the window's loop now
+  holds a frame to nine tenths of the display's own (of a 60 Hz
+  display's where the display gives no rate, as Xvfb, or one under
+  60), so the job sees about 66 a second and fails over 150.
+  The loop must leave alone a window its display does pace: a first
+  version waited in every short frame, and the macOS runner's window
+  fell from 55 frames a second to 20 (run 52344794702). So the macOS
+  job fails under 30.
+  That proves the loop's own floor and that it stays out of the way
+  on the macOS runner, and nothing about vertical sync on a real
+  screen, which no runner has.
   On Windows the window runs about 23 frames a second, and that is the
   runner's display, not the engine or the software adapter: a release
   build runs the same as a debug one, a frame is drawn in under two

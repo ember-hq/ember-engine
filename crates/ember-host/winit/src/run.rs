@@ -5,9 +5,9 @@
 //! has resumed, and a frame is drawn when the window is asked to redraw.
 //! So the game is built on the first resume, and every redraw is one
 //! `FrameDriver::frame`. Frames are paced by the display (the renderer
-//! presents with vertical sync). Where a display does not pace them (a
+//! presents with vertical sync). Where a display plainly does not (a
 //! software surface, a driver told to ignore vertical sync) the loop
-//! does, a little faster than the display would: see [`display_floor`].
+//! does, a little faster than the display would: see [`Pacer`].
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -74,14 +74,13 @@ const ASSUMED_MILLIHERTZ: u32 = 60_000;
 /// the window is dragged to another screen, or the screen's mode is.
 const DISPLAY_ASKED: Duration = Duration::from_secs(1);
 
-/// The least a frame lasts on a display of `millihertz` frames in a
-/// thousand seconds: nine tenths of the display's own frame, or of a
-/// 60 Hz one where the display says less.
-///
-/// A display that paces its frames never gets there, so this waits
-/// for nothing. One that does not (Xvfb with a software Vulkan ran the
-/// same game at 600 frames a second) is held to a little over its own
-/// rate, where the game would otherwise spin a whole core.
+/// Frames in a row that came faster than half the display's own before
+/// the loop paces them itself: half a second on a 60 Hz display.
+const UNPACED_FRAMES: u32 = 30;
+
+/// The least a frame lasts when the loop paces it, on a display of
+/// `millihertz` frames in a thousand seconds: nine tenths of the
+/// display's own frame, or of a 60 Hz one where the display says less.
 fn display_floor(millihertz: Option<u32>) -> Duration {
     let millihertz = millihertz
         .filter(|m| *m <= 1_000_000)
@@ -89,10 +88,47 @@ fn display_floor(millihertz: Option<u32>) -> Duration {
     Duration::from_secs_f64(0.9 * 1000.0 / f64::from(millihertz))
 }
 
-/// The least a frame lasts: the display's floor, or the game's own cap
-/// when that is the slower of the two.
-fn frame_floor(display: Duration, cap: Option<Duration>) -> Duration {
-    cap.map_or(display, |cap| cap.max(display))
+/// Tells a display that paces its frames from one that does not.
+///
+/// A display that paces nothing (Xvfb with a software Vulkan) ran a
+/// game at 600 frames a second, a whole core spun for nothing. The
+/// loop holds such frames to [`display_floor`]. But it must be sure
+/// first: waiting inside a frame that the display does pace makes
+/// macOS hand over the next one late, and a 60 Hz window was seen to
+/// fall to 20 frames a second and stay there. So the loop waits only
+/// after [`UNPACED_FRAMES`] frames in a row each came in under half
+/// the display's frame, which no paced display does, and lets go at
+/// the first frame that did not.
+#[derive(Default)]
+struct Pacer {
+    /// Frames in a row that came too fast for a display to have paced.
+    fast: u32,
+}
+
+impl Pacer {
+    /// Take the frame before: `natural` is how long it lasted from its
+    /// start to the next one's, less what the loop itself waited in
+    /// it; `floor` is [`display_floor`]. Whether the loop is to pace
+    /// the frames itself.
+    fn note(&mut self, natural: Duration, floor: Duration) -> bool {
+        // Half the display's frame: the floor is nine tenths of it.
+        if natural < floor * 5 / 9 {
+            self.fast = self.fast.saturating_add(1);
+        } else {
+            self.fast = 0;
+        }
+        self.fast >= UNPACED_FRAMES
+    }
+}
+
+/// The least a frame lasts, if anything holds it: the display's floor
+/// when the loop paces (`display`), the game's own cap, or the slower
+/// of the two.
+fn frame_floor(display: Option<Duration>, cap: Option<Duration>) -> Option<Duration> {
+    match (display, cap) {
+        (Some(display), Some(cap)) => Some(cap.max(display)),
+        (one, other) => one.or(other),
+    }
 }
 
 /// Whether the window's surface is as large as its pixels. With
@@ -115,10 +151,16 @@ struct WinitWindow {
     dense: bool,
     /// The least a frame lasts, when the game capped its rate.
     floor: Option<Duration>,
-    /// The least a frame lasts on the display the window is on, and
-    /// when that display was last asked for its rate.
+    /// The least a frame lasts on the display the window is on if the
+    /// loop has to pace it, and when that display was last asked for
+    /// its rate.
     display: Duration,
     display_asked: Instant,
+    /// Whether the display paces the frames, from when the frame
+    /// before started and how long the loop itself waited in it.
+    pacer: Pacer,
+    started: Option<Instant>,
+    waited: Duration,
     /// The pointer's shape now: a request for the same one is not sent
     /// to the window again.
     cursor: CursorIcon,
@@ -147,6 +189,17 @@ impl WinitWindow {
             self.display_asked = now;
             self.display = display_floor(refresh(&self.window));
         }
+    }
+
+    /// A frame starts at `now`: whether the loop is to pace it, the
+    /// display having plainly not paced the ones before.
+    fn unpaced(&mut self, now: Instant) -> bool {
+        let natural = self
+            .started
+            .map(|before| now.duration_since(before).saturating_sub(self.waited));
+        self.started = Some(now);
+        self.waited = Duration::ZERO;
+        natural.is_some_and(|natural| self.pacer.note(natural, self.display))
     }
 
     /// Tell the renderer and the input of the window's size.
@@ -327,6 +380,9 @@ where
         let mut host = WinitWindow {
             display: display_floor(refresh(&window)),
             display_asked: Instant::now(),
+            pacer: Pacer::default(),
+            started: None,
+            waited: Duration::ZERO,
             events: Events::new(window.scale_factor() as f32),
             link: WindowLink::default(),
             pads: Gamepads::new(),
@@ -387,6 +443,7 @@ where
         };
         let started = Instant::now();
         host.follow_display(started);
+        let unpaced = host.unpaced(started);
         let going = match stage {
             Stage::Game {
                 game,
@@ -427,12 +484,16 @@ where
                 !host.close
             }
         };
-        // A frame the display did not make wait, or a capped frame
-        // rate: wait out the rest of the frame.
-        let floor = frame_floor(host.display, host.floor);
+        // Frames the display does not pace, or a capped frame rate:
+        // wait out the rest of the frame.
+        let floor = frame_floor(unpaced.then_some(host.display), host.floor);
         let spent = started.elapsed();
-        if going && spent < floor {
+        if let Some(floor) = floor
+            && going
+            && spent < floor
+        {
             std::thread::sleep(floor - spent);
+            host.waited = started.elapsed() - spent;
         }
         going
     }
@@ -554,24 +615,19 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_lasts_nearly_as_long_as_the_displays_own() {
+    fn the_floor_is_nine_tenths_of_the_displays_frame() {
         let ms = |d: Duration| d.as_secs_f64() * 1000.0;
-        // A display that paces its frames is never made to wait: the
-        // floor is under its own frame.
         for hertz in [24.0, 50.0, 59.94, 60.0, 120.0, 144.0, 240.0] {
             let floor = ms(display_floor(Some((hertz * 1000.0) as u32)));
             let own = 1000.0 / hertz;
             assert!(floor < own, "{hertz} Hz: {floor} ms");
-            // From 60 Hz up, one that does not pace is held to a
-            // little over its rate.
             if hertz >= 60.0 {
                 assert!(floor > own * 0.85, "{hertz} Hz: {floor} ms");
             }
         }
         assert!((ms(display_floor(Some(60_000))) - 15.0).abs() < 1e-6);
         // A display that says nothing, nothing a display is, or less
-        // than 60: the floor is a 60 Hz display's, never longer, so a
-        // wrong rate cannot slow a window.
+        // than 60: a 60 Hz display's floor, never longer.
         let odd = [None, Some(0), Some(1), Some(12_000), Some(50_000)];
         for odd in odd.into_iter().chain([Some(u32::MAX)]) {
             assert_eq!(display_floor(odd), display_floor(Some(60_000)), "{odd:?}");
@@ -579,15 +635,54 @@ mod tests {
     }
 
     #[test]
-    fn a_games_cap_holds_when_it_is_the_slower() {
+    fn only_a_display_that_plainly_does_not_pace_is_paced() {
+        let floor = display_floor(Some(60_000));
+        let ms = |ms: f64| Duration::from_secs_f64(ms / 1000.0);
+        // Xvfb: two milliseconds a frame, for good. The loop takes
+        // over after half a second of it, not before.
+        let mut pacer = Pacer::default();
+        for frame in 1..UNPACED_FRAMES {
+            assert!(!pacer.note(ms(2.0), floor), "frame {frame}");
+        }
+        assert!(pacer.note(ms(2.0), floor));
+        assert!(pacer.note(ms(2.1), floor), "and keeps them");
+        // The display starts pacing (the window moved to a real
+        // screen): the loop lets go at the first such frame.
+        assert!(!pacer.note(ms(16.6), floor));
+        assert!(!pacer.note(ms(2.0), floor), "and counts from nothing again");
+
+        // A paced 60 Hz display, its frames up to a third early or
+        // late: never.
+        let mut pacer = Pacer::default();
+        for frame in 0..600 {
+            let jitter = [0.0, 5.0, -5.0, 2.0, -3.0][frame % 5];
+            assert!(!pacer.note(ms(16.67 + jitter), floor), "frame {frame}");
+        }
+        // A hitch, then the few quick frames a swapchain hands out to
+        // fill its queue again: never.
+        for _ in 0..20 {
+            assert!(!pacer.note(ms(120.0), floor));
+            for _ in 0..4 {
+                assert!(!pacer.note(ms(1.0), floor));
+            }
+            assert!(!pacer.note(ms(16.67), floor));
+        }
+    }
+
+    #[test]
+    fn a_frame_waits_for_the_slower_of_the_floor_and_the_cap() {
         let display = display_floor(Some(60_000));
-        assert_eq!(frame_floor(display, None), display);
-        // 30 frames a second on a 60 Hz display: the cap.
+        // A display that paces and no cap: nothing to wait for.
+        assert_eq!(frame_floor(None, None), None);
+        assert_eq!(frame_floor(Some(display), None), Some(display));
+        // 30 frames a second asked of a 60 Hz display: the cap, paced
+        // by the display or not.
         let thirty = Duration::from_secs_f64(1.0 / 30.0);
-        assert_eq!(frame_floor(display, Some(thirty)), thirty);
-        // 240 asked of a 60 Hz display: the display's.
+        assert_eq!(frame_floor(None, Some(thirty)), Some(thirty));
+        assert_eq!(frame_floor(Some(display), Some(thirty)), Some(thirty));
+        // 240 asked of a 60 Hz display that paces nothing: the floor.
         let fast = Duration::from_secs_f64(1.0 / 240.0);
-        assert_eq!(frame_floor(display, Some(fast)), display);
+        assert_eq!(frame_floor(Some(display), Some(fast)), Some(display));
     }
 
     #[test]

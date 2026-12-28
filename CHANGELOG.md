@@ -684,10 +684,13 @@ the starter kit.
 - **The wgpu window paces itself where the display does not.** On a
   software surface (Xvfb with a software Vulkan) vertical sync paces
   nothing: a game with no frame cap ran 600 frames a second and spun a
-  whole core. A frame now lasts at least nine tenths of the display's
-  own, or of a 60 Hz display's where the display gives no rate or one
-  under 60, so never over 15 ms. A display that paces its frames never
-  gets there, so nothing waits.
+  whole core. After half a second of frames that each came in under
+  half the display's own, which no paced display does, the window's
+  loop holds a frame to nine tenths of the display's (of a 60 Hz
+  display's where the display gives no rate or one under 60). It lets
+  go at the first frame the display paces. A window its display paces
+  is never made to wait: on macOS a wait inside such a frame was seen
+  to take a 60 Hz window down to 20 frames a second.
 
 ## [0.4.3] — 2026-12-20
 
