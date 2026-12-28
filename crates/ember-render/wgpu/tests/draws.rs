@@ -770,6 +770,18 @@ fn a_layer_in_a_picture_keeps_the_pictures_pixels() {
     for (x, y) in [(7, 8), (12, 11), (8, 7), (11, 12)] {
         assert_eq!(at(&image, x, y), BLACK_PX, "{x},{y}");
     }
+    // A layer left open in the picture ends with it: the frame is the
+    // frame's size again, and what follows is drawn on it.
+    let image = frame(&mut r, |r| {
+        assert!(r.begin_picture(Picture::Canvas, 16, 12, Color::new(0.0, 0.0, 0.0, 1.0)));
+        assert!(r.begin_layer(Rect::new(0.0, 0.0, 16.0, 12.0)));
+        r.draw_rect(Rect::new(2.0, 2.0, 1.0, 1.0), RED);
+        r.end_picture();
+        r.draw_picture(Picture::Canvas, Rect::new(0.0, 0.0, W as f32, H as f32));
+        r.draw_rect(Rect::new(40.0, 30.0, 4.0, 4.0), RED);
+    });
+    assert_eq!(at(&image, 9, 9), BLACK_PX);
+    assert_eq!(at(&image, 41, 31), RED_PX);
 }
 
 /// Not a check: prints what a small frame costs. `cargo test --release

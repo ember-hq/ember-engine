@@ -736,7 +736,6 @@ impl WgpuRenderer {
         self.shape.clear();
     }
 
-    /// Count a draw request, and draw the queued sprites before it.
     /// Draws land on the frame again, as it was left; the camera it had
     /// then, if a picture was open.
     fn leave_picture(&mut self) -> Option<Camera2d> {
@@ -761,6 +760,7 @@ impl WgpuRenderer {
         Some((layer, self.layers.len()))
     }
 
+    /// Count a draw request, and draw the queued sprites before it.
     fn begin_draw(&mut self) {
         self.draws += 1;
         self.draw_queued();
@@ -1924,6 +1924,9 @@ impl RenderingServer for WgpuRenderer {
         if self.inside.is_none() {
             return;
         }
+        // A layer begun in the picture and left open ends with it,
+        // unshown.
+        while self.leave_layer().is_some() {}
         self.flush_between();
         let camera = self.leave_picture();
         self.set_camera(camera.unwrap_or(self.camera));
