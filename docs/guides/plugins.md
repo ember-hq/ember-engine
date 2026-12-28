@@ -132,9 +132,64 @@ Inside the plugin, name your own files by their full path
 (`require("plugins/dev-tool/menu")`, `tree.change_scene("plugins/dev-tool/menu.escene")`).
 
 Two folders never reach a build: `editor/` and `tests/`. `tests/` is for
-the plugin's own tests. `editor/` is for scripts that will run inside
-the editor, which a later version adds; a game cannot `require` them.
+the plugin's own tests. `editor/` is for scripts that run inside the
+editor (below); a game cannot `require` them.
 `autoload` and `nodes` cannot name a scene in either.
+
+## Adding to the editor
+
+`editor/main.luau` runs when the editor opens a game with the plugin on.
+It adds commands, panels and inspector sections:
+
+```lua
+local count = 12
+
+editor.command({ title = "Scatter Here", run = function()
+    local parent = editor.selection()[1] or "."
+    for i = 1, count do
+        editor.add("Shape2D", {
+            parent = parent,
+            position = vec2(math.random(-180, 180), math.random(-90, 90)),
+        })
+    end
+end })
+
+editor.panel({ title = "Scatter", draw = function(ui)
+    ui.number("Count", count, function(n) count = n end, { min = 1, max = 60, whole = true })
+    ui.label("Under " .. (editor.selection()[1] or "the root"))
+end })
+
+editor.inspector({ class = "Shape2D", title = "Scatter", draw = function(ui, node)
+    ui.button("Back to the middle", function()
+        editor.set(node, "position", vec2(0, 0))
+    end)
+end })
+```
+
+- A **command** is an item of the **Plugins** menu, which shows when a
+  plugin has one.
+- A **panel** is on the right dock's **Plugins** tab, which shows when a
+  plugin has one.
+- An **inspector section** shows under the properties of a node of its
+  `class` (`"*"` for every node).
+
+`draw` says which rows to show, and runs again when the scene or the
+selection changes: `ui.label`, `ui.heading`, `ui.button`, `ui.toggle`,
+`ui.number`, `ui.text`, `ui.choice` and `ui.color`. The function you give
+a row is called with the new value.
+
+Everything one click does is **one undo step**, and is undone whole if
+the script fails; the error is in the Output. While the file loads it
+can only add these three, and a `draw` function can read the scene but
+not change it, so opening a game never changes it.
+
+`editor.settings()` has the plugin's settings and `require` loads the
+plugin's own files. `print` writes in the Output. Saving a script loads
+it again. The whole `editor` table is in the script API reference.
+
+Turn on only plugins you would let edit your game: a command can change
+and save its scenes. It cannot touch other files, the network or your
+computer.
 
 ## What a build takes
 
@@ -165,5 +220,4 @@ game's test scenes (`*.test.escene`) may.
 - A plugin's files are part of the game: commit `plugins/` and
   `plugins.ron` with it.
 - Today a plugin is added from a folder. Adding from a git address and
-  pinning versions in a lock file is planned, and so are plugins that
-  add panels and commands to the editor.
+  pinning versions in a lock file is planned.
