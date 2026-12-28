@@ -604,6 +604,11 @@ the starter kit.
 
 ### Fixed
 
+- **`ember-editor play --window` keeps your saves.** The game ran with
+  its saves in memory: it did not find the ones you had, and what you
+  did was lost when the window closed. It now saves in the game's own
+  folder, as `ember-player` and the editor's Play do. `play` without
+  `--window`, `render` and `test` still never touch your saves.
 - **`ember-editor check` no longer fails on a game's test files.** A
   `*.test.luau` file was run as a game script, where `test` and `check`
   do not exist, so any game with tests had a problem reported on the
