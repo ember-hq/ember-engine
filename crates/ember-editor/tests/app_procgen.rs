@@ -358,6 +358,9 @@ fn drag_row(
 #[test]
 fn dragging_a_slider_updates_the_preview_each_frame() {
     let (mut e, _dir) = editor();
+    // Every chunk in its own frame, however busy the machine is: the
+    // remakes are counted below.
+    app_mut(&mut e).doc.procgen_budget = std::time::Duration::from_secs(60);
     // A kind's radius: the points are made again every frame of the drag.
     select(&mut e, "Trees/Pine");
     let made = trees(&e).preview_remakes();
