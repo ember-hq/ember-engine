@@ -14,9 +14,9 @@ pub use ember_servers::{Backend, Headless};
 /// The variable that names the backend when `--backend` does not.
 pub const ENV: &str = "EMBER_BACKEND";
 
-/// What opens the editor's own window (ADR-136). One host today; it is
-/// named here and nowhere else in the editor.
-pub type WindowHost = Macroquad;
+/// What opens the editor's own window (ADR-136): winit's, drawn with
+/// wgpu (ADR-146). It is named here and nowhere else in the editor.
+pub type WindowHost = Winit;
 
 /// What draws in that window.
 pub type WindowRenderer = <WindowHost as ember_servers::Host>::Renderer;
@@ -70,11 +70,13 @@ pub fn open_game_window(
 /// A backend the tools can be asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Which {
-    /// OpenGL through macroquad: what a player's window draws with.
-    #[default]
+    /// OpenGL through macroquad: what the web still draws with. Its
+    /// pictures are kept until the web has moved (ADR-145).
     Macroquad,
-    /// The system's own graphics API through wgpu (ADR-139): the
-    /// backend in the making. It draws pictures with no window.
+    /// The system's own graphics API through wgpu (ADR-139): what a
+    /// desktop game and the editor draw with. Its pictures need no
+    /// window and no display.
+    #[default]
     Wgpu,
     /// No GPU and no pictures: the game and its scripts run, nothing is
     /// drawn. For a machine with no display.
@@ -153,11 +155,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_editors_window_draws_with_wgpu() {
+        assert_eq!(<WindowHost as ember_servers::Host>::NAME, "wgpu");
+    }
+
+    #[test]
     fn a_backend_is_found_by_its_name() {
         for which in Which::ALL {
             assert_eq!(Which::parse(which.name()), Ok(which));
         }
-        assert_eq!(Which::default(), Which::Macroquad);
+        assert_eq!(Which::default(), Which::Wgpu);
         assert!(Which::Macroquad.draws());
         assert!(Which::Wgpu.draws());
         assert!(!Which::Headless.draws());

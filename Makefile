@@ -13,7 +13,7 @@ comma := ,
 .DEFAULT_GOAL := help
 .PHONY: help setup setup-wasi hooks build release example ui-demo editor edit \
         edit-script game-check game-test classes help-docs shot demo demo-record \
-        test test-engine test-pictures pictures pictures-wgpu pictures-approve test-crate test-count \
+        test test-engine test-pictures pictures pictures-macroquad pictures-approve test-crate test-count \
         check check-web fix fmt fmt-check layers macroquad gates ci \
         perf perf-compare perf-baseline perf-game perf-web \
         doc icons player player-web player-serve web-check browsers window-check pad-check tone-check export-players \
@@ -108,17 +108,19 @@ test: ## All tests, no fail-fast (workspace)
 test-engine: ## Tests of the engine crates only
 	$(CARGO) test $(ENGINE_FLAGS) --no-fail-fast $(FILTER)
 
-test-pictures: ## The render and play runs (they open a hidden window: need a display)
+test-pictures: ## The render and play runs (they need a graphics adapter, no display)
 	$(CARGO) test -p ember-editor --test pictures -- --ignored
 
-pictures: ## Draw every demo and kit game and compare with the approved pictures (needs a display)
+pictures: ## Draw every demo and kit game and compare with the approved pictures (no display needed)
 	$(CARGO) test -p ember-editor --test picture_approval -- --ignored --nocapture
 
-pictures-wgpu: ## The same with the wgpu backend, held to the same pictures (no display needed)
-	EMBER_BACKEND=wgpu $(CARGO) test -p ember-editor --test picture_approval -- --ignored --nocapture
+pictures-macroquad: ## The same as the web draws them, until it moves to wgpu (needs a display)
+	EMBER_BACKEND=macroquad $(CARGO) test -p ember-editor --test picture_approval -- --ignored --nocapture
 
+# macroquad's pictures are the ones both backends are held to (ADR-146);
+# a picture wgpu must draw its own way: make pictures-approve EMBER_BACKEND=wgpu
 pictures-approve: ## After an intended change: approve the new pictures (then look at them, commit them)
-	EMBER_PICTURE_APPROVE=1 $(CARGO) test -p ember-editor --test picture_approval -- --ignored --nocapture
+	EMBER_PICTURE_APPROVE=1 EMBER_BACKEND=$(or $(EMBER_BACKEND),macroquad) $(CARGO) test -p ember-editor --test picture_approval -- --ignored --nocapture
 	@echo "Approved pictures are in crates/ember-editor/tests/approved/ - look at them, then commit."
 
 test-crate: _need-crate ## One engine crate: make test-crate CRATE=ember-scene [FILTER=signal]

@@ -47,6 +47,9 @@ fourth, the game prints how many frames it ran and ends by itself with
 5. **From the player.** `ember-player` plays the same game, since it is
    what a desktop export ships (ADR-145): its window saves its surface
    as in 3, and on Linux it is started with no display as in 4.
+6. **The editor.** `ember-editor` opens a copy of the game in its own
+   window (ADR-146) and saves its surface, which must show an editor:
+   hundreds of colours, not one.
 
 ### What passes
 
@@ -152,8 +155,8 @@ Direct3D 12 and on Metal. Linux already ran them in the `pictures` job.
 make window-check
 ```
 
-It builds the editor and the player, then opens a small window three
-times: for about six seconds, then twice for a moment. Options:
+It builds the editor and the player, then opens a window four times:
+for about six seconds, then three times for a moment. Options:
 
 ```bash
 python3 scripts/rig/window-check.py --screen off    # no screenshots

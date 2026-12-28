@@ -40,8 +40,9 @@ game, and are not part of this.
 make pictures
 ```
 
-They open a hidden window, so they need a display (on Linux with none:
-`xvfb-run make pictures`). On a difference the test fails and writes, to
+They are drawn with wgpu, as a desktop game is (ADR-146): no window and
+no display, but a graphics adapter (on Linux with none, Mesa's software
+Vulkan). On a difference the test fails and writes, to
 `target/picture-diffs/` (or `$EMBER_PICTURE_OUT`):
 
 - `<name>.actual.png`: what the game draws now,
@@ -86,17 +87,22 @@ random: one machine draws the same picture every run.
 ## Another backend
 
 The pictures are drawn by the backend the `EMBER_BACKEND` variable
-names (ADR-135; macroquad when it is not set). Another backend is held
-to the same approved pictures, except those it has in a folder of its
-own, `tests/approved/<backend>/`: that is where `make pictures-approve`
-writes when the variable is set, for the pictures a backend must draw
-differently. The `headless` backend draws nothing and has no pictures.
+names (ADR-135; wgpu when it is not set). The approved pictures are
+macroquad's, and wgpu is held to them, except those it has in a folder
+of its own, `tests/approved/wgpu/`. So `make pictures-approve` draws
+with macroquad, and `make pictures-approve EMBER_BACKEND=wgpu` writes in
+that folder, for a picture wgpu must draw differently
+(`EMBER_PICTURE_ONLY` names it). The `headless` backend draws nothing
+and has no pictures.
 
-`make pictures-wgpu` (`EMBER_BACKEND=wgpu`) draws with the wgpu backend
-(ADR-139 to ADR-141). It needs no window and no display, and it draws
-every game, held to the same approved pictures as OpenGL's: on macOS
-thirteen of the twenty match them to the pixel, and the light check but
-for 2 pixels by one step. Where the others do not, it is an edge lying exactly on a pixel's
+`make pictures-macroquad` draws every game as the web does, until it
+moves to wgpu (ADR-145). It opens a hidden window, so it needs a display
+(on Linux with none, under `xvfb-run`); so does `make pictures-approve`.
+
+wgpu draws every game (ADR-139 to ADR-141). On macOS thirteen of the
+twenty match macroquad's to the pixel, and the light check but for 2
+pixels by one step. Where the others do not, it is an edge lying
+exactly on a pixel's
 centre: OpenGL gives that pixel to the shape below the edge, Metal,
 Vulkan and Direct3D to the shape above it. Neither is wrong; a game
 that must look the same on both keeps its edges off the half pixel.
@@ -113,9 +119,9 @@ a quarter unit, the same picture differs by 4 pixels, one step each.
 
 ## Where it runs
 
-- **CI covers Linux only** (Mesa software GL under Xvfb). GitHub's macOS
-  runners have no OpenGL context, so no window can open there (the player
-  crashes in miniquad), and we do not try to work around that.
+- **CI covers Linux only**, with both backends: wgpu on Mesa's software
+  Vulkan, macroquad on its software GL under Xvfb. GitHub's macOS
+  runners have no OpenGL context for macroquad.
 - **macOS and Windows are checked by the developers**, on their own
   machine, with `make pictures` (and `make pictures-approve` after an
   intended change). Windows has not been run by us yet.

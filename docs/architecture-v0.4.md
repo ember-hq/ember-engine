@@ -31,8 +31,8 @@ the two backend crates import macroquad (`make macroquad`).
 
 ## A frame
 
-The runner owns the window: `ember_host_winit` for a desktop game,
-`ember_render_macroquad` for the web and the editor [145]. Each frame it
+The runner owns the window: `ember_host_winit` for a desktop game
+and the editor, `ember_render_macroquad` for the web [145, 146]. Each frame it
 reads the window's events and the gamepads into an `Input`, adds what the
 window answered (fullscreen, pasted text, files dropped or picked, where an
 export went), and calls the game's `MainLoop`. `SceneLoop` runs the fixed

@@ -192,8 +192,9 @@ debug run says so). The table is printed and written to
 `PERF="--backend headless"` times the same cases with nothing drawn
 (ADR-135): no GPU, no window, the engine's own work only. Next to the
 usual run it tells the engine's share of a frame from the backend's.
-Its numbers compare with its own baseline
-(`perf/baselines/<machine>-headless.json`), never with the usual one.
+Each backend's numbers compare with its own baseline: wgpu's, the usual
+one, is `perf/baselines/<machine>-wgpu.json`, and macroquad's is
+`perf/baselines/<machine>.json`.
 
 ## Compare with the baseline
 
@@ -202,8 +203,8 @@ make perf-compare
 ```
 
 This reads the baseline of this kind of machine,
-`perf/baselines/<os>-<arch>.json` (`macos-aarch64` on an Apple silicon
-Mac), and adds a column with each case's change. It fails (exit code 1)
+`perf/baselines/<os>-<arch>-wgpu.json` (`macos-aarch64-wgpu` on an Apple
+silicon Mac), and adds a column with each case's change. It fails (exit code 1)
 when a case's mean frame grew by more than **25%** and by more than
 0.25 ms, its p95 frame by more than **50%** and 0.25 ms, or its peak
 memory by more than 25% and 16 MB. Two runs on one Mac differ by up to

@@ -12,7 +12,7 @@
 //!   memory, `procgen`, `vec2`…) with no scene: fast, and no display
 //!   needed;
 //! - **test scenes**, named `*.test.escene`: played frame by frame as
-//!   `ember-editor play` plays a scene (a hidden window, the same
+//!   `ember-editor play` plays a scene (no window, the same
 //!   renderer), until a script calls `test.pass()` or `test.fail(msg)`.
 //!   A script error fails it, and so do `--frames` frames (600) with
 //!   neither.
@@ -67,7 +67,7 @@ They run in the game's VM with no scene (require, storage in memory,
 procgen, vec2, math.random from seed 1): no window, no display needed.
 
 Test scenes are named *.test.escene. Each is played as `play` plays a scene
-(a hidden window: a display is needed) until a script calls test.pass() or
+(with no window and no display) until a script calls test.pass() or
 test.fail(msg). A script error fails it, and so does reaching --frames.
 
   test(name, fn)               a test of this file
@@ -82,8 +82,9 @@ options:
   --filter TEXT   only the tests whose `path › name` has TEXT
   --frames N      frames a test scene may play (default 600: ten seconds)
   --json          one JSON object instead of lines
-  --backend <b>   what draws: macroquad (default), wgpu, or headless
-                  (nothing drawn, no display needed); else the
+  --backend <b>   what draws: wgpu (default; no display needed),
+                  macroquad (as on the web; opens a hidden window), or
+                  headless (nothing drawn, no GPU needed); else the
                   EMBER_BACKEND variable
   --verbose       what each test printed, failed or not (else failed only)
 
