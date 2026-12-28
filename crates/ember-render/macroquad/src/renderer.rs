@@ -36,6 +36,7 @@ use crate::looks::{self, Kind, Looks, Target};
 use crate::shaders::{Frame, Shaders};
 use ember_servers::RenderStats;
 use ember_servers::mesh::circles as batch;
+use ember_servers::mesh::lights;
 use ember_servers::mesh::place::{density, scissor_box, snap_text};
 use ember_servers::mesh::queue::{self, Queue};
 
@@ -440,7 +441,7 @@ impl MacroquadRenderer {
             rect,
             source: src_mq,
             model: self.model_pushed.then(|| self.camera.to_affine() * current),
-            basis: looks::normal_basis(current.matrix2.x_axis, current.matrix2.y_axis),
+            basis: lights::normal_basis(current.matrix2.x_axis, current.matrix2.y_axis),
             flip: [
                 sx,
                 sy,
@@ -495,7 +496,7 @@ impl MacroquadRenderer {
         }
         let material = self.looks.material(Kind::NormalWrite)?;
         let s = self.surface();
-        let size = |v: f32| ((v * per).ceil() as u32).max(1);
+        let size = |v: f32| lights::map_side(v, per);
         let target = self
             .normals
             .target
@@ -997,7 +998,7 @@ impl MacroquadRenderer {
         let (w, h) = (surface.width, surface.height);
         // With normal maps in the scene the light map has the pixels of
         // the screen, as the relief picture does (v0.5 A2, ADR-111).
-        let full = if surface.sharp { 1.0 } else { surface.scale };
+        let full = lights::map_pixels(surface.sharp, surface.scale, true);
         let relief = match (
             self.flush_normals(full),
             self.looks.material(Kind::AddLit),
@@ -1006,19 +1007,13 @@ impl MacroquadRenderer {
             (Some(t), Some(_), Some(_)) => Some(t),
             _ => None,
         };
-        let per = if relief.is_some() {
-            full
-        } else if surface.sharp {
-            1.0
-        } else {
-            0.5 * surface.scale
-        };
+        let per = lights::map_pixels(surface.sharp, surface.scale, relief.is_some());
         let (add_kind, through_kind) = if relief.is_some() {
             (Kind::AddLit, Kind::ThroughLit)
         } else {
             (Kind::Add, Kind::Through)
         };
-        let size = |v: f32| ((v * per).ceil() as u32).max(1);
+        let size = |v: f32| lights::map_side(v, per);
         let map = self.light_map.sized(size(w), size(h), FilterMode::Linear);
         // Lights are placed by the camera alone, not by a node's transform.
         self.unmodel();
@@ -1041,7 +1036,7 @@ impl MacroquadRenderer {
             // the map while it is drawn, then 1 again.
             let pieces = match shadows.get(i) {
                 Some(casters) if light.shadows && !casters.is_empty() => {
-                    looks::shadow_pieces(&casters.shadows(light.center, light.radius), |p| {
+                    lights::shadow_pieces(&casters.shadows(light.center, light.radius), |p| {
                         self.camera.world_to_screen(p)
                     })
                 }
@@ -1058,7 +1053,7 @@ impl MacroquadRenderer {
                         && self.looks.material(Kind::Penumbra).is_some() =>
                 {
                     let wedges = casters.penumbrae(light.center, light.radius, light.blur);
-                    looks::penumbra_vertices(&wedges, |p| self.camera.world_to_screen(p))
+                    lights::penumbra_points(&wedges, |p| self.camera.world_to_screen(p))
                 }
                 _ => Vec::new(),
             };
@@ -1091,12 +1086,9 @@ impl MacroquadRenderer {
                     m.set_texture("Normals", normals.texture.clone());
                 }
             }
-            let (points, indices) = looks::light_mesh(light, center, radius);
+            let (points, indices) = lights::light_mesh(light, center, radius);
             // A colour holds up to 1: a stronger light is drawn again.
-            let mut left = light.energy.min(8.0);
-            while left > 0.0 {
-                let e = left.min(1.0);
-                left -= 1.0;
+            for e in lights::passes(light.energy) {
                 let vertices: Vec<Vertex> = points
                     .iter()
                     .map(|(p, uv, strength)| {
