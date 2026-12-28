@@ -1,0 +1,15 @@
+// The window check's game (scripts/window-check.py,
+// docs/guides/untouched-platforms.md): a picture a program can recognise
+// on a screen, that changes every second and a half, then ends by itself.
+// CI opens it in a real wgpu window on Linux, Windows and macOS.
+(
+    format: 1,
+    name: "Ember Window Check",
+    slug: "ember-window-check",
+    version: "0.1.0",
+    window: (
+        width: 640,
+        height: 360,
+    ),
+    main_scene: "scenes/main.escene",
+)

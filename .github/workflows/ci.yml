@@ -187,3 +187,64 @@ jobs:
             target/browser-matrix/results.json
             target/browser-matrix.md
           if-no-files-found: ignore
+
+  # The untouched platforms (docs/guides/untouched-platforms.md): what
+  # nobody on the team can try by hand, tried here. Each job ends in a
+  # pass or a fail of its own, apart from the jobs above.
+  #
+  # The wgpu window: the window check's game is opened in a real window
+  # on each system, must end by itself, and what it shows is compared
+  # with the same frames drawn off screen. Linux draws with Mesa's
+  # software Vulkan (lavapipe) on a virtual display; Windows and macOS
+  # with what the runner has.
+  window:
+    name: wgpu window (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      # As the jobs above, plus what a winit window loads when it opens
+      # (cursor, screens, keyboard) and xwd, which takes the screenshots.
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev xvfb mesa-vulkan-drivers vulkan-tools libxcursor1 libxrandr2 libxi6 libxkbcommon-x11-0 x11-apps
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rig
+      - name: build the editor
+        run: cargo build --locked -p ember-editor --bin ember-editor
+      # The gate itself: a black, a shuffled or a half-drawn picture
+      # must not pass.
+      - name: the comparer refuses broken pictures
+        shell: bash
+        run: |
+          if command -v python3 >/dev/null; then python3 scripts/rig/pictures.py; else python scripts/rig/pictures.py; fi
+      - name: what draws here
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Linux) vulkaninfo --summary | sed -n '/^Devices/,$p' ;;
+            Windows) powershell -NoProfile -Command "Get-CimInstance Win32_VideoController | Format-List Name, AdapterCompatibility, DriverVersion, CurrentHorizontalResolution, CurrentVerticalResolution" ;;
+            macOS) system_profiler SPDisplaysDataType ;;
+          esac
+      - name: window check (virtual display, software Vulkan)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1280x720x24" python3 scripts/rig/window-check.py
+      - name: window check
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          if command -v python3 >/dev/null; then python3 scripts/rig/window-check.py; else python scripts/rig/window-check.py; fi
+      # The expected pictures, the surface's and the screenshots.
+      - name: Upload the pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: window-check-${{ matrix.os }}
+          path: target/rig/window/
+          if-no-files-found: ignore
