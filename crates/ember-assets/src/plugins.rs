@@ -780,7 +780,13 @@ fn copy_dir(from: &Path, to: &Path) -> Result<(), AssetError> {
             continue;
         }
         let (src, dst) = (entry.path(), to.join(&name));
-        if src.is_dir() {
+        // A link is not followed: it could lead out of the plugin, or
+        // back into it without end.
+        let kind = entry.file_type().map_err(|e| io(&src, e))?;
+        if kind.is_symlink() {
+            continue;
+        }
+        if kind.is_dir() {
             copy_dir(&src, &dst)?;
         } else {
             std::fs::copy(&src, &dst).map_err(|e| io(&src, e))?;
@@ -1157,12 +1163,19 @@ mod tests {
         assert!(found[1].manifest.is_err());
         assert_eq!(found[2].manifest.as_ref().unwrap().version, "1.2");
 
+        // A link back into the plugin: not followed, or the copy would
+        // never end.
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(library.join("dev-tool"), library.join("dev-tool/ui/loop"))
+            .unwrap();
+
         let game = dir("game");
         assert!(game_plugins(&game).is_empty());
         let id = install_plugin(&library.join("dev-tool"), &game).unwrap();
         assert_eq!(id, "dev-tool");
         assert!(game.join("plugins/dev-tool/ui/menu.luau").is_file());
         assert!(!game.join("plugins/dev-tool/.DS_Store").exists());
+        assert!(!game.join("plugins/dev-tool/ui/loop").exists());
         assert!(
             !game.join(PLUGINS_FILE).exists(),
             "installing turns nothing on"

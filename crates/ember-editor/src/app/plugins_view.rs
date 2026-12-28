@@ -210,6 +210,16 @@ fn sentence(text: &str) -> String {
     }
 }
 
+/// A setting's name as a row reads it: `menu_key` is "Menu key".
+fn setting_title(name: &str) -> String {
+    let words = name.replace(['_', '-'], " ");
+    let mut letters = words.trim().chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => name.to_string(),
+    }
+}
+
 /// What is said under a setting's name: its description and the
 /// numbers it takes.
 fn setting_words(s: &PluginSetting) -> String {
@@ -551,7 +561,7 @@ impl PluginsDialog {
                             page: 0,
                             section: None,
                         },
-                        &setting.name,
+                        &setting_title(&setting.name),
                         &setting_words(setting),
                         false,
                     );
@@ -1059,6 +1069,14 @@ mod tests {
             update: None,
             blocked: None,
         }
+    }
+
+    #[test]
+    fn a_setting_row_is_titled_in_words() {
+        assert_eq!(setting_title("menu_key"), "Menu key");
+        assert_eq!(setting_title("font-size"), "Font size");
+        assert_eq!(setting_title("pad"), "Pad");
+        assert_eq!(setting_title("_"), "_");
     }
 
     #[test]
