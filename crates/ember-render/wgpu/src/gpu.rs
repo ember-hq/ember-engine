@@ -23,8 +23,13 @@ pub struct Vertex {
 pub enum Look {
     /// Through a blend mode.
     Blend(BlendMode),
+    /// The plain blend on a layer, where alpha adds up as "over" does:
+    /// the layer's own alpha is then right when it is laid down.
+    LayerAlpha,
     /// Whole, in place of what is there, alpha 1: a picture shown.
     Opaque,
+    /// Through a shader: the frame's material draw of that number.
+    Material(u32),
 }
 
 /// The format of a picture drawn off screen and of every texture. Not
@@ -172,6 +177,92 @@ impl Gpu {
             .clone()
     }
 
+    /// A pipeline that draws through a shader's `fragment` stage (entry
+    /// `main`, ADR-138), which reads `group` as its group 1, laid as
+    /// `lay` on a target of `format`. The blend states are the OpenGL
+    /// backend's, one for one.
+    pub fn material_pipeline(
+        &self,
+        label: &str,
+        fragment: &wgpu::ShaderModule,
+        group: &wgpu::BindGroupLayout,
+        lay: crate::shaders::Lay,
+        format: wgpu::TextureFormat,
+    ) -> wgpu::RenderPipeline {
+        use crate::shaders::Lay;
+        use wgpu::{BlendComponent, BlendFactor, BlendOperation};
+        let add = |src_factor, dst_factor| BlendComponent {
+            src_factor,
+            dst_factor,
+            operation: BlendOperation::Add,
+        };
+        // Alpha adds up as "over" does, so a layer's alpha is right; on
+        // an opaque screen it stays 1.
+        let alpha_over = add(BlendFactor::One, BlendFactor::OneMinusSrcAlpha);
+        let (color, alpha) = match lay {
+            Lay::Blend(BlendMode::Alpha) => (
+                add(BlendFactor::SrcAlpha, BlendFactor::OneMinusSrcAlpha),
+                alpha_over,
+            ),
+            Lay::Blend(BlendMode::Add) => (
+                add(BlendFactor::SrcAlpha, BlendFactor::One),
+                add(BlendFactor::One, BlendFactor::One),
+            ),
+            // The shader gives `mix(1, colour, alpha)`.
+            Lay::Blend(BlendMode::Multiply) => (
+                add(BlendFactor::Dst, BlendFactor::Zero),
+                add(BlendFactor::Zero, BlendFactor::One),
+            ),
+            // The shader gives the colour times its alpha.
+            Lay::Blend(BlendMode::Screen) => {
+                (add(BlendFactor::One, BlendFactor::OneMinusSrc), alpha_over)
+            }
+            // The screen is opaque after a screen effect: its alpha too.
+            Lay::Replace => (
+                add(BlendFactor::One, BlendFactor::Zero),
+                add(BlendFactor::One, BlendFactor::Zero),
+            ),
+        };
+        let layout = self
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(label),
+                bind_group_layouts: &[Some(&self.view_layout), Some(group)],
+                immediate_size: 0,
+            });
+        let attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Unorm8x4];
+        self.device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &self.shader,
+                    entry_point: Some("vertex"),
+                    compilation_options: Default::default(),
+                    buffers: &[Some(wgpu::VertexBufferLayout {
+                        array_stride: size_of::<Vertex>() as u64,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &attributes,
+                    })],
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: fragment,
+                    entry_point: Some("main"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(wgpu::BlendState { color, alpha }),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+    }
+
     fn make_pipeline(&self, look: Look, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
         use wgpu::{BlendComponent, BlendFactor, BlendOperation};
         let add = |src_factor, dst_factor| BlendComponent {
@@ -198,8 +289,15 @@ impl Gpu {
                 "screen",
                 Some((add(BlendFactor::One, BlendFactor::OneMinusSrc), keep)),
             ),
+            Look::LayerAlpha => (
+                "plain",
+                Some((over, add(BlendFactor::One, BlendFactor::OneMinusSrcAlpha))),
+            ),
             // No blend: what is drawn takes the place of what is there.
             Look::Opaque => ("opaque", None),
+            // A material has a pipeline of its own (`material_pipeline`);
+            // asked here it is drawn plainly.
+            Look::Material(_) => ("plain", Some((over, over))),
         };
         let attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Unorm8x4];
         self.device

@@ -15,8 +15,13 @@
 //! draws can land: what the frame holds is sent before draws change
 //! place, and the picture is then shown with its pixels sharp.
 //!
-//! Not drawn yet, and said so through `supports`: layers, materials and
-//! a game's shaders, lights. The trait draws those nodes plainly.
+//! A layer is a third: draws land on a clear texture until it is laid
+//! on what was there through a shader. A draw through a shader has a
+//! pipeline of its own and a block of values, all the frame's blocks in
+//! one buffer.
+//!
+//! Not drawn yet, and said so through `supports`: a game's own shaders
+//! and lights. The trait draws those nodes plainly.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -30,12 +35,14 @@ use ember_servers::mesh::shapes::Shape;
 use ember_servers::rounded::{self, RoundedMesh};
 use ember_servers::text::{Fonts, GlyphQuad};
 use ember_servers::{
-    BlendMode, Camera2d, Circle, ClipStack, ColorVertex, FontId, RenderFeature, RenderStats,
-    RenderingServer, ServerError, TextMetrics, TextureFilter, TextureId, TransformStack,
+    BlendMode, Camera2d, Circle, ClipStack, ColorVertex, FontId, Material, ParamKind,
+    RenderFeature, RenderStats, RenderingServer, ServerError, ShaderTarget, TextMetrics,
+    TextureFilter, TextureId, TransformStack, shader,
 };
 use glam::{Affine2, Vec2};
 
 use crate::gpu::{FORMAT, Gpu, Look, Vertex};
+use crate::shaders::{Frame, Lay, Program, Shaders};
 use crate::window::WindowLink;
 
 /// A texture on the GPU, with the group that binds it for a draw.
@@ -59,6 +66,10 @@ enum Source {
     Canvas,
     /// The canvas grown by a whole number.
     Grown,
+    /// The layer of that depth, as it was last drawn.
+    Layer(usize),
+    /// What was under a screen effect when it was drawn.
+    Seen,
 }
 
 /// A run of triangles drawn in one call.
@@ -76,7 +87,29 @@ struct Call {
 struct Canvas {
     picture: Picture,
     view: wgpu::TextureView,
+    filter: TextureFilter,
+    format: wgpu::TextureFormat,
 }
+
+/// An open layer: how the surface under it was left.
+struct Layer {
+    /// The box its shader sees, in surface units.
+    area: Rect,
+    cleared: bool,
+    clear: Color,
+}
+
+/// One draw through a shader.
+struct MaterialDraw {
+    program: Arc<Program>,
+    /// Where its block starts in the frame's blocks.
+    block_at: u32,
+    /// What it reads: the picture drawn, then its picture parameters.
+    pictures: Vec<Source>,
+}
+
+/// Layers open at once, at most (as on OpenGL).
+const MAX_LAYERS: usize = 4;
 
 /// The frame's own surface, kept while draws land on a picture.
 struct Inside {
@@ -123,6 +156,18 @@ pub struct WgpuRenderer {
     grown: Option<Canvas>,
     /// The frame's surface while draws land on the canvas.
     inside: Option<Inside>,
+    /// The layers open now, and a texture for each depth.
+    layers: Vec<Layer>,
+    layer_targets: Vec<Option<Canvas>>,
+    /// What a screen effect reads: a copy of what was under it.
+    seen: Option<Canvas>,
+    shaders: Shaders,
+    /// The list's draws through a shader, and their blocks end to end.
+    materials: Vec<MaterialDraw>,
+    blocks: Vec<u8>,
+    block_buffer: Option<wgpu::Buffer>,
+    /// A block starts on a multiple of this.
+    block_align: usize,
 
     viewport: Rect,
     camera: Camera2d,
@@ -292,6 +337,14 @@ impl WgpuRenderer {
             canvas: None,
             grown: None,
             inside: None,
+            layers: Vec::new(),
+            layer_targets: Vec::new(),
+            seen: None,
+            shaders: Shaders::default(),
+            materials: Vec::new(),
+            blocks: Vec::new(),
+            block_buffer: None,
+            block_align: gpu.device.limits().min_uniform_buffer_offset_alignment as usize,
             viewport: Rect::new(0.0, 0.0, width as f32 / scale, height as f32 / scale),
             camera: Camera2d::IDENTITY,
             draw_cam: Camera2d::IDENTITY,
@@ -473,7 +526,162 @@ impl WgpuRenderer {
     /// Add triangles to the frame: `corners` already on the surface,
     /// `indices` into them.
     fn emit(&mut self, source: Source, corners: &[Vertex], indices: &[u16]) {
-        self.emit_with(source, Look::Blend(self.blend), corners, indices);
+        self.emit_with(source, self.look(), corners, indices);
+    }
+
+    /// How a plain draw is laid down now: the blend, which on a layer
+    /// keeps the layer's alpha right.
+    fn look(&self) -> Look {
+        match self.blend {
+            BlendMode::Alpha if !self.layers.is_empty() => Look::LayerAlpha,
+            blend => Look::Blend(blend),
+        }
+    }
+
+    /// The format of what draws land on now.
+    fn dest_format(&self) -> wgpu::TextureFormat {
+        if self.inside.is_some() || !self.layers.is_empty() {
+            FORMAT
+        } else {
+            self.format
+        }
+    }
+
+    /// The texture `source` names and how it is read, if it is there.
+    fn texture_of(&self, source: Source) -> Option<(&wgpu::Texture, TextureFilter)> {
+        fn canvas(c: &Option<Canvas>) -> Option<(&wgpu::Texture, TextureFilter)> {
+            c.as_ref().map(|c| (&c.picture.texture, c.filter))
+        }
+        match source {
+            Source::White => Some((&self.white.texture, TextureFilter::Nearest)),
+            Source::Texture(id) => self.textures.get(&id).map(|(p, f)| (&p.texture, *f)),
+            Source::Glyphs(font, page) => self
+                .glyph_pages
+                .get(&(font, page))
+                .map(|p| (&p.texture, TextureFilter::Linear)),
+            Source::Canvas => canvas(&self.canvas),
+            Source::Grown => canvas(&self.grown),
+            Source::Layer(depth) => self.layer_targets.get(depth).and_then(canvas),
+            Source::Seen => canvas(&self.seen),
+        }
+    }
+
+    /// Ready `use_` for one draw that reads `drawn`: its program for
+    /// this place and its block of values. The number to draw it with
+    /// (`Look::Material`), or `None` when it cannot be drawn: then draw
+    /// plainly.
+    fn material(
+        &mut self,
+        use_: &Material,
+        target: ShaderTarget,
+        lay: Lay,
+        frame: &Frame,
+        drawn: Source,
+    ) -> Option<u32> {
+        let format = self.dest_format();
+        let gpu = self.gpu.clone();
+        let program = self
+            .shaders
+            .program(&gpu, use_.shader, target, lay, format)?;
+        let code = self.shaders.code(use_.shader)?;
+        let mut pictures = vec![drawn];
+        let mut sizes = Vec::new();
+        for (param, v) in code.params.iter().zip(use_.values) {
+            if param.kind != ParamKind::Image {
+                continue;
+            }
+            // `[texture, width, height, 1]` from the node's slot; a
+            // picture that is gone reads white, with no size.
+            let id = v[0] as u64;
+            match (v[3] > 0.5).then(|| self.textures.get(&id)).flatten() {
+                Some((p, _)) => {
+                    let (w, h) = (p.width as f32, p.height as f32);
+                    pictures.push(Source::Texture(id));
+                    sizes.push([w, h, 1.0 / w, 1.0 / h]);
+                }
+                None => {
+                    pictures.push(Source::White);
+                    sizes.push([0.0; 4]);
+                }
+            }
+        }
+        let at = self.blocks.len().next_multiple_of(self.block_align.max(1));
+        self.blocks.resize(at, 0);
+        program.write_block(code, use_, frame, &sizes, &mut self.blocks);
+        self.materials.push(MaterialDraw {
+            program,
+            block_at: at as u32,
+            pictures,
+        });
+        Some(self.materials.len() as u32 - 1)
+    }
+
+    /// A rectangle of the surface drawn from the same place of a
+    /// picture as large as the surface: no camera, no node transform.
+    fn emit_same_place(&mut self, source: Source, look: Look, area: Rect) {
+        let (w, h) = self.surface();
+        let (x0, y0, x1, y1) = (area.x, area.y, area.x + area.w, area.y + area.h);
+        let corner = |x: f32, y: f32| Vertex {
+            position: [x, y],
+            uv: [x / w, y / h],
+            color: [255; 4],
+        };
+        let corners = [
+            corner(x0, y0),
+            corner(x1, y0),
+            corner(x1, y1),
+            corner(x0, y1),
+        ];
+        self.emit_with(source, look, &corners, &QUAD_INDICES);
+    }
+
+    /// Copy what draws have landed on so far, for a screen effect to
+    /// read. `false` when it cannot be read (a window that will not
+    /// give its picture): the effect is then not drawn.
+    fn see(&mut self) -> bool {
+        self.flush_between();
+        let under = if let Some(depth) = self.layers.len().checked_sub(1) {
+            self.texture_of(Source::Layer(depth))
+                .map(|(t, _)| t.clone())
+        } else if self.inside.is_some() {
+            self.texture_of(Source::Canvas).map(|(t, _)| t.clone())
+        } else {
+            match &self.target {
+                Target::Picture { texture, .. } => Some(texture.clone()),
+                Target::Window(window) => window
+                    .frame
+                    .as_ref()
+                    .filter(|_| window.config.usage.contains(wgpu::TextureUsages::COPY_SRC))
+                    .map(|(frame, _)| frame.texture.clone()),
+            }
+        };
+        let Some(under) = under else {
+            return false;
+        };
+        let (width, height) = (under.width(), under.height());
+        sized(
+            &self.gpu,
+            &mut self.seen,
+            width,
+            height,
+            TextureFilter::Linear,
+            under.format(),
+        );
+        let Some(seen) = &self.seen else {
+            return false;
+        };
+        let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_texture(
+            under.as_image_copy(),
+            seen.picture.texture.as_image_copy(),
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.gpu.queue.submit([encoder.finish()]);
+        true
     }
 
     /// [`emit`](Self::emit) with a look of its own.
@@ -538,6 +746,19 @@ impl WgpuRenderer {
         self.clear = inside.clear;
         self.clip = inside.clip;
         Some(inside.camera)
+    }
+
+    /// Close the newest layer: its list is drawn on it, and draws land
+    /// on what was under it again. The layer and its depth, to lay it.
+    fn leave_layer(&mut self) -> Option<(Layer, usize)> {
+        if self.layers.is_empty() {
+            return None;
+        }
+        self.flush_between();
+        let layer = self.layers.pop()?;
+        self.cleared = layer.cleared;
+        self.clear = layer.clear;
+        Some((layer, self.layers.len()))
     }
 
     fn begin_draw(&mut self) {
@@ -696,7 +917,12 @@ impl WgpuRenderer {
         if self.cleared && self.calls.is_empty() {
             return;
         }
-        let dest = if self.inside.is_some() {
+        let dest = if let Some(depth) = self.layers.len().checked_sub(1) {
+            self.layer_targets
+                .get(depth)
+                .and_then(|t| t.as_ref())
+                .map(|c| (c.view.clone(), FORMAT))
+        } else if self.inside.is_some() {
             self.canvas.as_ref().map(|c| (c.view.clone(), FORMAT))
         } else {
             let format = self.format;
@@ -706,9 +932,7 @@ impl WgpuRenderer {
             // No frame to draw on (a window hidden or being resized):
             // this one is dropped.
             self.cleared = true;
-            self.vertices.clear();
-            self.indices.clear();
-            self.calls.clear();
+            self.forget_list();
             return;
         };
         let load = if self.cleared {
@@ -764,13 +988,32 @@ impl WgpuRenderer {
             &mut self.vertex_buffer,
             bytemuck::cast_slice(&self.vertices),
             wgpu::BufferUsages::VERTEX,
-        );
+        )
+        .clone();
         let indices = grown(
             &gpu,
             &mut self.index_buffer,
             bytemuck::cast_slice(&self.indices),
             wgpu::BufferUsages::INDEX,
-        );
+        )
+        .clone();
+        // Each draw through a shader reads its block and its pictures
+        // through a group of its own, made for this pass.
+        let groups: Vec<Option<wgpu::BindGroup>> = if self.materials.is_empty() {
+            Vec::new()
+        } else {
+            let blocks = grown(
+                &gpu,
+                &mut self.block_buffer,
+                &self.blocks,
+                wgpu::BufferUsages::UNIFORM,
+            )
+            .clone();
+            self.materials
+                .iter()
+                .map(|m| self.material_group(m, &blocks))
+                .collect()
+        };
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -803,6 +1046,28 @@ impl WgpuRenderer {
                 if cw == 0 || ch == 0 {
                     continue;
                 }
+                if let Look::Material(number) = call.look {
+                    let made = self
+                        .materials
+                        .get(number as usize)
+                        .zip(groups.get(number as usize).and_then(|group| group.as_ref()));
+                    // A picture gone since the draw was asked: skipped.
+                    let Some((material, group)) = made else {
+                        continue;
+                    };
+                    pass.set_pipeline(&material.program.pipeline);
+                    if clip != Some((x, y, cw, ch)) {
+                        pass.set_scissor_rect(x, y, cw, ch);
+                        clip = Some((x, y, cw, ch));
+                    }
+                    pass.set_bind_group(1, group, &[material.block_at]);
+                    pass.draw_indexed(call.first..call.first + call.count, 0, 0..1);
+                    // The next plain draw says its pipeline and its
+                    // picture again: this group took their place.
+                    look = Some(call.look);
+                    source = None;
+                    continue;
+                }
                 let bind = match call.source {
                     Source::White => Some(&self.white.bind),
                     Source::Texture(id) => self.textures.get(&id).map(|(p, _)| &p.bind),
@@ -811,6 +1076,12 @@ impl WgpuRenderer {
                     }
                     Source::Canvas => self.canvas.as_ref().map(|c| &c.picture.bind),
                     Source::Grown => self.grown.as_ref().map(|c| &c.picture.bind),
+                    Source::Layer(depth) => self
+                        .layer_targets
+                        .get(depth)
+                        .and_then(|t| t.as_ref())
+                        .map(|c| &c.picture.bind),
+                    Source::Seen => self.seen.as_ref().map(|c| &c.picture.bind),
                 };
                 // A texture destroyed since it was drawn with: skipped.
                 let Some(bind) = bind else { continue };
@@ -830,9 +1101,64 @@ impl WgpuRenderer {
             }
         }
         gpu.queue.submit([encoder.finish()]);
+        self.forget_list();
+    }
+
+    /// Empty the list of what is waiting to be drawn.
+    fn forget_list(&mut self) {
         self.vertices.clear();
         self.indices.clear();
         self.calls.clear();
+        self.materials.clear();
+        self.blocks.clear();
+    }
+
+    /// The group one draw through a shader reads: its block in
+    /// `blocks`, then each of its pictures. `None` when one is gone.
+    fn material_group(
+        &self,
+        draw: &MaterialDraw,
+        blocks: &wgpu::Buffer,
+    ) -> Option<wgpu::BindGroup> {
+        let mut views = Vec::with_capacity(draw.pictures.len());
+        for source in &draw.pictures {
+            let (texture, filter) = self.texture_of(*source)?;
+            // Colours are read as the numbers they are (ADR-139), also
+            // from a window's picture kept in an sRGB format.
+            let view = texture.create_view(&wgpu::TextureViewDescriptor {
+                format: Some(texture.format().remove_srgb_suffix()),
+                ..Default::default()
+            });
+            views.push((view, filter));
+        }
+        let mut entries = vec![wgpu::BindGroupEntry {
+            binding: shader::BLOCK_BINDING,
+            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer: blocks,
+                offset: 0,
+                size: draw.program.block_binding_size(),
+            }),
+        }];
+        for (i, (view, filter)) in views.iter().enumerate() {
+            let (texture, sampler) = shader::picture_bindings(i);
+            entries.push(wgpu::BindGroupEntry {
+                binding: texture,
+                resource: wgpu::BindingResource::TextureView(view),
+            });
+            entries.push(wgpu::BindGroupEntry {
+                binding: sampler,
+                resource: wgpu::BindingResource::Sampler(self.gpu.sampler(*filter)),
+            });
+        }
+        Some(
+            self.gpu
+                .device
+                .create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("ember material"),
+                    layout: &draw.program.group,
+                    entries: &entries,
+                }),
+        )
     }
 
     /// Grow the canvas by a whole number onto its second picture,
@@ -847,6 +1173,7 @@ impl WgpuRenderer {
             width,
             height,
             TextureFilter::Linear,
+            FORMAT,
         );
         let Some(view) = self.grown.as_ref().map(|g| g.view.clone()) else {
             return false;
@@ -974,15 +1301,25 @@ fn grown<'a>(
     buffer
 }
 
-/// Make `slot` a picture of `width` × `height` pixels that draws can
-/// land on and read with `filter`, unless it is one already.
-fn sized(gpu: &Gpu, slot: &mut Option<Canvas>, width: u32, height: u32, filter: TextureFilter) {
-    if slot
-        .as_ref()
-        .is_some_and(|c| (c.picture.width, c.picture.height) == (width, height))
-    {
+/// Make `slot` a picture of `width` × `height` pixels in `format`
+/// that draws can land on, be copied to and from, and read with
+/// `filter`, unless it is one already.
+fn sized(
+    gpu: &Gpu,
+    slot: &mut Option<Canvas>,
+    width: u32,
+    height: u32,
+    filter: TextureFilter,
+    format: wgpu::TextureFormat,
+) {
+    if slot.as_ref().is_some_and(|c| {
+        (c.picture.width, c.picture.height, c.filter, c.format) == (width, height, filter, format)
+    }) {
         return;
     }
+    // Read as the numbers it holds, whatever the format says (ADR-139).
+    let plain = format.remove_srgb_suffix();
+    let view_formats: &[wgpu::TextureFormat] = if plain == format { &[] } else { &[plain] };
     let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("ember canvas"),
         size: wgpu::Extent3d {
@@ -993,13 +1330,32 @@ fn sized(gpu: &Gpu, slot: &mut Option<Canvas>, width: u32, height: u32, filter: 
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-        view_formats: &[],
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST,
+        view_formats,
         texture_binding_view_dimension: None,
     });
-    let view = texture.create_view(&Default::default());
-    let bind = bind(gpu, &texture, filter);
+    let view = texture.create_view(&wgpu::TextureViewDescriptor {
+        format: Some(plain),
+        ..Default::default()
+    });
+    let bind = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("ember canvas"),
+        layout: &gpu.picture_layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(gpu.sampler(filter)),
+            },
+        ],
+    });
     *slot = Some(Canvas {
         picture: Picture {
             texture,
@@ -1008,7 +1364,21 @@ fn sized(gpu: &Gpu, slot: &mut Option<Canvas>, width: u32, height: u32, filter: 
             height,
         },
         view,
+        filter,
+        format,
     });
+}
+
+/// `r` grown by `by` on every side.
+fn grow_rect(r: Rect, by: f32) -> Rect {
+    Rect::new(r.x - by, r.y - by, r.w + by * 2.0, r.h + by * 2.0)
+}
+
+/// Where `a` and `b` overlap, if they do.
+fn intersection(a: Rect, b: Rect) -> Option<Rect> {
+    let (x0, y0) = (a.x.max(b.x), a.y.max(b.y));
+    let (x1, y1) = ((a.x + a.w).min(b.x + b.w), (a.y + a.h).min(b.y + b.h));
+    (x1 > x0 && y1 > y0).then(|| Rect::new(x0, y0, x1 - x0, y1 - y0))
 }
 
 /// A texture of `width` × `height` RGBA pixels, read with `filter`.
@@ -1121,7 +1491,9 @@ impl RenderingServer for WgpuRenderer {
     fn begin_frame(&mut self, viewport: Rect) {
         self.last_stats = std::mem::take(&mut self.stats);
         self.stats_start = self.draws;
-        // A picture left open by the last frame is not this frame's.
+        // A layer or a picture left open by the last frame is not this
+        // frame's.
+        self.layers.clear();
         self.leave_picture();
         self.follow_window();
         self.viewport = viewport;
@@ -1133,12 +1505,12 @@ impl RenderingServer for WgpuRenderer {
         self.clear = Color::BLACK;
         self.cleared = false;
         self.queued.clear();
-        self.vertices.clear();
-        self.indices.clear();
-        self.calls.clear();
+        self.forget_list();
     }
 
     fn end_frame(&mut self) {
+        // A layer left open is closed unshown, then the picture.
+        while self.leave_layer().is_some() {}
         self.end_picture();
         self.draw_queued();
         self.stats.draws = self.draws - self.stats_start;
@@ -1512,7 +1884,12 @@ impl RenderingServer for WgpuRenderer {
     ) -> bool {
         self.draw_queued();
         let most = self.gpu.device.limits().max_texture_dimension_2d;
-        if self.inside.is_some() || width == 0 || height == 0 || width.max(height) > most {
+        if self.inside.is_some()
+            || !self.layers.is_empty()
+            || width == 0
+            || height == 0
+            || width.max(height) > most
+        {
             return false;
         }
         let ember_servers::Picture::Canvas = picture;
@@ -1524,6 +1901,7 @@ impl RenderingServer for WgpuRenderer {
             width,
             height,
             TextureFilter::Nearest,
+            FORMAT,
         );
         self.inside = Some(Inside {
             width: self.width,
@@ -1584,6 +1962,164 @@ impl RenderingServer for WgpuRenderer {
             color: [255; 4],
         });
         self.emit_with(source, Look::Opaque, &corners, &QUAD_INDICES);
+    }
+
+    fn draw_sprite_material(
+        &mut self,
+        texture: TextureId,
+        dst: Rect,
+        src: Option<Rect>,
+        tint: Color,
+        material: &Material,
+    ) {
+        let size = self.textures.get(&texture.raw());
+        let Some((tw, th)) = size.map(|(p, _)| (p.width as f32, p.height as f32)) else {
+            return;
+        };
+        let src = src.unwrap_or(Rect::new(0.0, 0.0, tw, th));
+        if src.w == 0.0 || src.h == 0.0 {
+            return;
+        }
+        // The frame as drawn (a flip turns it): LOCAL follows the screen.
+        let frame = Frame {
+            bounds: [
+                src.x / tw,
+                src.y / th,
+                (src.x + src.w) / tw,
+                (src.y + src.h) / th,
+            ],
+            texel: [
+                src.w.signum() / tw,
+                src.h.signum() / th,
+                src.w.abs(),
+                src.h.abs(),
+            ],
+            premultiplied: false,
+        };
+        self.draw_queued();
+        let source = Source::Texture(texture.raw());
+        let lay = Lay::Blend(self.blend);
+        let Some(number) = self.material(material, ShaderTarget::Picture, lay, &frame, source)
+        else {
+            return self.draw_sprite(texture, dst, Some(src), tint);
+        };
+        // `MARGIN` texture pixels more on every side.
+        let m = shader::MARGIN;
+        let (px, py) = (dst.w / src.w.abs() * m, dst.h / src.h.abs() * m);
+        let (sx, sy) = (src.w.signum() * m, src.h.signum() * m);
+        let dst = Rect::new(dst.x - px, dst.y - py, dst.w + px * 2.0, dst.h + py * 2.0);
+        let src = Rect::new(src.x - sx, src.y - sy, src.w + sx * 2.0, src.h + sy * 2.0);
+        self.draws += 1;
+        self.stats.sprites += 1;
+        let dst = self.draw_cam.rect_to_screen(dst);
+        let corners = circles::sprite_corners(
+            (tw, th),
+            (dst.x, dst.y, dst.w, dst.h),
+            Some((src.x, src.y, src.w, src.h)),
+        );
+        let corners = self.quad(corners, bytes(tint));
+        if self.model.is_some() {
+            self.stats.placed += 1;
+        }
+        self.emit_with(source, Look::Material(number), &corners, &QUAD_INDICES);
+    }
+
+    fn begin_layer(&mut self, area: Rect) -> bool {
+        let (w, h) = self.surface();
+        let reach = grow_rect(area, shader::MARGIN);
+        if self.layers.len() >= MAX_LAYERS
+            || area.w <= 0.0
+            || area.h <= 0.0
+            || !reach.intersects(&Rect::new(0.0, 0.0, w, h))
+        {
+            return false;
+        }
+        // What is under the layer is drawn before draws change place.
+        self.flush_between();
+        let depth = self.layers.len();
+        if self.layer_targets.len() <= depth {
+            self.layer_targets.push(None);
+        }
+        // In a picture the layer's pixels are the picture's: sharp.
+        let filter = if self.inside.is_some() {
+            TextureFilter::Nearest
+        } else {
+            TextureFilter::Linear
+        };
+        sized(
+            &self.gpu,
+            &mut self.layer_targets[depth],
+            self.width,
+            self.height,
+            filter,
+            FORMAT,
+        );
+        self.layers.push(Layer {
+            area,
+            cleared: self.cleared,
+            clear: self.clear,
+        });
+        self.clear = Color::new(0.0, 0.0, 0.0, 0.0);
+        self.cleared = false;
+        true
+    }
+
+    fn end_layer(&mut self, material: &Material) {
+        let Some((layer, depth)) = self.leave_layer() else {
+            return;
+        };
+        let (w, h) = self.surface();
+        let area = layer.area;
+        let frame = Frame {
+            bounds: [
+                area.x / w,
+                area.y / h,
+                (area.x + area.w) / w,
+                (area.y + area.h) / h,
+            ],
+            texel: [1.0 / w, 1.0 / h, area.w, area.h],
+            premultiplied: true,
+        };
+        let source = Source::Layer(depth);
+        let lay = Lay::Blend(self.blend);
+        match self.material(material, ShaderTarget::Picture, lay, &frame, source) {
+            Some(number) => {
+                let shown = grow_rect(area, shader::MARGIN);
+                self.emit_same_place(source, Look::Material(number), shown);
+            }
+            // Drawn plainly: the layer, as it is.
+            None => self.emit_same_place(source, self.look(), area),
+        }
+    }
+
+    fn draw_screen_material(&mut self, area: Rect, material: &Material) {
+        let (w, h) = self.surface();
+        let Some(area) = intersection(area, Rect::new(0.0, 0.0, w, h)) else {
+            return;
+        };
+        let frame = Frame {
+            bounds: [
+                area.x / w,
+                area.y / h,
+                (area.x + area.w) / w,
+                (area.y + area.h) / h,
+            ],
+            texel: [1.0 / w, 1.0 / h, area.w, area.h],
+            premultiplied: false,
+        };
+        if !self.see() {
+            return;
+        }
+        let made = self.material(
+            material,
+            ShaderTarget::Screen,
+            Lay::Replace,
+            &frame,
+            Source::Seen,
+        );
+        if let Some(number) = made {
+            self.emit_same_place(Source::Seen, Look::Material(number), area);
+        }
     }
 
     fn draw_text(&mut self, text: &str, pos: Vec2, size: f32, color: Color) {
@@ -1692,8 +2228,8 @@ impl RenderingServer for WgpuRenderer {
     }
 
     fn supports(&self, feature: RenderFeature) -> bool {
-        // Layers and a game's shaders, lights and shadows are the next
-        // steps (ADR-134).
+        // A game's own shaders, lights and shadows are the next steps
+        // (ADR-134).
         matches!(
             feature,
             RenderFeature::AlphaBlending | RenderFeature::BlendModes | RenderFeature::Pictures
@@ -1729,7 +2265,9 @@ impl WgpuRenderer {
     fn flush_before_change(&mut self, id: TextureId) {
         self.draw_queued();
         let source = Source::Texture(id.raw());
-        if self.calls.iter().any(|c| c.source == source) {
+        if self.calls.iter().any(|c| c.source == source)
+            || self.materials.iter().any(|m| m.pictures.contains(&source))
+        {
             self.flush();
         }
     }

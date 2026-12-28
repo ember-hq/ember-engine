@@ -9,7 +9,8 @@ publish.workspace = true
 
 [dependencies]
 ember-core.workspace = true
-ember-servers.workspace = true
+# `naga`: a shader written out as WGSL by the engine (ADR-138).
+ember-servers = { workspace = true, features = ["naga"] }
 glam.workspace = true
 wgpu.workspace = true
 pollster.workspace = true
