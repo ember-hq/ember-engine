@@ -61,6 +61,11 @@ fn map() -> ChunkedTileMap {
     m.load_radius = 1;
     m.unload_radius = 2;
     m.chunks_per_frame = 64;
+    // These tests count chunks, so the clock must not cut a frame's
+    // making short: on a slow machine (a CI runner) a chunk now and
+    // then took over the 2 ms a frame has by default, and one outside
+    // the view was left for a later frame.
+    m.generate_budget_ms = f32::INFINITY;
     m
 }
 
@@ -373,11 +378,9 @@ fn walking_a_hundred_chunks_keeps_few_chunks_and_every_frame_in_budget() {
     let mut m = map();
     m.chunks_per_frame = 2;
     m.rebase_distance = 0.0;
-    // The count below is what this test holds, so the clock must not
-    // cut a frame's making short: on a slow machine (a CI runner) a
-    // chunk now and then took over the 2 ms and the chunks it left
-    // came due together later, eight in one frame.
-    m.generate_budget_ms = f32::INFINITY;
+    // `map` takes the clock out, which this count needs too: the
+    // chunks a slow frame left came due together later, eight in one
+    // frame.
     let mut w = World::new(m);
     w.frame();
     let start = w.map().stats().made_total;
