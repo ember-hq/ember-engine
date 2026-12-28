@@ -28,13 +28,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::host::{Audio, FetchStep, Fetched, WindowConfig, WindowIcon};
+use ember_assets::plugins::ProjectPlugins;
 use ember_assets::project::{OpenProject, ProjectSource};
 use ember_assets::{AssetError, AssetServer};
 use ember_core::math::Rect;
 use ember_core::{ClassDB, Image};
 use ember_input::ActionMap;
 use ember_scene::{
-    NodeTree, PackedScene, SceneError, SceneLoop, attach_resources, register_builtin,
+    NodeTree, PackedScene, SceneError, SceneLoop, add_autoload, attach_resources, register_builtin,
 };
 use ember_servers::{AudioServer, RenderingServer};
 
@@ -99,11 +100,17 @@ pub struct LoadedProject {
     /// over the game: on for a dev run ([`ProjectRun::dev_run`]), never
     /// in an export, where a real phone gives its own safe area.
     pub safe_area_preview: bool,
+    /// The game's plugins that are on (ADR-144): scripts read them as
+    /// `plugins` and `require` their files. The scene each starts the
+    /// game with is already in the tree, as a persistent node.
+    pub plugins: Arc<ProjectPlugins>,
 }
 
 impl LoadedProject {
     /// Read the project from `source`, register the built-in classes and
-    /// then `register`'s, and build the main scene as the root. `assets`
+    /// then `register`'s, and build the main scene as the root, then the
+    /// scene each plugin that is on starts the game with (ADR-144), kept
+    /// through scene changes. `assets`
     /// (an `AssetServer` over the same project) resolves `instance:`
     /// entries and attaches the tile sets and sprite frames nodes name;
     /// without it, instances fail and nothing is attached.
@@ -162,7 +169,17 @@ impl LoadedProject {
         tree.set_root(root);
         tree.set_scene_path(Some(scene_path.clone()));
 
+        let plugins = ProjectPlugins::open(source)?;
+        for note in &plugins.notes {
+            ember_core::log_warn!("⚠️  {note}");
+        }
+        for scene in plugins.iter().filter_map(|plugin| plugin.autoload()) {
+            let text = source.read_text(&scene)?;
+            add_autoload(&mut tree, &classes, assets, &scene, &text)?;
+        }
+
         Ok(Self {
+            plugins: Arc::new(plugins),
             dev_console: project.dev_console,
             safe_area_preview: false,
             project,
@@ -266,12 +283,13 @@ impl LoadedProject {
             .iter()
             .any(|(id, _)| self.tree.script(id).is_some());
         let dev_console = self.dev_console;
+        let plugins = self.plugins.clone();
         let game = self
             .scene_loop(rendering, audio)
             .with_assets(assets.clone())
             .with_dev_console(dev_console)
             .with_app_storage(storage.clone());
-        attach_scripts(game, scripted, classes, assets, storage)
+        attach_scripts(game, scripted, classes, assets, storage, plugins)
     }
 }
 
@@ -282,10 +300,15 @@ fn attach_scripts<R: RenderingServer, A: AudioServer>(
     classes: Arc<ClassDB>,
     assets: Arc<AssetServer>,
     storage: ember_assets::storage::Storage,
+    plugins: Arc<ProjectPlugins>,
 ) -> SceneLoop<R, A> {
     ember_ui::register_script_signals();
     match ember_script::LuaHost::with_assets(assets) {
-        Ok(host) => game.with_scripts(Box::new(host.with_classes(classes).with_storage(storage))),
+        Ok(host) => game.with_scripts(Box::new(
+            host.with_classes(classes)
+                .with_storage(storage)
+                .with_plugins(plugins),
+        )),
         Err(e) => {
             ember_core::log_error!("⚠️  scripts cannot run: {e}");
             game
@@ -300,6 +323,7 @@ fn attach_scripts<R: RenderingServer, A: AudioServer>(
     _classes: Arc<ClassDB>,
     _assets: Arc<AssetServer>,
     _storage: ember_assets::storage::Storage,
+    _plugins: Arc<ProjectPlugins>,
 ) -> SceneLoop<R, A> {
     if scripted {
         ember_core::log_warn!(
@@ -529,6 +553,16 @@ impl ProjectRun {
         }
         loaded.dev_console |= self.dev;
         loaded.safe_area_preview |= self.dev;
+        // An export leaves out the plugins that do not ship, so only a
+        // dev run says that one is on and not there.
+        if self.dev {
+            for id in &loaded.plugins.missing {
+                ember_core::log_warn!(
+                    "⚠️  plugins.ron turns on the plugin `{id}`, but plugins/{id}/plugin.ron \
+                     is not there: it is off"
+                );
+            }
+        }
         Ok((loaded, assets))
     }
 

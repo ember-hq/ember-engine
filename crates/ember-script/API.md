@@ -38,7 +38,7 @@ the fixed script reloads it: nodes keep their fields, a stopped script
 starts again from `ready`.
 
 Engine tables and node methods work only inside a callback; `vec2`, `float`,
-`int`, `print`, `require`, `storage`, `saves` and `procgen` work anywhere.
+`int`, `print`, `require`, `storage`, `saves`, `procgen` and `plugins` work anywhere.
 
 ## Globals
 
@@ -48,7 +48,7 @@ Engine tables and node methods work only inside a callback; `vec2`, `float`,
 | `float(x) → typed value` | In `export`: makes a field a float, so `float(0)` can later hold `0.5`. |
 | `int(x) → typed value` | In `export`: makes a field an integer. An error for a number that is not whole. |
 | `print(…)` | Writes its arguments, tab-separated, to the Output panel (stdout in the player). |
-| `require("scripts/name") → value` | Another file's result, run once and shared. Only files under `scripts/`; `.luau` may be left off. A cycle is an error. |
+| `require("scripts/name") → value` | Another file's result, run once and shared. Files under `scripts/`, or in a plugin that is on (`require("plugins/dev-tool/menu")`), but not a plugin's `editor/` folder; `.luau` may be left off. A cycle is an error. |
 
 ## `input`
 
@@ -241,6 +241,16 @@ The game's own files (v0.5 E1): whether one is there, before loading it.
 | Call | |
 |---|---|
 | `assets.exists(path) → boolean` | Whether the game has a file at `path` (from the game folder: `"art/hero.png"`), without loading it. |
+
+## `plugins`
+
+The game's plugins (ADR-144): which are on, and what the game set on them in the editor's Plugins panel. A plugin that does not ship is off in an exported game. Works outside callbacks too. See docs/guides/plugins.md.
+
+| Call | |
+|---|---|
+| `plugins.enabled(id) → boolean` | Whether the plugin `id` (its folder's name under `plugins/`) is on in this game. `false` in an exported game for a plugin that does not ship. |
+| `plugins.settings(id) → table?` | The plugin's settings by name, each at the game's value or its default (`plugins.settings("dev-tool").open_key`). Read-only. `nil` when the plugin is off. |
+| `plugins.list() → { { id, name, version } }` | The plugins that are on, by id. |
 
 ## Nodes
 

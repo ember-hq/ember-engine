@@ -44,9 +44,10 @@
 //! | `storage.get(key, default?)` / `set(key, value)` / `remove(key)` / `has(key)` | the game's saves (`storage.rs`) |
 //! | `saves.setup` / `write` / `read` / `backup` / `restore` / `erase` / `code` / `import` | the save kit: backups, versions, save codes (`save_kit.rs`) |
 //! | `procgen.noise` / `random` / `hash` / `scatter` / `code` / `seed` / `cover` / `flattest` | seeded noise, randomness and scatters, the same native and web (`procgen.rs`, v0.5 G1) |
-//! | `require("scripts/util")` | another file's result, loaded once; only under `scripts/` |
+//! | `plugins.enabled(id)` / `plugins.settings(id)` / `plugins.list()` | the game's plugins that are on, and what it set on them (ADR-144) |
+//! | `require("scripts/util")` | another file's result, loaded once; under `scripts/`, or in a plugin that is on (`plugins/<id>/…`) |
 //!
-//! Everything but `vec2`, `float`, `int`, `storage`, `procgen` and `require` works only inside a node's
+//! Everything but `vec2`, `float`, `int`, `storage`, `procgen`, `plugins` and `require` works only inside a node's
 //! callbacks.
 
 use crate::ScriptVm;
@@ -86,6 +87,7 @@ pub(crate) const GLOBALS: &[&str] = &[
     "saves",
     "procgen",
     "assets",
+    "plugins",
     "require",
     "print",
 ];
@@ -124,6 +126,7 @@ pub(crate) fn register(vm: &ScriptVm, shared: &Rc<Shared>) -> crate::Result<()> 
     vm.set_global("saves", crate::save_kit::table(lua, &shared.saves)?)?;
     vm.set_global("procgen", crate::procgen::table(lua)?)?;
     vm.set_global("assets", assets(lua, shared)?)?;
+    vm.set_global("plugins", plugins(lua, shared)?)?;
     vm.set_global("require", require(lua, shared)?)?;
     let s = shared.clone();
     vm.set_global(
@@ -1129,16 +1132,99 @@ fn perf(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
     Ok(t)
 }
 
-/// `require(name)`: a file under `scripts/` (`.luau` or `.lua` may be
-/// left off), run once in its own environment; its result is cached.
+/// `plugins`: the game's plugins that are on (ADR-144). Works outside
+/// callbacks too.
+fn plugins(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
+    use ember_assets::plugins::SettingValue;
+    let t = lua.create_table()?;
+    let s = shared.clone();
+    t.raw_set(
+        "enabled",
+        lua.create_function(move |_, id: String| Ok(s.plugins.borrow().is_enabled(&id)))?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "settings",
+        lua.create_function(move |lua, id: String| {
+            let plugins = s.plugins.borrow();
+            let Some(plugin) = plugins.get(&id) else {
+                return Ok(Value::Nil);
+            };
+            let t = lua.create_table()?;
+            for (name, value) in &plugin.settings {
+                match value {
+                    SettingValue::Bool(b) => t.raw_set(name.as_str(), *b)?,
+                    SettingValue::Int(i) => t.raw_set(name.as_str(), *i)?,
+                    SettingValue::Float(f) => t.raw_set(name.as_str(), *f)?,
+                    SettingValue::Text(text) => t.raw_set(name.as_str(), text.as_str())?,
+                }
+            }
+            t.set_readonly(true);
+            Ok(Value::Table(t))
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "list",
+        lua.create_function(move |lua, ()| {
+            let list = lua.create_table()?;
+            for (i, plugin) in s.plugins.borrow().iter().enumerate() {
+                let t = lua.create_table()?;
+                t.raw_set("id", plugin.id.as_str())?;
+                t.raw_set("name", plugin.manifest.name.as_str())?;
+                t.raw_set("version", plugin.manifest.version.as_str())?;
+                list.raw_set(i + 1, t)?;
+            }
+            Ok(list)
+        })?,
+    )?;
+    Ok(t)
+}
+
+/// Why `name` is not a file `require` may load, if it is not: it must be
+/// under `scripts/`, or in the folder of a plugin that is on, outside
+/// that plugin's `editor/` (which no build of the game has).
+fn require_refusal(shared: &Shared, name: &str) -> Option<String> {
+    if name
+        .split('/')
+        .any(|p| p == ".." || p == "." || p.is_empty())
+    {
+        return Some(format!(
+            "`require`: `{name}` is not a file under `scripts/` or in a plugin"
+        ));
+    }
+    if name.starts_with("scripts/") {
+        return None;
+    }
+    let Some((id, rel)) = ember_assets::plugins::plugin_of(name) else {
+        return Some(format!(
+            "`require`: `{name}` is not a file under `scripts/` or in a plugin \
+             (`plugins/<id>/…`)"
+        ));
+    };
+    if !shared.plugins.borrow().is_enabled(id) {
+        return Some(format!(
+            "`require`: `{name}`: the plugin `{id}` is not on in this game \
+             (the editor's Plugins panel turns it on)"
+        ));
+    }
+    if rel == "editor" || rel.starts_with("editor/") {
+        return Some(format!(
+            "`require`: `{name}` is one of the plugin's editor files, which no build of \
+             the game has"
+        ));
+    }
+    None
+}
+
+/// `require(name)`: a file under `scripts/` or in a plugin that is on
+/// (`.luau` or `.lua` may be left off), run once in its own
+/// environment; its result is cached.
 fn require(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<mlua::Function> {
     let s = shared.clone();
     lua.create_function(move |lua, name: String| {
-        if !name.starts_with("scripts/") || name.split('/').any(|p| p == ".." || p.is_empty()) {
-            return Err(located(
-                lua,
-                format!("`require`: `{name}` is not a file under `scripts/`"),
-            ));
+        if let Some(why) = require_refusal(&s, &name) {
+            return Err(located(lua, why));
         }
         let candidates: Vec<String> = if name.ends_with(".luau") || name.ends_with(".lua") {
             vec![name.clone()]

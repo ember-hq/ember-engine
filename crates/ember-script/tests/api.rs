@@ -653,6 +653,122 @@ end
 }
 
 #[test]
+fn a_game_reads_its_plugins_and_requires_their_files() {
+    use ember_assets::plugins::ProjectPlugins;
+    let files = MemorySource::new()
+        .with(
+            "plugins.ron",
+            r#"(plugins: {"kit": (settings: {"speed": 2}), "off": (enabled: false)})"#,
+        )
+        .with(
+            "plugins/kit/plugin.ron",
+            r#"(name: "Kit", version: "1.2", settings: [
+                (name: "speed", default: 1.0),
+                (name: "label", default: "hi"),
+                (name: "lives", default: 3),
+                (name: "loud", default: true),
+            ])"#,
+        )
+        .with("plugins/off/plugin.ron", r#"(name: "Off")"#);
+    let plugins = Arc::new(ProjectPlugins::open(&files).unwrap());
+
+    let a = r#"
+local kit = require("plugins/kit/lib/maths")
+export = { r = 0, on = false, off = true, speed = float(0), label = "", lives = 0, loud = false,
+           none = false, listed = "", frozen = "", refused = "", editor = "", outside = "" }
+function ready(self)
+  self.r = kit.twice(21)
+  self.on = plugins.enabled("kit")
+  self.off = plugins.enabled("off")
+  local s = plugins.settings("kit")
+  self.speed, self.label, self.lives, self.loud = s.speed, s.label, s.lives, s.loud
+  self.none = plugins.settings("off") == nil
+  local l = plugins.list()
+  self.listed = #l .. ":" .. l[1].id .. ":" .. l[1].name .. ":" .. l[1].version
+  local ok, e = pcall(function() s.speed = 9 end)
+  self.frozen = tostring(e)
+  ok, e = pcall(require, "plugins/off/x")
+  self.refused = tostring(e)
+  ok, e = pcall(require, "plugins/kit/editor/tools")
+  self.editor = tostring(e)
+  ok, e = pcall(require, "art/x")
+  self.outside = tostring(e)
+end
+"#;
+    // A plugin's file requires its own files and the game's by the same paths.
+    let maths = r#"
+local base = require("plugins/kit/lib/base")
+return { twice = function(n) return n * base.two end }
+"#;
+    let (tree, ids) = tree_of(&[("A", Some("scripts/a.luau"))]);
+    let host = LuaHost::from_sources([
+        ("scripts/a.luau", a),
+        ("plugins/kit/lib/maths.luau", maths),
+        ("plugins/kit/lib/base.luau", "return { two = 2 }"),
+        ("plugins/kit/editor/tools.luau", "return {}"),
+        ("plugins/off/x.luau", "return {}"),
+    ])
+    .unwrap()
+    .with_plugins(plugins);
+    let mut g = Game::with_host(tree, host, None);
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    let text = |name: &str| match g.field(ids[0], name) {
+        Some(Variant::String(s)) => s,
+        other => panic!("{name}: {other:?}"),
+    };
+    assert_eq!(g.field(ids[0], "r"), Some(Variant::Int(42)));
+    assert_eq!(g.field(ids[0], "on"), Some(Variant::Bool(true)));
+    assert_eq!(g.field(ids[0], "off"), Some(Variant::Bool(false)));
+    assert_eq!(g.field(ids[0], "speed"), Some(Variant::Float(2.0)));
+    assert_eq!(text("label"), "hi");
+    assert_eq!(g.field(ids[0], "lives"), Some(Variant::Int(3)));
+    assert_eq!(g.field(ids[0], "loud"), Some(Variant::Bool(true)));
+    assert_eq!(g.field(ids[0], "none"), Some(Variant::Bool(true)));
+    assert_eq!(text("listed"), "1:kit:Kit:1.2");
+    assert!(text("frozen").contains("readonly"), "{}", text("frozen"));
+    assert!(
+        text("refused").contains("the plugin `off` is not on in this game"),
+        "{}",
+        text("refused")
+    );
+    assert!(
+        text("editor").contains("editor files"),
+        "{}",
+        text("editor")
+    );
+    assert!(
+        text("outside").contains("is not a file under `scripts/` or in a plugin"),
+        "{}",
+        text("outside")
+    );
+}
+
+#[test]
+fn a_game_with_no_plugins_requires_none() {
+    let a = r#"
+export = { on = true, e = "" }
+function ready(self)
+  self.on = plugins.enabled("kit")
+  local ok, e = pcall(require, "plugins/kit/x")
+  self.e = tostring(e)
+end
+"#;
+    let (tree, ids) = tree_of(&[("A", Some("scripts/a.luau"))]);
+    let mut g = Game::new(
+        tree,
+        &[("scripts/a.luau", a), ("plugins/kit/x.luau", "return 1")],
+    );
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(g.field(ids[0], "on"), Some(Variant::Bool(false)));
+    let Some(Variant::String(e)) = g.field(ids[0], "e") else {
+        panic!("no message");
+    };
+    assert!(e.contains("the plugin `kit` is not on"), "{e}");
+}
+
+#[test]
 fn scene_connections_reach_script_methods() {
     let scene = r#"(
     format: 1,

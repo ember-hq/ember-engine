@@ -136,6 +136,9 @@ pub(crate) struct Shared {
     console_env: RefCell<Option<Table>>,
     /// Where `storage` saves (memory until `LuaHost::with_storage`).
     pub saves: Rc<RefCell<crate::storage::Saves>>,
+    /// The game's plugins that are on (none until
+    /// `LuaHost::with_plugins`): `plugins`, and what `require` may load.
+    pub plugins: RefCell<Arc<ember_assets::plugins::ProjectPlugins>>,
     /// How long one entry into Lua may run (`LuaHost::with_time_limit`).
     limit: Cell<Option<Duration>>,
     /// When the running entry has to be done.
@@ -325,6 +328,7 @@ impl LuaHost {
             capture: RefCell::new(None),
             console_env: RefCell::new(None),
             saves: Rc::default(),
+            plugins: RefCell::default(),
             limit: Cell::new(None),
             deadline: Rc::default(),
             overtime: Rc::default(),
@@ -379,6 +383,14 @@ impl LuaHost {
     /// for a game) instead of memory (v0.3 U1).
     pub fn with_storage(self, store: ember_assets::storage::Storage) -> Self {
         *self.shared.saves.borrow_mut() = crate::storage::Saves::Store(store);
+        self
+    }
+
+    /// Builder: the game's plugins that are on (ADR-144): the `plugins`
+    /// table reads them, and `require` loads their files. Without them
+    /// the game has none.
+    pub fn with_plugins(self, plugins: Arc<ember_assets::plugins::ProjectPlugins>) -> Self {
+        *self.shared.plugins.borrow_mut() = plugins;
         self
     }
 

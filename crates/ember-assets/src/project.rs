@@ -27,6 +27,7 @@ pub use ember_core::Orientation;
 
 use crate::AssetError;
 use crate::asset::decode_png;
+use crate::plugins::ShippedPlugins;
 use crate::server::normalize;
 
 /// The project file's name, at the folder's root.
@@ -575,16 +576,23 @@ pub const NOT_SHIPPED: [&str; 5] = ["export/", "dist/", "target/", "tools/", "no
 
 /// The files a build of the game in `root` ships (the editor's Export,
 /// `ember-player --index`, so `scripts/build-player-web.sh`): its
-/// [`index_files`] without the [`NOT_SHIPPED`] folders and what its
-/// project file's `export: (leave_out: [...])` names.
+/// [`index_files`] without the [`NOT_SHIPPED`] folders, what its
+/// project file's `export: (leave_out: [...])` names, and the plugin
+/// files no build takes ([`ShippedPlugins`]: a plugin that is off or
+/// does not ship, and every plugin's `editor/` and `tests/`).
 pub fn shipped_files(root: &Path) -> Result<Vec<String>, AssetError> {
     let file = root.join(PROJECT_FILE);
     let text = std::fs::read_to_string(&file)
         .map_err(|e| AssetError::Io(format!("{}: {e}", file.display())))?;
     let game = Project::from_ron(&text)?;
+    let plugins = ShippedPlugins::of(root)?;
     Ok(index_files(root)?
         .into_iter()
-        .filter(|f| !NOT_SHIPPED.iter().any(|dir| f.starts_with(dir)) && !game.export.leaves_out(f))
+        .filter(|f| {
+            !NOT_SHIPPED.iter().any(|dir| f.starts_with(dir))
+                && !game.export.leaves_out(f)
+                && plugins.takes(f)
+        })
         .collect())
 }
 
