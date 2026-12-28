@@ -131,6 +131,33 @@ fn frame_floor(display: Option<Duration>, cap: Option<Duration>) -> Option<Durat
     }
 }
 
+/// The frames of a window nobody sees: one every [`UNSEEN_FRAME`].
+///
+/// The display paces a window that is seen. One that is hidden or
+/// minimised is not paced: its frame is over at once, and the loop
+/// would spin a whole core. So the loop waits, and asks for a redraw
+/// only when a frame is due: asking wakes the loop there and then, and
+/// a wait with a redraw asked each pass is no wait at all.
+struct UnseenPace {
+    due: Instant,
+}
+
+impl UnseenPace {
+    /// With its first frame due at `now`.
+    fn from(now: Instant) -> Self {
+        Self { due: now }
+    }
+
+    /// Whether a frame is due at `now`, and until when the loop waits.
+    fn step(&mut self, now: Instant) -> (bool, Instant) {
+        let due = now >= self.due;
+        if due {
+            self.due = now + UNSEEN_FRAME;
+        }
+        (due, self.due)
+    }
+}
+
 /// Whether the window's surface is as large as its pixels. With
 /// `high_dpi` off a game draws one pixel to a unit, as under macroquad;
 /// only macOS can stretch such a surface over a denser window, so
@@ -343,6 +370,7 @@ struct App<L, F> {
     open: Option<(WinitWindow, Stage<L>)>,
     /// Why no window could be opened, for whoever started the loop.
     failed: Option<String>,
+    unseen: UnseenPace,
 }
 
 impl<L, F> App<L, F>
@@ -544,15 +572,19 @@ where
             return;
         };
         // A window nobody sees is not paced by the display, and some
-        // systems send it no redraw at all: without a wait the loop
-        // would spin a whole core.
+        // systems send it no redraw at all: the loop waits out each of
+        // its frames.
         let unseen = host.events.hidden || host.window.is_minimized() == Some(true);
-        event_loop.set_control_flow(if unseen {
-            ControlFlow::WaitUntil(Instant::now() + UNSEEN_FRAME)
+        if unseen {
+            let (due, until) = self.unseen.step(Instant::now());
+            if due {
+                host.window.request_redraw();
+            }
+            event_loop.set_control_flow(ControlFlow::WaitUntil(until));
         } else {
-            ControlFlow::Poll
-        });
-        host.window.request_redraw();
+            event_loop.set_control_flow(ControlFlow::Poll);
+            host.window.request_redraw();
+        }
     }
 }
 
@@ -572,6 +604,7 @@ where
         step,
         open: None,
         failed: None,
+        unseen: UnseenPace::from(Instant::now()),
     };
     event_loop
         .run_app(&mut app)
@@ -704,6 +737,31 @@ mod tests {
         for image in [&icon.small, &icon.medium, &icon.big] {
             assert!(winit_icon(image).is_some());
         }
+    }
+
+    #[test]
+    fn an_unseen_window_draws_one_frame_each_wait() {
+        let start = Instant::now();
+        let mut pace = UnseenPace::from(start);
+        // Hidden just now: a frame at once, then the wait.
+        assert_eq!(pace.step(start), (true, start + UNSEEN_FRAME));
+        // The loop woken early (an event, the redraw itself) draws
+        // nothing and waits for the same moment.
+        let early = start + UNSEEN_FRAME / 4;
+        assert_eq!(pace.step(early), (false, start + UNSEEN_FRAME));
+        assert_eq!(pace.step(early), (false, start + UNSEEN_FRAME));
+        // The wait over: the next frame, and the next wait from now, so
+        // a late loop does not catch up with a burst.
+        let late = start + UNSEEN_FRAME * 3;
+        assert_eq!(pace.step(late), (true, late + UNSEEN_FRAME));
+        assert!(!pace.step(late).0);
+        // A second of passes, one each millisecond, is a second of
+        // frames at the unseen rate and no more.
+        let mut pace = UnseenPace::from(start);
+        let frames = (0..1000)
+            .filter(|ms| pace.step(start + Duration::from_millis(*ms)).0)
+            .count();
+        assert_eq!(frames, 1000 / UNSEEN_FRAME.as_millis() as usize + 1);
     }
 
     #[test]
