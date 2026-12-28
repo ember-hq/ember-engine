@@ -15,6 +15,8 @@ macroquad.workspace = true
 glam.workspace = true
 # Gamepads (ADR-095), shared with the wgpu host.
 ember-gamepads.workspace = true
+# Saved and dropped files (ADR-143), shared with the wgpu host.
+ember-platform.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # A shader's mistake told by the engine's own check (ADR-138), where the

@@ -9,6 +9,7 @@ members = [
     "crates/ember-render/macroquad",
     "crates/ember-render/wgpu",
     "crates/ember-gamepads",
+    "crates/ember-platform",
     "crates/ember-host/winit",
     "crates/ember-audio/macroquad",
     "crates/ember-audio/cpal",
@@ -41,6 +42,7 @@ ember-audio-macroquad  = { path = "crates/ember-audio/macroquad" }
 ember-audio-cpal       = { path = "crates/ember-audio/cpal" }
 ember-input            = { path = "crates/ember-input" }
 ember-gamepads         = { path = "crates/ember-gamepads" }
+ember-platform         = { path = "crates/ember-platform" }
 ember-host-winit       = { path = "crates/ember-host/winit" }
 ember-scene            = { path = "crates/ember-scene" }
 ember-ui               = { path = "crates/ember-ui" }

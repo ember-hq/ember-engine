@@ -683,6 +683,13 @@ name = "ember-physics"
 version = "0.4.3"
 
 [[package]]
+name = "ember-platform"
+version = "0.4.3"
+dependencies = [
+ "ember-input",
+]
+
+[[package]]
 name = "ember-player"
 version = "0.4.3"
 dependencies = [
@@ -696,6 +703,7 @@ dependencies = [
  "ember-core",
  "ember-gamepads",
  "ember-input",
+ "ember-platform",
  "ember-servers",
  "glam",
  "macroquad",

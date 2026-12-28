@@ -1,0 +1,11 @@
+[package]
+name = "ember-platform"
+version.workspace = true
+edition.workspace = true
+description = "Ember's calls to the system around a window: the clipboard, dropped files, the Downloads folder. Shared by the hosts."
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ember-input.workspace = true
