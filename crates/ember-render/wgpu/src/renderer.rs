@@ -1620,6 +1620,7 @@ impl RenderingServer for WgpuRenderer {
         self.queued.clear();
         self.forget_list();
         self.relief.new_frame();
+        self.shaders.settle();
     }
 
     fn end_frame(&mut self) {

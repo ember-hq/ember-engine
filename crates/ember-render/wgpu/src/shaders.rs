@@ -10,7 +10,9 @@
 
 use std::collections::HashMap;
 use std::num::NonZeroU64;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll, Waker};
 
 use ember_servers::shader::{BLOCK_BINDING, UniformBlock, picture_bindings};
 use ember_servers::{
@@ -222,6 +224,24 @@ pub struct Shaders {
     next: u64,
     /// `None`: it could not be made, said once.
     compiled: HashMap<Key, Option<Arc<Program>>>,
+    /// Programs wgpu has not judged yet, with their label.
+    unjudged: Vec<(Key, String, Verdict)>,
+}
+
+/// What wgpu says of a program: an error, or none. wgpu's own backends
+/// have said it by the time they are asked; a browser's WebGPU says it
+/// some frames later, and nothing in a page can wait for it.
+type Verdict = Pin<Box<dyn Future<Output = Option<wgpu::Error>>>>;
+
+/// The verdict, if it is there.
+fn judged(verdict: &mut Verdict) -> Option<Option<wgpu::Error>> {
+    match verdict
+        .as_mut()
+        .poll(&mut Context::from_waker(Waker::noop()))
+    {
+        Poll::Ready(said) => Some(said),
+        Poll::Pending => None,
+    }
 }
 
 impl Shaders {
@@ -304,22 +324,48 @@ impl Shaders {
             return made.clone();
         }
         let code = self.code(shader)?;
-        let made = make(gpu, code, target, lay, format)
-            .map_err(|e| ember_core::log_warn!("⚠️  shader {e}: drawn plainly"))
-            .ok()
-            .map(Arc::new);
+        let made = match make(gpu, code, target, lay, format) {
+            Ok((program, verdict)) => {
+                if let Some(verdict) = verdict {
+                    self.unjudged.push((key, code.label.clone(), verdict));
+                }
+                Some(Arc::new(program))
+            }
+            Err(e) => {
+                ember_core::log_warn!("⚠️  shader {e}: drawn plainly");
+                None
+            }
+        };
         self.compiled.insert(key, made.clone());
         made
     }
+
+    /// Hear what wgpu says by now of programs it was slow to judge: one
+    /// it refuses is drawn plainly from here on. Once a frame.
+    pub fn settle(&mut self) {
+        let compiled = &mut self.compiled;
+        self.unjudged.retain_mut(|(key, label, verdict)| {
+            let Some(said) = judged(verdict) else {
+                return true;
+            };
+            // Forgotten since then: nothing to correct.
+            if let (Some(error), Some(made)) = (said, compiled.get_mut(key)) {
+                ember_core::log_warn!("⚠️  shader {label}: {error}: drawn plainly");
+                *made = None;
+            }
+            false
+        });
+    }
 }
 
+/// The program, and wgpu's verdict on it when that is still to come.
 fn make(
     gpu: &Gpu,
     code: &ShaderCode,
     target: ShaderTarget,
     lay: Lay,
     format: wgpu::TextureFormat,
-) -> Result<Program, ShaderError> {
+) -> Result<(Program, Option<Verdict>), ShaderError> {
     let variant = match lay {
         Lay::Blend(blend) => ShaderVariant::of(blend),
         Lay::Replace | Lay::Light | Lay::LightThrough => ShaderVariant::Plain,
@@ -377,18 +423,24 @@ fn make(
             source: wgpu::ShaderSource::Wgsl(wgsl.text.as_str().into()),
         });
     let pipeline = gpu.material_pipeline(&code.label, &fragment, &group, lay, format);
-    if let Some(error) = pollster::block_on(scope.pop()) {
-        return Err(ShaderError {
-            label: code.label.clone(),
-            line: None,
-            message: error.to_string(),
-        });
-    }
-    Ok(Program {
+    let mut verdict: Verdict = Box::pin(scope.pop());
+    let verdict = match judged(&mut verdict) {
+        Some(Some(error)) => {
+            return Err(ShaderError {
+                label: code.label.clone(),
+                line: None,
+                message: error.to_string(),
+            });
+        }
+        Some(None) => None,
+        None => Some(verdict),
+    };
+    let program = Program {
         pipeline,
         group,
         block: wgsl.block,
-    })
+    };
+    Ok((program, verdict))
 }
 
 #[cfg(test)]
