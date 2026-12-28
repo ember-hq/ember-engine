@@ -323,7 +323,7 @@ impl Checker {
     }
 
     fn exists(&self, rel: &str) -> bool {
-        crate::files::check_rel(rel).is_ok() && self.dir.join(rel).is_file()
+        crate::files::inside_project(rel).is_ok() && self.dir.join(rel).is_file()
     }
 
     /// The folder the scene at `rel` names files from, from the project
