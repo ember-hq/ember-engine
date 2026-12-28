@@ -246,19 +246,88 @@ fn check_reads_the_plugins_that_are_on_and_says_what_is_wrong() {
     // The two test files count among the scripts.
     assert_eq!((report.scenes, report.scripts), (3, 6));
 
-    // A plugin file that does not read is named, not its scripts.
+    // A scene of the game that leans on a plugin no build has: one
+    // that is off, or one for making the game only. The plugin's own
+    // scenes and test scenes may.
     write(
         &root,
-        "plugins/kit/plugin.ron",
-        r#"(name: "Kit", needs: "soon")"#,
+        "plugins/dev/plugin.ron",
+        r#"(name: "Dev", ships: false)"#,
+    );
+    write(
+        &root,
+        "plugins/dev/marker.escene",
+        r#"(format: 1, uid: "uid://dev_marker", nodes: [
+        (name: "Marker", class: "Node2D", script: "plugins/dev/marker.luau"),
+    ])"#,
+    );
+    write(
+        &root,
+        "plugins/dev/marker.luau",
+        "function ready(self) end\n",
+    );
+    write(
+        &root,
+        "plugins/old/old.escene",
+        r#"(format: 1, uid: "uid://old", nodes: [(name: "Old", class: "Node2D")])"#,
+    );
+    write(
+        &root,
+        "plugins.ron",
+        r#"(plugins: {"kit": (settings: {"speed": 2.0}), "dev": ()})"#,
+    );
+    let level = r#"(format: 1, uid: "uid://level", nodes: [
+        (name: "Level", class: "Node2D"),
+        (name: "Marker", parent: ".", instance: "plugins/dev/marker.escene"),
+        (name: "Old", parent: ".", instance: "plugins/old/old.escene"),
+        (name: "Scripted", class: "Node2D", parent: ".", script: "plugins/dev/marker.luau"),
+        (name: "Button", parent: ".", instance: "plugins/kit/button.escene"),
+    ])"#;
+    write(&root, "scenes/level.escene", level);
+    write(
+        &root,
+        "scenes/level.test.escene",
+        &level.replace("uid://level", "uid://level_test"),
+    );
+    let found = problems(&root);
+    let has = |file: &str, what: &str| {
+        assert!(
+            found
+                .iter()
+                .any(|p| p.starts_with(file) && p.contains(what)),
+            "nothing about {what:?} in {file}: {found:#?}"
+        );
+    };
+    has(
+        "scenes/level.escene",
+        "`Marker` instances `plugins/dev/marker.escene`: the plugin `dev` is for making the game",
+    );
+    has(
+        "scenes/level.escene",
+        "`Old` instances `plugins/old/old.escene`: the plugin `old` is not on in this game",
+    );
+    has(
+        "scenes/level.escene",
+        "`Scripted` has the script `plugins/dev/marker.luau`: the plugin `dev`",
+    );
+    // Nothing about the test scene, which no build has either.
+    assert_eq!(found.len(), 3, "{found:#?}");
+    std::fs::remove_file(root.join("scenes/level.escene")).unwrap();
+    std::fs::remove_file(root.join("scenes/level.test.escene")).unwrap();
+
+    // A plugin file that does not read is named, and that is all: the
+    // scripts of the other plugins still load what they `require`.
+    write(
+        &root,
+        "plugins/dev/plugin.ron",
+        r#"(name: "Dev", needs: "soon")"#,
     );
     let found = problems(&root);
     assert!(
-        found
-            .iter()
-            .any(|p| p.starts_with("plugins/kit/plugin.ron") && p.contains("`needs`")),
+        found[0].starts_with("plugins/dev/plugin.ron") && found[0].contains("`needs`"),
         "{found:#?}"
     );
+    assert_eq!(found.len(), 1, "{found:#?}");
     write(&root, "plugins.ron", "(plugins: oops)");
     let found = problems(&root);
     assert!(

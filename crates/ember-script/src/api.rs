@@ -1185,9 +1185,10 @@ fn plugins(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
 /// under `scripts/`, or in the folder of a plugin that is on, outside
 /// that plugin's `editor/` (which no build of the game has).
 fn require_refusal(shared: &Shared, name: &str) -> Option<String> {
-    if name
-        .split('/')
-        .any(|p| p == ".." || p == "." || p.is_empty())
+    if name.contains('\\')
+        || name
+            .split('/')
+            .any(|p| p == ".." || p == "." || p.is_empty())
     {
         return Some(format!(
             "`require`: `{name}` is not a file under `scripts/` or in a plugin"
@@ -1208,7 +1209,7 @@ fn require_refusal(shared: &Shared, name: &str) -> Option<String> {
              (the editor's Plugins dialog turns it on)"
         ));
     }
-    if rel == "editor" || rel.starts_with("editor/") {
+    if ember_assets::plugins::unshipped_dir(rel) == Some("editor") {
         return Some(format!(
             "`require`: `{name}` is one of the plugin's editor files, which no build of \
              the game has"

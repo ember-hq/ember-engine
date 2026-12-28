@@ -16,7 +16,7 @@ use std::sync::Arc;
 use ember_assets::AssetServer;
 use ember_assets::plugins::{
     ENGINE_VERSION, FoundPlugin, PLUGINS_DIR, PluginManifest, PluginsFile, ProjectPlugins,
-    SettingValue, find_plugins, game_plugins, install_plugin, remove_plugin,
+    SettingValue, find_plugins, game_plugins, install_plugin_with, remove_plugin,
 };
 use ember_assets::project::DirSource;
 use ember_core::ClassDB;
@@ -24,10 +24,10 @@ use ember_scene::{NodeTree, add_autoload};
 
 /// The plugins of the game in `root` that are on, for scripts that are
 /// only read or checked: `require` then loads their files as in the
-/// game. A game whose plugin files do not parse has none here; `check`
-/// says what is wrong with them.
+/// game. A plugin whose file does not parse is not among them, and the
+/// others still are; `check` says what is wrong with it.
 pub fn for_scripts(root: &Path) -> Arc<ProjectPlugins> {
-    Arc::new(ProjectPlugins::open(&DirSource::new(root)).unwrap_or_default())
+    Arc::new(ProjectPlugins::open_readable(&DirSource::new(root)))
 }
 
 /// Start the plugins of the game in `root` in `tree`, whose root is
@@ -76,6 +76,9 @@ pub struct Row {
     pub update: Option<String>,
     /// Why it cannot be turned on: it needs a newer engine.
     pub blocked: Option<String>,
+    /// `plugins.ron` names it and the game has no such folder: all
+    /// there is to do is turn it off, or remove its line.
+    pub lost: bool,
 }
 
 impl Row {
@@ -147,11 +150,32 @@ impl Listing {
                     settings: state.map(|s| s.settings.clone()).unwrap_or_default(),
                     library: from.map(|f| f.dir.clone()),
                     update,
+                    lost: false,
                     id: found.id,
                     manifest: found.manifest,
                 }
             })
             .collect();
+        // What plugins.ron names with no folder: listed, so it can be
+        // turned off or taken out of the file from here.
+        for (id, state) in &file.plugins {
+            if rows.iter().any(|r| &r.id == id) {
+                continue;
+            }
+            rows.push(Row {
+                id: id.clone(),
+                manifest: Err(format!(
+                    "plugins.ron names it, and the game has no folder {PLUGINS_DIR}/{id}"
+                )),
+                installed: true,
+                enabled: state.enabled,
+                settings: state.settings.clone(),
+                library: shelf.iter().find(|f| &f.id == id).map(|f| f.dir.clone()),
+                update: None,
+                blocked: None,
+                lost: true,
+            });
+        }
         for found in shelf {
             if rows.iter().any(|r| r.id == found.id) {
                 continue;
@@ -163,6 +187,7 @@ impl Listing {
                 settings: Default::default(),
                 library: Some(found.dir),
                 update: None,
+                lost: false,
                 id: found.id,
                 manifest: found.manifest,
             });
@@ -198,13 +223,25 @@ fn blocked(manifest: &PluginManifest) -> Option<String> {
     })
 }
 
+/// What [`add`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Added {
+    pub id: String,
+    /// The game had the plugin: its copy was replaced, and whether it
+    /// is on was left as it was.
+    pub updated: bool,
+}
+
 /// Copy the plugin folder `from` into the game in `root` and turn it
 /// on; or, when the game has it, update the game's copy, keeping
 /// whether it is on and what the game set on it. The copy an update
-/// replaces goes to the folder `trash` ([`crate::files::trash_dir`]):
-/// what was changed in it is not lost for good. Returns the plugin's id.
-pub fn add(root: &Path, from: &Path, trash: &Path) -> Result<String, String> {
+/// replaces goes to the folder `trash` ([`crate::files::trash_dir`]),
+/// once the new one is whole: what was changed in it is not lost for
+/// good, and a copy that fails leaves the game as it was.
+pub fn add(root: &Path, from: &Path, trash: &Path) -> Result<Added, String> {
     let mut file = PluginsFile::load(root).map_err(|e| e.to_string())?;
+    // A whole path: `kit` alone has no folder above it to look in.
+    let from = &from.canonicalize().unwrap_or_else(|_| from.to_path_buf());
     let found = find_plugins(from.parent().unwrap_or(Path::new(".")))
         .into_iter()
         .find(|f| same_dir(&f.dir, from))
@@ -214,16 +251,20 @@ pub fn add(root: &Path, from: &Path, trash: &Path) -> Result<String, String> {
     if let Some(why) = blocked(&manifest) {
         return Err(format!("{}: {why}", manifest.name));
     }
-    let mine = root.join(PLUGINS_DIR).join(&found.id);
-    if mine.is_dir() && !same_dir(&mine, from) {
-        to_trash(root, &found.id, trash)?;
-    }
-    let id = install_plugin(from, root).map_err(|e| e.to_string())?;
-    if !file.plugins.contains_key(&id) {
+    let updated = root.join(PLUGINS_DIR).join(&found.id).is_dir();
+    // The files keep their paths, so what the game knows of them (their
+    // uids, how they are imported) stays: only the folder moves.
+    let id = install_plugin_with(from, root, &mut |old| {
+        crate::files::move_to_trash(old, trash)
+            .map(|_| ())
+            .map_err(|e| ember_assets::AssetError::Io(e.to_string()))
+    })
+    .map_err(|e| e.to_string())?;
+    if !updated {
         file.set_enabled(&id, true);
         file.save(root).map_err(|e| e.to_string())?;
     }
-    Ok(id)
+    Ok(Added { id, updated })
 }
 
 /// Move the game's copy of plugin `id` to `trash`, as deleting a folder
@@ -238,12 +279,16 @@ fn to_trash(root: &Path, id: &str, trash: &Path) -> Result<(), String> {
 /// Take plugin `id` out of the game in `root`: its folder goes to
 /// `trash`, and its line leaves `plugins.ron`.
 pub fn remove(root: &Path, id: &str, trash: &Path) -> Result<(), String> {
-    if !ember_assets::plugins::is_plugin_id(id) || !root.join(PLUGINS_DIR).join(id).is_dir() {
+    // The file first: a broken plugins.ron stops this before anything moves.
+    let file = PluginsFile::load(root).map_err(|e| e.to_string())?;
+    let there = root.join(PLUGINS_DIR).join(id).is_dir();
+    // A line of plugins.ron with no folder is still the game's to remove.
+    if !ember_assets::plugins::is_plugin_id(id) || !(there || file.plugins.contains_key(id)) {
         return Err(format!("the game has no plugin `{id}`"));
     }
-    // The file first: a broken plugins.ron stops this before anything moves.
-    PluginsFile::load(root).map_err(|e| e.to_string())?;
-    to_trash(root, id, trash)?;
+    if there {
+        to_trash(root, id, trash)?;
+    }
     remove_plugin(root, id).map_err(|e| e.to_string())
 }
 
@@ -260,11 +305,17 @@ fn manifest_of(root: &Path, id: &str) -> Result<PluginManifest, String> {
 /// Turn the game's plugin `id` on or off. One that needs a newer engine
 /// cannot be turned on.
 pub fn set_enabled(root: &Path, id: &str, enabled: bool) -> Result<(), String> {
-    let manifest = manifest_of(root, id)?;
-    if enabled && let Some(why) = blocked(&manifest) {
-        return Err(format!("{}: {why}", manifest.name));
-    }
     let mut file = PluginsFile::load(root).map_err(|e| e.to_string())?;
+    if enabled {
+        let manifest = manifest_of(root, id)?;
+        if let Some(why) = blocked(&manifest) {
+            return Err(format!("{}: {why}", manifest.name));
+        }
+    } else if !file.plugins.contains_key(id) && !root.join(PLUGINS_DIR).join(id).is_dir() {
+        // Turning off asks nothing of the plugin's own file: one that
+        // does not read, or is not there, would stop the game while on.
+        return Err(format!("the game has no plugin `{id}`"));
+    }
     file.set_enabled(id, enabled);
     file.save(root).map_err(|e| e.to_string())
 }
@@ -448,9 +499,9 @@ pub fn run(args: PluginsArgs) -> i32 {
                     })
             };
             from.and_then(|from| {
-                let had = listing.get(plugin).is_some_and(|row| row.installed);
-                add(&root, &from, &trash).map(|id| {
-                    if had {
+                add(&root, &from, &trash).map(|done| {
+                    let id = done.id;
+                    if done.updated {
                         format!("updated {id} (the copy it replaces is in the trash)")
                     } else {
                         format!("added {id}, turned on")
@@ -682,11 +733,18 @@ mod tests {
         assert!(list.get("future").unwrap().blocked.is_some());
 
         // Add from the library: copied and on. Update: the settings stay.
+        let added = |id: &str, updated| Added {
+            id: id.into(),
+            updated,
+        };
         assert_eq!(
             add(&game, &library.join("dev-tool"), &trash).unwrap(),
-            "dev-tool"
+            added("dev-tool", false)
         );
-        assert_eq!(add(&game, &library.join("kit"), &trash).unwrap(), "kit");
+        assert_eq!(
+            add(&game, &library.join("kit"), &trash).unwrap(),
+            added("kit", true)
+        );
         assert!(add(&game, &library.join("future"), &trash).is_err());
         let list = Listing::read(&game, &libraries);
         assert!(list.get("dev-tool").unwrap().enabled);
@@ -704,6 +762,56 @@ mod tests {
         set_enabled(&game, "kit", false).unwrap();
         add(&game, &library.join("kit"), &trash).unwrap();
         assert!(!Listing::read(&game, &libraries).get("kit").unwrap().enabled);
+
+        // So does one plugins.ron never named: a folder made by hand.
+        write(
+            &game,
+            "plugins/dev-tool/plugin.ron",
+            r#"(name: "Dev Tool")"#,
+        );
+        let mut file = PluginsFile::load(&game).unwrap();
+        file.plugins.remove("dev-tool");
+        file.save(&game).unwrap();
+        assert_eq!(
+            add(&game, &library.join("dev-tool"), &trash).unwrap(),
+            added("dev-tool", true)
+        );
+        assert!(
+            !Listing::read(&game, &libraries)
+                .get("dev-tool")
+                .unwrap()
+                .enabled
+        );
+
+        // A plugin whose file does not read can be turned off (while on
+        // it stops the game), not on.
+        write(&game, "plugins/own/plugin.ron", "(name: )");
+        set_enabled(&game, "own", true).unwrap_err();
+        let mut file = PluginsFile::load(&game).unwrap();
+        file.set_enabled("own", true);
+        file.save(&game).unwrap();
+        set_enabled(&game, "own", false).unwrap();
+        assert!(!PluginsFile::load(&game).unwrap().is_enabled("own"));
+        write(&game, "plugins/own/plugin.ron", r#"(name: "Own")"#);
+
+        // What plugins.ron names with no folder is listed, and can be
+        // turned off or taken out of the file.
+        let mut file = PluginsFile::load(&game).unwrap();
+        file.set_enabled("lost", true);
+        file.save(&game).unwrap();
+        let list = Listing::read(&game, &libraries);
+        let lost = list.get("lost").unwrap();
+        assert!(lost.lost && lost.installed && lost.enabled && lost.manifest.is_err());
+        set_enabled(&game, "lost", false).unwrap();
+        assert!(
+            !Listing::read(&game, &libraries)
+                .get("lost")
+                .unwrap()
+                .enabled
+        );
+        remove(&game, "lost", &trash).unwrap();
+        assert!(Listing::read(&game, &libraries).get("lost").is_none());
+        assert!(!trash.join("lost").exists(), "there was no folder to move");
 
         set_enabled(&game, "own", true).unwrap();
         set_setting(&game, "kit", "speed", &SettingValue::Int(3)).unwrap();

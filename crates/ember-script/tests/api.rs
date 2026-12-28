@@ -675,7 +675,8 @@ fn a_game_reads_its_plugins_and_requires_their_files() {
     let a = r#"
 local kit = require("plugins/kit/lib/maths")
 export = { r = 0, on = false, off = true, speed = float(0), label = "", lives = 0, loud = false,
-           none = false, listed = "", frozen = "", refused = "", editor = "", outside = "" }
+           none = false, listed = "", frozen = "", refused = "", editor = "", outside = "",
+           cased = "", slashed = "", named = 0 }
 function ready(self)
   self.r = kit.twice(21)
   self.on = plugins.enabled("kit")
@@ -691,6 +692,13 @@ function ready(self)
   self.refused = tostring(e)
   ok, e = pcall(require, "plugins/kit/editor/tools")
   self.editor = tostring(e)
+  -- The same folder on most disks, and a path no other system reads.
+  ok, e = pcall(require, "plugins/kit/Editor/tools")
+  self.cased = tostring(e)
+  ok, e = pcall(require, "plugins/kit/.\\editor/tools")
+  self.slashed = tostring(e)
+  -- A file named editor.luau is a file like another.
+  self.named = require("plugins/kit/editor").n
   ok, e = pcall(require, "art/x")
   self.outside = tostring(e)
 end
@@ -706,6 +714,7 @@ return { twice = function(n) return n * base.two end }
         ("plugins/kit/lib/maths.luau", maths),
         ("plugins/kit/lib/base.luau", "return { two = 2 }"),
         ("plugins/kit/editor/tools.luau", "return {}"),
+        ("plugins/kit/editor.luau", "return { n = 7 }"),
         ("plugins/off/x.luau", "return {}"),
     ])
     .unwrap()
@@ -737,6 +746,13 @@ return { twice = function(n) return n * base.two end }
         "{}",
         text("editor")
     );
+    assert!(text("cased").contains("editor files"), "{}", text("cased"));
+    assert!(
+        text("slashed").contains("is not a file under"),
+        "{}",
+        text("slashed")
+    );
+    assert_eq!(g.field(ids[0], "named"), Some(Variant::Int(7)));
     assert!(
         text("outside").contains("is not a file under `scripts/` or in a plugin"),
         "{}",

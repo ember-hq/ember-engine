@@ -12,7 +12,8 @@ use ember_core::MainLoop;
 use ember_core::math::Rect;
 use ember_editor::Document;
 use ember_editor::app::{
-    AddNodeDialog, EditorApp, EditorCommand, MenuBar, PluginsDialog, build_app_tree, panel,
+    AddNodeDialog, EditorApp, EditorCommand, MenuBar, PluginChange, PluginsDialog, build_app_tree,
+    panel,
 };
 use ember_editor::prefs::EditorSettings;
 use ember_input::{Input, InputSink, Key};
@@ -193,14 +194,27 @@ fn click(e: &mut Editor, id: NodeId) {
     settle(e);
 }
 
-/// Empty the field `id`, click in it and type `text`.
+/// Click in the field `id`, select what it holds and type `text` over
+/// it.
 fn type_in(e: &mut Editor, id: NodeId, text: &str) {
-    e.tree.get_as_mut::<TextInput>(id).unwrap().set_text("");
     click(e, id);
+    e.tree.get_as_mut::<TextInput>(id).unwrap().select_all();
     step(
         e,
         Input {
             chars_typed: text.chars().collect(),
+            ..Input::default()
+        },
+    );
+    settle(e);
+}
+
+fn press(e: &mut Editor, key: Key) {
+    step(
+        e,
+        Input {
+            keys_pressed: vec![key],
+            keys_down: vec![key],
             ..Input::default()
         },
     );
@@ -252,28 +266,62 @@ fn the_dialog_turns_a_plugin_on_and_off_and_sets_it() {
     );
     assert_eq!(app(&e).plugins.note, "shake is false");
 
-    // A number is written as typed; one out of range is refused, and
-    // the file keeps the last good one.
-    type_in(&mut e, kit.settings[0].control, "3");
-    assert_eq!(
-        file(&game).plugins["kit"].settings.get("speed"),
-        Some(&SettingValue::Float(3.0))
-    );
+    // A number is not written at each key: Return keeps it, and the
+    // dialog stays open.
+    let speed = kit.settings[0].control;
+    let kept = |game: &Path| file(game).plugins["kit"].settings.get("speed").cloned();
+    let shown = |e: &Editor| {
+        e.tree
+            .get_as::<TextInput>(speed)
+            .unwrap()
+            .text()
+            .to_string()
+    };
+    type_in(&mut e, speed, "3");
+    assert_eq!(kept(&game), None, "half typed, nothing is written");
+    press(&mut e, Key::Enter);
+    assert_eq!(kept(&game), Some(SettingValue::Float(3.0)));
+    assert!(dialog(&e).is_open(&e.tree));
     assert_eq!(
         dialog(&e).rows[0].settings[0].control,
-        kit.settings[0].control,
+        speed,
         "the field is not made again under the keyboard"
     );
-    type_in(&mut e, kit.settings[0].control, "30");
+    // One out of range is refused: the file keeps the last good one,
+    // and the field shows it again.
+    type_in(&mut e, speed, "30");
+    assert_eq!(shown(&e), "30");
+    press(&mut e, Key::Enter);
     let note = app(&e).plugins.note.clone();
     assert!(
         note.starts_with("Not done:") && note.contains("0.25"),
         "{note}"
     );
+    assert_eq!(kept(&game), Some(SettingValue::Float(3.0)));
+    assert_eq!(shown(&e), "3");
+    // Anything else done in the dialog keeps what was typed first.
+    type_in(&mut e, speed, "2");
+    click(&mut e, kit.settings[1].control);
+    assert_eq!(kept(&game), Some(SettingValue::Float(2.0)));
     assert_eq!(
-        file(&game).plugins["kit"].settings.get("speed"),
-        Some(&SettingValue::Float(3.0))
+        file(&game).plugins["kit"].settings.get("shake"),
+        None,
+        "flipped back to its default, which the file does not repeat"
     );
+    // Escape closes and drops what is half typed; Done keeps it.
+    type_in(&mut e, speed, "7");
+    press(&mut e, Key::Escape);
+    assert!(!dialog(&e).is_open(&e.tree));
+    assert_eq!(kept(&game), Some(SettingValue::Float(2.0)));
+    open_plugins(&mut e);
+    let kit = dialog(&e).rows[0].clone();
+    type_in(&mut e, kit.settings[0].control, "3");
+    let done = dialog(&e).shell.primary;
+    click(&mut e, done);
+    assert!(!dialog(&e).is_open(&e.tree));
+    assert_eq!(kept(&game), Some(SettingValue::Float(3.0)));
+    open_plugins(&mut e);
+    let kit = dialog(&e).rows[0].clone();
 
     // Off: its settings fold away, and the game keeps what it set.
     click(&mut e, kit.switch);
@@ -443,4 +491,57 @@ fn add_node_offers_the_scenes_of_a_plugin_that_is_on() {
     .unwrap();
     search(&mut e, "lantern");
     assert_eq!(add(&e).highlighted(), None);
+}
+
+#[test]
+fn a_plugin_whose_scene_is_open_is_not_removed_or_updated() {
+    let (mut e, game, library, _) = editor();
+    request(
+        &mut e,
+        EditorCommand::Plugin(PluginChange::AddLibrary(library.display().to_string())),
+    );
+    let scene = game.join("plugins/kit/lantern.escene");
+    request(
+        &mut e,
+        EditorCommand::OpenScene("plugins/kit/lantern.escene".into()),
+    );
+    assert_eq!(app(&e).doc.path(), Some(scene.as_path()));
+    open_plugins(&mut e);
+    let kit = dialog(&e).rows[0].clone();
+    click(&mut e, kit.remove);
+    let note = app(&e).plugins.note.clone();
+    assert!(note.contains("lantern.escene is open"), "{note}");
+    assert!(scene.is_file());
+    click(&mut e, kit.update.expect("the library has a newer kit"));
+    let note = app(&e).plugins.note.clone();
+    assert!(note.contains("lantern.escene is open"), "{note}");
+    assert_eq!(version_in(&game, "kit"), "1.0.0");
+}
+
+#[test]
+fn a_plugin_that_does_not_read_or_is_not_there_can_be_turned_off() {
+    let (mut e, game, _, _) = editor();
+    write(game.join("plugins/kit/plugin.ron"), "(name: )");
+    write(
+        game.join("plugins.ron"),
+        r#"(format: 1, plugins: {"kit": (), "lost": ()})"#,
+    );
+    open_plugins(&mut e);
+    let d = dialog(&e);
+    let ids: Vec<&str> = d.rows.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(ids, ["kit", "lost"]);
+    // The rows are made again after each change.
+    for i in 0..2 {
+        let row = dialog(&e).rows[i].clone();
+        click(&mut e, row.switch);
+        assert!(!file(&game).is_enabled(&row.id), "{} is off", row.id);
+    }
+    // Off, a plugin that does not read cannot be turned back on.
+    let d = dialog(&e);
+    click(&mut e, d.rows[0].switch);
+    assert!(!file(&game).is_enabled("kit"));
+    // The line with no folder is removed from the file.
+    click(&mut e, d.rows[1].remove);
+    assert!(!file(&game).plugins.contains_key("lost"));
+    assert_eq!(app(&e).plugins.note, "Removed lost from plugins.ron");
 }

@@ -147,6 +147,7 @@ pub fn check(dir: &Path, mut classes: ClassDB) -> Result<Report, String> {
         roots: Vec::new(),
         unknown_classes: BTreeSet::new(),
         main_scene: None,
+        plugins_out: BTreeMap::new(),
     };
     c.project();
     // A plugin that is off is not part of the game: its files are not
@@ -263,9 +264,24 @@ struct Checker {
     unknown_classes: BTreeSet<String>,
     /// The project's main scene, from the project folder.
     main_scene: Option<String>,
+    /// The plugins whose files a build of the game does not have, and
+    /// why: off, or for making the game only.
+    plugins_out: BTreeMap<String, &'static str>,
 }
 
 impl Checker {
+    /// What is wrong with the scene `rel` naming `path` (a script or
+    /// an instanced scene): it is a file of a plugin no build has,
+    /// which is fine only from that plugin's own scenes and from test
+    /// scenes.
+    fn left_out(&self, rel: &str, path: &str) -> Option<String> {
+        let (id, _) = ember_assets::plugins::plugin_of(path)?;
+        let why = self.plugins_out.get(id)?;
+        let own = ember_assets::plugins::plugin_of(rel).is_some_and(|(of, _)| of == id);
+        (!own && !rel.ends_with(crate::game_test::SCENE_SUFFIX))
+            .then(|| format!("`{path}`: the plugin `{id}` {why}"))
+    }
+
     fn problem(&mut self, file: &str, line: usize, message: impl Into<String>) {
         self.report.problems.push(Problem {
             file: file.to_string(),
@@ -439,6 +455,8 @@ impl Checker {
         }
         for plugin in found {
             if !file.is_enabled(&plugin.id) {
+                self.plugins_out
+                    .insert(plugin.id.clone(), "is not on in this game");
                 off.insert(plugin.id);
                 continue;
             }
@@ -457,6 +475,12 @@ impl Checker {
                 }
             };
             let text = std::fs::read_to_string(self.dir.join(&path)).unwrap_or_default();
+            if !manifest.ships {
+                self.plugins_out.insert(
+                    plugin.id.clone(),
+                    "is for making the game (`ships: false`): an export has none of its files",
+                );
+            }
             if !manifest.runs_here() {
                 self.problem(
                     &path,
@@ -930,6 +954,9 @@ impl Checker {
                     paths.insert(path);
                     continue;
                 }
+                if let Some(why) = self.left_out(rel, &instance) {
+                    self.problem(rel, line, format!("`{}` instances {why}", n.name));
+                }
                 let inner = self.root_of(&instance).unwrap_or_default();
                 let script = if n.script.is_empty() {
                     inner.script
@@ -943,6 +970,11 @@ impl Checker {
                     (!n.script.is_empty()).then(|| join(&root, &n.script)),
                 )
             };
+            if !n.script.is_empty()
+                && let Some(why) = self.left_out(rel, &join(&root, &n.script))
+            {
+                self.problem(rel, line, format!("`{}` has the script {why}", n.name));
+            }
             let Some(node) = self.classes.instantiate_node(&class) else {
                 // An instance's class is its scene's: told there.
                 broken_instance |= !n.instance.is_empty();

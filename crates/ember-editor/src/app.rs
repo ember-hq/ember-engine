@@ -5300,6 +5300,19 @@ impl EditorApp {
             .or_else(|| self.scene_root.clone())
     }
 
+    /// The open scene's path in the game, when it is saved there.
+    fn current_rel(&self) -> Option<String> {
+        scene_rel_path(&self.files_root()?, self.doc.path()?)
+    }
+
+    /// The game's plugins changed: what was read of its scripts (their
+    /// exports, what is wrong in the open one) went by the old ones.
+    fn plugins_changed(&mut self) {
+        self.script_infos.clear();
+        self.script_checked = None;
+        self.inspector_stale = true;
+    }
+
     /// Drag a scene or an image row from the Project tab and drop it on
     /// the preview: an instance, or a `Sprite` showing the image, at the
     /// pointer (snapped to the cell for a scene over a map). `true`

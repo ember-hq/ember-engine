@@ -62,11 +62,18 @@ writes it: which plugins are on, and the settings the game changed. A
 plugin it does not name is off. A setting at its default is not
 written, so a plugin's new default reaches the games that never chose.
 
+Both files refuse a field they do not know. Elsewhere Ember's files pass
+one over; here `ship: false` for `ships: false` would put a dev tool in
+a build, and `enable: false` would leave a plugin on, with nothing said.
+
 ### What a running game gets
 
 - `require("plugins/<id>/…")` loads a file of a plugin that is on. One
   that is off is refused with a message that says to turn it on; a
-  plugin's `editor/` folder is refused always.
+  plugin's `editor/` folder is refused always. Only `require` is
+  refused: a scene's `script` and `instance` are plain file paths, so
+  `ember-editor check` is what says that a scene of the game leans on a
+  plugin that is off or does not ship (below).
 - `plugins.enabled(id)`, `plugins.settings(id)` (read-only; `nil` when
   off) and `plugins.list()`.
 - Each plugin's `autoload` scene, built after the main scene and kept.
@@ -85,6 +92,8 @@ the game with the file's name: that is a mistake to fix, not to hide.
 those with `ships: false`, and every plugin's `editor/` and `tests/`
 folders. In the exported game a plugin that does not ship is simply
 off, so `plugins.enabled("dev-tool")` is the one test a game needs.
+`autoload` and `nodes` cannot name a scene in `editor/` or `tests/`,
+which would start in the editor and be missing from the build.
 
 ### The editor manages them
 
@@ -101,16 +110,31 @@ Add **copies** the plugin into the game. A game is then whole by
 itself: it runs, is shared and is exported without the library. The
 price is that an update is a step somebody takes; the dialog shows when
 one is there. An update replaces the game's copy whole and keeps the
-game's settings. Every copy that is replaced or removed goes to the
-trash, as a file deleted in the Project tab does.
+game's settings and whether the plugin is on. The new copy is made
+beside the old one first, so an update that fails leaves the game as it
+was. Every copy that is replaced or removed goes to the trash, as a
+file deleted in the Project tab does. Neither is done while a scene of
+the plugin is the open scene, which a save would write back.
 
 Changes apply when made, as in Editor Settings; there is no Save, since
 adding and removing are file copies that a Cancel could not take back.
+What is typed in a setting's field is kept on Return, or when anything
+else is done in the dialog but Escape: a half-typed number is never
+written.
+
+A plugin can always be turned off, and removed: one whose `plugin.ron`
+does not read, and one `plugins.ron` names with no folder (listed for
+that), would otherwise stop the game or warn with no way out but a text
+editor.
 
 `ember-editor plugins` does the same with no window (list, add, remove,
 on, off, set), and `ember-editor check` reads the plugins that are on
-and reports what is wrong with them. Play, render and the game tests in
-the editor start plugins as the player does.
+and reports what is wrong with them: also a scene of the game that
+instances a scene, or uses a script, of a plugin that is off or has
+`ships: false`, since a build would not have that file (the plugin's
+own scenes and `*.test.escene` scenes may). Play, render and the game
+tests in the editor start plugins as the player does; a plugin's own
+tests run only while it is on.
 
 Add Node lists the `nodes` of the plugins that are on, each plugin a
 group; adding one places an instance of its scene (ADR-060).

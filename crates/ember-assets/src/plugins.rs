@@ -52,8 +52,19 @@ pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// own tests.
 pub const PLUGIN_NOT_SHIPPED: [&str; 2] = ["editor", "tests"];
 
+/// The folder of [`PLUGIN_NOT_SHIPPED`] that `rel`, a path from a
+/// plugin's folder, is in. Case is not looked at: on most disks
+/// `Editor/` and `editor/` are one folder.
+pub fn unshipped_dir(rel: &str) -> Option<&'static str> {
+    let (first, _) = rel.split_once('/')?;
+    PLUGIN_NOT_SHIPPED
+        .into_iter()
+        .find(|dir| first.eq_ignore_ascii_case(dir))
+}
+
 /// The contents of `plugins/<id>/plugin.ron`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PluginManifest {
     /// The plugin format; [`PLUGIN_FORMAT`] today.
     #[serde(default = "default_format")]
@@ -88,6 +99,7 @@ pub struct PluginManifest {
 /// One entry of the Add Node dialog: a scene of the plugin, added as an
 /// instance.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PluginNode {
     /// The name in the list, and the new node's.
     pub name: String,
@@ -100,6 +112,7 @@ pub struct PluginNode {
 /// One setting of a plugin. Its kind is its default's: a switch, a whole
 /// number, a number or a text.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PluginSetting {
     /// Lowercase letters, digits and `_`: scripts read it by this name.
     pub name: String,
@@ -255,19 +268,26 @@ pub fn plugin_of(path: &str) -> Option<(&str, &str)> {
 
 /// A version's numbers: `"0.5"` is (0, 5, 0).
 fn parse_version(text: &str) -> Option<(u32, u32, u32)> {
+    let number = |part: &str| {
+        (!part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| part.parse().ok())
+            .flatten()
+    };
     let mut parts = text.trim().split('.');
-    let major = parts.next()?.parse().ok()?;
-    let minor = parts.next()?.parse().ok()?;
+    let major = number(parts.next()?)?;
+    let minor = number(parts.next()?)?;
     let patch = match parts.next() {
-        Some(p) => p.parse().ok()?,
+        Some(p) => number(p)?,
         None => 0,
     };
     parts.next().is_none().then_some((major, minor, patch))
 }
 
 /// Whether engine `engine` is new enough for a plugin that `needs` a
-/// version. A version that does not read is not met.
+/// version. A version that does not read is not met. What follows a
+/// `-` or a `+` in the engine's (`0.5.0-rc.1`) is not looked at.
 pub fn version_meets(engine: &str, needs: &str) -> bool {
+    let engine = engine.split(['-', '+']).next().unwrap_or(engine);
     match (parse_version(engine), parse_version(needs)) {
         (Some(have), Some(want)) => have >= want,
         _ => false,
@@ -393,8 +413,15 @@ impl PluginManifest {
     }
 }
 
-/// A scene named in `plugin.ron`: a relative `.escene` path with `/`.
+/// A scene named in `plugin.ron`: a relative `.escene` path with `/`,
+/// outside the folders no build takes.
 fn check_scene(field: &str, path: &str) -> Result<(), String> {
+    if let Some(dir) = unshipped_dir(path) {
+        return Err(format!(
+            "`{field}` {path:?} is in the plugin's `{dir}/` folder, which no build of the \
+             game has"
+        ));
+    }
     let ok = !path.contains('\\')
         && normalize(path).is_ok_and(|key| key == path)
         && Path::new(path)
@@ -434,6 +461,7 @@ fn pretty<T: Serialize>(value: &T) -> String {
 /// what the game set on them. The editor writes it; a plugin it does not
 /// name is off.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PluginsFile {
     #[serde(default = "default_format")]
     pub format: u32,
@@ -444,6 +472,7 @@ pub struct PluginsFile {
 
 /// One plugin's line in `plugins.ron`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PluginState {
     #[serde(default = "yes")]
     pub enabled: bool,
@@ -586,6 +615,18 @@ impl ProjectPlugins {
     /// plugin it turns on. No `plugins.ron`: no plugins. Errors: a file
     /// that does not parse, or a plugin that needs a newer engine.
     pub fn open(source: &dyn ProjectSource) -> Result<Self, AssetError> {
+        Self::read(source, true)
+    }
+
+    /// [`open`](Self::open) for tools that only read the game's
+    /// scripts: a plugin whose file does not parse, or that needs a
+    /// newer engine, is left out and the others are still there. A
+    /// `plugins.ron` that does not parse gives no plugins.
+    pub fn open_readable(source: &dyn ProjectSource) -> Self {
+        Self::read(source, false).unwrap_or_default()
+    }
+
+    fn read(source: &dyn ProjectSource, strict: bool) -> Result<Self, AssetError> {
         if !source.exists(PLUGINS_FILE) {
             return Ok(Self::default());
         }
@@ -597,8 +638,18 @@ impl ProjectPlugins {
                 plugins.missing.push(id.clone());
                 continue;
             }
-            let manifest = PluginManifest::from_ron(id, &source.read_text(&path)?)?;
+            let manifest = source
+                .read_text(&path)
+                .and_then(|text| PluginManifest::from_ron(id, &text));
+            let manifest = match manifest {
+                Ok(manifest) => manifest,
+                Err(e) if strict => return Err(e),
+                Err(_) => continue,
+            };
             if !manifest.runs_here() {
+                if !strict {
+                    continue;
+                }
                 return Err(AssetError::Parse(format!(
                     "{path}: the plugin needs Ember {} and this is Ember {ENGINE_VERSION}",
                     manifest.needs.as_deref().unwrap_or_default()
@@ -727,6 +778,21 @@ pub fn game_plugins(root: &Path) -> Vec<FoundPlugin> {
 /// replaced whole: that is an update. Hidden files are not copied.
 /// `plugins.ron` is not touched. Returns the id.
 pub fn install_plugin(from: &Path, root: &Path) -> Result<String, AssetError> {
+    install_plugin_with(from, root, &mut |old| {
+        std::fs::remove_dir_all(old).map_err(|e| AssetError::Io(format!("{}: {e}", old.display())))
+    })
+}
+
+/// [`install_plugin`], where `put_away` is given the copy an update
+/// replaces, put aside under another name once the new copy is whole,
+/// and moves it elsewhere (the editor: to the trash). Nothing of the
+/// game's is touched before the new copy is whole; if `put_away`
+/// fails, the old copy is put back.
+pub fn install_plugin_with(
+    from: &Path,
+    root: &Path,
+    put_away: &mut dyn FnMut(&Path) -> Result<(), AssetError>,
+) -> Result<String, AssetError> {
     let bad = |m: String| AssetError::Parse(format!("{}: {m}", from.display()));
     let id = from
         .file_name()
@@ -763,11 +829,38 @@ pub fn install_plugin(from: &Path, root: &Path) -> Result<String, AssetError> {
     copy_dir(from, &part).inspect_err(|_| {
         let _ = std::fs::remove_dir_all(&part);
     })?;
-    if to.exists() {
-        std::fs::remove_dir_all(&to).map_err(|e| io(&to, e))?;
+    if !to.exists() {
+        std::fs::rename(&part, &to).map_err(|e| io(&to, e))?;
+        return Ok(id);
     }
-    std::fs::rename(&part, &to).map_err(|e| io(&to, e))?;
-    Ok(id)
+    // The old copy steps aside under the plugin's own name in a hidden
+    // folder (the trash shows that name), the new one takes its place,
+    // and only then is the old one put away.
+    let aside = plugins.join(format!(".{id}.old"));
+    if aside.exists() {
+        std::fs::remove_dir_all(&aside).map_err(|e| io(&aside, e))?;
+    }
+    std::fs::create_dir_all(&aside).map_err(|e| io(&aside, e))?;
+    let old = aside.join(&id);
+    if let Err(e) = std::fs::rename(&to, &old) {
+        let _ = std::fs::remove_dir_all(&part);
+        let _ = std::fs::remove_dir_all(&aside);
+        return Err(io(&to, e));
+    }
+    if let Err(e) = std::fs::rename(&part, &to) {
+        let _ = std::fs::rename(&old, &to);
+        let _ = std::fs::remove_dir_all(&part);
+        let _ = std::fs::remove_dir_all(&aside);
+        return Err(io(&to, e));
+    }
+    let away = put_away(&old);
+    if away.is_err() && old.exists() {
+        // Not put away: the game keeps the copy it had.
+        let _ = std::fs::remove_dir_all(&to);
+        let _ = std::fs::rename(&old, &to);
+    }
+    let _ = std::fs::remove_dir_all(&aside);
+    away.map(|()| id)
 }
 
 fn copy_dir(from: &Path, to: &Path) -> Result<(), AssetError> {
@@ -801,12 +894,14 @@ pub fn remove_plugin(root: &Path, id: &str) -> Result<(), AssetError> {
     if !is_plugin_id(id) {
         return Err(AssetError::InvalidPath(id.to_string()));
     }
+    // The file first: one that does not parse stops this before
+    // anything is deleted.
+    let mut file = PluginsFile::load(root)?;
     let dir = root.join(PLUGINS_DIR).join(id);
     if dir.exists() {
         std::fs::remove_dir_all(&dir)
             .map_err(|e| AssetError::Io(format!("{}: {e}", dir.display())))?;
     }
-    let mut file = PluginsFile::load(root)?;
     if file.plugins.remove(id).is_some() {
         file.save(root)?;
     }
@@ -850,11 +945,7 @@ impl ShippedPlugins {
             // A loose file in `plugins/` belongs to no plugin.
             return true;
         };
-        self.ids.contains(id)
-            && !PLUGIN_NOT_SHIPPED.iter().any(|dir| {
-                rel.strip_prefix(dir)
-                    .is_some_and(|r| r.is_empty() || r.starts_with('/'))
-            })
+        self.ids.contains(id) && unshipped_dir(rel).is_none()
     }
 }
 
@@ -931,6 +1022,18 @@ mod tests {
             (r#"(name: "A", needs: "soon")"#, "`needs`"),
             (r#"(name: "A", autoload: "../menu.escene")"#, "`autoload`"),
             (r#"(name: "A", autoload: "menu.luau")"#, "`autoload`"),
+            // No build has these folders, so nothing starts from them.
+            (r#"(name: "A", autoload: "tests/hud.escene")"#, "`tests/`"),
+            (
+                r#"(name: "A", nodes: [(name: "N", scene: "Editor/n.escene")])"#,
+                "`editor/`",
+            ),
+            // A field the file does not know is said, not passed over.
+            (r#"(name: "A", ship: false)"#, "ship"),
+            (
+                r#"(name: "A", settings: [(name: "a", default: 1, mini: 0.0)])"#,
+                "mini",
+            ),
             (
                 r#"(name: "A", nodes: [(name: "N", scene: "a.escene"), (name: "N", scene: "b.escene")])"#,
                 "two entries named \"N\"",
@@ -1017,6 +1120,16 @@ mod tests {
         assert!(!version_meets("0.4.3", "0.5"));
         assert!(!version_meets("0.5.0", "0.5.1"));
         assert!(!version_meets("0.5.0", "next"));
+        // An engine version's tag is not looked at; a sign is no number.
+        assert!(version_meets("0.5.0-rc.1", "0.5"));
+        assert!(version_meets("0.5.0+build.7", "0.5.0"));
+        assert!(!version_meets("0.5.0", "+0.+5"));
+        assert_eq!(unshipped_dir("editor/tools.luau"), Some("editor"));
+        assert_eq!(unshipped_dir("Tests/a.test.luau"), Some("tests"));
+        // A file of that name, and a folder that only starts like it.
+        assert_eq!(unshipped_dir("editor"), None);
+        assert_eq!(unshipped_dir("editorial/a.luau"), None);
+        assert_eq!(unshipped_dir("ui/editor/a.luau"), None);
     }
 
     #[test]
@@ -1135,6 +1248,30 @@ mod tests {
             .with(PLUGINS_FILE, r#"(plugins: {"a": (enabled: false)})"#)
             .with("plugins/a/plugin.ron", "(name: )");
         assert!(ProjectPlugins::open(&off).unwrap().is_empty());
+
+        // A misspelt word in plugins.ron would leave a plugin on.
+        let typo = MemorySource::new().with(PLUGINS_FILE, r#"(plugins: {"a": (enable: false)})"#);
+        let err = ProjectPlugins::open(&typo).unwrap_err().to_string();
+        assert!(err.contains("enable"), "{err}");
+    }
+
+    #[test]
+    fn reading_scripts_leaves_out_only_the_plugins_that_are_wrong() {
+        let game = MemorySource::new()
+            .with(
+                PLUGINS_FILE,
+                r#"(plugins: {"good": (), "broken": (), "newer": ()})"#,
+            )
+            .with("plugins/good/plugin.ron", r#"(name: "Good")"#)
+            .with("plugins/broken/plugin.ron", "(name: )")
+            .with("plugins/newer/plugin.ron", r#"(name: "N", needs: "999.0")"#);
+        assert!(ProjectPlugins::open(&game).is_err());
+        let plugins = ProjectPlugins::open_readable(&game);
+        let ids: Vec<&str> = plugins.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["good"]);
+        // A plugins.ron that does not parse: none.
+        let bad = MemorySource::new().with(PLUGINS_FILE, "(plugins: oops)");
+        assert!(ProjectPlugins::open_readable(&bad).is_empty());
     }
 
     #[test]
@@ -1195,6 +1332,42 @@ mod tests {
         );
         assert!(!game.join("plugins/dev-tool/old.luau").exists());
         assert!(!game.join("plugins/.dev-tool.part").exists());
+        assert!(!game.join("plugins/.dev-tool.old").exists());
+
+        // The copy an update replaces is handed over whole, once the
+        // new one is in place.
+        write(&game, "plugins/dev-tool/mine.luau", "-- changed here");
+        write(&library, "dev-tool/menu.escene", "v3");
+        let mut seen = None;
+        install_plugin_with(&library.join("dev-tool"), &game, &mut |old| {
+            seen = Some((
+                old.file_name().unwrap().to_string_lossy().into_owned(),
+                old.join("mine.luau").is_file(),
+                std::fs::read_to_string(game.join("plugins/dev-tool/menu.escene")).unwrap(),
+            ));
+            std::fs::remove_dir_all(old).map_err(|e| AssetError::Io(e.to_string()))
+        })
+        .unwrap();
+        assert_eq!(seen, Some(("dev-tool".into(), true, "v3".into())));
+        assert!(!game.join("plugins/.dev-tool.old").exists());
+
+        // It could not be put away: the game keeps the copy it had.
+        write(&game, "plugins/dev-tool/mine.luau", "-- changed again");
+        write(&library, "dev-tool/menu.escene", "v4");
+        let refused = install_plugin_with(&library.join("dev-tool"), &game, &mut |_| {
+            Err(AssetError::Io("the trash is full".into()))
+        });
+        assert!(refused.is_err());
+        assert_eq!(
+            std::fs::read_to_string(game.join("plugins/dev-tool/menu.escene")).unwrap(),
+            "v3"
+        );
+        assert!(game.join("plugins/dev-tool/mine.luau").is_file());
+        assert!(!game.join("plugins/.dev-tool.old").exists());
+        assert!(!game.join("plugins/.dev-tool.part").exists());
+        // A source that cannot be copied whole changes nothing either.
+        assert!(install_plugin(&library.join("gone"), &game).is_err());
+        assert!(game.join("plugins/dev-tool/mine.luau").is_file());
         // Onto itself: nothing to do, nothing lost.
         install_plugin(&game.join("plugins/dev-tool"), &game).unwrap();
         assert!(game.join("plugins/dev-tool/menu.escene").is_file());
@@ -1208,6 +1381,13 @@ mod tests {
         file.set_enabled("dev-tool", true);
         file.save(&game).unwrap();
         assert!(PluginsFile::load(&game).unwrap().is_enabled("dev-tool"));
+        // A plugins.ron that does not parse: nothing is deleted.
+        let kept = std::fs::read_to_string(game.join(PLUGINS_FILE)).unwrap();
+        write(&game, PLUGINS_FILE, "(plugins: oops)");
+        assert!(remove_plugin(&game, "dev-tool").is_err());
+        assert!(game.join("plugins/dev-tool/plugin.ron").is_file());
+        write(&game, PLUGINS_FILE, &kept);
+
         remove_plugin(&game, "dev-tool").unwrap();
         assert!(!game.join("plugins/dev-tool").exists());
         assert!(PluginsFile::load(&game).unwrap().plugins.is_empty());
@@ -1233,6 +1413,8 @@ mod tests {
             "plugins/kit/plugin.ron",
             "plugins/kit/ui/button.luau",
             "plugins/kit/editorial/a.luau",
+            // A file of that name is not the folder.
+            "plugins/kit/editor",
             "plugins/readme.md",
             "plugins.ron",
             "scripts/game.luau",
@@ -1241,7 +1423,7 @@ mod tests {
         }
         for left in [
             "plugins/kit/editor/tools.luau",
-            "plugins/kit/editor",
+            "plugins/kit/Editor/tools.luau",
             "plugins/kit/tests/kit.test.luau",
             "plugins/dev-tool/plugin.ron",
             "plugins/unused/plugin.ron",

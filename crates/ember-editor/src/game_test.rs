@@ -280,6 +280,14 @@ pub fn find_tests(dir: &Path) -> (Vec<String>, Vec<String>) {
     }
     let (mut files, mut scenes) = (Vec::new(), Vec::new());
     walk(dir, "", &mut files, &mut scenes);
+    // A plugin that is off is not part of the game: its own files
+    // could not even `require` one another.
+    let on = crate::plugins::for_scripts(dir);
+    let in_game = |path: &String| {
+        ember_assets::plugins::plugin_of(path).is_none_or(|(id, _)| on.is_enabled(id))
+    };
+    files.retain(in_game);
+    scenes.retain(in_game);
     files.sort();
     scenes.sort();
     (files, scenes)

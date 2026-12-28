@@ -142,6 +142,11 @@ pub struct PluginsDialog {
     refilter: bool,
     /// The width the rows wrap their words to.
     row_w: f32,
+    /// What is typed in a setting's field and not yet kept: the field,
+    /// and the change it asks. Return keeps it, and so does anything
+    /// else done in the dialog but Escape: a half-typed number is never
+    /// written.
+    pending: Option<(NodeId, PluginChange)>,
     pub page: PluginsPage,
 }
 
@@ -192,12 +197,24 @@ fn description_of(row: &Row) -> String {
                 parts.push("For making the game: no export takes it.".into());
             }
         }
+        Err(e) if row.lost => parts.push(format!(
+            "{} Turn it off, remove it, or put its folder back.",
+            sentence(&capital(e))
+        )),
         Err(e) => parts.push(format!("Its plugin.ron does not read: {}", sentence(e))),
     }
     if let Some(why) = &row.blocked {
         parts.push(why.clone());
     }
     parts.join(" ")
+}
+
+fn capital(text: &str) -> String {
+    let mut letters = text.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => String::new(),
+    }
 }
 
 /// `text` ending as a sentence does.
@@ -304,6 +321,7 @@ impl PluginsDialog {
             shown: None,
             refilter: false,
             row_w: 0.0,
+            pending: None,
             page: PluginsPage::Game,
         };
         panel.place(tree, layout);
@@ -325,6 +343,7 @@ impl PluginsDialog {
         self.shell.open(tree, page.index());
         self.page = page;
         self.shown = None;
+        self.pending = None;
         if let Some(f) = node_mut::<TextInput>(tree, self.folder_field) {
             f.set_text("");
         }
@@ -359,18 +378,41 @@ impl PluginsDialog {
         let row_w = Shell::content_width(Shell::rect_for(window).w);
         let now = (shape(&s.listing), s.libraries.clone());
         if self.shown.as_ref() == Some(&now) && self.row_w == row_w {
-            // A change that was refused puts its switch back.
+            // A change that was refused puts its control back: a
+            // plugin's switch, and a setting's switch or field (but not
+            // the field being typed in).
+            let typing = self.pending.as_ref().map(|(field, _)| *field);
             for r in &self.rows {
-                let on = s.listing.get(&r.id).is_some_and(|row| row.enabled);
+                let row = s.listing.get(&r.id);
+                let on = row.is_some_and(|row| row.enabled);
                 if let Some(sw) = node_mut::<Switch>(tree, r.switch)
                     && sw.is_on() != on
                 {
                     sw.set_on(on);
                 }
+                for c in &r.settings {
+                    let Some(value) = row.and_then(|row| row.value(&c.name)) else {
+                        continue;
+                    };
+                    if let SettingValue::Bool(on) = value {
+                        if let Some(sw) = node_mut::<Switch>(tree, c.control)
+                            && sw.is_on() != on
+                        {
+                            sw.set_on(on);
+                        }
+                    } else if typing != Some(c.control)
+                        && let Some(field) = node_mut::<TextInput>(tree, c.control)
+                        && field.text() != value.to_string()
+                    {
+                        field.set_text(value.to_string());
+                    }
+                }
             }
             return;
         }
         self.row_w = row_w;
+        // The fields are made again from what is kept.
+        self.pending = None;
         self.rebuild(ctx, s);
         self.shown = Some(now);
         self.refilter = true;
@@ -542,7 +584,10 @@ impl PluginsDialog {
                 head,
                 dialog::ghost("Remove").with_tooltip("Its folder goes to the trash"),
             );
-            let cannot = locked || row.manifest.is_err() || (row.blocked.is_some() && !row.enabled);
+            // Turning off is always there: a plugin whose file does
+            // not read stops the game while it is on.
+            let cannot =
+                locked || (!row.enabled && (row.manifest.is_err() || row.blocked.is_some()));
             let mut sw = Switch::new(row.enabled).with_min_size(ember_ui::widgets::SWITCH_SIZE);
             if cannot {
                 sw.set_disabled(true);
@@ -643,7 +688,7 @@ impl PluginsDialog {
                     i == 0,
                 );
                 let cannot = locked || row.manifest.is_err() || row.blocked.is_some();
-                let button = match (row.installed, &row.update) {
+                let button = match (row.installed && !row.lost, &row.update) {
                     (true, None) => {
                         ctx.spawn_child(
                             control,
@@ -834,8 +879,20 @@ impl ember_scene::Node for PluginsDialog {
                 return;
             };
             if ev.input != panel.shell.search {
-                let command = panel.on_value(ev.input, Some(&ev.text), 0);
-                emit(ctx, command);
+                // Kept when Return is pressed or something else is
+                // done, not at each key. What was typed in another
+                // field before this one is kept now.
+                let before = panel.pending.take().filter(|(field, _)| *field != ev.input);
+                panel.pending = panel
+                    .on_value(ev.input, Some(&ev.text), 0)
+                    .and_then(|command| match command {
+                        EditorCommand::Plugin(change) => Some((ev.input, change)),
+                        _ => None,
+                    });
+                if let Some(slot) = node_mut::<PluginsDialog>(ctx.tree(), me) {
+                    *slot = panel;
+                }
+                emit(ctx, before.map(|(_, change)| EditorCommand::Plugin(change)));
                 return;
             }
             panel.shell.filter(ctx.tree(), &ev.text);
@@ -861,7 +918,15 @@ impl ember_scene::Node for PluginsDialog {
                         ev.text.trim().to_string(),
                     ))),
                 );
+                return;
             }
+            // Return in a setting's field keeps what was typed.
+            let typed = node_mut::<PluginsDialog>(ctx.tree(), me).and_then(|p| {
+                p.pending
+                    .take_if(|(field, _)| *field == ev.input)
+                    .map(|(_, change)| change)
+            });
+            emit(ctx, typed.map(EditorCommand::Plugin));
         });
     }
 }
@@ -919,7 +984,24 @@ impl super::EditorApp {
                 .get(id)
                 .map_or_else(|| id.to_string(), |r| r.name().to_string())
         };
+        // What was typed in a setting's field is kept before anything
+        // else is done.
+        let mut typed = None;
+        super::with_panel::<PluginsDialog>(ctx, panels.plugins, |d, _| {
+            typed = d.pending.take().map(|(_, change)| change);
+        });
+        if let Some(typed) = typed.filter(|typed| *typed != change) {
+            self.plugin_change(typed, ctx, panels);
+        }
         let trash = crate::files::trash_dir(&root);
+        // A scene of the plugin that is open would be saved back over
+        // the new copy, or into a folder that is gone.
+        let open_in = |app: &Self, id: &str| {
+            let folder = format!("{}/{id}/", ember_assets::plugins::PLUGINS_DIR);
+            app.current_rel()
+                .filter(|scene| scene.starts_with(&folder))
+                .map(|scene| format!("{scene} is open: open another scene first"))
+        };
         let done: Result<String, String> = match change {
             PluginChange::Close => {
                 self.plugins.open = false;
@@ -950,26 +1032,39 @@ impl super::EditorApp {
             PluginChange::Add(id) => match self.plugins.listing.get(&id).cloned() {
                 Some(Row {
                     library: Some(from),
-                    installed,
                     ..
-                }) => crate::plugins::add(&root, &from, &trash).map(|_| {
-                    // Its files are new to the Project tab.
-                    self.files_stale = true;
-                    let name = name(&Listing::read(&root, &self.plugins.libraries), &id);
-                    if installed {
-                        format!("Updated {name}: the copy it replaced is in the trash")
-                    } else {
-                        format!("Added {name}, and turned it on")
-                    }
-                }),
+                }) => match open_in(self, &id) {
+                    Some(why) => Err(why),
+                    None => crate::plugins::add(&root, &from, &trash).map(|done| {
+                        // Its files are new to the Project tab.
+                        self.files_stale = true;
+                        self.refresh_scenes();
+                        let name = name(&Listing::read(&root, &self.plugins.libraries), &id);
+                        if done.updated {
+                            format!("Updated {name}: the copy it replaced is in the trash")
+                        } else {
+                            format!("Added {name}, and turned it on")
+                        }
+                    }),
+                },
                 _ => Err(format!("No library folder has `{id}`")),
             },
             PluginChange::Remove(id) => {
+                let row = self.plugins.listing.get(&id);
+                let lost = row.is_some_and(|r| r.lost);
                 let name = name(&self.plugins.listing, &id);
-                crate::plugins::remove(&root, &id, &trash).map(|()| {
-                    self.files_stale = true;
-                    format!("Removed {name}: its folder is in the trash")
-                })
+                match open_in(self, &id) {
+                    Some(why) => Err(why),
+                    None => crate::plugins::remove(&root, &id, &trash).map(|()| {
+                        self.files_stale = true;
+                        self.refresh_scenes();
+                        if lost {
+                            format!("Removed {name} from plugins.ron")
+                        } else {
+                            format!("Removed {name}: its folder is in the trash")
+                        }
+                    }),
+                }
             }
             PluginChange::AddLibrary(text) => self.add_plugin_library(&text),
             PluginChange::RemoveLibrary(i) => {
@@ -992,6 +1087,9 @@ impl super::EditorApp {
             Err(why) => format!("Not done: {why}"),
         };
         self.read_plugins();
+        // What a script may `require`, and so what it exports and what
+        // is wrong in it, goes by the plugins that are on.
+        self.plugins_changed();
     }
 
     /// Keep `text` (a path, `~` for the home folder) as a library folder.
@@ -1047,6 +1145,12 @@ impl super::EditorApp {
         let outside = input.mouse_left_pressed
             && super::panel_of::<PluginsDialog>(tree, panels.plugins)
                 .is_some_and(|p| p.shell.outside(tree, input.mouse_pos));
+        if escape {
+            // Escape drops what is half typed in a field.
+            if let Some(d) = node_mut::<PluginsDialog>(tree, panels.plugins) {
+                d.pending = None;
+            }
+        }
         if escape || keys.save || keys.enter || outside {
             self.request(EditorCommand::Plugin(PluginChange::Close));
         }
@@ -1068,6 +1172,7 @@ mod tests {
             library: None,
             update: None,
             blocked: None,
+            lost: false,
         }
     }
 

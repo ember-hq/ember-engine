@@ -25,7 +25,8 @@ the starter kit.
   `ships: false` and never a plugin's `editor/` or `tests/` folder, so
   a tool for making the game stays out of what players download.
   `ember-editor plugins` does the same from the command line, and
-  `ember-editor check` reads the plugins that are on. Nothing is
+  `ember-editor check` reads the plugins that are on, and says when a
+  scene of the game leans on a plugin a build would not have. Nothing is
   compiled: plugins work the same on the desktop and on the web. See
   `docs/guides/plugins.md`.
 - **CI tries what nobody can try by hand.** Ember is made on one Mac,

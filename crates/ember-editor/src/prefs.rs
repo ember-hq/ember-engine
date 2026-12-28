@@ -121,8 +121,10 @@ impl EditorSettings {
             .map(|dirs| {
                 dirs.iter()
                     .filter_map(Value::as_str)
-                    .filter(|d| !d.trim().is_empty())
-                    .map(PathBuf::from)
+                    // Written by hand too: `~` is the home folder, and
+                    // a path from nowhere in particular names no folder.
+                    .map(crate::app::start::expand_home)
+                    .filter(|d| d.is_absolute())
                     .collect()
             })
             .unwrap_or_default()
@@ -417,6 +419,25 @@ mod tests {
         let back = EditorSettings::load(&dir);
         assert_eq!(back.layout(), d);
         assert_eq!(back.sections["play"]["default"], "scene");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn library_folders_written_by_hand_are_whole_paths() {
+        let dir = temp("libraries");
+        std::fs::create_dir_all(&dir).unwrap();
+        let whole = dir.join("kits");
+        let text = serde_json::json!({
+            "plugins": {"libraries": [whole, "~/ember-plugins", "kits/here", "  "]}
+        });
+        std::fs::write(path_in(&dir), text.to_string()).unwrap();
+        let found = EditorSettings::load(&dir).plugin_libraries();
+        // The home folder's `~` is read; a path from nowhere is not.
+        let mut want = vec![whole];
+        if let Some(home) = crate::project::home_dir() {
+            want.push(home.join("ember-plugins"));
+        }
+        assert_eq!(found, want);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
