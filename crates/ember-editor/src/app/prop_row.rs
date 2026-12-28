@@ -258,6 +258,8 @@ pub enum Group {
     /// A setting of the node that is not a property of its class (its
     /// process mode).
     Node,
+    /// A row a plugin drew (ADR-147).
+    Plugin,
 }
 
 /// What one row shows.
@@ -378,7 +380,7 @@ pub fn reset_tooltip(spec: &RowSpec) -> String {
         (None, Group::Property) => "Back to default".into(),
         (None, Group::Export) => "Back to the script's default".into(),
         (None, Group::Param) => "Back to the shader's default".into(),
-        (None, Group::Node) => "Back to default".into(),
+        (None, Group::Node | Group::Plugin) => "Back to default".into(),
     }
 }
 

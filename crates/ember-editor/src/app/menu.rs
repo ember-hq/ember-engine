@@ -28,6 +28,8 @@ use ember_ui::prelude::*;
 use glam::Vec2;
 
 const DROPDOWN_W: f32 = 230.0;
+/// The menu of what the game's plugins add.
+const PLUGINS: &str = "Plugins";
 
 /// One entry of a dropdown.
 enum Entry {
@@ -204,6 +206,8 @@ fn menus() -> Vec<(&'static str, Vec<Entry>)> {
                 Item("Pick", key("I"), C::Tool(Tool::Pick)),
             ],
         ),
+        // The commands of the game's plugins (ADR-147), hidden with none.
+        (PLUGINS, Vec::new()),
         (
             "Help",
             [
@@ -234,6 +238,8 @@ pub struct Menu {
     pub title: &'static str,
     pub button: NodeId,
     pub panel: NodeId,
+    /// The dropdown's `VBox` of items.
+    pub list: NodeId,
     /// `(button, command)` per item.
     pub items: Vec<(NodeId, EditorCommand)>,
 }
@@ -304,9 +310,13 @@ impl MenuBar {
                         .with_min_size(Vec2::new(0.0, MENU_H)),
                 ),
                 panel: strip,
+                list: strip,
                 items: Vec::new(),
             })
-            .collect();
+            .collect::<Vec<Menu>>();
+        for menu in menus.iter().filter(|m| m.title == PLUGINS) {
+            set_visible(tree, menu.button, false);
+        }
         let bridge = add(
             tree,
             file_slot,
@@ -367,6 +377,7 @@ impl MenuBar {
                     .with_spacing(0.0)
                     .with_anchors(Anchors::FULL_RECT),
             );
+            menu.list = list;
             for entry in entries {
                 match entry {
                     Entry::Item(text, hint, command) => {
@@ -392,6 +403,42 @@ impl MenuBar {
             }
         }
         self.place(tree, layout);
+    }
+
+    /// List what the game's plugins add in the Plugins menu; it shows
+    /// only with a command in it.
+    pub fn set_plugins(
+        &mut self,
+        ctx: &mut NodeContext,
+        commands: &[crate::plugin_editors::PluginCommand],
+    ) {
+        let Some(at) = self.menus.iter().position(|m| m.title == PLUGINS) else {
+            return;
+        };
+        if self.open == Some(at) {
+            self.set_open(ctx.tree(), None);
+        }
+        for (button, _) in std::mem::take(&mut self.menus[at].items) {
+            ctx.despawn(button);
+        }
+        let list = self.menus[at].list;
+        for c in commands {
+            let b = ctx.spawn_child(
+                list,
+                Button::new(c.title.clone())
+                    .flat()
+                    .with_tooltip(format!("From the plugin {}", c.from))
+                    .with_min_size(Vec2::new(0.0, ROW_H)),
+            );
+            let ask = crate::plugin_editors::Ask::Command {
+                plugin: c.plugin,
+                command: c.command,
+            };
+            self.menus[at]
+                .items
+                .push((b, EditorCommand::AskPlugin(ask)));
+        }
+        set_visible(ctx.tree(), self.menus[at].button, !commands.is_empty());
     }
 
     /// Fit the scrim to `layout` (the toolbar places the titles).
@@ -527,9 +574,11 @@ impl MenuBar {
 
     /// The menu whose title is under `pos`.
     fn title_at(&self, tree: &NodeTree, pos: Vec2) -> Option<usize> {
-        self.menus
-            .iter()
-            .position(|m| control_rect(tree, m.button).is_some_and(|r| r.contains(pos)))
+        // A hidden title (Plugins, with no command) has no place.
+        self.menus.iter().position(|m| {
+            is_shown(tree, m.button)
+                && control_rect(tree, m.button).is_some_and(|r| r.contains(pos))
+        })
     }
 }
 

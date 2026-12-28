@@ -157,6 +157,8 @@ pub struct Extras {
     /// A `WorldSeed`'s code and buttons, a `NoiseLayer`'s thumbnail
     /// (v0.5 G2).
     pub procgen: Option<super::procgen_view::ProcgenView>,
+    /// The sections the game's plugins add for it (ADR-147).
+    pub plugins: Vec<crate::plugin_editors::Section>,
 }
 
 /// An Aseprite file's tags and slices, as the inspector lists them.
@@ -222,6 +224,8 @@ pub enum Action {
     CopySeed,
     NewSeed,
     UseSeedText,
+    /// A button a plugin drew (ADR-147).
+    Plugin(crate::plugin_editors::RowRef),
 }
 
 /// What the inspector asks of the editor beyond a typed value (v0.4
@@ -273,12 +277,14 @@ pub struct ConnectForm {
     pub method: usize,
 }
 
-/// The inspector's two pages.
+/// The inspector's pages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Page {
     #[default]
     Properties,
     Signals,
+    /// The panels of the game's plugins (ADR-147).
+    Plugins,
 }
 
 /// "+ New script" in the script picker.
@@ -434,6 +440,17 @@ pub struct Inspector {
     /// The script's exports and the material's parameters.
     pub export_rows: Vec<PropRow>,
     pub param_rows: Vec<PropRow>,
+    /// The fields the plugins' sections show.
+    pub plugin_rows: Vec<PropRow>,
+    /// The Plugins page (its tab shows while a plugin has a panel): the
+    /// panels, their fields and buttons, and what they were built from.
+    pub plugins_tab: NodeId,
+    pub plugins_scroll: NodeId,
+    pub plugins_list: NodeId,
+    pub panels: Vec<crate::plugin_editors::Section>,
+    pub panel_nodes: Vec<NodeId>,
+    pub panel_rows: Vec<PropRow>,
+    pub panel_actions: Vec<(NodeId, Action)>,
     /// The Node section's process mode row, while a node is shown.
     pub mode_row: Option<PropRow>,
     pub group_field: Option<NodeId>,
@@ -514,6 +531,14 @@ impl Inspector {
             Button::new("Signals")
                 .with_style(ButtonStyle::Tab)
                 .with_min_size(Vec2::new(84.0, 0.0)),
+        );
+        let plugins_tab = add(
+            tree,
+            tabs,
+            Button::new("Plugins")
+                .with_style(ButtonStyle::Tab)
+                .with_min_size(Vec2::new(84.0, 0.0))
+                .hidden(),
         );
         // The node card: the kind tile, then the name over the class
         // and the script chip.
@@ -640,6 +665,20 @@ impl Inspector {
                 .with_spacing(space::ROW_GAP)
                 .with_padding(space::panel()),
         );
+        let plugins_scroll = add(
+            tree,
+            panel,
+            ScrollContainer::new()
+                .with_offset(Vec2::new(0.0, TAB_H))
+                .hidden(),
+        );
+        let plugins_list = add(
+            tree,
+            plugins_scroll,
+            VBox::new()
+                .with_spacing(space::ROW_GAP)
+                .with_padding(space::panel()),
+        );
         let sheet = |tree: &mut NodeTree| add(tree, panel, style::popup().hidden());
         let picker_box = sheet(tree);
         let picker_column = add(
@@ -735,6 +774,14 @@ impl Inspector {
             extra_actions: Vec::new(),
             export_rows: Vec::new(),
             param_rows: Vec::new(),
+            plugin_rows: Vec::new(),
+            plugins_tab,
+            plugins_scroll,
+            plugins_list,
+            panels: Vec::new(),
+            panel_nodes: Vec::new(),
+            panel_rows: Vec::new(),
+            panel_actions: Vec::new(),
             mode_row: None,
             group_field: None,
             seed_label: None,
@@ -797,20 +844,27 @@ impl Inspector {
         );
         let signals = Vec2::new(r.w, (r.h - TAB_H - sheet).max(0.0));
         place::<ScrollContainer>(tree, self.signals_scroll, Vec2::new(0.0, TAB_H), signals);
+        place::<ScrollContainer>(tree, self.plugins_scroll, Vec2::new(0.0, TAB_H), signals);
         let at = Vec2::new(0.0, r.h - sheet);
         place::<Panel>(tree, self.picker_box, at, Vec2::new(r.w, sheet));
         place::<Panel>(tree, self.connect_box, at, Vec2::new(r.w, sheet));
     }
 
-    /// Show the Inspector or the Signals page.
+    /// Show the Inspector, the Signals or the Plugins page.
     pub fn show_page(&mut self, tree: &mut NodeTree, page: Page) {
         self.page = page;
         let props = page == Page::Properties;
         set_visible(tree, self.scroll, props);
         set_visible(tree, self.card, props && self.node.is_some());
-        set_visible(tree, self.empty, self.node.is_none());
-        set_visible(tree, self.signals_scroll, !props && self.node.is_some());
-        for (b, on) in [(self.props_tab, props), (self.signals_tab, !props)] {
+        let (signals, plugins) = (page == Page::Signals, page == Page::Plugins);
+        set_visible(tree, self.empty, !plugins && self.node.is_none());
+        set_visible(tree, self.signals_scroll, signals && self.node.is_some());
+        set_visible(tree, self.plugins_scroll, plugins);
+        for (b, on) in [
+            (self.props_tab, props),
+            (self.signals_tab, signals),
+            (self.plugins_tab, plugins),
+        ] {
             if let Some(b) = node_mut::<Button>(tree, b) {
                 b.set_selected(on);
             }
@@ -935,11 +989,15 @@ impl Inspector {
     /// Every row shown: the properties, the process mode, the exports,
     /// the parameters, but none in a folded section.
     pub fn all_rows(&self) -> Vec<&PropRow> {
+        if self.page == Page::Plugins {
+            return self.panel_rows.iter().collect();
+        }
         self.rows
             .iter()
             .chain(&self.mode_row)
             .chain(&self.export_rows)
             .chain(&self.param_rows)
+            .chain(&self.plugin_rows)
             .filter(|r| self.row_open(r))
             .collect()
     }
@@ -1137,9 +1195,18 @@ impl Inspector {
         self.paint_tile(tree, selected.map(|_| (class, placed)));
         let props_page = self.page == Page::Properties;
         set_visible(tree, self.card, selected.is_some() && props_page);
-        set_visible(tree, self.empty, selected.is_none());
+        let signals_page = self.page == Page::Signals;
+        set_visible(
+            tree,
+            self.empty,
+            selected.is_none() && self.page != Page::Plugins,
+        );
         set_visible(tree, self.scroll, props_page);
-        set_visible(tree, self.signals_scroll, selected.is_some() && !props_page);
+        set_visible(
+            tree,
+            self.signals_scroll,
+            selected.is_some() && signals_page,
+        );
         if self.node != selected && (self.picking.is_some() || self.connecting.is_some()) {
             self.close_sheets(ctx);
         }
@@ -1371,7 +1438,7 @@ impl Inspector {
                     e.procgen
                         .as_ref()
                         .map(super::procgen_view::ProcgenView::shape),
-                    e.groups.clone(),
+                    (e.groups.clone(), super::plugin_rows::shape(&e.plugins)),
                     e.signals.clone(),
                     e.incoming.clone(),
                     e.editable,
@@ -1402,6 +1469,7 @@ impl Inspector {
         if let Some(view) = &extras.procgen {
             self.refresh_procgen(tree, view);
         }
+        super::plugin_rows::refresh(ctx, &mut self.plugin_rows, &extras.plugins);
         self.shown = extras.clone();
     }
 
@@ -1418,6 +1486,7 @@ impl Inspector {
             .export_rows
             .iter()
             .chain(&self.param_rows)
+            .chain(&self.plugin_rows)
             .map(|r| r.row)
             .collect();
         self.row_sections.retain(|(r, _)| !rows.contains(r));
@@ -1427,6 +1496,7 @@ impl Inspector {
         self.signal_actions.clear();
         self.export_rows.clear();
         self.param_rows.clear();
+        self.plugin_rows.clear();
         self.group_field = None;
         self.seed_label = None;
         self.seed_field = None;
@@ -1585,6 +1655,56 @@ impl Inspector {
             Button::new("Add").with_min_size(Vec2::new(0.0, CONTROL_H)),
         );
         self.extra_actions.push((b, Action::AddGroup));
+        for section in &extras.plugins {
+            let list = self.spawn_section(ctx, &section.title, false);
+            let fold = self.fold_key(&section.title);
+            let (rows, actions) = super::plugin_rows::spawn(ctx, list, section, self.icons);
+            self.row_sections
+                .extend(rows.iter().map(|r| (r.row, fold.clone())));
+            self.plugin_rows.extend(rows);
+            self.extra_actions.extend(actions);
+        }
+    }
+
+    /// Show the plugins' panels on their page. The same rows with other
+    /// values keep their widgets, so a field keeps the keys.
+    pub fn show_panels(
+        &mut self,
+        ctx: &mut NodeContext,
+        panels: Vec<crate::plugin_editors::Section>,
+    ) {
+        use super::plugin_rows::{refresh, shape, spawn};
+        if !self.dirty && shape(&panels) == shape(&self.panels) {
+            refresh(ctx, &mut self.panel_rows, &panels);
+            self.panels = panels;
+            return;
+        }
+        self.ui.close(ctx);
+        for id in std::mem::take(&mut self.panel_nodes) {
+            ctx.despawn(id);
+        }
+        self.panel_rows.clear();
+        self.panel_actions.clear();
+        for panel in &panels {
+            let column = ctx.spawn_child(
+                self.plugins_list,
+                VBox::new()
+                    .with_spacing(space::ROW_GAP)
+                    .with_padding(Margins::new(0.0, 0.0, 0.0, space::SECTION_GAP)),
+            );
+            self.panel_nodes.push(column);
+            ctx.spawn_child(
+                column,
+                Label::new(panel.title.clone())
+                    .with_font(FontRole::Strong)
+                    .with_ellipsis()
+                    .with_min_size(Vec2::new(0.0, ROW_H)),
+            );
+            let (rows, actions) = spawn(ctx, column, panel, self.icons);
+            self.panel_rows.extend(rows);
+            self.panel_actions.extend(actions);
+        }
+        self.panels = panels;
     }
 
     /// The Material section (v0.4 L2), named after the shader: one row
@@ -1749,6 +1869,7 @@ impl Inspector {
             .iter()
             .chain(&self.extra_actions)
             .chain(&self.signal_actions)
+            .chain(&self.panel_actions)
             .find(|(b, _)| *b == button)
             .map(|(_, a)| a.clone())
     }
@@ -1759,6 +1880,7 @@ impl Inspector {
             .iter()
             .chain(&self.extra_actions)
             .chain(&self.signal_actions)
+            .chain(&self.panel_actions)
             .find(|(_, a)| a == action)
             .map(|(b, _)| *b)
     }
@@ -1776,6 +1898,20 @@ impl Inspector {
     /// The command a row's ask makes, for the node shown.
     fn command_of(&self, act: RowAct) -> Option<Asked> {
         use EditorCommand as C;
+        // A plugin's panel needs no node.
+        if let RowAct::Edit { group, .. } | RowAct::Drag { group, .. } = &act
+            && *group == Group::Plugin
+        {
+            let rows = if self.page == Page::Plugins {
+                &self.panel_rows
+            } else {
+                &self.plugin_rows
+            };
+            return Some(Asked::Command(
+                super::plugin_rows::ask_of(rows, act)?
+                    .unwrap_or_else(|why| C::Inspect(InspectCommand::Note(why))),
+            ));
+        }
         let node = self.node?;
         let property = |key: &str| self.keys.iter().copied().find(|k| *k == key);
         Some(match act {
@@ -1892,6 +2028,18 @@ impl Inspector {
             | RowAct::Drag {
                 group: Group::Node, ..
             }
+            | RowAct::Edit {
+                group: Group::Plugin,
+                ..
+            }
+            | RowAct::Drag {
+                group: Group::Plugin,
+                ..
+            }
+            | RowAct::Reset {
+                group: Group::Plugin,
+                ..
+            }
             | RowAct::Pick { .. } => return None,
         })
     }
@@ -1947,14 +2095,16 @@ impl Inspector {
             }
             self.name_focused = name_focused;
         }
-        if self.node.is_none() || self.page != Page::Properties {
-            return;
-        }
+        let scroll = match self.page {
+            Page::Properties if self.node.is_some() => self.scroll,
+            Page::Plugins => self.plugins_scroll,
+            _ => return,
+        };
         // No area while a dialog or popup over the dock takes the pointer:
         // no row lights, no label starts a scrub.
         let pos = ctx.input().mouse_pos;
-        let area = prop_row::rect_of(ctx.tree(), self.scroll)
-            .filter(|_| prop_row::reaches(ctx.tree(), self.scroll, pos))
+        let area = prop_row::rect_of(ctx.tree(), scroll)
+            .filter(|_| prop_row::reaches(ctx.tree(), scroll, pos))
             .unwrap_or_default();
         let rows: Vec<PropRow> = self.all_rows().into_iter().cloned().collect();
         let refs: Vec<&PropRow> = rows.iter().collect();
@@ -2328,14 +2478,21 @@ impl EditorApp {
 fn sheet_click(ctx: &mut NodeContext, me: NodeId, button: NodeId) -> Option<Option<EditorCommand>> {
     use EditorCommand as C;
     let mut i = node_mut::<Inspector>(ctx.tree(), me)?.clone();
-    let out = if button == i.props_tab || button == i.signals_tab {
+    let out = if [i.props_tab, i.signals_tab, i.plugins_tab].contains(&button) {
         let page = if button == i.props_tab {
             Page::Properties
-        } else {
+        } else if button == i.signals_tab {
             Page::Signals
+        } else {
+            Page::Plugins
         };
         i.show_page(ctx.tree(), page);
         Some(None)
+    } else if let Some(Action::Plugin(row)) = i.action_of(button) {
+        Some(Some(C::AskPlugin(crate::plugin_editors::Ask::Row {
+            row,
+            value: None,
+        })))
     } else if let Some(action) = i.action_of(button) {
         let node = i.node?;
         Some(Some(match action {
@@ -2388,6 +2545,8 @@ fn sheet_click(ctx: &mut NodeContext, me: NodeId, button: NodeId) -> Option<Opti
                     add: true,
                 }
             }
+            // Taken above: it needs no node.
+            Action::Plugin(_) => return None,
             Action::Disconnect(index) => C::Disconnect(index),
             Action::Connect(signal) => {
                 let _ = node;
