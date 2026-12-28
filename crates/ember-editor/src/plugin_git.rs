@@ -342,6 +342,7 @@ impl Temp {
             std::process::id(),
             N.fetch_add(1, Ordering::Relaxed)
         ));
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut make = std::fs::DirBuilder::new();
         // Private plugins stay private on a computer others use.
         #[cfg(unix)]
