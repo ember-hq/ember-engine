@@ -15,10 +15,17 @@ ember-assets.workspace = true
 ember-servers.workspace = true
 ember-input.workspace = true
 ember-render-macroquad.workspace = true
-ember-audio-macroquad.workspace = true
 ember-macros.workspace = true
 glam.workspace = true
 ember-script = { workspace = true, optional = true }
+
+# What plays the sound (ADR-142): the system's device on the desktop,
+# the browser on the web.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ember-audio-cpal.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+ember-audio-macroquad.workspace = true
 
 [features]
 # Luau scripts attached to nodes (ADR-068): projects' `script:` entries

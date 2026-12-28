@@ -80,8 +80,10 @@ pub mod __private {
 
 /// What most game code needs: `use ember::prelude::*;`.
 pub mod prelude {
+    /// The window's sound under its older name, from when macroquad
+    /// played it everywhere: [`crate::host::Audio`].
+    pub use crate::host::Audio as MacroquadAudio;
     pub use crate::host::{WindowConfig, WindowIcon, open_window};
-    pub use ember_audio_macroquad::MacroquadAudio;
     pub use ember_core::math::{Rect, Transform2D};
     pub use ember_core::{Color, MainLoop, Object};
     pub use ember_input::prelude::*;

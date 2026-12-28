@@ -21,8 +21,9 @@ pub type WindowHost = Macroquad;
 /// What draws in that window.
 pub type WindowRenderer = <WindowHost as ember_servers::Host>::Renderer;
 
-/// What plays the editor's sounds, and a game's in Play.
-pub type WindowAudio = ember_audio_macroquad::MacroquadAudio;
+/// What plays the editor's sounds, and a game's in Play: the system's
+/// sound device (ADR-142), silent where there is none.
+pub type WindowAudio = ember_audio_cpal::CpalAudio;
 
 /// Open a window and run what `make` builds in it, until it ends.
 /// `make` is called once the window can be drawn in.
@@ -192,6 +193,8 @@ mod tests {
         let names = [
             concat!("ember_render_", "macroquad"),
             concat!("ember_audio_", "macroquad"),
+            concat!("ember_audio_", "cpal"),
+            concat!("Cpal", "Audio"),
             concat!("Macroquad", "Renderer"),
             concat!("Macroquad", "Audio"),
             concat!("macroquad", "::"),

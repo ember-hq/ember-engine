@@ -111,7 +111,7 @@ Sounds.
 
 | Call | |
 |---|---|
-| `audio.play(clip, volume?, pitch?)` | Plays a sound file once. Clips load on first use and stay loaded. |
+| `audio.play(clip, volume?, pitch?)` | Plays a sound file once; `pitch` is how fast and high (1 is normal, and a web build plays it as recorded). Clips load on first use and stay loaded. |
 | `audio.set_master_volume(volume)` | The volume of every sound and music, 0 to 1. |
 | `audio.master_volume() → number` | The volume of every sound and music (1 by default). |
 
@@ -492,7 +492,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 |---|---|---|---|
 | `stream` | string | `""` | The sound file it plays: WAV, Ogg or MP3, from the project. |
 | `volume` | number | `1` | How loud it plays: 0 is silent, 1 is the file's own level. |
-| `pitch` | number | `1` | How fast and high it plays: 1 is normal, 2 an octave up, 0.5 an octave down. |
+| `pitch` | number | `1` | How fast and high it plays: 1 is normal, 2 an octave up, 0.5 an octave down. A web build plays it as recorded. |
 | `autoplay` | bool | `false` | Plays the sound once, as soon as it has loaded. |
 
 ### Button
