@@ -284,6 +284,14 @@ impl Fonts {
         self.faces.contains_key(&id)
     }
 
+    /// Whether `font` has a shape of its own for `c`. One it has not is
+    /// drawn as the font's "no such character" shape, often a box. The
+    /// built-in font (`None`) has Latin-1 and the euro sign: no `…`,
+    /// no `›`, no arrows.
+    pub fn draws(&self, font: Option<FontId>, c: char) -> bool {
+        self.face(font).font.lookup_glyph_index(c) != 0
+    }
+
     /// `font`'s face: the built-in one for `None`, and for an id that
     /// is not (or no longer) a font.
     fn face(&self, font: Option<FontId>) -> &Face {
