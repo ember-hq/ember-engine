@@ -506,6 +506,13 @@ the starter kit.
 
 ### Fixed
 
+- **The game's dev console drew its prompt as a box.** The console is
+  drawn with the built-in font, which has Latin-1 and the euro sign and
+  nothing more, and its prompt was `›`. The prompt is now `>`, and what
+  the engine itself writes there with characters the font has not (the
+  helpers' `→`, a table cut short with `…`) is spelled plainly (`->`,
+  `...`). `Fonts::draws` tells whether a font has a character.
+
 - **A normal map is cut by its sprite, the first one too.** The first
   sprite with a normal map in a frame was not cut by its own picture,
   so a normal map saved opaque lit the floor in the sprite's clear
