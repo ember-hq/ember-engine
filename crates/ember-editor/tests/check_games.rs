@@ -618,3 +618,24 @@ fn a_plugins_editor_script_that_does_not_load_is_told() {
     assert_eq!(lines(&dir).len(), 1, "told once: {:?}", lines(&dir));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The editor gives no name with a quote in it, but a picture made
+/// elsewhere may have one, and it loads.
+#[test]
+fn a_file_with_an_apostrophe_in_its_name_is_found() {
+    let dir = temp("apostrophe");
+    write(&dir, "game.eproject", PROJECT);
+    write(&dir, "art/anna's_room.png", "");
+    let texture = |file: &str| {
+        format!("\n                \"texture\": String(\"art/{file}\"),\n            ")
+    };
+    let nodes = [
+        node("Wall", "Sprite", ".", "", &texture("anna's_room.png")),
+        node("Lost", "Sprite", ".", "", &texture("anna's_attic.png")),
+    ];
+    write(&dir, "scenes/main.escene", &scene(&nodes));
+    let said = lines(&dir);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("`Lost`: `texture` names `art/anna's_attic.png`, which is not there"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
