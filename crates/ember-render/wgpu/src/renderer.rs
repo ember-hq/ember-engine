@@ -20,8 +20,9 @@
 //! pipeline of its own and a block of values, all the frame's blocks in
 //! one buffer.
 //!
-//! Not drawn yet, and said so through `supports`: lights. The trait
-//! draws those nodes plainly.
+//! Lights are a picture of their own, multiplied over what was drawn
+//! (`lights`, ADR-141). Not yet: relief from normal maps, so a sprite
+//! with one is lit flat.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -35,15 +36,17 @@ use ember_servers::mesh::shapes::Shape;
 use ember_servers::rounded::{self, RoundedMesh};
 use ember_servers::text::{Fonts, GlyphQuad};
 use ember_servers::{
-    BlendMode, Camera2d, Circle, ClipStack, ColorVertex, FontId, Material, ParamKind,
-    RenderFeature, RenderStats, RenderingServer, ServerError, ShaderCode, ShaderId, ShaderTarget,
-    SpriteFx, TextMetrics, TextureFilter, TextureId, TransformStack, shader,
+    BlendMode, Camera2d, Circle, ClipStack, ColorVertex, FontId, Light, Material, Outlines,
+    ParamKind, RenderFeature, RenderStats, RenderingServer, ServerError, ShaderCode, ShaderId,
+    ShaderTarget, SpriteFx, TextMetrics, TextureFilter, TextureId, TransformStack, shader,
 };
 use glam::{Affine2, Vec2};
 
 use crate::gpu::{FORMAT, Gpu, Look, Vertex};
 use crate::shaders::{Frame, Lay, Program, Shaders};
 use crate::window::WindowLink;
+
+mod lights;
 
 /// A texture on the GPU, with the group that binds it for a draw.
 struct Picture {
@@ -70,6 +73,10 @@ enum Source {
     Layer(usize),
     /// What was under a screen effect when it was drawn.
     Seen,
+    /// A round light's fall-off.
+    Glow,
+    /// The light map, as the last lights left it.
+    LightMap,
 }
 
 /// A run of triangles drawn in one call.
@@ -161,6 +168,9 @@ pub struct WgpuRenderer {
     layer_targets: Vec<Option<Canvas>>,
     /// What a screen effect reads: a copy of what was under it.
     seen: Option<Canvas>,
+    /// The light map and a light's fall-off, once a frame had lights.
+    light_map: Option<Canvas>,
+    glow: Option<Picture>,
     shaders: Shaders,
     /// The list's draws through a shader, and their blocks end to end.
     materials: Vec<MaterialDraw>,
@@ -340,6 +350,8 @@ impl WgpuRenderer {
             layers: Vec::new(),
             layer_targets: Vec::new(),
             seen: None,
+            light_map: None,
+            glow: None,
             shaders: Shaders::default(),
             materials: Vec::new(),
             blocks: Vec::new(),
@@ -563,6 +575,11 @@ impl WgpuRenderer {
             Source::Grown => canvas(&self.grown),
             Source::Layer(depth) => self.layer_targets.get(depth).and_then(canvas),
             Source::Seen => canvas(&self.seen),
+            Source::Glow => self
+                .glow
+                .as_ref()
+                .map(|p| (&p.texture, TextureFilter::Linear)),
+            Source::LightMap => canvas(&self.light_map),
         }
     }
 
@@ -686,6 +703,19 @@ impl WgpuRenderer {
 
     /// [`emit`](Self::emit) with a look of its own.
     fn emit_with(&mut self, source: Source, look: Look, corners: &[Vertex], indices: &[u16]) {
+        self.emit_clipped(source, look, self.scissor(), corners, indices);
+    }
+
+    /// [`emit_with`](Self::emit_with) with a clip of its own: `None`
+    /// for none at all.
+    fn emit_clipped(
+        &mut self,
+        source: Source,
+        look: Look,
+        scissor: Option<(u32, u32, u32, u32)>,
+        corners: &[Vertex],
+        indices: &[u16],
+    ) {
         if indices.is_empty() {
             return;
         }
@@ -695,7 +725,6 @@ impl WgpuRenderer {
         self.indices
             .extend(indices.iter().map(|i| base + u32::from(*i)));
         self.stats.vertices += corners.len() as u64;
-        let scissor = self.scissor();
         match self.calls.last_mut() {
             Some(c) if c.source == source && c.look == look && c.scissor == scissor => {
                 c.count += indices.len() as u32;
@@ -1115,6 +1144,8 @@ impl WgpuRenderer {
                         .and_then(|t| t.as_ref())
                         .map(|c| &c.picture.bind),
                     Source::Seen => self.seen.as_ref().map(|c| &c.picture.bind),
+                    Source::Glow => self.glow.as_ref().map(|p| &p.bind),
+                    Source::LightMap => self.light_map.as_ref().map(|c| &c.picture.bind),
                 };
                 // A texture destroyed since it was drawn with: skipped.
                 let Some(bind) = bind else { continue };
@@ -2000,6 +2031,14 @@ impl RenderingServer for WgpuRenderer {
         self.emit_with(source, Look::Opaque, &corners, &QUAD_INDICES);
     }
 
+    fn draw_lights(&mut self, ambient: Color, lights: &[Light], shadows: &[Outlines]) {
+        self.lights_over(ambient, lights, shadows, false);
+    }
+
+    fn draw_unlit(&mut self, ambient: Color, lights: &[Light], shadows: &[Outlines]) {
+        self.lights_over(ambient, lights, shadows, true);
+    }
+
     fn draw_sprite_fx(
         &mut self,
         texture: TextureId,
@@ -2303,13 +2342,14 @@ impl RenderingServer for WgpuRenderer {
     }
 
     fn supports(&self, feature: RenderFeature) -> bool {
-        // Lights and shadows are the next stage (ADR-134).
         matches!(
             feature,
             RenderFeature::AlphaBlending
                 | RenderFeature::BlendModes
                 | RenderFeature::Pictures
                 | RenderFeature::CustomShaders
+                | RenderFeature::Lights
+                | RenderFeature::Shadows
         )
     }
 
