@@ -146,9 +146,11 @@ GitHub's Linux runners have no sound card, and their kernel has no
 sound at all (see [What was tried first](#what-was-tried-first)). So
 the device is a program. The job starts PulseAudio, the sound server
 many Linux desktops run, with one **null sink**: a device that plays to
-nobody, at the pace of a real card. ALSA's default device is sent to
-PulseAudio (`~/.asoundrc`), and the engine opens that default through
-cpal, as it does on a desktop.
+nobody, at the pace of a real card. ALSA's default device goes to
+PulseAudio, and the engine opens that default through cpal, as it does
+on a desktop. (Ubuntu's own ALSA files send the default to PulseAudio
+while it runs, and win over `~/.asoundrc`; the job writes one all the
+same, to say it outright.)
 
 `scripts/rig/tone-check.py` records what the sink was given (`parec` on
 the sink's monitor) while the sound check's game
@@ -183,8 +185,9 @@ sides, with 100.0% of the sound being the tone.
 Two gates test the check itself. `scripts/rig/tone.py` run alone
 judges recordings it makes: it must pass the tone and refuse silence, a
 wrong pitch, a wrong rate, half the level, a clipped, a holed, a noisy,
-a one-sided and a too-long one. And the job first plays the tone into
-an ALSA device that throws everything away: that run must fail.
+a one-sided and a too-long one. And the job first runs the whole check
+with a second null sink as the default device, so the tone goes where
+nobody records: that run must fail.
 
 The recording is the job's artifact (`tone-check`, `recorded.wav`), to
 listen to.

@@ -339,21 +339,26 @@ jobs:
           pactl info
           pactl list short sinks
           pactl list short sources
-      # The gate itself: with ALSA's default device one that throws
-      # everything away, the sink hears nothing and the check must fail
-      # (exit code 1).
-      - name: the check fails when the tone goes nowhere
+      # ALSA's default device, the one the engine opens, goes to the
+      # sound server. Ubuntu's own ALSA files already do this while
+      # PulseAudio runs (and win over ~/.asoundrc); this says it outright.
+      - name: ALSA's default device is the sound server
+        run: printf '%s\n' 'pcm.!default { type pulse }' 'ctl.!default { type pulse }' > ~/.asoundrc
+      # The gate itself: with another sink as the default, the tone goes
+      # where nobody records and the check must fail (exit code 1).
+      - name: the check fails when the tone goes elsewhere
         run: |
-          printf '%s\n' 'pcm.!default { type null }' > ~/.asoundrc
+          pactl load-module module-null-sink sink_name=ember_elsewhere rate=48000 format=s16le channels=2
+          pactl set-default-sink ember_elsewhere
           set +e
-          xvfb-run -a -s "-screen 0 1280x720x24" python3 scripts/rig/tone-check.py --out target/rig/tone-nowhere
+          xvfb-run -a -s "-screen 0 1280x720x24" python3 scripts/rig/tone-check.py --out target/rig/tone-elsewhere
           code=$?
+          set -e
+          pactl set-default-sink ember_rig
           if [ "$code" != 1 ]; then
-            echo "::error::the sound check ended with $code with the tone going nowhere, not 1"
+            echo "::error::the sound check ended with $code with the tone going elsewhere, not 1"
             exit 1
           fi
-      - name: ALSA's default device is the sink
-        run: printf '%s\n' 'pcm.!default { type pulse }' 'ctl.!default { type pulse }' > ~/.asoundrc
       - name: sound check (virtual display, PulseAudio null sink)
         run: xvfb-run -a -s "-screen 0 1280x720x24" python3 scripts/rig/tone-check.py
       # The recording, to listen to.
