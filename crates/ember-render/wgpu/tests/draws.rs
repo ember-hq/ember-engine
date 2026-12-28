@@ -9,7 +9,7 @@ use ember_core::{Color, Image};
 use ember_render_wgpu::{Wgpu, WgpuRenderer};
 use ember_servers::{
     Backend, BlendMode, Builtin, Camera2d, Circle, Material, Picture, RenderFeature,
-    RenderingServer, ShaderRef, TextureFilter,
+    RenderingServer, ShaderCode, ShaderRef, SpriteFx, TextureFilter,
 };
 use glam::{Affine2, Vec2};
 
@@ -346,11 +346,8 @@ fn it_says_what_it_does_not_draw_yet() {
     assert!(r.supports(RenderFeature::AlphaBlending));
     assert!(r.supports(RenderFeature::BlendModes));
     assert!(r.supports(RenderFeature::Pictures));
-    for later in [
-        RenderFeature::Lights,
-        RenderFeature::Shadows,
-        RenderFeature::CustomShaders,
-    ] {
+    assert!(r.supports(RenderFeature::CustomShaders));
+    for later in [RenderFeature::Lights, RenderFeature::Shadows] {
         assert!(!r.supports(later), "{later:?}");
     }
     assert_eq!(r.pixel_density(), 1.0);
@@ -673,6 +670,119 @@ fn a_sprite_is_drawn_through_a_shader_that_reads_a_second_picture() {
 }
 
 #[test]
+fn a_games_own_shader_draws_and_its_mistakes_are_told_at_their_line() {
+    let Some(mut r) = renderer() else { return };
+    let text = "\
+// Half of the picture painted, the right half left.
+uniform vec4 paint = vec4(0.0, 0.0, 1.0, 1.0); // the colour
+uniform bool on = true; // whether it paints at all
+uniform sampler2D other; // a second picture
+
+vec4 fragment() {
+    vec4 c = pick(UV);
+    if (on && LOCAL.x < 0.5) {
+        c.rgb = paint.rgb * texture2D(other, vec2(0.5)).rgb;
+    }
+    return c;
+}
+";
+    let code = ShaderCode::parse("shaders/half.eshader", text).unwrap();
+    let id = r.create_shader(&code).expect("it compiles");
+    let white = r
+        .create_texture(&Image::from_rgba8(1, 1, vec![255; 4]).unwrap())
+        .unwrap();
+    let mut values = [[0.0; 4]; 16];
+    let n = code.values(&Default::default(), &mut values);
+    values[2] = [white.raw() as f32, 1.0, 1.0, 1.0];
+    let whole = Rect::new(0.0, 0.0, W as f32, H as f32);
+    let image = frame(&mut r, |r| {
+        r.draw_rect(whole, RED);
+        let half = Material {
+            shader: ShaderRef::Custom(id),
+            values: &values[..n],
+            time: 0.0,
+        };
+        r.draw_screen_material(whole, &half);
+    });
+    assert_eq!(at(&image, 10, 10), BLUE_PX);
+    assert_eq!(at(&image, 31, 40), BLUE_PX);
+    assert_eq!(at(&image, 32, 40), RED_PX);
+    // The same on a sprite, with the bool off: as it is.
+    let sprite = four(&mut r);
+    values[1] = [0.0; 4];
+    let dst = Rect::new(8.0, 8.0, 16.0, 16.0);
+    let image = frame(&mut r, |r| {
+        let off = Material {
+            shader: ShaderRef::Custom(id),
+            values: &values[..n],
+            time: 0.0,
+        };
+        r.draw_sprite_material(sprite, dst, None, WHITE, &off);
+    });
+    assert_eq!(at(&image, 10, 10), RED_PX);
+    // Forgotten, it is drawn plainly.
+    r.destroy_shader(id);
+    values[1] = [1.0, 0.0, 0.0, 0.0];
+    let image = frame(&mut r, |r| {
+        let gone = Material {
+            shader: ShaderRef::Custom(id),
+            values: &values[..n],
+            time: 0.0,
+        };
+        r.draw_sprite_material(sprite, dst, None, WHITE, &gone);
+    });
+    assert_eq!(at(&image, 10, 10), RED_PX);
+    assert_eq!(at(&image, 20, 10), GREEN_PX);
+
+    // A mistake on the file's fourth line is told there, and the game
+    // goes on.
+    let wrong = "\
+uniform float k = 1.0; // how much
+vec4 fragment() {
+    vec4 c = pick(UV);
+    return c * nothing_by_this_name;
+}
+";
+    let code = ShaderCode::parse("shaders/wrong.eshader", wrong).unwrap();
+    let error = r.create_shader(&code).expect_err("it does not compile");
+    let said = error.to_string();
+    assert!(said.contains("shaders/wrong.eshader:4"), "{said}");
+    let image = frame(&mut r, |r| r.draw_sprite(sprite, dst, None, WHITE));
+    assert_eq!(at(&image, 10, 10), RED_PX);
+}
+
+#[test]
+fn a_sprite_takes_a_flash_and_an_outline() {
+    let Some(mut r) = renderer() else { return };
+    let sprite = four(&mut r);
+    let dst = Rect::new(16.0, 16.0, 16.0, 16.0);
+    let fx = SpriteFx {
+        flash: Color::new(0.0, 1.0, 0.0, 1.0),
+        outline: Color::new(0.0, 0.0, 1.0, 1.0),
+    };
+    let image = frame(&mut r, |r| r.draw_sprite_fx(sprite, dst, None, WHITE, fx));
+    // Painted whole, with a line one texture pixel (8 here) around it.
+    for (x, y) in [(18, 18), (30, 18), (18, 30), (30, 30)] {
+        assert_eq!(at(&image, x, y), GREEN_PX, "{x},{y}");
+    }
+    for (x, y) in [(12, 20), (35, 20), (20, 12), (20, 35)] {
+        assert_eq!(at(&image, x, y), BLUE_PX, "the line at {x},{y}");
+    }
+    for (x, y) in [(6, 20), (41, 20), (20, 6), (20, 41), (12, 12)] {
+        assert_eq!(at(&image, x, y), BLACK_PX, "past the line at {x},{y}");
+    }
+    // No effect, or a blend it is not made for: the sprite as it is.
+    let image = frame(&mut r, |r| {
+        r.draw_sprite_fx(sprite, dst, None, WHITE, SpriteFx::NONE);
+        r.set_blend(BlendMode::Add);
+        r.draw_sprite_fx(sprite, Rect::new(40.0, 16.0, 16.0, 16.0), None, WHITE, fx);
+    });
+    assert_eq!(at(&image, 18, 18), RED_PX);
+    assert_eq!(at(&image, 12, 20), BLACK_PX);
+    assert_eq!(at(&image, 42, 18), RED_PX);
+}
+
+#[test]
 fn a_layer_in_a_picture_keeps_the_pictures_pixels() {
     let Some(mut r) = renderer() else { return };
     let paint = values(Builtin::Flash, &[GREEN_PAINT]);
@@ -691,6 +801,18 @@ fn a_layer_in_a_picture_keeps_the_pictures_pixels() {
     for (x, y) in [(7, 8), (12, 11), (8, 7), (11, 12)] {
         assert_eq!(at(&image, x, y), BLACK_PX, "{x},{y}");
     }
+    // A layer left open in the picture ends with it: the frame is the
+    // frame's size again, and what follows is drawn on it.
+    let image = frame(&mut r, |r| {
+        assert!(r.begin_picture(Picture::Canvas, 16, 12, Color::new(0.0, 0.0, 0.0, 1.0)));
+        assert!(r.begin_layer(Rect::new(0.0, 0.0, 16.0, 12.0)));
+        r.draw_rect(Rect::new(2.0, 2.0, 1.0, 1.0), RED);
+        r.end_picture();
+        r.draw_picture(Picture::Canvas, Rect::new(0.0, 0.0, W as f32, H as f32));
+        r.draw_rect(Rect::new(40.0, 30.0, 4.0, 4.0), RED);
+    });
+    assert_eq!(at(&image, 9, 9), BLACK_PX);
+    assert_eq!(at(&image, 41, 31), RED_PX);
 }
 
 /// Not a check: prints what a small frame costs. `cargo test --release

@@ -1,5 +1,5 @@
-//! Shaders on wgpu (ADR-140): the built-in ones, each made a program
-//! the first time it is drawn with. A game's own come next.
+//! Shaders on wgpu (ADR-140): the built-in and a game's `.eshader`s,
+//! each made a program the first time it is drawn with.
 //!
 //! The engine writes a shader out as WGSL with no GPU (ADR-138), with
 //! the layout of its one uniform block. A program is that fragment
@@ -14,7 +14,8 @@ use std::sync::Arc;
 
 use ember_servers::shader::{BLOCK_BINDING, UniformBlock, picture_bindings};
 use ember_servers::{
-    BlendMode, Material, ParamKind, ShaderCode, ShaderError, ShaderRef, ShaderTarget, ShaderVariant,
+    BlendMode, Material, ParamKind, ServerError, ShaderCode, ShaderError, ShaderId, ShaderRef,
+    ShaderTarget, ShaderVariant,
 };
 
 use crate::gpu::Gpu;
@@ -106,19 +107,79 @@ impl Program {
 
 type Key = (ShaderRef, ShaderTarget, Lay, wgpu::TextureFormat);
 
+/// A sprite's flash and outline (`SpriteFx`), as the OpenGL backend
+/// writes them: the paint under the tint, then a line one texture pixel
+/// wide where the picture is clear next to where it is not.
+const FX: &str = "\
+uniform vec4 flash = vec4(1.0, 1.0, 1.0, 0.0); // the paint; its alpha is how much
+uniform vec4 outline = vec4(1.0, 1.0, 1.0, 0.0); // the line; clear: none
+
+vec4 at(vec2 p) {
+    vec2 inside = step(ember_bounds.xy, p) * step(p, ember_bounds.zw);
+    return texture2D(Texture, p) * inside.x * inside.y;
+}
+
+vec4 fragment() {
+    vec4 c = at(UV);
+    c.rgb = mix(c.rgb, flash.rgb, flash.a);
+    c *= COLOR;
+    vec2 dx = vec2(PIXEL_SIZE.x, 0.0);
+    vec2 dy = vec2(0.0, PIXEL_SIZE.y);
+    float near = max(max(at(UV + dx).a, at(UV - dx).a), max(at(UV + dy).a, at(UV - dy).a));
+    float line = near * (1.0 - c.a) * outline.a;
+    float a = c.a + line;
+    return vec4((c.rgb * c.a + outline.rgb * line) / max(a, 0.001), a);
+}
+";
+
+/// The id the sprite effect is kept under: one no game is ever given.
+const FX_ID: u64 = u64::MAX;
+
 #[derive(Default)]
 pub struct Shaders {
+    /// A game's own, by the id it was given.
+    custom: HashMap<ShaderId, ShaderCode>,
+    next: u64,
     /// `None`: it could not be made, said once.
     compiled: HashMap<Key, Option<Arc<Program>>>,
 }
 
 impl Shaders {
-    /// The code of `shader`, if this backend draws it.
+    /// Take a game's shader. What is wrong with it is told now, at the
+    /// file's line: the engine's own check (ADR-138), which says the
+    /// same on every system. Its programs are made when it is drawn.
+    pub fn create(&mut self, code: &ShaderCode) -> Result<ShaderId, ServerError> {
+        code.wgsl(ShaderTarget::Picture, ShaderVariant::Plain)
+            .map_err(ServerError::from)?;
+        self.next += 1;
+        let id = ShaderId::new(self.next);
+        self.custom.insert(id, code.clone());
+        Ok(id)
+    }
+
+    /// The sprite effect (a flash, an outline) as a shader: its values
+    /// are the flash, then the outline. `None` if it cannot be read,
+    /// which the tests rule out.
+    pub fn fx(&mut self) -> Option<ShaderRef> {
+        let id = ShaderId::new(FX_ID);
+        if let std::collections::hash_map::Entry::Vacant(slot) = self.custom.entry(id) {
+            slot.insert(ShaderCode::parse("sprite effect", FX).ok()?);
+        }
+        Some(ShaderRef::Custom(id))
+    }
+
+    /// Forget `id`. Draws already in the frame keep their program.
+    pub fn destroy(&mut self, id: ShaderId) {
+        self.custom.remove(&id);
+        self.compiled
+            .retain(|key, _| key.0 != ShaderRef::Custom(id));
+    }
+
+    /// The code of `shader`, if it is still there.
     pub fn code(&self, shader: ShaderRef) -> Option<&ShaderCode> {
         match shader {
             ShaderRef::Builtin(b) => Some(b.code()),
-            // A game's own shaders are the next step: drawn plainly.
-            ShaderRef::Custom(_) => None,
+            ShaderRef::Custom(id) => self.custom.get(&id),
         }
     }
 
@@ -250,6 +311,17 @@ mod tests {
             Lay::Blend(BlendMode::Screen),
             Lay::Replace,
         ];
+        let fx = ShaderCode::parse("sprite effect", FX).expect("the sprite effect is read");
+        let made = make(
+            &gpu,
+            &fx,
+            ShaderTarget::Picture,
+            lays[0],
+            crate::gpu::FORMAT,
+        );
+        if let Err(e) = made {
+            panic!("the sprite effect: {e}");
+        }
         for shader in Builtin::ALL {
             for target in [ShaderTarget::Picture, ShaderTarget::Screen] {
                 for lay in lays {
