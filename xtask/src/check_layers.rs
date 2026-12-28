@@ -107,7 +107,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
     // game is played.
     ("ember-render-wgpu", &["ember-servers", "ember-core"]),
     ("ember-audio-macroquad", &["ember-servers"]),
-    ("ember-audio-cpal", &["ember-servers"]),
+    // ember-core: its log, to say when no sound device opens.
+    ("ember-audio-cpal", &["ember-servers", "ember-core"]),
     // The physics server's rigid backend runs on Ember's own physics
     // library (ADR-118).
     // ember-input: a host hands a game its input (ADR-136).
