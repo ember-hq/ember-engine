@@ -504,6 +504,39 @@ the starter kit.
   its frame times in `window.__ember`: type `__ember.stats()` in the
   browser's console to see the mean and p95 frame time.
 
+### Changed
+
+- **Sound on the desktop is the engine's own** (ADR-142, stage 4 of
+  ADR-134). A desktop game, the player and the editor now play through
+  a mixer of the engine's (`ember_servers::mixer`) on the system's
+  sound device (a new crate, `ember-audio-cpal`, on cpal), in place of
+  macroquad's sound. WAV, Ogg Vorbis and MP3 are decoded by one
+  library. A game hears three things differently on the desktop:
+  - `pitch` is heard (`AudioPlayer`'s `pitch`, `audio.play`'s third
+    argument). It was accepted and ignored: a game that set it will
+    now hear it.
+  - A volume or a stop is for the one sound. It reached every sound
+    playing the same clip.
+  - The master volume is followed by what is already playing. It was
+    applied to the next sound only, so music stayed as loud until its
+    own volume was set again.
+
+  A change of volume and a stop now take 5 ms in place of a cut, so
+  they do not click. With no sound device the game runs silent, as
+  before; if the device goes away, sound goes on unheard and comes
+  back with it. At most 64 sounds play at once: one more takes the
+  place of the oldest that is not looped. **A web build sounds as it
+  did**: the browser decodes and plays, `pitch` is ignored there, and
+  a volume or a stop is for the clip. `supports(PitchShift)` tells the
+  two apart. Building on Linux needs ALSA's development files
+  (`libasound2-dev`), as it did. cpal is under the Apache-2.0 licence.
+- **`ember-audio-macroquad` is the web's sound only.** It calls the
+  audio of macroquad's JavaScript bundle by bindings of the engine's
+  own, and macroquad's `audio` feature and `quad-snd` are out of the
+  build. `MacroquadAudio::adopt_clip` and the crate's `mq_audio`
+  re-export are gone with them. `ember::prelude::MacroquadAudio` is
+  kept as another name for `ember::host::Audio`.
+
 ### Fixed
 
 - **The game's dev console drew its prompt as a box.** The console is

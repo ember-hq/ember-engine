@@ -20,7 +20,9 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "ember-input",
             "ember-core",
             "ember-render-macroquad",
+            // The web's sound and the desktop's (ADR-142).
             "ember-audio-macroquad",
+            "ember-audio-cpal",
             "ember-macros",
             // Behind the `script` feature (ADR-068).
             "ember-script",
@@ -43,7 +45,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             // and play a game in either's window.
             "ember-render-wgpu",
             "ember-host-winit",
-            "ember-audio-macroquad",
+            "ember-audio-cpal",
             "ember-macros",
             // Reads scripts' exports and signals; runs them in Play (v0.3 E4).
             "ember-script",
@@ -99,7 +101,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
     // The second backend (ADR-139): what it draws, and nothing of how a
     // game is played.
     ("ember-render-wgpu", &["ember-servers", "ember-core"]),
-    ("ember-audio-macroquad", &["ember-servers", "ember-core"]),
+    ("ember-audio-macroquad", &["ember-servers"]),
+    ("ember-audio-cpal", &["ember-servers"]),
     // The physics server's rigid backend runs on Ember's own physics
     // library (ADR-118).
     // ember-input: a host hands a game its input (ADR-136).
@@ -140,6 +143,8 @@ const OWNED: &[(&str, &str)] = &[
     // One crate opens windows with winit, one reads pads with gilrs.
     ("winit", "ember-host-winit"),
     ("gilrs", "ember-gamepads"),
+    // One crate reaches the sound device through cpal (ADR-142).
+    ("cpal", "ember-audio-cpal"),
 ];
 
 /// What a game may depend on: the facade, and the editor as a

@@ -1,9 +1,9 @@
 //! The web's `AudioServer`: the browser decodes and plays, through the
 //! audio part of macroquad's JavaScript bundle (ADR-142).
 //!
-//! The bundle registers nine functions whether or not anything calls
-//! them. quad-snd used to; since macroquad's `audio` feature is off on
-//! the web, the engine calls them by the bindings below (`Browser`).
+//! The bundle registers its audio functions whether or not anything
+//! calls them. quad-snd used to; since macroquad's `audio` feature is
+//! off, the engine calls them by the bindings below (`Browser`).
 //! What a game hears is what it heard: the browser decodes a clip in
 //! the background, so `load_clip` gives its number at once and a clip
 //! played before it is ready is skipped (ADR-020); `pitch` is ignored;
