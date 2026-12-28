@@ -4,10 +4,10 @@ Status: proposed 2026-12-28 (engine v0.4.x; stage 3 of ADR-134:
 lights).
 Move this page to the design notes' decisions page when it is accepted.
 
-This page is written in parts, as the stage's pull requests land. Part
-one moves what a light is made of into the engine; part two is lights
-and shadows on wgpu; part three is relief from normal maps, which ends
-the stage.
+This page was written in parts, as the stage's pull requests landed.
+Part one moves what a light is made of into the engine; part two is
+lights and shadows on wgpu; part three is relief from normal maps,
+which ends the stage.
 
 ## Context
 
@@ -116,9 +116,84 @@ approved pictures, counting every pixel that is not the same:
 
 No picture got an approved one of its own.
 
+### Relief is a picture of normals the lights read
+
+A sprite's normal map is not drawn when it is asked for. It is noted,
+and written when the darkness is drawn, into a picture the size of the
+surface that keeps the way each pixel faces: cleared to "facing the
+viewer" with alpha 0, never smoothed. A light then reads it. Its glow
+is drawn by a shader of the engine's own, through stage 2's material
+path, which finds each pixel's place from the glow's own coordinates,
+reads the normal there, and dims the light by how far the surface
+turns away from it (never brighter than a flat surface). Where the
+picture's alpha is 0 the light is flat, so a game without normal maps
+is lit as before, and so is a frame with none in it: the picture is
+not made, and the lights use part two's plain looks.
+
+What is drawn over a normal map must not be lit by the relief under
+it. So a sprite, a rectangle and a shape drawn after it are noted too,
+as flat spots, and written in their order. A flat spot is noted only
+where there is relief to cover, only in the plain blend, never inside a
+layer. This is the OpenGL backend's rule (ADR-111), one for one, and
+the normals are turned, flipped and mirrored with their sprite by the
+same four numbers (`mesh::lights::normal_basis`).
+
+The two shaders are texts in the engine's shader language, as the
+unlit one is. Two more blends join the material pipelines for the lit
+glow: added, and added through the map's alpha where the light is
+shaded. The relief picture reaches a material as a source of the
+renderer's own, in place of a picture a game would give.
+
+### A normal map shows only where its sprite does
+
+The sprite drawn just before a normal map, at the same place, is its
+mask: the relief is written with the lesser of the two alphas. Writing
+this for wgpu showed two mistakes on the OpenGL backend, fixed with it.
+
+- The first sprite with a normal map in a frame had no mask. A sprite
+  was remembered only as a flat spot, and a flat spot is noted only
+  over relief, so with none yet the sprite was forgotten. A normal map
+  saved opaque then lit the floor in its sprite's clear corners as if
+  it were the stone: 2,560 pixels of a 96 by 96 stone, by hand. The
+  sprite is now kept for the normal map that follows either way.
+- A sprite with a normal map drawn after a shape was written flat when
+  its mask changed. Changing the mask draws macroquad's queue first,
+  and drawing leaves a material with the uniforms of the last draw in
+  it, the shape's, where ours were thought to be set already. They are
+  set again after it. Of three stones with a shape before the third,
+  the third was lit flat: 5,867 of its 9,216 pixels.
+
+No approved picture showed either: the kit's normal maps were saved
+with their sprite's alpha, and no check drew a shape between two
+sprites with normal maps whose pictures differ, each after one that
+had a mask. The light check's normal map is now saved opaque, so its
+picture holds the first. The carve check's picture holds the second
+now that its first log has a mask (with the first fix alone it changed
+by 3,748 pixels), and so does a test of the editor's own, which draws
+a shape before or between three stones and wants the same picture.
+All twenty OpenGL pictures are the same to the pixel after both fixes.
+
+### All twenty pictures
+
+With relief the wgpu backend draws every approved picture, and the
+test's list of the games it could draw is gone. Against the OpenGL
+backend's pictures on macOS: the carve check 0 pixels, the light check
+2 pixels by one step. By hand, a scene of turned, flipped and mirrored
+stones, a half-clear patch and a flat sprite over them, a shadow with
+a soft edge across one, a light past full strength and a beam: 0 of
+57,600. Three stones with a shape between them, the scene that showed
+the second mistake: 0 of 57,600.
+
+Thirteen of the twenty match to the pixel. The seven that do not are
+listed with their counts in `picture_approval.rs`; each is the centre
+rule of ADR-139, a minified texture, or a single step of rounding.
+
 ## Open
 
-- Part three: relief from normal maps. Until then wgpu lights a sprite
-  with a normal map flat, and the light check and the carve check wait.
-- Lights in a wgpu window are drawn by the same code but were looked
-  at off screen only.
+- Lights and relief in a wgpu window are drawn by the same code but
+  were looked at off screen only.
+- The cost of many sprites with normal maps: each distinct one is a
+  bind group in the relief pass, and each light with relief one more.
+  Not measured; no kit game has more than a few.
+- `supports` still says no to texture arrays and instancing, which the
+  OpenGL backend does not have either.

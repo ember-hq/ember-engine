@@ -1050,6 +1050,229 @@ fn lights_in_a_picture_and_under_a_clip_stay_in_their_place() {
     assert_eq!(at(&clipped, 40, 10), [255, 255, 255, 255]);
 }
 
+/// A texture one pixel high, read sharp.
+fn strip(r: &mut WgpuRenderer, pixels: &[[u8; 4]]) -> ember_servers::TextureId {
+    let image = Image::from_rgba8(pixels.len() as u32, 1, pixels.concat()).unwrap();
+    let id = r.create_texture(&image).unwrap();
+    r.set_texture_filter(id, TextureFilter::Nearest);
+    id
+}
+
+/// Normals leaning right and left, as a normal map's colours.
+const LEANS_RIGHT: [u8; 4] = [218, 128, 218, 255];
+const LEANS_LEFT: [u8; 4] = [37, 128, 218, 255];
+const OPAQUE: [u8; 4] = [255; 4];
+const CLEAR: [u8; 4] = [255, 255, 255, 0];
+
+/// Where the relief tests draw their sprite, left of their light: its
+/// left half shows the strip's first pixel.
+const STONE: Rect = Rect::new(4.0, 16.0, 16.0, 16.0);
+
+/// A low light in the middle of the frame, over white.
+fn low_light(r: &mut WgpuRenderer) {
+    let mut light = lamp(Vec2::new(32.0, 24.0), 60.0);
+    light.height = 6.0;
+    r.draw_lights(DARK, &[light], &[]);
+}
+
+#[test]
+fn a_normal_map_is_lit_where_it_faces_the_light() {
+    let Some(mut r) = renderer() else { return };
+    let white = strip(&mut r, &[OPAQUE]);
+    let normals = strip(&mut r, &[LEANS_RIGHT, LEANS_LEFT]);
+    let image = frame(&mut r, |r| {
+        white_frame(r);
+        r.draw_sprite(white, STONE, None, WHITE);
+        r.draw_normal_map(normals, STONE, None);
+        low_light(r);
+    });
+    // The half that leans toward the light is as bright as the flat
+    // floor the same distance the other side of it; the half that
+    // leans away gets none of it, though it is nearer.
+    let floor = at(&image, 55, 24);
+    assert!(floor[0] > DARK_PX[0] + 100, "{floor:?}");
+    assert!(
+        near(at(&image, 8, 24), floor, 2),
+        "{:?} {floor:?}",
+        at(&image, 8, 24)
+    );
+    assert!(
+        near(at(&image, 16, 24), DARK_PX, 2),
+        "{:?}",
+        at(&image, 16, 24)
+    );
+    // The floor around the sprite is lit flat, as with no normal map.
+    assert!(near(at(&image, 12, 40), at(&image, 51, 40), 2));
+}
+
+#[test]
+fn a_flipped_or_turned_sprite_turns_its_normals_with_it() {
+    let Some(mut r) = renderer() else { return };
+    let white = strip(&mut r, &[OPAQUE]);
+    let normals = strip(&mut r, &[LEANS_RIGHT, LEANS_LEFT]);
+    // Mirrored, the picture's two halves change places and each leans
+    // the other way: again the left half faces the light.
+    let flipped = frame(&mut r, |r| {
+        white_frame(r);
+        let mirrored = Some(Rect::new(2.0, 0.0, -2.0, 1.0));
+        r.draw_sprite(white, STONE, None, WHITE);
+        r.draw_normal_map(normals, STONE, mirrored);
+        low_light(r);
+    });
+    let floor = at(&flipped, 55, 24);
+    assert!(
+        near(at(&flipped, 8, 24), floor, 2),
+        "{:?}",
+        at(&flipped, 8, 24)
+    );
+    assert!(
+        near(at(&flipped, 16, 24), DARK_PX, 2),
+        "{:?}",
+        at(&flipped, 16, 24)
+    );
+
+    // Turned half way round about its middle: the same.
+    let turned = frame(&mut r, |r| {
+        white_frame(r);
+        let middle = Vec2::new(12.0, 24.0);
+        r.push_transform(
+            Affine2::from_translation(middle)
+                * Affine2::from_angle(std::f32::consts::PI)
+                * Affine2::from_translation(-middle),
+        );
+        r.draw_sprite(white, STONE, None, WHITE);
+        r.draw_normal_map(normals, STONE, None);
+        r.pop_transform();
+        low_light(r);
+    });
+    assert!(
+        near(at(&turned, 8, 24), floor, 2),
+        "{:?}",
+        at(&turned, 8, 24)
+    );
+    assert!(
+        near(at(&turned, 16, 24), DARK_PX, 2),
+        "{:?}",
+        at(&turned, 16, 24)
+    );
+}
+
+#[test]
+fn what_is_drawn_over_a_normal_map_is_lit_flat() {
+    let Some(mut r) = renderer() else { return };
+    let white = strip(&mut r, &[OPAQUE]);
+    let away = strip(&mut r, &[LEANS_LEFT]);
+    let image = frame(&mut r, |r| {
+        white_frame(r);
+        r.draw_sprite(white, STONE, None, WHITE);
+        r.draw_normal_map(away, STONE, None);
+        // A sprite with no normal map, then a shape, over parts of it.
+        r.draw_sprite(white, Rect::new(4.0, 16.0, 16.0, 4.0), None, WHITE);
+        r.draw_rect(Rect::new(4.0, 28.0, 16.0, 4.0), WHITE);
+        low_light(r);
+    });
+    // Between the two the stone leans away from the light: dark.
+    assert!(
+        near(at(&image, 12, 24), DARK_PX, 2),
+        "{:?}",
+        at(&image, 12, 24)
+    );
+    // Under each, the light as the floor has it the other side.
+    assert!(
+        near(at(&image, 12, 18), at(&image, 51, 18), 2),
+        "{:?}",
+        at(&image, 12, 18)
+    );
+    assert!(
+        near(at(&image, 12, 30), at(&image, 51, 30), 2),
+        "{:?}",
+        at(&image, 12, 30)
+    );
+
+    // In a blend that is not the plain one, or on a layer, a normal map
+    // is not kept: the sprite is lit flat.
+    let added = frame(&mut r, |r| {
+        white_frame(r);
+        r.set_blend(BlendMode::Add);
+        r.draw_sprite(white, STONE, None, WHITE);
+        r.draw_normal_map(away, STONE, None);
+        r.set_blend(BlendMode::Alpha);
+        low_light(r);
+    });
+    assert!(
+        near(at(&added, 12, 24), at(&added, 51, 24), 2),
+        "{:?}",
+        at(&added, 12, 24)
+    );
+}
+
+#[test]
+fn a_normal_map_covers_only_where_its_sprite_shows() {
+    let Some(mut r) = renderer() else { return };
+    // The colour picture is clear in its right half; the normal map is
+    // saved opaque all over, leaning away from the light.
+    let half = strip(&mut r, &[OPAQUE, CLEAR]);
+    let away = strip(&mut r, &[LEANS_LEFT, LEANS_LEFT]);
+    let image = frame(&mut r, |r| {
+        white_frame(r);
+        r.draw_sprite(half, STONE, None, WHITE);
+        r.draw_normal_map(away, STONE, None);
+        low_light(r);
+    });
+    assert!(
+        near(at(&image, 8, 24), DARK_PX, 2),
+        "{:?}",
+        at(&image, 8, 24)
+    );
+    assert!(
+        near(at(&image, 16, 24), at(&image, 47, 24), 2),
+        "{:?}",
+        at(&image, 16, 24)
+    );
+
+    // The relief is the frame's: the next frame, with no normal map,
+    // is lit flat everywhere.
+    let next = frame(&mut r, |r| {
+        white_frame(r);
+        r.draw_sprite(half, STONE, None, WHITE);
+        low_light(r);
+    });
+    assert!(
+        near(at(&next, 8, 24), at(&next, 55, 24), 3),
+        "{:?}",
+        at(&next, 8, 24)
+    );
+}
+
+#[test]
+fn a_shadow_falls_on_a_normal_map_too() {
+    let Some(mut r) = renderer() else { return };
+    let white = strip(&mut r, &[OPAQUE]);
+    let toward = strip(&mut r, &[LEANS_RIGHT]);
+    let wall = caster(24.0, 20.0, 2.0, 4.0);
+    let image = frame(&mut r, |r| {
+        white_frame(r);
+        r.draw_sprite(white, STONE, None, WHITE);
+        r.draw_normal_map(toward, STONE, None);
+        let mut light = lamp(Vec2::new(32.0, 24.0), 60.0);
+        light.height = 6.0;
+        light.shadows = true;
+        r.draw_lights(DARK, &[light], std::slice::from_ref(&wall));
+    });
+    // Behind the wall the stone is in the dark; below the shadow it
+    // faces the light and has all of it.
+    assert!(
+        near(at(&image, 10, 20), DARK_PX, 2),
+        "{:?}",
+        at(&image, 10, 20)
+    );
+    assert!(
+        near(at(&image, 10, 30), at(&image, 53, 30), 2),
+        "{:?}",
+        at(&image, 10, 30)
+    );
+}
+
 /// Not a check: prints what a small frame costs. `cargo test --release
 /// -p ember-render-wgpu -- --ignored --nocapture a_small_frame`.
 #[test]
