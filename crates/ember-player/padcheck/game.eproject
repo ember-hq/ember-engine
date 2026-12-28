@@ -1,0 +1,16 @@
+// The gamepad check's game (scripts/rig/pad-check.py,
+// docs/guides/untouched-platforms.md): it prints what `input` says of
+// the pads plugged in, each time it changes, and ends when Start is
+// pressed. CI plays it on Linux with a pad made through /dev/uinput.
+(
+    format: 1,
+    name: "Ember Pad Check",
+    slug: "ember-pad-check",
+    version: "0.1.0",
+    window: (
+        width: 320,
+        height: 180,
+    ),
+    main_scene: "scenes/main.escene",
+    actions: Some("actions.ron"),
+)

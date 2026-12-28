@@ -1,0 +1,113 @@
+(
+    format: 1,
+    uid: "uid://window_check_main",
+    nodes: [
+        (
+            name: "Check",
+            class: "Node2D",
+            script: "scripts/check.luau",
+        ),
+        (
+            name: "Back",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "color": Color(0.9, 0.1, 0.6, 1.0),
+                "position": Vec2(320.0, 180.0),
+                "size": Vec2(640.0, 360.0),
+            },
+        ),
+        (
+            name: "Red",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "color": Color(0.9, 0.15, 0.1, 1.0),
+                "position": Vec2(80.0, 90.0),
+                "size": Vec2(120.0, 140.0),
+            },
+        ),
+        (
+            name: "Green",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "color": Color(0.1, 0.7, 0.2, 1.0),
+                "position": Vec2(240.0, 90.0),
+                "size": Vec2(120.0, 140.0),
+            },
+        ),
+        (
+            name: "Blue",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "color": Color(0.1, 0.3, 0.9, 1.0),
+                "position": Vec2(400.0, 90.0),
+                "size": Vec2(120.0, 140.0),
+            },
+        ),
+        (
+            name: "Yellow",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "color": Color(0.95, 0.85, 0.1, 1.0),
+                "position": Vec2(560.0, 90.0),
+                "size": Vec2(120.0, 140.0),
+            },
+        ),
+        (
+            name: "Slot0",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "color": Color(0.12, 0.12, 0.14, 1.0),
+                "position": Vec2(80.0, 270.0),
+                "size": Vec2(120.0, 140.0),
+            },
+        ),
+        (
+            name: "Slot1",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "color": Color(0.12, 0.12, 0.14, 1.0),
+                "position": Vec2(240.0, 270.0),
+                "size": Vec2(120.0, 140.0),
+            },
+        ),
+        (
+            name: "Slot2",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "color": Color(0.12, 0.12, 0.14, 1.0),
+                "position": Vec2(400.0, 270.0),
+                "size": Vec2(120.0, 140.0),
+            },
+        ),
+        (
+            name: "Slot3",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "color": Color(0.12, 0.12, 0.14, 1.0),
+                "position": Vec2(560.0, 270.0),
+                "size": Vec2(120.0, 140.0),
+            },
+        ),
+        (
+            name: "Title",
+            class: "Label2D",
+            parent: ".",
+            properties: {
+                "align": String("Center"),
+                "color": Color(1.0, 1.0, 1.0, 1.0),
+                "font_size": Float(20.0),
+                "position": Vec2(320.0, 170.0),
+                "text": String("Ember window check"),
+            },
+        ),
+    ],
+)

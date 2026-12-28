@@ -354,6 +354,8 @@ fn it_says_what_it_does_not_draw_yet() {
     }
     assert_eq!(r.pixel_density(), 1.0);
     assert!(!r.adapter().is_empty());
+    // For a CI log: which adapter and API the pixels above came from.
+    eprintln!("drawn by {}", r.adapter());
 }
 
 const BLUE_PX: [u8; 4] = [0, 0, 255, 255];

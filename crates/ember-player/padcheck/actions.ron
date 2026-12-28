@@ -1,0 +1,7 @@
+// One action on a pad button, so the check goes through the action map
+// as a game's controls do.
+(
+    actions: [
+        (name: "jump", keys: [Space], gamepad: [South]),
+    ],
+)

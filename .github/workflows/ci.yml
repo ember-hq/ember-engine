@@ -187,3 +187,185 @@ jobs:
             target/browser-matrix/results.json
             target/browser-matrix.md
           if-no-files-found: ignore
+
+  # The untouched platforms (docs/guides/untouched-platforms.md): what
+  # nobody on the team can try by hand, tried here. Each job ends in a
+  # pass or a fail of its own, apart from the jobs above.
+  #
+  # The wgpu window: the window check's game is opened in a real window
+  # on each system, must end by itself, and what it shows is compared
+  # with the same frames drawn off screen. Linux draws with Mesa's
+  # software Vulkan (lavapipe) on a virtual display; Windows and macOS
+  # with what the runner has.
+  window:
+    name: wgpu window (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      # As the jobs above, plus what a winit window loads when it opens
+      # (cursor, screens, keyboard) and xwd, which takes the screenshots.
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev xvfb mesa-vulkan-drivers vulkan-tools libxcursor1 libxrandr2 libxi6 libxkbcommon-x11-0 x11-apps
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: untouched
+      - name: build the editor
+        run: cargo build --locked -p ember-editor --bin ember-editor
+      # The gate itself: a black, a shuffled or a half-drawn picture
+      # must not pass.
+      - name: the comparer refuses broken pictures
+        shell: bash
+        run: |
+          if command -v python3 >/dev/null; then python3 scripts/rig/pictures.py; else python scripts/rig/pictures.py; fi
+      - name: what draws here
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Linux) vulkaninfo --summary | sed -n '/^Devices/,$p' ;;
+            Windows) powershell -NoProfile -Command "Get-CimInstance Win32_VideoController | Format-List Name, AdapterCompatibility, DriverVersion, CurrentHorizontalResolution, CurrentVerticalResolution" ;;
+            macOS) system_profiler SPDisplaysDataType ;;
+          esac
+      - name: window check (virtual display, software Vulkan)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1280x720x24" python3 scripts/rig/window-check.py
+      - name: window check (the runner's desktop and its software Direct3D)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: python scripts/rig/window-check.py --screen must
+      - name: window check (the runner's desktop and Metal)
+        if: runner.os == 'macOS'
+        run: python3 scripts/rig/window-check.py --screen must
+      # The renderer's own pixel tests, which pass without drawing on a
+      # machine with no adapter: here one is required, and named. Linux
+      # runs them in the pictures job.
+      - name: wgpu draws (an adapter is required)
+        if: runner.os != 'Linux'
+        env:
+          EMBER_WGPU_REQUIRED: "1"
+        run: cargo test --locked -p ember-render-wgpu -- --nocapture
+      # The expected pictures, the surface's and the screenshots.
+      - name: Upload the pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: window-check-${{ matrix.os }}
+          path: target/rig/window/
+          if-no-files-found: ignore
+
+  # A gamepad nobody plugged in: a pad made through /dev/uinput (to the
+  # system, an Xbox 360 pad) must reach a game's script through the
+  # system's device manager, gilrs and the window's host: its buttons,
+  # sticks, triggers and d-pad, pulled out and plugged back in.
+  gamepad:
+    name: virtual gamepad (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Linux libraries
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev xvfb mesa-vulkan-drivers libxcursor1 libxrandr2 libxi6 libxkbcommon-x11-0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: untouched
+      - name: build the editor
+        run: cargo build --locked -p ember-editor --bin ember-editor
+      # Anyone may make an input device and read one, on this machine
+      # that is thrown away after the job: a desktop gives the person at
+      # the screen the same rights when they log in.
+      - name: let a pad be made and read
+        run: |
+          sudo modprobe uinput
+          printf '%s\n' 'KERNEL=="uinput", MODE="0666"' 'SUBSYSTEM=="input", KERNEL=="event*", MODE="0666"' | sudo tee /etc/udev/rules.d/99-ember-rig.rules
+          sudo udevadm control --reload-rules
+          sudo chmod a+rw /dev/uinput
+          ls -l /dev/uinput
+      # The gate itself: with no pad, the check must fail (exit code 1).
+      - name: the check fails with no pad
+        run: |
+          set +e
+          xvfb-run -a -s "-screen 0 1280x720x24" python3 scripts/rig/pad-check.py --no-pad
+          code=$?
+          if [ "$code" != 1 ]; then
+            echo "::error::the gamepad check ended with $code with no gamepad, not 1"
+            exit 1
+          fi
+      - name: gamepad check (virtual display, virtual pad)
+        run: xvfb-run -a -s "-screen 0 1280x720x24" python3 scripts/rig/pad-check.py
+
+  # Sound through a device: the runner has no sound card and its kernel
+  # no sound at all, so the device is a program. PulseAudio runs with a
+  # null sink (it plays to nobody, at the pace of a real card), ALSA's
+  # default device is sent to it, and the engine opens that default as
+  # on any Linux desktop. What the sink was given is recorded and
+  # judged: the tone's pitch and level on both sides, no clipping, no
+  # noise, silence around it.
+  sound:
+    name: sound device (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      # As the jobs above, plus the sound server, its tools (pactl,
+      # parec) and ALSA's door to it.
+      - name: Linux libraries
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev xvfb mesa-vulkan-drivers libxcursor1 libxrandr2 libxi6 libxkbcommon-x11-0 pulseaudio pulseaudio-utils libasound2-plugins
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: untouched
+      - name: build the editor
+        run: cargo build --locked -p ember-editor --bin ember-editor
+      # The gate itself: silence, a wrong pitch, a wrong level, a
+      # clipped, a broken, a noisy or a one-sided recording must not pass.
+      - name: the judge refuses broken recordings
+        run: python3 scripts/rig/tone.py
+      - name: a sound device that is a program
+        run: |
+          mkdir -p "$RUNNER_TEMP/xdg" && chmod 700 "$RUNNER_TEMP/xdg"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/xdg" >> "$GITHUB_ENV"
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg"
+          pulseaudio -n --daemonize=yes --exit-idle-time=-1 \
+            -L "module-native-protocol-unix" \
+            -L "module-null-sink sink_name=ember_rig rate=48000 format=s16le channels=2"
+          pactl set-default-sink ember_rig
+          pactl info
+          pactl list short sinks
+          pactl list short sources
+      # ALSA's default device, the one the engine opens, goes to the
+      # sound server. Ubuntu's own ALSA files already do this while
+      # PulseAudio runs (and win over ~/.asoundrc); this says it outright.
+      - name: ALSA's default device is the sound server
+        run: printf '%s\n' 'pcm.!default { type pulse }' 'ctl.!default { type pulse }' > ~/.asoundrc
+      # The gate itself: with another sink as the default, the tone goes
+      # where nobody records and the check must fail (exit code 1).
+      - name: the check fails when the tone goes elsewhere
+        run: |
+          pactl load-module module-null-sink sink_name=ember_elsewhere rate=48000 format=s16le channels=2
+          pactl set-default-sink ember_elsewhere
+          set +e
+          xvfb-run -a -s "-screen 0 1280x720x24" python3 scripts/rig/tone-check.py --out target/rig/tone-elsewhere
+          code=$?
+          set -e
+          pactl set-default-sink ember_rig
+          if [ "$code" != 1 ]; then
+            echo "::error::the sound check ended with $code with the tone going elsewhere, not 1"
+            exit 1
+          fi
+      - name: sound check (virtual display, PulseAudio null sink)
+        run: xvfb-run -a -s "-screen 0 1280x720x24" python3 scripts/rig/tone-check.py
+      # The recording, to listen to.
+      - name: Upload the recording
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tone-check
+          path: target/rig/tone/
+          if-no-files-found: ignore
