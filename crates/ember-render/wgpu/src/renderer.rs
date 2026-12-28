@@ -26,6 +26,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use ember_core::math::Rect;
 use ember_core::{Color, Image};
@@ -1418,9 +1419,14 @@ impl WgpuRenderer {
             let frame = loop {
                 // The display's pace is kept here: the wait for it is told
                 // to the host apart from the game's work.
-                let asked = std::time::Instant::now();
+                // The engine's clock, for a page has no `Instant`.
+                let asked = ember_core::perf::now();
                 let frame = window.surface.get_current_texture();
-                window.link.waited(asked.elapsed());
+                if let Some((from, to)) = asked.zip(ember_core::perf::now()) {
+                    window
+                        .link
+                        .waited(Duration::from_secs_f64((to - from).max(0.0)));
+                }
                 match frame {
                     wgpu::CurrentSurfaceTexture::Success(frame)
                     | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => break frame,
