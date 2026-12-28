@@ -234,7 +234,9 @@ jobs:
           esac
       - name: window check (virtual display, software Vulkan)
         if: runner.os == 'Linux'
-        run: xvfb-run -a -s "-screen 0 1280x720x24" python3 scripts/rig/window-check.py
+        # Xvfb paces nothing and says no rate: the window's loop holds
+        # itself to a little over 60 frames a second, where it ran 600.
+        run: xvfb-run -a -s "-screen 0 1280x720x24" python3 scripts/rig/window-check.py --max-rate 150
       - name: window check (the runner's desktop and its software Direct3D)
         if: runner.os == 'Windows'
         shell: bash
