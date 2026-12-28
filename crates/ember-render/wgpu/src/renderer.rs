@@ -79,6 +79,8 @@ enum Source {
     LightMap,
     /// The relief picture: the normals of what was drawn.
     Relief,
+    /// The frame, kept beside a window that cannot be read.
+    Frame,
 }
 
 /// A run of triangles drawn in one call.
@@ -146,7 +148,30 @@ struct WindowTarget {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     frame: Option<(wgpu::SurfaceTexture, wgpu::TextureView)>,
+    /// Whether the window's picture can be read back. Where it cannot
+    /// (a page's canvas, in WebGPU and WebGL alike) the frame is drawn
+    /// on `beside` and shown at its end: a screen effect reads what is
+    /// under it.
+    readable: bool,
+    beside: Option<Canvas>,
     link: WindowLink,
+}
+
+impl WindowTarget {
+    /// The format draws are written to the window in: never an sRGB
+    /// one.
+    fn shown_format(&self) -> wgpu::TextureFormat {
+        self.config.format.remove_srgb_suffix()
+    }
+
+    /// The frame as drawn so far, where it can be read.
+    fn drawn(&self) -> Option<&wgpu::Texture> {
+        if self.readable {
+            self.frame.as_ref().map(|(frame, _)| &frame.texture)
+        } else {
+            self.beside.as_ref().map(|c| &c.picture.texture)
+        }
+    }
 }
 
 pub struct WgpuRenderer {
@@ -298,8 +323,10 @@ impl WgpuRenderer {
             config.view_formats = vec![format];
         }
         config.present_mode = wgpu::PresentMode::Fifo;
-        // Read back for a screenshot, where the system lets a window be.
-        if caps.usages.contains(wgpu::TextureUsages::COPY_SRC) {
+        // Read back for a screen effect or a screenshot, where the
+        // system lets a window be.
+        let readable = caps.usages.contains(wgpu::TextureUsages::COPY_SRC);
+        if readable {
             config.usage |= wgpu::TextureUsages::COPY_SRC;
         }
         surface.configure(&gpu.device, &config);
@@ -308,6 +335,8 @@ impl WgpuRenderer {
             surface,
             config,
             frame: None,
+            readable,
+            beside: None,
             link: link.clone(),
         }));
         let scale = if scale.is_finite() && scale > 0.0 {
@@ -315,7 +344,8 @@ impl WgpuRenderer {
         } else {
             1.0
         };
-        Ok((Self::on(gpu, target, format, width, height, scale), link))
+        let drawn = if readable { format } else { FORMAT };
+        Ok((Self::on(gpu, target, drawn, width, height, scale), link))
     }
 
     fn on(
@@ -416,14 +446,13 @@ impl WgpuRenderer {
         let (texture, swapped) = match &self.target {
             Target::Picture { texture, .. } => (texture.clone(), false),
             Target::Window(window) => {
-                let readable = window.config.usage.contains(wgpu::TextureUsages::COPY_SRC);
-                let (frame, _) = window.frame.as_ref().filter(|_| readable)?;
+                let drawn = window.drawn()?.clone();
                 // Many windows keep blue first.
                 let swapped = matches!(
-                    window.config.format,
+                    drawn.format(),
                     wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
                 );
-                (frame.texture.clone(), swapped)
+                (drawn, swapped)
             }
         };
         // Rows in a copy start on a multiple of 256 bytes.
@@ -585,6 +614,10 @@ impl WgpuRenderer {
                 .map(|p| (&p.texture, TextureFilter::Linear)),
             Source::LightMap => canvas(&self.light_map),
             Source::Relief => canvas(&self.relief.target),
+            Source::Frame => match &self.target {
+                Target::Window(window) => canvas(&window.beside),
+                Target::Picture { .. } => None,
+            },
         }
     }
 
@@ -685,8 +718,8 @@ impl WgpuRenderer {
     }
 
     /// Copy what draws have landed on so far, for a screen effect to
-    /// read. `false` when it cannot be read (a window that will not
-    /// give its picture): the effect is then not drawn.
+    /// read. `false` when there is no picture (a window hidden or
+    /// being resized): the effect is then not drawn.
     fn see(&mut self) -> bool {
         self.flush_between();
         let under = if let Some(depth) = self.layers.len().checked_sub(1) {
@@ -697,11 +730,7 @@ impl WgpuRenderer {
         } else {
             match &self.target {
                 Target::Picture { texture, .. } => Some(texture.clone()),
-                Target::Window(window) => window
-                    .frame
-                    .as_ref()
-                    .filter(|_| window.config.usage.contains(wgpu::TextureUsages::COPY_SRC))
-                    .map(|(frame, _)| frame.texture.clone()),
+                Target::Window(window) => window.drawn().cloned(),
             }
         };
         let Some(under) = under else {
@@ -1190,6 +1219,10 @@ impl WgpuRenderer {
                     Source::Glow => self.glow.as_ref().map(|p| &p.bind),
                     Source::LightMap => self.light_map.as_ref().map(|c| &c.picture.bind),
                     Source::Relief => self.relief.target.as_ref().map(|c| &c.picture.bind),
+                    Source::Frame => match &self.target {
+                        Target::Window(window) => window.beside.as_ref().map(|c| &c.picture.bind),
+                        Target::Picture { .. } => None,
+                    },
                 };
                 // A texture destroyed since it was drawn with: skipped.
                 let Some(bind) = bind else { continue };
@@ -1286,7 +1319,20 @@ impl WgpuRenderer {
         let Some(view) = self.grown.as_ref().map(|g| g.view.clone()) else {
             return false;
         };
-        let (w, h) = (width as f32, height as f32);
+        self.show_whole(Source::Canvas, &view, FORMAT, (width, height));
+        true
+    }
+
+    /// A pass of its own: `source` laid whole over `view`, `size`
+    /// pixels large, alpha 1. The list must be empty.
+    fn show_whole(
+        &mut self,
+        source: Source,
+        view: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
+        size: (u32, u32),
+    ) {
+        let (w, h) = (size.0 as f32, size.1 as f32);
         let whole = circles::sprite_corners((w, h), (0.0, 0.0, w, h), None);
         let whole = whole.map(|(x, y, u, v)| Vertex {
             position: [x, y],
@@ -1299,21 +1345,34 @@ impl WgpuRenderer {
         self.calls.push(Call {
             first: 0,
             count: QUAD_INDICES.len() as u32,
-            source: Source::Canvas,
+            source,
             look: Look::Opaque,
             scissor: None,
         });
         let clear = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
-        self.pass(&view, FORMAT, (width, height), (w, h), clear);
-        true
+        self.pass(view, format, size, (w, h), clear);
     }
 
-    /// What this frame is drawn on. A window's frame is asked for the
-    /// first time it is needed; `None` when the window has none to give.
+    /// What this frame is drawn on; `None` when the window has nothing
+    /// to give.
     fn target_view(&mut self) -> Option<wgpu::TextureView> {
-        let window = match &mut self.target {
-            Target::Picture { view, .. } => return Some(view.clone()),
-            Target::Window(window) => window,
+        match &mut self.target {
+            Target::Picture { view, .. } => Some(view.clone()),
+            Target::Window(window) if !window.readable => {
+                let (w, h) = (self.width, self.height);
+                let filter = TextureFilter::Nearest;
+                sized(&self.gpu, &mut window.beside, w, h, filter, FORMAT);
+                window.beside.as_ref().map(|c| c.view.clone())
+            }
+            Target::Window(_) => self.window_view(),
+        }
+    }
+
+    /// The window's own frame, asked for the first time it is needed;
+    /// `None` when the window has none to give.
+    fn window_view(&mut self) -> Option<wgpu::TextureView> {
+        let Target::Window(window) = &mut self.target else {
+            return None;
         };
         if window.frame.is_none() {
             let mut tries = 0;
@@ -1338,7 +1397,7 @@ impl WgpuRenderer {
                 }
             };
             let view = frame.texture.create_view(&wgpu::TextureViewDescriptor {
-                format: Some(self.format),
+                format: Some(window.shown_format()),
                 ..Default::default()
             });
             window.frame = Some((frame, view));
@@ -1374,6 +1433,7 @@ impl WgpuRenderer {
             Target::Picture { .. } => return,
         };
         let picture = if asked { self.read_pixels() } else { None };
+        self.show_beside();
         let Target::Window(window) = &mut self.target else {
             return;
         };
@@ -1382,6 +1442,19 @@ impl WgpuRenderer {
         }
         if let Some((frame, _)) = window.frame.take() {
             self.gpu.queue.present(frame);
+        }
+    }
+
+    /// Lay the frame drawn beside the window over the window's own.
+    fn show_beside(&mut self) {
+        let format = match &self.target {
+            Target::Window(window) if !window.readable && window.beside.is_some() => {
+                window.shown_format()
+            }
+            _ => return,
+        };
+        if let Some(view) = self.window_view() {
+            self.show_whole(Source::Frame, &view, format, (self.width, self.height));
         }
     }
 
