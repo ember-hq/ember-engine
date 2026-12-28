@@ -141,6 +141,54 @@ On an M2 Pro, macOS, release build, a scratch project of 300 lines:
 - The same code compiles for `wasm32-unknown-unknown` with cpal's
   `wasm-bindgen` feature. Compiled only: not run in a browser.
 
+### The mixer
+
+`ember_servers::mixer` holds it: `Pcm`, a decoded clip; `Order`, what
+a mixer is told; `Mixer`, which is told and then asked for frames.
+
+- A clip is kept as 16-bit samples with the channels it has, one or
+  two. quad-snd kept 32-bit floats: a clip takes half the memory
+  here. What a
+  decoder gives louder than 1 is cut at 1.
+- The mixer gives stereo frames of floats at the device's rate. A
+  device with more channels or another kind of sample is the device
+  crate's to fill.
+- A voice walks its clip by `clip rate / mixer rate × pitch` a frame
+  and reads on the line between two samples; a loop reads on from its
+  last sample to its first. Pitch is kept between 1/64 and 64, and one
+  that is no pitch (0, less, not a number) plays as recorded.
+- A change of volume moves over 5 ms (`RAMP_SECONDS`), and so does a
+  stop: the sound fades and is then gone. macroquad cuts. A sound
+  starts at its volume at once: the clip's first samples are its
+  attack.
+- **The master volume is for what is playing too**, by the same 5 ms.
+  The trait said "applied to every subsequent `play`", which is what
+  macroquad does: there, turning the master down in a settings screen
+  leaves the music as loud until something sets its volume again. Here
+  it follows. This is the third thing a desktop game hears
+  differently, with pitch and the one sound a volume or a stop is for.
+- What adds up past 1 is cut there, so a device never gets more.
+- 64 voices at most (`MAX_VOICES`). One more takes the place of a
+  voice that is fading out, looped or not (a change of scene stops
+  every loop and starts the next music in the same frame); with none,
+  of the oldest that is not looped, so music and a looped wind are
+  never the ones lost; with nothing but loops the new sound is not
+  played.
+- A sound that ended is gone from the mixer, and an order for it is
+  ignored, as the trait asks.
+- `render` takes no memory and gives none back, so it can run in a
+  device's callback, with one care left to the backend: a clip is
+  shared (`Arc`), and the backend keeps its own hold on it until its
+  sounds are gone, or the callback would be the one to free it.
+
+Twenty tests hold this with no device: a sound is its clip at its
+volume; pitch and a clip of another rate; a loop with no gap; the
+spread of a volume, a stop and the master; one sound and not its clip;
+the cut at 1; the 65th voice; a device changed for one of another
+rate (`set_rate`: what plays keeps its place and its pitch); and the
+same samples whether the frames are asked for one at a time or in
+pieces of 7, 64, 239 or 240.
+
 ## Open
 
 - Nothing was heard. The spike played at volume 0, and what speakers
@@ -150,10 +198,9 @@ On an M2 Pro, macOS, release build, a scratch project of 300 lines:
   for Android 8 or later, and for wasm-bindgen in a browser, which the
   web build does not use yet (ADR-134, stage 7). Until then the
   desktop and the web do not sound by the same code, and differ in
-  the ways above.
-- A clip is decoded whole, as today. A minute of 44.1 kHz stereo is
-  21 MB as floats, 10 MB kept as 16-bit: the mixer's part says which.
-  Music streamed from its file is not in this stage.
+  the three ways above.
+- A clip is decoded whole, as today: a minute of 44.1 kHz stereo is
+  10 MB. Music streamed from its file is not in this stage.
 - The step between two samples is a straight line. It is right at
   pitch 1 and close to it; a clip pitched far up will alias.
 - What happens when the device changes (headphones plugged in) or
