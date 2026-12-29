@@ -1,7 +1,8 @@
 //! What the page gives the crates every host shares: the clock, the
-//! console and the saves' store. Those crates import no JavaScript
-//! themselves; they ask what the host gave them. On this host it comes
-//! from miniquad and from the plugin `ember_storage.js`.
+//! console, the saves' store and the gamepads. Those crates import no
+//! JavaScript themselves; they ask what the host gave them. On this host
+//! it comes from miniquad and from the plugins `ember_storage.js` and
+//! `ember_platform.js`.
 //!
 //! **When.** A game may read its save in `main`, before it opens a
 //! window (with `run_window` it must: the game is built first), and one
@@ -32,6 +33,10 @@ pub(crate) fn install_hooks() {
             get: local_storage::get,
             set: local_storage::set,
             remove: local_storage::remove,
+        });
+        ember_gamepads::set_source(ember_gamepads::PadSource {
+            read: pads::read,
+            rumble: pads::rumble,
         });
     }
 }
@@ -120,9 +125,70 @@ mod local_storage {
     }
 }
 
+/// Bytes per pad from `ember_platform_pads`: a button mask, then six
+/// `f32` (left x, y, right x, y, left trigger, right trigger),
+/// little-endian.
+#[cfg(any(target_arch = "wasm32", test))]
+const PAD_BYTES: usize = 28;
+
+/// The pads in `bytes`, [`PAD_BYTES`] each, with `names` one per line.
+#[cfg(any(target_arch = "wasm32", test))]
+fn pads_of(bytes: &[u8], names: &str) -> Vec<ember_gamepads::Pad> {
+    use glam::Vec2;
+    let mut names = names.split('\n');
+    let (pads, _) = bytes.as_chunks::<PAD_BYTES>();
+    pads.iter()
+        .map(|pad| {
+            let word = |k: usize| [pad[k], pad[k + 1], pad[k + 2], pad[k + 3]];
+            let f = |k: usize| f32::from_le_bytes(word(4 + 4 * k));
+            ember_gamepads::Pad {
+                name: names.next().unwrap_or_default().to_string(),
+                down: ember_gamepads::standard_buttons(u32::from_le_bytes(word(0))),
+                left: Vec2::new(f(0), f(1)),
+                right: Vec2::new(f(2), f(3)),
+                left_trigger: f(4),
+                right_trigger: f(5),
+            }
+        })
+        .collect()
+}
+
+/// The page's Gamepad API, through `ember_platform.js` (ADR-095).
+#[cfg(target_arch = "wasm32")]
+mod pads {
+    use super::PAD_BYTES;
+    use ember_gamepads::Pad;
+
+    const MAX_PADS: usize = 4;
+
+    // Provided by `web/ember_platform.js`.
+    unsafe extern "C" {
+        fn ember_platform_pads(out: *mut u8, max: usize) -> i32;
+        fn ember_platform_pad_names(out: *mut u8, out_len: usize) -> i32;
+        fn ember_platform_rumble(strength: f32, ms: u32);
+    }
+
+    /// The Gamepad API's `vibrationActuator`, where the browser has it
+    /// (Chromium); nothing elsewhere.
+    pub fn rumble(strength: f32, ms: u32) {
+        unsafe { ember_platform_rumble(strength, ms) }
+    }
+
+    pub fn read() -> Vec<Pad> {
+        let mut buf = [0u8; PAD_BYTES * MAX_PADS];
+        let n = unsafe { ember_platform_pads(buf.as_mut_ptr(), MAX_PADS) }.clamp(0, 4) as usize;
+        let mut names = vec![0u8; 1024];
+        let len = unsafe { ember_platform_pad_names(names.as_mut_ptr(), names.len()) };
+        names.truncate(len.clamp(0, 1024) as usize);
+        super::pads_of(&buf[..n * PAD_BYTES], &String::from_utf8_lossy(&names))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ember_input::GamepadButton as B;
+    use glam::Vec2;
 
     /// The plugin's source. It stays where the build scripts look for
     /// it, beside `ember_assets::storage`.
@@ -173,5 +239,31 @@ mod tests {
                 "{function} starts with {first:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_pad_is_read_from_the_bytes_the_plugin_writes() {
+        let mut bytes = Vec::new();
+        for (mask, axes) in [
+            (1u32, [0.5f32, -1.0, 0.25, 0.0, 0.0, 1.0]),
+            (1 << 9, [0.0; 6]),
+        ] {
+            bytes.extend(mask.to_le_bytes());
+            bytes.extend(axes.iter().flat_map(|a| a.to_le_bytes()));
+        }
+        let pads = pads_of(&bytes, "One\nTwo");
+        assert_eq!(pads.len(), 2);
+        assert_eq!(pads[0].name, "One");
+        assert_eq!(pads[0].down, [B::South]);
+        assert_eq!(pads[0].left, Vec2::new(0.5, -1.0));
+        assert_eq!(pads[0].right, Vec2::new(0.25, 0.0));
+        assert_eq!((pads[0].left_trigger, pads[0].right_trigger), (0.0, 1.0));
+        assert_eq!(
+            (pads[1].name.as_str(), &pads[1].down[..]),
+            ("Two", &[B::Start][..])
+        );
+        // A pad without a name is still a pad; no bytes, no pads.
+        assert_eq!(pads_of(&bytes, "")[1].name, "");
+        assert!(pads_of(&[], "").is_empty());
     }
 }

@@ -1,7 +1,7 @@
-//! Gamepads (ADR-095): gilrs natively, the page's Gamepad API on the web
-//! (through `web/ember_platform.js`). Every pad plugged in drives the same
-//! buttons and sticks, as one player; a pad pulled out lets go of what it
-//! held, so its buttons come up.
+//! Gamepads (ADR-095): gilrs natively; on the web the page's Gamepad API,
+//! which the host reads and gives with [`set_source`]. Every pad plugged
+//! in drives the same buttons and sticks, as one player; a pad pulled out
+//! lets go of what it held, so its buttons come up.
 //!
 //! A crate of its own since the wgpu host (ADR-139): a pad is read the
 //! same way under every host, and this is the one crate that names
@@ -9,6 +9,7 @@
 
 use ember_input::{GamepadButton, Input};
 use glam::Vec2;
+use std::sync::OnceLock;
 
 /// One pad, as the platform reads it this frame.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -20,6 +21,24 @@ pub struct Pad {
     pub right: Vec2,
     pub left_trigger: f32,
     pub right_trigger: f32,
+}
+
+/// How a host reads the pads where this crate cannot: in a page.
+#[derive(Debug, Clone, Copy)]
+pub struct PadSource {
+    /// The pads plugged in now.
+    pub read: fn() -> Vec<Pad>,
+    /// Rumble those that can: strength 0 to 1, milliseconds.
+    pub rumble: fn(f32, u32),
+}
+
+static SOURCE: OnceLock<PadSource> = OnceLock::new();
+
+/// Read the pads from `source` on the web, as the runner gives the page's
+/// clock and console. The first call wins; later ones change nothing.
+/// Until then no pad is plugged in. A desktop never asks it: gilrs does.
+pub fn set_source(source: PadSource) {
+    let _ = SOURCE.set(source);
 }
 
 /// The pads, frame after frame.
@@ -116,7 +135,6 @@ pub fn merge(pads: &[Pad], was_down: &mut Vec<GamepadButton>, input: &mut Input)
 }
 
 /// The W3C "standard" layout's buttons, by index.
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 const STANDARD: [Option<GamepadButton>; 16] = {
     use GamepadButton as B;
     [
@@ -139,9 +157,9 @@ const STANDARD: [Option<GamepadButton>; 16] = {
     ]
 };
 
-/// The buttons set in a standard-layout mask (bit `i` is button `i`).
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-fn standard_buttons(mask: u32) -> Vec<GamepadButton> {
+/// The buttons set in a standard-layout mask (bit `i` is button `i`): a
+/// browser's pad, for a host's [`PadSource`].
+pub fn standard_buttons(mask: u32) -> Vec<GamepadButton> {
     STANDARD
         .iter()
         .enumerate()
@@ -275,22 +293,10 @@ mod sys {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-mod sys {
-    use super::{Pad, standard_buttons};
-    use glam::Vec2;
-
-    /// Bytes per pad: a button mask, then six `f32` (left x, y, right x,
-    /// y, left trigger, right trigger), little-endian.
-    const PAD_BYTES: usize = 28;
-    const MAX_PADS: usize = 4;
-
-    // Provided by `web/ember_platform.js`.
-    unsafe extern "C" {
-        fn ember_platform_pads(out: *mut u8, max: usize) -> i32;
-        fn ember_platform_pad_names(out: *mut u8, out_len: usize) -> i32;
-        fn ember_platform_rumble(strength: f32, ms: u32);
-    }
+/// Built for the tests too, which play a page on the desktop.
+#[cfg(any(target_arch = "wasm32", test))]
+mod hosted {
+    use super::{Pad, SOURCE};
 
     pub struct Pads;
 
@@ -299,38 +305,20 @@ mod sys {
             Self
         }
 
-        /// The Gamepad API's `vibrationActuator`, where the browser has
-        /// it (Chromium); nothing elsewhere.
         pub fn rumble(&mut self, strength: f32, ms: u32) {
-            unsafe { ember_platform_rumble(strength, ms) }
+            if let Some(source) = SOURCE.get() {
+                (source.rumble)(strength, ms);
+            }
         }
 
         pub fn read(&mut self) -> Vec<Pad> {
-            let mut buf = [0u8; PAD_BYTES * MAX_PADS];
-            let n = unsafe { ember_platform_pads(buf.as_mut_ptr(), MAX_PADS) }.clamp(0, 4) as usize;
-            let mut names = vec![0u8; 1024];
-            let len = unsafe { ember_platform_pad_names(names.as_mut_ptr(), names.len()) };
-            names.truncate(len.clamp(0, 1024) as usize);
-            let names = String::from_utf8_lossy(&names).into_owned();
-            let mut names = names.split('\n');
-            (0..n)
-                .map(|i| {
-                    let pad = &buf[i * PAD_BYTES..(i + 1) * PAD_BYTES];
-                    let word = |k: usize| [pad[k], pad[k + 1], pad[k + 2], pad[k + 3]];
-                    let f = |k: usize| f32::from_le_bytes(word(4 + 4 * k));
-                    Pad {
-                        name: names.next().unwrap_or_default().to_string(),
-                        down: standard_buttons(u32::from_le_bytes(word(0))),
-                        left: Vec2::new(f(0), f(1)),
-                        right: Vec2::new(f(2), f(3)),
-                        left_trigger: f(4),
-                        right_trigger: f(5),
-                    }
-                })
-                .collect()
+            SOURCE.get().map_or_else(Vec::new, |s| (s.read)())
         }
     }
 }
+
+#[cfg(target_arch = "wasm32")]
+use hosted as sys;
 
 #[cfg(test)]
 mod tests {
@@ -399,5 +387,24 @@ mod tests {
         assert_eq!(standard_buttons(1 << 9 | 1 << 14), [B::Start, B::DPadLeft]);
         // Button 16 (the logo button) is not a game's.
         assert!(standard_buttons(1 << 16).is_empty());
+    }
+
+    // One test: the source is the program's, set once.
+    #[test]
+    fn a_page_has_no_pads_until_its_host_gives_them() {
+        use std::sync::Mutex;
+        static RUMBLED: Mutex<Vec<(f32, u32)>> = Mutex::new(Vec::new());
+
+        let mut pads = hosted::Pads::new();
+        assert!(pads.read().is_empty());
+        pads.rumble(1.0, 100);
+
+        set_source(PadSource {
+            read: || vec![pad(&[B::South], Vec2::X)],
+            rumble: |strength, ms| RUMBLED.lock().unwrap().push((strength, ms)),
+        });
+        assert_eq!(pads.read(), [pad(&[B::South], Vec2::X)]);
+        pads.rumble(0.5, 120);
+        assert_eq!(*RUMBLED.lock().unwrap(), [(0.5, 120)]);
     }
 }
