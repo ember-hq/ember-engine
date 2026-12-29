@@ -179,7 +179,7 @@ fn within(canvas: &HtmlCanvasElement, x: i32, y: i32) -> Vec2 {
 
 /// Hear the canvas's keys, mouse, wheel and fingers. The mouse is heard
 /// on the whole page once a button went down in the canvas, so a drag
-/// that leaves it goes on, and ends.
+/// that leaves it goes on, and ends. So is a key that comes up.
 pub fn hear(window: &web_sys::Window, canvas: &HtmlCanvasElement, events: &Rc<RefCell<Events>>) {
     let on = |events: &Rc<RefCell<Events>>| (canvas.clone(), Rc::clone(events));
 
@@ -226,8 +226,10 @@ pub fn hear(window: &web_sys::Window, canvas: &HtmlCanvasElement, events: &Rc<Re
             alt_graph: k.get_modifier_state("AltGraph"),
         });
     });
+    // On the whole page too: a key held while something else takes the
+    // focus comes up there, and would stay held in the game.
     let e = Rc::clone(events);
-    listen(canvas, "keyup", move |k: KeyboardEvent| {
+    listen(window, "keyup", move |k: KeyboardEvent| {
         e.borrow_mut().release(&k.code());
     });
 
