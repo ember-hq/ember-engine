@@ -70,7 +70,9 @@ impl WorldView {
             if len <= half * 2.0 {
                 min + len / 2.0
             } else {
-                c.clamp(min + half, min + len - half)
+                // Not `clamp`, which panics when rounding puts the highest
+                // centre below the lowest.
+                c.min(min + len - half).max(min + half)
             }
         };
         Vec2::new(
@@ -483,10 +485,19 @@ impl Node for Camera2D {
     fn wants_physics_process(&self) -> bool {
         false
     }
-    /// Its glide goes on from the same place on screen (ADR-120).
+    /// Its glide goes on from the same place on screen, and it frames the
+    /// same places (ADR-120).
     fn origin_shifted(&mut self, moved: Vec2) {
         if let Some(c) = &mut self.center {
             *c += moved;
+        }
+        if let Some((c, ..)) = &mut self.framed {
+            *c += moved;
+        }
+        for t in self.framing.iter_mut().flat_map(|f| &mut f.targets) {
+            if let FrameTarget::Point(p) = t {
+                *p += moved;
+            }
         }
     }
     fn ready(&mut self, ctx: &mut NodeContext) {
@@ -507,5 +518,21 @@ impl Node for Camera2D {
         self.tick_zoom(dt);
         self.tick_framing(dt, ctx);
         self.publish(ctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn limits_a_hair_wider_than_the_view_hold_it() {
+        // Rounded, the last centre they allow is left of the first.
+        let mut view = WorldView::centered_on(Vec2::ZERO);
+        view.zoom = 1.5;
+        view.limits = Some(Rect::new(-4095.8, 0.0, 853.333_4, 1000.0));
+        let center = view.clamped_center(Vec2::new(1280.0, 720.0));
+        assert!((center.x - -3669.133).abs() < 0.001, "{center}");
+        assert_eq!(center.y, 240.0);
     }
 }

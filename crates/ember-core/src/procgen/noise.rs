@@ -135,13 +135,14 @@ const GRADIENTS: [(f64, f64); 8] = [
 pub fn base1(kind: NoiseKind, key: u64, x: f64) -> f64 {
     let x0 = x.floor();
     let i = x0 as i64;
+    let i1 = i.wrapping_add(1);
     let t = x - x0;
     let u = fade(t);
     match kind {
-        NoiseKind::Value => lerp(signed(mix(key, i)), signed(mix(key, i + 1)), u),
+        NoiseKind::Value => lerp(signed(mix(key, i)), signed(mix(key, i1)), u),
         NoiseKind::Gradient => {
             let g0 = signed(mix(key, i));
-            let g1 = signed(mix(key, i + 1));
+            let g1 = signed(mix(key, i1));
             // Slopes in [-1, 1] reach at most 0.5: double it.
             2.0 * lerp(g0 * t, g1 * (t - 1.0), u)
         }
@@ -154,14 +155,15 @@ pub fn base2(kind: NoiseKind, key: u64, x: f64, y: f64) -> f64 {
     let x0 = x.floor();
     let y0 = y.floor();
     let (i, j) = (x0 as i64, y0 as i64);
+    let (i1, j1) = (i.wrapping_add(1), j.wrapping_add(1));
     let (tx, ty) = (x - x0, y - y0);
     let (u, v) = (fade(tx), fade(ty));
     match kind {
         NoiseKind::Value => {
             let a = signed(mix2(key, i, j));
-            let b = signed(mix2(key, i + 1, j));
-            let c = signed(mix2(key, i, j + 1));
-            let d = signed(mix2(key, i + 1, j + 1));
+            let b = signed(mix2(key, i1, j));
+            let c = signed(mix2(key, i, j1));
+            let d = signed(mix2(key, i1, j1));
             lerp(lerp(a, b, u), lerp(c, d, u), v)
         }
         NoiseKind::Gradient => {
@@ -170,9 +172,9 @@ pub fn base2(kind: NoiseKind, key: u64, x: f64, y: f64) -> f64 {
                 gx * dx + gy * dy
             };
             let a = dot(i, j, tx, ty);
-            let b = dot(i + 1, j, tx - 1.0, ty);
-            let c = dot(i, j + 1, tx, ty - 1.0);
-            let d = dot(i + 1, j + 1, tx - 1.0, ty - 1.0);
+            let b = dot(i1, j, tx - 1.0, ty);
+            let c = dot(i, j1, tx, ty - 1.0);
+            let d = dot(i1, j1, tx - 1.0, ty - 1.0);
             // Unit gradients reach at most √2 / 2: scale to about 1.
             std::f64::consts::SQRT_2 * lerp(lerp(a, b, u), lerp(c, d, u), v)
         }
@@ -320,6 +322,16 @@ mod tests {
 
     fn noise(kind: NoiseKind) -> Noise {
         Noise::new(WorldSeed(1).stream("n"), NoiseParams::new(kind, 32.0))
+    }
+
+    #[test]
+    fn noise_at_the_end_of_the_world_is_only_noise() {
+        for kind in [NoiseKind::Value, NoiseKind::Gradient] {
+            let n = Noise::new(WorldSeed(1).stream("t"), NoiseParams::new(kind, 10.0));
+            for x in [f64::INFINITY, f64::NEG_INFINITY, 1e300] {
+                let _ = (n.sample1(x), n.sample2(x, 0.0), n.sample2(0.0, x));
+            }
+        }
     }
 
     #[test]

@@ -7,6 +7,10 @@ the starter kit.
 
 ## [Unreleased]
 
+## [0.6.1] — 2026-12-29
+
+Bug fixes only. No game has to change anything.
+
 ### Fixed
 
 - **The editor kept asking only for a moment before it closed.** With
@@ -29,6 +33,91 @@ the starter kit.
 - **Recovery after a crash.** A restored script was emptied when the
   editor quit, saved or played before its tab was opened. A copy that
   does not open is kept, not deleted.
+- **`play`, `render`, `test` and `perf` use the game's own settings.** They
+  ignored `physics` (pixels per metre, gravity, sub-steps) and
+  `mouse_touch` from `game.eproject`, so rigid bodies moved otherwise than
+  in the game itself. `play --window` also ignored what hiding the game
+  does. A game with its own `physics` may see its test pictures, scene
+  tests or perf numbers change: they show what players had all along.
+- **Saves.**
+  - Failed saves no longer push the backups out. With the disk full, each
+    try moved the backups one place down, until all were copies of the
+    same save.
+  - Scene files, the project's own files and `save_to_file` are written
+    beside the old file and then put in its place, as `storage` was: a
+    crash leaves the old one or the new one, never half of one.
+  - A table with `r`, `g`, `b` and other fields is kept whole by
+    `storage.set`, `saves.write`, signals and calls. It became a colour
+    and lost the rest. A list with a `nil` in it keeps its places.
+- **Files that ended the game or did not load.**
+  - `.mp3` files load; the documentation listed them, the loader refused
+    them.
+  - A picture larger than the graphics card takes is an error, and a
+    window larger than it takes still opens, drawn a little smaller and
+    stretched.
+  - A damaged `.fnt` font is an error with its line. Its page number could
+    ask for all the memory there is.
+  - Text larger than 2048 pixels is made at that size and grown, and
+    camera limits exactly as wide as the view hold the camera: both ended
+    the program.
+  - A file mended after a failed first load gets its uid, and a path can
+    be loaded as another type once nothing holds the first.
+- **Drawing.** `draw_arc` with a negative sweep is round, and a clip with
+  no end clips as it says. A shader's parameters can have any legal name
+  (`t`, `at`, `inside`, `sample`…), and `/* */` comments in a shader are
+  comments.
+- **Nodes.**
+  - Decals, the places a camera frames and falling snow stay where they
+    are when a large world moves its origin, and a wide view no longer
+    makes the same chunks again and again.
+  - A `Tween` with a duration of 0 sets its end value and says it is
+    finished, and an `AnimatedSprite` whose `frames` is set while the game
+    runs loads them.
+  - A focused control that is hidden or disabled is told that it lost the
+    focus. A tile set's `one_way` is no longer called unknown.
+- **Scripts.**
+  - A script that keeps its own `self` no longer stays in memory after its
+    node is gone.
+  - A script that failed at the start runs as soon as it is mended, and
+    its mistake is said once.
+  - Generation over a range with no end finds nothing; it froze the game.
+  - A wrong argument is reported with its line, and `print` takes part of
+    a letter.
+- **Input and sound.** A quick tap on a gamepad's button is never missed,
+  and a sound told to stop stops, however much is asked at once. On
+  Windows and Linux (X11), coming back to the game presses no key, and
+  minimising on Windows no longer gives the game a window of 0 by 0.
+- **On the web.** Files with a `#` or a `%` in their name load, a key no
+  longer sticks when another part of the page takes the focus, and leaving
+  fullscreen no longer loses a copy, a save or a file to pick.
+- **`build-web.sh`** empties no folder that is not a web build, and works
+  with `CARGO_TARGET_DIR` set.
+- **The editor and a game's files.**
+  - Files with an apostrophe in their name work everywhere.
+  - Project Settings writes no project that cannot be opened again, keeps
+    the comments after its fields, and replaces no `actions.ron` the
+    project does not name. An `import.ron` that does not read is kept.
+  - A script, sprite sheet or tile set renamed while it is open is saved
+    under its new name, and a folder in `leave_out` stays left out when it
+    is renamed.
+  - The scene picker leaves out the copies in `export/` and `dist/`, and
+    the Project tab shows folders named `tools`, `export` or `target`
+    inside others. A folder import copies all of its files or none.
+  - A game opened by a relative path plays in its own window and stays in
+    the recent list, and New Game refuses a slug that cannot be opened.
+- **In the editor.** Play uses a scene's own `<scene>.actions.ron`, as the
+  player does. A scene saved by the bridge is no longer shown as unsaved,
+  the bridge's `measure_game` answers, and a slip in a clip's frames
+  (`0-4000000000`) is refused.
+- **`ember-editor check` and `export`.** `check` finds a missing icon,
+  which stops the game from starting, and no longer reads the copies in
+  `dist/`. An export that leaves out its icon is refused; the game it made
+  did not start.
+
+### Documentation
+
+- The README is new, and `docs/architecture-v0.4.md` is now
+  `docs/architecture.md`, corrected for wgpu on every system.
 
 ## [0.6.0] — 2026-12-29
 

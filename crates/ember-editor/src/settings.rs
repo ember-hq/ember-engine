@@ -91,6 +91,24 @@ pub(crate) fn header(text: &str) -> String {
         .collect()
 }
 
+/// `line` cut where its `//` comment starts, spaces before it included:
+/// the code, then the rest (empty with no comment).
+pub(crate) fn split_comment(line: &str) -> (&str, &str) {
+    let (mut quoted, mut escaped) = (false, false);
+    for (i, c) in line.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            '/' if !quoted && line[i..].starts_with("//") => {
+                return line.split_at(line[..i].trim_end().len());
+            }
+            _ => {}
+        }
+    }
+    (line, "")
+}
+
 /// `text` with the field `key: …,` on its own line set to `value`;
 /// `in_window` names a field of `window: ( … )`. A missing field is
 /// added (in its section). `None` when the file's shape is not one this
@@ -143,12 +161,15 @@ pub fn set_section_field(
     };
     let found = (0..lines.len()).find(|&i| {
         let t = lines[i].trim_start();
-        in_range(i) && t.starts_with(&format!("{key}:")) && t.trim_end().ends_with(',')
+        in_range(i)
+            && t.starts_with(&format!("{key}:"))
+            && split_comment(t).0.trim_end().ends_with(',')
     });
     match found {
         Some(i) => {
             let pad = &lines[i][..indent_of(&lines[i])];
-            lines[i] = format!("{pad}{key}: {value},");
+            let comment = split_comment(&lines[i]).1;
+            lines[i] = format!("{pad}{key}: {value},{comment}");
         }
         None => match (section, own) {
             (Some(_), Some((_, s, Some(_)))) => {
@@ -185,7 +206,8 @@ fn open_block(lines: &mut Vec<String>, name: &str) {
     else {
         return;
     };
-    let line = lines[i].trim().to_string();
+    let (line, comment) = split_comment(&lines[i]);
+    let (line, comment) = (line.trim().to_string(), comment.to_string());
     let Some(inner) = line
         .strip_prefix(&format!("{name}:"))
         .map(str::trim)
@@ -198,7 +220,7 @@ fn open_block(lines: &mut Vec<String>, name: &str) {
         return;
     }
     let pad = " ".repeat(indent_of(&lines[i]));
-    let mut block = vec![format!("{pad}{name}: (")];
+    let mut block = vec![format!("{pad}{name}: ({comment}")];
     block.extend(
         inner
             .split(',')
@@ -718,5 +740,41 @@ mod tests {
             binding_text(&map.actions[0]),
             "Left, A · pad DPadLeft · pad LeftStickLeft"
         );
+    }
+
+    /// A comment after a field, on its line, stays there and does not
+    /// cost the file its other comments.
+    #[test]
+    fn a_comment_after_a_field_is_kept() {
+        let original = r#"// A game.
+(
+    format: 1,
+    name: "Notes // and more", // the title
+    slug: "notes",
+    window: ( // how it opens
+        // As wide as a phone is tall.
+        width: 960, // the window
+        height: 540,
+    ),
+    physics: (gravity: 9.81), // the Earth
+    main_scene: "main.escene",
+)
+"#;
+        let before = Project::from_ron(original).unwrap();
+        let mut after = before.clone();
+        after.name = "Notes".into();
+        after.window.width = 1280;
+        after.physics.gravity = 1.5;
+        let text = write_project(original, &before, &after);
+        assert_eq!(Project::from_ron(&text).unwrap(), after);
+        for line in [
+            "    name: \"Notes\", // the title\n",
+            "    window: ( // how it opens\n",
+            "        // As wide as a phone is tall.\n",
+            "        width: 1280, // the window\n",
+            "    physics: ( // the Earth\n        gravity: 1.5,\n    ),\n",
+        ] {
+            assert!(text.contains(line), "{line:?} in\n{text}");
+        }
     }
 }

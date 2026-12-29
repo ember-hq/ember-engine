@@ -271,10 +271,11 @@ impl Pcg32 {
         if max <= min {
             return min;
         }
-        let span = (max - min) as u64 + 1;
+        // From one end of `i64` to the other there are 2^64 numbers.
+        let span = u128::from(max.wrapping_sub(min) as u64) + 1;
         // Lemire's multiply-shift: no modulo bias worth the name.
         let x = (u64::from(self.next_u32()) << 32) | u64::from(self.next_u32());
-        min + ((u128::from(x) * u128::from(span)) >> 64) as i64
+        min.wrapping_add(((u128::from(x) * span) >> 64) as i64)
     }
 
     /// `true` with probability `p`.
@@ -389,6 +390,10 @@ mod tests {
             assert!((0.0..1.0).contains(&g.next_f32()));
         }
         assert_eq!(g.range_int(4, 4), 4);
+        // The widest range there is, and one wider than an `i64`.
+        let widest: Vec<i64> = (0..8).map(|_| g.range_int(i64::MIN, i64::MAX)).collect();
+        assert!(widest.windows(2).all(|w| w[0] != w[1]), "{widest:?}");
+        assert!(g.range_int(-2, i64::MAX) >= -2);
         assert_eq!(pick_weighted(&[0.0, 0.0], 0.5), None);
         assert_eq!(pick_weighted(&[1.0, 3.0], 0.1), Some(0));
         assert_eq!(pick_weighted(&[1.0, 3.0], 0.5), Some(1));

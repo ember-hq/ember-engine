@@ -274,6 +274,27 @@ pub fn asked<'a>(query: &'a str, name: &str) -> Option<&'a str> {
         .map(|(_, value)| value)
 }
 
+/// The address of a file, from its path: a `#`, and a `%` that begins no
+/// code, mean something else in an address, so they are written as their
+/// codes. The browser does so itself for the other characters. A `?` and a
+/// code (`%20`) stay: a game may ask for `a.png?v=2`. The page writes them
+/// the same way, so that a file it has fetched is not fetched again.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn address(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for (i, c) in path.char_indices() {
+        let code = path.as_bytes().get(i + 1..i + 3);
+        match c {
+            '#' => out.push_str("%23"),
+            '%' if !code.is_some_and(|c| c.iter().all(u8::is_ascii_hexdigit)) => {
+                out.push_str("%25");
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// Four sides, in CSS's order, as an address writes them:
 /// `47,0,34,0`.
 pub fn sides(text: &str) -> Option<[f32; 4]> {
@@ -410,6 +431,25 @@ mod tests {
         let i = e.take(true, false);
         assert!(!i.app.hidden && !i.app.focused);
         assert!(e.take(true, true).app.focused);
+    }
+
+    #[test]
+    fn a_files_name_is_no_part_of_an_address() {
+        assert_eq!(address("art/Card #2.png"), "art/Card %232.png");
+        assert_eq!(address("100%.png"), "100%25.png");
+        assert_eq!(address("50%é.ogg"), "50%25é.ogg");
+        assert_eq!(address("50%"), "50%25");
+        // What the browser writes itself is left to it, and what a game
+        // wrote as an address is one.
+        for same in [
+            "scenes/main.escene",
+            "hero@2x, é+&.png",
+            "a b/c.png",
+            "a%20b.png?v=2",
+            "https://a.b/c%20d.png?v=2",
+        ] {
+            assert_eq!(address(same), same);
+        }
     }
 
     #[test]

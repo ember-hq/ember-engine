@@ -9,8 +9,8 @@
 //!
 //! Both play a scene as `ember-player` does (its scripts, the project's
 //! canvas, looks and lights, the same `SceneLoop` and renderer), drawn on
-//! an off-screen picture in a window nobody sees, and save the frames
-//! asked for as PNG files. `render` is `play` with one picture, of the
+//! an off-screen picture, with no window, and save the frames asked for
+//! as PNG files. `render` is `play` with one picture, of the
 //! last frame.
 //!
 //! `play` is the same on every run: each frame is one physics step
@@ -1227,20 +1227,11 @@ where
         });
     let (w, h) = setup.size;
     let mut game = SceneLoop::new(tree, renderer, audio, Rect::new(0.0, 0.0, vw, vh))
-        .with_class_db(setup.classes.clone());
+        .with_class_db(setup.classes.clone())
+        .with_project(setup.project);
     if let Some(map) = setup.actions.cloned() {
         game = game.with_action_map(map);
     }
-    game = if window.virtual_resolution.is_some() {
-        game.with_virtual_resolution(vw, vh)
-            .with_canvas_fit(window.fit)
-            .with_canvas_scale(window.scale)
-            .with_max_canvas(window.max_canvas.map(|(x, y)| (x as f32, y as f32)))
-            .with_sharp_pixels(window.sharp_pixels)
-            .with_backdrop(window.backdrop.as_deref())
-    } else {
-        game.with_viewport_following_window()
-    };
     // The pretend phone (v0.5 H2), as in a run from the folder.
     game = game.with_safe_area_preview(
         window.safe_area_preview,
@@ -1271,7 +1262,7 @@ where
     Ok(game)
 }
 
-/// A run in progress, frame by frame, inside the backend's hidden run.
+/// A run in progress, frame by frame, inside the backend's off-screen run.
 struct Session<B: Backend> {
     shoot: Shoot,
     plan: Plan,

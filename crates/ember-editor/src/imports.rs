@@ -91,6 +91,19 @@ impl ImportSettings {
             .unwrap_or_default()
     }
 
+    /// Why the `import.ron` in `root` does not read, when it holds
+    /// something [`Self::load`] cannot make out.
+    pub(crate) fn readable(root: &Path) -> Result<(), String> {
+        match std::fs::read_to_string(root.join(IMPORT_FILE)) {
+            Ok(text) if text.trim().is_empty() => Ok(()),
+            Ok(text) => ron::from_str::<Self>(&text)
+                .map(|_| ())
+                .map_err(|e| format!("{e}; mend it or remove it first")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
     /// Write `import.ron` in `root`, or remove it when empty.
     pub fn save(&self, root: &Path) -> std::io::Result<()> {
         let file = root.join(IMPORT_FILE);
@@ -105,7 +118,7 @@ impl ImportSettings {
             ron::ser::PrettyConfig::default().new_line("\n".into()),
         )
         .map_err(std::io::Error::other)?;
-        std::fs::write(file, text + "\n")
+        ember_assets::storage::write_file(&file, (text + "\n").as_bytes())
     }
 
     /// `rel`'s settings, or its kind's default.

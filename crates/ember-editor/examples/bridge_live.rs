@@ -1,9 +1,8 @@
 //! A check of the editor bridge (D6, ADR-103) on the real renderer,
-//! with no window to see: the editor runs a game folder in a hidden
-//! window (as `ember-editor render` does, ADR-100), drawing off-screen,
-//! with its bridge on, for `seconds` (default 60) or until the folder's
-//! `stop-bridge-live` file appears. An MCP client then talks to it
-//! through `ember-editor mcp`.
+//! with no window: the editor runs a game folder off-screen (as
+//! `ember-editor render` does, ADR-100), with its bridge on, for
+//! `seconds` (default 60) or until the folder's `stop-bridge-live` file
+//! appears. An MCP client then talks to it through `ember-editor mcp`.
 //!
 //! ```text
 //! EMBER_EDITOR_HOME=/tmp/ember-home \

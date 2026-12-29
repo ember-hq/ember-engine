@@ -52,8 +52,10 @@ pub fn to_lua(lua: &Lua, v: &Variant) -> mlua::Result<Value> {
         }
         Variant::Array(items) => {
             let t = lua.create_table_with_capacity(items.len(), 0)?;
-            for item in items {
-                t.raw_push(to_lua(lua, item)?)?;
+            for (i, item) in items.iter().enumerate() {
+                // At its place: pushing a nil does nothing, and the ones
+                // after it would move up.
+                t.raw_set(i + 1, to_lua(lua, item)?)?;
             }
             Value::Table(t)
         }
@@ -109,11 +111,21 @@ const MAX_DEPTH: usize = 64;
 /// `value` as a `Variant`, its kind read from the value itself. A table
 /// is a list or has names, not both, and nests at most 64 deep (one that
 /// holds itself has no end).
+///
+/// A table with numbers at `r`, `g` and `b` is a colour, whatever else it
+/// has: what a property or a shader's parameter takes.
 pub fn from_lua(value: &Value) -> Result<Variant, String> {
-    nested(value, 0)
+    nested(value, 0, false)
 }
 
-fn nested(value: &Value, depth: usize) -> Result<Variant, String> {
+/// [`from_lua`] for a value that is kept or passed on (`storage`, a
+/// signal's argument): only a table with nothing but a colour's parts is
+/// one, so no other field is lost.
+pub(crate) fn from_lua_whole(value: &Value) -> Result<Variant, String> {
+    nested(value, 0, true)
+}
+
+fn nested(value: &Value, depth: usize, whole: bool) -> Result<Variant, String> {
     if depth > MAX_DEPTH {
         return Err("a table nested too deep (does it hold itself?)".into());
     }
@@ -127,7 +139,7 @@ fn nested(value: &Value, depth: usize) -> Result<Variant, String> {
         Value::String(s) => Variant::String(s.to_string_lossy()),
         Value::Vector(v) => Variant::Vec2(Vec2::new(v.x(), v.y())),
         Value::Table(t) => {
-            if let Some(c) = color(t) {
+            if let Some(c) = color(t).filter(|_| !whole || only_color(t)) {
                 return Ok(Variant::Color(c));
             }
             let len = t.raw_len();
@@ -135,7 +147,7 @@ fn nested(value: &Value, depth: usize) -> Result<Variant, String> {
                 let mut items = Vec::with_capacity(len);
                 for i in 1..=len {
                     let v: Value = t.raw_get(i).map_err(|e| e.to_string())?;
-                    items.push(nested(&v, depth + 1)?);
+                    items.push(nested(&v, depth + 1, whole)?);
                 }
                 for pair in t.pairs::<Value, Value>() {
                     if let (Value::String(k), _) = pair.map_err(|e| e.to_string())? {
@@ -153,7 +165,7 @@ fn nested(value: &Value, depth: usize) -> Result<Variant, String> {
                     let Value::String(k) = k else {
                         return Err("a table with non-string keys".into());
                     };
-                    map.insert(k.to_string_lossy(), nested(&v, depth + 1)?);
+                    map.insert(k.to_string_lossy(), nested(&v, depth + 1, whole)?);
                 }
                 Variant::Map(map)
             }
@@ -195,4 +207,12 @@ fn color(t: &Table) -> Option<Color> {
         part("b")?,
         part("a").unwrap_or(1.0),
     ))
+}
+
+/// Whether `t` has nothing beside a colour's four numbers.
+fn only_color(t: &Table) -> bool {
+    t.pairs::<Value, Value>().flatten().all(|(k, v)| {
+        matches!(&k, Value::String(k) if ["r", "g", "b", "a"].iter().any(|c| *k == **c))
+            && number(&v).is_some()
+    })
 }

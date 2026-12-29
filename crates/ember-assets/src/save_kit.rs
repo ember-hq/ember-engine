@@ -252,19 +252,29 @@ impl SaveKit {
 
     /// The slot goes back to backup 1, and each backup one further; the
     /// last one falls off. A slot that is not whole stays where it is.
+    ///
+    /// The same save twice in a row is what a failed write leaves: only the
+    /// ones before it move, so writes that keep failing (a full store) push
+    /// no older save out.
     fn roll(&self, store: &impl KeyStore, slot: &str) {
         if self.backups == 0 {
             return;
         }
-        let Some(now) = store.get(slot).filter(|t| open(t).is_ok()) else {
+        if store.get(slot).is_none_or(|t| open(&t).is_err()) {
             return;
+        }
+        let key = |n: usize| match n {
+            0 => slot.to_string(),
+            n => backup_key(slot, n),
         };
-        for n in (1..self.backups).rev() {
-            if let Some(older) = store.get(&backup_key(slot, n)) {
-                store.set(&backup_key(slot, n + 1), &older);
+        let twice = (0..self.backups).find(|&n| store.get(&key(n)) == store.get(&key(n + 1)));
+        for n in (0..twice.unwrap_or(self.backups)).rev() {
+            if let Some(newer) = store.get(&key(n))
+                && !store.set(&key(n + 1), &newer)
+            {
+                return;
             }
         }
-        store.set(&backup_key(slot, 1), &now);
     }
 
     /// The newest save of `slot` that can be read: the slot itself, else
@@ -565,6 +575,55 @@ mod tests {
         kit.write(&store, "s", "f");
         assert_eq!(store.body("s.1").as_deref(), Some("e"));
         assert_eq!(store.body("s.2").as_deref(), Some("c"));
+    }
+
+    /// A store too full for some keys, as a browser's near its limit.
+    #[derive(Default)]
+    struct Full {
+        kept: Memory,
+        refused: RefCell<Vec<&'static str>>,
+    }
+
+    impl KeyStore for Full {
+        fn get(&self, key: &str) -> Option<String> {
+            self.kept.get(key)
+        }
+        fn set(&self, key: &str, text: &str) -> bool {
+            !self.refused.borrow().contains(&key) && self.kept.set(key, text)
+        }
+        fn remove(&self, key: &str) -> bool {
+            self.kept.remove(key)
+        }
+    }
+
+    #[test]
+    fn writes_that_fail_do_not_push_the_backups_out() {
+        // Whichever key is refused, five failed writes lose no save.
+        for refused in ["s", "s.1", "s.2", "s.3"] {
+            let store = Full::default();
+            let mut kit = SaveKit::new("g", 1);
+            for body in ["a", "b", "c", "d"] {
+                assert!(kit.write(&store, "s", body));
+            }
+            store.refused.borrow_mut().extend(["s", refused]);
+            for _ in 0..5 {
+                assert!(!kit.write(&store, "s", "e"));
+            }
+            let kept: Vec<_> = ["s", "s.1", "s.2", "s.3"]
+                .iter()
+                .filter_map(|key| store.kept.body(key))
+                .collect();
+            for body in ["b", "c", "d"] {
+                assert!(kept.iter().any(|k| k == body), "{refused}: {kept:?}");
+            }
+            // Room again: the backups go on as before.
+            store.refused.borrow_mut().clear();
+            assert!(kit.write(&store, "s", "e"));
+            assert_eq!(store.kept.body("s").as_deref(), Some("e"));
+            assert_eq!(store.kept.body("s.1").as_deref(), Some("d"));
+            assert_eq!(store.kept.body("s.2").as_deref(), Some("c"));
+            assert_eq!(store.kept.body("s.3").as_deref(), Some("b"));
+        }
     }
 
     #[test]

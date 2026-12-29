@@ -50,6 +50,10 @@ pub fn frames_text(frames: &[u32]) -> String {
         .join(", ")
 }
 
+/// The most frames one typed range gives: more than any sheet holds, and
+/// a slip (`0-4000000000`) does not fill the memory.
+const MAX_RANGE: u32 = 65_536;
+
 /// `0, 1, 2` or `0-5, 8` into frame numbers; the message names the bad
 /// part.
 pub fn parse_frames(text: &str) -> Result<Vec<u32>, String> {
@@ -61,6 +65,9 @@ pub fn parse_frames(text: &str) -> Result<Vec<u32>, String> {
             Some((a, b)) => {
                 let (a, b): (u32, u32) =
                     (a.parse().map_err(|_| bad())?, b.parse().map_err(|_| bad())?);
+                if a.abs_diff(b) >= MAX_RANGE {
+                    return Err(format!("{part:?} is too many frames"));
+                }
                 if a <= b {
                     out.extend(a..=b);
                 } else {
@@ -222,5 +229,16 @@ mod tests {
             ..f
         };
         assert_eq!(frame_count(&f, (8 * 26 + 1, 8 * 26 + 1)), 64);
+    }
+
+    #[test]
+    fn a_range_no_sheet_holds_is_refused() {
+        // Just past the limit first: small enough to be built.
+        for text in ["0-65536", "65536-0", "0-4000000000"] {
+            let e = parse_frames(text).unwrap_err();
+            assert!(e.contains("too many frames"), "{e}");
+        }
+        assert_eq!(parse_frames("0-65535").unwrap().len(), 65_536);
+        assert_eq!(parse_frames("4000000000-4000000001").unwrap().len(), 2);
     }
 }

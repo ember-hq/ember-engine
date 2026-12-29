@@ -10,7 +10,8 @@ use ember_core::Variant;
 use ember_core::math::Rect;
 use ember_scene::{
     Autotile, Camera2D, ChunkBuffer, ChunkNeeded, ChunkRequest, ChunkedTileMap, CollisionShape2D,
-    KinematicBody2D, Node, Node2D, NodeContext, NodeId, NodeName, NodeTree, Tile, TileMap, TileSet,
+    Decals2D, FrameTarget, KinematicBody2D, Node, Node2D, NodeContext, NodeId, NodeName, NodeTree,
+    Snowfall2D, Tile, TileMap, TileSet,
 };
 use ember_servers::{Light, Outlines};
 use glam::{Affine2, Vec2};
@@ -132,6 +133,21 @@ fn chunks_are_made_around_the_view_and_dropped_far_from_it() {
     assert!(!m.is_chunk_loaded((0, 0)));
     assert!(m.is_chunk_loaded((10, 0)));
     assert_eq!(m.loaded_chunks().len(), 9);
+}
+
+#[test]
+fn a_wide_view_makes_no_chunk_it_drops_at_once() {
+    let mut m = map();
+    m.cell_size = Vec2::splat(8.0);
+    // Over chunks 1 to 22 of 64 px: the 24 chunks to make end at 23, the
+    // wider range to keep is cut to 24 around another middle.
+    let view = Rect::new(70.0, 10.0, 22.0 * 64.0 - 12.0, 40.0);
+    for _ in 0..10 {
+        m.update_view(view);
+    }
+    assert!(m.is_chunk_loaded((0, 0)) && m.is_chunk_loaded((23, 0)));
+    assert_eq!(m.update_view(view), 0, "settled");
+    assert_eq!(m.stats().dropped_total, 0);
 }
 
 #[test]
@@ -441,6 +457,84 @@ fn far_away_the_origin_moves_and_the_world_stays_where_it_was() {
     // The camera kept up: the view is still centred on the walker.
     let view = w.tree.view().unwrap();
     assert!((view.center - p).length() < 1.0, "{} vs {p}", view.center);
+}
+
+#[test]
+fn marks_framed_points_and_snow_stay_where_they_were_on_screen() {
+    let mut m = map();
+    m.rebase_distance = 0.0;
+    let mut w = World::new(m);
+    let world = w.tree.parent(w.map).unwrap();
+    let mut decals = Decals2D::new();
+    for x in [40.0, 250.0, 260.0, 900.0] {
+        decals.stamp("", Vec2::new(x, 50.0), 0.0);
+    }
+    let decals = w.tree.insert(decals);
+    w.tree.attach(decals, world).unwrap();
+    let mut snow = Snowfall2D::new();
+    snow.intensity = 1.0;
+    let snow = w.tree.insert(snow);
+    w.tree.attach(snow, world).unwrap();
+    let cam = w.tree.insert({
+        let mut c = Camera2D::new().at(Vec2::new(300.0, 300.0));
+        let ends = [Vec2::new(500.0, 100.0), Vec2::new(700.0, 200.0)];
+        c.frame(ends.map(FrameTarget::Point).to_vec(), 10.0, 0.0);
+        c
+    });
+    w.tree.attach(cam, world).unwrap();
+    w.frame();
+
+    // What the canvas shows, from its top-left corner.
+    let seen = |w: &World| {
+        let canvas = Vec2::new(800.0, 600.0);
+        let corner = w.tree.view().unwrap().camera(canvas).offset;
+        let shown = Rect::new(corner.x, corner.y, canvas.x, canvas.y);
+        let marks: Vec<Vec2> = w
+            .tree
+            .get_as::<Decals2D>(decals)
+            .unwrap()
+            .stamps_in(Rect::new(-1e5, -1e5, 2e5, 2e5))
+            .map(|s| s.pos - corner)
+            .collect();
+        let mut flakes = Vec::new();
+        w.tree
+            .get_as::<Snowfall2D>(snow)
+            .unwrap()
+            .flakes(shown, 0.0, &mut flakes);
+        let mut flakes: Vec<(i32, i32)> = flakes
+            .iter()
+            .map(|(p, ..)| *p - corner)
+            .map(|p| (p.x.round() as i32, p.y.round() as i32))
+            .collect();
+        flakes.sort_unstable();
+        (marks, flakes)
+    };
+    let before = seen(&w);
+    let center = w.tree.view().unwrap().center;
+    assert_eq!(center, Vec2::new(600.0, 150.0), "between the two points");
+    assert!(before.0.len() == 4 && before.1.len() > 20);
+
+    // 24 cells of 16 px: not a whole number of the marks' own chunks.
+    let mut map = w.map().clone();
+    let moved = map.shift_origin(&mut w.tree, w.map, (24, 0));
+    *w.tree.get_as_mut::<ChunkedTileMap>(w.map).unwrap() = map;
+    assert_eq!(moved, Vec2::new(-384.0, 0.0));
+    let after = seen(&w);
+    assert_eq!(after, before);
+    // Marks are found where they are now, and the oldest still goes first.
+    let d = w.tree.get_as_mut::<Decals2D>(decals).unwrap();
+    assert_eq!(d.stamps_in(Rect::new(500.0, 0.0, 50.0, 60.0)).count(), 1);
+    d.max_stamps = 4;
+    d.stamp("", Vec2::ZERO, 0.0);
+    let left: Vec<f32> = d
+        .stamps_in(Rect::new(-1e5, -1e5, 2e5, 2e5))
+        .map(|s| s.pos.x)
+        .collect();
+    assert!(!left.contains(&(40.0 - 384.0)), "{left:?}");
+
+    // And the camera goes on framing the same two places.
+    w.frame();
+    assert_eq!(w.tree.view().unwrap().center, center + moved);
 }
 
 #[derive(ember_macros::Node, Default)]

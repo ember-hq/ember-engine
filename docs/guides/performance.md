@@ -32,7 +32,7 @@ The `perf/` folders are small games: a Luau script spawns their nodes when
 the scene starts. Open one in the editor (`make editor SCENE=perf/lights/scenes/main.escene`)
 or play it (`make player PROJECT=perf/lights`) to see what is timed.
 
-Each case runs in its own process with the window hidden, as
+Each case runs in its own process with no window, as
 `ember-editor play` does: one physics step a frame, the same input and
 random seed every time. A warm-up is played first (30 frames, more for
 particles), then 300 frames are timed. Each case runs three times and
@@ -77,7 +77,7 @@ ramp-sprites: at 60 FPS, about 40600 nodes.
 
 That is the node count whose mean frame is 16.7 ms, on the line between
 the two steps round it (`more than N` when the last step still fits).
-It is a frame with the GPU waited for, in a hidden window: a ceiling to
+It is a frame with the GPU waited for, drawn with no window: a ceiling to
 compare runs with, not a promise for a game, whose sprites also carry
 scripts, physics and more than one texture. A ramp's row in the main
 table, and what `--compare` checks, is its last step.
@@ -86,7 +86,7 @@ Each step also says what the program *held* at its last frame: the bytes
 asked of the allocator and not given back (ADR-133). Under the table,
 `A node holds about N bytes` is the last step's less the first's, over
 the nodes between them. It is less than the process's memory, which also
-has what the allocator keeps for itself and what the GL driver takes.
+has what the allocator keeps for itself and what the graphics driver takes.
 
 Two ramps differ only in who moves the sprites: `ramp-sprites` (their
 parent) and `ramp-movers` (one Luau script, a `position` written for

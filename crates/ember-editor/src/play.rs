@@ -107,6 +107,8 @@ pub enum PlayStep {
 pub struct PlaySession {
     tree: NodeTree,
     backends: Backends,
+    /// The game's action map; a scene's own goes over it.
+    base_actions: Option<ActionMap>,
     actions: Option<ActionResolver>,
     accumulator: f32,
     /// Where a scene change's tile sets are read from (the scene's folder).
@@ -232,11 +234,7 @@ impl PlaySession {
                 .and_then(|t| ember_assets::project::Project::from_ron(&t).ok());
             // The project's physics scale and gravity (v0.5 P1).
             if let Some(p) = &project {
-                tree.set_physics_settings(ember_scene::PhysicsSettings {
-                    pixels_per_metre: p.physics.pixels_per_metre,
-                    gravity: p.physics.gravity,
-                    sub_steps: p.physics.sub_steps,
-                });
+                tree.set_physics_settings((&p.physics).into());
             }
             let store = project.map(|p| ember_assets::storage::Storage::for_game(&p.slug));
             let sink = output.clone();
@@ -280,6 +278,7 @@ impl PlaySession {
                 input: Input::default(),
                 steps: StepInput::new(),
             },
+            base_actions: action_map.cloned(),
             actions: action_map.cloned().map(ActionResolver::new),
             accumulator: 0.0,
             scene_dir: doc.scene_dir(),
@@ -296,6 +295,7 @@ impl PlaySession {
             scene_changes: 0,
             serial: NEXT_SESSION.fetch_add(1, Ordering::Relaxed),
         };
+        play.sync_scene_actions();
         // Sets found next to the scene, for maps the project's paths
         // missed, before `ready` loads their atlas.
         play.resolve_tile_sets();
@@ -568,6 +568,38 @@ impl PlaySession {
         }
     }
 
+    /// The actions of the running scene, as `ember-player` has them (v0.5
+    /// E1): the game's, with those of `<scene>.actions.ron` beside the
+    /// scene, if it is there, laid over them.
+    fn sync_scene_actions(&mut self) {
+        let file = self
+            .running_file
+            .as_ref()
+            .map(|scene| scene.with_extension("actions.ron"))
+            .filter(|file| file.is_file());
+        let own = file.and_then(|file| {
+            let read = std::fs::read_to_string(&file)
+                .map_err(|e| e.to_string())
+                .and_then(|t| ActionMap::from_ron(&t).map_err(|e| e.to_string()));
+            if let (Err(e), Ok(mut out)) = (&read, self.output.lock()) {
+                let name = file.file_name().unwrap_or_default().to_string_lossy();
+                out.push(OutputLine::Warning(format!(
+                    "{name}: {e}; the project's actions only"
+                )));
+            }
+            read.ok()
+        });
+        let map = match (&self.base_actions, own) {
+            (Some(base), Some(own)) => Some(base.merged(&own)),
+            (None, own) => own,
+            (base, None) => base.clone(),
+        };
+        // The same map goes on as it is, its held keys with it.
+        if self.actions.as_ref().map(ActionResolver::map) != map.as_ref() {
+            self.actions = map.map(ActionResolver::new);
+        }
+    }
+
     fn apply_scene_change(
         &mut self,
         rendering: &mut dyn RenderingServer,
@@ -597,6 +629,7 @@ impl PlaySession {
             Some(Ok(root)) => {
                 self.scene_changes += 1;
                 self.running_file = to_file.flatten();
+                self.sync_scene_actions();
                 self.origins.retain(|id, _| self.tree.contains(*id));
                 self.origins.extend(scene_paths(&self.tree, root));
                 self.resolve_tile_sets();

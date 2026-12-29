@@ -322,6 +322,19 @@ impl Node for Decals2D {
         self.visible
     }
 
+    /// Marks are at world places: they go along (ADR-120).
+    fn origin_shifted(&mut self, moved: Vec2) {
+        for mut stamp in std::mem::take(&mut self.chunks).into_values().flatten() {
+            stamp.pos += moved;
+            let key = self.chunk_of(stamp.pos);
+            self.chunks.entry(key).or_default().push(stamp);
+        }
+        // Marks of several chunks may share one now: oldest first in each.
+        for list in self.chunks.values_mut() {
+            list.sort_unstable_by_key(|s| s.seq);
+        }
+    }
+
     fn ready(&mut self, ctx: &mut NodeContext) {
         self.sync(ctx);
     }

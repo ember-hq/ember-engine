@@ -229,7 +229,7 @@ export-players: ## Build the release editor with both players beside it, for Fil
 ## —— Performance (ADR-124, ADR-131) ———————————————————————————————————
 # The benchmark scenes: perf/ (stress scenes, ramps, single calls), the
 # kit games, the editor on a big game.
-# Release build, one process per case, window hidden. Not part of `ci`:
+# Release build, one process per case, no window. Not part of `ci`:
 # the numbers depend on the machine. Options in PERF (ember-editor perf --help).
 PERF ?=
 PERF_BIN := target/release/ember-editor

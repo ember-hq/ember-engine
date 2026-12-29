@@ -422,7 +422,7 @@ fn run_file(dir: &Path, file: &str, args: &TestArgs, report: &mut Report) {
     }
 }
 
-/// Test scenes play in one hidden run of the backend `B`, one after
+/// Test scenes play in one off-screen run of the backend `B`, one after
 /// another.
 fn run_scenes<B: Backend>(
     dir: &Path,
@@ -499,7 +499,7 @@ struct Playing<B: Backend> {
     output: Vec<String>,
 }
 
-/// Plays the test scenes, frame by frame, inside the hidden window.
+/// Plays the test scenes, frame by frame, inside the off-screen run.
 struct ScenePlayer<B: Backend> {
     dir: PathBuf,
     project: Project,

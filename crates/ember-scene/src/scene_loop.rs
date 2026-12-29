@@ -1,7 +1,7 @@
 //! `SceneLoop`: drives a `NodeTree` as a `MainLoop`.
 
 use crate::{DrawContext, DrawPass, NodeTree, SceneError, SceneLibrary, Servers};
-use ember_assets::project::{CanvasFit, CanvasScale, SafeAreaPreview};
+use ember_assets::project::{CanvasFit, CanvasScale, Project, SafeAreaPreview};
 use ember_assets::{AssetServer, Handle, Texture};
 use ember_core::math::{Insets, Rect};
 use ember_core::{ClassDB, Color, MainLoop};
@@ -127,6 +127,34 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
             platform_insets: Insets::ZERO,
             preview: None,
         }
+    }
+
+    /// Everything `project` (a game's `game.eproject`) says of how the
+    /// game runs and is drawn: the physics settings, the mouse as a
+    /// finger, what hiding the game does, the orientation, and the
+    /// virtual resolution with its fit (without one the viewport follows
+    /// the window). One function for whatever plays a project, so that a
+    /// setting is the same in all of them. Not the safe area's preview,
+    /// which an exported game does not show.
+    pub fn with_project(self, project: &Project) -> Self {
+        let w = &project.window;
+        let game = self
+            .with_mouse_touch(project.mouse_touch)
+            .with_physics_settings((&project.physics).into())
+            .with_app_life(crate::AppLifeSettings {
+                pause_when_hidden: project.pause_when_hidden,
+                mute_when_hidden: project.mute_when_hidden,
+            })
+            .with_orientation(w.orientation);
+        let Some((width, height)) = w.virtual_resolution else {
+            return game.with_viewport_following_window();
+        };
+        game.with_virtual_resolution(width as f32, height as f32)
+            .with_canvas_fit(w.fit)
+            .with_canvas_scale(w.scale)
+            .with_max_canvas(w.max_canvas.map(|(x, y)| (x as f32, y as f32)))
+            .with_sharp_pixels(w.sharp_pixels)
+            .with_backdrop(w.backdrop.as_deref())
     }
 
     /// What to do while the game is hidden (v0.5 H3, ADR-123): pause

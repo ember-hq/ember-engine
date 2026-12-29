@@ -604,6 +604,36 @@ fn tile_atlases_and_sprite_sheets_get_their_textures_in_ready() {
     );
 }
 
+#[test]
+fn frames_named_while_the_game_runs_are_loaded() {
+    let mut tree = NodeTree::with_root(AnimatedSprite::default());
+    let id = tree.root().unwrap();
+    // Named by a script right after the spawn, before `ready`…
+    let early = tree.insert(AnimatedSprite::default());
+    tree.attach(early, id).unwrap();
+    let name = |tree: &mut NodeTree, id, path: &str| {
+        let sprite = tree.get_as_mut::<AnimatedSprite>(id).unwrap();
+        sprite.frames_path = path.into();
+    };
+    let loaded = |tree: &NodeTree, id| {
+        let set = tree.get_as::<AnimatedSprite>(id).unwrap().frames();
+        set.is_some_and(|set| set.texture_id.is_some())
+    };
+    name(&mut tree, early, "sprites/spark.esprites");
+    let mut game = run(tree);
+    game.process(0.016);
+    assert!(loaded(&game.tree, early));
+    // …or later, on a sprite that had none, twice.
+    for _ in 0..2 {
+        assert!(!loaded(&game.tree, id));
+        name(&mut game.tree, id, "sprites/spark.esprites");
+        game.process(0.016);
+        assert!(loaded(&game.tree, id));
+        name(&mut game.tree, id, "");
+        game.process(0.016);
+    }
+}
+
 // --- Scene files ----------------------------------------------------
 
 const LIBRARY_SCENE: &str = r##"(

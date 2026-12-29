@@ -8,7 +8,7 @@ use ember_core::MainLoop;
 use ember_core::math::Rect;
 use ember_editor::Document;
 use ember_editor::app::{
-    Action, EditorApp, EditorCommand, Inspector, ScriptPanel, build_app_tree, panel,
+    Action, EditorApp, EditorCommand, FileOp, Inspector, ScriptPanel, build_app_tree, panel,
 };
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{NodeId, SceneLoop};
@@ -336,4 +336,43 @@ fn a_note_reads_rendered_follows_its_links_and_a_picture_opens() {
     assert!(e.tree.get(v.picture_box).unwrap().visible());
     let img = e.tree.get_as::<PixelImage>(v.picture).unwrap();
     assert!(img.picture().is_some());
+}
+
+/// A script renamed in the Project tab is saved under its new name: the
+/// open tab follows it, by its own rename or its folder's.
+#[test]
+fn an_open_script_follows_its_rename() {
+    let (mut e, dir) = editor();
+    command(
+        &mut e,
+        EditorCommand::OpenScriptFile("scripts/door.luau".into()),
+    );
+    let rename = |from: &str, to: &str| {
+        EditorCommand::File(FileOp::Rename {
+            from: from.into(),
+            to: to.into(),
+        })
+    };
+    command(&mut e, rename("scripts/door.luau", "scripts/gate.luau"));
+    assert_eq!(app(&e).scripts[0].path, "scripts/gate.luau");
+    command(&mut e, rename("scripts", "code"));
+    assert_eq!(app(&e).scripts[0].path, "code/gate.luau");
+    app_mut(&mut e).scripts[0].text = "-- new\n".into();
+    command(&mut e, EditorCommand::ViewScript);
+    let i = app(&e).script_current;
+    command(&mut e, EditorCommand::ScriptTab(i));
+    type_text(&mut e, "x");
+    command(&mut e, EditorCommand::SaveScript);
+    assert!(
+        app(&e).status.contains("code/gate.luau"),
+        "{}",
+        app(&e).status
+    );
+    assert!(
+        std::fs::read_to_string(dir.join("code/gate.luau"))
+            .unwrap()
+            .contains('x')
+    );
+    assert!(!dir.join("scripts").exists(), "the old file is not back");
+    let _ = std::fs::remove_dir_all(dir);
 }

@@ -9,7 +9,7 @@
 //!
 //! Plays a fixed set of scenes ([`SUITE`]: stress scenes in `perf/`,
 //! the kit games, the editor on a big game) for a fixed number of
-//! frames, each in its own process with the window hidden and the real
+//! frames, each in its own process with no window and the real
 //! renderer, as `ember-editor play` does: one physics step a frame, the
 //! same input and random seed on every run. Each frame is timed twice:
 //! its *work* (the engine's frame on the CPU: scripts, physics, nodes,
@@ -1318,7 +1318,7 @@ pub const USAGE: &str =
                          [--runs N] [--frames N] [--out folder] [--json file]";
 
 pub const HELP: &str = "Play the benchmark scenes (perf/, the kit games, the editor on a big game)
-for a fixed number of frames, each in its own process, window hidden, and
+for a fixed number of frames, each in its own process, with no window, and
 write their frame times and memory (ADR-124). Build with --release: debug
 numbers mean nothing.
 
@@ -1698,7 +1698,7 @@ pub struct MeasureAsk {
 pub const MEASURE_MAX_FRAMES: u32 = 1200;
 pub const MEASURE_TIME: std::time::Duration = std::time::Duration::from_secs(50);
 
-/// Play `ask.game` in a process of its own, window hidden, as
+/// Play `ask.game` in a process of its own, with no window, as
 /// `ember-editor perf --game` does (one run), and give its
 /// [`CaseResult`] as JSON, with `output`: the game's errors and
 /// warnings. Blocks until the run is over: call it off the UI's thread.

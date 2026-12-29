@@ -401,6 +401,16 @@ impl Node for Snowfall2D {
         self.visible
     }
 
+    /// The camera's corner jumps by `moved`, which is no camera move: each
+    /// layer takes back what its scroll factor makes of it (ADR-120).
+    fn origin_shifted(&mut self, moved: Vec2) {
+        for i in 0..self.layer_count() {
+            let l = self.layer(i);
+            let o = self.offsets[i] + moved * l.scroll;
+            self.offsets[i] = Vec2::new(o.x.rem_euclid(l.tile), o.y.rem_euclid(l.tile));
+        }
+    }
+
     fn ready(&mut self, ctx: &mut NodeContext) {
         self.shown = self.intensity.clamp(0.0, 1.0);
         self.sync_fog(ctx);

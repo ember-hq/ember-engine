@@ -11,8 +11,10 @@ use ember_editor::app::dialog::{FIELD_W, MARGIN, MAX_SIZE, MIN_SIZE, PAGE_PAD, S
 use ember_editor::app::setting_row::{
     DESC_GAP, DESCRIPTION_ROLE, GAP, LINE_H, PAD_X, PAD_Y, SettingRow, TITLE_ROLE,
 };
+use ember_editor::app::settings_panel::Typed;
 use ember_editor::app::{
     EditorApp, MenuBar, SettingsPage, SettingsPanel, UnsavedAlert, build_app_tree, panel,
+    read_settings, save_settings,
 };
 use ember_input::{ActionMap, GamepadButton, Input, InputSink, Key};
 use ember_scene::{NodeId, SceneLoop};
@@ -757,4 +759,60 @@ fn the_phone_rows_save_and_play_follows_them() {
     );
     assert!((insets.bottom - 180.0 * 21.0 / 393.0).abs() < 1e-3);
     assert!(corner > 0.0);
+}
+
+/// A first scene the project file cannot name (`..` in its path) is
+/// refused with a note: written, the game would open nowhere.
+#[test]
+fn a_first_scene_the_project_cannot_name_is_refused() {
+    let (mut e, dir) = editor();
+    std::fs::create_dir_all(dir.join("scenes")).unwrap();
+    open_settings(&mut e);
+    let s = settings(&e);
+    for path in [
+        "scenes/../main.escene".to_string(),
+        dir.join("main.escene").display().to_string(),
+    ] {
+        set(&mut e, s.fields.main_scene, &path);
+        click(&mut e, s.save);
+        assert!(settings(&e).is_open(&e.tree), "{path}");
+        let note = &app(&e).settings.as_ref().unwrap().note;
+        assert!(note.contains("main_scene"), "{note}");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("game.eproject")).unwrap(),
+            PROJECT
+        );
+    }
+}
+
+/// A game that names no action map may still have an `actions.ron` of
+/// its own: a map made in Project Settings goes to a free name.
+#[test]
+fn a_new_action_map_leaves_a_file_already_there_alone() {
+    let (_e, dir) = editor();
+    let project = PROJECT.replace("    actions: Some(\"actions.ron\"),\n", "");
+    std::fs::write(dir.join("game.eproject"), &project).unwrap();
+    let mut draft = read_settings(&dir).unwrap();
+    assert!(draft.actions.is_none());
+    draft.actions = Some(ActionMap::from_ron(&ACTIONS.replace("left", "jump")).unwrap());
+    let typed = Typed {
+        name: "Tester".into(),
+        main_scene: "main.escene".into(),
+        width: "960".into(),
+        height: "540".into(),
+        canvas_w: "320".into(),
+        canvas_h: "180".into(),
+        pixels_per_metre: "32".into(),
+        gravity: "9.81".into(),
+        sub_steps: "4".into(),
+        ..Typed::default()
+    };
+    let saved = save_settings(&dir, &mut draft, &typed).unwrap();
+    assert_eq!(saved.project.actions.as_deref(), Some("actions2.ron"));
+    assert_eq!(
+        std::fs::read_to_string(dir.join("actions.ron")).unwrap(),
+        ACTIONS
+    );
+    let again = read_settings(&dir).unwrap();
+    assert!(again.actions.unwrap().get("jump").is_some());
 }
