@@ -336,8 +336,6 @@ impl EditorApp {
         }
     }
 
-    /// The copies are not wanted: the editor quits, or the game closes
-    /// with nothing left to ask. Call before leaving for good.
     /// The editor's window lost the focus or went out of sight (v0.5
     /// H3, ADR-123): the user may be about to quit it from the Dock or
     /// the task bar, or the system may close it. Unsaved work is copied
@@ -352,6 +350,8 @@ impl EditorApp {
         }
     }
 
+    /// The copies are not wanted: the editor quits, or the game closes
+    /// with nothing left to ask. Call before leaving for good.
     pub(super) fn autosave_close(&mut self) {
         self.autosave.close();
     }

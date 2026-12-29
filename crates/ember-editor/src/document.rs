@@ -836,7 +836,6 @@ impl Document {
         self.cursor < self.history.len()
     }
 
-    /// Done commands, oldest first.
     /// A number that changes with every edit, undo, redo or grouping
     /// of the history: what the panels compare to know they may be
     /// stale (v0.5).
@@ -884,6 +883,7 @@ impl Document {
         )
     }
 
+    /// Done commands, oldest first.
     pub fn undo_stack(&self) -> &[Command] {
         &self.history[..self.cursor]
     }

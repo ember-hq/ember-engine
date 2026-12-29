@@ -263,9 +263,6 @@ impl Launch {
     }
 }
 
-/// The `ember-editor` command: the start screen, a project, or a scene
-/// (see [`Launch`]), with `classes` (the built-in library added).
-/// Exits the process on a bad argument.
 /// Draw with the theme Editor Settings picked (D7.7), before the first
 /// window is built; its problems are printed (the Output tab names them
 /// again once the editor runs).
@@ -276,6 +273,9 @@ fn load_theme() {
     }
 }
 
+/// The `ember-editor` command: the start screen, a project, or a scene
+/// (see [`Launch`]), with `classes` (the built-in library added).
+/// Exits the process on a bad argument.
 pub fn launch(classes: ClassDB) {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut classes = run_command(&args, classes);
@@ -360,9 +360,6 @@ pub fn launch(classes: ClassDB) {
                     app.request(crate::app::EditorCommand::ConsoleRun(line.into()));
                 }
             }
-            // Dev aid, with `EMBER_SCREENSHOT`: the node at this path
-            // (`Player/Sprite`) is selected, for a picture of the
-            // inspector.
             // Dev aid, with `EMBER_SCREENSHOT`: a dialog open at start
             // (D7.7), for pictures of it.
             // `add-node` opens the Add Node dialog (D7.8), its search
@@ -407,6 +404,9 @@ pub fn launch(classes: ClassDB) {
                     )));
                 }
             }
+            // Dev aid, with `EMBER_SCREENSHOT`: the node at this path
+            // (`Player/Sprite`) is selected, for a picture of the
+            // inspector.
             if let Some(path) = std::env::var_os("EMBER_EDITOR_SELECT")
                 && let Some(id) = app.doc.find(&path.to_string_lossy())
             {

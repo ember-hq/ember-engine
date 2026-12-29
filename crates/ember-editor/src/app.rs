@@ -987,10 +987,9 @@ impl EditorApp {
         self
     }
 
-    /// Keep the recent list in `store` (tests use a temp folder).
     /// Keep the recent games and the editor's settings (the docks'
-    /// arrangement, D7.3) in `store`'s folder; the docks are read from
-    /// there now.
+    /// arrangement, D7.3) in `store`'s folder (tests use a temp one);
+    /// the docks are read from there now.
     pub fn with_storage(mut self, store: Storage) -> Self {
         self.locks = crate::locks::SceneLocks::load(&store);
         self.autosave_dir(store.dir());
@@ -1221,7 +1220,6 @@ impl EditorApp {
         (open.as_deref() != Some(main.as_str()) && dir.join(&main).is_file()).then_some(main)
     }
 
-    /// Stop Play: drop the play tree; the document is as it was.
     /// Stop Play: drop the play tree (in front or held on the Scene tab)
     /// or end the game's window; the document is as it was.
     pub fn stop(&mut self, why: &str) {
@@ -4078,9 +4076,6 @@ impl EditorApp {
         self.status = format!("Unsaved changes: save them before opening {rel}?");
     }
 
-    /// Run the document's pending `ready` calls against the preview's
-    /// muted servers (the nodes load their files through the
-    /// document's own `AssetServer`).
     /// Load the icon sheet for the screen (D7.2) and give it to the
     /// toolbar and the left dock. Once: a second `ready` keeps it.
     fn install_icons(&mut self, ctx: &mut NodeContext) {
@@ -4192,6 +4187,9 @@ impl EditorApp {
         }
     }
 
+    /// Run the document's pending `ready` calls against the preview's
+    /// muted servers (the nodes load their files through the
+    /// document's own `AssetServer`).
     fn ready_doc(&mut self, rendering: &mut dyn ember_servers::RenderingServer) {
         let mut servers = Servers {
             rendering,

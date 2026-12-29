@@ -2,9 +2,8 @@
 //! reached from Luau's `editor` table through
 //! [`ember_script::editor::SceneEditor`].
 //!
-//! [`Workspace`] is what `ember-editor run` edits; the console (D2) and
-//! the bridge (D6) will put the window's own document behind the same
-//! trait.
+//! [`Workspace`] is what `ember-editor run` edits. The console (D2) and
+//! the bridge (D6) lend it the window's own document for each line.
 
 use crate::{Document, EditorError};
 use ember_assets::AssetServer;

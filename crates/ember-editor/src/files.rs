@@ -1006,7 +1006,6 @@ pub fn trash_dir(project: &Path) -> PathBuf {
     project.join(".trash")
 }
 
-/// Move `path` into `trash` under a free name (`name`, `name 2`…).
 /// The `.wav` files under `dir` (relative path `prefix`), sorted.
 fn collect_wavs(dir: &Path, prefix: &str, out: &mut Vec<String>) {
     let (folders, files) = children(dir, prefix.is_empty());
@@ -1021,6 +1020,7 @@ fn collect_wavs(dir: &Path, prefix: &str, out: &mut Vec<String>) {
     );
 }
 
+/// Move `path` into `trash` under a free name (`name`, `name 2`…).
 pub(crate) fn move_to_trash(path: &Path, trash: &Path) -> Result<PathBuf, EditorError> {
     std::fs::create_dir_all(trash).map_err(|e| io(&trash.display().to_string(), e))?;
     let name = path
