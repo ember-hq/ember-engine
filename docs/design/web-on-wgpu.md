@@ -20,6 +20,9 @@ rest was read in the code named.
 The first step is done: the renderer opens on a page's canvas, and a
 test page draws the same picture as the desktop.
 
+The owner agreed on 2026-12-29 to `wasm-bindgen` and to sound played by
+the browser. The second departs from ADR-142; step 6 brings the ADR.
+
 ## 1. What a page gets from macroquad today, and what replaces it
 
 The player's module (built from `crates/ember-player/webcheck`) has 145
