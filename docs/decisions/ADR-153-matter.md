@@ -154,6 +154,17 @@ blizzard's time went into sending many small pieces of the picture.
    7. Above it the ice breaks after a second at most, sooner the more it is too
    much; from 0.7 on it creaks. Both are signals of the matter, because it is
    the ice that breaks. What floats does not stand on the ice that touches it.
+27. **Loose soil goes aside as snow of 350 kg/m³ does,** and weighs its own
+   1400. It is thrown, never tamped: soil has no density of its own to rise. A
+   moved pixel keeps every bit it has, and moving it cuts nothing and tells no
+   event. A body packs the soil under it only when it lies there: one that
+   still falls (over 30 pixels a second) would harden it before it lands.
+28. **A body never holds a frozen lump from its side or from above,** only from
+   below, so no clod hangs on a sled. A body that rises lifts the whole lump.
+29. **Materials have a saved code** (`saved_code` and `from_saved_code` in
+   `mats.rs`) apart from their number in memory. Numbers in memory are in an
+   order the rules need and move when a material is added; saved codes never
+   change. A body's pixels are saved as air.
 
 Measured on an Apple M2 Pro, 780 × 360, release, the physics step alone (mean,
 best of three runs):

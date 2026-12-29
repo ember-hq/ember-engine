@@ -201,6 +201,12 @@ log.collision_mask = 1        -- and they stand on the matter as before
 - **They push matter aside.** A trunk that falls into snow throws some to both
   sides and packs the rest under it; a sled's nose makes a small heap. Snow
   slows them, and never throws them back.
+- **Loose soil gives way too.** A trunk that falls on a freshly dug heap sinks
+  in a few pixels and throws soil to its sides; what stands on it packs it
+  firm. Firm soil and mud never give way. When a thawed edge slumps, the crate
+  on it comes down with it.
+- **A lump of frozen soil or a stone of the ground** that falls on a body lies
+  on it, goes up with it, and falls when the body leaves.
 - **Water carries them,** by their density (kg/m³; water has 1000, wood 500
   to 700). A log floats level, a stone sinks, and the pond rises round them.
 - **Ice carries what stands on it** up to a load: 1 pixel 87 kg, 2 pixels four
@@ -227,6 +233,8 @@ What to know:
   snow, so that it still falls.
 - The ice feels each body by itself: not what is stacked on it, and not how
   hard it lands.
+- Matter that lies on ice (a heap, a frozen lump) does not load it. A body on
+  up to 8 pixels of soil on the ice does.
 - A trunk that reaches from bank to bank of a pond is not lifted by it.
 - `TileMap` tiles do not hold matter back.
 
