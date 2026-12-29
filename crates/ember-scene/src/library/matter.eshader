@@ -2,17 +2,21 @@
 // Snow is told from the rest by its alpha: 254 in 255 where the sky shines
 // on it, 253 below. The light goes three pixels into it.
 uniform vec3 light = vec3(1.0, 1.0, 1.0); // Where the sky shines on it
-// The body under it. Its last number is 2 when the picture is a ring: above
-// its top row is its last one.
+// The body under it. Its last number is 1, or for a picture that is a ring,
+// where above the top row is the last one, says which rows are drawn here:
+// 2 + a: from `a` on; -a: those before `a`.
 uniform vec4 shade = vec4(1.0, 1.0, 1.0, 1.0);
 
 // What there is of the pixel so many above.
 float above(vec2 at, float pixels) {
     float y = at.y - pixels * PIXEL_SIZE.y;
-    return pick(vec2(at.x, y < 0.0 ? y + shade.a - 1.0 : y)).a;
+    return pick(vec2(at.x, y < 0.0 && shade.a != 1.0 ? y + 1.0 : y)).a;
 }
 
 vec4 fragment() {
+    if (shade.a >= 2.0 ? UV.y < shade.a - 2.0 : (shade.a <= 0.0 && UV.y >= -shade.a)) {
+        return vec4(0.0, 0.0, 0.0, 0.0);
+    }
     vec4 c = pick(UV);
     float faded = max(COLOR.a, 0.001);
     // The nearest pixel says what this is, however the picture is filtered.

@@ -491,6 +491,56 @@ fn a_load_in_the_middle_of_a_step_leaves_no_gap() {
     }
 }
 
+/// With tinted snow the shader looks up over the seam of the picture: each
+/// row of the box is shown once, from a part that has the rows above it.
+#[test]
+fn tinted_snow_has_no_line_at_the_seam() {
+    let mut p = Play::new(700.0, None);
+    p.matter().snow_shade = ember_core::Color::rgb(0.8, 0.8, 1.0);
+    let mut split = 0;
+    for x in [900.0, 1500.0, 2100.0, 2700.0] {
+        p.carry(x);
+        p.tree.process(&mut p.h.servers(), DT);
+        p.h.render.clear_calls();
+        p.tree
+            .draw(&mut ember_scene::DrawContext::new(&mut p.h.render));
+        let corner = p.matter().corner() + NODE;
+        let mut shown = vec![0; 512 * 384];
+        let mut parts = Vec::new();
+        for call in p.h.render.calls() {
+            let RecordedCall::DrawSpriteMaterial {
+                dst, src, values, ..
+            } = call
+            else {
+                continue;
+            };
+            let src = src.unwrap();
+            assert_eq!((src.y, src.h, dst.h), (0.0, 384.0, 384.0));
+            let rows = values[1][3];
+            let seen = |v: f32| {
+                if rows >= 2.0 {
+                    v >= rows - 2.0
+                } else {
+                    rows <= 0.0 && v < -rows
+                }
+            };
+            for row in (0..384).filter(|r| seen((*r as f32 + 0.5) / 384.0)) {
+                let y = dst.y + row as f32 - corner.y;
+                assert!((0.0..384.0).contains(&y), "row {row} out of the box");
+                // The texture's row is the world's, round the ring.
+                assert_eq!((y + corner.y - NODE.y).rem_euclid(384.0), row as f32);
+                for i in 0..dst.w as usize {
+                    shown[y as usize * 512 + (dst.x - corner.x) as usize + i] += 1;
+                }
+            }
+            parts.push(rows);
+        }
+        assert!(shown.iter().all(|n| *n == 1), "{parts:?}");
+        split += parts.iter().any(|r| *r <= 0.0) as u32;
+    }
+    assert!(split > 0, "the seam was in the box");
+}
+
 /// While a part is filled nothing else can be changed, and a box with walls
 /// asks for nothing.
 #[test]

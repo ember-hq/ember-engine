@@ -196,6 +196,24 @@ impl Matter2D {
         out
     }
 
+    /// A part of the picture for the shader that looks up into the rows above
+    /// a pixel: a shader sees what it draws only, so it is given all rows,
+    /// and which of them to show (`matter.eshader`). The parts still lie end
+    /// to end; what sticks out of the box is not shown.
+    pub(crate) fn whole_rows(&self, dst: Rect, src: Rect) -> (Rect, Rect, f32) {
+        let all = self.local_rect().h;
+        let rows = if src.y + src.h == all {
+            2.0 + src.y / all
+        } else {
+            -src.h / all
+        };
+        (
+            Rect::new(dst.x, dst.y - src.y, dst.w, all),
+            Rect::new(src.x, 0.0, src.w, all),
+            rows,
+        )
+    }
+
     /// The `edits` property, read: `{ clock = "…", ["x,y"] = "…" }`, one text
     /// for each block that differs.
     pub(crate) fn saved_edits(&self) -> Variant {

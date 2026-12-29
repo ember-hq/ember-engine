@@ -499,14 +499,17 @@ impl Node for Matter2D {
         let tint = tint(Color::WHITE, self.modulate);
         let shader = self.sky.flatten().filter(|_| self.tinted());
         let [light, shade] = [self.snow_light, self.snow_shade].map(|c| [c.r, c.g, c.b, 1.0]);
-        // The picture of a box that scrolls is a ring (`matter.eshader`).
-        let ring = if self.scrolls { 2.0 } else { 1.0 };
-        let values = [light, [shade[0], shade[1], shade[2], ring]];
         for (dst, src) in self.picture_parts() {
             let Some(shader) = shader else {
                 ctx.render().draw_sprite(texture, dst, Some(src), tint);
                 continue;
             };
+            let (dst, src, rows) = if self.scrolls {
+                self.whole_rows(dst, src)
+            } else {
+                (dst, src, 1.0)
+            };
+            let values = [light, [shade[0], shade[1], shade[2], rows]];
             let material = Material {
                 shader: ShaderRef::Custom(shader),
                 values: &values,
