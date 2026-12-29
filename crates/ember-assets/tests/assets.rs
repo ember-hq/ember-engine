@@ -149,6 +149,42 @@ fn uid_registry_survives_a_restart() {
     assert!(Uid::parse("nope").is_err());
 }
 
+#[test]
+fn a_file_mended_after_a_failed_load_gets_its_uid_written() {
+    let dir = root();
+    std::fs::write(dir.join("data.ron"), "(speed: ").unwrap();
+    let uid = {
+        let server = AssetServer::new(&dir).unwrap();
+        assert!(server.load::<RonAsset<Stats>>("data.ron").is_err());
+        std::fs::write(dir.join("data.ron"), "(speed: 2.0)").unwrap();
+        server
+            .load::<RonAsset<Stats>>("data.ron")
+            .unwrap()
+            .uid()
+            .clone()
+    };
+    let server = AssetServer::new(&dir).unwrap();
+    assert_eq!(server.uid_of("data.ron"), Some(uid));
+}
+
+#[test]
+fn a_dropped_asset_loads_again_as_another_type() {
+    #[derive(Deserialize)]
+    struct Speed {
+        speed: f64,
+    }
+    let server = AssetServer::new(root()).unwrap();
+    let stats = server.load::<RonAsset<Stats>>("data.ron").unwrap();
+    assert!(matches!(
+        server.load::<RonAsset<Speed>>("data.ron"),
+        Err(AssetError::WrongType { .. })
+    ));
+    // Nothing holds the first one any more, so nothing is in the way.
+    drop(stats);
+    let speed = server.load::<RonAsset<Speed>>("data.ron").unwrap();
+    assert_eq!(speed.get().0.speed, 4.5);
+}
+
 /// A second name (a hard link) for a file stays on the old text when the
 /// file is replaced whole, and follows it when it is written in place,
 /// where a crash half way leaves it cut.
