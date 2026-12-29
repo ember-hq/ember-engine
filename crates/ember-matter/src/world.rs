@@ -17,6 +17,7 @@ use crate::events::{A_FALL, Happening, Notes};
 use crate::footing::pack;
 use crate::glow::Spot;
 use crate::ground::{self, thawed};
+use crate::lumps::{Lumps, stiff};
 use crate::mats::*;
 use crate::window::{Clock, Window};
 
@@ -89,6 +90,8 @@ pub struct Stats {
     pub heated: u32,
     pub blocks_moving: u32,
     pub blocks_heating: u32,
+    /// Pixels looked at to learn what holds a lump.
+    pub searched: u32,
 }
 
 pub struct World {
@@ -142,6 +145,8 @@ pub struct World {
     pub stats: Stats,
     /// The bodies that hold matter back.
     pub(crate) held: Held,
+    /// What was cut free (`lumps.rs`).
+    pub(crate) lumps: Lumps,
     /// The pixels that are stepped, all but the frame; with a window, all but
     /// its sleeping blocks.
     pub(crate) live: Rect,
@@ -215,6 +220,7 @@ impl World {
             window: None,
             clock: Clock::default(),
             held: Held::default(),
+            lumps: Lumps::default(),
         };
         world.set_heat_every(1);
         world.frame();
@@ -352,8 +358,12 @@ impl World {
             cell.life &= !ground::WARM;
             cell.life |= ground::WARM * thawed(&cell) as u8;
         }
-        self.cells[y * self.w + x] = cell;
-        self.held.wrote(y * self.w + x);
+        let p = y * self.w + x;
+        if cell.mat != SOIL && stiff(&self.cells[p]) && !stiff(&cell) {
+            self.cut(p);
+        }
+        self.cells[p] = cell;
+        self.held.wrote(p);
         self.touched(x, y);
         true
     }
@@ -459,6 +469,7 @@ impl World {
         self.next.fill(Rect::EMPTY);
         self.gas.fill(Rect::EMPTY);
         self.rest_at_edges();
+        self.step_lumps();
         for r in &self.now {
             if !r.is_empty() {
                 self.stats.blocks_moving += 1;
@@ -533,8 +544,8 @@ impl World {
                 false
             }
             STONE => {
-                if open(below) && self.cells[p].mass == ground::BURIED {
-                    self.lump(x, y, p);
+                if (open(below) || below == WATER) && self.cells[p].mass == ground::BURIED {
+                    self.cut(p);
                 }
                 false
             }
@@ -602,6 +613,14 @@ impl World {
                     self.swap(p, dn);
                     self.mark(x, y);
                     self.mark(x, y + 1);
+                } else if open(below) {
+                    self.cut(p);
+                }
+                false
+            }
+            PACKED => {
+                if open(below) {
+                    self.cut(p);
                 }
                 false
             }
@@ -1351,6 +1370,9 @@ impl World {
                     };
                     self.note(Happening::Melted, x, y);
                     self.mark(x, y);
+                    if c.mat != SNOW {
+                        self.cut(p);
+                    }
                 } else if c.h > 0.0 {
                     // Slush remembers: when it freezes again it is a crust,
                     // and a trodden track is ice.
@@ -1485,6 +1507,7 @@ impl World {
                             mass: 0,
                             h: 80.0,
                         };
+                        self.cut(p);
                         self.mark(x, y);
                         self.mark(x, y - 1);
                         return;
@@ -1524,10 +1547,10 @@ impl World {
         self.cells.iter().filter(|c| c.mat == mat).count()
     }
     pub fn asleep(&self) -> bool {
-        self.next.iter().all(|r| r.is_empty()) && !self.hot.iter().any(|&h| h)
+        self.still() && !self.hot.iter().any(|&h| h)
     }
     pub fn still(&self) -> bool {
-        self.next.iter().all(|r| r.is_empty())
+        self.next.iter().all(|r| r.is_empty()) && self.lumps.are_still()
     }
     /// FNV-1a over every cell, heat bits included.
     pub fn hash(&self) -> u32 {

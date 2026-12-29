@@ -142,12 +142,19 @@ impl World {
     #[inline(always)]
     pub(crate) fn note(&mut self, kind: Happening, x: usize, y: usize) {
         if !self.notes.slots.is_empty() {
-            self.write_note(kind, x, y);
+            self.write_note(kind, x, y, 1);
+        }
+    }
+
+    /// `n` pixels round `x`, `y`.
+    pub(crate) fn note_many(&mut self, kind: Happening, x: usize, y: usize, n: u32) {
+        if !self.notes.slots.is_empty() {
+            self.write_note(kind, x, y, n);
         }
     }
 
     #[cold]
-    fn write_note(&mut self, kind: Happening, x: usize, y: usize) {
+    fn write_note(&mut self, kind: Happening, x: usize, y: usize, n: u32) {
         let blocks = self.bw * self.bh;
         let i = kind as usize * blocks + y / BLOCK * self.bw + x / BLOCK;
         let slot = &mut self.notes.slots[i];
@@ -155,9 +162,9 @@ impl World {
             slot.first = self.tick;
             self.notes.full.push(i as u32);
         }
-        slot.n += 1;
-        slot.x += x as u64;
-        slot.y += y as u64;
+        slot.n += n;
+        slot.x += x as u64 * n as u64;
+        slot.y += y as u64 * n as u64;
     }
 
     /// The wood at `x`, `y` just caught: told when it was the last wood of

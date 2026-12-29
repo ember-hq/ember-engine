@@ -102,7 +102,8 @@ const WET_MUD: Slide = Slide {
 /// A stone of the ground has this for its water: it falls when the soil under
 /// it goes. Stone a script puts stays where it is.
 pub(crate) const BURIED: u16 = 1;
-/// The most pixels of a lump that falls: what is larger holds.
+/// The most pixels of a lump that a body lifts before the lump was seen to be
+/// free (`lumps.rs`).
 const LUMP: usize = 40;
 /// How far from what holds it a roof of firm soil stays up, in pixels.
 const HOLDS: isize = 3;
@@ -216,6 +217,9 @@ impl World {
         }
         self.cells[p].life ^= WARM;
         self.repaint(x, y);
+        if c.life & WARM == 0 {
+            self.cut(p);
+        }
         if c.life & (LOOSE | CUT) != 0 || open(self.mat(p + self.w)) {
             self.mark(x, y);
         }
@@ -241,8 +245,8 @@ impl World {
         let c = self.cells[p];
         if !thawed(&c) {
             if c.life & LOOSE == 0 {
-                if open(below) {
-                    self.lump(x, y, p);
+                if open(below) || below == WATER {
+                    self.cut(p);
                 }
                 return;
             }
@@ -321,9 +325,9 @@ impl World {
     }
 
     /// The lump of frozen soil and stones of the ground that `p` is part of,
-    /// when no part of it hangs on something firm. `rides`: a body that may
-    /// move is not firm. A body never holds it from its side.
-    pub(crate) fn piece(&self, p: usize, rides: bool) -> Option<([usize; LUMP], usize)> {
+    /// when no part of it hangs on something firm. A body that may move is not
+    /// firm.
+    pub(crate) fn piece(&self, p: usize) -> Option<([usize; LUMP], usize)> {
         let w = self.w;
         let part = |c: &Cell| c.mat == STONE && c.mass == BURIED || c.mat == SOIL && !thawed(c);
         if !part(&self.cells[p]) {
@@ -355,7 +359,7 @@ impl World {
                     }
                 } else if !open(c.mat) && c.mat != WATER {
                     let soft = matches!(c.mat, SNOW | SOIL | BODY);
-                    let carries = under && !(rides && self.carried(at));
+                    let carries = under && !self.carried(at);
                     if carries || !soft {
                         return None;
                     }
@@ -363,26 +367,6 @@ impl World {
             }
         }
         Some((lump, n))
-    }
-
-    /// A lump with nothing under `p`: it falls in one piece.
-    pub(crate) fn lump(&mut self, x: usize, y: usize, p: usize) {
-        let w = self.w;
-        let Some((mut lump, n)) = self.piece(p, false) else {
-            return;
-        };
-        self.mark(x, y);
-        if !self.dice(60) {
-            return;
-        }
-        // The lowest first, so each finds its place empty.
-        lump[..n].sort_unstable();
-        for &q in lump[..n].iter().rev() {
-            self.swap(q, q + w);
-            self.note(Happening::Slumped, q % w, q / w);
-            self.mark(q % w, q / w);
-            self.mark(q % w, q / w + 1);
-        }
     }
 
     /// What holds a roof over the open pixel `x`, `y`: `Some(0)` when it is a

@@ -327,12 +327,14 @@ fn strength(mass: u16) -> (f32, f32) {
     (0.4 + 0.8 * r * r, 20.0 * r * r)
 }
 
-/// The water beside a body, up to [`SPREAD`] columns to its left and right.
+/// The water beside a body, to its left and right.
 /// What the body pushes aside goes where it stands lowest, and what the body
 /// leaves is filled from where it stands highest: the pond stays level.
-struct Pool {
+pub(crate) struct Pool {
     /// Left, top, right, bottom (not in it) of the body.
     round: [i32; 4],
+    /// Up to how many columns to each side.
+    spread: usize,
     /// Of each column: its highest pixel of water, and how low that stands,
     /// in thousandths of a pixel from the top. Empty until it is asked for.
     tops: Option<Vec<(usize, i32)>>,
@@ -340,8 +342,12 @@ struct Pool {
 
 impl Pool {
     fn round(cells: &Cells) -> Pool {
+        Pool::beside(cells.bounds(), SPREAD)
+    }
+    pub(crate) fn beside(round: [i32; 4], spread: usize) -> Pool {
         Pool {
-            round: cells.bounds(),
+            round,
+            spread,
             tops: None,
         }
     }
@@ -495,12 +501,19 @@ impl World {
     /// Whether the pixel at `p`, over a body or over what gives way to one,
     /// is a load and no ceiling: it goes where the body goes.
     pub(crate) fn rides(&self, p: usize) -> bool {
-        snow(self.mat(p)) || self.mat(p) == ICE || self.grain(p) || self.piece(p, true).is_some()
+        snow(self.mat(p))
+            || self.mat(p) == ICE
+            || self.grain(p)
+            || self.of_lump(p)
+            || self.piece(p).is_some()
     }
 
     /// Lifts the lump at `p` off a body that rises into it, by one pixel.
     fn raise(&mut self, p: usize) {
-        let Some((mut lump, n)) = self.piece(p, true) else {
+        if self.raise_lump(p) {
+            return;
+        }
+        let Some((mut lump, n)) = self.piece(p) else {
             return;
         };
         let (lump, w) = (&mut lump[..n], self.w);
@@ -516,7 +529,7 @@ impl World {
         }
     }
 
-    fn air(&self) -> Cell {
+    pub(crate) fn air(&self) -> Cell {
         Cell {
             mat: AIR,
             life: 0,
@@ -953,7 +966,7 @@ impl World {
     }
 
     #[inline(always)]
-    fn room(&self, p: usize) -> bool {
+    pub(crate) fn room(&self, p: usize) -> bool {
         open(self.mat(p)) && !self.covered(p)
     }
 
@@ -1193,17 +1206,18 @@ impl World {
         (top / self.w) as i32 * 1000 + gap
     }
 
-    fn tops(&self, round: [i32; 4]) -> Vec<(usize, i32)> {
+    fn tops(&self, round: [i32; 4], spread: usize) -> Vec<(usize, i32)> {
         let mut tops = Vec::new();
         for way in [-1, 1] {
             let mut wet = false;
-            for i in 0..SPREAD as i32 {
+            for i in 0..spread as i32 {
                 let x = if way < 0 {
                     round[0] - 1 - i
                 } else {
                     round[2] + i
                 };
-                if x < 1 || x > self.w as i32 - 2 {
+                if x < self.live.x0.max(1) as i32 || x > self.live.x1.min(self.w as u16 - 2) as i32
+                {
                     break;
                 }
                 match self.top_beside(x, round) {
@@ -1221,8 +1235,8 @@ impl World {
     }
 
     /// The water at `p` goes to the surface beside the body.
-    fn spill(&mut self, p: usize, pool: &mut Pool) {
-        let mut tops = (pool.tops.take()).unwrap_or_else(|| self.tops(pool.round));
+    pub(crate) fn spill(&mut self, p: usize, pool: &mut Pool) {
+        let mut tops = (pool.tops.take()).unwrap_or_else(|| self.tops(pool.round, pool.spread));
         for _ in 0..SPREAD {
             let lowest =
                 (tops.iter().enumerate()).max_by(|a, b| a.1.1.cmp(&b.1.1).then(b.0.cmp(&a.0)));
@@ -1255,8 +1269,8 @@ impl World {
     }
 
     /// Water from the surface beside comes to the hollow at `q`.
-    fn draw_in(&mut self, q: usize, pool: &mut Pool) {
-        let mut tops = (pool.tops.take()).unwrap_or_else(|| self.tops(pool.round));
+    pub(crate) fn draw_in(&mut self, q: usize, pool: &mut Pool) {
+        let mut tops = (pool.tops.take()).unwrap_or_else(|| self.tops(pool.round, pool.spread));
         loop {
             let highest = (tops.iter().enumerate()).min_by_key(|t| (t.1.1, t.0));
             let Some((i, &(top, _))) = highest.filter(|t| t.1.0 / self.w < q / self.w) else {
