@@ -121,6 +121,12 @@ blizzard's time went into sending many small pieces of the picture.
    is then two colours of the draw: no pixel is made or sent again. With both
    tints white the plain sprite path is used.
 
+21. **Matter tells what happened by one signal,** `matter_event(kind, at,
+   amount)`, counted by kind and block and told four times a second at most.
+   It is counted only while something is connected, and listening never changes
+   the world: the same calls give the same world, heard or not. For this a
+   falling drop keeps how far it fell in its `life`, always.
+
 Measured on an Apple M2 Pro, 780 × 360, release, the physics step alone (mean,
 best of three runs):
 

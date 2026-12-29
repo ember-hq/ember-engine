@@ -95,6 +95,13 @@ impl SignalTable {
         self.handlers.values().flatten().any(|e| e.id == id)
     }
 
+    /// Whether anything is connected to signals of type `T`.
+    pub fn has<T: Signal>(&self) -> bool {
+        self.handlers
+            .get(&TypeId::of::<T>())
+            .is_some_and(|list| !list.is_empty())
+    }
+
     pub fn len(&self) -> usize {
         self.handlers.values().map(Vec::len).sum()
     }

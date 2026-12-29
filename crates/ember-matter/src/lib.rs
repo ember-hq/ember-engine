@@ -5,6 +5,7 @@
 //! One pixel is 1/24 m. One [`World::step`] is 1/60 s of play, 4 s of the
 //! weather's clock (240 times faster than outside).
 
+mod events;
 mod footing;
 mod glow;
 mod ground;
@@ -13,6 +14,7 @@ mod paint;
 mod touch;
 mod world;
 
+pub use events::{Event, Happening};
 pub use footing::{Footing, Hit, STEP};
 pub use glow::Glow;
 pub use ground::LAYERS;

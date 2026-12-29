@@ -422,6 +422,7 @@ Connect a script function to them by name: `self:connect("Start", "clicked", "on
 | `body_exited` | RigidBody2D | the body it no longer touches |
 | `broken` | HingeJoint2D | — |
 | `broken` | WeldJoint2D | — |
+| `matter_event` | Matter2D | what happened (caught, hissed, melted, froze, splashed, slumped or collapsed), where in the world (a vector), and how many pixels |
 | `carved` | CarvableSprite | the pixels cut since the last one |
 | `split` | CarvableSprite | a list of the new pieces |
 | `clicked` | Button | — |

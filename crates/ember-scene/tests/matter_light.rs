@@ -1,11 +1,14 @@
-//! How a `Matter2D` lights the dark and is tinted by the sky (ADR-153).
+//! How a `Matter2D` lights the dark, is tinted by the sky and tells what
+//! happened (ADR-153).
 
 mod common;
 
 use common::Harness;
 use ember_core::Color;
-use ember_matter::stuff;
-use ember_scene::{Darkness2D, DrawContext, Matter2D, Node2D, NodeId, NodeTree};
+use ember_matter::{Happening, stuff};
+use ember_scene::{
+    Darkness2D, DrawContext, Matter2D, MatterEvent, Node2D, NodeId, NodeName, NodeTree,
+};
 use ember_servers::{Light, RecordedCall};
 use glam::Vec2;
 
@@ -170,4 +173,37 @@ fn the_sky_tints_the_snow_without_a_new_picture() {
     let calls = night.play(1);
     let gone = |c: &RecordedCall| matches!(c, RecordedCall::DestroyShader(_));
     assert!(calls.iter().any(gone));
+}
+
+/// The signal comes with the place in the world, and only to who listens.
+#[test]
+fn it_tells_what_happened_and_where() {
+    use std::sync::{Arc, Mutex};
+    let mut night = Night::new(false);
+    let own = night.matter().transform_mut().unwrap();
+    own.position = Vec2::new(0.0, 50.0);
+    let water = stuff("water").unwrap();
+    night.matter().world().fill_rect(100, 30, 8, 4, water);
+    // Nobody listens: this splash is lost, not kept for later.
+    night.play(90);
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&heard);
+    let id = night.matter;
+    night
+        .tree
+        .connect::<MatterEvent>(id, move |_, e| sink.lock().unwrap().push(*e));
+    night.play(30);
+    assert!(heard.lock().unwrap().is_empty());
+
+    night.matter().world().fill_rect(60, 30, 8, 4, water);
+    night.play(120);
+    let heard = heard.lock().unwrap();
+    let splash = heard.iter().find(|e| e.kind == Happening::Splashed);
+    let splash = splash.expect("it was told");
+    assert_eq!(splash.node, id);
+    assert!(
+        (splash.at - Vec2::new(1064.0, 129.0)).length() < 6.0,
+        "{splash:?}"
+    );
+    assert!(splash.amount > 0);
 }

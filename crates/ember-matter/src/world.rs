@@ -12,6 +12,7 @@
 //! Only `+ - * /`, comparisons and conversions are used on floats: they give
 //! the same bits natively and in wasm.
 
+use crate::events::{A_FALL, Happening, Notes};
 use crate::footing::pack;
 use crate::glow::Spot;
 use crate::ground::{self, thawed};
@@ -108,6 +109,8 @@ pub struct World {
     /// What glows, by block (`glow.rs`).
     pub(crate) embers: Vec<Spot>,
     pub(crate) flames: Vec<Spot>,
+    /// What happened, when somebody listens (`events.rs`).
+    pub(crate) notes: Notes,
     k: [[f32; BINS]; COUNT],
     inv: [[f32; BINS]; COUNT],
     heat_every: u32,
@@ -165,6 +168,7 @@ impl World {
             tops: vec![0; w],
             embers: vec![Spot::default(); bw * bh],
             flames: vec![Spot::default(); bw * bh],
+            notes: Notes::default(),
             k: [[0.0; BINS]; COUNT],
             inv: [[0.0; BINS]; COUNT],
             heat_every: 1,
@@ -585,10 +589,18 @@ impl World {
                 self.mark(x, y);
                 return false;
             }
+            // Its `life` is how far it fell.
+            self.cells[p].life = c.life.saturating_add(1);
             self.swap(p, dn);
             self.mark(x, y);
             self.mark(x, y + 1);
             return false;
+        }
+        if c.life > 0 {
+            self.cells[p].life = 0;
+            if c.life >= A_FALL && below != SNOW && below != PACKED {
+                self.note(Happening::Splashed, x, y);
+            }
         }
         if below == WATER && self.cells[dn].mass < 1000 {
             let n = c.mass.min(1000 - self.cells[dn].mass);
@@ -831,6 +843,7 @@ impl World {
             h: 95.0,
         };
         self.mark(x, y);
+        self.note(Happening::Hissed, x, y);
     }
 
     /// Fresh snow sinks: its lowest light pixel fills up from the top one.
@@ -1280,6 +1293,7 @@ impl World {
                         life: 0,
                         ..c
                     };
+                    self.note(Happening::Melted, x, y);
                     self.mark(x, y);
                 } else if c.h > 0.0 {
                     // Slush remembers: when it freezes again it is a crust,
@@ -1304,6 +1318,8 @@ impl World {
             WATER => {
                 if c.h <= 0.0 {
                     self.cells[p].mat = ICE;
+                    self.cells[p].life = 0;
+                    self.note(Happening::Froze, x, y);
                     self.mark(x, y);
                 } else if c.h > BOIL + 4.0 {
                     let gone = ((c.mass as f32 * (c.h - BOIL) / VAPOUR) as u16).clamp(1, c.mass);
@@ -1342,6 +1358,7 @@ impl World {
                         h: 650.0,
                     };
                     self.mark(x, y);
+                    self.note(Happening::Caught, x, y);
                 }
             }
             WOOD => {
@@ -1385,6 +1402,8 @@ impl World {
                             h: 650.0,
                         };
                         self.mark(x, y);
+                        self.note(Happening::Caught, x, y);
+                        self.burnt_through(x, y);
                     }
                 }
             }

@@ -121,6 +121,34 @@ m.snow_shade = { r = 0.9, g = 0.82, b = 0.95, a = 1 }  -- violet below
 
 White on both, the default, draws the snow as it is painted.
 
+## Its sounds
+
+A `Matter2D` tells what happened in it, so a game can play sounds:
+
+```lua
+self:connect("Matter", "matter_event", "on_matter")
+
+function on_matter(self, kind, at, amount)
+    if kind == "hissed" then hiss(at, math.min(1, amount / 20)) end
+end
+```
+
+`at` is where, in the world; `amount` how many pixels.
+
+| Kind | When |
+|---|---|
+| `caught` | wood or char starts to glow. A log that burns on gives small amounts: a crackle |
+| `hissed` | water puts embers out |
+| `melted` | snow or ice becomes water |
+| `froze` | water becomes ice |
+| `splashed` | water that fell 4 pixels or more lands (not on snow), or loose soil sinks into water |
+| `slumped` | firm ground comes loose and slides |
+| `collapsed` | wood is burnt through: only embers are left from its top to its bottom |
+
+For each kind, a place 64 pixels wide tells at most four times a second
+(`melted` and `froze`: twice). The amounts in between are added up, not lost.
+With nothing connected nothing is counted.
+
 ## Bodies on it
 
 A `KinematicBody2D` (`move_and_slide`, `is_on_floor`) and a `RigidBody2D`

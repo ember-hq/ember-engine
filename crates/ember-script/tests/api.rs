@@ -3125,6 +3125,59 @@ end
     }
 }
 
+/// A script hears what happens in the matter: what, where, how much.
+#[test]
+fn scripts_hear_live_matter() {
+    let mut tree = rooted("scripts/a.luau");
+    let mut m = ember_scene::Matter2D::new();
+    m.size = Vec2::new(128.0, 96.0);
+    spawn(&mut tree, m);
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            r#"
+export = { kind = "", x = 0, y = 0, amount = 0 }
+function ready(self)
+    local m = self:get_node("Matter2D")
+    m.position = vec2(100, 50)
+    m:put("stone", vec2(101, 130), vec2(126, 10))
+    m:put("water", vec2(150, 90), vec2(8, 4))
+    self:connect("Matter2D", "matter_event", "on_matter")
+end
+function on_matter(self, kind, at, amount)
+    -- The puddle freezes over later: another kind.
+    if kind ~= "splashed" then return end
+    self.kind, self.x, self.y = kind, at.x, at.y
+    self.amount = self.amount + amount
+end
+"#,
+        )],
+    );
+    let mut tree = std::mem::take(&mut g.tree);
+    tree.flush(&mut g.servers());
+    for _ in 0..120 {
+        // Matter moves in the fixed step.
+        tree.physics_process(&mut g.servers(), DT);
+        tree.process(&mut g.servers(), DT);
+    }
+    g.tree = tree;
+    assert_eq!(g.errors(), Vec::<String>::new());
+    let root = g.tree.root().unwrap();
+    let num = |k: &str| match g.field(root, k) {
+        Some(Variant::Int(n)) => n as f32,
+        Some(Variant::Float(f)) => f as f32,
+        other => panic!("{k}: {other:?}"),
+    };
+    assert_eq!(
+        g.field(root, "kind"),
+        Some(Variant::String("splashed".into()))
+    );
+    assert!((num("x") - 154.0).abs() < 8.0, "{}", num("x"));
+    assert!((num("y") - 129.0).abs() < 4.0, "{}", num("y"));
+    assert!(num("amount") > 0.0);
+}
+
 /// ADR-154: a script pours, pushes, counts and takes out grains in world
 /// positions.
 #[test]

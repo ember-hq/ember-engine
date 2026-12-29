@@ -5,11 +5,11 @@
 use super::canvas::{canvas_item, tint};
 use super::matter_glow::{Fires, Shine};
 use crate::matter_bodies::Ground;
-use crate::{DrawContext, Node, NodeContext};
+use crate::{DrawContext, Node, NodeContext, NodeId};
 use ember_core::math::{Rect, Transform2D};
 use ember_core::{Color, Image};
 use ember_macros::Node;
-use ember_matter::{Rect as Changed, World, merge};
+use ember_matter::{Event, Happening, Rect as Changed, World, merge};
 use ember_servers::{Material, ShaderCode, ShaderId, ShaderRef, TextureFilter, TextureId};
 use glam::{UVec2, Vec2};
 
@@ -19,6 +19,19 @@ const SIDES: (f32, f32) = (16.0, 2048.0);
 const HEAT_EVERY: u32 = 4;
 /// The most steps caught up in one fixed step of a slower game.
 const MOST_STEPS: u32 = 4;
+
+/// Something happened in the matter of `node`: a sound to play. Only sent
+/// while something is connected to it; at most one of each kind for each
+/// place 64 pixels wide, four times a second (melting and freezing: twice).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MatterEvent {
+    pub node: NodeId,
+    pub kind: Happening,
+    /// Its middle, in the world.
+    pub at: Vec2,
+    /// How many pixels since the last one.
+    pub amount: u32,
+}
 
 /// A box of live pixels: snow that falls, packs, melts and freezes, water
 /// that runs, wood that dries, burns and leaves embers, every pixel by
@@ -123,6 +136,8 @@ pub struct Matter2D {
     pub(crate) ground: Ground,
     /// The lights of its fires.
     fires: Fires,
+    /// What happened last, kept for its room.
+    happened: Vec<Event>,
     /// The seed `world` was made with.
     made_with: u32,
     /// The settings `world` runs on: temperature, water speed, fire speed,
@@ -170,6 +185,7 @@ impl Default for Matter2D {
             world: None,
             ground: Ground::default(),
             fires: Fires::default(),
+            happened: Vec::new(),
             made_with: 0,
             set: [0.0; 5],
             due: 0.0,
@@ -304,6 +320,25 @@ impl Matter2D {
         }
     }
 
+    /// Sends what happened in the matter to who listens.
+    fn tell(&mut self, ctx: &mut NodeContext) {
+        let mut happened = std::mem::take(&mut self.happened);
+        self.world().events(&mut happened);
+        if !happened.is_empty() {
+            let node = ctx.current_id();
+            let space = ctx.tree().parent_transform(node) * self.transform.to_affine();
+            for e in &happened {
+                ctx.emit_deferred(MatterEvent {
+                    node,
+                    kind: e.kind,
+                    at: space.transform_point2(e.at.into()),
+                    amount: e.amount,
+                });
+            }
+        }
+        self.happened = happened;
+    }
+
     fn tinted(&self) -> bool {
         let plain = |c: Color| (c.r, c.g, c.b) == (1.0, 1.0, 1.0);
         !(plain(self.snow_light) && plain(self.snow_shade))
@@ -367,7 +402,9 @@ impl Node for Matter2D {
         self.make_sky(ctx);
     }
 
-    fn physics_process(&mut self, fixed_dt: f32, _ctx: &mut NodeContext) {
+    fn physics_process(&mut self, fixed_dt: f32, ctx: &mut NodeContext) {
+        let heard = ctx.tree().signals_mut().has::<MatterEvent>();
+        self.world().listen(heard);
         self.due += fixed_dt * 60.0;
         for _ in 0..MOST_STEPS {
             // A hair under one: 60 × 1/60 is not always 1.
@@ -378,6 +415,9 @@ impl Node for Matter2D {
             self.step();
         }
         self.due = self.due.min(1.0);
+        if heard {
+            self.tell(ctx);
+        }
     }
 
     fn process(&mut self, dt: f32, ctx: &mut NodeContext) {

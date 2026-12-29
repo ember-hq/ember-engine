@@ -5,6 +5,7 @@
 //! frost on it, whether it is a loose grain, whether a spade cut it, whether
 //! it is thawed, and which layer it came from.
 
+use crate::events::Happening;
 use crate::mats::*;
 use crate::world::{Cell, MUD, World};
 
@@ -258,6 +259,9 @@ impl World {
         if loose && below == WATER {
             // It sinks.
             if self.dice(100) {
+                if open(self.mat(p - self.w)) {
+                    self.note(Happening::Splashed, x, y);
+                }
                 self.slide(x, y, x, y + 1);
             }
             self.mark(x, y);
@@ -335,6 +339,7 @@ impl World {
         lump[..n].sort_unstable();
         for &q in lump[..n].iter().rev() {
             self.swap(q, q + w);
+            self.note(Happening::Slumped, q % w, q / w);
             self.mark(q % w, q / w);
             self.mark(q % w, q / w + 1);
         }
@@ -364,6 +369,9 @@ impl World {
         let p = y * w + x;
         let life = self.cells[p].life;
         self.cells[p].life = life & !CUT | LOOSE;
+        if life & LOOSE == 0 {
+            self.note(Happening::Slumped, x, y);
+        }
         self.swap(p, to_y * w + to_x);
         for q in [p - 1, p + 1, p - w - 1, p - w, p - w + 1] {
             let c = &mut self.cells[q];
