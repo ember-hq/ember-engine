@@ -678,6 +678,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "ember-host-web"
+version = "0.5.0"
+dependencies = [
+ "ember-core",
+ "ember-input",
+ "ember-render-wgpu",
+ "ember-servers",
+ "glam",
+ "js-sys",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
 name = "ember-host-winit"
 version = "0.5.0"
 dependencies = [

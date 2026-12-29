@@ -22,6 +22,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             // The web's window and the desktop's (ADR-145).
             "ember-render-macroquad",
             "ember-host-winit",
+            "ember-host-web",
             // The web's sound and the desktop's (ADR-142).
             "ember-audio-macroquad",
             "ember-audio-cpal",
@@ -102,6 +103,17 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "ember-input",
             "ember-gamepads",
             "ember-platform",
+            "ember-render-wgpu",
+        ],
+    ),
+    // The same backend's canvas in a page: the browser's own pads and
+    // clipboard, not the desktop's.
+    (
+        "ember-host-web",
+        &[
+            "ember-servers",
+            "ember-core",
+            "ember-input",
             "ember-render-wgpu",
         ],
     ),

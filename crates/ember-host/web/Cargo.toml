@@ -1,0 +1,46 @@
+[package]
+name = "ember-host-web"
+version.workspace = true
+edition.workspace = true
+description = "Ember's browser host for the wgpu backend: a page's canvas, its input, its files."
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ember-core.workspace = true
+ember-input.workspace = true
+glam.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+ember-render-wgpu.workspace = true
+ember-servers.workspace = true
+js-sys.workspace = true
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+web-sys = { workspace = true, features = [
+    "AddEventListenerOptions",
+    "CssStyleDeclaration",
+    "CustomEvent",
+    "CustomEventInit",
+    "Document",
+    "DomRect",
+    "Element",
+    "Event",
+    "EventTarget",
+    "FocusOptions",
+    "HtmlCanvasElement",
+    "HtmlElement",
+    "KeyboardEvent",
+    "Location",
+    "MouseEvent",
+    "Performance",
+    "Response",
+    "Touch",
+    "TouchEvent",
+    "TouchList",
+    "VisibilityState",
+    "WheelEvent",
+    "Window",
+    "console",
+] }
