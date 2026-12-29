@@ -85,7 +85,7 @@ pub use library::{
     nine_slices,
 };
 // Live pixels (ADR-153).
-pub use library::Matter2D;
+pub use library::{Matter2D, MatterEvent};
 // The winter world (v0.5 W1, ADR-125).
 pub use library::{
     Decals2D, FrameTarget, MAX_DECAL_PICTURES, MAX_FLAKES_PER_LAYER, MAX_SNOW_LAYERS, MAX_STARS,

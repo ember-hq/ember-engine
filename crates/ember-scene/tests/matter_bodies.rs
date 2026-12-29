@@ -673,3 +673,33 @@ fn a_fallen_trunk_lies_on_the_ground_and_its_twigs_snap() {
         "the same again"
     );
 }
+
+/// A heap of dug soil is ground: soil falling on a walker does not lift him,
+/// and he walks up the heap it makes and down again.
+#[test]
+fn a_walker_goes_over_a_heap_of_poured_soil() {
+    let mut node = Matter2D::new();
+    node.size = Vec2::new(256.0, 128.0);
+    node.temperature = 6.0;
+    let mut g = Game::with(node);
+    for _ in 0..40 {
+        let soil = stuff("soil").unwrap();
+        g.matter().world().pour_circle(130.0, 40.0, 3.0, soil);
+        g.step(8);
+    }
+    g.step(400);
+    let id = g.walker(60.0, 70.0);
+    g.grow(id);
+    for _ in 0..60 {
+        g.walk(id, 0.0);
+    }
+    let (mut highest, mut air) = (g.sole(id), 0);
+    for _ in 0..240 {
+        air += u32::from(!g.walk(id, 45.0));
+        highest = highest.min(g.sole(id));
+    }
+    println!("up to {highest}, {air} steps in the air");
+    assert!(highest < 72.0, "he went up: {highest}");
+    assert!(g.at(id).x > 200.0, "and over: {}", g.at(id).x);
+    assert!(air < 10, "{air}");
+}

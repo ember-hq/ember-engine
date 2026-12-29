@@ -165,6 +165,7 @@ impl World {
                 continue;
             }
             if let Some(top) = self.under_foot(x, y) {
+                self.firm(x as usize, top);
                 let holds = top + self.print_depth(x as usize, top);
                 // A round sole on a slope stands a little over its middle.
                 if y >= holds as f32 - 2.0 {
@@ -192,9 +193,9 @@ impl World {
                 y += 1;
             }
             let mut bottom = y;
-            // Snow with nothing under it is falling.
+            // Snow and loose soil with nothing under them are falling.
             if y < y1 && open(at(y)) {
-                while bottom > top && at(bottom - 1) == SNOW {
+                while bottom > top && self.grain((bottom - 1) as usize * self.w + x) {
                     bottom -= 1;
                 }
             }
@@ -332,17 +333,23 @@ impl World {
         }
     }
 
-    /// Whether the pixel holds, and is not snow in the air.
+    /// Whether the pixel falls when nothing is under it: snow, loose soil.
+    fn grain(&self, p: usize) -> bool {
+        let c = &self.cells[p];
+        c.mat == SNOW || c.mat == SOIL && c.life & crate::ground::LOOSE != 0
+    }
+
+    /// Whether the pixel holds, and is not snow or soil in the air.
     fn lies(&self, x: usize, y: usize) -> bool {
         let m = self.mat(y * self.w + x);
         if open(m) || m == WATER || m == ASH {
             return false;
         }
-        m != SNOW
+        !self.grain(y * self.w + x)
             || (y..self.h)
-                .map(|y| self.mat(y * self.w + x))
-                .find(|&m| m != SNOW)
-                .is_none_or(|m| !open(m))
+                .map(|y| y * self.w + x)
+                .find(|&p| !self.grain(p))
+                .is_none_or(|p| !open(self.mat(p)))
     }
 
     /// The first pixel that holds on the line between two points, in pixels.

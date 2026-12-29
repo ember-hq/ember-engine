@@ -21,6 +21,20 @@ the starter kit.
   slopes steeper than a floor stop it. `physics.ray` meets matter by its
   pixels. Only the ground near bodies has collision. `press_snow` now presses
   as deep as a body sinks: up to 3 pixels in fresh snow.
+- **The ground of a `Matter2D` is real earth.** Frost is a layer over warm
+  ground (`ground_temperature`, `frost_depth`): it grows on cold nights, slower
+  under snow, and thaws. Thawed soil that is dug away slumps, frozen soil
+  holds, and dug soil can be poured into a heap. `layer_soil` gives it roots,
+  clay, gravel and stones; new names `loose soil`, `turf`, `clay`, `gravel`.
+- **The fires of a `Matter2D` light the dark.** In a scene with a
+  `Darkness2D`, embers and flames give a warm, flickering light
+  (`glow_color`, `glow_energy`, `glow_radius`, `glow_lights`). In Rust, a node
+  can give several lights: `Node::lights`.
+- **Snow takes the colour of the sky**: `snow_light` tints the top of a
+  `Matter2D`'s snow and `snow_shade` its body, with no new picture.
+- **A `Matter2D` tells what happened in it**: the signal
+  `matter_event(kind, at, amount)` for what caught fire, hissed, melted,
+  froze, splashed, slumped or collapsed, a few times a second at most.
 - **`Grains2D`: sand, a hundred thousand grains of it.** Small round
   bodies that fall, pile up at a slope, run through gaps, turn wheels and
   carry crates, all in one node, on all of the processor's cores. Scripts
