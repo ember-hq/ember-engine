@@ -90,6 +90,12 @@ impl Game {
         self.tree.attach(shape, id).unwrap();
         id
     }
+    /// The walker of radius `R`, grown up: 24 high, felt as a box.
+    fn grow(&mut self, id: NodeId) {
+        let shape = self.tree.children(id)[0];
+        let shape = self.tree.get_as_mut::<CollisionShape2D>(shape).unwrap();
+        *shape = CollisionShape2D::capsule(R, 24.0).at(Vec2::new(0.0, R - 12.0));
+    }
     fn crate_at(&mut self, x: f32, y: f32) -> NodeId {
         let id = self.tree.insert(RigidBody2D::new().at(Vec2::new(x, y)));
         self.tree.attach(id, self.root).unwrap();
@@ -221,6 +227,12 @@ fn it_leaves_tracks_a_stride_apart() {
         .collect();
     let prints = sunk.windows(2).filter(|w| !w[0] && w[1]).count();
     let wide = sunk.iter().filter(|s| **s).count();
+    println!(
+        "{}",
+        sunk.iter()
+            .map(|s| if *s { '#' } else { '.' })
+            .collect::<String>()
+    );
     let walked = (end - 40) as usize;
     assert!(walked > 100, "{walked}");
     assert!(
@@ -431,4 +443,176 @@ fn a_buried_walker_climbs_out() {
     }
     assert!((sole - 61.0).abs() < 1.0, "{sole}");
     assert!((g.at(id).x - 100.0).abs() < 1.0);
+}
+
+/// Goes at `speed` for `n` steps; how far it rose and went. While it rises
+/// it is on the floor, and its soles never go down.
+fn wade(g: &mut Game, id: NodeId, speed: f32, n: usize) -> (f32, f32) {
+    let slips = if g.matter().world().count(SNOW) > 0 {
+        2.0
+    } else {
+        0.0
+    };
+    let start = g.at(id);
+    let mut sole = g.sole(id);
+    let mut top = sole;
+    for i in 0..n {
+        let on_floor = g.walk(id, speed);
+        let now = g.sole(id);
+        assert!(on_floor, "in the air at step {i}, {}", g.at(id));
+        assert!(sole - now < 2.05, "a pop at step {i}: {sole} to {now}");
+        // Up to the edge; past it the ground may go down again.
+        if (g.at(id).x - start.x).abs() < 12.0 {
+            // Loose snow may slip from under it.
+            assert!(now < top + slips + 0.05, "down at step {i}: {top} to {now}");
+            top = top.min(now);
+        }
+        sole = now;
+    }
+    (start.y - g.at(id).y, (g.at(id).x - start.x).abs())
+}
+
+/// A hollow 16 wide with sides `deep` high, of `name`, and a walker in it.
+fn hollow(name: &str, deep: i32) -> (Game, NodeId) {
+    let mut g = Game::new();
+    g.put(name, 1, 80 - deep, 254, deep);
+    g.put("air", 92, 80 - deep, 16, deep);
+    let id = g.walker(100.0, 75.9);
+    for _ in 0..3 {
+        g.walk(id, 0.0);
+    }
+    (g, id)
+}
+
+#[test]
+fn it_wades_out_of_a_hollow_both_ways() {
+    for (name, tall) in [
+        ("packed snow", false),
+        ("packed snow", true),
+        ("snow", false),
+        ("snow", true),
+        ("stone", false),
+        ("stone", true),
+    ] {
+        for deep in 4..=8 {
+            for speed in [45.0, -45.0] {
+                let (mut g, id) = hollow(name, deep);
+                if tall {
+                    g.grow(id);
+                }
+                let (rose, went) = wade(&mut g, id, speed, 60);
+                println!("{name} {deep}: rose {rose}, went {went}");
+                assert!(rose > deep as f32 - 1.6, "{name} {deep}: {rose}");
+                assert!(went > 20.0, "{name} {deep}: {went}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_higher_edge_is_a_wall() {
+    for (name, deep) in [
+        ("packed snow", 10),
+        ("stone", 10),
+        ("stone", 14),
+        ("stone", 40),
+    ] {
+        for (speed, tall) in [(45.0, false), (-45.0, false), (45.0, true)] {
+            let (mut g, id) = hollow(name, deep);
+            if tall {
+                g.grow(id);
+            }
+            let (rose, went) = wade(&mut g, id, speed, 200);
+            assert!(rose < 0.1 && went < 5.0, "{name} {deep}: {rose} {went}");
+        }
+    }
+    // As high as it is told to.
+    let (mut g, id) = hollow("stone", 10);
+    let body = g.tree.get_as_mut::<KinematicBody2D>(id).unwrap();
+    body.wade_height = 11.0;
+    assert!(wade(&mut g, id, 45.0, 60).0 > 9.0);
+    let (mut g, id) = hollow("stone", 5);
+    let body = g.tree.get_as_mut::<KinematicBody2D>(id).unwrap();
+    body.wade_height = 0.0;
+    assert!(wade(&mut g, id, 45.0, 60).0 < 0.1);
+}
+
+/// No room over the edge: a beam 6 px above it.
+#[test]
+fn it_does_not_wade_where_it_has_no_room() {
+    let (mut g, id) = hollow("stone", 6);
+    g.put("stone", 108, 60, 40, 8);
+    let (rose, went) = wade(&mut g, id, 45.0, 120);
+    assert!(rose < 0.1 && went < 5.0, "{rose} {went}");
+}
+
+/// It wades slower through snow than over stone.
+#[test]
+fn snow_is_slower_than_stone() {
+    let steps = |name| {
+        let (mut g, id) = hollow(name, 8);
+        let start = g.sole(id);
+        (1..200)
+            .find(|_| {
+                g.walk(id, 45.0);
+                start - g.sole(id) > 6.0
+            })
+            .unwrap()
+    };
+    let (snow, stone) = (steps("packed snow"), steps("stone"));
+    assert!(snow >= stone + 2, "{snow} and {stone} steps");
+}
+
+/// Pushing at a side too steep to walk up: still, on the floor, for as long
+/// as it pushes.
+#[test]
+fn it_does_not_tremble_at_a_steep_side() {
+    // 55, 58, 60, 62, 65 and 79 degrees.
+    let slopes = [1.43f32, 1.6, 1.73, 1.88, 2.14, 5.0];
+    for (steep, tall) in slopes.iter().flat_map(|s| [(s, false), (s, true)]) {
+        let name = if tall { "a man" } else { "a ball" };
+        let mut g = Game::new();
+        for x in 80..250 {
+            let high = (((x - 79) as f32 * steep) as i32).min(70);
+            g.put("stone", x, 80 - high, 1, high);
+        }
+        let id = g.walker(60.0, 75.9);
+        if tall {
+            g.grow(id);
+        }
+        for _ in 0..60 {
+            g.walk(id, 60.0);
+        }
+        let (mut low, mut high) = (g.at(id), g.at(id));
+        let mut air = 0;
+        for _ in 0..300 {
+            air += u32::from(!g.walk(id, 60.0));
+            (low, high) = (low.min(g.at(id)), high.max(g.at(id)));
+        }
+        let moves = high - low;
+        let sole = g.sole(id);
+        println!("{name} {steep}: sole {sole}, moves {moves}, {air} in the air");
+        assert!(
+            moves.max_element() < 0.05 && air == 0,
+            "{name} {steep}: {moves} {air}"
+        );
+        assert!(sole > 74.0, "{name} {steep}: climbs to {sole}");
+    }
+}
+
+/// Down a slope its feet stay on the ground.
+#[test]
+fn it_walks_down_a_slope_without_hops() {
+    let mut g = Game::new();
+    for x in 1..180 {
+        g.put("stone", x, 30 + x.max(100) - 100, 1, 50);
+    }
+    let id = g.walker(80.0, 20.0);
+    for _ in 0..30 {
+        g.walk(id, 0.0);
+    }
+    for i in 0..80 {
+        assert!(g.walk(id, 60.0), "in the air at step {i}, {}", g.at(id));
+    }
+    assert!(g.sole(id) > 75.0, "{}", g.sole(id));
 }

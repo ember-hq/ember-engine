@@ -56,7 +56,7 @@ blizzard's time went into sending many small pieces of the picture.
    for `body_entered`.
 10. **The ground is smoothed, the picture is not.** Between two columns a step
    of 3 pixels or less (12 cm) is one surface, whose height is the mean of 7
-   columns; a higher step is a wall. A walker crossing bumps of one pixel
+   columns; a higher step has a side (see 14). A walker crossing bumps of one pixel
    moves less than 0.15 pixels up or down a step.
 11. **Matter is a rough floor.** A contact up to 8 degrees steeper than
    `floor_max_angle` is a floor, and carries the body straight up: it stands
@@ -72,6 +72,19 @@ blizzard's time went into sending many small pieces of the picture.
 13. **Rays ask the pixels,** not the ground made for bodies: they meet matter
    everywhere, at the exact row. Areas do not see matter: with ground only
    near bodies their answer would depend on who stands by.
+14. **A walker wades.** Snow falls round someone who stands still, and leaves
+   him in a hollow whose loose edge is higher than a step. A kinematic body
+   that stood on the floor and pushes against matter gets up an edge of up to
+   `wade_height` (8 pixels, knee height, counted from where it last stood),
+   1 pixel a step through snow and 2 on harder ground. It needs room for its
+   shapes up there, and ground that one or two edge heights further on is no
+   higher than the steepest floor would reach: that tells an edge from a steep
+   heap. It stays on the floor meanwhile, and if the loose edge slips from
+   under it, it keeps its height for some steps and then sinks a pixel a step.
+   Where it cannot get up, it stands still: before, it trembled 1.3 pixels up
+   and down against slopes of 55 to 65 degrees and was in the air in 3 steps
+   of 10. It follows matter down by 2 pixels a step, so its feet stay on a
+   slope. All of this is for matter alone.
 
 Measured on an Apple M2 Pro, 780 × 360, release, the physics step alone (mean,
 best of three runs):
@@ -107,7 +120,8 @@ with the solid pieces of M3.
 - *Collision for the whole world:* a blizzard changes every box of a yard that
   one hero walks in.
 - *A box for each column of pixels:* a body catches on every step.
-- *Steps handled in `move_and_slide`:* every game's bodies would change.
+- *Steps of every collider handled in `move_and_slide`:* every game's bodies
+  would change. Edges of matter are (14): no game stands on matter yet.
 - *A compute shader:* not on WebGL 2, and the game must read the result back.
 - *Threads:* not in the web player, and the order of the work would show.
 - *Materials written in Luau, now:* a rule per material in Luau is too slow;

@@ -15,9 +15,10 @@ the starter kit.
   (`dig_circle`, `press_snow`) and ask what is there (`matter_at`, `top_y`).
   See `docs/guides/matter.md`.
 - **Bodies stand on `Matter2D`.** Kinematic and rigid bodies rest on soil,
-  stone, wood, ice and lying snow (`collision_layer`), walk over steps of up
-  to 3 pixels, stop at anything steeper than a floor, and leave tracks in the
-  snow (`stride` apart). `physics.ray` meets matter by its pixels. Only the
+  stone, wood, ice and lying snow (`collision_layer`), and leave tracks in the
+  snow (`stride` apart). A `KinematicBody2D` wades out of loose snow and gets
+  up edges of up to `wade_height` pixels (8) without a jump; higher edges and
+  slopes steeper than a floor stop it. `physics.ray` meets matter by its pixels. Only the
   ground near bodies has collision. `press_snow` now presses as deep as a
   body sinks: up to 3 pixels in fresh snow.
 - **`make perf-game` finds a game's slow frames.** Its report ends with

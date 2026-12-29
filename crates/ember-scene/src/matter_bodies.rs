@@ -34,6 +34,9 @@ struct Body {
     stands: Stands,
 }
 
+/// How far a foot rolls over its print while it still presses, in pixels.
+const ROLLS: f32 = 2.0;
+
 #[derive(Clone, Copy, PartialEq)]
 enum Stands {
     /// A kinematic body on a floor: it leaves a print at each stride.
@@ -211,11 +214,11 @@ impl Ground {
         };
         if body.stands == Stands::Walks {
             let far = self.prints.get(&body.id).map(|x| (mid - x).abs());
-            if far.is_some_and(|far| far >= 1.0 && far < stride) {
+            if far.is_some_and(|far| far >= ROLLS && far < stride) {
                 // Between two prints.
                 return;
             }
-            if world.tread(mid - half, mid + half, sole) > 0 && far.is_none_or(|far| far >= 1.0) {
+            if world.tread(mid - half, mid + half, sole) > 0 && far.is_none_or(|far| far >= ROLLS) {
                 self.prints.insert(body.id, mid);
             }
             return;
@@ -368,6 +371,15 @@ pub(crate) fn ray(tree: &NodeTree, from: Vec2, to: Vec2, mask: u32) -> Option<(R
         distance: d.length() * t,
     };
     Some((hit, id))
+}
+
+/// Whether the `Matter2D` `id` has snow at `at`, in world space.
+pub(crate) fn snow_at(tree: &NodeTree, id: NodeId, at: Vec2) -> bool {
+    let local = tree.global_transform(id).inverse().transform_point2(at);
+    let (x, y) = (local.x.floor() as i32, local.y.floor() as i32);
+    tree.get_as::<Matter2D>(id)
+        .and_then(|m| m.world.as_ref()?.look(x, y))
+        .is_some_and(|l| l.name.ends_with("snow") || l.name == "slush")
 }
 
 /// Whether `node` is matter.

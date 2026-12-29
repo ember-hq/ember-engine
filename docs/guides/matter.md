@@ -67,11 +67,16 @@ first) stand on it. Soil, stone, wood, char, embers, ice, packed snow and snow
 that lies hold; gases, flames, water, ash and falling snow do not.
 
 - **Steps.** Up to 3 pixels, 12 cm, are felt as a gentle slope, so a walker
-  does not shake on single pixels. Higher ones are walls.
+  does not shake on single pixels.
+- **Edges.** A walker that pushes against an edge of up to `wade_height`
+  pixels (8, 32 cm; an export of `KinematicBody2D`, 0 turns it off) gets up it
+  without a jump, if there is room above: 2 pixels a step, 1 through snow. It
+  stays `is_on_floor`. Higher edges are walls. A walker also follows the
+  ground down, up to 2 pixels a step, so it does not hop down a slope.
 - **Slopes.** Ground up to `floor_max_angle` and 8 degrees more is a floor: a
   body stands still on it and climbs as fast as it walks. Steeper ground stops
-  it like a wall. Heaps of snow (38 degrees) can be walked up; a hole's sides
-  cannot.
+  it like a wall, where it stands still. Heaps of snow (38 degrees) can be
+  walked up; the sides of a deep hole cannot.
 - **Tracks.** A body sinks into the snow and packs it, by itself: up to 3
   pixels in fresh snow, 1 in settled snow, 0 on a trodden track. A walker
   leaves a print every `stride` pixels (14; 0 for one long furrow), half as

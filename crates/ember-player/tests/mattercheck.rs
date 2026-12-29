@@ -118,10 +118,11 @@ fn the_walker_walks_jumps_stops_and_falls() {
     assert!(!stands && (18.0..32.0).contains(&(ground - up.y)), "{up}");
     frame(&mut game, 60);
     assert!((walker(&game).0.y - ground).abs() < 1.5);
-    // The logs of the fire are a wall.
-    hold(&mut game, "right", 240);
-    let (at, _) = walker(&game);
-    assert!((145.0..154.0).contains(&at.x), "{at}");
+    // Over the logs of the fire, until the wet heap behind it is too steep
+    // or his head meets the roof of the lean-to: a wall.
+    hold(&mut game, "right", 300);
+    let (at, stands) = walker(&game);
+    assert!(stands && (190.0..223.0).contains(&at.x), "{at}");
     // The ground dug away under him.
     let world = game.tree.get_as_mut::<Matter2D>(id).unwrap().world();
     world.dig_circle(at.x, at.y + 6.0, 12.0, true);
@@ -129,6 +130,31 @@ fn the_walker_walks_jumps_stops_and_falls() {
     let (down, stands) = walker(&game);
     assert!(stands && down.y > at.y + 8.0, "{at} to {down}");
     assert_eq!(game.tree.take_script_errors(), Vec::<String>::new());
+}
+
+/// It snows for 15 seconds, he slips off the edge of his own hollow, and
+/// wades back out of it.
+#[test]
+fn he_gets_out_of_the_snow_that_fell() {
+    let mut game = start(false);
+    frame(&mut game, 5);
+    hold(&mut game, "right", 1);
+    frame(&mut game, 4);
+    hold(&mut game, "snow", 1);
+    frame(&mut game, 889);
+    hold(&mut game, "snow", 1);
+    frame(&mut game, 399);
+    hold(&mut game, "right", 40);
+    frame(&mut game, 5);
+    let from = walker(&game).0.x;
+    hold(&mut game, "left", 170);
+    let (at, _) = walker(&game);
+    println!("from {from} to {}", at.x);
+    assert!(from > 145.0 && at.x < 100.0, "from {from} to {at}");
+    // And up on the right of the pond again, where the snow lies deep.
+    hold(&mut game, "right", 170);
+    let (back, _) = walker(&game);
+    assert!(back.x > at.x + 40.0, "from {at} to {back}");
 }
 
 #[test]
