@@ -257,6 +257,102 @@ fn removed_nodes_free_their_instances() {
     assert_eq!(g.host.instances(), 0);
 }
 
+/// The ways a script holds on to its own `self`.
+const KEEPERS: [&str; 3] = [
+    "function ready(self) self.me = self end",
+    "function ready(self) self.act = function() self.radius = 1 end end",
+    "player = nil\nfunction ready(self) player = self end",
+];
+
+#[test]
+fn a_host_whose_scripts_keep_self_frees_its_vm() {
+    for text in KEEPERS {
+        let alive = std::rc::Rc::new(());
+        let held = alive.clone();
+        let (tree, _) = one(ScriptRef::new("scripts/a.luau"));
+        let mut g = Game::new(tree, &[]);
+        g.host = LuaHost::new(move |_| {
+            let _ = &held;
+            Some(text.into())
+        })
+        .unwrap();
+        g.frames(1);
+        assert!(g.tree.take_script_errors().is_empty(), "{text}");
+        assert_eq!(g.host.instances(), 1);
+        drop(g);
+        assert_eq!(std::rc::Rc::strong_count(&alive), 1, "leaked: {text}");
+    }
+}
+
+#[test]
+fn freed_nodes_that_kept_self_give_their_memory_back() {
+    let bullet = "function ready(self)\n  self.me = self\n  self.big = table.create(20000, 1)\nend";
+    let meter =
+        "export = { kb = 0.5 }\nfunction process(self) self.kb = collectgarbage('count') end";
+    let (tree, id) = one(ScriptRef::new("scripts/meter.luau"));
+    let root = tree.root().unwrap();
+    let mut g = Game::new(
+        tree,
+        &[
+            ("scripts/bullet.luau", bullet),
+            ("scripts/meter.luau", meter),
+        ],
+    );
+    // 300 bullets of 320 KB, one at a time: 94 MB if they stay.
+    for _ in 0..300 {
+        let b = g.tree.insert(Shape2D::default());
+        g.tree.attach(b, root).unwrap();
+        g.tree.set_script(b, ScriptRef::new("scripts/bullet.luau"));
+        g.frames(1);
+        g.tree.remove(b);
+    }
+    g.frames(1);
+    assert!(g.tree.take_script_errors().is_empty());
+    let Some(Variant::Float(kb)) = g.export(id, "kb") else {
+        panic!("no measure");
+    };
+    assert!(kb < 20_000.0, "{kb} KB held");
+}
+
+/// A closure kept elsewhere may still speak for a node that is gone: what
+/// it emits is heard, as before, and stops nobody.
+#[test]
+fn the_kept_self_of_a_freed_node_still_emits() {
+    // The methods by hand: `self:emit` itself says that the node is gone.
+    let bullet = "signals = { 'told' }\n\
+                  function ready(self)\n\
+                    local emit, connect = self.emit, self.connect\n\
+                    require('scripts/late').f = function()\n\
+                      emit(self, 'told', 7)\n\
+                      connect(self, self, 'told', 'ready')\n\
+                    end\n\
+                  end";
+    let ear = "export = { heard = 0 }\n\
+               local late = require('scripts/late')\n\
+               function ready(self) self:connect('../Shape2D', 'told', 'on_told') end\n\
+               function on_told(self, n) self.heard += n end\n\
+               function process(self) if late.f then late.f() end end";
+    let (tree, id) = one(ScriptRef::new("scripts/bullet.luau"));
+    let root = tree.root().unwrap();
+    let mut g = Game::new(
+        tree,
+        &[
+            ("scripts/bullet.luau", bullet),
+            ("scripts/ear.luau", ear),
+            ("scripts/late.luau", "return {}"),
+        ],
+    );
+    let e = g.tree.insert(Shape2D::default().named("Ear"));
+    g.tree.attach(e, root).unwrap();
+    g.tree.set_script(e, ScriptRef::new("scripts/ear.luau"));
+    g.frames(1);
+    assert_eq!(g.export(e, "heard"), Some(Variant::Int(7)));
+    g.tree.remove(id);
+    g.frames(2);
+    assert_eq!(g.tree.take_script_errors(), Vec::<String>::new());
+    assert_eq!(g.export(e, "heard"), Some(Variant::Int(21)));
+}
+
 #[test]
 fn a_script_set_after_ready_still_gets_ready_first() {
     let mut tree = NodeTree::with_root(Node2D::default());

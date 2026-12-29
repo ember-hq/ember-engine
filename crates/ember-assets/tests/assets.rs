@@ -1,4 +1,4 @@
-use ember_assets::{AssetError, AssetServer, RonAsset, Texture, Uid};
+use ember_assets::{AssetError, AssetServer, RonAsset, Texture, Uid, UidRegistry};
 use ember_core::Color;
 use ember_core::math::Rect;
 use ember_servers::{MockRenderer, RecordedCall, RenderingServer};
@@ -147,6 +147,81 @@ fn uid_registry_survives_a_restart() {
         Err(AssetError::UnknownUid(_))
     ));
     assert!(Uid::parse("nope").is_err());
+}
+
+#[test]
+fn a_file_mended_after_a_failed_load_gets_its_uid_written() {
+    let dir = root();
+    std::fs::write(dir.join("data.ron"), "(speed: ").unwrap();
+    let uid = {
+        let server = AssetServer::new(&dir).unwrap();
+        assert!(server.load::<RonAsset<Stats>>("data.ron").is_err());
+        std::fs::write(dir.join("data.ron"), "(speed: 2.0)").unwrap();
+        server
+            .load::<RonAsset<Stats>>("data.ron")
+            .unwrap()
+            .uid()
+            .clone()
+    };
+    let server = AssetServer::new(&dir).unwrap();
+    assert_eq!(server.uid_of("data.ron"), Some(uid));
+}
+
+#[test]
+fn a_dropped_asset_loads_again_as_another_type() {
+    #[derive(Deserialize)]
+    struct Speed {
+        speed: f64,
+    }
+    let server = AssetServer::new(root()).unwrap();
+    let stats = server.load::<RonAsset<Stats>>("data.ron").unwrap();
+    assert!(matches!(
+        server.load::<RonAsset<Speed>>("data.ron"),
+        Err(AssetError::WrongType { .. })
+    ));
+    // Nothing holds the first one any more, so nothing is in the way.
+    drop(stats);
+    let speed = server.load::<RonAsset<Speed>>("data.ron").unwrap();
+    assert_eq!(speed.get().0.speed, 4.5);
+}
+
+/// A second name (a hard link) for a file stays on the old text when the
+/// file is replaced whole, and follows it when it is written in place,
+/// where a crash half way leaves it cut.
+#[cfg(unix)]
+#[test]
+fn the_uid_registry_and_records_are_replaced_whole() {
+    let dir = root();
+    let twin = |file: &str| {
+        let twin = dir.join(format!("{file}.twin"));
+        std::fs::hard_link(dir.join(file), &twin).unwrap();
+        move || std::fs::read_to_string(&twin).unwrap()
+    };
+
+    let server = AssetServer::new(&dir).unwrap();
+    server.load::<RonAsset<Stats>>("data.ron").unwrap();
+    let before = std::fs::read_to_string(dir.join("uid_registry.ron")).unwrap();
+    let old = twin("uid_registry.ron");
+    let mut r = MockRenderer::new();
+    server.texture("sprites/pixel.png", &mut r).unwrap();
+    assert_eq!(old(), before);
+
+    std::fs::write(dir.join("other.ron"), "old").unwrap();
+    let old = twin("other.ron");
+    UidRegistry::default().save(&dir.join("other.ron")).unwrap();
+    assert_eq!(old(), "old");
+
+    let best = ember_assets::persistence::Persistence::<u32>::new(dir.join("best.ron"));
+    assert!(best.save(&1));
+    let old = twin("best.ron");
+    assert!(best.save(&2));
+    assert_eq!((old().as_str(), best.load()), ("1", Some(2)));
+    // No file is left beside them.
+    let left = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter(|e| e.as_ref().unwrap().path().extension() == Some("tmp".as_ref()))
+        .count();
+    assert_eq!(left, 0);
 }
 
 #[test]

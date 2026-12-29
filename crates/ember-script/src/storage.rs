@@ -20,7 +20,7 @@
 //! A host made without [`LuaHost::with_storage`](crate::LuaHost::with_storage)
 //! keeps its saves in memory (tests, tools, the editor's checks).
 
-use crate::bridge::{from_lua, to_lua};
+use crate::bridge::{from_lua_whole, to_lua};
 use crate::node::located;
 use ember_assets::storage::{Storage, is_valid_key};
 use ember_core::Variant;
@@ -131,8 +131,8 @@ pub(crate) fn table(lua: &Lua, saves: &Rc<RefCell<Saves>>) -> mlua::Result<Table
             if value.is_nil() {
                 return Ok(s.borrow().remove(&key));
             }
-            let v =
-                from_lua(&value).map_err(|e| located(lua, format!("`storage.set`: {key}: {e}")))?;
+            let v = from_lua_whole(&value)
+                .map_err(|e| located(lua, format!("`storage.set`: {key}: {e}")))?;
             let text = encode(&v).ok_or_else(|| {
                 located(
                     lua,

@@ -326,6 +326,7 @@ pub const TILE_FIELDS: &[&str] = &[
     "color",
     "collides",
     "casts_shadow",
+    "one_way",
 ];
 
 /// The fields of a `.etileset` file itself.

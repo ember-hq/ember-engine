@@ -135,7 +135,8 @@ pub(crate) fn register(vm: &ScriptVm, shared: &Rc<Shared>) -> crate::Result<()> 
             let tostring: mlua::Function = lua.globals().get("tostring")?;
             let mut parts = Vec::with_capacity(args.len());
             for v in args {
-                parts.push(tostring.call::<String>(v)?);
+                // Any bytes: half a letter (`("é"):sub(1, 1)`) is no error.
+                parts.push(tostring.call::<mlua::LuaString>(v)?.to_string_lossy());
             }
             let line = parts.join("\t");
             if let Some(lines) = s.capture.borrow_mut().as_mut() {

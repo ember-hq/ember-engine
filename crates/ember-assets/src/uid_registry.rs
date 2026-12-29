@@ -45,7 +45,7 @@ impl UidRegistry {
     }
 
     pub fn save(&self, file: &Path) -> Result<(), AssetError> {
-        std::fs::write(file, self.to_ron())
+        ember_core::io::write_file(file, self.to_ron().as_bytes())
             .map_err(|e| AssetError::Io(format!("{}: {e}", file.display())))
     }
 

@@ -244,8 +244,8 @@ impl Asset for Font {
     }
 }
 
-/// A sound loaded into the audio backend (`.wav`, `.ogg`). Load it with
-/// `AssetServer::audio_clip` and play `clip.id` with
+/// A sound loaded into the audio backend (`.wav`, `.ogg`, `.mp3`). Load
+/// it with `AssetServer::audio_clip` and play `clip.id` with
 /// `AudioServer::play` (ADR-038).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AudioClip {
@@ -254,7 +254,7 @@ pub struct AudioClip {
 
 impl Asset for AudioClip {
     fn extensions() -> &'static [&'static str] {
-        &["wav", "ogg"]
+        &["wav", "ogg", "mp3"]
     }
 
     fn load(bytes: &[u8], ctx: &mut AssetLoadContext) -> Result<Self, AssetError> {

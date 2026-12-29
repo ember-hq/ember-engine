@@ -317,7 +317,8 @@ impl AssetServer {
         Self::check_extension::<T>(&key)?;
         let mut state = self.state();
 
-        if let Some(entry) = state.cache.get(&key) {
+        // An entry nobody holds any more is as good as none.
+        if let Some(entry) = state.cache.get(&key).filter(|e| e.weak.alive()) {
             if entry.type_id != TypeId::of::<T>() {
                 return Err(AssetError::WrongType {
                     path: key,
@@ -355,7 +356,13 @@ impl AssetServer {
                 .map(|a| a as &mut dyn AudioServer),
             read_file: Some(&read_file),
         };
-        let value = T::load(&bytes, &mut ctx)?;
+        let loaded = T::load(&bytes, &mut ctx);
+        // The uid of a file that never loaded is not written, so it is not
+        // kept either: the load that works mints it, and writes it.
+        if loaded.is_err() && !known {
+            state.registry.remove(&key);
+        }
+        let value = loaded?;
         if !known && !self.read_only {
             self.source
                 .write(REGISTRY_FILE, state.registry.to_ron().as_bytes())?;

@@ -481,9 +481,17 @@ impl AnimatedSprite {
     }
 
     /// `frames` was changed while the game runs: the set shown is not the
-    /// one named any more. The next `process` loads it.
+    /// one named any more, or there was none. The next `process` loads it.
+    /// A set the game gave ([`Self::set_frames`]) stays.
     fn is_stale(&self) -> bool {
-        !self.attached_path.is_empty() && self.attached_path != self.frames_path
+        self.attached_path != self.frames_path
+            && (!self.attached_path.is_empty() || self.frames.is_none())
+    }
+
+    /// The set `frames_path` names could not be loaded, and that was said:
+    /// `process` does not try it again.
+    pub(crate) fn frames_failed(&mut self) {
+        self.attached_path = self.frames_path.clone();
     }
 
     pub fn frames(&self) -> Option<&SpriteFrames> {

@@ -339,7 +339,11 @@ pub fn route(
                     .is_some_and(|c| c.focusable())
         })
         .collect();
-    focus.validate(&focusables);
+    // The focused control may be gone, hidden or disabled: it is told, or
+    // it would still look focused when it shows again.
+    if focus.focused().is_some_and(|f| !focusables.contains(&f)) {
+        focus.set(tree, registry, None);
+    }
     if let Some(target) = request {
         let target = target.filter(|t| focusables.contains(t));
         focus.set(tree, registry, target);

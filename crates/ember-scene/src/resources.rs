@@ -109,7 +109,12 @@ pub fn attach_resources(tree: &mut NodeTree, root: NodeId, assets: &AssetServer)
                         sprite.attach_frames(frames);
                     }
                 }
-                Err(e) => failed.push(format!("{path}: {e}")),
+                Err(e) => {
+                    failed.push(format!("{path}: {e}"));
+                    if let Some(sprite) = tree.get_as_mut::<AnimatedSprite>(id) {
+                        sprite.frames_failed();
+                    }
+                }
             }
         }
     }
