@@ -58,14 +58,14 @@ fn desktop_and_web_exports() {
         .to_string();
     assert!(e.contains("make export-players"), "{e}");
     std::fs::write(players.join("web-player/index.html"), "<html>").unwrap();
-    std::fs::write(players.join("web-player/ember-player.wasm"), "wasm").unwrap();
-    std::fs::write(players.join("web-player/mq_js_bundle.js"), "js").unwrap();
+    std::fs::write(players.join("web-player/ember-player_bg.wasm"), "wasm").unwrap();
+    std::fs::write(players.join("web-player/ember-player.js"), "js").unwrap();
     let done = export(&game, Target::Web, &players).unwrap();
     let web = game.join("export/web");
     for f in [
         "index.html",
-        "ember-player.wasm",
-        "mq_js_bundle.js",
+        "ember-player_bg.wasm",
+        "ember-player.js",
         "main.escene",
     ] {
         assert!(web.join(f).is_file(), "{f}");

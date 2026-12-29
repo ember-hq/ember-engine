@@ -112,13 +112,14 @@ jobs:
       - name: WASI SDK (Luau's C++)
         run: scripts/setup-wasi.sh
       - name: web build of the player
-        run: scripts/build-player-web.sh crates/ember-player/webcheck --no-opt
+        run: scripts/build-player-web.sh crates/ember-player/webcheck
       # Code only native builds use is dead on the web: clippy for wasm too.
       - name: clippy for the web
         run: |
           source crates/ember-script/web/wasi-env.sh
           cargo clippy --locked --target wasm32-unknown-unknown -p ember-audio-web --lib --examples -- -D warnings
           cargo clippy --locked --target wasm32-unknown-unknown -p ember-player -- -D warnings
+          cargo clippy --locked --target wasm32-unknown-unknown -p ember-player --no-default-features --features macroquad -- -D warnings
           cargo clippy --locked --target wasm32-unknown-unknown -p ember-render-wgpu -p ember-host-web -- -D warnings
 
   # The browser matrix (Q7): web builds of four games played in headless
@@ -129,8 +130,8 @@ jobs:
   # runs, not real-device numbers (docs/guides/browser-matrix.md).
   browsers:
     name: browser matrix${{ matrix.suffix }}
-    # Twice, side by side: today's page, and the coming one drawn with
-    # wgpu (ADR-150), on the same games.
+    # Twice, side by side: the page players get, and the older one drawn
+    # with macroquad until that goes (ADR-150), on the same games.
     strategy:
       fail-fast: false
       matrix:
@@ -138,9 +139,9 @@ jobs:
           - suffix: ""
             flag: ""
             out: browser-matrix
-          - suffix: " (wgpu)"
-            flag: --wgpu
-            out: browser-matrix-wgpu
+          - suffix: " (macroquad)"
+            flag: --macroquad
+            out: browser-matrix-macroquad
     # A named Ubuntu, not `latest`: Playwright installs its browsers for
     # the Ubuntu versions it knows, and `latest` moved to one that the
     # pinned playwright-core does not know. Move the two together.

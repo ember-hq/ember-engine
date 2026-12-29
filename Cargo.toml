@@ -121,6 +121,14 @@ dotenvy   = "0.15"
 
 slotmap = "1"
 
+# A page is downloaded before it is played, so its wasm is built for size
+# (ADR-151). `scripts/build-web.sh` uses it.
+[profile.web]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+
 # Every outside crate built optimised in debug builds too (v0.5): the
 # editor spends much of a frame in macroquad's text and drawing, glam
 # and hashbrown, and debug code there is ten times slower. Our own

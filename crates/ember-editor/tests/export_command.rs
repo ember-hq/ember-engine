@@ -54,7 +54,7 @@ fn fake_players(root: &Path) -> PathBuf {
     std::fs::create_dir_all(players.join("web-player")).unwrap();
     let exe = format!("ember-player{}", std::env::consts::EXE_SUFFIX);
     std::fs::write(players.join(exe), "player").unwrap();
-    for f in ["index.html", "ember-player.wasm", "mq_js_bundle.js"] {
+    for f in ["index.html", "ember-player_bg.wasm", "ember-player.js"] {
         std::fs::write(players.join("web-player").join(f), f).unwrap();
     }
     players
@@ -234,7 +234,7 @@ fn desktop_and_web_exports_from_the_command_line() {
     }
     let listed = std::fs::read_to_string(web.join("project.files")).unwrap();
     assert_eq!(listed, files.join("\n") + "\n");
-    for f in ["index.html", "ember-player.wasm", "game.eproject"] {
+    for f in ["index.html", "ember-player_bg.wasm", "game.eproject"] {
         assert!(web.join(f).is_file(), "{f}");
     }
     assert!(!web.join("notes").exists());

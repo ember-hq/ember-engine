@@ -9,7 +9,7 @@ in headless Chromium and WebKit (Safari's engine). The itch.io part was
 tried with a local page that frames the game the way itch.io does, not
 with a real upload.
 
-**What you will have at the end:** a folder of about 4.8 MB (a 1.4 MB
+**What you will have at the end:** a folder of about 6 MB (a 2.2 MB
 zip) that any web server can serve.
 
 ## What you need
@@ -55,7 +55,7 @@ This builds, in `target/release/`:
 - `ember-editor`, the editor;
 - `ember-player`, the desktop player;
 - `web-player/`, the web player: a page, the player's `.wasm` file and
-  three small JavaScript files.
+  the JavaScript that loads it.
 
 The first time takes about three minutes on an Apple Silicon Mac. Later
 runs take seconds.
@@ -127,10 +127,9 @@ my-game/
   export/
     web/                  the folder to put online
       index.html          the page
-      ember-player.wasm   the player
-      mq_js_bundle.js     the loader for the player
-      ember_storage.js    saves, in the browser's storage
-      ember_platform.js   fullscreen, the clipboard, files, gamepads
+      ember-player_bg.wasm
+                          the player
+      ember-player.js     what loads it and speaks to the browser
       project.files       the list of your game's files
       game.eproject       your game's files, as they are
       actions.ron
@@ -143,11 +142,11 @@ Measured with the demo:
 
 | | Size |
 |---|---|
-| `ember-player.wasm` | 4.7 MB |
-| the page and its JavaScript | 62 KB |
+| `ember-player_bg.wasm` | 5.9 MB |
+| the page and its JavaScript | 160 KB |
 | the demo's own files | 10 KB |
-| the whole folder | 4.8 MB |
-| zipped | 1.4 MB |
+| the whole folder | 6.0 MB |
+| zipped | 2.2 MB |
 
 - The page reads `project.files` first, then downloads each file it
   lists, showing "Loading… 40%" as it goes.
@@ -156,9 +155,10 @@ Measured with the demo:
   your `game.eproject` names in `export: (leave_out: [...])`.
 - **Each export starts clean**: the editor deletes `export/web` and
   writes it again. Do not keep anything of your own there.
-- **Smaller:** install [binaryen](https://github.com/WebAssembly/binaryen)
-  (`brew install binaryen` on macOS) and run `make export-players` again:
-  the build then shrinks the `.wasm` file with `wasm-opt`.
+- **Coming from 0.5.0 or earlier?** The files are other ones, and players
+  keep their saves. If something is wrong with the new page, `scripts/build-web.sh
+  ember-player --crate-dir crates/ember-player --macroquad --out
+  target/release/web-player` makes the older one, for one more version.
 
 ## 3. Test it on your machine
 
@@ -213,7 +213,7 @@ cd ~/my-game/export/web
 zip -r -X ../my-game-web.zip . -x '.*' '*/.*'
 ```
 
-This makes `~/my-game/export/my-game-web.zip` (1.4 MB for the demo).
+This makes `~/my-game/export/my-game-web.zip` (2.2 MB for the demo).
 `-x` leaves out hidden files such as the `.DS_Store` Finder makes,
 and `-X` the macOS extras. Check that `index.html` is at the top:
 
@@ -265,9 +265,9 @@ target/release/ember-editor export ~/my-game --web -o ~/my-game-web
 
 ```text
 exported for Web: /Users/you/my-game-web
-  player: 6 files, 4.8 MB
+  player: 3 files, 6.0 MB
   game: 11 files and project.files, 10 KB
-  total: 18 files, 4.8 MB
+  total: 15 files, 6.0 MB
 next: serve /Users/you/my-game-web over HTTP and open index.html
 ```
 
@@ -343,8 +343,9 @@ key kept in the repository's secrets.
 of Chrome, Edge, Brave and Opera) and WebKit 26.4 (the engine of Safari).
 Firefox has not been checked by hand yet: try your game in it before you
 publish. The engine's CI also plays four web builds in headless Chromium,
-Firefox and WebKit on every change (`docs/guides/browser-matrix.md`). The page needs WebGL and WebAssembly, which every current
-desktop browser has; a browser that cannot load the player shows
+Firefox and WebKit on every change (`docs/guides/browser-matrix.md`). The page draws with WebGPU, or with WebGL 2 where a
+browser has none, and needs WebAssembly: every current desktop browser
+has them; a browser that cannot load the player shows
 "Sorry, this browser cannot run this game."
 
 **Sound** starts only after the player clicks, taps or presses a key on
@@ -413,4 +414,4 @@ Open the browser's console first: errors are there.
 | "Copy" seems to copy nothing in Safari | It copies on the player's next click or key. |
 | itch.io complains about `index.html`, or shows a list of files instead of the game | The zip has a folder at its top. Zip the folder's contents (step 4). |
 | Saves are gone | Another browser, a private window, cleared site data, or a new slug. Save codes carry a save across. |
-| The `.wasm` file is large | Install binaryen and build again. |
+| The console's stack trace has no names | The player is built small, without them. A script's error says its own file and line. |

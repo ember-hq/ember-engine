@@ -22,9 +22,10 @@ No game in the repository has sound yet, so sound is not covered. A game
 with sound can be added with `--games` (and to `DEFAULT_GAMES` in the
 script) once one exists.
 
-CI plays them twice: as the web build is today, and with `--wgpu`, the
-coming web build drawn with wgpu (ADR-150). That one has its own folder
-and table, `target/browser-matrix-wgpu` and `target/browser-matrix-wgpu.md`.
+CI plays them twice: the web build players get, and with `--macroquad` the
+older one drawn with macroquad, until that goes (ADR-150). That one has its
+own folder and table, `target/browser-matrix-macroquad` and
+`target/browser-matrix-macroquad.md`.
 
 `make web-check` is a different, longer check of what a page must do
 (keys, saves after a reload, the clipboard, fullscreen); it stays a hand
@@ -39,7 +40,7 @@ make browsers
 The first run installs Playwright in `scripts/browser-matrix/node_modules`
 (the version is pinned by `package-lock.json`) and its three browsers in
 Playwright's cache (a few hundred MB, once). Then it builds the four games
-(`scripts/build-player-web.sh`, without wasm-opt), serves them on
+(`scripts/build-player-web.sh`), serves them on
 `127.0.0.1`, and plays them. It needs Node.js 18 or newer and the WASI SDK
 (`make setup-wasi`).
 

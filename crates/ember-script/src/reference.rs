@@ -434,7 +434,7 @@ pub const ENTRIES: &[Entry] = &[
         "audio",
         "play",
         "audio.play(clip, volume?, pitch?)",
-        "Plays a sound file once; `pitch` is how fast and high (1 is normal, and a web build plays it as recorded). Clips load on first use and stay loaded.",
+        "Plays a sound file once; `pitch` is how fast and high (1 is normal). Clips load on first use and stay loaded.",
     ),
     table(
         "audio",

@@ -4,7 +4,7 @@ A 2D game engine in Rust, with a node/scene model, signals, swappable servers an
 
 - **Version**: `0.5.0` (see [CHANGELOG.md](CHANGELOG.md))
 - **Language**: Rust, edition 2024, resolver 3
-- **Backend**: on the desktop winit and wgpu (Metal, Vulkan, Direct3D 12, OpenGL ES 3) with the engine's own sound mixer over cpal; on the web, macroquad 0.4 until it moves too (ADR-145). Each library is named by its backend crate only
+- **Backend**: on the desktop winit and wgpu (Metal, Vulkan, Direct3D 12, OpenGL ES 3) with the engine's own sound mixer over cpal; on the web wgpu too (WebGPU, else WebGL2), with sound played by the browser (ADR-150). Each library is named by its backend crate only
 - **Math**: glam 0.27 · **Data**: serde + RON (`.escene` scenes, `.ron` content) · **Native config**: dotenvy (`.env`)
 - **Targets**: native (macOS, Linux, Windows) + `wasm32-unknown-unknown`
 - **Quality gate**: `make ci` — rustfmt, clippy with `-D warnings`, the architecture gates and all tests
@@ -20,9 +20,9 @@ Engine crates sit in layers; each may only depend on the layers below it (checke
 | L2 Servers | `ember-servers` | `RenderingServer`, `AudioServer`, `Camera2d` traits; looks, lights, shadow outlines and the `.eshader` language |
 | L2 Servers | `ember-input` | `Input` frame snapshot, action map (keys, gamepad buttons, sticks and triggers, mouse, swipes) |
 | L2 Backend | `ember-host-winit`, `ember-render-wgpu`, `ember-audio-cpal` | The desktop: the window and its input, what draws in it, the sound device |
-| L2 Backend | `ember-host-web` | A page's canvas and its input, for the coming web build on wgpu (not used yet) |
-| L2 Backend | `ember-audio-web` | The sound of the coming web build, played by the browser (not used yet) |
-| L2 Backend | `ember-render-macroquad`, `ember-audio-macroquad` | The only crates that import macroquad; the window, shaders, gamepads (gilrs) and the web page's plugins |
+| L2 Backend | `ember-host-web` | The web: a page's canvas, its input, files and saves |
+| L2 Backend | `ember-audio-web` | The web's sound, played by the browser |
+| L2 Backend | `ember-render-macroquad`, `ember-audio-macroquad` | The only crates that import macroquad: the older web player and the older `run_window` names. They go next (ADR-134) |
 | L3 Scene | `ember-scene` | `NodeTree`, signals, groups, `PackedScene` / `.escene`, the built-in nodes (lights, `ScreenEffect`…), materials, the profiler, `SceneLoop` |
 | L3 Scene | `ember-ui` | UI nodes: buttons, labels, containers, `ScrollContainer` |
 | L3 Scene | `ember-assets` | `AssetServer`: textures, fonts, clips, shaders, hot reload; `Storage` and the save kit |

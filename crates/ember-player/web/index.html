@@ -59,7 +59,7 @@
     <div id="loading" role="status">Loading…</div>
     <div id="error">
         <h2>Sorry, this browser cannot run this game.</h2>
-        <p>It needs WebGL. Try a recent version of Chrome, Firefox or Safari.</p>
+        <p>It needs WebGPU or WebGL2. Try a recent version of Chrome, Firefox or Safari.</p>
     </div>
     <div id="served" style="display: none; padding: 2rem; text-align: center;">
         <h2 style="color: #ffbd57;">This game needs a web server.</h2>
@@ -126,72 +126,76 @@
             });
         })();
     </script>
-    <script src="mq_js_bundle.js"></script>
-    <script src="ember_storage.js"></script>
-    <!-- Fullscreen and the clipboard (ADR-093). -->
-    <script src="ember_platform.js"></script>
+    <!-- The player, drawn with wgpu: a module made by wasm-bindgen. It finds
+         the canvas by its id and hears its keys, mouse and fingers itself. -->
+    <script type="module">
+        const show = (id) => {
+            // The script below says it better.
+            if (location.protocol === 'file:') return;
+            document.getElementById('glcanvas').style.display = 'none';
+            document.getElementById('loading')?.remove();
+            document.getElementById(id).style.display = 'block';
+        };
+        // No game can be drawn here: `detail` says why, for the console.
+        document.addEventListener('emberfailed', () => show('error'));
+
+        // The canvas must hold the focus for the arrows and Enter. A key
+        // that would move it (Tab) or scroll or leave the page is kept from
+        // the browser from the start, before the game runs, and one that
+        // lands on the page itself pulls the focus back.
+        const canvas = document.getElementById('glcanvas');
+        const focusCanvas = () => canvas.focus({ preventScroll: true });
+        focusCanvas();
+        const GAME_KEYS = new Set([
+            'Tab', 'Space', 'Backspace',
+            'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+            'PageUp', 'PageDown', 'Home', 'End',
+        ]);
+        window.addEventListener('keydown', (event) => {
+            if (!GAME_KEYS.has(event.code)) return;
+            const target = document.activeElement;
+            if (target !== canvas && target !== document.body && target !== null) return;
+            event.preventDefault();
+            if (target !== canvas) focusCanvas();
+        });
+        document.addEventListener('gesturestart', (event) => event.preventDefault());
+
+        // The player asks for the game's files once its wasm is compiled.
+        // Fetching them now puts them in the browser's cache by then. Not
+        // all at once: Chromium refuses thousands, and the wasm with them.
+        const loading = document.getElementById('loading');
+        fetch('project.files').then((r) => r.text()).then(async (text) => {
+            const files = text.split('\n').filter(Boolean);
+            const total = files.length;
+            let done = 0;
+            const fetchOn = async () => {
+                for (let file; (file = files.shift());) {
+                    await fetch(file).then((r) => r.arrayBuffer()).catch(() => {});
+                    done++;
+                    loading.textContent = `Loading… ${Math.round(100 * done / total)}%`;
+                }
+            };
+            await Promise.all(Array.from({ length: 64 }, fetchOn));
+            loading.remove();
+        }).catch(() => {});
+        fetch('game.eproject').then((r) => r.text()).then((text) => {
+            const name = text.match(/^\s*name:\s*"([^"]+)"/m);
+            if (name) document.title = name[1];
+        }).catch(() => {});
+
+        // A browser too old for the module refuses it here.
+        import('./ember-player.js').then((player) => player.default()).catch((e) => {
+            console.error(e);
+            show('error');
+        });
+    </script>
+    <!-- Opened from a file: a browser refuses the module and every fetch, so
+         the game would wait on "Loading…" for ever. Say what to do instead. -->
     <script>
         if (location.protocol === 'file:') {
-            // Opened from a file: fetch() refuses every file, so the game
-            // would wait on "Loading…" for ever. Say what to do instead.
             document.getElementById('glcanvas').style.display = 'none';
             document.getElementById('loading').remove();
             document.getElementById('served').style.display = 'block';
-        } else if (typeof load !== 'function') {
-            document.getElementById('glcanvas').style.display = 'none';
-            document.getElementById('loading').remove();
-            document.getElementById('error').style.display = 'block';
-        } else {
-            // macroquad binds keys to the canvas, so it must hold focus for
-            // the arrows and Enter. Swipes and taps need no focus.
-            const canvas = document.getElementById('glcanvas');
-            const focusCanvas = () => canvas.focus({ preventScroll: true });
-            focusCanvas();
-            canvas.addEventListener('pointerdown', focusCanvas);
-            canvas.addEventListener('touchstart', focusCanvas, { passive: true });
-            // Keys whose default action moves focus (Tab) or scrolls or
-            // navigates (arrows, Space, Backspace, Page Up/Down, Home, End).
-            // macroquad's canvas handler stops these too, but only once the
-            // wasm runs and only while the canvas has focus: a Tab pressed
-            // while the game loads would send focus off the canvas and every
-            // key after it would be lost. This listener sits on the window
-            // and only calls preventDefault, so the event still reaches
-            // macroquad's canvas handler first. The page has nothing else
-            // to focus, so a key that lands on the body pulls focus back.
-            const GAME_KEYS = new Set([
-                'Tab', 'Space', 'Backspace',
-                'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
-                'PageUp', 'PageDown', 'Home', 'End',
-            ]);
-            window.addEventListener('keydown', (event) => {
-                if (!GAME_KEYS.has(event.code)) return;
-                const target = document.activeElement;
-                if (target !== canvas && target !== document.body && target !== null) return;
-                event.preventDefault();
-                if (target !== canvas) focusCanvas();
-            });
-            canvas.addEventListener('contextmenu', (event) => event.preventDefault());
-            document.addEventListener('gesturestart', (event) => event.preventDefault());
-            // The player asks for the game's files one by one, once its wasm
-            // is compiled. Fetching them all now, side by side, puts them in
-            // the browser's cache by then. The count shown is the player's.
-            fetch('project.files').then((r) => r.text()).then((text) => {
-                const files = text.split('\n').filter(Boolean);
-                files.forEach((file) => fetch(file).catch(() => {}));
-                const loading = document.getElementById('loading');
-                let done = 0;
-                new PerformanceObserver((list) => {
-                    done += list.getEntries()
-                        .filter((e) => e.initiatorType === 'xmlhttprequest').length;
-                    loading.textContent = `Loading… ${Math.min(100, Math.round(100 * done / files.length))}%`;
-                    if (done >= files.length) loading.remove();
-                }).observe({ type: 'resource', buffered: true });
-            }).catch(() => {});
-            fetch('game.eproject').then((r) => r.text()).then((text) => {
-                const name = text.match(/^\s*name:\s*"([^"]+)"/m);
-                if (name) document.title = name[1];
-            }).catch(() => {});
-            load("ember-player.wasm");
         }
     </script>
 </body>

@@ -13,13 +13,21 @@
 #   --assets <dir>     copy <dir> to <out>/assets (repeatable: merged)
 #   --exclude <name>   delete <out>/assets/<name> after copying (repeatable)
 #   --copy <file>      copy one more file next to index.html (repeatable)
-#   --no-opt           skip wasm-opt even if it is installed
-#   --wgpu             draw with wgpu instead of macroquad (ADR-150): the
-#                      crate's `wgpu-web` feature, alone, and its page
-#                      web/wgpu.html
+#   --macroquad        draw with macroquad, as up to 0.5.0 (ADR-150): the
+#                      crate's `macroquad` feature, alone, and its page
+#                      web/macroquad.html, else web/index.html. Goes when
+#                      macroquad does
+#   --no-opt           with --macroquad: skip wasm-opt even if installed
 #
-# Output (<out>/):
+# Output (<out>/): a page and its module (ADR-150)
 #   index.html         games/<crate>/web/index.html
+#   <crate>.js         the module wasm-bindgen makes; the page imports it
+#   <crate>_bg.wasm    built for size (the `web` profile), with no names of
+#                      functions in it (ADR-151)
+#   assets/            only with --assets
+#
+# With --macroquad:
+#   index.html         the page
 #   mq_js_bundle.js    the macroquad JS glue for the version in Cargo.lock
 #   ember_storage.js   crates/ember-assets/web/ember_storage.js (localStorage plugin)
 #   ember_platform.js  crates/ember-render/macroquad/web/ember_platform.js
@@ -27,12 +35,6 @@
 #                      does not load it gets the line added after
 #                      ember_storage.js in the copy: pages from v0.3 keep working.
 #   <crate>.wasm       release build, wasm-opt -Oz when available
-#   assets/            only with --assets
-#
-# With --wgpu there are three files, and no plugin:
-#   index.html         games/<crate>/web/wgpu.html
-#   <crate>.js         the module wasm-bindgen makes; the page imports it
-#   <crate>_bg.wasm    release build (no wasm-opt yet)
 #
 # A crate that runs Luau scripts (ADR-068) is built with the WASI SDK
 # (crates/ember-script/web/wasi-env.sh; `make setup-wasi` installs it). Its
@@ -63,7 +65,7 @@ ASSETS=()
 EXCLUDES=()
 COPIES=()
 OPT=1
-WGPU=0
+WGPU=1
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -73,7 +75,7 @@ while [ $# -gt 0 ]; do
         --exclude) EXCLUDES+=("$2"); shift 2 ;;
         --copy)    COPIES+=("$2"); shift 2 ;;
         --no-opt)  OPT=0; shift ;;
-        --wgpu)    WGPU=1; shift ;;
+        --macroquad) WGPU=0; shift ;;
         -h|--help) usage 0 ;;
         *) echo "ERROR: unknown option '$1'"; usage 1 ;;
     esac
@@ -81,15 +83,27 @@ done
 
 [ -n "$OUT" ] || OUT="$CRATE_DIR/dist/web"
 SHELL_HTML="$CRATE_DIR/web/index.html"
-BUILD=(--release --target "$TARGET" -p "$CRATE")
+# The two backends' imports cannot be in one page: one feature, alone.
 if [ "$WGPU" = 1 ]; then
-    SHELL_HTML="$CRATE_DIR/web/wgpu.html"
-    # The two backends' imports cannot be in one page.
-    BUILD+=(--no-default-features --features wgpu-web)
+    PROFILE=web
+    BACKEND=wgpu-web
+else
+    PROFILE=release
+    BACKEND=macroquad
+    [ ! -f "$CRATE_DIR/web/macroquad.html" ] || SHELL_HTML="$CRATE_DIR/web/macroquad.html"
+fi
+BUILD=(--profile "$PROFILE" --target "$TARGET" -p "$CRATE")
+if grep -q "^$BACKEND *=" "$CRATE_DIR/Cargo.toml" 2>/dev/null; then
+    BUILD+=(--no-default-features --features "$BACKEND")
+elif [ "$WGPU" = 1 ]; then
+    echo "ERROR: $CRATE has no \`wgpu-web\` feature: add it as crates/ember-player/Cargo.toml"
+    echo "  has it, with a page like crates/ember-player/web/index.html, or pass"
+    echo "  --macroquad to build it as before."
+    exit 1
 fi
 PLUGIN="$WORKSPACE_DIR/crates/ember-assets/web/ember_storage.js"
 PLATFORM="$WORKSPACE_DIR/crates/ember-render/macroquad/web/ember_platform.js"
-WASM_SRC="$WORKSPACE_DIR/target/$TARGET/release/$CRATE.wasm"
+WASM_SRC="$WORKSPACE_DIR/target/$TARGET/$PROFILE/$CRATE.wasm"
 
 [ -f "$CRATE_DIR/Cargo.toml" ] || { echo "ERROR: no crate at $CRATE_DIR"; exit 1; }
 [ -f "$SHELL_HTML" ] || { echo "ERROR: missing HTML shell $SHELL_HTML"; exit 1; }
@@ -123,7 +137,7 @@ if ! rustup target list --installed | grep -q "$TARGET"; then
     rustup target add "$TARGET"
 fi
 
-# ─── 2. Release build ───
+# ─── 2. The build ───
 echo "→ Building ${CRATE} for ${TARGET}…"
 (cd "$WORKSPACE_DIR" && cargo build "${BUILD[@]}")
 [ -f "$WASM_SRC" ] || { echo "ERROR: wasm binary not found at $WASM_SRC"; exit 1; }
@@ -145,7 +159,10 @@ if [ "$("$WB" --version 2>/dev/null)" != "wasm-bindgen $WB_VERSION" ]; then
     (cd "$WORKSPACE_DIR" && env -u CARGO_TARGET_DIR cargo install wasm-bindgen-cli \
         --version "$WB_VERSION" --locked --root target/tools)
 fi
-"$WB" --target web --no-typescript --out-name "$CRATE" --out-dir "$OUT" "$WASM_SRC"
+# A stack trace in the console then has no names of functions; a script's
+# error and a panic say their own file and line, and keep them.
+"$WB" --target web --no-typescript --remove-name-section --remove-producers-section \
+    --out-name "$CRATE" --out-dir "$OUT" "$WASM_SRC"
 cp "$SHELL_HTML" "$OUT/index.html"
 else
 cp "$WASM_SRC" "$OUT/$CRATE.wasm"
@@ -227,7 +244,7 @@ done
 
 # ─── 7. wasm-opt (optional) ───
 if [ "$WGPU" = 1 ]; then
-    [ "$OPT" = 0 ] || echo "ℹ️  no wasm-opt with --wgpu yet."
+    : # not tried on wasm-bindgen's module yet
 elif [ "$OPT" = 1 ] && command -v wasm-opt >/dev/null 2>&1; then
     echo "→ Running wasm-opt -Oz…"
     wasm-opt -Oz "$OUT/$CRATE.wasm" -o "$OUT/$CRATE.wasm"
