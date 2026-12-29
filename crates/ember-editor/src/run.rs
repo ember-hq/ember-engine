@@ -501,8 +501,12 @@ pub fn default_scene_root(scene: &Path) -> PathBuf {
 
 /// Every `.escene` under `root`, as `/`-separated paths relative to it,
 /// sorted (the scene picker's list). A missing folder lists nothing.
+/// Hidden folders are skipped, and at the top of a game those where
+/// builds and exports leave copies of its scenes.
 pub fn list_scenes(root: &Path) -> Vec<String> {
-    fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>) {
+    let game = root.join(ember_assets::project::PROJECT_FILE).is_file();
+    let copies = |rel: &str| game && matches!(rel, "export" | "dist" | "target");
+    fn walk(dir: &Path, prefix: &str, skip: &dyn Fn(&str) -> bool, out: &mut Vec<String>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return;
         };
@@ -515,14 +519,16 @@ pub fn list_scenes(root: &Path) -> Vec<String> {
             };
             let path = entry.path();
             if path.is_dir() {
-                walk(&path, &rel, out);
+                if !name.starts_with('.') && !skip(&rel) {
+                    walk(&path, &rel, skip, out);
+                }
             } else if path.extension().is_some_and(|e| e == "escene") {
                 out.push(rel);
             }
         }
     }
     let mut out = Vec::new();
-    walk(root, "", &mut out);
+    walk(root, "", &copies, &mut out);
     out.sort();
     out
 }
