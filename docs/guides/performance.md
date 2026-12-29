@@ -137,6 +137,40 @@ first (30), `--input` gives the player's hands (an input script, as for
 `ember-editor play`), and `--baseline <file>` with `--save-baseline` or
 `--compare` keeps the game's own baseline.
 
+### Its slowest frames
+
+A mean hides the one frame in a thousand a player feels. With `--game`,
+the report ends with the ten slowest frames and where their time went:
+
+```text
+7 of 5000 frames over 16.7 ms in most runs, 297 more in the odd run (a busy computer).
+
+| Frame | Time    | Scripts | Physics | … | Slowest scripts                    |
+| usual | 7.96 ms | 2.68 ms | 0.11 ms | … | `scripts/game.luau` 0.79 ms (2 calls) |
+| 4587  | 20.3 ms | 9.47 ms | 5.80 ms | … | `scripts/game.luau` 7.56 ms (6 calls) |
+```
+
+Each run plays the same frames, so they are compared one by one: a
+frame's time is its median over the runs. A frame slow in most runs is
+the game's doing; one slow in a single run is the computer's, counted
+apart and not listed. This needs at least three runs (the default): with
+one, every slow frame looks like the game's, and of two the quicker one
+counts.
+
+The parts come from one more run, played with the profiler on, so they
+are not the timed runs' own: read them against the *usual* row, not to
+the last tenth. *Frame* counts from the start of the game, the warm-up
+included: it is the `[n]` `ember-editor play` prints, and the frame an
+input script names. `ember-editor play <game> <scene> --input <file>
+--frames 4587 --snap 4587` pictures it.
+
+`--slow N` looks into N frames (up to 100), `--slow 0` into none and
+saves the run. For the suite's cases it is off unless asked for
+(`make perf PERF="--only demo --slow 5"`); ramps have no single frames
+to look into.
+
+### Its own numbers
+
 A game's scripts add numbers of their own by printing them:
 
 ```luau

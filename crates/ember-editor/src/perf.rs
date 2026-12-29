@@ -5,6 +5,7 @@
 //!                   [--compare] [--baseline file] [--tolerance PCT]
 //!                   [--save-baseline] [--machine name] [--list]
 //! ember-editor perf --game <folder> [--scene s] [--input file] [--warmup N]
+//!                   [--slow N]
 //! ```
 //!
 //! Plays a fixed set of scenes ([`SUITE`]: stress scenes in `perf/`,
@@ -28,6 +29,12 @@
 //! the timed ones). *Ramps* grow their tree in steps and time each step;
 //! the `calls` and `micro` cases give the cost of single calls
 //! ([`micro`]). `--game` times any game folder the same way.
+//!
+//! A run is the same every time, so its runs compare frame by frame:
+//! a frame slow in most of them is the game's, one slow in a single run
+//! is the computer's ([`LateFrames`]). `--slow N` plays once more with
+//! the profiler on and says where the N slowest frames' time went
+//! ([`SlowFrame`]).
 
 pub mod micro;
 
@@ -77,6 +84,10 @@ pub const PROFILE_FRAMES: u32 = 60;
 
 /// A frame at 60 frames a second, in milliseconds.
 pub const FRAME_60: f64 = 1000.0 / 60.0;
+
+/// The slowest frames looked into for a `--game` when `--slow` does not
+/// say (the suite looks into none).
+pub const DEFAULT_SLOW: u32 = 10;
 
 /// Frames left out at the start of a ramp's step: the tree settling
 /// after it grew.
@@ -340,6 +351,16 @@ pub struct CaseResult {
     /// goes from none to all on noise. Not in older reports.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub over_60: Option<f64>,
+    /// Those late frames told apart: late in most runs, or in one only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub late: Option<LateFrames>,
+    /// The slowest frames, slowest first (`--slow`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub slow: Vec<SlowFrame>,
+    /// One run's timed frames in order, in milliseconds: what its
+    /// process hands the suite for the two above. Not in a report.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub times: Vec<f64>,
     /// The process's peak resident memory, in megabytes (`None` where
     /// the system does not say).
     pub peak_mb: Option<f64>,
@@ -367,6 +388,90 @@ pub struct CaseResult {
     /// scripts printed as `perf: <name> <value> <unit>`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub numbers: Vec<Number>,
+}
+
+/// How many frames took longer than [`FRAME_60`], over the runs of one
+/// case.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LateFrames {
+    /// Late in most runs: the game's own.
+    pub steady: u32,
+    /// The other late frames, all runs added up: the computer was busy.
+    pub stray: u32,
+    /// The runs compared. With one, every late frame counts as steady.
+    pub runs: u32,
+}
+
+/// One of a game's slowest frames, and where its time went.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SlowFrame {
+    /// Its number from the start of the game, the warm-up counted: the
+    /// `[n]` of `ember-editor play`, and the frame an input script names.
+    pub frame: u32,
+    /// Milliseconds, the GPU done: the median over the runs.
+    pub ms: f64,
+    /// What its work asked the allocator for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allocs: Option<Allocs>,
+    /// Where the CPU's time went, from one more run with the profiler
+    /// on. `None` when that run did not finish.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parts: Option<Parts>,
+}
+
+/// Each frame's median over runs of the same frames, the lower one of
+/// two: a frame is only as slow as most runs say. Empty when the runs
+/// did not play the same number of frames.
+fn frame_medians(runs: &[CaseResult]) -> Vec<f64> {
+    let Some(n) = runs.first().map(|r| r.times.len()) else {
+        return Vec::new();
+    };
+    if runs.iter().any(|r| r.times.len() != n) {
+        return Vec::new();
+    }
+    (0..n)
+        .map(|i| {
+            let mut v: Vec<f64> = runs.iter().map(|r| r.times[i]).collect();
+            v.sort_by(f64::total_cmp);
+            v[(v.len() - 1) / 2]
+        })
+        .collect()
+}
+
+impl LateFrames {
+    fn of(runs: &[CaseResult]) -> Option<Self> {
+        let medians = frame_medians(runs);
+        if medians.is_empty() {
+            return None;
+        }
+        let late = |v: &[f64]| v.iter().filter(|t| **t > FRAME_60).count();
+        let stray = runs
+            .iter()
+            .flat_map(|r| r.times.iter().zip(&medians))
+            .filter(|(t, m)| **t > FRAME_60 && **m <= FRAME_60)
+            .count();
+        Some(Self {
+            steady: late(&medians) as u32,
+            stray: stray as u32,
+            runs: runs.len() as u32,
+        })
+    }
+}
+
+/// The `n` slowest frames over the runs, slowest first, `warmup` frames
+/// having been played before the first one timed.
+fn slowest(runs: &[CaseResult], warmup: u32, n: usize) -> Vec<SlowFrame> {
+    let mut frames: Vec<SlowFrame> = (warmup + 1..)
+        .zip(frame_medians(runs))
+        .map(|(frame, ms)| SlowFrame {
+            frame,
+            ms,
+            ..SlowFrame::default()
+        })
+        .collect();
+    frames.sort_by(|a, b| b.ms.total_cmp(&a.ms).then(a.frame.cmp(&b.frame)));
+    frames.truncate(n);
+    frames
 }
 
 /// A frame's allocations, on average.
@@ -610,6 +715,21 @@ impl CaseResult {
             frame: Stats::of(&frame),
             work: Stats::of(&work),
             over_60: over_60(&frame),
+            late: None,
+            // The frames looked into in this run, for the suite.
+            slow: timed
+                .looked
+                .iter()
+                .map(|(at, profile)| SlowFrame {
+                    frame: *at,
+                    ms: timed.frames.get(*at as usize - 1).map_or(0.0, |t| t.1),
+                    allocs: (timed.allocs)
+                        .get(*at as usize - 1)
+                        .and_then(|a| Allocs::of(&[*a])),
+                    parts: Parts::of(std::slice::from_ref(profile)),
+                })
+                .collect(),
+            times: Vec::new(),
             peak_mb,
             nodes: timed.nodes,
             draw_calls: (timed.render.draws > 0).then(|| timed.render.draw_calls_guess()),
@@ -658,6 +778,9 @@ impl CaseResult {
             frame: Stats::default(),
             work: Stats::default(),
             over_60: None,
+            late: None,
+            slow: Vec::new(),
+            times: Vec::new(),
             peak_mb,
             nodes: 0,
             draw_calls: None,
@@ -691,6 +814,9 @@ impl CaseResult {
             over_60: first
                 .over_60
                 .map(|_| med(&|r| r.over_60.unwrap_or_default())),
+            late: LateFrames::of(runs),
+            slow: Vec::new(),
+            times: Vec::new(),
             peak_mb: first
                 .peak_mb
                 .map(|_| med(&|r| r.peak_mb.unwrap_or_default())),
@@ -1166,6 +1292,8 @@ pub fn markdown(report: &Report, compared: Option<(&Report, &[Change], u32)>) ->
         }
     }
 
+    slow_frames(&mut s, report);
+
     let numbered: Vec<&CaseResult> = report
         .cases
         .iter()
@@ -1255,6 +1383,68 @@ pub fn markdown(report: &Report, compared: Option<(&Report, &[Change], u32)>) ->
     s
 }
 
+/// The part of the report on single slow frames (`--slow`).
+fn slow_frames(s: &mut String, report: &Report) {
+    let slow: Vec<&CaseResult> = report.cases.iter().filter(|c| !c.slow.is_empty()).collect();
+    if slow.is_empty() {
+        return;
+    }
+    s.push_str("\n### Slowest frames\n\n");
+    s.push_str(
+        "Every run plays the same frames, so a frame's time is its median over the runs: slow \
+         here is the game's doing, not the computer's (one run cannot tell). Where the time \
+         went is from one more run with the profiler on. *Usual* is the mean frame.\n",
+    );
+    for c in slow {
+        let _ = write!(s, "\n**{}**", c.name);
+        if let Some(l) = c.late {
+            let _ = write!(s, ": {} of {} frames over 16.7 ms", l.steady, c.frames);
+            if l.runs > 1 {
+                let _ = write!(
+                    s,
+                    " in most runs, {} more in the odd run (a busy computer)",
+                    l.stray
+                );
+            }
+        }
+        s.push_str(
+            ".\n\n| Frame | Time | Scripts | Physics | Process | UI | Draw | Allocations | Slowest scripts |\n\
+             |---:|---:|---:|---:|---:|---:|---:|---:|---|\n",
+        );
+        let mut row = |at: &str, time: f64, allocs: Option<Allocs>, parts: Option<&Parts>| {
+            let part = |f: &dyn Fn(&Parts) -> f64| parts.map_or_else(|| "–".into(), |p| ms(f(p)));
+            let scripts: Vec<String> = parts
+                .iter()
+                .flat_map(|p| p.slowest.iter().take(2))
+                .map(|x| {
+                    format!(
+                        "`{}` {} ({} calls)",
+                        cell(&x.path),
+                        ms(x.ms),
+                        count(x.calls)
+                    )
+                })
+                .collect();
+            let _ = writeln!(
+                s,
+                "| {at} | {} | {} | {} | {} | {} | {} | {} | {} |",
+                ms(time),
+                part(&|p| p.scripts),
+                part(&|p| p.physics),
+                part(&|p| p.process),
+                part(&|p| p.ui),
+                part(&|p| p.draw),
+                allocs.map_or_else(|| "–".into(), |a| count(a.count)),
+                scripts.join(", ")
+            );
+        };
+        row("usual", c.frame.mean, c.allocs, c.parts.as_ref());
+        for f in &c.slow {
+            row(&f.frame.to_string(), f.ms, f.allocs, f.parts.as_ref());
+        }
+    }
+}
+
 /// `text` with the home folder written `~`.
 fn homeless(text: &str) -> String {
     match std::env::var_os("HOME").filter(|h| !h.is_empty()) {
@@ -1302,6 +1492,15 @@ pub struct PerfArgs {
     pub input: Option<String>,
     /// `--warmup`: frames of that game played before the timing.
     pub warmup: u32,
+    /// `--slow`: how many of a game's slowest frames to look into, with
+    /// one more run (default: [`DEFAULT_SLOW`] with `--game`, else none).
+    pub slow: Option<u32>,
+    /// `--times`: with `--json`, write each frame's time too (what the
+    /// suite asks of the processes it starts).
+    pub times: bool,
+    /// `--look`: with `--json`, play with the profiler on and write
+    /// where these frames' time went (the suite's one more run).
+    pub look: Vec<u32>,
     /// `--backend`, or the `EMBER_BACKEND` variable: what draws.
     pub backend: Which,
 }
@@ -1313,9 +1512,10 @@ pub const DEFAULT_WARMUP: u32 = 30;
 pub const USAGE: &str =
     "usage: ember-editor perf [--only a,b] [--runs N] [--frames N] [--out folder]
                          [--compare] [--baseline file] [--tolerance PCT]
-                         [--save-baseline] [--machine name] [--list]
+                         [--save-baseline] [--machine name] [--list] [--slow N]
        ember-editor perf --game <folder> [--scene s] [--input file] [--warmup N]
-                         [--runs N] [--frames N] [--out folder] [--json file]";
+                         [--runs N] [--frames N] [--out folder] [--slow N]
+                         [--json file]";
 
 pub const HELP: &str = "Play the benchmark scenes (perf/, the kit games, the editor on a big game)
 for a fixed number of frames, each in its own process, window hidden, and
@@ -1340,6 +1540,10 @@ numbers mean nothing.
                      the CPU's work only); else the EMBER_BACKEND
                      variable. Each has its own baseline
   --list             list the cases and stop
+  --slow N           play each game once more with the profiler on and say
+                     where the time of its N slowest frames went: those slow
+                     in most runs, not in one (default: 10 with --game, 0,
+                     no such run, for the suite; not for ramps)
 
 A game of your own, timed the same way (ADR-131):
 
@@ -1349,6 +1553,9 @@ A game of your own, timed the same way (ADR-131):
   --warmup N         frames played before the timing (default 30)
   --json <file>      one run in this process, its numbers written here
                      (with --game, or with --case: what the suite starts)
+  --times            with --json: write each frame's time as well
+  --look 90,91       with --json: play with the profiler on, and write where
+                     the time of these frames went
 
 A game's scripts can add numbers of their own: a line printed as
 `perf: <name> <value> <unit>` is kept with the case.";
@@ -1373,6 +1580,9 @@ impl PerfArgs {
             scene: None,
             input: None,
             warmup: DEFAULT_WARMUP,
+            slow: None,
+            times: false,
+            look: Vec::new(),
             backend: Which::from_env()?,
         };
         let mut args = args.iter();
@@ -1417,6 +1627,14 @@ impl PerfArgs {
                 "--scene" => p.scene = Some(value()?),
                 "--input" => p.input = Some(value()?),
                 "--warmup" => p.warmup = number(value()?, 0, 10_000)?,
+                "--slow" => p.slow = Some(number(value()?, 0, 100)?),
+                "--times" => p.times = true,
+                "--look" => {
+                    p.look = value()?
+                        .split(',')
+                        .map(|s| number(s.trim().to_string(), 1, 20_000))
+                        .collect::<Result<_, _>>()?;
+                }
                 "--backend" => p.backend = Which::parse(&value()?)?,
                 other => return Err(format!("perf: unknown option {other}")),
             }
@@ -1436,6 +1654,9 @@ impl PerfArgs {
         if p.json.is_some() && p.case.is_none() && p.game.is_none() {
             return Err("perf: --json goes with --case or --game".into());
         }
+        if p.json.is_none() && (p.times || !p.look.is_empty()) {
+            return Err("perf: --times and --look go with --json".into());
+        }
         if p.game.is_some() {
             if p.case.is_some() || !p.only.is_empty() {
                 return Err("perf: --game times one game, not the suite's cases".into());
@@ -1449,6 +1670,14 @@ impl PerfArgs {
             return Err("perf: --scene and --input go with --game".into());
         }
         Ok(p)
+    }
+
+    /// How many slow frames this run looks into.
+    pub fn slow_frames(&self) -> u32 {
+        self.slow.unwrap_or(match self.game {
+            Some(_) => DEFAULT_SLOW,
+            None => 0,
+        })
     }
 
     /// The baseline file of this run.
@@ -1602,7 +1831,8 @@ fn run_one(args: &PerfArgs, json: &Path, classes: ClassDB) -> i32 {
                 window: false,
                 backend: args.backend,
             };
-            let (code, timed) = crate::pictures::run_timed(shoot, classes, PROFILE_FRAMES);
+            let (code, timed) =
+                crate::pictures::run_timed(shoot, classes, PROFILE_FRAMES, &args.look);
             if code != 0 {
                 eprintln!("ember-editor: perf: {name}: the game reported an error (see above)");
                 return code;
@@ -1630,7 +1860,14 @@ fn run_one(args: &PerfArgs, json: &Path, classes: ClassDB) -> i32 {
                     }
                 }
             } else {
-                CaseResult::from_timed(name, &timed, job.warmup, peak_rss_mb())
+                let mut r = CaseResult::from_timed(name, &timed, job.warmup, peak_rss_mb());
+                if args.times {
+                    // To the microsecond: thousands of them are written.
+                    r.times = (timed.frames.iter().skip(job.warmup as usize))
+                        .map(|t| (t.1 * 1000.0).round() / 1000.0)
+                        .collect();
+                }
+                r
             }
         }
         JobKind::Editor { nodes } => {
@@ -1812,8 +2049,9 @@ fn run_suite(args: &PerfArgs) -> i32 {
     let out = Path::new(&args.out);
     let runs_dir = out.join("runs");
     let _ = std::fs::remove_dir_all(&runs_dir);
-    // Each entry: its name, and what tells a child process to play it.
-    let cases: Vec<(String, Vec<String>)> = match &args.game {
+    // Each entry: its name, its warm-up, and what tells a child process
+    // to play it.
+    let cases: Vec<(String, u32, Vec<String>)> = match &args.game {
         Some(game) => {
             let mut child = vec!["--game".to_string(), game.clone()];
             for (flag, value) in [("--scene", &args.scene), ("--input", &args.input)] {
@@ -1822,7 +2060,7 @@ fn run_suite(args: &PerfArgs) -> i32 {
                 }
             }
             child.extend(["--warmup".to_string(), args.warmup.to_string()]);
-            vec![(game_name(Path::new(game)), child)]
+            vec![(game_name(Path::new(game)), args.warmup, child)]
         }
         None => SUITE
             .iter()
@@ -1830,6 +2068,7 @@ fn run_suite(args: &PerfArgs) -> i32 {
             .map(|c| {
                 (
                     c.name.to_string(),
+                    c.warmup,
                     vec!["--case".to_string(), c.name.to_string()],
                 )
             })
@@ -1848,12 +2087,11 @@ fn run_suite(args: &PerfArgs) -> i32 {
     );
     let mut results = Vec::new();
     let mut failed = Vec::new();
-    for (case_name, child) in &cases {
-        let mut runs = Vec::new();
-        let mut why = None;
-        for run in 1..=args.runs {
-            let json = runs_dir.join(format!("{case_name}-{run}.json"));
-            let output = std::process::Command::new(&exe)
+    for (case_name, warmup, child) in &cases {
+        // Play the case once in a process of its own.
+        let play = |tag: &str, more: &[String]| -> Result<CaseResult, String> {
+            let json = runs_dir.join(format!("{case_name}-{tag}.json"));
+            let o = std::process::Command::new(&exe)
                 .arg("perf")
                 .args(child)
                 .args(["--backend", args.backend.name()])
@@ -1864,17 +2102,19 @@ fn run_suite(args: &PerfArgs) -> i32 {
                 .arg(out)
                 .arg("--root")
                 .arg(&args.root)
-                .output();
-            let parsed = match output {
-                Err(e) => Err(format!("could not start: {e}")),
-                Ok(o) if !o.status.success() => Err(last_lines(&o.stdout, &o.stderr)),
-                Ok(_) => std::fs::read_to_string(&json)
-                    .map_err(|e| e.to_string())
-                    .and_then(|t| {
-                        serde_json::from_str::<CaseResult>(&t).map_err(|e| e.to_string())
-                    }),
-            };
-            match parsed {
+                .args(more)
+                .output()
+                .map_err(|e| format!("could not start: {e}"))?;
+            if !o.status.success() {
+                return Err(last_lines(&o.stdout, &o.stderr));
+            }
+            let text = std::fs::read_to_string(&json).map_err(|e| e.to_string())?;
+            serde_json::from_str::<CaseResult>(&text).map_err(|e| e.to_string())
+        };
+        let mut runs = Vec::new();
+        let mut why = None;
+        for run in 1..=args.runs {
+            match play(&run.to_string(), &["--times".to_string()]) {
                 Ok(r) => runs.push(r),
                 Err(e) => {
                     why = Some(e);
@@ -1882,8 +2122,25 @@ fn run_suite(args: &PerfArgs) -> i32 {
                 }
             }
         }
+        let mut slow = slowest(&runs, *warmup, args.slow_frames() as usize);
+        if why.is_none() && !slow.is_empty() {
+            let look: Vec<String> = slow.iter().map(|f| f.frame.to_string()).collect();
+            match play("slow", &["--look".to_string(), look.join(",")]) {
+                Ok(r) => {
+                    for f in &mut slow {
+                        if let Some(seen) = r.slow.iter().find(|x| x.frame == f.frame) {
+                            f.allocs = seen.allocs;
+                            f.parts = seen.parts.clone();
+                        }
+                    }
+                }
+                // The times stand without it.
+                Err(e) => eprintln!("ember-editor: perf: {case_name}: its slow frames: {e}"),
+            }
+        }
         match (why, CaseResult::median(&runs)) {
-            (None, Some(r)) => {
+            (None, Some(mut r)) => {
+                r.slow = slow;
                 if r.frames == 0 {
                     println!("  {:14} {} small costs", r.name, r.numbers.len());
                 } else {
@@ -2272,6 +2529,9 @@ mod tests {
                 max: p95,
             },
             over_60: Some(0.0),
+            late: None,
+            slow: Vec::new(),
+            times: Vec::new(),
             peak_mb: Some(mb),
             nodes: 10,
             draw_calls: None,
@@ -2437,6 +2697,92 @@ mod tests {
     }
 
     #[test]
+    fn a_frame_is_slow_when_most_runs_say_so() {
+        let run = |times: &[f64]| CaseResult {
+            frames: times.len() as u32,
+            times: times.to_vec(),
+            ..result("a", 5.0, 6.0, 100.0)
+        };
+        // Frame 12 is late each time; 11 and 14 in one run each.
+        let runs = [
+            run(&[90.0, 20.0, 5.0, 4.0]),
+            run(&[5.0, 19.0, 6.0, 4.0]),
+            run(&[5.0, 21.0, 7.0, 30.0]),
+        ];
+        let late = |steady, stray, runs| {
+            Some(LateFrames {
+                steady,
+                stray,
+                runs,
+            })
+        };
+        let m = CaseResult::median(&runs).unwrap();
+        assert_eq!(m.late, late(1, 2, 3));
+        assert!(m.times.is_empty(), "a report holds no frame times");
+        let slow = slowest(&runs, 10, 2);
+        assert_eq!(
+            slow.iter().map(|f| (f.frame, f.ms)).collect::<Vec<_>>(),
+            [(12, 20.0), (13, 6.0)]
+        );
+        // Of two runs the quicker one counts.
+        assert_eq!(CaseResult::median(&runs[..2]).unwrap().late, late(1, 1, 2));
+        // Runs of another length, or that kept no times: nothing to say.
+        let uneven = [run(&[1.0]), run(&[1.0, 2.0])];
+        assert!(slowest(&uneven, 0, 5).is_empty());
+        assert_eq!(CaseResult::median(&uneven).unwrap().late, None);
+        assert_eq!(
+            CaseResult::median(&[result("a", 1.0, 1.0, 1.0)])
+                .unwrap()
+                .late,
+            None
+        );
+    }
+
+    #[test]
+    fn the_report_says_where_a_slow_frame_s_time_went() {
+        let profile = ember_scene::FrameProfile {
+            scripts_ms: 9.6,
+            physics_ms: 5.7,
+            scripts: vec![ember_scene::ScriptTime {
+                path: "scripts/game.luau".into(),
+                ms: 7.6,
+                calls: 6,
+            }],
+            ..Default::default()
+        };
+        let timed = Timed {
+            frames: vec![(1.0, 2.0), (18.0, 20.0)],
+            allocs: vec![(10, 1024), (24_000, 2048)],
+            look: vec![2],
+            looked: vec![(2, profile)],
+            ..Timed::default()
+        };
+        let case = CaseResult {
+            late: Some(LateFrames {
+                steady: 1,
+                stray: 4,
+                runs: 3,
+            }),
+            ..CaseResult::from_timed("woods", &timed, 1, None)
+        };
+        let f = &case.slow[0];
+        assert_eq!((f.frame, f.ms), (2, 20.0));
+        assert_eq!(f.allocs.map(|a| a.count), Some(24_000.0));
+        let text = markdown(&report(vec![case]), None);
+        for part in [
+            "### Slowest frames",
+            "**woods**: 1 of 1 frames over 16.7 ms in most runs, 4 more in the odd run",
+            "| usual |",
+            "| 2 | 20.0 ms | 9.60 ms | 5.70 ms |",
+            "`scripts/game.luau` 7.60 ms (6 calls)",
+        ] {
+            assert!(text.contains(part), "no {part:?} in:\n{text}");
+        }
+        let without = markdown(&report(vec![result("a", 1.0, 1.0, 1.0)]), None);
+        assert!(!without.contains("Slowest frames"));
+    }
+
+    #[test]
     fn a_case_fails_only_past_the_tolerance_and_the_slack() {
         let base = report(vec![
             result("big", 10.0, 12.0, 200.0),
@@ -2547,6 +2893,15 @@ mod tests {
         );
         assert!(parse("--game x --compare --baseline b.json").is_ok());
         assert!(parse("--scene s").unwrap_err().contains("--game"));
+        // Slow frames: a game's by default, the suite's when asked for.
+        assert_eq!(parse("--game x").unwrap().slow_frames(), DEFAULT_SLOW);
+        assert_eq!(parse("--game x --slow 0").unwrap().slow_frames(), 0);
+        assert_eq!(parse("--only sprites").unwrap().slow_frames(), 0);
+        assert_eq!(parse("--slow 3").unwrap().slow_frames(), 3);
+        let l = parse("--game x --json r.json --times --look 90,91").unwrap();
+        assert_eq!((l.times, l.look), (true, vec![90, 91]));
+        assert!(parse("--game x --look 90").unwrap_err().contains("--json"));
+        assert!(parse("--game x --json r.json --look 0").is_err());
         assert!(parse("--fast").unwrap_err().contains("unknown option"));
         let m = Machine::here(Some("my-mac"));
         assert_eq!(
