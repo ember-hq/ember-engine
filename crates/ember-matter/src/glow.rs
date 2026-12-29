@@ -1,7 +1,7 @@
 //! Where matter glows: embers and flames, counted by block as the passes
 //! meet them, so a world without fire pays nothing.
 
-use crate::mats::open;
+use crate::mats::{EMBER, open};
 use crate::world::{BLOCK, World};
 
 /// What glows in one block.
@@ -19,6 +19,9 @@ pub(crate) struct Spot {
 }
 
 impl Spot {
+    pub fn any(&self) -> bool {
+        self.weight > 0
+    }
     fn add(&mut self, x: usize, y: usize, weight: u32) {
         self.weight += weight;
         self.x += x as u32 * weight;
@@ -41,6 +44,21 @@ impl Spot {
             self.frame(other.x1 as usize, other.y1 as usize);
         }
     }
+    /// The same after the box moved by whole pixels; it is in the box still.
+    pub fn moved(&self, dx: i32, dy: i32) -> Spot {
+        let sum = |sum: u32, by: i32| (sum as i64 - by as i64 * self.weight as i64) as u32;
+        let side = |at: u16, by: i32| (at as i32 - by) as u16;
+        let mut out = Spot {
+            x: sum(self.x, dx),
+            y: sum(self.y, dy),
+            ..*self
+        };
+        if self.weight > 0 && self.x1 > 0 {
+            (out.x0, out.x1) = (side(self.x0, dx), side(self.x1, dx));
+            (out.y0, out.y1) = (side(self.y0, dy), side(self.y1, dy));
+        }
+        out
+    }
     fn middle(&self) -> [f32; 2] {
         let w = self.weight.max(1) as f32;
         [self.x as f32 / w + 0.5, self.y as f32 / w + 0.5]
@@ -50,7 +68,7 @@ impl Spot {
 /// A fire, a lone brand: something that gives light.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Glow {
-    /// Its middle, in pixels of the world.
+    /// Its middle, in pixels of the box.
     pub at: [f32; 2],
     /// How many pixels glow, an ember with air counted as 3.
     pub weight: u32,
@@ -66,6 +84,20 @@ impl World {
     #[inline(always)]
     pub(crate) fn embers_again(&mut self, block: usize) {
         self.embers[block].weight = 0;
+    }
+
+    /// Counts the embers of a block that came in, or slept.
+    pub(crate) fn embers_in(&mut self, bx: usize, by: usize) {
+        self.embers_again(by * self.bw + bx);
+        for y in (by * BLOCK).max(1)..(by * BLOCK + BLOCK).min(self.h - 1) {
+            for x in (bx * BLOCK).max(1)..(bx * BLOCK + BLOCK).min(self.w - 1) {
+                let p = y * self.w + x;
+                if self.mat(p) == EMBER {
+                    let air = self.aired(p);
+                    self.ember_seen(x, y, air);
+                }
+            }
+        }
     }
 
     pub(crate) fn ember_seen(&mut self, x: usize, y: usize, air: bool) {

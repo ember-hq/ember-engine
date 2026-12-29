@@ -35,6 +35,11 @@ the starter kit.
 - **A `Matter2D` tells what happened in it**: the signal
   `matter_event(kind, at, amount)` for what caught fire, hissed, melted,
   froze, splashed, slumped or collapsed, a few times a second at most.
+- **`Matter2D` scrolls over a world without edges, and can be saved.** With
+  `scrolls` on, the box follows a node (`follow`) or the camera, asks for new
+  ground with the `matter_needed` signal, keeps what it leaves and lets it
+  catch up with the weather when it comes back. `edits` is what a game saves:
+  only the blocks that were changed, packed.
 - **Matter and bodies touch both ways.** `Matter2D.collision_mask` names the
   layers whose bodies hold matter back: snow lies on roofs, logs and the
   branches of a `CarvableSprite` and slides off steep ones, falling trunks and

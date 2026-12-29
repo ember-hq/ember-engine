@@ -68,20 +68,23 @@ pub(crate) fn mix(a: u32, b: u32, t: u32) -> u32 {
 }
 
 impl World {
-    /// Draws the changed rectangles into `out` (w x h) and lists them. The
-    /// number of pixels drawn.
+    /// Draws the changed rectangles into `out` (w x h, turned by
+    /// [`seam`](Self::seam)) and lists them. The number of pixels drawn.
     pub fn draw(&mut self, out: &mut [u32], rects: &mut Vec<Rect>) -> u32 {
         rects.clear();
+        let corner = self.corner();
         let mut n = 0;
         for i in 0..self.paint.len() {
             let r = std::mem::replace(&mut self.paint[i], Rect::EMPTY);
             if r.is_empty() {
                 continue;
             }
-            rects.push(r);
+            let on = self.on_picture(r);
+            rects.push(on);
             for y in r.y0 as usize..=r.y1 as usize {
+                let row = (on.y0 as usize + y - r.y0 as usize) * self.w + on.x0 as usize;
                 for x in r.x0 as usize..=r.x1 as usize {
-                    out[y * self.w + x] = self.colour(x, y);
+                    out[row + x - r.x0 as usize] = self.colour(x, y, corner);
                 }
             }
             n += (r.x1 - r.x0 + 1) as u32 * (r.y1 - r.y0 + 1) as u32;
@@ -90,15 +93,16 @@ impl World {
     }
 
     #[inline(always)]
-    fn colour(&self, x: usize, y: usize) -> u32 {
+    fn colour(&self, x: usize, y: usize, corner: [i32; 2]) -> u32 {
         let p = y * self.w + x;
         let c = self.cells[p];
         // The frame of stone round the world is not to be seen.
-        if c.mat == AIR || c.mat == BODY || x == 0 || y == 0 || x == self.w - 1 || y == self.h - 1 {
+        if c.mat == AIR || c.mat == BODY || !self.inside(x as i32, y as i32) {
             return 0;
         }
-        let speck =
-            ((x as u32).wrapping_mul(73_856_093) ^ (y as u32).wrapping_mul(19_349_663)) >> 7;
+        // By its place in the world, so a window that moves changes nothing.
+        let (wx, wy) = ((x as i32 + corner[0]) as u32, (y as i32 + corner[1]) as u32);
+        let speck = (wx.wrapping_mul(73_856_093) ^ wy.wrapping_mul(19_349_663)) >> 7;
         let s = &SHADES[c.mat as usize];
         if c.mat == FIRE {
             return s[if c.life > 180 {
@@ -120,7 +124,7 @@ impl World {
         }
         let lit = y > 0 && open(self.cells[p - self.w].mat);
         if c.mat == SOIL {
-            return crate::ground::soil_colour(&c, x, y, lit);
+            return crate::ground::soil_colour(&c, wx as i32, wy as i32, lit);
         }
         let v = if lit {
             s[0]

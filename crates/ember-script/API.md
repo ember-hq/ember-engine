@@ -418,6 +418,7 @@ Connect a script function to them by name: `self:connect("Start", "clicked", "on
 | `origin_shifted` | ChunkedTileMap | how far everything beside the map moved (a vector) |
 | `surface_needed` | SurfaceLayer2D | the chunk, its first column, how many columns, and the seed |
 | `surface_changed` | SurfaceLayer2D | the chunk, and the changed span's first and last world x |
+| `matter_needed` | Matter2D | the part to fill: its top left corner and its size in the world (vectors), and the seed |
 | `body_entered` | RigidBody2D | the body it touches |
 | `body_exited` | RigidBody2D | the body it no longer touches |
 | `broken` | HingeJoint2D | — |
@@ -841,6 +842,8 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
 | `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
 | `size` | vector | `vec2(320, 180)` | How many pixels wide and high, 16 to 2048 a side. Changing it starts an empty world. Matter at rest costs nothing: what moves does. |
+| `scrolls` | bool | `false` | The box is a window onto a world without edges: it moves by blocks of 64 pixels to keep follow in its middle. New ground is asked for with the matter_needed signal, what it leaves is kept, and catches up with the clock when the box comes back. size is then a multiple of 64, at least the view and 128 pixels more each way; the outer 64 pixels left, right and below sleep. Off: a box with walls. |
+| `follow` | string | `""` | With scrolls: the node the box follows, as a path. Empty: the camera's view. |
 | `seed` | integer | `1` | The same seed and the same calls give the same world. Changing it starts an empty one. |
 | `temperature` | number | `-8` | The air's temperature, in degrees Celsius. Below 0 water freezes, above it snow melts. |
 | `ground_temperature` | number | `4` | How warm the earth is far below, in degrees Celsius: heat comes up from the bottom of the box. Below 0 the ground is frozen all through. |
@@ -863,6 +866,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `stride` | number | `14` | How far a walking body goes between two prints in the snow, in pixels. 0: it leaves one long furrow. |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 | `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
+| `edits` | table | `{}` | What was changed since it was filled, packed: what a game saves and gives back. With scrolls only the blocks that differ from what matter_needed filled in; without, all the matter in the box. |
 
 ### MusicPlayer
 

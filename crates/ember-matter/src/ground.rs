@@ -7,6 +7,7 @@
 
 use crate::events::Happening;
 use crate::mats::*;
+use crate::window::Began;
 use crate::world::{Cell, MUD, World};
 
 /// Frost on a pixel of soil, in units of [`FROST_UNIT`] kg/m3.
@@ -19,6 +20,9 @@ pub(crate) const LOOSE: u8 = 1 << 4;
 /// Firm, but what held it was taken away: loose as soon as it can move.
 pub(crate) const CUT: u8 = 1 << 5;
 const LAYER: u32 = 6;
+/// What the weather alone never changes in firm ground: its layer, and
+/// whether it was cut or is loose.
+pub(crate) const KEPT: u8 = LOOSE | CUT | 0b11 << LAYER;
 
 /// The layers of the ground, from the bits of a cell: what soil looks like.
 pub const LAYERS: [&str; 4] = ["earth", "turf", "clay", "gravel"];
@@ -117,11 +121,11 @@ impl World {
 
     /// The temperature of undisturbed ground `depth` pixels under its top.
     pub fn ground_degrees(&self, depth: usize) -> f32 {
-        let air = self.ambient;
-        let Some(deep) = self.deep else {
+        let Began { air, deep, frost } = self.began();
+        let Some(deep) = deep else {
             return air;
         };
-        let (d, frost) = (depth as f32, self.frost_depth);
+        let d = depth as f32;
         if air < 0.0 && deep > 0.0 {
             // From the air's to 0 at the frost's end, and on as steeply.
             if frost < 1.0 {
@@ -136,7 +140,14 @@ impl World {
     /// temperature of its depth. Before the first step all the earth it is
     /// part of gets it anew: a script may put the deepest first.
     pub(crate) fn temper(&mut self, x: usize, y0: usize, y1: usize) {
-        if self.deep.is_none() {
+        if self.began().deep.is_none() {
+            return;
+        }
+        if let Some((from, end, first)) = self.laid_with(x, y0) {
+            let sky = self.corner()[1];
+            for y in from..end {
+                self.temper_cell(x, y, (y as i32 + sky).saturating_sub(first).max(0) as usize);
+            }
             return;
         }
         let w = self.w;
@@ -156,20 +167,30 @@ impl World {
             if !earth(c.mat) {
                 break;
             }
-            // Mud has a warmth of its own.
-            if y >= from && c.mass <= MUD {
-                // Its end is not a straight line.
-                let uneven = bump(x, 23, 11) as usize / 80 + (hash(x, y, 13) & 3 == 0) as usize;
-                let t = self.ground_degrees((depth + 2).saturating_sub(uneven));
-                let h = if c.mat == SOIL {
-                    soil_heat(t, c.mass)
-                } else {
-                    t
-                };
-                self.put(x, y, Cell { h, ..c });
+            if y >= from {
+                self.temper_cell(x, y, depth);
             }
             depth += usize::from(depth > 0 || c.mat == SOIL);
         }
+    }
+
+    /// Gives a pixel of earth the temperature it has so deep.
+    fn temper_cell(&mut self, x: usize, y: usize, depth: usize) {
+        let c = self.cells[y * self.w + x];
+        // Mud has a warmth of its own.
+        if !earth(c.mat) || c.mass > MUD {
+            return;
+        }
+        // Its end is not a straight line.
+        let [wx, wy] = self.place(x, y);
+        let uneven = bump(wx, 23, 11) as usize / 80 + (hash(wx, wy, 13) & 3 == 0) as usize;
+        let t = self.ground_degrees((depth + 2).saturating_sub(uneven));
+        let h = if c.mat == SOIL {
+            soil_heat(t, c.mass)
+        } else {
+            t
+        };
+        self.put(x, y, Cell { h, ..c });
     }
 
     /// Changes the water in the soil at `p`; it stays as warm, and as much
@@ -203,10 +224,11 @@ impl World {
     /// The soil left round a hole was cut: thawed, it slides to its slope.
     pub(crate) fn cut_rim(&mut self, x: f32, y: f32, r: f32) {
         self.disc(x, y, r + 1.5, |g, px, py| {
-            let c = &mut g.cells[py * g.w + px];
-            let soil = c.mat == SOIL && c.life & LOOSE == 0;
+            let p = py * g.w + px;
+            let c = g.cells[p];
+            let soil = c.mat == SOIL && c.life & LOOSE == 0 && g.write(px, py);
             if soil {
-                c.life |= CUT;
+                g.cells[p].life |= CUT;
                 g.mark(px, py);
             }
             soil
@@ -312,6 +334,10 @@ impl World {
         while i < n {
             let q = lump[i];
             i += 1;
+            if q < w {
+                // The first row of a window: what is above holds it.
+                return None;
+            }
             for (at, under) in [
                 (q + w, true),
                 (q - 1, false),
@@ -421,28 +447,39 @@ impl World {
     /// a dark mat of roots, earth, lighter clay, then gravel, with stones
     /// from the clay down. The pixels it looked at.
     pub fn layer_soil(&mut self, x: i32, wide: i32) -> u32 {
-        let salt = self.rand();
+        // Parts of a window's ground join: theirs is the world's own.
+        let salt = match self.salt() {
+            Some(salt) => salt,
+            None => self.rand(),
+        };
         let mut n = 0;
-        for x in x.max(1)..x.saturating_add(wide).min(self.w as i32 - 1) {
+        let [x0, y0, x1, y1] = self.may_change();
+        for x in x.max(x0)..x.saturating_add(wide).min(x1) {
             let x = x as usize;
-            let Some(top) = (1..self.h - 1).find(|&y| self.cells[y * self.w + x].mat == SOIL)
-            else {
+            let rows = y0 as usize..y1 as usize;
+            let top = self.first_laid(x).unwrap_or_else(|| {
+                let top = rows.clone().find(|&y| self.mat(y * self.w + x) == SOIL);
+                top.map(|y| self.place(x, y)[1])
+            });
+            let Some(top) = top else {
                 continue;
             };
+            let wx = self.place(x, 0)[0];
             let ends = [
-                3 + bump(x, 7, salt) / 90,
-                15 + bump(x, 31, salt ^ 1) / 28 + bump(x, 5, salt ^ 2) / 90,
-                38 + bump(x, 43, salt ^ 3) / 20 + bump(x, 6, salt ^ 4) / 70,
+                3 + bump(wx, 7, salt) / 90,
+                15 + bump(wx, 31, salt ^ 1) / 28 + bump(wx, 5, salt ^ 2) / 90,
+                38 + bump(wx, 43, salt ^ 3) / 20 + bump(wx, 6, salt ^ 4) / 70,
             ];
-            for y in top..self.h - 1 {
+            for y in rows {
                 let c = self.cells[y * self.w + x];
                 if c.mat != SOIL {
                     continue;
                 }
                 n += 1;
-                let depth = (y - top) as u32;
+                let wy = self.place(x, y)[1];
+                let depth = (wy - top).max(0) as u32;
                 let kind = [1, 0, 2, 3][ends.iter().filter(|&&e| depth >= e).count()];
-                let stone = kind >= 2 && a_stone(x, y, salt, if kind == 3 { 90 } else { 36 });
+                let stone = kind >= 2 && a_stone(wx, wy, salt, if kind == 3 { 90 } else { 36 });
                 let cell = if stone {
                     Cell {
                         mat: STONE,
@@ -463,34 +500,34 @@ impl World {
     }
 }
 
-/// Bits from a place, the same on every machine.
+/// Bits from a place in the world, the same on every machine.
 #[inline(always)]
-pub(crate) fn hash(x: usize, y: usize, salt: u32) -> u32 {
+pub(crate) fn hash(x: i32, y: i32, salt: u32) -> u32 {
     let mut h = (x as u32).wrapping_mul(0x9e37_79b1) ^ (y as u32).wrapping_mul(0x85eb_ca77) ^ salt;
     h = (h ^ h >> 15).wrapping_mul(0x2c1b_3c6d);
     h ^ h >> 13
 }
 
 /// A smooth line of bumps, 0 to 255, one each `long` pixels.
-fn bump(x: usize, long: usize, salt: u32) -> u32 {
-    let (n, t) = (x / long, (x % long) as u32);
-    let at = |n: usize| hash(n, 0, salt) & 255;
+fn bump(x: i32, long: i32, salt: u32) -> u32 {
+    let (n, t) = (x.div_euclid(long), x.rem_euclid(long) as u32);
+    let at = |n: i32| hash(n, 0, salt) & 255;
     (at(n) * (long as u32 - t) + at(n + 1) * t) / long as u32
 }
 
 /// Whether a stone lies at `x`, `y`: `share` in 256 of the places for one, 11
 /// x 8 pixels each, have a flat one of 2 to 9 pixels.
-fn a_stone(x: usize, y: usize, salt: u32, share: u32) -> bool {
-    let row = y / 8;
+fn a_stone(x: i32, y: i32, salt: u32, share: u32) -> bool {
+    let row = y.div_euclid(8);
     let x = x + row * 5;
-    let bits = hash(x / 11, row, salt);
+    let bits = hash(x.div_euclid(11), row, salt);
     if bits & 255 >= share {
         return false;
     }
     let half = 1 + (bits >> 8 & 3) as i32;
     let thick = 1 + (bits >> 10 & 1) as i32 + half / 4;
     let (cx, cy) = (5 + (bits >> 12 & 1) as i32, 3 + (bits >> 13 & 1) as i32);
-    let (dx, dy) = ((x % 11) as i32 - cx, (y % 8) as i32 - cy);
+    let (dx, dy) = (x.rem_euclid(11) - cx, y.rem_euclid(8) - cy);
     // An ellipse: whole numbers only.
     dx * dx * thick * thick + dy * dy * half * half <= half * half * thick * thick
 }
@@ -508,23 +545,23 @@ const SOILS: [[u32; 4]; 4] = [
 const RIME: u32 = rgb(0xc3d3e4);
 const DAMPER: u32 = rgb(0x140e12);
 
-/// The colour of a pixel of soil.
-pub(crate) fn soil_colour(c: &Cell, x: usize, y: usize, lit: bool) -> u32 {
+/// The colour of a pixel of soil, by its place in the world.
+pub(crate) fn soil_colour(c: &Cell, x: i32, y: i32, lit: bool) -> u32 {
     let kind = layer(c.life);
     let s = &SOILS[kind];
     let bits = hash(x, y, 0);
     let strewn = match kind {
         // Roots: short upright threads.
-        1 => hash(x, (y + x % 3) / 4, 3) & 7 == 0,
+        1 => hash(x, (y + x.rem_euclid(3)).div_euclid(4), 3) & 7 == 0,
         // Pebbles one to three pixels wide, one in half of the places.
         3 => {
-            let row = y / 4;
+            let row = y.div_euclid(4);
             let x = x + row * 3;
-            let one = hash(x / 5, row, 5);
-            let (left, top) = ((one >> 1 & 1) as usize, (one >> 2 & 1) as usize);
-            let (wide, high) = (1 + (one >> 3) as usize % 3, 1 + (one >> 5 & 1) as usize);
-            let (dx, dy) = ((x % 5).wrapping_sub(left), (y % 4).wrapping_sub(top));
-            one & 1 == 0 && dx < wide && dy < high && (dx, dy) != (2, 1)
+            let one = hash(x.div_euclid(5), row, 5);
+            let (left, top) = ((one >> 1 & 1) as i32, (one >> 2 & 1) as i32);
+            let (wide, high) = (1 + ((one >> 3) % 3) as i32, 1 + (one >> 5 & 1) as i32);
+            let (dx, dy) = (x.rem_euclid(5) - left, y.rem_euclid(4) - top);
+            one & 1 == 0 && (0..wide).contains(&dx) && (0..high).contains(&dy) && (dx, dy) != (2, 1)
         }
         _ => bits & 31 == 0,
     };
@@ -532,7 +569,7 @@ pub(crate) fn soil_colour(c: &Cell, x: usize, y: usize, lit: bool) -> u32 {
         s[0]
     } else if strewn {
         s[3]
-    } else if hash(x / 4, y / 2, 9) & 3 == 0 || bits >> 8 & 7 == 0 {
+    } else if hash(x.div_euclid(4), y.div_euclid(2), 9) & 3 == 0 || bits >> 8 & 7 == 0 {
         s[2]
     } else {
         s[1]

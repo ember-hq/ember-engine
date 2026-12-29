@@ -81,6 +81,8 @@ pub(crate) struct Weight {
 pub(crate) struct Touch {
     /// The world it is about (`Ground::layout`).
     layout: u64,
+    /// Where its box was ([`World::corner`]): all here is in its pixels.
+    corner: [i32; 2],
     turn: u32,
     seen: BTreeMap<NodeId, Seen>,
     /// How far the ice under each body has given way, 0 to 1, and how long
@@ -504,9 +506,9 @@ fn drawn(
     }
     // Turning, it bulges a little out of the box round both ends.
     let (min, max) = (min.floor() - 2.0, max.ceil() + 2.0);
-    let cells = world.cells(min.x as i32, min.y as i32, max.x as i32, max.y as i32);
-    let Some(mut cells) = cells else {
-        return Cells::default();
+    let whole @ [x0, y0, x1, y1] = [min.x, min.y, max.x, max.y].map(|v| v as i32);
+    let Some(mut cells) = world.cells(x0, y0, x1, y1) else {
+        return Cells::outside(whole);
     };
     for form in forms {
         draw(tree, form, now.pose, &mut |y, a, b| cells.cover(y, a, b));
@@ -530,7 +532,11 @@ pub(crate) fn touch(tree: &mut NodeTree, order: &[NodeId], dt: f32) -> Vec<Ice> 
         let Some(matter) = tree.get_as_mut::<Matter2D>(id) else {
             continue;
         };
-        matter.world();
+        let global = matter.cells_to_world(global);
+        if matter.world().waits() {
+            // Ground still to be filled in would fall on them.
+            continue;
+        }
         let layout = matter.ground.layout();
         // Out of the tree while the bodies are looked at.
         let Some(mut world) = matter.world.take() else {
@@ -544,6 +550,7 @@ pub(crate) fn touch(tree: &mut NodeTree, order: &[NodeId], dt: f32) -> Vec<Ice> 
                 ..Touch::default()
             };
         }
+        touch.go_with(&world);
         touch.turn = touch.turn.wrapping_add(1);
         let place = Place {
             id,
@@ -589,6 +596,20 @@ impl Place {
 }
 
 impl Touch {
+    /// The box moved over the world, and nothing in it did.
+    fn go_with(&mut self, world: &World) {
+        let now = world.corner();
+        let by = [0, 1].map(|i| (now[i] - self.corner[i]) as f32);
+        self.corner = now;
+        if by == [0.0; 2] {
+            return;
+        }
+        for seen in self.seen.values_mut() {
+            seen.pose.translation -= Vec2::from(by);
+            seen.level = seen.level.map(|at| at.map(|y| y - by[1]));
+        }
+    }
+
     fn hold(
         &mut self,
         tree: &mut NodeTree,
@@ -656,7 +677,8 @@ impl Touch {
         };
         let rests = now.firm || now.asleep || calm >= RESTS;
         let moved = same.is_none_or(|s| way(&round, s.pose, now.pose) > MOVED || s.rests != rests)
-            || sweep > 0.0;
+            || sweep > 0.0
+            || world.again(key);
         let mut level = old.and_then(|s| s.level);
         let aside = old.map_or(0.0, |s| s.aside);
         if moved {
@@ -705,6 +727,13 @@ impl Touch {
             let [x0, _, x1, _] = cells.bounds();
             Some((world.level(cells)?, [x0 as f32, x1 as f32]))
         });
+        let outside = world.is_window() && world.covers(key).is_none_or(Cells::is_cut);
+        let stands = match (stands, level) {
+            // The water it floated in is out of the box: it is still there.
+            (None, Some([a, b])) if outside && !now.asleep => Some(([(a + b) / 2.0; 2], [0.0; 2])),
+            (None, _) if outside => return,
+            _ => stands,
+        };
         let Some((now_at, x)) = stands else {
             if let Some(s) = self.seen.get_mut(&now.id) {
                 s.level = None;

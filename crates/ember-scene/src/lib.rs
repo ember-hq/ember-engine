@@ -18,6 +18,7 @@ pub mod library;
 pub mod material;
 mod matter_bodies;
 mod matter_touch;
+mod matter_window;
 pub mod music;
 pub mod node;
 pub mod node2d;
@@ -88,6 +89,7 @@ pub use library::{
 // Live pixels (ADR-153).
 pub use library::{Matter2D, MatterEvent};
 pub use matter_touch::{IceBroke, IceCreaked};
+pub use matter_window::MatterNeeded;
 // The winter world (v0.5 W1, ADR-125).
 pub use library::{
     Decals2D, FrameTarget, MAX_DECAL_PICTURES, MAX_FLAKES_PER_LAYER, MAX_SNOW_LAYERS, MAX_STARS,

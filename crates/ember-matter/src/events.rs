@@ -59,7 +59,7 @@ impl Happening {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Event {
     pub kind: Happening,
-    /// Its middle, in pixels of the world.
+    /// Its middle, in pixels of the box.
     pub at: [f32; 2],
     /// How many pixels.
     pub amount: u32,
@@ -89,6 +89,42 @@ pub(crate) struct Notes {
     slots: Vec<Slot>,
     /// The slots with something in them.
     full: Vec<u32>,
+    /// What happened in blocks a window left, by its pixels now.
+    late: Vec<Event>,
+}
+
+impl Notes {
+    /// The box moved by `by` pixels; `to` says which block each one is now.
+    pub fn moved(&mut self, by: [i32; 2], blocks: usize, to: impl Fn(usize) -> Option<usize>) {
+        for e in &mut self.late {
+            e.at = [e.at[0] - by[0] as f32, e.at[1] - by[1] as f32];
+        }
+        if self.slots.is_empty() {
+            return;
+        }
+        let old = std::mem::take(&mut self.slots);
+        self.slots = vec![Slot::default(); old.len()];
+        self.full.clear();
+        for (i, mut slot) in old.into_iter().enumerate() {
+            let shift = |sum: u64, by: i32| (sum as i64 - by as i64 * slot.n as i64) as f32;
+            if let Some(n) = to(i % blocks) {
+                let n = i / blocks * blocks + n;
+                if slot.n > 0 {
+                    self.full.push(n as u32);
+                }
+                slot.x = shift(slot.x, by[0]) as u64;
+                slot.y = shift(slot.y, by[1]) as u64;
+                self.slots[n] = slot;
+            } else if slot.n > 0 {
+                let mean = |sum: f32| sum / slot.n as f32 + 0.5;
+                self.late.push(Event {
+                    kind: Happening::ALL[i / blocks],
+                    at: [mean(shift(slot.x, by[0])), mean(shift(slot.y, by[1]))],
+                    amount: slot.n,
+                });
+            }
+        }
+    }
 }
 
 impl World {
@@ -149,6 +185,7 @@ impl World {
     /// of 64 pixels, four times a second (twice for what melts and freezes).
     pub fn events(&mut self, out: &mut Vec<Event>) {
         out.clear();
+        out.append(&mut self.notes.late);
         if self.notes.full.is_empty() {
             return;
         }
