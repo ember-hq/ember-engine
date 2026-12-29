@@ -310,7 +310,7 @@ impl ProjectFiles {
     /// scene copy gets a UID of its own, so the two are not one scene to
     /// the engine. Returns `to`.
     pub fn duplicate(&self, from: &str, to: &str) -> Result<String, EditorError> {
-        check_rel(from)?;
+        inside_project(from)?;
         let to = to.trim().trim_matches('/');
         check_rel(to)?;
         let src = self.path(from);
@@ -423,7 +423,7 @@ vec4 fragment() {{
     /// project's text files are rewritten (a folder's: every path under
     /// it), and its `uid_registry.ron` entries move with it.
     pub fn rename(&self, from: &str, to: &str) -> Result<Moved, EditorError> {
-        check_rel(from)?;
+        inside_project(from)?;
         let to = to.trim().trim_matches('/');
         check_rel(to)?;
         let src = self.path(from);
@@ -482,9 +482,8 @@ vec4 fragment() {{
             .filter(|f| f != rel)
             .filter(|f| {
                 std::fs::read_to_string(self.path(f)).is_ok_and(|text| {
-                    !quoted_hits(&text, rel, folder).is_empty()
-                        || required_as(rel, f, folder)
-                            .is_some_and(|name| !quoted_hits(&text, name, false).is_empty())
+                    names(&text, rel, folder)
+                        || required_as(rel, f, folder).is_some_and(|name| names(&text, name, false))
                 })
             })
             .collect()
@@ -498,7 +497,7 @@ vec4 fragment() {{
 
     /// [`Self::delete`], into the folder `trash`.
     pub fn delete_to(&self, rel: &str, trash: &Path) -> Result<Deleted, EditorError> {
-        check_rel(rel)?;
+        inside_project(rel)?;
         let path = self.path(rel);
         if !path.exists() {
             return Err(EditorError::Io(format!("{rel}: no such file")));
@@ -608,9 +607,9 @@ vec4 fragment() {{
             let Ok(text) = std::fs::read_to_string(&path) else {
                 continue;
             };
-            let mut out = replace_quoted(&text, from, to, folder);
+            let mut out = follow(&text, from, to, folder);
             if let Some(name) = required_as(from, &rel, folder) {
-                out = replace_quoted(
+                out = follow(
                     &out,
                     name,
                     required_as(to, &rel, folder).unwrap_or(to),
@@ -638,7 +637,7 @@ vec4 fragment() {{
         rel: &str,
         setting: crate::imports::ImportSetting,
     ) -> Result<(), EditorError> {
-        check_rel(rel)?;
+        inside_project(rel)?;
         let default = FileKind::of_name(rel).and_then(crate::imports::ImportSetting::default_for);
         self.edit_imports(|s| {
             if Some(setting) == default {
@@ -678,7 +677,7 @@ vec4 fragment() {{
     /// [`Self::convert_to_ogg`], the WAVs going to the folder `trash`.
     pub fn convert_to_ogg_in(&self, rel: &str, trash: &Path) -> Result<Converted, EditorError> {
         if !rel.is_empty() {
-            check_rel(rel)?;
+            inside_project(rel)?;
         }
         let path = self.path(rel);
         let mut wavs = Vec::new();
@@ -756,6 +755,29 @@ fn required_as<'a>(rel: &'a str, in_file: &str, folder: bool) -> Option<&'a str>
     rel.rsplit_once('.').map(|(name, _)| name)
 }
 
+/// `rel` as a scene or a script writes it when it holds quotes: each
+/// with a `\` before it (`anna\'s.png`). `None` for a name without any.
+fn escaped(rel: &str) -> Option<String> {
+    rel.contains(['"', '\''])
+        .then(|| rel.replace('"', "\\\"").replace('\'', "\\'"))
+}
+
+/// Whether `text` names `rel` in quotes, escaped or not.
+fn names(text: &str, rel: &str, folder: bool) -> bool {
+    !quoted_hits(text, rel, folder).is_empty()
+        || escaped(rel).is_some_and(|e| !quoted_hits(text, &e, folder).is_empty())
+}
+
+/// `text` with the quoted paths naming `from`, escaped or not, changed
+/// to `to`.
+fn follow(text: &str, from: &str, to: &str, folder: bool) -> String {
+    let out = replace_quoted(text, from, to, folder);
+    match escaped(from) {
+        Some(e) => replace_quoted(&out, &e, &escaped(to).unwrap_or(to.into()), folder),
+        None => out,
+    }
+}
+
 /// `text` with the quoted paths naming `from` changed to `to`.
 fn replace_quoted(text: &str, from: &str, to: &str, folder: bool) -> String {
     let mut out = String::with_capacity(text.len());
@@ -797,8 +819,9 @@ fn under(path: &str, rel: &str, folder: bool) -> bool {
     path == rel || (folder && path.starts_with(&format!("{rel}/")))
 }
 
-/// A path the project may use: relative, `/`-separated, no `.` or `..`
-/// parts, no hidden names, no characters other files cannot quote.
+/// A path the editor may give a new file: relative, `/`-separated, no
+/// `.` or `..` parts, no hidden names, no characters other files cannot
+/// quote. For a file already there, [`inside_project`].
 pub fn check_rel(rel: &str) -> Result<(), EditorError> {
     if rel.contains(['"', '\'', '\n']) {
         return Err(EditorError::Io(format!("{rel:?}: no quotes in names")));

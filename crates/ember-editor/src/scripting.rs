@@ -136,7 +136,7 @@ impl Workspace {
 
     /// A file path from the project folder, checked to stay inside it.
     fn file(&self, rel: &str) -> Result<PathBuf, String> {
-        crate::files::check_rel(rel).map_err(|e| format!("`{rel}`: {e}"))?;
+        crate::files::inside_project(rel).map_err(|e| format!("`{rel}`: {e}"))?;
         Ok(self.dir.join(rel))
     }
 
@@ -216,7 +216,7 @@ impl Workspace {
         if !picked && !crate::check::names_a_file(s) {
             return Ok(());
         }
-        if let Err(e) = crate::files::check_rel(s) {
+        if let Err(e) = crate::files::inside_project(s) {
             return Err(e.to_string());
         }
         if self.dir.join(s).is_file() {
@@ -344,6 +344,7 @@ impl SceneEditor for Workspace {
         if !scene.ends_with(".escene") {
             return Err(format!("`{scene}`: a scene's name ends in .escene"));
         }
+        crate::files::check_rel(scene).map_err(|e| format!("`{scene}`: {e}"))?;
         let path = self.file(scene)?;
         if path.exists() {
             return Err(format!("`{scene}` already exists: editor.open it"));

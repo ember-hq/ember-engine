@@ -1023,3 +1023,37 @@ fn a_script_reads_and_sets_normal_map_and_light_height() {
     )
     .unwrap();
 }
+
+/// The editor gives no name with a quote in it, but a file made
+/// elsewhere may have one: it is set, opened and instanced like any
+/// other. New names still have none.
+#[test]
+fn a_file_with_an_apostrophe_is_named_like_any_other() {
+    let dir = game();
+    write(&dir, "art/anna's_room.png", "");
+    write(&dir, "scripts/anna's.luau", DOOR);
+    write(&dir, "scenes/anna's.escene", LAMP);
+    let mut ws = workspace(&dir);
+    script(
+        &mut ws,
+        r#"
+        editor.open("scenes/anna's.escene")
+        editor.open("scenes/main.escene")
+        editor.add("Sprite", { name = "Pic" })
+        editor.set("Pic", "texture", "art/anna's_room.png")
+        editor.script("Pic", "scripts/anna's.luau")
+        editor.instance("scenes/anna's.escene")
+        editor.save()
+        "#,
+    )
+    .unwrap();
+    let doc = open(&dir, "scenes/main.escene");
+    let pic = doc.find("Pic").unwrap();
+    assert_eq!(
+        doc.tree().get(pic).unwrap().get_property("texture"),
+        Some(Variant::String("art/anna's_room.png".into()))
+    );
+    let e = script(&mut ws, r#"editor.new("scenes/ben's.escene")"#).unwrap_err();
+    assert!(e.contains("no quotes in names"), "{e}");
+    assert!(!dir.join("scenes/ben's.escene").exists());
+}

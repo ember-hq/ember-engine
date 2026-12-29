@@ -8,6 +8,7 @@ use ember_editor::Document;
 use ember_editor::files::{
     FileKind, ProjectFiles, REGISTRY_FILE, all_folders, check_rel, join, parent_of,
 };
+use ember_editor::imports::{Filter, ImportSetting};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -407,4 +408,63 @@ fn a_png_size_is_read_from_its_header() {
     write(&dir, "not.png", "no picture here");
     assert_eq!(ember_editor::files::png_size(&dir.join("not.png")), None);
     assert_eq!(ember_editor::files::png_size(&dir.join("none.png")), None);
+}
+
+/// A file made elsewhere may have a quote in its name: it can be
+/// renamed, copied, set up and deleted. A scene writes that quote
+/// escaped, and a rename follows it there too.
+#[test]
+fn a_file_with_an_apostrophe_is_handled_like_any_other() {
+    let (files, root) = game();
+    write(&root, "art/anna's_room.png", "png");
+    write(
+        &root,
+        "scenes/room.escene",
+        r#"(format: 1, uid: "uid://room", nodes: [
+    (name: "Room", class: "Sprite", properties: {"texture": String("art/anna\'s_room.png")}),
+    (name: "Two", class: "Sprite", parent: ".", properties: {"texture": String("art/anna's_room.png")}),
+])"#,
+    );
+    write(
+        &root,
+        "scripts/room.luau",
+        r#"local a, b = "art/anna's_room.png", 'art/anna\'s_room.png'"#,
+    );
+    assert_eq!(
+        files.references("art/anna's_room.png"),
+        ["scenes/room.escene", "scripts/room.luau"]
+    );
+    files
+        .set_import(
+            "art/anna's_room.png",
+            ImportSetting::Image {
+                filter: Filter::Linear,
+            },
+        )
+        .unwrap();
+    files
+        .duplicate("art/anna's_room.png", "art/copy.png")
+        .unwrap();
+    assert!(
+        files.rename("art/sky.png", "art/anna's.png").is_err(),
+        "a new name has no quote"
+    );
+    let moved = files.rename("art/anna's_room.png", "art/room.png").unwrap();
+    assert_eq!(moved.rewritten, ["scenes/room.escene", "scripts/room.luau"]);
+    assert_eq!(
+        read(&root, "scenes/room.escene")
+            .matches("String(\"art/room.png\")")
+            .count(),
+        2
+    );
+    assert_eq!(
+        read(&root, "scripts/room.luau"),
+        "local a, b = \"art/room.png\", 'art/room.png'"
+    );
+    assert!(files.imports().files.contains_key("art/room.png"));
+
+    write(&root, "art/ben's.png", "png");
+    let trash = temp("trash");
+    files.delete_to("art/ben's.png", &trash).unwrap();
+    assert!(trash.join("ben's.png").is_file());
 }
