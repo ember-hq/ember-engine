@@ -1395,3 +1395,54 @@ fn many_sprites_cost() {
         );
     }
 }
+
+/// Wider than any GPU takes.
+const TOO_WIDE: u32 = 1 << 17;
+
+#[test]
+fn a_picture_larger_than_the_gpu_takes_is_an_error() {
+    let Some(mut r) = renderer() else { return };
+    for (w, h) in [(TOO_WIDE, 1), (1, TOO_WIDE)] {
+        let e = r.create_texture(&Image::new(w, h)).unwrap_err().to_string();
+        assert!(e.contains(&format!("{w}x{h}")), "{e}");
+    }
+    let e = WgpuRenderer::offscreen(TOO_WIDE, 1).err().expect("no room");
+    assert!(e.contains(&format!("{TOO_WIDE}x1")), "{e}");
+    // The renderer goes on.
+    let tex = four(&mut r);
+    let p = frame(&mut r, |r| {
+        r.draw_sprite(tex, Rect::new(4.0, 4.0, 16.0, 16.0), None, WHITE)
+    });
+    assert_eq!(at(&p, 5, 5), RED_PX);
+}
+
+#[test]
+fn a_high_canvas_is_shown_when_its_grown_copy_would_not_fit() {
+    let Some(mut r) = renderer() else { return };
+    // Half the largest height a GPU here takes; a GPU that takes less
+    // refuses the canvas, and there is nothing to see.
+    let p = frame(&mut r, |r| {
+        if r.begin_picture(Picture::Canvas, 4, 8192, BLUE) {
+            r.end_picture();
+            // Two and a half times as wide: grown by 3 it is 24576 high.
+            r.draw_picture(Picture::Canvas, Rect::new(0.0, 0.0, 10.0, 20480.0));
+        } else {
+            r.draw_rect(Rect::new(0.0, 0.0, 10.0, 48.0), BLUE);
+        }
+    });
+    assert_eq!(at(&p, 5, 20), [0, 0, 255, 255]);
+}
+
+#[test]
+fn a_clip_with_no_end_reaches_the_edge() {
+    let Some(mut r) = renderer() else { return };
+    let p = frame(&mut r, |r| {
+        r.push_clip_rect(Rect::new(10.0, 4.0, f32::MAX, f32::MAX));
+        r.draw_rect(Rect::new(0.0, 0.0, W as f32, H as f32), RED);
+        r.pop_clip_rect();
+    });
+    assert_eq!(at(&p, 10, 4), RED_PX);
+    assert_eq!(at(&p, W - 1, H - 1), RED_PX);
+    assert_eq!(at(&p, 9, 4), BLACK_PX);
+    assert_eq!(at(&p, 10, 3), BLACK_PX);
+}

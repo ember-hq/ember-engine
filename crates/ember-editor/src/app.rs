@@ -113,7 +113,7 @@ pub use toolbar::{ChromeText, RunState, Toolbar};
 pub use zoom::{SceneView, ViewCommand};
 pub use zoom_bar::ZoomBar;
 
-use crate::files::{FileKind, ProjectFiles};
+use crate::files::{FileKind, Moved, ProjectFiles};
 use crate::play::OutputLine;
 use crate::{Document, PlaySession, PlayStep, Shift, list_scenes, scene_rel_path};
 use ember_assets::AssetServer;
@@ -990,10 +990,9 @@ impl EditorApp {
         self
     }
 
-    /// Keep the recent list in `store` (tests use a temp folder).
     /// Keep the recent games and the editor's settings (the docks'
-    /// arrangement, D7.3) in `store`'s folder; the docks are read from
-    /// there now.
+    /// arrangement, D7.3) in `store`'s folder (tests use a temp one);
+    /// the docks are read from there now.
     pub fn with_storage(mut self, store: Storage) -> Self {
         self.locks = crate::locks::SceneLocks::load(&store);
         self.autosave_dir(store.dir());
@@ -1231,7 +1230,6 @@ impl EditorApp {
         (open.as_deref() != Some(main.as_str()) && dir.join(&main).is_file()).then_some(main)
     }
 
-    /// Stop Play: drop the play tree; the document is as it was.
     /// Stop Play: drop the play tree (in front or held on the Scene tab)
     /// or end the game's window; the document is as it was.
     pub fn stop(&mut self, why: &str) {
@@ -4095,9 +4093,6 @@ impl EditorApp {
         self.status = format!("Unsaved changes: save them before opening {rel}?");
     }
 
-    /// Run the document's pending `ready` calls against the preview's
-    /// muted servers (the nodes load their files through the
-    /// document's own `AssetServer`).
     /// Load the icon sheet for the screen (D7.2) and give it to the
     /// toolbar and the left dock. Once: a second `ready` keeps it.
     fn install_icons(&mut self, ctx: &mut NodeContext) {
@@ -4209,6 +4204,9 @@ impl EditorApp {
         }
     }
 
+    /// Run the document's pending `ready` calls against the preview's
+    /// muted servers (the nodes load their files through the
+    /// document's own `AssetServer`).
     fn ready_doc(&mut self, rendering: &mut dyn ember_servers::RenderingServer) {
         let mut servers = Servers {
             rendering,
@@ -5490,6 +5488,7 @@ impl EditorApp {
                             o.project.reveal_row(&moved.to);
                         });
                     }
+                    self.follow_rename(&moved, &files, ctx);
                     self.files_stale = true;
                     self.refresh_scenes();
                     let reopen = current_rel.as_deref().map(|cur| {
@@ -5627,6 +5626,61 @@ impl EditorApp {
                 };
             }
             FileOp::PlaySound(rel) => self.play_sound(&rel, &files, ctx),
+        }
+    }
+
+    /// The files open in the Script, Sprites and Tiles tabs keep up with
+    /// a rename: their own path, and the picture they name. Saved under
+    /// the old ones, they would bring the old file back.
+    fn follow_rename(&mut self, moved: &Moved, files: &ProjectFiles, ctx: &mut NodeContext) {
+        let follow = |path: &mut String| {
+            let rest = path.strip_prefix(moved.from.as_str());
+            match rest.filter(|r| r.is_empty() || r.starts_with('/')) {
+                Some(rest) => {
+                    *path = format!("{}{rest}", moved.to);
+                    true
+                }
+                None => false,
+            }
+        };
+        // The file as the rename left it, to save the next edits into.
+        let rewritten = |path: &String| {
+            moved
+                .rewritten
+                .contains(path)
+                .then(|| std::fs::read_to_string(files.path(path)).ok())
+                .flatten()
+        };
+        for s in &mut self.scripts {
+            follow(&mut s.path);
+        }
+        if let Some(d) = self.sprites.as_mut() {
+            follow(&mut d.path);
+            follow(&mut d.saved.texture);
+            for (frames, _) in d.undo.iter_mut().chain(&mut d.redo) {
+                follow(&mut frames.texture);
+            }
+            let picture = follow(&mut d.frames.texture);
+            if let Some(text) = rewritten(&d.path) {
+                d.text = text;
+            }
+            if picture {
+                self.load_sprite_texture(ctx.render());
+            }
+        }
+        if let Some(d) = self.tiles.as_mut() {
+            follow(&mut d.path);
+            follow(&mut d.saved.texture);
+            for (set, ..) in d.undo.iter_mut().chain(&mut d.redo) {
+                follow(&mut set.texture);
+            }
+            let picture = follow(&mut d.set.texture);
+            if let Some(text) = rewritten(&d.path) {
+                d.text = text;
+            }
+            if picture {
+                self.load_tile_texture(ctx.render());
+            }
         }
     }
 
@@ -7041,10 +7095,15 @@ pub fn save_settings(
         .ok()
         .filter(|n| (1..=16).contains(n))
         .ok_or("Sub-steps: a whole number from 1 to 16")?;
-    // A map made here goes to actions.ron.
+    // A map made here goes to actions.ron, or to the next free name:
+    // a file the project does not name is not the editor's to replace.
     if draft.actions.is_some() && project.actions.is_none() {
-        project.actions = Some("actions.ron".into());
+        project.actions = std::iter::once("actions.ron".to_string())
+            .chain((2..).map(|n| format!("actions{n}.ron")))
+            .find(|rel| !dir.join(rel).exists());
     }
+    // Refused before anything is written: the game would not open again.
+    project.validate().map_err(|e| e.to_string())?;
     if let (Some(map), Some(rel)) = (&draft.actions, &project.actions)
         && Some(map) != draft.original_actions.as_ref()
     {
@@ -7055,14 +7114,19 @@ pub fn save_settings(
             "// The game's input actions (ADR-052).\n(\n    actions: [\n    ],\n)\n".to_string()
         });
         let text = crate::settings::write_actions(&original, map);
-        std::fs::write(dir.join(rel), &text).map_err(|e| format!("{rel}: {e}"))?;
+        write_file(&dir.join(rel), text.as_bytes()).map_err(|e| format!("{rel}: {e}"))?;
+        // Named from now on, should the project file fail below.
+        draft.project.actions = Some(rel.clone());
         draft.actions_text = Some(text);
         draft.original_actions = Some(map.clone());
     }
     if project != draft.original {
         let text = crate::settings::write_project(&draft.text, &draft.original, &project);
-        std::fs::write(dir.join(ember_assets::project::PROJECT_FILE), &text)
-            .map_err(|e| format!("{}: {e}", ember_assets::project::PROJECT_FILE))?;
+        write_file(
+            &dir.join(ember_assets::project::PROJECT_FILE),
+            text.as_bytes(),
+        )
+        .map_err(|e| format!("{}: {e}", ember_assets::project::PROJECT_FILE))?;
         draft.text = text;
         draft.original = project.clone();
     }

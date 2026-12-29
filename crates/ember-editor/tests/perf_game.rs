@@ -2,8 +2,8 @@
 //! ADR-131), through the real program: a game folder is played in a
 //! process of its own and its numbers come back.
 //!
-//! The run opens a hidden window, so it needs a display: the tests are
-//! `#[ignore]`d, and run with
+//! The run draws off-screen, so it needs a graphics adapter: the tests
+//! are `#[ignore]`d, and run with
 //!
 //! ```text
 //! cargo test -p ember-editor --test perf_game -- --ignored

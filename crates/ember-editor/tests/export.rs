@@ -2,7 +2,7 @@
 //! game's files where the player looks for them; a missing player says
 //! how to build it.
 
-use ember_editor::export::{Target, export, game_files};
+use ember_editor::export::{ExportError, Target, export, game_files};
 use std::path::PathBuf;
 
 fn project() -> (PathBuf, PathBuf) {
@@ -140,4 +140,38 @@ fn the_status_line_keeps_the_first_sentence_and_no_home_path() {
     assert!(cut.chars().count() <= 90 && cut.ends_with('…'), "{cut}");
     let game = std::path::Path::new("/games/coin-run");
     assert_eq!(short_path(&game.join("export/web"), game), "export/web");
+}
+
+/// A game does not start without the icon it names: an export that
+/// would leave it home is refused, and says so.
+#[test]
+fn an_export_without_its_icon_is_refused() {
+    let root = std::env::temp_dir().join(format!("ember-editor-no-icon-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let game = root.join("game");
+    std::fs::create_dir_all(game.join("art")).unwrap();
+    std::fs::write(game.join("main.escene"), "()").unwrap();
+    std::fs::write(game.join("art/icon.png"), "x").unwrap();
+    let project = |leave: &str| {
+        let text = format!(
+            r#"(name: "Exp", slug: "exp", main_scene: "main.escene",
+                icon: Some("art/icon.png"), export: (leave_out: ["{leave}"]))"#
+        );
+        std::fs::write(game.join("game.eproject"), text).unwrap();
+    };
+    let players = root.join("players");
+    std::fs::create_dir_all(&players).unwrap();
+    let exe = format!("ember-player{}", std::env::consts::EXE_SUFFIX);
+    std::fs::write(players.join(&exe), "player").unwrap();
+    project("art/");
+    match export(&game, Target::Desktop, &players) {
+        Err(ExportError::Request(e)) => {
+            assert!(e.contains("icon") && e.contains("art/icon.png"), "{e}")
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(!game.join("export").exists());
+    project("art/old");
+    export(&game, Target::Desktop, &players).unwrap();
+    let _ = std::fs::remove_dir_all(&root);
 }

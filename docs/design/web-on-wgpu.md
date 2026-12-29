@@ -1,5 +1,11 @@
 # The web on wgpu: a work plan
 
+> **Done, and kept as a record.** Web games draw with wgpu since 0.6.0 and
+> macroquad is gone. What was decided is in ADR-149 to ADR-152
+> ([`docs/decisions`](../decisions)); how it works now is in
+> [the architecture page](../architecture.md). Files named here may no
+> longer exist.
+
 Stage 7 of ADR-134: the web build leaves macroquad for wgpu, so that
 macroquad can be deleted (stage 8). Written against `0791069`
 (2026-12-28) with wgpu 31.0.1, where desktop games and the editor

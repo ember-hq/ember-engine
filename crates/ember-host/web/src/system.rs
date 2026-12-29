@@ -29,6 +29,7 @@ use web_sys::{
 
 use crate::input::{asked, sides};
 use crate::page::{call, focus, listen, why};
+use crate::waiting::{Kind, Waiting};
 
 /// Something asked of the browser. It may answer later, by a promise.
 type Ask = Box<dyn Fn() -> Result<JsValue, JsValue>>;
@@ -40,7 +41,7 @@ const SAVED_FOR: i32 = 10_000;
 #[derive(Default)]
 struct Held {
     /// Asks for the player's next click, tap or key.
-    waiting: RefCell<Vec<Ask>>,
+    waiting: RefCell<Waiting<Ask>>,
     pasted: RefCell<String>,
     files: RefCell<Vec<OpenedFile>>,
     /// The safe area, until the page changes size.
@@ -91,16 +92,16 @@ impl System {
 
     /// Ask now, or on the player's next gesture where the browser says
     /// this is not one.
-    fn soon(&self, ask: Ask) {
+    fn soon(&self, kind: Kind, ask: Ask) {
         let activation = Reflect::get(&self.window.navigator(), &"userActivation".into());
         let active = activation
             .and_then(|a| Reflect::get(&a, &"isActive".into()))
             .ok()
             .and_then(|a| a.as_bool());
         if active == Some(false) {
-            self.held.waiting.borrow_mut().push(ask);
+            self.held.waiting.borrow_mut().add(kind, ask);
         } else {
-            attempt(ask, Some(Rc::clone(&self.held)));
+            attempt(ask, Some((kind, Rc::clone(&self.held))));
         }
     }
 
@@ -111,15 +112,16 @@ impl System {
     pub fn fullscreen(&self, on: bool) {
         if on {
             let (document, canvas) = (self.document.clone(), self.canvas.clone());
-            self.soon(Box::new(move || {
+            let ask = Box::new(move || {
                 if document.fullscreen_element().is_some() {
                     return Ok(JsValue::UNDEFINED);
                 }
                 call(&canvas, "requestFullscreen", &[])
-            }));
+            });
+            self.soon(Kind::Fullscreen, ask);
         } else {
             // Fullscreen asked for and not had yet is not wanted now.
-            self.held.waiting.borrow_mut().clear();
+            self.held.waiting.borrow_mut().forget_fullscreen();
             if self.is_fullscreen() {
                 let document = self.document.clone();
                 attempt(
@@ -133,7 +135,7 @@ impl System {
     pub fn copy(&self, text: String) {
         let (window, document) = (self.window.clone(), self.document.clone());
         let canvas = self.canvas.clone();
-        self.soon(Box::new(move || {
+        let ask = Box::new(move || {
             let written = Reflect::get(&window.navigator(), &"clipboard".into())
                 .and_then(|board| call(&board, "writeText", &[text.as_str().into()]));
             // A frame without the right to it (itch.io's can be one)
@@ -149,7 +151,8 @@ impl System {
                 }
             })
             .into())
-        }));
+        });
+        self.soon(Kind::Other, ask);
     }
 
     /// Give the player `text` as a download named `name`.
@@ -157,7 +160,8 @@ impl System {
         let name = safe_name(name);
         self.exported = Some(Ok(name.clone()));
         let (window, document) = (self.window.clone(), self.document.clone());
-        self.soon(Box::new(move || download(&window, &document, &name, &text)));
+        let ask = Box::new(move || download(&window, &document, &name, &text));
+        self.soon(Kind::Other, ask);
     }
 
     /// Open the file picker, for files like `accept` (`.txt`).
@@ -171,7 +175,7 @@ impl System {
         let Some(picker) = self.picker.clone() else {
             return;
         };
-        self.soon(Box::new(move || {
+        let ask = Box::new(move || {
             picker.set_accept(accept.as_deref().unwrap_or_default());
             // `showPicker` says when it may not; `click` just does
             // nothing.
@@ -181,7 +185,8 @@ impl System {
                 picker.click();
                 Ok(JsValue::UNDEFINED)
             }
-        }));
+        });
+        self.soon(Kind::Other, ask);
     }
 
     pub fn vibrate(&self, ms: u32) {
@@ -223,7 +228,7 @@ impl System {
 
 /// Ask. Where the browser refuses, `later` keeps it for the player's
 /// next gesture; without, that was the last try.
-fn attempt(ask: Ask, later: Option<Rc<Held>>) {
+fn attempt(ask: Ask, later: Option<(Kind, Rc<Held>)>) {
     let answer = ask();
     spawn_local(async move {
         let refused = match answer {
@@ -231,7 +236,7 @@ fn attempt(ask: Ask, later: Option<Rc<Held>>) {
             Err(e) => Some(e),
         };
         match (refused, later) {
-            (Some(_), Some(held)) => held.waiting.borrow_mut().push(ask),
+            (Some(_), Some((kind, held))) => held.waiting.borrow_mut().add(kind, ask),
             (Some(e), None) => ember_core::log_warn!("the browser refused: {}", why(&e)),
             (None, _) => {}
         }
@@ -243,8 +248,8 @@ fn hear(window: &Window, document: &Document, held: &Rc<Held>) {
     for gesture in ["pointerup", "touchend", "keyup"] {
         let held = Rc::clone(held);
         listen(window, gesture, move |_: Event| {
-            let now = std::mem::take(&mut *held.waiting.borrow_mut());
-            for ask in now {
+            let now = held.waiting.borrow_mut().take();
+            for (_, ask) in now {
                 attempt(ask, None);
             }
         });

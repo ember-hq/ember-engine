@@ -688,7 +688,7 @@ impl ProjectSource for DirSource {
 
     fn write(&self, path: &str, bytes: &[u8]) -> Result<(), AssetError> {
         let key = normalize(path)?;
-        std::fs::write(self.root.join(&key), bytes)
+        ember_core::io::write_file(&self.root.join(&key), bytes)
             .map_err(|e| AssetError::Io(format!("{key}: {e}")))
     }
 }

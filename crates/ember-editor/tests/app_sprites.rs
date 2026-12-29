@@ -9,7 +9,8 @@ use ember_core::MainLoop;
 use ember_core::math::Rect;
 use ember_editor::Document;
 use ember_editor::app::{
-    AtlasView, EditorApp, EditorCommand, MenuBar, SpriteField, SpritePanel, build_app_tree, panel,
+    AtlasView, EditorApp, EditorCommand, FileOp, MenuBar, SpriteField, SpritePanel, build_app_tree,
+    panel,
 };
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{SceneLoop, SpriteFrames};
@@ -354,5 +355,48 @@ fn many_clips_scroll_and_menus_open_over_the_sheet() {
         at(run.panel) > at(p.panel),
         "the Run menu draws over the sprite editor"
     );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The open sheet follows a rename of its file, and of its picture: a
+/// save writes the new file, with the new name of the picture.
+#[test]
+fn an_open_sheet_follows_renames() {
+    let (mut e, dir) = editor();
+    command(
+        &mut e,
+        EditorCommand::OpenSpritesFile("sprites/hero.esprites".into()),
+    );
+    command(&mut e, EditorCommand::RemoveClip);
+    command(&mut e, EditorCommand::UndoSprites);
+    enter(&mut e, SpriteField::Columns, "2");
+    assert!(draft(&e).is_dirty());
+    for (from, to) in [
+        ("sprites/hero.esprites", "sprites/knight.esprites"),
+        ("art/hero.png", "art/knight.png"),
+    ] {
+        command(
+            &mut e,
+            EditorCommand::File(FileOp::Rename {
+                from: from.into(),
+                to: to.into(),
+            }),
+        );
+        assert!(app(&e).status.starts_with("Moved"), "{}", app(&e).status);
+    }
+    assert_eq!(draft(&e).path, "sprites/knight.esprites");
+    assert_eq!(draft(&e).frames.texture, "art/knight.png");
+    assert!(draft(&e).texture.is_some(), "{}", draft(&e).note);
+    assert!(draft(&e).is_dirty(), "the edit is still there to save");
+    command(&mut e, EditorCommand::SaveSprites);
+    assert!(!dir.join("sprites/hero.esprites").exists());
+    let text = std::fs::read_to_string(dir.join("sprites/knight.esprites")).unwrap();
+    assert!(text.contains("texture: \"art/knight.png\""), "{text}");
+    assert!(text.contains("columns: 2"), "{text}");
+    assert!(text.contains("// Standing."), "{text}");
+    // An undo goes back over the edit, not over the rename.
+    command(&mut e, EditorCommand::UndoSprites);
+    assert_eq!(draft(&e).frames.columns, 4);
+    assert_eq!(draft(&e).frames.texture, "art/knight.png");
     let _ = std::fs::remove_dir_all(dir);
 }

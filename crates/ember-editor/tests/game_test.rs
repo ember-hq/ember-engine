@@ -1,7 +1,7 @@
 //! v0.5 E1: `ember-editor test`, a game's own Luau tests.
 //!
-//! Test files need no window and run here. Test scenes open a hidden
-//! window, so they need a display: they are `#[ignore]`d, and run with
+//! Test files need no window and run here. Test scenes draw off-screen,
+//! so they need a graphics adapter: they are `#[ignore]`d, and run with
 //!
 //! ```text
 //! cargo test -p ember-editor --test game_test -- --ignored

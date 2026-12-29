@@ -94,9 +94,9 @@ usage: ember-editor run <game folder> <script.luau>
 /// `ember-editor render --help` and `play --help`: the usage, and how an
 /// input file is written.
 pub const PICTURES_HELP: &str = "\
-render and play draw the game as ember-player does, in a window nobody sees,
-and save PNG files. Frame 1 is the first one drawn; each frame is one physics
-step (1/60 s). render pictures its last frame (--frames, 1 by default).
+render and play draw the game as ember-player does, off-screen, with no
+window, and save PNG files. Frame 1 is the first one drawn; each frame is one
+physics step (1/60 s). render pictures its last frame (--frames, 1 by default).
 
 play options:
   --frames N       frames to play (default: the last snap or input line, or 60)

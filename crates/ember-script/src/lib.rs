@@ -81,10 +81,31 @@ impl From<mlua::Error> for ScriptError {
             .iter()
             .find_map(|p| first.strip_prefix(p))
             .unwrap_or(first);
+        // What mlua itself refuses (a wrong argument) names no line; its
+        // traceback does.
+        let place = match &e {
+            mlua::Error::CallbackError { .. } if place_of(message).is_none() => {
+                text.lines().skip(1).find_map(|l| place_of(l.trim_start()))
+            }
+            _ => None,
+        };
         Self {
-            message: message.to_string(),
+            message: match place {
+                Some(place) => format!("{place} {message}"),
+                None => message.to_string(),
+            },
         }
     }
+}
+
+/// The `path.luau:line:` that `text` starts with.
+fn place_of(text: &str) -> Option<&str> {
+    let end = [".luau:", ".lua:"]
+        .iter()
+        .find_map(|ext| Some(text.find(ext)? + ext.len()))?;
+    let digits = text[end..].bytes().take_while(u8::is_ascii_digit).count();
+    let whole = digits > 0 && !text[..end].contains(char::is_whitespace);
+    (whole && text[end + digits..].starts_with(':')).then(|| &text[..=end + digits])
 }
 
 pub type Result<T> = std::result::Result<T, ScriptError>;

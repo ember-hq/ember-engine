@@ -18,8 +18,9 @@
 //! Sizes are in the caller's units, `scale` is how many pixels one of
 //! them covers (2 on a Retina window): glyphs are rasterized at
 //! `size × scale` pixels, rounded up, and placed back in the caller's
-//! units. Measuring and placing follow the same steps, kerning
-//! included, so a text is as wide as it is drawn.
+//! units. Above 2048 pixels the glyphs are made at 2048 and grown.
+//! Measuring and placing follow the same steps, kerning included, so a
+//! text is as wide as it is drawn.
 //!
 //! The rasterizer is `fontdue`.
 
@@ -41,6 +42,12 @@ const PAGE: u32 = 512;
 /// Clear pixels around each glyph, so that a glyph drawn scaled does
 /// not pick up its neighbour's edge.
 const GAP: u32 = 2;
+
+/// The largest pixel size glyphs are made at; a larger text is these
+/// grown. Their pages are then 4096 pixels wide (a very wide character's
+/// more), which about every GPU takes, and a title the camera zooms
+/// into does not fill the memory.
+const MAX_PIXELS: u16 = 2048;
 
 /// One glyph to draw: `src`, a rectangle of page `page` in pixels, goes
 /// to `dst`, in the units the text was laid out in.
@@ -189,9 +196,14 @@ impl Face {
 }
 
 /// The pixel size glyphs are made at for a text of `size` units where
-/// one unit covers `scale` pixels.
-fn pixel_size(size: u16, scale: f32) -> u16 {
-    (f32::from(size) * scale).ceil() as u16
+/// one unit covers `scale` pixels, and how many of the glyphs' pixels
+/// one unit covers: `scale`, but for a text over [`MAX_PIXELS`].
+fn pixel_size(size: u16, scale: f32) -> (u16, f32) {
+    let px = (f32::from(size) * scale).ceil() as u16;
+    if px <= MAX_PIXELS {
+        return (px, scale);
+    }
+    (MAX_PIXELS, scale * f32::from(MAX_PIXELS) / f32::from(px))
 }
 
 /// What a text adds up to while its glyphs are walked: the same sums
@@ -309,7 +321,7 @@ impl Fonts {
     /// rises above the baseline. All 0 for an empty text. Nothing is
     /// rasterized.
     pub fn measure(&self, font: Option<FontId>, text: &str, size: u16, scale: f32) -> TextMetrics {
-        let px = pixel_size(size, scale);
+        let (px, scale) = pixel_size(size, scale);
         if text.is_empty() || px == 0 {
             return TextMetrics::default();
         }
@@ -348,7 +360,7 @@ impl Fonts {
         on_pixels: bool,
         quads: &mut Vec<GlyphQuad>,
     ) -> TextMetrics {
-        let px = pixel_size(size, scale);
+        let (px, scale) = pixel_size(size, scale);
         if text.is_empty() || px == 0 {
             return TextMetrics::default();
         }
@@ -622,6 +634,50 @@ mod tests {
             &first[..],
             "pages never move"
         );
+    }
+
+    #[test]
+    fn a_very_large_text_is_made_of_glyphs_of_the_largest_size() {
+        let mut fonts = Fonts::new();
+        let smooth = fonts.add(BUILTIN_FONT).unwrap();
+        for font in [None, Some(smooth)] {
+            for (size, scale) in [(3000, 1.0), (40000, 1.0), (u16::MAX, 3.0), (16, 1000.0)] {
+                let text = "Ag. V";
+                let before = fonts.measure(font, text, size, scale);
+                let mut quads = Vec::new();
+                let m = fonts.layout(font, text, size, scale, Vec2::ZERO, true, &mut quads);
+                assert_eq!(m, before, "{size} × {scale}: as wide as measured");
+                // As large as the font says: 1000 pixels' worth, grown.
+                let whole = (f32::from(size) * scale).ceil().min(f32::from(u16::MAX));
+                let grown = whole / 1000.0 / scale;
+                let one = fonts.measure(font, text, 1000, 1.0);
+                for (big, small) in [
+                    (m.width, one.width),
+                    (m.height, one.height),
+                    (m.offset_y, one.offset_y),
+                ] {
+                    let off = (big / (small * grown) - 1.0).abs();
+                    assert!(off < 0.01, "{size} × {scale}: {big}, {small} × {grown}");
+                }
+                for q in &quads {
+                    let page = fonts.page(font, q.page).unwrap();
+                    assert!(page.width() <= 4096, "a page of {}", page.width());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn up_to_the_largest_size_no_glyph_is_stretched() {
+        let mut fonts = Fonts::new();
+        let (_, quads) = laid(&mut fonts, "Ag", MAX_PIXELS, 1.0);
+        for q in &quads {
+            assert_eq!((q.src.w, q.src.h), (q.dst.w, q.dst.h));
+        }
+        let (_, quads) = laid(&mut fonts, "Ag", MAX_PIXELS + 1, 1.0);
+        for q in &quads {
+            assert!(q.dst.w > q.src.w && q.dst.h > q.src.h);
+        }
     }
 
     #[test]

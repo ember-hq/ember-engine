@@ -542,6 +542,66 @@ mod tests {
     }
 
     #[test]
+    fn a_parameter_may_have_a_name_the_engine_uses_inside() {
+        // Its own functions' arguments and variables.
+        for name in ["t", "s", "at", "bias", "c", "lo", "hi", "inside", "local"] {
+            let picture = code(&format!(
+                "uniform sampler2D {name};\n\
+                 vec4 fragment() {{ return texture2D({name}, uv_at(LOCAL)) * pick(UV); }}\n"
+            ));
+            let switch = code(&format!(
+                "uniform bool {name};\n\
+                 vec4 fragment() {{ return {name} ? pick(UV) : vec4(uv_at(LOCAL), 0.0, 1.0); }}\n"
+            ));
+            for (target, variant) in ALL {
+                for shader in [&picture, &switch] {
+                    let out = shader
+                        .wgsl(target, variant)
+                        .unwrap_or_else(|e| panic!("{name}: {e}"));
+                    read_back(&out.text);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_newer_name_can_be_read_in_a_macro() {
+        let out = wgsl(
+            "uniform float sample = 1.0;\n\
+             uniform sampler2D buffer;\n\
+             #define TWICE (sample * 2.0)\n\
+             #define READ(at) texture2D(buffer, at)\n\
+             vec4 fragment() { return READ(UV) * TWICE; }\n",
+        )
+        .unwrap();
+        read_back(&out.text);
+    }
+
+    #[test]
+    fn a_picture_with_a_newer_name_has_its_size() {
+        let out = wgsl(
+            "uniform sampler2D buffer;\n\
+             vec4 fragment() { return texture2D(buffer, UV) * buffer_size.x; }\n",
+        )
+        .unwrap();
+        read_back(&out.text);
+    }
+
+    #[test]
+    fn a_shader_with_block_comments_goes_through() {
+        let out = wgsl(
+            "/* {\n\
+             uniform float old = 1.0;\n\
+             */\n\
+             uniform float speed = 2.0; /* { */\n\
+             vec4 fragment() { return pick(UV) * speed; }\n",
+        )
+        .unwrap();
+        read_back(&out.text);
+        assert!(out.block.member("old").is_none());
+    }
+
+    #[test]
     fn mistakes_are_said_in_plain_words() {
         let e = error("vec4 fragment() {\n    vec4 c = pick(UV)\n    return c;\n}\n");
         assert_eq!(e.line, Some(3));

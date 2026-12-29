@@ -70,6 +70,7 @@ pub const OPS: &[&str] = &[
     "output",
     "play",
     "stop",
+    "measure",
     "undo",
     "redo",
 ];

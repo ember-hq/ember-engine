@@ -44,6 +44,16 @@ pub use seed::{
 };
 pub use terrain::{Flat, Ground, cover_depth, flatten, flattest, ground_at};
 
+/// The most spots one call looks at. A range that is infinite, or so wide
+/// that the call would not come back (a script's time limit cannot stop
+/// it), has more: it finds nothing.
+const MAX_SPOTS: f64 = (1_u64 << 26) as f64;
+
+/// Whether `spots` are too many to look at ([`MAX_SPOTS`]), or no number.
+fn too_many(spots: f64) -> bool {
+    spots.is_nan() || spots > MAX_SPOTS
+}
+
 /// A fingerprint of everything a seed makes with the default settings: a
 /// stretch of 1D and 2D noise of both kinds (with ridges and a warp) and
 /// a two-kind scatter. Two machines that print the same fingerprint make

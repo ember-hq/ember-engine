@@ -24,7 +24,7 @@
 //!
 //! Methods added since v0.4 are in `late.rs`, looked up last.
 
-use crate::bridge::{from_lua, from_lua_like, to_lua};
+use crate::bridge::{from_lua_like, from_lua_whole, to_lua};
 use crate::host::{Loaded, Shared};
 use ember_scene::{KinematicBody2D, Node, NodeId, ProcessMode, ScriptArg, ScriptSignal};
 use mlua::{
@@ -46,6 +46,8 @@ pub(crate) struct NodeHandle {
     pub shared: Rc<Shared>,
     /// Set for `self`: its instance's state, without a lookup.
     pub own: Option<Own>,
+    /// Set for a `self` whose instance was freed: the signals it declared.
+    freed: Option<Vec<String>>,
 }
 
 impl NodeHandle {
@@ -54,6 +56,24 @@ impl NodeHandle {
             id,
             shared: shared.clone(),
             own: None,
+            freed: None,
+        }
+    }
+
+    /// The `self` of an instance.
+    pub fn of_instance(shared: &Rc<Shared>, id: NodeId, own: Own) -> Self {
+        Self {
+            own: Some(own),
+            ..Self::new(shared, id)
+        }
+    }
+
+    /// The instance is gone: let go of its fields and its file. They may
+    /// hold this very handle (`self.me = self`), which Lua's collector
+    /// cannot see through Rust, so neither would ever go.
+    pub fn free(&mut self) {
+        if let Some(own) = self.own.take() {
+            self.freed = Some(own.loaded.signals.clone());
         }
     }
 
@@ -117,7 +137,7 @@ pub(crate) fn arg_from_lua(lua: &Lua, value: &Value) -> mlua::Result<ScriptArg> 
     {
         return Ok(ScriptArg::Node(h.id));
     }
-    from_lua(value)
+    from_lua_whole(value)
         .map(ScriptArg::Value)
         .map_err(|e| located(lua, e))
 }
@@ -301,16 +321,22 @@ pub(crate) fn methods(shared: &Rc<Shared>) -> mlua::Result<Table> {
         "emit",
         lua.create_function(
             move |lua, (ud, name, args): (AnyUserData, String, Variadic<Value>)| {
-                let own = {
+                let (id, declared) = {
                     let h = ud.borrow::<NodeHandle>().map_err(|_| {
                         located(lua, "`emit` takes a node (call it with `:`)".into())
                     })?;
-                    (h.id, h.script()?)
+                    let declared = match (h.script()?, &h.freed) {
+                        (Some(own), _) => Some(own.loaded.signals.contains(&name)),
+                        // A `self` kept after its node went may still speak.
+                        (None, Some(signals)) => Some(signals.contains(&name)),
+                        (None, None) => None,
+                    };
+                    (h.id, declared)
                 };
-                let (id, Some(own)) = own else {
+                let Some(declared) = declared else {
                     return Err(located(lua, "only a scripted node can emit".into()));
                 };
-                if !own.loaded.signals.contains(&name) {
+                if !declared {
                     return Err(located(
                         lua,
                         format!("`{name}` is not in the script's `signals = {{ … }}`"),
@@ -337,7 +363,11 @@ pub(crate) fn methods(shared: &Rc<Shared>) -> mlua::Result<Table> {
                     let h = ud.borrow::<NodeHandle>().map_err(|_| {
                         located(lua, "`connect` takes a node (call it with `:`)".into())
                     })?;
-                    (h.id, h.script()?)
+                    let own = h.script()?;
+                    if own.is_none() && h.freed.is_some() {
+                        return Ok(()); // Nothing is left to call.
+                    }
+                    (h.id, own)
                 };
                 let Some(own) = own else {
                     return Err(located(lua, "only a scripted node can connect".into()));

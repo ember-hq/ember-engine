@@ -22,7 +22,6 @@ const CONNECTED: ember_core::Color = ember_core::Color::new(0.49, 0.36, 0.88, 1.
 const OUTPUT_MAX: usize = 500;
 
 impl EditorApp {
-    /// Run > Editor Bridge (MCP), or the chip: on, or off.
     /// Help > a demo: a new editor window plays it; this one stays as
     /// it is.
     pub fn play_demo(&mut self, index: usize) {
@@ -36,6 +35,7 @@ impl EditorApp {
         };
     }
 
+    /// Run > Editor Bridge (MCP), or the chip: on, or off.
     pub fn toggle_bridge(&mut self) {
         if self.bridge.is_on() {
             self.bridge_off("Bridge off: no MCP client can reach this window now");

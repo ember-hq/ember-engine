@@ -420,6 +420,24 @@ impl Checker {
             let line = line_of(&text, "actions");
             self.problem(PROJECT_FILE, line, format!("no action file `{actions}`"));
         }
+        if let Some(icon) = &project.icon
+            && !self.exists(icon)
+        {
+            let line = line_of(&text, "icon");
+            self.problem(
+                PROJECT_FILE,
+                line,
+                format!("no icon `{icon}`: the game does not start without it"),
+            );
+        }
+        // The game plays without its backdrop, on plain bars.
+        if let Some(backdrop) = &project.window.backdrop
+            && !self.exists(backdrop)
+        {
+            self.report.notes.push(format!(
+                "{PROJECT_FILE}: no backdrop `{backdrop}`: the game shows plain bars"
+            ));
+        }
     }
 
     /// The game's plugins (ADR-144): what is wrong in `plugins.ron` and
@@ -1381,17 +1399,18 @@ pub fn names_a_file(s: &str) -> bool {
         })
 }
 
-/// A folder `check` does not read: build output, and the game's
-/// `export/` folder, which holds copies of its scenes (File > Export).
+/// A folder `check` does not read: build output, and those at the top
+/// of the game that no export ships: `export/` and `dist/` hold copies
+/// of its scenes (File > Export, `export -o`).
 fn skipped_dir(prefix: &str, name: &str) -> bool {
-    name == "target" || (prefix.is_empty() && name == "export")
+    name == "target" || (prefix.is_empty() && matches!(name, "export" | "dist" | "node_modules"))
 }
 
 /// The project file nearest to `rel`, a path that is not there, among
 /// those of its extension (any a property may name, if it has none):
 /// one a slip away (`art/bnoe.png` → `art/bone.png`), else one of the
 /// same name in another folder, else one whose name is a slip away.
-/// Hidden folders, `target` and the game's `export/` are skipped.
+/// Hidden folders and those `check` does not read are skipped.
 pub fn nearest_file(dir: &Path, rel: &str) -> Option<String> {
     fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>) {
         let Ok(entries) = std::fs::read_dir(dir) else {

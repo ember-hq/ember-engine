@@ -800,17 +800,21 @@ impl ChunkedTileMap {
     }
 
     fn stream(&mut self, view: Rect, ask: bool) -> usize {
+        let load = self.chunks_around(view, self.load_radius);
         let keep = self.chunks_around(view, self.unload_radius.max(self.load_radius));
+        // Both are cut to the same width in a wide view, around middles of
+        // their own: what is to be made now is kept too.
+        let within = |k, range: Option<_>| range.is_some_and(|(a, b)| in_range(k, a, b));
         let dropped: Vec<ChunkKey> = self
             .chunks
             .keys()
-            .filter(|k| keep.is_none_or(|(a, b)| !in_range(**k, a, b)))
+            .filter(|k| !within(**k, keep) && !within(**k, load))
             .copied()
             .collect();
         for key in dropped {
             self.drop_chunk(key);
         }
-        let Some((a, b)) = self.chunks_around(view, self.load_radius) else {
+        let Some((a, b)) = load else {
             self.stats.made_last = 0;
             self.stats.generate_ms_last = 0.0;
             return 0;

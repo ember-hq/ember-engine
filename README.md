@@ -1,110 +1,187 @@
 # Ember
 
-A 2D game engine in Rust, with a node/scene model, signals, swappable servers and a scene editor. It grew out of 17 games written first without it; all 17 now run on the engine, and an 18th, **Moon Gate**, is the first game designed for it.
+Ember is a 2D game engine written in Rust, with its own editor. You build a
+game from scenes and nodes, script it in Luau or write it in Rust, and ship
+it to macOS, Windows, Linux and the web.
 
-- **Version**: `0.6.0` (see [CHANGELOG.md](CHANGELOG.md))
-- **Language**: Rust, edition 2024, resolver 3
-- **Backend**: on the desktop winit and wgpu (Metal, Vulkan, Direct3D 12, OpenGL ES 3) with the engine's own sound mixer over cpal; on the web wgpu too (WebGPU, else WebGL2), with sound played by the browser (ADR-150). Each library is named by its backend crate only
-- **Math**: glam 0.27 · **Data**: serde + RON (`.escene` scenes, `.ron` content) · **Native config**: dotenvy (`.env`)
-- **Targets**: native (macOS, Linux, Windows) + `wasm32-unknown-unknown`
-- **Quality gate**: `make ci` — rustfmt, clippy with `-D warnings`, the architecture gate and all tests
+![The Ember editor with a small game open](docs/images/editor.png)
 
-## Architecture
+- **Version** 0.6.1 · [what changed](CHANGELOG.md)
+- **Licence** MIT or Apache 2.0, as you prefer
+- **Not 1.0 yet**: a new minor version (0.6 to 0.7) may ask you to change
+  something. The changelog then says what.
 
-Engine crates sit in layers; each may only depend on the layers below it (checked by `make layers`). Games depend on the `ember` facade, never on a crate below it (checked too).
+## Try it
 
-| Layer | Crate | Role |
-|---|---|---|
-| L1 Core | `ember-core` | Math, colour, time, `Object`, `MainLoop`, `Transform2D`, `Grid`, `.env` config, the profiler's clock (`perf`) and the game's log lines (`log`) — no graphics dependency |
-| L1 Core | `ember-macros` | `#[derive(Node)]` (with `#[export]` fields), `#[signal]` |
-| L2 Servers | `ember-servers` | `RenderingServer`, `AudioServer`, `Camera2d` traits; looks, lights, shadow outlines and the `.eshader` language |
-| L2 Servers | `ember-input` | `Input` frame snapshot, action map (keys, gamepad buttons, sticks and triggers, mouse, swipes) |
-| L2 Backend | `ember-host-winit`, `ember-render-wgpu`, `ember-audio-cpal` | The desktop: the window and its input, what draws in it, the sound device |
-| L2 Backend | `ember-host-web` | The web: a page's canvas, its input, files and saves |
-| L2 Backend | `ember-audio-web` | The web's sound, played by the browser |
-| L3 Scene | `ember-scene` | `NodeTree`, signals, groups, `PackedScene` / `.escene`, the built-in nodes (lights, `ScreenEffect`…), materials, the profiler, `SceneLoop` |
-| L3 Scene | `ember-ui` | UI nodes: buttons, labels, containers, `ScrollContainer` |
-| L3 Scene | `ember-assets` | `AssetServer`: textures, fonts, clips, shaders, hot reload; `Storage` and the save kit |
-| L3 Scene | `ember-script` | Luau scripts on nodes: sandboxed, natively and on the web; the console and the editor's `editor` table |
-| L4 Main | `ember-editor` | The editor: projects, scenes, scripts, sprites, tiles, Play, export; shell, console, profiler, live inspector, MCP bridge; commands with no window (`run`, `check`, `classes`, `render`, `play`, `mcp`) |
-| L4 Main | `ember-player` | Plays any project folder, natively and in the browser |
-| L4 Main | `ember` | Facade: `ember::prelude::*`, `run()` |
+You need [Rust](https://rustup.rs), `make` and a C++ compiler:
 
-A game's `main.rs` is one call; the game itself is a tree of nodes:
+- **macOS**: `xcode-select --install`
+- **Debian or Ubuntu**: `sudo apt install build-essential pkg-config libasound2-dev libudev-dev`
+- **Windows**: Visual Studio's "Desktop development with C++", and Git Bash
+  to run `make`
+
+```bash
+git clone https://github.com/ember-hq/ember-engine
+cd ember-engine
+make setup      # clippy, rustfmt, the web target and the commit hook
+make start      # opens the editor: New Game… or Open Game…
+```
+
+The first build takes several minutes; later ones do not. To see a finished
+game first, play the demo that comes with the engine:
+
+```bash
+make player PROJECT=crates/ember-player/demo
+```
+
+`make demo` shows the editor building something by itself, and F1 in the
+editor opens the help, offline.
+
+## Make a game
+
+**In the editor, with Luau.** A game is a folder: a `game.eproject` file,
+scenes, scripts and art. A script extends the node it is attached to, and
+saving it reloads it while the game runs. This moves
+the player of the demo:
+
+```lua
+export = { speed = 90, jump = 250, gravity = 900 }
+
+function physics_process(self, dt)
+  local y = self.velocity.y + self.gravity * dt
+  if self:is_on_floor() and input.pressed("jump") then
+    y = -self.jump
+  end
+  self.velocity = vec2(input.axis("left", "right") * self.speed, y)
+  self:move_and_slide()
+end
+```
+
+Everything a script can call is in the [Luau API](crates/ember-script/API.md).
+
+**In Rust.** Depend on the `ember` crate and write your own nodes:
+
+```toml
+[dependencies]
+ember = { git = "https://github.com/ember-hq/ember-engine", tag = "v0.6.1" }
+```
 
 ```rust
+use ember::prelude::*;
+
+#[derive(Node)]
+#[class_name = "Hello"]
+struct Hello {
+    name: String,
+}
+
+impl Node for Hello {
+    fn draw(&self, ctx: &mut DrawContext) {
+        ctx.render().draw_rect(Rect::new(40.0, 40.0, 80.0, 80.0), Color::WHITE);
+    }
+}
+
 fn main() {
-    my_game::scene::run();
+    let mut tree = NodeTree::new();
+    let root = tree.insert(Hello { name: "Hello".into() });
+    tree.set_root(root);
+    open_window(WindowConfig::new("Hello", 320, 240), move |renderer, audio| {
+        SceneLoop::new(tree, renderer, audio, Rect::new(0.0, 0.0, 320.0, 240.0))
+    });
 }
 ```
 
-## Games
+`make example` runs a longer one, and `make doc` opens the Rust API.
 
-The games live in their own repositories and depend on this one by `git`. Two are public, in the [starter kit](https://github.com/ember-hq/ember-starter-kit): **Moon Gate** (a puzzle game in Rust, its levels made in the editor) and **Afterglow** (a platformer with no Rust: Luau scripts on built-in nodes, played by `ember-player`).
+**Two complete games** to read, one in Rust and one in Luau only, are in the
+[starter kit](https://github.com/ember-hq/ember-starter-kit). It is still on
+engine 0.4.3, so what it says about drawing and web pages is out of date.
 
-## Engine bricks
+## What is in it
 
-The shared game bricks live in the layer that owns them (ADR-065; `ember-stdlib` was removed in v0.3):
+| | |
+|---|---|
+| **Drawing** | Sprites and Aseprite files, tile maps, parallax, particles, [lights with shadows](docs/guides/lights.md), [normal maps](docs/guides/normal-maps.md), shaders and [screen passes](docs/guides/screen-passes.md), a [pixel-perfect camera](docs/guides/pixel-perfect-camera.md) |
+| **Worlds** | [Rigid bodies](docs/guides/physics.md), [sprites you can cut](docs/guides/carving.md), [endless tile maps](docs/guides/tile-editing.md), [worlds made from a seed](docs/guides/procedural-generation.md), [weather](docs/guides/weather.md) |
+| **Playing** | Keyboard, mouse, gamepads and [touch](docs/guides/touch-controls.md) as named actions; saves with backups; sound; UI nodes |
+| **Editor** | Scenes, scripts, sprites and tiles in one window; undo for everything; Play with a live inspector, a console and a profiler; [recovery after a crash](docs/guides/autosave.md); [plugins](docs/guides/plugins.md) |
+| **Tools** | [Tests for your game](docs/guides/testing-games.md), pictures of a scene with no window, [frame times](docs/guides/performance.md), and an [MCP bridge](crates/ember-editor/BRIDGE.md) that lets an AI assistant work in the open editor |
 
-- **`ember_core`** — `clock` (`format_time`), `grid` (`Grid<T>`, 4/8 neighbours), `config` (`.env` loaders: `env_f32`, `env_color`, …)
-- **`ember_servers::physics`** — one collision path (ADR-066): local AABB / circle `Shape`s, `contact` / `overlaps`, swept tests, and `LinearPhysics` queries and raycasts on the same tests
-- **`ember_assets`** — `storage` (`Storage`: files natively, `localStorage` on the web) and `persistence` (`Persistence<T>`, typed RON saves)
-- **`ember_scene`** — `tween` (`Tween<T>`, `Ease`, `Repeat`), `fx` (particles, floating text, shockwaves, flashes, screen shake), `music` (`MusicPlayer` playlists)
-- **`ember_ui`** — `text` (aligned, shadowed, bold text) and `layout::centered_rect`
+## Ship it
 
-## Build and run
+File › Export in the editor makes the game's folder for your own system or
+for the web. Build the players it copies once, with `make export-players`
+(for the web, after `make setup-wasi`).
 
-```bash
-make setup                  # toolchain components + git hooks
-make start                  # the editor: New Game…, Open Game…
-make demo                   # the editor plays a scripted tour of itself (docs/guides/demos.md)
-make player PROJECT=<dir>   # play a project folder
-make example                # engine demo: crates/ember/examples/hello_scene.rs
-make ui-demo                # UI demo
-make player-web PROJECT=<dir>    # build it for the browser (needs make setup-wasi once)
-make player-serve PROJECT=<dir>
-make export-players         # the release editor with the players File > Export copies
+| | Drawn with | Guide |
+|---|---|---|
+| macOS, Windows, Linux | wgpu: Metal, Direct3D 12, Vulkan or OpenGL | [Desktop](docs/guides/export-desktop.md) |
+| Browsers | wgpu: WebGPU, or WebGL 2 where there is none | [Web and itch.io](docs/guides/export-web.md) |
+
+There is no Android or iOS export. A web game does play in a phone's browser.
+
+## How it is built
+
+A game is a tree of nodes. Each frame, a host (the window, or the web page)
+reads the input and hands it to the tree; the tree runs its scripts and
+physics, then draws through two traits, `RenderingServer` and `AudioServer`.
+Nothing above those traits knows which library draws or plays, so games are
+tested with no window and no sound card.
+
+The crates form four layers, and none uses a layer above its own:
+
+```mermaid
+flowchart TB
+  subgraph L4 [Main]
+    ember["ember<br/>what a game depends on"]
+    player["ember-player<br/>plays a game folder"]
+    editor["ember-editor"]
+  end
+  subgraph L3 [Scene]
+    scene["ember-scene<br/>nodes, signals, scenes"]
+    ui["ember-ui"]
+    script["ember-script<br/>Luau"]
+    assets["ember-assets<br/>files and saves"]
+  end
+  subgraph L2 [Servers]
+    servers["ember-servers<br/>drawing, sound and physics"]
+    input["ember-input"]
+    desktop["Desktop<br/>host-winit, render-wgpu, audio-cpal"]
+    web["Web<br/>host-web, render-wgpu, audio-web"]
+  end
+  subgraph L1 [Core]
+    core["ember-core<br/>maths, time, main loop"]
+  end
+  L4 --> L3 --> L2 --> L1
 ```
 
-To ship a game, follow the export guides: [desktop](docs/guides/export-desktop.md) and [web](docs/guides/export-web.md).
+Five small crates help them: `ember-macros` (`#[derive(Node)]`),
+`ember-physics` (rigid bodies), `ember-aseprite` (reads `.aseprite` files),
+`ember-gamepads`, and `ember-platform` (the clipboard and dropped files). An
+outside library such as wgpu, winit or Luau belongs to one crate only.
+`make gates` checks both rules.
 
-Tests and checks:
+[The architecture page](docs/architecture.md) goes through each part, and
+[`docs/decisions`](docs/decisions) says why things are as they are.
+
+## Work on the engine
 
 ```bash
-make test                   # whole workspace
-make test-engine            # the engine crates
-make test-crate CRATE=ember-scene
-make check                  # clippy, warnings as errors
-make gates                  # the architecture check: who may depend on whom
-make ci                     # everything CI runs, before each push
+make test-crate CRATE=ember-scene   # one crate's tests
+make check gates                    # clippy, and who may depend on whom
+make ci                             # formatting, clippy, gates and every test
+make pictures                       # draws the demo games, compares them with approved pictures
+make help                           # every command
 ```
 
-Run `make help` for the full list. Web builds go through the shared `scripts/build-web.sh <crate>` (each game's `tools/build-web.sh` wraps it).
+GitHub runs the same checks on macOS, Windows and Linux for each pull
+request, opens a real window on all three, and plays web builds in Chromium,
+Firefox and WebKit ([how](docs/guides/browser-matrix.md)).
 
-### Web check
+- Commit messages read `type(scope): Description`; the hook from `make setup`
+  checks them.
+- A change comes with a test, and a line in the [changelog](CHANGELOG.md).
+- A decision others must follow gets a page in `docs/decisions`.
+- Something moves into the engine once three games have needed it.
 
-`make web-check` builds `ember-player` for the web with two games (`crates/ember-player/demo`, and `crates/ember-player/webcheck`, which uses the v0.4 features), then plays them in headless Chromium, Firefox and WebKit (Safari's engine) with Playwright. For each browser it checks that the page loads with a clean console, that frames run and draw, that keys reach the game, that a save survives a reload, the profiler, gamepads with none plugged in, a paste, and what fullscreen and the clipboard do; it saves a screenshot of each game in `target/web-check/`. It needs Node.js; the first run installs `playwright-core` in `target/web-check`, and `npx playwright-core install chromium firefox webkit` fetches the browsers once. `WEB_CHECK="--browsers webkit"` picks browsers. A browser that cannot start is reported as not run (`--strict` makes that a failure).
-
-## Principles
-
-- **Rule of Three** — a pattern moves into the engine only after it has appeared three times.
-- **One decision, one ADR** — engine changes are recorded in an ADR; the starter kit has a public digest.
-- **Data-driven** — scenes live in `.escene` files and game content in `.ron` where practical.
-- **Tests required** — every engine change and game ships with tests; games are tested headless through `SceneLoop`.
-- **Gates stay green** — clippy, formatting and the architecture checks must pass before a push.
-
-## Documentation
-
-- The public docs (getting started, the editor, the scene format, web builds, the design and the decisions) are in the [starter kit](https://github.com/ember-hq/ember-starter-kit).
-- The Luau API → [`crates/ember-script/API.md`](crates/ember-script/API.md), generated by `make script-api`
-- Export a game for the desktop → [`docs/guides/export-desktop.md`](docs/guides/export-desktop.md), for the web (itch.io) → [`docs/guides/export-web.md`](docs/guides/export-web.md)
-- Plugins: folders of Luau and scenes a game turns on, File › Plugins… → [`docs/guides/plugins.md`](docs/guides/plugins.md)
-- Autosave and recovering unsaved work after a crash → [`docs/guides/autosave.md`](docs/guides/autosave.md)
-- Help in the editor (F1), offline, and the docs as Markdown files (`make help-docs`) → [`docs/guides/help.md`](docs/guides/help.md)
-- Scripted tours of the editor (`make demo`, videos with `make demo-record`) → [`docs/guides/demos.md`](docs/guides/demos.md)
-- Approved pictures of the demo and kit games, `make pictures` → [`docs/guides/picture-tests.md`](docs/guides/picture-tests.md)
-- What CI tries on the systems nobody on the team has (the wgpu window, a sound device, a gamepad), `make window-check` → [`docs/guides/untouched-platforms.md`](docs/guides/untouched-platforms.md)
-- How the engine is built (v0.4) → [`docs/architecture-v0.4.md`](docs/architecture-v0.4.md)
-- Claude (or any MCP client) in the open editor → [`crates/ember-editor/BRIDGE.md`](crates/ember-editor/BRIDGE.md)
-- Rust API → `make doc`
-- What changed → [`CHANGELOG.md`](CHANGELOG.md)
+All the guides are in [`docs/guides`](docs/guides).

@@ -142,7 +142,9 @@ impl NewGame {
         }
         match self.slug_state() {
             SlugState::Invalid => {
-                return Some("The slug takes lowercase letters, digits and `-`".into());
+                return Some(
+                    "The slug takes lowercase letters, digits and `-` between them".into(),
+                );
             }
             SlugState::Exists => {
                 return Some(format!("{} already exists", self.path().display()));
@@ -298,9 +300,11 @@ pub fn slugify(name: &str) -> String {
     slug.trim_end_matches('-').to_string()
 }
 
-/// `[a-z0-9-]+`, as `game.eproject` wants it.
+/// `[a-z0-9-]+` with no `-` at either end, as `game.eproject` wants it.
 pub fn is_slug(s: &str) -> bool {
     !s.is_empty()
+        && !s.starts_with('-')
+        && !s.ends_with('-')
         && s.chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
@@ -327,7 +331,11 @@ pub fn project_dir(path: &Path) -> Option<PathBuf> {
         return Some(path.to_path_buf());
     }
     if path.file_name().is_some_and(|n| n == PROJECT_FILE) && path.is_file() {
-        return path.parent().map(Path::to_path_buf);
+        // The bare name's parent is "": the current folder.
+        return path.parent().map(|dir| match dir.as_os_str().is_empty() {
+            true => PathBuf::from("."),
+            false => dir.to_path_buf(),
+        });
     }
     None
 }
@@ -365,6 +373,10 @@ pub fn open_project_on(
             dir.display()
         ))
     })?;
+    // The whole path: the recent list, the bridge's session file and the
+    // player are read or started from other folders.
+    let dir = std::path::absolute(&dir).unwrap_or(dir);
+    let scene = scene.map(|s| std::path::absolute(s).unwrap_or_else(|_| s.to_path_buf()));
     let read = |rel: &str| {
         std::fs::read_to_string(dir.join(rel)).map_err(|e| EditorError::Io(format!("{rel}: {e}")))
     };
@@ -376,7 +388,7 @@ pub fn open_project_on(
         ),
         None => None,
     };
-    let scene = scene.map_or_else(|| dir.join(&project.main_scene), Path::to_path_buf);
+    let scene = scene.unwrap_or_else(|| dir.join(&project.main_scene));
     // In a project, `instance:` paths are relative to the project folder,
     // as the player reads them (ADR-067, ADR-072).
     let assets = AssetServer::new(&dir).map_err(|e| EditorError::Io(e.to_string()))?;

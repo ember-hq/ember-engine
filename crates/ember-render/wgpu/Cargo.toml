@@ -2,7 +2,7 @@
 name = "ember-render-wgpu"
 version.workspace = true
 edition.workspace = true
-description = "Ember's second rendering backend: wgpu (Metal, Vulkan, Direct3D 12)."
+description = "Ember's rendering backend: wgpu, on the desktop and in a page."
 license.workspace = true
 repository.workspace = true
 publish.workspace = true

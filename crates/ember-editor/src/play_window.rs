@@ -58,13 +58,17 @@ impl PlayWindow {
                 player.display()
             ));
         }
-        let mut command = Command::new(player);
-        command.arg(project).env(ember_scene::PIPE_ENV, "1");
+        // Whole paths: the player starts in the game's folder, where one
+        // from the editor's own would name something else.
+        let whole = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+        let project = whole(project);
+        let mut command = Command::new(whole(player));
+        command.arg(&project).env(ember_scene::PIPE_ENV, "1");
         if let Some(scene) = scene {
             command.arg("--scene").arg(scene);
         }
         let mut child = command
-            .current_dir(project)
+            .current_dir(&project)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -347,5 +351,38 @@ mod tests {
         w.stop();
         assert!(started.elapsed().as_secs() < 5);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The player starts in the game's folder: a game and a player named
+    /// from the editor's own folder are still found.
+    #[cfg(unix)]
+    #[test]
+    fn a_relative_game_and_player_are_found() {
+        use std::os::unix::fs::PermissionsExt;
+        let name = format!("ember-relative-pw-{}", std::process::id());
+        let here = std::env::current_dir().unwrap();
+        let top = std::env::temp_dir().join(name);
+        // Deeper than this folder, so the way up from one is not the
+        // way up from the other.
+        let whole = here.components().fold(top.clone(), |p, _| p.join("in"));
+        std::fs::create_dir_all(&whole).unwrap();
+        std::fs::write(whole.join("game.eproject"), "()").unwrap();
+        let player = whole.join("fake-player");
+        std::fs::write(
+            &player,
+            "#!/bin/sh\ntest -f \"$1/game.eproject\" && echo found\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&player, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let up: PathBuf = here.components().skip(1).map(|_| "..").collect();
+        let near = up.join(whole.strip_prefix("/").unwrap());
+        let mut w = PlayWindow::start(&near.join("fake-player"), &near, None).unwrap();
+        while w.poll() == WindowState::Running {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let lines = w.finish();
+        let texts: Vec<&str> = lines.iter().map(OutputLine::text).collect();
+        assert_eq!(texts, ["found"]);
+        let _ = std::fs::remove_dir_all(&top);
     }
 }
