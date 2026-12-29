@@ -202,6 +202,18 @@ blizzard's time went into sending many small pieces of the picture.
    put in each column, also above the part, so depth, and with it frost and
    layer, does not depend on which part comes first. New ground gets the
    weather of the world's first step.
+36. **Bodies go with the cells.** What a body covers is kept in the box's pixels
+   and slides with them, so one that lies still is not drawn again: it does not
+   jump, shed its snow or wake. What of it is outside the box is nowhere. A
+   block that leaves keeps air where a body was, and a body that comes in,
+   whole or more of it, is drawn again before the block it is in catches up, so
+   the snow of the days away lies on the roof and not in the house. A body out
+   of the box floats on the water it floated on. Its ground's heights are rounded
+   to a 256th of a pixel: their last bits depend on where the box is, and ground
+   that looks new wakes what sleeps on it.
+37. **A body that moves writes.** What it pushes is a change to save. What makes
+   way for a body at rest is not: it does so again after a load. So a wood of
+   standing trees costs a save nothing.
 
 A move of the box measured on an Apple M2 Pro, 1024 × 512, over layered
 ground, release:
@@ -214,6 +226,8 @@ ground, release:
 | drawing the new blocks | 0.30 | 1.1 |
 | the step after it, with the catching up (0.45 without) | 1.2 | 4.7 |
 | a whole frame with a move, a runner in a settled valley | 0.70 | 1.7 |
+| the pass after it in a wood, 11 trees of 26,000 pixels, sideways | 2.5 | 3.5 |
+| the same up or down, where the trees stand out of the box above | 5.6 | 10 |
 
 A ring buffer for the cells would save the 0.3 ms every 64 pixels, and pay for
 it with a wrapped index in every loop of every step.

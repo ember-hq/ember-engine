@@ -284,20 +284,22 @@ end
 catches up when it comes back, from the time and the weather that passed: snow
 fell and settled, water froze or thawed, frost went deeper or left the ground,
 embers burned out, smoke is gone. Nothing of this is told as a `matter_event`,
-and no bank slides while it sleeps: it does once it is back. It is near what would have happened, not the same: after a snowy day the snow is
-within a pixel, after two days pond ice was 6 pixels thick instead of 3. Frost
-is within a pixel after a night and two after a warm day; bare ground after
+and no bank slides while it sleeps: it does once it is back. It is near what
+would have happened, not the same: after a snowy day the snow is within a
+pixel, after two days pond ice was 6 pixels thick instead of 3. Frost is within
+a pixel after a night and two after a warm day; bare ground after
 four cold days had 19 rows of it instead of 17. The order of the weather is
 not kept: after a hard night and then a warm day it had 12 rows instead of 8.
 Water stays counted.
 
 **The outer 64 pixels** on the left, on the right and below sleep. What gets
 there comes to rest: snow and loose soil drop, water runs outwards, smoke is
-gone. So
-nothing piles up at the edge of the live part. A stream that runs into it for
+gone. So nothing piles up at the edge of the live part. A stream that runs into it for
 minutes, while the box stays where it is, does fill it up and backs up in the
-end. Bodies out of the box keep the ground they had; one that a script puts
-where the box never was has none, and falls.
+end. Bodies out of the box keep the ground they had, and a log floats on where
+the water was; one that a script puts where the box never was has none, and
+falls. What lies or floats at rest sleeps on when the box moves, leaves it and
+comes back, with the snow on it.
 
 ## Saving
 
@@ -309,8 +311,10 @@ save.matter = m.edits
 m.edits = save.matter
 ```
 
-Saves do not depend on how the engine numbers its materials, and a body in the
-matter is not saved: it draws itself again.
+Saves do not depend on how the engine numbers its materials. A body in the
+matter is not saved: put it where it was before the next step, and it draws
+itself again under its snow. What a moving body pushed is saved; what made way
+for one that stands is not, it does so again.
 
 It is a table of texts: `clock`, and one for each block of 64 pixels
 (`"3,-1"`) that differs from what `matter_needed` filled in: dug, trodden,
@@ -324,8 +328,9 @@ count, so untouched ground is not saved. It is filled in and aged again. With
 | the same with a hole and 200 pixels of tracks | 3.7 KB |
 | a 10-minute walk over new ground, a print every 14 pixels | 332 KB |
 
-Materials, water, layers and what is loose or cut are kept to the unit. Heat is kept in steps of half a
-degree, never across freezing or thawing; the air's own heat is not kept.
+Materials, water, layers and what is loose or cut are kept to the unit. Heat is
+kept in steps of half a degree, never across freezing or thawing; the air's own
+heat is not kept.
 A world that was loaded goes on like the old one but for that: some pixels
 settle or freeze a little sooner or later. Reading `edits` takes time in a
 world walked for long (120 ms for the walk above): do it when the game saves,

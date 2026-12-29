@@ -640,6 +640,7 @@ impl World {
             }
         }
         self.window = Some(window);
+        self.move_bodies(by);
         let tops = std::mem::take(&mut self.tops);
         self.tops = (0..self.w as i32)
             .map(|x| {
@@ -690,6 +691,7 @@ impl World {
         }
     }
 
+    /// A block's cells. A body's are air: it draws itself again.
     fn block(&self, bx: usize, by: usize) -> Box<[Cell; CELLS]> {
         let mut out = Box::new([Cell::default(); CELLS]);
         for (y, row) in out.as_chunks_mut::<BLOCK>().0.iter_mut().enumerate() {
@@ -698,6 +700,14 @@ impl World {
                 let (from, n) = (bx * BLOCK, BLOCK.min(self.w - bx * BLOCK));
                 row[..n].copy_from_slice(&self.cells[y * self.w + from..][..n]);
             }
+        }
+        for c in out.iter_mut().filter(|c| c.mat == BODY) {
+            *c = Cell {
+                mat: AIR,
+                life: 0,
+                mass: 0,
+                h: self.ambient,
+            };
         }
         out
     }

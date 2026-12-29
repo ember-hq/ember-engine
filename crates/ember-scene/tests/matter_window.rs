@@ -6,11 +6,11 @@ mod common;
 mod valley;
 
 use common::Harness;
-use ember_core::Variant;
+use ember_core::{Color, Image, Variant};
 use ember_matter::{BLOCK, Happening, mats::*, stuff};
 use ember_scene::{
-    CollisionShape2D, KinematicBody2D, Matter2D, MatterEvent, MatterNeeded, Node, Node2D,
-    NodeContext, NodeId, NodeName, NodeTree, RigidBody2D,
+    CarvableSprite, CollisionShape2D, KinematicBody2D, Matter2D, MatterEvent, MatterNeeded, Node,
+    Node2D, NodeContext, NodeId, NodeName, NodeTree, RigidBody2D, StaticBody2D,
 };
 use ember_servers::RecordedCall;
 use glam::Vec2;
@@ -159,6 +159,28 @@ impl Play {
             hero,
             loaders,
         }
+    }
+    /// A trunk with a limb every 12 pixels, 26,000 pixels in all, that holds
+    /// matter back but not the walker.
+    fn tree_at(&mut self, x: f32) {
+        let mut picture = Image::new(160, 440);
+        for y in 0..440 {
+            for x in 0..160u32 {
+                if y % 12 < 4 && y < 380 || x.abs_diff(80) < 6 {
+                    picture.set_pixel(x, y, Color::WHITE);
+                }
+            }
+        }
+        let mut wood = CarvableSprite::new("a.png");
+        let paths = wood.paths_to_load().unwrap();
+        wood.load_images(paths, [Some(picture), None, None, None]);
+        let mut body = StaticBody2D::new().at(Vec2::new(x, Self::surface(x) - 200.0));
+        body.collision_layer = 2;
+        let body = self.tree.insert(body);
+        self.tree.attach(body, self.root).unwrap();
+        let wood = self.tree.insert(wood);
+        self.tree.attach(wood, body).unwrap();
+        self.matter().collision_mask = 2;
     }
     /// The world y of the snow where nobody was.
     fn surface(x: f32) -> f32 {
@@ -566,13 +588,17 @@ fn filling_a_part_changes_no_other() {
 #[test]
 #[ignore = "a measure, not a check"]
 fn how_long_a_scrolling_yard_takes() {
-    for (name, snow, speed) in [
-        ("settled, stands", 0.0, 0.0),
-        ("settled, runs", 0.0, 170.0),
-        ("blizzard, stands", 1.0, 0.0),
-        ("blizzard, runs", 1.0, 170.0),
+    for (name, snow, speed, trees) in [
+        ("settled, stands", 0.0, 0.0, 0),
+        ("settled, runs", 0.0, 170.0, 0),
+        ("in a wood, runs", 0.0, 170.0, 60),
+        ("blizzard, stands", 1.0, 0.0, 0),
+        ("blizzard, runs", 1.0, 170.0, 0),
     ] {
         let mut p = Play::sized(150.0, None, Vec2::new(1024.0, 512.0));
+        for i in 0..trees {
+            p.tree_at(-600.0 + 90.0 * i as f32);
+        }
         p.matter().snowfall = snow;
         p.matter().wind = snow * 0.5;
         for _ in 0..600 {

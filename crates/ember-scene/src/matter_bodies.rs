@@ -344,15 +344,17 @@ impl Ground {
                 continue;
             };
             let old = self.boxes.get(&key);
+            // At its edge a slope would end where the box does. That ground
+            // sleeps, and is looked at again when it wakes.
+            let edge = x == 0 || x + SIDE >= world.w || y + SIDE >= world.h;
+            if old.is_some() && edge && world.is_window() {
+                continue;
+            }
             if old.is_some() && !self.changed.iter().any(|c| Footing::feels(c, x, y, SIDE)) {
                 continue;
             }
             world.footings(x, y, SIDE, &mut self.found);
-            let pieces: Vec<RowPiece> = self
-                .found
-                .iter()
-                .map(|f| piece(f, world.corner()))
-                .collect();
+            let pieces: Vec<RowPiece> = self.found.iter().map(|f| piece(f, world)).collect();
             if old.is_none_or(|(_, was)| *was != pieces) {
                 self.revision += 1;
                 self.boxes.insert(key, (self.revision, pieces));
@@ -367,12 +369,18 @@ impl Ground {
 }
 
 /// A piece in the node's space.
-fn piece(f: &Footing, corner: [i32; 2]) -> RowPiece {
-    let top = f.top[0].min(f.top[1]);
+fn piece(f: &Footing, world: &World) -> RowPiece {
+    let (mut tops, corner) = (f.top, world.corner());
+    if world.is_window() {
+        // To a 256th of a pixel: the last bits of a slope depend on where the
+        // box is, and ground that looks new wakes what sleeps on it.
+        tops = tops.map(|t| (t * 256.0).round() / 256.0);
+    }
+    let top = tops[0].min(tops[1]);
     let (x, y) = (f.x0 + corner[0] as f32, top + corner[1] as f32);
     RowPiece {
         rect: Rect::new(x, y, f.x1 - f.x0, f.bottom - top),
-        drop: f.top.map(|t| t - top),
+        drop: tops.map(|t| t - top),
         joined: f.joined,
         one_way: false,
         ramp: true,

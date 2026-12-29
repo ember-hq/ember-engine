@@ -529,3 +529,51 @@ fn events_and_glows_move_with_the_box() {
     g.glows(4, &mut glows);
     assert_eq!(glows.len(), 1);
 }
+
+/// Soil, a stone and snow on a body that goes while the edge of the box is over them:
+/// nothing hangs in the air afterwards, and nothing is lost.
+#[test]
+fn what_lay_on_a_body_falls_once_the_box_is_back() {
+    let mut g = new_earth(640, 512, 670);
+    let (x, y) = (650, ground(650) - 60);
+    let [cx, cy] = g.corner();
+    let mut on = g.cells(x - cx, y - cy, x - cx + 30, y - cy + 3).unwrap();
+    for row in 0..3 {
+        on.cover(y - cy + row, x - cx, x - cx + 30);
+    }
+    g.cover(1, on, &Motion::default());
+    // A frozen lump with a stone of the ground in it, and snow.
+    g.fill_rect(x - cx + 8, y - cy - 4, 8, 4, stuff("soil").unwrap());
+    let stone = Cell {
+        mat: STONE,
+        life: 0,
+        mass: 1,
+        h: -8.0,
+    };
+    g.put((x - cx + 10) as usize, (y - cy - 2) as usize, stone);
+    g.fill_rect(x - cx + 8, y - cy - 7, 8, 3, stuff("snow").unwrap());
+    let above = |g: &World| {
+        let all = (y - 40..y + 30).flat_map(|y| (x - 4..x + 34).map(move |x| (x, y)));
+        all.filter(|&(x, y)| !matches!(cell(g, x, y).mat, AIR | BODY))
+            .count()
+    };
+    for _ in 0..200 {
+        g.step();
+    }
+    assert!(above(&g) > 8 * 4 + 12);
+    // Its block is the box's sleeping one on the left now.
+    let left = (x - cx).div_euclid(BLOCK as i32);
+    g.move_by(left, 0);
+    fill_earth(&mut g);
+    let before = all_water(&g);
+    g.uncover(1);
+    for _ in 0..200 {
+        g.step();
+    }
+    g.move_by(-left, 0);
+    for _ in 0..600 {
+        g.step();
+    }
+    assert_eq!(above(&g), 0, "it hangs in the air");
+    assert_eq!(all_water(&g), before);
+}
