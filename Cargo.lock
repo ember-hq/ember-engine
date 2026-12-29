@@ -573,7 +573,7 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "ember"
-version = "0.4.3"
+version = "0.5.0"
 dependencies = [
  "ember-assets",
  "ember-audio-cpal",
@@ -592,7 +592,7 @@ dependencies = [
 
 [[package]]
 name = "ember-aseprite"
-version = "0.4.3"
+version = "0.5.0"
 dependencies = [
  "miniz_oxide 0.8.9",
  "png 0.17.16",
@@ -600,7 +600,7 @@ dependencies = [
 
 [[package]]
 name = "ember-assets"
-version = "0.4.3"
+version = "0.5.0"
 dependencies = [
  "ember-aseprite",
  "ember-core",
@@ -613,7 +613,7 @@ dependencies = [
 
 [[package]]
 name = "ember-audio-cpal"
-version = "0.4.3"
+version = "0.5.0"
 dependencies = [
  "cpal",
  "ember-core",
@@ -623,14 +623,14 @@ dependencies = [
 
 [[package]]
 name = "ember-audio-macroquad"
-version = "0.4.3"
+version = "0.5.0"
 dependencies = [
  "ember-servers",
 ]
 
 [[package]]
 name = "ember-core"
-version = "0.4.3"
+version = "0.5.0"
 dependencies = [
  "dotenvy",
  "glam",
@@ -640,7 +640,7 @@ dependencies = [
 
 [[package]]
 name = "ember-editor"
-version = "0.4.3"
+version = "0.5.0"
 dependencies = [
  "alacritty_terminal",
  "ember-aseprite",
@@ -670,7 +670,7 @@ dependencies = [
 
 [[package]]
 name = "ember-gamepads"
-version = "0.4.3"
+version = "0.5.0"
 dependencies = [
  "ember-input",
  "gilrs",
@@ -679,7 +679,7 @@ dependencies = [
 
 [[package]]
 name = "ember-host-winit"
-version = "0.4.3"
+version = "0.5.0"
 dependencies = [
  "ember-core",
  "ember-gamepads",
@@ -694,7 +694,7 @@ dependencies = [
 
 [[package]]
 name = "ember-input"
-version = "0.4.3"
+version = "0.5.0"
 dependencies = [
  "glam",
  "ron",
@@ -703,7 +703,7 @@ dependencies = [
 
 [[package]]
 name = "ember-macros"
-version = "0.4.3"
+version = "0.5.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -712,11 +712,11 @@ dependencies = [
 
 [[package]]
 name = "ember-physics"
-version = "0.4.3"
+version = "0.5.0"
 
 [[package]]
 name = "ember-platform"
-version = "0.4.3"
+version = "0.5.0"
 dependencies = [
  "arboard",
  "ember-core",
@@ -725,14 +725,14 @@ dependencies = [
 
 [[package]]
 name = "ember-player"
-version = "0.4.3"
+version = "0.5.0"
 dependencies = [
  "ember",
 ]
 
 [[package]]
 name = "ember-render-macroquad"
-version = "0.4.3"
+version = "0.5.0"
 dependencies = [
  "ember-core",
  "ember-gamepads",
@@ -745,7 +745,7 @@ dependencies = [
 
 [[package]]
 name = "ember-render-wgpu"
-version = "0.4.3"
+version = "0.5.0"
 dependencies = [
  "bytemuck",
  "ember-core",
@@ -757,7 +757,7 @@ dependencies = [
 
 [[package]]
 name = "ember-scene"
-version = "0.4.3"
+version = "0.5.0"
 dependencies = [
  "ember-aseprite",
  "ember-assets",
@@ -773,7 +773,7 @@ dependencies = [
 
 [[package]]
 name = "ember-script"
-version = "0.4.3"
+version = "0.5.0"
 dependencies = [
  "ember-aseprite",
  "ember-assets",
@@ -788,7 +788,7 @@ dependencies = [
 
 [[package]]
 name = "ember-servers"
-version = "0.4.3"
+version = "0.5.0"
 dependencies = [
  "ember-core",
  "ember-input",
@@ -800,7 +800,7 @@ dependencies = [
 
 [[package]]
 name = "ember-ui"
-version = "0.4.3"
+version = "0.5.0"
 dependencies = [
  "ember-core",
  "ember-input",
@@ -4007,7 +4007,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.4.3"
+version = "0.5.0"
 dependencies = [
  "png 0.17.16",
  "resvg",

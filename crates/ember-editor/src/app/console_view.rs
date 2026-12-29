@@ -1201,7 +1201,20 @@ impl super::EditorApp {
         let doc = std::mem::replace(&mut self.doc, crate::console::stand_in(classes.clone()));
         let run = crate::console::run_on_document(&dir, classes, doc, scene, line);
         self.doc = run.doc;
-        if run.replaced {
+        self.scene_given_back(run.replaced, from, rendering);
+        run.reply
+    }
+
+    /// The document is back from a script (a console line, a plugin):
+    /// the window shows what it did. `replaced` when it is another
+    /// scene than the one lent, which was at `from`.
+    pub(super) fn scene_given_back(
+        &mut self,
+        replaced: bool,
+        from: Option<std::path::PathBuf>,
+        rendering: &mut dyn ember_servers::RenderingServer,
+    ) {
+        if replaced {
             self.selected = None;
             self.also.clear();
             self.placing = None;
@@ -1237,7 +1250,6 @@ impl super::EditorApp {
             .as_deref()
             .map(crate::list_scenes)
             .unwrap_or_default();
-        run.reply
     }
 }
 

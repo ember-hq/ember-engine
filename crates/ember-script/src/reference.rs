@@ -1546,6 +1546,14 @@ pub fn markdown(classes: &ClassDB) -> String {
         for (_, signature, doc) in crate::editor::ENTRIES {
             let _ = writeln!(out, "| `{signature}` | {doc} |");
         }
+        out.push_str("\n### In a plugin's `editor/main.luau`\n\nRun when the editor opens a game with the plugin on. While the file loads it adds what follows, and cannot edit; a `draw` function reads the scene; a command and a row's function edit it, each as one undo step. `require` loads the plugin's own files.\n\n| Call | |\n|---|---|\n");
+        for (_, signature, doc) in crate::editor_plugin::REGISTER {
+            let _ = writeln!(out, "| `{signature}` | {doc} |");
+        }
+        out.push_str("\nThe rows of a `draw` function:\n\n| Call | |\n|---|---|\n");
+        for (_, signature, doc) in crate::editor_plugin::UI {
+            let _ = writeln!(out, "| `{signature}` | {doc} |");
+        }
     }
     let _ = write!(
         out,

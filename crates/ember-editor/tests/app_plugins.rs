@@ -12,8 +12,8 @@ use ember_core::MainLoop;
 use ember_core::math::Rect;
 use ember_editor::Document;
 use ember_editor::app::{
-    AddNodeDialog, EditorApp, EditorCommand, MenuBar, PluginChange, PluginsDialog, build_app_tree,
-    panel,
+    AddNodeDialog, EditorApp, EditorCommand, Inspector, MenuBar, PluginChange, PluginsDialog,
+    build_app_tree, panel,
 };
 use ember_editor::prefs::EditorSettings;
 use ember_input::{Input, InputSink, Key};
@@ -544,4 +544,327 @@ fn a_plugin_that_does_not_read_or_is_not_there_can_be_turned_off() {
     click(&mut e, d.rows[1].remove);
     assert!(!file(&game).plugins.contains_key("lost"));
     assert_eq!(app(&e).plugins.note, "Removed lost from plugins.ron");
+}
+
+const TOOLS: &str = r#"
+local count = 2
+editor.command({ title = "Plant a Row", run = function()
+    for i = 1, count do editor.add("Node2D", { name = "Tree" .. i }) end
+    editor.select("Tree1")
+    print("planted")
+end })
+editor.command({ title = "Break", run = function()
+    editor.add("Node2D", { name = "Half" })
+    error("no luck")
+end })
+editor.panel({ title = "Forest", draw = function(ui)
+    ui.number("How many", count, function(n) count = n end, { min = 1, max = 5, whole = true })
+    ui.button("Plant", function()
+        for i = 1, count do editor.add("Node2D", { name = "Pine" .. i }) end
+    end)
+end })
+editor.inspector({ class = "Node2D", title = "Forest", draw = function(ui, node)
+    ui.toggle("Seen", editor.get(node, "visible"), function(on)
+        editor.set(node, "visible", on)
+    end)
+end })
+"#;
+
+/// Frames enough for the editor to look at the plugins' files again.
+fn wait_for_files(e: &mut Editor) {
+    for _ in 0..70 {
+        step(e, Input::default());
+    }
+}
+
+fn plugins_menu(e: &Editor) -> Option<Vec<(NodeId, String)>> {
+    let m = panel::<MenuBar>(&e.tree).unwrap().clone();
+    let menu = m.menus.iter().find(|m| m.title == "Plugins").unwrap();
+    e.tree
+        .get_as::<Button>(menu.button)
+        .unwrap()
+        .base()
+        .visible
+        .then(|| {
+            let text = |b: NodeId| e.tree.get_as::<Button>(b).unwrap().text.clone();
+            menu.items.iter().map(|(b, _)| (*b, text(*b))).collect()
+        })
+}
+
+fn pick_command(e: &mut Editor, title: &str) {
+    let m = panel::<MenuBar>(&e.tree).unwrap().clone();
+    let button = m
+        .menus
+        .iter()
+        .find(|m| m.title == "Plugins")
+        .unwrap()
+        .button;
+    click(e, button);
+    let items = plugins_menu(e).unwrap();
+    click(e, items.iter().find(|(_, t)| t == title).unwrap().0);
+}
+
+fn children(e: &Editor) -> Vec<String> {
+    let doc = &app(e).doc;
+    let tree = doc.tree();
+    let names = tree.children(doc.root()).iter();
+    names
+        .map(|&c| tree.get(c).unwrap().name().to_string())
+        .collect()
+}
+
+fn said(e: &Editor, text: &str) -> bool {
+    let lines = app(e).output.iter();
+    lines.map(|l| format!("{l:?}")).any(|l| l.contains(text))
+}
+
+fn inspector(e: &Editor) -> Inspector {
+    panel::<Inspector>(&e.tree).unwrap().clone()
+}
+
+/// ADR-147: what `editor/main.luau` adds, used with the mouse and the
+/// keys, in the window.
+#[test]
+fn a_plugins_commands_panel_and_section_work_in_the_window() {
+    let (mut e, game, _, _) = editor();
+    assert_eq!(plugins_menu(&e), None, "no command, no menu");
+    let main = game.join("plugins/kit/editor/main.luau");
+    write(main.clone(), TOOLS);
+    wait_for_files(&mut e);
+    let titles = |e: &Editor| -> Vec<String> {
+        plugins_menu(e)
+            .unwrap()
+            .into_iter()
+            .map(|(_, t)| t)
+            .collect()
+    };
+    assert_eq!(titles(&e), ["Plant a Row", "Break"]);
+    assert!(
+        children(&e).is_empty() && !app(&e).doc.is_dirty(),
+        "loading changes nothing"
+    );
+
+    // A command: one undo step, its selection, its words in the Output.
+    pick_command(&mut e, "Plant a Row");
+    assert_eq!(children(&e), ["Tree1", "Tree2"]);
+    let tree1 = app(&e).doc.find("Tree1");
+    assert!(tree1.is_some() && app(&e).selected == tree1);
+    assert!(said(&e, "planted"));
+
+    // The section on the selected node, and the scene it changes.
+    let i = inspector(&e);
+    assert_eq!(i.plugin_rows.len(), 1);
+    click(&mut e, i.plugin_rows[0].button().unwrap());
+    let visible = |e: &Editor| {
+        let doc = &app(e).doc;
+        doc.tree()
+            .get(tree1.unwrap())
+            .unwrap()
+            .get_property("visible")
+            .unwrap()
+    };
+    assert_eq!(visible(&e).as_bool(), Some(false));
+    assert_eq!(inspector(&e).plugin_rows[0].value.as_bool(), Some(false));
+    request(&mut e, EditorCommand::Undo);
+    assert_eq!(visible(&e).as_bool(), Some(true));
+    request(&mut e, EditorCommand::Undo);
+    assert!(children(&e).is_empty(), "one undo takes the whole row back");
+
+    // One that fails leaves nothing, and says where.
+    pick_command(&mut e, "Break");
+    assert!(children(&e).is_empty());
+    assert!(said(&e, "plugins/kit/editor/main.luau:10: no luck"));
+
+    // The panel: a number kept to its range, the same field after, and
+    // a button that uses it.
+    let tab = inspector(&e).plugins_tab;
+    click(&mut e, tab);
+    let i = inspector(&e);
+    assert_eq!(i.panel_rows.len(), 1);
+    let label = e.tree.get_as::<Label>(i.panel_rows[0].label).unwrap();
+    assert_eq!(label.text, "How many", "the plugin's own words");
+    let field = i.panel_rows[0].fields()[0];
+    type_in(&mut e, field, "9");
+    press(&mut e, Key::Enter);
+    let i = inspector(&e);
+    assert_eq!(
+        i.panel_rows[0].fields()[0],
+        field,
+        "not made again under the keys"
+    );
+    assert_eq!(e.tree.get_as::<TextInput>(field).unwrap().text(), "5");
+    click(&mut e, i.panel_actions[0].0);
+    assert_eq!(children(&e).len(), 5);
+    request(&mut e, EditorCommand::Undo);
+    assert!(children(&e).is_empty());
+
+    // The script saved again is taken in, a broken one says why.
+    write(
+        main.clone(),
+        "editor.command({ title = \"Only\", run = function() end })",
+    );
+    wait_for_files(&mut e);
+    assert_eq!(titles(&e), ["Only"]);
+    let i = inspector(&e);
+    let tab = e.tree.get_as::<Button>(i.plugins_tab).unwrap();
+    assert!(!tab.base().visible, "no panel, no tab");
+    assert_eq!(i.page, ember_editor::app::inspector::Page::Properties);
+    write(main.clone(), "editor.command({ title = 3 })");
+    wait_for_files(&mut e);
+    assert_eq!(plugins_menu(&e), None);
+    assert!(said(&e, "`title` is a text"));
+
+    // Turned off in the dialog: gone at once.
+    write(main, TOOLS);
+    wait_for_files(&mut e);
+    assert!(plugins_menu(&e).is_some());
+    request(
+        &mut e,
+        EditorCommand::Plugin(PluginChange::Enable("kit".into(), false)),
+    );
+    assert_eq!(plugins_menu(&e), None);
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let done = std::process::Command::new("git")
+        .current_dir(dir)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_WORK_TREE")
+        .args(["-c", "user.name=Tester", "-c", "user.email=t@example.com"])
+        .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=none"])
+        .args(["-c", "init.defaultBranch=main", "-c", "core.autocrlf=false"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(done.status.success(), "git {args:?}: {done:?}");
+}
+
+/// Frames until git's thread has answered.
+fn wait_for_git(e: &mut Editor) {
+    let start = std::time::Instant::now();
+    while !app(e).plugins.busy.is_empty() {
+        assert!(start.elapsed().as_secs() < 60, "git did not answer");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        step(e, Input::default());
+    }
+    settle(e);
+}
+
+/// ADR-148: an address typed in the Library page, a newer version shown
+/// with what changed before it is taken, and a lost folder got again.
+#[test]
+fn a_git_address_adds_a_plugin_and_shows_what_an_update_changes() {
+    let (mut e, game, _, config) = editor();
+    let trash = trash();
+    let repo = config.parent().unwrap().join("kits");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    let ron = |name: &str, version: &str| format!("(name: {name:?}, version: {version:?})");
+    let commit = |message: &str| {
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-q", "-m", message]);
+    };
+    write(repo.join("glow/plugin.ron"), &ron("Glow", "1.0.0"));
+    write(repo.join("glow/glow.luau"), "return 1\n");
+    commit("Glow");
+    let path = repo.display().to_string().replace('\\', "/");
+    let url = format!("file:///{}", path.trim_start_matches('/'));
+
+    open_plugins(&mut e);
+    assert!(dialog(&e).check.is_none(), "no plugin came from an address");
+    let d = dialog(&e);
+    click(&mut e, d.shell.nav[1]);
+    let add = |e: &mut Editor, text: &str| {
+        let d = dialog(e);
+        e.tree
+            .get_as_mut::<TextInput>(d.address_field)
+            .unwrap()
+            .set_text(text);
+        click(e, d.add_address);
+    };
+    add(&mut e, "kits");
+    let note = &app(&e).plugins.note;
+    assert!(note.contains("is not an address"), "{note}");
+
+    // One plugin, new to the game: added at once.
+    add(&mut e, &url);
+    assert!(app(&e).plugins.busy.starts_with("Getting "));
+    step(&mut e, Input::default());
+    let button = dialog(&e).add_address;
+    assert!(e.tree.get_as::<Button>(button).unwrap().is_disabled());
+    wait_for_git(&mut e);
+    assert_eq!(app(&e).plugins.note, "Added Glow 1.0.0, and turned it on");
+    assert!(file(&game).is_enabled("glow"));
+    assert!(game.join("plugins.lock").is_file());
+    assert!(!e.tree.get_as::<Button>(button).unwrap().is_disabled());
+
+    // A choice, and one the game has from elsewhere: listed, not taken.
+    write(repo.join("glow/plugin.ron"), &ron("Glow", "1.1.0"));
+    write(repo.join("kit/plugin.ron"), &ron("Kit", "7.0.0"));
+    commit("Glow warmer, and a kit");
+    add(&mut e, &url);
+    wait_for_git(&mut e);
+    let d = dialog(&e);
+    let ids: Vec<&str> = d.offers.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(ids, ["glow", "kit"]);
+    assert_eq!(version_in(&game, "kit"), "1.0.0");
+    click(&mut e, d.offers[1].1.unwrap());
+    assert_eq!(version_in(&game, "kit"), "7.0.0");
+    assert_eq!(dialog(&e).offers[1].1, None, "it is in the game now");
+
+    // What changed is shown first, and what the game changed itself.
+    write(game.join("plugins/glow/glow.luau"), "return 9\n");
+    let d = dialog(&e);
+    click(&mut e, d.shell.nav[0]);
+    let check = dialog(&e).check.unwrap();
+    click(&mut e, check);
+    wait_for_git(&mut e);
+    assert_eq!(app(&e).plugins.note, "1 newer version: see what changed");
+    assert_eq!(version_in(&game, "glow"), "1.0.0", "not taken yet");
+    let words: Vec<String> = e
+        .tree
+        .iter()
+        .filter_map(|(id, _)| Some(e.tree.get_as::<Label>(id)?.text.clone()))
+        .collect();
+    assert!(words.iter().any(|w| w == "•  Glow warmer, and a kit"));
+    let update = &app(&e).plugins.updates["glow"];
+    assert!(update.warning().unwrap().contains("glow.luau"));
+    let d = dialog(&e);
+    assert_eq!(d.updates.len(), 1);
+    click(&mut e, d.updates[0].1);
+    assert_eq!(version_in(&game, "glow"), "1.1.0");
+    let old = std::fs::read_to_string(trash.join("glow/glow.luau")).unwrap();
+    assert_eq!(old, "return 9\n");
+    assert!(app(&e).plugins.updates.is_empty());
+
+    // A folder that is gone.
+    let d = dialog(&e);
+    click(&mut e, d.shell.primary);
+    std::fs::remove_dir_all(game.join("plugins/glow")).unwrap();
+    open_plugins(&mut e);
+    let d = dialog(&e);
+    let row = d.rows.iter().find(|r| r.id == "glow").unwrap();
+    click(&mut e, row.restore.unwrap());
+    wait_for_git(&mut e);
+    assert_eq!(app(&e).plugins.note, "Glow is back, as it was");
+    assert_eq!(version_in(&game, "glow"), "1.1.0");
+
+    // An update shown goes with the plugin it is for.
+    write(repo.join("glow/plugin.ron"), &ron("Glow", "1.2.0"));
+    commit("Glow once more");
+    let d = dialog(&e);
+    click(&mut e, d.check.unwrap());
+    wait_for_git(&mut e);
+    let d = dialog(&e);
+    assert_eq!(d.updates.len(), 1);
+    let row = d.rows.iter().find(|r| r.id == "glow").unwrap();
+    click(&mut e, row.remove);
+    assert!(app(&e).plugins.updates.is_empty() && dialog(&e).updates.is_empty());
+
+    // Closing drops what git was asked.
+    let d = dialog(&e);
+    click(&mut e, d.check.unwrap());
+    press(&mut e, Key::Escape);
+    assert!(app(&e).plugins.busy.is_empty() && !dialog(&e).is_open(&e.tree));
 }

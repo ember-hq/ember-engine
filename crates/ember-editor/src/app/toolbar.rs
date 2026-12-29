@@ -246,7 +246,11 @@ impl Toolbar {
                 .with_padding(space::xy(space::SM, (TOP_H - CONTROL_H) / 2.0))
                 .with_anchors(Anchors::FULL_RECT),
         );
-        let menus_slot = add(tree, bar, HBox::new().with_spacing(space::XXS));
+        let menus_slot = add(
+            tree,
+            bar,
+            HBox::new().with_spacing(space::XXS).collapsing_hidden(),
+        );
         let brand = add(
             tree,
             menus_slot,

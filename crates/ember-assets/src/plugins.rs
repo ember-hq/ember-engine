@@ -42,6 +42,10 @@ pub const PLUGIN_FILE: &str = "plugin.ron";
 /// The game's file, at its root: which plugins are on.
 pub const PLUGINS_FILE: &str = "plugins.ron";
 
+/// The game's file that keeps which address and commit each plugin came
+/// from (ADR-148). The editor reads and writes it; no build has it.
+pub const PLUGINS_LOCK: &str = "plugins.lock";
+
 /// The version of both formats this build reads and writes.
 pub const PLUGIN_FORMAT: u32 = 1;
 
@@ -935,6 +939,10 @@ impl ShippedPlugins {
     /// Whether a build takes the game path `path`. A path outside
     /// `plugins/` is not this rule's to refuse.
     pub fn takes(&self, path: &str) -> bool {
+        // It may name a private repository.
+        if path == PLUGINS_LOCK {
+            return false;
+        }
         let Some(rest) = path
             .strip_prefix(PLUGINS_DIR)
             .and_then(|r| r.strip_prefix('/'))

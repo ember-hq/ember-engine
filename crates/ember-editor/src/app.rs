@@ -57,6 +57,7 @@ pub mod outline;
 pub mod output;
 pub mod pace;
 pub mod palette;
+pub mod plugin_rows;
 pub mod plugins_view;
 pub mod preview;
 pub mod procgen_view;
@@ -319,6 +320,8 @@ pub enum EditorCommand {
     },
     /// A change made in Editor Settings (D7.7).
     EditorSetting(editor_settings::Change),
+    /// A command a plugin of the game adds, or a row it drew (ADR-147).
+    AskPlugin(crate::plugin_editors::Ask),
     /// File › Plugins…: the game's plugins and the library's (ADR-144).
     OpenPlugins {
         page: plugins_view::PluginsPage,
@@ -690,6 +693,10 @@ pub struct EditorApp {
     pub prefs: editor_settings::PrefsState,
     /// The Plugins dialog's state (ADR-144).
     pub plugins: plugins_view::PluginsState,
+    /// What the plugins' editor scripts show (ADR-147).
+    plugins_ui: plugin_rows::PluginsUi,
+    /// Git at work for the Plugins dialog.
+    plugin_job: Option<plugins_view::Job>,
     /// Autosave's copies and the question about what a gone editor left
     /// (D9).
     pub autosave: autosave::Autosave,
@@ -867,6 +874,8 @@ impl EditorApp {
             storage: None,
             prefs: editor_settings::PrefsState::default(),
             plugins: plugins_view::PluginsState::default(),
+            plugins_ui: plugin_rows::PluginsUi::default(),
+            plugin_job: None,
             autosave: Default::default(),
             locks: Default::default(),
             files_stale: true,
@@ -1888,6 +1897,7 @@ impl EditorApp {
                 ));
             }
         }
+        let plugins = self.plugin_sections(id);
         inspector::Extras {
             overridden,
             editable: !self.doc.is_locked(id),
@@ -1898,6 +1908,7 @@ impl EditorApp {
             material: self.material_view(id),
             clips: self.clips_view(id),
             procgen: procgen_view::procgen_view(&self.doc, id),
+            plugins,
         }
     }
 
@@ -4613,6 +4624,7 @@ impl EditorApp {
                 EditorCommand::ToggleConsole
                 | EditorCommand::ClearConsole
                 | EditorCommand::ConsoleRun(_) => self.console_command(command, ctx),
+                EditorCommand::AskPlugin(ask) => self.ask_plugin(&ask, ctx),
                 EditorCommand::ToggleBridge => self.toggle_bridge(),
                 EditorCommand::PlayDemo(index) => self.play_demo(index),
                 EditorCommand::TogglePick => self.set_picking(!self.picking()),
@@ -5164,6 +5176,7 @@ impl EditorApp {
                 i.show(ctx, doc, selected, &extras)
             });
         }
+        self.sync_plugins(ctx);
         self.sync_live(ctx);
         self.sync_profiling();
         self.sync_docks(ctx);
@@ -5308,6 +5321,8 @@ impl EditorApp {
     /// The game's plugins changed: what was read of its scripts (their
     /// exports, what is wrong in the open one) went by the old ones.
     fn plugins_changed(&mut self) {
+        // Their editor scripts are looked at in the next frame.
+        self.plugins_ui.poll_in = 0.0;
         self.script_infos.clear();
         self.script_checked = None;
         self.inspector_stale = true;
@@ -6122,6 +6137,8 @@ impl Node for EditorApp {
             self.check_script(tree);
         }
         self.poll_scripts(dt, tree);
+        self.poll_plugins(dt);
+        self.poll_plugin_job();
         // The script view's keys: Ctrl+S saves the script, Ctrl+Z / Y
         // undo its typing, Ctrl+F finds.
         let (save, undo, redo) = if modal {
