@@ -94,8 +94,8 @@ fn main() {
 `make example` runs a longer one, and `make doc` opens the Rust API.
 
 **Two complete games** to read, one in Rust and one in Luau only, are in the
-[starter kit](https://github.com/ember-hq/ember-starter-kit). It is still on
-engine 0.4.3, so what it says about drawing and web pages is out of date.
+[starter kit](https://github.com/ember-hq/ember-starter-kit), which is on
+engine 0.6.1.
 
 ## What is in it
 
