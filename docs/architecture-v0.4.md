@@ -132,9 +132,10 @@ Around it:
 | Dev console | `ember-player <folder>` | off unless `dev_console: true` |
 | The editor, its shell, bridge, commands and pictures | yes | none |
 
-The page loads `mq_js_bundle.js`, then `ember_storage.js`,
-`ember_platform.js` and, for a scripted game, `wasi_shim.js`, each a
-miniquad plugin whose version the wasm checks. `scripts/build-web.sh`
+The page loads `mq_js_bundle.js`, then `ember_storage.js` and
+`ember_platform.js`, each a miniquad plugin whose version the wasm checks.
+Luau's C++ runtime needs no JavaScript: `ember-script` answers its WASI
+calls in Rust. `scripts/build-web.sh`
 puts them beside the game; `make web-check` plays two games in headless
 Chromium, Firefox and WebKit.
 

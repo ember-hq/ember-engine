@@ -55,7 +55,7 @@ This builds, in `target/release/`:
 - `ember-editor`, the editor;
 - `ember-player`, the desktop player;
 - `web-player/`, the web player: a page, the player's `.wasm` file and
-  four small JavaScript files.
+  three small JavaScript files.
 
 The first time takes about three minutes on an Apple Silicon Mac. Later
 runs take seconds.
@@ -131,7 +131,6 @@ my-game/
       mq_js_bundle.js     the loader for the player
       ember_storage.js    saves, in the browser's storage
       ember_platform.js   fullscreen, the clipboard, files, gamepads
-      wasi_shim.js        what the script language needs in a browser
       project.files       the list of your game's files
       game.eproject       your game's files, as they are
       actions.ron
