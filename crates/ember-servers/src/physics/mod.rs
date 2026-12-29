@@ -13,6 +13,7 @@ mod linear;
 pub mod rigid;
 pub mod shape;
 
+pub use ember_physics::grains;
 pub use linear::LinearPhysics;
 pub use rigid::{
     EmberRigid, MAX_POLYGON_CORNERS, PieceShape, RigidBodyDef, RigidEvent, RigidJointDef,

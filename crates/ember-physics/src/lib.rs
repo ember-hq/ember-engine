@@ -25,6 +25,7 @@ pub mod dynamic_tree;
 pub mod ember;
 pub mod events;
 pub mod geometry;
+pub mod grains;
 pub mod hull;
 pub mod id;
 pub mod id_pool;

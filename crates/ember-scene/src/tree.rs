@@ -1438,6 +1438,7 @@ impl NodeTree {
                     || any.is::<crate::ChunkedTileMap>()
                     || any.is::<crate::SurfaceLayer2D>()
                     || any.is::<crate::CarvableSprite>()
+                    || any.is::<crate::Grains2D>()
                     || any.is::<crate::library::physics::CollisionShape2D>()
                     || any.is::<crate::library::physics::Area2D>()
                     || any.is::<crate::library::physics::StaticBody2D>()

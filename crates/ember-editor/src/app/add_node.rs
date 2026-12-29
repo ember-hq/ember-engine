@@ -235,6 +235,11 @@ pub fn class_info(class: &str) -> ClassInfo {
             "Snow everywhere the camera looks, in near and far layers, from light snow to a blizzard. The wind carries it, and it can thicken a whiteout pass.",
             None,
         ),
+        "Grains2D" => (
+            "Sand, corn, beads: up to 100,000 loose grains",
+            "A box of small round grains with mass and friction. They fall, pile up, run through gaps, turn wheels and carry crates. A script pours them in, pushes them and counts them.",
+            None,
+        ),
         "Decals2D" => (
             "Marks left in the world: footprints, tracks",
             "Keeps marks stamped from a script (decals:stamp) at world points: footprints, drag lines, chop marks. It keeps a set number, draws only what the camera sees, and can let them fade.",

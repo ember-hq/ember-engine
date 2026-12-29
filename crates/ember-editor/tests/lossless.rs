@@ -48,6 +48,18 @@ const COVERED: &[(&str, &str)] = &[
         "crates/ember-editor/tests/lossless.rs",
     ),
     (
+        "crates/ember-player/hourglass/scenes/crate.escene",
+        "crates/ember-editor/tests/lossless.rs",
+    ),
+    (
+        "crates/ember-player/hourglass/scenes/critter.escene",
+        "crates/ember-editor/tests/lossless.rs",
+    ),
+    (
+        "crates/ember-player/hourglass/scenes/main.escene",
+        "crates/ember-editor/tests/lossless.rs",
+    ),
+    (
         "crates/ember-player/passcheck/scenes/main.escene",
         "crates/ember-editor/tests/lossless.rs",
     ),
@@ -336,6 +348,27 @@ fn the_snow_check_game_saves_unchanged() {
     let saved = std::fs::read_to_string(&path).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(saved, text);
+}
+
+/// The 100,000 grains demo (ADR-154): its room and the two scenes it
+/// spawns.
+#[test]
+fn the_hourglass_demo_saves_unchanged() {
+    let game = repo().join("crates/ember-player/hourglass");
+    let dir = std::env::temp_dir().join(format!("ember-hourglass-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("scenes")).unwrap();
+    std::fs::copy(game.join("game.eproject"), dir.join("game.eproject")).unwrap();
+    for name in ["main", "critter", "crate"] {
+        let path = dir.join(format!("scenes/{name}.escene"));
+        std::fs::copy(game.join(format!("scenes/{name}.escene")), &path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let mut classes = ember_scene::builtin_classes();
+        ember_ui::register_classes(&mut classes);
+        let mut doc = Document::open(&path, classes).unwrap();
+        doc.save().unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "{name}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// The matter check's game (ADR-153) opens and saves byte for byte, and the

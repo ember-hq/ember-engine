@@ -3117,3 +3117,49 @@ end
         other => panic!("{other:?}"),
     }
 }
+
+/// ADR-154: a script pours, pushes, counts and takes out grains in world
+/// positions.
+#[test]
+fn scripts_work_loose_grains() {
+    let mut tree = rooted("scripts/a.luau");
+    let mut g = ember_scene::Grains2D::new();
+    g.size = Vec2::new(200.0, 100.0);
+    g.grain_size = 4.0;
+    g.max_grains = 500;
+    spawn(&mut tree, g);
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            r#"
+export = { filled = 0, outside = 0, box = 0, poured = 0, gone = 0, left = 0, full = 0, none = 9 }
+function ready(self)
+    local s = self:get_node("Grains2D")
+    s.position = vec2(1000, 50)
+    self.filled = s:fill_grains(vec2(1010, 60), vec2(40, 20), { r = 1, g = 0, b = 0 })
+    self.outside = s:fill_grains(vec2(0, 0), vec2(40, 20))
+    self.box = s:count_grains(vec2(1000, 50), vec2(100, 100))
+    self.poured = s:pour_grains(vec2(1150, 90), 10, 25, vec2(0, 30))
+    self.gone = s:remove_grains(vec2(1150, 90), 11)
+    self.left = s:count_grains()
+    s:push_grains(vec2(1030, 70), 40, vec2(10, 0))
+    s:blast_grains(vec2(1030, 70), 40, 100)
+    self.full = s:fill_grains(vec2(1000, 50), vec2(200, 100)) + self.left
+    s:remove_grains()
+    self.none = s:count_grains()
+end
+"#,
+        )],
+    );
+    g.frames(2);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    let root = g.tree.root().unwrap();
+    let n = |name: &str| g.field(root, name).unwrap().as_f64().unwrap();
+    assert!((40.0..70.0).contains(&n("filled")), "{}", n("filled"));
+    assert_eq!(n("outside"), 0.0);
+    assert_eq!(n("box"), n("filled"));
+    assert_eq!((n("poured"), n("gone")), (25.0, 25.0));
+    assert_eq!(n("left"), n("filled"));
+    assert_eq!((n("full"), n("none")), (500.0, 0.0));
+}

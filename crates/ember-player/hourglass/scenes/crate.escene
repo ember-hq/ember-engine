@@ -1,0 +1,32 @@
+(
+    format: 1,
+    uid: "uid://ember_hourglass_crate",
+    nodes: [
+        (
+            name: "Crate",
+            class: "RigidBody2D",
+            properties: {
+                "density": Float(0.8),
+                "friction": Float(0.6),
+            },
+        ),
+        (
+            name: "Shape",
+            class: "CollisionShape2D",
+            parent: ".",
+            properties: {
+                "size": Vec2(38.0, 38.0),
+            },
+        ),
+        (
+            name: "Picture",
+            class: "Sprite",
+            parent: ".",
+            properties: {
+                "filter": String("Linear"),
+                "texture": String("art/crate.png"),
+                "z": Float(4.0),
+            },
+        ),
+    ],
+)

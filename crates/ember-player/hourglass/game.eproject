@@ -1,0 +1,21 @@
+// The Great Hourglass (ADR-154): 100,000 grains of sand with mass and
+// friction, among wheels, crates, chains, lights, particles and 200
+// scripted critters, at 60 frames a second on a laptop's release build.
+// Play it with `make player PROJECT=crates/ember-player/hourglass`.
+(
+    format: 1,
+    name: "The Great Hourglass",
+    slug: "ember-hourglass",
+    version: "0.1.0",
+    window: (
+        width: 1440,
+        height: 810,
+        virtual_resolution: Some((1920, 1080)),
+        high_dpi: true,
+    ),
+    main_scene: "scenes/main.escene",
+    actions: Some("actions.ron"),
+    physics: (
+        pixels_per_metre: 64.0,
+    ),
+)

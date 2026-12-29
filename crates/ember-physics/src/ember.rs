@@ -594,6 +594,13 @@ impl PhysicsWorld {
             .map_or(0.0, |id| body_get_mass(&self.world, id))
     }
 
+    /// How hard it is to turn, about its centre of mass (kg·m²).
+    pub fn inertia(&self, handle: u64) -> f32 {
+        self.body_id(handle).map_or(0.0, |id| {
+            body_get_mass_data(&self.world, id).rotational_inertia
+        })
+    }
+
     /// The body's centre of mass in world space.
     pub fn center_of_mass(&self, handle: u64) -> Option<Vec2> {
         let id = self.body_id(handle)?;
