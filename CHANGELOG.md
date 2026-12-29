@@ -5,6 +5,22 @@ All notable changes to the Ember engine and its editor. Entries up to
 (ADR-nnn) are kept in the project's design notes, with a public digest in
 the starter kit.
 
+## [Unreleased]
+
+### Added
+
+- **Plugins can add to the editor** (ADR-147). A plugin's
+  `editor/main.luau` adds commands to a **Plugins** menu, panels to a
+  Plugins tab in the right dock, and sections to the inspector for the
+  nodes of a class. A panel's `draw` function lists rows (`ui.number`,
+  `ui.choice`, `ui.color`, `ui.button`…) and the editor shows them as it
+  shows its own. Everything one click does is one undo step, undone
+  whole if the script fails. Loading a plugin or drawing its panel
+  changes nothing in the game. Scripts load again when they are saved,
+  and `ember-editor check` says when one does not load. Editor scripts
+  can also read and set the selection: `editor.selection()` and
+  `editor.select(nodes)`.
+
 ## [0.5.0] — 2026-12-28
 
 The desktop has a new renderer. Games, the player and the editor draw

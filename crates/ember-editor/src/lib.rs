@@ -48,6 +48,7 @@ pub mod perf;
 pub mod pictures;
 pub mod play;
 pub mod play_window;
+pub mod plugin_editors;
 pub mod plugins;
 pub mod prefs;
 pub mod project;

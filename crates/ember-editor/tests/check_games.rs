@@ -590,6 +590,35 @@ fn check_compiles_a_shader_with_no_window() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// ADR-147: an editor script that does not load would add nothing to
+/// the editor; `check` says why, at its line.
+#[test]
+fn a_plugins_editor_script_that_does_not_load_is_told() {
+    let dir = temp("plugin-editor");
+    write(&dir, "game.eproject", PROJECT);
+    write(&dir, "scenes/main.escene", &scene(&[]));
+    write(&dir, "plugins/kit/plugin.ron", "(name: \"Kit\")");
+    write(&dir, "plugins.ron", "(plugins: {\"kit\": (enabled: true)})");
+    let main = "plugins/kit/editor/main.luau";
+    write(
+        &dir,
+        main,
+        "editor.command({ title = \"A\", run = function() end })\n",
+    );
+    assert_eq!(lines(&dir), Vec::<String>::new());
+    write(&dir, main, "\neditor.remove(\"Main\")\n");
+    assert_eq!(
+        lines(&dir),
+        [
+            "plugins/kit/editor/main.luau:2: editor.remove works in a command or a draw function, \
+          not while the plugin loads"
+        ]
+    );
+    write(&dir, main, "editor.command({\n");
+    assert_eq!(lines(&dir).len(), 1, "told once: {:?}", lines(&dir));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The editor gives no name with a quote in it, but a picture made
 /// elsewhere may have one, and it loads.
 #[test]

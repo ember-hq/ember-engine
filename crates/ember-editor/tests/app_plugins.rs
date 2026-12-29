@@ -12,8 +12,8 @@ use ember_core::MainLoop;
 use ember_core::math::Rect;
 use ember_editor::Document;
 use ember_editor::app::{
-    AddNodeDialog, EditorApp, EditorCommand, MenuBar, PluginChange, PluginsDialog, build_app_tree,
-    panel,
+    AddNodeDialog, EditorApp, EditorCommand, Inspector, MenuBar, PluginChange, PluginsDialog,
+    build_app_tree, panel,
 };
 use ember_editor::prefs::EditorSettings;
 use ember_input::{Input, InputSink, Key};
@@ -544,4 +544,183 @@ fn a_plugin_that_does_not_read_or_is_not_there_can_be_turned_off() {
     click(&mut e, d.rows[1].remove);
     assert!(!file(&game).plugins.contains_key("lost"));
     assert_eq!(app(&e).plugins.note, "Removed lost from plugins.ron");
+}
+
+const TOOLS: &str = r#"
+local count = 2
+editor.command({ title = "Plant a Row", run = function()
+    for i = 1, count do editor.add("Node2D", { name = "Tree" .. i }) end
+    editor.select("Tree1")
+    print("planted")
+end })
+editor.command({ title = "Break", run = function()
+    editor.add("Node2D", { name = "Half" })
+    error("no luck")
+end })
+editor.panel({ title = "Forest", draw = function(ui)
+    ui.number("How many", count, function(n) count = n end, { min = 1, max = 5, whole = true })
+    ui.button("Plant", function()
+        for i = 1, count do editor.add("Node2D", { name = "Pine" .. i }) end
+    end)
+end })
+editor.inspector({ class = "Node2D", title = "Forest", draw = function(ui, node)
+    ui.toggle("Seen", editor.get(node, "visible"), function(on)
+        editor.set(node, "visible", on)
+    end)
+end })
+"#;
+
+/// Frames enough for the editor to look at the plugins' files again.
+fn wait_for_files(e: &mut Editor) {
+    for _ in 0..70 {
+        step(e, Input::default());
+    }
+}
+
+fn plugins_menu(e: &Editor) -> Option<Vec<(NodeId, String)>> {
+    let m = panel::<MenuBar>(&e.tree).unwrap().clone();
+    let menu = m.menus.iter().find(|m| m.title == "Plugins").unwrap();
+    e.tree
+        .get_as::<Button>(menu.button)
+        .unwrap()
+        .base()
+        .visible
+        .then(|| {
+            let text = |b: NodeId| e.tree.get_as::<Button>(b).unwrap().text.clone();
+            menu.items.iter().map(|(b, _)| (*b, text(*b))).collect()
+        })
+}
+
+fn pick_command(e: &mut Editor, title: &str) {
+    let m = panel::<MenuBar>(&e.tree).unwrap().clone();
+    let button = m
+        .menus
+        .iter()
+        .find(|m| m.title == "Plugins")
+        .unwrap()
+        .button;
+    click(e, button);
+    let items = plugins_menu(e).unwrap();
+    click(e, items.iter().find(|(_, t)| t == title).unwrap().0);
+}
+
+fn children(e: &Editor) -> Vec<String> {
+    let doc = &app(e).doc;
+    let tree = doc.tree();
+    let names = tree.children(doc.root()).iter();
+    names
+        .map(|&c| tree.get(c).unwrap().name().to_string())
+        .collect()
+}
+
+fn said(e: &Editor, text: &str) -> bool {
+    let lines = app(e).output.iter();
+    lines.map(|l| format!("{l:?}")).any(|l| l.contains(text))
+}
+
+fn inspector(e: &Editor) -> Inspector {
+    panel::<Inspector>(&e.tree).unwrap().clone()
+}
+
+/// ADR-147: what `editor/main.luau` adds, used with the mouse and the
+/// keys, in the window.
+#[test]
+fn a_plugins_commands_panel_and_section_work_in_the_window() {
+    let (mut e, game, _, _) = editor();
+    assert_eq!(plugins_menu(&e), None, "no command, no menu");
+    let main = game.join("plugins/kit/editor/main.luau");
+    write(main.clone(), TOOLS);
+    wait_for_files(&mut e);
+    let titles = |e: &Editor| -> Vec<String> {
+        plugins_menu(e)
+            .unwrap()
+            .into_iter()
+            .map(|(_, t)| t)
+            .collect()
+    };
+    assert_eq!(titles(&e), ["Plant a Row", "Break"]);
+    assert!(
+        children(&e).is_empty() && !app(&e).doc.is_dirty(),
+        "loading changes nothing"
+    );
+
+    // A command: one undo step, its selection, its words in the Output.
+    pick_command(&mut e, "Plant a Row");
+    assert_eq!(children(&e), ["Tree1", "Tree2"]);
+    let tree1 = app(&e).doc.find("Tree1");
+    assert!(tree1.is_some() && app(&e).selected == tree1);
+    assert!(said(&e, "planted"));
+
+    // The section on the selected node, and the scene it changes.
+    let i = inspector(&e);
+    assert_eq!(i.plugin_rows.len(), 1);
+    click(&mut e, i.plugin_rows[0].button().unwrap());
+    let visible = |e: &Editor| {
+        let doc = &app(e).doc;
+        doc.tree()
+            .get(tree1.unwrap())
+            .unwrap()
+            .get_property("visible")
+            .unwrap()
+    };
+    assert_eq!(visible(&e).as_bool(), Some(false));
+    assert_eq!(inspector(&e).plugin_rows[0].value.as_bool(), Some(false));
+    request(&mut e, EditorCommand::Undo);
+    assert_eq!(visible(&e).as_bool(), Some(true));
+    request(&mut e, EditorCommand::Undo);
+    assert!(children(&e).is_empty(), "one undo takes the whole row back");
+
+    // One that fails leaves nothing, and says where.
+    pick_command(&mut e, "Break");
+    assert!(children(&e).is_empty());
+    assert!(said(&e, "plugins/kit/editor/main.luau:10: no luck"));
+
+    // The panel: a number kept to its range, the same field after, and
+    // a button that uses it.
+    let tab = inspector(&e).plugins_tab;
+    click(&mut e, tab);
+    let i = inspector(&e);
+    assert_eq!(i.panel_rows.len(), 1);
+    let label = e.tree.get_as::<Label>(i.panel_rows[0].label).unwrap();
+    assert_eq!(label.text, "How many", "the plugin's own words");
+    let field = i.panel_rows[0].fields()[0];
+    type_in(&mut e, field, "9");
+    press(&mut e, Key::Enter);
+    let i = inspector(&e);
+    assert_eq!(
+        i.panel_rows[0].fields()[0],
+        field,
+        "not made again under the keys"
+    );
+    assert_eq!(e.tree.get_as::<TextInput>(field).unwrap().text(), "5");
+    click(&mut e, i.panel_actions[0].0);
+    assert_eq!(children(&e).len(), 5);
+    request(&mut e, EditorCommand::Undo);
+    assert!(children(&e).is_empty());
+
+    // The script saved again is taken in, a broken one says why.
+    write(
+        main.clone(),
+        "editor.command({ title = \"Only\", run = function() end })",
+    );
+    wait_for_files(&mut e);
+    assert_eq!(titles(&e), ["Only"]);
+    let i = inspector(&e);
+    let tab = e.tree.get_as::<Button>(i.plugins_tab).unwrap();
+    assert!(!tab.base().visible, "no panel, no tab");
+    assert_eq!(i.page, ember_editor::app::inspector::Page::Properties);
+    write(main.clone(), "editor.command({ title = 3 })");
+    wait_for_files(&mut e);
+    assert_eq!(plugins_menu(&e), None);
+    assert!(said(&e, "`title` is a text"));
+
+    // Turned off in the dialog: gone at once.
+    write(main, TOOLS);
+    wait_for_files(&mut e);
+    assert!(plugins_menu(&e).is_some());
+    request(
+        &mut e,
+        EditorCommand::Plugin(PluginChange::Enable("kit".into(), false)),
+    );
+    assert_eq!(plugins_menu(&e), None);
 }

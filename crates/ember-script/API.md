@@ -428,6 +428,8 @@ Only in an **editor script**, run by `ember-editor run <project> <script.luau>`,
 | `editor.scene() -> string?` | The open scene's path. |
 | `editor.scenes() -> { string }` | Every scene of the project, sorted. |
 | `editor.nodes(under?) -> { node }` | The nodes from `under` (default the root) down, in outline order: `{ path, name, class, script?, instance?, locked }`. |
+| `editor.selection() -> { string }` | The paths of the selected nodes, the main one first; empty with none. |
+| `editor.select(nodes)` | Selects a node by its path, or a list of them; `{}` clears the selection. Not an undo step. |
 | `editor.add(class, fields?) -> path` | Adds a node. `fields` may hold `parent` (default `"."`), `name`, `script`, `groups`, then properties and script exports: `editor.add("Sprite", { parent = "Room", texture = "art/bone.png", position = vec2(40, 200) })`. |
 | `editor.instance(scene, fields?) -> path` | Places an instance of another scene, with the same `fields` as `add` (no `script`). |
 | `editor.set(node, key, value) / editor.set(node, { key = value, … })` | Sets properties or script exports. A number takes the kind the property holds. A file it names (a texture, a tile set, a shader, a scene…) must be in the project: an error names the nearest one; `""` clears it. |
@@ -440,6 +442,30 @@ Only in an **editor script**, run by `ember-editor run <project> <script.luau>`,
 | `editor.connect(from, signal, to, method)` | Connects a signal of `from` to a function of `to`, saved with the scene. |
 | `editor.undo() -> boolean` | Undoes the last change (one `editor` call is one change); false if there was none. |
 | `editor.redo() -> boolean` | Does again what `undo` undid; false if there was nothing. |
+
+### In a plugin's `editor/main.luau`
+
+Run when the editor opens a game with the plugin on. While the file loads it adds what follows, and cannot edit; a `draw` function reads the scene; a command and a row's function edit it, each as one undo step. `require` loads the plugin's own files.
+
+| Call | |
+|---|---|
+| `editor.command({ title, run })` | Adds an item to the **Plugins** menu. `run()` is one undo step, whatever it does. |
+| `editor.panel({ title, draw })` | Adds a panel to the **Plugins** tab of the right dock. `draw(ui)` says what it shows. |
+| `editor.inspector({ class, title?, draw })` | Adds a section to the inspector for nodes of `class` (`"*"`: every node). `draw(ui, node)` gets the node's path. |
+| `editor.settings() -> table` | The plugin's settings, at the game's value or their default. Works anywhere in the plugin's editor scripts. |
+
+The rows of a `draw` function:
+
+| Call | |
+|---|---|
+| `ui.label(text)` | A line of text. |
+| `ui.heading(text)` | A title over the rows that follow. |
+| `ui.button(text, on_click)` | A button. `on_click()` is one undo step. |
+| `ui.toggle(label, value, on_change)` | A switch: `on_change(on)`. |
+| `ui.number(label, value, on_change, { min?, max?, whole? }?)` | A number, typed or dragged by its label: `on_change(n)`. |
+| `ui.text(label, value, on_change)` | A text field: `on_change(text)` on Return. |
+| `ui.choice(label, value, choices, on_change)` | One of a list of texts: `on_change(text)`. |
+| `ui.color(label, value, on_change)` | A colour `{ r =, g =, b =, a = }`: `on_change(color)`. |
 
 ## The console
 

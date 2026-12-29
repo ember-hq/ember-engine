@@ -397,6 +397,10 @@ pub struct Document {
     /// nodes that give no bounds and no `size` (a HUD's text): what the
     /// editor outlines and picks for them. See [`Self::record_drawn`].
     drawn: std::sync::Mutex<HashMap<NodeId, Rect>>,
+    /// How long [`Self::preview_procgen`] may take a frame:
+    /// [`PROCGEN_BUDGET`]. A test that counts remakes gives it plenty,
+    /// so a busy machine does not change the count.
+    pub procgen_budget: std::time::Duration,
 }
 
 /// A copied node (E3): an instance by its path and what its root holds
@@ -492,6 +496,7 @@ impl Document {
             final_newline: false,
             gesture: Vec::new(),
             drawn: Default::default(),
+            procgen_budget: PROCGEN_BUDGET,
         };
         doc.attach_resources();
         Ok(doc)
@@ -867,7 +872,7 @@ impl Document {
         // A big scatter makes what fits in this frame, nearest the middle
         // first, and the rest in the next ones (its older points stay
         // shown meanwhile): a dragged slider never stalls the editor.
-        let deadline = std::time::Instant::now() + PROCGEN_BUDGET;
+        let deadline = std::time::Instant::now() + self.procgen_budget;
         let out_of_time = || std::time::Instant::now() >= deadline;
         ember_scene::preview_procgen_of(
             &mut self.tree,
