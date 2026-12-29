@@ -86,7 +86,7 @@ pub use library::{
     nine_slices,
 };
 // Live pixels (ADR-153).
-pub use library::Matter2D;
+pub use library::{Matter2D, MatterEvent};
 pub use matter_window::MatterNeeded;
 // The winter world (v0.5 W1, ADR-125).
 pub use library::{

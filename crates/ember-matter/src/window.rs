@@ -10,6 +10,7 @@
 //!   block that was never seen is asked for ([`World::wanted`]).
 //! - **Back.** A block that slept catches up by the clock (`age.rs`).
 
+use crate::ground;
 use crate::mats::*;
 use crate::pack::{CELLS, from_text, pack, put_number, take_number, to_text, unpack};
 use crate::world::{BLOCK, Cell, Rect, World};
@@ -61,12 +62,36 @@ impl Clock {
     }
 }
 
+/// The weather the world began with: ground seen for the first time is made
+/// for it, whenever that is.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Began {
+    pub air: f32,
+    /// How warm the ground is far below, and how deep the frost.
+    pub deep: Option<f32>,
+    pub frost: f32,
+}
+
+/// Earth a script laid in a column of the part it fills, in the world's rows
+/// and also above and below the part: how deep a pixel lies does not depend
+/// on which part is filled first, nor on where the box is.
+#[derive(Clone, Copy)]
+struct Run {
+    from: i32,
+    to: i32,
+    soil: bool,
+}
+
 /// What a block was like when it was filled.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 struct Print {
-    /// Where its soil, stone, wood and the like are.
+    /// Where its soil, stone, wood and the like are, and what lies where:
+    /// the layer of soil, and whether it is cut or loose. Not its frost, nor
+    /// whether it is thawed: the weather does that.
     solids: u32,
     water: u32,
+    /// Of that, what is not in the soil.
+    free: u32,
 }
 
 impl Print {
@@ -74,12 +99,20 @@ impl Print {
         let mut p = Print::default();
         for (i, c) in cells.enumerate() {
             if (SOIL..=ASH).contains(&c.mat) {
-                let mut n = (i as u32) << 4 | c.mat as u32;
+                let kind = match c.mat {
+                    SOIL => c.life & ground::KEPT,
+                    // A stone of the ground, or one a script put.
+                    STONE => c.mass as u8,
+                    _ => 0,
+                };
+                let mut n = (kind as u32) << 16 | (i as u32) << 4 | c.mat as u32;
                 n = (n ^ n >> 7).wrapping_mul(0x9e37_79b1);
                 n = (n ^ n >> 15).wrapping_mul(0x85eb_ca77);
                 p.solids = p.solids.wrapping_add(n ^ n >> 13);
             }
-            p.water += water_in(c);
+            let water = water_in(c);
+            p.water += water;
+            p.free += if c.mat == SOIL { 0 } else { water };
         }
         p
     }
@@ -90,7 +123,10 @@ impl Print {
 pub(crate) fn water_in(c: &Cell) -> u32 {
     match c.mat {
         STEAM | SNOW.. => c.mass as u32,
-        SOIL | STONE | WOOD => c.mass as u32 + c.life as u32,
+        SOIL => c.mass as u32 + ground::soil_frost(c.life) as u32,
+        // Its mass says whose stone it is (`ground.rs`).
+        STONE => c.life as u32,
+        WOOD => c.mass as u32 + c.life as u32,
         _ => 0,
     }
 }
@@ -130,6 +166,7 @@ const NEW: Held = Held {
     print: Print {
         solids: 0,
         water: 0,
+        free: 0,
     },
 };
 
@@ -156,7 +193,13 @@ pub(crate) struct Window {
     kept: BTreeMap<Place, Kept>,
     /// Kept whole: to be packed, one a step.
     to_pack: std::collections::VecDeque<Place>,
-    filling: bool,
+    /// The part being filled, in the world's pixels, and what is laid in
+    /// each of its columns.
+    filling: Option<([i32; 4], Vec<Vec<Run>>)>,
+    /// What the world's own ground is strewn by.
+    salt: u32,
+    /// Known from the first step on.
+    began: Option<Began>,
 }
 
 /// What was changed in a world, to save and to give back.
@@ -176,6 +219,7 @@ struct Read {
     steam: u64,
     snow: u64,
     at: Place,
+    began: Began,
     /// Where, since when it slept, whether it did, and its cells packed.
     blocks: Vec<(Place, Clock, bool, Vec<u8>)>,
 }
@@ -196,8 +240,26 @@ impl Edits {
             .split_whitespace()
             .map(|w| w.parse().ok())
             .collect::<Option<_>>()?;
-        let [1, clock @ .., tick, rng, steam, snow, x, y] = words.as_slice() else {
+        let [
+            1,
+            clock @ ..,
+            tick,
+            rng,
+            steam,
+            snow,
+            x,
+            y,
+            air,
+            deep,
+            frost,
+        ] = words.as_slice()
+        else {
             return None;
+        };
+        // An `f32` as its bits.
+        let number = |n: i64| {
+            let n = f32::from_bits(u32::try_from(n).ok()?);
+            n.is_finite().then_some(n)
         };
         let clock: [i64; 6] = clock.try_into().ok()?;
         let clock = Clock::of(clock.map(|n| n.max(0) as u64));
@@ -228,6 +290,15 @@ impl Edits {
             steam: u64::try_from(*steam).ok()?,
             snow: u64::try_from(*snow).ok()?,
             at: (i32::try_from(*x).ok()?, i32::try_from(*y).ok()?),
+            began: Began {
+                air: number(*air)?,
+                deep: if *deep < 0 {
+                    None
+                } else {
+                    Some(number(*deep)?)
+                },
+                frost: number(*frost)?,
+            },
             blocks: self.blocks.iter().map(block).collect::<Option<_>>()?,
         })
     }
@@ -270,6 +341,7 @@ impl World {
         world.window = Some(Box::new(Window {
             at,
             held: vec![NEW; world.bw * world.bh],
+            salt: ground::hash(seed as i32, 0, 0x5eed),
             ..Window::default()
         }));
         world
@@ -329,7 +401,7 @@ impl World {
         match held.filled {
             Filled::Filling => true,
             // Filling the ground of one block changes no other.
-            _ if window.filling => false,
+            _ if window.filling.is_some() => false,
             Filled::Yes => {
                 held.edited = true;
                 true
@@ -337,6 +409,124 @@ impl World {
             // It is not there yet.
             _ => false,
         }
+    }
+
+    // ---- the world's own ground ---------------------------------------------
+
+    /// A pixel's place in the world.
+    #[inline(always)]
+    pub(crate) fn place(&self, x: usize, y: usize) -> [i32; 2] {
+        let [cx, cy] = self.corner();
+        [x as i32 + cx, y as i32 + cy]
+    }
+
+    /// What ground is made for: the weather now, or while a part is filled
+    /// that of the world's first step.
+    pub(crate) fn began(&self) -> Began {
+        let window = self.window.as_ref();
+        let first = window.filter(|w| w.filling.is_some()).and_then(|w| w.began);
+        first.unwrap_or(Began {
+            air: self.ambient,
+            deep: self.deep,
+            frost: self.frost_depth,
+        })
+    }
+
+    pub(crate) fn salt(&self) -> Option<u32> {
+        self.window.as_ref().map(|w| w.salt)
+    }
+
+    /// The part being filled in the box's pixels, or all that can change:
+    /// `[x0, y0, x1, y1]`, the last ones not in it.
+    pub(crate) fn may_change(&self) -> [i32; 4] {
+        let (rim, w, h) = (self.rim(), self.w as i32, self.h as i32);
+        let all = [rim, rim, w - rim, h - rim];
+        let Some(([x, y, wide, high], _)) = self.window.as_ref().and_then(|w| w.filling.as_ref())
+        else {
+            return all;
+        };
+        let [cx, cy] = self.corner();
+        let (x, y) = (x - cx, y - cy);
+        [
+            x.clamp(0, w),
+            y.clamp(0, h),
+            (x + wide).clamp(0, w),
+            (y + high).clamp(0, h),
+        ]
+    }
+
+    /// Remembers that `mat` was put in the box `[x, y, w, h]`, in the box's
+    /// pixels, while a part is filled.
+    pub(crate) fn lay(&mut self, [x, y, w, h]: [i32; 4], mat: u8) {
+        let [cx, cy] = self.corner();
+        let Some((part, columns)) = self.window.as_mut().and_then(|w| w.filling.as_mut()) else {
+            return;
+        };
+        let (from, to) = (y.saturating_add(cy), y.saturating_add(h).saturating_add(cy));
+        if from >= to {
+            return;
+        }
+        let first = x.saturating_add(cx).saturating_sub(part[0]);
+        for x in first.max(0)..first.saturating_add(w).min(part[2]) {
+            let runs = &mut columns[x as usize];
+            // What was there is gone.
+            let mut left = Vec::with_capacity(runs.len() + 2);
+            for r in runs.iter() {
+                if r.from < from {
+                    left.push(Run {
+                        to: r.to.min(from),
+                        ..*r
+                    });
+                }
+                if r.to > to {
+                    left.push(Run {
+                        from: r.from.max(to),
+                        ..*r
+                    });
+                }
+            }
+            if matches!(mat, SOIL | STONE) {
+                let soil = mat == SOIL;
+                left.push(Run { from, to, soil });
+            }
+            left.sort_unstable_by_key(|r| r.from);
+            *runs = left;
+        }
+    }
+
+    fn laid(&self, x: usize) -> Option<&[Run]> {
+        let (part, columns) = self.window.as_ref()?.filling.as_ref()?;
+        let x = self.place(x, 0)[0] - part[0];
+        Some(columns.get(usize::try_from(x).ok()?)?)
+    }
+
+    /// The first soil laid in column `x` of the part being filled, in the
+    /// world's rows. `None` when none is filled.
+    pub(crate) fn first_laid(&self, x: usize) -> Option<Option<i32>> {
+        Some(self.laid(x)?.iter().find(|r| r.soil).map(|r| r.from))
+    }
+
+    /// The earth laid in one piece with row `y` of column `x`: the box's rows
+    /// of it that are in the part being filled, and the world's row of its
+    /// first soil.
+    pub(crate) fn laid_with(&self, x: usize, y: usize) -> Option<(usize, usize, i32)> {
+        let runs = self.laid(x)?;
+        let [_, cy] = self.corner();
+        let row = y as i32 + cy;
+        let mut i = runs.iter().position(|r| r.to > row)?;
+        while i > 0 && runs[i - 1].to == runs[i].from {
+            i -= 1;
+        }
+        let mut last = i;
+        while last + 1 < runs.len() && runs[last].to == runs[last + 1].from {
+            last += 1;
+        }
+        let piece = &runs[i..=last];
+        // A wall of stone is as the air.
+        let first = piece.iter().find(|r| r.soil).map_or(i32::MAX, |r| r.from);
+        let [_, y0, _, y1] = self.may_change();
+        let row = |y: i32| y.saturating_sub(cy).clamp(y0, y1) as usize;
+        Some((row(piece[0].from), row(piece[piece.len() - 1].to), first))
     }
 
     // ---- moving -----------------------------------------------------------
@@ -398,7 +588,7 @@ impl World {
         }
         window.at.0 += dx;
         window.at.1 += dy;
-        self.slide(dx as isize * BLOCK as isize, dy as isize * BLOCK as isize);
+        self.slide_cells(dx as isize * BLOCK as isize, dy as isize * BLOCK as isize);
 
         let slid = |n: usize| {
             let (bx, by) = (n as i32 % bw + dx, n as i32 / bw + dy);
@@ -416,6 +606,16 @@ impl World {
         self.hot = (0..count)
             .map(|n| slid(n).is_some_and(|o| self.hot[o]))
             .collect();
+        let by = [dx * BLOCK as i32, dy * BLOCK as i32];
+        for spots in [&mut self.embers, &mut self.flames] {
+            *spots = (0..count)
+                .map(|n| slid(n).map_or(Default::default(), |o| spots[o].moved(by[0], by[1])))
+                .collect();
+        }
+        self.notes.moved(by, count, |o| {
+            let (bx, by) = (o as i32 % bw, o as i32 / bw);
+            stays(bx, by).then(|| ((by - dy) * bw + bx - dx) as usize)
+        });
 
         for (n, held) in window.held.iter_mut().enumerate() {
             let (bx, by) = (n % self.bw, n / self.bw);
@@ -463,7 +663,7 @@ impl World {
     }
 
     /// Slides every cell by whole pixels. What comes in is not set.
-    fn slide(&mut self, dx: isize, dy: isize) {
+    fn slide_cells(&mut self, dx: isize, dy: isize) {
         if dx.unsigned_abs() >= self.w || dy.unsigned_abs() >= self.h {
             return;
         }
@@ -517,6 +717,9 @@ impl World {
                 Some(cells) => row.copy_from_slice(&cells[y * BLOCK..][..n]),
                 None => row.fill(air),
             }
+        }
+        if cells.is_some_and(|c| c.iter().any(|c| c.mat == EMBER)) {
+            self.embers_in(bx, by);
         }
         self.show_block(bx, by);
     }
@@ -585,7 +788,8 @@ impl World {
     pub fn begin_fill(&mut self, part: [i32; 4]) {
         let blocks = self.waiting(part, Filled::Asked);
         if let Some(window) = &mut self.window {
-            window.filling = true;
+            let columns = vec![Vec::new(); part[2].clamp(0, 1 << 16) as usize];
+            window.filling = Some((part, columns));
             for i in blocks {
                 window.held[i].filled = Filled::Filling;
             }
@@ -607,7 +811,7 @@ impl World {
             }
         }
         if let Some(window) = &mut self.window {
-            window.filling = false;
+            window.filling = None;
         }
     }
 
@@ -616,6 +820,10 @@ impl World {
     /// Counts the weather, wakes what came into the stepped part, and packs
     /// one block that left.
     pub(crate) fn window_step(&mut self) {
+        let now = self.began();
+        if let Some(window) = &mut self.window {
+            window.began.get_or_insert(now);
+        }
         let sun = self.sky.max(0.0);
         let degrees = self.ambient * 16.0;
         let c = &mut self.clock;
@@ -672,6 +880,9 @@ impl World {
                 self.catch_up(bx, first, by, &slept);
                 for by in first..by {
                     let i = by * self.bw + bx;
+                    if self.embers[i].any() {
+                        self.embers_in(bx, by);
+                    }
                     self.show_block(bx, by);
                     if !edge {
                         self.next[i] = self.felt[i];
@@ -699,8 +910,8 @@ impl World {
     }
 
     /// What came into the sleeping blocks beside the stepped ones comes to
-    /// rest there: snow and ash fall straight down, water runs on outwards,
-    /// smoke and steam are gone. `now` is what changed there.
+    /// rest there: snow, ash and loose soil fall straight down, water runs on
+    /// outwards, smoke and steam are gone. `now` is what changed there.
     pub(crate) fn rest_at_edges(&mut self) {
         if self.window.is_none() {
             return;
@@ -745,7 +956,24 @@ impl World {
                 };
                 self.repaint(x, y);
             }
+            SOIL if c.life & ground::LOOSE != 0 => {
+                // It sinks in water, which rises over it a pixel.
+                let (mut at, mut py) = (p, y);
+                while py + 1 < self.h && (open(self.mat(at + w)) || self.mat(at + w) == WATER) {
+                    self.cells.swap(at, at + w);
+                    self.repaint(x, py);
+                    (at, py) = (at + w, py + 1);
+                }
+                if at != p {
+                    self.repaint(x, py);
+                    self.repaint(x, (py + 1).min(self.h - 1));
+                }
+            }
             SNOW | ASH | WATER => {
+                // Its fall ends here, and makes no splash later.
+                if c.mat == WATER {
+                    self.cells[p].life = 0;
+                }
                 let full = |c: Cell| c.mat == WATER && c.mass >= 1000;
                 if c.mat == WATER && c.mass <= THIN && y + 1 < self.h && full(self.cells[p + w]) {
                     // A film on a pond: it would pile up at the block's end.
@@ -826,7 +1054,7 @@ impl World {
     fn differs(&self, edited: bool, print: Print, now: Print, slept: &Clock) -> bool {
         // A block catches up the snow of at most this many flakes a column.
         let fell = (slept.snow >> 16).min(crate::age::MOST_SNOW as u64) as u32;
-        let give = print.water / 10 + 100 * BLOCK as u32;
+        let give = print.free / 10 + 100 * BLOCK as u32;
         edited
             || print.solids != now.solids
             || now.water + give < print.water
@@ -902,6 +1130,14 @@ impl World {
             words.extend([self.tick, self.rng].map(|n| n.to_string()));
             words.extend([self.steam_out, self.snow_in].map(|n| n.to_string()));
             words.extend([at.0, at.1].map(|n| n.to_string()));
+            let window = self.window.as_ref();
+            let began = window.and_then(|w| w.began).unwrap_or(self.began());
+            let bits = |n: f32| n.to_bits().to_string();
+            words.extend([
+                bits(began.air),
+                began.deep.map_or("-1".into(), bits),
+                bits(began.frost),
+            ]);
             out.clock = words.join(" ");
         }
         out
@@ -932,6 +1168,7 @@ impl World {
             steam,
             snow,
             at: (x, y),
+            began,
             blocks,
         } = read;
         (self.clock, self.tick, self.rng) = (clock, tick, rng | 1);
@@ -950,6 +1187,8 @@ impl World {
         **window = Window {
             at: (x, y),
             held: vec![NEW; self.bw * self.bh],
+            salt: window.salt,
+            began: (clock.tick > 0).then_some(began),
             ..Window::default()
         };
         for (place, slept, asleep, bytes) in blocks {

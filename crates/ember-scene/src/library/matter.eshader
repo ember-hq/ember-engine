@@ -1,0 +1,23 @@
+// The picture of a Matter2D, its snow in the light of the sky (ADR-153).
+// Snow is told from the rest by its alpha: 254 in 255 where the sky shines
+// on it, 253 below. The light goes three pixels into it.
+uniform vec3 light = vec3(1.0, 1.0, 1.0); // Where the sky shines on it
+uniform vec3 shade = vec3(1.0, 1.0, 1.0); // The body under it
+
+vec4 fragment() {
+    vec4 c = pick(UV);
+    float faded = max(COLOR.a, 0.001);
+    // The nearest pixel says what this is, however the picture is filtered.
+    vec2 at = (floor(UV / PIXEL_SIZE) + 0.5) * PIXEL_SIZE;
+    float kind = (1.0 - pick(at).a / faded) * 255.0;
+    if (kind < 0.5 || kind > 2.5) {
+        return c;
+    }
+    float lit = 1.0;
+    if (kind > 1.5) {
+        float two = pick(at - vec2(0.0, 2.0 * PIXEL_SIZE.y)).a / faded;
+        float three = pick(at - vec2(0.0, 3.0 * PIXEL_SIZE.y)).a / faded;
+        lit = two < 0.9 ? 0.55 : (three < 0.9 ? 0.25 : 0.0);
+    }
+    return vec4(c.rgb * mix(shade, light, lit), c.a);
+}

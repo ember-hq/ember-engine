@@ -6,7 +6,10 @@
 //! weather's clock (240 times faster than outside).
 
 mod age;
+mod events;
 mod footing;
+mod glow;
+mod ground;
 pub mod mats;
 mod pack;
 mod paint;
@@ -14,8 +17,11 @@ mod touch;
 mod window;
 mod world;
 
+pub use events::{Event, Happening};
 pub use footing::{Footing, Hit, STEP};
-pub use paint::merge;
+pub use glow::Glow;
+pub use ground::LAYERS;
+pub use paint::{SNOW_BODY, SNOW_LIT, merge};
 pub use touch::{Look, NAMES, Stuff, stuff};
 pub use window::Edits;
 pub use world::{BLOCK, Cell, MELT, Rect, Stats, World};

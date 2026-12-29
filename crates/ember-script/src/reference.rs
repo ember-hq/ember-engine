@@ -1270,13 +1270,13 @@ pub const ENTRIES: &[Entry] = &[
         "Matter2D",
         "put",
         "matter:put(name, at, size) → number",
-        "Fills the box from world position `at`, `size` pixels wide and high, with the matter called `name`; what was there is gone. Returns how many pixels it wrote. The names: air, smoke, steam, flame, soil, mud, stone, dry wood, fresh wood, char, ember, ash, fresh snow, snow, packed snow, ice, water.",
+        "Fills the box from world position `at`, `size` pixels wide and high, with the matter called `name`; what was there is gone. Returns how many pixels it wrote. Soil and stone are as cold as their depth makes them (`ground_temperature`, `frost_depth`). The names: air, smoke, steam, flame, soil, loose soil, turf, clay, gravel, mud, stone, dry wood, fresh wood, char, ember, ash, fresh snow, snow, packed snow, ice, water.",
     ),
     class(
         "Matter2D",
         "pour",
         "matter:pour(name, at, radius) → number",
-        "Puts matter in the open pixels of a disc: a bucket of water, a shovel emptied. What is solid stays. Returns how many pixels it wrote.",
+        "Puts matter in the open pixels of a disc: a bucket of water, a shovel emptied. What is solid stays. Soil comes out loose and thawed: it heaps. Returns how many pixels it wrote.",
     ),
     class(
         "Matter2D",
@@ -1292,9 +1292,15 @@ pub const ENTRIES: &[Entry] = &[
     ),
     class(
         "Matter2D",
+        "layer_soil",
+        "matter:layer_soil(x?, width?) → number",
+        "Gives the soil its layers by depth: a dark mat of roots, earth, lighter clay, then gravel, with stones from the clay down. All of it, or `width` pixels from world x on. Call it once, after the soil is put. Returns how many pixels of soil it found.",
+    ),
+    class(
+        "Matter2D",
         "matter_at",
         "matter:matter_at(at) → table?",
-        "What is at a world position: `name` (as in `put`, and also slush, frozen soil and frozen wood), `water` (0 to 1), `degrees` (Celsius) and `melted` (0 to 1). `nil` outside the box.",
+        "What is at a world position: `name` (as in `put`, and also slush, frozen soil and frozen wood), `water` (0 to 1), `degrees` (Celsius), `melted` (0 to 1) and, for soil, its `layer`: earth, turf, clay or gravel. `nil` outside the box.",
     ),
     class(
         "Matter2D",
@@ -1507,6 +1513,11 @@ pub const SIGNALS: &[(&str, &str, &str)] = &[
     ),
     ("broken", "HingeJoint2D", "—"),
     ("broken", "WeldJoint2D", "—"),
+    (
+        "matter_event",
+        "Matter2D",
+        "what happened (caught, hissed, melted, froze, splashed, slumped or collapsed), where in the world (a vector), and how many pixels",
+    ),
     (
         "carved",
         "CarvableSprite",

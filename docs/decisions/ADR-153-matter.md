@@ -92,26 +92,61 @@ blizzard's time went into sending many small pieces of the picture.
    and one in four lies there as wood, never two on top of each other: piled
    up, a tree's own needles held its trunk in the air.
 
-16. **The box is a window (`scrolls`).** It moves by whole blocks. The cells
+16. **The ground has warm earth below it.** The bottom of the box is held at
+   `ground_temperature`, and ground put in cold air starts with a frost of
+   `frost_depth`. Damp soil (120 kg/m³ of water) keeps its heat as water does,
+   so its frost takes and gives latent heat, at `water_speed`. A pixel under
+   snow then freezes 5 to 10 times slower than bare ground, by itself. The slow
+   drift of such ground counts for a quarter when a block decides to sleep:
+   otherwise it kept half the ground awake for a quarter of an hour. Frost
+   deeper than about 30 pixels stops growing for that.
+17. **Soil moves only when it was disturbed.** A pixel of soil is firm, cut (a
+   spade or a slide took what was beside it) or loose. Only thawed, cut soil
+   that is too steep or undercut gets loose, and cuts its neighbours as it
+   goes: a slump grows until the slope rests at 3 in 4. So a scene's own cliffs
+   stay, and flat ground thaws in peace. Small lumps of frozen soil and stone
+   (up to 40 pixels) with nothing under them fall in one piece.
+18. **What soil is fits in its `life` byte:** frost on it (3 bits, by
+   8 kg/m³), thawed, loose, cut, and its layer (2 bits). A picture sampled
+   by world position was the other way: poured soil would have changed colour
+   as it fell, and layers follow the surface, not the height.
+
+19. **Fires are lights of the node, not nodes.** Embers and flames are counted
+   by block in passes that visit them anyway; blocks near each other are one
+   fire. `Node::lights` lets a node give several lights to a `Darkness2D`: a
+   wide one and a small strong one for each fire, so embers keep their painted
+   colour. The flicker is part of the picture, never of the world.
+20. **The sky tints snow in the shader.** Snow's pixels have an alpha of 254
+   (lit top) or 253 (body), which nobody sees and a shader can read. The hour
+   is then two colours of the draw: no pixel is made or sent again. With both
+   tints white the plain sprite path is used.
+
+21. **Matter tells what happened by one signal,** `matter_event(kind, at,
+   amount)`, counted by kind and block and told four times a second at most.
+   It is counted only while something is connected, and listening never changes
+   the world: the same calls give the same world, heard or not. For this a
+   falling drop keeps how far it fell in its `life`, always.
+
+22. **The box is a window (`scrolls`).** It moves by whole blocks. The cells
    slide in memory, so the rules, the ground and the rays know nothing of it
    and boxes with walls run the same code at the same speed. The picture does
    not slide: a block keeps its place in the texture, which is drawn in up to
    four pieces, so only blocks that come in are drawn and sent again. The keys
    of the ground's boxes are places in the world, so ground that stays is not
    made again.
-17. **New ground is asked for** with `matter_needed`, as tile maps ask for
+23. **New ground is asked for** with `matter_needed`, as tile maps ask for
    chunks, and filled in as it was when the world began. While a handler
    fills, only the part it was asked for can change.
-18. **A sleeping edge.** The outer blocks left, right and below are held but
+24. **A sleeping edge.** The outer blocks left, right and below are held but
    not stepped, and what enters them comes to rest: that hides new ground
    coming in, and nothing dams or piles up against a wall. The top needs none.
    Water that runs in for minutes backs up in the end: letting it go would
    need a ledger of water below and beside the world.
-19. **Blocks that were away catch up from sums, not steps.** One clock adds up
+25. **Blocks that were away catch up from sums, not steps.** One clock adds up
    the ticks, the degrees above and below zero, the sun, the clear nights and
    the snow. A block's share is the difference since it slept; each column
    burns down, is snowed on, melts, freezes and settles by it, once.
-20. **Only what differs is saved** (ADR-092). A block differs when it was
+26. **Only what differs is saved** (ADR-092). A block differs when it was
    written to (put, dug, trodden, littered), when the places of what is solid
    and not made of water changed, or when its water is not what it was filled
    with and the snow since can explain. Weather alone is no difference: it is
@@ -131,7 +166,7 @@ A move of the box measured on an Apple M2 Pro, 1024 × 512, release:
 A ring buffer for the cells would save the 0.3 ms every 64 pixels, and pay for
 it with a wrapped index in every loop of every step.
 
-The physics step on an Apple M2 Pro, 780 × 360, release, the physics step alone (mean,
+Measured on an Apple M2 Pro, 780 × 360, release, the physics step alone (mean,
 best of three runs):
 
 | Yard | no body | a walker | and 8 crates |

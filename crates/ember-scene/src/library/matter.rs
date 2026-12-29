@@ -3,13 +3,14 @@
 //! one picture, and sends the GPU only the parts that changed.
 
 use super::canvas::{canvas_item, tint};
+use super::matter_glow::{Fires, Shine};
 use crate::matter_bodies::Ground;
-use crate::{DrawContext, Node, NodeContext};
+use crate::{DrawContext, Node, NodeContext, NodeId};
 use ember_core::math::{Rect, Transform2D};
 use ember_core::{Color, Image};
 use ember_macros::Node;
-use ember_matter::{BLOCK, Edits, Rect as Changed, World, merge};
-use ember_servers::{TextureFilter, TextureId};
+use ember_matter::{BLOCK, Edits, Event, Happening, Rect as Changed, World, merge};
+use ember_servers::{Material, ShaderCode, ShaderId, ShaderRef, TextureFilter, TextureId};
 use glam::{UVec2, Vec2};
 
 /// The smallest and the largest side of a world, in pixels.
@@ -18,6 +19,19 @@ const SIDES: (f32, f32) = (16.0, 2048.0);
 const HEAT_EVERY: u32 = 4;
 /// The most steps caught up in one fixed step of a slower game.
 const MOST_STEPS: u32 = 4;
+
+/// Something happened in the matter of `node`: a sound to play. Only sent
+/// while something is connected to it; at most one of each kind for each
+/// place 64 pixels wide, four times a second (melting and freezing: twice).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MatterEvent {
+    pub node: NodeId,
+    pub kind: Happening,
+    /// Its middle, in the world.
+    pub at: Vec2,
+    /// How many pixels since the last one.
+    pub amount: u32,
+}
 
 /// A box of live pixels: snow that falls, packs, melts and freezes, water
 /// that runs, wood that dries, burns and leaves embers, every pixel by
@@ -58,6 +72,15 @@ pub struct Matter2D {
     /// above it snow melts.
     #[export]
     pub temperature: f32,
+    /// How warm the earth is far below, in degrees Celsius: heat comes up
+    /// from the bottom of the box. Below 0 the ground is frozen all through.
+    #[export]
+    pub ground_temperature: f32,
+    /// How deep the frost reaches when a script puts ground in cold air, in
+    /// pixels. From then on it grows on cold nights, more slowly under snow,
+    /// and thaws.
+    #[export]
+    pub frost_depth: f32,
     /// Sun on what lies under the sky, in watts a square metre: about 400 on
     /// a winter's noon, -60 on a clear night. Snow throws most of it back.
     #[export]
@@ -76,6 +99,31 @@ pub struct Matter2D {
     /// How many times faster than nature wood dries, catches and burns.
     #[export]
     pub fire_speed: f32,
+    /// Tints snow and ice where the sky shines on them, three pixels deep:
+    /// white at noon, pink at dusk. Set it by the hour; no pixel is drawn
+    /// again for it.
+    #[export]
+    pub snow_light: Color,
+    /// Tints the body of snow and ice, in its own shade: bluer than
+    /// `snow_light`.
+    #[export]
+    pub snow_shade: Color,
+    /// The colour of the light its embers and flames give in the dark of a
+    /// Darkness2D.
+    #[export]
+    pub glow_color: Color,
+    /// How bright that light is: 1 shows things as painted near a good fire,
+    /// more reaches further. 0: fires give no light.
+    #[export]
+    pub glow_energy: f32,
+    /// How far a good fire lights, in pixels. A lone ember lights a third of
+    /// that.
+    #[export]
+    pub glow_radius: f32,
+    /// The most fires that give light at a time, the brightest first. Embers
+    /// near each other are one fire.
+    #[export]
+    pub glow_lights: u32,
     /// Tints the matter: white keeps its colours, and its alpha fades it.
     #[export]
     pub modulate: Color,
@@ -103,10 +151,15 @@ pub struct Matter2D {
     pub(crate) world: Option<World>,
     /// What bodies stand on, round them.
     pub(crate) ground: Ground,
+    /// The lights of its fires.
+    fires: Fires,
+    /// What happened last, kept for its room.
+    happened: Vec<Event>,
     /// The seed `world` was made with.
     made_with: u32,
-    /// The settings `world` runs on: temperature, water speed, fire speed.
-    set: [f32; 3],
+    /// The settings `world` runs on: temperature, water speed, fire speed,
+    /// ground temperature, frost depth.
+    set: [f32; 5],
     /// Steps owed, and flakes owed.
     due: f32,
     flakes: f32,
@@ -114,6 +167,9 @@ pub struct Matter2D {
     pixels: Vec<u32>,
     changed: Vec<Changed>,
     texture: Option<(TextureId, UVec2)>,
+    /// What tints the snow, made when it is first asked for; `Some(None)`:
+    /// this renderer has no shaders.
+    sky: Option<Option<ShaderId>>,
 }
 
 impl Default for Matter2D {
@@ -126,11 +182,19 @@ impl Default for Matter2D {
             follow: String::new(),
             seed: 1,
             temperature: -8.0,
+            ground_temperature: 4.0,
+            frost_depth: 12.0,
             sun: 0.0,
             snowfall: 0.0,
             wind: 0.0,
             water_speed: 4.0,
             fire_speed: 3.0,
+            snow_light: Color::WHITE,
+            snow_shade: Color::WHITE,
+            glow_color: Color::rgb(1.0, 0.58, 0.16),
+            glow_energy: 1.2,
+            glow_radius: 130.0,
+            glow_lights: 4,
             modulate: Color::WHITE,
             filter: TextureFilter::Nearest,
             collision_layer: 1,
@@ -140,13 +204,16 @@ impl Default for Matter2D {
             edits: Edits::default(),
             world: None,
             ground: Ground::default(),
+            fires: Fires::default(),
+            happened: Vec::new(),
             made_with: 0,
-            set: [0.0; 3],
+            set: [0.0; 5],
             due: 0.0,
             flakes: 0.0,
             pixels: Vec::new(),
             changed: Vec::new(),
             texture: None,
+            sky: None,
         }
     }
 }
@@ -180,7 +247,13 @@ impl Matter2D {
         if stale {
             self.world = None;
         }
-        let set = [self.temperature, self.water_speed, self.fire_speed];
+        let set = [
+            self.temperature,
+            self.water_speed,
+            self.fire_speed,
+            self.ground_temperature,
+            self.frost_depth,
+        ];
         let world = self.world.get_or_insert_with(|| {
             let (w, h) = (sides.x as usize, sides.y as usize);
             let mut world = if self.scrolls {
@@ -191,6 +264,7 @@ impl Matter2D {
             world.set_heat_every(HEAT_EVERY);
             world.set_water_speed(set[1]);
             world.set_fire_speed(set[2]);
+            world.set_ground(Some(set[3]), set[4]);
             world.set_edits(&std::mem::take(&mut self.edits));
             // The frame of stone is drawn too.
             world.redraw();
@@ -208,6 +282,7 @@ impl Matter2D {
             }
             world.set_water_speed(set[1]);
             world.set_fire_speed(set[2]);
+            world.set_ground(Some(set[3]), set[4]);
             self.set = set;
         }
         world.sky = self.sun;
@@ -280,6 +355,51 @@ impl Matter2D {
         }
     }
 
+    /// Sends what happened in the matter to who listens.
+    fn tell(&mut self, ctx: &mut NodeContext) {
+        let mut happened = std::mem::take(&mut self.happened);
+        self.world().events(&mut happened);
+        if !happened.is_empty() {
+            let node = ctx.current_id();
+            let space = ctx.tree().parent_transform(node) * self.transform.to_affine();
+            for e in &happened {
+                ctx.emit_deferred(MatterEvent {
+                    node,
+                    kind: e.kind,
+                    at: space.transform_point2(e.at.into()),
+                    amount: e.amount,
+                });
+            }
+        }
+        self.happened = happened;
+    }
+
+    fn tinted(&self) -> bool {
+        let plain = |c: Color| (c.r, c.g, c.b) == (1.0, 1.0, 1.0);
+        !(plain(self.snow_light) && plain(self.snow_shade))
+    }
+
+    /// Makes the shader that tints the snow, once it is needed.
+    fn make_sky(&mut self, ctx: &mut NodeContext) {
+        if self.sky.is_some() || !self.tinted() {
+            return;
+        }
+        let code = ShaderCode::parse("Matter2D's snow", include_str!("matter.eshader"));
+        let made = code
+            .map_err(|e| e.to_string())
+            .and_then(|code| ctx.render().create_shader(&code).map_err(|e| e.to_string()));
+        self.sky = Some(match made {
+            Ok(shader) => {
+                ctx.own_shader(shader);
+                Some(shader)
+            }
+            Err(e) => {
+                ember_core::log_warn!("⚠️  {}: its snow is not tinted: {e}", self.name);
+                None
+            }
+        });
+    }
+
     pub(crate) fn local_rect(&self) -> Rect {
         let (at, s) = (self.corner(), self.sides().as_vec2());
         Rect::new(at.x, at.y, s.x, s.y)
@@ -315,6 +435,7 @@ impl Node for Matter2D {
     fn ready(&mut self, ctx: &mut NodeContext) {
         self.scroll(ctx);
         self.send(ctx);
+        self.make_sky(ctx);
     }
 
     /// Edits given back: the ground is asked for before the next step.
@@ -323,6 +444,8 @@ impl Node for Matter2D {
     }
 
     fn physics_process(&mut self, fixed_dt: f32, ctx: &mut NodeContext) {
+        let heard = ctx.tree().signals_mut().has::<MatterEvent>();
+        self.world().listen(heard);
         self.due += fixed_dt * 60.0;
         for _ in 0..MOST_STEPS {
             // A hair under one: 60 × 1/60 is not always 1.
@@ -333,21 +456,54 @@ impl Node for Matter2D {
             self.step();
         }
         self.due = self.due.min(1.0);
+        if heard {
+            self.tell(ctx);
+        }
         // After the steps: what comes in is filled before the next one.
         self.scroll(ctx);
     }
 
-    fn process(&mut self, _dt: f32, ctx: &mut NodeContext) {
+    fn process(&mut self, dt: f32, ctx: &mut NodeContext) {
         self.send(ctx);
+        self.make_sky(ctx);
+        if let Some(world) = &self.world {
+            let most = if self.glow_energy > 0.0 {
+                self.glow_lights as usize
+            } else {
+                0
+            };
+            self.fires.follow(world, most, dt);
+        }
+    }
+
+    fn lights(&self, space: glam::Affine2, out: &mut Vec<ember_servers::Light>) {
+        let shine = Shine {
+            color: self.glow_color,
+            energy: self.glow_energy,
+            radius: self.glow_radius,
+        };
+        self.fires.lights(shine, space, out);
     }
 
     fn draw(&self, ctx: &mut DrawContext) {
         let Some((texture, _)) = self.texture else {
             return;
         };
+        let tint = tint(Color::WHITE, self.modulate);
+        let shader = self.sky.flatten().filter(|_| self.tinted());
+        let values = [self.snow_light, self.snow_shade].map(|c| [c.r, c.g, c.b, 1.0]);
         for (dst, src) in self.picture_parts() {
+            let Some(shader) = shader else {
+                ctx.render().draw_sprite(texture, dst, Some(src), tint);
+                continue;
+            };
+            let material = Material {
+                shader: ShaderRef::Custom(shader),
+                values: &values,
+                time: 0.0,
+            };
             ctx.render()
-                .draw_sprite(texture, dst, Some(src), tint(Color::WHITE, self.modulate));
+                .draw_sprite_material(texture, dst, Some(src), tint, &material);
         }
     }
 }

@@ -4,9 +4,10 @@
 //! An adaptive range coder (as in LZMA: whole numbers only, so the same bytes
 //! on every machine) writes each cell as "like the one on its left", "like the
 //! one above", or in full. Water is kept to the last unit. Heat is kept in
-//! steps of half a degree ([`PER_DEGREE`]), never across freezing or melting;
-//! the heat of air is not kept at all.
+//! steps of half a degree ([`PER_DEGREE`]), never across freezing or melting,
+//! nor from thawed soil to frozen; the heat of air is not kept at all.
 
+use crate::ground::thawed;
 use crate::mats::*;
 use crate::world::{BLOCK, Cell, MELT};
 
@@ -217,6 +218,15 @@ fn heat_in(c: &Cell) -> i32 {
         return 0;
     }
     let near = |h: f32| (h * PER_DEGREE + 0.5) as i32;
+    if c.mat == SOIL && c.h >= 0.0 {
+        // On the side of thawed it is on: `life` says which, too.
+        let q = near(c.h).max((c.h > 0.0) as i32);
+        let as_it_is = |q: &i32| {
+            let h = *q as f32 / PER_DEGREE;
+            thawed(&Cell { h, ..*c }) == thawed(c)
+        };
+        return [q, q + 1, q - 1].into_iter().find(as_it_is).unwrap_or(q);
+    }
     if c.h < 0.0 {
         return (-near(-c.h)).min(-1);
     }

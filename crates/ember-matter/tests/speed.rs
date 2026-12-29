@@ -11,8 +11,33 @@ use yards::*;
 #[test]
 #[ignore = "a measure, not a check"]
 fn how_long_a_step_takes() {
+    measure(false);
+}
+
+/// The same over warm earth in layers, as a `Matter2D` has it.
+#[test]
+#[ignore = "a measure, not a check"]
+fn how_long_a_step_takes_on_warm_earth() {
+    measure(true);
+}
+
+fn measure(earth: bool) {
     for (scene, name) in SCENES {
         let mut g = build(scene, 780, 360);
+        if earth {
+            g.set_ground(Some(4.0), 12.0);
+            for x in 1..779 {
+                let top = ground(x, 780, 360) as i32;
+                g.fill_rect(
+                    x as i32,
+                    top,
+                    1,
+                    359 - top,
+                    ember_matter::stuff("soil").unwrap(),
+                );
+            }
+            g.layer_soil(0, 780);
+        }
         g.set_heat_every(4);
         g.set_water_speed(4.0);
         g.set_fire_speed(3.0);
@@ -33,7 +58,7 @@ fn how_long_a_step_takes() {
         times.sort_by(f64::total_cmp);
         let mean = times.iter().sum::<f64>() / 600.0;
         println!(
-            "{name:22} mean {mean:.2} ms, slowest in 100 {:.2} ms",
+            "{name:22} mean {mean:.3} ms, slowest in 100 {:.3} ms",
             times[594]
         );
     }
@@ -61,10 +86,10 @@ fn how_long_a_move_takes() {
         );
     };
     for (w, h) in [(1024, 512), (1024, 640)] {
-        let mut g = valley::new(w, h, 700);
+        let mut g = valley::new_earth(w, h, 700);
         let (mut pixels, mut rects) = (vec![0; w * h], Vec::new());
         g.redraw();
-        let mut times: [Vec<f64>; 5] = Default::default();
+        let mut times: [Vec<f64>; 6] = Default::default();
         for leg in 0..2 {
             for n in 1..90 {
                 let x = 700 + 64 * if leg == 0 { n } else { 90 - n };
@@ -78,7 +103,7 @@ fn how_long_a_move_takes() {
                 let _ = cx;
                 let i = (dy != 0) as usize;
                 times[i].push(ms(|| g.move_by(dx, dy)));
-                valley::fill(&mut g);
+                times[5].push(ms(|| valley::fill_earth(&mut g)));
                 times[2].push(ms(|| {
                     g.draw(&mut pixels, &mut rects);
                     merge(&mut rects);
@@ -87,9 +112,10 @@ fn how_long_a_move_takes() {
             }
         }
         println!("{w} x {h}");
-        let [a, b, c, d, e] = times;
+        let [a, b, c, d, e, f] = times;
         print("a move sideways", a);
         print("a move sideways and up or down", b);
+        print("filling the new ground", f);
         print("the picture after it", c);
         print("the step after it, new ground", d);
         print("the step after it, coming back", e);
@@ -126,7 +152,7 @@ fn how_large_a_save_is() {
         let cx = g.corner()[0];
         g.press_down(x - cx, 8);
     };
-    let mut g = valley::new(1024, 512, 1300);
+    let mut g = valley::new_earth(1024, 512, 1300);
     day(&mut g);
     println!("an untouched yard after a day: {}", size(&g));
     let [cx, cy] = g.corner();
@@ -139,11 +165,11 @@ fn how_large_a_save_is() {
         g.step();
     }
     println!("with a hole and 200 px of tracks: {}", size(&g));
-    let mut g = valley::new(1024, 512, 1300);
+    let mut g = valley::new_earth(1024, 512, 1300);
     // 45 pixels a second for 10 minutes.
     for t in 0..36_000 {
         let x = 1300 + t * 3 / 4;
-        valley::step(&mut g, x);
+        valley::step_earth(&mut g, x);
         if t % 19 == 0 {
             print(&mut g, x);
         }

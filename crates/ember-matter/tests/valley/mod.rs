@@ -12,7 +12,7 @@ fn wave(x: i32, length: i32) -> i32 {
 }
 
 /// Ponds: how deep, and the level of the water.
-fn pond(x: i32) -> Option<(i32, i32)> {
+pub fn pond(x: i32) -> Option<(i32, i32)> {
     let mid = x.div_euclid(900) * 900 + 800;
     let d = (x - mid).abs();
     (d < 50).then(|| (13 - 13 * d * d / 2500, hill(mid) + 4))
@@ -130,4 +130,50 @@ pub fn top(g: &World, x: i32) -> i32 {
 /// All the water there is, and what left and came.
 pub fn all_water(g: &World) -> i64 {
     (g.water() + g.water_away() + g.steam_out) as i64 - g.snow_in as i64
+}
+
+/// The same valley as a script fills it: earth in layers over warm ground,
+/// each column put from its real top down.
+pub fn new_earth(w: usize, h: usize, x: i32) -> World {
+    let mut g = World::window(w, h, 7, -8.0, (0, 0));
+    tune(&mut g);
+    g.set_ground(Some(4.0), 12.0);
+    look_at(&mut g, x);
+    fill_earth(&mut g);
+    g
+}
+
+pub fn fill_earth(g: &mut World) {
+    for part in g.wanted() {
+        g.begin_fill(part);
+        lay_earth(g, part[0], part[2]);
+        g.end_fill(part);
+    }
+}
+
+/// Puts the ground of so many columns, and gives it its layers.
+pub fn lay_earth(g: &mut World, x0: i32, wide: i32) {
+    let [cx, cy] = g.corner();
+    let mut put = |x: i32, y: i32, h: i32, name: &str| {
+        g.fill_rect(x - cx, y - cy, 1, h, stuff(name).unwrap());
+    };
+    for x in x0..x0 + wide {
+        let top = ground(x);
+        put(x, top, 2000, "soil");
+        if let Some((deep, level)) = pond(x) {
+            put(x, level, deep, "water");
+        } else {
+            put(x, top - 13, 3, "fresh snow");
+            put(x, top - 10, 10, "snow");
+        }
+    }
+    g.layer_soil(x0 - cx, wide);
+}
+
+/// One step of the layered valley at world column `x`.
+pub fn step_earth(g: &mut World, x: i32) {
+    g.step();
+    if look_at(g, x) {
+        fill_earth(g);
+    }
 }
