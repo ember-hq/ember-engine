@@ -12,6 +12,7 @@ use ember_core::{ClassDB, MainLoop};
 use ember_editor::app::{
     EditorApp, EditorLayout, Toolbar, build_app_tree, canvas_input, game_camera, panel,
 };
+use ember_editor::play::OutputLine;
 use ember_editor::{Document, PlaySession};
 use ember_input::{ActionMap, Input, InputSink, Key};
 use ember_macros::Node;
@@ -556,4 +557,78 @@ fn a_tween_set_in_the_inspector_moves_a_materials_parameter_in_play() {
     // The document keeps no parameter of its own.
     let doc_toy = doc.tree().get(doc.root()).unwrap();
     assert!(doc_toy.material().unwrap().params.is_empty());
+}
+
+/// A scene's own actions (`forest.actions.ron` beside `forest.escene`)
+/// work in Play as in the player: over the game's map while that scene
+/// runs, and gone with it.
+#[test]
+fn a_scene_brings_its_own_actions_to_play() {
+    let dir = std::env::temp_dir().join(format!("ember-play-own-actions-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let write = |rel: &str, text: &str| std::fs::write(dir.join(rel), text).unwrap();
+    let scene = |uid: &str| {
+        format!(
+            r#"(format: 1, uid: "uid://{uid}", nodes: [
+                (name: "Main", class: "Node2D", script: "keys.luau"),
+            ])"#
+        )
+    };
+    write("forest.escene", &scene("forest"));
+    write("town.escene", &scene("town"));
+    write(
+        "forest.actions.ron",
+        r#"(actions: [(name: "dig", keys: [D]), (name: "go", keys: [G])])"#,
+    );
+    write(
+        "keys.luau",
+        r#"function process(self)
+  for _, name in { "dig", "jump" } do
+    if input.pressed(name) then print(name) end
+  end
+  if input.pressed("go") then tree.change_scene("town.escene") end
+end
+"#,
+    );
+    let doc = Document::open_with(
+        dir.join("forest.escene"),
+        classes(),
+        ember_assets::AssetServer::new(&dir).unwrap(),
+    )
+    .unwrap();
+    let map = ActionMap::new().with_key("jump", Key::Space);
+    let mut r = MockRenderer::new();
+    let mut play = PlaySession::start(&doc, Some(&map), &mut r).unwrap();
+    let mut press = |key: Key| {
+        for pressed in [vec![key], vec![]] {
+            play.set_input(Input {
+                keys_down: pressed.clone(),
+                keys_pressed: pressed,
+                ..Input::default()
+            });
+            play.frame(1.0 / 60.0, &mut r, doc.classes());
+        }
+        let said = play.take_output();
+        said.iter()
+            .map(|l| l.text().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(press(Key::D), ["dig"]);
+    assert_eq!(press(Key::Space), ["jump"]);
+    assert!(press(Key::G).is_empty());
+    // The town has no file: the game's map alone.
+    assert!(press(Key::D).is_empty());
+    assert_eq!(press(Key::Space), ["jump"]);
+
+    // One that does not read is told, and the game plays on without it.
+    write("forest.actions.ron", "(actions: [");
+    let mut play = PlaySession::start(&doc, Some(&map), &mut r).unwrap();
+    let said = play.take_output();
+    assert!(
+        said.iter()
+            .any(|l| matches!(l, OutputLine::Warning(t) if t.starts_with("forest.actions.ron"))),
+        "{said:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }
