@@ -7,9 +7,8 @@
 //! no click at all: what the browser refuses waits for the player's next
 //! click, tap or key, and is tried once more.
 //!
-//! Not every browser has every one of these, and calling one that is
-//! missing would stop the module. So they are looked up by name first
-//! ([`call`]).
+//! Not every browser has every one of these: they are looked up by name
+//! first ([`call`]).
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -18,7 +17,7 @@ use ember_core::Orientation;
 use ember_core::math::Insets;
 use ember_input::{Input, OpenedFile};
 use ember_platform::{MAX_FILE_BYTES, as_text, safe_name};
-use js_sys::{Array, Function, Promise, Reflect};
+use js_sys::{Array, Promise, Reflect};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::{JsFuture, future_to_promise, spawn_local};
@@ -29,21 +28,13 @@ use web_sys::{
 };
 
 use crate::input::{asked, sides};
-use crate::page::{focus, listen, why};
+use crate::page::{call, focus, listen, why};
 
 /// Something asked of the browser. It may answer later, by a promise.
 type Ask = Box<dyn Fn() -> Result<JsValue, JsValue>>;
 
 /// How long a saved file's address stays good, in milliseconds.
 const SAVED_FOR: i32 = 10_000;
-
-/// Call the method `name` of `object`, or say that there is none.
-fn call(object: &JsValue, name: &str, args: &[JsValue]) -> Result<JsValue, JsValue> {
-    let method: Function = Reflect::get(object, &name.into())?
-        .dyn_into()
-        .map_err(|_| JsValue::from_str(&format!("this browser has no {name}")))?;
-    method.apply(object, &args.iter().collect::<Array>())
-}
 
 /// What the page holds for the game's next frame.
 #[derive(Default)]

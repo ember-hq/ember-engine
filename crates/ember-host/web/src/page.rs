@@ -1,11 +1,10 @@
-//! The page: what the engine asks of a browser besides a canvas, and
-//! the canvas's events.
+//! The page: the files it fetches, the canvas's events, and what the
+//! rest of the crate calls it by.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use ember_core::CursorIcon;
-use ember_core::log::Level;
 use ember_input::TouchPhase;
 use glam::Vec2;
 use wasm_bindgen::closure::Closure;
@@ -14,7 +13,7 @@ use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
     AddEventListenerOptions, Event, EventTarget, FocusOptions, HtmlCanvasElement, KeyboardEvent,
-    MouseEvent, Response, TouchEvent, WheelEvent, console,
+    MouseEvent, Response, TouchEvent, WheelEvent,
 };
 
 use crate::input::{Events, Press, is_ours};
@@ -33,27 +32,14 @@ pub fn why(error: &JsValue) -> String {
         .unwrap_or_else(|| format!("{error:?}"))
 }
 
-/// What the standard library does not give in a page: clocks
-/// (`Instant` and `SystemTime` panic) and somewhere to write.
-pub fn install_hooks() {
-    ember_core::perf::set_clock(|| {
-        web_sys::window()
-            .and_then(|w| w.performance())
-            .map_or(0.0, |p| p.now() / 1000.0)
-    });
-    ember_core::wall::set_clock(|| js_sys::Date::now() / 1000.0);
-    ember_core::log::set_sink(|level, line| {
-        let line = JsValue::from_str(line);
-        match level {
-            Level::Info => console::log_1(&line),
-            Level::Warn => console::warn_1(&line),
-            Level::Error => console::error_1(&line),
-        }
-    });
-    // A panic stops the module with a bare "unreachable": say why.
-    std::panic::set_hook(Box::new(|info| {
-        console::error_1(&JsValue::from_str(&info.to_string()));
-    }));
+/// Call the method `name` of `object`, or say that there is none: not
+/// every browser has every one, and calling one that is missing would
+/// stop the module.
+pub fn call(object: &JsValue, name: &str, args: &[JsValue]) -> Result<JsValue, JsValue> {
+    let method: js_sys::Function = js_sys::Reflect::get(object, &name.into())?
+        .dyn_into()
+        .map_err(|_| JsValue::from_str(&format!("this browser has no {name}")))?;
+    method.apply(object, &args.iter().collect::<js_sys::Array>())
 }
 
 /// Fetch `paths`, all at once; each with its bytes or why it did not

@@ -14,6 +14,7 @@ use std::rc::Rc;
 
 use ember_core::math::{Insets, Rect};
 use ember_core::{Color, CursorIcon, MainLoop, PlatformRequest};
+use ember_gamepads::Gamepads;
 use ember_input::{Input, InputSink};
 use ember_render_wgpu::{WgpuRenderer, WindowLink};
 use ember_servers::host::{FetchStep, Fetched, FrameDriver, HostWindow};
@@ -34,6 +35,7 @@ struct PageWindow {
     canvas: HtmlCanvasElement,
     link: WindowLink,
     events: Rc<RefCell<Events>>,
+    pads: Gamepads,
     system: System,
     dense: bool,
     /// The surface the renderer was last told of.
@@ -97,6 +99,7 @@ impl HostWindow for PageWindow {
         let visible = self.document.visibility_state() != VisibilityState::Hidden;
         let focus = self.document.has_focus().unwrap_or(true);
         let mut input = self.events.borrow_mut().take(visible, focus);
+        self.pads.fill(&mut input);
         self.system.fill(&mut input);
         input
     }
@@ -122,7 +125,7 @@ impl HostWindow for PageWindow {
                 }
                 PlatformRequest::Vibrate(ms) => self.system.vibrate(ms),
                 PlatformRequest::Orientation(way) => self.system.orient(way),
-                PlatformRequest::Rumble { .. } => {}
+                PlatformRequest::Rumble { strength, ms } => self.pads.rumble(strength, ms),
                 // The browser paces its page, and gives it its size.
                 PlatformRequest::FrameCap(_) | PlatformRequest::Maximize => {}
             }
@@ -182,7 +185,7 @@ where
     L: MainLoop + InputSink + 'static,
     F: FnMut(&Fetched) -> FetchStep<L, WgpuRenderer> + 'static,
 {
-    page::install_hooks();
+    crate::hooks::install();
     let window = page::window()?;
     let document = window.document().ok_or("the page has no document")?;
     let canvas: HtmlCanvasElement = document
@@ -257,6 +260,7 @@ where
             canvas: canvas.clone(),
             link,
             events,
+            pads: Gamepads::new(),
             system,
             dense: config.high_dpi,
             surface,

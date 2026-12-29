@@ -13,6 +13,7 @@ ember-input.workspace = true
 glam.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+ember-gamepads.workspace = true
 ember-platform.workspace = true
 ember-render-wgpu.workspace = true
 ember-servers.workspace = true
@@ -37,6 +38,8 @@ web-sys = { workspace = true, features = [
     "File",
     "FileList",
     "FocusOptions",
+    "Gamepad",
+    "GamepadButton",
     "HtmlAnchorElement",
     "HtmlCanvasElement",
     "HtmlElement",
@@ -50,6 +53,7 @@ web-sys = { workspace = true, features = [
     "Node",
     "Performance",
     "Response",
+    "Storage",
     "Touch",
     "TouchEvent",
     "TouchList",

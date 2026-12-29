@@ -114,6 +114,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "ember-servers",
             "ember-core",
             "ember-input",
+            "ember-gamepads",
             "ember-platform",
             "ember-render-wgpu",
         ],

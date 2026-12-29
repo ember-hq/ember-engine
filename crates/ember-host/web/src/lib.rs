@@ -13,6 +13,8 @@
 //! canvas gets an event, [`FAILED`], with the reason as its `detail`:
 //! the page says so in its own words.
 
+#[cfg(target_arch = "wasm32")]
+mod hooks;
 pub mod input;
 #[cfg(target_arch = "wasm32")]
 mod page;
