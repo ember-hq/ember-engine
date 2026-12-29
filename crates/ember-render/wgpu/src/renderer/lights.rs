@@ -1,4 +1,4 @@
-//! Lights and shadows (stage 3 of ADR-134, ADR-141).
+//! Lights and shadows (ADR-141).
 //!
 //! The light map is a picture of its own, as large as the surface in
 //! units and with fewer pixels (light is soft). It is drawn in one

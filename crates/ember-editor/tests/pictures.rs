@@ -1,14 +1,12 @@
 //! D5 (ADR-100): `ember-editor render` and `play`, pictures made with no
 //! window to see.
 //!
-//! The parsers are tested here as plain tests. The runs open a hidden
-//! window, so they need a display: they are `#[ignore]`d, and run with
+//! The parsers are tested here as plain tests. The runs draw off-screen,
+//! so they need a graphics adapter: they are `#[ignore]`d, and run with
 //!
 //! ```text
 //! cargo test -p ember-editor --test pictures -- --ignored
 //! ```
-//!
-//! (on Linux with no display, under `xvfb-run`).
 
 use ember_editor::backend::Which;
 use ember_editor::cli::Command;
@@ -409,7 +407,7 @@ fn two_fingers_pinch() {
     assert_eq!(at(&f[3]), vec![(1, 110.0, P::Ended), (2, 130.0, P::Ended)]);
 }
 
-// —— Runs (a hidden window: need a display) ——————————————————————————
+// —— Runs (off-screen: need a graphics adapter) ——————————————————————————
 
 fn temp(what: &str) -> PathBuf {
     static N: AtomicU32 = AtomicU32::new(0);
@@ -644,6 +642,59 @@ fn render_draws_the_scene_as_the_player_does() {
     assert_eq!(picture(&big).0, 320);
     assert_eq!(picture(&big).1, 240);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `game.eproject` says how the game's physics and touch work, and the
+/// tools play the game by it, as `ember-player` does.
+#[test]
+fn play_uses_the_projects_settings() {
+    for settings in ["physics: (gravity: 0.0), mouse_touch: true,", ""] {
+        let dir = temp("settings");
+        write(
+            &dir,
+            "game.eproject",
+            &format!(
+                r#"(format: 1, name: "S", slug: "s", version: "0.1.0",
+    main_scene: "scenes/main.escene", {settings})"#
+            ),
+        );
+        write(
+            &dir,
+            "scenes/main.escene",
+            r#"(format: 1, uid: "uid://settings", nodes: [
+    (name: "Main", class: "RigidBody2D", script: "main.luau",
+     properties: { "position": Vec2(40.0, 10.0) }),
+    (name: "Shape", class: "CollisionShape2D", parent: "."),
+])"#,
+        );
+        write(
+            &dir,
+            "main.luau",
+            r#"local frames = 0
+function process(self, dt)
+    frames += 1
+    if #input.touches() > 0 then print("touch") end
+    if frames == 30 then print("y " .. math.floor(self.position.y)) end
+end
+"#,
+        );
+        write(&dir, "keys.txt", "5 click 20 20\n");
+        let out = editor(&[
+            "play",
+            dir.to_str().unwrap(),
+            "--frames",
+            "40",
+            "--input",
+            dir.join("keys.txt").to_str().unwrap(),
+            "--backend",
+            "headless",
+        ]);
+        let log = stdout(&out);
+        assert!(log.contains("print: y "), "{log}");
+        assert_eq!(log.contains("print: y 10"), !settings.is_empty(), "{log}");
+        assert_eq!(log.contains("print: touch"), !settings.is_empty(), "{log}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 /// The headless backend (ADR-135) plays the game with no window and no

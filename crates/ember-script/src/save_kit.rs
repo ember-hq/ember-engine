@@ -14,7 +14,7 @@
 //! the data of the version before to the data of its own; it may change
 //! the table it is given and return nothing.
 
-use crate::bridge::{from_lua, to_lua};
+use crate::bridge::{from_lua_whole, to_lua};
 use crate::node::located;
 use crate::storage::{Saves, decode, encode};
 use ember_assets::save_kit::{KeyStore, MAX_BACKUPS, SaveError, SaveKit, slot_ok};
@@ -138,8 +138,8 @@ pub(crate) fn table(lua: &Lua, saves: &Rc<RefCell<Saves>>) -> mlua::Result<Table
         "write",
         lua.create_function(move |lua, (name, data): (String, Value)| {
             slot(lua, "write", &name)?;
-            let v =
-                from_lua(&data).map_err(|e| located(lua, format!("`saves.write`: {name}: {e}")))?;
+            let v = from_lua_whole(&data)
+                .map_err(|e| located(lua, format!("`saves.write`: {name}: {e}")))?;
             let body = encode(&v).ok_or_else(|| {
                 located(
                     lua,

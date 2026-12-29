@@ -186,6 +186,26 @@ fn hiding_the_focused_control_drops_focus() {
     ui.get_mut::<Button>(a).base_mut().visible = false;
     ui.frame(Input::default());
     assert_eq!(ui.focused(), None);
+    // Shown again, it is not drawn as focused: it gets no keys.
+    ui.get_mut::<Button>(a).base_mut().visible = true;
+    ui.frame(Input::default());
+    let base = ui.get_mut::<Button>(a).base_mut();
+    assert!(!base.focused && !base.focus_visible);
+}
+
+#[test]
+fn a_disabled_text_field_lets_go_of_its_selection() {
+    let mut ui = Ui::with_root(UiRoot::default());
+    let field = ui.add(TextInput::new().with_text("hello"));
+    ui.keys(&[Key::Tab]);
+    ui.get_mut::<TextInput>(field).select_all();
+    ui.frame(Input::default());
+    assert_eq!(ui.get_mut::<TextInput>(field).selected_text(), "hello");
+    ui.get_mut::<TextInput>(field).set_disabled(true);
+    ui.frame(Input::default());
+    let field = ui.get_mut::<TextInput>(field);
+    assert!(!field.base().focused);
+    assert_eq!(field.selection(), None, "`on_blur` was called");
 }
 
 // --- Activation --------------------------------------------------------

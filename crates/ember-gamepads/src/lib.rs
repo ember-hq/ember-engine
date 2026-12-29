@@ -134,6 +134,20 @@ pub fn merge(pads: &[Pad], was_down: &mut Vec<GamepadButton>, input: &mut Input)
     *was_down = down;
 }
 
+/// The buttons a pad shows down this frame: those it holds, and those
+/// that were pressed since the frame before and may be up again by now,
+/// so a tap shorter than a frame is still a press.
+#[cfg(any(not(target_arch = "wasm32"), test))]
+fn with_taps(held: Vec<GamepadButton>, pressed: &[GamepadButton]) -> Vec<GamepadButton> {
+    let mut down = held;
+    for button in pressed {
+        if !down.contains(button) {
+            down.push(*button);
+        }
+    }
+    down
+}
+
 /// The W3C "standard" layout's buttons, by index.
 const STANDARD: [Option<GamepadButton>; 16] = {
     use GamepadButton as B;
@@ -170,10 +184,10 @@ pub fn standard_buttons(mask: u32) -> Vec<GamepadButton> {
 
 #[cfg(not(target_arch = "wasm32"))]
 mod sys {
-    use super::Pad;
+    use super::{Pad, with_taps};
     use ember_input::GamepadButton as B;
     use gilrs::ff::{BaseEffect, BaseEffectType, EffectBuilder, Repeat, Replay, Ticks};
-    use gilrs::{Axis, Button, Gilrs};
+    use gilrs::{Axis, Button, EventType, Gilrs};
     use glam::Vec2;
     use std::time::{Duration, Instant};
 
@@ -262,22 +276,33 @@ mod sys {
             let Some(gilrs) = &mut self.gilrs else {
                 return Vec::new();
             };
-            // The events keep gilrs's state of each pad current.
-            while gilrs.next_event().is_some() {}
+            // The events keep gilrs's state of each pad current, and say
+            // which buttons went down, those up again since too.
+            let mut pressed = Vec::new();
+            while let Some(event) = gilrs.next_event() {
+                if let EventType::ButtonPressed(button, _) = event.event
+                    && let Some((_, ours)) = BUTTONS.iter().find(|(b, _)| *b == button)
+                {
+                    pressed.push((event.id, *ours));
+                }
+            }
             let now = Instant::now();
             self.effects.retain(|(until, _)| *until > now);
             gilrs
                 .gamepads()
                 .filter(|(_, pad)| pad.is_connected())
-                .map(|(_, pad)| {
+                .map(|(id, pad)| {
+                    let held = BUTTONS
+                        .iter()
+                        .filter(|(b, _)| pad.is_pressed(*b))
+                        .map(|(_, e)| *e)
+                        .collect();
+                    let its = pressed.iter().filter(|(of, _)| *of == id);
+                    let taps: Vec<B> = its.map(|(_, b)| *b).collect();
                     let trigger = |b| pad.button_data(b).map_or(0.0, |d| d.value());
                     Pad {
                         name: pad.name().to_string(),
-                        down: BUTTONS
-                            .iter()
-                            .filter(|(b, _)| pad.is_pressed(*b))
-                            .map(|(_, e)| *e)
-                            .collect(),
+                        down: with_taps(held, &taps),
                         // gilrs's `y` goes up; the screen's goes down.
                         left: Vec2::new(pad.value(Axis::LeftStickX), -pad.value(Axis::LeftStickY)),
                         right: Vec2::new(
@@ -350,6 +375,21 @@ mod tests {
         assert!(input.gamepad_pressed.is_empty());
         assert_eq!(input.gamepad_down, [B::South]);
         assert_eq!(input.gamepad_released, [B::East]);
+    }
+
+    #[test]
+    fn a_button_tapped_within_a_frame_is_pressed_then_released() {
+        let mut was = Vec::new();
+        let mut input = Input::default();
+        // Down and up again before the frame read it: not held.
+        let down = with_taps(vec![B::East], &[B::South, B::East, B::South]);
+        assert_eq!(down, [B::East, B::South]);
+        merge(&[pad(&down, Vec2::ZERO)], &mut was, &mut input);
+        assert_eq!(input.gamepad_pressed, [B::South, B::East]);
+        let down = with_taps(vec![B::East], &[]);
+        merge(&[pad(&down, Vec2::ZERO)], &mut was, &mut input);
+        assert!(input.gamepad_pressed.is_empty());
+        assert_eq!(input.gamepad_released, [B::South]);
     }
 
     #[test]

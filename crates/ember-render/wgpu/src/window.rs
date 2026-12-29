@@ -65,3 +65,45 @@ impl WindowLink {
         self.0.borrow_mut().captured = Some(image);
     }
 }
+
+/// The size of the surface for a window of `width` × `height` pixels
+/// with `scale` of them to a unit, on a GPU that takes `most` a side:
+/// the window's own, or the same shape made smaller, which the system
+/// stretches over the window. The scale follows, so the window is as
+/// many units across.
+pub(crate) fn surface_size(width: u32, height: u32, scale: f32, most: u32) -> (u32, u32, f32) {
+    let (width, height) = (width.max(1), height.max(1));
+    let longest = width.max(height);
+    if longest <= most {
+        return (width, height, scale);
+    }
+    let less = |side: u32| (u64::from(side) * u64::from(most) / u64::from(longest)).max(1) as u32;
+    (
+        less(width),
+        less(height),
+        scale * most as f32 / longest as f32,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_surface_is_the_windows_size_up_to_what_the_gpu_takes() {
+        assert_eq!(surface_size(1920, 1080, 2.0, 4096), (1920, 1080, 2.0));
+        assert_eq!(surface_size(4096, 4096, 1.5, 4096), (4096, 4096, 1.5));
+        assert_eq!(surface_size(0, 0, 1.0, 4096), (1, 1, 1.0));
+    }
+
+    #[test]
+    fn a_larger_window_keeps_its_shape_and_its_units() {
+        let (w, h, scale) = surface_size(5120, 1440, 2.0, 4096);
+        assert_eq!((w, h), (4096, 1152));
+        assert_eq!(w as f32 / scale, 2560.0);
+        assert_eq!(h as f32 / scale, 720.0);
+        assert_eq!(surface_size(1, 100_000, 1.0, 2048).0, 1);
+        let (w, h, _) = surface_size(u32::MAX, u32::MAX, 1.0, 2048);
+        assert_eq!((w, h), (2048, 2048));
+    }
+}

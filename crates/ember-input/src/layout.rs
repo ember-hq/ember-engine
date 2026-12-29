@@ -21,7 +21,7 @@ pub struct KeyLayout {
 
 /// The physical keys of a frame whose keys were renamed by a
 /// [`KeyLayout`], for whatever wants them back (a game played inside
-/// an app): [`Input::physical_keys`].
+/// an app): `Input::with_physical_keys`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PhysicalKeys {
     pub pressed: Vec<Key>,

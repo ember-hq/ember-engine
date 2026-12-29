@@ -18,7 +18,7 @@ use web_sys::{
     MouseEvent, Response, TouchEvent, WheelEvent,
 };
 
-use crate::input::{Events, Press, is_ours};
+use crate::input::{Events, Press, address, is_ours};
 
 /// The page's window. Without one (a worker) there is no host.
 pub fn window() -> Result<web_sys::Window, String> {
@@ -99,7 +99,7 @@ enum Refusal {
 
 async fn ask(path: &str) -> Result<JsValue, Refusal> {
     let window = window().map_err(|e| Refusal::Said(e.into()))?;
-    let response = JsFuture::from(window.fetch_with_str(path)).await;
+    let response = JsFuture::from(window.fetch_with_str(&address(path))).await;
     let response: Response = response.map_err(Refusal::Lost)?.unchecked_into();
     if !response.ok() {
         let status = response.status();
@@ -179,7 +179,7 @@ fn within(canvas: &HtmlCanvasElement, x: i32, y: i32) -> Vec2 {
 
 /// Hear the canvas's keys, mouse, wheel and fingers. The mouse is heard
 /// on the whole page once a button went down in the canvas, so a drag
-/// that leaves it goes on, and ends.
+/// that leaves it goes on, and ends. So is a key that comes up.
 pub fn hear(window: &web_sys::Window, canvas: &HtmlCanvasElement, events: &Rc<RefCell<Events>>) {
     let on = |events: &Rc<RefCell<Events>>| (canvas.clone(), Rc::clone(events));
 
@@ -226,8 +226,10 @@ pub fn hear(window: &web_sys::Window, canvas: &HtmlCanvasElement, events: &Rc<Re
             alt_graph: k.get_modifier_state("AltGraph"),
         });
     });
+    // On the whole page too: a key held while something else takes the
+    // focus comes up there, and would stay held in the game.
     let e = Rc::clone(events);
-    listen(canvas, "keyup", move |k: KeyboardEvent| {
+    listen(window, "keyup", move |k: KeyboardEvent| {
         e.borrow_mut().release(&k.code());
     });
 

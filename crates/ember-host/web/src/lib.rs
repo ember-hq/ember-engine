@@ -22,6 +22,8 @@ mod page;
 mod run;
 #[cfg(target_arch = "wasm32")]
 mod system;
+#[cfg(any(target_arch = "wasm32", test))]
+mod waiting;
 
 /// The id of the canvas a game plays in.
 pub const CANVAS: &str = "glcanvas";

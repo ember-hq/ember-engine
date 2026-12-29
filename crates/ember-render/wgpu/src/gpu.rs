@@ -183,6 +183,24 @@ impl Gpu {
         })
     }
 
+    /// The most pixels a texture or a window's surface may be wide or
+    /// high. wgpu ends the program over it.
+    pub fn most(&self) -> u32 {
+        self.device.limits().max_texture_dimension_2d
+    }
+
+    /// Whether it takes a texture of `width` × `height` pixels; or an
+    /// error that says how large `what` is.
+    pub fn takes(&self, what: &str, width: u32, height: u32) -> Result<(), String> {
+        let most = self.most();
+        if width.max(height) <= most {
+            return Ok(());
+        }
+        Err(format!(
+            "{what} of {width}x{height} pixels is larger than this GPU takes ({most} a side)"
+        ))
+    }
+
     pub fn sampler(&self, filter: TextureFilter) -> &wgpu::Sampler {
         match filter {
             TextureFilter::Nearest => &self.nearest,

@@ -92,6 +92,28 @@ pub fn key_of(code: KeyCode) -> Option<Key> {
     KEYS.iter().find(|(c, _)| *c == code).map(|(_, k)| *k)
 }
 
+/// Whether an event of `key` is the player's. When the window gets the
+/// focus on Windows or X11, winit makes up a press (`synthetic`) for each
+/// key held at that moment: an Enter meant for another window is not for
+/// the game. A Ctrl or a Shift held then does count, for the click or the
+/// letter that follows.
+fn is_ours(key: Option<Key>, synthetic: bool, state: ElementState) -> bool {
+    let modifier = matches!(
+        key,
+        Some(
+            Key::LeftShift
+                | Key::RightShift
+                | Key::LeftControl
+                | Key::RightControl
+                | Key::LeftAlt
+                | Key::RightAlt
+                | Key::LeftSuper
+                | Key::RightSuper
+        )
+    );
+    !synthetic || state == ElementState::Released || modifier
+}
+
 /// What one notch of a wheel counts for on each system: games
 /// already scroll by these numbers.
 const NOTCH: f32 = if cfg!(target_os = "windows") {
@@ -148,11 +170,18 @@ impl Events {
                 MouseScrollDelta::PixelDelta(p) => self.units(p.x, p.y),
             }),
             WindowEvent::ModifiersChanged(mods) => self.mods = mods.state(),
-            WindowEvent::KeyboardInput { event, .. } => {
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic,
+                ..
+            } => {
                 let key = match event.physical_key {
                     PhysicalKey::Code(code) => key_of(code),
                     PhysicalKey::Unidentified(_) => None,
                 };
+                if !is_ours(key, *is_synthetic, event.state) {
+                    return;
+                }
                 if event.state == ElementState::Pressed {
                     if let Some(key) = key.filter(|_| !event.repeat) {
                         self.seen.press(key);
@@ -211,6 +240,25 @@ mod tests {
         }
         assert_eq!(key_of(KeyCode::NumpadEnter), Some(Key::Enter));
         assert_eq!(key_of(KeyCode::Pause), None);
+    }
+
+    #[test]
+    fn a_key_held_when_the_focus_comes_is_not_pressed() {
+        use ElementState::{Pressed, Released};
+        for key in [Some(Key::Enter), Some(Key::Right), Some(Key::A), None] {
+            assert!(is_ours(key, false, Pressed), "{key:?}: the player's own");
+            assert!(!is_ours(key, true, Pressed), "{key:?}");
+            // A key let go while the focus was away is let go.
+            assert!(is_ours(key, true, Released), "{key:?}");
+        }
+        for key in [
+            Key::LeftControl,
+            Key::RightShift,
+            Key::LeftAlt,
+            Key::LeftSuper,
+        ] {
+            assert!(is_ours(Some(key), true, Pressed), "{key:?}");
+        }
     }
 
     #[test]

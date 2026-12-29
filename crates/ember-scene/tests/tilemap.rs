@@ -614,3 +614,20 @@ fn a_zoomed_out_camera_shows_more_and_a_turned_map_misses_nothing() {
         assert!(drawn >= shown, "angle {angle}: {drawn} < {shown}");
     }
 }
+
+#[test]
+fn tile_fields_names_every_field_a_tile_is_written_with() {
+    // Every field away from its default, so all of them are written.
+    let mut tile = Tile::solid('=', "log", Color::RED);
+    tile.atlas = Some((1, 2));
+    tile.collides = false;
+    tile.casts_shadow = false;
+    tile.one_way = true;
+    let text = TileSet::new().with_tile(tile).to_ron();
+    let tiles = &text[text.find("tiles:").unwrap() + 6..];
+    let written: Vec<&str> = tiles
+        .lines()
+        .filter_map(|l| l.trim().split_once(": ").map(|(key, _)| key))
+        .collect();
+    assert_eq!(written, ember_scene::TILE_FIELDS);
+}

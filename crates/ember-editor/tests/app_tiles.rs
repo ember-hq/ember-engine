@@ -9,7 +9,8 @@ use ember_core::MainLoop;
 use ember_core::math::Rect;
 use ember_editor::Document;
 use ember_editor::app::{
-    AtlasView, EditorApp, EditorCommand, TileDraft, TileField, TilePanel, build_app_tree, panel,
+    AtlasView, EditorApp, EditorCommand, FileOp, TileDraft, TileField, TilePanel, build_app_tree,
+    panel,
 };
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{SceneLoop, TileSet};
@@ -378,4 +379,31 @@ fn closing_the_game_asks_about_an_unsaved_tile_set() {
     assert!(status.contains("close the game again"), "{status}");
     command(&mut e, leave());
     assert!(panel::<TilePanel>(&e.tree).is_none(), "the start screen");
+}
+
+/// The open tile set follows a rename of its folder, and of its atlas.
+#[test]
+fn an_open_tile_set_follows_renames() {
+    let (mut e, dir) = editor();
+    open(&mut e);
+    for (from, to) in [("tiles", "sets"), ("art", "pictures")] {
+        command(
+            &mut e,
+            EditorCommand::File(FileOp::Rename {
+                from: from.into(),
+                to: to.into(),
+            }),
+        );
+        assert!(app(&e).status.starts_with("Moved"), "{}", app(&e).status);
+    }
+    assert_eq!(draft(&e).path, "sets/stone.etileset");
+    assert_eq!(draft(&e).set.texture, "pictures/tiles.png");
+    assert!(!draft(&e).is_dirty());
+    enter(&mut e, TileField::Spacing, "2");
+    command(&mut e, EditorCommand::SaveTiles);
+    let text = std::fs::read_to_string(dir.join("sets/stone.etileset")).unwrap();
+    assert!(text.contains("texture: \"pictures/tiles.png\""), "{text}");
+    assert!(text.contains("spacing: 2"), "{text}");
+    assert!(!dir.join("tiles").exists(), "the old file is not back");
+    let _ = std::fs::remove_dir_all(dir);
 }

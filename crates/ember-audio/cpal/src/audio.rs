@@ -6,8 +6,8 @@
 //! and a destroyed one is kept here until its sounds have faded, so the
 //! callback never frees it.
 
-use std::collections::HashMap;
-use std::sync::mpsc::{SyncSender, sync_channel};
+use std::collections::{HashMap, VecDeque};
+use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -18,8 +18,12 @@ use crate::device::{self, Output};
 use crate::feed::Feed;
 
 /// Orders that can wait for the device's next callback. A game sends a
-/// handful a frame; one more than this is dropped.
+/// handful a frame; what is over this waits on the game's side.
 const QUEUE: usize = 1024;
+
+/// Orders that can wait on the game's side. Only a device that no longer
+/// takes any gets there: a sound started or a volume is then dropped.
+const LATE: usize = 1 << 16;
 
 /// The rate the mixer has until a device gives its own.
 const RATE: u32 = 48_000;
@@ -55,6 +59,9 @@ pub struct CpalAudio {
     /// Destroyed clips whose sounds may still be fading.
     retired: Vec<Arc<Pcm>>,
     orders: SyncSender<Order>,
+    /// The orders the queue had no room for, in their order: sent first
+    /// as soon as it has.
+    late: VecDeque<Order>,
     feed: Arc<Mutex<Feed>>,
     master: f32,
     next_clip: u64,
@@ -115,6 +122,7 @@ impl CpalAudio {
             clips: HashMap::new(),
             retired: Vec::new(),
             orders,
+            late: VecDeque::new(),
             feed: Arc::new(Mutex::new(feed)),
             end,
             master: 1.0,
@@ -135,8 +143,26 @@ impl CpalAudio {
     /// from the start) it is dropped, so no clip is held by an order
     /// never read.
     fn tell(&mut self, order: Order) {
-        if !matches!(self.end, End::Silent) {
-            let _ = self.orders.try_send(order);
+        if matches!(self.end, End::Silent) {
+            return;
+        }
+        // An order that ends something is always kept: without it a
+        // loop would play on for good.
+        let more = matches!(order, Order::Play { .. } | Order::Volume(..));
+        if more && self.late.len() >= LATE {
+            return;
+        }
+        self.late.push_back(order);
+        self.send_late();
+    }
+
+    /// Give the queue the orders it has room for, the oldest first.
+    fn send_late(&mut self) {
+        while let Some(order) = self.late.pop_front() {
+            if let Err(TrySendError::Full(order)) = self.orders.try_send(order) {
+                self.late.push_front(order);
+                return;
+            }
         }
     }
 
@@ -209,21 +235,27 @@ impl AudioServer for CpalAudio {
 
     /// Here the master volume is for what is playing too (ADR-142).
     fn set_master_volume(&mut self, volume: f32) {
-        self.master = if volume.is_nan() {
+        let volume = if volume.is_nan() {
             0.0
         } else {
             volume.clamp(0.0, 1.0)
         };
-        self.tell(Order::Master(self.master));
+        // Many games set it every frame.
+        if volume != self.master {
+            self.master = volume;
+            self.tell(Order::Master(volume));
+        }
     }
 
     fn master_volume(&self) -> f32 {
         self.master
     }
 
-    /// Once a frame: let go of destroyed clips whose sounds are gone,
-    /// and open the device again if it was lost.
+    /// Once a frame: send the orders that waited, let go of destroyed
+    /// clips whose sounds are gone, and open the device again if it was
+    /// lost.
     fn flush(&mut self) {
+        self.send_late();
         self.retired.retain(|clip| Arc::strong_count(clip) > 1);
         let now = Instant::now();
         if let End::Device(output) = &self.end
@@ -451,6 +483,51 @@ mod tests {
         audio.play_unheard(Duration::from_millis(10));
         audio.retired.retain(|clip| Arc::strong_count(clip) > 1);
         assert!(audio.retired.is_empty());
+    }
+
+    #[test]
+    fn a_stop_is_never_lost_however_much_is_asked_at_once() {
+        let (mut audio, tap) = CpalAudio::to_buffer(RATE);
+        let clip = level(&mut audio, 16_384, 64);
+        // More than the queue holds, before the device takes any.
+        let music = audio.play_looped(clip, 1.0);
+        for i in 0..(3 * QUEUE) {
+            audio.set_volume(music, (i % 2) as f32);
+        }
+        audio.stop(music);
+        let next = audio.play_looped(clip, 0.5);
+        for _ in 0..4 {
+            audio.flush();
+            tap.render(FADE);
+        }
+        assert_eq!(tap.voices(), 1, "the first stopped, the next plays");
+        assert!(near(last(&tap.render(FADE)), 0.25));
+        audio.stop(next);
+        tap.render(FADE);
+        assert_eq!(tap.voices(), 0);
+    }
+
+    #[test]
+    fn a_device_that_takes_nothing_does_not_fill_the_memory() {
+        let (mut audio, _tap) = CpalAudio::to_buffer(RATE);
+        let sound = SoundId::new(1);
+        for _ in 0..(2 * LATE) {
+            audio.set_volume(sound, 0.5);
+        }
+        assert_eq!(audio.late.len(), LATE);
+        audio.stop(sound);
+        assert_eq!(audio.late.len(), LATE + 1, "a stop is kept all the same");
+    }
+
+    #[test]
+    fn a_master_volume_told_again_is_no_order() {
+        let (mut audio, _tap) = CpalAudio::to_buffer(RATE);
+        for _ in 0..(2 * QUEUE) {
+            audio.set_master_volume(0.5);
+        }
+        assert!(audio.late.is_empty());
+        let waiting = audio.feed.lock().unwrap().orders.try_iter().count();
+        assert_eq!(waiting, 1);
     }
 
     #[test]

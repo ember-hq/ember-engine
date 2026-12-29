@@ -68,6 +68,17 @@ fn fonts_load_through_the_renderer() {
 }
 
 #[test]
+fn every_documented_sound_format_loads() {
+    let dir = root();
+    let server = AssetServer::new(&dir).unwrap();
+    let mut audio = MockAudio::new();
+    for file in ["sfx/a.wav", "sfx/a.ogg", "sfx/a.mp3", "sfx/B.MP3"] {
+        std::fs::write(dir.join(file), b"sound").unwrap();
+        assert!(server.audio_clip(file, &mut audio).is_ok(), "{file}");
+    }
+}
+
+#[test]
 fn audio_clips_load_through_the_audio_server() {
     let server = AssetServer::new(root()).unwrap();
     let mut audio = MockAudio::new();

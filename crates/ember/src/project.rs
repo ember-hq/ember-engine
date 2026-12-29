@@ -222,13 +222,7 @@ impl LoadedProject {
             });
         let mut game = SceneLoop::new(self.tree, rendering, audio, Rect::new(0.0, 0.0, vw, vh))
             .with_class_db(self.classes)
-            .with_mouse_touch(self.project.mouse_touch)
-            .with_physics_settings(physics_settings(&self.project.physics))
-            .with_app_life(ember_scene::AppLifeSettings {
-                pause_when_hidden: self.project.pause_when_hidden,
-                mute_when_hidden: self.project.mute_when_hidden,
-            })
-            .with_orientation(w.orientation);
+            .with_project(&self.project);
         if self.safe_area_preview {
             game =
                 game.with_safe_area_preview(w.safe_area_preview, (w.width as f32, w.height as f32));
@@ -236,16 +230,7 @@ impl LoadedProject {
         if let Some(map) = self.actions {
             game = game.with_action_map(map);
         }
-        if w.virtual_resolution.is_some() {
-            game.with_virtual_resolution(vw, vh)
-                .with_canvas_fit(w.fit)
-                .with_canvas_scale(w.scale)
-                .with_max_canvas(w.max_canvas.map(|(x, y)| (x as f32, y as f32)))
-                .with_sharp_pixels(w.sharp_pixels)
-                .with_backdrop(w.backdrop.as_deref())
-        } else {
-            game.with_viewport_following_window()
-        }
+        game
     }
 }
 
@@ -636,11 +621,7 @@ pub fn run_project(root: impl Into<PathBuf>, register: impl FnOnce(&mut ClassDB)
 
 /// The scene layer's physics settings from the project's (v0.5 P1).
 pub fn physics_settings(p: &ember_assets::project::ProjectPhysics) -> ember_scene::PhysicsSettings {
-    ember_scene::PhysicsSettings {
-        pixels_per_metre: p.pixels_per_metre,
-        gravity: p.gravity,
-        sub_steps: p.sub_steps,
-    }
+    p.into()
 }
 
 #[cfg(test)]

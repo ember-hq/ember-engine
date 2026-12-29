@@ -32,7 +32,7 @@ The `perf/` folders are small games: a Luau script spawns their nodes when
 the scene starts. Open one in the editor (`make editor SCENE=perf/lights/scenes/main.escene`)
 or play it (`make player PROJECT=perf/lights`) to see what is timed.
 
-Each case runs in its own process with the window hidden, as
+Each case runs in its own process with no window, as
 `ember-editor play` does: one physics step a frame, the same input and
 random seed every time. A warm-up is played first (30 frames, more for
 particles), then 300 frames are timed. Each case runs three times and
@@ -77,7 +77,7 @@ ramp-sprites: at 60 FPS, about 40600 nodes.
 
 That is the node count whose mean frame is 16.7 ms, on the line between
 the two steps round it (`more than N` when the last step still fits).
-It is a frame with the GPU waited for, in a hidden window: a ceiling to
+It is a frame with the GPU waited for, drawn with no window: a ceiling to
 compare runs with, not a promise for a game, whose sprites also carry
 scripts, physics and more than one texture. A ramp's row in the main
 table, and what `--compare` checks, is its last step.
@@ -86,7 +86,7 @@ Each step also says what the program *held* at its last frame: the bytes
 asked of the allocator and not given back (ADR-133). Under the table,
 `A node holds about N bytes` is the last step's less the first's, over
 the nodes between them. It is less than the process's memory, which also
-has what the allocator keeps for itself and what the GL driver takes.
+has what the allocator keeps for itself and what the graphics driver takes.
 
 Two ramps differ only in who moves the sprites: `ramp-sprites` (their
 parent) and `ramp-movers` (one Luau script, a `position` written for
@@ -136,6 +136,43 @@ table, three runs, the median. `--warmup N` sets the frames played
 first (30), `--input` gives the player's hands (an input script, as for
 `ember-editor play`), and `--baseline <file>` with `--save-baseline` or
 `--compare` keeps the game's own baseline.
+
+### Its slowest frames
+
+A mean hides the one frame in a thousand a player feels. With `--game`,
+the report ends with the ten slowest frames and where their time went:
+
+```text
+1 of 5000 frames over 16.7 ms in every run, 309 more in some runs only (a busy computer).
+
+| Frame | Time    | Scripts | Physics | … | Slowest scripts                    |
+| usual | 7.96 ms | 2.68 ms | 0.11 ms | … | `scripts/game.luau` 0.79 ms (2 calls) |
+| 4587  | 19.9 ms | 9.47 ms | 5.80 ms | … | `scripts/game.luau` 7.56 ms (6 calls) |
+```
+
+Each run plays the same frames, so they are compared one by one. The
+work is the same each time and another program can only slow it down: a
+frame's time here is its fastest run's. A frame late in every run is the
+game's doing; one late in some runs only is the computer's, counted
+apart. Give it the three runs of the default, more on a busy computer:
+with one, every slow frame looks like the game's.
+
+A frame whose time is far above its parts' sum was slowed by something
+else in every run: run it again on a quieter computer.
+
+The parts come from one more run, played with the profiler on, so they
+are not the timed runs' own: read them against the *usual* row, not to
+the last tenth. *Frame* counts from the start of the game, the warm-up
+included: it is the `[n]` `ember-editor play` prints, and the frame an
+input script names. `ember-editor play <game> <scene> --input <file>
+--frames 4587 --snap 4587` pictures it.
+
+`--slow N` looks into N frames (up to 100), `--slow 0` into none and
+saves the run. For the suite's cases it is off unless asked for
+(`make perf PERF="--only demo --slow 5"`); ramps have no single frames
+to look into.
+
+### Its own numbers
 
 A game's scripts add numbers of their own by printing them:
 
