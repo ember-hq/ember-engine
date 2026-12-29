@@ -37,7 +37,7 @@
 //! (`input`, `tree`, `audio`, `time`)
 //! and `require` are in `api.rs`; `storage` is in `storage.rs`.
 
-use crate::bridge::{from_lua, from_lua_like, to_lua};
+use crate::bridge::{from_lua, from_lua_like, from_lua_whole, to_lua};
 use crate::node::{NodeHandle, Own, arg_to_lua, located};
 use crate::{Script, ScriptError, ScriptVm};
 use ember_assets::{Asset, AssetError, AssetLoadContext, AssetServer, AudioClip, Handle};
@@ -882,7 +882,7 @@ impl ScriptHost for LuaHost {
         let result = self
             .run(instance, &function, values, node, ctx)
             .map_err(|e| Self::fail(&path, e))?;
-        Ok(from_lua(&result).unwrap_or(Variant::Nil))
+        Ok(from_lua_whole(&result).unwrap_or(Variant::Nil))
     }
 
     fn export(&self, instance: u64, key: &str) -> Option<Variant> {

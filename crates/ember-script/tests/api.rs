@@ -319,6 +319,15 @@ fn mistakes_name_the_file_and_line() {
             "signals = \"hit\"",
             "scripts/s.luau: `signals` must be a list of names",
         ),
+        // An argument mlua itself refuses, here and one call down.
+        (
+            "function ready(self)\n  input.down(nil)\nend",
+            "scripts/s.luau:2: bad argument #1",
+        ),
+        (
+            "local function held()\n  return input.down({})\nend\nfunction ready(self)\n  held()\nend",
+            "scripts/s.luau:2: bad argument #1",
+        ),
         ("function ready(self)\n  self.nothing_here = 1\nend", ""),
     ];
     for (source, expected) in cases {
@@ -1317,6 +1326,69 @@ function process(self, dt) self.ticks += 1 end
     );
     // Disabled in the boss's `ready`: the worker never processed.
     assert_eq!(g.field(ids[1], "ticks"), Some(Variant::Int(0)));
+}
+
+/// What `ready` prints when it runs `body`.
+fn printed(body: &str) -> Vec<String> {
+    let mut g = Game::new(rooted("scripts/a.luau"), &[]);
+    let said = Arc::new(Mutex::new(Vec::new()));
+    let sink = said.clone();
+    let text = format!("signals = {{ \"told\" }}\nfunction ready(self)\n{body}\nend");
+    g.host = LuaHost::from_sources([("scripts/a.luau", text.as_str())])
+        .unwrap()
+        .with_print(move |l| sink.lock().unwrap().push(l.to_string()));
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    said.lock().unwrap().clone()
+}
+
+#[test]
+fn printing_half_a_letter_stops_nothing() {
+    let said = printed("print(('é'):sub(1, 1), 1)\nprint('after')");
+    assert_eq!(said, ["\u{FFFD}\t1", "after"]);
+}
+
+#[test]
+fn a_saved_table_comes_back_whole() {
+    let said = printed(
+        r#"
+storage.set("gems", { r = 3, g = 1, b = 2, y = 5 })
+local g = storage.get("gems")
+print(g.r, g.g, g.b, g.y, g.a)
+storage.set("odd", { r = 3, g = 1, b = 2, a = "all" })
+print(storage.get("odd").a)
+storage.set("holes", { 1, nil, 3 })
+local h = storage.get("holes")
+print(h[1], h[2], h[3])
+saves.write("slot", { items = { r = 1, g = 2, b = 3, big = true } })
+print(saves.read("slot").items.big)
+-- A colour is still one, its alpha 1 when it is not said.
+storage.set("tint", { r = 1, g = 0.5, b = 0 })
+print(storage.get("tint").a)
+"#,
+    );
+    assert_eq!(said, ["3\t1\t2\t5\tnil", "all", "1\tnil\t3", "true", "1"]);
+}
+
+#[test]
+fn a_colour_with_a_name_of_its_own_still_tints() {
+    // Where a colour is asked for, what else the table has is not read.
+    let mut g = Game::new(
+        rooted("scripts/a.luau"),
+        &[(
+            "scripts/a.luau",
+            "local red = { r = 1, g = 0, b = 0, name = 'red' }\n\
+             export = { tint = { r = 0, g = 0, b = 1, name = 'blue' } }\n\
+             function ready(self) self.tint = red end",
+        )],
+    );
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    let id = g.tree.root().unwrap();
+    assert_eq!(
+        g.field(id, "tint"),
+        Some(Variant::Color(ember_core::Color::RED))
+    );
 }
 
 // --- Hot reload (v0.3 U2) ---

@@ -24,7 +24,7 @@
 //!
 //! Methods added since v0.4 are in `late.rs`, looked up last.
 
-use crate::bridge::{from_lua, from_lua_like, to_lua};
+use crate::bridge::{from_lua_like, from_lua_whole, to_lua};
 use crate::host::{Loaded, Shared};
 use ember_scene::{KinematicBody2D, Node, NodeId, ProcessMode, ScriptArg, ScriptSignal};
 use mlua::{
@@ -137,7 +137,7 @@ pub(crate) fn arg_from_lua(lua: &Lua, value: &Value) -> mlua::Result<ScriptArg> 
     {
         return Ok(ScriptArg::Node(h.id));
     }
-    from_lua(value)
+    from_lua_whole(value)
         .map(ScriptArg::Value)
         .map_err(|e| located(lua, e))
 }
