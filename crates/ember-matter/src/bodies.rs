@@ -47,6 +47,11 @@ const READ: i32 = 12;
 /// The highest it looks for a free pixel in one column.
 const CLIMB: usize = 64;
 
+/// What is thrown rolls off a column this much higher than the next, at most
+/// this many columns far.
+const SPIKE: usize = 3;
+const ROLLS: usize = 12;
+
 const SWEPT: u8 = 1;
 const COVERED: u8 = 2;
 /// How far beside what a body sweeps the snow holds nothing up either.
@@ -956,13 +961,37 @@ impl World {
                 if x < 1 || x > self.w as isize - 2 {
                     continue;
                 }
-                let start = p.wrapping_add_signed(way * n as isize);
+                let start = self.rolls(p.wrapping_add_signed(way * n as isize), way);
                 if self.climb_from(p, start, higher) {
                     return true;
                 }
             }
         }
         false
+    }
+
+    /// How many pixels over `p` the first room is.
+    fn room_over(&self, p: usize) -> usize {
+        let over = (0..CLIMB).take_while(|n| p >= (n + 2) * self.w);
+        over.take_while(|n| !self.room(p - n * self.w)).count()
+    }
+
+    /// Where what is thrown on the column of `p` comes to: it rolls off a
+    /// column much higher than the next, else they make a thin spike.
+    fn rolls(&self, p: usize, way: isize) -> usize {
+        let (mut p, mut high) = (p, self.room_over(p));
+        for _ in 0..ROLLS {
+            let next = p.wrapping_add_signed(way);
+            if high <= SPIKE || !(1..self.w - 1).contains(&(next % self.w)) {
+                break;
+            }
+            let lower = self.room_over(next);
+            if lower + SPIKE > high {
+                break;
+            }
+            (p, high) = (next, lower);
+        }
+        p
     }
 
     /// The nearest room there is.

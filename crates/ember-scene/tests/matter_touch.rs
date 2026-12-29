@@ -597,6 +597,45 @@ fn a_trunk_that_falls_askew_goes_into_the_heap_too() {
     }
 }
 
+/// What it throws up at its ends rolls down: no thin column as high as a
+/// child stands there.
+#[test]
+fn thrown_soil_makes_no_spike() {
+    for (x, turn, speed) in [(124.0, 10f32, 0.0), (124.0, 0.0, 60.0), (128.0, 0.0, 120.0)] {
+        let mut g = Game::new();
+        g.matter().temperature = 6.0;
+        g.matter().ground_temperature = 6.0;
+        for i in 0..8 {
+            let soil = stuff(["soil", "clay"][i % 2]).unwrap();
+            let world = g.matter().world();
+            world.pour_circle(96.0 + i as f32 * 9.0, 80.0, 9.0, soil);
+        }
+        g.water = g.counted();
+        g.step(235);
+        let id = g.crate_at(x, 14.0, Vec2::new(56.0, 10.0), 650.0);
+        let body = g.tree.get_as_mut::<RigidBody2D>(id).unwrap();
+        body.transform.rotation = turn.to_radians();
+        body.linear_velocity.y = speed;
+        let mut thin = 0;
+        for _ in 0..120 {
+            g.step(1);
+            let world = g.matter().world();
+            let soil = |x: i32, y: i32| world.cells[(y * W + x) as usize].mat == SOIL;
+            // At most two wide, and without a gap.
+            for x in 70..190 {
+                let mut high = 0;
+                for y in 10..100 {
+                    let alone = soil(x, y) && !soil(x - 2, y) && !soil(x + 2, y);
+                    high = if alone { high + 1 } else { 0 };
+                    thin = thin.max(high);
+                }
+            }
+        }
+        println!("{x} {turn} {speed}: {thin} px");
+        assert!(thin < 10, "a column of {thin} pixels");
+    }
+}
+
 /// Set down on it, a crate lies on loose soil, presses it firm and sleeps.
 #[test]
 fn a_crate_lies_on_loose_soil() {
