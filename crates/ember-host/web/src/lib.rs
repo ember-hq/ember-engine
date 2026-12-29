@@ -18,6 +18,8 @@ pub mod input;
 mod page;
 #[cfg(target_arch = "wasm32")]
 mod run;
+#[cfg(target_arch = "wasm32")]
+mod system;
 
 /// The id of the canvas a game plays in.
 pub const CANVAS: &str = "glcanvas";

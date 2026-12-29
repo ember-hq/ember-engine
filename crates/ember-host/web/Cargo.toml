@@ -13,6 +13,7 @@ ember-input.workspace = true
 glam.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+ember-platform.workspace = true
 ember-render-wgpu.workspace = true
 ember-servers.workspace = true
 js-sys.workspace = true
@@ -20,25 +21,39 @@ wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
 web-sys = { workspace = true, features = [
     "AddEventListenerOptions",
+    "Blob",
+    "BlobPropertyBag",
+    "ClipboardEvent",
     "CssStyleDeclaration",
     "CustomEvent",
     "CustomEventInit",
+    "DataTransfer",
     "Document",
     "DomRect",
+    "DragEvent",
     "Element",
     "Event",
     "EventTarget",
+    "File",
+    "FileList",
     "FocusOptions",
+    "HtmlAnchorElement",
     "HtmlCanvasElement",
     "HtmlElement",
+    "HtmlInputElement",
+    "HtmlTextAreaElement",
     "KeyboardEvent",
     "Location",
+    "MediaQueryList",
     "MouseEvent",
+    "Navigator",
+    "Node",
     "Performance",
     "Response",
     "Touch",
     "TouchEvent",
     "TouchList",
+    "Url",
     "VisibilityState",
     "WheelEvent",
     "Window",

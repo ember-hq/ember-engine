@@ -12,7 +12,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use ember_core::math::Rect;
+use ember_core::math::{Insets, Rect};
 use ember_core::{Color, CursorIcon, MainLoop, PlatformRequest};
 use ember_input::{Input, InputSink};
 use ember_render_wgpu::{WgpuRenderer, WindowLink};
@@ -21,17 +21,20 @@ use ember_servers::{RenderingServer, WindowConfig};
 use glam::Vec2;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
-use web_sys::{Event, HtmlCanvasElement, VisibilityState};
+use web_sys::{Document, Event, HtmlCanvasElement, VisibilityState};
 
 use crate::input::{Events, asked, surface};
 use crate::page;
+use crate::system::System;
 
 /// The canvas, as the frame driver asks about it.
 struct PageWindow {
     window: web_sys::Window,
+    document: Document,
     canvas: HtmlCanvasElement,
     link: WindowLink,
     events: Rc<RefCell<Events>>,
+    system: System,
     dense: bool,
     /// The surface the renderer was last told of.
     surface: (u32, u32, f32),
@@ -79,6 +82,10 @@ impl HostWindow for PageWindow {
         )
     }
 
+    fn safe_insets(&self) -> Insets {
+        self.system.safe_insets()
+    }
+
     fn frame_time(&mut self) -> f32 {
         let now = now();
         let dt = (now - self.last).max(0.0) as f32;
@@ -87,12 +94,11 @@ impl HostWindow for PageWindow {
     }
 
     fn input(&mut self) -> Input {
-        let document = self.window.document();
-        let visible = document
-            .as_ref()
-            .is_none_or(|d| d.visibility_state() != VisibilityState::Hidden);
-        let focus = document.is_none_or(|d| d.has_focus().unwrap_or(true));
-        self.events.borrow_mut().take(visible, focus)
+        let visible = self.document.visibility_state() != VisibilityState::Hidden;
+        let focus = self.document.has_focus().unwrap_or(true);
+        let mut input = self.events.borrow_mut().take(visible, focus);
+        self.system.fill(&mut input);
+        input
     }
 
     /// A page is left, not closed: the game hears that it is hidden.
@@ -102,14 +108,23 @@ impl HostWindow for PageWindow {
 
     fn apply(&mut self, requests: Vec<PlatformRequest>) {
         for request in requests {
-            // The rest needs the page's help (step 7 of the plan in
-            // docs/design/web-on-wgpu.md).
-            if let PlatformRequest::Cursor(icon) = request
-                && icon != self.cursor
-            {
-                self.cursor = icon;
-                let style = self.canvas.style();
-                let _ = style.set_property("cursor", page::cursor(icon));
+            match request {
+                PlatformRequest::Fullscreen(on) => self.system.fullscreen(on),
+                PlatformRequest::CopyText(text) => self.system.copy(text),
+                PlatformRequest::SaveFile { name, text } => self.system.save(&name, text),
+                PlatformRequest::PickFile { accept } => self.system.pick(accept),
+                PlatformRequest::Cursor(icon) => {
+                    if icon != self.cursor {
+                        self.cursor = icon;
+                        let style = self.canvas.style();
+                        let _ = style.set_property("cursor", page::cursor(icon));
+                    }
+                }
+                PlatformRequest::Vibrate(ms) => self.system.vibrate(ms),
+                PlatformRequest::Orientation(way) => self.system.orient(way),
+                PlatformRequest::Rumble { .. } => {}
+                // The browser paces its page, and gives it its size.
+                PlatformRequest::FrameCap(_) | PlatformRequest::Maximize => {}
             }
         }
     }
@@ -169,9 +184,9 @@ where
 {
     page::install_hooks();
     let window = page::window()?;
-    let canvas: HtmlCanvasElement = window
-        .document()
-        .and_then(|d| d.get_element_by_id(crate::CANVAS))
+    let document = window.document().ok_or("the page has no document")?;
+    let canvas: HtmlCanvasElement = document
+        .get_element_by_id(crate::CANVAS)
         .and_then(|e| e.dyn_into().ok())
         .ok_or_else(|| format!("the page has no canvas with the id {}", crate::CANVAS))?;
     // A canvas takes the keyboard only with a tab index.
@@ -179,7 +194,7 @@ where
         canvas.set_tab_index(0);
     }
     wasm_bindgen_futures::spawn_local(async move {
-        match open(&config, step, &window, &canvas).await {
+        match open(&config, step, &window, &document, &canvas).await {
             Ok(Some(running)) => play(&window, running),
             // The game chose not to start.
             Ok(None) => {}
@@ -194,6 +209,7 @@ async fn open<L, F>(
     config: &WindowConfig,
     mut step: F,
     window: &web_sys::Window,
+    document: &Document,
     canvas: &HtmlCanvasElement,
 ) -> Result<Option<Running<L>>, String>
 where
@@ -232,13 +248,16 @@ where
     };
     let events = Rc::new(RefCell::new(Events::new()));
     page::hear(window, canvas, &events);
+    let system = System::new(window, document, canvas);
     page::focus(canvas);
     Ok(Some(Running {
         host: PageWindow {
             window: window.clone(),
+            document: document.clone(),
             canvas: canvas.clone(),
             link,
             events,
+            system,
             dense: config.high_dpi,
             surface,
             last: now(),
@@ -254,6 +273,7 @@ type Again = Rc<RefCell<Option<Closure<dyn FnMut(f64)>>>>;
 /// Run `running` at the browser's frames until its game ends.
 fn play<L: MainLoop + InputSink + 'static>(window: &web_sys::Window, running: Running<L>) {
     let events = Rc::clone(&running.host.events);
+    let document = running.host.document.clone();
     let running = Rc::new(RefCell::new(Some(running)));
     // `false` when there is no next frame. Never one inside another.
     let frame = move || {
@@ -277,14 +297,12 @@ fn play<L: MainLoop + InputSink + 'static>(window: &web_sys::Window, running: Ru
     }));
     ask(window, &again);
 
-    if let Some(document) = window.document() {
-        let (page_, run) = (document.clone(), frame.clone());
-        page::listen(&document, "visibilitychange", move |_: Event| {
-            if page_.visibility_state() == VisibilityState::Hidden {
-                run();
-            }
-        });
-    }
+    let (shown, run) = (document.clone(), frame.clone());
+    page::listen(&document, "visibilitychange", move |_: Event| {
+        if shown.visibility_state() == VisibilityState::Hidden {
+            run();
+        }
+    });
     let left = Rc::clone(&events);
     page::listen(window, "pagehide", move |_: Event| {
         left.borrow_mut().left = true;

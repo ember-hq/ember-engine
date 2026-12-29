@@ -106,14 +106,14 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "ember-render-wgpu",
         ],
     ),
-    // The same backend's canvas in a page: the browser's own pads and
-    // clipboard, not the desktop's.
+    // The same backend's canvas in a page.
     (
         "ember-host-web",
         &[
             "ember-servers",
             "ember-core",
             "ember-input",
+            "ember-platform",
             "ember-render-wgpu",
         ],
     ),

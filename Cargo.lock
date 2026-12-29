@@ -683,6 +683,7 @@ version = "0.5.0"
 dependencies = [
  "ember-core",
  "ember-input",
+ "ember-platform",
  "ember-render-wgpu",
  "ember-servers",
  "glam",

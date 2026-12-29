@@ -274,6 +274,17 @@ pub fn asked<'a>(query: &'a str, name: &str) -> Option<&'a str> {
         .map(|(_, value)| value)
 }
 
+/// Four sides, in CSS's order, as an address writes them:
+/// `47,0,34,0`.
+pub fn sides(text: &str) -> Option<[f32; 4]> {
+    let sides: Vec<f32> = text
+        .replace("%2C", ",")
+        .split(',')
+        .map(|side| side.trim().parse().ok().filter(|s: &f32| s.is_finite()))
+        .collect::<Option<_>>()?;
+    sides.try_into().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -412,5 +423,9 @@ mod tests {
     fn a_page_is_asked_by_its_query() {
         assert_eq!(asked("?a=1&ember_gpu=webgl", "ember_gpu"), Some("webgl"));
         assert_eq!(asked("", "ember_gpu"), None);
+        assert_eq!(sides("47,0,34.5,0"), Some([47.0, 0.0, 34.5, 0.0]));
+        assert_eq!(sides("47%2C0%2C34%2C0"), Some([47.0, 0.0, 34.0, 0.0]));
+        assert_eq!(sides("47,0,34"), None);
+        assert_eq!(sides("a,b,c,d"), None);
     }
 }
