@@ -351,7 +351,7 @@ mod tests {
         });
         let i = seen(&mut e);
         assert_eq!(i.chars_typed, ['@']);
-        assert_eq!(i.ctrl_chars, ['\u{3}']);
+        assert_eq!(i.ctrl_chars, ['\u{3}', '\u{16}']);
     }
 
     #[test]

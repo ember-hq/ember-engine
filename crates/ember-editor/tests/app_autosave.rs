@@ -340,6 +340,62 @@ fn a_damaged_scene_copy_is_skipped_when_restoring() {
         "{}",
         app(&e).status
     );
+    assert_eq!(r.copies().len(), 1, "what did not open is not thrown away");
+}
+
+fn typed(path: &str, text: &str) -> OpenScript {
+    OpenScript {
+        path: path.into(),
+        text: text.into(),
+        saved: "print(\"on disk\")\n".into(),
+        ..Default::default()
+    }
+}
+
+/// "Quit again to drop them" is about the text that was there then.
+#[test]
+fn quitting_asks_again_about_a_script_changed_since() {
+    use ember_editor::app::EditorCommand::Quit;
+    let r = rig("rearm");
+    let mut e = r.start(gone);
+    // The one in front takes the text box's text, empty here: so the
+    // scripts typed in are behind it.
+    let front = OpenScript {
+        path: "front.luau".into(),
+        ..Default::default()
+    };
+    app_mut(&mut e).scripts = vec![front, typed("hello.luau", "one")];
+    let quit = |e: &mut Editor| {
+        app_mut(e).request(Quit);
+        !step(e, Input::default(), 1.0 / 60.0)
+    };
+    assert!(!quit(&mut e), "asked about");
+    assert!(app(&e).status.contains("hello.luau has unsaved changes"));
+    let s = &mut app_mut(&mut e).scripts[1];
+    s.saved = s.text.clone();
+    s.text = "two".into();
+    assert!(!quit(&mut e), "saved, then typed on: asked about again");
+    app_mut(&mut e).scripts.push(typed("other.luau", "three"));
+    assert!(!quit(&mut e), "another script: asked about too");
+    assert!(app(&e).status.contains("other.luau"), "{}", app(&e).status);
+    assert!(quit(&mut e), "the same again drops them");
+}
+
+#[test]
+fn the_cross_of_one_script_does_not_close_another() {
+    use ember_editor::app::EditorCommand::CloseScript;
+    let r = rig("cross");
+    let mut e = r.start(gone);
+    app_mut(&mut e).scripts = vec![typed("a.luau", "one"), typed("b.luau", "two")];
+    let close = |e: &mut Editor, i| {
+        app_mut(e).request(CloseScript(i));
+        step(e, Input::default(), 1.0 / 60.0);
+        app(e).scripts.len()
+    };
+    assert_eq!(close(&mut e, 0), 2, "asked about a");
+    assert_eq!(close(&mut e, 1), 2, "asked about b, not closed");
+    assert_eq!(close(&mut e, 1), 1, "b's cross again");
+    assert_eq!(app(&e).scripts[0].path, "a.luau");
 }
 
 #[test]
@@ -379,6 +435,12 @@ fn an_unsaved_script_comes_back_unsaved_too() {
     let s = &app(&e).scripts[0];
     assert!(s.is_dirty());
     assert!(s.text.contains("typed, not saved"));
+    // Not opened yet, so the text box holds another text: quitting (or
+    // playing) must not put that one in its place.
+    app_mut(&mut e).request(ember_editor::app::EditorCommand::Quit);
+    step(&mut e, Input::default(), 1.0 / 60.0);
+    let text = &app(&e).scripts[0].text;
+    assert!(text.contains("typed, not saved"), "{text:?}");
     assert_eq!(
         std::fs::read_to_string(r.game.join("hello.luau")).unwrap(),
         "print(\"on disk\")\n"
@@ -414,6 +476,31 @@ fn autosave_can_be_turned_off_in_the_settings() {
     edit(&mut e, "NoCopy");
     wait(&mut e, 90);
     assert!(r.copies().is_empty());
+}
+
+/// With no recovery copy, closing the game would lose a script for good.
+#[test]
+fn closing_the_game_asks_about_a_script_that_has_no_copy() {
+    use ember_editor::app::{EditorCommand::Leave, start::StartMode};
+    for autosave in [false, true] {
+        let r = rig("leave");
+        std::fs::write(
+            r.config.join("settings.json"),
+            format!(r#"{{ "general": {{ "autosave": {autosave} }} }}"#),
+        )
+        .unwrap();
+        let mut e = r.start(gone);
+        app_mut(&mut e).scripts.push(typed("hello.luau", "one"));
+        app_mut(&mut e).request(Leave(StartMode::Home));
+        step(&mut e, Input::default(), 1.0 / 60.0);
+        let stays = panel::<UnsavedAlert>(&e.tree).is_some();
+        assert_eq!(stays, !autosave, "autosave {autosave}");
+        if autosave {
+            assert_eq!(r.copies().len(), 1, "offered when it opens again");
+        } else {
+            assert!(app(&e).status.contains("close the game again"));
+        }
+    }
 }
 
 #[test]
