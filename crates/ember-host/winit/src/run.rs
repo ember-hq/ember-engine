@@ -21,7 +21,7 @@ use ember_servers::host::{FetchStep, Fetched, FrameDriver, FrameStats, HostWindo
 use ember_servers::{RenderingServer, WindowConfig};
 use glam::Vec2;
 use winit::application::ApplicationHandler;
-use winit::dpi::LogicalSize;
+use winit::dpi::{LogicalSize, PhysicalSize};
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Fullscreen, Window, WindowId};
@@ -166,9 +166,22 @@ fn dense(config: &WindowConfig) -> bool {
     config.high_dpi || !cfg!(target_os = "macos")
 }
 
+/// The window's size in pixels: `now`, or `last` while it has none.
+/// Windows gives a minimised window no size at all, and a game is not to
+/// lay its screen out for that.
+fn kept_size(now: PhysicalSize<u32>, last: PhysicalSize<u32>) -> PhysicalSize<u32> {
+    if now.width == 0 || now.height == 0 {
+        last
+    } else {
+        now
+    }
+}
+
 /// The open window, as the frame driver asks about it.
 struct WinitWindow {
     window: Arc<Window>,
+    /// Its size in pixels when it last had one.
+    pixels: PhysicalSize<u32>,
     link: WindowLink,
     events: Events,
     pads: Gamepads,
@@ -194,9 +207,14 @@ struct WinitWindow {
 }
 
 impl WinitWindow {
+    /// The window's size in pixels, the last it had while minimised.
+    fn pixels(&self) -> PhysicalSize<u32> {
+        kept_size(self.window.inner_size(), self.pixels)
+    }
+
     /// The surface's size in pixels and its pixels to a unit.
     fn surface(&self) -> (u32, u32, f32) {
-        let size = self.window.inner_size();
+        let size = self.pixels();
         let factor = self.window.scale_factor() as f32;
         if self.dense {
             (size.width, size.height, factor)
@@ -231,6 +249,7 @@ impl WinitWindow {
 
     /// Tell the renderer and the input of the window's size.
     fn follow_size(&mut self) {
+        self.pixels = self.pixels();
         let (width, height, scale) = self.surface();
         self.link.resize(width, height, scale);
         // The pointer arrives in the window's pixels either way.
@@ -241,7 +260,7 @@ impl WinitWindow {
 impl HostWindow for WinitWindow {
     fn size(&self) -> (f32, f32) {
         let factor = self.window.scale_factor();
-        let size = self.window.inner_size().to_logical::<f32>(factor);
+        let size = self.pixels().to_logical::<f32>(factor);
         (size.width, size.height)
     }
 
@@ -420,6 +439,7 @@ where
             dense: dense(c),
             floor: None,
             cursor: CursorIcon::Default,
+            pixels: window.inner_size(),
             window,
         };
         let (width, height, scale) = host.surface();
@@ -651,6 +671,16 @@ mod tests {
         }
         // A window starts with the arrow, as the host believes.
         assert_eq!(cursor(C::default()), W::default());
+    }
+
+    #[test]
+    fn a_window_with_no_size_keeps_its_last() {
+        let last = PhysicalSize::new(1280, 720);
+        for none in [(0, 0), (160, 0), (0, 28)] {
+            assert_eq!(kept_size(none.into(), last), last, "{none:?}");
+        }
+        assert_eq!(kept_size((1, 1).into(), last), PhysicalSize::new(1, 1));
+        assert_eq!(kept_size((1920, 1080).into(), last), (1920, 1080).into());
     }
 
     #[test]
