@@ -6,7 +6,7 @@ it to macOS, Windows, Linux and the web.
 
 ![The Ember editor with a small game open](docs/images/editor.png)
 
-- **Version** 0.6.0 · [what changed](CHANGELOG.md)
+- **Version** 0.6.1 · [what changed](CHANGELOG.md)
 - **Licence** MIT or Apache 2.0, as you prefer
 - **Not 1.0 yet**: a new minor version (0.6 to 0.7) may ask you to change
   something. The changelog then says what.
@@ -63,7 +63,7 @@ Everything a script can call is in the [Luau API](crates/ember-script/API.md).
 
 ```toml
 [dependencies]
-ember = { git = "https://github.com/ember-hq/ember-engine", tag = "v0.6.0" }
+ember = { git = "https://github.com/ember-hq/ember-engine", tag = "v0.6.1" }
 ```
 
 ```rust

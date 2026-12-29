@@ -7,6 +7,10 @@ the starter kit.
 
 ## [Unreleased]
 
+## [0.6.1] — 2026-12-29
+
+Bug fixes only. No game has to change anything.
+
 ### Fixed
 
 - **The editor kept asking only for a moment before it closed.** With
