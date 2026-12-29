@@ -31,6 +31,7 @@
 //! | [`Occluder2D`] | a polygon that only stops light (v0.4 L3b) |
 //! | [`Particles2D`] | a pooled emitter: sparks, smoke ([`ParticlesFinished`]) |
 //! | [`ScreenEffect`] | a shader over what is drawn before it: CRT (v0.4 L2) |
+//! | [`Matter2D`] | a world of live pixels: snow, water, fire (ADR-153) |
 //! | [`Decals2D`] | marks left in the world: footprints, drag lines, in chunks (v0.5 W1) |
 //! | [`Sky2D`] | a sky from night to day by the hour, stars, ambient light (v0.5 W1) |
 //! | [`Snowfall2D`] | endless snow in layers of depth, light to blizzard (v0.5 W1) |
@@ -49,6 +50,7 @@ mod carvable;
 mod decals;
 mod label;
 mod light;
+mod matter;
 mod nine_patch;
 mod parallax;
 mod particles;
@@ -75,6 +77,7 @@ pub use carvable::{CarvableSprite, ConvexShapeSource, SpriteCarved, SpriteSplit,
 pub use decals::{Decals2D, MAX_DECAL_PICTURES, Stamp};
 pub use label::{Label2D, TextAlign};
 pub use light::{Darkness2D, Light2D, Occluder2D};
+pub use matter::Matter2D;
 pub use nine_patch::{NinePatch, SliceFill, SliceMargins, draw_nine_slices, nine_slices};
 pub(crate) use parallax::rect_in_space;
 pub use parallax::{MAX_COPIES, Parallax, ParallaxLayer, ParallaxView};

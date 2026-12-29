@@ -225,6 +225,11 @@ pub fn class_info(class: &str) -> ClassInfo {
             "Fills the view with a sky that turns through night, dawn, day and dusk by its time of day, with twinkling stars on clear nights. It can set a Darkness2D to the light of the hour.",
             None,
         ),
+        "Matter2D" => (
+            "A world of live pixels: snow, water, fire",
+            "A box where every pixel is simulated: snow falls, packs, melts and freezes, water runs, wood dries, burns and leaves embers. A script fills it, digs it and asks what is there.",
+            None,
+        ),
         "Snowfall2D" => (
             "Endless snow in layers of depth",
             "Snow everywhere the camera looks, in near and far layers, from light snow to a blizzard. The wind carries it, and it can thicken a whiteout pass.",

@@ -1,0 +1,85 @@
+# Matter: live pixels
+
+A box in which every pixel is simulated: snow falls, packs, melts and
+freezes, water runs and soaks in, wood dries, burns and leaves embers. The
+node is `Matter2D`.
+
+The decision behind it is ADR-153. A small game shows it all:
+`crates/ember-player/mattercheck` (a snowy yard with a pond and a fire; the
+left mouse button puts what 1 to 7 choose, the right one digs, N is night).
+
+## Adding one
+
+**Add Node › CanvasItem › Matter2D**. Its top-left corner is at the node,
+and `size` is how many pixels it holds. It starts empty: a script fills it.
+Do not turn the node; moving and scaling it are fine.
+
+```lua
+function ready(self)
+    local m = self:get_node("Matter")
+    m:put("soil", vec2(0, 140), vec2(320, 40))
+    m:put("snow", vec2(0, 128), vec2(320, 12))
+end
+```
+
+## Working it from a script
+
+Every place is a world position.
+
+```lua
+m:put("dry wood", vec2(100, 120), vec2(30, 4)) -- a box; replaces what was there
+m:pour("water", vec2(110, 60), 6)              -- a disc, only where it is open
+local dug = m:dig_circle(vec2(80, 130), 5)     -- { snow = 61, soil = 9 }
+m:dig_circle(vec2(80, 130), 5, true)           -- ice, stone and wood too
+m:press_snow(200, 6)                           -- a boot, 6 px wide
+
+local at = m:matter_at(vec2(100, 121))
+print(at.name, at.water, at.degrees, at.melted)
+print(m:top_y(200))                            -- where one would stand
+```
+
+The names: air, smoke, steam, flame, soil, mud, stone, dry wood, fresh
+wood, char, ember, ash, fresh snow, snow, packed snow, ice, water.
+
+## The weather
+
+| Property | What it does |
+|---|---|
+| `temperature` | the air, °C: below 0 water freezes, above it snow melts |
+| `sun` | W/m² on what lies under the sky: 400 a winter's noon, -60 a clear night |
+| `snowfall` | 0 none, 1 a blizzard |
+| `wind` | -1 left, 1 right: flakes, smoke and flames |
+| `water_speed` | how many times faster than nature water freezes and melts (4) |
+| `fire_speed` | the same for wood that dries, catches and burns (3) |
+
+The sun warms a surface only so far above the air: a low sun melts nothing at
+-6 °C, and melts snow at +4.
+
+Matter runs on a clock 240 times faster than outside: a day of 6 minutes.
+With `water_speed` 4, a clear night at -18 freezes 2 pixels of a pond.
+
+## What it does
+
+- **Snow** starts light and sinks to less than half its height in a day.
+  Boots pack it. Heaps stand at 38 degrees, ash at 40. Slush that freezes
+  again is a crust; a trodden track turns to ice.
+- **Water** runs level, sinks into snow (which freezes it while it is cold
+  enough) and into thawed soil (mud, which slumps), and stays on frozen soil.
+  Ice floats.
+- **Wood** gives off steam until it is dry, then smokes and catches. Embers
+  need air: under ash they last four times longer. Water puts them out as
+  char, which lights again sooner.
+- **Steam** leaves frost on cold wood, soil and stone, and drips when it warms.
+- Water is never lost: what melts, freezes, soaks in or rises is counted.
+
+## What it costs
+
+Matter at rest sleeps and costs nothing. What moves costs: about 130,000
+moving pixels fill a quarter of a frame on a phone. A 780 × 360 yard in a
+blizzard fits; a box where everything moves at once does not.
+
+## Not yet
+
+Bodies do not stand on matter, wood does not fall when what holds it burns, it
+is not saved, and it does not scroll with
+a world larger than its box: the next rounds of ADR-153.

@@ -9,6 +9,11 @@ the starter kit.
 
 ### Added
 
+- **`Matter2D`: a world of live pixels.** Snow falls, packs, melts and
+  freezes, water runs, wood dries, burns and leaves embers, every pixel by
+  itself, at the pace of real heat. Scripts fill it (`put`, `pour`), dig it
+  (`dig_circle`, `press_snow`) and ask what is there (`matter_at`, `top_y`).
+  Bodies do not stand on it yet. See `docs/guides/matter.md`.
 - **`make perf-game` finds a game's slow frames.** Its report ends with
   the ten slowest frames, by number, and where their time went: scripts,
   physics, process, UI, draw, allocations and the slowest scripts, next

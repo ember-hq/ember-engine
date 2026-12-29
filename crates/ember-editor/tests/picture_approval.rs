@@ -197,6 +197,15 @@ const CASES: &[Case] = &[
         hands: None,
         max_differing: None,
     },
+    // The matter check (ADR-153): snow slid to its slope, a pond, a fire, a
+    // bucket of water sinking into the snow, boot marks.
+    Case {
+        name: "mattercheck-yard",
+        game: "crates/ember-player/mattercheck",
+        frame: 200,
+        hands: None,
+        max_differing: None,
+    },
     // The safe area check (H2): a phone held sideways, pretended, its
     // notch, corners and home bar over the sky, the HUD clear of them.
     Case {

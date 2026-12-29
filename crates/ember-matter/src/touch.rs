@@ -1,0 +1,237 @@
+//! What a game does to matter: put it, dig it, press it, ask what is there.
+
+use crate::mats::*;
+use crate::world::{Cell, MELT, World};
+
+/// A kind of matter by the name a game knows it under: "dry wood" and
+/// "fresh wood" are one material with more or less water in it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Stuff {
+    pub mat: u8,
+    /// Water, kg/m3 (embers: fuel).
+    pub mass: u16,
+    /// Its own degrees; `None`: as the air, on the side it can be.
+    pub degrees: Option<f32>,
+    pub life: u8,
+}
+
+/// Every name [`stuff`] knows.
+pub const NAMES: [&str; 17] = [
+    "air",
+    "smoke",
+    "steam",
+    "flame",
+    "soil",
+    "mud",
+    "stone",
+    "dry wood",
+    "fresh wood",
+    "char",
+    "ember",
+    "ash",
+    "fresh snow",
+    "snow",
+    "packed snow",
+    "ice",
+    "water",
+];
+
+/// The matter called `name`.
+pub fn stuff(name: &str) -> Option<Stuff> {
+    let of = |mat, mass, degrees, life| {
+        Some(Stuff {
+            mat,
+            mass,
+            degrees,
+            life,
+        })
+    };
+    match name {
+        "air" => of(AIR, 0, None, 0),
+        "smoke" => of(SMOKE, 0, Some(60.0), 220),
+        "steam" => of(STEAM, 20, Some(100.0), 200),
+        "flame" => of(FIRE, 0, Some(800.0), 180),
+        "soil" => of(SOIL, 0, None, 0),
+        "mud" => of(SOIL, 400, Some(1.0), 0),
+        "stone" => of(STONE, 0, None, 0),
+        "wood" | "dry wood" => of(WOOD, 0, None, 0),
+        "fresh wood" => of(WOOD, 400, None, 0),
+        "char" => of(CHAR, 500, None, 0),
+        "ember" => of(EMBER, 1000, Some(650.0), 0),
+        "ash" => of(ASH, 0, None, 0),
+        "fresh snow" => of(SNOW, 100, None, 0),
+        "snow" => of(SNOW, 250, None, 0),
+        "packed snow" => of(PACKED, 500, None, 0),
+        "ice" => of(ICE, 917, None, 0),
+        "water" => of(WATER, 1000, None, 0),
+        _ => None,
+    }
+}
+
+/// What a pixel is, in words and numbers a game can use.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Look {
+    pub name: &'static str,
+    /// Water in it, 0 to 1 (0 for an ember's or char's fuel).
+    pub water: f32,
+    /// Degrees Celsius.
+    pub degrees: f32,
+    /// How much of it has melted, 0 to 1: over 0.15 snow is slush.
+    pub melted: f32,
+}
+
+impl World {
+    /// The cell of `stuff` as it would be here, now.
+    pub fn cell_of(&self, stuff: Stuff) -> Cell {
+        let air = stuff.degrees.unwrap_or(self.ambient);
+        let h = match stuff.mat {
+            WATER => MELT + air.clamp(1.0, 99.0) * 2.039,
+            SNOW | PACKED | ICE => air.min(-0.5),
+            _ => air,
+        };
+        Cell {
+            mat: stuff.mat,
+            life: stuff.life,
+            mass: stuff.mass,
+            h,
+        }
+    }
+
+    fn inside(&self, x: i32, y: i32) -> bool {
+        x > 0 && y > 0 && x < self.w as i32 - 1 && y < self.h as i32 - 1
+    }
+
+    /// Fills the rectangle; what was there is gone. The pixels written.
+    pub fn fill_rect(&mut self, x: i32, y: i32, w: i32, h: i32, stuff: Stuff) -> u32 {
+        let cell = self.cell_of(stuff);
+        let mut n = 0;
+        for py in y.max(1)..(y.saturating_add(h)).min(self.h as i32 - 1) {
+            for px in x.max(1)..(x.saturating_add(w)).min(self.w as i32 - 1) {
+                self.put(px as usize, py as usize, cell);
+                n += 1;
+            }
+        }
+        n
+    }
+
+    /// Fills the disc where it is open, so nothing solid is lost: a bucket,
+    /// a shovel emptied. The pixels written.
+    pub fn pour_circle(&mut self, x: f32, y: f32, r: f32, stuff: Stuff) -> u32 {
+        let cell = self.cell_of(stuff);
+        self.disc(x, y, r, |g, px, py| {
+            let free = open(g.mat(py * g.w + px));
+            if free {
+                g.put(px, py, cell);
+            }
+            free
+        })
+    }
+
+    /// Digs what is loose out of the disc: snow, slush, water, ash, thawed
+    /// soil. What is hard (ice, stone, wood, frozen soil) only with `hard`.
+    /// How many pixels of each material came out, by its number.
+    pub fn dig_circle(&mut self, x: f32, y: f32, r: f32, hard: bool) -> [u32; COUNT] {
+        let mut out = [0; COUNT];
+        self.disc(x, y, r, |g, px, py| {
+            let c = g.cells[py * g.w + px];
+            let soft = matches!(c.mat, SNOW | PACKED | WATER | ASH) || c.mat == SOIL && c.h >= 0.0;
+            let take = !open(c.mat) && (soft || hard);
+            if take {
+                out[c.mat as usize] += 1;
+                g.put(
+                    px,
+                    py,
+                    Cell {
+                        mat: AIR,
+                        life: 0,
+                        mass: 0,
+                        h: g.ambient,
+                    },
+                );
+            }
+            take
+        });
+        out
+    }
+
+    fn disc(
+        &mut self,
+        x: f32,
+        y: f32,
+        r: f32,
+        mut f: impl FnMut(&mut World, usize, usize) -> bool,
+    ) -> u32 {
+        let mut n = 0;
+        let r = r.clamp(0.0, 512.0);
+        for py in (y - r).floor() as i32..=(y + r).ceil() as i32 {
+            for px in (x - r).floor() as i32..=(x + r).ceil() as i32 {
+                let (dx, dy) = (px as f32 + 0.5 - x, py as f32 + 0.5 - y);
+                if self.inside(px, py) && dx * dx + dy * dy <= r * r {
+                    n += f(self, px as usize, py as usize) as u32;
+                }
+            }
+        }
+        n
+    }
+
+    /// A boot or a runner from `x` on, `wide` pixels: the snow under it
+    /// packs. The pixels packed.
+    pub fn press_down(&mut self, x: i32, wide: i32) -> u32 {
+        let mut n = 0;
+        for px in x.max(1)..(x.saturating_add(wide)).min(self.w as i32 - 1) {
+            if let Some(y) = self.surface(px)
+                && y < self.h - 2
+            {
+                let at = (y + 1) * self.w + px as usize;
+                self.press(px as usize, y);
+                n += (self.mat(at) == PACKED && open(self.mat(at - self.w))) as u32;
+            }
+        }
+        n
+    }
+
+    /// The row of the first thing in column `x` that rests on something.
+    pub fn surface(&self, x: i32) -> Option<usize> {
+        if x < 1 || x > self.w as i32 - 2 {
+            return None;
+        }
+        let at = |y: usize| self.mat(y * self.w + x as usize);
+        (1..self.h - 1).find(|&y| !open(at(y)) && !open(at(y + 1)))
+    }
+
+    /// What is at a pixel; `None` outside the world.
+    pub fn look(&self, x: i32, y: i32) -> Option<Look> {
+        if !self.inside(x, y) {
+            return None;
+        }
+        let c = self.cells[y as usize * self.w + x as usize];
+        let frozen = c.h < 0.0;
+        let melted = if c.mat >= SNOW {
+            (c.h / MELT).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let name = match c.mat {
+            SNOW | PACKED if melted > crate::world::SLUSH => "slush",
+            SNOW if c.mass < 175 => "fresh snow",
+            SOIL if frozen => "frozen soil",
+            SOIL if c.mass > crate::world::MUD => "mud",
+            WOOD if frozen && c.mass > 150 => "frozen wood",
+            WOOD if c.mass > 150 => "fresh wood",
+            WOOD => "dry wood",
+            FIRE => "flame",
+            m => MATS[m as usize].name,
+        };
+        let water = if c.mat == EMBER || c.mat == CHAR {
+            0.0
+        } else {
+            c.mass as f32 / 1000.0
+        };
+        Some(Look {
+            name,
+            water,
+            degrees: World::degrees(&c),
+            melted,
+        })
+    }
+}

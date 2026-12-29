@@ -3055,3 +3055,65 @@ end
     assert_eq!(g.field(kids[2], "readied"), Some(Variant::Bool(true)));
     assert_eq!(g.tree.ui_focus_request(), Some(Some(kids[2])));
 }
+
+/// ADR-153: a script fills, digs and reads a `Matter2D` in world positions.
+#[test]
+fn scripts_work_live_matter() {
+    let mut tree = rooted("scripts/a.luau");
+    let mut m = ember_scene::Matter2D::new();
+    m.size = Vec2::new(128.0, 96.0);
+    spawn(&mut tree, m);
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            r#"
+export = { put = 0, dug = 0, packed = 0, top = 0, name = "", degrees = 0, out = true, wood = 0, poured = 0, wrong = "" }
+function ready(self)
+    local m = self:get_node("Matter2D")
+    m.position = vec2(100, 50)
+    self.put = m:put("stone", vec2(101, 130), vec2(126, 10))
+    m:put("snow", vec2(101, 110), vec2(126, 20))
+    m:put("dry wood", vec2(110, 100), vec2(20, 4))
+    self.top = m:top_y(200)
+    local dug = m:dig_circle(vec2(160, 120), 4)
+    self.dug = dug.snow
+    self.packed = m:press_snow(200, 10)
+    local at = m:matter_at(vec2(115, 102))
+    self.name, self.degrees = at.name, at.degrees
+    self.out = m:matter_at(vec2(0, 0)) == nil
+    self.wood = m:count_matter("fresh wood")
+    self.poured = m:pour("water", vec2(180, 70), 3)
+    local ok, why = pcall(function() m:put("cheese", vec2(110, 60), vec2(1, 1)) end)
+    self.wrong = tostring(why)
+end
+"#,
+        )],
+    );
+    g.frames(2);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    let root = g.tree.root().unwrap();
+    let num = |k: &str| match g.field(root, k) {
+        Some(Variant::Int(n)) => n as f32,
+        Some(Variant::Float(f)) => f as f32,
+        other => panic!("{k}: {other:?}"),
+    };
+    assert_eq!(num("put"), 1260.0);
+    assert_eq!(num("top"), 110.0);
+    assert!((40.0..60.0).contains(&num("dug")), "{}", num("dug"));
+    assert_eq!(num("packed"), 10.0);
+    assert_eq!(
+        g.field(root, "name"),
+        Some(Variant::String("dry wood".into()))
+    );
+    assert_eq!(num("degrees"), -8.0);
+    assert_eq!(g.field(root, "out"), Some(Variant::Bool(true)));
+    assert_eq!(num("wood"), 80.0);
+    assert!(num("poured") > 20.0);
+    match g.field(root, "wrong") {
+        Some(Variant::String(s)) => {
+            assert!(s.contains("cheese") && s.contains("packed snow"), "{s}")
+        }
+        other => panic!("{other:?}"),
+    }
+}

@@ -1267,6 +1267,48 @@ pub const ENTRIES: &[Entry] = &[
         "The world x of a column's middle: to set depths in a `surface_needed` handler.",
     ),
     class(
+        "Matter2D",
+        "put",
+        "matter:put(name, at, size) → number",
+        "Fills the box from world position `at`, `size` pixels wide and high, with the matter called `name`; what was there is gone. Returns how many pixels it wrote. The names: air, smoke, steam, flame, soil, mud, stone, dry wood, fresh wood, char, ember, ash, fresh snow, snow, packed snow, ice, water.",
+    ),
+    class(
+        "Matter2D",
+        "pour",
+        "matter:pour(name, at, radius) → number",
+        "Puts matter in the open pixels of a disc: a bucket of water, a shovel emptied. What is solid stays. Returns how many pixels it wrote.",
+    ),
+    class(
+        "Matter2D",
+        "dig_circle",
+        "matter:dig_circle(at, radius, hard?) → table",
+        "Takes what is loose out of a disc: snow, slush, water, ash, thawed soil. With `hard` it takes ice, stone, wood and frozen soil too. Returns how many pixels of each came out, by name: `{ snow = 12, ash = 3 }`.",
+    ),
+    class(
+        "Matter2D",
+        "press_snow",
+        "matter:press_snow(x, width) → number",
+        "Presses the top of the snow down, `width` pixels wide around world x: a boot, a sled's runner. Pressed snow is packed: it carries weight and melts slower. Returns how many pixels packed.",
+    ),
+    class(
+        "Matter2D",
+        "matter_at",
+        "matter:matter_at(at) → table?",
+        "What is at a world position: `name` (as in `put`, and also slush, frozen soil and frozen wood), `water` (0 to 1), `degrees` (Celsius) and `melted` (0 to 1). `nil` outside the box.",
+    ),
+    class(
+        "Matter2D",
+        "top_y",
+        "matter:top_y(x) → number?",
+        "The world y of the first thing at world x that rests on something: the ground, snow, a log. Falling flakes do not count.",
+    ),
+    class(
+        "Matter2D",
+        "count_matter",
+        "matter:count_matter(name) → number",
+        "How many pixels of a material there are. Dry and fresh wood are one material, as are fresh and settled snow. It looks at every pixel, so not every frame.",
+    ),
+    class(
         "RigidBody2D",
         "apply_impulse",
         "body:apply_impulse(impulse, at?)",

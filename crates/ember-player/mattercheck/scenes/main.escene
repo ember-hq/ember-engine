@@ -1,0 +1,31 @@
+(
+    format: 1,
+    uid: "uid://ember_matter_check_main",
+    nodes: [
+        (
+            name: "Game",
+            class: "Node2D",
+            script: "scripts/yard.luau",
+        ),
+        (
+            name: "Sky",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "color": Color(0.16, 0.2, 0.34, 1.0),
+                "position": Vec2(160.0, 90.0),
+                "size": Vec2(320.0, 180.0),
+                "z": Float(-10.0),
+            },
+        ),
+        (
+            name: "Matter",
+            class: "Matter2D",
+            parent: ".",
+            properties: {
+                "seed": Int(7),
+                "size": Vec2(320.0, 180.0),
+            },
+        ),
+    ],
+)
