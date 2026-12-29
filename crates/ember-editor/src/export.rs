@@ -62,8 +62,9 @@ pub struct Exported {
 /// Why an export was not made.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExportError {
-    /// The request was wrong: not a game folder, or an output folder
-    /// export must not replace. `ember-editor export` exits with 2.
+    /// The request was wrong: not a game folder, an output folder export
+    /// must not replace, or an icon left out. `ember-editor export` exits
+    /// with 2.
     Request(String),
     /// The export failed: the project file, a player missing, a file
     /// not written. `ember-editor export` exits with 1.
@@ -148,6 +149,15 @@ pub fn export_to(
     let text = std::fs::read_to_string(&file).map_err(|e| io(&file, e))?;
     let game = Project::from_ron(&text)
         .map_err(|e| ExportError::Failed(format!("{}: {e}", file.display())))?;
+    // The other files a game cannot start without are refused as the
+    // project is read; for the icon, that would close games that open.
+    if let Some(icon) = &game.icon
+        && game.export.leaves_out(icon)
+    {
+        return Err(ExportError::Request(format!(
+            "{PROJECT_FILE}: `leave_out` leaves out `icon` {icon:?}: the exported game needs it"
+        )));
+    }
     let files = game_files(project).map_err(|e| ExportError::Failed(e.to_string()))?;
     if let Some(out) = out {
         check_out(project, &game, target, out)?;
