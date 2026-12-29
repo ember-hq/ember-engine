@@ -1,0 +1,35 @@
+(
+    format: 1,
+    uid: "uid://ember_hourglass_critter",
+    nodes: [
+        (
+            name: "Critter",
+            class: "RigidBody2D",
+            script: "scripts/critter.luau",
+            properties: {
+                "density": Float(0.7),
+                "friction": Float(0.4),
+                "lock_rotation": Bool(true),
+            },
+        ),
+        (
+            name: "Shape",
+            class: "CollisionShape2D",
+            parent: ".",
+            properties: {
+                "radius": Float(11.0),
+                "shape": String("Circle"),
+            },
+        ),
+        (
+            name: "Picture",
+            class: "Sprite",
+            parent: ".",
+            properties: {
+                "filter": String("Linear"),
+                "texture": String("art/critter0.png"),
+                "z": Float(4.0),
+            },
+        ),
+    ],
+)
