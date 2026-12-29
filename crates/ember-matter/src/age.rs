@@ -5,7 +5,7 @@
 //! In this order: gases go and embers burn down, the snow that fell lies on
 //! top, the warm hours melt from the top, the cold hours freeze from the top
 //! (slower through ice, much slower through snow), fresh snow settles, and
-//! everything takes the temperature it had time to take.
+//! heat goes up and down the ground (`frost.rs`).
 
 use crate::mats::*;
 use crate::window::Clock;
@@ -41,10 +41,10 @@ impl World {
         self.melt_and_freeze(x0, rows, &tops, &missed);
         // While it snows, flakes cover the pixel that was sinking.
         let quiet = if missed.snow > 0 { 0.3 } else { 1.0 };
-        for (x, top) in (x0..).zip(tops) {
+        for (x, &top) in (x0..).zip(&tops) {
             self.settled(x, top, rows, missed.tick as f32 * quiet);
         }
-        self.tempered(x0, rows, &missed);
+        self.conducted(x0, rows, &tops, &missed);
     }
 
     fn nothing(&self) -> Cell {
@@ -293,34 +293,6 @@ impl World {
                 if a.mass < SETTLED {
                     light -= 1.0;
                 }
-            }
-        }
-    }
-
-    /// Solid things take the air's temperature, the deeper the slower.
-    fn tempered(&mut self, x0: usize, (y0, y1): (usize, usize), missed: &Clock) {
-        let steps = missed.tick as f32;
-        let mean = (missed.warm as f32 - missed.cold as f32) / 16.0 / steps;
-        // How deep each column is; snow keeps the cold out as twice as much
-        // soil would.
-        let mut deep = [0.0f32; BLOCK];
-        for y in y0.saturating_sub(BLOCK)..y1 {
-            let row = &mut self.cells[y * self.w + x0..][..BLOCK];
-            for (deep, c) in deep.iter_mut().zip(row) {
-                if open(c.mat) {
-                    *deep = 0.0;
-                    continue;
-                }
-                let d = *deep;
-                *deep += if c.mat == SNOW { 2.0 } else { 1.0 };
-                if y < y0 || c.mat == WATER || c.mat == EMBER || c.mat >= SNOW && c.h >= 0.0 {
-                    continue;
-                }
-                // Deep down it is as cold as it was, near the air as it is.
-                let to = mean + (self.ambient - mean) / (1.0 + d * 0.5);
-                let slow = 1500.0 + 540.0 * d * d;
-                let h = c.h + (to - c.h) * (steps / (steps + slow));
-                c.h = if c.mat >= SNOW { h.min(-0.1) } else { h };
             }
         }
     }
