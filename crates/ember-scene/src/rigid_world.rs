@@ -403,7 +403,15 @@ impl RigidWorld {
             let Some(node) = tree.get_as_mut::<RigidBody2D>(id) else {
                 continue;
             };
+            // What scripts and forces make of its speed.
+            let mut asked = node.linear_velocity - node.weight.was - node.weight.slowed;
+            let mass = node.weight.mass.max(1e-3);
             for push in node.pushes.drain(..) {
+                match push {
+                    Push::Impulse(i, _) => asked += i / mass,
+                    Push::Force(f, _) => asked += f / mass * dt,
+                    _ => {}
+                }
                 match push {
                     Push::Impulse(i, at) => {
                         rigid.apply_impulse(body.handle, i * k, at.map(|p| p * k))
@@ -413,6 +421,8 @@ impl RigidWorld {
                     Push::TorqueImpulse(t) => rigid.apply_angular_impulse(body.handle, t * k * k),
                 }
             }
+            node.weight.asked = asked;
+            node.weight.slowed = Vec2::ZERO;
         }
         rigid.step(dt, self.settings.sub_steps.max(1));
 
@@ -436,6 +446,14 @@ impl RigidWorld {
             node.linear_velocity = state.linear_velocity * ppm;
             node.angular_velocity = state.angular_velocity.to_degrees();
             node.sleeping = !state.awake;
+            node.weight = crate::matter_touch::Weight {
+                asked: node.weight.asked,
+                was: node.linear_velocity,
+                slowed: Vec2::ZERO,
+                mass: rigid.mass(body.handle),
+                inertia: rigid.inertia(body.handle),
+                centre: rigid.centre(body.handle).unwrap_or(state.position) * ppm,
+            };
             body.written = Some(Written {
                 position,
                 rotation,

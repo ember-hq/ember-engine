@@ -146,6 +146,11 @@ fn bodies(tree: &NodeTree, order: &[NodeId]) -> Vec<Body> {
     out
 }
 
+/// The box round the lowest shape of the body `id`, after `inside`.
+pub(crate) fn feet(tree: &NodeTree, id: NodeId, inside: Affine2) -> Option<Rect> {
+    bodies(tree, &[id]).first().map(|b| moved(b.feet, inside))
+}
+
 /// The carvable sprites of awake rigid bodies that have twigs to break, each
 /// with its body's collision mask.
 fn twiggy(tree: &NodeTree, order: &[NodeId]) -> Vec<(NodeId, u32)> {
@@ -165,6 +170,10 @@ fn twiggy(tree: &NodeTree, order: &[NodeId]) -> Vec<(NodeId, u32)> {
     }
     out
 }
+
+/// Faster than this up or down, a rigid body does not lie on the ground yet,
+/// in pixels a second.
+const FALLS: f32 = 30.0;
 
 /// One broken twig pixel in this many lies on the ground as litter: needles
 /// and twigs are mostly air.
@@ -266,6 +275,11 @@ impl Ground {
         }
     }
 
+    /// Which world it is about.
+    pub(crate) fn layout(&self) -> u64 {
+        self.layout
+    }
+
     /// Presses the snow under `body`.
     fn press(&mut self, world: &mut World, body: &Body, stride: f32) {
         let (r, mid) = (body.feet, body.feet.x + body.feet.w / 2.0);
@@ -291,7 +305,8 @@ impl Ground {
             }
             return;
         }
-        world.tread(mid - half, mid + half, sole);
+        let pack = body.velocity.y.abs() < FALLS;
+        world.stand(mid - half, mid + half, sole, pack);
     }
 
     fn follow(&mut self, world: &mut World, bodies: &[Body], stride: f32) {

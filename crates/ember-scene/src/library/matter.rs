@@ -5,6 +5,7 @@
 use super::canvas::{canvas_item, tint};
 use super::matter_glow::{Fires, Shine};
 use crate::matter_bodies::Ground;
+use crate::matter_touch::Touch;
 use crate::{DrawContext, Node, NodeContext, NodeId};
 use ember_core::math::{Rect, Transform2D};
 use ember_core::{Color, Image};
@@ -134,6 +135,12 @@ pub struct Matter2D {
     /// wood, ice and lying snow hold bodies up. 0: bodies pass through.
     #[export]
     pub collision_layer: u32,
+    /// The layers whose bodies hold its matter back, as bits: snow lies on
+    /// them, they push it aside, and water carries them. 0: matter falls
+    /// through every body. Leave the hero's layer out, or he wears a hat of
+    /// snow.
+    #[export]
+    pub collision_mask: u32,
     /// How far a walking body goes between two prints in the snow, in
     /// pixels. 0: it leaves one long furrow.
     #[export]
@@ -151,6 +158,8 @@ pub struct Matter2D {
     pub(crate) world: Option<World>,
     /// What bodies stand on, round them.
     pub(crate) ground: Ground,
+    /// The bodies that hold it back.
+    pub(crate) touch: Touch,
     /// The lights of its fires.
     fires: Fires,
     /// What happened last, kept for its room.
@@ -198,12 +207,14 @@ impl Default for Matter2D {
             modulate: Color::WHITE,
             filter: TextureFilter::Nearest,
             collision_layer: 1,
+            collision_mask: 0,
             stride: 14.0,
             visible: true,
             z: 0.0,
             edits: Edits::default(),
             world: None,
             ground: Ground::default(),
+            touch: Touch::default(),
             fires: Fires::default(),
             happened: Vec::new(),
             made_with: 0,

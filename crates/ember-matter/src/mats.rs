@@ -10,38 +10,56 @@ pub const WOOD: u8 = 6;
 /// Burnt black, out: it lights again sooner than wood.
 pub const CHAR: u8 = 7;
 pub const EMBER: u8 = 8;
-pub const ASH: u8 = 9;
+/// Where a body is: no matter of its own, and matter does not get in
+/// (`bodies.rs`). `life` is 1 when the body stands still for good.
+pub const BODY: u8 = 9;
+pub const ASH: u8 = 10;
 // From here on, made of water: its heat is kept as enthalpy.
-pub const SNOW: u8 = 10;
-pub const PACKED: u8 = 11;
-pub const ICE: u8 = 12;
-pub const WATER: u8 = 13;
-pub const COUNT: usize = 14;
+pub const SNOW: u8 = 11;
+pub const PACKED: u8 = 12;
+pub const ICE: u8 = 13;
+pub const WATER: u8 = 14;
+pub const COUNT: usize = 15;
 
-/// The materials as saves write them: a material's code is its place in this
-/// list. The numbers above may change, these never do, or old saves would
-/// come back as something else: put a new material at the end, and leave a
-/// retired one's place to what it should come back as. Up to 32.
-///
-/// What is not in the list is saved as air.
-pub const SAVED: [u8; 14] = [
-    AIR, SMOKE, STEAM, FIRE, SOIL, STONE, WOOD, CHAR, EMBER, ASH, SNOW, PACKED, ICE, WATER,
-];
-
-const CODES: [u8; COUNT] = {
-    let mut codes = [0; COUNT];
-    let mut code = SAVED.len();
-    while code > 0 {
-        code -= 1;
-        codes[SAVED[code] as usize] = code as u8;
+/// What each material is in a saved world, by its number here. These never
+/// change: a new material takes the next free one, and the numbers above may
+/// be put in another order. 14 is free. A body is no matter: a world is
+/// saved with air where one is.
+const SAVED: [u8; COUNT] = {
+    let mut to = [0; COUNT];
+    let mut n = 0;
+    while n < COUNT {
+        to[n] = match n as u8 {
+            AIR | BODY => 0,
+            SMOKE => 1,
+            STEAM => 2,
+            FIRE => 3,
+            SOIL => 4,
+            STONE => 5,
+            WOOD => 6,
+            CHAR => 7,
+            EMBER => 8,
+            ASH => 9,
+            SNOW => 10,
+            PACKED => 11,
+            ICE => 12,
+            WATER => 13,
+            _ => panic!("a material without a saved code"),
+        };
+        n += 1;
     }
-    codes
+    to
 };
 
-/// A material's place in [`SAVED`]; 0, air's, for what is never saved.
-#[inline(always)]
-pub(crate) const fn code_of(mat: u8) -> u8 {
-    CODES[mat as usize]
+/// The code of the material `m` in a saved world: it stays the same when
+/// materials are added.
+pub const fn saved_code(m: u8) -> u8 {
+    SAVED[m as usize]
+}
+
+/// The material a saved world calls `code`; `None`: a newer engine's.
+pub fn from_saved_code(code: u8) -> Option<u8> {
+    (0..COUNT as u8).find(|&m| SAVED[m as usize] == code)
 }
 
 /// How a material moves.
@@ -97,6 +115,7 @@ pub const MATS: [Mat; COUNT] = [
     mat("wood", Move::Still, 0.15, 850.0, false, 0.7),
     mat("char", Move::Still, 0.15, 400.0, false, 0.95),
     mat("ember", Move::Still, 0.15, 400.0, false, 0.9),
+    mat("body", Move::Still, 0.15, 850.0, false, 0.7),
     mat("ash", Move::Powder, 0.1, 500.0, false, 0.7),
     mat("snow", Move::Powder, 0.0, 0.0, true, 0.25),
     mat("packed snow", Move::Still, 0.0, 0.0, true, 0.3),
@@ -108,6 +127,12 @@ pub const MATS: [Mat; COUNT] = [
 #[inline(always)]
 pub fn open(m: u8) -> bool {
     m <= FIRE
+}
+
+/// Matter that carries weight: no gas, no water, no ash.
+#[inline(always)]
+pub fn holds(m: u8) -> bool {
+    m > FIRE && m != WATER && m != ASH && m != BODY
 }
 
 /// Snow's conductivity from its density (Yen 1981).

@@ -139,10 +139,7 @@ impl World {
             return None;
         }
         let solid = |y: i32| {
-            y >= 0 && y < self.h as i32 && {
-                let m = self.mat(y as usize * self.w + x as usize);
-                !open(m) && m != WATER && m != ASH
-            }
+            y >= 0 && y < self.h as i32 && { holds(self.mat(y as usize * self.w + x as usize)) }
         };
         let y = y as i32;
         let mut top = (y - 1..=y + STEP).find(|&y| solid(y))?;
@@ -157,6 +154,12 @@ impl World {
     /// Feet from `x0` to `x1` stand with their soles at `y`: the snow under
     /// them is pressed where they touch it. The pixels pressed.
     pub fn tread(&mut self, x0: f32, x1: f32, y: f32) -> u32 {
+        self.stand(x0, x1, y, true)
+    }
+
+    /// As [`World::tread`]. What still falls does not `pack` loose soil: it
+    /// would be hard before the body is there.
+    pub fn stand(&mut self, x0: f32, x1: f32, y: f32, pack: bool) -> u32 {
         let mut n = 0;
         for x in x0.max(0.0) as i32..=x1.min(self.w as f32) as i32 {
             // Only columns whose middle is under the foot.
@@ -165,7 +168,9 @@ impl World {
                 continue;
             }
             if let Some(top) = self.under_foot(x, y) {
-                self.firm(x as usize, top);
+                if pack {
+                    self.firm(x as usize, top);
+                }
                 let holds = top + self.print_depth(x as usize, top);
                 // A round sole on a slope stands a little over its middle.
                 if y >= holds as f32 - 2.0 {
@@ -180,22 +185,31 @@ impl World {
     fn runs(&self, x: usize, y0: i32, y1: i32, out: &mut Vec<Run>) {
         out.clear();
         let at = |y: i32| self.mat(y as usize * self.w + x);
-        let holds = |m: u8| !open(m) && m != WATER && m != ASH;
+        let solid = |y: i32| holds(at(y)) && !self.soft(y as usize * self.w + x);
         let (y0, y1) = (y0.max(0), y1.min(self.h as i32));
         let mut y = y0;
         while y < y1 {
-            if !holds(at(y)) {
+            if !solid(y) {
                 y += 1;
                 continue;
             }
             let top = y;
-            while y < y1 && holds(at(y)) {
+            while y < y1 && solid(y) {
                 y += 1;
             }
             let mut bottom = y;
             // Snow and loose soil with nothing under them are falling.
             if y < y1 && open(at(y)) {
                 while bottom > top && self.grain((bottom - 1) as usize * self.w + x) {
+                    bottom -= 1;
+                }
+            }
+            // What lies on a body that moves is its load, not ground: it
+            // would hold the body down. So does what lies over snow that a
+            // body goes through.
+            let p = y as usize * self.w + x;
+            if y < y1 && (self.carried(p) || self.soft(p)) {
+                while bottom > top && self.rides((bottom - 1) as usize * self.w + x) {
                     bottom -= 1;
                 }
             }
@@ -334,7 +348,7 @@ impl World {
     }
 
     /// Whether the pixel falls when nothing is under it: snow, loose soil.
-    fn grain(&self, p: usize) -> bool {
+    pub(crate) fn grain(&self, p: usize) -> bool {
         let c = &self.cells[p];
         c.mat == SNOW || c.mat == SOIL && c.life & crate::ground::LOOSE != 0
     }
@@ -342,7 +356,7 @@ impl World {
     /// Whether the pixel holds, and is not snow or soil in the air.
     fn lies(&self, x: usize, y: usize) -> bool {
         let m = self.mat(y * self.w + x);
-        if open(m) || m == WATER || m == ASH {
+        if !holds(m) {
             return false;
         }
         !self.grain(y * self.w + x)

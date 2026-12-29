@@ -127,7 +127,7 @@ impl World {
     pub fn fill_rect(&mut self, x: i32, y: i32, w: i32, h: i32, stuff: Stuff) -> u32 {
         let cell = self.cell_of(stuff);
         let (mut n, rim) = (0, self.rim());
-        self.lay([x, y, w, h], stuff.mat);
+        self.note_laid([x, y, w, h], stuff.mat);
         for py in y.max(rim)..(y.saturating_add(h)).min(self.h as i32 - rim) {
             for px in x.max(rim)..(x.saturating_add(w)).min(self.w as i32 - rim) {
                 n += self.write_cell(px as usize, py as usize, cell) as u32;
@@ -180,6 +180,9 @@ impl World {
                 return false;
             }
             let at = py as usize * self.w + x as usize;
+            if self.mat(at) == BODY {
+                return false;
+            }
             if open(self.mat(at)) {
                 let bare = self.mat(at + self.w) != stuff.mat;
                 if bare {
@@ -200,7 +203,7 @@ impl World {
             let c = g.cells[py * g.w + px];
             let soft =
                 matches!(c.mat, SNOW | PACKED | WATER | ASH) || c.mat == SOIL && ground::thawed(&c);
-            let take = !open(c.mat) && (soft || hard);
+            let take = !open(c.mat) && c.mat != BODY && (soft || hard);
             if take {
                 out[c.mat as usize] += 1;
                 g.put(
@@ -254,13 +257,14 @@ impl World {
         n
     }
 
-    /// The row of the first thing in column `x` that rests on something.
+    /// The row of the first thing in column `x` that rests on something. A
+    /// body is not matter: what lies on it counts, it does not.
     pub fn surface(&self, x: i32) -> Option<usize> {
         if x < 1 || x > self.w as i32 - 2 {
             return None;
         }
         let at = |y: usize| self.mat(y * self.w + x as usize);
-        (1..self.h - 1).find(|&y| !open(at(y)) && !open(at(y + 1)))
+        (1..self.h - 1).find(|&y| !open(at(y)) && at(y) != BODY && !open(at(y + 1)))
     }
 
     /// What is at a pixel; `None` outside the world.
@@ -288,6 +292,7 @@ impl World {
             WOOD if c.mass > 150 => "fresh wood",
             WOOD => "dry wood",
             FIRE => "flame",
+            BODY => "air",
             m => MATS[m as usize].name,
         };
         let water = if matches!(c.mat, EMBER | CHAR | STONE) {

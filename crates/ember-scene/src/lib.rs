@@ -17,6 +17,7 @@ pub mod library;
 // Shaders on nodes and on the screen (v0.4 L2, ADR-097).
 pub mod material;
 mod matter_bodies;
+mod matter_touch;
 mod matter_window;
 pub mod music;
 pub mod node;
@@ -87,6 +88,7 @@ pub use library::{
 };
 // Live pixels (ADR-153).
 pub use library::{Matter2D, MatterEvent};
+pub use matter_touch::{IceBroke, IceCreaked};
 pub use matter_window::MatterNeeded;
 // The winter world (v0.5 W1, ADR-125).
 pub use library::{

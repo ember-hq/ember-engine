@@ -12,6 +12,7 @@
 //! Only `+ - * /`, comparisons and conversions are used on floats: they give
 //! the same bits natively and in wasm.
 
+use crate::bodies::Held;
 use crate::events::{A_FALL, Happening, Notes};
 use crate::footing::pack;
 use crate::glow::Spot;
@@ -139,6 +140,8 @@ pub struct World {
     pub steam_out: u64,
     pub snow_in: u64,
     pub stats: Stats,
+    /// The bodies that hold matter back.
+    pub(crate) held: Held,
     /// The pixels that are stepped, all but the frame; with a window, all but
     /// its sleeping blocks.
     pub(crate) live: Rect,
@@ -211,6 +214,7 @@ impl World {
             },
             window: None,
             clock: Clock::default(),
+            held: Held::default(),
         };
         world.set_heat_every(1);
         world.frame();
@@ -330,6 +334,11 @@ impl World {
         self.felt[i].add(x, y, x, y);
     }
 
+    /// Only what it holds changed.
+    pub(crate) fn feel(&mut self, x: usize, y: usize) {
+        self.felt[(y / BLOCK) * self.bw + x / BLOCK].add(x, y, x, y);
+    }
+
     pub fn put(&mut self, x: usize, y: usize, cell: Cell) {
         self.write_cell(x, y, cell);
     }
@@ -344,6 +353,7 @@ impl World {
             cell.life |= ground::WARM * thawed(&cell) as u8;
         }
         self.cells[y * self.w + x] = cell;
+        self.held.wrote(y * self.w + x);
         self.touched(x, y);
         true
     }
@@ -761,6 +771,11 @@ impl World {
             if open(self.mat(y * self.w + side))
                 && (y..=y + rise).all(|y| open(self.mat(y * self.w + far as usize)))
             {
+                // On a flat roof it lies up to the edge.
+                let under = (y + 1) * self.w;
+                if self.mat(under + x) == BODY && self.mat(under + side) == BODY {
+                    continue;
+                }
                 if self.dice(90) {
                     self.swap(y * self.w + x, y * self.w + side);
                     self.mark(side, y);
@@ -774,7 +789,7 @@ impl World {
 
     /// Powder left `x`, `y`: the slope above it may now be too steep.
     #[inline(always)]
-    fn wake_slope(&mut self, x: usize, y: usize) {
+    pub(crate) fn wake_slope(&mut self, x: usize, y: usize) {
         self.mark(x.saturating_sub(6), y.saturating_sub(6));
         self.mark((x + 6).min(self.w - 1), y.saturating_sub(6));
     }

@@ -1,7 +1,8 @@
 # ADR-153: Matter, a world of live pixels
 
 Status: proposed 2026-12-29 (rounds M1 and M2 of the matter node: the matter,
-bodies, a world larger than the box, saving).
+bodies, a world larger than the box, saving; and the first part of M3: bodies
+and matter touch each other).
 
 ## Context
 
@@ -127,22 +128,60 @@ blizzard's time went into sending many small pieces of the picture.
    the world: the same calls give the same world, heard or not. For this a
    falling drop keeps how far it fell in its `life`, always.
 
-22. **The box is a window (`scrolls`).** It moves by whole blocks. The cells
+22. **Bodies are drawn into the cells.** `collision_mask` names the layers whose
+   bodies matter meets; 0, none, is the default. What they cover is a material
+   of its own that nothing can enter, so no rule of snow or water asks a second
+   question, and a world without bodies pays nothing. A count beside the cells
+   says how many bodies cover a pixel. Only a body that moved is drawn again.
+   The mask is the matter's, and not a flag of each body, because that is how
+   layers work everywhere: a hero is left out by the layer they are on.
+23. **What a body moves into goes aside, all of it.** Snow under it is packed,
+   snow in front goes to the nearest open pixels, up and to the sides; water
+   goes to the lowest places of the surface beside the body, and comes back
+   from the highest. Every pixel is moved, never made or dropped.
+24. **Snow that gives way is no ground.** Whether a body rests on snow or goes
+   through it is asked before the rigid step, from the snow's density, the
+   body's speed and its weight. Snow that is too weak is left out of the
+   ground, and slows the body by an impulse afterwards: its own mass, and the
+   work of crushing it. That impulse never turns a body back, so pushed snow
+   throws nobody. A first version pushed the snow out of the way of the next
+   step instead: bodies caught on the edge of their own hole.
+25. **Water lifts by what a body covers** below the level beside it, with drag
+   and with the water it takes along. A body that hardly moves and is nearly
+   level is brought to rest, and sleeps; sleepers look at the level every 4
+   steps.
+26. **Ice carries `5 h²` kg** (h in cm, a pixel is 4.2), for a body up to a
+   metre wide, and in proportion above. That is the usual rule for ice, 3.5 to
+   7. Above it the ice breaks after a second at most, sooner the more it is too
+   much; from 0.7 on it creaks. Both are signals of the matter, because it is
+   the ice that breaks. What floats does not stand on the ice that touches it.
+27. **Loose soil goes aside as snow of 350 kg/m³ does,** and weighs its own
+   1400. It is thrown, never tamped: soil has no density of its own to rise. A
+   moved pixel keeps every bit it has, and moving it cuts nothing and tells no
+   event. A body packs the soil under it only when it lies there: one that
+   still falls (over 30 pixels a second) would harden it before it lands.
+28. **A body never holds a frozen lump from its side or from above,** only from
+   below, so no clod hangs on a sled. A body that rises lifts the whole lump.
+29. **Materials have a saved code** (`saved_code` and `from_saved_code` in
+   `mats.rs`) apart from their number in memory. Numbers in memory are in an
+   order the rules need and move when a material is added; saved codes never
+   change. A body's pixels are saved as air.
+30. **The box is a window (`scrolls`).** It moves by whole blocks. The cells
    slide in memory, so the rules, the ground and the rays know nothing of it
    and boxes with walls run the same code at the same speed. The picture does
    not slide: a block keeps its place in the texture, which is drawn in up to
    four pieces, so only blocks that come in are drawn and sent again. The keys
    of the ground's boxes are places in the world, so ground that stays is not
    made again.
-23. **New ground is asked for** with `matter_needed`, as tile maps ask for
+31. **New ground is asked for** with `matter_needed`, as tile maps ask for
    chunks, and filled in as it was when the world began. While a handler
    fills, only the part it was asked for can change.
-24. **A sleeping edge.** The outer blocks left, right and below are held but
+32. **A sleeping edge.** The outer blocks left, right and below are held but
    not stepped, and what enters them comes to rest: that hides new ground
    coming in, and nothing dams or piles up against a wall. The top needs none.
    Water that runs in for minutes backs up in the end: letting it go would
    need a ledger of water below and beside the world.
-25. **Blocks that were away catch up from sums, not steps.** One clock adds up
+33. **Blocks that were away catch up from sums, not steps.** One clock adds up
    the ticks, the degrees above and below zero, the sun, the clear nights and
    the snow. A block's share is the difference since it slept; each column
    burns down, is snowed on, melts, freezes and settles by it, once. Heat goes
@@ -150,15 +189,14 @@ blizzard's time went into sending many small pieces of the picture.
    column at once (implicitly, with the latent heat of its water), from the
    air above and the warm earth below. Catching up tells no events and moves
    no ground.
-26. **Only what differs is saved** (ADR-092). A block differs when it was
+34. **Only what differs is saved** (ADR-092). A block differs when it was
    written to (put, dug, trodden, littered), when the places of what is solid
    and not made of water changed, or when its water is not what it was filled
    with and the snow since can explain. Weather alone is no difference: it is
    worked out again. Blocks are packed by an adaptive range coder of our own,
    water exactly, heat in half degrees, and written as text. Materials are
-   written by their place in a list that only grows (`SAVED` in `mats.rs`),
-   never by their number in memory; a body is saved as air.
-27. **Ground belongs to its place in the world**, not in the box: grain, ends
+   written by their saved code (point 29).
+35. **Ground belongs to its place in the world**, not in the box: grain, ends
    of layers, stones and the unevenness of the frost come from the world's
    coordinates and the seed. While a part is filled the box remembers what is
    put in each column, also above the part, so depth, and with it frost and
@@ -191,10 +229,21 @@ best of three runs):
 | thaw | 0.29 | 0.34 | 0.67 |
 | everything stirred | 0.84 | 0.94 | 3.17 |
 
-Left as it is: a body does not hold matter back. Snow falls through it and
-lies under it, and a load of snow that buries it makes it climb out, 2 pixels
-a step. Holding matter back needs the body drawn into the cells, and comes
-with the solid pieces of M3.
+Bodies that hold matter back, 1024 × 512, the whole step (mean, and the worst
+of a hundred):
+
+| Scene | let through | held back |
+|---|---|---|
+| blizzard, 12 standing trees | 1.05 ms (1.5) | 0.51 ms (0.8): the crowns catch the flakes |
+| an oak falls into 14 pixels of snow | 0.39 (0.8) | 0.93 (1.9); one step takes 3.6 |
+| and lies there | 0.05 (0.1) | 0.06 (0.2) |
+| 8 crates in a pond | 0.02 (0.1): they sink | 0.28 (0.5): they float |
+
+Left as it is: a body that is not in `collision_mask` does not hold matter
+back. Snow falls through it, and a load that buries it makes it climb out, 2
+pixels a step. Tiles do not hold matter back. Ice feels each body by itself,
+not a stack, and not how hard it lands. A sled leaves the snow on it behind. A
+trunk over a whole pond, from bank to bank, is not lifted.
 
 ## Rounds
 
@@ -202,7 +251,8 @@ with the solid pieces of M3.
   a guide.
 - **M2 (done):** bodies stand on it and leave tracks; saving, and a world
   larger than the screen whose blocks sleep and catch up by the clock.
-- **M3:** solid pieces of wood that push snow, float and break as they burn.
+- **M3:** solid pieces of wood that push snow and float (done), and break as
+  they burn.
   A piece keeps its own pixels for good: a felled tree lies, is sawn and is
   saved as the tree that stood, cuts and branches included. Whole trees are
   such pieces (up to 36,000 pixels, 560 tall), with bark, twigs and needles

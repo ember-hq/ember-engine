@@ -7,8 +7,8 @@
 //! steps of half a degree ([`PER_DEGREE`]), never across freezing or melting,
 //! nor from thawed soil to frozen; the heat of air is not kept at all.
 //!
-//! Materials are written by their codes in saves ([`SAVED`]), not by their
-//! numbers in memory.
+//! Materials are written by their [`saved_code`], not by their numbers in
+//! memory.
 
 use crate::ground::{WARM, latent, thawed};
 use crate::mats::*;
@@ -203,7 +203,17 @@ impl Number {
 /// The most materials a save can tell apart, and the bits they take.
 const CODES: usize = 1 << CODE_BITS;
 const CODE_BITS: usize = 5;
-const _: () = assert!(SAVED.len() <= CODES);
+/// The material of each code ([`from_saved_code`]); air where there is none.
+const MADE: [u8; CODES] = {
+    let mut made = [AIR; CODES];
+    let mut m = COUNT as u8;
+    while m > 0 {
+        m -= 1;
+        // Air's own number is the lowest of those saved as air.
+        made[saved_code(m) as usize] = m;
+    }
+    made
+};
 
 /// A cell with its heat in steps.
 #[derive(Clone, Copy, PartialEq)]
@@ -217,7 +227,7 @@ struct Coded {
 
 /// What the material of a code is like.
 fn made_of(code: u8) -> &'static Mat {
-    &MATS[SAVED[code as usize] as usize]
+    &MATS[MADE[code as usize] as usize]
 }
 
 const NOTHING: Coded = Coded {
@@ -228,7 +238,7 @@ const NOTHING: Coded = Coded {
 };
 
 fn heat_in(c: &Cell) -> i32 {
-    if code_of(c.mat) == 0 {
+    if saved_code(c.mat) == 0 {
         return 0;
     }
     let near = |h: f32| (h * PER_DEGREE + 0.5) as i32;
@@ -282,7 +292,7 @@ fn heat_like(c: Coded, like: Coded) -> Option<i32> {
         return Some(c.heat);
     }
     // What it holds at 0 degrees.
-    let held = |c: Coded| match SAVED[c.code as usize] {
+    let held = |c: Coded| match MADE[c.code as usize] {
         SOIL => (latent(c.mass) * PER_DEGREE) as i32,
         _ if made_of(c.code).h2o => MELTED,
         _ => 0,
@@ -344,8 +354,8 @@ impl Model {
                 n = n * 2 + c.bit(&mut tree[n], v.code >> i & 1 == 1) as usize;
             }
             // Bytes from nowhere give no material there is not.
-            let code = n - CODES;
-            if code < SAVED.len() { code as u8 } else { 0 }
+            let code = (n - CODES) as u8;
+            if MADE[code as usize] == AIR { 0 } else { code }
         };
         if out.code == 0 {
             return out;
@@ -437,7 +447,7 @@ impl Model {
 pub(crate) fn pack(cells: &[Cell; CELLS]) -> Vec<u8> {
     let mut coded = Box::new([NOTHING; CELLS]);
     for (o, c) in coded.iter_mut().zip(cells) {
-        let code = code_of(c.mat);
+        let code = saved_code(c.mat);
         *o = if code == 0 {
             NOTHING
         } else {
@@ -463,7 +473,7 @@ pub(crate) fn unpack(bytes: &[u8], air: f32) -> Box<[Cell; CELLS]> {
     let mut out = Box::new([Cell::default(); CELLS]);
     for (o, c) in out.iter_mut().zip(coded.iter()) {
         *o = Cell {
-            mat: SAVED[c.code as usize],
+            mat: MADE[c.code as usize],
             life: c.life,
             mass: c.mass,
             h: c.heat as f32 / PER_DEGREE,
@@ -561,7 +571,7 @@ mod tests {
             for c in cells.iter_mut() {
                 if roll() % 200 < wild {
                     *c = Cell {
-                        mat: SAVED[roll() as usize % SAVED.len()],
+                        mat: from_saved_code(roll() as u8 % 14).unwrap(),
                         life: roll() as u8,
                         mass: roll() as u16,
                         h: (roll() % 90_000) as f32 / 100.0 - 60.0,
@@ -596,9 +606,9 @@ mod tests {
     /// here, only add.
     #[test]
     fn the_codes_of_saves_never_change() {
-        let names = SAVED.map(|m| MATS[m as usize].name);
+        let name = |code| from_saved_code(code).map(|m| MATS[m as usize].name);
         assert_eq!(
-            names[..14],
+            [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map(|c| name(c).unwrap()),
             [
                 "air",
                 "smoke",
@@ -616,16 +626,25 @@ mod tests {
                 "water",
             ]
         );
-        // Every material has one, but a body, which draws itself again.
-        for (m, mat) in (0u8..).zip(&MATS) {
-            assert!(SAVED.contains(&m) != (mat.name == "body"), "{}", mat.name);
-            assert_eq!(SAVED[code_of(m) as usize] == m, mat.name != "body");
+        // Every material has one of its own, but a body, which draws itself
+        // again: where one is, a save has air.
+        for m in 0..COUNT as u8 {
+            assert_eq!(MADE[saved_code(m) as usize] == m, m != BODY);
         }
+        let body = Cell {
+            mat: BODY,
+            life: 1,
+            mass: 3,
+            h: 9.0,
+        };
+        let back = unpack(&pack(&block(|_, _| body)), -3.0);
+        let air = |c: &Cell| (c.mat, c.life, c.mass, c.h) == (AIR, 0, 0, -3.0);
+        assert!(back.iter().all(air));
 
         // A block of an old save: a row of each, all with life, water and
         // heat of their own.
-        let old = block(|x, y| match SAVED.get(y / 4) {
-            Some(&mat) if x > y => Cell {
+        let old = block(|x, y| match from_saved_code((y / 4) as u8) {
+            Some(mat) if x > y => Cell {
                 mat,
                 life: (x / 8 * 3) as u8,
                 mass: (y * 11) as u16,

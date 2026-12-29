@@ -6,6 +6,7 @@
 //! weather's clock (240 times faster than outside).
 
 mod age;
+mod bodies;
 mod events;
 mod footing;
 mod frost;
@@ -18,6 +19,7 @@ mod touch;
 mod window;
 mod world;
 
+pub use bodies::{Cells, Motion, Pushed};
 pub use events::{Event, Happening};
 pub use footing::{Footing, Hit, STEP};
 pub use glow::Glow;

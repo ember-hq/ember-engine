@@ -99,7 +99,7 @@ impl Print {
         let mut p = Print::default();
         for (i, c) in cells.enumerate() {
             // What is never saved is as air here too.
-            if (SOIL..=ASH).contains(&c.mat) && code_of(c.mat) != 0 {
+            if (SOIL..=ASH).contains(&c.mat) && saved_code(c.mat) != 0 {
                 let kind = match c.mat {
                     SOIL => c.life & ground::KEPT,
                     // A stone of the ground, or one a script put.
@@ -458,7 +458,7 @@ impl World {
 
     /// Remembers that `mat` was put in the box `[x, y, w, h]`, in the box's
     /// pixels, while a part is filled.
-    pub(crate) fn lay(&mut self, [x, y, w, h]: [i32; 4], mat: u8) {
+    pub(crate) fn note_laid(&mut self, [x, y, w, h]: [i32; 4], mat: u8) {
         let [cx, cy] = self.corner();
         let Some((part, columns)) = self.window.as_mut().and_then(|w| w.filling.as_mut()) else {
             return;
