@@ -12,6 +12,7 @@ mod footing;
 mod frost;
 mod glow;
 mod ground;
+mod lumps;
 pub mod mats;
 mod pack;
 mod paint;

@@ -105,8 +105,8 @@ blizzard's time went into sending many small pieces of the picture.
    spade or a slide took what was beside it) or loose. Only thawed, cut soil
    that is too steep or undercut gets loose, and cuts its neighbours as it
    goes: a slump grows until the slope rests at 3 in 4. So a scene's own cliffs
-   stay, and flat ground thaws in peace. Small lumps of frozen soil and stone
-   (up to 40 pixels) with nothing under them fall in one piece.
+   stay, and flat ground thaws in peace. Frozen soil that is cut free falls in
+   one piece (38).
 18. **What soil is fits in its `life` byte:** frost on it (3 bits, by
    8 kg/m³), thawed, loose, cut, and its layer (2 bits). A picture sampled
    by world position was the other way: poured soil would have changed colour
@@ -214,6 +214,24 @@ blizzard's time went into sending many small pieces of the picture.
 37. **A body that moves writes.** What it pushes is a change to save. What makes
    way for a body at rest is not: it does so again after a load. So a wood of
    standing trees costs a save nothing.
+38. **What is cut free falls in one piece, whatever its size** (`lumps.rs`):
+   frozen soil with the stones, ice and loose pockets in it, and what lies or
+   stands on it. It moves down by whole columns inside the matter and does not
+   turn. A body for each lump would have tumbled, but it would have to be cut
+   out of the ground and laid back into it, for lumps of any size.
+   - **Looked for only after a cut**: where something stiff was dug, thawed,
+     melted or burnt away, or a woken pixel has nothing under it. The search
+     goes down first, so ground on ground answers within a few pixels. It looks
+     at 16,384 pixels a step at most and goes on in the next.
+   - **Held** is what lies on anything but air and water, what is joined to such
+     ground, and what reaches the end of the stepped part or ground not filled
+     in yet; that is asked again when the box moves. A bridge or ledge two
+     pixels thick or more stays, however long, until it thaws. A link one pixel
+     thin holds 60 pixels and no more.
+   - **Built wood and stone keep their rule:** they hold a lump and never fall by
+     themselves. Only what stands on nothing but the lump goes down with it.
+   - Water it sinks into rises beside it, loose snow is pressed to 500 kg/m³.
+     On a body it lies as in 28; a body stuck in the lump does not hold it.
 
 A move of the box measured on an Apple M2 Pro, 1024 × 512, over layered
 ground, release:
