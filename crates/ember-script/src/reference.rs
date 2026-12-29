@@ -1508,6 +1508,12 @@ pub const SIGNALS: &[(&str, &str, &str)] = &[
         "the pixels cut since the last one",
     ),
     ("split", "CarvableSprite", "a list of the new pieces"),
+    (
+        "ice_creaked",
+        "Matter2D",
+        "the body the ice gives way under, and how much too heavy it is: from 0.7; over 1 the ice breaks within a second",
+    ),
+    ("ice_broke", "Matter2D", "the body that broke the ice"),
     ("clicked", "Button", "—"),
     ("text_changed", "TextInput", "the text"),
     ("text_submitted", "TextInput", "the text (Enter)"),

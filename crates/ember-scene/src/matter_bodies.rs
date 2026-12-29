@@ -145,6 +145,11 @@ fn bodies(tree: &NodeTree, order: &[NodeId]) -> Vec<Body> {
     out
 }
 
+/// The box round the lowest shape of the body `id`, after `inside`.
+pub(crate) fn feet(tree: &NodeTree, id: NodeId, inside: Affine2) -> Option<Rect> {
+    bodies(tree, &[id]).first().map(|b| moved(b.feet, inside))
+}
+
 /// The carvable sprites of awake rigid bodies that have twigs to break, each
 /// with its body's collision mask.
 fn twiggy(tree: &NodeTree, order: &[NodeId]) -> Vec<(NodeId, u32)> {
@@ -263,6 +268,11 @@ impl Ground {
             revision: old.revision + 1,
             ..Ground::default()
         }
+    }
+
+    /// Which world it is about.
+    pub(crate) fn layout(&self) -> u64 {
+        self.layout
     }
 
     /// Presses the snow under `body`.

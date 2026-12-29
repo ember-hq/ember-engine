@@ -10,13 +10,16 @@ pub const WOOD: u8 = 6;
 /// Burnt black, out: it lights again sooner than wood.
 pub const CHAR: u8 = 7;
 pub const EMBER: u8 = 8;
-pub const ASH: u8 = 9;
+/// Where a body is: no matter of its own, and matter does not get in
+/// (`bodies.rs`). `life` is 1 when the body stands still for good.
+pub const BODY: u8 = 9;
+pub const ASH: u8 = 10;
 // From here on, made of water: its heat is kept as enthalpy.
-pub const SNOW: u8 = 10;
-pub const PACKED: u8 = 11;
-pub const ICE: u8 = 12;
-pub const WATER: u8 = 13;
-pub const COUNT: usize = 14;
+pub const SNOW: u8 = 11;
+pub const PACKED: u8 = 12;
+pub const ICE: u8 = 13;
+pub const WATER: u8 = 14;
+pub const COUNT: usize = 15;
 
 /// How a material moves.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -71,6 +74,7 @@ pub const MATS: [Mat; COUNT] = [
     mat("wood", Move::Still, 0.15, 850.0, false, 0.7),
     mat("char", Move::Still, 0.15, 400.0, false, 0.95),
     mat("ember", Move::Still, 0.15, 400.0, false, 0.9),
+    mat("body", Move::Still, 0.15, 850.0, false, 0.7),
     mat("ash", Move::Powder, 0.1, 500.0, false, 0.7),
     mat("snow", Move::Powder, 0.0, 0.0, true, 0.25),
     mat("packed snow", Move::Still, 0.0, 0.0, true, 0.3),
@@ -82,6 +86,12 @@ pub const MATS: [Mat; COUNT] = [
 #[inline(always)]
 pub fn open(m: u8) -> bool {
     m <= FIRE
+}
+
+/// Matter that carries weight: no gas, no water, no ash.
+#[inline(always)]
+pub fn holds(m: u8) -> bool {
+    m > FIRE && m != WATER && m != ASH && m != BODY
 }
 
 /// Snow's conductivity from its density (Yen 1981).

@@ -1,7 +1,7 @@
 # ADR-153: Matter, a world of live pixels
 
-Status: proposed 2026-12-29 (round M1 of the matter node, and the first part
-of M2: bodies).
+Status: proposed 2026-12-29 (round M1 of the matter node, the first part of
+M2: bodies, and the first part of M3: both touch each other).
 
 ## Context
 
@@ -92,6 +92,34 @@ blizzard's time went into sending many small pieces of the picture.
    and one in four lies there as wood, never two on top of each other: piled
    up, a tree's own needles held its trunk in the air.
 
+16. **Bodies are drawn into the cells.** `collision_mask` names the layers whose
+   bodies matter meets; 0, none, is the default. What they cover is a material
+   of its own that nothing can enter, so no rule of snow or water asks a second
+   question, and a world without bodies pays nothing. A count beside the cells
+   says how many bodies cover a pixel. Only a body that moved is drawn again.
+   The mask is the matter's, and not a flag of each body, because that is how
+   layers work everywhere: a hero is left out by the layer they are on.
+17. **What a body moves into goes aside, all of it.** Snow under it is packed,
+   snow in front goes to the nearest open pixels, up and to the sides; water
+   goes to the lowest places of the surface beside the body, and comes back
+   from the highest. Every pixel is moved, never made or dropped.
+18. **Snow that gives way is no ground.** Whether a body rests on snow or goes
+   through it is asked before the rigid step, from the snow's density, the
+   body's speed and its weight. Snow that is too weak is left out of the
+   ground, and slows the body by an impulse afterwards: its own mass, and the
+   work of crushing it. That impulse never turns a body back, so pushed snow
+   throws nobody. A first version pushed the snow out of the way of the next
+   step instead: bodies caught on the edge of their own hole.
+19. **Water lifts by what a body covers** below the level beside it, with drag
+   and with the water it takes along. A body that hardly moves and is nearly
+   level is brought to rest, and sleeps; sleepers look at the level every 4
+   steps.
+20. **Ice carries `5 h²` kg** (h in cm, a pixel is 4.2), for a body up to a
+   metre wide, and in proportion above. That is the usual rule for ice, 3.5 to
+   7. Above it the ice breaks after a second at most, sooner the more it is too
+   much; from 0.7 on it creaks. Both are signals of the matter, because it is
+   the ice that breaks. What floats does not stand on the ice that touches it.
+
 Measured on an Apple M2 Pro, 780 × 360, release, the physics step alone (mean,
 best of three runs):
 
@@ -103,10 +131,21 @@ best of three runs):
 | thaw | 0.29 | 0.34 | 0.67 |
 | everything stirred | 0.84 | 0.94 | 3.17 |
 
-Left as it is: a body does not hold matter back. Snow falls through it and
-lies under it, and a load of snow that buries it makes it climb out, 2 pixels
-a step. Holding matter back needs the body drawn into the cells, and comes
-with the solid pieces of M3.
+Bodies that hold matter back, 1024 × 512, the whole step (mean, and the worst
+of a hundred):
+
+| Scene | let through | held back |
+|---|---|---|
+| blizzard, 12 standing trees | 1.05 ms (1.5) | 0.51 ms (0.8): the crowns catch the flakes |
+| an oak falls into 14 pixels of snow | 0.39 (0.8) | 0.93 (1.9); one step takes 3.6 |
+| and lies there | 0.05 (0.1) | 0.06 (0.2) |
+| 8 crates in a pond | 0.02 (0.1): they sink | 0.28 (0.5): they float |
+
+Left as it is: a body that is not in `collision_mask` does not hold matter
+back. Snow falls through it, and a load that buries it makes it climb out, 2
+pixels a step. Tiles do not hold matter back. Ice feels each body by itself,
+not a stack, and not how hard it lands. A sled leaves the snow on it behind. A
+trunk over a whole pond, from bank to bank, is not lifted.
 
 ## Rounds
 
@@ -114,7 +153,8 @@ with the solid pieces of M3.
   a guide.
 - **M2:** bodies stand on it and leave tracks (done); then saving, and a
   world larger than the screen whose blocks sleep and catch up by the clock.
-- **M3:** solid pieces of wood that push snow, float and break as they burn.
+- **M3:** solid pieces of wood that push snow and float (done), and break as
+  they burn.
   A piece keeps its own pixels for good: a felled tree lies, is sawn and is
   saved as the tree that stood, cuts and branches included. Whole trees are
   such pieces (up to 36,000 pixels, 560 tall), with bark, twigs and needles

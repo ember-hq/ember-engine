@@ -84,11 +84,60 @@ that lies hold; gases, flames, water, ash and falling snow do not.
 - **Rays.** `physics.ray` meets the first pixel that holds, near a body or
   not. `Area2D` does not report matter: ask `matter_at`.
 - Matter that falls on a body does not push it aside: it climbs out upwards, 2
-  pixels a step.
+  pixels a step (unless the body holds matter back: see below).
 
 Only the ground near bodies has collision, and only what changed is made
 again: a walker costs about 0.05 ms a step. A body put somewhere far off by a
 script has ground there from the next step on.
+
+## Bodies that hold matter back
+
+`collision_mask` (0 at first: none) says on which layers the bodies are that
+matter meets: `StaticBody2D`, `RigidBody2D` and `KinematicBody2D`, by their
+shapes, and a `CarvableSprite` by its pixels. Put the hero on another layer
+than roofs, logs and sleds, and no snow lies on their head.
+
+```lua
+m.collision_mask = 2          -- roofs, logs and sleds are on layer 2
+roof.collision_layer = 2
+log.collision_layer = 2
+log.collision_mask = 1        -- and they stand on the matter as before
+```
+
+- **Snow lies on them,** and ash, soil and water too. Off a roof steeper than
+  snow holds (about 38 degrees) it slides. When the body moves or turns, what
+  lay on it falls.
+- **They push matter aside.** A trunk that falls into snow throws some to both
+  sides and packs the rest under it; a sled's nose makes a small heap. Snow
+  slows them, and never throws them back.
+- **Water carries them,** by their density (kg/m³; water has 1000, wood 500
+  to 700). A log floats level, a stone sinks, and the pond rises round them.
+- **Ice carries what stands on it** up to a load: 1 pixel 87 kg, 2 pixels four
+  times that, 3 pixels nine times, and more under a body wider than a metre.
+  Above it the ice breaks within a second. `Matter2D` tells it with two
+  signals: `ice_creaked(body, strain)`, every half second from `strain` 0.7 (1
+  is all it carries), and `ice_broke(body)`. This works for every body that
+  stands on the matter, on any layer. A `RigidBody2D` weighs its area times
+  its density; give a `KinematicBody2D` its `mass` in kg (0: ice does not feel
+  it).
+
+```lua
+self:connect("Matter", "ice_creaked", "on_creak")
+function on_creak(self, body, strain) self:get_node("Creak"):play() end
+```
+
+What to know:
+
+- Snow on a sled that drives off stays behind, in the air for a moment, and
+  falls.
+- Twigs (outside a `core_mask`) hold snow while the tree is at rest. While it
+  moves, only its solid wood pushes.
+- A body lighter than wood for its size (a tree of density 30) meets less
+  snow, so that it still falls.
+- The ice feels each body by itself: not what is stacked on it, and not how
+  hard it lands.
+- A trunk that reaches from bank to bank of a pond is not lifted by it.
+- `TileMap` tiles do not hold matter back.
 
 ## What it does
 
@@ -110,9 +159,11 @@ Matter at rest sleeps and costs nothing. What moves costs: about 130,000
 moving pixels fill a quarter of a frame on a phone. A 780 × 360 yard in a
 blizzard fits; a box where everything moves at once does not.
 
+A body at rest that holds matter back costs nothing. One that moves is drawn
+into the matter again every step: a crate about 0.04 ms, a grown oak while it
+falls 0.5 to 1 ms on an Apple M2 Pro.
+
 ## Not yet
 
-Bodies do not hold matter back (snow falls through them and lies on the
-ground), water does not carry them, wood does not fall when what holds it
-burns, matter is not saved, and it does not scroll with a world larger than its
-box: the next rounds of ADR-153.
+Wood does not fall when what holds it burns, matter is not saved, and it does
+not scroll with a world larger than its box: the next rounds of ADR-153.

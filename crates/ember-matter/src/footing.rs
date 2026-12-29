@@ -139,10 +139,7 @@ impl World {
             return None;
         }
         let solid = |y: i32| {
-            y >= 0 && y < self.h as i32 && {
-                let m = self.mat(y as usize * self.w + x as usize);
-                !open(m) && m != WATER && m != ASH
-            }
+            y >= 0 && y < self.h as i32 && { holds(self.mat(y as usize * self.w + x as usize)) }
         };
         let y = y as i32;
         let mut top = (y - 1..=y + STEP).find(|&y| solid(y))?;
@@ -179,22 +176,31 @@ impl World {
     fn runs(&self, x: usize, y0: i32, y1: i32, out: &mut Vec<Run>) {
         out.clear();
         let at = |y: i32| self.mat(y as usize * self.w + x);
-        let holds = |m: u8| !open(m) && m != WATER && m != ASH;
+        let solid = |y: i32| holds(at(y)) && !self.soft(y as usize * self.w + x);
         let (y0, y1) = (y0.max(0), y1.min(self.h as i32));
         let mut y = y0;
         while y < y1 {
-            if !holds(at(y)) {
+            if !solid(y) {
                 y += 1;
                 continue;
             }
             let top = y;
-            while y < y1 && holds(at(y)) {
+            while y < y1 && solid(y) {
                 y += 1;
             }
             let mut bottom = y;
             // Snow with nothing under it is falling.
             if y < y1 && open(at(y)) {
                 while bottom > top && at(bottom - 1) == SNOW {
+                    bottom -= 1;
+                }
+            }
+            // What lies on a body that moves is its load, not ground: it
+            // would hold the body down. So does what lies over snow that a
+            // body goes through.
+            let p = y as usize * self.w + x;
+            if y < y1 && (self.carried(p) || self.soft(p)) {
+                while bottom > top && matches!(at(bottom - 1), SNOW | PACKED | ICE) {
                     bottom -= 1;
                 }
             }
@@ -335,7 +341,7 @@ impl World {
     /// Whether the pixel holds, and is not snow in the air.
     fn lies(&self, x: usize, y: usize) -> bool {
         let m = self.mat(y * self.w + x);
-        if open(m) || m == WATER || m == ASH {
+        if !holds(m) {
             return false;
         }
         m != SNOW

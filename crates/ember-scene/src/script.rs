@@ -450,6 +450,23 @@ fn register_builtin_signals(map: &mut HashMap<String, Connector>) {
         "split".into(),
         connector::<crate::SpriteSplit>(|s| s.node, |s| vec![ScriptArg::Nodes(s.pieces.clone())]),
     );
+    // A Matter2D's ice (ADR-153).
+    map.insert(
+        "ice_creaked".into(),
+        connector::<crate::IceCreaked>(
+            |s| s.matter,
+            |s| {
+                vec![
+                    ScriptArg::Node(s.body),
+                    ScriptArg::Value(Variant::Float(s.strain.into())),
+                ]
+            },
+        ),
+    );
+    map.insert(
+        "ice_broke".into(),
+        connector::<crate::IceBroke>(|s| s.matter, |s| vec![ScriptArg::Node(s.body)]),
+    );
 }
 
 /// Let scripts connect to the engine signal `T` as `name`: `from` says
@@ -463,7 +480,8 @@ fn register_builtin_signals(map: &mut HashMap<String, Connector>) {
 /// `chunk_dropped` (chunk x, y), `origin_shifted` (moved),
 /// `surface_needed` (chunk, first column, columns, seed),
 /// `surface_changed` (chunk, from x, to x), `carved`
-/// (pixels taken) and `split` (the new pieces).
+/// (pixels taken), `split` (the new pieces), `ice_creaked` (body, strain)
+/// and `ice_broke` (body).
 pub fn register_signal<T: Signal>(
     name: &str,
     from: fn(&T) -> NodeId,

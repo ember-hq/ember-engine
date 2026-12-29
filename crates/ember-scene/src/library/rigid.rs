@@ -128,6 +128,8 @@ pub struct RigidBody2D {
     /// convex polygon of at most 8 corners.
     pub(crate) pieces: Vec<Vec<Vec2>>,
     pub(crate) pushes: Vec<Push>,
+    /// As the rigid world has it, since its last step.
+    pub(crate) weight: crate::matter_touch::Weight,
 }
 
 impl Default for RigidBody2D {
@@ -154,6 +156,7 @@ impl Default for RigidBody2D {
             wind_drag: 0.0,
             pieces: Vec::new(),
             pushes: Vec::new(),
+            weight: Default::default(),
         }
     }
 }

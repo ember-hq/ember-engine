@@ -153,6 +153,8 @@ pub struct CarvableSprite {
     upload: Option<PixelRect>,
     /// Pixels cut since the last `carved` signal.
     removed: u32,
+    /// Changes with every cut and every new picture.
+    cuts: u64,
     /// The mask changed since the shapes were built.
     reshape: bool,
     pieces: Pieces,
@@ -199,6 +201,7 @@ impl Default for CarvableSprite {
             normal_id: None,
             upload: None,
             removed: 0,
+            cuts: 0,
             reshape: false,
             pieces: Pieces::default(),
             shapes: ConvexShapes::default(),
@@ -246,6 +249,7 @@ impl Clone for CarvableSprite {
             normal_id: None,
             upload: None,
             removed: 0,
+            cuts: self.cuts,
             reshape: self.reshape,
             pieces: self.pieces.clone(),
             shapes: self.shapes.clone(),
@@ -360,6 +364,7 @@ impl CarvableSprite {
         }
         self.upload = Some(PixelRect::new(0, 0, w, h));
         self.reshape = true;
+        self.cuts += 1;
     }
 
     fn full_rect(&self) -> PixelRect {
@@ -434,6 +439,7 @@ impl CarvableSprite {
             }
             self.upload = Some(self.upload.map_or(rect, |u| u.union(rect)));
             self.removed += carved.removed;
+            self.cuts += 1;
             self.reshape = true;
         }
         carved.removed
@@ -475,6 +481,23 @@ impl CarvableSprite {
             .mask
             .bite(self.to_pixel(point), direction, depth, width);
         self.took(c)
+    }
+
+    /// A number that changes whenever its pixels do.
+    pub(crate) fn cuts(&self) -> u64 {
+        self.cuts
+    }
+
+    /// Every pixel still there: column, row, and whether its neighbours up
+    /// and to the left are there too.
+    pub(crate) fn each_pixel(&self, mut f: impl FnMut(u32, u32, bool)) {
+        let w = self.mask.width() as usize;
+        let pixels = self.mask.as_bytes();
+        for (i, _) in pixels.iter().enumerate().filter(|(_, is)| **is != 0) {
+            let (x, y) = (i % w, i / w);
+            let inner = x > 0 && y > 0 && pixels[i - 1] & pixels[i - w] & pixels[i - w - 1] != 0;
+            f(x as u32, y as u32, inner);
+        }
     }
 
     /// Whether it says which of its pixels carry weight.

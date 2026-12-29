@@ -12,6 +12,7 @@
 //! Only `+ - * /`, comparisons and conversions are used on floats: they give
 //! the same bits natively and in wasm.
 
+use crate::bodies::Held;
 use crate::footing::pack;
 use crate::mats::*;
 
@@ -67,7 +68,7 @@ impl Rect {
         self.x1 < self.x0
     }
     #[inline(always)]
-    fn add(&mut self, x0: usize, y0: usize, x1: usize, y1: usize) {
+    pub(crate) fn add(&mut self, x0: usize, y0: usize, x1: usize, y1: usize) {
         self.x0 = self.x0.min(x0 as u16);
         self.y0 = self.y0.min(y0 as u16);
         self.x1 = self.x1.max(x1 as u16);
@@ -125,6 +126,8 @@ pub struct World {
     pub steam_out: u64,
     pub snow_in: u64,
     pub stats: Stats,
+    /// The bodies that hold matter back.
+    pub(crate) held: Held,
 }
 
 impl World {
@@ -168,6 +171,7 @@ impl World {
             steam_out: 0,
             snow_in: 0,
             stats: Stats::default(),
+            held: Held::default(),
         };
         world.set_heat_every(1);
         // A frame of stone, so no pass has to check the edges.
@@ -230,7 +234,7 @@ impl World {
     }
 
     #[inline(always)]
-    fn rand(&mut self) -> u32 {
+    pub(crate) fn rand(&mut self) -> u32 {
         let mut s = self.rng;
         s ^= s << 13;
         s ^= s >> 17;
@@ -245,7 +249,7 @@ impl World {
     }
     /// True `n` times in 256.
     #[inline(always)]
-    fn dice(&mut self, n: u32) -> bool {
+    pub(crate) fn dice(&mut self, n: u32) -> bool {
         (self.rand() >> 11) & 255 < n
     }
 
@@ -282,17 +286,23 @@ impl World {
         self.felt[i].add(x, y, x, y);
     }
 
+    /// Only what it holds changed.
+    pub(crate) fn feel(&mut self, x: usize, y: usize) {
+        self.felt[(y / BLOCK) * self.bw + x / BLOCK].add(x, y, x, y);
+    }
+
     pub fn put(&mut self, x: usize, y: usize, cell: Cell) {
         if x == 0 || y == 0 || x >= self.w - 1 || y >= self.h - 1 {
             return;
         }
         self.cells[y * self.w + x] = cell;
+        self.held.wrote(y * self.w + x);
         self.touched(x, y);
     }
 
     /// Something changed between two steps: the step looks at it, and it is
     /// drawn even if nothing moves.
-    fn touched(&mut self, x: usize, y: usize) {
+    pub(crate) fn touched(&mut self, x: usize, y: usize) {
         self.mark(x, y);
         // The pixel under it may have lost or gained its lit edge.
         self.repaint(x, y);
@@ -530,7 +540,7 @@ impl World {
 
     /// Puts all or part of the water at `p` into the water at `q`.
     #[inline(always)]
-    fn pour(&mut self, p: usize, q: usize, n: u16) {
+    pub(crate) fn pour(&mut self, p: usize, q: usize, n: u16) {
         let (a, b) = (self.cells[p], self.cells[q]);
         let mass = b.mass + n;
         self.cells[q].h = (a.h * n as f32 + b.h * b.mass as f32) / mass as f32;
@@ -682,6 +692,11 @@ impl World {
             if open(self.mat(y * self.w + side))
                 && (y..=y + rise).all(|y| open(self.mat(y * self.w + far as usize)))
             {
+                // On a flat roof it lies up to the edge.
+                let under = (y + 1) * self.w;
+                if self.mat(under + x) == BODY && self.mat(under + side) == BODY {
+                    continue;
+                }
                 if self.dice(90) {
                     self.swap(y * self.w + x, y * self.w + side);
                     self.mark(side, y);
@@ -695,7 +710,7 @@ impl World {
 
     /// Powder left `x`, `y`: the slope above it may now be too steep.
     #[inline(always)]
-    fn wake_slope(&mut self, x: usize, y: usize) {
+    pub(crate) fn wake_slope(&mut self, x: usize, y: usize) {
         self.mark(x.saturating_sub(6), y.saturating_sub(6));
         self.mark((x + 6).min(self.w - 1), y.saturating_sub(6));
     }
