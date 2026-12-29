@@ -1057,3 +1057,50 @@ fn a_file_with_an_apostrophe_is_named_like_any_other() {
     assert!(e.contains("no quotes in names"), "{e}");
     assert!(!dir.join("scenes/ben's.escene").exists());
 }
+
+/// Edits then a save in one group (a bridge call): the scene is saved,
+/// not left with a change nobody made.
+#[test]
+fn a_save_at_the_end_of_a_group_leaves_nothing_unsaved() {
+    let dir = game();
+    let mut ws = workspace(&dir);
+    script(&mut ws, r#"editor.open("scenes/lamp.escene")"#).unwrap();
+    let (mut doc, scene) = ws.take_document().unwrap();
+    let mark = doc.history_mark();
+    ws.adopt(doc, scene);
+    script(
+        &mut ws,
+        r#"
+        editor.set(".", "z", 3)
+        editor.set(".", "flip_h", true)
+        editor.save()
+        "#,
+    )
+    .unwrap();
+    let (mut doc, _) = ws.take_document().unwrap();
+    doc.group_since(mark);
+    assert_eq!(doc.undo_stack().len(), mark + 1, "one step");
+    assert!(!doc.is_dirty());
+    doc.undo().unwrap();
+    assert!(doc.is_dirty());
+    doc.redo().unwrap();
+    assert!(!doc.is_dirty());
+
+    // Saved half way through the group: no step is that state now.
+    let mark = doc.history_mark();
+    ws.adopt(doc, Some("scenes/lamp.escene".into()));
+    script(
+        &mut ws,
+        r#"
+        editor.set(".", "z", 4)
+        editor.save()
+        editor.set(".", "z", 5)
+        "#,
+    )
+    .unwrap();
+    let (mut doc, _) = ws.take_document().unwrap();
+    doc.group_since(mark);
+    assert!(doc.is_dirty());
+    doc.undo().unwrap();
+    assert!(doc.is_dirty());
+}

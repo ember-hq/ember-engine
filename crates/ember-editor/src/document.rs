@@ -935,13 +935,18 @@ impl Document {
         if self.cursor <= mark + 1 || mark > self.history.len() {
             return;
         }
-        let steps: Vec<Command> = self.history.drain(mark..self.cursor).collect();
+        let end = self.cursor;
+        let steps: Vec<Command> = self.history.drain(mark..end).collect();
         self.history.insert(mark, Command::Batch(steps));
         self.cursor = mark + 1;
         self.revision += 1;
-        if self.saved_at.is_some_and(|s| s > mark) {
-            self.saved_at = None;
-        }
+        // Saved at the end of the group is saved still; half way through
+        // it, that state is gone.
+        self.saved_at = match self.saved_at {
+            Some(s) if s == end => Some(self.cursor),
+            Some(s) if s > mark => None,
+            s => s,
+        };
     }
 
     /// Undo the commands done since `mark` and forget them, as if they
