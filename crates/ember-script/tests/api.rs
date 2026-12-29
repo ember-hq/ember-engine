@@ -1421,6 +1421,85 @@ fn fixing_a_failed_script_runs_it_again_from_ready() {
 }
 
 #[test]
+fn a_script_that_never_loaded_runs_once_it_is_fixed() {
+    const PATH: &str = "scripts/a.luau";
+    let good = "export = { n = 0 }\nfunction ready(self) self.n = 1 end\n";
+    // A mistake in the file, no file at all, a mistake in a module.
+    for first in [Some("function ready(self\n"), None] {
+        let disk = Disk::default();
+        if let Some(text) = first {
+            disk.write(PATH, text);
+        }
+        let (tree, ids) = tree_of(&[("A", Some(PATH))]);
+        let mut g = Game::with_host(tree, disk.host(), None);
+        g.frames(1);
+        assert_eq!(g.errors().len(), 1, "{first:?}");
+        assert!(g.reload().is_empty(), "nothing changed");
+        disk.write(PATH, good);
+        assert_eq!(g.reload().len(), 1);
+        g.frames(1);
+        assert_eq!(g.errors(), Vec::<String>::new());
+        assert_eq!(g.field(ids[0], "n"), Some(Variant::Int(1)), "{first:?}");
+        assert!(g.reload().is_empty());
+    }
+    let disk = Disk::default();
+    disk.write("scripts/tune.luau", "return {");
+    disk.write(PATH, &format!("require(\"scripts/tune\")\n{good}"));
+    let (tree, ids) = tree_of(&[("A", Some(PATH))]);
+    let mut g = Game::with_host(tree, disk.host(), None);
+    g.frames(1);
+    assert_eq!(g.errors().len(), 1);
+    assert!(g.reload().is_empty(), "nothing changed");
+    disk.write("scripts/tune.luau", "return {}");
+    assert_eq!(g.reload().len(), 1);
+    g.frames(1);
+    assert_eq!(g.field(ids[0], "n"), Some(Variant::Int(1)));
+}
+
+#[test]
+fn a_node_made_after_the_fix_does_not_leave_the_failed_one_behind() {
+    const PATH: &str = "scripts/a.luau";
+    let disk = Disk::default();
+    disk.write(PATH, "function ready(self\n");
+    let (tree, ids) = tree_of(&[("A", Some(PATH)), ("B", None)]);
+    let mut g = Game::with_host(tree, disk.host(), None);
+    g.frames(1);
+    disk.write(
+        PATH,
+        "export = { n = 0 }\nfunction ready(self) self.n = 1 end\n",
+    );
+    // B loads the fixed file before the next look at the disk.
+    g.tree.set_script(ids[1], ScriptRef::new(PATH));
+    g.frames(1);
+    assert_eq!(g.field(ids[1], "n"), Some(Variant::Int(1)));
+    g.reload();
+    g.frames(1);
+    assert_eq!(g.field(ids[0], "n"), Some(Variant::Int(1)));
+}
+
+#[test]
+fn a_broken_save_is_reported_once() {
+    const PATH: &str = "scripts/a.luau";
+    let (good, broken) = ("function ready(self) end\n", "function ready(self\n");
+    let disk = Disk::default();
+    disk.write(PATH, good);
+    let (tree, _) = tree_of(&[("A", Some(PATH))]);
+    let mut g = Game::with_host(tree, disk.host(), None);
+    g.frames(1);
+    disk.write(PATH, broken);
+    assert_eq!(g.reload().len(), 1);
+    assert!(g.reload().is_empty(), "said once");
+    // Another mistake is said, and so is the first one made again.
+    disk.write(PATH, "function ready(\n");
+    assert_eq!(g.reload().len(), 1);
+    disk.write(PATH, good);
+    g.reload();
+    disk.write(PATH, broken);
+    assert_eq!(g.reload().len(), 1);
+    assert_eq!(g.errors().len(), 3);
+}
+
+#[test]
 fn a_changed_module_reaches_the_scripts_that_require_it() {
     let disk = Disk::default();
     disk.write("scripts/tune.luau", "return { speed = 2 }\n");

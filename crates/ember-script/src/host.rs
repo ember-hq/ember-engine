@@ -120,6 +120,10 @@ pub(crate) struct Shared {
     vm: RefCell<ScriptVm>,
     pub source: Source,
     files: RefCell<HashMap<String, Rc<Loaded>>>,
+    /// The files whose last load failed, with the text that did (`None`:
+    /// there was no file). Hot reload tries them again when they change,
+    /// and only then.
+    broken: RefCell<HashMap<String, Option<String>>>,
     /// For `tree.spawn`.
     pub classes: RefCell<Option<Arc<ClassDB>>>,
     /// Clips `audio.play` loaded, kept so they stay loaded.
@@ -209,8 +213,14 @@ impl Shared {
         if let Some(loaded) = self.files.borrow().get(path) {
             return Ok(loaded.clone());
         }
-        let text = (self.source)(path).ok_or_else(|| format!("{path}: script not found"))?;
-        let loaded = self.compile(path, text)?;
+        let text = (self.source)(path);
+        let loaded = match &text {
+            Some(text) => self.compile(path, text.clone()),
+            None => Err(format!("{path}: script not found")),
+        };
+        let loaded = loaded.inspect_err(|_| {
+            self.broken.borrow_mut().insert(path.to_string(), text);
+        })?;
         self.files
             .borrow_mut()
             .insert(path.to_string(), loaded.clone());
@@ -324,6 +334,7 @@ impl LuaHost {
             vm: RefCell::new(vm),
             source,
             files: RefCell::new(HashMap::new()),
+            broken: RefCell::default(),
             classes: RefCell::new(None),
             clips: RefCell::new(HashMap::new()),
             modules: RefCell::new(HashMap::new()),
@@ -550,8 +561,9 @@ impl LuaHost {
     /// A recompiled script's instances keep their fields (the game's
     /// state) and get the new functions; an export the new text adds
     /// starts at its default. A file that no longer compiles keeps its
-    /// old code and is reported with its error; a file that is gone is
-    /// left as it was.
+    /// old code and is reported with its error, once for each text; a
+    /// file that is gone is left as it was. A file that never loaded is
+    /// tried again when it, or a module, changes.
     pub fn reload_changed(&self) -> Vec<Reloaded> {
         let s = &self.shared;
         let changed_module = s
@@ -563,31 +575,45 @@ impl LuaHost {
             s.modules.borrow_mut().clear();
             s.module_texts.borrow_mut().clear();
         }
-        let mut files: Vec<(String, Rc<Loaded>)> = s
-            .files
-            .borrow()
-            .iter()
-            .map(|(p, l)| (p.clone(), l.clone()))
-            .collect();
-        files.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut paths: Vec<String> = s.files.borrow().keys().cloned().collect();
+        paths.extend(s.broken.borrow().keys().cloned());
+        paths.sort();
+        paths.dedup();
         let mut out = Vec::new();
-        for (path, old) in files {
+        for path in paths {
             let Some(text) = (s.source)(&path) else {
                 continue;
             };
-            if text == old.text && !changed_module {
-                continue;
+            let running = s.files.borrow().get(&path).cloned();
+            let broken = s.broken.borrow().get(&path).cloned();
+            if !changed_module {
+                if broken.as_ref().is_some_and(|b| b.as_ref() == Some(&text)) {
+                    continue; // Its mistake was said.
+                }
+                if running.is_some_and(|old| old.text == text) {
+                    // Mended to what runs (the save undone, or a node made
+                    // since has loaded it): only the nodes that failed on
+                    // the broken text have to know.
+                    if s.broken.borrow_mut().remove(&path).is_some() {
+                        out.push(Reloaded { path, error: None });
+                    }
+                    continue;
+                }
             }
-            match s.compile(&path, text) {
+            match s.compile(&path, text.clone()) {
                 Ok(new) => {
                     self.swap(&path, &new);
                     s.files.borrow_mut().insert(path.clone(), new);
+                    s.broken.borrow_mut().remove(&path);
                     out.push(Reloaded { path, error: None });
                 }
-                Err(e) => out.push(Reloaded {
-                    path,
-                    error: Some(e),
-                }),
+                Err(e) => {
+                    s.broken.borrow_mut().insert(path.clone(), Some(text));
+                    out.push(Reloaded {
+                        path,
+                        error: Some(e),
+                    });
+                }
             }
         }
         out
