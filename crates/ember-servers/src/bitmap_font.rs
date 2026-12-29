@@ -98,6 +98,9 @@ impl std::fmt::Display for FontParseError {
 
 impl std::error::Error for FontParseError {}
 
+/// The highest page id a font may use. BMFont counts from 0.
+const MAX_PAGE: f32 = 65535.0;
+
 /// The `key=value` pairs of one line: a value may be `"quoted"` (with
 /// spaces) or a comma list (`padding=0,0,0,0`), kept as written.
 fn pairs(rest: &str) -> Vec<(&str, &str)> {
@@ -174,6 +177,13 @@ impl BitmapFontData {
                         return Err(FontParseError {
                             line: at,
                             message: "a page needs an id and a file".into(),
+                        });
+                    }
+                    // A place is kept for every page up to the last.
+                    if id > MAX_PAGE {
+                        return Err(FontParseError {
+                            line: at,
+                            message: format!("page id={id} is too large: at most {MAX_PAGE}"),
                         });
                     }
                     pages.insert(id as usize, file);
@@ -569,6 +579,21 @@ kerning first=65 second=103 amount=-1
                 .message
                 .contains("page 2")
         );
+    }
+
+    #[test]
+    fn a_page_number_no_font_has_is_an_error() {
+        let with_page = |id: &str| {
+            BitmapFontData::parse(&format!(
+                "common lineHeight=8 base=6\npage id={id} file=a.png\nchar id=65 width=1 height=1"
+            ))
+        };
+        for id in ["65536", "1e18", "inf"] {
+            let e = with_page(id).unwrap_err();
+            assert_eq!(e.line, 2, "{id}");
+            assert!(e.message.contains("page"), "{e}");
+        }
+        assert_eq!(with_page("3").unwrap().pages.len(), 4);
     }
 
     #[test]
