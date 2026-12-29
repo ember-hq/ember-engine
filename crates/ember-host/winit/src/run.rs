@@ -581,7 +581,7 @@ where
         // A window nobody sees is not paced by the display, and some
         // systems send it no redraw at all: the loop waits out each of
         // its frames.
-        let unseen = host.events.hidden || host.window.is_minimized() == Some(true);
+        let unseen = host.events.hidden() || host.window.is_minimized() == Some(true);
         if unseen {
             let (due, until) = self.unseen.step(Instant::now());
             if due {

@@ -27,6 +27,7 @@
 pub mod action;
 pub mod app;
 pub mod gamepad;
+pub mod gather;
 pub mod gesture;
 pub mod input;
 pub mod key;
@@ -39,6 +40,7 @@ pub mod touch;
 pub use action::{Action, ActionMap, ActionMapError, ActionResolver, ActionState, Swipe};
 pub use app::AppState;
 pub use gamepad::{GamepadAxis, GamepadButton};
+pub use gather::{Chord, Gatherer};
 pub use gesture::{Gesture, GestureConfig, GestureKind, GesturePhase, GestureRecognizer};
 pub use input::{Input, InputSink, NOTCH_POINTS, OpenedFile, wheel_points};
 pub use key::Key;
