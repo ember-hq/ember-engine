@@ -56,6 +56,13 @@ three runs, other programs busy:
 | frames over 16.7 ms | none |
 | physics, scripts, draw | 6.5, 0.8 and 2.3 ms |
 
+On a busier computer (load 14), the same frames: mean 12.0, 95th 14.1 ms,
+2.6 % over 16.7 ms, none of them late in all three runs.
+
+In a real window on a 120 Hz screen, a full turn of the glass included:
+120 frames a second for 40 seconds, the slowest frame 15.3 ms. The first
+five seconds, while everything falls into place, had 33 late frames.
+
 ## Consequences
 
 - It is an approximation. A heap in a trough weighs what it should to
