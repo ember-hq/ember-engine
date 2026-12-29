@@ -1,5 +1,4 @@
-//! `WgpuRenderer`: the engine's draws on wgpu (stage 1 of ADR-134,
-//! ADR-139).
+//! `WgpuRenderer`: the engine's draws on wgpu (ADR-139).
 //!
 //! Every draw becomes coloured, textured triangles in surface units,
 //! placed by the engine's own code (`ember_servers::mesh`), and joins

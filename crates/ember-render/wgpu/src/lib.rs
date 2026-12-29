@@ -1,12 +1,13 @@
-//! Ember's second rendering backend: wgpu, which draws with each
-//! system's own graphics API (Metal, Vulkan, Direct3D 12).
+//! Ember's rendering backend: wgpu, which draws with each system's own
+//! graphics API (Metal, Vulkan, Direct3D 12) and in a page with WebGPU
+//! or WebGL2.
 //!
-//! Stage 1 of ADR-134 (ADR-139): sprites, shapes, text, clipping, the
-//! transform stack and the four blend modes, drawn to a picture with no
-//! window or to a window the host crate opens. Stage 2 (ADR-140): the
-//! picture off screen, layers, screen effects, the built-in shaders
-//! and a game's own. Stage 3 (ADR-141): lights, their shadows, and
-//! relief from normal maps. It draws all the rendering server asks.
+//! It draws all the rendering server asks, to a picture with no window
+//! or to a window or canvas the host crate opens: sprites, shapes, text,
+//! clipping, the transform stack and the blend modes (ADR-139); the
+//! picture off screen, layers, screen effects, the built-in shaders and
+//! a game's own (ADR-140); lights, their shadows, and relief from normal
+//! maps (ADR-141).
 //!
 //! This is the only crate that names wgpu (`make gates`).
 

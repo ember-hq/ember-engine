@@ -119,7 +119,7 @@ layout(location = 0) out vec4 ember_frag_color;
         for name in pairs {
             let _ = writeln!(names, "#define ember_pair_{name} {name}_t, {name}_s");
         }
-        // The screen is opaque (see `ShaderCode::prelude`).
+        // The screen is opaque.
         let opaque = match target {
             ShaderTarget::Picture => "",
             ShaderTarget::Screen => " c.a = inside.x * inside.y;",
