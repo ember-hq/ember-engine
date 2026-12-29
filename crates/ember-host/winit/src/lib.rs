@@ -12,6 +12,8 @@
 //! web's host (ADR-143); `system` keeps it between two frames.
 
 mod input;
+#[cfg(target_os = "macos")]
+mod menu;
 mod run;
 mod system;
 

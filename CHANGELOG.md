@@ -7,6 +7,29 @@ the starter kit.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The editor kept asking only for a moment before it closed.** With
+  unsaved changes, the window's close button asked to save them, and the
+  editor quit in the next frame anyway, without a recovery copy. The same
+  held for any game with `confirm_close`: it was told of one click in
+  every frame. One click is one request now.
+- **Cmd+Q on a Mac asks and saves** as the window's close button does. It
+  ended the program at once: the editor did not ask about unsaved work,
+  and a game had no last frame to save in. Quitting from the Dock or
+  logging out gives a game that last frame too.
+- **Shortcuts on other keyboard layouts.** On AZERTY, Ctrl+A was Ctrl+Q,
+  which quits, and Ctrl+Z was Ctrl+W; on a Mac, so was Cmd until the
+  letter had been typed once. A shortcut is named by the letter its key
+  types.
+- **The editor asks about all unsaved work, each time.** Closing or
+  switching the game drops no tile set, sprite set or script without a
+  word, and "quit again to drop them" no longer covers a script changed
+  since, or another one.
+- **Recovery after a crash.** A restored script was emptied when the
+  editor quit, saved or played before its tab was opened. A copy that
+  does not open is kept, not deleted.
+
 ## [0.6.0] — 2026-12-29
 
 One renderer everywhere. Web games draw with wgpu, as desktop games have
