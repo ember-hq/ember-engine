@@ -68,6 +68,10 @@ facade must also be able to leave `ember-render-macroquad` out; today it
 always depends on it (`crates/ember/Cargo.toml`), on the desktop too,
 for the older `run_window` names.
 
+The storage hook is `ember_core::store`, not something in `ember-assets`:
+the layer rules keep the hosts from depending on that crate, and
+`ember-assets` asks the hook as any other crate would.
+
 **Luau.** An earlier spike ran winit, wgpu and `ember-script` unchanged in
 one wasm-bindgen page, in headless Chromium 148 and WebKit 26.4, with
 `pcall`, script errors and errors raised from Rust. It needs:
@@ -182,10 +186,11 @@ the same trait if a game needs it.
 Each is one pull request, and today's web build works after each.
 
 1. **The renderer on a canvas.** Done (section 7).
-2. **No JavaScript imports in shared crates.** Storage, pads and the
-   shim's version check go behind hooks the host sets; miniquad's side
-   moves to the macroquad crate. *Risk:* a save key that changes. Check
-   with `web-check.mjs` across a reload.
+2. **No JavaScript imports in shared crates.** Storage
+   (`ember_core::store`, section 2), pads and the shim's version check go
+   behind hooks the host sets; miniquad's side moves to the macroquad
+   crate. *Risk:* a save key that changes. Check with `web-check.mjs`
+   across a reload.
 3. **WASI in Rust**, for both builds; `wasi_shim.js` goes. *Risk:* the
    constructors run twice or never.
 4. **The facade can leave macroquad out on the web.** ADR-145 already
@@ -194,8 +199,10 @@ Each is one pull request, and today's web build works after each.
    `ember-render-macroquad` made optional. *Risk:* the older
    `run_window` names, which come from macroquad.
 5. **`ember-host-web`**: canvas, frame loop, input, focus, fetch, clock,
-   log, storage. Ends with the player showing the demo game. Adds the
-   crate to `xtask`'s layer rules and a gate on web-sys. ADR-150.
+   log, storage. The host sets the store before the game's `main`, not in
+   `open_window`: a game may read its save before it opens a window
+   (section 8 has how). Ends with the player showing the demo game. Adds
+   the crate to `xtask`'s layer rules and a gate on web-sys. ADR-150.
 6. **`ember-audio-web`**: section 5, with its ADR.
 7. **The rest of the platform**: clipboard, files, pads, fullscreen, safe
    area, orientation. *Risk:* browsers allow several of these only inside
