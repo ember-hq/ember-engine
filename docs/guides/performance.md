@@ -143,19 +143,22 @@ A mean hides the one frame in a thousand a player feels. With `--game`,
 the report ends with the ten slowest frames and where their time went:
 
 ```text
-7 of 5000 frames over 16.7 ms in most runs, 297 more in the odd run (a busy computer).
+1 of 5000 frames over 16.7 ms in every run, 309 more in some runs only (a busy computer).
 
 | Frame | Time    | Scripts | Physics | … | Slowest scripts                    |
 | usual | 7.96 ms | 2.68 ms | 0.11 ms | … | `scripts/game.luau` 0.79 ms (2 calls) |
-| 4587  | 20.3 ms | 9.47 ms | 5.80 ms | … | `scripts/game.luau` 7.56 ms (6 calls) |
+| 4587  | 19.9 ms | 9.47 ms | 5.80 ms | … | `scripts/game.luau` 7.56 ms (6 calls) |
 ```
 
-Each run plays the same frames, so they are compared one by one: a
-frame's time is its median over the runs. A frame slow in most runs is
-the game's doing; one slow in a single run is the computer's, counted
-apart and not listed. This needs at least three runs (the default): with
-one, every slow frame looks like the game's, and of two the quicker one
-counts.
+Each run plays the same frames, so they are compared one by one. The
+work is the same each time and another program can only slow it down: a
+frame's time here is its fastest run's. A frame late in every run is the
+game's doing; one late in some runs only is the computer's, counted
+apart. Give it the three runs of the default, more on a busy computer:
+with one, every slow frame looks like the game's.
+
+A frame whose time is far above its parts' sum was slowed by something
+else in every run: run it again on a quieter computer.
 
 The parts come from one more run, played with the profiler on, so they
 are not the timed runs' own: read them against the *usual* row, not to

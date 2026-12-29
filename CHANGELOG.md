@@ -169,7 +169,7 @@ differently:
   the ten slowest frames, by number, and where their time went: scripts,
   physics, process, UI, draw, allocations and the slowest scripts, next
   to a usual frame's. Runs are compared frame by frame, so a frame slow
-  in most of them is told from one the computer was busy in. `--slow N`
+  in all of them is told from one the computer was busy in. `--slow N`
   sets how many, and turns it on for the suite's cases.
 
 ### Changed

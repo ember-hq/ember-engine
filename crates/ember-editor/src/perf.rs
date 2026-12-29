@@ -31,8 +31,8 @@
 //! ([`micro`]). `--game` times any game folder the same way.
 //!
 //! A run is the same every time, so its runs compare frame by frame:
-//! a frame slow in most of them is the game's, one slow in a single run
-//! is the computer's ([`LateFrames`]). `--slow N` plays once more with
+//! a busy computer only ever adds time, so a frame's own time is that of
+//! its fastest run ([`LateFrames`]). `--slow N` plays once more with
 //! the profiler on and says where the N slowest frames' time went
 //! ([`SlowFrame`]).
 
@@ -351,7 +351,7 @@ pub struct CaseResult {
     /// goes from none to all on noise. Not in older reports.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub over_60: Option<f64>,
-    /// Those late frames told apart: late in most runs, or in one only.
+    /// Those late frames told apart: late in every run, or in some only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub late: Option<LateFrames>,
     /// The slowest frames, slowest first (`--slow`).
@@ -394,7 +394,7 @@ pub struct CaseResult {
 /// case.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LateFrames {
-    /// Late in most runs: the game's own.
+    /// Late in every run: the game's own.
     pub steady: u32,
     /// The other late frames, all runs added up: the computer was busy.
     pub stray: u32,
@@ -408,7 +408,7 @@ pub struct SlowFrame {
     /// Its number from the start of the game, the warm-up counted: the
     /// `[n]` of `ember-editor play`, and the frame an input script names.
     pub frame: u32,
-    /// Milliseconds, the GPU done: the median over the runs.
+    /// Milliseconds, the GPU done, in its fastest run.
     pub ms: f64,
     /// What its work asked the allocator for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -419,10 +419,12 @@ pub struct SlowFrame {
     pub parts: Option<Parts>,
 }
 
-/// Each frame's median over runs of the same frames, the lower one of
-/// two: a frame is only as slow as most runs say. Empty when the runs
-/// did not play the same number of frames.
-fn frame_medians(runs: &[CaseResult]) -> Vec<f64> {
+/// Each frame's fastest time over runs of the same frames. The work is
+/// the same each time and another program can only slow it down; a
+/// median still blamed the game on a Mac busy enough to hit a frame in
+/// two runs of three. Empty when the runs did not play the same number
+/// of frames.
+fn fastest_times(runs: &[CaseResult]) -> Vec<f64> {
     let Some(n) = runs.first().map(|r| r.times.len()) else {
         return Vec::new();
     };
@@ -431,27 +433,27 @@ fn frame_medians(runs: &[CaseResult]) -> Vec<f64> {
     }
     (0..n)
         .map(|i| {
-            let mut v: Vec<f64> = runs.iter().map(|r| r.times[i]).collect();
-            v.sort_by(f64::total_cmp);
-            v[(v.len() - 1) / 2]
+            runs.iter()
+                .map(|r| r.times[i])
+                .fold(f64::INFINITY, f64::min)
         })
         .collect()
 }
 
 impl LateFrames {
     fn of(runs: &[CaseResult]) -> Option<Self> {
-        let medians = frame_medians(runs);
-        if medians.is_empty() {
+        let fastest = fastest_times(runs);
+        if fastest.is_empty() {
             return None;
         }
         let late = |v: &[f64]| v.iter().filter(|t| **t > FRAME_60).count();
         let stray = runs
             .iter()
-            .flat_map(|r| r.times.iter().zip(&medians))
+            .flat_map(|r| r.times.iter().zip(&fastest))
             .filter(|(t, m)| **t > FRAME_60 && **m <= FRAME_60)
             .count();
         Some(Self {
-            steady: late(&medians) as u32,
+            steady: late(&fastest) as u32,
             stray: stray as u32,
             runs: runs.len() as u32,
         })
@@ -462,7 +464,7 @@ impl LateFrames {
 /// having been played before the first one timed.
 fn slowest(runs: &[CaseResult], warmup: u32, n: usize) -> Vec<SlowFrame> {
     let mut frames: Vec<SlowFrame> = (warmup + 1..)
-        .zip(frame_medians(runs))
+        .zip(fastest_times(runs))
         .map(|(frame, ms)| SlowFrame {
             frame,
             ms,
@@ -1391,9 +1393,9 @@ fn slow_frames(s: &mut String, report: &Report) {
     }
     s.push_str("\n### Slowest frames\n\n");
     s.push_str(
-        "Every run plays the same frames, so a frame's time is its median over the runs: slow \
-         here is the game's doing, not the computer's (one run cannot tell). Where the time \
-         went is from one more run with the profiler on. *Usual* is the mean frame.\n",
+        "Every run plays the same frames, and a busy computer can only add time, so a frame's \
+         time here is its fastest run's (one run alone cannot tell the two apart). Where the \
+         time went is from one more run with the profiler on. *Usual* is the mean frame.\n",
     );
     for c in slow {
         let _ = write!(s, "\n**{}**", c.name);
@@ -1402,7 +1404,7 @@ fn slow_frames(s: &mut String, report: &Report) {
             if l.runs > 1 {
                 let _ = write!(
                     s,
-                    " in most runs, {} more in the odd run (a busy computer)",
+                    " in every run, {} more in some runs only (a busy computer)",
                     l.stray
                 );
             }
@@ -1542,7 +1544,7 @@ numbers mean nothing.
   --list             list the cases and stop
   --slow N           play each game once more with the profiler on and say
                      where the time of its N slowest frames went: those slow
-                     in most runs, not in one (default: 10 with --game, 0,
+                     in every run, not in some (default: 10 with --game, 0,
                      no such run, for the suite; not for ramps)
 
 A game of your own, timed the same way (ADR-131):
@@ -2697,16 +2699,16 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_is_slow_when_most_runs_say_so() {
+    fn a_frame_is_slow_when_every_run_says_so() {
         let run = |times: &[f64]| CaseResult {
             frames: times.len() as u32,
             times: times.to_vec(),
             ..result("a", 5.0, 6.0, 100.0)
         };
-        // Frame 12 is late each time; 11 and 14 in one run each.
+        // Frame 12 is late each time; 11 in two runs, 14 in one.
         let runs = [
             run(&[90.0, 20.0, 5.0, 4.0]),
-            run(&[5.0, 19.0, 6.0, 4.0]),
+            run(&[80.0, 19.0, 6.0, 4.0]),
             run(&[5.0, 21.0, 7.0, 30.0]),
         ];
         let late = |steady, stray, runs| {
@@ -2717,15 +2719,15 @@ mod tests {
             })
         };
         let m = CaseResult::median(&runs).unwrap();
-        assert_eq!(m.late, late(1, 2, 3));
+        assert_eq!(m.late, late(1, 3, 3));
         assert!(m.times.is_empty(), "a report holds no frame times");
         let slow = slowest(&runs, 10, 2);
         assert_eq!(
             slow.iter().map(|f| (f.frame, f.ms)).collect::<Vec<_>>(),
-            [(12, 20.0), (13, 6.0)]
+            [(12, 19.0), (11, 5.0)]
         );
-        // Of two runs the quicker one counts.
-        assert_eq!(CaseResult::median(&runs[..2]).unwrap().late, late(1, 1, 2));
+        // One run alone: all its late frames count.
+        assert_eq!(CaseResult::median(&runs[..1]).unwrap().late, late(2, 0, 1));
         // Runs of another length, or that kept no times: nothing to say.
         let uneven = [run(&[1.0]), run(&[1.0, 2.0])];
         assert!(slowest(&uneven, 0, 5).is_empty());
@@ -2771,7 +2773,7 @@ mod tests {
         let text = markdown(&report(vec![case]), None);
         for part in [
             "### Slowest frames",
-            "**woods**: 1 of 1 frames over 16.7 ms in most runs, 4 more in the odd run",
+            "**woods**: 1 of 1 frames over 16.7 ms in every run, 4 more in some runs only",
             "| usual |",
             "| 2 | 20.0 ms | 9.60 ms | 5.70 ms |",
             "`scripts/game.luau` 7.60 ms (6 calls)",
