@@ -159,7 +159,8 @@ const CASES: &[Case] = &[
         max_differing: None,
     },
     // The physics check (v0.5 P1): the felled tree halfway down on its
-    // hinge, the logs in their crib, the crate on the tipped seesaw.
+    // hinge, the logs in their crib, the seesaw the crate tipped and slid
+    // off. At the project's own 24 pixels a metre.
     Case {
         name: "physicscheck-fall",
         game: "crates/ember-player/physicscheck",
