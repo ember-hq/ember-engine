@@ -57,6 +57,7 @@
 use crate::ServerError;
 use ember_core::{Color, Variant};
 use glam::Vec2;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::OnceLock;
@@ -463,12 +464,12 @@ impl ShaderVariant {
 }
 
 /// The end of the code, after `fragment()`'s colour is in
-/// `c`: what each [`ShaderVariant`] makes of it.
+/// `ember_c`: what each [`ShaderVariant`] makes of it.
 const VARIANT_END: &str = "#ifdef EMBER_MULTIPLY
-    c = vec4(mix(vec3(1.0), c.rgb, c.a), 1.0);
+    ember_c = vec4(mix(vec3(1.0), ember_c.rgb, ember_c.a), 1.0);
 #endif
 #ifdef EMBER_SCREEN
-    c = vec4(c.rgb * c.a, c.a);
+    ember_c = vec4(ember_c.rgb * ember_c.a, ember_c.a);
 #endif
 ";
 
@@ -507,12 +508,15 @@ impl ShaderCode {
         let mut body = String::with_capacity(text.len());
         let mut param_lines = Vec::new();
         let mut depth = 0i32;
+        // Inside a `/* */` that a line before opened.
+        let mut inside = false;
         // `///` lines since the last line of code: the next uniform's.
         let mut above: Vec<&str> = Vec::new();
         for (i, raw) in text.lines().enumerate() {
-            let (code, comment) = split_comment(raw);
+            let began_inside = inside;
+            let (code, comment) = split_comment(raw, &mut inside);
             let trimmed = code.trim();
-            if trimmed.is_empty() && raw.trim_start().starts_with("///") {
+            if !began_inside && raw.trim_start().starts_with("///") {
                 above.push(raw.trim_start()[3..].trim());
                 body.push_str(raw);
                 body.push('\n');
@@ -525,6 +529,14 @@ impl ShaderCode {
                 continue;
             }
             if depth == 0 && starts_with_word(trimmed, "uniform") {
+                if began_inside || inside {
+                    // The line is emptied later, and its `/*` or `*/`
+                    // would go with it.
+                    return Err(error(
+                        i,
+                        "a `uniform` cannot share its line with a comment of several lines".into(),
+                    ));
+                }
                 let (param, line, notes) =
                     parse_uniform(trimmed, &above_doc, comment).map_err(|m| error(i, m))?;
                 warnings.extend(notes.into_iter().map(|m| error(i, m)));
@@ -615,11 +627,33 @@ impl ShaderCode {
     }
 }
 
-/// `(code, comment)`: a line cut at `//`.
-fn split_comment(line: &str) -> (&str, &str) {
-    match line.find("//") {
-        Some(at) => (&line[..at], line[at + 2..].trim()),
-        None => (line, ""),
+/// `(code, comment)`: a line cut at `//`, its `/* */` taken out of the
+/// code. `inside`: whether the line starts, and then whether it ends,
+/// in a `/* */` of several lines.
+fn split_comment<'a>(line: &'a str, inside: &mut bool) -> (Cow<'a, str>, &'a str) {
+    let mut code = Cow::Borrowed("");
+    let mut rest = line;
+    loop {
+        if *inside {
+            let Some(end) = rest.find("*/") else {
+                return (code, "");
+            };
+            *inside = false;
+            rest = &rest[end + 2..];
+            // It parts two words as a space does.
+            code += " ";
+        }
+        let (before, comment) = match rest.find("//") {
+            Some(at) => (&rest[..at], rest[at + 2..].trim()),
+            None => (rest, ""),
+        };
+        let Some(start) = before.find("/*") else {
+            code += before;
+            return (code, comment);
+        };
+        code += &before[..start];
+        *inside = true;
+        rest = &rest[start + 2..];
     }
 }
 
@@ -817,9 +851,10 @@ fn parse_value(kind: ParamKind, text: &str) -> Option<Variant> {
 
 /// True when `text` defines `vec4 fragment()`.
 fn has_fragment(text: &str) -> bool {
+    let mut inside = false;
     let flat: String = text
         .lines()
-        .map(|l| split_comment(l).0)
+        .map(|l| split_comment(l, &mut inside).0)
         .collect::<Vec<_>>()
         .join(" ");
     let words: String = flat.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -943,6 +978,41 @@ vec4 fragment() { return pick(UV); }
         assert_eq!(code.params[0].range, None);
         assert_eq!(code.params[1].doc, "[0, 1, 2] how far");
         assert_eq!(code.params[8].range, Some([-2.0, 3.0]));
+    }
+
+    #[test]
+    fn a_block_comment_is_not_code() {
+        let text = "/* Before: {
+uniform float old = 1.0; // was 2.0
+/// not a description
+*/
+uniform float new = 2.0; /* a { of no block */
+/* { */ uniform float beside = 3.0; // [0, 5] see http://a.b/*
+// /* not the start of a comment
+uniform bool last;
+vec4 fragment() { return pick(UV) * new; }
+";
+        let code = ShaderCode::parse("x", text).unwrap();
+        assert_eq!(code.param_names(), "new, beside, last");
+        assert_eq!(code.params[0].doc, "");
+        assert_eq!(code.params[1].range, Some([0.0, 5.0]));
+        // The commented lines stay as they are.
+        assert_eq!(code.body.lines().count(), text.lines().count());
+        assert_eq!(
+            code.body.lines().nth(1),
+            Some("uniform float old = 1.0; // was 2.0")
+        );
+        // A parameter's line is emptied: a `/*` or `*/` would go with it.
+        for text in [
+            "uniform float a; /* its\nuse */\nvec4 fragment() { return pick(UV); }",
+            "/* its\nuse */ uniform float a;\nvec4 fragment() { return pick(UV); }",
+        ] {
+            let e = ShaderCode::parse("x", text).unwrap_err();
+            assert!(e.message.contains("comment"), "{e}");
+        }
+        // A `fragment()` in a comment is none.
+        let e = ShaderCode::parse("x", "/*\nvec4 fragment() {}\n*/\n").unwrap_err();
+        assert_eq!(e.line, None);
     }
 
     #[test]

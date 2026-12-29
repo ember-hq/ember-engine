@@ -16,7 +16,7 @@
 //! - a name that GLSL ES 1.00 leaves free and 4.50 does not (`sample`,
 //!   `buffer`, `uint`, `mat2x3`...) gets `_ember` after it.
 
-use super::{ParamKind, ShaderCode, ShaderTarget, ShaderVariant, VARIANT_END};
+use super::{ParamKind, ShaderCode, ShaderParam, ShaderTarget, ShaderVariant, VARIANT_END};
 use std::borrow::Cow;
 use std::fmt::Write as _;
 
@@ -73,7 +73,7 @@ layout(location = 0) out vec4 ember_frag_color;
         for p in &self.params {
             let name = name450(&p.name);
             let _ = match p.kind {
-                ParamKind::Image => write!(out, " vec4 {name}_size;"),
+                ParamKind::Image => write!(out, " vec4 {}_size;", p.name),
                 // A bool cannot sit in a uniform block: it is an int.
                 ParamKind::Bool => write!(out, " int ember_bool_{name};"),
                 kind => write!(out, " {} {name};", kind.glsl()),
@@ -95,6 +95,10 @@ layout(location = 0) out vec4 ember_frag_color;
             ShaderTarget::Screen => "_ScreenTexture",
         };
         let _ = writeln!(out, "#define {drawn} ember_picture_t, ember_picture_s");
+        // The macros for the code's own names, written after the engine's
+        // functions: before them, a parameter called `at` or `inside`
+        // would change those too.
+        let mut names = String::new();
         let mut index = 0;
         for p in &self.params {
             let name = name450(&p.name);
@@ -104,16 +108,16 @@ layout(location = 0) out vec4 ember_frag_color;
                     picture(&mut out, index, &name);
                     // The code writes the picture's name; the two halves
                     // travel together.
-                    let _ = writeln!(out, "#define {name} {name}_t, {name}_s");
+                    let _ = writeln!(names, "#define {name} {name}_t, {name}_s");
                 }
                 ParamKind::Bool => {
-                    let _ = writeln!(out, "#define {name} (ember_bool_{name} != 0)");
+                    let _ = writeln!(names, "#define {name} (ember_bool_{name} != 0)");
                 }
                 _ => {}
             }
         }
         for name in pairs {
-            let _ = writeln!(out, "#define ember_pair_{name} {name}_t, {name}_s");
+            let _ = writeln!(names, "#define ember_pair_{name} {name}_t, {name}_s");
         }
         // The screen is opaque (see `ShaderCode::prelude`).
         let opaque = match target {
@@ -141,6 +145,7 @@ vec4 pick(vec2 at) {{
 vec2 uv_at(vec2 local) {{ return mix(ember_bounds.xy, ember_bounds.zw, local); }}
 "
         );
+        out.push_str(&names);
         out
     }
 
@@ -148,7 +153,7 @@ vec2 uv_at(vec2 local) {{ return mix(ember_bounds.xy, ember_bounds.zw, local); }
     /// [`glsl450`](Self::glsl450). It depends on the code, not on the
     /// target or the variant.
     pub fn lines_before_450(&self) -> u32 {
-        let (_, pairs) = body450(&self.body, &self.param_lines);
+        let (_, pairs) = body450(&self.body, &self.param_lines, &self.params);
         self.prelude450(ShaderTarget::Picture, ShaderVariant::Plain, &pairs)
             .lines()
             .count() as u32
@@ -158,17 +163,17 @@ vec2 uv_at(vec2 local) {{ return mix(ember_bounds.xy, ember_bounds.zw, local); }
     /// are in the same order,
     /// [`lines_before_450`](Self::lines_before_450) further down.
     pub fn glsl450(&self, target: ShaderTarget, variant: ShaderVariant) -> String {
-        let (body, pairs) = body450(&self.body, &self.param_lines);
+        let (body, pairs) = body450(&self.body, &self.param_lines, &self.params);
         let mut out = self.prelude450(target, variant, &pairs);
         out.push_str(&body);
         out.push_str(
             "void main() {
     LOCAL = (ember_uv - ember_bounds.xy) / (ember_bounds.zw - ember_bounds.xy);
-    vec4 c = fragment();
+    vec4 ember_c = fragment();
 ",
         );
         out.push_str(VARIANT_END);
-        out.push_str("    ember_frag_color = c;\n}\n");
+        out.push_str("    ember_frag_color = ember_c;\n}\n");
         out
     }
 }
@@ -337,7 +342,7 @@ fn pieces(src: &str) -> Vec<(Kind, &str)> {
 /// such a function the name is written `ember_pair_<name>`, a macro the
 /// prelude defines for the texture and the sampler, so the pair is still
 /// one argument when the code hands it to a macro of its own.
-fn body450(body: &str, param_lines: &[u32]) -> (String, Vec<String>) {
+fn body450(body: &str, param_lines: &[u32], params: &[ShaderParam]) -> (String, Vec<String>) {
     let mut code = String::with_capacity(body.len());
     for (i, line) in body.lines().enumerate() {
         if !param_lines.contains(&(i as u32)) {
@@ -417,12 +422,15 @@ fn body450(body: &str, param_lines: &[u32]) -> (String, Vec<String>) {
                 }
             }
             // A macro's body may read a picture: `#define READ(s, at)
-            // texture2D(s, at)`.
+            // texture2D(s, at)`. And a parameter, by the name the block
+            // has for it.
             Kind::Directive if text[1..].trim_start().starts_with("define") => {
                 out.push('#');
                 for (kind, piece) in pieces(&text[1..]) {
                     if kind == Kind::Word && piece == "texture2D" {
                         out.push_str("ember_tex2D");
+                    } else if kind == Kind::Word && params.iter().any(|p| p.name == piece) {
+                        out.push_str(&name450(piece));
                     } else {
                         out.push_str(piece);
                     }
@@ -506,7 +514,7 @@ mod tests {
                     }\n\
                     precision mediump float;\n\
                     float sample = 1.0; mat2x3 texture2D;\n";
-        let (out, pairs) = body450(body, &[]);
+        let (out, pairs) = body450(body, &[], &[]);
         assert_eq!(pairs, ["s"]);
         assert_eq!(
             out,
