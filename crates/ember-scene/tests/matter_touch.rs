@@ -510,3 +510,264 @@ fn the_same_fall_gives_the_same_world() {
     };
     assert_eq!(run(), run());
 }
+
+// ---- on the living ground -------------------------------------------------
+
+/// The bit of a grain of soil (`ground.rs`).
+const LOOSE: u8 = 1 << 4;
+
+/// Thawed ground, with a heap of soil just dug on it, 60 wide.
+fn dug() -> Game {
+    let mut g = Game::new();
+    g.matter().temperature = 6.0;
+    g.matter().ground_temperature = 6.0;
+    let world = g.matter().world();
+    for x in (108..=148).step_by(8) {
+        world.pour_circle(x as f32, 84.0, 9.0, stuff("clay").unwrap());
+    }
+    g.water = g.counted();
+    g.step(400);
+    g
+}
+/// Pixels of clay: of the heap, wherever they are now.
+fn clay(g: &mut Game) -> usize {
+    let world = g.matter().world();
+    (0..W * 128)
+        .filter(|p| {
+            world
+                .look(p % W, p / W)
+                .is_some_and(|l| l.layer == Some("clay"))
+        })
+        .count()
+}
+
+/// It goes into the heap, throws soil to its sides and lies still.
+#[test]
+fn a_trunk_sinks_into_a_freshly_dug_heap() {
+    let mut g = dug();
+    let (was, top) = (clay(&mut g), g.matter().world().surface(128).unwrap());
+    let beside = |g: &mut Game| g.count(80, 60, 24, 40, &["soil", "loose soil"]);
+    let sides = beside(&mut g);
+    let id = g.crate_at(128.0, 10.0, Vec2::new(40.0, 8.0), 650.0);
+    let mut highest = f32::MAX;
+    for i in 0..500 {
+        g.step(1);
+        if i > 60 {
+            highest = highest.min(g.at(id).y);
+        }
+    }
+    g.show(76, 70, 104, 34);
+    let at = g.at(id);
+    let deep = at.y + 4.0 - top as f32;
+    println!(
+        "{deep} px into a heap whose top was at {top}, beside {sides} then {}",
+        beside(&mut g)
+    );
+    assert_eq!(clay(&mut g), was, "no soil lost");
+    assert!(deep > 2.0, "{deep}");
+    assert!(highest > at.y - 6.0, "thrown up to {highest}");
+    assert!(g.body(id).is_sleeping());
+    assert!(beside(&mut g) > sides, "pushed aside");
+    g.step(120);
+    assert_eq!(g.at(id), at);
+    assert_eq!(g.matter().world().stats.moved, 0, "nothing moves at rest");
+}
+
+/// Set down on it, a crate lies on loose soil, presses it firm and sleeps.
+#[test]
+fn a_crate_lies_on_loose_soil() {
+    let mut g = dug();
+    let was = clay(&mut g);
+    let top = g.matter().world().surface(128).unwrap() as f32;
+    let id = g.crate_at(128.0, top - 7.0, Vec2::splat(12.0), 300.0);
+    g.step(400);
+    g.show(100, 70, 56, 34);
+    let at = g.at(id);
+    assert!(g.body(id).is_sleeping());
+    assert!(
+        (at.y + 6.0 - top).abs() < 3.0,
+        "{at}, the heap's top is at {top}"
+    );
+    assert_eq!(clay(&mut g), was);
+    // Pressed firm where it stands.
+    let sole = (at.y + 6.5) as usize * W as usize;
+    let world = g.matter().world();
+    let under = &world.cells[sole + 122..sole + 134];
+    let soil = under.iter().filter(|c| c.mat == SOIL);
+    assert!(soil.clone().count() > 5 && soil.clone().all(|c| c.life & LOOSE == 0));
+}
+
+/// At 6 m/s into the foot of a heap: it digs itself in and stops there.
+#[test]
+fn a_sled_runs_into_loose_soil() {
+    let mut g = dug();
+    let was = clay(&mut g);
+    let body = RigidBody2D::new()
+        .at(Vec2::new(72.0, 95.9))
+        .with_density(600.0)
+        .with_material(0.3, 0.0);
+    let sled = [(-12, -4), (12, -4), (12, 1), (9, 4), (-12, 4)];
+    let sled = sled.map(|(x, y)| Vec2::new(x as f32, y as f32)).to_vec();
+    let id = g.add(body, CollisionShape2D::polygon(sled));
+    g.step(30);
+    g.tree
+        .get_as_mut::<RigidBody2D>(id)
+        .unwrap()
+        .linear_velocity
+        .x = 150.0;
+    let heap = g.matter().world().cells.clone();
+    let mut furthest = 0f32;
+    for _ in 0..400 {
+        g.step(1);
+        furthest = furthest.max(g.at(id).x);
+    }
+    g.show(60, 70, 104, 34);
+    let at = g.at(id);
+    let on = |x: i32, y: i32| heap[(y * W + x) as usize].mat == SOIL;
+    let (x, y) = (at.x as i32, at.y as i32);
+    let through = (x - 12..x + 12).filter(|&x| on(x, y)).count();
+    println!(
+        "{at}: {through} px into it, furthest {furthest}, {}",
+        g.body(id).is_sleeping()
+    );
+    assert!((5..24).contains(&through) && g.body(id).is_sleeping());
+    assert!((at.y - 96.0).abs() < 3.0, "{at}");
+    assert!(furthest - at.x < 1.0, "pushed back from {furthest}");
+    assert_eq!(clay(&mut g), was);
+}
+
+/// The thawed edge a crate stands on is dug away: it slumps, and the crate
+/// comes down with it, also when it slept.
+#[test]
+fn a_crate_comes_down_with_the_edge_it_stands_on() {
+    let mut g = Game::new();
+    g.matter().temperature = 6.0;
+    g.matter().ground_temperature = 6.0;
+    g.put("soil", 100, 70, 60, 30);
+    let id = g.crate_at(152.0, 63.0, Vec2::splat(12.0), 600.0);
+    g.step(200);
+    assert!(g.body(id).is_sleeping());
+    assert!((g.at(id).y - 64.0).abs() < 1.0, "{}", g.at(id));
+    let soil = |g: &mut Game| {
+        (g.matter().world().cells.iter())
+            .filter(|c| c.mat == SOIL)
+            .count()
+    };
+    // A spade takes the lower part of the edge from the right.
+    let world = g.matter().world();
+    world.dig_circle(160.0, 84.0, 12.0, false);
+    g.water = g.counted();
+    let was = soil(&mut g);
+    g.step(3000);
+    g.show(96, 60, 80, 42);
+    let at = g.at(id);
+    println!(
+        "{at}, turned {}",
+        g.body(id).transform.rotation.to_degrees()
+    );
+    assert!(at.y > 72.0, "it hangs: {at}");
+    assert_eq!(soil(&mut g), was);
+    assert!(g.body(id).is_sleeping());
+}
+
+/// 40 x 6 of `name` dropped on a plank: what lies on it after a while.
+fn poured_on_a_plank(name: &str, degrees: f32) -> usize {
+    let mut g = Game::new();
+    g.matter().temperature = 6.0;
+    g.matter().ground_temperature = 6.0;
+    g.plank(128.0, 60.0, degrees);
+    g.step(1);
+    let world = g.matter().world();
+    let mut poured = 0;
+    for x in (112..=144).step_by(4) {
+        poured += world.pour_circle(x as f32, 24.0, 4.0, stuff(name).unwrap());
+    }
+    g.water = g.counted();
+    g.step(1500);
+    g.show(90, 30, 76, 70);
+    let kinds: &[&str] = if name == "ash" {
+        &["ash", "wet ash"]
+    } else {
+        &["soil", "loose soil"]
+    };
+    assert!(g.count(1, 1, W - 2, 98, kinds) as u32 <= poured);
+    // Over the heap on the ground under it.
+    let on = g.count(98, 30, 60, 54, kinds);
+    println!("{name} at {degrees}: {on} of {poured}");
+    assert_eq!(g.matter().world().stats.moved, 0, "it comes to rest");
+    on
+}
+
+#[test]
+fn soil_and_ash_lie_on_a_roof_and_slide_off_a_steep_one() {
+    for name in ["loose soil", "ash"] {
+        let (flat, slanted, steep) = (
+            poured_on_a_plank(name, 0.0),
+            poured_on_a_plank(name, 20.0),
+            poured_on_a_plank(name, 55.0),
+        );
+        assert!(flat > 150, "{name}: {flat}");
+        assert!(slanted > 100, "{name}: {slanted}");
+        assert!(steep < 12, "{name}: {steep}");
+    }
+}
+
+/// A lump of frozen soil falls on a crate, does not hold it down when it is
+/// pushed away from under it, and falls to the ground then.
+#[test]
+fn a_frozen_lump_falls_on_a_crate() {
+    let mut g = Game::new();
+    g.matter().temperature = -6.0;
+    g.matter().ground_temperature = -6.0;
+    let id = g.crate_at(128.0, 93.0, Vec2::new(24.0, 12.0), 600.0);
+    g.step(60);
+    g.put("clay", 124, 60, 7, 5);
+    let lump = |g: &mut Game| {
+        let world = g.matter().world();
+        let at = (0..W * 128).filter(|p| {
+            world
+                .look(p % W, p / W)
+                .is_some_and(|l| l.layer == Some("clay"))
+        });
+        let rows: Vec<i32> = at.map(|p| p / W).collect();
+        (rows.len(), rows.iter().copied().max().unwrap())
+    };
+    g.step(500);
+    g.show(108, 76, 40, 28);
+    assert_eq!(lump(&mut g), (35, 87), "on the crate");
+    let at = g.at(id);
+    assert!(
+        (at.y - 94.0).abs() < 0.5 && g.body(id).is_sleeping(),
+        "{at}"
+    );
+    for _ in 0..60 {
+        let body = g.tree.get_as_mut::<RigidBody2D>(id).unwrap();
+        body.sleeping = false;
+        body.linear_velocity.x = 60.0;
+        g.step(1);
+    }
+    g.step(600);
+    g.show(108, 76, 80, 28);
+    assert!(g.at(id).x > 170.0, "{}", g.at(id));
+    assert_eq!(lump(&mut g), (35, 99), "on the ground");
+}
+
+/// What falls on ice lies on it, and through it a body still loads the ice.
+#[test]
+fn a_lump_and_a_loaded_crate_on_ice() {
+    let mut g = frozen(1);
+    g.matter().ground_temperature = -8.0;
+    let heard = listen(&mut g);
+    g.put("clay", 90, 70, 6, 4);
+    g.step(500);
+    assert_eq!(g.count(90, 96, 6, 4, &["frozen soil"]), 24, "on the ice");
+    assert_eq!(g.count(78, 100, 100, 1, &["ice"]), 100);
+    assert!(heard.lock().unwrap().is_empty());
+    // 150 kg on two pixels of soil on the ice.
+    g.put("soil", 118, 98, 20, 2);
+    let id = g.crate_at(128.0, 91.0, Vec2::splat(12.0), 600.0);
+    g.step(400);
+    g.show(76, 84, 104, 24);
+    let heard = heard.lock().unwrap().clone();
+    assert!(heard.contains(&("break", id)), "{heard:?}");
+}

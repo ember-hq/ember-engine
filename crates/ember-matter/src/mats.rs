@@ -21,6 +21,47 @@ pub const ICE: u8 = 13;
 pub const WATER: u8 = 14;
 pub const COUNT: usize = 15;
 
+/// What each material is in a saved world, by its number here. These never
+/// change: a new material takes the next free one, and the numbers above may
+/// be put in another order. 14 is free. A body is no matter: a world is
+/// saved with air where one is.
+const SAVED: [u8; COUNT] = {
+    let mut to = [0; COUNT];
+    let mut n = 0;
+    while n < COUNT {
+        to[n] = match n as u8 {
+            AIR | BODY => 0,
+            SMOKE => 1,
+            STEAM => 2,
+            FIRE => 3,
+            SOIL => 4,
+            STONE => 5,
+            WOOD => 6,
+            CHAR => 7,
+            EMBER => 8,
+            ASH => 9,
+            SNOW => 10,
+            PACKED => 11,
+            ICE => 12,
+            WATER => 13,
+            _ => panic!("a material without a saved code"),
+        };
+        n += 1;
+    }
+    to
+};
+
+/// The code of the material `m` in a saved world: it stays the same when
+/// materials are added.
+pub const fn saved_code(m: u8) -> u8 {
+    SAVED[m as usize]
+}
+
+/// The material a saved world calls `code`; `None`: a newer engine's.
+pub fn from_saved_code(code: u8) -> Option<u8> {
+    (0..COUNT as u8).find(|&m| SAVED[m as usize] == code)
+}
+
 /// How a material moves.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Move {

@@ -298,11 +298,15 @@ impl World {
         }
     }
 
-    /// A lump of frozen soil and stones of the ground with nothing under `p`:
-    /// it falls in one piece when no part of it hangs on something firm.
-    pub(crate) fn lump(&mut self, x: usize, y: usize, p: usize) {
+    /// The lump of frozen soil and stones of the ground that `p` is part of,
+    /// when no part of it hangs on something firm. `rides`: a body that may
+    /// move is not firm. A body never holds it from its side.
+    pub(crate) fn piece(&self, p: usize, rides: bool) -> Option<([usize; LUMP], usize)> {
         let w = self.w;
         let part = |c: &Cell| c.mat == STONE && c.mass == BURIED || c.mat == SOIL && !thawed(c);
+        if !part(&self.cells[p]) {
+            return None;
+        }
         let mut lump = [p; LUMP];
         let (mut n, mut i) = (1, 0);
         while i < n {
@@ -318,19 +322,29 @@ impl World {
                 if part(c) {
                     if !lump[..n].contains(&at) {
                         if n == LUMP {
-                            return;
+                            return None;
                         }
                         lump[n] = at;
                         n += 1;
                     }
                 } else if !open(c.mat) && c.mat != WATER {
-                    let soft = c.mat == SNOW || c.mat == SOIL;
-                    if under || !soft {
-                        return;
+                    let soft = matches!(c.mat, SNOW | SOIL | BODY);
+                    let carries = under && !(rides && self.carried(at));
+                    if carries || !soft {
+                        return None;
                     }
                 }
             }
         }
+        Some((lump, n))
+    }
+
+    /// A lump with nothing under `p`: it falls in one piece.
+    pub(crate) fn lump(&mut self, x: usize, y: usize, p: usize) {
+        let w = self.w;
+        let Some((mut lump, n)) = self.piece(p, false) else {
+            return;
+        };
         self.mark(x, y);
         if !self.dice(60) {
             return;
@@ -388,8 +402,13 @@ impl World {
         }
     }
 
-    /// Boots and runners pack loose soil: it is firm again.
+    /// Boots and runners pack loose soil: it is firm again. Not what lies on
+    /// a body, or gives way to one.
     pub(crate) fn firm(&mut self, x: usize, y: usize) {
+        let p = y * self.w + x;
+        if self.cells[p].mat != SOIL || self.soft(p) || self.on_body(p) {
+            return;
+        }
         for y in y..(y + 2).min(self.h - 1) {
             let c = &mut self.cells[y * self.w + x];
             if c.mat == SOIL && thawed(c) {

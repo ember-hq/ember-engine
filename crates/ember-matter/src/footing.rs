@@ -201,7 +201,7 @@ impl World {
             // body goes through.
             let p = y as usize * self.w + x;
             if y < y1 && (self.carried(p) || self.soft(p)) {
-                while bottom > top && matches!(at(bottom - 1), SNOW | PACKED | ICE) {
+                while bottom > top && self.rides((bottom - 1) as usize * self.w + x) {
                     bottom -= 1;
                 }
             }
@@ -340,7 +340,7 @@ impl World {
     }
 
     /// Whether the pixel falls when nothing is under it: snow, loose soil.
-    fn grain(&self, p: usize) -> bool {
+    pub(crate) fn grain(&self, p: usize) -> bool {
         let c = &self.cells[p];
         c.mat == SNOW || c.mat == SOIL && c.life & crate::ground::LOOSE != 0
     }

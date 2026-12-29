@@ -9,8 +9,14 @@
 //! What a body moves into goes elsewhere, never away: snow under it packs,
 //! the rest is thrown to its sides, water goes to the hollow it leaves or to
 //! the surface beside it. What finds no room stays where it is, in the body.
+//!
+//! A pixel that is moved keeps all it is: the layer, the frost and the
+//! looseness of soil, how far a drop fell. Loose soil goes aside as heavy
+//! snow does; firm soil never does, and a lump of it that lies on a body is
+//! lifted in one piece. Nothing here cuts the ground or tells an event.
 
 use crate::footing::pack;
+use crate::ground::{LOOSE, thawed};
 use crate::mats::*;
 use crate::world::{Cell, MELT, World};
 use std::collections::BTreeMap;
@@ -22,6 +28,12 @@ const HARD: u16 = 650;
 /// Snow that is pushed along breaks and heaps up: that takes this much of
 /// what it takes to crush it.
 const ASIDE_TAKES: f32 = 0.25;
+/// Loose soil gives way as snow of this weight does, kg/m3, and weighs this
+/// much without its water.
+const AS_SNOW: u16 = 350;
+const SOIL_WEIGHS: u16 = 1400;
+/// The deepest soil on ice or on a body that is looked through, in pixels.
+const THROUGH: usize = 8;
 /// What wood weighs, kg/m3.
 const WOOD_WEIGHS: f32 = 600.0;
 /// Slower than this along, a body stands still, m/s.
@@ -259,6 +271,26 @@ impl Pool {
     }
 }
 
+fn snow(m: u8) -> bool {
+    matches!(m, SNOW | PACKED)
+}
+fn loose_soil(c: &Cell) -> bool {
+    c.mat == SOIL && c.life & LOOSE != 0
+}
+/// Whether a body can push it aside.
+fn goes_aside(c: &Cell) -> bool {
+    snow(c.mat) || c.mat == ASH || loose_soil(c)
+}
+/// Whether it is ground that a body may go through.
+fn may_yield(c: &Cell) -> bool {
+    snow(c.mat) || loose_soil(c) && thawed(c)
+}
+/// What it weighs, kg/m3.
+fn weighs(c: &Cell) -> f32 {
+    let dry = if c.mat == SOIL { SOIL_WEIGHS } else { 0 };
+    (dry + c.mass) as f32
+}
+
 fn size(v: f32) -> f32 {
     if v < 0.0 { -v } else { v }
 }
@@ -314,6 +346,39 @@ impl World {
     #[inline(always)]
     pub(crate) fn carried(&self, p: usize) -> bool {
         self.cells[p].mat == BODY && self.cells[p].life == 0
+    }
+
+    /// Whether the soil at `p` lies on a body, a little way down.
+    pub(crate) fn on_body(&self, p: usize) -> bool {
+        !self.held.cover.is_empty()
+            && (1..=THROUGH)
+                .map(|n| self.cells.get(p + n * self.w).map_or(STONE, |c| c.mat))
+                .find(|&m| m != SOIL)
+                == Some(BODY)
+    }
+
+    /// Whether the pixel at `p`, over a body or over what gives way to one,
+    /// is a load and no ceiling: it goes where the body goes.
+    pub(crate) fn rides(&self, p: usize) -> bool {
+        snow(self.mat(p)) || self.mat(p) == ICE || self.grain(p) || self.piece(p, true).is_some()
+    }
+
+    /// Lifts the lump at `p` off a body that rises into it, by one pixel.
+    fn raise(&mut self, p: usize) {
+        let Some((mut lump, n)) = self.piece(p, true) else {
+            return;
+        };
+        let (lump, w) = (&mut lump[..n], self.w);
+        lump.sort_unstable();
+        let free =
+            |q: usize| q >= 2 * w && (self.room(q - w) || lump.binary_search(&(q - w)).is_ok());
+        if !lump.iter().all(|&q| free(q)) {
+            return;
+        }
+        // The highest first, so each finds its place empty.
+        for &q in lump.iter() {
+            self.lay(q, q - w);
+        }
     }
 
     fn air(&self) -> Cell {
@@ -396,22 +461,24 @@ impl World {
                             None => self.spill(p, &mut pool),
                         }
                     }
-                    SNOW | PACKED | ASH => {
+                    _ if goes_aside(&c) => {
                         let v = motion.at(x, y);
                         let (_, crush) = strength(self.weakest(p));
                         let across = size(v[0]) > size(v[1]);
                         let was = across.then_some(self.stats.moved);
                         if self.shove(p, v, across) {
                             // Pressing moves no pixel.
+                            let kg = weighs(&c);
                             if was == Some(self.stats.moved) {
-                                pushed.under += c.mass as f32;
+                                pushed.under += kg;
                             }
-                            pushed.mass += c.mass as f32;
+                            pushed.mass += kg;
                             pushed.crush += if across { crush * ASIDE_TAKES } else { crush };
-                            pushed.at[0] += c.mass as f32 * (x as f32 + 0.5);
-                            pushed.at[1] += c.mass as f32 * (y as f32 + 0.5);
+                            pushed.at[0] += kg * (x as f32 + 0.5);
+                            pushed.at[1] += kg * (y as f32 + 0.5);
                         }
                     }
+                    SOIL | STONE => self.raise(p),
                     _ => {}
                 }
                 if !self.enter(p, motion.firm) {
@@ -500,7 +567,7 @@ impl World {
                     Some(&(SWEPT | FLANK)) => true,
                     _ => near.start < near.end && row[near].contains(&SWEPT),
                 };
-                if gives && matches!(self.mat(p), SNOW | PACKED) {
+                if gives && may_yield(&self.cells[p]) {
                     soft.push(p as u32);
                 }
             }
@@ -557,7 +624,7 @@ impl World {
                         break;
                     }
                 }
-                let snow = matches!(m, SNOW | PACKED);
+                let snow = may_yield(&self.cells[p]);
                 let v = motion.at(x, y);
                 let mass = self.weakest(p);
                 let (yields, crush) = strength(mass);
@@ -584,9 +651,16 @@ impl World {
     }
 
     /// Snow pressed hard is as strong as the snow it lies on: the lightest
-    /// under `p`, kg/m3.
+    /// under `p`, kg/m3. Loose soil is as some snow, the rest is hard.
     fn weakest(&self, p: usize) -> u16 {
-        let mut least = self.cells[p].mass;
+        let c = &self.cells[p];
+        if loose_soil(c) {
+            return AS_SNOW;
+        }
+        if holds(c.mat) && !snow(c.mat) {
+            return u16::MAX;
+        }
+        let mut least = c.mass;
         if self.mat(p) == ASH || least < TAMPED / 2 + 50 {
             return least;
         }
@@ -656,7 +730,7 @@ impl World {
         match self.mat(p) {
             BODY => return false,
             WATER => self.spill(p, pool),
-            SNOW | PACKED | ASH if thrown => {
+            _ if thrown && goes_aside(&self.cells[p]) => {
                 self.shove(p, [0.0; 2], false);
             }
             _ => {}
@@ -713,11 +787,12 @@ impl World {
         let mut loose = false;
         for q in near {
             let m = self.mat(q);
-            loose |= m >= ASH || m == SOIL || (SMOKE..=FIRE).contains(&m);
+            loose |= m >= ASH || (SMOKE..=STONE).contains(&m);
         }
         if loose {
             self.mark(x, y);
-            if near[..5].iter().any(|&q| matches!(self.mat(q), SNOW | ASH)) {
+            let slides = |q: &usize| matches!(self.mat(*q), SNOW | ASH) || self.grain(*q);
+            if near[..5].iter().any(slides) {
                 self.wake_slope(x, y);
             }
         }
@@ -742,11 +817,11 @@ impl World {
         open(self.mat(p)) && !self.covered(p)
     }
 
-    /// Snow or ash at `p` makes way for a body that goes at `v` (m/s).
+    /// Snow, ash or loose soil at `p` makes way for a body that goes at `v` (m/s).
     fn shove(&mut self, p: usize, v: [f32; 2], across: bool) -> bool {
         // The way out is up when it is nearer the top of the body.
         let rises = !across && self.nearer_top(p);
-        if self.mat(p) != ASH && !rises && (!across || self.dice(128)) && self.tamp(p) {
+        if snow(self.mat(p)) && !rises && (!across || self.dice(128)) && self.tamp(p) {
             return true;
         }
         if rises && self.lift(p) {
@@ -1072,12 +1147,14 @@ impl World {
         let at = |y: i32| self.mat(y as usize * self.w + x as usize);
         let end = self.h as i32 - 1;
         let mut y = y.max(1);
-        // Under the sole, and through the snow on the ice.
-        let mut gap = 0;
+        // Under the sole, and through the snow and the soil on the ice.
+        let (mut gap, mut soil) = (0, 0);
         while y < end && at(y) != ICE {
             let m = at(y);
             if open(m) || m == BODY {
                 gap += 1;
+            } else if m == SOIL && soil < THROUGH {
+                soil += 1;
             } else if m != SNOW && m != PACKED {
                 return if m == WATER { Some(0) } else { None };
             }
