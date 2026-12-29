@@ -629,6 +629,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ember-audio-web"
+version = "0.5.0"
+dependencies = [
+ "ember-core",
+ "ember-servers",
+ "js-sys",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
 name = "ember-core"
 version = "0.5.0"
 dependencies = [

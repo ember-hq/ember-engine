@@ -3,6 +3,8 @@
 Status: proposed 2026-12-28 (engine v0.4.x; stage 4 of ADR-134:
 sound).
 Move this page to the design notes' decisions page when it is accepted.
+ADR-149 changes one thing decided here: the web's sound does not move to
+the mixer, the browser goes on playing it.
 
 This page is written in parts, as the stage's pull requests land. Part
 one is the choice of what plays the samples, from a spike. The parts

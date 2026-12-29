@@ -123,6 +123,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("ember-audio-macroquad", &["ember-servers"]),
     // ember-core: its log, to say when no sound device opens.
     ("ember-audio-cpal", &["ember-servers", "ember-core"]),
+    // The same, when a page may not or cannot play (ADR-149).
+    ("ember-audio-web", &["ember-servers", "ember-core"]),
     // The physics server's rigid backend runs on Ember's own physics
     // library (ADR-118).
     // ember-input: a host hands a game its input (ADR-136).
