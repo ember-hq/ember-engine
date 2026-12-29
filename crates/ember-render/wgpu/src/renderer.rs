@@ -120,6 +120,60 @@ struct MaterialDraw {
     pictures: Vec<Source>,
 }
 
+/// What one pass reads. Every pass between two sends has its own: what
+/// is written into a buffer is there before any of the passes sent with
+/// it, so two passes cannot share one.
+struct PassBuffers {
+    view: wgpu::Buffer,
+    view_bind: wgpu::BindGroup,
+    /// What the view buffer holds: it is written only when it changes.
+    view_sent: Option<[f32; 4]>,
+    vertices: Option<wgpu::Buffer>,
+    indices: Option<wgpu::Buffer>,
+    blocks: Option<wgpu::Buffer>,
+}
+
+impl PassBuffers {
+    fn new(gpu: &Gpu) -> Self {
+        let view = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ember view"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let view_bind = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ember view"),
+            layout: &gpu.view_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: view.as_entire_binding(),
+            }],
+        });
+        Self {
+            view,
+            view_bind,
+            view_sent: None,
+            vertices: None,
+            indices: None,
+            blocks: None,
+        }
+    }
+}
+
+/// The passes recorded and not sent yet. They go together, once a
+/// frame: a browser's WebGL2 makes every send wait (ADR-151).
+#[derive(Default)]
+struct Recorded {
+    encoder: Option<wgpu::CommandEncoder>,
+    /// The game's textures these passes read: one that changes has them
+    /// sent first.
+    read: Vec<u64>,
+    /// How many of the renderer's `buffers` they use.
+    passes: usize,
+    /// Sends since the renderer was made.
+    sends: u64,
+}
+
 /// Layers open at once, at most (as on OpenGL).
 const MAX_LAYERS: usize = 4;
 
@@ -204,7 +258,6 @@ pub struct WgpuRenderer {
     /// The list's draws through a shader, and their blocks end to end.
     materials: Vec<MaterialDraw>,
     blocks: Vec<u8>,
-    block_buffer: Option<wgpu::Buffer>,
     /// A block starts on a multiple of this.
     block_align: usize,
 
@@ -234,12 +287,9 @@ pub struct WgpuRenderer {
     glyph_pages: HashMap<(Option<FontId>, usize), Picture>,
     default_font: Option<FontId>,
 
-    view_buffer: wgpu::Buffer,
-    view_bind: wgpu::BindGroup,
-    /// What the view buffer holds: it is written only when it changes.
-    view_sent: Option<[f32; 4]>,
-    vertex_buffer: Option<wgpu::Buffer>,
-    index_buffer: Option<wgpu::Buffer>,
+    /// The buffers of each pass, kept from frame to frame.
+    buffers: Vec<PassBuffers>,
+    recorded: Recorded,
 
     shape: Shape,
     rounded: RoundedMesh,
@@ -396,20 +446,6 @@ impl WgpuRenderer {
         height: u32,
         scale: f32,
     ) -> Self {
-        let view_buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("ember view"),
-            size: 16,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let view_bind = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("ember view"),
-            layout: &gpu.view_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: view_buffer.as_entire_binding(),
-            }],
-        });
         let white = picture(&gpu, 1, 1, &[255; 4], TextureFilter::Nearest);
         Self {
             target,
@@ -429,7 +465,6 @@ impl WgpuRenderer {
             shaders: Shaders::default(),
             materials: Vec::new(),
             blocks: Vec::new(),
-            block_buffer: None,
             block_align: gpu.device.limits().min_uniform_buffer_offset_alignment as usize,
             viewport: Rect::new(0.0, 0.0, width as f32 / scale, height as f32 / scale),
             camera: Camera2d::IDENTITY,
@@ -451,11 +486,8 @@ impl WgpuRenderer {
             text: Fonts::new(),
             glyph_pages: HashMap::new(),
             default_font: None,
-            view_buffer,
-            view_bind,
-            view_sent: None,
-            vertex_buffer: None,
-            index_buffer: None,
+            buffers: Vec::new(),
+            recorded: Recorded::default(),
             shape: Shape::default(),
             rounded: RoundedMesh::default(),
             corners: Vec::new(),
@@ -472,6 +504,13 @@ impl WgpuRenderer {
     /// What draws: the adapter's name and its API.
     pub fn adapter(&self) -> &str {
         &self.gpu.adapter_name
+    }
+
+    /// How many times work was sent to the GPU since the renderer was
+    /// made: once a frame, and once more where a texture changes after
+    /// it was drawn or the frame is read back.
+    pub fn sends(&self) -> u64 {
+        self.recorded.sends
     }
 
     /// The frame as drawn so far, top row first, every pixel opaque (as
@@ -504,8 +543,7 @@ impl WgpuRenderer {
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
-        encoder.copy_texture_to_buffer(
+        self.encoder().copy_texture_to_buffer(
             texture.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
                 buffer: &buffer,
@@ -521,7 +559,7 @@ impl WgpuRenderer {
                 depth_or_array_layers: 1,
             },
         );
-        self.gpu.queue.submit([encoder.finish()]);
+        self.send();
         let slice = buffer.slice(..);
         slice.map_async(wgpu::MapMode::Read, |_| {});
         self.gpu
@@ -788,17 +826,16 @@ impl WgpuRenderer {
         let Some(seen) = &self.seen else {
             return false;
         };
-        let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
-        encoder.copy_texture_to_texture(
+        let seen = seen.picture.texture.clone();
+        self.encoder().copy_texture_to_texture(
             under.as_image_copy(),
-            seen.picture.texture.as_image_copy(),
+            seen.as_image_copy(),
             wgpu::Extent3d {
                 width,
                 height,
                 depth_or_array_layers: 1,
             },
         );
-        self.gpu.queue.submit([encoder.finish()]);
         true
     }
 
@@ -1083,9 +1120,28 @@ impl WgpuRenderer {
         }
     }
 
-    /// Send what the frame holds to the GPU: one pass over what draws
-    /// land on (the frame, or the picture being drawn), cleared first if
-    /// it has not been yet.
+    /// Where passes and copies are recorded until they are sent.
+    fn encoder(&mut self) -> &mut wgpu::CommandEncoder {
+        let gpu = &self.gpu;
+        self.recorded
+            .encoder
+            .get_or_insert_with(|| gpu.device.create_command_encoder(&Default::default()))
+    }
+
+    /// Send the passes recorded to the GPU, in one go.
+    fn send(&mut self) {
+        let recorded = &mut self.recorded;
+        recorded.read.clear();
+        recorded.passes = 0;
+        if let Some(encoder) = recorded.encoder.take() {
+            self.gpu.queue.submit([encoder.finish()]);
+            recorded.sends += 1;
+        }
+    }
+
+    /// Record what the frame holds: one pass over what draws land on
+    /// (the frame, or the picture being drawn), cleared first if it has
+    /// not been yet.
     fn flush(&mut self) {
         self.draw_queued();
         if self.cleared && self.calls.is_empty() {
@@ -1152,21 +1208,28 @@ impl WgpuRenderer {
     ) {
         let gpu = self.gpu.clone();
         let to_clip: [f32; 4] = [2.0 / units.0, -2.0 / units.1, -1.0, 1.0];
-        if self.view_sent != Some(to_clip) {
-            gpu.queue
-                .write_buffer(&self.view_buffer, 0, bytemuck::cast_slice(&to_clip));
-            self.view_sent = Some(to_clip);
+        let number = self.recorded.passes;
+        self.recorded.passes += 1;
+        if self.buffers.len() == number {
+            self.buffers.push(PassBuffers::new(&gpu));
         }
+        let own = &mut self.buffers[number];
+        if own.view_sent != Some(to_clip) {
+            gpu.queue
+                .write_buffer(&own.view, 0, bytemuck::cast_slice(&to_clip));
+            own.view_sent = Some(to_clip);
+        }
+        let view_bind = own.view_bind.clone();
         let vertices = grown(
             &gpu,
-            &mut self.vertex_buffer,
+            &mut own.vertices,
             bytemuck::cast_slice(&self.vertices),
             wgpu::BufferUsages::VERTEX,
         )
         .clone();
         let indices = grown(
             &gpu,
-            &mut self.index_buffer,
+            &mut own.indices,
             bytemuck::cast_slice(&self.indices),
             wgpu::BufferUsages::INDEX,
         )
@@ -1178,7 +1241,7 @@ impl WgpuRenderer {
         } else {
             let blocks = grown(
                 &gpu,
-                &mut self.block_buffer,
+                &mut own.blocks,
                 &self.blocks,
                 wgpu::BufferUsages::UNIFORM,
             )
@@ -1188,7 +1251,20 @@ impl WgpuRenderer {
                 .map(|m| self.material_group(m, &blocks))
                 .collect()
         };
-        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        for source in self
+            .calls
+            .iter()
+            .map(|c| &c.source)
+            .chain(self.materials.iter().flat_map(|m| &m.pictures))
+        {
+            if let Source::Texture(id) = source
+                && !self.recorded.read.contains(id)
+            {
+                self.recorded.read.push(*id);
+            }
+        }
+        let mut encoder = (self.recorded.encoder.take())
+            .unwrap_or_else(|| gpu.device.create_command_encoder(&Default::default()));
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("ember frame"),
@@ -1207,7 +1283,7 @@ impl WgpuRenderer {
                 multiview_mask: None,
             });
             if !self.calls.is_empty() {
-                pass.set_bind_group(0, &self.view_bind, &[]);
+                pass.set_bind_group(0, &view_bind, &[]);
                 pass.set_vertex_buffer(0, vertices.slice(..));
                 pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
             }
@@ -1281,7 +1357,7 @@ impl WgpuRenderer {
                 pass.draw_indexed(call.first..call.first + call.count, 0, 0..1);
             }
         }
-        gpu.queue.submit([encoder.finish()]);
+        self.recorded.encoder = Some(encoder);
         self.forget_list();
     }
 
@@ -1475,10 +1551,11 @@ impl WgpuRenderer {
     fn present(&mut self) {
         let asked = match &self.target {
             Target::Window(window) => window.link.capture_asked(),
-            Target::Picture { .. } => return,
+            Target::Picture { .. } => return self.send(),
         };
         let picture = if asked { self.read_pixels() } else { None };
         self.show_beside();
+        self.send();
         let Target::Window(window) = &mut self.target else {
             return;
         };
@@ -1726,6 +1803,8 @@ impl RenderingServer for WgpuRenderer {
         // frame's.
         self.layers.clear();
         self.leave_picture();
+        // Drawn outside a frame: sent before the window may change.
+        self.send();
         self.follow_window();
         self.viewport = viewport;
         self.clip.clear();
@@ -2510,6 +2589,9 @@ impl RenderingServer for WgpuRenderer {
         }
         // What was drawn with the old pixels is drawn before they go.
         self.flush_before_change(id);
+        if self.recorded.read.contains(&id.raw()) {
+            self.send();
+        }
         let Some((picture, _)) = self.textures.get(&id.raw()) else {
             return false;
         };
@@ -2555,6 +2637,7 @@ impl RenderingServer for WgpuRenderer {
 
     fn wait_for_gpu(&mut self) {
         self.flush();
+        self.send();
         let _ = self.gpu.device.poll(wgpu::PollType::wait_indefinitely());
     }
 

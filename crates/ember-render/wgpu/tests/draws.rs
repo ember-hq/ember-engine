@@ -467,6 +467,64 @@ fn a_picture_left_open_does_not_outlive_its_frame() {
 }
 
 /// A built-in shader's values: its defaults, then `set` by name.
+/// Every kind of place a draw can land in one frame.
+fn every_place(r: &mut WgpuRenderer, tex: ember_servers::TextureId) {
+    white_frame(r);
+    assert!(r.begin_picture(Picture::Canvas, 16, 12, GREEN));
+    r.draw_sprite(tex, Rect::new(2.0, 2.0, 4.0, 4.0), None, WHITE);
+    r.end_picture();
+    r.draw_picture(Picture::Canvas, Rect::new(0.0, 0.0, 32.0, 24.0));
+    let set = values(Builtin::Grade, &[]);
+    assert!(r.begin_layer(Rect::new(32.0, 0.0, 16.0, 16.0)));
+    r.draw_rect(Rect::new(32.0, 0.0, 16.0, 16.0), RED);
+    r.end_layer(&through(Builtin::Grade, &set));
+    r.draw_screen_material(
+        Rect::new(0.0, 24.0, 16.0, 16.0),
+        &through(Builtin::Grade, &set),
+    );
+    r.draw_lights(DARK, &[lamp(Vec2::new(20.0, 24.0), 14.0)], &[]);
+}
+
+#[test]
+fn a_frame_is_sent_once_whatever_it_draws_on() {
+    let Some(mut r) = renderer() else { return };
+    let tex = four(&mut r);
+    for _ in 0..3 {
+        let before = r.sends();
+        r.begin_frame(Rect::new(0.0, 0.0, W as f32, H as f32));
+        every_place(&mut r, tex);
+        r.end_frame();
+        assert_eq!(r.sends() - before, 1);
+    }
+    // And each frame is the same picture, its buffers used again.
+    let first = frame(&mut r, |r| every_place(r, tex));
+    let second = frame(&mut r, |r| every_place(r, tex));
+    assert_eq!(first.as_bytes(), second.as_bytes());
+}
+
+#[test]
+fn a_texture_changed_after_it_was_drawn_keeps_its_old_pixels_there() {
+    let Some(mut r) = renderer() else { return };
+    let tex = r
+        .create_texture(&Image::from_rgba8(1, 1, vec![255, 0, 0, 255]).unwrap())
+        .unwrap();
+    let blue = Image::from_rgba8(1, 1, vec![0, 0, 255, 255]).unwrap();
+    let before = r.sends();
+    let p = frame(&mut r, |r| {
+        // Drawn in a pass that is over when the texture changes.
+        assert!(r.begin_picture(Picture::Canvas, 4, 4, GREEN));
+        r.draw_sprite(tex, Rect::new(0.0, 0.0, 4.0, 4.0), None, WHITE);
+        r.end_picture();
+        r.draw_picture(Picture::Canvas, Rect::new(0.0, 0.0, 16.0, 16.0));
+        assert!(r.update_texture(tex, 0, 0, &blue));
+        r.draw_sprite(tex, Rect::new(32.0, 0.0, 16.0, 16.0), None, WHITE);
+    });
+    assert_eq!(at(&p, 8, 8), RED_PX);
+    assert_eq!(at(&p, 40, 8), [0, 0, 255, 255]);
+    // The change, the frame's end, and the read back.
+    assert_eq!(r.sends() - before, 3);
+}
+
 fn values(shader: Builtin, set: &[(&str, [f32; 4])]) -> Vec<[f32; 4]> {
     let code = shader.code();
     let mut out = [[0.0; 4]; 16];
