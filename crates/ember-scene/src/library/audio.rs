@@ -25,7 +25,7 @@ pub struct AudioPlayer {
     #[export]
     pub volume: f32,
     /// How fast and high it plays: 1 is normal, 2 an octave up, 0.5 an octave
-    /// down. A web build plays it as recorded.
+    /// down.
     #[export]
     pub pitch: f32,
     /// Plays the sound once, as soon as it has loaded.

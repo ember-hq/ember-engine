@@ -31,6 +31,24 @@ the starter kit.
 
 ### Changed
 
+- **Web games are drawn with wgpu too** (ADR-150, ADR-151): with WebGPU
+  where the browser has it, else with WebGL 2. File > Export, `make
+  export-players`, `make player-web` and `scripts/build-web.sh` all make
+  the new player. Games need no change and players keep their saves. Sound
+  is played by the browser as the desktop plays it: `pitch` is heard, and
+  a volume or a stop is for the one sound (ADR-149). A game of thousands
+  of files loads in seconds, and a file the connection loses is asked for
+  again. A copy of the demo is 2.2 MB zipped.
+  - An export now holds `ember-player.js` and `ember-player_bg.wasm`;
+    `ember-player.wasm`, `mq_js_bundle.js`, `ember_storage.js` and
+    `ember_platform.js` are gone from it.
+  - If your game has a page or a crate of its own, take
+    `crates/ember-player/web/index.html` as the model and give the crate
+    the `wgpu-web` feature, or pass `--macroquad` to
+    `scripts/build-web.sh`: that makes the older player, for one more
+    version.
+- **A frame is sent to the GPU once**, on the desktop too, where every
+  pass had a send of its own.
 - **A web page no longer needs `wasi_shim.js`.** What Luau's C++ runtime
   asks of the browser is inside the wasm now. If your game has a page of
   its own, take the line `<script src="wasi_shim.js"></script>` out of it,

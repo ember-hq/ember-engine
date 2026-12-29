@@ -26,15 +26,16 @@ pub trait AudioServer {
 
     /// Change a playing sound's `volume` (0..1, before the master
     /// volume), for fades (ADR-069's `MusicPlayer`). A finished or
-    /// unknown sound is ignored. On the web this and `stop` reach
-    /// every sound of the same clip.
+    /// unknown sound is ignored. In the older web player
+    /// (macroquad) this and `stop` reach every sound of the same clip.
     fn set_volume(&mut self, sound: SoundId, volume: f32);
 
     fn stop(&mut self, sound: SoundId);
     fn stop_all(&mut self);
 
     /// Master volume, 0..1, of everything: what is playing follows it.
-    /// On the web it is applied to every subsequent `play` only.
+    /// In the older web player (macroquad) it is applied to every
+    /// subsequent `play` only.
     fn set_master_volume(&mut self, volume: f32);
     fn master_volume(&self) -> f32;
 

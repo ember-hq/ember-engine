@@ -5,12 +5,13 @@
 # first (the web cannot list a folder).
 #
 # Usage:
-#     scripts/build-player-web.sh <project-folder> [--out <dir>] [--no-opt] [--wgpu]
+#     scripts/build-player-web.sh <project-folder> [--out <dir>] [--macroquad [--no-opt]]
 #
 #   --out <dir>   output folder (default: target/player-web/<folder name>)
-#   --no-opt      skip wasm-opt
-#   --wgpu        the player drawn with wgpu (ADR-150), in
-#                 target/player-web-wgpu/<folder name> unless --out says else
+#   --macroquad   the player as up to 0.5.0, drawn with macroquad (ADR-150), in
+#                 target/player-web-macroquad/<folder name> unless --out says
+#                 else
+#   --no-opt      with --macroquad: skip wasm-opt
 #
 # Serve <dir> over HTTP (make player-serve, or any static server):
 # opening index.html as a file cannot fetch the project.
@@ -20,7 +21,7 @@ set -euo pipefail
 WORKSPACE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 usage() {
-    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
     exit "${1:-0}"
 }
 
@@ -37,7 +38,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --out)    OUT="$2"; shift 2 ;;
         --no-opt) PASS+=(--no-opt); shift ;;
-        --wgpu)   PASS+=(--wgpu); PLAYERS=player-web-wgpu; shift ;;
+        --macroquad) PASS+=(--macroquad); PLAYERS=player-web-macroquad; shift ;;
         -h|--help) usage 0 ;;
         *) echo "ERROR: unknown option '$1'"; usage 1 ;;
     esac

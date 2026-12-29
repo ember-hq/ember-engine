@@ -207,9 +207,10 @@ Each is one pull request, and today's web build works after each.
 2, 3, 4 and 6 can run side by side at once. 5 needs 2 and 4; 7 needs 5;
 8 needs 3 and 5, and can overlap 6 and 7. 9 needs them all, then 10.
 
-**Where it is.** 1 to 8 are written. In 8, `build-player-web.sh <game>
---wgpu` makes the page and CI plays the matrix on both builds. Numbers
-for 9 are in section 8.
+**Where it is.** 1 to 9 are written. `build-player-web.sh <game>` and the
+editor's export make the page on wgpu; `--macroquad` makes the older one,
+and CI plays the matrix on both. The bounds are in section 9. The checks
+9 asks for on phones and in Safari itself are still to do. Then 10.
 
 ## 7. What was run
 
@@ -265,7 +266,7 @@ that call the page loads, runs nothing and says nothing.
 
 | Build | macroquad | wgpu |
 | --- | --- | --- |
-| As built today | 1.93 MB | 3.22 MB |
+| `release` | 1.93 MB | 3.22 MB |
 | `opt-level = "s"`, LTO, one codegen unit | 1.62 MB | 2.54 MB |
 
 **Frame times**, mean, from the matrix; *work* is the time in the game's
@@ -309,9 +310,29 @@ silicon, 524 × 785, the pane in view), 300 frames:
 | WebGL2 | 8.3 ms (120 a second) | 1.9 ms |
 | macroquad | 9.3 ms (107 a second) | 1.6 ms |
 
-One earlier run on WebGPU, just after the pane was brought into view,
-held 37 a second. It did not come back and its cause is not known. With
-the pane hidden every canvas is slow there, on both backends.
+Some runs held about 36 a second instead: a screenshot of the pane had
+been taken on that page, which slows it on WebGPU and WebGL2 alike until
+it is loaded again. With the pane hidden every canvas is slow there, on
+both backends.
 
 Not checked: Firefox here (CI's matrix has it), Safari itself, phones, a
 real pad, and how it sounds.
+
+## 9. The bounds
+
+Section 8's numbers are from before these two changes (ADR-151).
+
+**The work in WebKit** was the sends: 14 a frame in the real game, each a
+`fenceSync` of half a millisecond. A frame is sent once now, and its
+title takes 3.1 ms of work, from 9.5, both timed the same way; macroquad
+takes 4.
+
+**The size** is 2.19 MB gzipped, from 3.22 MB, built with
+`opt-level = "z"`. The demo's whole export is 6.0 MB, 2.2 MB zipped. Next
+to be had, not tried: `wasm-opt`, and a page without naga's GLSL reader,
+if shaders are translated at export.
+
+The stress scenes, against macroquad's, are in ADR-151: scripts, sprites
+and tile maps are as quick or quicker in Chromium, and within a few tenths
+of a millisecond in WebKit. In WebKit the physics check takes 2.0 ms where
+it took 1.4.

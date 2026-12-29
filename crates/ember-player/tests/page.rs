@@ -8,7 +8,7 @@ fn the_page_opened_from_a_file_says_to_serve_it() {
     let guard = page
         .find("location.protocol === 'file:'")
         .expect("the page checks for file:");
-    let load = page.find("load(\"ember-player.wasm\")").unwrap();
+    let load = page.find("import('./ember-player.js')").unwrap();
     assert!(guard < load, "the check comes before the game loads");
     assert!(page.contains("This game needs a web server."));
     assert!(page.contains("python3 -m http.server"));
