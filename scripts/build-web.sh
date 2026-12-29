@@ -9,7 +9,8 @@
 #
 # Options:
 #   --crate-dir <dir>  the crate's folder       (default: games/<crate>)
-#   --out <dir>        output folder            (default: <crate-dir>/dist/web)
+#   --out <dir>        output folder, emptied first: a new one or an earlier
+#                      build                    (default: <crate-dir>/dist/web)
 #   --assets <dir>     copy <dir> to <out>/assets (repeatable: merged)
 #   --exclude <name>   delete <out>/assets/<name> after copying (repeatable)
 #   --copy <file>      copy one more file next to index.html (repeatable)
@@ -31,7 +32,7 @@
 set -euo pipefail
 
 usage() {
-    sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'
     exit "${1:-0}"
 }
 
@@ -63,10 +64,32 @@ done
 
 [ -n "$OUT" ] || OUT="$CRATE_DIR/dist/web"
 SHELL_HTML="$CRATE_DIR/web/index.html"
-WASM_SRC="$WORKSPACE_DIR/target/$TARGET/web/$CRATE.wasm"
+# Where cargo builds: it reads CARGO_TARGET_DIR from the workspace.
+TARGET_DIR="${CARGO_TARGET_DIR:-target}"
+case "$TARGET_DIR" in /*) ;; *) TARGET_DIR="$WORKSPACE_DIR/$TARGET_DIR" ;; esac
+WASM_SRC="$TARGET_DIR/$TARGET/web/$CRATE.wasm"
 
 [ -f "$CRATE_DIR/Cargo.toml" ] || { echo "ERROR: no crate at $CRATE_DIR"; exit 1; }
 [ -f "$SHELL_HTML" ] || { echo "ERROR: missing HTML shell $SHELL_HTML"; exit 1; }
+
+# The output folder is emptied before the new build goes in. So it holds
+# nothing yet, or an earlier build, and none of the folders built from.
+if [ -d "$OUT" ]; then
+    OUT_AT="$(cd "$OUT" && pwd -P)"
+    for dir in "$WORKSPACE_DIR" "$CRATE_DIR" "${HOME:-/}" ${ASSETS[@]+"${ASSETS[@]}"}; do
+        case "$(cd "$dir" 2>/dev/null && pwd -P)/" in
+            "${OUT_AT%/}"/*)
+                echo "ERROR: --out $OUT would be emptied, and $dir is in it."
+                exit 1 ;;
+        esac
+    done
+    FOUND="$(ls "$OUT")"
+    if [ -n "$FOUND" ] && ! grep -q -e '^index\.html$' -e '\.wasm$' <<< "$FOUND"; then
+        echo "ERROR: --out $OUT would be emptied, and it is no web build: it has no index.html."
+        echo "  Give a new folder, or empty this one first."
+        exit 1
+    fi
+fi
 
 # A page from 0.5.0 or earlier loads the older player's scripts, which are
 # no longer made.

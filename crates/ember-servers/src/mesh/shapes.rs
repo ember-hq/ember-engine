@@ -122,7 +122,8 @@ impl Shape {
 
     /// A band along part of a circle, from `radius` outwards by
     /// `thickness`: `arc` degrees from `rotation` degrees, cut into the
-    /// share of `sides` the arc is of the whole turn.
+    /// share of `sides` the arc is of the whole turn. A negative `arc`
+    /// goes the other way round.
     #[allow(clippy::too_many_arguments)]
     pub fn arc(
         &mut self,
@@ -136,7 +137,10 @@ impl Shape {
     ) {
         let rot = rotation.to_radians();
         let part = arc.to_radians();
-        let sides = (sides as f32 * part / TAU).ceil().max(1.0);
+        if !part.is_finite() {
+            return;
+        }
+        let sides = (sides as f32 * part.abs() / TAU).ceil().max(1.0);
         let span = part / sides;
         for i in 0..sides as usize {
             let start = i as f32 * span + rot;
@@ -310,6 +314,20 @@ mod tests {
         // Never fewer than one piece.
         let sliver = shape(|s| s.arc(0.0, 0.0, 4, 10.0, 0.0, 1.0, 1.0));
         assert_eq!(sliver.indices.len(), 6);
+    }
+
+    #[test]
+    fn an_arc_turned_the_other_way_is_as_round() {
+        let back = shape(|s| s.arc(0.0, 0.0, 20, 10.0, 0.0, 1.0, -90.0));
+        assert_eq!(back.indices.len(), 5 * 6);
+        // It ends a quarter turn back: straight up.
+        let last = back.points[back.points.len() - 2];
+        assert!(
+            last.x.abs() < 1e-4 && (last.y + 10.0).abs() < 1e-4,
+            "{last}"
+        );
+        // An endless one has no pieces to be cut into.
+        assert!(shape(|s| s.arc(0.0, 0.0, 20, 10.0, 0.0, 1.0, f32::NEG_INFINITY)).is_empty());
     }
 
     #[test]
