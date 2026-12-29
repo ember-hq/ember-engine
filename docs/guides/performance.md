@@ -40,7 +40,7 @@ each number is the median.
 
 | Column | Meaning |
 |---|---|
-| Mean frame, p95 frame, max frame | one frame, until the GPU has drawn it (`glFinish`). p95: 95 frames out of 100 are at most this long |
+| Mean frame, p95 frame, max frame | one frame, until the GPU has drawn it. p95: 95 frames out of 100 are at most this long |
 | Over 16.7 ms | how many frames in a hundred took longer than a 60 Hz screen waits, so would be shown late |
 | Mean work | the engine's frame on the CPU: scripts, physics, nodes, the renderer's calls |
 | Open | building the scene before the first frame (the editor: opening the game) |

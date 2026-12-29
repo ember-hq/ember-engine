@@ -14,7 +14,7 @@
 //! same input and random seed on every run. Each frame is timed twice:
 //! its *work* (the engine's frame on the CPU: scripts, physics, nodes,
 //! draw calls) and the whole *frame*, which waits for the GPU to finish
-//! drawing (`glFinish`). The process's peak memory comes with them.
+//! drawing. The process's peak memory comes with them.
 //!
 //! The results go to `target/perf/results.json` and a Markdown table,
 //! `target/perf/perf.md`. `--compare` reads the baseline of this kind of
@@ -1078,7 +1078,7 @@ pub fn markdown(report: &Report, compared: Option<(&Report, &[Change], u32)>) ->
     }
     s.push('\n');
     s.push_str(
-        "*Frame*: one frame with the GPU done (`glFinish`); *over 16.7 ms*: \
+        "*Frame*: one frame with the GPU done; *over 16.7 ms*: \
          the share of frames a 60 Hz screen would show late; *work*: the engine's frame on the \
          CPU (scripts, physics, nodes, draw calls). *Open*: building the scene (the editor: \
          opening the game). Peak memory is the process's. *Allocations a frame*: what the \
