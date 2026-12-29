@@ -29,6 +29,12 @@ the starter kit.
   lost folder again at the same commit. It uses the `git` program and
   the sign-ins of your computer, and asks nothing on its own.
 
+### Fixed
+
+- On the web, what a game built in Rust logs before its window opens, or
+  when it is started with `ember::run`, reaches the browser's console,
+  and the profiler has its clock there.
+
 ## [0.5.0] — 2026-12-28
 
 The desktop has a new renderer. Games, the player and the editor draw

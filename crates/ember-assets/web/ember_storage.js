@@ -1,7 +1,8 @@
 // crates/ember-assets/web/ember_storage.js
 //
 // Miniquad JS plugin exposing `localStorage` to `ember_assets::storage`
-// without wasm-bindgen (ADR-058). The shared web build
+// without wasm-bindgen (ADR-058), through `ember-render-macroquad`
+// (src/page.rs). The shared web build
 // (`scripts/build-web.sh`) copies it next to the game's index.html.
 // Load it AFTER mq_js_bundle.js (it calls `miniquad_add_plugin`) and
 // BEFORE `load("<game>.wasm")` (plugins register their imports then).
@@ -97,8 +98,9 @@
             importObject.env.ember_storage_set = ember_storage_set;
             importObject.env.ember_storage_remove = ember_storage_remove;
         },
-        // Must equal ember_assets::storage::PLUGIN_VERSION, which the wasm
-        // export `ember_storage_crate_version` returns (checked by a test).
+        // Must equal STORAGE_PLUGIN_VERSION of ember-render-macroquad's
+        // src/page.rs, which the wasm export `ember_storage_crate_version`
+        // returns (checked by a test).
         version: 2,
         name: 'ember_storage',
     });

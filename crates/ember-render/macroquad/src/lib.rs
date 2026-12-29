@@ -24,6 +24,7 @@ mod convert;
 pub use ember_gamepads as gamepad;
 mod input;
 mod looks;
+mod page;
 pub mod platform;
 mod renderer;
 mod run;

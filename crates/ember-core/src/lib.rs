@@ -16,6 +16,7 @@ pub mod object;
 pub mod perf;
 pub mod procgen;
 pub mod rng;
+pub mod store;
 pub mod time;
 pub mod variant;
 pub mod wall;
