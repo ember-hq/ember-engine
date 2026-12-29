@@ -13,8 +13,15 @@ ember-core.workspace = true
 ember-servers = { workspace = true, features = ["naga"] }
 glam.workspace = true
 wgpu.workspace = true
-pollster.workspace = true
 bytemuck.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+pollster.workspace = true
+
+# In a page: the browser's WebGPU, or WebGL2 where it has none. One
+# thread there, so wgpu's types may say they are `Send`, as elsewhere.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { workspace = true, features = ["webgl", "webgpu", "fragile-send-sync-non-atomic-wasm"] }
 
 [dev-dependencies]
 glam.workspace = true
