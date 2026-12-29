@@ -97,18 +97,25 @@ impl World {
         }
     }
 
-    fn inside(&self, x: i32, y: i32) -> bool {
-        x > 0 && y > 0 && x < self.w as i32 - 1 && y < self.h as i32 - 1
+    /// The frame of a box with walls: nothing is put or read there.
+    #[inline(always)]
+    fn rim(&self) -> i32 {
+        self.window.is_none() as i32
+    }
+
+    #[inline(always)]
+    pub(crate) fn inside(&self, x: i32, y: i32) -> bool {
+        let rim = self.rim();
+        x >= rim && y >= rim && x < self.w as i32 - rim && y < self.h as i32 - rim
     }
 
     /// Fills the rectangle; what was there is gone. The pixels written.
     pub fn fill_rect(&mut self, x: i32, y: i32, w: i32, h: i32, stuff: Stuff) -> u32 {
         let cell = self.cell_of(stuff);
-        let mut n = 0;
-        for py in y.max(1)..(y.saturating_add(h)).min(self.h as i32 - 1) {
-            for px in x.max(1)..(x.saturating_add(w)).min(self.w as i32 - 1) {
-                self.put(px as usize, py as usize, cell);
-                n += 1;
+        let (mut n, rim) = (0, self.rim());
+        for py in y.max(rim)..(y.saturating_add(h)).min(self.h as i32 - rim) {
+            for px in x.max(rim)..(x.saturating_add(w)).min(self.w as i32 - rim) {
+                n += self.write_cell(px as usize, py as usize, cell) as u32;
             }
         }
         n
@@ -119,11 +126,7 @@ impl World {
     pub fn pour_circle(&mut self, x: f32, y: f32, r: f32, stuff: Stuff) -> u32 {
         let cell = self.cell_of(stuff);
         self.disc(x, y, r, |g, px, py| {
-            let free = open(g.mat(py * g.w + px));
-            if free {
-                g.put(px, py, cell);
-            }
-            free
+            open(g.mat(py * g.w + px)) && g.write_cell(px, py, cell)
         })
     }
 
