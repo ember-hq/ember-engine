@@ -140,8 +140,9 @@ fn thawed_soil_drinks_and_frozen_soil_does_not() {
         put(&mut g, 1, 40, 62, 23, "soil");
         put(&mut g, 20, 38, 20, 2, "water");
         let start = g.water();
+        let damp = g.look(30, 45).unwrap().water;
         run(&mut g, 10 * SECOND);
-        let mud = (20..40).any(|x| (40..60).any(|y| g.look(x, y).unwrap().water > 0.0));
+        let mud = (20..40).any(|x| (40..60).any(|y| g.look(x, y).unwrap().water > damp));
         assert_eq!(mud, drinks, "at {air}");
         kept(&g, start);
     }

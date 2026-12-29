@@ -39,14 +39,50 @@ print(at.name, at.water, at.degrees, at.melted)
 print(m:top_y(200))                            -- the top of what lies there
 ```
 
-The names: air, smoke, steam, flame, soil, mud, stone, dry wood, fresh
-wood, char, ember, ash, fresh snow, snow, packed snow, ice, water.
+The names: air, smoke, steam, flame, soil, loose soil, turf, clay, gravel,
+mud, stone, dry wood, fresh wood, char, ember, ash, fresh snow, snow, packed
+snow, ice, water.
+
+## The ground
+
+```lua
+m:put("soil", vec2(0, 140), vec2(320, 60))
+m:layer_soil()                          -- roots, earth, clay, gravel, stones
+local dug = m:dig_circle(vec2(80, 150), 6, true)
+m:pour("soil", vec2(120, 100), 4)       -- loose: it heaps
+print(m:matter_at(vec2(80, 160)).layer) -- "earth"
+```
+
+- **Frost is a layer.** Put in cold air, soil is as cold as the air on top, at
+  0 degrees `frost_depth` pixels down (12) and warm below, up to
+  `ground_temperature` (4 °C). From then on heat decides: on bare ground a
+  clear night takes the frost a pixel or two deeper, under half a metre of snow
+  hardly; a warm day or a fire thaws it from the top. The water in soil gives
+  and takes its latent heat. For frost to the bottom, set `ground_temperature`
+  below 0. Give the ground 40 pixels or more under the frost's end.
+- **Order.** Before the first step the parts of the ground may be put in any
+  order. Later, put a column from the top down: its depth counts.
+- **It slumps.** Thawed soil whose support is dug away holds a moment, then
+  comes down and lies at 37 degrees; wet mud at 22. Frozen soil holds, as a
+  bridge too, until it thaws. Only what a spade or a slide disturbed moves: a
+  thawed cliff a scene starts with stands, and the sun thaws a field without
+  moving it. But a thawed roof over a cave comes down, wherever it came from;
+  a hole up to 3 pixels wide stays.
+- **Dug soil can be poured.** It comes out loose and thawed, heaps, sinks in
+  water and freezes as it lies. A boot packs it firm. Pour it by its layer
+  (`"clay"`) to keep its colour. `dig_circle` counts all of it as `soil`.
+- **Layers** are looks and names, not other rules: `turf`, `soil`, `clay`,
+  `gravel`. The stones in them are stone: they need a pick (`hard`), and fall
+  when the soil under them goes. Stone a script puts never falls.
+- Frozen soil is paler with crystals, wet soil darker.
 
 ## The weather
 
 | Property | What it does |
 |---|---|
 | `temperature` | the air, °C: below 0 water freezes, above it snow melts |
+| `ground_temperature` | the earth far below, °C (4) |
+| `frost_depth` | how deep the frost is where a script puts ground, in pixels (12) |
 | `sun` | W/m² on what lies under the sky: 400 a winter's noon, -60 a clear night |
 | `snowfall` | 0 none, 1 a blizzard |
 | `wind` | -1 left, 1 right: flakes, smoke and flames |
@@ -58,6 +94,60 @@ The sun warms a surface only so far above the air: a low sun melts nothing at
 
 Matter runs on a clock 240 times faster than outside: a day of 6 minutes.
 With `water_speed` 4, a clear night at -18 freezes 2 pixels of a pond.
+
+## Its light
+
+Fires light the dark by themselves: put a `Darkness2D` in the scene, on the
+same canvas as the `Matter2D` (see the lights guide). Without one, nothing
+changes. Embers near each other are one fire; its light follows them, grows and
+fades with them and flickers a little.
+
+| Property | What it does |
+|---|---|
+| `glow_color` | the light's colour |
+| `glow_energy` | how bright (1.2); 0: fires give no light. At dusk, take less |
+| `glow_radius` | how far a good fire lights, in pixels (130) |
+| `glow_lights` | the most fires that light at a time, the brightest first (4) |
+| `snow_light` | tints snow and ice where the sky shines on them, 3 pixels deep |
+| `snow_shade` | tints the body of the snow under that |
+
+The two snow tints follow the hour. They are settings of the draw, so a script
+may change them every frame:
+
+```lua
+m.snow_light = { r = 1.0, g = 0.9, b = 0.85, a = 1 }   -- dusk: pink on top,
+m.snow_shade = { r = 0.9, g = 0.82, b = 0.95, a = 1 }  -- violet below
+```
+
+White on both, the default, draws the snow as it is painted.
+
+## Its sounds
+
+A `Matter2D` tells what happened in it, so a game can play sounds:
+
+```lua
+self:connect("Matter", "matter_event", "on_matter")
+
+function on_matter(self, kind, at, amount)
+    if kind == "hissed" then hiss(at, math.min(1, amount / 20)) end
+end
+```
+
+`at` is where, in the world; `amount` how many pixels.
+
+| Kind | When |
+|---|---|
+| `caught` | wood or char starts to glow. A log that burns on gives small amounts: a crackle |
+| `hissed` | water puts embers out |
+| `melted` | snow or ice becomes water |
+| `froze` | water becomes ice |
+| `splashed` | water that fell 4 pixels or more lands (not on snow), or loose soil sinks into water |
+| `slumped` | firm ground comes loose and slides |
+| `collapsed` | wood is burnt through: only embers are left from its top to its bottom |
+
+For each kind, a place 64 pixels wide tells at most four times a second
+(`melted` and `froze`: twice). The amounts in between are added up, not lost.
+With nothing connected nothing is counted.
 
 ## Bodies on it
 
@@ -77,6 +167,7 @@ that lies hold; gases, flames, water, ash and falling snow do not.
   body stands still on it and climbs as fast as it walks. Steeper ground stops
   it like a wall, where it stands still. Heaps of snow (38 degrees) can be
   walked up; the sides of a deep hole cannot.
+- **Loose soil** holds a body once it lies; what still falls does not.
 - **Tracks.** A body sinks into the snow and packs it, by itself: up to 3
   pixels in fresh snow, 1 in settled snow, 0 on a trodden track. A walker
   leaves a print every `stride` pixels (14; 0 for one long furrow), half as

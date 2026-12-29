@@ -1,5 +1,6 @@
 //! What a game does to matter: put it, dig it, press it, ask what is there.
 
+use crate::ground;
 use crate::mats::*;
 use crate::world::{Cell, MELT, World};
 
@@ -16,12 +17,16 @@ pub struct Stuff {
 }
 
 /// Every name [`stuff`] knows.
-pub const NAMES: [&str; 17] = [
+pub const NAMES: [&str; 21] = [
     "air",
     "smoke",
     "steam",
     "flame",
     "soil",
+    "loose soil",
+    "turf",
+    "clay",
+    "gravel",
     "mud",
     "stone",
     "dry wood",
@@ -51,7 +56,11 @@ pub fn stuff(name: &str) -> Option<Stuff> {
         "smoke" => of(SMOKE, 0, Some(60.0), 220),
         "steam" => of(STEAM, 20, Some(100.0), 200),
         "flame" => of(FIRE, 0, Some(800.0), 180),
-        "soil" => of(SOIL, 0, None, 0),
+        "soil" => of(SOIL, ground::DAMP, None, 0),
+        "loose soil" => of(SOIL, ground::DAMP, None, ground::LOOSE),
+        "turf" => of(SOIL, ground::DAMP, None, ground::layer_bits(1)),
+        "clay" => of(SOIL, ground::DAMP, None, ground::layer_bits(2)),
+        "gravel" => of(SOIL, ground::DAMP, None, ground::layer_bits(3)),
         "mud" => of(SOIL, 400, Some(1.0), 0),
         "stone" => of(STONE, 0, None, 0),
         "wood" | "dry wood" => of(WOOD, 0, None, 0),
@@ -78,6 +87,8 @@ pub struct Look {
     pub degrees: f32,
     /// How much of it has melted, 0 to 1: over 0.15 snow is slush.
     pub melted: f32,
+    /// Of soil, which of the ground's layers it came from.
+    pub layer: Option<&'static str>,
 }
 
 impl World {
@@ -87,6 +98,7 @@ impl World {
         let h = match stuff.mat {
             WATER => MELT + air.clamp(1.0, 99.0) * 2.039,
             SNOW | PACKED | ICE => air.min(-0.5),
+            SOIL => ground::soil_heat(air, stuff.mass),
             _ => air,
         };
         Cell {
@@ -102,6 +114,8 @@ impl World {
     }
 
     /// Fills the rectangle; what was there is gone. The pixels written.
+    /// Soil and stone put with no degrees of their own are as warm as their
+    /// depth makes them ([`set_ground`](World::set_ground)).
     pub fn fill_rect(&mut self, x: i32, y: i32, w: i32, h: i32, stuff: Stuff) -> u32 {
         let cell = self.cell_of(stuff);
         let mut n = 0;
@@ -111,12 +125,26 @@ impl World {
                 n += 1;
             }
         }
+        let loose = stuff.mat == SOIL && stuff.life & ground::LOOSE != 0;
+        if matches!(stuff.mat, SOIL | STONE) && stuff.degrees.is_none() && !loose {
+            let (top, end) = (y.max(1), y.saturating_add(h).min(self.h as i32 - 1));
+            for px in x.max(1)..(x.saturating_add(w)).min(self.w as i32 - 1) {
+                if top < end {
+                    self.temper(px as usize, top as usize, end as usize);
+                }
+            }
+        }
         n
     }
 
     /// Fills the disc where it is open, so nothing solid is lost: a bucket,
-    /// a shovel emptied. The pixels written.
-    pub fn pour_circle(&mut self, x: f32, y: f32, r: f32, stuff: Stuff) -> u32 {
+    /// a shovel emptied. Soil comes out loose, and thawed: it was just dug.
+    /// The pixels written.
+    pub fn pour_circle(&mut self, x: f32, y: f32, r: f32, mut stuff: Stuff) -> u32 {
+        if stuff.mat == SOIL {
+            stuff.life |= ground::LOOSE;
+            stuff.degrees = stuff.degrees.or(Some(self.ambient.max(2.0)));
+        }
         let cell = self.cell_of(stuff);
         self.disc(x, y, r, |g, px, py| {
             let free = open(g.mat(py * g.w + px));
@@ -168,7 +196,8 @@ impl World {
         let mut out = [0; COUNT];
         self.disc(x, y, r, |g, px, py| {
             let c = g.cells[py * g.w + px];
-            let soft = matches!(c.mat, SNOW | PACKED | WATER | ASH) || c.mat == SOIL && c.h >= 0.0;
+            let soft =
+                matches!(c.mat, SNOW | PACKED | WATER | ASH) || c.mat == SOIL && ground::thawed(&c);
             let take = !open(c.mat) && c.mat != BODY && (soft || hard);
             if take {
                 out[c.mat as usize] += 1;
@@ -185,10 +214,13 @@ impl World {
             }
             take
         });
+        if out.iter().any(|&n| n > 0) {
+            self.cut_rim(x, y, r);
+        }
         out
     }
 
-    fn disc(
+    pub(crate) fn disc(
         &mut self,
         x: f32,
         y: f32,
@@ -236,7 +268,11 @@ impl World {
             return None;
         }
         let c = self.cells[y as usize * self.w + x as usize];
-        let frozen = c.h < 0.0;
+        let frozen = if c.mat == SOIL {
+            !ground::thawed(&c)
+        } else {
+            c.h < 0.0
+        };
         let melted = if c.mat >= SNOW {
             (c.h / MELT).clamp(0.0, 1.0)
         } else {
@@ -254,7 +290,7 @@ impl World {
             BODY => "air",
             m => MATS[m as usize].name,
         };
-        let water = if c.mat == EMBER || c.mat == CHAR {
+        let water = if matches!(c.mat, EMBER | CHAR | STONE) {
             0.0
         } else {
             c.mass as f32 / 1000.0
@@ -264,6 +300,7 @@ impl World {
             water,
             degrees: World::degrees(&c),
             melted,
+            layer: (c.mat == SOIL).then(|| ground::LAYERS[ground::layer(c.life)]),
         })
     }
 }

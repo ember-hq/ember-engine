@@ -189,6 +189,12 @@ impl<'a> NodeContext<'a> {
         self.tree.own_texture(self.current, texture);
     }
 
+    /// Tie a shader the current node made for itself to it, as
+    /// [`own_texture`](Self::own_texture) does.
+    pub fn own_shader(&mut self, shader: ember_servers::ShaderId) {
+        self.tree.own_shader(self.current, shader);
+    }
+
     /// Untie a texture [`own_texture`](Self::own_texture) tied (the node
     /// destroyed it).
     pub fn release_texture(&mut self, texture: ember_servers::TextureId) {

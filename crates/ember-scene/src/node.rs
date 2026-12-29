@@ -221,6 +221,13 @@ pub trait Node: Object + NodeName {
         None
     }
 
+    /// Every light this node casts in that dark: [`light`](Self::light)'s,
+    /// or more for a node whose fires come and go
+    /// ([`Matter2D`](crate::Matter2D)).
+    fn lights(&self, space: glam::Affine2, out: &mut Vec<ember_servers::Light>) {
+        out.extend(self.light(space));
+    }
+
     /// `true` for a node that stops the light of a `Light2D` whose
     /// `shadows` are on (v0.4 L3, ADR-101): a `TileMap`'s colliding
     /// tiles, a `Shape2D` or a `CollisionShape2D` with `casts_shadow`,

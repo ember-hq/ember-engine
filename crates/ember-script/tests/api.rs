@@ -3068,7 +3068,7 @@ fn scripts_work_live_matter() {
         &[(
             "scripts/a.luau",
             r#"
-export = { put = 0, dug = 0, packed = 0, top = 0, name = "", degrees = 0, out = true, wood = 0, poured = 0, wrong = "" }
+export = { put = 0, dug = 0, packed = 0, top = 0, name = "", degrees = 0, out = true, wood = 0, poured = 0, wrong = "", soil = 0, layer = "", none = false }
 function ready(self)
     local m = self:get_node("Matter2D")
     m.position = vec2(100, 50)
@@ -3084,6 +3084,10 @@ function ready(self)
     self.out = m:matter_at(vec2(0, 0)) == nil
     self.wood = m:count_matter("fresh wood")
     self.poured = m:pour("water", vec2(180, 70), 3)
+    m:put("soil", vec2(101, 130), vec2(126, 10))
+    self.soil = m:layer_soil(110, 20)
+    self.layer = m:matter_at(vec2(115, 131)).layer
+    self.none = m:matter_at(vec2(140, 131)).layer == "earth" and at.layer == nil
     local ok, why = pcall(function() m:put("cheese", vec2(110, 60), vec2(1, 1)) end)
     self.wrong = tostring(why)
 end
@@ -3110,12 +3114,68 @@ end
     assert_eq!(g.field(root, "out"), Some(Variant::Bool(true)));
     assert_eq!(num("wood"), 80.0);
     assert!(num("poured") > 20.0);
+    assert_eq!(num("soil"), 200.0);
+    assert_eq!(g.field(root, "layer"), Some(Variant::String("turf".into())));
+    assert_eq!(g.field(root, "none"), Some(Variant::Bool(true)));
     match g.field(root, "wrong") {
         Some(Variant::String(s)) => {
             assert!(s.contains("cheese") && s.contains("packed snow"), "{s}")
         }
         other => panic!("{other:?}"),
     }
+}
+
+/// A script hears what happens in the matter: what, where, how much.
+#[test]
+fn scripts_hear_live_matter() {
+    let mut tree = rooted("scripts/a.luau");
+    let mut m = ember_scene::Matter2D::new();
+    m.size = Vec2::new(128.0, 96.0);
+    spawn(&mut tree, m);
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            r#"
+export = { kind = "", x = 0, y = 0, amount = 0 }
+function ready(self)
+    local m = self:get_node("Matter2D")
+    m.position = vec2(100, 50)
+    m:put("stone", vec2(101, 130), vec2(126, 10))
+    m:put("water", vec2(150, 90), vec2(8, 4))
+    self:connect("Matter2D", "matter_event", "on_matter")
+end
+function on_matter(self, kind, at, amount)
+    -- The puddle freezes over later: another kind.
+    if kind ~= "splashed" then return end
+    self.kind, self.x, self.y = kind, at.x, at.y
+    self.amount = self.amount + amount
+end
+"#,
+        )],
+    );
+    let mut tree = std::mem::take(&mut g.tree);
+    tree.flush(&mut g.servers());
+    for _ in 0..120 {
+        // Matter moves in the fixed step.
+        tree.physics_process(&mut g.servers(), DT);
+        tree.process(&mut g.servers(), DT);
+    }
+    g.tree = tree;
+    assert_eq!(g.errors(), Vec::<String>::new());
+    let root = g.tree.root().unwrap();
+    let num = |k: &str| match g.field(root, k) {
+        Some(Variant::Int(n)) => n as f32,
+        Some(Variant::Float(f)) => f as f32,
+        other => panic!("{k}: {other:?}"),
+    };
+    assert_eq!(
+        g.field(root, "kind"),
+        Some(Variant::String("splashed".into()))
+    );
+    assert!((num("x") - 154.0).abs() < 8.0, "{}", num("x"));
+    assert!((num("y") - 129.0).abs() < 4.0, "{}", num("y"));
+    assert!(num("amount") > 0.0);
 }
 
 /// ADR-154: a script pours, pushes, counts and takes out grains in world

@@ -92,29 +92,64 @@ blizzard's time went into sending many small pieces of the picture.
    and one in four lies there as wood, never two on top of each other: piled
    up, a tree's own needles held its trunk in the air.
 
-16. **Bodies are drawn into the cells.** `collision_mask` names the layers whose
+16. **The ground has warm earth below it.** The bottom of the box is held at
+   `ground_temperature`, and ground put in cold air starts with a frost of
+   `frost_depth`. Damp soil (120 kg/m³ of water) keeps its heat as water does,
+   so its frost takes and gives latent heat, at `water_speed`. A pixel under
+   snow then freezes 5 to 10 times slower than bare ground, by itself. The slow
+   drift of such ground counts for a quarter when a block decides to sleep:
+   otherwise it kept half the ground awake for a quarter of an hour. Frost
+   deeper than about 30 pixels stops growing for that.
+17. **Soil moves only when it was disturbed.** A pixel of soil is firm, cut (a
+   spade or a slide took what was beside it) or loose. Only thawed, cut soil
+   that is too steep or undercut gets loose, and cuts its neighbours as it
+   goes: a slump grows until the slope rests at 3 in 4. So a scene's own cliffs
+   stay, and flat ground thaws in peace. Small lumps of frozen soil and stone
+   (up to 40 pixels) with nothing under them fall in one piece.
+18. **What soil is fits in its `life` byte:** frost on it (3 bits, by
+   8 kg/m³), thawed, loose, cut, and its layer (2 bits). A picture sampled
+   by world position was the other way: poured soil would have changed colour
+   as it fell, and layers follow the surface, not the height.
+
+19. **Fires are lights of the node, not nodes.** Embers and flames are counted
+   by block in passes that visit them anyway; blocks near each other are one
+   fire. `Node::lights` lets a node give several lights to a `Darkness2D`: a
+   wide one and a small strong one for each fire, so embers keep their painted
+   colour. The flicker is part of the picture, never of the world.
+20. **The sky tints snow in the shader.** Snow's pixels have an alpha of 254
+   (lit top) or 253 (body), which nobody sees and a shader can read. The hour
+   is then two colours of the draw: no pixel is made or sent again. With both
+   tints white the plain sprite path is used.
+
+21. **Matter tells what happened by one signal,** `matter_event(kind, at,
+   amount)`, counted by kind and block and told four times a second at most.
+   It is counted only while something is connected, and listening never changes
+   the world: the same calls give the same world, heard or not. For this a
+   falling drop keeps how far it fell in its `life`, always.
+
+22. **Bodies are drawn into the cells.** `collision_mask` names the layers whose
    bodies matter meets; 0, none, is the default. What they cover is a material
    of its own that nothing can enter, so no rule of snow or water asks a second
    question, and a world without bodies pays nothing. A count beside the cells
    says how many bodies cover a pixel. Only a body that moved is drawn again.
    The mask is the matter's, and not a flag of each body, because that is how
    layers work everywhere: a hero is left out by the layer they are on.
-17. **What a body moves into goes aside, all of it.** Snow under it is packed,
+23. **What a body moves into goes aside, all of it.** Snow under it is packed,
    snow in front goes to the nearest open pixels, up and to the sides; water
    goes to the lowest places of the surface beside the body, and comes back
    from the highest. Every pixel is moved, never made or dropped.
-18. **Snow that gives way is no ground.** Whether a body rests on snow or goes
+24. **Snow that gives way is no ground.** Whether a body rests on snow or goes
    through it is asked before the rigid step, from the snow's density, the
    body's speed and its weight. Snow that is too weak is left out of the
    ground, and slows the body by an impulse afterwards: its own mass, and the
    work of crushing it. That impulse never turns a body back, so pushed snow
    throws nobody. A first version pushed the snow out of the way of the next
    step instead: bodies caught on the edge of their own hole.
-19. **Water lifts by what a body covers** below the level beside it, with drag
+25. **Water lifts by what a body covers** below the level beside it, with drag
    and with the water it takes along. A body that hardly moves and is nearly
    level is brought to rest, and sleeps; sleepers look at the level every 4
    steps.
-20. **Ice carries `5 h²` kg** (h in cm, a pixel is 4.2), for a body up to a
+26. **Ice carries `5 h²` kg** (h in cm, a pixel is 4.2), for a body up to a
    metre wide, and in proportion above. That is the usual rule for ice, 3.5 to
    7. Above it the ice breaks after a second at most, sooner the more it is too
    much; from 0.7 on it creaks. Both are signals of the matter, because it is

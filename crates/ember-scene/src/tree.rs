@@ -91,6 +91,9 @@ pub struct NodeTree {
     /// of removed nodes, destroyed by the next `flush`.
     owned_textures: std::collections::HashMap<NodeId, Vec<ember_servers::TextureId>>,
     orphan_textures: Vec<ember_servers::TextureId>,
+    /// The same for shaders (`own_shader`).
+    owned_shaders: std::collections::HashMap<NodeId, Vec<ember_servers::ShaderId>>,
+    orphan_shaders: Vec<ember_servers::ShaderId>,
     /// Body shapes registered with the `PhysicsServer`, and what each
     /// `Area2D` held after the last step (ADR-070).
     physics: crate::physics_world::PhysicsWorld,
@@ -294,6 +297,9 @@ impl NodeTree {
             self.orphan_sounds.extend(slot.sounds.iter().copied());
             if let Some(textures) = self.owned_textures.remove(&nid) {
                 self.orphan_textures.extend(textures);
+            }
+            if let Some(shaders) = self.owned_shaders.remove(&nid) {
+                self.orphan_shaders.extend(shaders);
             }
             self.process_modes.remove(&nid);
             if let Some(instance) = self.scripts.remove(&nid).and_then(|s| s.instance()) {
@@ -1145,6 +1151,17 @@ impl NodeTree {
         true
     }
 
+    /// Tie `shader` to `id`: one the node made for itself. When the node
+    /// leaves the tree, the next `flush` destroys it. `false` for an unknown
+    /// node.
+    pub fn own_shader(&mut self, id: NodeId, shader: ember_servers::ShaderId) -> bool {
+        if !self.nodes.contains_key(id) {
+            return false;
+        }
+        self.owned_shaders.entry(id).or_default().push(shader);
+        true
+    }
+
     /// Untie a texture [`own_texture`](Self::own_texture) tied: the node
     /// destroyed it itself.
     pub fn release_texture(&mut self, id: NodeId, texture: ember_servers::TextureId) {
@@ -1714,11 +1731,12 @@ impl NodeTree {
         let here = |i: &&DrawItem| {
             matches!(i.kind, DrawKind::Node) && (i.layer, i.screen) == (dark.layer, dark.screen)
         };
-        let lights: Vec<_> = items
-            .iter()
-            .filter(here)
-            .filter_map(|i| self.get(i.id)?.light(i.space))
-            .collect();
+        let mut lights = Vec::new();
+        for i in items.iter().filter(here) {
+            if let Some(node) = self.get(i.id) {
+                node.lights(i.space, &mut lights);
+            }
+        }
         let shaded = !self.shadows_off
             && lights.iter().any(|l| l.shadows)
             && ctx.render().supports(ember_servers::RenderFeature::Shadows);
@@ -1818,6 +1836,9 @@ impl NodeTree {
         }
         for texture in std::mem::take(&mut self.orphan_textures) {
             servers.rendering.destroy_texture(texture);
+        }
+        for shader in std::mem::take(&mut self.orphan_shaders) {
+            servers.rendering.destroy_shader(shader);
         }
         let freed = std::mem::take(&mut self.freed_scripts);
         if let Some(host) = servers.scripts {

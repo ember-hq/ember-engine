@@ -365,11 +365,12 @@ On a node of that class only. A script's own field or function of the same name 
 | SurfaceLayer2D | `layer:ground_y(x) → number?` | The world y of the ground under the snow at world x. |
 | SurfaceLayer2D | `layer:column_at(x) → number?` | The column under world x: a whole number that never moves (columns are `column_width` pixels from the map's first cell). |
 | SurfaceLayer2D | `layer:column_x(column) → number?` | The world x of a column's middle: to set depths in a `surface_needed` handler. |
-| Matter2D | `matter:put(name, at, size) → number` | Fills the box from world position `at`, `size` pixels wide and high, with the matter called `name`; what was there is gone. Returns how many pixels it wrote. The names: air, smoke, steam, flame, soil, mud, stone, dry wood, fresh wood, char, ember, ash, fresh snow, snow, packed snow, ice, water. |
-| Matter2D | `matter:pour(name, at, radius) → number` | Puts matter in the open pixels of a disc: a bucket of water, a shovel emptied. What is solid stays. Returns how many pixels it wrote. |
+| Matter2D | `matter:put(name, at, size) → number` | Fills the box from world position `at`, `size` pixels wide and high, with the matter called `name`; what was there is gone. Returns how many pixels it wrote. Soil and stone are as cold as their depth makes them (`ground_temperature`, `frost_depth`). The names: air, smoke, steam, flame, soil, loose soil, turf, clay, gravel, mud, stone, dry wood, fresh wood, char, ember, ash, fresh snow, snow, packed snow, ice, water. |
+| Matter2D | `matter:pour(name, at, radius) → number` | Puts matter in the open pixels of a disc: a bucket of water, a shovel emptied. What is solid stays. Soil comes out loose and thawed: it heaps. Returns how many pixels it wrote. |
 | Matter2D | `matter:dig_circle(at, radius, hard?) → table` | Takes what is loose out of a disc: snow, slush, water, ash, thawed soil. With `hard` it takes ice, stone, wood and frozen soil too. Returns how many pixels of each came out, by name: `{ snow = 12, ash = 3 }`. |
 | Matter2D | `matter:press_snow(x, width) → number` | Presses the top of the snow down, `width` pixels wide around world x: a boot, a sled's runner. Pressed snow is packed: it carries weight and melts slower. Returns how many pixels packed. |
-| Matter2D | `matter:matter_at(at) → table?` | What is at a world position: `name` (as in `put`, and also slush, frozen soil and frozen wood), `water` (0 to 1), `degrees` (Celsius) and `melted` (0 to 1). `nil` outside the box. |
+| Matter2D | `matter:layer_soil(x?, width?) → number` | Gives the soil its layers by depth: a dark mat of roots, earth, lighter clay, then gravel, with stones from the clay down. All of it, or `width` pixels from world x on. Call it once, after the soil is put. Returns how many pixels of soil it found. |
+| Matter2D | `matter:matter_at(at) → table?` | What is at a world position: `name` (as in `put`, and also slush, frozen soil and frozen wood), `water` (0 to 1), `degrees` (Celsius), `melted` (0 to 1) and, for soil, its `layer`: earth, turf, clay or gravel. `nil` outside the box. |
 | Matter2D | `matter:top_y(x) → number?` | The world y of the first thing at world x that rests on something: the ground, snow, a log. Falling flakes do not count. |
 | Matter2D | `matter:count_matter(name) → number` | How many pixels of a material there are. Dry and fresh wood are one material, as are fresh and settled snow. It looks at every pixel, so not every frame. |
 | RigidBody2D | `body:apply_impulse(impulse, at?)` | Pushes the body once at the next step. `impulse` is a `vector` in pixel units: 100 on a 1 kg body adds 100 pixels a second. `at` is a point in the world (pixels); without it the push goes through the centre of mass and does not spin the body. |
@@ -421,6 +422,7 @@ Connect a script function to them by name: `self:connect("Start", "clicked", "on
 | `body_exited` | RigidBody2D | the body it no longer touches |
 | `broken` | HingeJoint2D | — |
 | `broken` | WeldJoint2D | — |
+| `matter_event` | Matter2D | what happened (caught, hissed, melted, froze, splashed, slumped or collapsed), where in the world (a vector), and how many pixels |
 | `carved` | CarvableSprite | the pixels cut since the last one |
 | `split` | CarvableSprite | a list of the new pieces |
 | `ice_creaked` | Matter2D | the body the ice gives way under, and how much too heavy it is: from 0.7; over 1 the ice breaks within a second |
@@ -841,11 +843,19 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `size` | vector | `vec2(320, 180)` | How many pixels wide and high, 16 to 2048 a side. Changing it starts an empty world. Matter at rest costs nothing: what moves does. |
 | `seed` | integer | `1` | The same seed and the same calls give the same world. Changing it starts an empty one. |
 | `temperature` | number | `-8` | The air's temperature, in degrees Celsius. Below 0 water freezes, above it snow melts. |
+| `ground_temperature` | number | `4` | How warm the earth is far below, in degrees Celsius: heat comes up from the bottom of the box. Below 0 the ground is frozen all through. |
+| `frost_depth` | number | `12` | How deep the frost reaches when a script puts ground in cold air, in pixels. From then on it grows on cold nights, more slowly under snow, and thaws. |
 | `sun` | number | `0` | Sun on what lies under the sky, in watts a square metre: about 400 on a winter's noon, -60 on a clear night. Snow throws most of it back. |
 | `snowfall` | number | `0` | How hard it snows, from 0 (none) to 1 (a blizzard). |
 | `wind` | number | `0` | How hard the wind pushes flakes, smoke and flames: -1 to the left, 1 to the right. |
 | `water_speed` | number | `4` | How many times faster than nature water freezes and melts. At 1, a night of a few minutes freezes nothing. |
 | `fire_speed` | number | `3` | How many times faster than nature wood dries, catches and burns. |
+| `snow_light` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | Tints snow and ice where the sky shines on them, three pixels deep: white at noon, pink at dusk. Set it by the hour; no pixel is drawn again for it. |
+| `snow_shade` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | Tints the body of snow and ice, in its own shade: bluer than snow_light. |
+| `glow_color` | color | `{ r = 1, g = 0.5799999833106995, b = 0.1599999964237213, a = 1 }` | The colour of the light its embers and flames give in the dark of a Darkness2D. |
+| `glow_energy` | number | `1.2` | How bright that light is: 1 shows things as painted near a good fire, more reaches further. 0: fires give no light. |
+| `glow_radius` | number | `130` | How far a good fire lights, in pixels. A lone ember lights a third of that. |
+| `glow_lights` | integer | `4` | The most fires that give light at a time, the brightest first. Embers near each other are one fire. |
 | `modulate` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | Tints the matter: white keeps its colours, and its alpha fades it. |
 | `filter` | string | `"Nearest"` | Nearest keeps the pixels sharp when they grow. Linear smooths them. |
 | `collision_layer` | integer | `1` | The layers its solid matter is on, as bits (1, 2, 4…): soil, stone, wood, ice and lying snow hold bodies up. 0: bodies pass through. |

@@ -116,3 +116,23 @@ fn it_snows_the_same_way_twice() {
     assert_eq!(run(5), run(5));
     assert_ne!(run(5), run(6));
 }
+
+/// By itself the ground is frozen on top and warm below; the settings say how
+/// warm and how deep.
+#[test]
+fn the_ground_is_warm_below_its_frost() {
+    let frozen = |change: &dyn Fn(&mut Matter2D)| {
+        let mut m = node();
+        change(&mut m);
+        let mut g = Game::new(m);
+        let world = g.matter().world();
+        world.fill_rect(1, 30, 126, 65, stuff("soil").unwrap());
+        (30..95)
+            .filter(|&y| world.look(60, y).unwrap().name == "frozen soil")
+            .count()
+    };
+    assert!((9..=14).contains(&frozen(&|_| ())), "{}", frozen(&|_| ()));
+    assert!((26..=34).contains(&frozen(&|m| m.frost_depth = 30.0)));
+    assert_eq!(frozen(&|m| m.ground_temperature = -2.0), 65);
+    assert_eq!(frozen(&|m| m.temperature = 5.0), 0);
+}
