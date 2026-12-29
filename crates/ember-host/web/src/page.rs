@@ -18,7 +18,7 @@ use web_sys::{
     MouseEvent, Response, TouchEvent, WheelEvent,
 };
 
-use crate::input::{Events, Press, is_ours};
+use crate::input::{Events, Press, address, is_ours};
 
 /// The page's window. Without one (a worker) there is no host.
 pub fn window() -> Result<web_sys::Window, String> {
@@ -99,7 +99,7 @@ enum Refusal {
 
 async fn ask(path: &str) -> Result<JsValue, Refusal> {
     let window = window().map_err(|e| Refusal::Said(e.into()))?;
-    let response = JsFuture::from(window.fetch_with_str(path)).await;
+    let response = JsFuture::from(window.fetch_with_str(&address(path))).await;
     let response: Response = response.map_err(Refusal::Lost)?.unchecked_into();
     if !response.ok() {
         let status = response.status();

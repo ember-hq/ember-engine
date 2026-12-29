@@ -164,13 +164,16 @@
         // Fetching them now puts them in the browser's cache by then. Not
         // all at once: Chromium refuses thousands, and the wasm with them.
         const loading = document.getElementById('loading');
+        // These mean something else in an address. The player writes them
+        // the same way, or it would fetch the file a second time.
+        const address = (path) => path.replace(/[%#?]/g, encodeURIComponent);
         fetch('project.files').then((r) => r.text()).then(async (text) => {
             const files = text.split('\n').filter(Boolean);
             const total = files.length;
             let done = 0;
             const fetchOn = async () => {
                 for (let file; (file = files.shift());) {
-                    await fetch(file).then((r) => r.arrayBuffer()).catch(() => {});
+                    await fetch(address(file)).then((r) => r.arrayBuffer()).catch(() => {});
                     done++;
                     loading.textContent = `Loading… ${Math.round(100 * done / total)}%`;
                 }

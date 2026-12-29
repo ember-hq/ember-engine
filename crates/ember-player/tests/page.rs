@@ -13,3 +13,13 @@ fn the_page_opened_from_a_file_says_to_serve_it() {
     assert!(page.contains("This game needs a web server."));
     assert!(page.contains("python3 -m http.server"));
 }
+
+/// Drawn from the same files as the player: written another way, each
+/// would be fetched twice.
+#[test]
+fn the_page_writes_a_files_address_as_the_player_does() {
+    let page = include_str!("../web/index.html");
+    assert!(page.contains("const address = (path) => path.replace(/[%#?]/g, encodeURIComponent);"));
+    assert!(page.contains("fetch(address(file))"));
+    assert!(!page.contains("fetch(file)"));
+}

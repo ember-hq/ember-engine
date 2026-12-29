@@ -274,6 +274,22 @@ pub fn asked<'a>(query: &'a str, name: &str) -> Option<&'a str> {
         .map(|(_, value)| value)
 }
 
+/// The address of a project's file, from its path: `#`, `?` and `%` mean
+/// something else in an address, so they are written as their codes. The
+/// browser does so itself for the other characters. The page writes them
+/// the same way, so that a file it has fetched is not fetched again. A
+/// whole address (`https://…`) stays as it is.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn address(path: &str) -> String {
+    if path.contains("://") {
+        return path.to_owned();
+    }
+    // `%` first: the other codes have one.
+    path.replace('%', "%25")
+        .replace('#', "%23")
+        .replace('?', "%3F")
+}
+
 /// Four sides, in CSS's order, as an address writes them:
 /// `47,0,34,0`.
 pub fn sides(text: &str) -> Option<[f32; 4]> {
@@ -410,6 +426,20 @@ mod tests {
         let i = e.take(true, false);
         assert!(!i.app.hidden && !i.app.focused);
         assert!(e.take(true, true).app.focused);
+    }
+
+    #[test]
+    fn a_files_name_is_no_part_of_an_address() {
+        assert_eq!(address("art/Card #2.png"), "art/Card %232.png");
+        assert_eq!(address("100%.png"), "100%25.png");
+        assert_eq!(address("a%20b/why?.ogg"), "a%2520b/why%3F.ogg");
+        // What the browser writes itself is left to it.
+        for same in ["scenes/main.escene", "hero@2x, é+&.png", "a b/c.png"] {
+            assert_eq!(address(same), same);
+        }
+        // An address of its own is one already.
+        let far = "https://a.b/c%20d.png?v=2";
+        assert_eq!(address(far), far);
     }
 
     #[test]
