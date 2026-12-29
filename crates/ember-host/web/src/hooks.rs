@@ -4,8 +4,7 @@
 //!
 //! **When.** A game may read its save first thing in `main`, before it
 //! opens a window, and one that finds none starts a new game over it. So
-//! [`before_main`] is the module's own start, which the page's loader
-//! runs ahead of `main`.
+//! [`start`] gives them first, and then runs `main`.
 
 use ember_core::log::Level;
 use ember_core::store::Store;
@@ -19,9 +18,20 @@ use web_sys::{Gamepad, GamepadButton, Storage, console, window};
 
 use crate::page::call;
 
+unsafe extern "C" {
+    /// The game's `main`, under the name and the shape rustc gives it.
+    fn main(argc: i32, argv: *const *const u8) -> i32;
+}
+
+/// What the page runs when the module is loaded. wasm-bindgen runs `main`
+/// on its own only where a module has no start function like this one, so
+/// it is called from here.
 #[wasm_bindgen(start)]
-fn before_main() {
+fn start() {
     install();
+    // SAFETY: the program's own, not run yet; there are no arguments, and
+    // rustc's `main` does not read them in a page.
+    unsafe { main(0, std::ptr::null()) };
 }
 
 /// Give the engine what the page has, once; harmless again.
