@@ -120,6 +120,18 @@ pub trait RenderingServer {
         }
     }
 
+    /// `texture` whole, over the square round each circle, tinted by its
+    /// colour: a great many small round things in one batch, for far less
+    /// than as many [`draw_sprite`](Self::draw_sprite)s (ADR-154). The
+    /// default draws them one by one.
+    fn draw_dots(&mut self, texture: TextureId, dots: &[Circle]) {
+        for d in dots {
+            let (c, r) = (d.center, d.radius);
+            let dst = Rect::new(c.x - r, c.y - r, r * 2.0, r * 2.0);
+            self.draw_sprite(texture, dst, None, d.color);
+        }
+    }
+
     // --- Rounded rects (v0.4 D7.1) ---
 
     /// `rect` filled with corners rounded to `radius` (kept to half the
