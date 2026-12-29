@@ -46,6 +46,15 @@ pub struct Matter2D {
     /// above it snow melts.
     #[export]
     pub temperature: f32,
+    /// How warm the earth is far below, in degrees Celsius: heat comes up
+    /// from the bottom of the box. Below 0 the ground is frozen all through.
+    #[export]
+    pub ground_temperature: f32,
+    /// How deep the frost reaches when a script puts ground in cold air, in
+    /// pixels. From then on it grows on cold nights, more slowly under snow,
+    /// and thaws.
+    #[export]
+    pub frost_depth: f32,
     /// Sun on what lies under the sky, in watts a square metre: about 400 on
     /// a winter's noon, -60 on a clear night. Snow throws most of it back.
     #[export]
@@ -88,8 +97,9 @@ pub struct Matter2D {
     pub(crate) ground: Ground,
     /// The seed `world` was made with.
     made_with: u32,
-    /// The settings `world` runs on: temperature, water speed, fire speed.
-    set: [f32; 3],
+    /// The settings `world` runs on: temperature, water speed, fire speed,
+    /// ground temperature, frost depth.
+    set: [f32; 5],
     /// Steps owed, and flakes owed.
     due: f32,
     flakes: f32,
@@ -107,6 +117,8 @@ impl Default for Matter2D {
             size: Vec2::new(320.0, 180.0),
             seed: 1,
             temperature: -8.0,
+            ground_temperature: 4.0,
+            frost_depth: 12.0,
             sun: 0.0,
             snowfall: 0.0,
             wind: 0.0,
@@ -121,7 +133,7 @@ impl Default for Matter2D {
             world: None,
             ground: Ground::default(),
             made_with: 0,
-            set: [0.0; 3],
+            set: [0.0; 5],
             due: 0.0,
             flakes: 0.0,
             pixels: Vec::new(),
@@ -155,13 +167,20 @@ impl Matter2D {
         if stale {
             self.world = None;
         }
-        let set = [self.temperature, self.water_speed, self.fire_speed];
+        let set = [
+            self.temperature,
+            self.water_speed,
+            self.fire_speed,
+            self.ground_temperature,
+            self.frost_depth,
+        ];
         let world = self.world.get_or_insert_with(|| {
             let (w, h) = (sides.x as usize, sides.y as usize);
             let mut world = World::new(w, h, self.seed, set[0]);
             world.set_heat_every(HEAT_EVERY);
             world.set_water_speed(set[1]);
             world.set_fire_speed(set[2]);
+            world.set_ground(Some(set[3]), set[4]);
             // The frame of stone is drawn too.
             world.redraw();
             self.set = set;
@@ -178,6 +197,7 @@ impl Matter2D {
             }
             world.set_water_speed(set[1]);
             world.set_fire_speed(set[2]);
+            world.set_ground(Some(set[3]), set[4]);
             self.set = set;
         }
         world.sky = self.sun;

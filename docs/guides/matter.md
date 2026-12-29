@@ -39,14 +39,50 @@ print(at.name, at.water, at.degrees, at.melted)
 print(m:top_y(200))                            -- the top of what lies there
 ```
 
-The names: air, smoke, steam, flame, soil, mud, stone, dry wood, fresh
-wood, char, ember, ash, fresh snow, snow, packed snow, ice, water.
+The names: air, smoke, steam, flame, soil, loose soil, turf, clay, gravel,
+mud, stone, dry wood, fresh wood, char, ember, ash, fresh snow, snow, packed
+snow, ice, water.
+
+## The ground
+
+```lua
+m:put("soil", vec2(0, 140), vec2(320, 60))
+m:layer_soil()                          -- roots, earth, clay, gravel, stones
+local dug = m:dig_circle(vec2(80, 150), 6, true)
+m:pour("soil", vec2(120, 100), 4)       -- loose: it heaps
+print(m:matter_at(vec2(80, 160)).layer) -- "earth"
+```
+
+- **Frost is a layer.** Put in cold air, soil is as cold as the air on top, at
+  0 degrees `frost_depth` pixels down (12) and warm below, up to
+  `ground_temperature` (4 °C). From then on heat decides: on bare ground a
+  clear night takes the frost a pixel or two deeper, under half a metre of snow
+  hardly; a warm day or a fire thaws it from the top. The water in soil gives
+  and takes its latent heat. For frost to the bottom, set `ground_temperature`
+  below 0. Give the ground 40 pixels or more under the frost's end.
+- **Order.** Before the first step the parts of the ground may be put in any
+  order. Later, put a column from the top down: its depth counts.
+- **It slumps.** Thawed soil whose support is dug away holds a moment, then
+  comes down and lies at 37 degrees; wet mud at 22. Frozen soil holds, as a
+  bridge too, until it thaws. Only what a spade or a slide disturbed moves: a
+  thawed cliff a scene starts with stands, and the sun thaws a field without
+  moving it. But a thawed roof over a cave comes down, wherever it came from;
+  a hole up to 3 pixels wide stays.
+- **Dug soil can be poured.** It comes out loose and thawed, heaps, sinks in
+  water and freezes as it lies. A boot packs it firm. Pour it by its layer
+  (`"clay"`) to keep its colour. `dig_circle` counts all of it as `soil`.
+- **Layers** are looks and names, not other rules: `turf`, `soil`, `clay`,
+  `gravel`. The stones in them are stone: they need a pick (`hard`), and fall
+  when the soil under them goes. Stone a script puts never falls.
+- Frozen soil is paler with crystals, wet soil darker.
 
 ## The weather
 
 | Property | What it does |
 |---|---|
 | `temperature` | the air, °C: below 0 water freezes, above it snow melts |
+| `ground_temperature` | the earth far below, °C (4) |
+| `frost_depth` | how deep the frost is where a script puts ground, in pixels (12) |
 | `sun` | W/m² on what lies under the sky: 400 a winter's noon, -60 a clear night |
 | `snowfall` | 0 none, 1 a blizzard |
 | `wind` | -1 left, 1 right: flakes, smoke and flames |
@@ -77,6 +113,7 @@ that lies hold; gases, flames, water, ash and falling snow do not.
   body stands still on it and climbs as fast as it walks. Steeper ground stops
   it like a wall, where it stands still. Heaps of snow (38 degrees) can be
   walked up; the sides of a deep hole cannot.
+- **Loose soil** holds a body once it lies; what still falls does not.
 - **Tracks.** A body sinks into the snow and packs it, by itself: up to 3
   pixels in fresh snow, 1 in settled snow, 0 on a trodden track. A walker
   leaves a print every `stride` pixels (14; 0 for one long furrow), half as

@@ -6,12 +6,14 @@
 //! weather's clock (240 times faster than outside).
 
 mod footing;
+mod ground;
 pub mod mats;
 mod paint;
 mod touch;
 mod world;
 
 pub use footing::{Footing, Hit, STEP};
+pub use ground::LAYERS;
 pub use paint::merge;
 pub use touch::{Look, NAMES, Stuff, stuff};
 pub use world::{BLOCK, Cell, MELT, Rect, Stats, World};

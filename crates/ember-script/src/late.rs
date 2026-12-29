@@ -146,6 +146,7 @@ const MATTER: &[&str] = &[
     "pour",
     "dig_circle",
     "press_snow",
+    "layer_soil",
     "matter_at",
     "top_y",
     "count_matter",
@@ -1449,6 +1450,24 @@ fn matter(shared: &Rc<Shared>, t: &Table) -> mlua::Result<()> {
     )?;
     let s = shared.clone();
     t.raw_set(
+        "layer_soil",
+        lua.create_function(
+            move |lua, (ud, x, width): (AnyUserData, Option<f32>, Option<f32>)| {
+                on_matter(lua, &s, &ud, "layer_soil", |w, place| {
+                    let (Some(x), Some(width)) = (x, width) else {
+                        return w.layer_soil(0, w.w as i32);
+                    };
+                    let to = place.inverse();
+                    let [a, b] =
+                        [x, x + width].map(|x| to.transform_point2(glam::Vec2::new(x, 0.0)).x);
+                    let (from, end) = (a.min(b).round() as i32, a.max(b).round() as i32);
+                    w.layer_soil(from, end - from)
+                })
+            },
+        )?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
         "matter_at",
         lua.create_function(move |lua, (ud, at): (AnyUserData, Vector)| {
             let look = on_matter(lua, &s, &ud, "matter_at", |w, place| {
@@ -1463,6 +1482,7 @@ fn matter(shared: &Rc<Shared>, t: &Table) -> mlua::Result<()> {
             found.raw_set("water", look.water)?;
             found.raw_set("degrees", look.degrees)?;
             found.raw_set("melted", look.melted)?;
+            found.raw_set("layer", look.layer)?;
             Ok(Some(found))
         })?,
     )?;

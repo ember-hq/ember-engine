@@ -21,6 +21,11 @@ the starter kit.
   slopes steeper than a floor stop it. `physics.ray` meets matter by its
   pixels. Only the ground near bodies has collision. `press_snow` now presses
   as deep as a body sinks: up to 3 pixels in fresh snow.
+- **The ground of a `Matter2D` is real earth.** Frost is a layer over warm
+  ground (`ground_temperature`, `frost_depth`): it grows on cold nights, slower
+  under snow, and thaws. Thawed soil that is dug away slumps, frozen soil
+  holds, and dug soil can be poured into a heap. `layer_soil` gives it roots,
+  clay, gravel and stones; new names `loose soil`, `turf`, `clay`, `gravel`.
 - **`Grains2D`: sand, a hundred thousand grains of it.** Small round
   bodies that fall, pile up at a slope, run through gaps, turn wheels and
   carry crates, all in one node, on all of the processor's cores. Scripts

@@ -92,6 +92,25 @@ blizzard's time went into sending many small pieces of the picture.
    and one in four lies there as wood, never two on top of each other: piled
    up, a tree's own needles held its trunk in the air.
 
+16. **The ground has warm earth below it.** The bottom of the box is held at
+   `ground_temperature`, and ground put in cold air starts with a frost of
+   `frost_depth`. Damp soil (120 kg/m³ of water) keeps its heat as water does,
+   so its frost takes and gives latent heat, at `water_speed`. A pixel under
+   snow then freezes 5 to 10 times slower than bare ground, by itself. The slow
+   drift of such ground counts for a quarter when a block decides to sleep:
+   otherwise it kept half the ground awake for a quarter of an hour. Frost
+   deeper than about 30 pixels stops growing for that.
+17. **Soil moves only when it was disturbed.** A pixel of soil is firm, cut (a
+   spade or a slide took what was beside it) or loose. Only thawed, cut soil
+   that is too steep or undercut gets loose, and cuts its neighbours as it
+   goes: a slump grows until the slope rests at 3 in 4. So a scene's own cliffs
+   stay, and flat ground thaws in peace. Small lumps of frozen soil and stone
+   (up to 40 pixels) with nothing under them fall in one piece.
+18. **What soil is fits in its `life` byte:** frost on it (3 bits, by
+   8 kg/m³), thawed, loose, cut, and its layer (2 bits). A picture sampled
+   by world position was the other way: poured soil would have changed colour
+   as it fell, and layers follow the surface, not the height.
+
 Measured on an Apple M2 Pro, 780 × 360, release, the physics step alone (mean,
 best of three runs):
 

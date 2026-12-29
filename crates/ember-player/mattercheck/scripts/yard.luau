@@ -37,6 +37,7 @@ local function fill(m)
             m:put("fresh snow", vec2(x, top - thick - 3), vec2(1, 3))
         end
     end
+    m:layer_soil()
     -- The fire: a stone bed, embers, two dry logs and a fresh one across.
     local base = ground(170)
     m:put("stone", vec2(152, base - 2), vec2(36, 8))

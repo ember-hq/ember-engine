@@ -13,6 +13,7 @@
 //! the same bits natively and in wasm.
 
 use crate::footing::pack;
+use crate::ground::{self, thawed};
 use crate::mats::*;
 
 pub const BLOCK: usize = 64;
@@ -41,7 +42,8 @@ const SOAKED_SNOW: u16 = 700;
 #[repr(C)]
 pub struct Cell {
     pub mat: u8,
-    /// Life left of fire and smoke; frost on wood, soil and stone, kg/m3.
+    /// Life left of fire and smoke; frost on wood and stone, kg/m3; what soil
+    /// is besides (`ground.rs`).
     pub life: u8,
     /// Water in it, kg/m3 (1000 is full). Embers and char: fuel left.
     pub mass: u16,
@@ -106,6 +108,10 @@ pub struct World {
     inv: [[f32; BINS]; COUNT],
     heat_every: u32,
     pub ambient: f32,
+    /// How warm the ground is far below, and how deep the frost is where a
+    /// scene puts ground (`ground.rs`).
+    pub(crate) deep: Option<f32>,
+    pub(crate) frost_depth: f32,
     /// W/m2 of sun on the top pixel of each column, before what it throws
     /// back; negative: what a clear night takes from it.
     pub sky: f32,
@@ -157,6 +163,8 @@ impl World {
             inv: [[0.0; BINS]; COUNT],
             heat_every: 1,
             ambient,
+            deep: None,
+            frost_depth: 0.0,
             sky: 0.0,
             water_speed: 1.0,
             fire_speed: 1.0,
@@ -212,7 +220,7 @@ impl World {
                 let water = if mat.h2o { 2.05 } else { 4.18 };
                 let burnt = m == EMBER as usize || m == CHAR as usize;
                 let mut inv = 1.0 / (mat.heat_capacity + if burnt { 0.0 } else { mass * water });
-                if mat.h2o {
+                if mat.h2o || m == SOIL as usize && b as u16 >= ground::HOLDS_WATER >> 5 {
                     inv *= self.water_speed;
                 } else if m == WOOD as usize || m == CHAR as usize {
                     inv *= self.fire_speed;
@@ -230,7 +238,7 @@ impl World {
     }
 
     #[inline(always)]
-    fn rand(&mut self) -> u32 {
+    pub(crate) fn rand(&mut self) -> u32 {
         let mut s = self.rng;
         s ^= s << 13;
         s ^= s >> 17;
@@ -245,7 +253,7 @@ impl World {
     }
     /// True `n` times in 256.
     #[inline(always)]
-    fn dice(&mut self, n: u32) -> bool {
+    pub(crate) fn dice(&mut self, n: u32) -> bool {
         (self.rand() >> 11) & 255 < n
     }
 
@@ -276,15 +284,19 @@ impl World {
 
     /// Only its look changed.
     #[inline(always)]
-    fn repaint(&mut self, x: usize, y: usize) {
+    pub(crate) fn repaint(&mut self, x: usize, y: usize) {
         let i = (y / BLOCK) * self.bw + x / BLOCK;
         self.paint[i].add(x, y, x, y);
         self.felt[i].add(x, y, x, y);
     }
 
-    pub fn put(&mut self, x: usize, y: usize, cell: Cell) {
+    pub fn put(&mut self, x: usize, y: usize, mut cell: Cell) {
         if x == 0 || y == 0 || x >= self.w - 1 || y >= self.h - 1 {
             return;
+        }
+        if cell.mat == SOIL {
+            cell.life &= !ground::WARM;
+            cell.life |= ground::WARM * thawed(&cell) as u8;
         }
         self.cells[y * self.w + x] = cell;
         self.touched(x, y);
@@ -363,6 +375,10 @@ impl World {
 
     pub fn set_ambient(&mut self, t: f32) {
         self.ambient = t;
+        self.wake_heat();
+    }
+
+    pub(crate) fn wake_heat(&mut self) {
         self.hot.fill(true);
     }
 
@@ -412,7 +428,7 @@ impl World {
                         let mut x = x0;
                         while x <= x1 {
                             let m = self.mat(y * self.w + x);
-                            if m >= ASH || (SMOKE..=SOIL).contains(&m) {
+                            if m >= ASH || (SMOKE..=STONE).contains(&m) {
                                 x += self.fall(x, y, m, 1, i) as usize;
                             }
                             x += 1;
@@ -421,7 +437,7 @@ impl World {
                         let mut x = x1 as isize;
                         while x >= x0 as isize {
                             let m = self.mat(y * self.w + x as usize);
-                            if m >= ASH || (SMOKE..=SOIL).contains(&m) {
+                            if m >= ASH || (SMOKE..=STONE).contains(&m) {
                                 x -= self.fall(x as usize, y, m, -1, i) as isize;
                             }
                             x -= 1;
@@ -436,7 +452,7 @@ impl World {
     }
 
     #[inline(always)]
-    fn swap(&mut self, p: usize, q: usize) {
+    pub(crate) fn swap(&mut self, p: usize, q: usize) {
         self.cells.swap(p, q);
         self.stats.moved += 1;
     }
@@ -455,7 +471,13 @@ impl World {
         let below = self.mat(dn);
         match m {
             SOIL => {
-                self.seep(x, y, p, dn, below);
+                self.soil(x, y, p, dn, below);
+                false
+            }
+            STONE => {
+                if open(below) && self.cells[p].mass == ground::BURIED {
+                    self.lump(x, y, p);
+                }
                 false
             }
             SNOW | ASH => {
@@ -594,11 +616,11 @@ impl World {
             self.mark(x, y);
             return false;
         }
-        if below == SOIL && self.cells[dn].h >= 0.0 && self.cells[dn].mass < SOAKED {
+        if below == SOIL && thawed(&self.cells[dn]) && self.cells[dn].mass < SOAKED {
             // Thawed soil drinks.
             if self.dice(40) {
                 let n = c.mass.min(SOAKED - self.cells[dn].mass).min(20);
-                self.cells[dn].mass += n;
+                self.wet(dn, self.cells[dn].mass + n);
                 self.cells[p].mass -= n;
                 if self.cells[p].mass == 0 {
                     self.cells[p] = Cell {
@@ -706,35 +728,18 @@ impl World {
         loose(p - 1) && loose(p + 1) && loose(p + self.w)
     }
 
-    /// Water sinks from wet soil to drier soil; mud slumps, slowly.
-    fn seep(&mut self, x: usize, y: usize, p: usize, dn: usize, below: u8) {
-        let c = self.cells[p];
-        if c.mass == 0 || c.h < 0.0 {
-            return;
-        }
-        if below == SOIL && self.cells[dn].h >= 0.0 && c.mass > self.cells[dn].mass + 60 {
+    /// Water sinks from wet soil to drier soil.
+    pub(crate) fn seep(&mut self, x: usize, y: usize, p: usize, dn: usize, below: u8) {
+        let (here, under) = (self.cells[p].mass, self.cells[dn].mass);
+        if below == SOIL && here > under + 60 && thawed(&self.cells[dn]) {
             if self.dice(8) {
-                let n = (c.mass - self.cells[dn].mass) / 4;
-                self.cells[p].mass -= n;
-                self.cells[dn].mass += n;
+                let n = (here - under) / 4;
+                self.wet(p, here - n);
+                self.wet(dn, under + n);
                 self.mark(x, y + 1);
                 self.repaint(x, y);
             }
             self.mark(x, y);
-        }
-        if c.mass <= MUD {
-            return;
-        }
-        for d in [-1isize, 1] {
-            let (s, sd) = ((p as isize + d) as usize, (dn as isize + d) as usize);
-            if open(self.mat(s)) && open(self.mat(sd)) {
-                if self.dice(4) {
-                    self.swap(p, sd);
-                    self.mark((x as isize + d) as usize, y + 1);
-                }
-                self.mark(x, y);
-                return;
-            }
         }
     }
 
@@ -751,8 +756,17 @@ impl World {
         {
             return;
         }
-        let n = self.cells[steam].mass.min(255 - c.life as u16);
-        self.cells[on].life += n as u8;
+        let held = self.cells[steam].mass;
+        let n = if c.mat == SOIL {
+            let most = 7 * ground::FROST_UNIT - ground::soil_frost(c.life);
+            let n = held.min(most) / ground::FROST_UNIT;
+            self.cells[on].life += n as u8;
+            n * ground::FROST_UNIT
+        } else {
+            let n = held.min(255 - c.life as u16);
+            self.cells[on].life += n as u8;
+            n
+        };
         self.cells[steam].mass -= n;
         self.repaint(x, y);
     }
@@ -764,6 +778,15 @@ impl World {
             return;
         }
         let p = y * self.w + x;
+        if c.mat == SOIL {
+            let frost = ground::soil_frost(c.life);
+            if frost > 0 {
+                self.cells[p].mass += frost;
+                self.cells[p].life -= (frost / ground::FROST_UNIT) as u8;
+                self.mark(x, y);
+            }
+            return;
+        }
         if c.mat == STONE {
             if !self.emit(
                 x,
@@ -945,6 +968,8 @@ impl World {
             } else {
                 0.0
             }
+        } else if c.mat == SOIL {
+            ground::soil_degrees(c.h, c.mass)
         } else {
             c.h
         }
@@ -1004,6 +1029,14 @@ impl World {
             if y1 == self.h - 1 {
                 self.temp
                     .copy_within((y1 - 1) * w + x0..(y1 - 1) * w + x1, y1 * w + x0);
+                // But the deep ground is under it.
+                if let Some(deep) = self.deep {
+                    for p in (y1 - 1) * w + x0..(y1 - 1) * w + x1 {
+                        if matches!(self.cells[p].mat, SOIL | STONE) {
+                            self.temp[p + w] = deep;
+                        }
+                    }
+                }
             }
             for y in y0..y1 {
                 if x0 == 1 {
@@ -1017,7 +1050,11 @@ impl World {
         for &(i, (x0, y0, x1, y1)) in &list {
             self.stats.blocks_heating += 1;
             self.stats.heated += ((x1 - x0) * (y1 - y0)) as u32;
-            let most = self.heat_block(x0, y0, x1, y1);
+            let most = if self.deep.is_some() {
+                self.heat_block::<true>(x0, y0, x1, y1)
+            } else {
+                self.heat_block::<false>(x0, y0, x1, y1)
+            };
             self.hot_next[i] = most > 0.0004 * n as f32;
         }
         for &(i, _) in &list {
@@ -1037,7 +1074,9 @@ impl World {
     }
 
     /// Heat through the four sides of every cell. The most any changed.
-    fn heat_block(&mut self, x0: usize, y0: usize, x1: usize, y1: usize) -> f32 {
+    /// `DRIFT`: over warm earth the ground is never quite done, and its slow
+    /// drift alone keeps nothing awake: it counts for a quarter.
+    fn heat_block<const DRIFT: bool>(&mut self, x0: usize, y0: usize, x1: usize, y1: usize) -> f32 {
         let w = self.w;
         // Air is at its own temperature again a pixel or two from a surface:
         // that is what makes it 7 to 14 W/m2K. Flames and smoke keep theirs.
@@ -1083,6 +1122,7 @@ impl World {
                 }
                 c.h += dh;
                 let a = if dh < 0.0 { -dh } else { dh };
+                let a = if DRIFT && c.mat == SOIL { a * 0.25 } else { a };
                 if a > most {
                     most = a;
                 }
@@ -1143,6 +1183,8 @@ impl World {
             kj * self.fire_speed / own
         } else if c.mat == WOOD {
             kj * self.fire_speed / (own + c.mass as f32 * 4.18)
+        } else if c.mat == SOIL && c.mass >= ground::HOLDS_WATER {
+            kj * self.water_speed / (own + c.mass as f32 * 4.18)
         } else {
             kj / (own + c.mass as f32 * 4.18)
         };
@@ -1275,7 +1317,11 @@ impl World {
                     }
                 }
             }
-            SOIL | STONE => self.thaw_frost(x, y, c),
+            SOIL => {
+                self.thaw_frost(x, y, c);
+                self.soil_turns(x, y);
+            }
+            STONE => self.thaw_frost(x, y, c),
             CHAR => {
                 if c.h > 230.0 {
                     self.cells[p] = Cell {
@@ -1391,7 +1437,9 @@ impl World {
     pub fn water(&self) -> u64 {
         let held = |c: &Cell| match c.mat {
             STEAM | SNOW.. => c.mass as u64,
-            SOIL | STONE | WOOD => c.mass as u64 + c.life as u64,
+            SOIL => c.mass as u64 + ground::soil_frost(c.life) as u64,
+            STONE => c.life as u64,
+            WOOD => c.mass as u64 + c.life as u64,
             _ => 0,
         };
         self.cells.iter().map(held).sum()
