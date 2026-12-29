@@ -1,0 +1,15 @@
+//! Matter: a world of live pixels that fall, flow, melt, freeze, dry and
+//! burn (ADR-153). It knows nothing of nodes: `ember-scene`'s `Matter2D`
+//! steps a [`World`], draws it and gives it to scripts.
+//!
+//! One pixel is 1/24 m. One [`World::step`] is 1/60 s of play, 4 s of the
+//! weather's clock (240 times faster than outside).
+
+pub mod mats;
+mod paint;
+mod touch;
+mod world;
+
+pub use paint::merge;
+pub use touch::{Look, NAMES, Stuff, stuff};
+pub use world::{BLOCK, Cell, MELT, Rect, Stats, World};

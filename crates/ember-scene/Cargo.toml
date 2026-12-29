@@ -12,6 +12,7 @@ ember-core.workspace = true
 ember-servers.workspace = true
 ember-assets.workspace = true
 ember-input.workspace = true
+ember-matter.workspace = true
 # `#[derive(Node)]` for the node library (ADR-069).
 ember-macros.workspace = true
 slotmap.workspace = true

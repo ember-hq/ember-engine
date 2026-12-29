@@ -10,8 +10,8 @@ use crate::host::Shared;
 use crate::node::{NodeHandle, located};
 use ember_scene::{
     AnimatedSprite, AudioPlayer, Camera2D, CarvableSprite, ChunkedTileMap, Decals2D, FrameTarget,
-    HingeJoint2D, MusicPlayer, Node, NoiseLayer, Particles2D, RigidBody2D, Scatter2D, Sky2D,
-    SurfaceLayer2D, TileMap, Timer, Tween, WeldJoint2D, WorldSeedNode,
+    HingeJoint2D, Matter2D, MusicPlayer, Node, NoiseLayer, Particles2D, RigidBody2D, Scatter2D,
+    Sky2D, SurfaceLayer2D, TileMap, Timer, Tween, WeldJoint2D, WorldSeedNode,
 };
 use glam::Vec2;
 use mlua::{AnyUserData, IntoLua, Lua, Table, Value, Vector};
@@ -64,6 +64,7 @@ const BY_CLASS: &[(&str, &[&str])] = &[
     ("TileMap", TILE_EDITS),
     ("ChunkedTileMap", CHUNKED),
     ("SurfaceLayer2D", SURFACE),
+    ("Matter2D", MATTER),
     (
         "RigidBody2D",
         &[
@@ -138,6 +139,17 @@ const SURFACE: &[&str] = &[
     "column_x",
 ];
 
+/// A `Matter2D`'s (ADR-153): what a game does to live pixels.
+const MATTER: &[&str] = &[
+    "put",
+    "pour",
+    "dig_circle",
+    "press_snow",
+    "matter_at",
+    "top_y",
+    "count_matter",
+];
+
 /// `node`'s class among [`BY_CLASS`].
 fn class_of(node: &dyn Node) -> Option<&'static str> {
     let n = node.as_any();
@@ -155,6 +167,7 @@ fn class_of(node: &dyn Node) -> Option<&'static str> {
         _ if n.is::<TileMap>() => "TileMap",
         _ if n.is::<ChunkedTileMap>() => "ChunkedTileMap",
         _ if n.is::<SurfaceLayer2D>() => "SurfaceLayer2D",
+        _ if n.is::<Matter2D>() => "Matter2D",
         _ if n.is::<RigidBody2D>() => "RigidBody2D",
         _ if n.is::<HingeJoint2D>() => "HingeJoint2D",
         _ if n.is::<WeldJoint2D>() => "WeldJoint2D",
@@ -533,6 +546,7 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
     )?;
     tiles(lua, &t)?;
     surface(lua, &t)?;
+    matter(shared, &t)?;
 
     // --- CarvableSprite (v0.5 C1): world positions in, a frame's catch-up out ---
 
@@ -1196,6 +1210,149 @@ fn tiles(lua: &Lua, t: &Table) -> mlua::Result<()> {
         "origin_cell",
         lua.create_function(|lua, ud: AnyUserData| {
             chunked(lua, &ud, "origin_cell", |m| m.origin())
+        })?,
+    )?;
+    Ok(())
+}
+
+// --- Matter (ADR-153) ---
+
+/// Runs `f` on the `Matter2D` of `ud`, given the way from world space to
+/// its pixels.
+fn on_matter<R>(
+    lua: &Lua,
+    shared: &Rc<Shared>,
+    ud: &AnyUserData,
+    method: &str,
+    f: impl FnOnce(&mut ember_matter::World, &glam::Affine2) -> R,
+) -> mlua::Result<R> {
+    let id = id_of(lua, ud, method)?;
+    let to_world = shared.with_ctx(|ctx, frame| {
+        // SAFETY: the running frame's node, lent by `LuaHost::run` for as
+        // long as the frame is set; only read, here.
+        let place = unsafe { &*frame.node }.transform().copied();
+        ctx.tree().note_place(frame.id, place);
+        ctx.tree().global_transform(id)
+    })?;
+    on(lua, ud, method, |n| {
+        cast::<Matter2D>(n).map(|m| f(m.world(), &to_world))
+    })
+}
+
+/// The matter called `name`, or an error that lists the names.
+fn stuff(lua: &Lua, name: &str) -> mlua::Result<ember_matter::Stuff> {
+    ember_matter::stuff(name).ok_or_else(|| {
+        let known = ember_matter::NAMES.join(", ");
+        located(
+            lua,
+            format!("no matter is called \"{name}\" (known: {known})"),
+        )
+    })
+}
+
+fn matter(shared: &Rc<Shared>, t: &Table) -> mlua::Result<()> {
+    let lua = &shared.lua;
+    let s = shared.clone();
+    t.raw_set(
+        "put",
+        lua.create_function(
+            move |lua, (ud, name, at, size): (AnyUserData, String, Vector, Vector)| {
+                let what = stuff(lua, &name)?;
+                on_matter(lua, &s, &ud, "put", |w, place| {
+                    let to = ToLocal(place.inverse());
+                    let (a, b) = (to.point(at), to.dir(size));
+                    let (a, b) = (a.min(a + b).round(), a.max(a + b).round());
+                    let size = (b - a).as_ivec2();
+                    w.fill_rect(a.x as i32, a.y as i32, size.x, size.y, what)
+                })
+            },
+        )?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "pour",
+        lua.create_function(
+            move |lua, (ud, name, at, radius): (AnyUserData, String, Vector, f32)| {
+                let what = stuff(lua, &name)?;
+                on_matter(lua, &s, &ud, "pour", |w, place| {
+                    let p = ToLocal(place.inverse()).point(at);
+                    w.pour_circle(p.x, p.y, radius, what)
+                })
+            },
+        )?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "dig_circle",
+        lua.create_function(
+            move |lua, (ud, at, radius, hard): (AnyUserData, Vector, f32, Option<bool>)| {
+                let out = on_matter(lua, &s, &ud, "dig_circle", |w, place| {
+                    let p = ToLocal(place.inverse()).point(at);
+                    w.dig_circle(p.x, p.y, radius, hard.unwrap_or(false))
+                })?;
+                let dug = lua.create_table()?;
+                for (mat, n) in ember_matter::mats::MATS.iter().zip(out) {
+                    if n > 0 {
+                        dug.raw_set(mat.name, n)?;
+                    }
+                }
+                Ok(dug)
+            },
+        )?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "press_snow",
+        lua.create_function(move |lua, (ud, x, width): (AnyUserData, f32, f32)| {
+            on_matter(lua, &s, &ud, "press_snow", |w, place| {
+                let to = place.inverse();
+                let middle = to.transform_point2(glam::Vec2::new(x, 0.0)).x;
+                let wide = to.transform_vector2(glam::Vec2::new(width, 0.0)).x.abs();
+                w.press_down(
+                    (middle - wide / 2.0).round() as i32,
+                    wide.round().max(1.0) as i32,
+                )
+            })
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "matter_at",
+        lua.create_function(move |lua, (ud, at): (AnyUserData, Vector)| {
+            let look = on_matter(lua, &s, &ud, "matter_at", |w, place| {
+                let p = ToLocal(place.inverse()).point(at).floor();
+                w.look(p.x as i32, p.y as i32)
+            })?;
+            let Some(look) = look else {
+                return Ok(None);
+            };
+            let found = lua.create_table()?;
+            found.raw_set("name", look.name)?;
+            found.raw_set("water", look.water)?;
+            found.raw_set("degrees", look.degrees)?;
+            found.raw_set("melted", look.melted)?;
+            Ok(Some(found))
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "top_y",
+        lua.create_function(move |lua, (ud, x): (AnyUserData, f32)| {
+            on_matter(lua, &s, &ud, "top_y", |w, place| {
+                let px = place.inverse().transform_point2(glam::Vec2::new(x, 0.0)).x;
+                let y = w.surface(px.floor() as i32)?;
+                Some(place.transform_point2(glam::Vec2::new(px, y as f32)).y)
+            })
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "count_matter",
+        lua.create_function(move |lua, (ud, name): (AnyUserData, String)| {
+            let what = stuff(lua, &name)?;
+            on_matter(lua, &s, &ud, "count_matter", |w, _| {
+                w.count(what.mat) as u32
+            })
         })?,
     )?;
     Ok(())

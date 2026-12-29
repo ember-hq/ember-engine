@@ -80,6 +80,10 @@ const COVERED: &[(&str, &str)] = &[
         "crates/ember-editor/tests/lossless.rs",
     ),
     (
+        "crates/ember-player/mattercheck/scenes/main.escene",
+        "crates/ember-editor/tests/lossless.rs",
+    ),
+    (
         "crates/ember-player/touchcheck/scenes/main.escene",
         "crates/ember-editor/tests/lossless.rs",
     ),
@@ -328,6 +332,25 @@ fn the_snow_check_game_saves_unchanged() {
     // run.
     assert!(layer.depth_at(100.0) > 0.0);
     assert_eq!(layer.ground_y(100.0), None);
+    doc.save().unwrap();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(saved, text);
+}
+
+/// The matter check's game (ADR-153) opens and saves byte for byte, and the
+/// matter its script puts in is not in the file.
+#[test]
+fn the_matter_check_game_saves_unchanged() {
+    let game = repo().join("crates/ember-player/mattercheck");
+    let dir = std::env::temp_dir().join(format!("ember-mattercheck-{}", std::process::id()));
+    for rel in ["game.eproject", "scenes/main.escene", "scripts/yard.luau"] {
+        std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
+        std::fs::copy(game.join(rel), dir.join(rel)).unwrap();
+    }
+    let path = dir.join("scenes/main.escene");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut doc = Document::open(&path, ember_scene::builtin_classes()).unwrap();
     doc.save().unwrap();
     let saved = std::fs::read_to_string(&path).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();

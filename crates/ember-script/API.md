@@ -365,6 +365,13 @@ On a node of that class only. A script's own field or function of the same name 
 | SurfaceLayer2D | `layer:ground_y(x) → number?` | The world y of the ground under the snow at world x. |
 | SurfaceLayer2D | `layer:column_at(x) → number?` | The column under world x: a whole number that never moves (columns are `column_width` pixels from the map's first cell). |
 | SurfaceLayer2D | `layer:column_x(column) → number?` | The world x of a column's middle: to set depths in a `surface_needed` handler. |
+| Matter2D | `matter:put(name, at, size) → number` | Fills the box from world position `at`, `size` pixels wide and high, with the matter called `name`; what was there is gone. Returns how many pixels it wrote. The names: air, smoke, steam, flame, soil, mud, stone, dry wood, fresh wood, char, ember, ash, fresh snow, snow, packed snow, ice, water. |
+| Matter2D | `matter:pour(name, at, radius) → number` | Puts matter in the open pixels of a disc: a bucket of water, a shovel emptied. What is solid stays. Returns how many pixels it wrote. |
+| Matter2D | `matter:dig_circle(at, radius, hard?) → table` | Takes what is loose out of a disc: snow, slush, water, ash, thawed soil. With `hard` it takes ice, stone, wood and frozen soil too. Returns how many pixels of each came out, by name: `{ snow = 12, ash = 3 }`. |
+| Matter2D | `matter:press_snow(x, width) → number` | Presses the top of the snow down, `width` pixels wide around world x: a boot, a sled's runner. Pressed snow is packed: it carries weight and melts slower. Returns how many pixels packed. |
+| Matter2D | `matter:matter_at(at) → table?` | What is at a world position: `name` (as in `put`, and also slush, frozen soil and frozen wood), `water` (0 to 1), `degrees` (Celsius) and `melted` (0 to 1). `nil` outside the box. |
+| Matter2D | `matter:top_y(x) → number?` | The world y of the first thing at world x that rests on something: the ground, snow, a log. Falling flakes do not count. |
+| Matter2D | `matter:count_matter(name) → number` | How many pixels of a material there are. Dry and fresh wood are one material, as are fresh and settled snow. It looks at every pixel, so not every frame. |
 | RigidBody2D | `body:apply_impulse(impulse, at?)` | Pushes the body once at the next step. `impulse` is a `vector` in pixel units: 100 on a 1 kg body adds 100 pixels a second. `at` is a point in the world (pixels); without it the push goes through the centre of mass and does not spin the body. |
 | RigidBody2D | `body:apply_force(force, at?)` | Pushes the body during the next step (pixel units). Call it every physics step for a steady push, like wind or a rocket. |
 | RigidBody2D | `body:apply_torque(torque)` | Turns the body during the next step (pixel units, clockwise when positive). Call it every physics step for a steady turn. |
@@ -790,6 +797,26 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `glow` | number | `0` | Adds the light's colour over the picture, blended additively, even with no Darkness2D: 1 adds it at full strength at the centre, fading to nothing at radius. 0 (the default): no glow. |
 | `z` | number | `0` | Where it is drawn among the others, for its glow: it brightens what has a lower z. |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
+
+### Matter2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `size` | vector | `vec2(320, 180)` | How many pixels wide and high, 16 to 2048 a side. Changing it starts an empty world. Matter at rest costs nothing: what moves does. |
+| `seed` | integer | `1` | The same seed and the same calls give the same world. Changing it starts an empty one. |
+| `temperature` | number | `-8` | The air's temperature, in degrees Celsius. Below 0 water freezes, above it snow melts. |
+| `sun` | number | `0` | Sun on what lies under the sky, in watts a square metre: about 400 on a winter's noon, -60 on a clear night. Snow throws most of it back. |
+| `snowfall` | number | `0` | How hard it snows, from 0 (none) to 1 (a blizzard). |
+| `wind` | number | `0` | How hard the wind pushes flakes, smoke and flames: -1 to the left, 1 to the right. |
+| `water_speed` | number | `4` | How many times faster than nature water freezes and melts. At 1, a night of a few minutes freezes nothing. |
+| `fire_speed` | number | `3` | How many times faster than nature wood dries, catches and burns. |
+| `modulate` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | Tints the matter: white keeps its colours, and its alpha fades it. |
+| `filter` | string | `"Nearest"` | Nearest keeps the pixels sharp when they grow. Linear smooths them. |
+| `visible` | bool | `true` | Off hides the node and its children. They still run. |
+| `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
 
 ### MusicPlayer
 

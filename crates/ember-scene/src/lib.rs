@@ -83,6 +83,8 @@ pub use library::{
     LoadedFont, NinePatch, SliceFill, SliceMargins, draw_nine_slices, load_font_by_path,
     nine_slices,
 };
+// Live pixels (ADR-153).
+pub use library::Matter2D;
 // The winter world (v0.5 W1, ADR-125).
 pub use library::{
     Decals2D, FrameTarget, MAX_DECAL_PICTURES, MAX_FLAKES_PER_LAYER, MAX_SNOW_LAYERS, MAX_STARS,

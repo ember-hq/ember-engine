@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/ember-core",
     "crates/ember-physics",
+    "crates/ember-matter",
     "crates/ember-aseprite",
     "crates/ember-macros",
     "crates/ember-servers",
@@ -34,6 +35,7 @@ publish = false
 [workspace.dependencies]
 ember-core             = { path = "crates/ember-core" }
 ember-physics          = { path = "crates/ember-physics" }
+ember-matter           = { path = "crates/ember-matter" }
 ember-macros           = { path = "crates/ember-macros" }
 ember-servers          = { path = "crates/ember-servers" }
 ember-render-wgpu      = { path = "crates/ember-render/wgpu" }
@@ -128,6 +130,10 @@ codegen-units = 1
 # first build takes longer; later ones do not.
 [profile.dev.package."*"]
 opt-level = 2
+
+# Matter looks at every live pixel, 60 times a second (ADR-153).
+[profile.dev.package.ember-matter]
+opt-level = 3
 
 # Audio decoding is ~30x slower unoptimised; a debug `cargo run` would
 # spend seconds decoding music at start (ADR-043). Optimise only the

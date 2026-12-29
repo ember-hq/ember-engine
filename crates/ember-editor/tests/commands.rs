@@ -209,6 +209,7 @@ fn addable_classes_come_from_the_class_db() {
                     "TileMap",
                     "ChunkedTileMap",
                     "SurfaceLayer2D",
+                    "Matter2D",
                     "Shape2D",
                     "Label2D",
                     "NinePatch",

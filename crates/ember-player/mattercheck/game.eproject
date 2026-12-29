@@ -1,0 +1,18 @@
+// The matter check (ADR-153): a yard where every pixel is live matter. Snow
+// lies and falls, a pond freezes at night, a fire dries and burns its logs
+// and melts the snow around it. The left mouse button puts the matter
+// chosen with 1 to 7, the right one digs, N turns day to night, S lets it
+// snow. 24 pixels a metre. `ember-editor play` makes its approved picture.
+(
+    format: 1,
+    name: "Ember Matter Check",
+    slug: "ember-matter-check",
+    version: "0.1.0",
+    window: (
+        width: 960,
+        height: 540,
+        virtual_resolution: Some((320, 180)),
+    ),
+    main_scene: "scenes/main.escene",
+    actions: Some("actions.ron"),
+)

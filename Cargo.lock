@@ -723,6 +723,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ember-matter"
+version = "0.6.1"
+
+[[package]]
 name = "ember-physics"
 version = "0.6.1"
 
@@ -763,6 +767,7 @@ dependencies = [
  "ember-core",
  "ember-input",
  "ember-macros",
+ "ember-matter",
  "ember-servers",
  "glam",
  "ron",
@@ -778,6 +783,7 @@ dependencies = [
  "ember-assets",
  "ember-core",
  "ember-input",
+ "ember-matter",
  "ember-scene",
  "ember-servers",
  "glam",

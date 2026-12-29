@@ -17,6 +17,7 @@ the table it reads is `xtask/src/check_layers.rs`.
 |---|---|---|
 | L1 | `ember-core` | Maths, colour, time, `Object`, `Variant`, `MainLoop` and the requests a game makes of its window (`PlatformRequest`); `perf`, the profiler's clock; `log`, the lines a game prints or warns (stdout and stderr natively, the page's console on the web) [104]; `store`, where a web game's saves go: the host gives it |
 | L1 | `ember-physics` | The rigid-body library, a fork of box2d-rust. It depends on nothing of ours; only `ember-servers` uses it [118] |
+| L1 | `ember-matter` | A world of live pixels: snow, water, heat and fire. It depends on nothing; `ember-scene`'s `Matter2D` steps and draws it, `ember-script` names it [153] |
 | L1 | `ember-aseprite` | Reads `.ase` and `.aseprite` files, without the Aseprite program |
 | L1 | `ember-macros` | `#[derive(Node)]`, `#[export]` (its `///` comment is the property's description, `property_doc` [108]), `#[signal]` |
 | L2 | `ember-servers` | The `RenderingServer` and `AudioServer` traits, with a plain default for every look (`looks.rs`) [090]; the `.eshader` language, its built-ins, and its translation for the GPU (`shader.rs`, `shader/`) [097, 138]; text and its glyphs (`text.rs`) [137]; the triangles of every shape and light (`mesh/`); `FrameDriver`, which steps a game for its host (`host.rs`) [136]; shadow outlines (`Outlines`) [101]; rounded and soft rects (`rounded.rs`); physics shapes, queries and rigid bodies; `MockRenderer` and `MockAudio` for tests |
