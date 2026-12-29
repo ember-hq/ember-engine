@@ -30,3 +30,8 @@ web-sys = { workspace = true, features = [
     "GainNode",
     "Window",
 ] }
+
+# The page `make web-sound-check` plays: a wasm module, empty elsewhere.
+[[example]]
+name = "sound_page"
+crate-type = ["cdylib"]

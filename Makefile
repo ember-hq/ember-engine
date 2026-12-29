@@ -16,7 +16,7 @@ comma := ,
         test test-engine test-pictures pictures pictures-macroquad pictures-approve test-crate test-count \
         check check-web fix fmt fmt-check layers macroquad gates ci \
         perf perf-compare perf-baseline perf-game perf-web \
-        doc icons player player-web player-serve web-check browsers window-check pad-check tone-check export-players \
+        doc icons player player-web player-serve web-check web-sound-check browsers window-check pad-check tone-check export-players \
         status branches stats outdated clean
 
 ## —— Help ———————————————————————————————————————————————————————————————
@@ -186,6 +186,22 @@ web-check: ## Play the web player in headless Chromium, Firefox, WebKit (node)
 	@test -d target/web-check/node_modules/playwright-core || npm install --prefix target/web-check \
 		--no-save --no-package-lock --no-audit --no-fund playwright-core@$(PLAYWRIGHT_VERSION)
 	node scripts/web-check.mjs $(WEB_CHECK)
+
+# The sound of a page on wasm-bindgen (ADR-149), measured in headless
+# browsers. Its tool must be the lock file's version: it is built once,
+# into target/tools.
+WASM_BINDGEN := target/tools/bin/wasm-bindgen
+WASM_BINDGEN_VERSION = $(shell awk '/^name = "wasm-bindgen"$$/ { getline; gsub(/version = |"/, ""); print }' Cargo.lock)
+SOUND_CHECK ?=
+web-sound-check: ## Play tones through ember-audio-web in headless Chromium and WebKit and measure them [SOUND_CHECK="--browsers firefox"]
+	@$(WASM_BINDGEN) --version 2>/dev/null | grep -qx "wasm-bindgen $(WASM_BINDGEN_VERSION)" || \
+		$(CARGO) install wasm-bindgen-cli --version $(WASM_BINDGEN_VERSION) --locked --root target/tools
+	$(CARGO) build --release --target wasm32-unknown-unknown -p ember-audio-web --example sound_page
+	$(WASM_BINDGEN) --target web --out-dir target/web-sound-check \
+		target/wasm32-unknown-unknown/release/examples/sound_page.wasm
+	@test -d target/web-check/node_modules/playwright-core || npm install --prefix target/web-check \
+		--no-save --no-package-lock --no-audit --no-fund playwright-core@$(PLAYWRIGHT_VERSION)
+	node scripts/web-sound-check.mjs target/web-sound-check $(SOUND_CHECK)
 
 # The browser matrix (Q7): Playwright and its browsers live in
 # scripts/browser-matrix (package-lock.json pins the version).
