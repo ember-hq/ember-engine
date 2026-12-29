@@ -161,16 +161,21 @@
         document.addEventListener('gesturestart', (event) => event.preventDefault());
 
         // The player asks for the game's files once its wasm is compiled.
-        // Fetching them now puts them in the browser's cache by then.
+        // Fetching them now puts them in the browser's cache by then. Not
+        // all at once: Chromium refuses thousands, and the wasm with them.
         const loading = document.getElementById('loading');
         fetch('project.files').then((r) => r.text()).then(async (text) => {
             const files = text.split('\n').filter(Boolean);
+            const total = files.length;
             let done = 0;
-            await Promise.all(files.map((file) => fetch(file)
-                .then((r) => r.arrayBuffer()).catch(() => {}).then(() => {
+            const fetchOn = async () => {
+                for (let file; (file = files.shift());) {
+                    await fetch(file).then((r) => r.arrayBuffer()).catch(() => {});
                     done++;
-                    loading.textContent = `Loading… ${Math.round(100 * done / files.length)}%`;
-                })));
+                    loading.textContent = `Loading… ${Math.round(100 * done / total)}%`;
+                }
+            };
+            await Promise.all(Array.from({ length: 64 }, fetchOn));
             loading.remove();
         }).catch(() => {});
         fetch('game.eproject').then((r) => r.text()).then((text) => {

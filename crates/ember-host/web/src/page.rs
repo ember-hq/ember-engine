@@ -1,6 +1,8 @@
 //! The page: the files it fetches, the canvas's events, and what the
 //! rest of the crate calls it by.
 
+use std::collections::VecDeque;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -42,25 +44,32 @@ pub fn call(object: &JsValue, name: &str, args: &[JsValue]) -> Result<JsValue, J
     method.apply(object, &args.iter().collect::<js_sys::Array>())
 }
 
-/// Fetch `paths`, all at once; each with its bytes or why it did not
+/// Files on their way at the same time. A game may have thousands, and
+/// Chromium refuses them, the page's own too, when all are asked for at
+/// once.
+const AT_ONCE: usize = 64;
+
+/// Fetch `paths`, many at once; each with its bytes or why it did not
 /// come.
 pub async fn fetch(paths: Vec<String>) -> Vec<(String, Result<Vec<u8>, String>)> {
     let Ok(window) = window() else {
         return Vec::new();
     };
-    let asked: Vec<_> = paths
-        .into_iter()
-        .map(|path| (window.fetch_with_str(&path), path))
-        .collect();
-    let mut got = Vec::with_capacity(asked.len());
-    for (promise, path) in asked {
+    let mut got = Vec::with_capacity(paths.len());
+    let mut asked = VecDeque::with_capacity(AT_ONCE);
+    let mut paths = paths.into_iter();
+    loop {
+        let more = paths.by_ref().take(AT_ONCE - asked.len());
+        asked.extend(more.map(|path| (window.fetch_with_str(&path), path)));
+        let Some((promise, path)) = asked.pop_front() else {
+            return got;
+        };
         let bytes = body(promise).await;
         if let Err(e) = &bytes {
             ember_core::log_warn!("fetch {path}: {e}");
         }
         got.push((path, bytes));
     }
-    got
 }
 
 async fn body(promise: js_sys::Promise) -> Result<Vec<u8>, String> {
