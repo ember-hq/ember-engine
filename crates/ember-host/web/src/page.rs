@@ -12,7 +12,7 @@ use glam::Vec2;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::convert::FromWasmAbi;
 use wasm_bindgen::{JsCast, JsValue};
-use wasm_bindgen_futures::JsFuture;
+use wasm_bindgen_futures::{JsFuture, future_to_promise};
 use web_sys::{
     AddEventListenerOptions, Event, EventTarget, FocusOptions, HtmlCanvasElement, KeyboardEvent,
     MouseEvent, Response, TouchEvent, WheelEvent,
@@ -49,22 +49,27 @@ pub fn call(object: &JsValue, name: &str, args: &[JsValue]) -> Result<JsValue, J
 /// once.
 const AT_ONCE: usize = 64;
 
+/// How often a file is asked for before the game goes without it. One
+/// lost connection must not stop a game, and a phone loses some.
+const TRIES: i32 = 4;
+
 /// Fetch `paths`, many at once; each with its bytes or why it did not
 /// come.
 pub async fn fetch(paths: Vec<String>) -> Vec<(String, Result<Vec<u8>, String>)> {
-    let Ok(window) = window() else {
-        return Vec::new();
-    };
     let mut got = Vec::with_capacity(paths.len());
     let mut asked = VecDeque::with_capacity(AT_ONCE);
     let mut paths = paths.into_iter();
     loop {
         let more = paths.by_ref().take(AT_ONCE - asked.len());
-        asked.extend(more.map(|path| (window.fetch_with_str(&path), path)));
+        // A promise starts at once, whoever waits for it.
+        asked.extend(more.map(|path| (future_to_promise(file(path.clone())), path)));
         let Some((promise, path)) = asked.pop_front() else {
             return got;
         };
-        let bytes = body(promise).await;
+        let bytes = match JsFuture::from(promise).await {
+            Ok(bytes) => Ok(js_sys::Uint8Array::new(&bytes).to_vec()),
+            Err(e) => Err(why(&e)),
+        };
         if let Err(e) = &bytes {
             ember_core::log_warn!("fetch {path}: {e}");
         }
@@ -72,15 +77,50 @@ pub async fn fetch(paths: Vec<String>) -> Vec<(String, Result<Vec<u8>, String>)>
     }
 }
 
-async fn body(promise: js_sys::Promise) -> Result<Vec<u8>, String> {
-    let response = JsFuture::from(promise).await.map_err(|e| why(&e))?;
-    let response: Response = response.dyn_into().map_err(|e| why(&e))?;
-    if !response.ok() {
-        return Err(format!("the server says {}", response.status()));
+/// The bytes of one file, as an `ArrayBuffer`.
+async fn file(path: String) -> Result<JsValue, JsValue> {
+    let mut tried = 1;
+    loop {
+        match ask(&path).await {
+            Err(Refusal::Lost(_)) if tried < TRIES => pause(250 * tried).await,
+            Err(Refusal::Lost(e) | Refusal::Said(e)) => return Err(e),
+            Ok(bytes) => return Ok(bytes),
+        }
+        tried += 1;
     }
-    let bytes = response.array_buffer().map_err(|e| why(&e))?;
-    let bytes = JsFuture::from(bytes).await.map_err(|e| why(&e))?;
-    Ok(js_sys::Uint8Array::new(&bytes).to_vec())
+}
+
+enum Refusal {
+    /// The connection, or a server too busy: worth another try.
+    Lost(JsValue),
+    /// The server's answer, the same the next time.
+    Said(JsValue),
+}
+
+async fn ask(path: &str) -> Result<JsValue, Refusal> {
+    let window = window().map_err(|e| Refusal::Said(e.into()))?;
+    let response = JsFuture::from(window.fetch_with_str(path)).await;
+    let response: Response = response.map_err(Refusal::Lost)?.unchecked_into();
+    if !response.ok() {
+        let status = response.status();
+        let e = JsValue::from_str(&format!("the server says {status}"));
+        return Err(if status >= 500 || status == 429 {
+            Refusal::Lost(e)
+        } else {
+            Refusal::Said(e)
+        });
+    }
+    let bytes = response.array_buffer().map_err(Refusal::Lost)?;
+    JsFuture::from(bytes).await.map_err(Refusal::Lost)
+}
+
+async fn pause(ms: i32) {
+    let waiting = js_sys::Promise::new(&mut |done, _| {
+        if let Ok(window) = window() {
+            let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(&done, ms);
+        }
+    });
+    let _ = JsFuture::from(waiting).await;
 }
 
 /// Give the canvas the keyboard, without scrolling to it.
