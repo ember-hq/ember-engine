@@ -70,7 +70,9 @@ impl WorldView {
             if len <= half * 2.0 {
                 min + len / 2.0
             } else {
-                c.clamp(min + half, min + len - half)
+                // Not `clamp`, which panics when rounding puts the highest
+                // centre below the lowest.
+                c.min(min + len - half).max(min + half)
             }
         };
         Vec2::new(
@@ -516,5 +518,21 @@ impl Node for Camera2D {
         self.tick_zoom(dt);
         self.tick_framing(dt, ctx);
         self.publish(ctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn limits_a_hair_wider_than_the_view_hold_it() {
+        // Rounded, the last centre they allow is left of the first.
+        let mut view = WorldView::centered_on(Vec2::ZERO);
+        view.zoom = 1.5;
+        view.limits = Some(Rect::new(-4095.8, 0.0, 853.333_4, 1000.0));
+        let center = view.clamped_center(Vec2::new(1280.0, 720.0));
+        assert!((center.x - -3669.133).abs() < 0.001, "{center}");
+        assert_eq!(center.y, 240.0);
     }
 }

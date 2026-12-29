@@ -343,7 +343,8 @@ impl Node for Tween {
             let why = format!("no node at {:?}", self.target);
             return self.warn(&why);
         };
-        if std::mem::take(&mut self.starting) {
+        let starting = std::mem::take(&mut self.starting);
+        if starting {
             match self.start(target, ctx) {
                 Ok(run) => self.running = Some(run),
                 Err(why) => return self.warn(&why),
@@ -352,10 +353,12 @@ impl Node for Tween {
         let Some(run) = self.running.as_mut() else {
             return;
         };
-        if run.is_finished() {
+        // One of no length is over as it starts: it still writes its end.
+        let jumps = starting && run.is_finished();
+        if run.is_finished() && !jumps {
             return;
         }
-        let finished = run.tick(dt);
+        let finished = run.tick(dt) || jumps;
         let value = run.value();
         let written = ctx
             .tree()

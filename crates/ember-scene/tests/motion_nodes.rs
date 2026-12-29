@@ -102,6 +102,25 @@ fn tweens_move_floats_vectors_and_colours_to_their_end() {
 }
 
 #[test]
+fn a_tween_of_no_length_jumps_to_its_end_and_says_so_once() {
+    let mut w = World::new();
+    let root = w.root;
+    let s = w.add(root, Shape2D::default());
+    let jump = w.add(s, Tween::to("radius", 7.0_f32, 0.0));
+    w.frames(3);
+    assert_eq!(w.shape(s).radius, 7.0);
+    assert_eq!(w.said(), [("tween", jump)]);
+    // Played again, there and back: it ends where it starts.
+    let t = w.tree.get_as_mut::<Tween>(jump).unwrap();
+    t.repeat = Repeat::Yoyo;
+    t.to = Variant::Float(9.0);
+    t.play();
+    w.frames(3);
+    assert_eq!(w.shape(s).radius, 7.0);
+    assert_eq!(w.said(), [("tween", jump)]);
+}
+
+#[test]
 fn a_tween_finishes_once_and_a_loop_never_does() {
     let mut w = World::new();
     let root = w.root;
