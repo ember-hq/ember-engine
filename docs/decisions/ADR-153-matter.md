@@ -145,22 +145,36 @@ blizzard's time went into sending many small pieces of the picture.
 25. **Blocks that were away catch up from sums, not steps.** One clock adds up
    the ticks, the degrees above and below zero, the sun, the clear nights and
    the snow. A block's share is the difference since it slept; each column
-   burns down, is snowed on, melts, freezes and settles by it, once.
+   burns down, is snowed on, melts, freezes and settles by it, once. Heat goes
+   through its ground in at most 18 long steps, each worked out for the whole
+   column at once (implicitly, with the latent heat of its water), from the
+   air above and the warm earth below. Catching up tells no events and moves
+   no ground.
 26. **Only what differs is saved** (ADR-092). A block differs when it was
    written to (put, dug, trodden, littered), when the places of what is solid
    and not made of water changed, or when its water is not what it was filled
    with and the snow since can explain. Weather alone is no difference: it is
    worked out again. Blocks are packed by an adaptive range coder of our own,
-   water exactly, heat in half degrees, and written as text.
+   water exactly, heat in half degrees, and written as text. Materials are
+   written by their place in a list that only grows (`SAVED` in `mats.rs`),
+   never by their number in memory; a body is saved as air.
+27. **Ground belongs to its place in the world**, not in the box: grain, ends
+   of layers, stones and the unevenness of the frost come from the world's
+   coordinates and the seed. While a part is filled the box remembers what is
+   put in each column, also above the part, so depth, and with it frost and
+   layer, does not depend on which part comes first. New ground gets the
+   weather of the world's first step.
 
-A move of the box measured on an Apple M2 Pro, 1024 × 512, release:
+A move of the box measured on an Apple M2 Pro, 1024 × 512, over layered
+ground, release:
 
 | | mean | most |
 |---|---|---|
-| sliding the cells, one block sideways | 0.30 ms | 0.47 |
-| the same with a move up or down | 0.43 | 0.76 |
-| drawing the new blocks | 0.11 | 0.37 |
-| the step after it, with the catching up (0.2 without) | 0.65 | 2.0 |
+| sliding the cells, one block sideways | 0.34 ms | 0.61 |
+| the same with a move up or down | 0.64 | 1.28 |
+| filling the new blocks, in Rust | 0.64 | 5.1 |
+| drawing the new blocks | 0.30 | 1.1 |
+| the step after it, with the catching up (0.45 without) | 1.2 | 4.7 |
 | a whole frame with a move, a runner in a settled valley | 0.70 | 1.7 |
 
 A ring buffer for the cells would save the 0.3 ms every 64 pixels, and pay for

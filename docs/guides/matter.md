@@ -204,27 +204,39 @@ function fill(self, at, size, seed)
         m:put("soil", vec2(x, top), vec2(1, 2000))  -- only the part asked for takes it
         m:put("snow", vec2(x, top - 12), vec2(1, 12))
     end
+    m:layer_soil(at.x, size.x)                      -- joins its neighbours
 end
 ```
 
 - Fill in what was there **when the world began**, from the place and the seed
   alone, never from what the player did: the same part is asked for again
   after a load. The box then lets the weather since the beginning pass over it.
+- Put each column **from its real top down**, even when that is far above the
+  part: how deep a pixel lies decides its frost and its layer, and the box
+  only knows the top from what was put. Then the parts join without a seam,
+  in whatever order they are filled.
+- Frost and warmth are those of the first step too, whatever `temperature`,
+  `ground_temperature` and `frost_depth` are by then.
 - Work out only the part asked for: a handler that is slow is felt as a hitch.
 - Writes outside the part, while its handler runs, are dropped, and so are
   writes to ground that was not filled yet. `put`, `pour` and `dig_circle`
   say how many pixels they changed.
 - `matter_at` and `top_y` know the box only: they are `nil` outside it.
 
-**What it leaves** is kept in memory, packed (a 10-minute walk: 170 KB), and
+**What it leaves** is kept in memory, packed (a 10-minute walk: 0.7 MB), and
 catches up when it comes back, from the time and the weather that passed: snow
-fell and settled, water froze or thawed, embers burned out, smoke is gone. It
-is near what would have happened, not the same: after a snowy day the snow is
-within a pixel, after two days pond ice was 6 pixels thick instead of 3.
+fell and settled, water froze or thawed, frost went deeper or left the ground,
+embers burned out, smoke is gone. Nothing of this is told as a `matter_event`,
+and no bank slides while it sleeps: it does once it is back. It is near what would have happened, not the same: after a snowy day the snow is
+within a pixel, after two days pond ice was 6 pixels thick instead of 3. Frost
+is within a pixel after a night and two after a warm day; bare ground after
+four cold days had 19 rows of it instead of 17. The order of the weather is
+not kept: after a hard night and then a warm day it had 12 rows instead of 8.
 Water stays counted.
 
 **The outer 64 pixels** on the left, on the right and below sleep. What gets
-there comes to rest: snow drops, water runs outwards, smoke is gone. So
+there comes to rest: snow and loose soil drop, water runs outwards, smoke is
+gone. So
 nothing piles up at the edge of the live part. A stream that runs into it for
 minutes, while the box stays where it is, does fill it up and backs up in the
 end. Bodies out of the box keep the ground they had; one that a script puts
@@ -240,6 +252,9 @@ save.matter = m.edits
 m.edits = save.matter
 ```
 
+Saves do not depend on how the engine numbers its materials, and a body in the
+matter is not saved: it draws itself again.
+
 It is a table of texts: `clock`, and one for each block of 64 pixels
 (`"3,-1"`) that differs from what `matter_needed` filled in: dug, trodden,
 built on, burned, or with water that came or went. Weather alone does not
@@ -248,15 +263,15 @@ count, so untouched ground is not saved. It is filled in and aged again. With
 
 | World | Size as text |
 |---|---|
-| 1024 x 512, untouched, after a day of snow and sun | 64 bytes |
-| the same with a hole and 200 pixels of tracks | 2.7 KB |
-| a 10-minute walk over new ground, a print every 14 pixels | 134 KB |
+| 1024 x 512, untouched, after a day of snow and sun | 97 bytes |
+| the same with a hole and 200 pixels of tracks | 3.7 KB |
+| a 10-minute walk over new ground, a print every 14 pixels | 332 KB |
 
-Materials and water are kept to the unit. Heat is kept in steps of half a
-degree, never across the freezing point; the air's own heat is not kept.
+Materials, water, layers and what is loose or cut are kept to the unit. Heat is kept in steps of half a
+degree, never across freezing or thawing; the air's own heat is not kept.
 A world that was loaded goes on like the old one but for that: some pixels
 settle or freeze a little sooner or later. Reading `edits` takes time in a
-world walked for long (70 ms for the walk above): do it when the game saves,
+world walked for long (120 ms for the walk above): do it when the game saves,
 not every frame.
 
 ## What it does
