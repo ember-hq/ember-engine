@@ -740,6 +740,13 @@ impl World {
 
     // ---- filling ------------------------------------------------------------
 
+    /// Whether some of the box is still to be filled in. What lies beside it
+    /// would fall into it: do not step until then.
+    pub fn waits(&self) -> bool {
+        let window = self.window.as_ref();
+        window.is_some_and(|w| w.held.iter().any(|h| h.filled != Filled::Yes))
+    }
+
     /// The parts of the box never seen before, each once: whole blocks, one
     /// above the other, `[x, y, w, h]` in the world's pixels. Fill each
     /// between [`begin_fill`](Self::begin_fill) and

@@ -87,6 +87,24 @@ impl Node for Game {
     }
 }
 
+/// Saves and loads in its step, once.
+#[derive(ember_macros::Node, Default)]
+#[class_name = "Loader"]
+struct Loader {
+    name: String,
+    matter: Option<NodeId>,
+}
+
+impl Node for Loader {
+    fn physics_process(&mut self, _: f32, ctx: &mut NodeContext) {
+        let matter = self.matter.take();
+        if let Some(m) = matter.and_then(|m| ctx.tree().get_as_mut::<Matter2D>(m)) {
+            let saved = m.get_property("edits").unwrap();
+            assert!(m.set_property("edits", &saved));
+        }
+    }
+}
+
 struct Play {
     tree: NodeTree,
     h: Harness,
@@ -94,6 +112,8 @@ struct Play {
     game: NodeId,
     matter: NodeId,
     hero: NodeId,
+    /// One that is run before the matter, and one after it.
+    loaders: [NodeId; 2],
 }
 
 impl Play {
@@ -111,8 +131,11 @@ impl Play {
         if let Some(edits) = edits {
             assert!(node.set_property("edits", &edits));
         }
+        let loaders = [(); 2].map(|()| tree.insert(Loader::default()));
+        tree.attach(loaders[0], root).unwrap();
         let matter = tree.insert(node);
         tree.attach(matter, root).unwrap();
+        tree.attach(loaders[1], root).unwrap();
         let mut body = KinematicBody2D::new().at(Vec2::new(x, Self::surface(x) - 14.0));
         body.set_name("Hero".into());
         let hero = tree.insert(body);
@@ -134,6 +157,7 @@ impl Play {
             game,
             matter,
             hero,
+            loaders,
         }
     }
     /// The world y of the snow where nobody was.
@@ -426,6 +450,45 @@ fn a_fire_shines_and_hisses_where_it_burns() {
     p.carry(700.0);
     let heard = &p.game().heard;
     assert!(heard.is_empty(), "{:?}", &heard[..heard.len().min(5)]);
+}
+
+/// A game that loads in its own step, before the matter's or after it: nothing
+/// falls into ground that is asked for but not there yet.
+#[test]
+fn a_load_in_the_middle_of_a_step_leaves_no_gap() {
+    let mut p = Play::new(700.0, None);
+    p.game().speed = 60.0;
+    for _ in 0..600 {
+        p.step();
+    }
+    let look = |p: &mut Play| {
+        let w = p.matter().world();
+        let solid = |i: usize| !open(w.cells[i].mat);
+        let hanging = (w.w..w.cells.len() - w.w)
+            .filter(|&i| solid(i) && !solid(i + w.w))
+            .count();
+        let lies: Vec<Option<usize>> = (0..w.w as i32).map(|x| w.surface(x)).collect();
+        (hanging, lies)
+    };
+    p.game().speed = 0.0;
+    for _ in 0..60 {
+        p.step();
+    }
+    let (hanging, lies) = look(&mut p);
+    for loader in p.loaders {
+        let matter = p.matter;
+        p.tree.get_as_mut::<Loader>(loader).unwrap().matter = Some(matter);
+        for steps in [2, 5, 60] {
+            for _ in 0..steps {
+                p.step();
+            }
+            assert!(!p.matter().world().waits());
+            let now = look(&mut p);
+            assert!(now.0 <= hanging, "{} hang, {hanging} before", now.0);
+            let sunk = lies.iter().zip(&now.1).filter(|(a, b)| a != b).count();
+            assert!(sunk < 30, "{sunk} columns moved after {steps}");
+        }
+    }
 }
 
 /// While a part is filled nothing else can be changed, and a box with walls

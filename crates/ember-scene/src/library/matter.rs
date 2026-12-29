@@ -447,6 +447,12 @@ impl Node for Matter2D {
     fn physics_process(&mut self, fixed_dt: f32, ctx: &mut NodeContext) {
         let heard = ctx.tree().signals_mut().has::<MatterEvent>();
         self.world().listen(heard);
+        if self.world().waits() {
+            // A script gave edits back in this very pass: the ground beside
+            // them comes at its end.
+            self.scroll(ctx);
+            return;
+        }
         self.due += fixed_dt * 60.0;
         for _ in 0..MOST_STEPS {
             // A hair under one: 60 × 1/60 is not always 1.
