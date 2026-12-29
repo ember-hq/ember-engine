@@ -468,3 +468,45 @@ fn a_file_with_an_apostrophe_is_handled_like_any_other() {
     files.delete_to("art/ben's.png", &trash).unwrap();
     assert!(trash.join("ben's.png").is_file());
 }
+
+/// A folder the export leaves out stays left out under its new name: it
+/// is named there with no `/` after it. Other texts that read the same
+/// are not paths.
+#[test]
+fn renaming_a_folder_the_export_leaves_out_keeps_it_home() {
+    let (files, root) = game();
+    write(&root, "vault/plan.md", "# Plan\n");
+    write(&root, "vaults/key.luau", "-- key\n");
+    write(
+        &root,
+        "game.eproject",
+        r#"// leave_out: ["vault"]
+(
+    format: 1,
+    name: "vault",
+    slug: "vault",
+    main_scene: "scenes/level.escene",
+    export: (
+        leave_out: [
+            "scripts/dev", // not ["vault"]
+            "vault", // private
+            "vaults",
+        ],
+    ),
+)
+"#,
+    );
+    assert_eq!(files.references("vault"), ["game.eproject"]);
+    let moved = files.rename("vault", "notes").unwrap();
+    assert_eq!(moved.rewritten, ["game.eproject"]);
+    let text = read(&root, "game.eproject");
+    let project = ember_assets::project::Project::from_ron(&text).unwrap();
+    assert_eq!(project.export.leave_out, ["scripts/dev", "notes", "vaults"]);
+    assert_eq!((&*project.name, &*project.slug), ("vault", "vault"));
+    assert!(
+        text.contains("            \"notes\", // private\n"),
+        "{text}"
+    );
+    // Nothing left to say: a folder no file names.
+    assert!(files.references("notes/none").is_empty());
+}

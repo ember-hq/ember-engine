@@ -113,7 +113,7 @@ pub use toolbar::{ChromeText, RunState, Toolbar};
 pub use zoom::{SceneView, ViewCommand};
 pub use zoom_bar::ZoomBar;
 
-use crate::files::{FileKind, ProjectFiles};
+use crate::files::{FileKind, Moved, ProjectFiles};
 use crate::play::OutputLine;
 use crate::{Document, PlaySession, PlayStep, Shift, list_scenes, scene_rel_path};
 use ember_assets::AssetServer;
@@ -5457,6 +5457,7 @@ impl EditorApp {
                             o.project.reveal_row(&moved.to);
                         });
                     }
+                    self.follow_rename(&moved, &files, ctx);
                     self.files_stale = true;
                     self.refresh_scenes();
                     let reopen = current_rel.as_deref().map(|cur| {
@@ -5594,6 +5595,61 @@ impl EditorApp {
                 };
             }
             FileOp::PlaySound(rel) => self.play_sound(&rel, &files, ctx),
+        }
+    }
+
+    /// The files open in the Script, Sprites and Tiles tabs keep up with
+    /// a rename: their own path, and the picture they name. Saved under
+    /// the old ones, they would bring the old file back.
+    fn follow_rename(&mut self, moved: &Moved, files: &ProjectFiles, ctx: &mut NodeContext) {
+        let follow = |path: &mut String| {
+            let rest = path.strip_prefix(moved.from.as_str());
+            match rest.filter(|r| r.is_empty() || r.starts_with('/')) {
+                Some(rest) => {
+                    *path = format!("{}{rest}", moved.to);
+                    true
+                }
+                None => false,
+            }
+        };
+        // The file as the rename left it, to save the next edits into.
+        let rewritten = |path: &String| {
+            moved
+                .rewritten
+                .contains(path)
+                .then(|| std::fs::read_to_string(files.path(path)).ok())
+                .flatten()
+        };
+        for s in &mut self.scripts {
+            follow(&mut s.path);
+        }
+        if let Some(d) = self.sprites.as_mut() {
+            follow(&mut d.path);
+            follow(&mut d.saved.texture);
+            for (frames, _) in d.undo.iter_mut().chain(&mut d.redo) {
+                follow(&mut frames.texture);
+            }
+            let picture = follow(&mut d.frames.texture);
+            if let Some(text) = rewritten(&d.path) {
+                d.text = text;
+            }
+            if picture {
+                self.load_sprite_texture(ctx.render());
+            }
+        }
+        if let Some(d) = self.tiles.as_mut() {
+            follow(&mut d.path);
+            follow(&mut d.saved.texture);
+            for (set, ..) in d.undo.iter_mut().chain(&mut d.redo) {
+                follow(&mut set.texture);
+            }
+            let picture = follow(&mut d.set.texture);
+            if let Some(text) = rewritten(&d.path) {
+                d.text = text;
+            }
+            if picture {
+                self.load_tile_texture(ctx.render());
+            }
         }
     }
 

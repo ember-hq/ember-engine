@@ -12,6 +12,7 @@
 
 use crate::EditorError;
 use ember_assets::UidRegistry;
+use ember_assets::project::PROJECT_FILE;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -483,6 +484,7 @@ vec4 fragment() {{
             .filter(|f| {
                 std::fs::read_to_string(self.path(f)).is_ok_and(|text| {
                     names(&text, rel, folder)
+                        || (folder && f == PROJECT_FILE && !left_out(&text, rel).is_empty())
                         || required_as(rel, f, folder).is_some_and(|name| names(&text, name, false))
                 })
             })
@@ -615,6 +617,9 @@ vec4 fragment() {{
                     required_as(to, &rel, folder).unwrap_or(to),
                     false,
                 );
+            }
+            if folder && rel == PROJECT_FILE {
+                out = replace_at(&out, &left_out(&out, from), from, to);
             }
             if out == text {
                 continue;
@@ -780,9 +785,14 @@ fn follow(text: &str, from: &str, to: &str, folder: bool) -> String {
 
 /// `text` with the quoted paths naming `from` changed to `to`.
 fn replace_quoted(text: &str, from: &str, to: &str, folder: bool) -> String {
+    replace_at(text, &quoted_hits(text, from, folder), from, to)
+}
+
+/// `text` with the `from` that starts at each of `hits` changed to `to`.
+fn replace_at(text: &str, hits: &[usize], from: &str, to: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
-    for start in quoted_hits(text, from, folder) {
+    for &start in hits {
         out.push_str(&text[at..start]);
         out.push_str(to);
         at = start + from.len();
@@ -810,6 +820,31 @@ fn quoted_hits(text: &str, rel: &str, folder: bool) -> Vec<usize> {
         if ends {
             hits.push(start);
         }
+    }
+    hits
+}
+
+/// Where the project file's `leave_out` list names the folder `rel` with
+/// no `/` after it (`leave_out: ["vault"]`). Only there: a game's name
+/// may read the same.
+fn left_out(text: &str, rel: &str) -> Vec<usize> {
+    let mut hits = Vec::new();
+    let mut inside = false;
+    let mut line_start = 0;
+    for line in text.split_inclusive('\n') {
+        let code = crate::settings::split_comment(line).0;
+        let mut from = 0;
+        if let Some(i) = code.find("leave_out:") {
+            (inside, from) = (true, i);
+        }
+        if inside {
+            let end = code[from..].find(']').map(|i| from + i);
+            let part = &code[from..end.unwrap_or(code.len())];
+            let found = quoted_hits(part, rel, false);
+            hits.extend(found.into_iter().map(|i| line_start + from + i));
+            inside = end.is_none();
+        }
+        line_start += line.len();
     }
     hits
 }
