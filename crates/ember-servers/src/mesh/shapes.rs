@@ -1,10 +1,9 @@
 //! The engine's shapes as triangles (ADR-139): what a backend with no
 //! shape functions of its own draws for a rect, a circle, a line.
 //!
-//! Every shape has the corners macroquad gives it, computed the same
-//! way, so a backend that draws these triangles draws what the
-//! macroquad backend draws: a circle is 20 sides, its outline 30, a
-//! rect's outline lies half inside.
+//! Every backend that draws these triangles draws the same shapes: a
+//! circle is 20 sides, its outline 30, a rect's outline lies half
+//! inside.
 //!
 //! All in surface units, y down.
 

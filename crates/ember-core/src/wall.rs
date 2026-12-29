@@ -4,8 +4,7 @@
 //!
 //! Natively it is `SystemTime`. On the web (`wasm32`) `SystemTime`
 //! panics, so the runner installs the page's clock with [`set_clock`]
-//! (`ember-render-macroquad` gives miniquad's `date::now`, the page's
-//! `Date.now()`); until then [`now`] is `None`. The player can move the
+//! (`ember-host-web` gives its `Date.now()`); until then [`now`] is `None`. The player can move the
 //! clock: a game should treat a time earlier than a saved one as no
 //! time at all.
 

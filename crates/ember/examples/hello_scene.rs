@@ -1,4 +1,4 @@
-//! A node tree running on the macroquad backends.
+//! A node tree in a window.
 //! Arrow keys move the square; Escape quits.
 
 use ember::prelude::*;

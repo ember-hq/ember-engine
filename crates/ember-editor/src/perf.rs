@@ -779,16 +779,16 @@ pub struct Report {
     pub profile: String,
     pub runs: u32,
     /// What drew (ADR-135). A file from before it says nothing: that
-    /// was macroquad.
-    #[serde(default = "macroquad_name")]
+    /// was macroquad, the only one until 0.5.0.
+    #[serde(default = "first_backend")]
     pub backend: String,
     pub cases: Vec<CaseResult>,
     #[serde(default)]
     pub failed: Vec<Failure>,
 }
 
-fn macroquad_name() -> String {
-    Which::Macroquad.name().into()
+fn first_backend() -> String {
+    "macroquad".into()
 }
 
 impl Report {
@@ -1279,15 +1279,15 @@ numbers mean nothing.
   --compare          compare with the baseline; exit 1 when a case's mean
                      frame or peak memory grew past the tolerance, or its p95
                      frame past twice the tolerance
-  --baseline <file>  the baseline (default: perf/baselines/<machine>.json)
+  --baseline <file>  the baseline (default:
+                     perf/baselines/<machine>-<backend>.json)
   --tolerance PCT    how much slower is allowed, in per cent (default 25)
   --save-baseline    write this run as the baseline
   --machine <name>   the baseline's name (default: <os>-<arch>, like
                      macos-aarch64)
-  --backend <b>      what draws: wgpu (default), macroquad, or headless
-                     (nothing drawn, the CPU's work only); else the
-                     EMBER_BACKEND variable. Each has its own baseline:
-                     <machine>-<backend>.json, macroquad's <machine>.json
+  --backend <b>      what draws: wgpu (default), or headless (nothing drawn,
+                     the CPU's work only); else the EMBER_BACKEND
+                     variable. Each has its own baseline
   --list             list the cases and stop
 
 A game of your own, timed the same way (ADR-131):
@@ -1405,10 +1405,7 @@ impl PerfArgs {
         self.baseline.as_ref().map_or_else(
             || {
                 // A backend's numbers compare with its own only.
-                let name = match self.backend {
-                    Which::Macroquad => format!("{}.json", machine.class),
-                    other => format!("{}-{}.json", machine.class, other.name()),
-                };
+                let name = format!("{}-{}.json", machine.class, self.backend.name());
                 Path::new(&self.root).join("perf/baselines").join(name)
             },
             PathBuf::from,
@@ -2275,7 +2272,7 @@ mod tests {
             date: "2026-12-27".into(),
             profile: "release".into(),
             runs: 3,
-            backend: "macroquad".into(),
+            backend: "wgpu".into(),
             cases,
             failed: Vec::new(),
         }
@@ -2466,8 +2463,8 @@ mod tests {
         assert!(parse("--fast").unwrap_err().contains("unknown option"));
         let m = Machine::here(Some("my-mac"));
         assert_eq!(
-            parse("--backend macroquad").unwrap().baseline_path(&m),
-            Path::new(".").join("perf/baselines/my-mac.json")
+            parse("--backend wgpu").unwrap().baseline_path(&m),
+            Path::new(".").join("perf/baselines/my-mac-wgpu.json")
         );
         // Another backend's numbers compare with its own (ADR-135).
         assert_eq!(

@@ -2,9 +2,8 @@
 //!
 //! Natively it is `std::time::Instant`. On the web (`wasm32`) `Instant`
 //! panics, so the runner installs the page's clock with [`set_clock`]
-//! (`ember-render-macroquad` gives miniquad's `date::now`, the page's
-//! `Date.now()`, to the millisecond); until then [`now`] is `None` and
-//! nothing is timed.
+//! (`ember-host-web` gives its `performance.now()`); until then [`now`] is
+//! `None` and nothing is timed.
 
 use std::sync::OnceLock;
 

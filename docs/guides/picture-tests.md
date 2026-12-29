@@ -40,7 +40,7 @@ game, and are not part of this.
 make pictures
 ```
 
-They are drawn with wgpu, as a desktop game is (ADR-146): no window and
+They are drawn with wgpu, as every game is (ADR-146): no window and
 no display, but a graphics adapter (on Linux with none, Mesa's software
 Vulkan). On a difference the test fails and writes, to
 `target/picture-diffs/` (or `$EMBER_PICTURE_OUT`):
@@ -75,53 +75,26 @@ silicon). Otherwise the test allows a small difference:
 - and a picture fails only when **more than 0.1%** of its pixels (57 of 57 600) differ.
 
 That is small on purpose: recolouring the platformer's whole player is
-192 pixels and must fail. The numbers come from the first Linux CI run:
-the demo's title differed by 28 pixels, the others by none, except one.
+192 pixels and must fail.
 
-`webcheck-looks` is allowed **0.5%** (288 pixels). Its corridor is made of
-slanted polygons. Mesa's software GL (Linux) and Apple's GL decide
-differently which pixels on a slanted edge belong to the polygon: CI showed
-155 pixels (0.27%), all on the two slanted wall edges. It is not time or
+Three pictures are allowed more, each for a reason written beside its
+number in `picture_approval.rs`: `webcheck-looks` (**0.5%**: slanted
+polygons, whose edge pixels two drivers share out differently),
+`wintercheck-night` (**1.2%**: pixel art drawn smaller than it is) and
+`safecheck-phone` (**0.3%**: text at half pixels). It is not time or
 random: one machine draws the same picture every run.
 
-## Another backend
+`EMBER_PICTURE_ONLY=a,b` draws only the cases named.
 
-The pictures are drawn by the backend the `EMBER_BACKEND` variable
-names (ADR-135; wgpu when it is not set). The approved pictures are
-macroquad's, and wgpu is held to them, except those it has in a folder
-of its own, `tests/approved/wgpu/`. So `make pictures-approve` draws
-with macroquad, and `make pictures-approve EMBER_BACKEND=wgpu` writes in
-that folder, for a picture wgpu must draw differently
-(`EMBER_PICTURE_ONLY` names it). The `headless` backend draws nothing
-and has no pictures.
-
-`make pictures-macroquad` draws every game as the web does, until it
-moves to wgpu (ADR-145). It opens a hidden window, so it needs a display
-(on Linux with none, under `xvfb-run`); so does `make pictures-approve`.
-
-wgpu draws every game (ADR-139 to ADR-141). On macOS thirteen of the
-twenty match macroquad's to the pixel, and the light check but for 2
-pixels by one step. Where the others do not, it is an edge lying
-exactly on a pixel's
-centre: OpenGL gives that pixel to the shape below the edge, Metal,
-Vulkan and Direct3D to the shape above it. Neither is wrong; a game
-that must look the same on both keeps its edges off the half pixel.
-The snow check has many such edges, so it is the one game with a wgpu
-picture of its own, in `tests/approved/wgpu/` (ADR-140).
-
-A light map has half a window's pixels each way, so there the centres
-of its pixels are the odd units: a box that casts a shadow from an odd
-coordinate has its shadow's edge on them, and the two backends differ
-by a row of the map along it (the web check's box, 107 pixels). Moved
-a quarter unit, the same picture differs by 4 pixels, one step each.
-
-`EMBER_PICTURE_ONLY=a,b` draws only the cases named, with any backend.
+An edge that lies exactly on a pixel's centre belongs to the shape above
+it: Metal, Vulkan and Direct3D agree on that (OpenGL does not). A game
+that must look the same everywhere keeps its edges off the half pixel. A
+light map has half a window's pixels each way, so there the centres of
+its pixels are the odd units.
 
 ## Where it runs
 
-- **CI covers Linux only**, with both backends: wgpu on Mesa's software
-  Vulkan, macroquad on its software GL under Xvfb. GitHub's macOS
-  runners have no OpenGL context for macroquad.
+- **CI covers Linux only**, on Mesa's software Vulkan.
 - **macOS and Windows are checked by the developers**, on their own
   machine, with `make pictures` (and `make pictures-approve` after an
   intended change). Windows has not been run by us yet.

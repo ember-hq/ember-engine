@@ -192,9 +192,9 @@ debug run says so). The table is printed and written to
 `PERF="--backend headless"` times the same cases with nothing drawn
 (ADR-135): no GPU, no window, the engine's own work only. Next to the
 usual run it tells the engine's share of a frame from the backend's.
-Each backend's numbers compare with its own baseline: wgpu's, the usual
-one, is `perf/baselines/<machine>-wgpu.json`, and macroquad's is
-`perf/baselines/<machine>.json`.
+Each backend's numbers compare with its own baseline,
+`perf/baselines/<machine>-<backend>.json`: wgpu's, the usual one, and
+`headless`'s.
 
 ## Compare with the baseline
 
@@ -295,8 +295,8 @@ each. It now closes one frame with both passes' draws.
 - The allocation count is the editor program's; `ember-player` does not
   count.
 - The draw call guess counts the breaks the renderer knows of; text and
-  shapes switching textures inside macroquad are not seen, so a UI
-  (the `editor` case) sends more than it says.
+  shapes are not seen, so a UI (the `editor` case) sends more than it
+  says.
 - Waiting for the GPU every frame stalls its pipeline, so *frame* is a
   little longer than a game pays. It is the same on every run, which is
   what a comparison needs.

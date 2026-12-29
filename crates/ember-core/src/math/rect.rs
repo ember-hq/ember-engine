@@ -2,7 +2,7 @@
 //!
 //! `Rect` is the "top-left + size" spelling; [`crate::math::Aabb`]
 //! is the "min/max" spelling. They round-trip losslessly. Use `Rect` for
-//! UI and layout code (it matches macroquad's convention), `Aabb` for
+//! UI and layout code, `Aabb` for
 //! physics and collision math (it exposes penetration and closest-point).
 
 use crate::math::Aabb;

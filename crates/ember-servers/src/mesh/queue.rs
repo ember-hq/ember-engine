@@ -1,7 +1,7 @@
 //! Sprites gathered into as few draw calls as the picture allows (v0.5
 //! Q10, ADR-126).
 //!
-//! macroquad draws the order it is given and starts a new draw call
+//! A renderer draws the order it is given and starts a new draw call
 //! whenever the texture changes, so sprites of two textures taking
 //! turns (a tree, then a rock, then a tree…) cost a draw call each. The
 //! queue keeps a frame's sprites until something else is drawn, and

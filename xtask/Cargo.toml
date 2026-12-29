@@ -2,7 +2,7 @@
 name = "xtask"
 version.workspace = true
 edition.workspace = true
-description = "Ember workspace checks (layer rules, macroquad imports) and the editor icon build."
+description = "Ember workspace checks (layer rules) and the editor icon build."
 license.workspace = true
 repository.workspace = true
 publish.workspace = true

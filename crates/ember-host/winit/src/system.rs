@@ -3,7 +3,7 @@
 //!
 //! winit knows a window and its events. The clipboard is not one of
 //! them, and a dropped file arrives as a path only: both are
-//! `ember-platform`'s, the same code the macroquad host uses. This file
+//! `ember-platform`'s, shared with the web's host. This file
 //! keeps what waits between two frames and puts it in the frame's
 //! `Input`.
 

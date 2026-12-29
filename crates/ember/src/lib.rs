@@ -47,48 +47,6 @@ pub mod profile_pipe;
 /// Run a game from its project folder (`game.eproject`, ADR-067).
 pub mod project;
 pub use host::{WindowConfig, WindowIcon, open_window};
-#[cfg(feature = "macroquad")]
-#[allow(deprecated)]
-pub use older::{run, run_window, run_window_with};
-
-/// The names from before [`open_window`] (ADR-136). A game that uses
-/// them makes its renderer before there is a window, which only
-/// macroquad can do: they open macroquad's window, on the desktop too,
-/// and go when macroquad does (ADR-145).
-#[cfg(feature = "macroquad")]
-mod older {
-    use super::host::WindowConfig;
-    use ember_core::MainLoop;
-    use ember_input::InputSink;
-
-    /// macroquad's renderer. [`open_window`](crate::open_window) hands a
-    /// game the renderer of its window instead.
-    #[deprecated(note = "use `open_window`, which gives the game its renderer")]
-    pub type MacroquadRenderer = ember_render_macroquad::MacroquadRenderer;
-
-    /// Run `game` inside an already-open macroquad context.
-    #[deprecated(note = "use `open_window`, which gives the game its renderer")]
-    pub async fn run<L: MainLoop + InputSink>(game: L) {
-        ember_render_macroquad::run(game).await;
-    }
-
-    /// Open macroquad's window and run `game` until it ends.
-    #[deprecated(note = "use `open_window`, which gives the game its renderer")]
-    pub fn run_window<L: MainLoop + InputSink + 'static>(
-        title: &str,
-        width: i32,
-        height: i32,
-        game: L,
-    ) {
-        ember_render_macroquad::run_window(title, width, height, game);
-    }
-
-    /// `run_window` with a full `WindowConfig`.
-    #[deprecated(note = "use `open_window`, which gives the game its renderer")]
-    pub fn run_window_with<L: MainLoop + InputSink + 'static>(config: WindowConfig, game: L) {
-        ember_render_macroquad::run_window_with(config, game);
-    }
-}
 
 /// The `AssetServer`: textures, fonts, clips, scenes, hot reload.
 pub use ember_assets as assets;
@@ -121,13 +79,7 @@ pub mod __private {
 
 /// What most game code needs: `use ember::prelude::*;`.
 pub mod prelude {
-    /// The window's sound under its older name, from when macroquad
-    /// played it everywhere: [`crate::host::Audio`].
-    pub use crate::host::Audio as MacroquadAudio;
     pub use crate::host::{WindowConfig, WindowIcon, open_window};
-    #[cfg(feature = "macroquad")]
-    #[allow(deprecated)]
-    pub use crate::older::{MacroquadRenderer, run, run_window, run_window_with};
     pub use ember_core::math::{Rect, Transform2D};
     pub use ember_core::{Color, MainLoop, Object};
     pub use ember_input::prelude::*;

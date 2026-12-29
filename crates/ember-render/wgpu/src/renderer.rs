@@ -5,7 +5,7 @@
 //! placed by the engine's own code (`ember_servers::mesh`), and joins
 //! one list for the frame in the order it was asked. A run of draws
 //! with the same picture, blend and clip is one draw call. Sprites wait
-//! in the queue of ADR-126 first, as on the OpenGL backend, so sprites
+//! in the queue of ADR-126 first, so sprites
 //! of two pictures taking turns still cost few draw calls.
 //!
 //! The node transform is applied here, on the CPU: no model matrix on
@@ -174,7 +174,7 @@ struct Recorded {
     sends: u64,
 }
 
-/// Layers open at once, at most (as on OpenGL).
+/// Layers open at once, at most.
 const MAX_LAYERS: usize = 4;
 
 /// The frame's own surface, kept while draws land on a picture.
@@ -305,7 +305,7 @@ pub struct WgpuRenderer {
 }
 
 fn bytes(color: Color) -> [u8; 4] {
-    // As the OpenGL backend packs a colour: cut, not rounded.
+    // Cut, not rounded.
     [
         (color.r * 255.0) as u8,
         (color.g * 255.0) as u8,
@@ -584,7 +584,7 @@ impl WgpuRenderer {
     }
 
     /// Pixels per unit of the frame itself, also while draws land on a
-    /// picture: text is rasterized for the window, as on OpenGL.
+    /// picture: text is rasterized for the window.
     fn frame_scale(&self) -> f32 {
         self.inside.as_ref().map_or(self.scale, |i| i.scale)
     }
@@ -2538,7 +2538,7 @@ impl RenderingServer for WgpuRenderer {
         if image.width() == 0 || image.height() == 0 {
             return Err(ServerError::Backend("empty image".into()));
         }
-        // Smoothed until the engine says otherwise, as on OpenGL.
+        // Smoothed until the engine says otherwise.
         let filter = TextureFilter::Linear;
         let made = picture(
             &self.gpu,

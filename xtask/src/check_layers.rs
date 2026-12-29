@@ -3,8 +3,7 @@
 //! reaches the engine through the `ember` facade only (v0.3 A4); the
 //! editor is allowed as a dev-dependency, since it is a tool.
 //! Some third-party crates belong to one engine crate only (`OWNED`): the
-//! script VM lives in `ember-script` (ADR-068), like macroquad lives in the
-//! backends (check-macroquad).
+//! script VM lives in `ember-script` (ADR-068).
 //! Uses package names (hyphenated), matching `cargo metadata`.
 
 use std::process::Command;
@@ -19,12 +18,10 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "ember-servers",
             "ember-input",
             "ember-core",
-            // The web's window and the desktop's (ADR-145).
-            "ember-render-macroquad",
+            // The desktop's window and the web's (ADR-145, ADR-150).
             "ember-host-winit",
             "ember-host-web",
-            // The web's sound and the desktop's (ADR-142).
-            "ember-audio-macroquad",
+            // The desktop's sound and the web's (ADR-142, ADR-149).
             "ember-audio-cpal",
             "ember-audio-web",
             "ember-macros",
@@ -44,9 +41,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "ember-servers",
             "ember-input",
             "ember-core",
-            "ember-render-macroquad",
-            // Its tools draw pictures with either backend (ADR-139),
-            // and play a game in either's window.
+            // Its tools draw pictures (ADR-139) and play a game in a
+            // window.
             "ember-render-wgpu",
             "ember-host-winit",
             "ember-audio-cpal",
@@ -80,16 +76,6 @@ const ALLOWED: &[(&str, &[&str])] = &[
     // L0: the Aseprite file reader, beside ember-core (miniz_oxide only).
     ("ember-aseprite", &[]),
     ("ember-input", &["ember-core"]),
-    (
-        "ember-render-macroquad",
-        &[
-            "ember-servers",
-            "ember-core",
-            "ember-input",
-            "ember-gamepads",
-            "ember-platform",
-        ],
-    ),
     // Gamepads, read the same way under every host (ADR-095, ADR-139).
     ("ember-gamepads", &["ember-input"]),
     // The system around a window, asked the same way under every host:
@@ -119,10 +105,9 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "ember-render-wgpu",
         ],
     ),
-    // The second backend (ADR-139): what it draws, and nothing of how a
+    // The renderer (ADR-139): what it draws, and nothing of how a
     // game is played.
     ("ember-render-wgpu", &["ember-servers", "ember-core"]),
-    ("ember-audio-macroquad", &["ember-servers"]),
     // ember-core: its log, to say when no sound device opens.
     ("ember-audio-cpal", &["ember-servers", "ember-core"]),
     // The same, when a page may not or cannot play (ADR-149).

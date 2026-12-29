@@ -29,7 +29,7 @@ use winit::window::{Fullscreen, Window, WindowId};
 use crate::input::Events;
 use crate::system::System;
 
-/// Dev aid, as under macroquad: with `EMBER_SCREENSHOT=out.png` set,
+/// Dev aid: with `EMBER_SCREENSHOT=out.png` set,
 /// frame `EMBER_SCREENSHOT_FRAME` (default 30) is saved to that PNG and
 /// the game stops, so a window's look can be checked from a script.
 struct Screenshot {
@@ -159,7 +159,7 @@ impl UnseenPace {
 }
 
 /// Whether the window's surface is as large as its pixels. With
-/// `high_dpi` off a game draws one pixel to a unit, as under macroquad;
+/// `high_dpi` off a game draws one pixel to a unit;
 /// only macOS can stretch such a surface over a denser window, so
 /// elsewhere the surface always has the window's own pixels.
 fn dense(config: &WindowConfig) -> bool {
@@ -327,10 +327,9 @@ fn cursor(icon: CursorIcon) -> winit::window::CursorIcon {
 /// Which pictures of the icon winit is given: the window's, and the
 /// taskbar's where winit has a second place.
 ///
-/// winit takes one picture for each place, where miniquad handed over
-/// all three sizes:
+/// winit takes one picture for each place:
 /// - **Windows:** the 16 px one in the title bar and the 64 px one in
-///   the taskbar and the window switcher, as under macroquad.
+///   the taskbar and the window switcher.
 /// - **X11:** one picture for every use, so the 64 px one, which the
 ///   window manager scales down.
 /// - **macOS and Wayland:** a window has no icon of its own (the Dock

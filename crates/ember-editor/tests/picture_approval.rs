@@ -9,42 +9,13 @@
 //! (differing pixels red on a dimmed copy of the expected picture).
 //!
 //! The runs need a graphics adapter: they are `#[ignore]`d like the
-//! other picture runs, and run with `make pictures`. wgpu, which draws
-//! them unless told otherwise, needs no display.
+//! other picture runs, and run with `make pictures`. They need no
+//! display.
 //!
 //! * `make pictures-approve` (`EMBER_PICTURE_APPROVE=1`) writes the
 //!   approved pictures again after an intended change.
 //! * `EMBER_PICTURE_STRICT=1` asks for an exact match (no tolerance).
 //! * `EMBER_PICTURE_ONLY=a,b` draws only the cases named.
-//! * `EMBER_BACKEND=macroquad` draws every case as the web does, until
-//!   it moves to wgpu (`make pictures-macroquad`: a hidden window, so
-//!   a display; on Linux with none, under `xvfb-run`).
-//!
-//! # The wgpu backend's pictures
-//!
-//! wgpu draws all twenty cases (ADR-139 to ADR-141). On macOS thirteen
-//! match the OpenGL backend's approved pictures to the pixel, and
-//! `litcheck-relief` but for 2 pixels by one step. The others differ
-//! where an edge lies on a pixel's very centre, which the two graphics
-//! APIs give to opposite sides:
-//!
-//! * `physicscheck-fall` (12 pixels), `safecheck-phone` (98) and
-//!   `wintercheck-blizzard` (2: the slanted edge of a snow streak, and
-//!   one rounding step).
-//! * `snowcheck-walk`, whose snow sits on those centres all along (106
-//!   pixels): it has an approved picture of its own in
-//!   `tests/approved/wgpu/`, the only one.
-//! * `webcheck-looks` (107): its box's top and bottom lie on the
-//!   centres of the light map's pixels, which are two of the picture's,
-//!   so its shadow starts a row of the map apart; with the box a quarter
-//!   unit lower the two backends differ by 4 pixels, one step each.
-//! * `wintercheck-night` (264 past the threshold): its camera shows the
-//!   world at half size, so every star and every edge of the sky's
-//!   bands is on a centre (66 pixels of stars, and three rows a few
-//!   steps off), and the pines and the walker are drawn smaller than
-//!   they are (198 pixels: which texels are left out, as between the
-//!   two GLs). At the camera's own zoom the same night, with its
-//!   lantern, is the same to the pixel.
 //!
 //! See `docs/guides/picture-tests.md`.
 
@@ -52,8 +23,8 @@ use std::path::{Path, PathBuf};
 
 /// A pixel differs when one of its channels is off by more than this
 /// (0 to 255). Tolerance, because the approved pictures come from macOS
-/// (Apple's OpenGL) and CI also draws on Linux (Mesa software GL), which
-/// may round blending and sampling a step differently.
+/// (Metal) and CI draws on Linux (Mesa's software Vulkan), which may
+/// round blending and sampling a step differently.
 const CHANNEL_THRESHOLD: u8 = 8;
 
 /// The picture fails when more than this share of its pixels differ
@@ -313,30 +284,10 @@ fn approved_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/approved")
 }
 
-/// The backend the pictures are drawn with (ADR-135): the
-/// `EMBER_BACKEND` variable, which the `ember-editor play` this test
-/// runs reads too, or the tools' default. `None` for macroquad, whose
-/// pictures the shared ones are.
-fn other_backend() -> Option<String> {
-    let backend = ember_editor::backend::Which::from_env().unwrap();
-    (backend != ember_editor::backend::Which::Macroquad).then(|| backend.name().to_string())
-}
-
-/// Where `name`'s approved picture is read from, and where an approval
-/// writes it. Another backend has a folder of its own,
-/// `tests/approved/<backend>/`, for the pictures it must draw
-/// differently; where it has none, the shared picture is the one to
-/// match.
-fn approved_paths(name: &str) -> (PathBuf, PathBuf) {
-    let shared = approved_dir().join(format!("{name}.png"));
-    match other_backend() {
-        None => (shared.clone(), shared),
-        Some(backend) => {
-            let own = approved_dir().join(backend).join(format!("{name}.png"));
-            let read = if own.exists() { own.clone() } else { shared };
-            (read, own)
-        }
-    }
+/// `name`'s approved picture: where it is read from, and where an
+/// approval writes it.
+fn approved_path(name: &str) -> PathBuf {
+    approved_dir().join(format!("{name}.png"))
 }
 
 /// Whether `name` is drawn in this run: every case, unless
@@ -547,10 +498,10 @@ fn every_demo_and_kit_game_draws_as_approved() {
             case.max_differing.unwrap_or(default_max)
         };
         let actual = draw(case);
-        let (path, approve_to) = approved_paths(case.name);
+        let path = approved_path(case.name);
         if approve {
-            write(&approve_to, &actual);
-            println!("approved {}", approve_to.display());
+            write(&path, &actual);
+            println!("approved {}", path.display());
             continue;
         }
         if !path.exists() {
@@ -619,20 +570,8 @@ fn approved_folder_holds_only_cases() {
     let Ok(dir) = std::fs::read_dir(approved_dir()) else {
         return;
     };
-    // The shared pictures, and each backend's own folder of them.
-    let mut files = Vec::new();
     for entry in dir {
-        let entry = entry.unwrap();
-        if entry.path().is_dir() {
-            for own in std::fs::read_dir(entry.path()).unwrap() {
-                files.push(own.unwrap().file_name());
-            }
-        } else {
-            files.push(entry.file_name());
-        }
-    }
-    for file in files {
-        let file = file.to_string_lossy().into_owned();
+        let file = entry.unwrap().file_name().to_string_lossy().into_owned();
         if file.ends_with(".png") {
             assert!(
                 names.contains(&file),

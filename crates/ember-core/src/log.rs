@@ -3,7 +3,7 @@
 //! Natively [`info`] goes to stdout and [`warn`] and [`error`] to stderr,
 //! as `println!` and `eprintln!` would. On the web (`wasm32`) Rust's own
 //! stdout and stderr go nowhere, so the runner installs the page's
-//! console with [`set_sink`] (`ember-render-macroquad` gives miniquad's
+//! console with [`set_sink`] (`ember-host-web` gives
 //! `console.log`, `console.warn` and `console.error`); until then the
 //! lines go where `println!` would.
 //!

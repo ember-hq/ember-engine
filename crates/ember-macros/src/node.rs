@@ -13,8 +13,6 @@ const ENGINE_CRATES: &[&str] = &[
     "ember-macros",
     "ember-servers",
     "ember-input",
-    "ember-render-macroquad",
-    "ember-audio-macroquad",
     "ember-scene",
     "ember-ui",
     "ember-assets",

@@ -17,12 +17,10 @@
 //   --no-build           use the builds already in <out>/web
 //   --headed <list>      browsers to run with a window, not headless
 //                        (CI: firefox, on a virtual display)
-//   --opt                with --macroquad: build with wasm-opt
 //   --build-only         build, do not play
-//   --macroquad          the games drawn with macroquad, as up to 0.5.0
 //   --out <dir>          builds, screenshots, results.json
-//                        (default: target/browser-matrix, with
-//                        --macroquad target/browser-matrix-macroquad; the table is beside it)
+//                        (default: target/browser-matrix; the
+//                        table is beside it)
 //   --allow <file>       known harmless browser messages
 //                        (default: scripts/browser-matrix/allow.txt)
 //   --inject-error <t>   each page logs console.error(t) once it runs: a
@@ -70,8 +68,6 @@ const options = {
     frames: 300,
     build: true,
     buildOnly: false,
-    opt: false,
-    macroquad: false,
     out: null,
     allow: path.join(HERE, 'allow.txt'),
     injectError: null,
@@ -90,8 +86,6 @@ while (args.length > 0) {
     else if (arg === '--headed') options.headed = value(arg).split(',').filter(Boolean);
     else if (arg === '--frames') options.frames = Number(value(arg));
     else if (arg === '--no-build') options.build = false;
-    else if (arg === '--opt') options.opt = true;
-    else if (arg === '--macroquad') options.macroquad = true;
     else if (arg === '--build-only') options.buildOnly = true;
     else if (arg === '--out') options.out = path.resolve(value(arg));
     else if (arg === '--allow') options.allow = path.resolve(value(arg));
@@ -113,7 +107,7 @@ const games = options.games.map((g) => {
     }
     return { name: path.basename(dir), dir, rel: path.relative(ROOT, dir) };
 });
-options.out ??= path.join(ROOT, `target/browser-matrix${options.macroquad ? '-macroquad' : ''}`);
+options.out ??= path.join(ROOT, 'target/browser-matrix');
 const WEB = path.join(options.out, 'web');
 fs.mkdirSync(options.out, { recursive: true });
 
@@ -139,7 +133,7 @@ if (options.build) {
         console.log(`→ web build of ${game.rel}`);
         const out = path.join(WEB, game.name);
         const result = spawnSync(path.join(ROOT, 'scripts/build-player-web.sh'),
-            [game.dir, '--out', out, ...(options.opt ? [] : ['--no-opt']), ...(options.macroquad ? ['--macroquad'] : [])],
+            [game.dir, '--out', out],
             { cwd: ROOT, stdio: 'inherit' });
         if (result.status !== 0) {
             console.error(`❌ the web build of ${game.rel} failed`);
@@ -373,7 +367,7 @@ const lines = [];
 const failed = results.filter((r) => !r.ok);
 const windowed = options.browsers.filter((b) => options.headed.includes(b));
 const how = windowed.length === 0 ? 'headless' : `headless (${windowed.join(', ')} with a window)`;
-lines.push(`## Browser matrix${options.macroquad ? ', drawn with macroquad' : ''} ${failed.length === 0 ? '✅' : '❌'}`);
+lines.push(`## Browser matrix ${failed.length === 0 ? '✅' : '❌'}`);
 lines.push('');
 lines.push(`${results.length - failed.length} of ${results.length} runs passed: ${games.length} games × `
     + `${options.browsers.length} browsers, ${options.frames} frames timed per run, ${how}, 960×540.`);
@@ -420,7 +414,7 @@ lines.push('');
 const markdown = lines.join('\n');
 
 fs.mkdirSync(path.join(ROOT, 'target'), { recursive: true });
-const table = path.join(ROOT, `target/browser-matrix${options.macroquad ? '-macroquad' : ''}.md`);
+const table = path.join(ROOT, 'target/browser-matrix.md');
 fs.writeFileSync(table, markdown);
 fs.writeFileSync(path.join(options.out, 'results.json'), JSON.stringify({ browsers, results }, null, 2));
 if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${markdown}\n`);

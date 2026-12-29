@@ -42,8 +42,7 @@ pub enum Look {
 }
 
 /// The format of a picture drawn off screen and of every texture. Not
-/// an sRGB one: colours are blended as the numbers they are, as the
-/// OpenGL backend blends them.
+/// an sRGB one: colours are blended as the numbers they are.
 pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 pub struct Gpu {
@@ -203,8 +202,7 @@ impl Gpu {
 
     /// A pipeline that draws through a shader's `fragment` stage (entry
     /// `main`, ADR-138), which reads `group` as its group 1, laid as
-    /// `lay` on a target of `format`. The blend states are the OpenGL
-    /// backend's, one for one.
+    /// `lay` on a target of `format`.
     pub fn material_pipeline(
         &self,
         label: &str,
@@ -303,8 +301,7 @@ impl Gpu {
             operation: BlendOperation::Add,
         };
         // What is there keeps its alpha, but under the plain blend,
-        // which lays alpha as it lays colour: the OpenGL backend's own
-        // states, one for one.
+        // which lays alpha as it lays colour.
         let keep = add(BlendFactor::Zero, BlendFactor::One);
         let over = add(BlendFactor::SrcAlpha, BlendFactor::OneMinusSrcAlpha);
         let mut write_mask = wgpu::ColorWrites::ALL;

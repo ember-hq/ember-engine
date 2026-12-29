@@ -1,7 +1,4 @@
 //! Text helpers on a `RenderingServer`: aligned, shadowed and bold text.
-//! They replace the `centered` / `shadowed` / `draw_bold`
-//! functions games kept after the macroquad `fonts` / `graphics` modules
-//! went away.
 //!
 //! Positions are an **anchor x** and a **baseline y**, as
 //! `RenderingServer::draw_text` takes them. The anchor is the left edge,

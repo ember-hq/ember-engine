@@ -9,7 +9,7 @@
 //!
 //! It is the window of every desktop game (ADR-145). What a game asks of the system around the window (the clipboard, a
 //! saved file, dropped files) is `ember-platform`'s, shared with the
-//! macroquad host (ADR-143); `system` keeps it between two frames.
+//! web's host (ADR-143); `system` keeps it between two frames.
 
 mod input;
 mod run;

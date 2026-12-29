@@ -5,12 +5,9 @@
 //!
 //! They live here, not in a backend, so that the tools read them from
 //! any backend (ADR-135). A backend counts what it has a notion of and
-//! leaves the rest at zero. The macroquad backend, for one, gathers
-//! draws into one GPU draw call until something changes between two of
-//! them: the texture, the model matrix, the material or one of its
-//! uniforms, the render target, the clip. These counters say how often
-//! each happened, so a frame that sends thousands of draw calls shows
-//! why.
+//! leaves the rest at zero. Sprites are gathered into batches of one
+//! texture; these counters say how many batches there were and what
+//! ended them, so a frame that sends thousands of draw calls shows why.
 
 /// The counts of one frame. See the module docs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -26,17 +23,10 @@ pub struct RenderStats {
     /// texture, ADR-126) and each sprite that could not wait (an effect,
     /// a material, another blend).
     pub batches: u64,
-    /// Sprites drawn under a model matrix that the backend got as is:
-    /// in the macroquad backend each new matrix starts a draw call.
-    pub model_draws: u64,
     /// Sprite batches drawn with another texture than the one before.
     pub texture_switches: u64,
-    /// A material picked, or one of its uniforms or textures set.
-    pub material_changes: u64,
     /// The queue drawn before the frame's end.
     pub flushes: u64,
-    /// Drawing moved to another picture (render target) or back.
-    pub target_switches: u64,
     /// Vertices the renderer itself built (sprites, normal maps, lights,
     /// shadows); text and shapes are not counted.
     pub vertices: u64,
@@ -47,25 +37,21 @@ impl RenderStats {
     /// each other thing that starts one. Text and shapes changing
     /// textures inside the backend are not seen, so a UI sends more.
     pub fn draw_calls_guess(&self) -> u64 {
-        (self.batches + self.material_changes + self.flushes + self.target_switches).max(1)
+        (self.batches + self.flushes).max(1)
     }
 
     /// One line for a log: `~2 draw calls: 4000 draws, …`.
     pub fn line(&self) -> String {
         format!(
-            "~{} draw calls: {} draws, {} sprites ({} placed) in {} batches, {} under a model \
-             matrix, {} texture switches, {} material changes, {} flushes, {} target switches, \
-             {} vertices",
+            "~{} draw calls: {} draws, {} sprites ({} placed) in {} batches, \
+             {} texture switches, {} flushes, {} vertices",
             self.draw_calls_guess(),
             self.draws,
             self.sprites,
             self.placed,
             self.batches,
-            self.model_draws,
             self.texture_switches,
-            self.material_changes,
             self.flushes,
-            self.target_switches,
             self.vertices
         )
     }
@@ -80,13 +66,11 @@ mod tests {
         let s = RenderStats {
             batches: 3,
             texture_switches: 2,
-            material_changes: 1,
             flushes: 4,
-            target_switches: 5,
             ..Default::default()
         };
-        assert_eq!(s.draw_calls_guess(), 13);
-        assert!(s.line().starts_with("~13 draw calls"));
+        assert_eq!(s.draw_calls_guess(), 7);
+        assert!(s.line().starts_with("~7 draw calls"));
         assert_eq!(RenderStats::default().draw_calls_guess(), 1);
     }
 }

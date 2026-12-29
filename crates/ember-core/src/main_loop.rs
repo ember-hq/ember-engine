@@ -35,8 +35,8 @@ pub enum PlatformRequest {
     /// Natively only: a browser paces its page itself.
     FrameCap(Option<u32>),
     /// Make the window as large as the screen's usable area (below the
-    /// menu bar, beside the Dock): not fullscreen. On macOS; elsewhere
-    /// the window keeps its size, as miniquad cannot read the screen's.
+    /// menu bar, beside the Dock): not fullscreen. Does nothing on the
+    /// web.
     Maximize,
     /// Shake the phone for this many milliseconds (v0.5 H3): the web's
     /// `navigator.vibrate`, where the browser has it (Android browsers;

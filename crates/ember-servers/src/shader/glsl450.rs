@@ -1,6 +1,5 @@
-//! The second form of a shader (ADR-138): the same `.eshader`, written
-//! out as GLSL 4.50 for a backend that takes its shaders through naga
-//! (wgpu).
+//! A shader as the renderer reads it (ADR-138): the `.eshader` written
+//! out as GLSL 4.50, which naga takes.
 //!
 //! The game's code is GLSL ES 1.00 and stays so. Most of the difference
 //! is in the lines the engine writes itself: the parameters gathered in
@@ -90,7 +89,7 @@ layout(location = 0) out vec4 ember_frag_color;
             );
         };
         picture(&mut out, 0, "ember_picture");
-        // The name the older form gives the drawn picture.
+        // The names a file may give the drawn picture.
         let drawn = match target {
             ShaderTarget::Picture => "Texture",
             ShaderTarget::Screen => "_ScreenTexture",
@@ -155,10 +154,9 @@ vec2 uv_at(vec2 local) {{ return mix(ember_bounds.xy, ember_bounds.zw, local); }
             .count() as u32
     }
 
-    /// The whole fragment shader as GLSL 4.50, for naga. It draws what
-    /// [`glsl_for`](Self::glsl_for) draws; the file's lines are in the
-    /// same order, [`lines_before_450`](Self::lines_before_450) further
-    /// down.
+    /// The whole fragment shader as GLSL 4.50, for naga. The file's lines
+    /// are in the same order,
+    /// [`lines_before_450`](Self::lines_before_450) further down.
     pub fn glsl450(&self, target: ShaderTarget, variant: ShaderVariant) -> String {
         let (body, pairs) = body450(&self.body, &self.param_lines);
         let mut out = self.prelude450(target, variant, &pairs);
@@ -184,7 +182,7 @@ fn name450(name: &str) -> Cow<'_, str> {
     }
 }
 
-/// A word of the second form as the file wrote it: the reverse of the
+/// A word of the GLSL 4.50 as the file wrote it: the reverse of the
 /// word changes, for a message.
 #[cfg(feature = "naga")]
 pub(super) fn written(word: &str) -> &str {
@@ -201,7 +199,7 @@ pub(super) fn written(word: &str) -> &str {
 /// A word naga's GLSL reader takes for a keyword or a type, and that
 /// GLSL ES 1.00 neither uses nor reserves: a game may have called a
 /// variable or a function so. (`flat`, `double`, `switch` and the like
-/// are reserved in ES 1.00 too: a GL driver refuses them already.)
+/// are reserved in ES 1.00 too.)
 fn newer_word(word: &str) -> bool {
     if matches!(
         word,
@@ -468,21 +466,6 @@ mod tests {
     }
 
     #[test]
-    fn the_older_form_keeps_its_lines_for_every_variant() {
-        let code = code("vec4 fragment() {\n    return pick(UV);\n}\n");
-        for target in [ShaderTarget::Picture, ShaderTarget::Screen] {
-            let first = ShaderCode::lines_before(target) as usize;
-            for variant in ShaderVariant::ALL {
-                let out = code.glsl_for(target, variant);
-                assert_eq!(out.lines().nth(first), Some("vec4 fragment() {"));
-                assert!(out.starts_with("#version 100\n"));
-            }
-        }
-        let multiply = code.glsl_for(ShaderTarget::Picture, ShaderVariant::Multiply);
-        assert_eq!(multiply.lines().nth(1), Some("#define EMBER_MULTIPLY"));
-    }
-
-    #[test]
     fn parameters_are_in_one_block_in_their_order() {
         let code = code(
             "uniform vec3 tint = vec3(1.0, 1.0, 1.0);\n\
@@ -586,21 +569,21 @@ mod tests {
     }
 
     #[test]
-    fn every_built_in_has_both_forms() {
+    fn every_built_in_is_written_out() {
         for builtin in Builtin::ALL {
             let code = builtin.code();
             for target in [ShaderTarget::Picture, ShaderTarget::Screen] {
                 for variant in ShaderVariant::ALL {
                     let new = code.glsl450(target, variant);
-                    let old = code.glsl_for(target, variant);
                     assert!(new.starts_with("#version 450\n"));
-                    // Nothing of the older form is left in the newer.
+                    // Nothing of the file's older words is left.
                     for gone in ["gl_FragColor", "varying", "texture2D(", "highp", "lowp"] {
                         assert!(!new.contains(gone), "{}: {gone}", builtin.name());
                     }
+                    let end = code.lines_before_450() as usize + code.body.lines().count();
                     assert_eq!(
-                        new.lines().count() as u32 - code.lines_before_450(),
-                        old.lines().count() as u32 - ShaderCode::lines_before(target),
+                        new.lines().nth(end),
+                        Some("void main() {"),
                         "{}",
                         builtin.name()
                     );

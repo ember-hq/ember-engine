@@ -2,14 +2,13 @@
 //!
 //! The desktop's backend is the engine's own mixer on the system's
 //! device (`ember-audio-cpal`, ADR-142); the web's is the browser
-//! (`ember-audio-macroquad`), which does less: where the two differ,
-//! the methods below say so.
+//! (`ember-audio-web`, ADR-149). A game hears the same from both.
 
 use crate::{AudioClipId, AudioFeature, ServerError, SoundId};
 
 pub trait AudioServer {
-    /// Play `clip` at `volume` (0..1) and `pitch` (1.0 = normal; the
-    /// web plays as recorded, see `supports(PitchShift)`). Returns a
+    /// Play `clip` at `volume` (0..1) and `pitch` (1.0 = normal, see
+    /// `supports(PitchShift)`). Returns a
     /// `SoundId` which can be passed to `stop`. Finished sounds are
     /// auto-removed; `stop` on a finished sound is a no-op.
     fn play(&mut self, clip: AudioClipId, volume: f32, pitch: f32) -> SoundId;
@@ -26,16 +25,13 @@ pub trait AudioServer {
 
     /// Change a playing sound's `volume` (0..1, before the master
     /// volume), for fades (ADR-069's `MusicPlayer`). A finished or
-    /// unknown sound is ignored. In the older web player
-    /// (macroquad) this and `stop` reach every sound of the same clip.
+    /// unknown sound is ignored.
     fn set_volume(&mut self, sound: SoundId, volume: f32);
 
     fn stop(&mut self, sound: SoundId);
     fn stop_all(&mut self);
 
     /// Master volume, 0..1, of everything: what is playing follows it.
-    /// In the older web player (macroquad) it is applied to every
-    /// subsequent `play` only.
     fn set_master_volume(&mut self, volume: f32);
     fn master_volume(&self) -> f32;
 

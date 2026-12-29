@@ -1,8 +1,8 @@
 //! Trait definitions for Ember's server subsystems.
 //!
 //! Three traits, one shared error type, one shared set of opaque handles.
-//! Backends (`ember-render-macroquad`, `ember-audio-macroquad`, future
-//! `ember-render-wgpu`) implement these; `ember_scene` and `ember_ui`
+//! Backends (`ember-render-wgpu`, `ember-audio-cpal`, `ember-audio-web`)
+//! implement these; `ember_scene` and `ember_ui`
 //! consume them through `&mut dyn Trait`.
 //!
 //! ## Testing

@@ -35,25 +35,22 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-      # Windows, OpenGL and sound for macroquad; udev for gamepads (gilrs).
+      # Sound (cpal); udev for gamepads (gilrs).
       - name: Linux libraries
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev
       - uses: Swatinem/rust-cache@v2
       - name: clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: layer gate
         run: cargo run -q --locked -p xtask -- check-layers
-      - name: macroquad gate
-        run: cargo run -q --locked -p xtask -- check-macroquad
       - name: tests
         run: cargo test --workspace --locked --no-fail-fast
 
   # Approved pictures of every demo and kit game (Q6): each is drawn with
   # the editor's headless `play` and compared with tests/approved/. Linux
-  # only: GitHub's macOS runners have no OpenGL context, so no window
-  # opens. The approved pictures come from macOS; Linux (Mesa software GL
-  # under Xvfb) is checked with a small tolerance
+  # only, where Mesa draws in software: the approved pictures come from
+  # macOS, so they are compared with a small tolerance
   # (docs/guides/picture-tests.md). macOS and Windows are checked by the
   # developers with `make pictures`.
   pictures:
@@ -63,25 +60,18 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: Linux libraries
-        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev xvfb libgl1-mesa-dri libglx-mesa0 mesa-vulkan-drivers
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev xvfb libgl1-mesa-dri libglx-mesa0 mesa-vulkan-drivers
       - uses: Swatinem/rust-cache@v2
-      - name: pictures with macroquad, as on the web (virtual display, software GL)
-        env:
-          EMBER_BACKEND: macroquad
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          EMBER_PICTURE_OUT: ${{ github.workspace }}/picture-diffs
-        run: xvfb-run -a -s "-screen 0 1280x720x24" cargo test --locked -p ember-editor --test picture_approval -- --ignored --nocapture
-      # wgpu, the desktop's backend, needs no window and no display:
-      # Mesa's software Vulkan (lavapipe) draws. Its own pixel tests
-      # first, which must find an adapter here, then the games it draws.
+      # wgpu needs no window and no display: Mesa's software Vulkan
+      # (lavapipe) draws. Its own pixel tests first, which must find an
+      # adapter here, then the games it draws.
       - name: wgpu draws (software Vulkan, no display)
         env:
           EMBER_WGPU_REQUIRED: "1"
         run: cargo test --locked -p ember-render-wgpu -- --nocapture
-      - name: pictures with wgpu (software Vulkan, no display)
+      - name: pictures (software Vulkan, no display)
         env:
-          EMBER_BACKEND: wgpu
-          EMBER_PICTURE_OUT: ${{ github.workspace }}/picture-diffs/wgpu
+          EMBER_PICTURE_OUT: ${{ github.workspace }}/picture-diffs
         run: cargo test --locked -p ember-editor --test picture_approval -- --ignored --nocapture
       # `render`, `play` and test scenes themselves: lights, relief,
       # screen passes, the hands, checked by their pixels.
@@ -108,7 +98,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       # For the native player, which lists a game's files.
       - name: Linux libraries
-        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev
       - name: WASI SDK (Luau's C++)
         run: scripts/setup-wasi.sh
       - name: web build of the player
@@ -119,7 +109,6 @@ jobs:
           source crates/ember-script/web/wasi-env.sh
           cargo clippy --locked --target wasm32-unknown-unknown -p ember-audio-web --lib --examples -- -D warnings
           cargo clippy --locked --target wasm32-unknown-unknown -p ember-player -- -D warnings
-          cargo clippy --locked --target wasm32-unknown-unknown -p ember-player --no-default-features --features macroquad -- -D warnings
           cargo clippy --locked --target wasm32-unknown-unknown -p ember-render-wgpu -p ember-host-web -- -D warnings
 
   # The browser matrix (Q7): web builds of four games played in headless
@@ -129,19 +118,7 @@ jobs:
   # Mesa llvmpipe in Firefox and WebKit), so the times are for comparing
   # runs, not real-device numbers (docs/guides/browser-matrix.md).
   browsers:
-    name: browser matrix${{ matrix.suffix }}
-    # Twice, side by side: the page players get, and the older one drawn
-    # with macroquad until that goes (ADR-150), on the same games.
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - suffix: ""
-            flag: ""
-            out: browser-matrix
-          - suffix: " (macroquad)"
-            flag: --macroquad
-            out: browser-matrix-macroquad
+    name: browser matrix
     # A named Ubuntu, not `latest`: Playwright installs its browsers for
     # the Ubuntu versions it knows, and `latest` moved to one that the
     # pinned playwright-core does not know. Move the two together.
@@ -152,12 +129,10 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-        with:
-          key: ${{ matrix.out }}
       # For the native player, which lists a game's files; Mesa for
       # software WebGL.
       - name: Linux libraries
-        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev libgl1-mesa-dri libegl1 xvfb libglx-mesa0
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libgl1-mesa-dri libegl1 xvfb libglx-mesa0
       - name: WASI SDK (Luau's C++)
         run: scripts/setup-wasi.sh
       - uses: actions/setup-node@v4
@@ -185,11 +160,11 @@ jobs:
         working-directory: scripts/browser-matrix
         run: npx --no-install playwright-core install-deps chromium firefox webkit
       - name: Web builds
-        run: node scripts/browser-matrix/matrix.mjs ${{ matrix.flag }} --build-only
+        run: node scripts/browser-matrix/matrix.mjs --build-only
       # The gate itself: a page that logs a console error must fail.
       - name: The matrix fails on a console error
         run: |
-          if env -u GITHUB_STEP_SUMMARY node scripts/browser-matrix/matrix.mjs ${{ matrix.flag }} --no-build \
+          if env -u GITHUB_STEP_SUMMARY node scripts/browser-matrix/matrix.mjs --no-build \
               --browsers chromium --games crates/ember-player/demo --frames 60 \
               --inject-error "glBindTexture called with an already deleted texture ID 7!"; then
             echo "::error::the browser matrix passed a page with a console error"
@@ -198,16 +173,16 @@ jobs:
       # Firefox with a window, on a virtual display: headless, it finds no
       # GL driver on Linux ("Exhausted GL driver options") and has no WebGL.
       - name: browser matrix
-        run: xvfb-run -a -s "-screen 0 1280x720x24" node scripts/browser-matrix/matrix.mjs ${{ matrix.flag }} --no-build --headed firefox
+        run: xvfb-run -a -s "-screen 0 1280x720x24" node scripts/browser-matrix/matrix.mjs --no-build --headed firefox
       - name: Upload the screenshots and results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.out }}
+          name: browser-matrix
           path: |
-            target/${{ matrix.out }}/*.png
-            target/${{ matrix.out }}/results.json
-            target/${{ matrix.out }}.md
+            target/browser-matrix/*.png
+            target/browser-matrix/results.json
+            target/browser-matrix.md
           if-no-files-found: ignore
 
   # The untouched platforms (docs/guides/untouched-platforms.md): what
@@ -234,7 +209,7 @@ jobs:
       # (cursor, screens, keyboard) and xwd, which takes the screenshots.
       - name: Linux libraries
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev xvfb mesa-vulkan-drivers vulkan-tools libxcursor1 libxrandr2 libxi6 libxkbcommon-x11-0 x11-apps
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev xvfb mesa-vulkan-drivers vulkan-tools libxcursor1 libxrandr2 libxi6 libxkbcommon-x11-0 x11-apps
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: untouched
@@ -298,7 +273,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: Linux libraries
-        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev xvfb mesa-vulkan-drivers libxcursor1 libxrandr2 libxi6 libxkbcommon-x11-0
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev xvfb mesa-vulkan-drivers libxcursor1 libxrandr2 libxi6 libxkbcommon-x11-0
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: untouched
@@ -344,7 +319,7 @@ jobs:
       # As the jobs above, plus the sound server, its tools (pactl,
       # parec) and ALSA's door to it.
       - name: Linux libraries
-        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev xvfb mesa-vulkan-drivers libxcursor1 libxrandr2 libxi6 libxkbcommon-x11-0 pulseaudio pulseaudio-utils libasound2-plugins
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev xvfb mesa-vulkan-drivers libxcursor1 libxrandr2 libxi6 libxkbcommon-x11-0 pulseaudio pulseaudio-utils libasound2-plugins
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: untouched

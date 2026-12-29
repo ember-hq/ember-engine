@@ -1,9 +1,7 @@
 //! Backend-agnostic RGBA color.
 //!
 //! `#[repr(C)]` so backends can cast to their own color type without
-//! a per-call conversion. Every engine crate talks in `ember_core::Color`;
-//! `ember_render_macroquad` is the only crate that converts to
-//! `macroquad::Color`.
+//! a per-call conversion. Every engine crate talks in `ember_core::Color`.
 
 /// RGBA color, each channel in `[0.0, 1.0]`.
 ///

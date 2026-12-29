@@ -15,9 +15,6 @@
 //!   tests run on the desktop with a page that is not there.
 //! * `browser`: [`Browser`], the real page. Only on wasm32, and the
 //!   only place that names web-sys.
-//!
-//! Nothing uses the crate yet: today's web build plays through
-//! `ember-audio-macroquad`.
 
 #[cfg(target_arch = "wasm32")]
 mod browser;

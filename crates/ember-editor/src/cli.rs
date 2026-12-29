@@ -105,8 +105,7 @@ play options:
   -o folder        where pictures go (default: here); for render, the file
   --size WxH       picture size in pixels (default: the game's window)
   --seed N         where math.random starts (default 1): runs are the same
-  --backend <b>    what draws: wgpu (default; no display needed),
-                   macroquad (as on the web; opens a hidden window), or
+  --backend <b>    what draws: wgpu (default; no display needed), or
                    headless (the game runs, nothing is drawn, no GPU
                    needed, no pictures);
                    else the EMBER_BACKEND variable

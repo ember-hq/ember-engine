@@ -295,16 +295,12 @@ fn a_shader_the_compiler_refuses_says_the_files_line() {
     let assets = AssetServer::new(&dir).unwrap();
     let mut tree = with(vec![Box::new(sprite("shaders/glow.eshader"))]);
     let mut r = MockRenderer::new();
-    let offset = ember_servers::ShaderCode::lines_before(ember_servers::ShaderTarget::Picture);
-    r.refuse_shaders = Some(format!(
-        "Fragment shader error:\nERROR: 0:{}: 'pick' : no matching overloaded function found",
-        offset + 4
-    ));
+    r.refuse_shaders = Some((4, "no function `pick` takes these values".into()));
     step(&mut tree, &mut r, Some(&assets), 0.0);
     let errors = tree.take_script_errors();
     assert_eq!(errors.len(), 1);
     assert!(
-        errors[0].starts_with("shaders/glow.eshader:4: 'pick' : no matching"),
+        errors[0].starts_with("shaders/glow.eshader:4: no function `pick`"),
         "{}",
         errors[0]
     );

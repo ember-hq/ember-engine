@@ -21,8 +21,7 @@
 //! units. Measuring and placing follow the same steps, kerning
 //! included, so a text is as wide as it is drawn.
 //!
-//! The rasterizer is `fontdue`, which macroquad uses too: the numbers
-//! and the pixels are the ones the macroquad backend gave before.
+//! The rasterizer is `fontdue`.
 
 use crate::{FontId, ServerError, TextMetrics};
 use ember_core::Image;
@@ -32,8 +31,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 /// The font text is drawn with when a game names none: ProggyClean, a
-/// small pixel font (MIT, see `assets/ProggyClean-LICENSE.txt`). It is
-/// the one macroquad carries, so a game's default text looks as before.
+/// small pixel font (MIT, see `assets/ProggyClean-LICENSE.txt`).
 pub const BUILTIN_FONT: &[u8] = include_bytes!("../assets/ProggyClean.ttf");
 
 /// A page's side in pixels. A glyph that does not fit gets a page of
