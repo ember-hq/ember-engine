@@ -165,6 +165,22 @@ blizzard's time went into sending many small pieces of the picture.
    `mats.rs`) apart from their number in memory. Numbers in memory are in an
    order the rules need and move when a material is added; saved codes never
    change. A body's pixels are saved as air.
+30. **A piece of ground knows where the ground goes on.** The ground is many
+    solid pieces, and a rigid body that slid from one to the next met the side
+    of the next one, inside the ground: it stopped, hopped or tumbled, on flat
+    soil too. Each piece now carries the height of the ground past both its
+    sides (`GroundEdge`). A side where the ground goes on pushes nothing,
+    neither in a contact nor in the test for fast bodies; there the piece is
+    one link of a chain and only its top holds. Open sides and walls push as
+    before. Pieces also go on inside the matter over their block, so that
+    nothing that falls along a wall lands on a hidden top.
+31. **The stairs of a gentle slope are a straight line.** A step of one pixel
+    is taken over up to 8 columns each side, half way to the next step at
+    most. Not beside an edge or a wall, nor in loose snow and soil, which a
+    body goes into.
+32. **What slides on packed snow does not dig.** Up to 2 pixels of snow of 500
+    kg/m³ or more under a sole stay, unless the body presses into them faster
+    than such snow gives way.
 
 Measured on an Apple M2 Pro, 780 × 360, release, the physics step alone (mean,
 best of three runs):
