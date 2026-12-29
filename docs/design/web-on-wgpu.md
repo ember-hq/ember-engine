@@ -294,6 +294,24 @@ once at first, and Chromium refused them, the player's wasm too: now 64
 are on their way at a time. The work in WebKit is WebGL2's; Safari 26
 has WebGPU, which was not timed.
 
-Not checked: Firefox here (CI's matrix has it), the whole player on
-WebGPU (headless Chromium finds no adapter and takes WebGL2), a real
-browser window, phones, a real pad, and how it sounds.
+**A lost file is asked for again**, three more times, a little later
+each time. A small server dropped two of the 2,984 and the game stopped
+there. With a server that drops the first three requests of every script
+the game now starts, in both browsers; a file that never comes is named
+on the page.
+
+**On a real GPU**, the same game in the desktop app's Chromium 156 (Apple
+silicon, 524 × 785, the pane in view), 300 frames:
+
+| | Frame | Work a frame |
+| --- | --- | --- |
+| WebGPU | 8.3 ms (120 a second) | 2.2 ms |
+| WebGL2 | 8.3 ms (120 a second) | 1.9 ms |
+| macroquad | 9.3 ms (107 a second) | 1.6 ms |
+
+One earlier run on WebGPU, just after the pane was brought into view,
+held 37 a second. It did not come back and its cause is not known. With
+the pane hidden every canvas is slow there, on both backends.
+
+Not checked: Firefox here (CI's matrix has it), Safari itself, phones, a
+real pad, and how it sounds.
