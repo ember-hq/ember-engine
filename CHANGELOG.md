@@ -14,6 +14,16 @@ the starter kit.
   itself, at the pace of real heat. Scripts fill it (`put`, `pour`), dig it
   (`dig_circle`, `press_snow`) and ask what is there (`matter_at`, `top_y`).
   Bodies do not stand on it yet. See `docs/guides/matter.md`.
+- **`Grains2D`: sand, a hundred thousand grains of it.** Small round
+  bodies that fall, pile up at a slope, run through gaps, turn wheels and
+  carry crates, all in one node, on all of the processor's cores. Scripts
+  pour, push, take away and count them: `fill_grains`, `pour_grains`,
+  `push_grains`, `blast_grains`, `remove_grains`, `count_grains`. See
+  "Sand and other loose grains" in the physics guide (ADR-154).
+- **The hourglass demo**, `crates/ember-player/hourglass`: 100,000 grains
+  in a glass that turns over, with wheels, crates, lanterns and 200
+  hopping critters, at 60 frames a second.
+- `RenderingServer::draw_dots` draws many circles of one picture at once.
 - **`make perf-game` finds a game's slow frames.** Its report ends with
   the ten slowest frames, by number, and where their time went: scripts,
   physics, process, UI, draw, allocations and the slowest scripts, next
