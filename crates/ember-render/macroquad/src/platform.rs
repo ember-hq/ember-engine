@@ -439,8 +439,10 @@ mod sys {
         }
     }
 
+    /// Asked by the page's loader before `main`: see `page.rs`.
     #[unsafe(no_mangle)]
     pub extern "C" fn ember_platform_crate_version() -> u32 {
+        crate::page::install_hooks();
         super::PLUGIN_VERSION
     }
 }
