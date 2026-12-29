@@ -207,10 +207,9 @@ Each is one pull request, and today's web build works after each.
 2, 3, 4 and 6 can run side by side at once. 5 needs 2 and 4; 7 needs 5;
 8 needs 3 and 5, and can overlap 6 and 7. 9 needs them all, then 10.
 
-**Where it is.** 1 to 9 are written. `build-player-web.sh <game>` and the
-editor's export make the page on wgpu; `--macroquad` makes the older one,
-and CI plays the matrix on both. The bounds are in section 9. The checks
-9 asks for on phones and in Safari itself are still to do. Then 10.
+**Where it is.** All ten are written (10: ADR-152). The bounds are in
+section 9. The checks 9 asks for on phones and in Safari itself are still
+to do.
 
 ## 7. What was run
 

@@ -42,26 +42,47 @@ the starter kit.
   - An export now holds `ember-player.js` and `ember-player_bg.wasm`;
     `ember-player.wasm`, `mq_js_bundle.js`, `ember_storage.js` and
     `ember_platform.js` are gone from it.
-  - If your game has a page or a crate of its own, take
-    `crates/ember-player/web/index.html` as the model and give the crate
-    the `wgpu-web` feature, or pass `--macroquad` to
-    `scripts/build-web.sh`: that makes the older player, for one more
-    version.
+  - If your game has a page of its own, start it again from
+    `crates/ember-player/web/index.html`: `scripts/build-web.sh` refuses
+    a page that loads `mq_js_bundle.js`, and says so. Its option
+    `--no-opt` is gone.
 - **A frame is sent to the GPU once**, on the desktop too, where every
   pass had a send of its own.
 - **A web page no longer needs `wasi_shim.js`.** What Luau's C++ runtime
-  asks of the browser is inside the wasm now. If your game has a page of
-  its own, take the line `<script src="wasi_shim.js"></script>` out of it,
-  and the copy of that file out of your build script. Both still work for
-  one more version: the file is empty. If you keep your own copy of
-  `web/wasi-env.sh`, take the new one, which no longer exports
+  asks of the browser is inside the wasm now. If you keep your own copy
+  of `web/wasi-env.sh`, take the new one, which no longer exports
   `__wasm_call_ctors`.
+- `ember-editor perf` reads and saves a baseline as
+  `<machine>-<backend>.json` for every backend.
+- Building a game on Linux no longer needs `libx11-dev`, `libxi-dev` and
+  `libgl1-mesa-dev`.
+
+### Removed
+
+- **macroquad** (ADR-152), which drew every game up to 0.4 and the web's
+  up to 0.5.0. A game made in the editor needs no change. In a game built
+  in Rust:
+  - `run`, `run_window`, `run_window_with` and `MacroquadRenderer`,
+    deprecated in 0.5.0, are gone: use
+    `ember::open_window(config, |renderer, audio| game)`. The prelude's
+    `MacroquadAudio` is gone too: the window hands the game its audio.
+  - The crates `ember-render-macroquad` and `ember-audio-macroquad`, and
+    the `macroquad` feature of `ember`, are gone. A game that called
+    macroquad itself asks the engine instead (`PlatformRequest` for the
+    window's fullscreen, for one).
+- `--backend macroquad` in `ember-editor play`, `render`, `test` and
+  `perf`, and `EMBER_BACKEND=macroquad`: `wgpu` and `headless` are left.
+- The GLSL ES 1.00 form of a shader (`ShaderCode::glsl`, `glsl_for`,
+  `lines_before`, `compile_error`): the engine checks and compiles
+  shaders through `glsl450` and `wgsl`. `.eshader` files are written as
+  before. A `MockRenderer`'s `refuse_shaders` takes a line and a message.
+- `RenderStats`' `model_draws`, `material_changes` and `target_switches`,
+  which only macroquad counted.
 
 ### Fixed
 
-- On the web, what a game built in Rust logs before its window opens, or
-  when it is started with `ember::run`, reaches the browser's console,
-  and the profiler has its clock there.
+- On the web, what a game built in Rust logs before its window opens
+  reaches the browser's console, and the profiler has its clock there.
 
 ## [0.5.0] — 2026-12-28
 

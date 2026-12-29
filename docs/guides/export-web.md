@@ -156,9 +156,10 @@ Measured with the demo:
 - **Each export starts clean**: the editor deletes `export/web` and
   writes it again. Do not keep anything of your own there.
 - **Coming from 0.5.0 or earlier?** The files are other ones, and players
-  keep their saves. If something is wrong with the new page, `scripts/build-web.sh
-  ember-player --crate-dir crates/ember-player --macroquad --out
-  target/release/web-player` makes the older one, for one more version.
+  keep their saves. A page of your own starts again from
+  `crates/ember-player/web/index.html`: the scripts the older one loads
+  (`mq_js_bundle.js`, `ember_storage.js`, `ember_platform.js`,
+  `wasi_shim.js`) are no longer made.
 
 ## 3. Test it on your machine
 
@@ -317,7 +318,7 @@ jobs:
       - name: Linux libraries (for the editor)
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev
+          sudo apt-get install -y build-essential pkg-config libasound2-dev libudev-dev
       - name: Build the editor and both players
         working-directory: ember-engine
         run: |

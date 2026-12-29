@@ -7,11 +7,11 @@ A 2D game engine in Rust, with a node/scene model, signals, swappable servers an
 - **Backend**: on the desktop winit and wgpu (Metal, Vulkan, Direct3D 12, OpenGL ES 3) with the engine's own sound mixer over cpal; on the web wgpu too (WebGPU, else WebGL2), with sound played by the browser (ADR-150). Each library is named by its backend crate only
 - **Math**: glam 0.27 · **Data**: serde + RON (`.escene` scenes, `.ron` content) · **Native config**: dotenvy (`.env`)
 - **Targets**: native (macOS, Linux, Windows) + `wasm32-unknown-unknown`
-- **Quality gate**: `make ci` — rustfmt, clippy with `-D warnings`, the architecture gates and all tests
+- **Quality gate**: `make ci` — rustfmt, clippy with `-D warnings`, the architecture gate and all tests
 
 ## Architecture
 
-Engine crates sit in layers; each may only depend on the layers below it (checked by `make layers`). Games depend on the `ember` facade, never on macroquad (checked by `make macroquad`).
+Engine crates sit in layers; each may only depend on the layers below it (checked by `make layers`). Games depend on the `ember` facade, never on a crate below it (checked too).
 
 | Layer | Crate | Role |
 |---|---|---|
@@ -22,7 +22,6 @@ Engine crates sit in layers; each may only depend on the layers below it (checke
 | L2 Backend | `ember-host-winit`, `ember-render-wgpu`, `ember-audio-cpal` | The desktop: the window and its input, what draws in it, the sound device |
 | L2 Backend | `ember-host-web` | The web: a page's canvas, its input, files and saves |
 | L2 Backend | `ember-audio-web` | The web's sound, played by the browser |
-| L2 Backend | `ember-render-macroquad`, `ember-audio-macroquad` | The only crates that import macroquad: the older web player and the older `run_window` names. They go next (ADR-134) |
 | L3 Scene | `ember-scene` | `NodeTree`, signals, groups, `PackedScene` / `.escene`, the built-in nodes (lights, `ScreenEffect`…), materials, the profiler, `SceneLoop` |
 | L3 Scene | `ember-ui` | UI nodes: buttons, labels, containers, `ScrollContainer` |
 | L3 Scene | `ember-assets` | `AssetServer`: textures, fonts, clips, shaders, hot reload; `Storage` and the save kit |
@@ -76,7 +75,7 @@ make test                   # whole workspace
 make test-engine            # the engine crates
 make test-crate CRATE=ember-scene
 make check                  # clippy, warnings as errors
-make gates                  # layer and macroquad architecture checks
+make gates                  # the architecture check: who may depend on whom
 make ci                     # everything CI runs, before each push
 ```
 

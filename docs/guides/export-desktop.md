@@ -34,7 +34,7 @@ game on any Mac like yours, with no Rust and no editor needed.
 - **On Linux**: a C++ compiler and the libraries for the window, sound and
   gamepads:
   ```sh
-  sudo apt install build-essential pkg-config libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev
+  sudo apt install build-essential pkg-config libasound2-dev libudev-dev
   ```
 - **On Windows**: the "Desktop development with C++" tools from Visual
   Studio (rustup offers to install them), and Git Bash or WSL to run
@@ -503,7 +503,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev
+          sudo apt-get install -y build-essential pkg-config libasound2-dev libudev-dev
       - name: Build the editor and the desktop player
         working-directory: ember-engine
         run: cargo build --release -p ember-editor -p ember-player

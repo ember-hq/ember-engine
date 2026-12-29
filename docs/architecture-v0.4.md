@@ -9,8 +9,8 @@ what changed [`CHANGELOG.md`](../CHANGELOG.md).
 
 ## Crates
 
-Each crate depends only on the layers below it (`make layers`), and only
-the two backend crates import macroquad (`make macroquad`).
+Each crate depends only on the layers below it, and an outside crate
+such as wgpu or winit belongs to one crate only (`make layers`).
 
 | Layer | Crate | Owns |
 |---|---|---|
@@ -18,9 +18,7 @@ the two backend crates import macroquad (`make macroquad`).
 | L1 | `ember-macros` | `#[derive(Node)]`, `#[export]` (its `///` comment is the property's description, `property_doc` [108]), `#[signal]` |
 | L2 | `ember-servers` | The `RenderingServer` and `AudioServer` traits, with a plain default for every v0.4 look (`looks.rs`) [090]; the `.eshader` language and its five built-ins (`shader.rs`, `shaders/`) [097]; shadow outlines (`Outlines`) [101]; rounded and soft rects (`rounded.rs`); physics shapes and queries; `MockRenderer` and `MockAudio` for tests |
 | L2 | `ember-input` | `Input`, the frame's snapshot; the action map (keys, mouse, buttons, stick and trigger halves with a dead zone) [095]; `StepInput`, which hands each fixed step the presses since the last one [088] |
-| L2 | `ember-render-macroquad` | The older web player's and the older `run_window` names': the renderer, the window and its loop (`run.rs`), shaders as macroquad materials (`shaders.rs`), lights and pictures (`looks.rs`), the window's requests (`platform.rs`), and what the page gives the crates below and beside it: clock, console, saves, gamepads (`page.rs`); the web plugin `web/ember_platform.js` |
 | L2 | `ember-gamepads` | Every pad plugged in, as one player: gilrs, or on the web what the host reads (`set_source`) [095] |
-| L2 | `ember-audio-macroquad` | The older web player's sound [142] |
 | L2 | `ember-audio-web` | The web's sound: the browser's WebAudio nodes [149] |
 | L2 | `ember-host-winit`, `ember-render-wgpu`, `ember-audio-cpal` | A desktop game's window, renderer and sound device [145] |
 | L2 | `ember-host-web` | A web game's window: the page's canvas, its frames, input, files, clipboard, saves, gamepads, clock and console [150] |
@@ -61,8 +59,7 @@ copying and the picker are allowed only just after a click or a key, so
   sprite is shaded per draw; any other drawable draws into a reused
   layer (at most 4 deep) that then goes through the shader; a
   `ScreenEffect` shades a copy of the screen. The backend compiles a
-  shader the first time it is drawn with, at most 16 at once (macroquad
-  has 32 pipelines). One that does not compile is reported once as
+  shader the first time it is drawn with, at most 16 at once. One that does not compile is reported once as
   `file:line: message` and the node draws plainly. A `Tween` moves one
   parameter when its `property` is `material_params/<name>`; the
   inspector's list button on `property` offers them with the target's

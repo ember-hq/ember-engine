@@ -57,16 +57,16 @@ as `3`, and 2.65 MB.
 ### It is the default
 
 `scripts/build-web.sh`, `make player-web`, `make export-players` and so
-File > Export make this player. `--macroquad` makes the older one until
-macroquad goes, and CI plays the browser matrix on both.
+File > Export make this player. `--macroquad` made the older one until
+macroquad went (ADR-152).
 
 ## Consequences
 
 - An export has other files: `ember-player.js` and `ember-player_bg.wasm`,
   and none of the three scripts there were.
 - Players keep their saves: the keys are the same.
-- A game with a page of its own must take the new page, or build with
-  `--macroquad`. The script says so.
+- A game with a page of its own must take the new page. The script
+  says so.
 - A stack trace in the console has no names of functions. A script's error
   and a panic still say their file and line.
 - An invalid draw loses its whole frame, no longer its pass alone.
