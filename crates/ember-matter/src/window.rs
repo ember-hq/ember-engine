@@ -98,7 +98,8 @@ impl Print {
     fn of<'a>(cells: impl Iterator<Item = &'a Cell>) -> Print {
         let mut p = Print::default();
         for (i, c) in cells.enumerate() {
-            if (SOIL..=ASH).contains(&c.mat) {
+            // What is never saved is as air here too.
+            if (SOIL..=ASH).contains(&c.mat) && code_of(c.mat) != 0 {
                 let kind = match c.mat {
                     SOIL => c.life & ground::KEPT,
                     // A stone of the ground, or one a script put.

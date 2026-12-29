@@ -18,6 +18,32 @@ pub const ICE: u8 = 12;
 pub const WATER: u8 = 13;
 pub const COUNT: usize = 14;
 
+/// The materials as saves write them: a material's code is its place in this
+/// list. The numbers above may change, these never do, or old saves would
+/// come back as something else: put a new material at the end, and leave a
+/// retired one's place to what it should come back as. Up to 32.
+///
+/// What is not in the list is saved as air.
+pub const SAVED: [u8; 14] = [
+    AIR, SMOKE, STEAM, FIRE, SOIL, STONE, WOOD, CHAR, EMBER, ASH, SNOW, PACKED, ICE, WATER,
+];
+
+const CODES: [u8; COUNT] = {
+    let mut codes = [0; COUNT];
+    let mut code = SAVED.len();
+    while code > 0 {
+        code -= 1;
+        codes[SAVED[code] as usize] = code as u8;
+    }
+    codes
+};
+
+/// A material's place in [`SAVED`]; 0, air's, for what is never saved.
+#[inline(always)]
+pub(crate) const fn code_of(mat: u8) -> u8 {
+    CODES[mat as usize]
+}
+
 /// How a material moves.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Move {
