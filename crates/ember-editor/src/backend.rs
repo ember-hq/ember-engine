@@ -7,7 +7,6 @@
 //! runs a generic function with it. A new backend is a line in each.
 
 pub use ember_host_winit::Winit;
-pub use ember_render_macroquad::Macroquad;
 pub use ember_render_wgpu::Wgpu;
 pub use ember_servers::{Backend, Headless};
 
@@ -52,8 +51,8 @@ pub trait StartGame: 'static {
 }
 
 /// Open a window of the backend `which` names and run `game` in it,
-/// until it ends: macroquad's window, or a winit window drawn with wgpu
-/// (ADR-139). The headless backend has none.
+/// until it ends: a winit window drawn with wgpu (ADR-139). The headless
+/// backend has none.
 pub fn open_game_window(
     which: Which,
     config: ember_servers::WindowConfig,
@@ -61,7 +60,6 @@ pub fn open_game_window(
 ) -> Result<(), String> {
     use ember_servers::Host;
     match which {
-        Which::Macroquad => Macroquad::run(config, move |renderer| game.start(renderer)),
         Which::Wgpu => Winit::run(config, move |renderer| game.start(renderer)),
         Which::Headless => Err("the headless backend opens no window".into()),
     }
@@ -70,12 +68,9 @@ pub fn open_game_window(
 /// A backend the tools can be asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Which {
-    /// OpenGL through macroquad: what the web still draws with. Its
-    /// pictures are kept until the web has moved (ADR-145).
-    Macroquad,
-    /// The system's own graphics API through wgpu (ADR-139): what a
-    /// desktop game and the editor draw with. Its pictures need no
-    /// window and no display.
+    /// The system's own graphics API through wgpu (ADR-139): what every
+    /// game and the editor draw with. Its pictures need no window and no
+    /// display.
     #[default]
     Wgpu,
     /// No GPU and no pictures: the game and its scripts run, nothing is
@@ -84,11 +79,10 @@ pub enum Which {
 }
 
 impl Which {
-    pub const ALL: [Self; 3] = [Self::Macroquad, Self::Wgpu, Self::Headless];
+    pub const ALL: [Self; 2] = [Self::Wgpu, Self::Headless];
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Macroquad => Macroquad::NAME,
             Self::Wgpu => Wgpu::NAME,
             Self::Headless => Headless::NAME,
         }
@@ -97,7 +91,6 @@ impl Which {
     /// Whether its pictures hold what was drawn.
     pub fn draws(self) -> bool {
         match self {
-            Self::Macroquad => Macroquad::DRAWS,
             Self::Wgpu => Wgpu::DRAWS,
             Self::Headless => Headless::DRAWS,
         }
@@ -134,10 +127,6 @@ impl Which {
 macro_rules! with_backend {
     ($which:expr, $b:ident => $body:expr) => {
         match $which {
-            $crate::backend::Which::Macroquad => {
-                type $b = $crate::backend::Macroquad;
-                $body
-            }
             $crate::backend::Which::Wgpu => {
                 type $b = $crate::backend::Wgpu;
                 $body
@@ -165,7 +154,6 @@ mod tests {
             assert_eq!(Which::parse(which.name()), Ok(which));
         }
         assert_eq!(Which::default(), Which::Wgpu);
-        assert!(Which::Macroquad.draws());
         assert!(Which::Wgpu.draws());
         assert!(!Which::Headless.draws());
     }
@@ -174,7 +162,7 @@ mod tests {
     fn an_unknown_name_says_which_exist() {
         let why = Which::parse("vulkan").unwrap_err();
         assert!(why.contains("vulkan"), "{why}");
-        assert!(why.contains("macroquad, wgpu, headless"), "{why}");
+        assert!(why.contains("wgpu, headless"), "{why}");
     }
 
     /// Every `.rs` file under `dir`, with its text.
@@ -201,13 +189,8 @@ mod tests {
         assert!(files.len() > 50, "the editor's sources were not found");
         // Written in pieces, so this file's own test does not match.
         let names = [
-            concat!("ember_render_", "macroquad"),
-            concat!("ember_audio_", "macroquad"),
             concat!("ember_audio_", "cpal"),
             concat!("Cpal", "Audio"),
-            concat!("Macroquad", "Renderer"),
-            concat!("Macroquad", "Audio"),
-            concat!("macroquad", "::"),
             concat!("ember_render_", "wgpu"),
             concat!("ember_host_", "winit"),
             concat!("winit", "::"),

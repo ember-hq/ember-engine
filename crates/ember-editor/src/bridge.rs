@@ -20,7 +20,7 @@
 //!   carry it; five wrong ones turn the bridge off.
 //! - **Calls run on the editor's thread, between frames.** Each
 //!   connection's thread sends [`Call`]s through a channel that the
-//!   editor polls once a frame (the app is single-threaded macroquad),
+//!   editor polls once a frame (the app is single-threaded),
 //!   and waits for the answer.
 //!
 //! The wire, after the greeting, is one JSON object a line each way:

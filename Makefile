@@ -3,7 +3,7 @@
 
 CARGO   ?= cargo
 PYTHON  ?= python3
-ENGINE  := ember-core ember-physics ember-aseprite ember-macros ember-servers ember-render-macroquad ember-audio-macroquad ember-audio-cpal ember-audio-web \
+ENGINE  := ember-core ember-physics ember-aseprite ember-macros ember-servers ember-audio-cpal ember-audio-web \
            ember-input ember-scene ember-ui ember-assets ember-script ember-editor ember ember-player
 PORT    ?= 8000
 PROJECT ?= crates/ember-player/demo
@@ -13,8 +13,8 @@ comma := ,
 .DEFAULT_GOAL := help
 .PHONY: help setup setup-wasi hooks build release example ui-demo editor edit \
         edit-script game-check game-test classes help-docs shot demo demo-record \
-        test test-engine test-pictures pictures pictures-macroquad pictures-approve test-crate test-count \
-        check check-web fix fmt fmt-check layers macroquad gates ci \
+        test test-engine test-pictures pictures pictures-approve test-crate test-count \
+        check check-web fix fmt fmt-check layers gates ci \
         perf perf-compare perf-baseline perf-game perf-web \
         doc icons player player-web player-serve web-check web-sound-check browsers window-check pad-check tone-check export-players \
         status branches stats outdated clean
@@ -114,13 +114,8 @@ test-pictures: ## The render and play runs (they need a graphics adapter, no dis
 pictures: ## Draw every demo and kit game and compare with the approved pictures (no display needed)
 	$(CARGO) test -p ember-editor --test picture_approval -- --ignored --nocapture
 
-pictures-macroquad: ## The same as the web draws them, until it moves to wgpu (needs a display)
-	EMBER_BACKEND=macroquad $(CARGO) test -p ember-editor --test picture_approval -- --ignored --nocapture
-
-# macroquad's pictures are the ones both backends are held to (ADR-146);
-# a picture wgpu must draw its own way: make pictures-approve EMBER_BACKEND=wgpu
 pictures-approve: ## After an intended change: approve the new pictures (then look at them, commit them)
-	EMBER_PICTURE_APPROVE=1 EMBER_BACKEND=$(or $(EMBER_BACKEND),macroquad) $(CARGO) test -p ember-editor --test picture_approval -- --ignored --nocapture
+	EMBER_PICTURE_APPROVE=1 $(CARGO) test -p ember-editor --test picture_approval -- --ignored --nocapture
 	@echo "Approved pictures are in crates/ember-editor/tests/approved/ - look at them, then commit."
 
 test-crate: _need-crate ## One engine crate: make test-crate CRATE=ember-scene [FILTER=signal]
@@ -134,8 +129,8 @@ check: ## Clippy, warnings as errors (the quality gate)
 	$(CARGO) clippy --workspace --all-targets -- -D warnings
 
 # Code only native builds use is dead on the web. Needs the WASI SDK (make setup-wasi).
-check-web: ## Clippy for the web (wasm32): the player, and wgpu for its move
-	bash -c 'source crates/ember-script/web/wasi-env.sh && $(CARGO) clippy --target wasm32-unknown-unknown -p ember-player -- -D warnings && $(CARGO) clippy --target wasm32-unknown-unknown -p ember-player --no-default-features --features macroquad -- -D warnings'
+check-web: ## Clippy for the web (wasm32): the player and its window, picture and sound
+	bash -c 'source crates/ember-script/web/wasi-env.sh && $(CARGO) clippy --target wasm32-unknown-unknown -p ember-player -- -D warnings'
 	$(CARGO) clippy --target wasm32-unknown-unknown -p ember-render-wgpu -p ember-host-web -- -D warnings
 	$(CARGO) clippy --target wasm32-unknown-unknown -p ember-audio-web --lib --examples -- -D warnings
 
@@ -152,10 +147,7 @@ fmt-check: ## Fail if code is not formatted
 layers: ## xtask: engine crates only depend on lower layers
 	$(CARGO) run -q -p xtask -- check-layers
 
-macroquad: ## xtask: macroquad only imported by backend crates (+ allowlist)
-	$(CARGO) run -q -p xtask -- check-macroquad
-
-gates: layers macroquad ## Both architecture checks
+gates: layers ## The architecture check
 
 ci: fmt-check check check-web gates test ## Everything CI should run
 

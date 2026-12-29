@@ -28,12 +28,9 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 /// themselves into a list there, and a second run would close it into a
 /// loop that Luau then follows for ever.
 ///
-/// `__wasm_call_ctors` is made by the linker. Two things follow from
-/// naming it here:
-/// - the linker leaves the call to us. With nobody naming it, it would be
-///   run at the start of every call from the page;
-/// - it need not be exported, so an older page's `wasi_shim.js`, which
-///   runs it when it finds it, does not find it.
+/// `__wasm_call_ctors` is made by the linker. Named here, it is left to
+/// us to call. With nobody naming it, it would be run at the start of
+/// every call from the page.
 ///
 /// Should a build export it all the same (with an older `wasi-env.sh`) and
 /// something run it first, this function knows: `MARK` is one of the

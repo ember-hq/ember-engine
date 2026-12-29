@@ -56,7 +56,7 @@ fn play_reads_its_options() {
     let s = shoot(
         false,
         "games/mila scenes/hall.escene --frames 120 --snap 30,60,30 --input hands.txt \
-         -o shots --size 640x360 --seed 7 --backend macroquad",
+         -o shots --size 640x360 --seed 7 --backend wgpu",
     )
     .unwrap();
     assert_eq!(
@@ -72,7 +72,7 @@ fn play_reads_its_options() {
             size: Some((640, 360)),
             seed: 7,
             window: false,
-            backend: Which::Macroquad,
+            backend: Which::Wgpu,
         }
     );
     // What draws, by name (ADR-135).
@@ -80,7 +80,7 @@ fn play_reads_its_options() {
     assert_eq!(s.backend, Which::Headless);
     let why = shoot(false, "g --backend metal").unwrap_err();
     assert!(
-        why.contains("metal") && why.contains("macroquad, wgpu, headless"),
+        why.contains("metal") && why.contains("wgpu, headless"),
         "{why}"
     );
     // In a real window, for a person (ADR-139); `render` has none.

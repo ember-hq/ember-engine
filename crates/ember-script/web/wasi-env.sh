@@ -34,8 +34,7 @@ export CFLAGS_wasm32_unknown_unknown="--target=wasm32-wasip1"
 export LUAU_CXXFLAGS="--target=wasm32-wasip1 -fexceptions -fwasm-exceptions -mllvm -wasm-use-legacy-eh=false"
 # Link the SDK's C/C++ runtime statically. Do not export
 # `__wasm_call_ctors`: ember-script runs the static constructors itself,
-# once (src/wasi.rs), and an older page's wasi_shim.js would run them too if
-# it found them.
+# once (src/wasi.rs).
 export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="-Lnative=$_wasi_lib/eh -Lnative=$_wasi_lib \
 -lstatic=c++abi -lstatic=unwind -lstatic=wasi-emulated-process-clocks -lstatic=c"
 unset _wasi_lib

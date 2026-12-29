@@ -11,7 +11,7 @@
 //!                           location, Open Game… a project folder
 //! ```
 //!
-//! macroquad has no native file dialogs, so folders are picked in the
+//! The window has no native file dialogs, so folders are picked in the
 //! [`FolderBrowser`](StartUi::browser) popup. Opening a game (a recent
 //! row, Open Game…, or Create) builds the editor for its main scene and
 //! changes the window's scene to it (`NodeContext::change_scene`); File
