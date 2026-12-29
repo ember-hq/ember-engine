@@ -10,6 +10,12 @@ publish.workspace = true
 [dependencies]
 ember = { workspace = true, features = ["script"] }
 
+[features]
+default = ["macroquad"]
+# What draws the web player: macroquad, or (alone) wgpu.
+macroquad = ["ember/macroquad"]
+wgpu-web = ["ember/wgpu-web"]
+
 [[bin]]
 name = "ember-player"
 path = "src/main.rs"

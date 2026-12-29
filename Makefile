@@ -136,8 +136,8 @@ check: ## Clippy, warnings as errors (the quality gate)
 # Code only native builds use is dead on the web. Needs the WASI SDK (make setup-wasi).
 check-web: ## Clippy for the web (wasm32): the player, and wgpu for its move
 	bash -c 'source crates/ember-script/web/wasi-env.sh && $(CARGO) clippy --target wasm32-unknown-unknown -p ember-player -- -D warnings'
+	$(CARGO) clippy --target wasm32-unknown-unknown -p ember-render-wgpu -p ember-host-web -- -D warnings
 	$(CARGO) clippy --target wasm32-unknown-unknown -p ember-audio-web --lib --examples -- -D warnings
-	$(CARGO) clippy --target wasm32-unknown-unknown -p ember-render-wgpu -- -D warnings
 
 fix: ## Apply clippy + rustfmt auto-fixes (review the diff!)
 	$(CARGO) clippy --workspace --all-targets --fix --allow-dirty --allow-staged
@@ -207,7 +207,7 @@ web-sound-check: ## Play tones through ember-audio-web in headless Chromium and 
 # The browser matrix (Q7): Playwright and its browsers live in
 # scripts/browser-matrix (package-lock.json pins the version).
 BROWSERS ?=
-browsers: ## Play four web builds in headless Chromium, Firefox, WebKit: errors fail, frame times in target/browser-matrix.md [BROWSERS="--browsers webkit"]
+browsers: ## Play four web builds in headless Chromium, Firefox, WebKit: errors fail, frame times in target/browser-matrix.md [BROWSERS="--wgpu --browsers webkit"]
 	@test -d scripts/browser-matrix/node_modules/playwright-core || \
 		(cd scripts/browser-matrix && npm ci --no-audit --no-fund)
 	cd scripts/browser-matrix && npx --no-install playwright-core install chromium firefox webkit

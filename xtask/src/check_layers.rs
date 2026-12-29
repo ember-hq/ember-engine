@@ -22,9 +22,11 @@ const ALLOWED: &[(&str, &[&str])] = &[
             // The web's window and the desktop's (ADR-145).
             "ember-render-macroquad",
             "ember-host-winit",
+            "ember-host-web",
             // The web's sound and the desktop's (ADR-142).
             "ember-audio-macroquad",
             "ember-audio-cpal",
+            "ember-audio-web",
             "ember-macros",
             // Behind the `script` feature (ADR-068).
             "ember-script",
@@ -105,6 +107,18 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "ember-render-wgpu",
         ],
     ),
+    // The same backend's canvas in a page.
+    (
+        "ember-host-web",
+        &[
+            "ember-servers",
+            "ember-core",
+            "ember-input",
+            "ember-gamepads",
+            "ember-platform",
+            "ember-render-wgpu",
+        ],
+    ),
     // The second backend (ADR-139): what it draws, and nothing of how a
     // game is played.
     ("ember-render-wgpu", &["ember-servers", "ember-core"]),
@@ -159,6 +173,11 @@ const OWNED: &[(&str, &str)] = &[
     ("arboard", "ember-platform"),
 ];
 
+/// The browser from Rust (ADR-134): only the crates that are a page's
+/// side of the engine reach it, so every other one runs anywhere.
+const BROWSER: &[&str] = &["web-sys", "js-sys", "wasm-bindgen", "wasm-bindgen-futures"];
+const IN_A_PAGE: &[&str] = &["ember-host-web", "ember-audio-web"];
+
 /// What a game may depend on: the facade, and the editor as a
 /// dev-dependency (its `edit` example or tests).
 fn game_may_use(dep: &str, dev: bool) -> bool {
@@ -196,6 +215,12 @@ pub fn run() -> Result<(), String> {
                 && *owner != name
             {
                 errors.push(format!("{name} -> {dn}: only {owner} may use it"));
+            }
+            if BROWSER.contains(&dn) && !IN_A_PAGE.contains(&name) {
+                errors.push(format!(
+                    "{name} -> {dn}: only {} may use it",
+                    IN_A_PAGE.join(" and ")
+                ));
             }
         }
         let manifest = pkg["manifest_path"]

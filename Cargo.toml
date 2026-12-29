@@ -11,6 +11,7 @@ members = [
     "crates/ember-gamepads",
     "crates/ember-platform",
     "crates/ember-host/winit",
+    "crates/ember-host/web",
     "crates/ember-audio/macroquad",
     "crates/ember-audio/cpal",
     "crates/ember-audio/web",
@@ -41,17 +42,20 @@ ember-render-macroquad = { path = "crates/ember-render/macroquad" }
 ember-render-wgpu      = { path = "crates/ember-render/wgpu" }
 ember-audio-macroquad  = { path = "crates/ember-audio/macroquad" }
 ember-audio-cpal       = { path = "crates/ember-audio/cpal" }
+ember-audio-web        = { path = "crates/ember-audio/web" }
 ember-input            = { path = "crates/ember-input" }
 ember-gamepads         = { path = "crates/ember-gamepads" }
 ember-platform         = { path = "crates/ember-platform" }
 ember-host-winit       = { path = "crates/ember-host/winit" }
+ember-host-web         = { path = "crates/ember-host/web" }
 ember-scene            = { path = "crates/ember-scene" }
 ember-ui               = { path = "crates/ember-ui" }
 ember-assets           = { path = "crates/ember-assets" }
 ember-aseprite         = { path = "crates/ember-aseprite" }
 ember-script           = { path = "crates/ember-script" }
 ember-editor           = { path = "crates/ember-editor" }
-ember                  = { path = "crates/ember" }
+# Its default is the web on macroquad: the player chooses.
+ember                  = { path = "crates/ember", default-features = false }
 
 # New for ember-macros (its Cargo.toml uses *.workspace = true):
 syn         = { version = "2", features = ["full"] }

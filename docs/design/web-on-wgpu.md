@@ -34,7 +34,7 @@ The JavaScript is `mq_js_bundle.js`, `ember_platform.js`,
 | --- | --- | --- |
 | Loader (`load("ember-player.wasm")`) | `ember-player/web/index.html`, bundle | wasm-bindgen's module, `init()` |
 | GL, 88 functions | bundle | wgpu, through web-sys |
-| Canvas size, `dpi_scale` | bundle; `render/macroquad/src/run.rs` | `ResizeObserver` with `devicePixelRatio`, then `WindowLink::resize` |
+| Canvas size, `dpi_scale` | bundle; `render/macroquad/src/run.rs` | asked at each frame, with `devicePixelRatio`, then `WindowLink::resize` |
 | Frame loop | bundle `run_animation_loop` | `requestAnimationFrame` calling `FrameDriver::frame` (`ember-servers/src/host.rs`), which owns no loop |
 | Keys, mouse, wheel, touch | bundle events | listeners in the host; `KeyboardEvent.code` to `Key`, as `ember-host/winit/src/input.rs` does by key code |
 | Focus, hidden, one last frame on `pagehide` | `ember_platform.js` | the same listeners in the host |
@@ -126,10 +126,10 @@ What stood in the way, and is now fixed in `ember-render-wgpu`:
   `ember_core::perf::now` now. Only a page that draws catches the next
   one, so step 5 should bring such a check to CI.
 
-Still open: `read_pixels` waits for the GPU, so on WebGPU it gives
-nothing, and on WebGL2 it may. A page needs a version that answers a
-frame later, for `read_back` and window captures. A lost context or
-device is not handled.
+`read_pixels` waits for the GPU, so on WebGPU it gives nothing, and on
+WebGL2 it may. Only the editor's tools read pixels, and they are not in a
+page: nothing is done about it. Still open: a lost context or device is
+not handled.
 
 ## 4. Our own canvas host, not winit
 
@@ -188,12 +188,12 @@ Each is one pull request, and today's web build works after each.
    `ember-render-macroquad` made optional. *Risk:* the older
    `run_window` names, which come from macroquad.
 5. **`ember-host-web`**: canvas, frame loop, input, focus, fetch, clock,
-   log, storage. Ends with the player showing the demo game, silent.
-   Adds the crate to `xtask`'s layer rules and a gate on web-sys.
+   log, storage. Ends with the player showing the demo game. Adds the
+   crate to `xtask`'s layer rules and a gate on web-sys. ADR-150.
 6. **`ember-audio-web`**: section 5, with its ADR.
 7. **The rest of the platform**: clipboard, files, pads, fullscreen, safe
-   area, orientation, and reading pixels a frame later. *Risk:* browsers
-   allow several of these only inside a user's gesture.
+   area, orientation. *Risk:* browsers allow several of these only inside
+   a user's gesture.
 8. **The build and the page**: a wgpu choice in `build-web.sh`, the pinned
    CLI, the new `index.html`, and the browser matrix on both builds. Keep
    a check of `pcall` and a script error: wasm-bindgen picks its
@@ -206,6 +206,10 @@ Each is one pull request, and today's web build works after each.
 
 2, 3, 4 and 6 can run side by side at once. 5 needs 2 and 4; 7 needs 5;
 8 needs 3 and 5, and can overlap 6 and 7. 9 needs them all, then 10.
+
+**Where it is.** 1 to 8 are written. In 8, `build-player-web.sh <game>
+--wgpu` makes the page and CI plays the matrix on both builds. Numbers
+for 9 are in section 8.
 
 ## 7. What was run
 
@@ -240,3 +244,74 @@ On a Mac (Apple silicon), rustc 1.100.1, browsers headless.
 Not checked: Firefox (it does not start headless on this macOS), a real
 GPU in a browser, phones, frame times, a lost context, a scale other
 than 1, and the engine's own scenes on this renderer in a page.
+
+## 8. The whole player on wgpu
+
+The engine's own checks, headless, on a Mac (Apple silicon):
+
+- `web-check.mjs` on the demo and the check game: no failed check in
+  Chromium 148 and WebKit 26.4. It covers saves after a reload, keys,
+  paste, copy, fullscreen, a caught and an uncaught script error.
+- The browser matrix's four games in both: no error, no blank canvas.
+- A pad made up in the page is read, and rumbles.
+
+**A start function takes the place of `main`.** wasm-bindgen runs `main`
+only in a module that has no `#[wasm_bindgen(start)]`. The host has one,
+because a game may read its save first thing in `main` and must find the
+page's storage there. So it calls `main` itself, after the hooks. Without
+that call the page loads, runs nothing and says nothing.
+
+**Size** of the player, names taken out, gzipped:
+
+| Build | macroquad | wgpu |
+| --- | --- | --- |
+| As built today | 1.93 MB | 3.22 MB |
+| `opt-level = "s"`, LTO, one codegen unit | 1.62 MB | 2.54 MB |
+
+**Frame times**, mean, from the matrix; *work* is the time in the game's
+frame code:
+
+| Game | Chromium (software) | its work | WebKit | its work |
+| --- | --- | --- | --- | --- |
+| Demo | 8.3, was 8.3 ms | 0.29, was 0.21 | 33.3, was 33.3 | 4.0, was 1.4 |
+| Lit check | 13.4, was 17.2 ms | 0.38, was 0.16 | 33.3, was 33.3 | 5.8, was 1.0 |
+
+Headless WebKit shows 30 frames a second whatever is drawn. Its *work* is
+what to look at before the default changes: four times as much, and
+phones are slower.
+
+**A real game**, 2,984 files, its title with snow and lights:
+
+| | macroquad | wgpu |
+| --- | --- | --- |
+| Until it shows, from this machine, WebKit | over a minute | 4 s |
+| Until it shows, Chromium | 38 % loaded after 10 s | 3 s |
+| Work a frame, WebKit | 4 ms | 10 ms |
+| Work a frame, Chromium | 1.2 ms | 2.0 ms |
+
+macroquad's page reads one file a frame. Ours asked for all of them at
+once at first, and Chromium refused them, the player's wasm too: now 64
+are on their way at a time. The work in WebKit is WebGL2's; Safari 26
+has WebGPU, which was not timed.
+
+**A lost file is asked for again**, three more times, a little later
+each time. A small server dropped two of the 2,984 and the game stopped
+there. With a server that drops the first three requests of every script
+the game now starts, in both browsers; a file that never comes is named
+on the page.
+
+**On a real GPU**, the same game in the desktop app's Chromium 156 (Apple
+silicon, 524 × 785, the pane in view), 300 frames:
+
+| | Frame | Work a frame |
+| --- | --- | --- |
+| WebGPU | 8.3 ms (120 a second) | 2.2 ms |
+| WebGL2 | 8.3 ms (120 a second) | 1.9 ms |
+| macroquad | 9.3 ms (107 a second) | 1.6 ms |
+
+One earlier run on WebGPU, just after the pane was brought into view,
+held 37 a second. It did not come back and its cause is not known. With
+the pane hidden every canvas is slow there, on both backends.
+
+Not checked: Firefox here (CI's matrix has it), Safari itself, phones, a
+real pad, and how it sounds.

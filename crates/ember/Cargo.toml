@@ -15,7 +15,7 @@ ember-assets.workspace = true
 ember-servers.workspace = true
 ember-input.workspace = true
 # The web's window; on the desktop only the older `run_window` names.
-ember-render-macroquad.workspace = true
+ember-render-macroquad = { workspace = true, optional = true }
 ember-macros.workspace = true
 glam.workspace = true
 ember-script = { workspace = true, optional = true }
@@ -28,9 +28,18 @@ ember-host-winit.workspace = true
 ember-audio-cpal.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-ember-audio-macroquad.workspace = true
+ember-audio-macroquad = { workspace = true, optional = true }
+ember-host-web = { workspace = true, optional = true }
+ember-audio-web = { workspace = true, optional = true }
 
 [features]
+default = ["macroquad"]
+# The web drawn and heard with macroquad, and the older `run_window`
+# names on every system. Goes when macroquad does (ADR-134).
+macroquad = ["dep:ember-render-macroquad", "dep:ember-audio-macroquad"]
+# The web drawn with wgpu, in a page made by wasm-bindgen. Turn
+# `macroquad` off with it: its imports cannot be in such a page.
+wgpu-web = ["dep:ember-host-web", "dep:ember-audio-web"]
 # Luau scripts attached to nodes (ADR-068): projects' `script:` entries
 # run. Off by default; `ember-player` turns it on.
 script = ["dep:ember-script"]

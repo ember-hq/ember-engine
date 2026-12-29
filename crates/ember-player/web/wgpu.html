@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="theme-color" content="#0f121f">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <title>Ember</title>
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            background: #0f121f;
+            color: #f5eecc;
+            font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+            overflow: hidden;
+            overscroll-behavior: none;
+            -webkit-user-select: none;
+            user-select: none;
+            -webkit-touch-callout: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+        body {
+            position: fixed;
+            inset: 0;
+            touch-action: none;
+        }
+        /* The game letterboxes its canvas itself, so the canvas
+           fills the page in any orientation. */
+        #glcanvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+            height: 100dvh;
+            background: #0f121f;
+            outline: none;
+            touch-action: none;
+        }
+        #loading {
+            position: fixed;
+            inset: auto 0 3rem 0;
+            text-align: center;
+            opacity: 0.7;
+            pointer-events: none;
+        }
+        #error {
+            display: none;
+            padding: 2rem;
+            text-align: center;
+        }
+        #error h2 { color: #ffbd57; }
+    </style>
+</head>
+<body>
+    <canvas id="glcanvas" tabindex="1"></canvas>
+    <div id="loading" role="status">Loading…</div>
+    <div id="error">
+        <h2>Sorry, this browser cannot run this game.</h2>
+        <p>It needs WebGPU or WebGL2. Try a recent version of Chrome, Firefox or Safari.</p>
+    </div>
+    <div id="served" style="display: none; padding: 2rem; text-align: center;">
+        <h2 style="color: #ffbd57;">This game needs a web server.</h2>
+        <p>Browsers do not let a page opened from a file load the game's files.
+           Serve this folder, for example with <code>python3 -m http.server</code>
+           in it, then open <code>http://localhost:8000</code>.</p>
+    </div>
+
+    <!-- Frame times for tests and the console (ADR-116): window.__ember.
+         It times the animation frames the game draws in and changes
+         nothing the game does. Try __ember.stats() in the console. -->
+    <script>
+        (() => {
+            const KEEP = 600;
+            const ember = window.__ember = window.__ember || {};
+            // Frames so far, and the newest KEEP frame intervals (time from
+            // one frame to the next) and frame work (time in the game's
+            // frame code), in milliseconds.
+            ember.frames = 0;
+            ember.intervals = [];
+            ember.work = [];
+            const push = (list, value) => {
+                list.push(value);
+                if (list.length > KEEP) list.shift();
+            };
+            const summary = (list) => {
+                if (list.length === 0) return { mean: 0, p95: 0 };
+                const sorted = [...list].sort((a, b) => a - b);
+                const mean = list.reduce((a, b) => a + b, 0) / list.length;
+                const p95 = sorted[Math.min(sorted.length - 1, Math.ceil(0.95 * sorted.length) - 1)];
+                return { mean, p95 };
+            };
+            // Over the newest `count` frames (default: all kept).
+            ember.stats = (count = KEEP) => {
+                const intervals = ember.intervals.slice(-count);
+                const interval = summary(intervals);
+                return {
+                    frames: ember.frames,
+                    fps: interval.mean > 0 ? 1000 / interval.mean : 0,
+                    interval,
+                    work: summary(ember.work.slice(-count)),
+                };
+            };
+            // Callbacks with the same timestamp belong to one frame.
+            let last = null;
+            let work = 0;
+            const raf = window.requestAnimationFrame.bind(window);
+            window.requestAnimationFrame = (callback) => raf((time) => {
+                if (time !== last) {
+                    if (last !== null) {
+                        push(ember.intervals, time - last);
+                        push(ember.work, work);
+                    }
+                    ember.frames++;
+                    last = time;
+                    work = 0;
+                }
+                const start = performance.now();
+                try {
+                    callback(time);
+                } finally {
+                    work += performance.now() - start;
+                }
+            });
+        })();
+    </script>
+    <!-- The player, drawn with wgpu: a module made by wasm-bindgen. It finds
+         the canvas by its id and hears its keys, mouse and fingers itself. -->
+    <script type="module">
+        const show = (id) => {
+            // The script below says it better.
+            if (location.protocol === 'file:') return;
+            document.getElementById('glcanvas').style.display = 'none';
+            document.getElementById('loading')?.remove();
+            document.getElementById(id).style.display = 'block';
+        };
+        // No game can be drawn here: `detail` says why, for the console.
+        document.addEventListener('emberfailed', () => show('error'));
+
+        // The canvas must hold the focus for the arrows and Enter. A key
+        // that would move it (Tab) or scroll or leave the page is kept from
+        // the browser from the start, before the game runs, and one that
+        // lands on the page itself pulls the focus back.
+        const canvas = document.getElementById('glcanvas');
+        const focusCanvas = () => canvas.focus({ preventScroll: true });
+        focusCanvas();
+        const GAME_KEYS = new Set([
+            'Tab', 'Space', 'Backspace',
+            'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+            'PageUp', 'PageDown', 'Home', 'End',
+        ]);
+        window.addEventListener('keydown', (event) => {
+            if (!GAME_KEYS.has(event.code)) return;
+            const target = document.activeElement;
+            if (target !== canvas && target !== document.body && target !== null) return;
+            event.preventDefault();
+            if (target !== canvas) focusCanvas();
+        });
+        document.addEventListener('gesturestart', (event) => event.preventDefault());
+
+        // The player asks for the game's files once its wasm is compiled.
+        // Fetching them now puts them in the browser's cache by then. Not
+        // all at once: Chromium refuses thousands, and the wasm with them.
+        const loading = document.getElementById('loading');
+        fetch('project.files').then((r) => r.text()).then(async (text) => {
+            const files = text.split('\n').filter(Boolean);
+            const total = files.length;
+            let done = 0;
+            const fetchOn = async () => {
+                for (let file; (file = files.shift());) {
+                    await fetch(file).then((r) => r.arrayBuffer()).catch(() => {});
+                    done++;
+                    loading.textContent = `Loading… ${Math.round(100 * done / total)}%`;
+                }
+            };
+            await Promise.all(Array.from({ length: 64 }, fetchOn));
+            loading.remove();
+        }).catch(() => {});
+        fetch('game.eproject').then((r) => r.text()).then((text) => {
+            const name = text.match(/^\s*name:\s*"([^"]+)"/m);
+            if (name) document.title = name[1];
+        }).catch(() => {});
+
+        // A browser too old for the module refuses it here.
+        import('./ember-player.js').then((player) => player.default()).catch((e) => {
+            console.error(e);
+            show('error');
+        });
+    </script>
+    <!-- Opened from a file: a browser refuses the module and every fetch, so
+         the game would wait on "Loading…" for ever. Say what to do instead. -->
+    <script>
+        if (location.protocol === 'file:') {
+            document.getElementById('glcanvas').style.display = 'none';
+            document.getElementById('loading').remove();
+            document.getElementById('served').style.display = 'block';
+        }
+    </script>
+</body>
+</html>

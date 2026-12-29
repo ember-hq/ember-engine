@@ -578,7 +578,9 @@ dependencies = [
  "ember-assets",
  "ember-audio-cpal",
  "ember-audio-macroquad",
+ "ember-audio-web",
  "ember-core",
+ "ember-host-web",
  "ember-host-winit",
  "ember-input",
  "ember-macros",
@@ -687,6 +689,23 @@ dependencies = [
  "ember-input",
  "gilrs",
  "glam",
+]
+
+[[package]]
+name = "ember-host-web"
+version = "0.5.0"
+dependencies = [
+ "ember-core",
+ "ember-gamepads",
+ "ember-input",
+ "ember-platform",
+ "ember-render-wgpu",
+ "ember-servers",
+ "glam",
+ "js-sys",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

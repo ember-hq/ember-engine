@@ -19,8 +19,10 @@
 //                        (CI: firefox, on a virtual display)
 //   --opt                build with wasm-opt (default: --no-opt, faster)
 //   --build-only         build, do not play
+//   --wgpu               the games drawn with wgpu (ADR-150)
 //   --out <dir>          builds, screenshots, results.json
-//                        (default: target/browser-matrix)
+//                        (default: target/browser-matrix, with --wgpu
+//                        target/browser-matrix-wgpu; the table is beside it)
 //   --allow <file>       known harmless browser messages
 //                        (default: scripts/browser-matrix/allow.txt)
 //   --inject-error <t>   each page logs console.error(t) once it runs: a
@@ -56,7 +58,7 @@ const MIN_COLOURS = 3;
 
 function usage(code) {
     const text = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8')
-        .split('\n').slice(1, 30).map((l) => l.replace(/^\/\/ ?/, '')).join('\n');
+        .split('\n').slice(1, 33).map((l) => l.replace(/^\/\/ ?/, '')).join('\n');
     console.log(text);
     process.exit(code);
 }
@@ -69,7 +71,8 @@ const options = {
     build: true,
     buildOnly: false,
     opt: false,
-    out: path.join(ROOT, 'target/browser-matrix'),
+    wgpu: false,
+    out: null,
     allow: path.join(HERE, 'allow.txt'),
     injectError: null,
 };
@@ -88,6 +91,7 @@ while (args.length > 0) {
     else if (arg === '--frames') options.frames = Number(value(arg));
     else if (arg === '--no-build') options.build = false;
     else if (arg === '--opt') options.opt = true;
+    else if (arg === '--wgpu') options.wgpu = true;
     else if (arg === '--build-only') options.buildOnly = true;
     else if (arg === '--out') options.out = path.resolve(value(arg));
     else if (arg === '--allow') options.allow = path.resolve(value(arg));
@@ -109,6 +113,7 @@ const games = options.games.map((g) => {
     }
     return { name: path.basename(dir), dir, rel: path.relative(ROOT, dir) };
 });
+options.out ??= path.join(ROOT, `target/browser-matrix${options.wgpu ? '-wgpu' : ''}`);
 const WEB = path.join(options.out, 'web');
 fs.mkdirSync(options.out, { recursive: true });
 
@@ -134,7 +139,7 @@ if (options.build) {
         console.log(`→ web build of ${game.rel}`);
         const out = path.join(WEB, game.name);
         const result = spawnSync(path.join(ROOT, 'scripts/build-player-web.sh'),
-            [game.dir, '--out', out, ...(options.opt ? [] : ['--no-opt'])],
+            [game.dir, '--out', out, ...(options.opt ? [] : ['--no-opt']), ...(options.wgpu ? ['--wgpu'] : [])],
             { cwd: ROOT, stdio: 'inherit' });
         if (result.status !== 0) {
             console.error(`❌ the web build of ${game.rel} failed`);
@@ -368,7 +373,7 @@ const lines = [];
 const failed = results.filter((r) => !r.ok);
 const windowed = options.browsers.filter((b) => options.headed.includes(b));
 const how = windowed.length === 0 ? 'headless' : `headless (${windowed.join(', ')} with a window)`;
-lines.push(`## Browser matrix ${failed.length === 0 ? '✅' : '❌'}`);
+lines.push(`## Browser matrix${options.wgpu ? ', drawn with wgpu' : ''} ${failed.length === 0 ? '✅' : '❌'}`);
 lines.push('');
 lines.push(`${results.length - failed.length} of ${results.length} runs passed: ${games.length} games × `
     + `${options.browsers.length} browsers, ${options.frames} frames timed per run, ${how}, 960×540.`);
@@ -415,9 +420,10 @@ lines.push('');
 const markdown = lines.join('\n');
 
 fs.mkdirSync(path.join(ROOT, 'target'), { recursive: true });
-fs.writeFileSync(path.join(ROOT, 'target/browser-matrix.md'), markdown);
+const table = path.join(ROOT, `target/browser-matrix${options.wgpu ? '-wgpu' : ''}.md`);
+fs.writeFileSync(table, markdown);
 fs.writeFileSync(path.join(options.out, 'results.json'), JSON.stringify({ browsers, results }, null, 2));
 if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${markdown}\n`);
 console.log(`\n${markdown}`);
-console.log(`Written to target/browser-matrix.md; screenshots in ${path.relative(ROOT, options.out)}`);
+console.log(`Written to ${path.relative(ROOT, table)}; screenshots in ${path.relative(ROOT, options.out)}`);
 process.exit(failed.length === 0 ? 0 : 1);

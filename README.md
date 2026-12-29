@@ -20,6 +20,7 @@ Engine crates sit in layers; each may only depend on the layers below it (checke
 | L2 Servers | `ember-servers` | `RenderingServer`, `AudioServer`, `Camera2d` traits; looks, lights, shadow outlines and the `.eshader` language |
 | L2 Servers | `ember-input` | `Input` frame snapshot, action map (keys, gamepad buttons, sticks and triggers, mouse, swipes) |
 | L2 Backend | `ember-host-winit`, `ember-render-wgpu`, `ember-audio-cpal` | The desktop: the window and its input, what draws in it, the sound device |
+| L2 Backend | `ember-host-web` | A page's canvas and its input, for the coming web build on wgpu (not used yet) |
 | L2 Backend | `ember-audio-web` | The sound of the coming web build, played by the browser (not used yet) |
 | L2 Backend | `ember-render-macroquad`, `ember-audio-macroquad` | The only crates that import macroquad; the window, shaders, gamepads (gilrs) and the web page's plugins |
 | L3 Scene | `ember-scene` | `NodeTree`, signals, groups, `PackedScene` / `.escene`, the built-in nodes (lights, `ScreenEffect`…), materials, the profiler, `SceneLoop` |

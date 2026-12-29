@@ -5,10 +5,12 @@
 # first (the web cannot list a folder).
 #
 # Usage:
-#     scripts/build-player-web.sh <project-folder> [--out <dir>] [--no-opt]
+#     scripts/build-player-web.sh <project-folder> [--out <dir>] [--no-opt] [--wgpu]
 #
 #   --out <dir>   output folder (default: target/player-web/<folder name>)
 #   --no-opt      skip wasm-opt
+#   --wgpu        the player drawn with wgpu (ADR-150), in
+#                 target/player-web-wgpu/<folder name> unless --out says else
 #
 # Serve <dir> over HTTP (make player-serve, or any static server):
 # opening index.html as a file cannot fetch the project.
@@ -18,7 +20,7 @@ set -euo pipefail
 WORKSPACE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 usage() {
-    sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
     exit "${1:-0}"
 }
 
@@ -28,16 +30,20 @@ PROJECT="$(cd "$1" && pwd)"
 shift
 [ -f "$PROJECT/game.eproject" ] || { echo "ERROR: no game.eproject in $PROJECT"; exit 1; }
 
-OUT="$WORKSPACE_DIR/target/player-web/$(basename "$PROJECT")"
+OUT=""
+PLAYERS=player-web
 PASS=()
 while [ $# -gt 0 ]; do
     case "$1" in
         --out)    OUT="$2"; shift 2 ;;
         --no-opt) PASS+=(--no-opt); shift ;;
+        --wgpu)   PASS+=(--wgpu); PLAYERS=player-web-wgpu; shift ;;
         -h|--help) usage 0 ;;
         *) echo "ERROR: unknown option '$1'"; usage 1 ;;
     esac
 done
+
+[ -n "$OUT" ] || OUT="$WORKSPACE_DIR/target/$PLAYERS/$(basename "$PROJECT")"
 
 # The player and its page.
 "$WORKSPACE_DIR/scripts/build-web.sh" ember-player \
