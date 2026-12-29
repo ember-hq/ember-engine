@@ -664,6 +664,10 @@ vec4 fragment() {{
         let mut s = self.imports();
         let n = edit(&mut s);
         if n > 0 {
+            // One that does not read came here empty: saved, it would
+            // lose every setting in it.
+            crate::imports::ImportSettings::readable(&self.root)
+                .map_err(|e| io(crate::imports::IMPORT_FILE, e))?;
             s.save(&self.root)
                 .map_err(|e| io(crate::imports::IMPORT_FILE, e))?;
         }

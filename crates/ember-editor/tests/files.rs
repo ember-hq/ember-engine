@@ -510,3 +510,26 @@ fn renaming_a_folder_the_export_leaves_out_keeps_it_home() {
     // Nothing left to say: a folder no file names.
     assert!(files.references("notes/none").is_empty());
 }
+
+/// An `import.ron` that does not read (a merge left half done) is not
+/// written over: the settings in it can still be saved by hand.
+#[test]
+fn a_broken_import_file_is_not_replaced() {
+    let (files, root) = game();
+    let broken = "{\n<<<<<<< ours\n    \"art/sky.png\": Image(filter: Linear),\n";
+    write(&root, "import.ron", broken);
+    let e = files
+        .set_import(
+            "art/sky.png",
+            ImportSetting::Image {
+                filter: Filter::Linear,
+            },
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("import.ron"), "{e}");
+    assert_eq!(read(&root, "import.ron"), broken);
+    // What needs no change there still goes on.
+    files.rename("art/sky.png", "art/night.png").unwrap();
+    assert_eq!(read(&root, "import.ron"), broken);
+}
