@@ -136,6 +136,8 @@ pub struct FrameDriver {
     window: Option<(f32, f32)>,
     insets: Option<Insets>,
     was_hidden: bool,
+    /// The close button was already told of in the frame before.
+    was_closing: bool,
 }
 
 impl FrameDriver {
@@ -148,6 +150,7 @@ impl FrameDriver {
             window: None,
             insets: None,
             was_hidden: false,
+            was_closing: false,
         }
     }
 
@@ -161,7 +164,8 @@ impl FrameDriver {
     /// the host.
     ///
     /// The close button: with `confirm_close` the game reads
-    /// `Input::close_requested` and decides (ADR-045). Without, it gets
+    /// `Input::close_requested` and decides (ADR-045): one frame for one
+    /// click, however long the host goes on saying it. Without, it gets
     /// this one frame with `app.quitting` set, to save, and the loop
     /// ends (v0.5 H3).
     pub fn frame<L>(&mut self, host: &mut impl HostWindow, game: &mut L) -> bool
@@ -181,7 +185,8 @@ impl FrameDriver {
         let dt = host.frame_time();
         let mut input = host.input();
         let close = host.close_asked();
-        input.close_requested = self.confirm_close && close;
+        input.close_requested = self.confirm_close && close && !self.was_closing;
+        self.was_closing = close;
         input.app.quitting = !self.confirm_close && close;
         // Back from hidden (a tab, a phone): the time away is not game
         // time (ADR-123).
@@ -459,6 +464,26 @@ mod tests {
             "draw",
             "a quitting frame draws nothing"
         );
+    }
+
+    /// An app that asks "Save the changes?" takes a second request as
+    /// "yes, quit": one click must not be two.
+    #[test]
+    fn one_click_on_the_close_button_is_one_request() {
+        let (mut host, mut game) = (window(), Game::default());
+        let mut driver = FrameDriver::new(true);
+        host.close = true;
+        assert!(driver.frame(&mut host, &mut game));
+        assert!(game.input.close_requested);
+        for _ in 0..3 {
+            assert!(driver.frame(&mut host, &mut game));
+            assert!(!game.input.close_requested, "the same click");
+        }
+        host.close = false;
+        driver.frame(&mut host, &mut game);
+        host.close = true;
+        driver.frame(&mut host, &mut game);
+        assert!(game.input.close_requested, "a second click");
     }
 
     #[test]

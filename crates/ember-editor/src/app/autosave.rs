@@ -171,7 +171,7 @@ impl EditorApp {
     }
 
     /// The game's name as the store knows it.
-    fn autosave_game(&self) -> Option<(PathBuf, String)> {
+    pub(super) fn autosave_game(&self) -> Option<(PathBuf, String)> {
         let dir = self.files_root()?;
         let name = match &self.project {
             Some((_, name)) => name.clone(),
@@ -471,6 +471,7 @@ impl EditorApp {
                 Ok(t) if !t.is_empty() => t,
                 _ => {
                     problems.push(format!("{name}: its copy could not be read"));
+                    left.push(item.clone());
                     continue;
                 }
             };
@@ -501,7 +502,12 @@ impl EditorApp {
                             scene_done = true;
                             restored += 1;
                         }
-                        Err(_) => problems.push(format!("{name}: the copy is damaged, skipped")),
+                        // Kept: what it needs may be missing only now
+                        // (a scene it instances, in the middle of a merge).
+                        Err(_) => {
+                            problems.push(format!("{name}: its copy did not open, skipped"));
+                            left.push(item.clone());
+                        }
                     }
                 }
                 Kind::Script => {
@@ -523,6 +529,8 @@ impl EditorApp {
                 }
             }
         }
+        // One of them may be the script in front.
+        self.fill_script_box(ctx.tree());
         // The copies that were used are the editor's own work again;
         // the ones left over stay where they are.
         offers.finish_except(&left);
@@ -534,7 +542,10 @@ impl EditorApp {
             n => format!("Restored {n} files as unsaved changes: Save keeps them"),
         };
         if !left.is_empty() {
-            status.push_str(&format!("; {} more scene copy stays for later", left.len()));
+            status.push_str(&match left.len() {
+                1 => "; 1 copy stays for later".to_string(),
+                n => format!("; {n} copies stay for later"),
+            });
         }
         if let Some(p) = problems.first() {
             status.push_str(&format!(" ({p})"));

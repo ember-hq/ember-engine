@@ -364,3 +364,18 @@ fn unsaved_changes_are_guarded_when_the_tab_is_closed() {
     assert!(!app(&e).tile_view);
     assert!(!app(&e).chrome_text().tiles_open);
 }
+
+#[test]
+fn closing_the_game_asks_about_an_unsaved_tile_set() {
+    use ember_editor::app::start::StartMode;
+    let (mut e, _dir) = editor();
+    open(&mut e);
+    enter(&mut e, TileField::Spacing, "2");
+    let leave = || EditorCommand::Leave(StartMode::Home);
+    command(&mut e, leave());
+    assert!(draft(&e).is_dirty(), "still here");
+    let status = &app(&e).status;
+    assert!(status.contains("close the game again"), "{status}");
+    command(&mut e, leave());
+    assert!(panel::<TilePanel>(&e.tree).is_none(), "the start screen");
+}

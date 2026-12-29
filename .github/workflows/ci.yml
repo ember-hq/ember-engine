@@ -244,6 +244,12 @@ jobs:
         # window's loop must leave them alone (a wait in each took the
         # window down to 20).
         run: python3 scripts/rig/window-check.py --player target/debug/ember-player --screen must --min-rate 30
+      # Cmd+Q asks the window, as its close button does.
+      - name: Quit in the Mac's menu asks
+        if: runner.os == 'macOS'
+        env:
+          EMBER_WINDOW_TESTS: "1"
+        run: cargo test --locked -p ember-host-winit --test mac_quit
       # The renderer's own pixel tests, which pass without drawing on a
       # machine with no adapter: here one is required, and named. Linux
       # runs them in the pictures job.
