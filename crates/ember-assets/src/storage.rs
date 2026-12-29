@@ -221,25 +221,10 @@ fn package_of(cmdline: &[u8]) -> Option<String> {
     valid.then(|| name.to_string())
 }
 
-/// Write `bytes` to `path` whole or not at all: into a file beside it,
-/// then renamed over it, so a crash or a full disk leaves the old one.
-/// A link is followed; the file keeps its permissions.
+/// Write `bytes` to `path` whole or not at all
+/// ([`ember_core::io::write_file`]).
 pub fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let mut name = std::ffi::OsString::from(".");
-    name.push(path.file_name().unwrap_or_default());
-    name.push(format!(".{}.tmp", std::process::id()));
-    let temp = path.with_file_name(name);
-    let written = std::fs::write(&temp, bytes).and_then(|()| {
-        if let Ok(old) = std::fs::metadata(&path) {
-            std::fs::set_permissions(&temp, old.permissions())?;
-        }
-        std::fs::rename(&temp, &path)
-    });
-    if written.is_err() {
-        let _ = std::fs::remove_file(&temp);
-    }
-    written
+    ember_core::io::write_file(path, bytes)
 }
 
 // ─── Native: one RON file per key ───────────────────────────────────────
