@@ -573,6 +573,30 @@ fn a_trunk_sinks_into_a_freshly_dug_heap() {
     assert_eq!(g.matter().world().stats.moved, 0, "nothing moves at rest");
 }
 
+/// Its low end comes first: the soil it is about to hit is still loose, so it
+/// goes in and lies flat, and is not thrown back.
+#[test]
+fn a_trunk_that_falls_askew_goes_into_the_heap_too() {
+    for turn in [2.0f32, 6.0, 15.0] {
+        let mut g = dug();
+        let top = g.matter().world().surface(128).unwrap() as f32;
+        let id = g.crate_at(128.0, 10.0, Vec2::new(40.0, 8.0), 650.0);
+        let body = g.tree.get_as_mut::<RigidBody2D>(id).unwrap();
+        body.transform.rotation = turn.to_radians();
+        let (mut lowest, mut back) = (0f32, 0f32);
+        for _ in 0..300 {
+            g.step(1);
+            let y = g.at(id).y;
+            lowest = lowest.max(y);
+            back = back.max(lowest - y);
+        }
+        let deep = g.at(id).y + 4.0 - top;
+        let lies = g.body(id).transform.rotation.to_degrees();
+        println!("{turn}: {deep} px deep, {back} px back up, lies at {lies}");
+        assert!(deep > 1.5 && back < 1.5 && lies.abs() < 6.0, "{turn}");
+    }
+}
+
 /// Set down on it, a crate lies on loose soil, presses it firm and sleeps.
 #[test]
 fn a_crate_lies_on_loose_soil() {

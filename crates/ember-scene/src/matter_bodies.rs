@@ -170,6 +170,10 @@ fn twiggy(tree: &NodeTree, order: &[NodeId]) -> Vec<(NodeId, u32)> {
     out
 }
 
+/// Faster than this up or down, a rigid body does not lie on the ground yet,
+/// in pixels a second.
+const FALLS: f32 = 30.0;
+
 /// One broken twig pixel in this many lies on the ground as litter: needles
 /// and twigs are mostly air.
 const LITTER: usize = 4;
@@ -298,7 +302,8 @@ impl Ground {
             }
             return;
         }
-        world.tread(mid - half, mid + half, sole);
+        let pack = body.velocity.y.abs() < FALLS;
+        world.stand(mid - half, mid + half, sole, pack);
     }
 
     fn follow(&mut self, world: &mut World, bodies: &[Body], stride: f32) {

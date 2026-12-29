@@ -154,6 +154,12 @@ impl World {
     /// Feet from `x0` to `x1` stand with their soles at `y`: the snow under
     /// them is pressed where they touch it. The pixels pressed.
     pub fn tread(&mut self, x0: f32, x1: f32, y: f32) -> u32 {
+        self.stand(x0, x1, y, true)
+    }
+
+    /// As [`World::tread`]. What still falls does not `pack` loose soil: it
+    /// would be hard before the body is there.
+    pub fn stand(&mut self, x0: f32, x1: f32, y: f32, pack: bool) -> u32 {
         let mut n = 0;
         for x in x0.max(0.0) as i32..=x1.min(self.w as f32) as i32 {
             // Only columns whose middle is under the foot.
@@ -162,7 +168,9 @@ impl World {
                 continue;
             }
             if let Some(top) = self.under_foot(x, y) {
-                self.firm(x as usize, top);
+                if pack {
+                    self.firm(x as usize, top);
+                }
                 let holds = top + self.print_depth(x as usize, top);
                 // A round sole on a slope stands a little over its middle.
                 if y >= holds as f32 - 2.0 {
