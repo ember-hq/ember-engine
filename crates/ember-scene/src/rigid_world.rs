@@ -5,7 +5,7 @@
 //! calls [`RigidWorld::step`]. It
 //!
 //! 1. makes, moves or drops a body for every `RigidBody2D`, and (only
-//!    while there is a rigid body) a static or kinematic copy of every
+//!    while there is a rigid body or a `Grains2D`) a static or kinematic copy of every
 //!    `StaticBody2D`, `KinematicBody2D` and colliding tile map, so rigid
 //!    bodies meet them;
 //! 2. swaps a body's pieces in when its shapes changed (no jump): a
@@ -17,6 +17,8 @@
 //!    project's sub-steps;
 //! 5. writes each rigid body's place, turn, speed and sleep back, and
 //!    each joint's force, torque and angle;
+//!    then steps every `Grains2D` among the bodies as they now are, and
+//!    keeps the grains' pushes for the next step (ADR-154);
 //! 6. returns what to emit: `body_entered` / `body_exited` and `broken`.
 //!
 //! Before that, [`split_carved_bodies`] gives each piece a carvable
@@ -32,9 +34,10 @@ use crate::library::physics::{
 };
 use crate::library::rigid::{Push, RigidBody2D, as_joint, as_joint_mut};
 use crate::tile_collision::{RowPiece, TileCollider, as_collider};
-use crate::{CarvableSprite, ConvexShapeSource, Matter2D};
+use crate::{CarvableSprite, ConvexShapeSource, Grains2D, Matter2D};
 use crate::{NodeId, NodeTree};
 use ember_servers::PhysicsServer;
+use ember_servers::physics::grains;
 use ember_servers::physics::{
     PieceShape, RigidBodyDef, RigidEvent, RigidJointDef, RigidJointKind, RigidKind, RigidPiece,
     RigidServer,
@@ -121,6 +124,17 @@ struct Joint {
     b: u64,
     kind: RigidJointKind,
     collide: bool,
+    /// Its anchor, from the place of each of the two.
+    on_a: Vec2,
+    on_b: Vec2,
+}
+
+/// A rigid body on a joint with one that does not move by itself.
+#[derive(Debug, Clone, Copy)]
+struct Held {
+    /// The joint's anchor on it.
+    at: Vec2,
+    turns: bool,
 }
 
 /// An event for the tree to emit after the step.
@@ -264,6 +278,26 @@ fn pieces_of(
     out
 }
 
+/// A piece's corners and how far they are grown: one is a circle, two a
+/// capsule.
+fn corners_of(shape: &PieceShape) -> (Vec<Vec2>, f32) {
+    match shape {
+        PieceShape::Box {
+            half_size: h,
+            center,
+            angle,
+        } => {
+            let turn = Vec2::from_angle(*angle);
+            let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+            let at = |(x, y)| *center + turn.rotate(Vec2::new(h.x * x, h.y * y));
+            (corners.map(at).to_vec(), 0.0)
+        }
+        PieceShape::Circle { center, radius } => (vec![*center], *radius),
+        PieceShape::Capsule { a, b, radius } => (vec![*a, *b], *radius),
+        PieceShape::Polygon { points } => (points.clone(), 0.0),
+    }
+}
+
 impl RigidWorld {
     /// One rigid step of `dt` seconds (see the module docs). `order` is
     /// the live tree's physics nodes in pass order.
@@ -277,6 +311,10 @@ impl RigidWorld {
         let any_rigid = order
             .iter()
             .any(|id| tree.get_as::<RigidBody2D>(*id).is_some());
+        let grains: Vec<NodeId> = (order.iter().copied())
+            .filter(|id| tree.get_as::<Grains2D>(*id).is_some())
+            .collect();
+        let any_rigid = any_rigid || !grains.is_empty();
         if !any_rigid && self.bodies.is_empty() && self.joints.is_empty() && self.ground.is_empty()
         {
             return Vec::new();
@@ -419,6 +457,15 @@ impl RigidWorld {
             if let Some(j) = tree.get_mut(id).and_then(as_joint_mut) {
                 j.set_reading(force, torque, angle);
             }
+        }
+
+        let held = if grains.is_empty() {
+            BTreeMap::new()
+        } else {
+            self.held(rigid)
+        };
+        for id in grains {
+            self.step_grains(tree, id, rigid, &held, k, dt);
         }
 
         // 6. Events.
@@ -584,6 +631,120 @@ impl RigidWorld {
             return true;
         }
         false
+    }
+
+    /// The rigid bodies on a joint with one that does not move by itself.
+    /// The grains have to know: a wheel on its axle does not go where its
+    /// mass says, and they would press on after it, ever closer.
+    fn held(&self, rigid: &dyn RigidServer) -> BTreeMap<u64, Held> {
+        let moves = |handle: u64| {
+            let body = self.owners.get(&handle).and_then(|n| self.bodies.get(n));
+            body.is_some_and(|b| b.role == Role::Rigid)
+        };
+        let mut out = BTreeMap::new();
+        for j in self.joints.values() {
+            for (body, other, at) in [(j.a, j.b, j.on_a), (j.b, j.a, j.on_b)] {
+                if !moves(body) || moves(other) || !rigid.has_body(body) {
+                    continue;
+                }
+                let turns = matches!(j.kind, RigidJointKind::Hinge { .. });
+                let held = Held { at, turns };
+                // On two joints it cannot turn either.
+                (out.entry(body).and_modify(|h: &mut Held| h.turns = false)).or_insert(held);
+            }
+        }
+        out
+    }
+
+    /// Step the `Grains2D` `id` among the bodies it meets, in its own
+    /// pixels, and push those back.
+    fn step_grains(
+        &mut self,
+        tree: &mut NodeTree,
+        id: NodeId,
+        rigid: &mut dyn RigidServer,
+        held: &BTreeMap<u64, Held>,
+        k: f32,
+        dt: f32,
+    ) {
+        let place = tree.global_transform(id);
+        // Its place and turn; grains do not grow with the node.
+        let place = Affine2::from_angle_translation(angle_of(&place), place.translation);
+        let back = place.inverse();
+        let Some(node) = tree.get_as_mut::<Grains2D>(id) else {
+            return;
+        };
+        let (mask, size) = (node.collision_mask, node.size);
+        let (mut solids, mut bodies, mut whose) = (Vec::new(), Vec::new(), Vec::new());
+        for body in self.bodies.values() {
+            if !body.pieces.iter().any(|p| p.layer & mask != 0) {
+                continue;
+            }
+            let (Some(state), Some(centre)) = (rigid.state(body.handle), rigid.centre(body.handle))
+            else {
+                continue;
+            };
+            let to_metres = Affine2::from_angle_translation(state.angle, state.position);
+            let to = |p: Vec2| back.transform_point2(to_metres.transform_point2(p) / k);
+            let had = solids.len();
+            for piece in body.pieces.iter().filter(|p| p.layer & mask != 0) {
+                let (points, radius) = corners_of(&piece.shape);
+                let points: Vec<Vec2> = points.into_iter().map(to).collect();
+                let radius = radius / k;
+                let none = (Vec2::INFINITY, Vec2::NEG_INFINITY);
+                let (min, max) = (points.iter()).fold(none, |(a, b), p| (a.min(*p), b.max(*p)));
+                let near = max.cmpge(Vec2::splat(-radius)).all()
+                    && min.cmple(size + Vec2::splat(radius)).all();
+                if !near {
+                    continue;
+                }
+                solids.push(grains::Solid {
+                    body: bodies.len(),
+                    points: points.into_iter().map(Into::into).collect(),
+                    radius,
+                    friction: piece.friction,
+                });
+            }
+            if solids.len() == had {
+                continue;
+            }
+            let moved = |amount: f32| if amount > 0.0 { 1.0 / amount } else { 0.0 };
+            let (mass, inertia) = match body.role {
+                Role::Rigid if body.def.fixed_rotation => (rigid.mass(body.handle), 0.0),
+                Role::Rigid => (rigid.mass(body.handle), rigid.inertia(body.handle)),
+                _ => (0.0, 0.0),
+            };
+            // One on an axle turns about that.
+            let held = held.get(&body.handle);
+            let about = held.map_or(centre, |h| to_metres.transform_point2(h.at));
+            let arm = about - centre;
+            let velocity = state.linear_velocity + arm.perp() * state.angular_velocity;
+            let inertia = match held {
+                Some(h) if !h.turns => 0.0,
+                Some(_) => inertia + mass * arm.length_squared(),
+                None => inertia,
+            };
+            bodies.push(grains::Body {
+                centre: back.transform_point2(about / k).into(),
+                velocity: back.transform_vector2(velocity / k).into(),
+                spin: state.angular_velocity,
+                per_mass: if held.is_some() { 0.0 } else { moved(mass) },
+                per_inertia: moved(inertia / (k * k)),
+            });
+            whose.push((body.handle, body.role == Role::Rigid, arm));
+        }
+        let gravity = back.transform_vector2(Vec2::new(0.0, self.settings.gravity / k));
+        let mut pushes = Vec::new();
+        node.step(dt, gravity, k * k, &bodies, &solids, &mut pushes);
+        for (push, (handle, moves, arm)) in pushes.into_iter().zip(whose) {
+            let impulse = place.transform_vector2(Vec2::from(push.impulse)) * k;
+            // About its centre of mass.
+            let twist = push.twist * k * k + arm.perp_dot(impulse);
+            if moves && (impulse != Vec2::ZERO || twist != 0.0) {
+                rigid.apply_impulse(handle, impulse, None);
+                rigid.apply_angular_impulse(handle, twist);
+            }
+        }
     }
 
     /// Bring the body of node `id` in step; `false` if `id` is not a body
@@ -877,6 +1038,12 @@ impl RigidWorld {
             break_force: never(link.break_force),
             break_torque: never(link.break_torque),
         };
+        let on = |body: u64| {
+            rigid.state(body).map_or(Vec2::ZERO, |s| {
+                Vec2::from_angle(-s.angle).rotate(anchor - s.position)
+            })
+        };
+        let (on_a, on_b) = (on(a), on(b));
         if let Some(handle) = rigid.create_joint(&def) {
             self.joints.insert(
                 id,
@@ -886,6 +1053,8 @@ impl RigidWorld {
                     b,
                     kind,
                     collide: link.collide_connected,
+                    on_a,
+                    on_b,
                 },
             );
         }

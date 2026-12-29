@@ -199,6 +199,14 @@ pub trait RigidServer {
     fn set_velocity(&mut self, body: u64, linear: Vec2, angular: f32);
     fn set_awake(&mut self, body: u64, awake: bool);
     fn state(&self, body: u64) -> Option<RigidState>;
+    /// How hard it is to turn, about its centre of mass (kg·m²).
+    fn inertia(&self, _body: u64) -> f32 {
+        0.0
+    }
+    /// Its centre of mass in the world: what it turns about.
+    fn centre(&self, body: u64) -> Option<Vec2> {
+        self.state(body).map(|s| s.position)
+    }
     /// Newton seconds at `point` (world) or the centre of mass.
     fn apply_impulse(&mut self, body: u64, impulse: Vec2, point: Option<Vec2>);
     /// Newtons for the next step, at `point` (world) or the centre of mass.
@@ -396,6 +404,14 @@ impl RigidServer for EmberRigid {
             angular_velocity: s.angular_velocity,
             awake: s.awake,
         })
+    }
+
+    fn inertia(&self, body: u64) -> f32 {
+        self.world.inertia(body)
+    }
+
+    fn centre(&self, body: u64) -> Option<Vec2> {
+        self.world.center_of_mass(body).map(from_p)
     }
 
     fn apply_impulse(&mut self, body: u64, impulse: Vec2, point: Option<Vec2>) {

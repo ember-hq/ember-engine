@@ -18,9 +18,19 @@ the starter kit.
   stone, wood, ice and lying snow (`collision_layer`), and leave tracks in the
   snow (`stride` apart). A `KinematicBody2D` wades out of loose snow and gets
   up edges of up to `wade_height` pixels (8) without a jump; higher edges and
-  slopes steeper than a floor stop it. `physics.ray` meets matter by its pixels. Only the
-  ground near bodies has collision. `press_snow` now presses as deep as a
-  body sinks: up to 3 pixels in fresh snow.
+  slopes steeper than a floor stop it. `physics.ray` meets matter by its
+  pixels. Only the ground near bodies has collision. `press_snow` now presses
+  as deep as a body sinks: up to 3 pixels in fresh snow.
+- **`Grains2D`: sand, a hundred thousand grains of it.** Small round
+  bodies that fall, pile up at a slope, run through gaps, turn wheels and
+  carry crates, all in one node, on all of the processor's cores. Scripts
+  pour, push, take away and count them: `fill_grains`, `pour_grains`,
+  `push_grains`, `blast_grains`, `remove_grains`, `count_grains`. See
+  "Sand and other loose grains" in the physics guide (ADR-154).
+- **The hourglass demo**, `crates/ember-player/hourglass`: 100,000 grains
+  in a glass that turns over, with wheels, crates, lanterns and 200
+  hopping critters, at 60 frames a second.
+- `RenderingServer::draw_dots` draws many circles of one picture at once.
 - **`make perf-game` finds a game's slow frames.** Its report ends with
   the ten slowest frames, by number, and where their time went: scripts,
   physics, process, UI, draw, allocations and the slowest scripts, next

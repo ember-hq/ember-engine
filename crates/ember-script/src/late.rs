@@ -10,8 +10,8 @@ use crate::host::Shared;
 use crate::node::{NodeHandle, located};
 use ember_scene::{
     AnimatedSprite, AudioPlayer, Camera2D, CarvableSprite, ChunkedTileMap, Decals2D, FrameTarget,
-    HingeJoint2D, Matter2D, MusicPlayer, Node, NoiseLayer, Particles2D, RigidBody2D, Scatter2D,
-    Sky2D, SurfaceLayer2D, TileMap, Timer, Tween, WeldJoint2D, WorldSeedNode,
+    Grains2D, HingeJoint2D, Matter2D, MusicPlayer, Node, NoiseLayer, Particles2D, RigidBody2D,
+    Scatter2D, Sky2D, SurfaceLayer2D, TileMap, Timer, Tween, WeldJoint2D, WorldSeedNode,
 };
 use glam::Vec2;
 use mlua::{AnyUserData, IntoLua, Lua, Table, Value, Vector};
@@ -65,6 +65,7 @@ const BY_CLASS: &[(&str, &[&str])] = &[
     ("ChunkedTileMap", CHUNKED),
     ("SurfaceLayer2D", SURFACE),
     ("Matter2D", MATTER),
+    ("Grains2D", GRAINS),
     (
         "RigidBody2D",
         &[
@@ -150,6 +151,16 @@ const MATTER: &[&str] = &[
     "count_matter",
 ];
 
+/// A `Grains2D`'s (ADR-154): what a game does to loose grains.
+const GRAINS: &[&str] = &[
+    "fill_grains",
+    "pour_grains",
+    "push_grains",
+    "blast_grains",
+    "remove_grains",
+    "count_grains",
+];
+
 /// `node`'s class among [`BY_CLASS`].
 fn class_of(node: &dyn Node) -> Option<&'static str> {
     let n = node.as_any();
@@ -168,6 +179,7 @@ fn class_of(node: &dyn Node) -> Option<&'static str> {
         _ if n.is::<ChunkedTileMap>() => "ChunkedTileMap",
         _ if n.is::<SurfaceLayer2D>() => "SurfaceLayer2D",
         _ if n.is::<Matter2D>() => "Matter2D",
+        _ if n.is::<Grains2D>() => "Grains2D",
         _ if n.is::<RigidBody2D>() => "RigidBody2D",
         _ if n.is::<HingeJoint2D>() => "HingeJoint2D",
         _ if n.is::<WeldJoint2D>() => "WeldJoint2D",
@@ -547,6 +559,7 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
     tiles(lua, &t)?;
     surface(lua, &t)?;
     matter(shared, &t)?;
+    grains(shared, &t)?;
 
     // --- CarvableSprite (v0.5 C1): world positions in, a frame's catch-up out ---
 
@@ -1211,6 +1224,125 @@ fn tiles(lua: &Lua, t: &Table) -> mlua::Result<()> {
         lua.create_function(|lua, ud: AnyUserData| {
             chunked(lua, &ud, "origin_cell", |m| m.origin())
         })?,
+    )?;
+    Ok(())
+}
+
+// --- Grains (ADR-154) ---
+
+/// Runs `f` on the `Grains2D` of `ud`, given the way from world space to
+/// its pixels.
+fn on_grains<R>(
+    lua: &Lua,
+    shared: &Rc<Shared>,
+    ud: &AnyUserData,
+    method: &str,
+    f: impl FnOnce(&mut Grains2D, ToLocal) -> R,
+) -> mlua::Result<R> {
+    let id = id_of(lua, ud, method)?;
+    let to_world = shared.with_ctx(|ctx, frame| {
+        // SAFETY: the running frame's node, lent by `LuaHost::run` for as
+        // long as the frame is set; only read, here.
+        let place = unsafe { &*frame.node }.transform().copied();
+        ctx.tree().note_place(frame.id, place);
+        ctx.tree().global_transform(id)
+    })?;
+    on(lua, ud, method, |n| {
+        cast::<Grains2D>(n).map(|g| f(g, ToLocal(to_world.inverse())))
+    })
+}
+
+/// The box from `at`, `size` wide, in a node's own pixels.
+fn local_box(to: &ToLocal, at: Vector, size: Vector) -> ember_core::math::Rect {
+    let (a, b) = (to.point(at), to.dir(size));
+    let (a, b) = (a.min(a + b), a.max(a + b));
+    ember_core::math::Rect::new(a.x, a.y, b.x - a.x, b.y - a.y)
+}
+
+fn grains(shared: &Rc<Shared>, t: &Table) -> mlua::Result<()> {
+    let lua = &shared.lua;
+    let s = shared.clone();
+    t.raw_set(
+        "fill_grains",
+        lua.create_function(
+            move |lua, (ud, at, size, color): (AnyUserData, Vector, Vector, Option<Table>)| {
+                on_grains(lua, &s, &ud, "fill_grains", |g, to| {
+                    g.fill(
+                        local_box(&to, at, size),
+                        color.as_ref().and_then(crate::bridge::color),
+                    )
+                })
+            },
+        )?,
+    )?;
+    let s = shared.clone();
+    type Pour = (
+        AnyUserData,
+        Vector,
+        f32,
+        usize,
+        Option<Vector>,
+        Option<Table>,
+    );
+    t.raw_set(
+        "pour_grains",
+        lua.create_function(move |lua, (ud, at, radius, count, speed, color): Pour| {
+            on_grains(lua, &s, &ud, "pour_grains", |g, to| {
+                let speed = speed.map_or(Vec2::ZERO, |v| to.dir(v));
+                g.pour(
+                    to.point(at),
+                    radius,
+                    count,
+                    speed,
+                    color.as_ref().and_then(crate::bridge::color),
+                )
+            })
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "push_grains",
+        lua.create_function(
+            move |lua, (ud, at, radius, speed): (AnyUserData, Vector, f32, Vector)| {
+                on_grains(lua, &s, &ud, "push_grains", |g, to| {
+                    g.push(to.point(at), radius, to.dir(speed), 0.0)
+                })
+            },
+        )?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "blast_grains",
+        lua.create_function(
+            move |lua, (ud, at, radius, speed): (AnyUserData, Vector, f32, f32)| {
+                on_grains(lua, &s, &ud, "blast_grains", |g, to| {
+                    g.push(to.point(at), radius, Vec2::ZERO, speed)
+                })
+            },
+        )?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "remove_grains",
+        lua.create_function(
+            move |lua, (ud, at, radius): (AnyUserData, Option<Vector>, Option<f32>)| {
+                on_grains(lua, &s, &ud, "remove_grains", |g, to| {
+                    g.remove(at.map(|at| (to.point(at), radius.unwrap_or(0.0))))
+                })
+            },
+        )?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "count_grains",
+        lua.create_function(
+            move |lua, (ud, at, size): (AnyUserData, Option<Vector>, Option<Vector>)| {
+                on_grains(lua, &s, &ud, "count_grains", |g, to| match (at, size) {
+                    (Some(at), Some(size)) => g.count_in(local_box(&to, at, size)),
+                    _ => g.count(),
+                })
+            },
+        )?,
     )?;
     Ok(())
 }

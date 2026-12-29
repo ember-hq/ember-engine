@@ -216,6 +216,7 @@ fn addable_classes_come_from_the_class_db() {
                     "Particles2D",
                     "Sky2D",
                     "Snowfall2D",
+                    "Grains2D",
                     "Decals2D",
                     "Darkness2D",
                     "Light2D",

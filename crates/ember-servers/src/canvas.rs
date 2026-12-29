@@ -117,6 +117,9 @@ impl RenderingServer for Canvas<'_> {
     fn draw_circles(&mut self, circles: &[Circle]) {
         self.inner.draw_circles(circles);
     }
+    fn draw_dots(&mut self, texture: TextureId, dots: &[Circle]) {
+        self.inner.draw_dots(texture, dots);
+    }
     fn draw_regular_polygon(
         &mut self,
         center: Vec2,

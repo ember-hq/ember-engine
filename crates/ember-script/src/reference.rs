@@ -1418,6 +1418,42 @@ pub const ENTRIES: &[Entry] = &[
     ),
     class("Decals2D", "clear", "decals:clear()", "Forgets every mark."),
     class(
+        "Grains2D",
+        "fill_grains",
+        "grains:fill_grains(at, size, color?) → number",
+        "Fills the box from world position `at`, `size` pixels wide and high, with grains side by side, whatever is there already. Without a colour they take the node's `color`. Returns how many went in: what is outside the node's box, or past `max_grains`, does not.",
+    ),
+    class(
+        "Grains2D",
+        "pour_grains",
+        "grains:pour_grains(at, radius, count, speed?, color?) → number",
+        "Lets `count` grains out at random places in a disc, at `speed` (a `vec2`, pixels a second). Call it in every `physics_process` for a stream. Returns how many went in.",
+    ),
+    class(
+        "Grains2D",
+        "push_grains",
+        "grains:push_grains(at, radius, speed)",
+        "Adds `speed` (a `vec2`, pixels a second) to the grains in a disc, less and less towards its edge: wind, a hand.",
+    ),
+    class(
+        "Grains2D",
+        "blast_grains",
+        "grains:blast_grains(at, radius, speed)",
+        "Throws the grains in a disc away from its middle, at up to `speed` pixels a second. A negative speed pulls them in.",
+    ),
+    class(
+        "Grains2D",
+        "remove_grains",
+        "grains:remove_grains(at?, radius?) → number",
+        "Takes the grains out of a disc, or all of them without `at`. Returns how many are gone.",
+    ),
+    class(
+        "Grains2D",
+        "count_grains",
+        "grains:count_grains(at?, size?) → number",
+        "How many grains there are: in the box from `at`, `size` pixels wide and high, or in all.",
+    ),
+    class(
         "Sky2D",
         "ambient",
         "sky:ambient() → color",

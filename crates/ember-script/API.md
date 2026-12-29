@@ -391,6 +391,12 @@ On a node of that class only. A script's own field or function of the same name 
 | Camera2D | `camera:shown_zoom() → number` | The zoom the view shows this frame: `zoom`, or what a `frame` pulled it back to, made whole with `whole_zoom`. The camera's `nudge` and `camera:shake` move the view after its limits; `offset` stays inside them. |
 | Decals2D | `decals:stamp(texture?, position, rotation?, scale?)` | Leaves a mark: the picture at `texture` (a path; `nil` or `""`, the layer's own) centred on a world point, turned `rotation` radians, `scale` times its size (a number or a `vec2`; 1 by default, a negative axis mirrors it). Past `max_stamps` the oldest goes. An error past 64 different pictures. |
 | Decals2D | `decals:clear()` | Forgets every mark. |
+| Grains2D | `grains:fill_grains(at, size, color?) → number` | Fills the box from world position `at`, `size` pixels wide and high, with grains side by side, whatever is there already. Without a colour they take the node's `color`. Returns how many went in: what is outside the node's box, or past `max_grains`, does not. |
+| Grains2D | `grains:pour_grains(at, radius, count, speed?, color?) → number` | Lets `count` grains out at random places in a disc, at `speed` (a `vec2`, pixels a second). Call it in every `physics_process` for a stream. Returns how many went in. |
+| Grains2D | `grains:push_grains(at, radius, speed)` | Adds `speed` (a `vec2`, pixels a second) to the grains in a disc, less and less towards its edge: wind, a hand. |
+| Grains2D | `grains:blast_grains(at, radius, speed)` | Throws the grains in a disc away from its middle, at up to `speed` pixels a second. A negative speed pulls them in. |
+| Grains2D | `grains:remove_grains(at?, radius?) → number` | Takes the grains out of a disc, or all of them without `at`. Returns how many are gone. |
+| Grains2D | `grains:count_grains(at?, size?) → number` | How many grains there are: in the box from `at`, `size` pixels wide and high, or in all. |
 | Sky2D | `sky:ambient() → color` | The light of the hour (`time_of_day`): what its `darkness` is set to. |
 
 ## Engine signals
@@ -681,6 +687,28 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `fade_rate` | number | `1` | How fast marks fade: 1 as fade_seconds says, 2 twice as fast, 0 not at all for now. |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 | `z` | number | `1` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
+
+### Grains2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `size` | vector | `vec2(320, 180)` | The box grains live in, in pixels, from the node's place. |
+| `grain_size` | number | `3` | How wide a grain is, in pixels. |
+| `density` | number | `1` | Weight for its size, as a RigidBody2D's: a body lighter than the grains stays on top. |
+| `friction` | number | `0.5` | 0 runs like water, 0.6 piles up like sand. |
+| `drag` | number | `0.05` | The share of its speed a grain loses to the air in a second. |
+| `sub_steps` | integer | `1` | Steps in one physics step. More keep fast grains and thin bodies apart, and cost as much more time. |
+| `collision_mask` | integer | `1` | The collision layers whose bodies the grains meet. |
+| `max_grains` | integer | `100000` | Pouring stops at this many. |
+| `color` | color | `{ r = 0.9300000071525574, g = 0.7400000095367432, b = 0.41999998688697815, a = 1 }` | The colour of grains poured without one. |
+| `color_variation` | number | `0.15` | How much lighter or darker one grain is than another, 0 to 1. |
+| `seed` | integer | `1` | The same seed gives the same shades and the same pour. |
+| `modulate` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | Tints all grains, and its alpha fades them. |
+| `visible` | bool | `true` | Off hides the node and its children. They still run. |
+| `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
 
 ### HBox
 
