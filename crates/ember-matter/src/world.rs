@@ -40,7 +40,7 @@ pub(crate) const SETTLED: u16 = 250;
 /// The share melted from where on snow is slush.
 pub(crate) const SLUSH: f32 = 0.15;
 /// Snow this heavy takes no more water, kg/m3.
-const SOAKED_SNOW: u16 = 700;
+pub(crate) const SOAKED_SNOW: u16 = 700;
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 #[repr(C)]

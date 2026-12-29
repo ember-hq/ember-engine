@@ -273,6 +273,10 @@ fn long_step(rows: &mut [Layer], long: f32, air: f32) {
             } else {
                 left
             };
+            if r.latent[x] < 0.0 {
+                // It stays as warm as it is: its `h` may be no temperature.
+                continue;
+            }
             r.t[x] = if r.latent[x] > 0.0 {
                 let h = r.h[x];
                 if h <= 0.0 {

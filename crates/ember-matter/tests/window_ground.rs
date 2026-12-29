@@ -113,6 +113,28 @@ fn frost_that_slept_is_much_as_if_it_had_not() {
     }
 }
 
+/// The bed of a pond is frozen at first and thaws slowly under the water,
+/// whether it is stepped or slept: the water on it is not hot.
+#[test]
+fn the_bed_of_a_pond_thaws_no_faster_asleep() {
+    for weather in [(-6.0, 0.0, 0, 8_640), NIGHT, WARM] {
+        let [here, away] = [false, true].map(|away| {
+            let mut g = new_earth(640, 512, 800);
+            if away {
+                g.move_by(50, 0);
+            }
+            live(&mut g, &[weather]);
+            if away {
+                g.move_by(-50, 0);
+            }
+            g.step();
+            let rows = |x: i32| (0..60).filter(|d| frozen(&g, x, ground(x) + d)).count();
+            (770..830).map(rows).sum::<usize>() as f32 / 60.0
+        });
+        assert!((here - away).abs() <= 1.0, "{here} here, {away} away");
+    }
+}
+
 /// The world's cells of a rectangle, for comparing two boxes.
 fn cells(g: &World, xs: std::ops::Range<i32>, ys: std::ops::Range<i32>) -> Vec<Cell> {
     ys.flat_map(|y| xs.clone().map(move |x| (x, y)))
@@ -338,6 +360,11 @@ fn frost_is_no_edit_and_moves_nothing() {
     let was = shape(&g, 1400..1600);
     live(&mut g, &[NIGHT, DAY]);
     assert_eq!(g.edits().blocks.len(), 0, "{:?}", g.edits().blocks.keys());
+    // Under its snow it would stay frozen.
+    let [cx, cy] = g.corner();
+    for x in 1400..1600 {
+        g.fill_rect(x - cx, 0, 1, ground(x) - cy, stuff("air").unwrap());
+    }
     g.move_by(30, 0);
     fill_earth(&mut g);
     live(&mut g, &[NIGHT, WARM, WARM]);
