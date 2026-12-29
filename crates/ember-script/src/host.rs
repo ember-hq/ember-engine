@@ -103,6 +103,15 @@ pub(crate) struct Instance {
     checked: bool,
 }
 
+impl Instance {
+    /// Its `self` keeps nothing of it alive ([`NodeHandle::free`]).
+    fn free(&self) {
+        if let Ok(mut handle) = self.this.borrow_mut::<NodeHandle>() {
+            handle.free();
+        }
+    }
+}
+
 /// What the host and the Lua side share: the running frame, the files,
 /// and what the engine tables need.
 pub(crate) struct Shared {
@@ -720,7 +729,9 @@ impl Drop for LuaHost {
     fn drop(&mut self) {
         let s = &self.shared;
         s.lua.remove_interrupt();
-        s.instances.borrow_mut().clear();
+        for (_, i) in s.instances.borrow_mut().drain() {
+            i.free();
+        }
         s.files.borrow_mut().clear();
         s.modules.borrow_mut().clear();
         s.methods.borrow_mut().take();
@@ -772,14 +783,14 @@ impl ScriptHost for LuaHost {
         let instance = self.next.get();
         self.next.set(instance + 1);
         let this = lua
-            .create_userdata(NodeHandle {
-                id: node,
-                shared: self.shared.clone(),
-                own: Some(Own {
+            .create_userdata(NodeHandle::of_instance(
+                &self.shared,
+                node,
+                Own {
                     fields: fields.clone(),
                     loaded: loaded.clone(),
-                }),
-            })
+                },
+            ))
             .map_err(|e| Self::fail(path, e))?;
         self.shared.instances.borrow_mut().insert(
             instance,
@@ -884,7 +895,9 @@ impl ScriptHost for LuaHost {
     }
 
     fn free(&self, instance: u64) {
-        self.shared.instances.borrow_mut().remove(&instance);
+        if let Some(i) = self.shared.instances.borrow_mut().remove(&instance) {
+            i.free();
+        }
     }
 
     fn reload_changed(&self) -> Vec<Reloaded> {
