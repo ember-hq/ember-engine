@@ -169,6 +169,11 @@ const OWNED: &[(&str, &str)] = &[
     ("arboard", "ember-platform"),
 ];
 
+/// The browser from Rust (ADR-134): only the crates that are a page's
+/// side of the engine reach it, so every other one runs anywhere.
+const BROWSER: &[&str] = &["web-sys", "js-sys", "wasm-bindgen", "wasm-bindgen-futures"];
+const IN_A_PAGE: &[&str] = &["ember-host-web", "ember-audio-web"];
+
 /// What a game may depend on: the facade, and the editor as a
 /// dev-dependency (its `edit` example or tests).
 fn game_may_use(dep: &str, dev: bool) -> bool {
@@ -206,6 +211,12 @@ pub fn run() -> Result<(), String> {
                 && *owner != name
             {
                 errors.push(format!("{name} -> {dn}: only {owner} may use it"));
+            }
+            if BROWSER.contains(&dn) && !IN_A_PAGE.contains(&name) {
+                errors.push(format!(
+                    "{name} -> {dn}: only {} may use it",
+                    IN_A_PAGE.join(" and ")
+                ));
             }
         }
         let manifest = pkg["manifest_path"]
