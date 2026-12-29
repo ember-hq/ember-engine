@@ -3,7 +3,7 @@
 
 CARGO   ?= cargo
 PYTHON  ?= python3
-ENGINE  := ember-core ember-physics ember-aseprite ember-macros ember-servers ember-render-macroquad ember-audio-macroquad ember-audio-cpal \
+ENGINE  := ember-core ember-physics ember-aseprite ember-macros ember-servers ember-render-macroquad ember-audio-macroquad ember-audio-cpal ember-audio-web \
            ember-input ember-scene ember-ui ember-assets ember-script ember-editor ember ember-player
 PORT    ?= 8000
 PROJECT ?= crates/ember-player/demo
@@ -136,6 +136,7 @@ check: ## Clippy, warnings as errors (the quality gate)
 # Code only native builds use is dead on the web. Needs the WASI SDK (make setup-wasi).
 check-web: ## Clippy for the web player (wasm32), warnings as errors
 	bash -c 'source crates/ember-script/web/wasi-env.sh && $(CARGO) clippy --target wasm32-unknown-unknown -p ember-player -- -D warnings'
+	$(CARGO) clippy --target wasm32-unknown-unknown -p ember-audio-web --lib --examples -- -D warnings
 
 fix: ## Apply clippy + rustfmt auto-fixes (review the diff!)
 	$(CARGO) clippy --workspace --all-targets --fix --allow-dirty --allow-staged

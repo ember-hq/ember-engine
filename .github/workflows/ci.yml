@@ -117,6 +117,7 @@ jobs:
       - name: clippy for the web
         run: |
           source crates/ember-script/web/wasi-env.sh
+          cargo clippy --locked --target wasm32-unknown-unknown -p ember-audio-web --lib --examples -- -D warnings
           cargo clippy --locked --target wasm32-unknown-unknown -p ember-player -- -D warnings
 
   # The browser matrix (Q7): web builds of four games played in headless
