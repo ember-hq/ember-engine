@@ -285,11 +285,13 @@ catches up when it comes back, from the time and the weather that passed: snow
 fell and settled, water froze or thawed, frost went deeper or left the ground,
 embers burned out, smoke is gone. Nothing of this is told as a `matter_event`,
 and no bank slides while it sleeps: it does once it is back. It is near what
-would have happened, not the same: after a snowy day the snow is within a
-pixel, after two days pond ice was 6 pixels thick instead of 3. Frost is within
-a pixel after a night and two after a warm day; bare ground after
-four cold days had 19 rows of it instead of 17. The order of the weather is
-not kept: after a hard night and then a warm day it had 12 rows instead of 8.
+would have happened, not the same: after a snowy, a sunny or a warm day the
+snow is within a pixel and as wet or as hard on top, after two days pond ice
+was 4 pixels thick instead of 3, and after three days of sun and frost there
+were 5 rows of snow instead of 8. Frost is within a pixel after a night or a
+warm day; bare ground after four cold days had 19 rows of it instead of 17. The
+order of the weather is not kept: after a hard night and then a warm day it had
+11 rows instead of 8.
 Water stays counted.
 
 **The outer 64 pixels** on the left, on the right and below sleep. What gets
@@ -324,9 +326,9 @@ count, so untouched ground is not saved. It is filled in and aged again. With
 
 | World | Size as text |
 |---|---|
-| 1024 x 512, untouched, after a day of snow and sun | 97 bytes |
+| 1024 x 512, untouched, after a day of snow and sun | 105 bytes |
 | the same with a hole and 200 pixels of tracks | 3.7 KB |
-| a 10-minute walk over new ground, a print every 14 pixels | 332 KB |
+| a 10-minute walk over new ground, a print every 14 pixels | 295 KB |
 
 Materials, water, layers and what is loose or cut are kept to the unit. Heat is
 kept in steps of half a degree, never across freezing or thawing; the air's own
