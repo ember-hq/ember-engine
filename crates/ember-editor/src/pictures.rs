@@ -1042,6 +1042,12 @@ pub struct Timed {
     /// How many frames at the end are played with the profiler on, on
     /// top of the frames asked for. Set before the run.
     pub profile_frames: u32,
+    /// Frames to look into, by their number from the start of the game
+    /// (1 is the first). Not empty, the whole run is played with the
+    /// profiler on, for [`Self::looked`]. Set before the run.
+    pub look: Vec<u32>,
+    /// The profiler's word on each frame of `look` that was played.
+    pub looked: Vec<(u32, ember_scene::FrameProfile)>,
     /// What the game's scripts printed starting with `perf: `, without
     /// it: a game's own numbers (ADR-131).
     pub notes: Vec<String>,
@@ -1054,13 +1060,20 @@ pub const PERF_NOTE: &str = "perf: ";
 
 /// [`run`], timing each frame: the exit code and the times. After the
 /// shoot's frames, `profile_frames` more are played with the profiler
-/// on ([`Timed::profiles`]).
-pub fn run_timed(shoot: Shoot, classes: ClassDB, profile_frames: u32) -> (i32, Timed) {
+/// on ([`Timed::profiles`]). `look` names frames to look into
+/// ([`Timed::look`]).
+pub fn run_timed(
+    shoot: Shoot,
+    classes: ClassDB,
+    profile_frames: u32,
+    look: &[u32],
+) -> (i32, Timed) {
     let (code, timed) = play_scene(
         shoot,
         classes,
         Some(Timed {
             profile_frames,
+            look: look.to_vec(),
             ..Timed::default()
         }),
     );
@@ -1310,7 +1323,8 @@ impl<B: Backend> Session<B> {
         // The frames past the ones asked for: the profiler's, not timed.
         let asked = self.plan.frames;
         let profiled = self.timed.is_some() && frame > asked;
-        if self.timed.is_some() && frame == asked + 1 {
+        let looking = self.timed.as_ref().is_some_and(|t| !t.look.is_empty());
+        if self.timed.is_some() && frame == if looking { 1 } else { asked + 1 } {
             game.tree.set_profiling(true);
         }
         let allocs = crate::alloc_count::counts();
@@ -1332,6 +1346,9 @@ impl<B: Backend> Session<B> {
                 }
                 t.heap_at.extend(crate::alloc_count::live());
                 t.render = game.rendering().frame_stats();
+                if t.look.contains(&frame) {
+                    t.looked.push((frame, game.tree.profile().clone()));
+                }
             }
         }
         self.log();

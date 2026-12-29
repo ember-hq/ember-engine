@@ -7,6 +7,15 @@ the starter kit.
 
 ## [Unreleased]
 
+### Added
+
+- **`make perf-game` finds a game's slow frames.** Its report ends with
+  the ten slowest frames, by number, and where their time went: scripts,
+  physics, process, UI, draw, allocations and the slowest scripts, next
+  to a usual frame's. Runs are compared frame by frame, so a frame slow
+  in all of them is told from one the computer was busy in. `--slow N`
+  sets how many, and turns it on for the suite's cases.
+
 ## [0.6.1] — 2026-12-29
 
 Bug fixes only. No game has to change anything.
