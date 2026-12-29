@@ -8,10 +8,11 @@
 //!   [`Storage::for_game`] (see [`saves_dir`]). The namespace is not part of the file name:
 //!   games keep their files apart by directory.
 //! - **Web** (`wasm32`): the browser's `localStorage`, key
-//!   `"{namespace}:{key}"` (several games share one itch.io origin). It
-//!   goes through a miniquad JS plugin, `crates/ember-assets/web/ember_storage.js`
-//!   (`wasm-bindgen` cannot be used next to miniquad), which the page loads
-//!   after `mq_js_bundle.js`. `dir` is ignored.
+//!   `"{namespace}:{key}"` (several games share one itch.io origin). This
+//!   crate imports no JavaScript: the host gives the store
+//!   ([`ember_core::store`]) before `main`. macroquad's goes through the
+//!   miniquad plugin `crates/ember-assets/web/ember_storage.js`, which the
+//!   page loads after `mq_js_bundle.js`. `dir` is ignored.
 //!
 //! Values are strings; [`Storage::load`] / [`Storage::save`] go through
 //! RON. Every call is best-effort: a failure reads as `None` / `false`,
@@ -33,16 +34,6 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-
-/// Version of the web bridge, returned by the wasm export
-/// `ember_storage_crate_version` and compared by miniquad with the JS
-/// plugin's `version` (plugin `name: 'ember_storage'`). Bump both together;
-/// a test checks `web/ember_storage.js` declares this number.
-pub const PLUGIN_VERSION: u32 = 2;
-
-/// The JS plugin's source (`crates/ember-assets/web/ember_storage.js`),
-/// for tools and tests. The web build copies the file itself.
-pub const PLUGIN_JS: &str = include_str!("../web/ember_storage.js");
 
 /// Longest key accepted, in bytes.
 pub const MAX_KEY_LEN: usize = 64;
@@ -284,69 +275,30 @@ mod backend {
     }
 }
 
-// ─── Web: localStorage through the miniquad plugin ─────────────────────
+// ─── Web: the store the host gives ──────────────────────────────────────
 
-#[cfg(target_arch = "wasm32")]
-mod backend {
-    use std::ffi::CString;
+/// Built for the tests too, which play a page on the desktop.
+#[cfg(any(target_arch = "wasm32", test))]
+mod hosted {
+    use ember_core::store;
 
     use super::Storage;
 
-    // Provided by `web/ember_storage.js` (strings are NUL-terminated UTF-8).
-    unsafe extern "C" {
-        /// Byte length of the value, or -1 if missing / on error.
-        fn ember_storage_len(key: *const u8) -> i32;
-        /// Copies the value (+ NUL) into `out`; bytes written, -1 on error.
-        fn ember_storage_get(key: *const u8, out: *mut u8, out_len: usize) -> i32;
-        /// 0 on success, -1 on error (quota, private mode).
-        fn ember_storage_set(key: *const u8, value: *const u8) -> i32;
-        /// 0 on success, -1 on error.
-        fn ember_storage_remove(key: *const u8) -> i32;
-    }
-
-    fn c_key(store: &Storage, key: &str) -> Option<CString> {
-        CString::new(store.web_key(key)).ok()
-    }
-
     pub fn get(store: &Storage, key: &str) -> Option<String> {
-        let key = c_key(store, key)?;
-        let len = unsafe { ember_storage_len(key.as_ptr() as *const u8) };
-        if len < 0 {
-            return None;
-        }
-        let cap = len as usize + 1;
-        let mut buf = vec![0u8; cap];
-        let n = unsafe { ember_storage_get(key.as_ptr() as *const u8, buf.as_mut_ptr(), cap) };
-        if n < 0 {
-            return None;
-        }
-        buf.truncate(n as usize);
-        String::from_utf8(buf).ok()
+        store::get(&store.web_key(key))
     }
 
     pub fn set(store: &Storage, key: &str, value: &str) -> bool {
-        let (Some(key), Ok(value)) = (c_key(store, key), CString::new(value)) else {
-            return false;
-        };
-        unsafe { ember_storage_set(key.as_ptr() as *const u8, value.as_ptr() as *const u8) == 0 }
+        store::set(&store.web_key(key), value)
     }
 
     pub fn remove(store: &Storage, key: &str) -> bool {
-        let Some(key) = c_key(store, key) else {
-            return false;
-        };
-        unsafe { ember_storage_remove(key.as_ptr() as *const u8) == 0 }
+        store::remove(&store.web_key(key))
     }
 }
 
-/// Read by miniquad's `init_plugins` and compared with the JS plugin's
-/// `version`. Defined here once for every game; see ADR-058 for how it
-/// reaches the final wasm's exports.
 #[cfg(target_arch = "wasm32")]
-#[unsafe(no_mangle)]
-pub extern "C" fn ember_storage_crate_version() -> u32 {
-    PLUGIN_VERSION
-}
+use hosted as backend;
 
 #[cfg(test)]
 mod tests {
@@ -364,6 +316,45 @@ mod tests {
                 .find(|(k, _)| k == name)
                 .map(|(_, v)| OsString::from(v))
         }
+    }
+
+    // One test: the host's store is the program's, set once.
+    #[test]
+    fn a_page_keeps_saves_under_the_same_keys_as_ever() {
+        use std::collections::BTreeMap;
+        use std::sync::Mutex;
+        static PAGE: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+
+        // Before the host gives its store: nothing stored, no panic.
+        let store = Storage::new("my-game");
+        assert_eq!(hosted::get(&store, "save"), None);
+        assert!(!hosted::set(&store, "save", "(level: 1)"));
+        assert!(!hosted::remove(&store, "save"));
+
+        ember_core::store::set_store(ember_core::store::Store {
+            get: |key| PAGE.lock().unwrap().get(key).cloned(),
+            set: |key, text| {
+                PAGE.lock().unwrap().insert(key.into(), text.into());
+                true
+            },
+            remove: |key| {
+                PAGE.lock().unwrap().remove(key);
+                true
+            },
+        });
+        assert_eq!(hosted::get(&store, "save"), None);
+        assert!(hosted::set(&store, "save", "(level: 1)"));
+        assert!(hosted::set(
+            &Storage::in_dir("other", "x"),
+            "best-times",
+            "[]"
+        ));
+        // Players' saves are under these names: another one loses them.
+        let keys: Vec<String> = PAGE.lock().unwrap().keys().cloned().collect();
+        assert_eq!(keys, ["my-game:save", "other:best-times"]);
+        assert_eq!(hosted::get(&store, "save").as_deref(), Some("(level: 1)"));
+        assert!(hosted::remove(&store, "save"));
+        assert_eq!(hosted::get(&store, "save"), None);
     }
 
     #[test]

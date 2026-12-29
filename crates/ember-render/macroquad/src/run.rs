@@ -7,6 +7,7 @@
 //! ([`MacroquadWindow`]), opens the window and paces the frames.
 
 use crate::input::poll_input;
+use crate::page::install_hooks;
 use crate::platform::Platform;
 use crate::{Macroquad, MacroquadRenderer};
 use ember_core::math::Insets;
@@ -42,6 +43,7 @@ impl Screenshot {
 
 /// Run `game` inside an already-open macroquad context.
 pub async fn run<L: MainLoop + InputSink>(game: L) {
+    install_hooks();
     run_inner(game, false, Platform::new(false)).await;
 }
 
@@ -199,7 +201,7 @@ fn to_icon(icon: &WindowIcon) -> Option<Icon> {
 
 /// `run_window` with a full `WindowConfig` (icon, high DPI, resizing).
 pub fn run_window_with<L: MainLoop + InputSink + 'static>(config: WindowConfig, game: L) {
-    install_page_hooks();
+    install_hooks();
     let confirm = config.confirm_close;
     let platform = Platform::new(config.fullscreen);
     Window::from_config(conf_of(&config), run_inner(game, confirm, platform));
@@ -313,48 +315,6 @@ fn quiet_app() {}
 #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
 fn hide_window() {}
 
-/// What the web needs from the page, which `std` does not give there:
-/// - the profiler's clock (v0.4 D3, ADR-099): `Instant` panics, so
-///   `ember_core::perf` reads the page's (`Date.now()`, to the millisecond);
-/// - the console for `ember_core::log` (a script's `print`, warnings,
-///   errors): `println!` and `eprintln!` write nowhere.
-///
-/// Natively nothing is installed: `Instant`, stdout and stderr are used.
-fn install_page_hooks() {
-    #[cfg(target_arch = "wasm32")]
-    {
-        ember_core::perf::set_clock(macroquad::miniquad::date::now);
-        ember_core::wall::set_clock(macroquad::miniquad::date::now);
-        ember_core::log::set_sink(to_console);
-    }
-}
-
-/// A line to the page's console, at its level.
-#[cfg(target_arch = "wasm32")]
-fn to_console(level: ember_core::log::Level, line: &str) {
-    use ember_core::log::Level;
-    use macroquad::logging::{error, info, warn};
-    // miniquad hands the line over as a C string: a NUL would panic.
-    let clean;
-    let line = if line.contains('\0') {
-        clean = line.replace('\0', "\u{FFFD}");
-        clean.as_str()
-    } else {
-        line
-    };
-    match level {
-        Level::Info => {
-            info!("{}", line);
-        }
-        Level::Warn => {
-            warn!("{}", line);
-        }
-        Level::Error => {
-            error!("{}", line);
-        }
-    }
-}
-
 /// macroquad as a host (ADR-136): its window, and this file's loop.
 ///
 /// A game's files that are not on the disk (the web, where the page
@@ -373,7 +333,7 @@ impl Host for Macroquad {
         L: MainLoop + InputSink + 'static,
         F: FnMut(&Fetched) -> FetchStep<L, Self::Renderer> + 'static,
     {
-        install_page_hooks();
+        install_hooks();
         let confirm = config.confirm_close;
         let platform = Platform::new(config.fullscreen);
         Window::from_config(conf_of(&config), async move {
