@@ -7004,10 +7004,15 @@ pub fn save_settings(
         .ok()
         .filter(|n| (1..=16).contains(n))
         .ok_or("Sub-steps: a whole number from 1 to 16")?;
-    // A map made here goes to actions.ron.
+    // A map made here goes to actions.ron, or to the next free name:
+    // a file the project does not name is not the editor's to replace.
     if draft.actions.is_some() && project.actions.is_none() {
-        project.actions = Some("actions.ron".into());
+        project.actions = std::iter::once("actions.ron".to_string())
+            .chain((2..).map(|n| format!("actions{n}.ron")))
+            .find(|rel| !dir.join(rel).exists());
     }
+    // Refused before anything is written: the game would not open again.
+    project.validate().map_err(|e| e.to_string())?;
     if let (Some(map), Some(rel)) = (&draft.actions, &project.actions)
         && Some(map) != draft.original_actions.as_ref()
     {
@@ -7018,14 +7023,19 @@ pub fn save_settings(
             "// The game's input actions (ADR-052).\n(\n    actions: [\n    ],\n)\n".to_string()
         });
         let text = crate::settings::write_actions(&original, map);
-        std::fs::write(dir.join(rel), &text).map_err(|e| format!("{rel}: {e}"))?;
+        write_file(&dir.join(rel), text.as_bytes()).map_err(|e| format!("{rel}: {e}"))?;
+        // Named from now on, should the project file fail below.
+        draft.project.actions = Some(rel.clone());
         draft.actions_text = Some(text);
         draft.original_actions = Some(map.clone());
     }
     if project != draft.original {
         let text = crate::settings::write_project(&draft.text, &draft.original, &project);
-        std::fs::write(dir.join(ember_assets::project::PROJECT_FILE), &text)
-            .map_err(|e| format!("{}: {e}", ember_assets::project::PROJECT_FILE))?;
+        write_file(
+            &dir.join(ember_assets::project::PROJECT_FILE),
+            text.as_bytes(),
+        )
+        .map_err(|e| format!("{}: {e}", ember_assets::project::PROJECT_FILE))?;
         draft.text = text;
         draft.original = project.clone();
     }
