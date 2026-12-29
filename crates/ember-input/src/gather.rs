@@ -106,11 +106,15 @@ impl Gatherer {
     }
 
     /// The text a key press made: letters to the typed characters, a
-    /// Ctrl chord to the control characters (Ctrl+A is `\u{1}`).
+    /// Ctrl or Cmd chord to the control characters (Ctrl+A is `\u{1}`).
+    /// The letter is the one the key types (Ctrl+Z on AZERTY is the key
+    /// right of Tab), or the physical key's where it types no Latin
+    /// letter (Cyrillic).
     pub fn text(&mut self, text: &str, key: Option<Key>, chord: Chord) {
-        if chord.ctrl
-            && let Some(c) = key.and_then(letter)
+        if (chord.ctrl || chord.command)
+            && let Some(physical) = key.and_then(letter)
         {
+            let c = shortcut_letter(text).unwrap_or(physical);
             self.ctrl.push(char::from(c as u8 - b'a' + 1));
             return;
         }
@@ -246,6 +250,19 @@ fn typed(c: char) -> Option<char> {
     (!c.is_control() && !('\u{F700}'..='\u{F8FF}').contains(&c)).then_some(c)
 }
 
+/// The Latin letter of a shortcut's text: the letter itself, or the
+/// control character a system made of it.
+fn shortcut_letter(text: &str) -> Option<char> {
+    let mut chars = text.chars();
+    let (Some(c), None) = (chars.next(), chars.next()) else {
+        return None;
+    };
+    match c {
+        '\u{1}'..='\u{1a}' => Some(char::from(b'a' + c as u8 - 1)),
+        c => c.is_ascii_alphabetic().then(|| c.to_ascii_lowercase()),
+    }
+}
+
 /// A control character a Ctrl chord made, but not Tab, Enter, Backspace
 /// or Escape, which arrive as keys.
 fn ctrl_char(c: char) -> Option<char> {
@@ -351,7 +368,40 @@ mod tests {
         g.text("\u{F700}", Some(Key::Up), PLAIN);
         g.text("é", None, PLAIN);
         let i = g.take();
-        assert_eq!(i.ctrl_chars, ['\u{13}']);
+        assert_eq!(i.ctrl_chars, ['\u{13}', '\u{16}']);
         assert_eq!(i.chars_typed, ['é']);
+    }
+
+    /// On AZERTY the key that types `z` is where QWERTY has W, and `a`
+    /// where it has Q: Ctrl+A must not be Ctrl+Q, which quits an app.
+    #[test]
+    fn a_shortcut_is_named_by_the_letter_its_key_types() {
+        let ctrl = Chord {
+            ctrl: true,
+            ..PLAIN
+        };
+        let command = Chord {
+            command: true,
+            ..PLAIN
+        };
+        for chord in [ctrl, command] {
+            for (text, at, is) in [
+                ("z", Key::W, Key::Z),
+                ("Z", Key::W, Key::Z),
+                ("a", Key::Q, Key::A),
+                ("\u{1a}", Key::W, Key::Z),
+                // No Latin letter: the physical key.
+                ("ц", Key::W, Key::W),
+                ("", Key::W, Key::W),
+            ] {
+                let mut g = Gatherer::new();
+                g.press(at);
+                g.text(text, Some(at), chord);
+                let mut i = g.take();
+                crate::KeyLayout::new().apply(&mut i);
+                assert!(i.is_key_pressed(is), "{text:?} at {at:?}: {i:?}");
+                assert!(i.chars_typed.is_empty(), "a shortcut types nothing");
+            }
+        }
     }
 }
