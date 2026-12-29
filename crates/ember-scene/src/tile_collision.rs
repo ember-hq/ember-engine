@@ -19,8 +19,8 @@ use ember_servers::{CollisionMask, PhysicsServer};
 use glam::{Affine2, Vec2};
 use std::collections::{HashMap, HashSet};
 
-/// A node whose cells collide: `TileMap`, `ChunkedTileMap`, and the
-/// columns of a `SurfaceLayer2D` (v0.5 W2).
+/// A node whose cells collide: `TileMap`, `ChunkedTileMap`, the columns
+/// of a `SurfaceLayer2D` (v0.5 W2) and a `Matter2D` near bodies (ADR-153).
 pub(crate) trait TileCollider {
     /// The layers its colliding cells are on; `0` for none.
     fn collision_layer(&self) -> u32;
@@ -62,6 +62,9 @@ pub(crate) struct RowPiece {
     pub joined: [bool; 2],
     /// Stops kinematic bodies only from above (a one-way tile).
     pub one_way: bool,
+    /// Register it as a [`Shape::Ramp`] even where it is flat, so `joined`
+    /// counts.
+    pub ramp: bool,
 }
 
 impl RowPiece {
@@ -71,6 +74,7 @@ impl RowPiece {
             drop: [0.0; 2],
             joined: [false; 2],
             one_way: false,
+            ramp: false,
         }
     }
 
@@ -84,7 +88,7 @@ impl RowPiece {
         );
         let center = global.transform_point2(Vec2::new(r.x + r.w / 2.0, r.y + r.h / 2.0));
         let half_size = (Vec2::new(r.w, r.h) * scale / 2.0).abs();
-        let shape = if self.drop == [0.0; 2] {
+        let shape = if self.drop == [0.0; 2] && !self.ramp {
             Shape::Aabb { half_size }
         } else {
             Shape::Ramp {
@@ -117,6 +121,9 @@ pub(crate) fn as_collider(node: &dyn crate::Node) -> Option<&dyn TileCollider> {
     }
     if let Some(layer) = any.downcast_ref::<crate::SurfaceLayer2D>() {
         return Some(layer);
+    }
+    if let Some(matter) = any.downcast_ref::<crate::Matter2D>() {
+        return Some(matter);
     }
     any.downcast_ref::<crate::ChunkedTileMap>()
         .map(|m| m as &dyn TileCollider)

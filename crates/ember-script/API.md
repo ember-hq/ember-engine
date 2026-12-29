@@ -815,6 +815,8 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `fire_speed` | number | `3` | How many times faster than nature wood dries, catches and burns. |
 | `modulate` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | Tints the matter: white keeps its colours, and its alpha fades it. |
 | `filter` | string | `"Nearest"` | Nearest keeps the pixels sharp when they grow. Linear smooths them. |
+| `collision_layer` | integer | `1` | The layers its solid matter is on, as bits (1, 2, 4…): soil, stone, wood, ice and lying snow hold bodies up. 0: bodies pass through. |
+| `stride` | number | `14` | How far a walking body goes between two prints in the snow, in pixels. 0: it leaves one long furrow. |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 | `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
 

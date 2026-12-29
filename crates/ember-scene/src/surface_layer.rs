@@ -1959,6 +1959,7 @@ impl SurfaceLayer2D {
                 drop: [t0 - top, t1 - top],
                 joined: [jl, jr],
                 one_way: false,
+                ramp: false,
             });
         }
     }

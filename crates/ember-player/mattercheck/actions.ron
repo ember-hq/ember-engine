@@ -1,12 +1,16 @@
 // The left mouse button puts matter, the right one digs; 1 to 7 choose
-// what, N is night, S is snow, A a warm day.
+// what, N is night, S is snow, T a thaw. The arrows or A and D walk, W, up
+// or space jump.
 (
     actions: [
         (name: "put", mouse: [Left]),
         (name: "dig", mouse: [Right]),
         (name: "night", keys: [N]),
         (name: "snow", keys: [S]),
-        (name: "warm", keys: [A]),
+        (name: "warm", keys: [T]),
+        (name: "left", keys: [Left, A]),
+        (name: "right", keys: [Right, D]),
+        (name: "jump", keys: [Space, Up, W]),
         (name: "one", keys: [Num1]),
         (name: "two", keys: [Num2]),
         (name: "three", keys: [Num3]),

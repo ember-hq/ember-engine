@@ -75,6 +75,17 @@ pub trait PhysicsServer {
         mask: CollisionMask,
     ) -> Vec<(u64, Contact)>;
     fn raycast(&self, from: Vec2, to: Vec2, mask: CollisionMask) -> Option<RayHit>;
+    /// Like [`raycast`](Self::raycast), through the shapes whose handles
+    /// `skip` names. A server that cannot skip meets them all.
+    fn raycast_except(
+        &self,
+        from: Vec2,
+        to: Vec2,
+        mask: CollisionMask,
+        _skip: &dyn Fn(u64) -> bool,
+    ) -> Option<RayHit> {
+        self.raycast(from, to, mask)
+    }
     fn rebuild(&mut self);
 
     /// The rigid-body world (v0.5 P1, ADR-118), made on first use. `None`

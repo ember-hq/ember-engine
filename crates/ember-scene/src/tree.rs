@@ -1382,6 +1382,7 @@ impl NodeTree {
     /// Bring the server's body shapes in step with the tree (ADR-070).
     fn sync_physics(&mut self, servers: &mut Servers) {
         let order = self.pass_lists().bodies.clone();
+        crate::matter_bodies::follow(self, &order);
         let mut world = std::mem::take(&mut self.physics);
         world.sync(self, &order, &mut *servers.physics);
         self.physics = world;
@@ -1437,6 +1438,7 @@ impl NodeTree {
                 any.is::<crate::TileMap>()
                     || any.is::<crate::ChunkedTileMap>()
                     || any.is::<crate::SurfaceLayer2D>()
+                    || any.is::<crate::Matter2D>()
                     || any.is::<crate::CarvableSprite>()
                     || any.is::<crate::library::physics::CollisionShape2D>()
                     || any.is::<crate::library::physics::Area2D>()

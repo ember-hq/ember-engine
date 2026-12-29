@@ -13,7 +13,13 @@ the starter kit.
   freezes, water runs, wood dries, burns and leaves embers, every pixel by
   itself, at the pace of real heat. Scripts fill it (`put`, `pour`), dig it
   (`dig_circle`, `press_snow`) and ask what is there (`matter_at`, `top_y`).
-  Bodies do not stand on it yet. See `docs/guides/matter.md`.
+  See `docs/guides/matter.md`.
+- **Bodies stand on `Matter2D`.** Kinematic and rigid bodies rest on soil,
+  stone, wood, ice and lying snow (`collision_layer`), walk over steps of up
+  to 3 pixels, stop at anything steeper than a floor, and leave tracks in the
+  snow (`stride` apart). `physics.ray` meets matter by its pixels. Only the
+  ground near bodies has collision. `press_snow` now presses as deep as a
+  body sinks: up to 3 pixels in fresh snow.
 - **`make perf-game` finds a game's slow frames.** Its report ends with
   the ten slowest frames, by number, and where their time went: scripts,
   physics, process, UI, draw, allocations and the slowest scripts, next

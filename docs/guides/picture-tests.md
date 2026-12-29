@@ -20,7 +20,7 @@ Twenty-one pictures from sixteen games (`crates/ember-editor/tests/picture_appro
 | Carve check (`crates/ember-player/carvecheck`) | `carvecheck-chop-saw` (eight axe strokes and a saw cut, frame 60) |
 | Fell check (`crates/ember-player/fellcheck`) | `fellcheck-felled` (notch, back cut, the tree falls, a saw cut makes two logs, frame 240) |
 | Snow check (`crates/ember-player/snowcheck`) | `snowcheck-walk` (footprints in the snow layer, a trench and soil pit, a pit the snow fell into, a mound, frame 150) |
-| Matter check (`crates/ember-player/mattercheck`) | `mattercheck-yard` (live snow, a pond, a fire, a bucket of water in the snow, frame 200) |
+| Matter check (`crates/ember-player/mattercheck`) | `mattercheck-yard` (live snow, a pond, a fire, a bucket of water in the snow, a walker and his tracks, frame 200) |
 | Safe area check (`crates/ember-player/safecheck`) | `safecheck-phone` (a pretend phone held sideways, frame 10) |
 | Pixel font check (`crates/ember-player/fontcheck`) | `fontcheck-pixel-ui` (a pixel font in Label2D, NinePatch boxes, a skinned HUD, frame 10) |
 | Winter check (`crates/ember-player/wintercheck`) | `wintercheck-snow` (walking right, frame 110), `wintercheck-blizzard` (frost, frame 150), `wintercheck-night` (stars, framing, frame 150) |

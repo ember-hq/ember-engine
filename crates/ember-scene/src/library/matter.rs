@@ -3,6 +3,7 @@
 //! one picture, and sends the GPU only the parts that changed.
 
 use super::canvas::{canvas_item, tint};
+use crate::matter_bodies::Ground;
 use crate::{DrawContext, Node, NodeContext};
 use ember_core::math::{Rect, Transform2D};
 use ember_core::{Color, Image};
@@ -69,12 +70,22 @@ pub struct Matter2D {
     /// Nearest keeps the pixels sharp when they grow. Linear smooths them.
     #[export(enum = "Linear,Nearest")]
     pub filter: TextureFilter,
+    /// The layers its solid matter is on, as bits (1, 2, 4…): soil, stone,
+    /// wood, ice and lying snow hold bodies up. 0: bodies pass through.
+    #[export]
+    pub collision_layer: u32,
+    /// How far a walking body goes between two prints in the snow, in
+    /// pixels. 0: it leaves one long furrow.
+    #[export]
+    pub stride: f32,
     #[export]
     pub visible: bool,
     #[export]
     pub z: f32,
     // --- Runtime state (not saved) ---
-    world: Option<World>,
+    pub(crate) world: Option<World>,
+    /// What bodies stand on, round them.
+    pub(crate) ground: Ground,
     /// The seed `world` was made with.
     made_with: u32,
     /// The settings `world` runs on: temperature, water speed, fire speed.
@@ -103,9 +114,12 @@ impl Default for Matter2D {
             fire_speed: 3.0,
             modulate: Color::WHITE,
             filter: TextureFilter::Nearest,
+            collision_layer: 1,
+            stride: 14.0,
             visible: true,
             z: 0.0,
             world: None,
+            ground: Ground::default(),
             made_with: 0,
             set: [0.0; 3],
             due: 0.0,
@@ -152,6 +166,8 @@ impl Matter2D {
             world.redraw();
             self.set = set;
             self.made_with = self.seed;
+            // None of the old ground is there any more.
+            self.ground = Ground::after(&self.ground);
             (self.due, self.flakes) = (0.0, 0.0);
             self.pixels = vec![0; w * h];
             world

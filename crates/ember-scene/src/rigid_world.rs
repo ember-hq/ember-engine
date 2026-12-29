@@ -25,14 +25,14 @@
 //! Everything walks the live tree in pass order and keeps its maps
 //! sorted, so the same scene gives the same world on every run.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::library::physics::{
     CollisionShape2D, CollisionShapeKind, KinematicBody2D, StaticBody2D,
 };
 use crate::library::rigid::{Push, RigidBody2D, as_joint, as_joint_mut};
-use crate::tile_collision::as_collider;
-use crate::{CarvableSprite, ConvexShapeSource};
+use crate::tile_collision::{RowPiece, TileCollider, as_collider};
+use crate::{CarvableSprite, ConvexShapeSource, Matter2D};
 use crate::{NodeId, NodeTree};
 use ember_servers::PhysicsServer;
 use ember_servers::physics::{
@@ -106,6 +106,15 @@ struct Body {
     map_key: Option<(u64, u64, (Vec2, f32))>,
 }
 
+/// One box of a `Matter2D`'s ground, as registered.
+struct GroundBox {
+    handle: u64,
+    revision: u64,
+    layout: u64,
+    layer: u32,
+    pose: Affine2,
+}
+
 struct Joint {
     handle: u64,
     a: u64,
@@ -141,6 +150,11 @@ pub(crate) struct RigidWorld {
     joints: BTreeMap<NodeId, Joint>,
     /// The world anchor of a joint whose `node_a` is empty.
     anchors: BTreeMap<NodeId, u64>,
+    /// A `Matter2D`'s ground (ADR-153): a static body for each of its
+    /// boxes, so a changed pixel leaves what rests on the others alone.
+    ground: BTreeMap<(NodeId, i64), GroundBox>,
+    /// The rigid bodies on each box, by its handle.
+    resting: BTreeSet<(NodeId, u64)>,
     /// Each carvable sprite's convex pieces in its own pixels, with the
     /// `shapes_version` they came from.
     carved: BTreeMap<NodeId, (u64, Vec<Vec<Vec2>>)>,
@@ -263,7 +277,8 @@ impl RigidWorld {
         let any_rigid = order
             .iter()
             .any(|id| tree.get_as::<RigidBody2D>(*id).is_some());
-        if !any_rigid && self.bodies.is_empty() && self.joints.is_empty() {
+        if !any_rigid && self.bodies.is_empty() && self.joints.is_empty() && self.ground.is_empty()
+        {
             return Vec::new();
         }
         let Some(rigid) = physics.rigid() else {
@@ -294,10 +309,14 @@ impl RigidWorld {
             if let Some(b) = self.bodies.remove(&id) {
                 rigid.destroy_body(b.handle);
                 self.owners.remove(&b.handle);
+                self.resting.retain(|(body, _)| *body != id);
             }
         }
 
         self.carved.retain(|id, _| tree.contains(*id));
+        // Which rigid body rests on which matter, before anything changes.
+        let rested = self.resting_on_matter();
+        self.sync_ground(tree, order, rigid, k, any_rigid);
 
         // 3. Joints.
         let mut joints_seen = Vec::new();
@@ -408,6 +427,9 @@ impl RigidWorld {
             match event {
                 RigidEvent::ContactBegan { a, b } | RigidEvent::ContactEnded { a, b } => {
                     let began = matches!(event, RigidEvent::ContactBegan { .. });
+                    if self.note_ground(a, b, began) {
+                        continue;
+                    }
                     let (Some(&na), Some(&nb)) = (self.owners.get(&a), self.owners.get(&b)) else {
                         continue;
                     };
@@ -442,7 +464,126 @@ impl RigidWorld {
                 }
             }
         }
+        // Matter counts as one body, whatever boxes it is made of.
+        let rests = self.resting_on_matter();
+        let gone = rested.difference(&rests);
+        out.extend(gone.map(|&(body, other)| RigidSignal::Exited { body, other }));
+        let new = rests.difference(&rested);
+        out.extend(new.map(|&(body, other)| RigidSignal::Entered { body, other }));
         out
+    }
+
+    /// Make, change and drop the static bodies of every `Matter2D`'s ground.
+    /// Only the boxes whose revision moved are touched.
+    fn sync_ground(
+        &mut self,
+        tree: &NodeTree,
+        order: &[NodeId],
+        rigid: &mut dyn RigidServer,
+        k: f32,
+        any_rigid: bool,
+    ) {
+        let mut seen = BTreeSet::new();
+        let matters = order.iter().filter(|_| any_rigid);
+        for &id in matters {
+            let Some(matter) = tree.get_as::<Matter2D>(id) else {
+                continue;
+            };
+            let layer = matter.collision_layer;
+            if layer == 0 {
+                continue;
+            }
+            let (pose, layout) = (tree.global_transform(id), matter.collision_layout());
+            let m = Material {
+                density: 1.0,
+                friction: 0.6,
+                restitution: 0.0,
+                layer,
+                mask: u32::MAX,
+            };
+            let mut boxes = Vec::new();
+            matter.collision_rows(&mut |row, revision| boxes.push((row, revision)));
+            for (row, revision) in boxes {
+                seen.insert((id, row));
+                let old = self.ground.get(&(id, row));
+                if old.is_some_and(|b| {
+                    (b.revision, b.layout, b.layer) == (revision, layout, layer) && b.pose == pose
+                }) {
+                    continue;
+                }
+                let handle = match old {
+                    Some(b) => b.handle,
+                    None => {
+                        let handle = rigid.create_body(&RigidBodyDef {
+                            kind: RigidKind::Static,
+                            ..RigidBodyDef::default()
+                        });
+                        self.owners.insert(handle, id);
+                        handle
+                    }
+                };
+                let mut pieces = Vec::new();
+                matter.collision_row_pieces(row, &mut pieces);
+                let pieces: Vec<RigidPiece> =
+                    pieces.iter().map(|p| rigid_piece(p, pose, &m, k)).collect();
+                rigid.replace_shapes(handle, &pieces);
+                self.ground.insert(
+                    (id, row),
+                    GroundBox {
+                        handle,
+                        revision,
+                        layout,
+                        layer,
+                        pose,
+                    },
+                );
+            }
+        }
+        let gone: Vec<(NodeId, i64)> = self
+            .ground
+            .keys()
+            .filter(|key| !seen.contains(key))
+            .copied()
+            .collect();
+        for key in gone {
+            if let Some(b) = self.ground.remove(&key) {
+                rigid.destroy_body(b.handle);
+                self.owners.remove(&b.handle);
+                self.resting.retain(|(_, handle)| *handle != b.handle);
+            }
+        }
+    }
+
+    /// Which rigid body touches which `Matter2D`.
+    fn resting_on_matter(&self) -> BTreeSet<(NodeId, NodeId)> {
+        self.resting
+            .iter()
+            .filter_map(|(body, handle)| Some((*body, *self.owners.get(handle)?)))
+            .collect()
+    }
+
+    /// A contact that began or ended between a body and a box of matter;
+    /// `false` if neither is matter.
+    fn note_ground(&mut self, a: u64, b: u64, began: bool) -> bool {
+        for (ground, body) in [(a, b), (b, a)] {
+            if !self.ground.values().any(|g| g.handle == ground) {
+                continue;
+            }
+            if let Some(&body) = self.owners.get(&body)
+                && self
+                    .bodies
+                    .get(&body)
+                    .is_some_and(|b| b.role == Role::Rigid)
+            {
+                if began {
+                    self.resting.insert((body, ground));
+                } else {
+                    self.resting.remove(&(body, ground));
+                }
+            }
+            return true;
+        }
+        false
     }
 
     /// Bring the body of node `id` in step; `false` if `id` is not a body
@@ -489,7 +630,8 @@ impl RigidWorld {
             } else if let Some(n) = tree.get_as::<KinematicBody2D>(id) {
                 (Role::Kinematic, n.collision_layer)
             } else if let Some(map) = tree.get(id).and_then(as_collider) {
-                if map.collision_layer() == 0 {
+                // Matter has a body for each box of its ground instead.
+                if map.collision_layer() == 0 || tree.get_as::<Matter2D>(id).is_some() {
                     return false;
                 }
                 // Rebuild a map's runs only when a cell, its layout or
@@ -779,7 +921,6 @@ fn map_pieces(tree: &NodeTree, id: NodeId, m: &Material, k: f32) -> Vec<RigidPie
         return Vec::new();
     };
     let global = tree.global_transform(id);
-    let scale = scale_of(&global);
     let mut rows = Vec::new();
     map.collision_rows(&mut |row, _| rows.push(row));
     rows.sort_unstable();
@@ -787,37 +928,40 @@ fn map_pieces(tree: &NodeTree, id: NodeId, m: &Material, k: f32) -> Vec<RigidPie
     for row in rows {
         map.collision_row_pieces(row, &mut runs);
     }
-    runs.into_iter()
-        .map(|piece| {
-            let r = piece.rect;
-            let center = global.transform_point2(Vec2::new(r.x + r.w / 2.0, r.y + r.h / 2.0));
-            let shape = if piece.drop == [0.0; 2] {
-                PieceShape::Box {
-                    half_size: (Vec2::new(r.w, r.h) * scale / 2.0).abs() * k,
-                    center: center * k,
-                    angle: 0.0,
-                }
-            } else {
-                // A ramp (a SurfaceLayer2D's smooth surface): its hull.
-                let mut points: Vec<Vec2> = Vec::with_capacity(4);
-                for p in piece.corners() {
-                    let p = global.transform_point2(p) * k;
-                    if !points.iter().any(|q| q.distance_squared(p) < 1e-10) {
-                        points.push(p);
-                    }
-                }
-                PieceShape::Polygon { points }
-            };
-            RigidPiece {
-                shape,
-                density: m.density,
-                friction: m.friction,
-                restitution: m.restitution,
-                layer: m.layer,
-                mask: m.mask,
-            }
-        })
+    runs.iter()
+        .map(|piece| rigid_piece(piece, global, m, k))
         .collect()
+}
+
+/// A colliding piece after `global`, in metres.
+fn rigid_piece(piece: &RowPiece, global: Affine2, m: &Material, k: f32) -> RigidPiece {
+    let r = piece.rect;
+    let center = global.transform_point2(Vec2::new(r.x + r.w / 2.0, r.y + r.h / 2.0));
+    let shape = if piece.drop == [0.0; 2] {
+        PieceShape::Box {
+            half_size: (Vec2::new(r.w, r.h) * scale_of(&global) / 2.0).abs() * k,
+            center: center * k,
+            angle: 0.0,
+        }
+    } else {
+        // A ramp (a SurfaceLayer2D's smooth surface): its hull.
+        let mut points: Vec<Vec2> = Vec::with_capacity(4);
+        for p in piece.corners() {
+            let p = global.transform_point2(p) * k;
+            if !points.iter().any(|q| q.distance_squared(p) < 1e-10) {
+                points.push(p);
+            }
+        }
+        PieceShape::Polygon { points }
+    };
+    RigidPiece {
+        shape,
+        density: m.density,
+        friction: m.friction,
+        restitution: m.restitution,
+        layer: m.layer,
+        mask: m.mask,
+    }
 }
 
 /// Give each carvable sprite that split off under a rigid body its own

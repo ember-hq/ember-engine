@@ -234,8 +234,19 @@ impl<'a> NodeContext<'a> {
         to: Vec2,
         mask: u32,
     ) -> Option<(ember_servers::physics::RayHit, Option<NodeId>)> {
+        // Matter answers by its pixels, wherever it is; the ground it has
+        // round bodies is left out.
+        let matter = crate::matter_bodies::ray(self.tree, from, to, mask);
         let mask = ember_servers::CollisionMask::from_bits(mask);
-        let hit = self.physics.raycast(from, to, mask)?;
+        let world = self.tree.physics_world();
+        let hit = self
+            .physics
+            .raycast_except(from, to, mask, &|h| world.is_matter(h));
+        let hit = match (hit, matter) {
+            (Some(hit), Some((m, _))) if hit.distance <= m.distance => hit,
+            (_, Some((m, id))) => return Some((m, Some(id))),
+            (hit, None) => hit?,
+        };
         // The server does not say whose shape it was: ask what lies at
         // the point, a hair inside.
         let probe = ember_servers::physics::Shape::Circle { radius: 0.01 };
@@ -243,6 +254,7 @@ impl<'a> NodeContext<'a> {
             .physics
             .query_overlaps(&probe, hit.point - hit.normal * 0.005, mask)
             .into_iter()
+            .filter(|h| !self.tree.physics_world().is_matter(*h))
             .find_map(|h| self.tree.physics_world().body_of(h));
         Some((hit, body))
     }

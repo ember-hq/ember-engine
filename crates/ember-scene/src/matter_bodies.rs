@@ -1,0 +1,376 @@
+//! Bodies on a [`Matter2D`] (ADR-153, round M2): which part of the matter
+//! has collision, and the prints feet leave in its snow.
+//!
+//! Before the bodies are registered, [`follow`] tells each `Matter2D` where
+//! the kinematic and rigid bodies are. It makes the ground in boxes of
+//! [`SIDE`] pixels round them, and again only where matter changed; the
+//! boxes are the rows of its [`TileCollider`]. Matter with no body near it
+//! has no collision and costs nothing.
+
+use crate::library::physics::CollisionShape2D;
+use crate::physics_world::carvable_boxes;
+use crate::tile_collision::{RowPiece, TileCollider};
+use crate::{CarvableSprite, KinematicBody2D, Matter2D, Node, NodeId, NodeTree, RigidBody2D};
+use ember_core::math::Rect;
+use ember_matter::{Footing, Rect as Changed, World};
+use ember_servers::physics::RayHit;
+use glam::{Affine2, Vec2};
+use std::collections::BTreeMap;
+
+/// The side of a box of ground, in pixels of matter.
+const SIDE: usize = 32;
+/// How far round a body there is ground, in pixels of matter, on top of what
+/// it moves in two steps of 1/60 s.
+const ROUND: f32 = 24.0;
+
+/// A body that may stand on matter, in the matter's own space.
+struct Body {
+    id: NodeId,
+    mask: u32,
+    /// The box round all its shapes, and round the lowest one.
+    all: Rect,
+    feet: Rect,
+    velocity: Vec2,
+    stands: Stands,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Stands {
+    /// A kinematic body on a floor: it leaves a print at each stride.
+    Walks,
+    /// A rigid body with its flat side down, or not.
+    Lies { flat: bool },
+    /// In the air, or asleep: it presses nothing.
+    No,
+}
+
+fn grow(a: Rect, b: Rect) -> Rect {
+    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+    Rect::new(
+        x,
+        y,
+        (a.x + a.w).max(b.x + b.w) - x,
+        (a.y + a.h).max(b.y + b.h) - y,
+    )
+}
+
+/// The box round `r`'s corners after `m`.
+fn moved(r: Rect, m: Affine2) -> Rect {
+    let a = m.transform_point2(Vec2::new(r.x, r.y));
+    [(r.w, 0.0), (r.w, r.h), (0.0, r.h)]
+        .into_iter()
+        .map(|(w, h)| m.transform_point2(Vec2::new(r.x + w, r.y + h)))
+        .fold(Rect::new(a.x, a.y, 0.0, 0.0), |all, p| {
+            grow(all, Rect::new(p.x, p.y, 0.0, 0.0))
+        })
+}
+
+/// The kinematic and rigid bodies of the tree, in world space.
+fn bodies(tree: &NodeTree, order: &[NodeId]) -> Vec<Body> {
+    let mut out = Vec::new();
+    for &id in order {
+        let (mask, velocity, stands) = if let Some(b) = tree.get_as::<KinematicBody2D>(id) {
+            let stands = if b.is_on_floor() {
+                Stands::Walks
+            } else {
+                Stands::No
+            };
+            (b.collision_mask, b.velocity, stands)
+        } else if let Some(b) = tree.get_as::<RigidBody2D>(id) {
+            let x = tree.global_transform(id).matrix2.x_axis;
+            // Within 3 degrees of a quarter turn.
+            let flat = x.x.abs().min(x.y.abs()) < 0.05 * x.length();
+            let stands = if b.sleeping {
+                Stands::No
+            } else {
+                Stands::Lies { flat }
+            };
+            (b.collision_mask, b.linear_velocity, stands)
+        } else {
+            continue;
+        };
+        let mut boxes = Vec::new();
+        let mut round = false;
+        for &child in tree.children(id) {
+            if let Some(shape) = tree.get_as::<CollisionShape2D>(child) {
+                if !shape.disabled {
+                    let (s, at) = shape.turned_world_shape(tree.global_transform(child));
+                    round |= matches!(s, ember_servers::physics::Shape::Circle { .. });
+                    let b = s.aabb_at(at);
+                    let size = b.max - b.min;
+                    boxes.push(Rect::new(b.min.x, b.min.y, size.x, size.y));
+                }
+            } else if let Some(sprite) = tree.get_as::<CarvableSprite>(child) {
+                for (s, at) in carvable_boxes(tree, child, sprite) {
+                    let b = s.aabb_at(at);
+                    let size = b.max - b.min;
+                    boxes.push(Rect::new(b.min.x, b.min.y, size.x, size.y));
+                }
+            }
+        }
+        if let Some(b) = tree.get_as::<RigidBody2D>(id) {
+            let global = tree.global_transform(id);
+            for piece in b.pieces().iter().filter(|p| !p.is_empty()) {
+                let at = |p: &Vec2| {
+                    let p = global.transform_point2(*p);
+                    Rect::new(p.x, p.y, 0.0, 0.0)
+                };
+                boxes.push(piece[1..].iter().map(at).fold(at(&piece[0]), grow));
+            }
+        }
+        let Some(all) = boxes.iter().copied().reduce(grow) else {
+            continue;
+        };
+        let feet = boxes
+            .into_iter()
+            .max_by(|a, b| (a.y + a.h).total_cmp(&(b.y + b.h)))
+            .unwrap_or(all);
+        out.push(Body {
+            id,
+            mask,
+            all,
+            feet,
+            velocity,
+            stands: match stands {
+                Stands::Lies { flat } => Stands::Lies {
+                    flat: flat && !round,
+                },
+                other => other,
+            },
+        });
+    }
+    out
+}
+
+/// Tells every `Matter2D` of `order` where the bodies are: feet print its
+/// snow, and it makes the ground round them.
+pub(crate) fn follow(tree: &mut NodeTree, order: &[NodeId]) {
+    let matters: Vec<NodeId> = order
+        .iter()
+        .copied()
+        .filter(|id| tree.get_as::<Matter2D>(*id).is_some())
+        .collect();
+    if matters.is_empty() {
+        return;
+    }
+    let bodies = bodies(tree, order);
+    for id in matters {
+        let inside = tree.global_transform(id).inverse();
+        let Some(matter) = tree.get_as_mut::<Matter2D>(id) else {
+            continue;
+        };
+        let local: Vec<Body> = bodies
+            .iter()
+            .filter(|b| b.mask & matter.collision_layer != 0)
+            .map(|b| Body {
+                all: moved(b.all, inside),
+                feet: moved(b.feet, inside),
+                velocity: inside.transform_vector2(b.velocity),
+                ..*b
+            })
+            .collect();
+        matter.follow(&local);
+    }
+}
+
+/// The ground of a `Matter2D` round the bodies.
+#[derive(Default)]
+pub(crate) struct Ground {
+    /// Moves when the world is another one.
+    layout: u64,
+    revision: u64,
+    /// By box, row by row.
+    boxes: BTreeMap<i64, (u64, Vec<RowPiece>)>,
+    /// Where each walking body left its last print.
+    prints: BTreeMap<NodeId, f32>,
+    changed: Vec<Changed>,
+    found: Vec<Footing>,
+}
+
+impl Ground {
+    /// The ground of the world made after `old`'s: none yet.
+    pub(crate) fn after(old: &Ground) -> Ground {
+        Ground {
+            layout: old.layout + 1,
+            revision: old.revision + 1,
+            ..Ground::default()
+        }
+    }
+
+    /// Presses the snow under `body`.
+    fn press(&mut self, world: &mut World, body: &Body, stride: f32) {
+        let (r, mid) = (body.feet, body.feet.x + body.feet.w / 2.0);
+        let sole = r.y + r.h;
+        let half = match body.stands {
+            Stands::No => {
+                self.prints.remove(&body.id);
+                return;
+            }
+            Stands::Lies { flat: true } => r.w / 2.0,
+            _ => r.w / 4.0,
+        };
+        if body.stands == Stands::Walks {
+            let far = self.prints.get(&body.id).map(|x| (mid - x).abs());
+            if far.is_some_and(|far| far >= 1.0 && far < stride) {
+                // Between two prints.
+                return;
+            }
+            if world.tread(mid - half, mid + half, sole) > 0 && far.is_none_or(|far| far >= 1.0) {
+                self.prints.insert(body.id, mid);
+            }
+            return;
+        }
+        world.tread(mid - half, mid + half, sole);
+    }
+
+    fn follow(&mut self, world: &mut World, bodies: &[Body], stride: f32) {
+        for body in bodies {
+            self.press(world, body, stride);
+        }
+        self.prints
+            .retain(|id, _| bodies.iter().any(|b| b.id == *id));
+        let (across, down) = (world.w.div_ceil(SIDE), world.h.div_ceil(SIDE));
+        let mut near: Vec<i64> = Vec::new();
+        for b in bodies {
+            let round = ROUND + b.velocity.length() / 30.0;
+            // Which boxes from `at` on, over `long` pixels.
+            let span = |at: f32, long: f32, n: usize| {
+                let side = SIDE as f32;
+                let (a, b) = ((at - round) / side, (at + long + round) / side);
+                (a.floor().max(0.0) as usize)..(b.floor() + 1.0).clamp(0.0, n as f32) as usize
+            };
+            for y in span(b.all.y, b.all.h, down) {
+                for x in span(b.all.x, b.all.w, across) {
+                    near.push((y * across + x) as i64);
+                }
+            }
+        }
+        near.sort_unstable();
+        near.dedup();
+        world.changed(&mut self.changed);
+        let held = self.boxes.len();
+        self.boxes.retain(|key, _| near.binary_search(key).is_ok());
+        if self.boxes.len() != held {
+            self.revision += 1;
+        }
+        for key in near {
+            let (x, y) = (key as usize % across * SIDE, key as usize / across * SIDE);
+            let old = self.boxes.get(&key);
+            if old.is_some() && !self.changed.iter().any(|c| Footing::feels(c, x, y, SIDE)) {
+                continue;
+            }
+            world.footings(x, y, SIDE, &mut self.found);
+            let pieces: Vec<RowPiece> = self.found.iter().map(piece).collect();
+            if old.is_none_or(|(_, was)| *was != pieces) {
+                self.revision += 1;
+                self.boxes.insert(key, (self.revision, pieces));
+            }
+        }
+    }
+
+    /// The boxes held, each with its revision.
+    pub(crate) fn boxes(&self) -> impl Iterator<Item = (i64, u64)> + '_ {
+        self.boxes.iter().map(|(key, (rev, _))| (*key, *rev))
+    }
+}
+
+fn piece(f: &Footing) -> RowPiece {
+    let top = f.top[0].min(f.top[1]);
+    RowPiece {
+        rect: Rect::new(f.x0, top, f.x1 - f.x0, f.bottom - top),
+        drop: f.top.map(|t| t - top),
+        joined: f.joined,
+        one_way: false,
+        ramp: true,
+    }
+}
+
+impl Matter2D {
+    fn follow(&mut self, bodies: &[Body]) {
+        self.world();
+        let Some(world) = &mut self.world else {
+            return;
+        };
+        self.ground.follow(world, bodies, self.stride);
+    }
+
+    /// Where the line from `from` to `to` (in this node's space) meets the
+    /// first pixel that holds: how far along, and the side.
+    pub(crate) fn cast(&self, from: Vec2, to: Vec2) -> Option<(f32, Vec2)> {
+        let hit = self.world.as_ref()?.cast(from.into(), to.into())?;
+        Some((hit.t, hit.normal.into()))
+    }
+}
+
+impl TileCollider for Matter2D {
+    fn collision_layer(&self) -> u32 {
+        self.collision_layer
+    }
+
+    fn collision_cell_size(&self) -> Vec2 {
+        Vec2::ONE
+    }
+
+    fn collision_revision(&self) -> u64 {
+        self.ground.revision
+    }
+
+    fn collision_layout(&self) -> u64 {
+        self.ground.layout
+    }
+
+    /// One "row" for each box of ground near a body.
+    fn collision_rows(&self, f: &mut dyn FnMut(i64, u64)) {
+        for (key, rev) in self.ground.boxes() {
+            f(key, rev);
+        }
+    }
+
+    fn collision_row_pieces(&self, row: i64, out: &mut Vec<RowPiece>) {
+        if let Some((_, pieces)) = self.ground.boxes.get(&row) {
+            out.extend_from_slice(pieces);
+        }
+    }
+
+    fn collision_row_runs(&self, row: i64, out: &mut Vec<Rect>) {
+        if let Some((_, pieces)) = self.ground.boxes.get(&row) {
+            out.extend(pieces.iter().map(|p| p.rect));
+        }
+    }
+}
+
+/// The nearest `Matter2D` pixel that the line meets on `mask`: matter answers
+/// a ray everywhere, not only where it has ground for bodies.
+pub(crate) fn ray(tree: &NodeTree, from: Vec2, to: Vec2, mask: u32) -> Option<(RayHit, NodeId)> {
+    let mut best: Option<(f32, Vec2, NodeId)> = None;
+    for id in tree.physics_world().matters() {
+        let Some(matter) = tree.get_as::<Matter2D>(id) else {
+            continue;
+        };
+        if matter.collision_layer & mask == 0 {
+            continue;
+        }
+        let global = tree.global_transform(id);
+        let inside = global.inverse();
+        let hit = matter.cast(inside.transform_point2(from), inside.transform_point2(to));
+        if let Some((t, normal)) = hit
+            && best.is_none_or(|(b, ..)| t < b)
+        {
+            let normal = global.transform_vector2(normal).normalize_or_zero();
+            best = Some((t, normal, id));
+        }
+    }
+    let (t, normal, id) = best?;
+    let d = to - from;
+    let hit = RayHit {
+        point: from + d * t,
+        normal,
+        distance: d.length() * t,
+    };
+    Some((hit, id))
+}
+
+/// Whether `node` is matter.
+pub(crate) fn is_matter(node: &dyn Node) -> bool {
+    node.as_any().is::<Matter2D>()
+}

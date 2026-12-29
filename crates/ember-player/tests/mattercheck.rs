@@ -1,12 +1,14 @@
 //! The matter check's game (`crates/ember-player/mattercheck`, ADR-153)
 //! runs headless: the fire dries and lights its logs, the poured water and
-//! the boot marks are there, a night freezes the pond, the hands put and
-//! dig, the same frames make the same yard, and no script fails.
+//! the walker's tracks are there, a night freezes the pond, the walker walks,
+//! jumps, stops at a post and falls into a hole, the same frames make the
+//! same yard, and no script fails.
 
 use ember::MainLoop;
 use ember::ProjectRun;
 use ember::input::{Input, InputSink};
-use ember::scene::{Matter2D, SceneLoop};
+use ember::prelude::Vec2;
+use ember::scene::{KinematicBody2D, Matter2D, SceneLoop};
 use ember::servers::{MockAudio, MockRenderer};
 
 const GAME: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/mattercheck");
@@ -63,6 +65,72 @@ fn hash(game: &mut Game) -> u32 {
     game.tree.get_as_mut::<Matter2D>(id).unwrap().world().hash()
 }
 
+/// Where the walker's soles are, and whether he stands.
+fn walker(game: &Game) -> (Vec2, bool) {
+    let root = game.tree.root().unwrap();
+    let id = game.tree.find(root, "Walker").unwrap();
+    let body = game.tree.get_as::<KinematicBody2D>(id).unwrap();
+    let at = game.tree.global_transform(id).translation;
+    (at + Vec2::new(0.0, 12.0), body.is_on_floor())
+}
+
+/// `n` frames with an action held from the first one.
+fn hold(game: &mut Game, action: &str, n: usize) {
+    for i in 0..n {
+        let actions = &mut game.input_mut().actions;
+        actions.down = vec![action.into()];
+        actions.pressed = if i == 0 {
+            vec![action.into()]
+        } else {
+            Vec::new()
+        };
+        game.physics_process(1.0 / 60.0);
+        game.process(1.0 / 60.0);
+    }
+    let actions = &mut game.input_mut().actions;
+    (actions.down, actions.pressed) = (Vec::new(), Vec::new());
+}
+
+#[test]
+fn the_walker_walks_jumps_stops_and_falls() {
+    let mut game = start(false);
+    frame(&mut game, 400);
+    let (at, stands) = walker(&game);
+    assert!(stands && (90.0..97.0).contains(&at.x), "{at}");
+    let id = game.tree.find(game.tree.root().unwrap(), "Matter").unwrap();
+    // His boots left packed snow behind him.
+    let tracks = |game: &mut Game| {
+        let world = game.tree.get_as_mut::<Matter2D>(id).unwrap().world();
+        let top = |x: i32| world.surface(x).unwrap() as i32;
+        (95..150)
+            .filter(|&x| world.look(x, top(x)).unwrap().name == "packed snow")
+            .count()
+    };
+    assert!(
+        (10..30).contains(&tracks(&mut game)),
+        "{}",
+        tracks(&mut game)
+    );
+    // A jump: about a metre, and down again.
+    let ground = at.y;
+    hold(&mut game, "jump", 18);
+    let (up, stands) = walker(&game);
+    assert!(!stands && (18.0..32.0).contains(&(ground - up.y)), "{up}");
+    frame(&mut game, 60);
+    assert!((walker(&game).0.y - ground).abs() < 1.5);
+    // The logs of the fire are a wall.
+    hold(&mut game, "right", 240);
+    let (at, _) = walker(&game);
+    assert!((145.0..154.0).contains(&at.x), "{at}");
+    // The ground dug away under him.
+    let world = game.tree.get_as_mut::<Matter2D>(id).unwrap().world();
+    world.dig_circle(at.x, at.y + 6.0, 12.0, true);
+    frame(&mut game, 60);
+    let (down, stands) = walker(&game);
+    assert!(stands && down.y > at.y + 8.0, "{at} to {down}");
+    assert_eq!(game.tree.take_script_errors(), Vec::<String>::new());
+}
+
 #[test]
 fn the_yard_lives_and_is_the_same_twice() {
     let run = || {
@@ -70,11 +138,11 @@ fn the_yard_lives_and_is_the_same_twice() {
         frame(&mut game, 1200);
         assert_eq!(game.tree.take_script_errors(), Vec::<String>::new());
         let found = names(&mut game);
-        (hash(&mut game), found)
+        ((hash(&mut game), walker(&game).0.to_array()), found)
     };
     let (hash, found) = run();
     println!("{found:?}");
-    assert!(found["packed snow"] > 5, "boot marks");
+    assert!(found["packed snow"] > 5, "tracks");
     assert!(found["ember"] > 20, "the fire burns");
     assert!(found["water"] > 300, "the pond");
     assert_eq!(run().0, hash);
