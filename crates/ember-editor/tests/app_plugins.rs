@@ -724,3 +724,147 @@ fn a_plugins_commands_panel_and_section_work_in_the_window() {
     );
     assert_eq!(plugins_menu(&e), None);
 }
+
+fn git(dir: &Path, args: &[&str]) {
+    let done = std::process::Command::new("git")
+        .current_dir(dir)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_WORK_TREE")
+        .args(["-c", "user.name=Tester", "-c", "user.email=t@example.com"])
+        .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=none"])
+        .args(["-c", "init.defaultBranch=main", "-c", "core.autocrlf=false"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(done.status.success(), "git {args:?}: {done:?}");
+}
+
+/// Frames until git's thread has answered.
+fn wait_for_git(e: &mut Editor) {
+    let start = std::time::Instant::now();
+    while !app(e).plugins.busy.is_empty() {
+        assert!(start.elapsed().as_secs() < 60, "git did not answer");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        step(e, Input::default());
+    }
+    settle(e);
+}
+
+/// ADR-148: an address typed in the Library page, a newer version shown
+/// with what changed before it is taken, and a lost folder got again.
+#[test]
+fn a_git_address_adds_a_plugin_and_shows_what_an_update_changes() {
+    let (mut e, game, _, config) = editor();
+    let trash = trash();
+    let repo = config.parent().unwrap().join("kits");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    let ron = |name: &str, version: &str| format!("(name: {name:?}, version: {version:?})");
+    let commit = |message: &str| {
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-q", "-m", message]);
+    };
+    write(repo.join("glow/plugin.ron"), &ron("Glow", "1.0.0"));
+    write(repo.join("glow/glow.luau"), "return 1\n");
+    commit("Glow");
+    let path = repo.display().to_string().replace('\\', "/");
+    let url = format!("file:///{}", path.trim_start_matches('/'));
+
+    open_plugins(&mut e);
+    assert!(dialog(&e).check.is_none(), "no plugin came from an address");
+    let d = dialog(&e);
+    click(&mut e, d.shell.nav[1]);
+    let add = |e: &mut Editor, text: &str| {
+        let d = dialog(e);
+        e.tree
+            .get_as_mut::<TextInput>(d.address_field)
+            .unwrap()
+            .set_text(text);
+        click(e, d.add_address);
+    };
+    add(&mut e, "kits");
+    let note = &app(&e).plugins.note;
+    assert!(note.contains("is not an address"), "{note}");
+
+    // One plugin, new to the game: added at once.
+    add(&mut e, &url);
+    assert!(app(&e).plugins.busy.starts_with("Getting "));
+    step(&mut e, Input::default());
+    let button = dialog(&e).add_address;
+    assert!(e.tree.get_as::<Button>(button).unwrap().is_disabled());
+    wait_for_git(&mut e);
+    assert_eq!(app(&e).plugins.note, "Added Glow 1.0.0, and turned it on");
+    assert!(file(&game).is_enabled("glow"));
+    assert!(game.join("plugins.lock").is_file());
+    assert!(!e.tree.get_as::<Button>(button).unwrap().is_disabled());
+
+    // A choice, and one the game has from elsewhere: listed, not taken.
+    write(repo.join("glow/plugin.ron"), &ron("Glow", "1.1.0"));
+    write(repo.join("kit/plugin.ron"), &ron("Kit", "7.0.0"));
+    commit("Glow warmer, and a kit");
+    add(&mut e, &url);
+    wait_for_git(&mut e);
+    let d = dialog(&e);
+    let ids: Vec<&str> = d.offers.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(ids, ["glow", "kit"]);
+    assert_eq!(version_in(&game, "kit"), "1.0.0");
+    click(&mut e, d.offers[1].1.unwrap());
+    assert_eq!(version_in(&game, "kit"), "7.0.0");
+    assert_eq!(dialog(&e).offers[1].1, None, "it is in the game now");
+
+    // What changed is shown first, and what the game changed itself.
+    write(game.join("plugins/glow/glow.luau"), "return 9\n");
+    let d = dialog(&e);
+    click(&mut e, d.shell.nav[0]);
+    let check = dialog(&e).check.unwrap();
+    click(&mut e, check);
+    wait_for_git(&mut e);
+    assert_eq!(app(&e).plugins.note, "1 newer version: see what changed");
+    assert_eq!(version_in(&game, "glow"), "1.0.0", "not taken yet");
+    let words: Vec<String> = e
+        .tree
+        .iter()
+        .filter_map(|(id, _)| Some(e.tree.get_as::<Label>(id)?.text.clone()))
+        .collect();
+    assert!(words.iter().any(|w| w == "•  Glow warmer, and a kit"));
+    let update = &app(&e).plugins.updates["glow"];
+    assert!(update.warning().unwrap().contains("glow.luau"));
+    let d = dialog(&e);
+    assert_eq!(d.updates.len(), 1);
+    click(&mut e, d.updates[0].1);
+    assert_eq!(version_in(&game, "glow"), "1.1.0");
+    let old = std::fs::read_to_string(trash.join("glow/glow.luau")).unwrap();
+    assert_eq!(old, "return 9\n");
+    assert!(app(&e).plugins.updates.is_empty());
+
+    // A folder that is gone.
+    let d = dialog(&e);
+    click(&mut e, d.shell.primary);
+    std::fs::remove_dir_all(game.join("plugins/glow")).unwrap();
+    open_plugins(&mut e);
+    let d = dialog(&e);
+    let row = d.rows.iter().find(|r| r.id == "glow").unwrap();
+    click(&mut e, row.restore.unwrap());
+    wait_for_git(&mut e);
+    assert_eq!(app(&e).plugins.note, "Glow is back, as it was");
+    assert_eq!(version_in(&game, "glow"), "1.1.0");
+
+    // An update shown goes with the plugin it is for.
+    write(repo.join("glow/plugin.ron"), &ron("Glow", "1.2.0"));
+    commit("Glow once more");
+    let d = dialog(&e);
+    click(&mut e, d.check.unwrap());
+    wait_for_git(&mut e);
+    let d = dialog(&e);
+    assert_eq!(d.updates.len(), 1);
+    let row = d.rows.iter().find(|r| r.id == "glow").unwrap();
+    click(&mut e, row.remove);
+    assert!(app(&e).plugins.updates.is_empty() && dialog(&e).updates.is_empty());
+
+    // Closing drops what git was asked.
+    let d = dialog(&e);
+    click(&mut e, d.check.unwrap());
+    press(&mut e, Key::Escape);
+    assert!(app(&e).plugins.busy.is_empty() && !dialog(&e).is_open(&e.tree));
+}

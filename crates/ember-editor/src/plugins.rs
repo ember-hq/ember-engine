@@ -10,6 +10,7 @@
 //! - [`add`], [`remove`], [`set_enabled`], [`set_setting`]: what they
 //!   change, each one whole file written at once.
 
+use crate::plugin_git::{self, Address, Checked, Edited, Lock, Offer, Source};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -79,6 +80,8 @@ pub struct Row {
     /// `plugins.ron` names it and the game has no such folder: all
     /// there is to do is turn it off, or remove its line.
     pub lost: bool,
+    /// The address it came from, as `plugins.lock` keeps it.
+    pub source: Option<Source>,
 }
 
 impl Row {
@@ -109,6 +112,9 @@ pub struct Listing {
     /// Why `plugins.ron` does not read, if it does not: the panel shows
     /// it, and changes nothing until it is fixed.
     pub broken: Option<String>,
+    /// Why `plugins.lock` does not read: where the plugins came from is
+    /// not known, and none is added or removed until it is fixed.
+    pub broken_lock: Option<String>,
 }
 
 impl Listing {
@@ -119,6 +125,10 @@ impl Listing {
         let (file, broken) = match PluginsFile::load(root) {
             Ok(file) => (file, None),
             Err(e) => (PluginsFile::default(), Some(e.to_string())),
+        };
+        let (lock, broken_lock) = match Lock::load(root) {
+            Ok(lock) => (lock, None),
+            Err(e) => (Lock::default(), Some(e)),
         };
         let mut shelf: Vec<FoundPlugin> = Vec::new();
         for dir in libraries {
@@ -136,7 +146,10 @@ impl Listing {
             .into_iter()
             .map(|found| {
                 let from = shelf.iter().find(|f| f.id == found.id);
-                let update = match (&found.manifest, from.map(|f| &f.manifest)) {
+                let source = lock.plugins.get(&found.id).cloned();
+                // One from an address is updated from there.
+                let shelved = from.filter(|_| source.is_none());
+                let update = match (&found.manifest, shelved.map(|f| &f.manifest)) {
                     (Ok(have), Some(Ok(new))) if newer(&new.version, &have.version) => {
                         Some(new.version.clone())
                     }
@@ -151,6 +164,7 @@ impl Listing {
                     library: from.map(|f| f.dir.clone()),
                     update,
                     lost: false,
+                    source,
                     id: found.id,
                     manifest: found.manifest,
                 }
@@ -174,6 +188,7 @@ impl Listing {
                 update: None,
                 blocked: None,
                 lost: true,
+                source: lock.plugins.get(id).cloned(),
             });
         }
         for found in shelf {
@@ -188,12 +203,17 @@ impl Listing {
                 library: Some(found.dir),
                 update: None,
                 lost: false,
+                source: None,
                 id: found.id,
                 manifest: found.manifest,
             });
         }
         rows.sort_by(|a, b| (!a.installed, &a.id).cmp(&(!b.installed, &b.id)));
-        Self { rows, broken }
+        Self {
+            rows,
+            broken,
+            broken_lock,
+        }
     }
 
     pub fn get(&self, id: &str) -> Option<&Row> {
@@ -209,12 +229,12 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 }
 
 /// Whether version `new` is above `have` (both `1.2` or `1.2.3`).
-fn newer(new: &str, have: &str) -> bool {
+pub(crate) fn newer(new: &str, have: &str) -> bool {
     ember_assets::plugins::version_meets(new, have)
         && !ember_assets::plugins::version_meets(have, new)
 }
 
-fn blocked(manifest: &PluginManifest) -> Option<String> {
+pub(crate) fn blocked(manifest: &PluginManifest) -> Option<String> {
     (!manifest.runs_here()).then(|| {
         format!(
             "Needs Ember {}; this is Ember {ENGINE_VERSION}.",
@@ -237,8 +257,23 @@ pub struct Added {
 /// whether it is on and what the game set on it. The copy an update
 /// replaces goes to the folder `trash` ([`crate::files::trash_dir`]),
 /// once the new one is whole: what was changed in it is not lost for
-/// good, and a copy that fails leaves the game as it was.
+/// good, and a copy that fails leaves the game as it was. Where a copy
+/// it replaces came from is forgotten: this one is from a folder.
 pub fn add(root: &Path, from: &Path, trash: &Path) -> Result<Added, String> {
+    let lock = Lock::load(root)?;
+    let done = copy_in(root, from, trash, true)?;
+    lock.forget(root, &done.id)?;
+    Ok(done)
+}
+
+/// [`add`] without the lock file; `turn_on`: a plugin the game did not
+/// have is turned on.
+pub(crate) fn copy_in(
+    root: &Path,
+    from: &Path,
+    trash: &Path,
+    turn_on: bool,
+) -> Result<Added, String> {
     let mut file = PluginsFile::load(root).map_err(|e| e.to_string())?;
     // A whole path: `kit` alone has no folder above it to look in.
     let from = &from.canonicalize().unwrap_or_else(|_| from.to_path_buf());
@@ -260,7 +295,7 @@ pub fn add(root: &Path, from: &Path, trash: &Path) -> Result<Added, String> {
             .map_err(|e| ember_assets::AssetError::Io(e.to_string()))
     })
     .map_err(|e| e.to_string())?;
-    if !updated {
+    if !updated && turn_on {
         file.set_enabled(&id, true);
         file.save(root).map_err(|e| e.to_string())?;
     }
@@ -286,10 +321,12 @@ pub fn remove(root: &Path, id: &str, trash: &Path) -> Result<(), String> {
     if !ember_assets::plugins::is_plugin_id(id) || !(there || file.plugins.contains_key(id)) {
         return Err(format!("the game has no plugin `{id}`"));
     }
+    let lock = Lock::load(root)?;
     if there {
         to_trash(root, id, trash)?;
     }
-    remove_plugin(root, id).map_err(|e| e.to_string())
+    remove_plugin(root, id).map_err(|e| e.to_string())?;
+    lock.forget(root, id)
 }
 
 /// The `plugin.ron` of the game's plugin `id`, or why there is none to
@@ -356,6 +393,18 @@ pub enum Action {
     List,
     /// A plugin folder, or the id of a plugin in a library.
     Add(String),
+    /// A plugin of the repository at an address.
+    Get(Address),
+    /// Ask the addresses for newer versions, and say what changed.
+    Updates,
+    /// Take the newer version of one plugin; `replace`: also over a
+    /// copy the game changed.
+    Update {
+        id: String,
+        replace: bool,
+    },
+    /// Get again the plugins whose folder is gone.
+    Restore,
     Remove(String),
     Enable(String, bool),
     Set {
@@ -387,6 +436,19 @@ which are on and what the game set on them (docs/guides/plugins.md).
   ember-editor plugins <game folder> add <plugin>   copy a plugin into the game
                                                     and turn it on; again later
                                                     to update the game's copy
+  ember-editor plugins <game folder> add <address> [--at <branch, tag or commit>]
+                                     [--folder <folder in the repository>]
+                                                    get one with git, and keep
+                                                    its commit in plugins.lock
+  ember-editor plugins <game folder> updates        ask the addresses for newer
+                                                    versions: what changed
+  ember-editor plugins <game folder> update <id> [--replace]
+                                                    take the newer version;
+                                                    --replace: also when the
+                                                    game changed its own copy
+  ember-editor plugins <game folder> restore        get again, at the same
+                                                    commit, those whose folder
+                                                    is gone
   ember-editor plugins <game folder> remove <id>    take it out of the game
   ember-editor plugins <game folder> on <id>        turn it on
   ember-editor plugins <game folder> off <id>       turn it off (it stays in
@@ -394,6 +456,9 @@ which are on and what the game set on them (docs/guides/plugins.md).
   ember-editor plugins <game folder> set <id> <setting> <value>
 
   <plugin>          a plugin's folder, or the id of one in a library
+  <address>         a git repository: https://…, ssh://… or git@host:me/kit, or
+                    the page of one of its folders on GitHub or GitLab. Your
+                    own git is used, with its sign-ins
   --library folder  a folder of plugin folders to offer from, before those the
                     editor's settings name (Editor Settings, or \"plugins\":
                     {\"libraries\": […]} in its settings.json); may come twice
@@ -407,6 +472,7 @@ Exit code: 0 done, 1 it failed (the reason is printed), 2 a bad command.";
 impl PluginsArgs {
     pub fn parse(args: &[String]) -> Result<Self, String> {
         let (mut words, mut libraries, mut json) = (Vec::new(), Vec::new(), false);
+        let (mut at, mut folder, mut replace) = (None, None, false);
         let mut args = args.iter();
         while let Some(arg) = args.next() {
             match arg.as_str() {
@@ -416,13 +482,37 @@ impl PluginsArgs {
                         .ok_or_else(|| "--library needs a folder".to_string())?
                         .clone(),
                 ),
+                "--at" => {
+                    at = Some(
+                        args.next()
+                            .ok_or("--at needs a branch, a tag or a commit")?,
+                    )
+                }
+                "--folder" => folder = Some(args.next().ok_or("--folder needs a folder")?),
+                "--replace" => replace = true,
                 a if a.starts_with("--") => return Err(format!("unknown option {a}")),
                 _ => words.push(arg.as_str()),
             }
         }
         let action = match words.get(1..).unwrap_or_default() {
             [] => Action::List,
+            ["add", address] if Address::is_one(address) => {
+                let mut address = Address::parse(address)?;
+                if let Some(at) = at.take() {
+                    address = address.at(at)?;
+                }
+                if let Some(folder) = folder.take() {
+                    address = address.folder(folder)?;
+                }
+                Action::Get(address)
+            }
             ["add", plugin] => Action::Add(plugin.to_string()),
+            ["updates"] => Action::Updates,
+            ["update", id] => Action::Update {
+                id: id.to_string(),
+                replace: std::mem::take(&mut replace),
+            },
+            ["restore"] => Action::Restore,
             ["remove", id] => Action::Remove(id.to_string()),
             ["on", id] => Action::Enable(id.to_string(), true),
             ["off", id] => Action::Enable(id.to_string(), false),
@@ -431,16 +521,25 @@ impl PluginsArgs {
                 name: name.to_string(),
                 value: value.to_string(),
             },
-            [verb @ ("add" | "remove" | "on" | "off"), ..] => {
+            [verb @ ("updates" | "restore"), ..] => {
+                return Err(format!("{verb} takes nothing more"));
+            }
+            [verb @ ("add" | "update" | "remove" | "on" | "off"), ..] => {
                 return Err(format!("{verb} takes one plugin"));
             }
             ["set", ..] => return Err("set takes a plugin, a setting and a value".into()),
             [other, ..] => {
                 return Err(format!(
-                    "unknown plugins command {other} (add, remove, on, off, set)"
+                    "unknown plugins command {other} (add, updates, update, restore, remove, on, off, set)"
                 ));
             }
         };
+        if at.is_some() || folder.is_some() {
+            return Err("--at and --folder go with add and an address".into());
+        }
+        if replace {
+            return Err("--replace goes with update".into());
+        }
         if json && action != Action::List {
             return Err("--json is for the list".into());
         }
@@ -478,7 +577,7 @@ pub fn run(args: PluginsArgs) -> i32 {
                     listing_text(&listing)
                 }
             );
-            return i32::from(listing.broken.is_some());
+            return i32::from(listing.broken.is_some() || listing.broken_lock.is_some());
         }
         Action::Add(plugin) => {
             let listing = Listing::read(&root, &libraries);
@@ -509,6 +608,20 @@ pub fn run(args: PluginsArgs) -> i32 {
                 })
             })
         }
+        Action::Get(address) => {
+            eprintln!("getting {}", plugin_git::short(&address.url));
+            get(&root, address, &trash)
+        }
+        Action::Updates => plugin_git::check(&root, None).and_then(|checked| {
+            let text = updates_text(&checked);
+            if checked.iter().any(|c| c.result.is_err()) {
+                print!("{text}");
+                return Err("not every address could be asked".into());
+            }
+            Ok(text.trim_end().to_string())
+        }),
+        Action::Update { id, replace } => update(&root, id, *replace, &trash),
+        Action::Restore => restore(&root, &trash),
         Action::Remove(id) => {
             remove(&root, id, &trash).map(|()| format!("removed {id} (it is in the trash)"))
         }
@@ -537,11 +650,116 @@ pub fn run(args: PluginsArgs) -> i32 {
     }
 }
 
+/// `add <address>`: the one plugin the address holds.
+fn get(root: &Path, address: &Address, trash: &Path) -> Result<String, String> {
+    let offers = plugin_git::look(address)?;
+    let [offer] = offers.as_slice() else {
+        let folders: Vec<&str> = offers.iter().map(|o| o.source.folder.as_str()).collect();
+        return Err(format!(
+            "it holds {} plugins: name one with --folder ({})",
+            offers.len(),
+            folders.join(", ")
+        ));
+    };
+    let done = plugin_git::install(root, offer, trash)?;
+    let (id, version, words) = (&done.id, &offer.source.version, offer.source.words());
+    Ok(if done.updated {
+        format!("updated {id} to {version} from {words} (the copy it replaces is in the trash)")
+    } else {
+        format!("added {id} {version} from {words}, turned on")
+    })
+}
+
+/// `update <id>`: one of a library, or of an address, is refused over a
+/// copy the game changed, unless told to replace it.
+fn update(root: &Path, id: &str, replace: bool, trash: &Path) -> Result<String, String> {
+    let checked = plugin_git::check(root, Some(id))?;
+    let Some(checked) = checked.into_iter().next() else {
+        manifest_of(root, id)?;
+        return Err(format!(
+            "{id} did not come from an address: `add` it again from its folder or library"
+        ));
+    };
+    let Some(new) = checked.result.map_err(|e| format!("{id}: {e}"))? else {
+        return Ok(format!("{id} is up to date"));
+    };
+    if let (false, Some(warning)) = (replace, new.warning()) {
+        let warning = match new.edited {
+            Edited::Files(_) => warning.trim_end_matches('.').to_string(),
+            _ => "whether this game changed its copy cannot be told".into(),
+        };
+        return Err(format!(
+            "{id}: {warning}. --replace updates it all the same (its copy goes to the trash)"
+        ));
+    }
+    plugin_git::install(root, &new.offer, trash)?;
+    Ok(format!(
+        "updated {id} from {} to {} (the copy it replaces is in the trash)\n{}",
+        new.have,
+        new.version(),
+        bullets(&new.change_lines())
+    ))
+}
+
+/// `restore`: every plugin whose folder is gone and whose commit is
+/// known.
+fn restore(root: &Path, trash: &Path) -> Result<String, String> {
+    let offers: Vec<Offer> = plugin_git::missing(root, None)?;
+    if offers.is_empty() {
+        return Ok("nothing to restore: every plugin of plugins.lock is there".into());
+    }
+    let mut lines = Vec::new();
+    for offer in &offers {
+        plugin_git::put_back(root, offer, trash)?;
+        lines.push(format!(
+            "restored {} from {}",
+            offer.id,
+            offer.source.words()
+        ));
+    }
+    Ok(lines.join("\n"))
+}
+
+fn bullets(lines: &[String]) -> String {
+    let lines: Vec<String> = lines.iter().map(|l| format!("  - {l}")).collect();
+    lines.join("\n")
+}
+
+/// What `updates` found, as people read it.
+pub fn updates_text(checked: &[Checked]) -> String {
+    use std::fmt::Write;
+    if checked.is_empty() {
+        return "no plugin of the game came from an address\n".into();
+    }
+    let mut out = String::new();
+    for Checked { id, result } in checked {
+        let _ = match result {
+            Err(e) => writeln!(out, "{id}: {e}"),
+            Ok(None) => writeln!(out, "{id}: up to date"),
+            Ok(Some(new)) => {
+                let _ = writeln!(out, "{id}: {} -> {}", new.have, new.version());
+                let _ = writeln!(out, "{}", bullets(&new.change_lines()));
+                if let Some(why) = new.offer.manifest.as_ref().ok().and_then(blocked) {
+                    let _ = writeln!(out, "  {why}");
+                }
+                match new.warning() {
+                    Some(warning) => writeln!(out, "  {warning}"),
+                    None => Ok(()),
+                }
+            }
+        };
+    }
+    out
+}
+
 /// The list as people read it.
 pub fn listing_text(listing: &Listing) -> String {
     use std::fmt::Write;
     let mut out = String::new();
     if let Some(broken) = &listing.broken {
+        let _ = writeln!(out, "{broken}");
+    }
+    if let Some(broken) = &listing.broken_lock {
         let _ = writeln!(out, "{broken}");
     }
     if listing.rows.is_empty() {
@@ -574,6 +792,9 @@ pub fn listing_text(listing: &Listing) -> String {
                 out.push('\n');
                 if !m.description.is_empty() {
                     let _ = writeln!(out, "     {:width$}  {}", "", m.description);
+                }
+                if let Some(source) = &row.source {
+                    let _ = writeln!(out, "     {:width$}  from {}", "", source.words());
                 }
                 for setting in &m.settings {
                     if let Some(value) = row.value(&setting.name) {
@@ -619,6 +840,7 @@ pub fn listing_json(listing: &Listing) -> String {
                 "library": row.library.as_ref().map(|p| p.to_string_lossy()),
                 "update": row.update,
                 "blocked": row.blocked,
+                "source": row.source,
             });
             match &row.manifest {
                 Ok(m) => {
@@ -644,9 +866,11 @@ pub fn listing_json(listing: &Listing) -> String {
             out
         })
         .collect();
-    let mut text =
-        serde_json::to_string_pretty(&json!({ "plugins": rows, "error": listing.broken }))
-            .unwrap_or_default();
+    let mut text = serde_json::to_string_pretty(&json!({
+        "plugins": rows,
+        "error": listing.broken.as_ref().or(listing.broken_lock.as_ref()),
+    }))
+    .unwrap_or_default();
     text.push('\n');
     text
 }

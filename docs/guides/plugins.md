@@ -38,7 +38,8 @@ it is copied into.
   open scene.
 - **Library** lists the plugins your library folders hold. **Add**
   copies one into the game and turns it on. A plugin that needs a newer
-  Ember is listed, with the version it needs, and cannot be added.
+  Ember is listed, with the version it needs, and cannot be added. It
+  also adds a plugin from a git address (below).
 
 A **library folder** is any folder that holds plugin folders. Add one
 at the bottom of the Library page. The list is kept in your editor
@@ -55,16 +56,55 @@ A plugin that is on can offer scenes as nodes: they show in **Add
 Node**, under the plugin's name, and adding one places an instance of
 that scene.
 
+## From a git address
+
+On the Library page, paste the address of a git repository and press
+**Add**. It can be:
+
+- `https://github.com/me/dev-tool`: a repository that is a plugin, or
+  that holds several in folders (you then pick);
+- the page of one of its folders, as GitHub or GitLab shows it:
+  `https://github.com/me/kits/tree/main/dev-tool`;
+- `git@github.com:me/kits` or `ssh://…`, with your ssh key.
+
+This uses the `git` program of your computer, with the sign-ins it
+already has, so a private repository works once you have cloned from it
+in a terminal. Leave passwords and tokens out of the address.
+
+The game gets its own copy, as from a library. `plugins.lock`, beside
+`plugins.ron`, keeps the address and the exact commit. Commit it with
+the game; no build takes it.
+
+**Check for updates**, on the first page, asks the addresses for a newer
+`version`. Each one found shows what changed (the first lines of its
+commits) and whether you changed your own copy. Nothing is replaced
+until you press **Update**, and the old copy goes to the trash. Nothing
+is asked on its own.
+
+If a plugin's folder is lost, **Restore** gets the same commit again.
+
+Add only plugins you trust: one that is on runs in your game, and its
+commands can change your scenes.
+
 ## From the command line
 
 ```sh
 ember-editor plugins my-game                      # list
 ember-editor plugins my-game add dev-tool         # from a library, by id
 ember-editor plugins my-game add ~/kits/dev-tool  # from a folder
+ember-editor plugins my-game add https://github.com/me/dev-tool
+ember-editor plugins my-game add https://github.com/me/kits --folder dev-tool --at v1.2
+ember-editor plugins my-game updates              # what the addresses have, and what changed
+ember-editor plugins my-game update dev-tool
+ember-editor plugins my-game restore              # get lost folders again, at the same commit
 ember-editor plugins my-game off dev-tool
 ember-editor plugins my-game set dev-tool key f2
 ember-editor plugins my-game remove dev-tool
 ```
+
+`--at` takes a branch, a tag or a commit. A plugin taken at a tag or a
+commit stays there; one taken at a branch is updated from it. `update`
+refuses when you changed the game's copy, unless you add `--replace`.
 
 `--library <folder>` names a library for one command, `--json` lists as
 JSON. `ember-editor check` reads the plugins that are on, and says when
@@ -93,7 +133,8 @@ so a game can use a plugin only when it is there.
 
 ## Writing a plugin
 
-Make a folder with a `plugin.ron`:
+Make a folder with a `plugin.ron` (to share it, push it to a git
+repository, alone or in a folder of one):
 
 ```ron
 (
@@ -121,7 +162,7 @@ plugin's own folder. A field the file does not know (`ship:` for
 
 | Field | |
 |---|---|
-| `version` | `1.2` or `1.2.3`. The Library offers an update when its copy is newer. |
+| `version` | `1.2` or `1.2.3`. An update is offered when a library or a git address has a higher one, so raise it when you release. |
 | `needs` | A game on an older Ember cannot turn the plugin on, and says which version it needs. |
 | `ships` | `false` keeps the plugin out of every export, and `plugins.enabled` is then `false` in the exported game. |
 | `autoload` | A scene built once when the game starts and kept while scenes change, like a persistent node. Its root's name must not be one the game already keeps. |
@@ -217,7 +258,5 @@ game's test scenes (`*.test.escene`) may.
   The Plugins dialog lists it, to turn it off or remove its line.
 - A plugin that is on and whose `plugin.ron` does not read stops the
   game with the file named. It can always be turned off.
-- A plugin's files are part of the game: commit `plugins/` and
-  `plugins.ron` with it.
-- Today a plugin is added from a folder. Adding from a git address and
-  pinning versions in a lock file is planned.
+- A plugin's files are part of the game: commit `plugins/`,
+  `plugins.ron` and `plugins.lock` with it.
