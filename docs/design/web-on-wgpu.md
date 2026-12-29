@@ -310,9 +310,10 @@ silicon, 524 × 785, the pane in view), 300 frames:
 | WebGL2 | 8.3 ms (120 a second) | 1.9 ms |
 | macroquad | 9.3 ms (107 a second) | 1.6 ms |
 
-One earlier run on WebGPU, just after the pane was brought into view,
-held 37 a second. It did not come back and its cause is not known. With
-the pane hidden every canvas is slow there, on both backends.
+Some runs held about 36 a second instead: a screenshot of the pane had
+been taken on that page, which slows it on WebGPU and WebGL2 alike until
+it is loaded again. With the pane hidden every canvas is slow there, on
+both backends.
 
 Not checked: Firefox here (CI's matrix has it), Safari itself, phones, a
 real pad, and how it sounds.

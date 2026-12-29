@@ -24,7 +24,7 @@
 //! and a sprite's normal map is written into a third, the relief the
 //! lights shade by (`lights`, ADR-141).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -167,7 +167,7 @@ struct Recorded {
     encoder: Option<wgpu::CommandEncoder>,
     /// The game's textures these passes read: one that changes has them
     /// sent first.
-    read: Vec<u64>,
+    read: HashSet<u64>,
     /// How many of the renderer's `buffers` they use.
     passes: usize,
     /// Sends since the renderer was made.
@@ -1257,10 +1257,8 @@ impl WgpuRenderer {
             .map(|c| &c.source)
             .chain(self.materials.iter().flat_map(|m| &m.pictures))
         {
-            if let Source::Texture(id) = source
-                && !self.recorded.read.contains(id)
-            {
-                self.recorded.read.push(*id);
+            if let Source::Texture(id) = source {
+                self.recorded.read.insert(*id);
             }
         }
         let mut encoder = (self.recorded.encoder.take())
