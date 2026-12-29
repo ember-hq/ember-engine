@@ -99,6 +99,7 @@ end
 | `texture` | | The picture to cut. Each node keeps its own copy: cutting one log leaves the others whole. |
 | `normal_map` | | A normal map the size of `texture`, cut with it, so lights shade the cut faces (see [normal maps](normal-maps.md)). |
 | `carved_mask` | | Optional: a picture the size of `texture` whose **clear** pixels start cut. |
+| `core_mask` | | Optional: a picture the size of `texture` whose **solid** pixels carry weight (see [a tree that falls](#a-tree-that-falls)). |
 | `alpha_threshold` | `0.5` | How opaque a pixel must be to be solid. |
 | `splits` | on | Split into nodes when a cut goes through. |
 | `connectivity` | `Four` | Whether a corner holds two pixels together. |
@@ -106,6 +107,23 @@ end
 | `simplify` | `0.75` | How far, in pixels, the outline for a rigid body may stray from the pixels. |
 | `pixels_per_metre` | `100` | The metres of `convex_shapes()` for your own Rust code. Rigid bodies use the project's pixels per metre, not this. |
 | `centered`, `offset`, `modulate`, `filter` | | As on `Sprite`. |
+
+## A tree that falls
+
+A whole tree can be one `CarvableSprite` under a `RigidBody2D`: the picture
+that stands is the picture that falls, lies and is sawn. Two things make it
+behave like wood:
+
+- **`core_mask`** says which pixels carry weight: the trunk and the big
+  limbs. Only they collide, so the trunk comes to lie on the ground and not
+  on its needles, and a crown of thousands of twigs costs little.
+- **On a [`Matter2D`](matter.md)** the other pixels snap where they are
+  pushed into hard ground (soil, stone, ice, packed snow). Loose snow lets
+  them in. One in four stays on the ground as litter, one pixel thick.
+
+A piece you cut off keeps its part of the core. A piece with none, such as a
+branch, collides whole. Set `connectivity` to **Eight** for thin art: twigs
+often hold on by a corner only.
 
 ## What is saved
 

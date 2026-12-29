@@ -5,10 +5,11 @@
 mod common;
 
 use common::Harness;
+use ember_core::{Color, Image};
 use ember_matter::{mats::*, stuff};
 use ember_scene::{
-    Area2D, CollisionShape2D, KinematicBody2D, Matter2D, Node, Node2D, NodeContext, NodeId,
-    NodeName, NodeTree, RigidBody2D,
+    Area2D, CarvableSprite, CollisionShape2D, KinematicBody2D, Matter2D, Node, Node2D, NodeContext,
+    NodeId, NodeName, NodeTree, RigidBody2D,
 };
 use glam::Vec2;
 
@@ -615,4 +616,60 @@ fn it_walks_down_a_slope_without_hops() {
         assert!(g.walk(id, 60.0), "in the air at step {i}, {}", g.at(id));
     }
     assert!(g.sole(id) > 75.0, "{}", g.sole(id));
+}
+
+/// A trunk 60 pixels long with twigs 12 long above and below it falls flat:
+/// the trunk lies on the ground, the twigs under it broke and left litter,
+/// those above are whole.
+#[test]
+fn a_fallen_trunk_lies_on_the_ground_and_its_twigs_snap() {
+    let fell = |ground: &str| {
+        let mut g = Game::new();
+        g.put(ground, 1, 80, 254, 47);
+        let (mut all, mut core) = (Image::new(60, 28), Image::new(60, 28));
+        for x in 0..60 {
+            for y in 0..28 {
+                let trunk = (12..16).contains(&y);
+                if trunk || x % 6 == 0 {
+                    all.set_pixel(x, y, Color::WHITE);
+                }
+                if trunk {
+                    core.set_pixel(x, y, Color::WHITE);
+                }
+            }
+        }
+        let mut wood = CarvableSprite::new("a.png");
+        wood.core_mask = "b.png".into();
+        let paths = wood.paths_to_load().unwrap();
+        wood.load_images(paths, [Some(all), None, None, Some(core)]);
+        let mut body = RigidBody2D::new().at(Vec2::new(120.0, 50.0));
+        body.density = 100.0;
+        let id = g.tree.insert(body);
+        g.tree.attach(id, g.root).unwrap();
+        let wood = g.tree.insert(wood);
+        g.tree.attach(wood, id).unwrap();
+        for _ in 0..240 {
+            g.tree.process(&mut g.h.servers(), DT);
+            g.step(1);
+        }
+        let bottom = g.at(id).y + 2.0;
+        let left = g.tree.get_as::<CarvableSprite>(wood).unwrap();
+        let (above, below) = (
+            left.count_solid(0, 0, 60, 12),
+            left.count_solid(0, 16, 60, 12),
+        );
+        let litter = g.matter().world().count(WOOD);
+        (bottom, above, below, litter)
+    };
+    let (bottom, above, below, litter) = fell("soil");
+    assert!((78.0..81.0).contains(&bottom), "the trunk lies: {bottom}");
+    assert_eq!(above, 120, "the twigs above are whole");
+    assert!(below < 25, "the twigs below broke: {below}");
+    // Ten twigs straight down: never two pixels of litter on each other.
+    assert!((3..=10).contains(&litter), "and left litter: {litter}");
+    assert_eq!(
+        fell("soil"),
+        (bottom, above, below, litter),
+        "the same again"
+    );
 }

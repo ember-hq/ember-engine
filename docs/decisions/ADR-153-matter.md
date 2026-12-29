@@ -86,6 +86,12 @@ blizzard's time went into sending many small pieces of the picture.
    of 10. It follows matter down by 2 pixels a step, so its feet stay on a
    slope. All of this is for matter alone.
 
+15. **A tree is one body with a core.** `CarvableSprite` has a `core_mask`: the
+   pixels that carry weight. Only they collide. The others (twigs, needles)
+   snap where a rigid body pushes them into soil, stone, ice or packed snow,
+   and one in four lies there as wood, never two on top of each other: piled
+   up, a tree's own needles held its trunk in the air.
+
 Measured on an Apple M2 Pro, 780 × 360, release, the physics step alone (mean,
 best of three runs):
 
@@ -123,6 +129,9 @@ with the solid pieces of M3.
 - *Steps of every collider handled in `move_and_slide`:* every game's bodies
   would change. Edges of matter are (14): no game stands on matter yet.
 - *A compute shader:* not on WebGL 2, and the game must read the result back.
+- *The core from how thick the wood is:* a tuft of needles is thicker than a
+  young trunk; at one width a pine lay on its tufts, at the next its sawn
+  trunk sank into the ground.
 - *Threads:* not in the web player, and the order of the work would show.
 - *Materials written in Luau, now:* a rule per material in Luau is too slow;
   a table of numbers is possible, and waits until a second game asks.

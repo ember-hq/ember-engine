@@ -127,6 +127,37 @@ impl World {
         })
     }
 
+    /// Whether a twig pressed into this pixel breaks: hard ground, ice and
+    /// packed snow; loose snow and water let it in.
+    pub fn snaps(&self, x: i32, y: i32) -> bool {
+        self.inside(x, y)
+            && matches!(
+                self.mat(y as usize * self.w + x as usize),
+                SOIL | STONE | ICE | PACKED
+            )
+    }
+
+    /// Lays a pixel of `stuff` on what lies at this place: in the first open
+    /// pixel above. Litter never piles up, or a fallen tree would lie on
+    /// posts of its own needles. `false` when it lay no pixel.
+    pub fn litter(&mut self, x: i32, y: i32, stuff: Stuff) -> bool {
+        let cell = self.cell_of(stuff);
+        for py in (y - 64..=y).rev() {
+            if !self.inside(x, py) {
+                return false;
+            }
+            let at = py as usize * self.w + x as usize;
+            if open(self.mat(at)) {
+                let bare = self.mat(at + self.w) != stuff.mat;
+                if bare {
+                    self.put(x as usize, py as usize, cell);
+                }
+                return bare;
+            }
+        }
+        false
+    }
+
     /// Digs what is loose out of the disc: snow, slush, water, ash, thawed
     /// soil. What is hard (ice, stone, wood, frozen soil) only with `hard`.
     /// How many pixels of each material came out, by its number.

@@ -611,6 +611,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `texture` | string | `""` | The picture to cut: an image file from the project. The node keeps its own copy. |
 | `normal_map` | string | `""` | A normal map the size of texture (ADR-111), cut with it so lights still shade the cut faces. Empty: lit flat. |
 | `carved_mask` | string | `""` | Optional: a picture the size of texture whose clear pixels start cut, for a log already notched. Empty: the picture starts whole. |
+| `core_mask` | string | `""` | Optional: a picture the size of texture whose solid pixels carry weight, like a tree's trunk and limbs. Only they collide; the others (twigs, needles) snap on the hard ground of a Matter2D under a rigid body and leave litter. A piece with none of them collides whole. Empty: every pixel collides. |
 | `centered` | bool | `true` | On: the picture is centred on the node. Off: its top-left corner is there. |
 | `offset` | vector | `vec2(0, 0)` | Moves the picture from the node's place, in pixels. |
 | `modulate` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | Tints the picture: white keeps its colours, and its alpha fades it. |
