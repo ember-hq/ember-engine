@@ -10,7 +10,7 @@
 //! Materials are written by their codes in saves ([`SAVED`]), not by their
 //! numbers in memory.
 
-use crate::ground::thawed;
+use crate::ground::{WARM, latent, thawed};
 use crate::mats::*;
 use crate::world::{BLOCK, Cell, MELT};
 
@@ -254,6 +254,14 @@ fn heat_in(c: &Cell) -> i32 {
     }
 }
 
+/// `life` as it is written, or back: that thawed soil is marked so goes
+/// without saying, only soil marked otherwise is written as such.
+fn life_of(c: &Cell, heat: i32) -> u8 {
+    let h = heat as f32 / PER_DEGREE;
+    let warm = c.mat == SOIL && thawed(&Cell { h, ..*c });
+    c.life ^ if warm { WARM } else { 0 }
+}
+
 /// The heat a cell comes back with.
 fn kept_heat(c: &Cell, air: f32) -> f32 {
     if c.mat == AIR {
@@ -261,6 +269,33 @@ fn kept_heat(c: &Cell, air: f32) -> f32 {
     } else {
         heat_in(c) as f32 / PER_DEGREE
     }
+}
+
+/// The heat `like` would have, as warm as `c` is: soil that thawed and water
+/// that melted hold more at the same temperature. `None` for air, or when it
+/// cannot be told.
+fn heat_like(c: Coded, like: Coded) -> Option<i32> {
+    if c.code == 0 {
+        return None;
+    }
+    if (c.code, c.mass) == (like.code, like.mass) {
+        return Some(c.heat);
+    }
+    // What it holds at 0 degrees.
+    let held = |c: Coded| match SAVED[c.code as usize] {
+        SOIL => (latent(c.mass) * PER_DEGREE) as i32,
+        _ if made_of(c.code).h2o => MELTED,
+        _ => 0,
+    };
+    let degrees = c.heat.min((c.heat - held(c)).max(0));
+    if made_of(c.code).h2o != made_of(like.code).h2o && degrees > 0 {
+        return None;
+    }
+    Some(if degrees > 0 {
+        degrees + held(like)
+    } else {
+        degrees
+    })
 }
 
 struct Model {
@@ -272,8 +307,8 @@ struct Model {
     life: [Number; 2],
     same_mass: [[u16; 3]; CODES],
     mass: [Number; CODES],
-    level: [u16; 9],
-    up: [u16; 2],
+    level: [u16; 45],
+    up: [u16; 5],
     heat: [Number; 2],
 }
 
@@ -288,8 +323,8 @@ impl Model {
             life: [Number::NEW; 2],
             same_mass: [[HALF; 3]; CODES],
             mass: [Number::NEW; CODES],
-            level: [HALF; 9],
-            up: [HALF; 2],
+            level: [HALF; 45],
+            up: [HALF; 5],
             heat: [Number::NEW; 2],
         }
     }
@@ -361,23 +396,25 @@ impl Model {
                 };
                 if out.code != 0 {
                     // Its heat, from the cells beside it.
-                    let water = |c: Coded| made_of(c.code).h2o;
-                    let like = |o: Coded| o.code != 0 && water(o) == water(out);
-                    let guess = match (like(left), like(above)) {
-                        (true, true) if like(corner) && above.code == out.code => {
-                            // Along the row, less what the row above did.
-                            let step = above.heat - corner.heat;
-                            left.heat + step.clamp(-4, 4)
+                    let [l, a, d] = [left, above, corner].map(|o| heat_like(o, out));
+                    let mut lean = 2;
+                    let guess = match (l, a, d) {
+                        // Along the row, as the row above did; one step may
+                        // be the rounding only, and is learnt.
+                        (Some(l), Some(a), Some(d)) => {
+                            lean = (a - l).clamp(-2, 2) + 2;
+                            let step = (a - d).clamp(-4, 4);
+                            if step.abs() > 1 { l + step } else { l }
                         }
-                        (true, _) => left.heat,
-                        (_, true) => above.heat,
+                        (Some(l), ..) => l,
+                        (_, Some(a), _) => a,
                         _ => 0,
                     };
                     let off = v.heat - guess;
-                    let ctx = steady;
+                    let ctx = steady + 9 * lean as usize;
                     if c.bit(&mut self.level[ctx], off != 0) {
-                        let up = c.bit(&mut self.up[0], off > 0);
-                        let far = self.heat[(ctx < 4) as usize]
+                        let up = c.bit(&mut self.up[lean as usize], off > 0);
+                        let far = self.heat[(steady < 4) as usize]
                             .code(c, off.unsigned_abs().saturating_sub(1))
                             as i32
                             + 1;
@@ -404,11 +441,12 @@ pub(crate) fn pack(cells: &[Cell; CELLS]) -> Vec<u8> {
         *o = if code == 0 {
             NOTHING
         } else {
+            let heat = heat_in(c);
             Coded {
                 code,
-                life: c.life,
+                life: life_of(c, heat),
                 mass: c.mass,
-                heat: heat_in(c),
+                heat,
             }
         };
     }
@@ -430,6 +468,7 @@ pub(crate) fn unpack(bytes: &[u8], air: f32) -> Box<[Cell; CELLS]> {
             mass: c.mass,
             h: c.heat as f32 / PER_DEGREE,
         };
+        o.life = life_of(o, c.heat);
         o.h = kept_heat(o, air);
     }
     out
@@ -597,14 +636,14 @@ mod tests {
         let text = to_text(&pack(&old));
         assert_eq!(
             text,
-            "8e5bqI_4T71_x4diueI7EAGP58XqxZxkwA5NzzxWK8FnAw1zSqw5jj8KapIr-vdfo5yOHXeQpiGz\
-             XCUvbflhPS4K_icVTtnu8xxnFNLSu_6Y1FeMfaa-jSFDFqo8xbY6xUATrsNQMFqkkIdsl8TVj3ce\
-             M6TB6w0lgas0ND-WBPxxGiFWKSOGp3oT3xf345CjFxk99ZBIblaNuMgG_olqn55X1qz_WXNaoE2c\
-             aoj_MdjIHVY3txps0yce6BXjpHZeoCjWpBJ3ZT-T2T7DwHUqdqERO2vSJKObQzMI1yByzKw78_wP\
-             CvAzyKstHTNXSPzHUQYYNYgQZF3tcVzQ6dYJRdM9XjHlAO6gAMGt1GLiu-MpPMPUb9vd7qIfRIid\
-             nkvz-TLePB2fxpRXHFw3HEfoJdGlB0sR5jZeIF-WzSWguXyMd3SstMhkVXbtY-Pe0NZDQDjbu3KO\
-             YumGHd56lFUsMY8earA6PIDuD_AnDVyygP0TMKuqU2UghIosw5ToULyl5ngpRZ0yVN2O0z4o-P5e\
-             bw"
+            "8e5bqI_4T71_x4diueI7EAGP58XqxZxkwA5N75FitMozVQKzKjoaQIQXV2qYshrIoWN9wMviXuCw\
+             RzyYb3tmNhhNWuudBmgEQ6ZqZbNalS5Hcjn6XXKzLMOxTBoKLnsI4YNYkdl24H-1Y6fDYg4uXAJO\
+             RtFK9LeU3v9frd8DP9mr2aj2ZaknMKw_6_rdzfVPJ9aIC1f-ab-mKhSs8J_r-mvst91yqO_lPHRU\
+             8171i6b6balcN5NsOo9spjRPKR90jfpO_SGC7Rfn7fgTYJPOFd-aMdHmFG_6rYYWrCRYrHAQorKG\
+             PGggf1PgbGG4oUBvTcvtsVtAfCbQAPcjqCwXO4dW13zxlz15WkGxdWQJZN141pA5NetoOjDnwfI8\
+             in0P6S6O74b7Z_sr6RYSEGUT2-oAup2AwA_wW420cf65NV0ZQDfMSJBghjd5Kbuq80GNLWeX6ss8\
+             Yv8gbySnyEDtGksYnjmGKPwDWrbG4OqC7pwl6Gjvcwkd60UGjognSCHItLj2AOZYLscQ54xyGi7h\
+             6E83xoIhXKQXoU1FqVOhneogkbhYyPLkC8Nn-vluDTDfSSONyYMzUZc"
         );
         for (a, b) in old
             .iter()
