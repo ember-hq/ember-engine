@@ -8,8 +8,7 @@
 //! the light is added by that alpha, and the alpha is put back to 1 for
 //! the next light. The map is then multiplied over what was drawn.
 //!
-//! The triangles are the engine's (`ember_servers::mesh::lights`), the
-//! same the OpenGL backend draws; the blends are its own, one for one.
+//! The triangles are the engine's (`ember_servers::mesh::lights`).
 //!
 //! Relief (ADR-111): a sprite's normal map is noted when it is drawn
 //! and written into the relief picture when the lights are, a pixel per

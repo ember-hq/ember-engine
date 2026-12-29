@@ -1,7 +1,6 @@
 //! Clock-style duration text for HUD timers.
 //!
-//! The pure half of the old macroquad `ui::TimerDisplay`: games
-//! draw the string themselves through `RenderingServer`.
+//! Only the text: games draw the string themselves through `RenderingServer`.
 
 /// Formats `seconds` as `MM:SS`, or `HH:MM:SS` from one hour on.
 /// Truncates to the whole second; negative values clamp to zero.

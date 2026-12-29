@@ -1,7 +1,7 @@
 //! Backend-agnostic keyboard key enum.
 //!
-//! Replaces `macroquad::KeyCode` at the engine boundary. The backend
-//! (`ember-render-macroquad`) maps its native key codes to `Key`.
+//! The host (`ember-host-winit`, `ember-host-web`) maps its own key
+//! codes to `Key`.
 //!
 //! `#[non_exhaustive]`: adding a variant later must not break a game's
 //! `match` arms. Games match by equality (`is_key_pressed(Key::Space)`)

@@ -2,7 +2,6 @@
 //! full-screen flashes and screen shake, on `ember_core::Color`, drawn
 //! through a `RenderingServer`.
 //!
-//! The same data and logic as the old macroquad `juice` module, now deleted.
 //! Draw functions take the renderer first.
 //!
 //! Games with extra effects (falling pieces, vignettes…) wrap [`Juice`] in a
@@ -50,7 +49,7 @@ pub struct Particle {
     pub size: f32,
     /// `0` draws a circle, otherwise a regular polygon with this many sides.
     pub sides: u8,
-    /// Degrees (as in the old macroquad `juice`).
+    /// Degrees.
     pub rotation: f32,
     /// Degrees per second.
     pub spin: f32,

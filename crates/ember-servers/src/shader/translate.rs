@@ -8,9 +8,7 @@
 //! through wgpu compiles what it gives.
 //!
 //! It reads GLSL 4.50, which allows a little more than the GLSL ES 1.00
-//! a `.eshader` is written in (an int where a float is wanted). A shader
-//! it accepts can still be refused by an OpenGL ES driver: while a GL
-//! backend draws, that driver has the last word.
+//! a `.eshader` is written in (an int where a float is wanted).
 
 use super::{ShaderCode, ShaderError, ShaderTarget, ShaderVariant};
 use naga::valid::{Capabilities, ValidationFlags, Validator};
@@ -79,7 +77,7 @@ impl ShaderCode {
 
         let mut options = naga::front::glsl::Options::from(naga::ShaderStage::Fragment);
         // What a GLSL ES compiler defines: a file's `#ifdef GL_ES` takes
-        // the branch it takes on WebGL.
+        // the branch it takes there.
         for name in ["GL_ES", "GL_FRAGMENT_PRECISION_HIGH"] {
             options.defines.insert(name.into(), "1".into());
         }

@@ -3,7 +3,7 @@
 //! game's saves here.
 //!
 //! The runner gives the store with [`set_store`], as it gives the clock
-//! and the console (`ember-render-macroquad` gives the page's
+//! and the console (`ember-host-web` gives the page's
 //! `localStorage`). Until then, nothing is stored: [`get`] finds nothing,
 //! [`set`] and [`remove`] answer `false`. A desktop sets none, and keeps
 //! its saves in files.

@@ -1,28 +1,23 @@
 //! Circles as one batch (v0.3 U5): what a backend draws for
-//! [`RenderingServer::draw_circles`], and a sprite's corners. Written
-//! for macroquad's batcher, whose limits the chunks keep to; any backend
-//! can take the same triangles.
+//! [`RenderingServer::draw_circles`], and a sprite's corners. Any
+//! backend can take the triangles.
 //!
-//! macroquad's `draw_circle` is always a 20-sided fan (21 vertices, 60
-//! indices), built and handed to its batcher one call at a time, and a
-//! draw call holds at most 5,000 indices: about 83 circles. A particle
-//! of a few pixels needs far fewer sides. Here every circle gets the
-//! fewest sides that keep its edge within a quarter pixel of the true
-//! circle (6 to 20, so a large one looks as before), and the whole batch
-//! is written into one vertex and index buffer, cut into chunks the
-//! batcher takes whole.
+//! One circle drawn alone is a 20-sided fan (21 vertices, 60 indices). A
+//! particle of a few pixels needs far fewer sides. Here every circle
+//! gets the fewest sides that keep its edge within a quarter pixel of
+//! the true circle (6 to 20, so a large one is as round as one drawn
+//! alone), and the whole batch is written into one vertex and index
+//! buffer, cut into chunks.
 //!
 //! [`RenderingServer::draw_circles`]: crate::RenderingServer::draw_circles
 
 use std::f32::consts::PI;
 
-/// Fewest and most sides a circle gets (macroquad draws 20).
+/// Fewest and most sides a circle gets.
 pub const MIN_SIDES: u16 = 6;
 pub const MAX_SIDES: u16 = 20;
 
-/// The most vertices and indices in one chunk: under macroquad's
-/// default draw call capacity (10,000 and 5,000), which `geometry`
-/// clamps to.
+/// The most vertices and indices in one chunk.
 pub const CHUNK_VERTICES: usize = 9_600;
 pub const CHUNK_INDICES: usize = 4_800;
 
@@ -49,7 +44,7 @@ pub struct ScreenCircle {
     pub color: [u8; 4],
 }
 
-/// One vertex as macroquad lays it out (position, uv, colour).
+/// One vertex: position, uv, colour.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Point {
     pub x: f32,
@@ -111,9 +106,7 @@ pub fn tessellate(
     }
 }
 
-/// A sprite's four corners as macroquad's `draw_texture_ex` makes them
-/// (no turn, no flip, no atlas), the same arithmetic in the same order,
-/// so a sprite placed here lands on the pixels it did there: corner
+/// A sprite's four corners (no turn, no flip, no atlas): corner
 /// positions (top left, top right, bottom right, bottom left) and their
 /// texture coordinates. `texture` is the picture's size in pixels.
 pub fn sprite_corners(
@@ -122,12 +115,12 @@ pub fn sprite_corners(
     src: Option<(f32, f32, f32, f32)>,
 ) -> [(f32, f32, f32, f32); 4] {
     let (x, y, w, h) = dst;
-    // macroquad turns each corner about the middle, even by nothing.
+    // About the middle, even by nothing: the last bit of a corner, and
+    // so the pixel an edge falls on, comes from this arithmetic.
     corners_about(texture, dst, src, (x + w / 2.0, y + h / 2.0))
 }
 
-/// [`sprite_corners`] for a glyph: macroquad's text turned each glyph
-/// about its top-left corner, and the engine's text does as it did
+/// [`sprite_corners`] for a glyph, taken about its top-left corner
 /// (ADR-137).
 pub fn glyph_corners(
     page: (f32, f32),

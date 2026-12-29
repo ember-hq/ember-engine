@@ -1,5 +1,5 @@
 //! `ember_assets::storage` (ADR-058): the native backend on temp
-//! dirs. (The web's plugin is checked in `ember-render-macroquad`.)
+//! dirs.
 
 use std::collections::HashMap;
 use std::path::PathBuf;

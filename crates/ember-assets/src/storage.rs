@@ -10,9 +10,7 @@
 //! - **Web** (`wasm32`): the browser's `localStorage`, key
 //!   `"{namespace}:{key}"` (several games share one itch.io origin). This
 //!   crate imports no JavaScript: the host gives the store
-//!   ([`ember_core::store`]) before `main`. macroquad's goes through the
-//!   miniquad plugin `crates/ember-assets/web/ember_storage.js`, which the
-//!   page loads after `mq_js_bundle.js`. `dir` is ignored.
+//!   ([`ember_core::store`]) before the game starts. `dir` is ignored.
 //!
 //! Values are strings; [`Storage::load`] / [`Storage::save`] go through
 //! RON. Every call is best-effort: a failure reads as `None` / `false`,

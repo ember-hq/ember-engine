@@ -115,8 +115,7 @@ impl Program {
 
 type Key = (ShaderRef, ShaderTarget, Lay, wgpu::TextureFormat);
 
-/// A sprite's flash and outline (`SpriteFx`), as the OpenGL backend
-/// writes them: the paint under the tint, then a line one texture pixel
+/// A sprite's flash and outline (`SpriteFx`): the paint under the tint, then a line one texture pixel
 /// wide where the picture is clear next to where it is not.
 const FX: &str = "\
 uniform vec4 flash = vec4(1.0, 1.0, 1.0, 0.0); // the paint; its alpha is how much

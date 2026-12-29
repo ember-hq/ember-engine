@@ -92,8 +92,8 @@ pub fn key_of(code: KeyCode) -> Option<Key> {
     KEYS.iter().find(|(c, _)| *c == code).map(|(_, k)| *k)
 }
 
-/// What one notch of a wheel counts for, as macroquad counted it on
-/// each system: games already scroll by these numbers.
+/// What one notch of a wheel counts for on each system: games
+/// already scroll by these numbers.
 const NOTCH: f32 = if cfg!(target_os = "windows") {
     120.0
 } else {

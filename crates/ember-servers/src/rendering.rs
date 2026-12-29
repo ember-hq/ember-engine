@@ -13,7 +13,7 @@
 //! Beyond the basic shapes, text and textures, three methods came from
 //! porting the games:
 //! - `draw_triangle` — Pagoda's `CircleButton` tessellates manually to
-//!   avoid the fill/border mismatch in macroquad's built-in circle draw.
+//!   keep its fill and its border on the same edge.
 //! - `draw_circle_outline` — shockwave rings, arc-style UI decorations.
 //! - `draw_rect_rotated` — Pagoda's falling slice pieces (juice) rotate
 //!   as they fall.

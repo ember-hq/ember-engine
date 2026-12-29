@@ -41,22 +41,17 @@
 //! uniform vec4 edge_color = vec4(1.0, 0.55, 0.1, 1.0); // the burning edge
 //! ```
 //!
-//! ## One file, two forms (ADR-138)
+//! ## What becomes of the file (ADR-138)
 //!
-//! The engine writes a shader out twice from the same parsed file, with
-//! the file's lines in the same order in both:
+//! The engine writes the parsed file out as GLSL 4.50
+//! ([`ShaderCode::glsl450`]), with the file's lines in the same order.
+//! With the `naga` feature, `ShaderCode::wgsl` checks that with no GPU,
+//! says a mistake at the file's own line, and gives the WGSL and the
+//! layout of the uniform block the renderer needs. It comes in three
+//! [`ShaderVariant`]s, for the blend it is drawn in.
 //!
-//! - [`ShaderCode::glsl_for`]: GLSL ES 1.00, what an OpenGL or WebGL
-//!   driver compiles (the macroquad backend);
-//! - [`ShaderCode::glsl450`]: GLSL 4.50, what naga reads. With the
-//!   `naga` feature, `ShaderCode::wgsl` checks it with no GPU, says a
-//!   mistake at the file's own line, and gives the WGSL and the layout
-//!   of the uniform block a wgpu backend needs.
-//!
-//! Each comes in three [`ShaderVariant`]s, for the blend it is drawn in.
-//!
-//! Two things a file may no longer count on, because the second form
-//! cannot give them: a picture handed to a macro that hands it to
+//! Two things a file cannot count on, because GLSL 4.50 has no way to
+//! give them: a picture handed to a macro that hands it to
 //! another macro, and a `varying` of the file's own.
 
 use crate::ServerError;
@@ -457,8 +452,7 @@ impl ShaderVariant {
         }
     }
 
-    /// The line that chooses it, in both forms of the code: always one
-    /// line, so the file's lines are where they are for every variant.
+    /// The line that chooses it in the code: always one line, so the file's lines are where they are for every variant.
     fn line(self) -> &'static str {
         match self {
             ShaderVariant::Plain => "",
@@ -468,7 +462,7 @@ impl ShaderVariant {
     }
 }
 
-/// The end of both forms of the code, after `fragment()`'s colour is in
+/// The end of the code, after `fragment()`'s colour is in
 /// `c`: what each [`ShaderVariant`] makes of it.
 const VARIANT_END: &str = "#ifdef EMBER_MULTIPLY
     c = vec4(mix(vec3(1.0), c.rgb, c.a), 1.0);
@@ -493,22 +487,6 @@ pub struct ShaderCode {
     /// The lines of `body` (from 0) that declare a parameter.
     param_lines: Vec<u32>,
 }
-
-/// The vertex shader every material draws with: its varyings are the
-/// ones [`ShaderCode::glsl`] reads.
-pub const VERTEX: &str = "#version 100
-attribute vec3 position;
-attribute vec2 texcoord;
-attribute vec4 color0;
-varying highp vec2 ember_uv;
-varying lowp vec4 ember_color;
-uniform mat4 Model;
-uniform mat4 Projection;
-void main() {
-    gl_Position = Projection * Model * vec4(position, 1);
-    ember_color = color0 / 255.0;
-    ember_uv = texcoord;
-}";
 
 /// The uniforms every shader gets, besides its parameters: the box in
 /// `UV` (`x0, y0, x1, y1`), one pixel in `UV` and the box's size in
@@ -599,106 +577,6 @@ impl ShaderCode {
             "none".into()
         } else {
             names.join(", ")
-        }
-    }
-
-    /// The lines the engine writes before the code (see [`Self::glsl`]).
-    fn prelude(target: ShaderTarget, variant: ShaderVariant) -> String {
-        // The screen is opaque: what its alpha holds (edges drawn over
-        // it leave less than 1) is no part of the picture.
-        let (texture, opaque) = match target {
-            ShaderTarget::Picture => ("Texture", ""),
-            ShaderTarget::Screen => ("_ScreenTexture", " c.a = inside.x * inside.y;"),
-        };
-        let variant = variant.line();
-        format!(
-            "#version 100
-{variant}
-#ifdef GL_FRAGMENT_PRECISION_HIGH
-precision highp float;
-#else
-precision mediump float;
-#endif
-varying highp vec2 ember_uv;
-varying lowp vec4 ember_color;
-uniform sampler2D {texture};
-uniform highp vec4 ember_bounds;
-uniform highp vec4 ember_texel;
-uniform highp vec4 ember_info;
-#define UV ember_uv
-#define COLOR ember_color
-#define TIME ember_info.x
-#define PIXEL_SIZE ember_texel.xy
-#define SIZE ember_texel.zw
-vec2 LOCAL;
-vec4 pick(vec2 at) {{
-    vec2 lo = min(ember_bounds.xy, ember_bounds.zw);
-    vec2 hi = max(ember_bounds.xy, ember_bounds.zw);
-    vec2 inside = step(lo, at) * step(at, hi);
-    vec4 c = texture2D({texture}, at) * (inside.x * inside.y);{opaque}
-    if (ember_info.y > 0.5) {{ c.rgb /= max(c.a, 0.0001); }}
-    return c * COLOR;
-}}
-vec2 uv_at(vec2 local) {{ return mix(ember_bounds.xy, ember_bounds.zw, local); }}
-"
-        )
-    }
-
-    /// How many lines the engine writes before the file's first, in
-    /// [`glsl`](Self::glsl): a compiler's line minus this is the file's.
-    pub fn lines_before(target: ShaderTarget) -> u32 {
-        Self::prelude(target, ShaderVariant::Plain).lines().count() as u32
-    }
-
-    /// The whole fragment shader, GLSL ES 1.00 (WebGL 1, and desktop GL
-    /// through macroquad's `#version 100`), as [`ShaderVariant::Plain`].
-    pub fn glsl(&self, target: ShaderTarget) -> String {
-        self.glsl_for(target, ShaderVariant::Plain)
-    }
-
-    /// [`glsl`](Self::glsl) for one variant. The file's lines are at the
-    /// same place in each.
-    pub fn glsl_for(&self, target: ShaderTarget, variant: ShaderVariant) -> String {
-        let mut out = Self::prelude(target, variant);
-        out.push_str(&self.body);
-        out.push_str(
-            "void main() {
-    LOCAL = (ember_uv - ember_bounds.xy) / (ember_bounds.zw - ember_bounds.xy);
-    vec4 c = fragment();
-",
-        );
-        out.push_str(VARIANT_END);
-        out.push_str("    gl_FragColor = c;\n}\n");
-        out
-    }
-
-    /// A compiler's message about [`glsl`](Self::glsl), told about this
-    /// file: its first error, at the file's own line when the message
-    /// names one.
-    pub fn compile_error(&self, target: ShaderTarget, log: &str) -> ShaderError {
-        let offset = Self::lines_before(target);
-        let body_lines = self.body.lines().count() as u32;
-        // The first line that names a line, else the first that says
-        // "error" ("Fragment shader error:" is miniquad's own heading).
-        let lines = || log.lines().map(str::trim).filter(|l| !l.is_empty());
-        let first = lines()
-            .find(|l| glsl_line(l).is_some())
-            .or_else(|| lines().find(|l| l.to_ascii_lowercase().contains("error")))
-            .or_else(|| lines().next())
-            .unwrap_or("does not compile");
-        let (line, message) = match glsl_line(first) {
-            Some((n, rest)) if n > offset && n <= offset + body_lines => (Some(n - offset), rest),
-            Some((_, rest)) => (None, rest),
-            None => (None, first.to_string()),
-        };
-        ShaderError {
-            label: self.label.clone(),
-            line,
-            message: if message.is_empty() {
-                "does not compile".into()
-            } else {
-                message
-            },
         }
     }
 
@@ -955,44 +833,6 @@ fn has_fragment(text: &str) -> bool {
     .any(|f| words.contains(f))
 }
 
-/// The line a GLSL compiler's message names, and the message after it.
-/// Knows `ERROR: 0:12: …` (Apple, ANGLE, WebGL), `0:12(5): error: …`
-/// (Mesa) and `0(12) : error …` (NVIDIA).
-fn glsl_line(message: &str) -> Option<(u32, String)> {
-    let digits = |s: &str| -> Option<(u32, usize)> {
-        let n: String = s.chars().take_while(char::is_ascii_digit).collect();
-        Some((n.parse().ok()?, n.len()))
-    };
-    for (at, _) in message.match_indices('0') {
-        let rest = &message[at + 1..];
-        let before_ok = at == 0 || !message.as_bytes()[at - 1].is_ascii_digit();
-        if !before_ok {
-            continue;
-        }
-        let (line, after) = if let Some(r) = rest.strip_prefix(':') {
-            let (n, len) = digits(r)?;
-            (n, &r[len..])
-        } else if let Some(r) = rest.strip_prefix('(') {
-            let (n, len) = digits(r)?;
-            (n, r[len..].strip_prefix(')')?)
-        } else {
-            continue;
-        };
-        // `(5)` after the line is a column (Mesa).
-        let after = match after.strip_prefix('(') {
-            Some(r) => r.split_once(')').map_or(r, |(_, t)| t),
-            None => after,
-        };
-        let text = after
-            .trim_start_matches([':', ' '])
-            .trim_start_matches("error:")
-            .trim_start_matches("error")
-            .trim();
-        return Some((line, text.to_string()));
-    }
-    None
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1008,14 +848,6 @@ vec4 fragment() {
     return vec4(mix(c.rgb, glow.rgb, k * glow.a), c.a);
 }
 ";
-
-    #[test]
-    fn a_shader_can_lay_its_colour_as_multiply_or_screen() {
-        let code = ShaderCode::parse("shaders/glow.eshader", GLOW).unwrap();
-        let glsl = code.glsl(ShaderTarget::Picture);
-        assert!(glsl.contains("#ifdef EMBER_MULTIPLY"));
-        assert!(glsl.contains("#ifdef EMBER_SCREEN\n    c = vec4(c.rgb * c.a, c.a);"));
-    }
 
     #[test]
     fn parameters_are_read_with_their_defaults_and_comments() {
@@ -1067,15 +899,9 @@ vec4 fragment() { return pick(UV); }
         .unwrap();
         assert_eq!(code.params[0].doc, "[not a range] text");
         assert_eq!(code.params[0].range, None);
-        // The lines are kept for the compiler's messages.
-        let glsl = ShaderCode::parse("burn", text)
-            .unwrap()
-            .glsl(ShaderTarget::Picture);
-        let prelude = ShaderCode::lines_before(ShaderTarget::Picture) as usize;
-        assert_eq!(
-            glsl.lines().nth(prelude + 2),
-            Some("uniform float progress;")
-        );
+        // The lines are kept for the checker's messages.
+        let code = ShaderCode::parse("burn", text).unwrap();
+        assert_eq!(code.body.lines().nth(2), Some("uniform float progress;"));
     }
 
     #[test]
@@ -1141,19 +967,12 @@ vec4 fragment() { return pick(UV); }
     }
 
     #[test]
-    fn the_glsl_has_no_defaults_and_keeps_the_lines() {
+    fn the_body_has_no_defaults_and_keeps_the_lines() {
         let code = ShaderCode::parse("glow", GLOW).unwrap();
-        let glsl = code.glsl(ShaderTarget::Picture);
-        assert!(glsl.contains("uniform float speed;"));
-        assert!(!glsl.contains("= 2.0"));
-        assert!(glsl.starts_with("#version 100"));
-        let prelude = ShaderCode::lines_before(ShaderTarget::Picture) as usize;
-        let line = glsl.lines().nth(prelude + 6).unwrap();
+        assert!(code.body.contains("uniform float speed;"));
+        assert!(!code.body.contains("= 2.0"));
+        let line = code.body.lines().nth(6).unwrap();
         assert_eq!(line.trim(), "vec4 c = pick(UV);", "line 7 of the file");
-        assert!(
-            code.glsl(ShaderTarget::Screen)
-                .contains("uniform sampler2D _ScreenTexture;")
-        );
     }
 
     #[test]
@@ -1169,32 +988,6 @@ vec4 fragment() { return pick(UV); }
         let e = bad("void main() {}");
         assert_eq!(e.line, None);
         assert!(e.message.contains("vec4 fragment()"));
-    }
-
-    #[test]
-    fn a_compiler_error_is_told_at_the_files_line() {
-        let code = ShaderCode::parse("shaders/glow.eshader", GLOW).unwrap();
-        let offset = ShaderCode::lines_before(ShaderTarget::Picture) as usize as u32;
-        for log in [
-            format!(
-                "ERROR: 0:{}: 'pick2' : no matching overloaded function found",
-                offset + 7
-            ),
-            format!("0:{}(12): error: `pick2' undeclared", offset + 7),
-            format!(
-                "0({}) : error C1008: undefined variable \"pick2\"",
-                offset + 7
-            ),
-        ] {
-            let e = code.compile_error(
-                ShaderTarget::Picture,
-                &format!("Fragment shader error:\n{log}"),
-            );
-            assert_eq!(e.line, Some(7), "{log}");
-            assert!(e.message.contains("pick2"), "{}", e.message);
-        }
-        let e = code.compile_error(ShaderTarget::Picture, "something odd");
-        assert_eq!(e.line, None);
     }
 
     #[test]
@@ -1226,10 +1019,8 @@ vec4 fragment() { return texture2D(lut, UV) * lut_size.x * strength; }
         assert_eq!(code.params[0].default, Variant::String(String::new()));
         assert_eq!(code.params[0].doc, "The colours. The table");
         // The size is declared on the same line: the file's lines stay.
-        let glsl = code.glsl(ShaderTarget::Picture);
-        let prelude = ShaderCode::lines_before(ShaderTarget::Picture) as usize;
         assert_eq!(
-            glsl.lines().nth(prelude + 1),
+            code.body.lines().nth(1),
             Some("uniform sampler2D lut; uniform highp vec4 lut_size;")
         );
         // The scene gives a path; a number is not one; it sends no floats.
@@ -1264,10 +1055,10 @@ vec4 fragment() { return texture2D(lut, UV) * lut_size.x * strength; }
             "frost",
         ] {
             let b = Builtin::named(name).expect(name);
-            // GLSL ES 1.00 only: one version line, no newer functions.
-            let glsl = b.code().glsl(ShaderTarget::Screen);
-            assert!(glsl.starts_with("#version 100\n"), "{name}");
-            assert_eq!(glsl.matches("#version").count(), 1, "{name}");
+            // Written in the language of a game's own file: no version
+            // line, no newer functions.
+            let glsl = &b.code().body;
+            assert!(!glsl.contains("#version"), "{name}");
             for newer in [
                 "texture(",
                 "textureLod",

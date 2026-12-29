@@ -259,9 +259,9 @@ pub struct MockRenderer {
     next_shader: u64,
     /// Open layers.
     layers: usize,
-    /// When set, `create_shader` fails with this compiler message, as a
-    /// real backend does on a broken shader.
-    pub refuse_shaders: Option<String>,
+    /// When set, `create_shader` fails with this message at this line of
+    /// the file, as a real backend does on a broken shader.
+    pub refuse_shaders: Option<(u32, String)>,
     /// Fixed text width returned by `measure_text`, scaled by `size`.
     pub text_width_per_size: f32,
     /// Fixed text height returned by `measure_text`, scaled by `size`.
@@ -773,10 +773,15 @@ impl RenderingServer for MockRenderer {
     }
 
     /// Fails with [`refuse_shaders`](MockRenderer::refuse_shaders)'s
-    /// message as a compiler log, told about the file's line.
+    /// message.
     fn create_shader(&mut self, code: &ShaderCode) -> Result<ShaderId, ServerError> {
-        if let Some(log) = &self.refuse_shaders {
-            return Err(code.compile_error(ShaderTarget::Picture, log).into());
+        if let Some((line, message)) = &self.refuse_shaders {
+            return Err(ShaderError {
+                label: code.label.clone(),
+                line: Some(*line),
+                message: message.clone(),
+            }
+            .into());
         }
         self.next_shader += 1;
         let id = ShaderId::new(self.next_shader);
