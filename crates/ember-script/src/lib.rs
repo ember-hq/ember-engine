@@ -18,8 +18,11 @@
 //!   script never panics the game.
 //!
 //! On the web (`wasm32-unknown-unknown`) Luau's C++ is compiled with the WASI
-//! SDK and needs `web/wasi_shim.js` in the page; see `web/wasi-env.sh`.
+//! SDK (`web/wasi-env.sh`). What its libc asks of the system is answered in
+//! Rust (`wasi.rs`), so the page needs no JavaScript for it.
 
+#[cfg(any(test, all(target_arch = "wasm32", target_os = "unknown")))]
+mod wasi;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod wasi_alloc;
 
@@ -98,6 +101,8 @@ impl ScriptVm {
     /// Register the engine API with [`ScriptVm::set_global`], then call
     /// [`ScriptVm::seal`] before loading scripts.
     pub fn new() -> Result<Self> {
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        wasi::run_constructors();
         let libs = StdLib::MATH
             | StdLib::STRING
             | StdLib::TABLE

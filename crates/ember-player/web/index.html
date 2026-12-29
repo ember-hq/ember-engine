@@ -130,8 +130,6 @@
     <script src="ember_storage.js"></script>
     <!-- Fullscreen and the clipboard (ADR-093). -->
     <script src="ember_platform.js"></script>
-    <!-- The player runs Luau scripts (ADR-068): the WASI shim Luau's C++ needs. -->
-    <script src="wasi_shim.js"></script>
     <script>
         if (location.protocol === 'file:') {
             // Opened from a file: fetch() refuses every file, so the game

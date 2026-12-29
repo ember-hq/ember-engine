@@ -167,6 +167,9 @@ const PAGE_HOOKS = `
     }
 `;
 
+// The script error the webcheck game raises when F is pressed.
+const ON_PURPOSE = 'web check: an error on purpose';
+
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
 class Run {
@@ -203,10 +206,12 @@ async function play(pw, browserName, build, url) {
         const page = await context.newPage();
         const lines = [];
         const problems = [];
+        const onPurpose = [];
         page.on('console', (m) => {
             const text = m.text();
             if (text.startsWith('webcheck:')) lines.push(text.split('\t').slice(1));
-            if (m.type() === 'error') problems.push(`console error: ${text}`);
+            if (text.includes(ON_PURPOSE)) onPurpose.push(`${m.type()}: ${text}`);
+            else if (m.type() === 'error') problems.push(`console error: ${text}`);
             else if (m.type() === 'warning' && text.includes('⚠️')) problems.push(`engine warning: ${text}`);
             else if (m.type() === 'warning') run.note('console warning', text);
         });
@@ -256,6 +261,10 @@ async function play(pw, browserName, build, url) {
             run.check('perf.clock()', line('clock') && line('clock')[1] === 'true', (line('clock') || []).join(' '));
             run.check('shadows on', line('shadows') && line('shadows')[1] === 'true');
 
+            // Errors: Luau's C++ exceptions, caught in the script.
+            run.check('pcall catches a script error', line('pcall') && line('pcall')[1] === 'false' && line('pcall')[2] === 'boom', (line('pcall') || []).join(' '));
+            run.check('pcall catches an engine error', line('pcall-engine') && line('pcall-engine')[1] === 'false', (line('pcall-engine') || []).join(' '));
+
             // Keys.
             await page.keyboard.down('ArrowRight');
             await sleep(300);
@@ -303,6 +312,17 @@ async function play(pw, browserName, build, url) {
             if (full) {
                 run.check('leaves fullscreen', await waitFor(() => lines.some((l) => l[0] === 'fullscreen' && l[1] === 'false'), 3000));
             }
+
+            // An error nothing catches: one line, with its place in the
+            // script, whose `process` the engine then leaves out.
+            await page.keyboard.press('KeyF');
+            await waitFor(() => onPurpose.length > 0, 3000);
+            await sleep(300);
+            run.check('an uncaught script error is one console error', onPurpose.length === 1
+                && onPurpose[0].startsWith('error: ') && /check\.luau:\d+: /.test(onPurpose[0]), onPurpose.join(' | '));
+            const atError = await page.evaluate(() => window.__frames);
+            await sleep(500);
+            run.check('frames still run after it', (await page.evaluate(() => window.__frames)) > atError);
 
             // Reload: the save must still be there.
             const keys = await page.evaluate(() => Object.keys(localStorage).length);
