@@ -95,6 +95,11 @@ fn a_build_replaces_the_one_before() {
     put(&w.0.join("half/game_bg.wasm"), "");
     let (went, said) = w.build("half", None);
     assert!(went && w.has("half/index.html"), "{said}");
+    // In cargo's target folder, what a CI cache kept of a build is one.
+    put(&w.0.join("target/player-web/game/scripts/coin.luau"), "");
+    let (went, said) = w.build("target/player-web/game", None);
+    assert!(went && w.has("target/player-web/game/index.html"), "{said}");
+    assert!(!w.has("target/player-web/game/scripts"));
 }
 
 #[test]
@@ -106,6 +111,7 @@ fn a_folder_that_is_no_build_is_not_emptied() {
     for (out, kept) in [
         ("photos", "photos/cat.png"),
         ("home", "home/letter.txt"),
+        ("target", "target/tools/bin/wasm-bindgen"),
         (".", "scripts/build-web.sh"),
         ("game", "game/Cargo.toml"),
         ("game/../game/web/..", "game/Cargo.toml"),

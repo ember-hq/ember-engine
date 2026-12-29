@@ -74,9 +74,11 @@ WASM_SRC="$TARGET_DIR/$TARGET/web/$CRATE.wasm"
 
 # The output folder is emptied before the new build goes in. So it holds
 # nothing yet, or an earlier build, and none of the folders built from.
+# In cargo's target folder everything is a build's: what a CI cache kept
+# of an earlier one may have lost its page.
 if [ -d "$OUT" ]; then
     OUT_AT="$(cd "$OUT" && pwd -P)"
-    for dir in "$WORKSPACE_DIR" "$CRATE_DIR" "${HOME:-/}" ${ASSETS[@]+"${ASSETS[@]}"}; do
+    for dir in "$WORKSPACE_DIR" "$CRATE_DIR" "$TARGET_DIR" "${HOME:-/}" ${ASSETS[@]+"${ASSETS[@]}"}; do
         case "$(cd "$dir" 2>/dev/null && pwd -P)/" in
             "${OUT_AT%/}"/*)
                 echo "ERROR: --out $OUT would be emptied, and $dir is in it."
@@ -84,6 +86,10 @@ if [ -d "$OUT" ]; then
         esac
     done
     FOUND="$(ls "$OUT")"
+    for dir in "$WORKSPACE_DIR/target" "$TARGET_DIR"; do
+        [ -d "$dir" ] || continue
+        case "$OUT_AT" in "$(cd "$dir" && pwd -P)"/*) FOUND="" ;; esac
+    done
     if [ -n "$FOUND" ] && ! grep -q -e '^index\.html$' -e '\.wasm$' <<< "$FOUND"; then
         echo "ERROR: --out $OUT would be emptied, and it is no web build: it has no index.html."
         echo "  Give a new folder, or empty this one first."
