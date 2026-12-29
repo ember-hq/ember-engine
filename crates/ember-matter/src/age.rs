@@ -3,13 +3,14 @@
 //! the steps would have done, and the same each time.
 //!
 //! In this order: gases go and embers burn down, the snow that fell lies on
-//! top, the warm hours melt from the top, the cold hours freeze from the top
-//! (slower through ice, much slower through snow), fresh snow settles, and
-//! heat goes up and down the ground (`frost.rs`).
+//! top, the warm and sunny hours melt from the top, the cold hours freeze from
+//! the top (slower through ice, much slower through snow), fresh snow settles,
+//! and heat goes up and down the ground (`frost.rs`). Where it is warm or
+//! sunny now, the cold hours came first.
 
 use crate::mats::*;
 use crate::window::Clock;
-use crate::world::{BLOCK, Cell, FLUX, MELT, SETTLED, SLUSH, World, snow_or_ice};
+use crate::world::{BLOCK, Cell, FLUX, MELT, SETTLED, SLUSH, SOAKED_SNOW, World, snow_or_ice};
 
 /// The most flakes that lie on one column of a block that comes back.
 pub(crate) const MOST_SNOW: u32 = 64;
@@ -38,7 +39,7 @@ impl World {
                 *top = self.snowed(x, *top, missed.snow);
             }
         }
-        self.melt_and_freeze(x0, rows, &tops, &missed);
+        self.melt_and_freeze(x0, rows, &mut tops, &missed);
         // While it snows, flakes cover the pixel that was sinking.
         let quiet = if missed.snow > 0 { 0.3 } else { 1.0 };
         for (x, &top) in (x0..).zip(&tops) {
@@ -151,46 +152,62 @@ impl World {
         &mut self,
         x0: usize,
         (y0, y1): (usize, usize),
-        tops: &[usize; BLOCK],
+        tops: &mut [usize; BLOCK],
         missed: &Clock,
     ) {
+        let thaws = self.sun_melts();
+        // Where the surface sank to had its share.
+        let mut next = [0; BLOCK];
         // From the first flake that fell on it on, above the blocks too.
         let from = tops.iter().fold(y0, |y, top| y.min(*top)).max(1);
         for (top, x) in (from..y1).flat_map(|y| (x0..x0 + BLOCK).map(move |x| (y, x))) {
             let p = top * self.w + x;
-            if top < y0 && top != tops[x - x0] {
+            let sky = top == tops[x - x0];
+            if top < y0 && !sky || top < next[x - x0] {
                 continue;
             }
             if self.cells[p].mat < SNOW || !open(self.mat(p - self.w)) {
                 continue;
             }
-            let sky = top == tops[x - x0];
             let of = |sum: u64| if sky { sum as f32 } else { 0.0 };
-            let warm = missed.warm as f32 / 16.0 * FLUX;
-            let cold = missed.cold as f32 / 16.0 * FLUX * AIR_K + of(missed.night) * SHINE * 0.9;
+            // Under a roof the sun holds nothing against the cold.
+            let frost = if sky { missed.frost } else { missed.cold };
+            let air = (missed.warm as f32 - (missed.cold - frost) as f32) / 16.0 * FLUX;
+            let cold = frost as f32 / 16.0 * FLUX * AIR_K + of(missed.night) * SHINE * 0.9;
             // The steps cool the water under it and beside it too.
             let cold = cold * 0.65;
-            self.melted(x, top, y1, warm, of(missed.sun) * SHINE);
-            self.frozen(x, top, y1, cold);
+            if thaws {
+                self.frozen(x, top, y1, cold);
+            }
+            let left = self.melted(x, top, y1, air, of(missed.sun) * SHINE);
+            next[x - x0] = left + 1;
+            if sky {
+                tops[x - x0] = left;
+            }
+            if !thaws {
+                self.frozen(x, left, y1, cold);
+            }
         }
     }
 
-    /// Heat from above into what melts, one pixel after the other.
-    fn melted(&mut self, x: usize, top: usize, end: usize, warm: f32, sun: f32) {
+    /// Heat from the sun and from the air (which takes it away in a frost)
+    /// into what melts, one pixel after the other. The column's new top.
+    fn melted(&mut self, x: usize, top: usize, end: usize, air: f32, sun: f32) -> usize {
+        let mut first = top;
         // The share of each spent.
         let mut left = 1.0f32;
         for y in top..end {
             let p = y * self.w + x;
             let c = self.cells[p];
             if c.mat < SNOW {
-                return;
+                break;
             }
             if c.mat == WATER {
                 continue;
             }
-            let give = warm * self.passes(&c).min(AIR_K) + sun * MATS[c.mat as usize].sun;
+            let give = air * self.passes(&c).min(AIR_K) + sun * MATS[c.mat as usize].sun;
             if give <= 0.0 {
-                return;
+                break;
             }
             let need = (MELT - c.h) * self.kj(&c);
             if give * left >= need {
@@ -201,6 +218,10 @@ impl World {
                     h: MELT + 1.0,
                     ..c
                 };
+                self.soaks(x, y, end);
+                if first == y && self.cells[p].mat == AIR {
+                    first += 1;
+                }
                 continue;
             }
             let h = c.h + give * left / self.kj(&c);
@@ -208,7 +229,41 @@ impl World {
             if c.mat != ICE && h > MELT * SLUSH {
                 self.cells[p].life = 1;
             }
-            return;
+            break;
+        }
+        first
+    }
+
+    /// The water of a melted pixel goes into the snow under it, as in
+    /// `World::flow`: each pixel drinks until it is slush, and what comes to
+    /// the bottom soaks it from there up.
+    fn soaks(&mut self, x: usize, y: usize, end: usize) {
+        let w = self.w;
+        let p = y * w + x;
+        let mut low = y + 1;
+        while low < end && self.cells[p].mat == WATER {
+            let (a, b) = (self.cells[p], self.cells[low * w + x]);
+            if !matches!(b.mat, SNOW | PACKED) {
+                break;
+            }
+            let short = MELT * SLUSH - b.h;
+            if short > 0.0 {
+                let n = short * b.mass as f32 / (a.h - MELT * SLUSH) + 1.0;
+                let n = (n as u16).min(SOAKED_SNOW.saturating_sub(b.mass));
+                self.pour(p, low * w + x, n.min(a.mass));
+            }
+            low += 1;
+        }
+        for q in (y + 1..low).rev().map(|y| y * w + x) {
+            let c = self.cells[p];
+            if c.mat != WATER {
+                break;
+            }
+            let n = SOAKED_SNOW.saturating_sub(self.cells[q].mass);
+            self.pour(p, q, n.min(c.mass));
+        }
+        if self.cells[p].mat == AIR {
+            self.touched(x, y);
         }
     }
 

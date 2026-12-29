@@ -20,6 +20,9 @@ use std::collections::BTreeMap;
 /// column.
 const SNOWED: u64 = 2 << 16;
 
+/// The first number of a saved clock: which numbers follow.
+const FORMAT: i64 = 2;
+
 /// A block's place in the world, in blocks.
 type Place = (i32, i32);
 
@@ -31,6 +34,8 @@ pub(crate) struct Clock {
     /// Degrees of air above and below 0, in 16ths.
     pub warm: u64,
     pub cold: u64,
+    /// The part of `cold` while no sun was strong enough to melt snow.
+    pub frost: u64,
     /// Sun strong enough to melt snow, and what clear nights take, in W/m2.
     pub sun: u64,
     pub night: u64,
@@ -39,17 +44,18 @@ pub(crate) struct Clock {
 }
 
 impl Clock {
-    fn parts(&self) -> [u64; 6] {
+    fn parts(&self) -> [u64; 7] {
         [
-            self.tick, self.warm, self.cold, self.sun, self.night, self.snow,
+            self.tick, self.warm, self.cold, self.frost, self.sun, self.night, self.snow,
         ]
     }
-    fn of(p: [u64; 6]) -> Clock {
-        let [tick, warm, cold, sun, night, snow] = p;
+    fn of(p: [u64; 7]) -> Clock {
+        let [tick, warm, cold, frost, sun, night, snow] = p;
         Clock {
             tick,
             warm,
             cold,
+            frost,
             sun,
             night,
             snow,
@@ -159,6 +165,7 @@ const NEW: Held = Held {
         tick: 0,
         warm: 0,
         cold: 0,
+        frost: 0,
         sun: 0,
         night: 0,
         snow: 0,
@@ -242,7 +249,7 @@ impl Edits {
             .map(|w| w.parse().ok())
             .collect::<Option<_>>()?;
         let [
-            1,
+            FORMAT,
             clock @ ..,
             tick,
             rng,
@@ -262,7 +269,7 @@ impl Edits {
             let n = f32::from_bits(u32::try_from(n).ok()?);
             n.is_finite().then_some(n)
         };
-        let clock: [i64; 6] = clock.try_into().ok()?;
+        let clock: [i64; 7] = clock.try_into().ok()?;
         let clock = Clock::of(clock.map(|n| n.max(0) as u64));
         let block = |(place, text): (&String, &String)| {
             let (bx, by) = place.split_once(',')?;
@@ -270,7 +277,7 @@ impl Edits {
             let mut rest = bytes.as_slice();
             // How long it slept, and the weather it missed.
             let asleep = take_number(&mut rest)?;
-            let mut missed = [0; 6];
+            let mut missed = [0; 7];
             if asleep > 0 {
                 missed[0] = asleep - 1;
                 for n in &mut missed[1..] {
@@ -836,6 +843,12 @@ impl World {
 
     // ---- before each step ---------------------------------------------------
 
+    /// Whether snow in the open melts: it throws back all but a quarter of the
+    /// sun, and gives the air 10 W/m2 for each degree it is warmer.
+    pub(crate) fn sun_melts(&self) -> bool {
+        self.ambient + self.sky.max(0.0) * 0.025 > 0.0
+    }
+
     /// Counts the weather, wakes what came into the stepped part, and packs
     /// one block that left.
     pub(crate) fn window_step(&mut self) {
@@ -845,14 +858,15 @@ impl World {
         }
         let sun = self.sky.max(0.0);
         let degrees = self.ambient * 16.0;
+        let melts = self.sun_melts();
         let c = &mut self.clock;
         c.tick += 1;
         c.warm += degrees.max(0.0) as u64;
         c.cold += (-degrees).max(0.0) as u64;
-        // Snow throws back all but a quarter, and gives the air 10 W/m2 for
-        // each degree it is warmer.
-        if self.ambient + sun * 0.025 > 0.0 {
+        if melts {
             c.sun += sun as u64;
+        } else {
+            c.frost += (-degrees).max(0.0) as u64;
         }
         c.night += (-self.sky).max(0.0) as u64;
         let wide = (self.live.x1 - self.live.x0 + 1) as u64;
@@ -1144,7 +1158,7 @@ impl World {
         }
         if self.clock.tick > 0 || !out.blocks.is_empty() {
             let at = self.window.as_ref().map_or((0, 0), |w| w.at);
-            let mut words = vec!["1".to_string()];
+            let mut words = vec![FORMAT.to_string()];
             words.extend(self.clock.parts().map(|n| n.to_string()));
             words.extend([self.tick, self.rng].map(|n| n.to_string()));
             words.extend([self.steam_out, self.snow_in].map(|n| n.to_string()));

@@ -183,8 +183,13 @@ blizzard's time went into sending many small pieces of the picture.
    need a ledger of water below and beside the world.
 33. **Blocks that were away catch up from sums, not steps.** One clock adds up
    the ticks, the degrees above and below zero, the sun, the clear nights and
-   the snow. A block's share is the difference since it slept; each column
-   burns down, is snowed on, melts, freezes and settles by it, once. Heat goes
+   the snow. The cold of the hours when the sun melts snow is told from the
+   rest: it takes from what the sun gives, and freezes nothing later. (Spent
+   one after the other, the two left a line of water and ice on all snow after
+   a cold sunny day.) A block's share is the difference since it slept; each
+   column burns down, is snowed on, melts, freezes and settles by it, once, and
+   meltwater soaks into the snow under it. Where snow melts as the block comes
+   back, the cold comes first, or the last sun would find ice. Heat goes
    through its ground in at most 18 long steps, each worked out for the whole
    column at once (implicitly, with the latent heat of its water), from the
    air above and the warm earth below. Catching up tells no events and moves
