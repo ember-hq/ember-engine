@@ -11,11 +11,12 @@
 //! - the close button → [`AppEvent::Quitting`], once.
 //!
 //! The loop ([`SceneLoop`](crate::SceneLoop)) gives every node the
-//! events at the start of its next frame ([`Node::app_event`]
-//! (crate::Node::app_event), and a script's `app_paused`, `app_resumed`,
-//! `app_focus` and `app_quit` functions), keeps the time the game was
-//! last seen in its save folder, and, as the project asks, pauses the
-//! tree and mutes the sound while the game is hidden.
+//! events at the start of its next frame
+//! ([`Node::app_event`](crate::Node::app_event), and a script's
+//! `app_paused`, `app_resumed`, `app_focus` and `app_quit` functions),
+//! keeps the time the game was last seen in its save folder, and, as the
+//! project asks, pauses the tree and mutes the sound while the game is
+//! hidden.
 //!
 //! [`time_away`](AppLife::time_away) is how long the game was last away:
 //! from its last pause to now, or, until the first pause, from when it
@@ -56,8 +57,8 @@ impl AppEvent {
 /// `pause_when_hidden` and `mute_when_hidden`). Both off by default.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AppLifeSettings {
-    /// Pause the tree while hidden ([`NodeTree::set_paused`]
-    /// (crate::NodeTree::set_paused)): only `Always` nodes run.
+    /// Pause the tree while hidden ([`NodeTree::set_paused`](crate::NodeTree::set_paused)):
+    /// only `Always` nodes run.
     pub pause_when_hidden: bool,
     /// Silence every sound and music while hidden (the master volume
     /// goes to 0 and comes back).

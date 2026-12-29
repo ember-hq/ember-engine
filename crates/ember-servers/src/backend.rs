@@ -48,9 +48,9 @@ pub trait Backend: 'static {
     fn offscreen(width: u32, height: u32) -> Self::Renderer;
 
     /// Call `frame` again and again until it returns `false`, with
-    /// whatever this backend needs alive around it (a hidden window and
-    /// its GPU context). Frames are not paced by a display. `title`
-    /// names the window, where one exists.
+    /// whatever this backend needs alive around it. Frames are not paced
+    /// by a display. `title` names the window of a backend that needs one
+    /// (wgpu does not).
     fn run_hidden(title: &str, frame: impl FnMut() -> bool + 'static);
 }
 

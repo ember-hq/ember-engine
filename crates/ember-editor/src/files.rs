@@ -64,7 +64,7 @@ impl FileKind {
             "escene" => Self::Scene,
             "luau" | "lua" => Self::Script,
             "png" => Self::Image,
-            "wav" | "ogg" => Self::Sound,
+            "wav" | "ogg" | "mp3" => Self::Sound,
             "etileset" => Self::TileSet,
             "esprites" => Self::Sprites,
             "aseprite" | "ase" => Self::Aseprite,
