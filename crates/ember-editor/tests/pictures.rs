@@ -1,14 +1,12 @@
 //! D5 (ADR-100): `ember-editor render` and `play`, pictures made with no
 //! window to see.
 //!
-//! The parsers are tested here as plain tests. The runs open a hidden
-//! window, so they need a display: they are `#[ignore]`d, and run with
+//! The parsers are tested here as plain tests. The runs draw off-screen,
+//! so they need a graphics adapter: they are `#[ignore]`d, and run with
 //!
 //! ```text
 //! cargo test -p ember-editor --test pictures -- --ignored
 //! ```
-//!
-//! (on Linux with no display, under `xvfb-run`).
 
 use ember_editor::backend::Which;
 use ember_editor::cli::Command;
@@ -409,7 +407,7 @@ fn two_fingers_pinch() {
     assert_eq!(at(&f[3]), vec![(1, 110.0, P::Ended), (2, 130.0, P::Ended)]);
 }
 
-// —— Runs (a hidden window: need a display) ——————————————————————————
+// —— Runs (off-screen: need a graphics adapter) ——————————————————————————
 
 fn temp(what: &str) -> PathBuf {
     static N: AtomicU32 = AtomicU32::new(0);

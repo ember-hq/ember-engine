@@ -639,3 +639,59 @@ fn a_file_with_an_apostrophe_in_its_name_is_found() {
     assert!(said[0].contains("`Lost`: `texture` names `art/anna's_attic.png`, which is not there"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The player does not start without the icon the project names; without
+/// its backdrop it starts, so that is only a note.
+#[test]
+fn a_missing_icon_is_a_problem_and_a_missing_backdrop_a_note() {
+    let dir = temp("icon");
+    write(&dir, "scenes/main.escene", MAIN);
+    let project = PROJECT.replace(
+        "    main_scene",
+        "    icon: Some(\"art/icon.png\"),\n    window: (backdrop: Some(\"art/sky.png\")),\n    main_scene",
+    );
+    write(&dir, "game.eproject", &project);
+    assert_eq!(
+        lines(&dir),
+        ["game.eproject:5: no icon `art/icon.png`: the game does not start without it"]
+    );
+    let notes = |dir: &Path| check(dir, ClassDB::new()).unwrap().notes;
+    let said = notes(&dir);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("no backdrop `art/sky.png`"), "{said:?}");
+    write(&dir, "art/icon.png", "");
+    write(&dir, "art/sky.png", "");
+    assert_eq!(lines(&dir), Vec::<String>::new());
+    assert!(notes(&dir).is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `export -o` may write in `dist/`: its copies are not the game, for
+/// `check` nor for the list of scenes. The same names deeper are.
+#[test]
+fn an_export_in_dist_is_not_read_as_the_game() {
+    let dir = temp("dist");
+    write(&dir, "game.eproject", PROJECT);
+    write(&dir, "scenes/main.escene", MAIN);
+    for copy in ["dist/web", "export/web", "target/x", ".git/x"] {
+        write(&dir, &format!("{copy}/scenes/main.escene"), MAIN);
+    }
+    assert_eq!(lines(&dir), Vec::<String>::new());
+    assert_eq!(ember_editor::list_scenes(&dir), ["scenes/main.escene"]);
+    write(&dir, "scenes/dist/far.escene", MAIN);
+    write(&dir, "scenes/target/range.escene", MAIN);
+    assert_eq!(
+        ember_editor::list_scenes(&dir),
+        [
+            "scenes/dist/far.escene",
+            "scenes/main.escene",
+            "scenes/target/range.escene"
+        ]
+    );
+    // A folder of scenes with no project has no exports in it.
+    assert_eq!(
+        ember_editor::list_scenes(&dir.join("scenes")),
+        ["dist/far.escene", "main.escene", "target/range.escene"]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

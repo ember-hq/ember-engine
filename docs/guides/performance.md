@@ -32,7 +32,7 @@ The `perf/` folders are small games: a Luau script spawns their nodes when
 the scene starts. Open one in the editor (`make editor SCENE=perf/lights/scenes/main.escene`)
 or play it (`make player PROJECT=perf/lights`) to see what is timed.
 
-Each case runs in its own process with the window hidden, as
+Each case runs in its own process with no window, as
 `ember-editor play` does: one physics step a frame, the same input and
 random seed every time. A warm-up is played first (30 frames, more for
 particles), then 300 frames are timed. Each case runs three times and

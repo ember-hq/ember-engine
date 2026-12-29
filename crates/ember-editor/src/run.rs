@@ -263,9 +263,6 @@ impl Launch {
     }
 }
 
-/// The `ember-editor` command: the start screen, a project, or a scene
-/// (see [`Launch`]), with `classes` (the built-in library added).
-/// Exits the process on a bad argument.
 /// Draw with the theme Editor Settings picked (D7.7), before the first
 /// window is built; its problems are printed (the Output tab names them
 /// again once the editor runs).
@@ -276,6 +273,9 @@ fn load_theme() {
     }
 }
 
+/// The `ember-editor` command: the start screen, a project, or a scene
+/// (see [`Launch`]), with `classes` (the built-in library added).
+/// Exits the process on a bad argument.
 pub fn launch(classes: ClassDB) {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut classes = run_command(&args, classes);
@@ -360,9 +360,6 @@ pub fn launch(classes: ClassDB) {
                     app.request(crate::app::EditorCommand::ConsoleRun(line.into()));
                 }
             }
-            // Dev aid, with `EMBER_SCREENSHOT`: the node at this path
-            // (`Player/Sprite`) is selected, for a picture of the
-            // inspector.
             // Dev aid, with `EMBER_SCREENSHOT`: a dialog open at start
             // (D7.7), for pictures of it.
             // `add-node` opens the Add Node dialog (D7.8), its search
@@ -407,6 +404,9 @@ pub fn launch(classes: ClassDB) {
                     )));
                 }
             }
+            // Dev aid, with `EMBER_SCREENSHOT`: the node at this path
+            // (`Player/Sprite`) is selected, for a picture of the
+            // inspector.
             if let Some(path) = std::env::var_os("EMBER_EDITOR_SELECT")
                 && let Some(id) = app.doc.find(&path.to_string_lossy())
             {
@@ -501,8 +501,12 @@ pub fn default_scene_root(scene: &Path) -> PathBuf {
 
 /// Every `.escene` under `root`, as `/`-separated paths relative to it,
 /// sorted (the scene picker's list). A missing folder lists nothing.
+/// Hidden folders are skipped, and at the top of a game those where
+/// builds and exports leave copies of its scenes.
 pub fn list_scenes(root: &Path) -> Vec<String> {
-    fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>) {
+    let game = root.join(ember_assets::project::PROJECT_FILE).is_file();
+    let copies = |rel: &str| game && matches!(rel, "export" | "dist" | "target");
+    fn walk(dir: &Path, prefix: &str, skip: &dyn Fn(&str) -> bool, out: &mut Vec<String>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return;
         };
@@ -515,14 +519,16 @@ pub fn list_scenes(root: &Path) -> Vec<String> {
             };
             let path = entry.path();
             if path.is_dir() {
-                walk(&path, &rel, out);
+                if !name.starts_with('.') && !skip(&rel) {
+                    walk(&path, &rel, skip, out);
+                }
             } else if path.extension().is_some_and(|e| e == "escene") {
                 out.push(rel);
             }
         }
     }
     let mut out = Vec::new();
-    walk(root, "", &mut out);
+    walk(root, "", &copies, &mut out);
     out.sort();
     out
 }

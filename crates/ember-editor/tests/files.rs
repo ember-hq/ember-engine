@@ -8,6 +8,7 @@ use ember_editor::Document;
 use ember_editor::files::{
     FileKind, ProjectFiles, REGISTRY_FILE, all_folders, check_rel, join, parent_of,
 };
+use ember_editor::imports::{Filter, ImportSetting};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -407,4 +408,185 @@ fn a_png_size_is_read_from_its_header() {
     write(&dir, "not.png", "no picture here");
     assert_eq!(ember_editor::files::png_size(&dir.join("not.png")), None);
     assert_eq!(ember_editor::files::png_size(&dir.join("none.png")), None);
+}
+
+/// A file made elsewhere may have a quote in its name: it can be
+/// renamed, copied, set up and deleted. A scene writes that quote
+/// escaped, and a rename follows it there too.
+#[test]
+fn a_file_with_an_apostrophe_is_handled_like_any_other() {
+    let (files, root) = game();
+    write(&root, "art/anna's_room.png", "png");
+    write(
+        &root,
+        "scenes/room.escene",
+        r#"(format: 1, uid: "uid://room", nodes: [
+    (name: "Room", class: "Sprite", properties: {"texture": String("art/anna\'s_room.png")}),
+    (name: "Two", class: "Sprite", parent: ".", properties: {"texture": String("art/anna's_room.png")}),
+])"#,
+    );
+    write(
+        &root,
+        "scripts/room.luau",
+        r#"local a, b = "art/anna's_room.png", 'art/anna\'s_room.png'"#,
+    );
+    assert_eq!(
+        files.references("art/anna's_room.png"),
+        ["scenes/room.escene", "scripts/room.luau"]
+    );
+    files
+        .set_import(
+            "art/anna's_room.png",
+            ImportSetting::Image {
+                filter: Filter::Linear,
+            },
+        )
+        .unwrap();
+    files
+        .duplicate("art/anna's_room.png", "art/copy.png")
+        .unwrap();
+    assert!(
+        files.rename("art/sky.png", "art/anna's.png").is_err(),
+        "a new name has no quote"
+    );
+    let moved = files.rename("art/anna's_room.png", "art/room.png").unwrap();
+    assert_eq!(moved.rewritten, ["scenes/room.escene", "scripts/room.luau"]);
+    assert_eq!(
+        read(&root, "scenes/room.escene")
+            .matches("String(\"art/room.png\")")
+            .count(),
+        2
+    );
+    assert_eq!(
+        read(&root, "scripts/room.luau"),
+        "local a, b = \"art/room.png\", 'art/room.png'"
+    );
+    assert!(files.imports().files.contains_key("art/room.png"));
+
+    write(&root, "art/ben's.png", "png");
+    let trash = temp("trash");
+    files.delete_to("art/ben's.png", &trash).unwrap();
+    assert!(trash.join("ben's.png").is_file());
+}
+
+/// A folder the export leaves out stays left out under its new name: it
+/// is named there with no `/` after it. Other texts that read the same
+/// are not paths.
+#[test]
+fn renaming_a_folder_the_export_leaves_out_keeps_it_home() {
+    let (files, root) = game();
+    write(&root, "vault/plan.md", "# Plan\n");
+    write(&root, "vaults/key.luau", "-- key\n");
+    write(
+        &root,
+        "game.eproject",
+        r#"// leave_out: ["vault"]
+(
+    format: 1,
+    name: "vault",
+    slug: "vault",
+    main_scene: "scenes/level.escene",
+    export: (
+        leave_out: [
+            "scripts/dev", // not ["vault"]
+            "vault", // private
+            "vaults",
+        ],
+    ),
+)
+"#,
+    );
+    assert_eq!(files.references("vault"), ["game.eproject"]);
+    let moved = files.rename("vault", "notes").unwrap();
+    assert_eq!(moved.rewritten, ["game.eproject"]);
+    let text = read(&root, "game.eproject");
+    let project = ember_assets::project::Project::from_ron(&text).unwrap();
+    assert_eq!(project.export.leave_out, ["scripts/dev", "notes", "vaults"]);
+    assert_eq!((&*project.name, &*project.slug), ("vault", "vault"));
+    assert!(
+        text.contains("            \"notes\", // private\n"),
+        "{text}"
+    );
+    // Nothing left to say: a folder no file names.
+    assert!(files.references("notes/none").is_empty());
+}
+
+/// An `import.ron` that does not read (a merge left half done) is not
+/// written over: the settings in it can still be saved by hand.
+#[test]
+fn a_broken_import_file_is_not_replaced() {
+    let (files, root) = game();
+    let broken = "{\n<<<<<<< ours\n    \"art/sky.png\": Image(filter: Linear),\n";
+    write(&root, "import.ron", broken);
+    let e = files
+        .set_import(
+            "art/sky.png",
+            ImportSetting::Image {
+                filter: Filter::Linear,
+            },
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("import.ron"), "{e}");
+    assert_eq!(read(&root, "import.ron"), broken);
+    // What needs no change there still goes on.
+    files.rename("art/sky.png", "art/night.png").unwrap();
+    assert_eq!(read(&root, "import.ron"), broken);
+}
+
+/// Exports leave out `tools`, `export` and `target` at the top of the
+/// game only: deeper, they are folders of the game like any other.
+#[test]
+fn a_folder_named_tools_inside_another_is_the_games() {
+    let (files, root) = game();
+    write(&root, "scripts/tools/x.luau", "return \"art/sky.png\"\n");
+    write(&root, "scenes/target/range.escene", "()");
+    write(&root, "export/web/x.luau", "return \"art/sky.png\"\n");
+    let all = all_folders(&root);
+    assert!(all.contains("scripts/tools") && all.contains("scenes/target"));
+    assert!(!all.contains("tools") && !all.contains("export"));
+    assert!(
+        files
+            .list(&all)
+            .iter()
+            .any(|f| f.rel == "scripts/tools/x.luau")
+    );
+    let moved = files.rename("art/sky.png", "art/night.png").unwrap();
+    assert!(
+        moved.rewritten.contains(&"scripts/tools/x.luau".into()),
+        "{:?}",
+        moved.rewritten
+    );
+    assert_eq!(
+        read(&root, "scripts/tools/x.luau"),
+        "return \"art/night.png\"\n"
+    );
+    assert_eq!(read(&root, "export/web/x.luau"), "return \"art/sky.png\"\n");
+}
+
+/// A folder comes in with every folder in it, or not at all.
+#[test]
+fn a_folder_import_is_whole_or_nothing() {
+    let (files, root) = game();
+    let outside = temp("outside");
+    write(&outside, "pack/a.png", "png");
+    write(&outside, "pack/tools/pick.png", "png");
+    assert_eq!(
+        files.import(&outside.join("pack"), "").unwrap(),
+        ["pack/tools/pick.png", "pack/a.png"]
+    );
+    // Another game: its exports and tools stay there, as before.
+    write(&outside, "other/game.eproject", "()");
+    write(&outside, "other/export/web/a.png", "png");
+    write(&outside, "other/tools/a.luau", "");
+    assert_eq!(
+        files.import(&outside.join("other"), "").unwrap(),
+        ["other/game.eproject"]
+    );
+    // One name the project cannot take: nothing is copied.
+    write(&outside, "set/a.png", "png");
+    write(&outside, "set/z's.png", "png");
+    let e = files.import(&outside.join("set"), "").unwrap_err();
+    assert!(e.to_string().contains("no quotes in names"), "{e}");
+    assert!(!root.join("set").exists());
 }

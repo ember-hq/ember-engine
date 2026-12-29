@@ -9,8 +9,8 @@
 //!
 //! Both play a scene as `ember-player` does (its scripts, the project's
 //! canvas, looks and lights, the same `SceneLoop` and renderer), drawn on
-//! an off-screen picture in a window nobody sees, and save the frames
-//! asked for as PNG files. `render` is `play` with one picture, of the
+//! an off-screen picture, with no window, and save the frames asked for
+//! as PNG files. `render` is `play` with one picture, of the
 //! last frame.
 //!
 //! `play` is the same on every run: each frame is one physics step
@@ -1262,7 +1262,7 @@ where
     Ok(game)
 }
 
-/// A run in progress, frame by frame, inside the backend's hidden run.
+/// A run in progress, frame by frame, inside the backend's off-screen run.
 struct Session<B: Backend> {
     shoot: Shoot,
     plan: Plan,
