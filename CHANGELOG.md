@@ -165,6 +165,12 @@ differently:
   how many frames in a hundred a 60 Hz screen would show late, for each
   case and each step of a ramp. The bridge's `measure_game` gives it as
   `over_60`.
+- **`make perf-game` finds a game's slow frames.** Its report ends with
+  the ten slowest frames, by number, and where their time went: scripts,
+  physics, process, UI, draw, allocations and the slowest scripts, next
+  to a usual frame's. Runs are compared frame by frame, so a frame slow
+  in most of them is told from one the computer was busy in. `--slow N`
+  sets how many, and turns it on for the suite's cases.
 
 ### Changed
 
