@@ -72,6 +72,7 @@ pub fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     name.push(path.file_name().unwrap_or_default());
     name.push(format!(".{}-{n}.tmp", std::process::id()));
     let temp = path.with_file_name(name);
+    // No wait for the disk (`sync_all`): a script may save every frame.
     let mut file = match fs::File::create(&temp) {
         Ok(file) => file,
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
@@ -79,18 +80,13 @@ pub fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         }
         Err(e) => return Err(e),
     };
-    let written = file
-        .write_all(bytes)
-        // On the disk before the rename: a power cut must not leave the
-        // new name on an empty file.
-        .and_then(|()| file.sync_all())
-        .and_then(|()| {
-            drop(file);
-            if let Ok(old) = fs::metadata(&path) {
-                fs::set_permissions(&temp, old.permissions())?;
-            }
-            fs::rename(&temp, &path)
-        });
+    let written = file.write_all(bytes).and_then(|()| {
+        drop(file);
+        if let Ok(old) = fs::metadata(&path) {
+            fs::set_permissions(&temp, old.permissions())?;
+        }
+        fs::rename(&temp, &path)
+    });
     if written.is_err() {
         let _ = fs::remove_file(&temp);
     }
