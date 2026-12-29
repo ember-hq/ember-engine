@@ -7,6 +7,27 @@ the starter kit.
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-29
+
+One renderer everywhere. Web games draw with wgpu, as desktop games have
+since 0.5.0, and macroquad is gone from the engine. Plugins can add to
+the editor, and be fetched from a git address.
+
+**Coming from 0.5.** A game made in the editor opens as it is; its
+scenes and scripts need no change. What may look, sound or build
+differently:
+
+- A web game needs a browser with WebGPU or WebGL 2.
+- On the web, a sound's `pitch` is heard now, and a volume or a stop is
+  for that one sound, as on the desktop since 0.5.0.
+- On the web, lines and shapes whose edge lies exactly on the centre of a
+  pixel may move by that pixel.
+- An exported web game has other files, and `make export-players` must be
+  run again to make them.
+- A game built in Rust that uses `run`, `run_window`, `run_window_with`
+  or `MacroquadRenderer` no longer compiles, and one with a web page of
+  its own needs the new page (see Changed and Removed).
+
 ### Added
 
 - **Plugins can add to the editor** (ADR-147). A plugin's
