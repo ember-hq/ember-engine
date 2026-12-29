@@ -3,10 +3,14 @@ name: CI
 # What `make ci` runs, on the three desktop systems, plus a web build of
 # the player. A change only one system breaks shows up here, before a tag.
 
+# Only for main: daily work merges into `develop` without waiting for it, and
+# the pull request from develop into main runs everything.
+
 on:
   push:
     branches: [main]
   pull_request:
+    branches: [main]
   workflow_dispatch:
 
 env:
