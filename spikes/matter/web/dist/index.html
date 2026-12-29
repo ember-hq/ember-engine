@@ -17,14 +17,14 @@
   button:disabled { opacity: .45; }
   button[aria-pressed=true], #go { background: #f0a04b; color: #1d1a26; }
   button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
-  #say { font-size: 22px; font-weight: 700; min-height: 66px; }
+  #say { font-size: 22px; font-weight: 700; min-height: 66px; margin-bottom: 12px; }
   pre { font: 16px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; background: #14121b; padding: 12px; border-radius: 8px; margin: 12px 0; user-select: text; -webkit-user-select: text; }
 </style>
 </head>
 <body>
 <main>
 <h1>How many pixels can be alive?</h1>
-<p>Press Start and leave the phone alone for about 90 seconds. Then press Copy and send the text back.</p>
+<p>Press Start and keep this page in view for about 90 seconds. Then press Copy and send the text back.</p>
 <div class="row"><button id="go">Start</button><button id="copy" disabled>Copy</button></div>
 <div id="say" role="status">Ready.</div>
 <canvas id="c" width="640" height="360"></canvas>
@@ -89,6 +89,8 @@ function upload() {
 }
 const show = () => gl && gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 const frame = () => new Promise(requestAnimationFrame);
+// The next frame at least 1/60 s after `last`: a 120 Hz screen gets every other one.
+async function sixtieth(last) { let t; do t = await frame(); while (t - last < 15); return t; }
 
 const stats = (a) => {
   a = [...a].sort((x, y) => x - y);
@@ -136,7 +138,7 @@ async function test() {
         const f = performance.now();
         show();
         move.push(b - a); heat.push(c - b); draw.push(d - c); send.push(f - d); all.push(f - a);
-        const t = await frame(); gaps.push(t - last); last = t;
+        const t = await sixtieth(last); gaps.push(t - last); last = t;
         if (mine !== version) return;
       }
       const mean = stats(all)[0];
@@ -165,7 +167,7 @@ async function test() {
     "MATTER SPEED TEST",
     `all stirred, 4.2 ms holds about ${fit.toLocaleString("en")} pixels`,
     "Each line: mean / 95 in 100 are under / worst, for one tick.",
-    `Heat runs one tick in ${HEAT}. ${TICKS} ticks a scene, one a frame.`,
+    `Heat runs one tick in ${HEAT}. ${TICKS} ticks a scene, 60 a second at most.`,
     `Clock step ${step.toFixed(3)} ms${step >= 0.5 ? " (coarse: trust the means, not p95 or worst)" : ""}`,
     `Build ${kind}. Whole 1024 x 512 texture, waiting for the graphics card: ${wait}`,
     hidden ? "The page was hidden during the test: run it again." : "The page stayed in view.",
@@ -202,8 +204,9 @@ async function play(scene) {
   const mine = ++version;
   open(scene, 640, 360);
   say.textContent = SCENES[scene][0].toUpperCase() + SCENES[scene].slice(1) + ".";
+  let last = 0;
   while (mine === version) {
-    await frame();
+    last = await sixtieth(last);
     if (mine !== version) return;
     if (finger) for (let i = 0; i < 40; i++) {
       const r = Math.random() * 7, a = Math.random() * 6.3;
