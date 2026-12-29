@@ -34,6 +34,7 @@
 //! | [`Matter2D`] | a world of live pixels: snow, water, fire (ADR-153) |
 //! | [`Decals2D`] | marks left in the world: footprints, drag lines, in chunks (v0.5 W1) |
 //! | [`Sky2D`] | a sky from night to day by the hour, stars, ambient light (v0.5 W1) |
+//! | [`Grains2D`] | sand: a hundred thousand grains with mass and friction (ADR-154) |
 //! | [`Snowfall2D`] | endless snow in layers of depth, light to blizzard (v0.5 W1) |
 //! | [`WindZone2D`] | wind with gusts that particles, shaders and scripts read (v0.5 W1) |
 //!
@@ -48,6 +49,7 @@ mod canvas;
 mod canvas_layer;
 mod carvable;
 mod decals;
+mod grains;
 mod label;
 mod light;
 mod matter;
@@ -75,6 +77,7 @@ pub(crate) use canvas::tint;
 pub use canvas_layer::CanvasLayer;
 pub use carvable::{CarvableSprite, ConvexShapeSource, SpriteCarved, SpriteSplit, read_images};
 pub use decals::{Decals2D, MAX_DECAL_PICTURES, Stamp};
+pub use grains::Grains2D;
 pub use label::{Label2D, TextAlign};
 pub use light::{Darkness2D, Light2D, Occluder2D};
 pub use matter::Matter2D;
