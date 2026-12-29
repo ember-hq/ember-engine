@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Matter Speed Test</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; background: #1d1a26; color: #f3ead8; font: 18px/1.5 system-ui, sans-serif; }
+  main { max-width: 900px; margin: auto; }
+  h1 { font-size: 26px; line-height: 1.2; margin: 0 0 8px; text-wrap: balance; }
+  p { margin: 8px 0; }
+  canvas { display: block; width: 100%; aspect-ratio: 16 / 9; background: #404a6b; border-radius: 8px; image-rendering: pixelated; touch-action: none; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+  button { font: inherit; font-weight: 600; min-height: 48px; padding: 8px 16px; border: 0; border-radius: 10px; background: #453d5c; color: inherit; }
+  button:disabled { opacity: .45; }
+  button[aria-pressed=true], #go { background: #f0a04b; color: #1d1a26; }
+  button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+  #say { font-size: 22px; font-weight: 700; min-height: 66px; }
+  pre { font: 16px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; background: #14121b; padding: 12px; border-radius: 8px; margin: 12px 0; user-select: text; -webkit-user-select: text; }
+</style>
+</head>
+<body>
+<main>
+<h1>How many pixels can be alive?</h1>
+<p>Press Start and leave the phone alone for about 90 seconds. Then press Copy and send the text back.</p>
+<div class="row"><button id="go">Start</button><button id="copy" disabled>Copy</button></div>
+<div id="say" role="status">Ready.</div>
+<canvas id="c" width="640" height="360"></canvas>
+<pre id="out" hidden></pre>
+<p>Or play: pick a yard, pick a material, and draw with your finger.</p>
+<div class="row" id="scenes"></div>
+<div class="row" id="mats"></div>
+</main>
+<script>
+"use strict";
+const SIMD = "@SIMD@", PLAIN = "@PLAIN@";
+const SCENES = ["settled yard", "yard with a fire", "blizzard", "thaw", "everything stirred"];
+const SIZES = [[640, 360], [780, 360], [1024, 512], [1280, 720]];
+const HEAT = 4, WARM = 300, TICKS = 150;
+const $ = (id) => document.getElementById(id);
+const canvas = $("c"), out = $("out"), say = $("say");
+let e, kind, gl, W, H, version = 0;
+
+async function load() {
+  const bytes = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+  try { e = (await WebAssembly.instantiate(bytes(SIMD))).instance.exports; kind = "simd"; }
+  catch { e = (await WebAssembly.instantiate(bytes(PLAIN))).instance.exports; kind = "plain"; }
+}
+
+function graphics() {
+  gl = canvas.getContext("webgl2", { alpha: true, antialias: false, premultipliedAlpha: false });
+  if (!gl) return;
+  const p = gl.createProgram();
+  const add = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(p, s); };
+  add(gl.VERTEX_SHADER, `#version 300 es
+  out vec2 uv; void main(){ vec2 a = vec2(gl_VertexID & 1, gl_VertexID >> 1); uv = vec2(a.x, 1. - a.y); gl_Position = vec4(a * 2. - 1., 0, 1); }`);
+  add(gl.FRAGMENT_SHADER, `#version 300 es
+  precision mediump float; uniform sampler2D t; in vec2 uv; out vec4 c;
+  void main(){ vec4 p = texture(t, uv); vec3 sky = mix(vec3(.55,.5,.58), vec3(.2,.24,.38), 1. - uv.y); c = vec4(mix(sky, p.rgb, p.a), 1); }`);
+  gl.linkProgram(p); gl.useProgram(p);
+}
+
+function open(scene, w, h) {
+  e.start(scene, w, h, HEAT);
+  if (W === w && H === h) return;
+  [W, H] = [w, h];
+  canvas.width = w; canvas.height = h; canvas.style.aspectRatio = `${w} / ${h}`;
+  if (!gl) return;
+  gl.viewport(0, 0, w, h);
+  gl.deleteTexture(gl.getParameter(gl.TEXTURE_BINDING_2D));
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
+  for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST);
+  for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);
+  gl.pixelStorei(gl.UNPACK_ROW_LENGTH, w);
+}
+
+// Sends the changed rectangles to the graphics card.
+function upload() {
+  if (!gl) return;
+  const n = e.rect_count(), rects = new Uint16Array(e.memory.buffer, e.rects(), n * 4);
+  const px = new Uint8Array(e.memory.buffer, e.pixels(), W * H * 4);
+  for (let i = 0; i < n; i++) {
+    const [x0, y0, x1, y1] = rects.subarray(i * 4, i * 4 + 4);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, x0, y0, x1 - x0 + 1, y1 - y0 + 1, gl.RGBA, gl.UNSIGNED_BYTE, px, (y0 * W + x0) * 4);
+  }
+}
+const show = () => gl && gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+const frame = () => new Promise(requestAnimationFrame);
+
+const stats = (a) => {
+  a = [...a].sort((x, y) => x - y);
+  return [a.reduce((x, y) => x + y, 0) / a.length, a[Math.floor(a.length * 0.95)], a[a.length - 1]];
+};
+const three = (a) => stats(a).map((v) => v.toFixed(2)).join(" / ");
+
+function clockStep() {
+  let least = 1e9;
+  for (let i = 0; i < 20; i++) {
+    const a = performance.now(); let b = a;
+    while (b === a) b = performance.now();
+    least = Math.min(least, b - a);
+  }
+  return least;
+}
+
+async function test() {
+  const mine = ++version;
+  $("go").disabled = $("copy").disabled = true;
+  const lines = [], sums = [];
+  const began = performance.now(), step = clockStep();
+  let hidden = false;
+  const onHide = () => { hidden ||= document.hidden; };
+  document.addEventListener("visibilitychange", onHide);
+  for (const [w, h] of SIZES) {
+    lines.push(`== ${w} x ${h} (${(w * h).toLocaleString("en")} pixels)`);
+    for (let s = 0; s < SCENES.length; s++) {
+      say.textContent = `${w} x ${h}, ${SCENES[s]}. ${sums.length + 1} of ${SIZES.length * SCENES.length}`;
+      open(s, w, h);
+      for (let i = 0; i < WARM;) {
+        await frame();
+        const until = performance.now() + 12;
+        while (i < WARM && performance.now() < until) { e.step(); i++; }
+      }
+      e.draw(); upload(); show();
+      const move = [], heat = [], draw = [], send = [], all = [], gaps = [];
+      let last = await frame();
+      for (let i = 0; i < TICKS; i++) {
+        e.before();
+        const a = performance.now(); e.step_move();
+        const b = performance.now(); e.step_heat();
+        const c = performance.now(); e.draw();
+        const d = performance.now(); upload();
+        const f = performance.now();
+        show();
+        move.push(b - a); heat.push(c - b); draw.push(d - c); send.push(f - d); all.push(f - a);
+        const t = await frame(); gaps.push(t - last); last = t;
+        if (mine !== version) return;
+      }
+      const mean = stats(all)[0];
+      sums.push(mean);
+      lines.push(`${SCENES[s]}: ${three(all)} ms`,
+        `  move ${three(move)}`, `  heat ${three(heat)}`, `  colours ${three(draw)}`, `  upload ${three(send)}`,
+        `  frames ${(1000 / stats(gaps)[0]).toFixed(0)} a second`);
+    }
+  }
+  // What the graphics card itself needs, waiting for it each time.
+  open(4, 1024, 512); e.draw(); upload();
+  let wait = "no WebGL2";
+  if (gl) {
+    const one = new Uint8Array(4), t = [];
+    for (let i = 0; i < 40; i++) {
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, one);
+      e.stir_all(); e.draw();
+      const a = performance.now(); upload(); show(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, one);
+      t.push(performance.now() - a);
+    }
+    wait = `${three(t)} ms`;
+  }
+  document.removeEventListener("visibilitychange", onHide);
+  const fit = sums[4] ? Math.round(SIZES[0][0] * SIZES[0][1] * 4.2 / sums[4]) : 0;
+  out.textContent = [
+    "MATTER SPEED TEST",
+    `all stirred, 4.2 ms holds about ${fit.toLocaleString("en")} pixels`,
+    "Each line: mean / 95 in 100 are under / worst, for one tick.",
+    `Heat runs one tick in ${HEAT}. ${TICKS} ticks a scene, one a frame.`,
+    `Clock step ${step.toFixed(3)} ms${step >= 0.5 ? " (coarse: trust the means, not p95 or worst)" : ""}`,
+    `Build ${kind}. Whole 1024 x 512 texture, waiting for the graphics card: ${wait}`,
+    hidden ? "The page was hidden during the test: run it again." : "The page stayed in view.",
+    `Took ${((performance.now() - began) / 1000).toFixed(0)} s`, navigator.userAgent, `Screen ${screen.width} x ${screen.height} at ${devicePixelRatio}`, "", ...lines].join("\n");
+  out.hidden = false;
+  say.textContent = "Done. Press Copy and send the text back.";
+  $("go").disabled = $("copy").disabled = false;
+  $("go").textContent = "Run again";
+  window.result = out.textContent;
+}
+
+$("go").onclick = test;
+$("copy").onclick = async () => {
+  try { await navigator.clipboard.writeText(out.textContent); say.textContent = "Copied."; }
+  catch {
+    getSelection().selectAllChildren(out);
+    say.textContent = document.execCommand("copy") ? "Copied." : "The text is selected: copy it by hand.";
+  }
+};
+
+// ---- playing with it
+const MATS = [["Snow", 9], ["Water", 12], ["Ember", 7]];
+let mat = 9, finger = null;
+function buttons(box, names, pick) {
+  names.forEach((n, i) => {
+    const b = document.createElement("button");
+    b.textContent = n; b.setAttribute("aria-pressed", "false");
+    b.onclick = () => { for (const o of box.children) o.setAttribute("aria-pressed", String(o === b)); pick(i); };
+    box.append(b);
+  });
+}
+async function play(scene) {
+  if ($("go").disabled) return;
+  const mine = ++version;
+  open(scene, 640, 360);
+  say.textContent = SCENES[scene][0].toUpperCase() + SCENES[scene].slice(1) + ".";
+  while (mine === version) {
+    await frame();
+    if (mine !== version) return;
+    if (finger) for (let i = 0; i < 40; i++) {
+      const r = Math.random() * 7, a = Math.random() * 6.3;
+      e.drop_at(Math.max(1, finger[0] + r * Math.cos(a)) | 0, Math.max(1, finger[1] + r * Math.sin(a)) | 0, mat);
+    }
+    e.step(); e.draw(); upload(); show();
+  }
+}
+const at = (ev) => { const r = canvas.getBoundingClientRect(); finger = [(ev.clientX - r.left) / r.width * W, (ev.clientY - r.top) / r.height * H]; };
+canvas.onpointerdown = (ev) => { canvas.setPointerCapture(ev.pointerId); at(ev); };
+canvas.onpointermove = (ev) => { if (finger) at(ev); };
+canvas.onpointerup = canvas.onpointercancel = () => { finger = null; };
+
+load().then(() => {
+  graphics();
+  buttons($("scenes"), SCENES.slice(0, 4).map((n) => n[0].toUpperCase() + n.slice(1)), play);
+  buttons($("mats"), MATS.map((m) => m[0]), (i) => { mat = MATS[i][1]; });
+  $("mats").firstChild.click();
+  $("scenes").children[1].click();
+  if (!gl) say.textContent = "This browser has no WebGL2: the numbers will leave out the upload.";
+}).catch((err) => { say.textContent = "It could not start: " + err; });
+</script>
+</body>
+</html>
