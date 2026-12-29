@@ -6,7 +6,8 @@
 #
 # Luau is C++: on wasm32-unknown-unknown it is compiled and linked with the
 # WASI SDK's C/C++ runtime (WASI Preview 1), with Wasm exceptions for Luau's
-# error handling. The page needs web/wasi_shim.js. Adapted from mlua's
+# error handling. The page needs nothing for it: src/wasi.rs answers the
+# WASI calls and runs the static constructors. Adapted from mlua's
 # tests/wasm/setup.sh (mlua 0.12, docs/wasm32.md).
 #
 # WASI_SDK_PATH defaults to the newest ~/.local/wasi-sdk-* folder. Install:
@@ -31,10 +32,10 @@ export CXXSTDLIB_wasm32_unknown_unknown="c++"
 export CFLAGS_wasm32_unknown_unknown="--target=wasm32-wasip1"
 # Luau's C++ uses the SDK's standard Wasm exception ABI.
 export LUAU_CXXFLAGS="--target=wasm32-wasip1 -fexceptions -fwasm-exceptions -mllvm -wasm-use-legacy-eh=false"
-# Link the SDK's C/C++ runtime statically, and export the static constructors
-# so wasi_shim.js runs them once (wasm-ld would otherwise run them on every
-# call into the module).
+# Link the SDK's C/C++ runtime statically. Do not export
+# `__wasm_call_ctors`: ember-script runs the static constructors itself,
+# once (src/wasi.rs), and an older page's wasi_shim.js would run them too if
+# it found them.
 export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="-Lnative=$_wasi_lib/eh -Lnative=$_wasi_lib \
--lstatic=c++abi -lstatic=unwind -lstatic=wasi-emulated-process-clocks -lstatic=c \
--Clink-arg=--export=__wasm_call_ctors"
+-lstatic=c++abi -lstatic=unwind -lstatic=wasi-emulated-process-clocks -lstatic=c"
 unset _wasi_lib
