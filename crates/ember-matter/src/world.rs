@@ -12,6 +12,7 @@
 //! Only `+ - * /`, comparisons and conversions are used on floats: they give
 //! the same bits natively and in wasm.
 
+use crate::footing::pack;
 use crate::mats::*;
 
 pub const BLOCK: usize = 64;
@@ -95,6 +96,8 @@ pub struct World {
     now: Vec<Rect>,
     next: Vec<Rect>,
     pub(crate) paint: Vec<Rect>,
+    /// What changed since `changed` was last asked, by block.
+    felt: Vec<Rect>,
     gas: Vec<Rect>,
     hot: Vec<bool>,
     hot_next: Vec<bool>,
@@ -145,6 +148,7 @@ impl World {
             now: vec![Rect::EMPTY; bw * bh],
             next: vec![Rect::EMPTY; bw * bh],
             paint: vec![Rect::EMPTY; bw * bh],
+            felt: vec![Rect::EMPTY; bw * bh],
             gas: vec![Rect::EMPTY; bw * bh],
             hot: vec![false; bw * bh],
             hot_next: vec![false; bw * bh],
@@ -273,7 +277,9 @@ impl World {
     /// Only its look changed.
     #[inline(always)]
     fn repaint(&mut self, x: usize, y: usize) {
-        self.paint[(y / BLOCK) * self.bw + x / BLOCK].add(x, y, x, y);
+        let i = (y / BLOCK) * self.bw + x / BLOCK;
+        self.paint[i].add(x, y, x, y);
+        self.felt[i].add(x, y, x, y);
     }
 
     pub fn put(&mut self, x: usize, y: usize, cell: Cell) {
@@ -299,15 +305,8 @@ impl World {
         let p = y * self.w + x;
         if self.mat(p) == SNOW && self.mat(p + self.w) == SNOW {
             let (a, b) = (self.cells[p], self.cells[p + self.w]);
-            let mass = a.mass + b.mass;
-            if mass <= 700 {
-                let h = (a.h * a.mass as f32 + b.h * b.mass as f32) / mass as f32;
-                self.cells[p + self.w] = Cell {
-                    mat: PACKED,
-                    life: 0,
-                    mass,
-                    h,
-                };
+            if a.mass + b.mass <= 700 {
+                self.cells[p + self.w] = pack(a, b);
                 self.cells[p] = Cell {
                     mat: AIR,
                     life: 0,
@@ -331,11 +330,21 @@ impl World {
                     (by * BLOCK + BLOCK - 1).min(self.h - 1),
                 );
                 self.paint[i] = self.next[i];
+                self.felt[i] = self.next[i];
                 self.hot[i] = true;
             }
         }
         for x in 0..self.w {
             self.tops[x] = 1;
+        }
+    }
+
+    /// The parts that changed since this was last asked, at most one for each
+    /// block. Matter at rest gives none.
+    pub fn changed(&mut self, out: &mut Vec<Rect>) {
+        out.clear();
+        for r in self.felt.iter_mut().filter(|r| !r.is_empty()) {
+            out.push(std::mem::replace(r, Rect::EMPTY));
         }
     }
 
@@ -362,10 +371,10 @@ impl World {
         self.step_move();
         self.step_heat();
         // What moved, and what heat changed.
-        for (p, n) in self.paint.iter_mut().zip(&self.next) {
-            if !n.is_empty() {
-                p.add(n.x0 as usize, n.y0 as usize, n.x1 as usize, n.y1 as usize);
-            }
+        for (i, n) in self.next.iter().enumerate().filter(|(_, n)| !n.is_empty()) {
+            let (x0, y0, x1, y1) = (n.x0 as usize, n.y0 as usize, n.x1 as usize, n.y1 as usize);
+            self.paint[i].add(x0, y0, x1, y1);
+            self.felt[i].add(x0, y0, x1, y1);
         }
         self.tick = self.tick.wrapping_add(1);
     }

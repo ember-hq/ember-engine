@@ -772,6 +772,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `up_direction` | vector | `vec2(0, -1)` | Which way is up, to tell floors from walls and ceilings. (0, -1) is up the screen. |
 | `floor_max_angle` | number | `45` | How steep a slope can be and still count as a floor, in degrees from up. |
 | `max_slides` | integer | `4` | How many surfaces it may slide along in one move. 4 is plenty. |
+| `wade_height` | number | `8` | How high an edge of a Matter2D it gets up by walking into it, in pixels: out of a hollow in the snow, over a log. Higher edges are walls. Only matter counts, not tiles or other bodies. |
 
 ### Label
 
@@ -843,6 +844,8 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `fire_speed` | number | `3` | How many times faster than nature wood dries, catches and burns. |
 | `modulate` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | Tints the matter: white keeps its colours, and its alpha fades it. |
 | `filter` | string | `"Nearest"` | Nearest keeps the pixels sharp when they grow. Linear smooths them. |
+| `collision_layer` | integer | `1` | The layers its solid matter is on, as bits (1, 2, 4…): soil, stone, wood, ice and lying snow hold bodies up. 0: bodies pass through. |
+| `stride` | number | `14` | How far a walking body goes between two prints in the snow, in pixels. 0: it leaves one long furrow. |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 | `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
 

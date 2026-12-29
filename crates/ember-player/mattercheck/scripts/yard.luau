@@ -1,6 +1,6 @@
 -- The matter check (ADR-153): fills a Matter2D with a small yard, then
--- lets a person put, dig and change the weather. Without input it only
--- pours a bucket of water and leaves a few boot marks.
+-- lets a person put, dig, walk and change the weather. Without input it
+-- only pours a bucket of water, and the walker walks a short way.
 
 export = { night = false, warm = false, snowing = false, auto = true }
 
@@ -63,11 +63,7 @@ function process(self, dt)
     frames += 1
     local m = self:get_node("Matter")
     if self.auto and frames == 40 then
-        m:pour("water", vec2(118, 60), 7)
-    elseif self.auto and frames > 60 and frames % 20 == 0 and frames <= 160 then
-        for _ = 1, 3 do
-            m:press_snow(196 + (frames - 60) / 4, 4)
-        end
+        m:pour("water", vec2(208, 60), 7)
     end
 
     for i, action in PICKS do

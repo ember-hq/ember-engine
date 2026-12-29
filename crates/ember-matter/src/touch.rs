@@ -175,16 +175,12 @@ impl World {
     }
 
     /// A boot or a runner from `x` on, `wide` pixels: the snow under it
-    /// packs. The pixels packed.
+    /// packs, as deep as a body sinks into it. The pixels packed.
     pub fn press_down(&mut self, x: i32, wide: i32) -> u32 {
         let mut n = 0;
         for px in x.max(1)..(x.saturating_add(wide)).min(self.w as i32 - 1) {
-            if let Some(y) = self.surface(px)
-                && y < self.h - 2
-            {
-                let at = (y + 1) * self.w + px as usize;
-                self.press(px as usize, y);
-                n += (self.mat(at) == PACKED && open(self.mat(at - self.w))) as u32;
+            if let Some(y) = self.surface(px) {
+                n += self.print(px as usize, y) as u32;
             }
         }
         n
@@ -213,7 +209,7 @@ impl World {
         };
         let name = match c.mat {
             SNOW | PACKED if melted > crate::world::SLUSH => "slush",
-            SNOW if c.mass < 175 => "fresh snow",
+            SNOW if c.mass < crate::footing::FRESH => "fresh snow",
             SOIL if frozen => "frozen soil",
             SOIL if c.mass > crate::world::MUD => "mud",
             WOOD if frozen && c.mass > 150 => "frozen wood",

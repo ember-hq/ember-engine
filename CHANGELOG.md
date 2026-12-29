@@ -13,7 +13,14 @@ the starter kit.
   freezes, water runs, wood dries, burns and leaves embers, every pixel by
   itself, at the pace of real heat. Scripts fill it (`put`, `pour`), dig it
   (`dig_circle`, `press_snow`) and ask what is there (`matter_at`, `top_y`).
-  Bodies do not stand on it yet. See `docs/guides/matter.md`.
+  See `docs/guides/matter.md`.
+- **Bodies stand on `Matter2D`.** Kinematic and rigid bodies rest on soil,
+  stone, wood, ice and lying snow (`collision_layer`), and leave tracks in the
+  snow (`stride` apart). A `KinematicBody2D` wades out of loose snow and gets
+  up edges of up to `wade_height` pixels (8) without a jump; higher edges and
+  slopes steeper than a floor stop it. `physics.ray` meets matter by its
+  pixels. Only the ground near bodies has collision. `press_snow` now presses
+  as deep as a body sinks: up to 3 pixels in fresh snow.
 - **`Grains2D`: sand, a hundred thousand grains of it.** Small round
   bodies that fall, pile up at a slope, run through gaps, turn wheels and
   carry crates, all in one node, on all of the processor's cores. Scripts

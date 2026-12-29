@@ -10,6 +10,7 @@
 use crate::library::physics::{
     Area2D, CollisionShape2D, KinematicBody2D, ShapeOwner, SlideCollision, shape_owner,
 };
+use crate::matter_bodies::is_matter;
 use crate::tile_collision::{TileBodies, as_collider};
 use crate::{CarvableSprite, NodeId, NodeTree};
 use ember_servers::physics::{Contact, Shape};
@@ -51,6 +52,9 @@ pub(crate) struct PhysicsWorld {
     maps: TileBodies,
     /// Carvable sprites under a body, by sprite (v0.5 C1).
     carved: HashMap<NodeId, CarvedRuns>,
+    /// The `Matter2D`s that collide: rays ask their pixels, and areas do
+    /// not see them.
+    matters: Vec<NodeId>,
     /// Handle → body.
     owners: HashMap<u64, NodeId>,
     /// Area → the bodies in it after the last step, sorted.
@@ -74,10 +78,14 @@ impl PhysicsWorld {
         let mut seen = HashSet::new();
         let mut maps_seen = HashSet::new();
         let mut carved_seen = HashSet::new();
+        self.matters.clear();
         for &id in order {
             if let Some(map) = tree.get(id).and_then(as_collider) {
                 if map.collision_layer() != 0 {
                     maps_seen.insert(id);
+                    if tree.get(id).is_some_and(is_matter) {
+                        self.matters.push(id);
+                    }
                     let global = tree.global_transform(id);
                     self.maps.sync(id, map, global, physics, &mut self.owners);
                 }
@@ -251,6 +259,17 @@ impl PhysicsWorld {
             .flat_map(|m| m.handles.iter().copied())
     }
 
+    /// The `Matter2D`s that collide, in tree order.
+    pub(crate) fn matters(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.matters.iter().copied()
+    }
+
+    /// `handle` is a piece of a `Matter2D`'s ground.
+    pub(crate) fn is_matter(&self, handle: u64) -> bool {
+        self.body_of(handle)
+            .is_some_and(|id| self.matters.contains(&id))
+    }
+
     /// The body a server handle belongs to (`None` for a handle the
     /// game registered itself).
     pub(crate) fn body_of(&self, handle: u64) -> Option<NodeId> {
@@ -282,6 +301,7 @@ impl PhysicsWorld {
                             for handle in physics.query_overlaps(&s, center, mask) {
                                 if let Some(body) = self.body_of(handle)
                                     && body != id
+                                    && !self.matters.contains(&body)
                                 {
                                     bodies.insert(body);
                                 }
@@ -299,6 +319,7 @@ impl PhysicsWorld {
                     for handle in physics.query_overlaps(&s, center, mask) {
                         if let Some(body) = self.body_of(handle)
                             && body != id
+                            && !self.matters.contains(&body)
                         {
                             bodies.insert(body);
                         }
@@ -330,7 +351,11 @@ impl PhysicsWorld {
 /// A carvable sprite's collision boxes in world space: each box's
 /// bounds after the sprite's scale and turn (a turned sprite, under a
 /// rigid body, gets the box around each turned box).
-fn carvable_boxes(tree: &NodeTree, id: NodeId, sprite: &CarvableSprite) -> Vec<(Shape, Vec2)> {
+pub(crate) fn carvable_boxes(
+    tree: &NodeTree,
+    id: NodeId,
+    sprite: &CarvableSprite,
+) -> Vec<(Shape, Vec2)> {
     let global = tree.global_transform(id);
     let (ax, ay) = (global.matrix2.x_axis, global.matrix2.y_axis);
     sprite
@@ -355,6 +380,23 @@ const TOUCH: f32 = 1e-4;
 /// How deep (pixels) past what it fell in a sub-step a body may be in a
 /// one-way surface and still land on it.
 const ONE_WAY_SLACK: f32 = 0.5;
+/// Matter is rough: what is up to this much steeper than a floor may be, in
+/// degrees, still is one, and anything steeper is a wall (ADR-153).
+const ROUGH: f32 = 8.0;
+/// Deeper in matter than this, past what it moved (pixels), a body did not
+/// walk into it: matter fell on it. It comes out upwards, `CLIMB` pixels a
+/// `move_and_slide`.
+const BURIED: f32 = 2.0;
+const CLIMB: f32 = 2.0;
+/// How fast a body gets up an edge of matter it walks into, in pixels a
+/// `move_and_slide`: through snow, and on anything harder.
+const WADE: [f32; 2] = [1.0, 2.0];
+/// How far down it follows the ground it walks on, in pixels a
+/// `move_and_slide`: down a slope, or when a grain rolls away under it.
+const FOLLOW: f32 = 2.0;
+/// How many steps it stays up when the snow it wades through slips away,
+/// before it sinks with it, a pixel a step.
+const CRUMBLES: u8 = 4;
 /// At most this many sub-steps per `move_and_slide`.
 const MAX_STEPS: usize = 64;
 
@@ -388,6 +430,7 @@ pub(crate) fn slide(
             Some((c, shape, center - origin))
         })
         .collect();
+    let stood = body.on_floor;
     body.on_floor = false;
     body.on_wall = false;
     body.on_ceiling = false;
@@ -404,6 +447,7 @@ pub(crate) fn slide(
     let mask = CollisionMask::from_bits(body.collision_mask);
     let up = body.up_direction.try_normalize().unwrap_or(Vec2::NEG_Y);
     let floor_cos = body.floor_max_angle.to_radians().cos();
+    let rough_cos = (body.floor_max_angle + ROUGH).to_radians().cos();
     let smallest = shapes
         .iter()
         .map(|(_, s, _)| match s {
@@ -419,6 +463,9 @@ pub(crate) fn slide(
         ((motion.length() / (smallest / 2.0)).ceil() as usize).clamp(1, MAX_STEPS)
     };
 
+    let mut climbed = false;
+    // The matter that stops it sideways, and the way out of it.
+    let mut edge: Option<(u64, Vec2)> = None;
     let mut pos = origin;
     let mut velocity = body.velocity;
     for _ in 0..steps {
@@ -427,6 +474,8 @@ pub(crate) fn slide(
         // How far this sub-step went down: a one-way surface holds only
         // what came onto it from above (v0.5 P1).
         let fell = (-step.dot(up)).max(0.0);
+        // The way out of steep matter met in this sub-step.
+        let mut steep: Option<Vec2> = None;
         for _ in 0..body.max_slides.max(1) {
             let mut deepest: Option<(u64, Contact)> = None;
             for (_, shape, offset) in &shapes {
@@ -440,6 +489,9 @@ pub(crate) fn slide(
                     {
                         continue;
                     }
+                    if climbed && world.is_matter(handle) {
+                        continue;
+                    }
                     if deepest.is_none_or(|(_, d)| c.penetration > d.penetration) {
                         deepest = Some((handle, c));
                     }
@@ -448,8 +500,34 @@ pub(crate) fn slide(
             let Some((handle, c)) = deepest else {
                 break;
             };
-            let n = c.normal;
-            pos += n * c.penetration;
+            let (mut n, mut depth) = (c.normal, c.penetration);
+            let matter = world.is_matter(handle);
+            let floor_cos = if matter { rough_cos } else { floor_cos };
+            let side = n;
+            let along = n.dot(up);
+            if matter {
+                let out = (n - up * along).normalize_or_zero();
+                if along >= floor_cos {
+                    // A floor of matter carries a body straight up: on a
+                    // slope it stands still, and climbs as fast as it walks.
+                    (n, depth) = (up, depth / along);
+                } else if along > 0.0 && out != Vec2::ZERO && steep.is_none_or(|s| s.dot(out) > 0.0)
+                {
+                    // Steep matter stops it like a wall: it does not ride
+                    // up. Between two such sides it does, or it would sink
+                    // in.
+                    steep = Some(out);
+                    (n, depth) = (out, depth / n.dot(out));
+                }
+                if depth > step.length() + BURIED {
+                    climbed = true;
+                    (n, depth) = (up, CLIMB);
+                }
+            }
+            if matter && n.dot(up).abs() < 0.1 && body.velocity.dot(n) < -1.0 {
+                edge = Some((handle, n));
+            }
+            pos += n * depth;
             let into = velocity.dot(n);
             if into < 0.0 {
                 velocity -= n * into;
@@ -457,7 +535,8 @@ pub(crate) fn slide(
             let along_up = n.dot(up);
             if along_up >= floor_cos {
                 body.on_floor = true;
-                body.floor_normal = n;
+                body.floor_normal = side;
+                body.stood_at = pos.dot(up);
             } else if along_up <= -floor_cos {
                 body.on_ceiling = true;
             } else {
@@ -469,6 +548,135 @@ pub(crate) fn slide(
             });
         }
     }
+    let mut waded = false;
+    if let Some((handle, out)) = edge
+        && stood
+        && !climbed
+        && body.velocity.dot(up) <= 0.0
+    {
+        // Walking into matter it stands before.
+        let touches = |at: Vec2, slack: f32| {
+            shapes.iter().any(|(_, shape, offset)| {
+                physics
+                    .query_contacts(shape, at + *offset, mask)
+                    .iter()
+                    .any(|(h, c)| !own.contains(h) && c.penetration > slack)
+            })
+        };
+        let reach = Reach {
+            out,
+            up,
+            high: body.wade_height,
+            steepest: rough_cos.acos().tan(),
+        };
+        let on = shapes
+            .iter()
+            .map(|(_, s, o)| s.aabb_at(*o))
+            .reduce(|a, b| ember_core::Aabb::from_corners(a.min.min(b.min), a.max.max(b.max)));
+        let base = origin + up * (body.stood_at - origin.dot(up));
+        if let Some(on) = on
+            && reach.can(base, on, physics, mask, &touches)
+        {
+            let snow = world
+                .body_of(handle)
+                .is_some_and(|id| crate::matter_bodies::snow_at(tree, id, reach.toe(origin, on)));
+            let most = WADE[usize::from(!snow)];
+            // Where it wants to go, as low as it can.
+            let ahead = origin + body.velocity.reject_from(up) * dt;
+            if touches(ahead + up * most, TOUCH) {
+                // Beside the edge still.
+                pos += up * (origin + up * most - pos).dot(up);
+            } else {
+                let (mut low, mut high) = (0.0, most);
+                for _ in 0..8 {
+                    let mid = (low + high) / 2.0;
+                    if touches(ahead + up * mid, TOUCH) {
+                        low = mid;
+                    } else {
+                        high = mid;
+                    }
+                }
+                pos = ahead + up * high;
+            }
+            velocity -= up * velocity.dot(up);
+            body.wading = CRUMBLES;
+            waded = true;
+            body.on_floor = true;
+            body.floor_normal = up;
+        } else if (pos - origin).dot(out) > -0.05
+            && touches(origin - up, TOUCH)
+            && !touches(origin, 0.5)
+        {
+            // It gets no further: it stands, or it would tremble between
+            // the floor and the steep side.
+            pos = origin;
+            velocity = Vec2::ZERO;
+            body.on_floor = true;
+            if body.floor_normal == Vec2::ZERO {
+                body.floor_normal = up;
+            }
+        }
+    }
+    if body.wading > 0 && !waded {
+        let high = origin.dot(up) - body.stood_at;
+        body.wading -= u8::from(body.wading > 1);
+        if body.on_floor || body.velocity.dot(up) > 0.0 || high <= 0.0 {
+            body.wading = 0;
+        } else {
+            // The edge slipped from under it.
+            let pushes = body.velocity.reject_from(up).length() > 1.0;
+            let sinks = if pushes && body.wading > 1 {
+                0.0
+            } else {
+                high.min(1.0)
+            };
+            pos += up * ((origin - pos).dot(up) - sinks);
+            velocity -= up * velocity.dot(up);
+            body.on_floor = true;
+            body.floor_normal = up;
+        }
+    }
+    if stood
+        && !body.on_floor
+        && !climbed
+        && body.velocity.dot(up) <= 0.0
+        && world.matters().next().is_some()
+    {
+        // The first contact under it, if that is a floor of matter.
+        let under = |down: f32| {
+            let mut first: Option<(u64, Contact)> = None;
+            for (_, shape, offset) in &shapes {
+                for (h, c) in physics.query_contacts(shape, pos - up * down + *offset, mask) {
+                    let deeper = first.is_none_or(|(_, d)| c.penetration > d.penetration);
+                    if !own.contains(&h) && c.penetration > TOUCH && deeper {
+                        first = Some((h, c));
+                    }
+                }
+            }
+            first
+        };
+        if under(0.0).is_none() && under(FOLLOW).is_some() {
+            let (mut low, mut high) = (0.0, FOLLOW);
+            for _ in 0..8 {
+                let mid = (low + high) / 2.0;
+                if under(mid).is_none() {
+                    low = mid;
+                } else {
+                    high = mid;
+                }
+            }
+            if let Some((h, c)) = under(high)
+                && world.is_matter(h)
+                && c.normal.dot(up) >= rough_cos
+            {
+                pos -= up * low;
+                velocity -= up * velocity.dot(up);
+                body.on_floor = true;
+                body.floor_normal = c.normal;
+                body.stood_at = pos.dot(up);
+            }
+        }
+    }
     body.velocity = velocity;
     body.transform.position = parent.inverse().transform_point2(pos);
     for (shape_node, handle) in world.handles_of(id) {
@@ -477,6 +685,54 @@ pub(crate) fn slide(
         }
     }
     !body.collisions.is_empty()
+}
+
+/// Whether a body can get up the edge of matter it walks into.
+struct Reach {
+    /// Away from the edge, and up.
+    out: Vec2,
+    up: Vec2,
+    high: f32,
+    /// Pixels up for one along, on the steepest floor of matter.
+    steepest: f32,
+}
+
+impl Reach {
+    /// The middle of the lower front corner of the box `on` round a body at
+    /// `at`, a hair ahead of it.
+    fn toe(&self, at: Vec2, on: ember_core::Aabb) -> Vec2 {
+        let (mid, half) = (on.center(), on.half_size());
+        at + mid - self.out * (half.dot(self.out.abs()) + 0.75) - self.up * half.dot(self.up.abs())
+    }
+
+    /// There is room for the body `high` above `base`, where it last stood,
+    /// and what lies ahead is an edge and not a steep slope: the ground a
+    /// little further on is no higher than a floor would reach.
+    fn can(
+        &self,
+        base: Vec2,
+        on: ember_core::Aabb,
+        physics: &dyn PhysicsServer,
+        mask: CollisionMask,
+        touches: &dyn Fn(Vec2, f32) -> bool,
+    ) -> bool {
+        if self.high <= 0.0 {
+            return false;
+        }
+        let over = base + self.up * self.high;
+        if touches(over, 0.5) || touches(over - self.out * 2.0, 0.5) {
+            return false;
+        }
+        let toe = self.toe(base, on);
+        let probe = Shape::Aabb {
+            half_size: Vec2::splat(0.25),
+        };
+        [1.0, 2.0].iter().any(|times| {
+            let far = self.high * times;
+            let at = toe - self.out * far + self.up * (far * self.steepest).max(self.high);
+            physics.query_overlaps(&probe, at, mask).is_empty()
+        })
+    }
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 # ADR-153: Matter, a world of live pixels
 
-Status: proposed 2026-12-29 (round M1 of the matter node).
+Status: proposed 2026-12-29 (round M1 of the matter node, and the first part
+of M2: bodies).
 
 ## Context
 
@@ -45,13 +46,68 @@ blizzard's time went into sending many small pieces of the picture.
 8. **Few uploads.** The changed rectangles are merged while one larger
    upload is cheaper than two small ones.
 
+9. **Bodies stand on it through the `TileCollider`** the tile maps and the
+   snow layer use. The matter is told where the kinematic and rigid bodies
+   are, makes ground in boxes of 32 pixels within 24 pixels of them, and makes
+   a box again only when something changed in or beside it. Boxes nobody is
+   near are dropped, so sleeping matter and matter without bodies cost
+   nothing. In the rigid world each box is a static body of its own: a print
+   beside a sleeping crate does not wake it. Matter still counts as one body
+   for `body_entered`.
+10. **The ground is smoothed, the picture is not.** Between two columns a step
+   of 3 pixels or less (12 cm) is one surface, whose height is the mean of 7
+   columns; a higher step has a side (see 14). A walker crossing bumps of one pixel
+   moves less than 0.15 pixels up or down a step.
+11. **Matter is a rough floor.** A contact up to 8 degrees steeper than
+   `floor_max_angle` is a floor, and carries the body straight up: it stands
+   still on slopes. Anything steeper pushes it sideways only, so nobody walks
+   up a cliff on their speed. This holds for matter alone: other colliders
+   behave as before.
+12. **A foot stands where its print will be.** The rule for tracks: pressing
+   makes one pixel of packed snow out of two, up to 3 times in fresh snow
+   (under 175 kg/m³), once in settled snow and in what fell on a print, never
+   past 700 kg/m³. The ground a body feels is already that much lower, so
+   packing the snow never moves the body, and when it is done does not matter.
+   That lets a walker leave prints a `stride` apart and not a furrow.
+13. **Rays ask the pixels,** not the ground made for bodies: they meet matter
+   everywhere, at the exact row. Areas do not see matter: with ground only
+   near bodies their answer would depend on who stands by.
+14. **A walker wades.** Snow falls round someone who stands still, and leaves
+   him in a hollow whose loose edge is higher than a step. A kinematic body
+   that stood on the floor and pushes against matter gets up an edge of up to
+   `wade_height` (8 pixels, knee height, counted from where it last stood),
+   1 pixel a step through snow and 2 on harder ground. It needs room for its
+   shapes up there, and ground that one or two edge heights further on is no
+   higher than the steepest floor would reach: that tells an edge from a steep
+   heap. It stays on the floor meanwhile, and if the loose edge slips from
+   under it, it keeps its height for some steps and then sinks a pixel a step.
+   Where it cannot get up, it stands still: before, it trembled 1.3 pixels up
+   and down against slopes of 55 to 65 degrees and was in the air in 3 steps
+   of 10. It follows matter down by 2 pixels a step, so its feet stay on a
+   slope. All of this is for matter alone.
+
+Measured on an Apple M2 Pro, 780 × 360, release, the physics step alone (mean,
+best of three runs):
+
+| Yard | no body | a walker | and 8 crates |
+|---|---|---|---|
+| settled | 0.10 ms | 0.13 | 0.19 |
+| with a fire | 0.40 | 0.45 | 0.58 |
+| blizzard | 0.75 | 0.82 | 1.13 |
+| thaw | 0.29 | 0.34 | 0.67 |
+| everything stirred | 0.84 | 0.94 | 3.17 |
+
+Left as it is: a body does not hold matter back. Snow falls through it and
+lies under it, and a load of snow that buries it makes it climb out, 2 pixels
+a step. Holding matter back needs the body drawn into the cells, and comes
+with the solid pieces of M3.
+
 ## Rounds
 
-- **M1 (this one):** the crate with its rules, the node, its Luau methods,
+- **M1 (done):** the crate with its rules, the node, its Luau methods,
   a guide.
-- **M2:** bodies stand on it (a `TileCollider`, as the snow layer), a hero
-  leaves tracks, saving, a world larger than the screen whose blocks sleep
-  and catch up by the clock.
+- **M2:** bodies stand on it and leave tracks (done); then saving, and a
+  world larger than the screen whose blocks sleep and catch up by the clock.
 - **M3:** solid pieces of wood that push snow, float and break as they burn.
   A piece keeps its own pixels for good: a felled tree lies, is sawn and is
   saved as the tree that stood, cuts and branches included. Whole trees are
@@ -61,6 +117,11 @@ blizzard's time went into sending many small pieces of the picture.
 
 ## Rejected
 
+- *Collision for the whole world:* a blizzard changes every box of a yard that
+  one hero walks in.
+- *A box for each column of pixels:* a body catches on every step.
+- *Steps of every collider handled in `move_and_slide`:* every game's bodies
+  would change. Edges of matter are (14): no game stands on matter yet.
 - *A compute shader:* not on WebGL 2, and the game must read the result back.
 - *Threads:* not in the web player, and the order of the work would show.
 - *Materials written in Luau, now:* a rule per material in Luau is too slow;

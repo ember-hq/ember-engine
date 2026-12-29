@@ -198,7 +198,7 @@ const CASES: &[Case] = &[
         max_differing: None,
     },
     // The matter check (ADR-153): snow slid to its slope, a pond, a fire, a
-    // bucket of water sinking into the snow, boot marks.
+    // bucket of water sinking into the snow, a walker and his tracks.
     Case {
         name: "mattercheck-yard",
         game: "crates/ember-player/mattercheck",

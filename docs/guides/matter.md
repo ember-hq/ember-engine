@@ -6,7 +6,8 @@ node is `Matter2D`.
 
 The decision behind it is ADR-153. A small game shows it all:
 `crates/ember-player/mattercheck` (a snowy yard with a pond and a fire; the
-left mouse button puts what 1 to 7 choose, the right one digs, N is night).
+left mouse button puts what 1 to 7 choose, the right one digs, N is night, the
+arrows and space move a walker).
 
 ## Adding one
 
@@ -31,11 +32,11 @@ m:put("dry wood", vec2(100, 120), vec2(30, 4)) -- a box; replaces what was there
 m:pour("water", vec2(110, 60), 6)              -- a disc, only where it is open
 local dug = m:dig_circle(vec2(80, 130), 5)     -- { snow = 61, soil = 9 }
 m:dig_circle(vec2(80, 130), 5, true)           -- ice, stone and wood too
-m:press_snow(200, 6)                           -- a boot, 6 px wide
+m:press_snow(200, 6)                           -- a print, 6 px wide
 
 local at = m:matter_at(vec2(100, 121))
 print(at.name, at.water, at.degrees, at.melted)
-print(m:top_y(200))                            -- where one would stand
+print(m:top_y(200))                            -- the top of what lies there
 ```
 
 The names: air, smoke, steam, flame, soil, mud, stone, dry wood, fresh
@@ -57,6 +58,37 @@ The sun warms a surface only so far above the air: a low sun melts nothing at
 
 Matter runs on a clock 240 times faster than outside: a day of 6 minutes.
 With `water_speed` 4, a clear night at -18 freezes 2 pixels of a pond.
+
+## Bodies on it
+
+A `KinematicBody2D` (`move_and_slide`, `is_on_floor`) and a `RigidBody2D`
+whose `collision_mask` has one of the matter's `collision_layer` bits (1 at
+first) stand on it. Soil, stone, wood, char, embers, ice, packed snow and snow
+that lies hold; gases, flames, water, ash and falling snow do not.
+
+- **Steps.** Up to 3 pixels, 12 cm, are felt as a gentle slope, so a walker
+  does not shake on single pixels.
+- **Edges.** A walker that pushes against an edge of up to `wade_height`
+  pixels (8, 32 cm; an export of `KinematicBody2D`, 0 turns it off) gets up it
+  without a jump, if there is room above: 2 pixels a step, 1 through snow. It
+  stays `is_on_floor`. Higher edges are walls. A walker also follows the
+  ground down, up to 2 pixels a step, so it does not hop down a slope.
+- **Slopes.** Ground up to `floor_max_angle` and 8 degrees more is a floor: a
+  body stands still on it and climbs as fast as it walks. Steeper ground stops
+  it like a wall, where it stands still. Heaps of snow (38 degrees) can be
+  walked up; the sides of a deep hole cannot.
+- **Tracks.** A body sinks into the snow and packs it, by itself: up to 3
+  pixels in fresh snow, 1 in settled snow, 0 on a trodden track. A walker
+  leaves a print every `stride` pixels (14; 0 for one long furrow), half as
+  wide as its lowest shape. A crate leaves its whole mark.
+- **Rays.** `physics.ray` meets the first pixel that holds, near a body or
+  not. `Area2D` does not report matter: ask `matter_at`.
+- Matter that falls on a body does not push it aside: it climbs out upwards, 2
+  pixels a step.
+
+Only the ground near bodies has collision, and only what changed is made
+again: a walker costs about 0.05 ms a step. A body put somewhere far off by a
+script has ground there from the next step on.
 
 ## What it does
 
@@ -80,6 +112,7 @@ blizzard fits; a box where everything moves at once does not.
 
 ## Not yet
 
-Bodies do not stand on matter, wood does not fall when what holds it burns, it
-is not saved, and it does not scroll with
-a world larger than its box: the next rounds of ADR-153.
+Bodies do not hold matter back (snow falls through them and lies on the
+ground), water does not carry them, wood does not fall when what holds it
+burns, matter is not saved, and it does not scroll with a world larger than its
+box: the next rounds of ADR-153.

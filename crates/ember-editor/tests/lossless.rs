@@ -377,7 +377,12 @@ fn the_hourglass_demo_saves_unchanged() {
 fn the_matter_check_game_saves_unchanged() {
     let game = repo().join("crates/ember-player/mattercheck");
     let dir = std::env::temp_dir().join(format!("ember-mattercheck-{}", std::process::id()));
-    for rel in ["game.eproject", "scenes/main.escene", "scripts/yard.luau"] {
+    for rel in [
+        "game.eproject",
+        "scenes/main.escene",
+        "scripts/yard.luau",
+        "scripts/walker.luau",
+    ] {
         std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
         std::fs::copy(game.join(rel), dir.join(rel)).unwrap();
     }

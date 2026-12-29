@@ -72,11 +72,21 @@ impl PhysicsServer for LinearPhysics {
     }
 
     fn raycast(&self, from: Vec2, to: Vec2, mask: CollisionMask) -> Option<RayHit> {
+        self.raycast_except(from, to, mask, &|_| false)
+    }
+
+    fn raycast_except(
+        &self,
+        from: Vec2,
+        to: Vec2,
+        mask: CollisionMask,
+        skip: &dyn Fn(u64) -> bool,
+    ) -> Option<RayHit> {
         let d = to - from;
         let length = d.length();
         self.shapes
             .iter()
-            .filter(|(.., m)| m.overlaps(mask))
+            .filter(|(h, .., m)| m.overlaps(mask) && !skip(*h))
             .filter_map(|(_, s, c, _)| segment_hit(from, d, s, *c))
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(t, normal)| RayHit {

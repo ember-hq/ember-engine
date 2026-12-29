@@ -16,6 +16,7 @@ pub mod fx;
 pub mod library;
 // Shaders on nodes and on the screen (v0.4 L2, ADR-097).
 pub mod material;
+mod matter_bodies;
 pub mod music;
 pub mod node;
 pub mod node2d;
