@@ -233,17 +233,12 @@ impl Mixer {
                 None => return,
             }
         }
-        let pitch = if pitch.is_finite() && pitch > 0.0 {
-            pitch.clamp(PITCH.0, PITCH.1)
-        } else {
-            1.0
-        };
         let volume = unit(volume);
         self.plays += 1;
         self.voices.push(Voice {
             sound,
             of,
-            step: f64::from(clip.rate) / f64::from(self.rate) * f64::from(pitch),
+            step: f64::from(clip.rate) / f64::from(self.rate) * f64::from(playable_pitch(pitch)),
             clip,
             at: 0.0,
             volume,
@@ -306,11 +301,21 @@ impl Mixer {
 }
 
 /// A volume: 0 to 1, and 0 for what is not a number.
-fn unit(volume: f32) -> f32 {
+pub fn unit(volume: f32) -> f32 {
     if volume.is_nan() {
         0.0
     } else {
         volume.clamp(0.0, 1.0)
+    }
+}
+
+/// A pitch that can be played: 1/64 to 64, and 1 (as recorded) for what
+/// is no pitch (0, less, not a number).
+pub fn playable_pitch(pitch: f32) -> f32 {
+    if pitch.is_finite() && pitch > 0.0 {
+        pitch.clamp(PITCH.0, PITCH.1)
+    } else {
+        1.0
     }
 }
 

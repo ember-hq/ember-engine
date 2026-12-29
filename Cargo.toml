@@ -13,6 +13,7 @@ members = [
     "crates/ember-host/winit",
     "crates/ember-audio/macroquad",
     "crates/ember-audio/cpal",
+    "crates/ember-audio/web",
     "crates/ember-input",
     "crates/ember-scene",
     "crates/ember-ui",
@@ -93,6 +94,13 @@ wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "m
 winit = "0.30"
 # The system's sound device (ADR-142).
 cpal = "0.18"
+# The browser from Rust (ADR-149): the versions wgpu's web side is on.
+# The `wasm-bindgen` tool that makes a page's JavaScript must be the lock
+# file's exact version.
+wasm-bindgen         = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys               = "0.3"
+web-sys              = "0.3"
 # The clipboard of a desktop (ADR-143): text only, so without its
 # pictures; on Wayland by the data-control protocol where the
 # compositor has it, else through X11.

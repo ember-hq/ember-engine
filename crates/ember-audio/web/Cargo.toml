@@ -1,0 +1,37 @@
+[package]
+name = "ember-audio-web"
+version.workspace = true
+edition.workspace = true
+description = "Ember's audio backend for a page on wasm-bindgen: the browser's own WebAudio nodes play."
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ember-core.workspace = true
+ember-servers.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys.workspace = true
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+web-sys = { workspace = true, features = [
+    "AudioBuffer",
+    "AudioBufferSourceNode",
+    "AudioContext",
+    "AudioContextState",
+    "AudioDestinationNode",
+    "AudioNode",
+    "AudioParam",
+    "AudioScheduledSourceNode",
+    "Document",
+    "Event",
+    "EventTarget",
+    "GainNode",
+    "Window",
+] }
+
+# The page `make web-sound-check` plays: a wasm module, empty elsewhere.
+[[example]]
+name = "sound_page"
+crate-type = ["cdylib"]

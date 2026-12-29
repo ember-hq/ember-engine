@@ -21,6 +21,7 @@ the two backend crates import macroquad (`make macroquad`).
 | L2 | `ember-render-macroquad` | The renderer, the window and its loop (`run.rs`), shaders as macroquad materials (`shaders.rs`), lights and pictures (`looks.rs`), the window's requests (`platform.rs`), and what the page gives the crates below and beside it: clock, console, saves, gamepads (`page.rs`); the web plugin `web/ember_platform.js` |
 | L2 | `ember-gamepads` | Every pad plugged in, as one player: gilrs, or on the web what the host reads (`set_source`) [095] |
 | L2 | `ember-audio-macroquad` | The web's sound [142] |
+| L2 | `ember-audio-web` | The web's sound once it is built with wasm-bindgen: the browser's WebAudio nodes. Not used yet [149] |
 | L2 | `ember-host-winit`, `ember-render-wgpu`, `ember-audio-cpal` | A desktop game's window, renderer and sound device [145] |
 | L3 | `ember-scene` | `NodeTree`, signals (and `ctx.wire` / `ctx.relay`, how a root joins its children [107]), groups, `.escene` (`PackedScene`), the built-in nodes (`library/`: sprites, shapes, tile maps, `Light2D`, `Darkness2D`, `Occluder2D`, `ScreenEffect`…), materials (`material.rs`), the profiler (`profiler.rs`) [099], the player's dev console (`dev_console.rs`) [098], `SceneLoop` |
 | L3 | `ember-ui` | UI controls (buttons, labels, text fields, containers), `UiRoot`, themes (square by default, rounded corners and soft shadows when a theme asks), a tooltip for any control (`tooltip.rs`) [108]; the editor is built from them, with its own look in `ember-editor/src/app/style.rs` |
