@@ -35,6 +35,12 @@ the starter kit.
 - **A `Matter2D` tells what happened in it**: the signal
   `matter_event(kind, at, amount)` for what caught fire, hissed, melted,
   froze, splashed, slumped or collapsed, a few times a second at most.
+- **Matter and bodies touch both ways.** `Matter2D.collision_mask` names the
+  layers whose bodies hold matter back: snow lies on roofs, logs and the
+  branches of a `CarvableSprite` and slides off steep ones, falling trunks and
+  sleds push it and loose soil aside, and water carries what is lighter than it. Ice breaks
+  under what is too heavy for it, after a creak: the signals `ice_creaked` and
+  `ice_broke`, and `KinematicBody2D.mass`. Off until a game sets the mask.
 - **`Grains2D`: sand, a hundred thousand grains of it.** Small round
   bodies that fall, pile up at a slope, run through gaps, turn wheels and
   carry crates, all in one node, on all of the processor's cores. Scripts

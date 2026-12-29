@@ -1297,6 +1297,7 @@ impl NodeTree {
             return;
         }
         self.flush(servers);
+        self.touch_matter(servers, fixed_dt);
         self.sync_physics(servers);
         let hook = Some(crate::script::Callback::PhysicsProcess(fixed_dt));
         self.run_pass(servers, fixed_dt, hook, |node, ctx| {
@@ -1403,6 +1404,22 @@ impl NodeTree {
         let mut world = std::mem::take(&mut self.physics);
         world.sync(self, &order, &mut *servers.physics);
         self.physics = world;
+    }
+
+    /// Bodies and matter push each other (ADR-153).
+    fn touch_matter(&mut self, servers: &mut Servers, dt: f32) {
+        let order = self.pass_lists().bodies.clone();
+        let ice = crate::matter_touch::touch(self, &order, dt);
+        if ice.is_empty() {
+            return;
+        }
+        let mut ctx = NodeContext::new(self, servers, NodeId::default(), 0.0);
+        for ice in ice {
+            match ice {
+                crate::matter_touch::Ice::Creaked(s) => ctx.emit(s),
+                crate::matter_touch::Ice::Broke(s) => ctx.emit(s),
+            }
+        }
     }
 
     /// Areas' overlaps, stored on each `Area2D` and emitted as signals.

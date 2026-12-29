@@ -47,6 +47,7 @@ const SHADES: [[u32; 3]; COUNT] = [
     [rgb(0x8a5a3a), rgb(0x6b4330), rgb(0x54382f)],
     [rgb(0x2a2227), rgb(0x1b1517), rgb(0x120d10)],
     [rgb(0xffd27a), rgb(0xee7630), rgb(0xb3261a)],
+    [0; 3],
     [rgb(0xa59f9b), rgb(0xa59f9b), rgb(0x8c8683)],
     [rgb(0xf3f6fa), rgb(0xccdae9), rgb(0xa6bad3)],
     [rgb(0xccdae9), rgb(0xa6bad3), rgb(0x7f93b2)],
@@ -93,7 +94,7 @@ impl World {
         let p = y * self.w + x;
         let c = self.cells[p];
         // The frame of stone round the world is not to be seen.
-        if c.mat == AIR || x == 0 || y == 0 || x == self.w - 1 || y == self.h - 1 {
+        if c.mat == AIR || c.mat == BODY || x == 0 || y == 0 || x == self.w - 1 || y == self.h - 1 {
             return 0;
         }
         let speck =

@@ -677,6 +677,7 @@ pub(crate) fn slide(
             }
         }
     }
+    body.asked = body.velocity;
     body.velocity = velocity;
     body.transform.position = parent.inverse().transform_point2(pos);
     for (shape_node, handle) in world.handles_of(id) {
