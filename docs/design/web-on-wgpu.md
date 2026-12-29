@@ -285,7 +285,7 @@ phones are slower.
 | | macroquad | wgpu |
 | --- | --- | --- |
 | Until it shows, from this machine, WebKit | over a minute | 4 s |
-| Until it shows, Chromium | about 25 s | 3 s |
+| Until it shows, Chromium | 38 % loaded after 10 s | 3 s |
 | Work a frame, WebKit | 4 ms | 10 ms |
 | Work a frame, Chromium | 1.2 ms | 2.0 ms |
 
