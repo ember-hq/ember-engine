@@ -7,6 +7,15 @@ the starter kit.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`play`, `render`, `test` and `perf` use the game's own settings.** They
+  ignored `physics` (pixels per metre, gravity, sub-steps) and
+  `mouse_touch` from `game.eproject`, so rigid bodies moved otherwise than
+  in the game itself. `play --window` also ignored what hiding the game
+  does. A game with its own `physics` may see its test pictures, scene
+  tests or perf numbers change: they show what players had all along.
+
 ## [0.6.0] — 2026-12-29
 
 One renderer everywhere. Web games draw with wgpu, as desktop games have

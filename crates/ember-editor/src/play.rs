@@ -232,11 +232,7 @@ impl PlaySession {
                 .and_then(|t| ember_assets::project::Project::from_ron(&t).ok());
             // The project's physics scale and gravity (v0.5 P1).
             if let Some(p) = &project {
-                tree.set_physics_settings(ember_scene::PhysicsSettings {
-                    pixels_per_metre: p.physics.pixels_per_metre,
-                    gravity: p.physics.gravity,
-                    sub_steps: p.physics.sub_steps,
-                });
+                tree.set_physics_settings((&p.physics).into());
             }
             let store = project.map(|p| ember_assets::storage::Storage::for_game(&p.slug));
             let sink = output.clone();

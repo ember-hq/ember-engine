@@ -1227,20 +1227,11 @@ where
         });
     let (w, h) = setup.size;
     let mut game = SceneLoop::new(tree, renderer, audio, Rect::new(0.0, 0.0, vw, vh))
-        .with_class_db(setup.classes.clone());
+        .with_class_db(setup.classes.clone())
+        .with_project(setup.project);
     if let Some(map) = setup.actions.cloned() {
         game = game.with_action_map(map);
     }
-    game = if window.virtual_resolution.is_some() {
-        game.with_virtual_resolution(vw, vh)
-            .with_canvas_fit(window.fit)
-            .with_canvas_scale(window.scale)
-            .with_max_canvas(window.max_canvas.map(|(x, y)| (x as f32, y as f32)))
-            .with_sharp_pixels(window.sharp_pixels)
-            .with_backdrop(window.backdrop.as_deref())
-    } else {
-        game.with_viewport_following_window()
-    };
     // The pretend phone (v0.5 H2), as in a run from the folder.
     game = game.with_safe_area_preview(
         window.safe_area_preview,

@@ -53,6 +53,16 @@ pub struct PhysicsSettings {
     pub sub_steps: u32,
 }
 
+impl From<&ember_assets::project::ProjectPhysics> for PhysicsSettings {
+    fn from(p: &ember_assets::project::ProjectPhysics) -> Self {
+        Self {
+            pixels_per_metre: p.pixels_per_metre,
+            gravity: p.gravity,
+            sub_steps: p.sub_steps,
+        }
+    }
+}
+
 impl Default for PhysicsSettings {
     fn default() -> Self {
         Self {
