@@ -7,6 +7,7 @@
 
 use crate::mats::*;
 use crate::world::{Cell, Rect, World};
+use std::ops::Range;
 
 /// The highest step between two columns that is still one surface, in pixels:
 /// 12 cm. Anything higher is a wall.
@@ -14,11 +15,31 @@ pub const STEP: i32 = 3;
 /// The surface a body feels is the mean of this many columns each side, so
 /// steps of a pixel are a gentle slope.
 const SMOOTH: usize = 3;
+/// A step of one pixel is taken over this many columns each side, up to half
+/// way to the next step: the stairs that pixels make of a gentle slope are a
+/// straight line. Higher steps are not.
+const TREAD: usize = 8;
+/// How high a wall is taken to go on beside a piece.
+const WALL: f32 = 64.0;
 /// A hole lower than this is filled: no body fits in.
 const HOLE: i32 = 3;
 /// How far a piece goes on under its box while matter does, so the shortest
 /// way out of it is up.
 const UNDER: i32 = 16;
+/// And how far over its box, inside the matter: no body beside a wall stands
+/// on the top of a piece.
+const OVER: i32 = 16;
+/// A bit for each material that holds.
+const HOLDS: u64 = {
+    let (mut bits, mut m) = (0, 0);
+    while m < 64 {
+        bits |= (holds(m) as u64) << m;
+        m += 1;
+    }
+    bits
+};
+/// Pieces are one while their tops are this near to one straight line.
+const STRAIGHT: f32 = 0.03;
 /// The most pixels a foot sinks into fresh snow.
 const DEEPEST: usize = 3;
 /// Snow lighter than this is fresh, kg/m3.
@@ -27,8 +48,8 @@ pub(crate) const FRESH: u16 = 175;
 const PRESSED: u16 = 700;
 
 /// How far beside a box, and over and under it, its ground depends on.
-const BESIDE: usize = SMOOTH + 1;
-const REACH: usize = STEP as usize * (SMOOTH + 1) + HOLE as usize + 2 * DEEPEST;
+const BESIDE: usize = 2 + SMOOTH + TREAD;
+const REACH: usize = STEP as usize * (SMOOTH + 3) + HOLE as usize + 2 * DEEPEST;
 
 /// A piece of ground: a box whose top slopes from `top[0]` on its left to
 /// `top[1]` on its right, in pixels.
@@ -40,6 +61,8 @@ pub struct Footing {
     pub bottom: f32,
     /// The ground goes on past the left, the right side.
     pub joined: [bool; 2],
+    /// Where it goes on: the height of the ground one pixel past that side.
+    pub past: [f32; 2],
 }
 
 impl Footing {
@@ -55,10 +78,103 @@ impl Footing {
 /// Matter from `top` down to `bottom` (not in it) in one column.
 #[derive(Clone, Copy)]
 struct Run {
+    x: u32,
     top: i32,
     bottom: i32,
     /// `top` is a surface; else matter goes on above what was read.
     surface: bool,
+    /// Its top is loose, and a body may go into it.
+    loose: bool,
+    /// The run whose surface goes on to the left, the right.
+    beside: [Option<u32>; 2],
+    /// What it comes to on both sides, after how many columns.
+    step: [(usize, Next); 2],
+    /// Its surface through the steps, and that smoothed.
+    line: f32,
+    mean: f32,
+}
+
+/// What a surface comes to on one side.
+#[derive(Clone, Copy, PartialEq)]
+enum Next {
+    /// Nothing for [`TREAD`] columns.
+    Flat,
+    /// A step of one pixel.
+    Step(i32),
+    /// A wall, an edge or something loose: that is no gentle slope.
+    End,
+}
+
+/// Finds which surfaces go on from column to column, and smooths them. The
+/// runs of column `c` are those from `starts[c]` to `starts[c + 1]`. The mean
+/// is only taken in the columns of `own` and two beside them.
+fn smooth(runs: &mut [Run], starts: &[usize], own: Range<usize>) {
+    let columns = starts.len() - 1;
+    for c in 0..columns {
+        for i in starts[c]..starts[c + 1] {
+            let (top, surface) = (runs[i].top, runs[i].surface);
+            for (way, to) in [c.checked_sub(1), Some(c + 1)].into_iter().enumerate() {
+                let Some(to) = to.filter(|to| surface && *to < columns) else {
+                    continue;
+                };
+                runs[i].beside[way] = (starts[to]..starts[to + 1])
+                    .filter(|j| runs[*j].surface && (runs[*j].top - top).abs() <= STEP)
+                    .min_by_key(|j| (runs[*j].top - top).abs())
+                    .map(|j| j as u32);
+            }
+        }
+    }
+    // What each run comes to, from what the one beside it does.
+    let come = |runs: &[Run], i: usize, way: usize| -> (usize, Next) {
+        let Some(to) = runs[i].beside[way].map(|j| &runs[j as usize]) else {
+            return (0, Next::End);
+        };
+        match to.top - runs[i].top {
+            0 if !to.loose => match to.step[way] {
+                (n, _) if n + 1 >= TREAD => (TREAD, Next::Flat),
+                (n, what) => (n + 1, what),
+            },
+            up if up.abs() == 1 && !to.loose => (0, Next::Step(up)),
+            _ => (0, Next::End),
+        }
+    };
+    for i in 0..runs.len() {
+        runs[i].step[0] = come(runs, i, 0);
+    }
+    for i in (0..runs.len()).rev() {
+        runs[i].step[1] = come(runs, i, 1);
+    }
+    // Half a step at the step, and a straight line to the next one.
+    for run in runs.iter_mut().filter(|r| r.surface && !r.loose) {
+        let [(l, a), (r, b)] = run.step;
+        if a == Next::End || b == Next::End || a == b && a == Next::Flat {
+            continue;
+        }
+        let far = |n: usize, what: Next| match what {
+            Next::Flat => TREAD as f32,
+            _ => n as f32 + 0.5,
+        };
+        let tread = (far(l, a) + far(r, b)).min(TREAD as f32);
+        for (n, what) in run.step {
+            if let Next::Step(up) = what {
+                run.line += up as f32 / 2.0 * (1.0 - far(n, what) / tread).max(0.0);
+            }
+        }
+    }
+    for i in starts[own.start.saturating_sub(2)]..starts[(own.end + 2).min(columns)] {
+        // As many columns each side, or an end would lean.
+        let (mut sum, mut n) = (runs[i].line, 1);
+        let (mut left, mut right) = (i, i);
+        for _ in 0..SMOOTH {
+            let (Some(l), Some(r)) = (runs[left].beside[0], runs[right].beside[1]) else {
+                break;
+            };
+            (left, right) = (l as usize, r as usize);
+            sum += runs[left].line + runs[right].line;
+            n += 2;
+        }
+        runs[i].mean = sum / n as f32;
+    }
 }
 
 /// Where a line met matter: how far along it (0 to 1), and the side.
@@ -181,22 +297,77 @@ impl World {
         n
     }
 
-    /// What of column `x` holds between rows `y0` and `y1`, top to bottom.
-    fn runs(&self, x: usize, y0: i32, y1: i32, out: &mut Vec<Run>) {
-        out.clear();
+    /// What of the 64 columns or fewer from `x0` to `x1` holds in row `y`.
+    #[inline(always)]
+    fn holding(&self, x0: usize, x1: usize, y: usize) -> u64 {
+        let row = y * self.w;
+        let mut bits = 0;
+        for (i, c) in self.cells[row + x0..row + x1].iter().enumerate() {
+            bits |= (HOLDS >> (c.mat & 63) & 1) << i;
+        }
+        if bits != 0 && self.gives() {
+            for i in 0..x1 - x0 {
+                bits &= !((self.soft(row + x0 + i) as u64) << i);
+            }
+        }
+        bits
+    }
+
+    /// What holds round the rows from `y0` to `y1`, from `top` to `low` (at
+    /// most 128 rows): of each column a bit for each row, the top one first.
+    /// Read row by row, as they lie in memory, and no further than it counts.
+    fn standing(&self, x: [usize; 2], y: [usize; 2], top: usize, low: usize) -> [u128; 64] {
+        let mut rows = [0; 128];
+        for y in y[0]..y[1] {
+            rows[y - top] = self.holding(x[0], x[1], y);
+        }
+        // Nothing goes on over a gap higher than a step.
+        let mut empty = 0;
+        for y in (top..y[0]).rev() {
+            let row = self.holding(x[0], x[1], y);
+            rows[y - top] = row;
+            empty = if row == 0 { empty + 1 } else { 0 };
+            if empty > STEP {
+                break;
+            }
+        }
+        // Under solid matter as deep as a piece goes, nothing counts.
+        let full = u64::MAX >> (64 - (x[1] - x[0]));
+        let mut solid = true;
+        for i in y[1]..low {
+            if solid && i == y[1] + UNDER as usize {
+                rows[i - top..low - top].fill(full);
+                break;
+            }
+            let row = self.holding(x[0], x[1], i);
+            rows[i - top] = row;
+            solid &= row == full;
+        }
+        let mut out = [0; 64];
+        let mut above = 0;
+        for (i, row) in rows[..low - top].iter().enumerate() {
+            // From here down it is the other way round.
+            let mut turns = row ^ above;
+            while turns != 0 {
+                out[turns.trailing_zeros() as usize] ^= u128::MAX << i;
+                turns &= turns - 1;
+            }
+            above = *row;
+        }
+        out
+    }
+
+    /// Adds what of column `x` holds from row `y0` to `y1`, top to bottom:
+    /// the bits of `hold`.
+    fn runs(&self, x: usize, y0: i32, y1: i32, hold: u128, out: &mut Vec<Run>) {
+        let first = out.len();
         let at = |y: i32| self.mat(y as usize * self.w + x);
-        let solid = |y: i32| holds(at(y)) && !self.soft(y as usize * self.w + x);
-        let (y0, y1) = (y0.max(0), y1.min(self.h as i32));
+        let from = |y: i32| if y < y1 { hold >> (y - y0) } else { 0 };
         let mut y = y0;
-        while y < y1 {
-            if !solid(y) {
-                y += 1;
-                continue;
-            }
+        while from(y) != 0 {
+            y += from(y).trailing_zeros() as i32;
             let top = y;
-            while y < y1 && solid(y) {
-                y += 1;
-            }
+            y = (y + from(y).trailing_ones() as i32).min(y1);
             let mut bottom = y;
             // Snow and loose soil with nothing under them are falling.
             if y < y1 && open(at(y)) {
@@ -216,25 +387,46 @@ impl World {
             if bottom == top {
                 continue;
             }
-            match out.last_mut() {
+            match out[first..].last_mut() {
                 Some(up) if top - up.bottom < HOLE => up.bottom = bottom,
                 _ => out.push(Run {
+                    x: x as u32,
                     top,
                     bottom,
                     surface: top > y0 || y0 == 0,
+                    loose: false,
+                    beside: [None; 2],
+                    step: [(0, Next::End); 2],
+                    line: top as f32,
+                    mean: top as f32,
                 }),
             }
         }
-        for r in out.iter_mut().filter(|r| r.surface) {
+        for r in out[first..].iter_mut().filter(|r| r.surface) {
             let sinks = self.print_depth(x, r.top as usize) as i32;
+            r.loose = self.gives() && self.grain(r.top as usize * self.w + x);
             r.top = (r.top + sinks).min(r.bottom);
+            (r.line, r.mean) = (r.top as f32, r.top as f32);
         }
     }
 
     /// The ground in the box of `side` pixels at `x`, `y`: a slope through
     /// the columns where steps are at most [`STEP`], a box
-    /// where they are higher.
+    /// where they are higher. At most 32 pixels a side.
     pub fn footings(&self, x: usize, y: usize, side: usize, out: &mut Vec<Footing>) {
+        self.new_footings(x, y, side, None, out);
+    }
+
+    /// As [`footings`](Self::footings), unless they are the same as when it
+    /// gave the print `was`: then `None`, and `out` is empty.
+    pub fn new_footings(
+        &self,
+        x: usize,
+        y: usize,
+        side: usize,
+        was: Option<u64>,
+        out: &mut Vec<Footing>,
+    ) -> Option<u64> {
         out.clear();
         let (x_end, y0, y1) = (
             (x + side).min(self.w),
@@ -242,99 +434,119 @@ impl World {
             (y + side).min(self.h) as i32,
         );
         if x >= x_end || y0 >= y1 {
-            return;
+            return was.is_none().then_some(0);
         }
-        // One column more each side to join to, and what the mean reaches.
+        assert!(side <= 32);
+        // Two columns more each side to join to, what the mean reaches, and
+        // the steps beside that.
         let first = x.saturating_sub(BESIDE);
         let last = (x_end + BESIDE).min(self.w);
         let reach = REACH as i32;
-        let columns: Vec<Vec<Run>> = (first..last)
-            .map(|x| {
-                let mut runs = Vec::new();
-                self.runs(x, y0 - reach, y1 + UNDER.max(reach), &mut runs);
-                runs
-            })
-            .collect();
-        // The surface that goes on at `top` in the column `way` of `c`.
-        let next = |c: usize, top: i32, way: isize| -> Option<(usize, i32)> {
-            let c = c.checked_add_signed(way)?;
-            columns
-                .get(c)?
-                .iter()
-                .filter(|r| r.surface && (r.top - top).abs() <= STEP)
-                .min_by_key(|r| (r.top - top).abs())
-                .map(|r| (c, r.top))
-        };
-        let mean = |c: usize, top: i32| -> f32 {
-            // As many columns each side, or an end would lean.
-            let (mut sum, mut n) = (top, 1);
-            let (mut left, mut right) = ((c, top), (c, top));
-            for _ in 0..SMOOTH {
-                let (Some(l), Some(r)) = (next(left.0, left.1, -1), next(right.0, right.1, 1))
-                else {
-                    break;
-                };
-                (left, right) = (l, r);
-                sum += l.1 + r.1;
-                n += 2;
-            }
-            sum as f32 / n as f32
-        };
+        let mut runs: Vec<Run> = Vec::with_capacity(2 * (last - first));
+        // Where the runs of each column begin.
+        let mut starts = vec![0; last - first + 1];
+        let top = (y0 - reach).max(0);
+        let low = (y1 + UNDER.max(reach)).min(self.h as i32);
+        let rows = [y, y1 as usize];
+        let hold = self.standing([first, last], rows, top as usize, low as usize);
+        for x in first..last {
+            self.runs(x, top, low, hold[x - first], &mut runs);
+            starts[x - first + 1] = runs.len();
+        }
+        // All that follows comes from these.
+        let print = runs.iter().fold(runs.len() as u64, |print, r| {
+            let ends = (r.top as u64) << 32 | r.bottom as u32 as u64;
+            let marks = (r.x as u64) << 2 | (r.surface as u64) << 1 | r.loose as u64;
+            let print = (print ^ ends).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            (print.rotate_left(29) ^ marks).wrapping_mul(0xd6e8_feb8_6659_fd93)
+        });
+        if was == Some(print) {
+            return None;
+        }
+        smooth(&mut runs, &starts, x - first..x_end - first);
         // Whether matter stands right beside, at `top` in column `c`.
         let wall = |c: Option<usize>, top: i32| {
-            c.and_then(|c| columns.get(c))
-                .is_some_and(|runs| runs.iter().any(|r| r.top <= top && r.bottom > top))
+            c.filter(|c| *c < last - first).is_some_and(|c| {
+                (runs[starts[c]..starts[c + 1]].iter()).any(|r| r.top <= top && r.bottom > top)
+            })
         };
+        let mut fits: Vec<[f32; 2]> = Vec::new();
         let mut add = |piece: Footing| {
             if piece.bottom - piece.top[0].min(piece.top[1]) < 0.01 {
                 return;
             }
             // One with an earlier piece on the same straight line.
-            let slope = |p: &Footing| (p.top[1] - p.top[0]) / (p.x1 - p.x0);
-            for old in out.iter_mut().rev().take(8) {
-                if old.x1 == piece.x0
-                    && old.bottom == piece.bottom
-                    && (old.top[1] - piece.top[0]).abs() < 1e-4
-                    && (slope(old) - slope(&piece)).abs() < 1e-4
+            let from = out.len().saturating_sub(8);
+            for (old, fits) in out[from..].iter_mut().zip(&mut fits[from..]).rev() {
+                if old.x1 != piece.x0
+                    || old.bottom != piece.bottom
+                    || (old.top[1] - piece.top[0]).abs() > 1e-4
                 {
-                    old.x1 = piece.x1;
-                    old.top[1] = piece.top[1];
-                    old.joined[1] = piece.joined[1];
-                    return;
+                    continue;
                 }
+                // Which slopes pass near all the tops between its ends.
+                let slope = |x: f32, y: f32| (y - old.top[0]) / (x - old.x0);
+                let near = [
+                    fits[0].max(slope(old.x1, old.top[1] - STRAIGHT)),
+                    fits[1].min(slope(old.x1, old.top[1] + STRAIGHT)),
+                ];
+                let to = slope(piece.x1, piece.top[1]);
+                // What is flat stays flat.
+                let flat = |f: &Footing| f.top[0] == f.top[1];
+                if to < near[0] || to > near[1] || flat(old) != flat(&piece) {
+                    continue;
+                }
+                *fits = near;
+                old.x1 = piece.x1;
+                old.top[1] = piece.top[1];
+                old.joined[1] = piece.joined[1];
+                old.past[1] = piece.past[1];
+                return;
             }
+            fits.push([f32::MIN, f32::MAX]);
             out.push(piece);
         };
-        for (c, runs) in columns
-            .iter()
-            .enumerate()
-            .take(x_end - first)
-            .skip(x - first)
-        {
+        for c in x - first..x_end - first {
             let left = (first + c) as f32;
-            for run in runs {
+            for run in &runs[starts[c]..starts[c + 1]] {
                 if run.bottom <= y0 || run.top >= y1 {
                     continue;
                 }
                 let bottom = run.bottom.min(y1 + UNDER) as f32;
-                if !run.surface || run.top < y0 {
-                    // Matter whose surface is in a box above.
+                if !run.surface {
+                    // Matter whose surface is far above.
                     add(Footing {
                         x0: left,
                         x1: left + 1.0,
-                        top: [y0 as f32; 2],
+                        top: [(y0 - OVER) as f32; 2],
                         bottom,
                         joined: [wall(c.checked_sub(1), y0), wall(Some(c + 1), y0)],
+                        past: [(y0 - OVER) as f32; 2],
                     });
                     continue;
                 }
-                let own = mean(c, run.top);
+                let own = run.mean;
                 // The line crosses a column's edge half way to the next one.
-                let [l, r] = [-1, 1].map(|way| {
-                    let side = next(c, run.top, way);
-                    let edge = side.map_or(own, |(c, top)| (own + mean(c, top)) / 2.0);
-                    let past = c.checked_add_signed(way);
-                    (edge, side.is_some() || wall(past, run.top))
+                // What is over the box is a piece of the box above: this one
+                // stays a step under the surface.
+                let over = |y: f32| {
+                    let inside = (y + STEP as f32).min(y0 as f32);
+                    y.max(inside.max((y0 - OVER) as f32))
+                };
+                let [l, r] = [0, 1].map(|way| {
+                    let Some(beside) = run.beside[way].map(|i| &runs[i as usize]) else {
+                        // Open, or a wall.
+                        let c = [c.checked_sub(1), Some(c + 1)][way];
+                        let high = wall(c, run.top.max(y0));
+                        let past = own - if high { WALL } else { 0.0 };
+                        return (over(own), high, past);
+                    };
+                    let past = beside.beside[way].map_or(beside, |i| &runs[i as usize]);
+                    (
+                        over((own + beside.mean) / 2.0),
+                        true,
+                        over((beside.mean + past.mean) / 2.0),
+                    )
                 });
                 add(Footing {
                     x0: left,
@@ -342,9 +554,11 @@ impl World {
                     top: [l.0, r.0],
                     bottom,
                     joined: [l.1, r.1],
+                    past: [l.2, r.2],
                 });
             }
         }
+        Some(print)
     }
 
     /// Whether the pixel falls when nothing is under it: snow, loose soil.

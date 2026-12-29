@@ -23,6 +23,8 @@ use std::collections::BTreeMap;
 
 /// Snow under a body packs up to this, kg/m3; what is over goes aside.
 const TAMPED: u16 = 500;
+/// How deep in packed snow the sole of a body that slides may be, in pixels.
+const GRAZED: usize = 2;
 /// Snow heavier than this never gives way to a body on its way.
 const HARD: u16 = 650;
 /// Snow that is pushed along breaks and heaps up: that takes this much of
@@ -325,6 +327,11 @@ impl World {
         self.held.soft.get(p).is_some_and(|n| *n > 0)
     }
 
+    /// Whether there are bodies that loose matter gives way to.
+    pub(crate) fn gives(&self) -> bool {
+        !self.held.bodies.is_empty()
+    }
+
     /// What gives way to a body is this now, and was that.
     fn soften(&mut self, old: &[u32], new: &[u32]) {
         if old == new {
@@ -405,6 +412,9 @@ impl World {
     /// to stop it, goes aside. No water is lost.
     pub fn cover(&mut self, key: u64, mut cells: Cells, motion: &Motion) -> Pushed {
         let thick = motion.thick(&cells);
+        if motion.mass > 0.0 {
+            self.slides(&mut cells, motion);
+        }
         self.stop_at_walls(&mut cells, motion, thick);
         if self.held.cover.is_empty() {
             self.held.cover = vec![0; self.w * self.h];
@@ -513,6 +523,49 @@ impl World {
             },
         );
         pushed
+    }
+
+    /// The ground a body feels goes through the middle of the steps between
+    /// pixels, so its sole is a little in the higher ones. A body that slides
+    /// along does not dig: packed snow no deeper than [`GRAZED`] under its
+    /// sole stays, unless it is pressed fast enough to give way.
+    fn slides(&self, cells: &mut Cells, motion: &Motion) {
+        let soles = cells.soles();
+        let n = soles.len();
+        if n < 4 {
+            return;
+        }
+        // How the sole leans, without its ends.
+        let (a, b) = (soles[n / 4], soles[n - 1 - n / 4]);
+        let lean = (b.1 - a.1) as f32 / (b.0 - a.0).max(1) as f32;
+        let mut low = vec![usize::MAX; cells.w];
+        for (x, y, _) in cells.each() {
+            low[x - cells.x] = y;
+        }
+        for (i, y) in low.into_iter().enumerate().filter(|l| l.1 != usize::MAX) {
+            let x = cells.x + i;
+            let at = |y: usize| self.mat(y * self.w + x);
+            // From the lowest pixel it is in up to the surface.
+            let deep = (0..=GRAZED.min(y)).take_while(|n| snow(at(y - n))).count();
+            if deep == 0 || deep > GRAZED || deep > y || !matches!(at(y - deep), BODY | AIR) {
+                continue;
+            }
+            let (v, mass) = (motion.at(x, y), self.weakest(y * self.w + x));
+            if mass < TAMPED || size(v[1] - lean * v[0]) >= strength(mass).0 {
+                continue;
+            }
+            for y in y + 1 - deep..=y {
+                let Some(row) = y.checked_sub(cells.y) else {
+                    continue;
+                };
+                let px = &mut cells.px[row * cells.w + i];
+                match *px {
+                    COVERED => *px = 0,
+                    SWEPT => *px = STOPPED,
+                    _ => {}
+                }
+            }
+        }
     }
 
     /// Snow right beside a body does not press on it: else the two sides of

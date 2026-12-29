@@ -256,8 +256,9 @@ pub(crate) struct Ground {
     /// Moves when the world is another one.
     layout: u64,
     revision: u64,
-    /// By box, row by row.
-    boxes: BTreeMap<i64, (u64, Vec<RowPiece>)>,
+    /// By box, row by row: its revision, its pieces and the print of the
+    /// matter they are made of.
+    boxes: BTreeMap<i64, (u64, Vec<RowPiece>, u64)>,
     /// Where each walking body left its last print.
     prints: BTreeMap<NodeId, f32>,
     changed: Vec<Changed>,
@@ -338,22 +339,27 @@ impl Ground {
         }
         for key in near {
             let (x, y) = (key as usize % across * SIDE, key as usize / across * SIDE);
-            let old = self.boxes.get(&key);
+            let old = self.boxes.get_mut(&key);
             if old.is_some() && !self.changed.iter().any(|c| Footing::feels(c, x, y, SIDE)) {
                 continue;
             }
-            world.footings(x, y, SIDE, &mut self.found);
+            let was = old.as_ref().map(|(_, _, print)| *print);
+            let Some(print) = world.new_footings(x, y, SIDE, was, &mut self.found) else {
+                continue;
+            };
             let pieces: Vec<RowPiece> = self.found.iter().map(piece).collect();
-            if old.is_none_or(|(_, was)| *was != pieces) {
-                self.revision += 1;
-                self.boxes.insert(key, (self.revision, pieces));
+            if let Some((_, _, of)) = old.filter(|(_, was, _)| *was == pieces) {
+                *of = print;
+                continue;
             }
+            self.revision += 1;
+            self.boxes.insert(key, (self.revision, pieces, print));
         }
     }
 
     /// The boxes held, each with its revision.
     pub(crate) fn boxes(&self) -> impl Iterator<Item = (i64, u64)> + '_ {
-        self.boxes.iter().map(|(key, (rev, _))| (*key, *rev))
+        self.boxes.iter().map(|(key, (rev, _, _))| (*key, *rev))
     }
 }
 
@@ -365,6 +371,7 @@ fn piece(f: &Footing) -> RowPiece {
         joined: f.joined,
         one_way: false,
         ramp: true,
+        past: Some(f.past.map(|t| t - top)),
     }
 }
 
@@ -410,13 +417,13 @@ impl TileCollider for Matter2D {
     }
 
     fn collision_row_pieces(&self, row: i64, out: &mut Vec<RowPiece>) {
-        if let Some((_, pieces)) = self.ground.boxes.get(&row) {
+        if let Some((_, pieces, _)) = self.ground.boxes.get(&row) {
             out.extend_from_slice(pieces);
         }
     }
 
     fn collision_row_runs(&self, row: i64, out: &mut Vec<Rect>) {
-        if let Some((_, pieces)) = self.ground.boxes.get(&row) {
+        if let Some((_, pieces, _)) = self.ground.boxes.get(&row) {
             out.extend(pieces.iter().map(|p| p.rect));
         }
     }

@@ -103,6 +103,18 @@ pub struct RigidPiece {
     pub restitution: f32,
     pub layer: u32,
     pub mask: u32,
+    /// Of a box or polygon that is one of many pieces of solid ground: its
+    /// top, so that nothing catches where two pieces meet.
+    pub ground: Option<GroundEdge>,
+}
+
+/// The top of a piece of ground, in the body's own space (metres).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GroundEdge {
+    /// Its ends, left to right as seen from above the ground.
+    pub ends: [Vec2; 2],
+    /// The next point of the surface past each end; `None`: an open side.
+    pub past: [Option<Vec2>; 2],
 }
 
 impl RigidPiece {
@@ -115,6 +127,7 @@ impl RigidPiece {
             restitution: 0.0,
             layer: 1,
             mask: 1,
+            ground: None,
         }
     }
 }
@@ -303,6 +316,10 @@ fn piece(p: &RigidPiece) -> phys::Piece {
         },
         layer: p.layer,
         mask: p.mask,
+        ground: p.ground.map(|g| phys::GroundEdge {
+            ends: g.ends.map(to_p),
+            past: g.past.map(|p| p.map(to_p)),
+        }),
     }
 }
 

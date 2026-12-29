@@ -13,7 +13,7 @@ use crate::id::ShapeId;
 use crate::manifold::{
     collide_capsule_and_circle, collide_capsules, collide_chain_segment_and_capsule,
     collide_chain_segment_and_circle, collide_chain_segment_and_polygon, collide_circles,
-    collide_polygon_and_capsule, collide_polygon_and_circle, collide_polygons,
+    collide_ground, collide_polygon_and_capsule, collide_polygon_and_circle, collide_polygons,
     collide_segment_and_capsule, collide_segment_and_circle, collide_segment_and_polygon,
 };
 use crate::math_functions::{
@@ -34,6 +34,9 @@ fn compute_manifold(
     cache: &mut SimplexCache,
 ) -> LocalManifold {
     use crate::collision::ShapeGeometry;
+    if let (Some(ground), ShapeGeometry::Polygon(a)) = (&shape_a.ground, &shape_a.geometry) {
+        return collide_ground(ground, a, &shape_b.geometry, xf, cache);
+    }
     match (&shape_a.geometry, &shape_b.geometry) {
         (ShapeGeometry::Circle(a), ShapeGeometry::Circle(b)) => collide_circles(a, b, xf),
         (ShapeGeometry::Capsule(a), ShapeGeometry::Circle(b)) => {
