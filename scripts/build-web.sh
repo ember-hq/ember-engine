@@ -14,6 +14,9 @@
 #   --exclude <name>   delete <out>/assets/<name> after copying (repeatable)
 #   --copy <file>      copy one more file next to index.html (repeatable)
 #   --no-opt           skip wasm-opt even if it is installed
+#   --wgpu             draw with wgpu instead of macroquad (ADR-150): the
+#                      crate's `wgpu-web` feature, alone, and its page
+#                      web/wgpu.html
 #
 # Output (<out>/):
 #   index.html         games/<crate>/web/index.html
@@ -26,6 +29,11 @@
 #   <crate>.wasm       release build, wasm-opt -Oz when available
 #   assets/            only with --assets
 #
+# With --wgpu there are three files, and no plugin:
+#   index.html         games/<crate>/web/wgpu.html
+#   <crate>.js         the module wasm-bindgen makes; the page imports it
+#   <crate>_bg.wasm    release build (no wasm-opt yet)
+#
 # A crate that runs Luau scripts (ADR-068) is built with the WASI SDK
 # (crates/ember-script/web/wasi-env.sh; `make setup-wasi` installs it). Its
 # page loads nothing more for it. A page from before still names
@@ -37,7 +45,7 @@
 set -euo pipefail
 
 usage() {
-    sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'
     exit "${1:-0}"
 }
 
@@ -55,6 +63,7 @@ ASSETS=()
 EXCLUDES=()
 COPIES=()
 OPT=1
+WGPU=0
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -64,6 +73,7 @@ while [ $# -gt 0 ]; do
         --exclude) EXCLUDES+=("$2"); shift 2 ;;
         --copy)    COPIES+=("$2"); shift 2 ;;
         --no-opt)  OPT=0; shift ;;
+        --wgpu)    WGPU=1; shift ;;
         -h|--help) usage 0 ;;
         *) echo "ERROR: unknown option '$1'"; usage 1 ;;
     esac
@@ -71,6 +81,12 @@ done
 
 [ -n "$OUT" ] || OUT="$CRATE_DIR/dist/web"
 SHELL_HTML="$CRATE_DIR/web/index.html"
+BUILD=(--release --target "$TARGET" -p "$CRATE")
+if [ "$WGPU" = 1 ]; then
+    SHELL_HTML="$CRATE_DIR/web/wgpu.html"
+    # The two backends' imports cannot be in one page.
+    BUILD+=(--no-default-features --features wgpu-web)
+fi
 PLUGIN="$WORKSPACE_DIR/crates/ember-assets/web/ember_storage.js"
 PLATFORM="$WORKSPACE_DIR/crates/ember-render/macroquad/web/ember_platform.js"
 WASM_SRC="$WORKSPACE_DIR/target/$TARGET/release/$CRATE.wasm"
@@ -82,7 +98,7 @@ WASM_SRC="$WORKSPACE_DIR/target/$TARGET/release/$CRATE.wasm"
 # miniquad_add_plugin) and before load("<crate>.wasm").
 bundle_line="$(grep -n 'src="mq_js_bundle.js"' "$SHELL_HTML" | head -n 1 | cut -d: -f1 || true)"
 plugin_line="$(grep -n 'src="ember_storage.js"' "$SHELL_HTML" | head -n 1 | cut -d: -f1 || true)"
-if [ -z "$bundle_line" ] || [ -z "$plugin_line" ] || [ "$plugin_line" -le "$bundle_line" ]; then
+if [ "$WGPU" = 0 ] && { [ -z "$bundle_line" ] || [ -z "$plugin_line" ] || [ "$plugin_line" -le "$bundle_line" ]; }; then
     echo "ERROR: $SHELL_HTML must load mq_js_bundle.js, then ember_storage.js:"
     echo '    <script src="mq_js_bundle.js"></script>'
     echo '    <script src="ember_storage.js"></script>'
@@ -109,12 +125,29 @@ fi
 
 # ─── 2. Release build ───
 echo "→ Building ${CRATE} for ${TARGET}…"
-(cd "$WORKSPACE_DIR" && cargo build --release --target "$TARGET" -p "$CRATE")
+(cd "$WORKSPACE_DIR" && cargo build "${BUILD[@]}")
 [ -f "$WASM_SRC" ] || { echo "ERROR: wasm binary not found at $WASM_SRC"; exit 1; }
 
 # ─── 3. Fresh output folder ───
 rm -rf "$OUT"
 mkdir -p "$OUT"
+
+if [ "$WGPU" = 1 ]; then
+# ─── 4 and 5, with wgpu: the module and its page ───
+#
+# The tool must be the exact version the crate was built with. It is built
+# once, into target/tools.
+WB_VERSION="$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/[^0-9.]/,"",$3); print $3; exit}' \
+    "$WORKSPACE_DIR/Cargo.lock")"
+WB="$WORKSPACE_DIR/target/tools/bin/wasm-bindgen"
+if [ "$("$WB" --version 2>/dev/null)" != "wasm-bindgen $WB_VERSION" ]; then
+    echo "→ Building the wasm-bindgen tool $WB_VERSION into target/tools…"
+    (cd "$WORKSPACE_DIR" && env -u CARGO_TARGET_DIR cargo install wasm-bindgen-cli \
+        --version "$WB_VERSION" --locked --root target/tools)
+fi
+"$WB" --target web --no-typescript --out-name "$CRATE" --out-dir "$OUT" "$WASM_SRC"
+cp "$SHELL_HTML" "$OUT/index.html"
+else
 cp "$WASM_SRC" "$OUT/$CRATE.wasm"
 
 # ─── 4. mq_js_bundle.js for the EXACT locked macroquad version ───
@@ -175,6 +208,8 @@ if grep -q 'src="wasi_shim.js"' "$OUT/index.html"; then
     cp "$WORKSPACE_DIR/crates/ember-script/web/wasi_shim.js" "$OUT/wasi_shim.js"
     echo "→ wasi_shim.js is empty now: its line can go from $SHELL_HTML"
 fi
+fi
+
 for f in ${COPIES[@]+"${COPIES[@]}"}; do
     [ -f "$f" ] || { echo "ERROR: --copy $f: no such file"; exit 1; }
     cp "$f" "$OUT/"
@@ -191,7 +226,9 @@ for name in ${EXCLUDES[@]+"${EXCLUDES[@]}"}; do
 done
 
 # ─── 7. wasm-opt (optional) ───
-if [ "$OPT" = 1 ] && command -v wasm-opt >/dev/null 2>&1; then
+if [ "$WGPU" = 1 ]; then
+    [ "$OPT" = 0 ] || echo "ℹ️  no wasm-opt with --wgpu yet."
+elif [ "$OPT" = 1 ] && command -v wasm-opt >/dev/null 2>&1; then
     echo "→ Running wasm-opt -Oz…"
     wasm-opt -Oz "$OUT/$CRATE.wasm" -o "$OUT/$CRATE.wasm"
 elif [ "$OPT" = 1 ]; then
