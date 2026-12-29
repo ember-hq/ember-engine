@@ -21,6 +21,10 @@ function ready(self)
   -- Gamepads (ADR-095): none plugged in, so empty, and no crash.
   say("gamepads", #input.gamepads(), input.stick("left").x, input.trigger("right"))
   say("shadows", tree.shadows())
+  -- Errors unwind through Luau's C++ and Rust: a script's own, and one the
+  -- engine raises (a function cannot be saved).
+  say("pcall", pcall(error, "boom"))
+  say("pcall-engine", (pcall(storage.set, "bad", say)))
   tree.find("Runs").text = "run " .. runs
 end
 
@@ -46,6 +50,10 @@ function process(self, dt)
   if input.pressed("back") then
     say("key", "back")
     window.set_fullscreen(false)
+  end
+  if input.pressed("fail") then
+    say("key", "fail")
+    error("web check: an error on purpose")
   end
   local fullscreen = window.is_fullscreen()
   if fullscreen ~= was_fullscreen then

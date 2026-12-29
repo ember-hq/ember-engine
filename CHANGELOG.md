@@ -29,6 +29,16 @@ the starter kit.
   lost folder again at the same commit. It uses the `git` program and
   the sign-ins of your computer, and asks nothing on its own.
 
+### Changed
+
+- **A web page no longer needs `wasi_shim.js`.** What Luau's C++ runtime
+  asks of the browser is inside the wasm now. If your game has a page of
+  its own, take the line `<script src="wasi_shim.js"></script>` out of it,
+  and the copy of that file out of your build script. Both still work for
+  one more version: the file is empty. If you keep your own copy of
+  `web/wasi-env.sh`, take the new one, which no longer exports
+  `__wasm_call_ctors`.
+
 ### Fixed
 
 - On the web, what a game built in Rust logs before its window opens, or

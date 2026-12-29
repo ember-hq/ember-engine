@@ -49,6 +49,8 @@ fn the_web_check_game_says_every_line_the_check_reads() {
         "webcheck:\tsave-import\ttrue\tnil",
         "webcheck:\tstorage\ttrue\t1",
         "webcheck:\tgamepads\t0\t0\t0",
+        "webcheck:\tpcall\tfalse\tboom",
+        "webcheck:\tpcall-engine\tfalse",
         "webcheck:\tshadows\ttrue",
         "webcheck:\tclock\ttrue",
     ] {

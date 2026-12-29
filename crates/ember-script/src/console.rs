@@ -83,6 +83,9 @@ pub(crate) fn compile(lua: &Lua, source: &str, env: &Table) -> mlua::Result<Func
 /// console then waits for the next line instead of running it. Only
 /// compiled, never run.
 pub fn needs_more(source: &str) -> bool {
+    // Luau's compiler, maybe before any VM was made.
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    crate::wasi::run_constructors();
     let compiler = mlua::chunk::Compiler::new();
     let open = |r: &mlua::Result<Vec<u8>>| {
         matches!(

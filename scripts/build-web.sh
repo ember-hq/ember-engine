@@ -23,12 +23,13 @@
 #                      (fullscreen and the clipboard, ADR-093). A shell that
 #                      does not load it gets the line added after
 #                      ember_storage.js in the copy: pages from v0.3 keep working.
-#   wasi_shim.js       crates/ember-script/web/wasi_shim.js, for a crate that
-#                      runs Luau scripts (ADR-068): it is then built with the
-#                      WASI SDK (crates/ember-script/web/wasi-env.sh;
-#                      `make setup-wasi` installs it)
 #   <crate>.wasm       release build, wasm-opt -Oz when available
 #   assets/            only with --assets
+#
+# A crate that runs Luau scripts (ADR-068) is built with the WASI SDK
+# (crates/ember-script/web/wasi-env.sh; `make setup-wasi` installs it). Its
+# page loads nothing more for it. A page from before still names
+# wasi_shim.js: it gets an empty one, so it keeps working.
 #
 # Each game's tools/build-web.sh is a thin wrapper around this script, so
 # `make web GAME=<crate>` keeps working.
@@ -36,7 +37,7 @@
 set -euo pipefail
 
 usage() {
-    sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'
     exit "${1:-0}"
 }
 
@@ -89,18 +90,9 @@ if [ -z "$bundle_line" ] || [ -z "$plugin_line" ] || [ "$plugin_line" -le "$bund
 fi
 
 # A crate that runs Luau (mlua in its wasm dependencies) builds Luau's C++
-# with the WASI SDK, and its page needs the WASI shim after the bundle.
-SCRIPTED=0
+# with the WASI SDK.
 if (cd "$WORKSPACE_DIR" && cargo tree -p "$CRATE" --target "$TARGET" -e normal --prefix none 2>/dev/null) \
     | grep -q '^mlua '; then
-    SCRIPTED=1
-    shim_line="$(grep -n 'src="wasi_shim.js"' "$SHELL_HTML" | head -n 1 | cut -d: -f1 || true)"
-    if [ -z "$shim_line" ] || [ "$shim_line" -le "$bundle_line" ]; then
-        echo "ERROR: $CRATE runs Luau scripts: $SHELL_HTML must load wasi_shim.js"
-        echo "  after mq_js_bundle.js:"
-        echo '    <script src="wasi_shim.js"></script>'
-        exit 1
-    fi
     # shellcheck source=/dev/null
     if ! source "$WORKSPACE_DIR/crates/ember-script/web/wasi-env.sh"; then
         echo "  (make setup-wasi installs it)"
@@ -179,8 +171,9 @@ if ! grep -q 'src="ember_platform.js"' "$OUT/index.html"; then
         "$OUT/index.html" > "$OUT/index.html.tmp" && mv "$OUT/index.html.tmp" "$OUT/index.html"
     echo "→ index.html: added ember_platform.js after ember_storage.js"
 fi
-if [ "$SCRIPTED" = 1 ]; then
+if grep -q 'src="wasi_shim.js"' "$OUT/index.html"; then
     cp "$WORKSPACE_DIR/crates/ember-script/web/wasi_shim.js" "$OUT/wasi_shim.js"
+    echo "→ wasi_shim.js is empty now: its line can go from $SHELL_HTML"
 fi
 for f in ${COPIES[@]+"${COPIES[@]}"}; do
     [ -f "$f" ] || { echo "ERROR: --copy $f: no such file"; exit 1; }
