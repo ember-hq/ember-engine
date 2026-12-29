@@ -7,10 +7,10 @@ mod valley;
 
 use common::Harness;
 use ember_core::Variant;
-use ember_matter::{BLOCK, mats::*, stuff};
+use ember_matter::{BLOCK, Happening, mats::*, stuff};
 use ember_scene::{
-    CollisionShape2D, KinematicBody2D, Matter2D, MatterNeeded, Node, Node2D, NodeContext, NodeId,
-    NodeName, NodeTree, RigidBody2D,
+    CollisionShape2D, KinematicBody2D, Matter2D, MatterEvent, MatterNeeded, Node, Node2D,
+    NodeContext, NodeId, NodeName, NodeTree, RigidBody2D,
 };
 use ember_servers::RecordedCall;
 use glam::Vec2;
@@ -32,12 +32,20 @@ struct Game {
     met: f32,
     /// Milliseconds spent in the handler that fills.
     filling: f64,
+    /// What it heard, and where in the world.
+    heard: Vec<(Happening, Vec2)>,
 }
 
 impl Node for Game {
     fn ready(&mut self, ctx: &mut NodeContext) {
         let Some(matter) = self.matter else { return };
         let me = ctx.current_id();
+        ctx.connect::<MatterEvent>(matter, move |ctx, s| {
+            let heard = (s.kind, s.at);
+            if let Some(game) = ctx.tree().get_as_mut::<Game>(me) {
+                game.heard.push(heard);
+            }
+        });
         ctx.connect::<MatterNeeded>(matter, move |ctx, s| {
             let start = std::time::Instant::now();
             let (from, size) = ((s.at - NODE).as_ivec2(), s.size.as_ivec2());
@@ -337,6 +345,87 @@ fn the_picture_stays_and_little_of_it_is_sent() {
     }
     assert_eq!(area, 512.0 * 384.0);
     assert!((1..=4).contains(&parts));
+}
+
+/// A fire's lights and what happens to it are told at its own place in the
+/// world, however often the box has moved; filling and catching up is told
+/// to nobody.
+#[test]
+fn a_fire_shines_and_hisses_where_it_burns() {
+    let mut p = Play::new(700.0, None);
+    p.step();
+    let fire = Vec2::new(760.0, Play::surface(760.0) - 24.0);
+    let put = |p: &mut Play, off: Vec2, w: i32, h: i32, name: &str| {
+        let at = (fire + off - NODE - p.matter().corner()).as_ivec2();
+        let what = stuff(name).unwrap();
+        p.matter().world().fill_rect(at.x, at.y, w, h, what)
+    };
+    // A stone dish of embers.
+    put(&mut p, Vec2::new(-14.0, 3.0), 28, 3, "stone");
+    put(&mut p, Vec2::new(-14.0, -3.0), 3, 6, "stone");
+    put(&mut p, Vec2::new(11.0, -3.0), 3, 6, "stone");
+    assert_eq!(put(&mut p, Vec2::new(-11.0, -3.0), 22, 6, "ember"), 132);
+    let play = |p: &mut Play, n: u32| {
+        for _ in 0..n {
+            p.step();
+            p.tree.process(&mut p.h.servers(), DT);
+        }
+    };
+    let lights = |p: &mut Play| {
+        let to = p.tree.global_transform(p.matter);
+        let mut out = Vec::new();
+        Node::lights(p.matter(), to, &mut out);
+        out
+    };
+    play(&mut p, 60);
+    let mut before = lights(&mut p);
+    let bright = before[0].energy;
+
+    // The box moves on each way under it: the light does not even start.
+    let (mut moves, mut corner) = (0, p.matter().corner());
+    for x in [900.0, 640.0, 860.0] {
+        while p.hero().x != x {
+            let step = p.hero().x + (x - p.hero().x).clamp(-6.0, 6.0);
+            p.carry(step);
+            p.tree.process(&mut p.h.servers(), DT);
+            let now = lights(&mut p);
+            assert_eq!(now.len(), 2, "a wide one and a small one");
+            for (l, was) in now.iter().zip(&before) {
+                // Over it, with the flames; a move of the box is 64 pixels.
+                let off = l.center - fire;
+                assert!(off.x.abs() < 6.0 && off.y.abs() < 14.0, "{off}");
+                assert!((l.center - was.center).length() < 3.0, "{l:?} {was:?}");
+            }
+            before = now.clone();
+            assert!(now[0].energy > bright * 0.6, "{now:?}, was {bright}");
+            moves += (p.matter().corner() != corner) as u32;
+            corner = p.matter().corner();
+        }
+    }
+    assert!(moves >= 6, "{moves}");
+
+    p.game().heard.clear();
+    assert!(put(&mut p, Vec2::new(-6.0, -12.0), 12, 6, "water") > 60);
+    play(&mut p, 40);
+    let hissed: Vec<Vec2> = p.game().heard.iter().map(|h| h.1).collect();
+    assert!(p.game().heard.iter().any(|h| h.0 == Happening::Hissed));
+    for at in hissed {
+        assert!((at - fire).length() < 30.0, "{at} for {fire}");
+    }
+
+    // Out of the box it lights nothing.
+    p.carry(2600.0);
+    play(&mut p, 90);
+    assert!(lights(&mut p).is_empty());
+
+    // New ground and slept ground, there and back: not a word of either.
+    let mut p = Play::new(700.0, None);
+    play(&mut p, 300);
+    p.game().heard.clear();
+    p.carry(3000.0);
+    p.carry(700.0);
+    let heard = &p.game().heard;
+    assert!(heard.is_empty(), "{:?}", &heard[..heard.len().min(5)]);
 }
 
 /// While a part is filled nothing else can be changed, and a box with walls

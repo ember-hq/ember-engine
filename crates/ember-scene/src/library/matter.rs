@@ -362,11 +362,12 @@ impl Matter2D {
         if !happened.is_empty() {
             let node = ctx.current_id();
             let space = ctx.tree().parent_transform(node) * self.transform.to_affine();
+            let corner = self.corner();
             for e in &happened {
                 ctx.emit_deferred(MatterEvent {
                     node,
                     kind: e.kind,
-                    at: space.transform_point2(e.at.into()),
+                    at: space.transform_point2(corner + Vec2::from(e.at)),
                     amount: e.amount,
                 });
             }
@@ -491,7 +492,10 @@ impl Node for Matter2D {
         };
         let tint = tint(Color::WHITE, self.modulate);
         let shader = self.sky.flatten().filter(|_| self.tinted());
-        let values = [self.snow_light, self.snow_shade].map(|c| [c.r, c.g, c.b, 1.0]);
+        let [light, shade] = [self.snow_light, self.snow_shade].map(|c| [c.r, c.g, c.b, 1.0]);
+        // The picture of a box that scrolls is a ring (`matter.eshader`).
+        let ring = if self.scrolls { 2.0 } else { 1.0 };
+        let values = [light, [shade[0], shade[1], shade[2], ring]];
         for (dst, src) in self.picture_parts() {
             let Some(shader) = shader else {
                 ctx.render().draw_sprite(texture, dst, Some(src), tint);
