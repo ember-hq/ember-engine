@@ -312,6 +312,16 @@ impl Stats {
     }
 }
 
+/// The share of `frames` longer than [`FRAME_60`], in per cent: the ones
+/// a 60 Hz screen would show late. `None` for no frames.
+fn over_60(frames: &[f64]) -> Option<f64> {
+    if frames.is_empty() {
+        return None;
+    }
+    let over = frames.iter().filter(|&&ms| ms > FRAME_60).count();
+    Some(over as f64 * 100.0 / frames.len() as f64)
+}
+
 /// One case's numbers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CaseResult {
@@ -325,6 +335,11 @@ pub struct CaseResult {
     pub frame: Stats,
     /// The engine's frame on the CPU.
     pub work: Stats,
+    /// How many frames in a hundred took longer than a 60 Hz screen
+    /// waits (`over_60`). Shown, never a failure: a case near 16.7 ms
+    /// goes from none to all on noise. Not in older reports.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub over_60: Option<f64>,
     /// The process's peak resident memory, in megabytes (`None` where
     /// the system does not say).
     pub peak_mb: Option<f64>,
@@ -443,6 +458,9 @@ pub struct Step {
     pub frames: u32,
     pub frame: Stats,
     pub work: Stats,
+    /// As [`CaseResult::over_60`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub over_60: Option<f64>,
     /// What the program held at the step's last frame, in megabytes
     /// ([`crate::alloc_count::live`]): two steps apart say what a node
     /// holds (Q13). `None` when the program does not count.
@@ -564,6 +582,7 @@ fn steps_of(timed: &Timed) -> Vec<(Step, std::ops::Range<usize>)> {
                     frames: kept.len() as u32,
                     frame: Stats::of(&frame),
                     work: Stats::of(&work),
+                    over_60: over_60(&frame),
                     heap_mb: timed
                         .heap_at
                         .get(end - 1)
@@ -590,6 +609,7 @@ impl CaseResult {
             load_ms: timed.load_ms,
             frame: Stats::of(&frame),
             work: Stats::of(&work),
+            over_60: over_60(&frame),
             peak_mb,
             nodes: timed.nodes,
             draw_calls: (timed.render.draws > 0).then(|| timed.render.draw_calls_guess()),
@@ -621,6 +641,7 @@ impl CaseResult {
         result.frames = last.frames;
         result.frame = last.frame;
         result.work = last.work;
+        result.over_60 = last.over_60;
         result.nodes = last.nodes;
         result.allocs = Allocs::of(timed.allocs.get(range).unwrap_or_default());
         result.steps = steps.into_iter().map(|(s, _)| s).collect();
@@ -636,6 +657,7 @@ impl CaseResult {
             load_ms: 0.0,
             frame: Stats::default(),
             work: Stats::default(),
+            over_60: None,
             peak_mb,
             nodes: 0,
             draw_calls: None,
@@ -666,6 +688,9 @@ impl CaseResult {
             load_ms: med(&|r| r.load_ms),
             frame: stats(&|r| r.frame),
             work: stats(&|r| r.work),
+            over_60: first
+                .over_60
+                .map(|_| med(&|r| r.over_60.unwrap_or_default())),
             peak_mb: first
                 .peak_mb
                 .map(|_| med(&|r| r.peak_mb.unwrap_or_default())),
@@ -701,6 +726,9 @@ impl CaseResult {
                             frames: first.steps[i].frames,
                             frame: stats(&|r| r.steps[i].frame),
                             work: stats(&|r| r.steps[i].work),
+                            over_60: first.steps[i]
+                                .over_60
+                                .map(|_| med(&|r| r.steps[i].over_60.unwrap_or_default())),
                             heap_mb: first.steps[i]
                                 .heap_mb
                                 .map(|_| med(&|r| r.steps[i].heap_mb.unwrap_or_default())),
@@ -918,6 +946,15 @@ fn count(v: f64) -> String {
     }
 }
 
+/// A share of frames for a table: `0%`, `0.3%`, `100%`.
+fn share(v: Option<f64>) -> String {
+    match v {
+        None => "–".into(),
+        Some(v) if v == v.round() => format!("{v:.0}%"),
+        Some(v) => format!("{v:.1}%"),
+    }
+}
+
 /// `+12%`, with `**slower**` (or `**bigger**`) past the tolerance.
 fn change_text(x: &Change) -> String {
     let word = if x.what == "peak memory" || x.what == ALLOCATIONS {
@@ -988,24 +1025,35 @@ pub fn markdown(report: &Report, compared: Option<(&Report, &[Change], u32)>) ->
         })
     };
     s.push_str(
-        "| Case | Mean frame | p95 frame | Max frame | Mean work | Open | Peak memory | Nodes | Draw calls | Allocations a frame |",
+        "| Case | Mean frame | p95 frame | Max frame | Over 16.7 ms | Mean work | Open | Peak memory | Nodes | Draw calls | Allocations a frame |",
     );
     if with_base {
         s.push_str(" vs baseline (mean / p95 / memory / allocations) |");
     }
-    s.push_str("\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+    s.push_str("\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
     if with_base {
         s.push_str("---|");
     }
     s.push('\n');
     for c in report.cases.iter().filter(|c| c.frames > 0) {
+        // The baseline's share beside it where the two differ.
+        let before = compared
+            .and_then(|(base, ..)| base.case(&c.name))
+            .and_then(|b| b.over_60);
+        let over = match before {
+            Some(_) if share(before) != share(c.over_60) => {
+                format!("{} (was {})", share(c.over_60), share(before))
+            }
+            _ => share(c.over_60),
+        };
         let _ = write!(
             s,
-            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
             c.name,
             ms(c.frame.mean),
             ms(c.frame.p95),
             ms(c.frame.max),
+            over,
             ms(c.work.mean),
             ms(c.load_ms),
             c.peak_mb
@@ -1026,11 +1074,12 @@ pub fn markdown(report: &Report, compared: Option<(&Report, &[Change], u32)>) ->
         s.push('\n');
     }
     for f in &report.failed {
-        let _ = writeln!(s, "| {} | **failed**: {} ||||||||", f.name, cell(&f.why));
+        let _ = writeln!(s, "| {} | **failed**: {} |||||||||", f.name, cell(&f.why));
     }
     s.push('\n');
     s.push_str(
-        "*Frame*: one frame with the GPU done (`glFinish`); *work*: the engine's frame on the \
+        "*Frame*: one frame with the GPU done (`glFinish`); *over 16.7 ms*: \
+         the share of frames a 60 Hz screen would show late; *work*: the engine's frame on the \
          CPU (scripts, physics, nodes, draw calls). *Open*: building the scene (the editor: \
          opening the game). Peak memory is the process's. *Allocations a frame*: what the \
          frame's work asks the allocator for, the Luau VM's included, and the bytes asked. A \
@@ -1058,15 +1107,17 @@ pub fn markdown(report: &Report, compared: Option<(&Report, &[Change], u32)>) ->
                 c.at_60.map_or_else(|| "?".into(), |f| f.text())
             );
             s.push_str(
-                "| Nodes | Mean frame | p95 frame | Mean work | Held |\n|---:|---:|---:|---:|---:|\n",
+                "| Nodes | Mean frame | p95 frame | Over 16.7 ms | Mean work | Held |\n\
+                 |---:|---:|---:|---:|---:|---:|\n",
             );
             for step in &c.steps {
                 let _ = writeln!(
                     s,
-                    "| {} | {} | {} | {} | {} |",
+                    "| {} | {} | {} | {} | {} | {} |",
                     step.nodes,
                     ms(step.frame.mean),
                     ms(step.frame.p95),
+                    share(step.over_60),
                     ms(step.work.mean),
                     step.heap_mb
                         .map_or_else(|| "–".into(), |m| format!("{m:.1} MB"))
@@ -2220,6 +2271,7 @@ mod tests {
                 p95: p95 / 2.0,
                 max: p95,
             },
+            over_60: Some(0.0),
             peak_mb: Some(mb),
             nodes: 10,
             draw_calls: None,
@@ -2241,6 +2293,7 @@ mod tests {
                 max: mean,
             },
             work: Stats::default(),
+            over_60: Some(0.0),
             heap_mb: Some(10.0 + nodes as f64 * 512.0 / (1024.0 * 1024.0)),
         }
     }
@@ -2291,6 +2344,40 @@ mod tests {
         // Order does not matter.
         let s = Stats::of(&[5.0, 1.0, 9.0, 3.0]);
         assert_eq!((s.p95, s.max), (9.0, 9.0));
+    }
+
+    #[test]
+    fn frames_over_a_60_hz_screen_s_wait_are_counted() {
+        assert_eq!(over_60(&[]), None);
+        // Just within 16.7 ms is within it.
+        assert_eq!(over_60(&[1.0, FRAME_60, 17.0, 40.0]), Some(50.0));
+        // The warm-up's long frame does not count.
+        let timed = Timed {
+            frames: vec![(1.0, 90.0), (1.0, 2.0), (1.0, 20.0), (1.0, 2.0), (1.0, 2.0)],
+            ..Timed::default()
+        };
+        let r = CaseResult::from_timed("x", &timed, 1, None);
+        assert_eq!(r.over_60, Some(25.0));
+        // Runs merge by their median.
+        let run = |over| CaseResult {
+            over_60: Some(over),
+            ..result("a", 1.0, 1.0, 1.0)
+        };
+        let merged = CaseResult::median(&[run(4.0), run(0.0), run(1.0)]).unwrap();
+        assert_eq!(merged.over_60, Some(1.0));
+        // Shown beside the baseline's, never a failure.
+        let (base, now) = (report(vec![run(0.0)]), report(vec![run(12.5)]));
+        let changes = compare(&base, &now, 25);
+        assert!(changes.iter().all(|c| !c.worse));
+        let md = markdown(&now, Some((&base, &changes, 25)));
+        assert!(md.contains("| 12.5% (was 0%) |"), "{md}");
+        // A baseline from before has none, and still reads.
+        let old = serde_json::to_string(&base)
+            .unwrap()
+            .replace("\"over_60\":0.0,", "");
+        let old: Report = serde_json::from_str(&old).unwrap();
+        assert_eq!(old.cases[0].over_60, None);
+        assert!(markdown(&now, Some((&old, &[], 25))).contains("| 12.5% |"));
     }
 
     #[test]
