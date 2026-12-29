@@ -16,6 +16,13 @@ the starter kit.
   in all of them is told from one the computer was busy in. `--slow N`
   sets how many, and turns it on for the suite's cases.
 
+### Fixed
+
+- **An endless map stutters less when a new part of it loads.** The
+  collisions of a `ChunkedTileMap`'s ground are read about seven times
+  faster: a row reads its chunks directly, where it looked every tile up
+  on its own. The collisions themselves are the same.
+
 ## [0.6.1] — 2026-12-29
 
 Bug fixes only. No game has to change anything.
