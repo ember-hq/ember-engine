@@ -147,8 +147,8 @@ fn a_split_off_piece_keeps_the_texture_name_and_groups() {
     // picture again).
     let mut s = CarvableSprite::new("art/log.png");
     s.load_images(
-        ("art/log.png".into(), String::new(), String::new()),
-        (Some(log_image(100, 20)), None, None),
+        ["art/log.png".into(), "".into(), "".into(), "".into()],
+        [Some(log_image(100, 20)), None, None, None],
     );
     let (mut g, id) = game(s.at(Vec2::new(300.0, 200.0)), false);
     g.tree.add_to_group(id, "wood");
@@ -346,4 +346,71 @@ fn a_texture_path_loads_its_own_copy() {
     g.process(0.016);
     assert_eq!(log(&mut g, id).area(), solid);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A 40 × 20 log whose rows 6 to 9 carry weight.
+fn cored() -> CarvableSprite {
+    let mut core = Image::new(40, 20);
+    for y in 6..10 {
+        for x in 0..40 {
+            core.set_pixel(x, y, Color::WHITE);
+        }
+    }
+    let mut s = CarvableSprite::new("art/log.png");
+    s.core_mask = "art/log_core.png".into();
+    s.load_images(
+        [
+            "art/log.png".into(),
+            "".into(),
+            "".into(),
+            "art/log_core.png".into(),
+        ],
+        [Some(log_image(40, 20)), None, None, Some(core)],
+    );
+    s.rebuild_shapes();
+    s
+}
+
+fn covered(s: &CarvableSprite) -> u32 {
+    s.collision_rects().iter().map(|r| r.area()).sum()
+}
+
+#[test]
+fn only_the_core_collides_and_the_rest_snaps() {
+    let mut s = cored();
+    assert_eq!(s.area(), 800, "every pixel is drawn");
+    assert_eq!(covered(&s), 160, "the core collides");
+    let was = s.shapes_version();
+    // Something hard below the middle of the picture, across the core too.
+    let gone = s.snap_twigs(|p| p.y > -2.0);
+    assert_eq!(gone, 400, "rows 8 to 19 less the core's two");
+    s.rebuild_shapes();
+    assert_eq!((s.area(), covered(&s)), (400, 160));
+    assert_eq!(s.shapes_version(), was, "what collides is as it was");
+    // Without a core nothing snaps.
+    let mut plain = CarvableSprite::from_image(log_image(40, 20));
+    plain.rebuild_shapes();
+    assert_eq!(plain.snap_twigs(|_| true), 0);
+}
+
+#[test]
+fn pieces_keep_their_part_of_the_core() {
+    let (mut g, id) = game(cored(), false);
+    // Sawn across, then a slab with no core cut off the bigger piece.
+    log(&mut g, id).carve_line(Vec2::new(-10.0, -20.0), Vec2::new(-10.0, 20.0), 2.0);
+    g.process(0.016);
+    let root = g.tree.root().unwrap();
+    let find = |g: &Game, name: &str| {
+        let all = g.tree.children(root).to_vec();
+        let named = |n: &&NodeId| g.tree.get(**n).unwrap().name() == name;
+        *all.iter().find(named).unwrap()
+    };
+    let end = find(&g, "Log_1");
+    let end = log(&mut g, end);
+    assert_eq!((end.area(), covered(end)), (9 * 20, 9 * 4));
+    log(&mut g, id).carve_line(Vec2::new(-30.0, 4.0), Vec2::new(30.0, 4.0), 2.0);
+    g.process(0.016);
+    let slab = find(&g, "Log_2");
+    let slab = log(&mut g, slab);
+    assert_eq!(covered(slab), slab.area(), "no core in it: all collides");
 }

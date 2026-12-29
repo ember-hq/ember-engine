@@ -145,6 +145,66 @@ fn bodies(tree: &NodeTree, order: &[NodeId]) -> Vec<Body> {
     out
 }
 
+/// The carvable sprites of awake rigid bodies that have twigs to break, each
+/// with its body's collision mask.
+fn twiggy(tree: &NodeTree, order: &[NodeId]) -> Vec<(NodeId, u32)> {
+    let mut out = Vec::new();
+    for &id in order {
+        let Some(body) = tree.get_as::<RigidBody2D>(id).filter(|b| !b.sleeping) else {
+            continue;
+        };
+        for &child in tree.children(id) {
+            if tree
+                .get_as::<CarvableSprite>(child)
+                .is_some_and(CarvableSprite::has_core)
+            {
+                out.push((child, body.collision_mask));
+            }
+        }
+    }
+    out
+}
+
+/// One broken twig pixel in this many lies on the ground as litter: needles
+/// and twigs are mostly air.
+const LITTER: usize = 4;
+
+/// Breaks the twigs of `sprite` that are in the hard ground of the matter
+/// `id`, and leaves some of them on it. `to` takes the sprite's space to the
+/// matter's.
+fn snap_twigs(tree: &mut NodeTree, id: NodeId, to: Affine2, sprite: NodeId, mask: u32) {
+    let Some(matter) = tree.get_as_mut::<Matter2D>(id) else {
+        return;
+    };
+    if matter.collision_layer & mask == 0 {
+        return;
+    }
+    // Out of the tree while the sprite is changed.
+    let Some(mut world) = matter.world.take() else {
+        return;
+    };
+    let mut broken = Vec::new();
+    if let Some(sprite) = tree.get_as_mut::<CarvableSprite>(sprite) {
+        sprite.snap_twigs(|p| {
+            let p = to.transform_point2(p);
+            let at = (p.x.floor() as i32, p.y.floor() as i32);
+            let snaps = world.snaps(at.0, at.1);
+            if snaps {
+                broken.push(at);
+            }
+            snaps
+        });
+    }
+    if let Some(wood) = ember_matter::stuff("fresh wood") {
+        for &(x, y) in broken.iter().step_by(LITTER) {
+            world.litter(x, y, wood);
+        }
+    }
+    if let Some(matter) = tree.get_as_mut::<Matter2D>(id) {
+        matter.world = Some(world);
+    }
+}
+
 /// Tells every `Matter2D` of `order` where the bodies are: feet print its
 /// snow, and it makes the ground round them.
 pub(crate) fn follow(tree: &mut NodeTree, order: &[NodeId]) {
@@ -157,8 +217,13 @@ pub(crate) fn follow(tree: &mut NodeTree, order: &[NodeId]) {
         return;
     }
     let bodies = bodies(tree, order);
+    let twiggy = twiggy(tree, order);
     for id in matters {
         let inside = tree.global_transform(id).inverse();
+        for &(sprite, mask) in &twiggy {
+            let to = inside * tree.global_transform(sprite);
+            snap_twigs(tree, id, to, sprite, mask);
+        }
         let Some(matter) = tree.get_as_mut::<Matter2D>(id) else {
             continue;
         };
