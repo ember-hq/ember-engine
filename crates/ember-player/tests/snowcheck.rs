@@ -14,8 +14,16 @@ use ember::scene::{ChunkedTileMap, KinematicBody2D, NodeId, NodeName, SceneLoop,
 use ember::servers::{MockAudio, MockRenderer};
 
 const GAME: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/snowcheck");
-/// Frames slower than this count as stutters (a 60 Hz frame).
-const BUDGET_MS: f64 = 1000.0 / 60.0;
+/// Frames slower than this count as stutters: a 60 Hz frame. Falling snow
+/// deepens every column at once about every 19 frames, and the next step
+/// makes all its collision again: 0.2 ms in a release build, but some
+/// 3 ms in a debug one and six times that on a slow Windows machine. So a
+/// debug build has three frames.
+const BUDGET_MS: f64 = if cfg!(debug_assertions) {
+    3.0 * 1000.0 / 60.0
+} else {
+    1000.0 / 60.0
+};
 
 type Game = SceneLoop<MockRenderer, MockAudio>;
 
