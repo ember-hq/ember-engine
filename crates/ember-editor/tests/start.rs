@@ -87,6 +87,12 @@ fn a_name_suggests_a_slug() {
     assert!(is_slug("my-game-2"));
     assert!(!is_slug("My Game"));
     assert!(!is_slug(""));
+    // The project file takes no `-` at an end.
+    for bad in ["hop-", "-x", "-"] {
+        assert!(!is_slug(bad), "{bad}");
+        let project = ember_assets::project::Project::new("Hop", bad, "main.escene");
+        assert!(project.validate().is_err(), "{bad}");
+    }
 }
 
 #[test]
@@ -845,4 +851,38 @@ fn the_start_screen_offers_every_built_in_demo_with_its_length() {
         assert_eq!(b.hint, demo.length);
     }
     let _ = std::fs::remove_dir_all(home);
+}
+
+/// A game opened by a path from the current folder is known by its whole
+/// path: the recent list, the bridge and ⇧F5 use it from elsewhere.
+#[cfg(unix)]
+#[test]
+fn a_game_opened_by_a_relative_path_is_known_by_its_whole_path() {
+    let here = std::env::current_dir().unwrap();
+    let dir = temp_dir("relative");
+    let path = game(&dir, "Near", "empty").create().unwrap();
+    // The game as a path from here: up to the root, then down to it.
+    let up: PathBuf = here.components().skip(1).map(|_| "..").collect();
+    let near = up.join(path.strip_prefix("/").unwrap());
+    assert!(near.is_relative() && near.is_dir());
+    let opened = open_project(&near, Arc::new(classes())).unwrap();
+    assert!(opened.dir.is_absolute(), "{}", opened.dir.display());
+    assert_eq!(opened.app.project.as_ref().unwrap().0, opened.dir);
+    assert_eq!(opened.app.scene_root.as_deref(), Some(opened.dir.as_path()));
+    assert!(opened.app.doc.path().unwrap().starts_with(&opened.dir));
+}
+
+/// The project file named from inside its folder (`ember-editor
+/// game.eproject`): the folder is the current one.
+#[test]
+fn a_bare_project_file_names_the_current_folder() {
+    let dir = temp_dir("bare");
+    let path = game(&dir, "Bare", "empty").create().unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_ember-editor"))
+        .args(["check", PROJECT_FILE])
+        .current_dir(&path)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(said.contains("ok: 1 scenes"), "{said}");
 }
