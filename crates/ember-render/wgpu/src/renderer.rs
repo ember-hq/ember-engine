@@ -45,7 +45,7 @@ use glam::{Affine2, Vec2};
 
 use crate::gpu::{FORMAT, Gpu, Look, Vertex};
 use crate::shaders::{Frame, Lay, Program, Shaders};
-use crate::window::WindowLink;
+use crate::window::{WindowLink, surface_size};
 
 mod lights;
 
@@ -321,6 +321,7 @@ impl WgpuRenderer {
     pub fn offscreen(width: u32, height: u32) -> Result<Self, String> {
         let gpu = crate::gpu::gpu()?;
         let (width, height) = (width.max(1), height.max(1));
+        gpu.takes("a picture", width, height)?;
         let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("ember frame"),
             size: wgpu::Extent3d {
@@ -394,7 +395,12 @@ impl WgpuRenderer {
         height: u32,
         scale: f32,
     ) -> Result<(Self, WindowLink), String> {
-        let (width, height) = (width.max(1), height.max(1));
+        let scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
+        let (width, height, scale) = surface_size(width, height, scale, gpu.most());
         let caps = surface.get_capabilities(&gpu.adapter);
         let mut config = surface
             .get_default_config(&gpu.adapter, width, height)
@@ -429,11 +435,6 @@ impl WgpuRenderer {
             beside: None,
             link: link.clone(),
         }));
-        let scale = if scale.is_finite() && scale > 0.0 {
-            scale
-        } else {
-            1.0
-        };
         let drawn = if readable { format } else { FORMAT };
         Ok((Self::on(gpu, target, drawn, width, height, scale), link))
     }
@@ -636,8 +637,9 @@ impl WgpuRenderer {
         // Inside the target, as wgpu asks; an empty box draws nothing.
         let x0 = x.clamp(0, self.width as i32);
         let y0 = y.clamp(0, self.height as i32);
-        let x1 = (x + w).clamp(0, self.width as i32);
-        let y1 = (y + h).clamp(0, self.height as i32);
+        // A clip "with no end" is as wide as a number can be.
+        let x1 = x.saturating_add(w).clamp(0, self.width as i32);
+        let y1 = y.saturating_add(h).clamp(0, self.height as i32);
         Some((
             x0 as u32,
             y0 as u32,
@@ -1104,6 +1106,11 @@ impl WgpuRenderer {
                 };
                 write(&self.gpu, &page.texture, 0, dirty.rows.start, &rows);
             } else if let Some(page) = self.text.page(font, dirty.page) {
+                // A character many times as wide as high: left out.
+                if let Err(e) = self.gpu.takes("a glyph", page.width(), page.height()) {
+                    ember_core::log_warn!("⚠️  text: {e}");
+                    continue;
+                }
                 let filter = match self.text.sharp(font) {
                     true => TextureFilter::Nearest,
                     false => TextureFilter::Linear,
@@ -1418,7 +1425,11 @@ impl WgpuRenderer {
 
     /// Grow the canvas by a whole number onto its second picture,
     /// `width` × `height` pixels, each of its pixels a sharp square.
+    /// `false` when the GPU takes none that large.
     fn grow(&mut self, width: u32, height: u32) -> bool {
+        if width.max(height) > self.gpu.most() {
+            return false;
+        }
         // The list is sent first: it may still read the picture as it
         // was grown the last time.
         self.flush_between();
@@ -1532,10 +1543,13 @@ impl WgpuRenderer {
         let Some((width, height, scale)) = window.link.take_size() else {
             return;
         };
-        let (width, height) = (width.max(1), height.max(1));
-        if scale.is_finite() && scale > 0.0 {
-            self.scale = scale;
-        }
+        let most = self.gpu.most();
+        let scale = match scale.is_finite() && scale > 0.0 {
+            true => scale,
+            false => self.scale,
+        };
+        let (width, height, scale) = surface_size(width, height, scale, most);
+        self.scale = scale;
         if (width, height) != (self.width, self.height) {
             (self.width, self.height) = (width, height);
             (window.config.width, window.config.height) = (width, height);
@@ -2207,12 +2221,11 @@ impl RenderingServer for WgpuRenderer {
         clear: Color,
     ) -> bool {
         self.draw_queued();
-        let most = self.gpu.device.limits().max_texture_dimension_2d;
         if self.inside.is_some()
             || !self.layers.is_empty()
             || width == 0
             || height == 0
-            || width.max(height) > most
+            || width.max(height) > self.gpu.most()
         {
             return false;
         }
@@ -2538,6 +2551,9 @@ impl RenderingServer for WgpuRenderer {
         if image.width() == 0 || image.height() == 0 {
             return Err(ServerError::Backend("empty image".into()));
         }
+        self.gpu
+            .takes("a picture", image.width(), image.height())
+            .map_err(ServerError::Backend)?;
         // Smoothed until the engine says otherwise.
         let filter = TextureFilter::Linear;
         let made = picture(
