@@ -128,7 +128,19 @@ jobs:
   # Mesa llvmpipe in Firefox and WebKit), so the times are for comparing
   # runs, not real-device numbers (docs/guides/browser-matrix.md).
   browsers:
-    name: browser matrix
+    name: browser matrix${{ matrix.suffix }}
+    # Twice, side by side: today's page, and the coming one drawn with
+    # wgpu (ADR-150), on the same games.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suffix: ""
+            flag: ""
+            out: browser-matrix
+          - suffix: " (wgpu)"
+            flag: --wgpu
+            out: browser-matrix-wgpu
     # A named Ubuntu, not `latest`: Playwright installs its browsers for
     # the Ubuntu versions it knows, and `latest` moved to one that the
     # pinned playwright-core does not know. Move the two together.
@@ -139,6 +151,8 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.out }}
       # For the native player, which lists a game's files; Mesa for
       # software WebGL.
       - name: Linux libraries
@@ -170,11 +184,11 @@ jobs:
         working-directory: scripts/browser-matrix
         run: npx --no-install playwright-core install-deps chromium firefox webkit
       - name: Web builds
-        run: node scripts/browser-matrix/matrix.mjs --build-only
+        run: node scripts/browser-matrix/matrix.mjs ${{ matrix.flag }} --build-only
       # The gate itself: a page that logs a console error must fail.
       - name: The matrix fails on a console error
         run: |
-          if env -u GITHUB_STEP_SUMMARY node scripts/browser-matrix/matrix.mjs --no-build \
+          if env -u GITHUB_STEP_SUMMARY node scripts/browser-matrix/matrix.mjs ${{ matrix.flag }} --no-build \
               --browsers chromium --games crates/ember-player/demo --frames 60 \
               --inject-error "glBindTexture called with an already deleted texture ID 7!"; then
             echo "::error::the browser matrix passed a page with a console error"
@@ -183,16 +197,16 @@ jobs:
       # Firefox with a window, on a virtual display: headless, it finds no
       # GL driver on Linux ("Exhausted GL driver options") and has no WebGL.
       - name: browser matrix
-        run: xvfb-run -a -s "-screen 0 1280x720x24" node scripts/browser-matrix/matrix.mjs --no-build --headed firefox
+        run: xvfb-run -a -s "-screen 0 1280x720x24" node scripts/browser-matrix/matrix.mjs ${{ matrix.flag }} --no-build --headed firefox
       - name: Upload the screenshots and results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: browser-matrix
+          name: ${{ matrix.out }}
           path: |
-            target/browser-matrix/*.png
-            target/browser-matrix/results.json
-            target/browser-matrix.md
+            target/${{ matrix.out }}/*.png
+            target/${{ matrix.out }}/results.json
+            target/${{ matrix.out }}.md
           if-no-files-found: ignore
 
   # The untouched platforms (docs/guides/untouched-platforms.md): what

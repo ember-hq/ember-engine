@@ -207,7 +207,7 @@ web-sound-check: ## Play tones through ember-audio-web in headless Chromium and 
 # The browser matrix (Q7): Playwright and its browsers live in
 # scripts/browser-matrix (package-lock.json pins the version).
 BROWSERS ?=
-browsers: ## Play four web builds in headless Chromium, Firefox, WebKit: errors fail, frame times in target/browser-matrix.md [BROWSERS="--browsers webkit"]
+browsers: ## Play four web builds in headless Chromium, Firefox, WebKit: errors fail, frame times in target/browser-matrix.md [BROWSERS="--wgpu --browsers webkit"]
 	@test -d scripts/browser-matrix/node_modules/playwright-core || \
 		(cd scripts/browser-matrix && npm ci --no-audit --no-fund)
 	cd scripts/browser-matrix && npx --no-install playwright-core install chromium firefox webkit

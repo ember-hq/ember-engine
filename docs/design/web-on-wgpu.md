@@ -207,6 +207,10 @@ Each is one pull request, and today's web build works after each.
 2, 3, 4 and 6 can run side by side at once. 5 needs 2 and 4; 7 needs 5;
 8 needs 3 and 5, and can overlap 6 and 7. 9 needs them all, then 10.
 
+**Where it is.** 1 to 8 are written. In 8, `build-player-web.sh <game>
+--wgpu` makes the page and CI plays the matrix on both builds. Numbers
+for 9 are in section 8.
+
 ## 7. What was run
 
 On a Mac (Apple silicon), rustc 1.100.1, browsers headless.
@@ -240,3 +244,42 @@ On a Mac (Apple silicon), rustc 1.100.1, browsers headless.
 Not checked: Firefox (it does not start headless on this macOS), a real
 GPU in a browser, phones, frame times, a lost context, a scale other
 than 1, and the engine's own scenes on this renderer in a page.
+
+## 8. The whole player on wgpu
+
+The engine's own checks, headless, on a Mac (Apple silicon):
+
+- `web-check.mjs` on the demo and the check game: no failed check in
+  Chromium 148 and WebKit 26.4. It covers saves after a reload, keys,
+  paste, copy, fullscreen, a caught and an uncaught script error.
+- The browser matrix's four games in both: no error, no blank canvas.
+- A pad made up in the page is read, and rumbles.
+
+**A start function takes the place of `main`.** wasm-bindgen runs `main`
+only in a module that has no `#[wasm_bindgen(start)]`. The host has one,
+because a game may read its save first thing in `main` and must find the
+page's storage there. So it calls `main` itself, after the hooks. Without
+that call the page loads, runs nothing and says nothing.
+
+**Size** of the player, names taken out, gzipped:
+
+| Build | macroquad | wgpu |
+| --- | --- | --- |
+| As built today | 1.93 MB | 3.22 MB |
+| `opt-level = "s"`, LTO, one codegen unit | 1.62 MB | 2.54 MB |
+
+**Frame times**, mean, from the matrix; *work* is the time in the game's
+frame code:
+
+| Game | Chromium (software) | its work | WebKit | its work |
+| --- | --- | --- | --- | --- |
+| Demo | 8.3, was 8.3 ms | 0.29, was 0.21 | 33.3, was 33.3 | 4.0, was 1.4 |
+| Lit check | 13.4, was 17.2 ms | 0.38, was 0.16 | 33.3, was 33.3 | 5.8, was 1.0 |
+
+Headless WebKit shows 30 frames a second whatever is drawn. Its *work* is
+what to look at before the default changes: four times as much, and
+phones are slower.
+
+Not checked: Firefox here (CI's matrix has it), the whole player on
+WebGPU (headless Chromium finds no adapter and takes WebGL2), a real
+browser window, phones, a real pad, and how it sounds.
