@@ -218,6 +218,10 @@ differently:
 
 ### Fixed
 
+- **An endless map stutters less when a new part of it loads.** The
+  collisions of a `ChunkedTileMap`'s ground are read about seven times
+  faster: a row reads its chunks directly, where it looked every tile up
+  on its own. The collisions themselves are the same.
 - On the web, what a game built in Rust logs before its window opens
   reaches the browser's console, and the profiler has its clock there.
 
