@@ -533,3 +533,60 @@ fn a_broken_import_file_is_not_replaced() {
     files.rename("art/sky.png", "art/night.png").unwrap();
     assert_eq!(read(&root, "import.ron"), broken);
 }
+
+/// Exports leave out `tools`, `export` and `target` at the top of the
+/// game only: deeper, they are folders of the game like any other.
+#[test]
+fn a_folder_named_tools_inside_another_is_the_games() {
+    let (files, root) = game();
+    write(&root, "scripts/tools/x.luau", "return \"art/sky.png\"\n");
+    write(&root, "scenes/target/range.escene", "()");
+    write(&root, "export/web/x.luau", "return \"art/sky.png\"\n");
+    let all = all_folders(&root);
+    assert!(all.contains("scripts/tools") && all.contains("scenes/target"));
+    assert!(!all.contains("tools") && !all.contains("export"));
+    assert!(
+        files
+            .list(&all)
+            .iter()
+            .any(|f| f.rel == "scripts/tools/x.luau")
+    );
+    let moved = files.rename("art/sky.png", "art/night.png").unwrap();
+    assert!(
+        moved.rewritten.contains(&"scripts/tools/x.luau".into()),
+        "{:?}",
+        moved.rewritten
+    );
+    assert_eq!(
+        read(&root, "scripts/tools/x.luau"),
+        "return \"art/night.png\"\n"
+    );
+    assert_eq!(read(&root, "export/web/x.luau"), "return \"art/sky.png\"\n");
+}
+
+/// A folder comes in with every folder in it, or not at all.
+#[test]
+fn a_folder_import_is_whole_or_nothing() {
+    let (files, root) = game();
+    let outside = temp("outside");
+    write(&outside, "pack/a.png", "png");
+    write(&outside, "pack/tools/pick.png", "png");
+    assert_eq!(
+        files.import(&outside.join("pack"), "").unwrap(),
+        ["pack/tools/pick.png", "pack/a.png"]
+    );
+    // Another game: its exports and tools stay there, as before.
+    write(&outside, "other/game.eproject", "()");
+    write(&outside, "other/export/web/a.png", "png");
+    write(&outside, "other/tools/a.luau", "");
+    assert_eq!(
+        files.import(&outside.join("other"), "").unwrap(),
+        ["other/game.eproject"]
+    );
+    // One name the project cannot take: nothing is copied.
+    write(&outside, "set/a.png", "png");
+    write(&outside, "set/z's.png", "png");
+    let e = files.import(&outside.join("set"), "").unwrap_err();
+    assert!(e.to_string().contains("no quotes in names"), "{e}");
+    assert!(!root.join("set").exists());
+}

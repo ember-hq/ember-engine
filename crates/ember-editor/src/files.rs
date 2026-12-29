@@ -135,9 +135,13 @@ pub struct FileEntry {
     pub expanded: bool,
 }
 
-/// Folders the tree never shows: build output and tools.
-fn skipped_folder(name: &str) -> bool {
-    name.starts_with('.') || matches!(name, "target" | "export" | "tools" | "node_modules")
+/// Folders the tree never shows: hidden ones, packages, and at the `top`
+/// of the game its build output and tools. Deeper, those names are the
+/// game's own, which exports ship.
+fn skipped_folder(name: &str, top: bool) -> bool {
+    name.starts_with('.')
+        || name == "node_modules"
+        || (top && matches!(name, "target" | "export" | "tools"))
 }
 
 /// The rows of the tree under `root`: folders first, then files, each
@@ -149,14 +153,15 @@ pub fn list_files(root: &Path, expanded: &BTreeSet<String>) -> Vec<FileEntry> {
     out
 }
 
-fn children(dir: &Path) -> (Vec<String>, Vec<(String, FileKind)>) {
+/// The folders and files shown in `dir`; `top`: it is a game's folder.
+fn children(dir: &Path, top: bool) -> (Vec<String>, Vec<(String, FileKind)>) {
     let mut folders = Vec::new();
     let mut files = Vec::new();
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         let path = entry.path();
         if path.is_dir() {
-            if !skipped_folder(&name) {
+            if !skipped_folder(&name, top) {
                 folders.push(name);
             }
         } else if !name.starts_with('.')
@@ -177,7 +182,7 @@ fn walk(
     expanded: &BTreeSet<String>,
     out: &mut Vec<FileEntry>,
 ) {
-    let (folders, files) = children(dir);
+    let (folders, files) = children(dir, prefix.is_empty());
     for name in folders {
         let rel = join(prefix, &name);
         let open = expanded.contains(&rel);
@@ -206,7 +211,7 @@ fn walk(
 /// Every folder the tree shows under `root` (to open them all).
 pub fn all_folders(root: &Path) -> BTreeSet<String> {
     fn go(dir: &Path, prefix: &str, out: &mut BTreeSet<String>) {
-        for name in children(dir).0 {
+        for name in children(dir, prefix.is_empty()).0 {
             let rel = join(prefix, &name);
             go(&dir.join(&name), &rel, out);
             out.insert(rel);
@@ -545,7 +550,11 @@ vec4 fragment() {{
         }
         let mut plan = Vec::new();
         if source.is_dir() {
-            collect_import(source, &join(folder, &name), &mut plan);
+            // Another game, or a crate: its builds and tools stay there.
+            let top = [PROJECT_FILE, "Cargo.toml"]
+                .iter()
+                .any(|f| source.join(f).is_file());
+            collect_import(source, &join(folder, &name), top, &mut plan);
             if plan.is_empty() {
                 return Err(EditorError::Io(format!(
                     "{}: no file the editor knows",
@@ -562,12 +571,15 @@ vec4 fragment() {{
         } else {
             return Err(EditorError::Io(format!("{}: not found", source.display())));
         }
+        // Every name is checked before the first copy: all come, or none.
+        for (_, rel) in &plan {
+            check_rel(rel)?;
+        }
         if let Some((_, rel)) = plan.iter().find(|(_, rel)| self.path(rel).exists()) {
             return Err(EditorError::Io(format!("{rel} already exists")));
         }
         let mut done = Vec::new();
         for (src, rel) in plan {
-            check_rel(&rel)?;
             let bytes = std::fs::read(&src).map_err(|e| io(&src.display().to_string(), e))?;
             self.write_new(&rel, &bytes)?;
             done.push(rel);
@@ -578,7 +590,7 @@ vec4 fragment() {{
     /// Every text file of the project, as relative paths, sorted.
     fn text_files(&self) -> Vec<String> {
         fn go(dir: &Path, prefix: &str, out: &mut Vec<String>) {
-            let (folders, files) = children(dir);
+            let (folders, files) = children(dir, prefix.is_empty());
             for name in folders {
                 go(&dir.join(&name), &join(prefix, &name), out);
             }
@@ -958,11 +970,11 @@ fn fnv(bytes: &[u8]) -> u32 {
 }
 
 /// The listed files under `dir`, as `(source, rel)` with `rel` under
-/// `prefix`.
-fn collect_import(dir: &Path, prefix: &str, out: &mut Vec<(PathBuf, String)>) {
-    let (folders, files) = children(dir);
+/// `prefix`; `top`: `dir` is a game's folder.
+fn collect_import(dir: &Path, prefix: &str, top: bool, out: &mut Vec<(PathBuf, String)>) {
+    let (folders, files) = children(dir, top);
     for name in folders {
-        collect_import(&dir.join(&name), &join(prefix, &name), out);
+        collect_import(&dir.join(&name), &join(prefix, &name), false, out);
     }
     for (name, _) in files {
         out.push((dir.join(&name), join(prefix, &name)));
@@ -997,7 +1009,7 @@ pub fn trash_dir(project: &Path) -> PathBuf {
 /// Move `path` into `trash` under a free name (`name`, `name 2`…).
 /// The `.wav` files under `dir` (relative path `prefix`), sorted.
 fn collect_wavs(dir: &Path, prefix: &str, out: &mut Vec<String>) {
-    let (folders, files) = children(dir);
+    let (folders, files) = children(dir, prefix.is_empty());
     for name in folders {
         collect_wavs(&dir.join(&name), &join(prefix, &name), out);
     }
