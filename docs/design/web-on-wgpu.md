@@ -280,6 +280,20 @@ Headless WebKit shows 30 frames a second whatever is drawn. Its *work* is
 what to look at before the default changes: four times as much, and
 phones are slower.
 
+**A real game**, 2,984 files, its title with snow and lights:
+
+| | macroquad | wgpu |
+| --- | --- | --- |
+| Until it shows, from this machine, WebKit | over a minute | 4 s |
+| Until it shows, Chromium | about 25 s | 3 s |
+| Work a frame, WebKit | 4 ms | 10 ms |
+| Work a frame, Chromium | 1.2 ms | 2.0 ms |
+
+macroquad's page reads one file a frame. Ours asked for all of them at
+once at first, and Chromium refused them, the player's wasm too: now 64
+are on their way at a time. The work in WebKit is WebGL2's; Safari 26
+has WebGPU, which was not timed.
+
 Not checked: Firefox here (CI's matrix has it), the whole player on
 WebGPU (headless Chromium finds no adapter and takes WebGL2), a real
 browser window, phones, a real pad, and how it sounds.
