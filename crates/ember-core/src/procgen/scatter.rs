@@ -91,13 +91,18 @@ fn candidate(stream: Stream, h: u64, x: f64, y: f64) -> Candidate {
     }
 }
 
+/// How many cells of size `cell` there are from `lo` to `hi`.
+fn cells(lo: f64, hi: f64, cell: f64) -> f64 {
+    (hi / cell).floor() - (lo / cell).floor() + 1.0
+}
+
 /// Points along a line, `x0 <= x < x1`: candidates every `cell` world
 /// units (`tries` of them per cell), each given to `rule` (with `y` 0)
 /// for a kind and a radius, then thinned so no two are closer than their
 /// radius. A radius above `max_radius` counts as `max_radius`.
 ///
 /// Sorted by `x`. Two ranges that meet give, together, exactly the points
-/// of the range they make.
+/// of the range they make. A range that has no end gives none.
 pub fn scatter_line(
     stream: Stream,
     x0: f64,
@@ -112,6 +117,9 @@ pub fn scatter_line(
     }
     let r = max_radius.max(0.0);
     let (lo, hi) = (x0 - r, x1 + r);
+    if super::too_many(cells(lo, hi, cell) * f64::from(tries)) {
+        return Vec::new();
+    }
     let (c0, c1) = ((lo / cell).floor() as i64, (hi / cell).floor() as i64);
     let mut live: Vec<Live> = Vec::new();
     for c in c0..=c1 {
@@ -181,6 +189,9 @@ pub fn scatter_area(
     }
     let r = max_radius.max(0.0);
     let (lx, hx, ly, hy) = (x0 - r, x1 + r, y0 - r, y1 + r);
+    if super::too_many(cells(lx, hx, cell) * cells(ly, hy, cell) * f64::from(tries)) {
+        return Vec::new();
+    }
     let (cx0, cx1) = ((lx / cell).floor() as i64, (hx / cell).floor() as i64);
     let (cy0, cy1) = ((ly / cell).floor() as i64, (hy / cell).floor() as i64);
     let mut grid: HashMap<(i64, i64), Vec<Live>> = HashMap::new();
@@ -213,7 +224,7 @@ pub fn scatter_area(
         let mut beaten = false;
         'search: for dy in -reach..=reach {
             for dx in -reach..=reach {
-                let Some(list) = grid.get(&(at.0 + dx, at.1 + dy)) else {
+                let Some(list) = grid.get(&(at.0.wrapping_add(dx), at.1.wrapping_add(dy))) else {
                     continue;
                 };
                 for q in list {
@@ -605,6 +616,25 @@ mod tests {
         // Typical gap well under 2.5 radii.
         let gap = 2000.0 / pts.len() as f64;
         assert!(gap < 50.0, "{gap}");
+    }
+
+    #[test]
+    fn a_range_that_has_no_end_has_no_points() {
+        let s = WorldSeed(5).stream("t");
+        let ends = [
+            (f64::NEG_INFINITY, f64::INFINITY),
+            (0.0, f64::INFINITY),
+            (0.0, 1e300),
+        ];
+        for (a, b) in ends {
+            let line = scatter_line(s, a, b, 20.0, 4, 20.0, |_| None);
+            assert!(line.is_empty());
+            let wide = scatter_area(s, (a, 0.0), (b, 9.0), 20.0, 4, 20.0, |_| None);
+            let tall = scatter_area(s, (0.0, a), (9.0, b), 20.0, 4, 20.0, |_| None);
+            assert!(wide.is_empty() && tall.is_empty());
+        }
+        let endless = scatter_line(s, 0.0, 9.0, 20.0, 4, f64::INFINITY, |_| None);
+        assert!(endless.is_empty());
     }
 
     #[test]

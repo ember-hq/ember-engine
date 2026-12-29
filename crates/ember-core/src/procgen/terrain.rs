@@ -62,7 +62,8 @@ pub fn cover_depth(
 
 /// The flattest place to build on between `x0` and `x1`: the start of the
 /// `width`-wide stretch whose ground rises and falls the least, checked
-/// every `step` units. `None` when the range is narrower than `width`.
+/// every `step` units. `None` when the range is narrower than `width`, or
+/// has no end.
 pub fn flattest(
     surface: &dyn Fn(f64) -> f64,
     x0: f64,
@@ -73,7 +74,11 @@ pub fn flattest(
     if x1 - x0 < width || step <= 0.0 || width <= 0.0 {
         return None;
     }
-    let samples = ((width / step).ceil() as usize).max(1);
+    let samples = (width / step).ceil().max(1.0);
+    if super::too_many((x1 - x0 - width) / step * samples) {
+        return None;
+    }
+    let samples = samples as usize;
     let mut best: Option<(f64, f64)> = None;
     let mut x = x0;
     while x + width <= x1 + 1e-9 {
@@ -86,6 +91,10 @@ pub fn flattest(
         let spread = hi - lo;
         if best.is_none_or(|(_, b)| spread < b) {
             best = Some((x, spread));
+        }
+        // Very far out, a small step does not move `x` at all.
+        if x + step == x {
+            break;
         }
         x += step;
     }
@@ -149,6 +158,20 @@ mod tests {
         };
         assert_eq!(flattest(&bumpy, 0.0, 1000.0, 90.0, 10.0), Some(300.0));
         assert_eq!(flattest(&bumpy, 0.0, 50.0, 90.0, 10.0), None);
+    }
+
+    #[test]
+    fn a_search_that_has_no_end_gives_nothing() {
+        let flat = |_: f64| 0.0;
+        assert_eq!(flattest(&flat, 0.0, f64::INFINITY, 100.0, 8.0), None);
+        assert_eq!(flattest(&flat, f64::NEG_INFINITY, 0.0, 100.0, 8.0), None);
+        assert_eq!(flattest(&flat, 0.0, 1e300, 100.0, 8.0), None);
+        assert_eq!(flattest(&flat, 0.0, 1e300, 1e299, 8.0), None);
+        // So far out that a step does not move: the first spot is the one.
+        assert_eq!(
+            flattest(&flat, 1e18, 1e18 + 4096.0, 1024.0, 1.0),
+            Some(1e18)
+        );
     }
 
     #[test]
