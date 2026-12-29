@@ -14,16 +14,17 @@ the two backend crates import macroquad (`make macroquad`).
 
 | Layer | Crate | Owns |
 |---|---|---|
-| L1 | `ember-core` | Maths, colour, time, `Object`, `Variant`, `MainLoop` and the requests a game makes of its window (`PlatformRequest`); `perf`, the profiler's clock; `log`, the lines a game prints or warns (stdout and stderr natively, the page's console on the web) [104] |
+| L1 | `ember-core` | Maths, colour, time, `Object`, `Variant`, `MainLoop` and the requests a game makes of its window (`PlatformRequest`); `perf`, the profiler's clock; `log`, the lines a game prints or warns (stdout and stderr natively, the page's console on the web) [104]; `store`, where a web game's saves go: the host gives it |
 | L1 | `ember-macros` | `#[derive(Node)]`, `#[export]` (its `///` comment is the property's description, `property_doc` [108]), `#[signal]` |
 | L2 | `ember-servers` | The `RenderingServer` and `AudioServer` traits, with a plain default for every v0.4 look (`looks.rs`) [090]; the `.eshader` language and its five built-ins (`shader.rs`, `shaders/`) [097]; shadow outlines (`Outlines`) [101]; rounded and soft rects (`rounded.rs`); physics shapes and queries; `MockRenderer` and `MockAudio` for tests |
 | L2 | `ember-input` | `Input`, the frame's snapshot; the action map (keys, mouse, buttons, stick and trigger halves with a dead zone) [095]; `StepInput`, which hands each fixed step the presses since the last one [088] |
-| L2 | `ember-render-macroquad` | The renderer, the window and its loop (`run.rs`), shaders as macroquad materials (`shaders.rs`), lights and pictures (`looks.rs`), gamepads (gilrs, or the page's Gamepad API), and the window's requests (`platform.rs`); the web plugin `web/ember_platform.js` |
+| L2 | `ember-render-macroquad` | The renderer, the window and its loop (`run.rs`), shaders as macroquad materials (`shaders.rs`), lights and pictures (`looks.rs`), the window's requests (`platform.rs`), and what the page gives the crates below and beside it: clock, console, saves, gamepads (`page.rs`); the web plugin `web/ember_platform.js` |
+| L2 | `ember-gamepads` | Every pad plugged in, as one player: gilrs, or on the web what the host reads (`set_source`) [095] |
 | L2 | `ember-audio-macroquad` | The web's sound [142] |
 | L2 | `ember-host-winit`, `ember-render-wgpu`, `ember-audio-cpal` | A desktop game's window, renderer and sound device [145] |
 | L3 | `ember-scene` | `NodeTree`, signals (and `ctx.wire` / `ctx.relay`, how a root joins its children [107]), groups, `.escene` (`PackedScene`), the built-in nodes (`library/`: sprites, shapes, tile maps, `Light2D`, `Darkness2D`, `Occluder2D`, `ScreenEffect`…), materials (`material.rs`), the profiler (`profiler.rs`) [099], the player's dev console (`dev_console.rs`) [098], `SceneLoop` |
 | L3 | `ember-ui` | UI controls (buttons, labels, text fields, containers), `UiRoot`, themes (square by default, rounded corners and soft shadows when a theme asks), a tooltip for any control (`tooltip.rs`) [108]; the editor is built from them, with its own look in `ember-editor/src/app/style.rs` |
-| L3 | `ember-assets` | `AssetServer` (textures, fonts, clips, shaders, hot reload); `Storage` (a file per key, or `localStorage`); the save kit (`save_kit.rs`) [094]; `shipped_files`, the files an export ships; `web/ember_storage.js` |
+| L3 | `ember-assets` | `AssetServer` (textures, fonts, clips, shaders, hot reload); `Storage` (a file per key, or on the web the host's `ember_core::store`); the save kit (`save_kit.rs`) [094]; `shipped_files`, the files an export ships; `web/ember_storage.js` |
 | L3 | `ember-script` | Luau through `mlua`, sandboxed (`LuaHost`) [068]: the game's tables (`input`, `tree`, `perf`, `window`, `clipboard`, `files`, `storage`, `saves`…), methods added in v0.4 looked up last (`late.rs`) [089], the console's line runner (`console.rs`) [098], and the editor's `editor` table (`editor.rs`, native only) [091]; `web/wasi_shim.js` |
 | L4 | `ember` | The facade a game depends on; `ProjectRun`, which loads a project folder (or the files the web page fetched) into a `SceneLoop` |
 | L4 | `ember-player` | Plays any project folder, natively and in the browser; `webcheck/`, the game `make web-check` plays |
@@ -138,6 +139,11 @@ Luau's C++ runtime needs no JavaScript: `ember-script` answers its WASI
 calls in Rust. `scripts/build-web.sh`
 puts them beside the game; `make web-check` plays two games in headless
 Chromium, Firefox and WebKit.
+
+`Storage` and the gamepads import no JavaScript: the host gives them the
+page's, with its clock and console. `ember-render-macroquad` does so when
+the loader asks for the plugins' versions, just before `main`, since a
+game may read its save before it opens a window.
 
 ## Security
 

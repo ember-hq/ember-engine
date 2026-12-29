@@ -1,11 +1,11 @@
 //! `ember_assets::storage` (ADR-058): the native backend on temp
-//! dirs, and the web bridge's version kept in sync with its JS plugin.
+//! dirs. (The web's plugin is checked in `ember-render-macroquad`.)
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use ember_assets::storage::{self, MAX_KEY_LEN, PLUGIN_JS, PLUGIN_VERSION, Storage};
+use ember_assets::storage::{self, MAX_KEY_LEN, Storage};
 use serde::{Deserialize, Serialize};
 
 /// A fresh, empty directory under the system temp dir; removed on drop.
@@ -176,26 +176,6 @@ fn invalid_keys_are_refused() {
     assert!(storage::is_valid_key(&"k".repeat(MAX_KEY_LEN)));
     // Nothing escaped the directory.
     assert!(!tmp.0.join("../escape.ron").exists());
-}
-
-#[test]
-fn js_plugin_declares_the_rust_version() {
-    assert!(
-        PLUGIN_JS.contains(&format!("version: {PLUGIN_VERSION},")),
-        "web/ember_storage.js must declare `version: {PLUGIN_VERSION},`"
-    );
-    assert!(PLUGIN_JS.contains("name: 'ember_storage'"));
-    for import in [
-        "ember_storage_len",
-        "ember_storage_get",
-        "ember_storage_set",
-        "ember_storage_remove",
-    ] {
-        assert!(
-            PLUGIN_JS.contains(&format!("importObject.env.{import} = {import};")),
-            "the plugin must register {import}"
-        );
-    }
 }
 
 #[test]

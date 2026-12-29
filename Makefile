@@ -134,8 +134,9 @@ check: ## Clippy, warnings as errors (the quality gate)
 	$(CARGO) clippy --workspace --all-targets -- -D warnings
 
 # Code only native builds use is dead on the web. Needs the WASI SDK (make setup-wasi).
-check-web: ## Clippy for the web player (wasm32), warnings as errors
+check-web: ## Clippy for the web (wasm32): the player, and wgpu for its move
 	bash -c 'source crates/ember-script/web/wasi-env.sh && $(CARGO) clippy --target wasm32-unknown-unknown -p ember-player -- -D warnings'
+	$(CARGO) clippy --target wasm32-unknown-unknown -p ember-render-wgpu -- -D warnings
 
 fix: ## Apply clippy + rustfmt auto-fixes (review the diff!)
 	$(CARGO) clippy --workspace --all-targets --fix --allow-dirty --allow-staged

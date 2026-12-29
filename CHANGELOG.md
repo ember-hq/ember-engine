@@ -39,6 +39,12 @@ the starter kit.
   `web/wasi-env.sh`, take the new one, which no longer exports
   `__wasm_call_ctors`.
 
+### Fixed
+
+- On the web, what a game built in Rust logs before its window opens, or
+  when it is started with `ember::run`, reaches the browser's console,
+  and the profiler has its clock there.
+
 ## [0.5.0] — 2026-12-28
 
 The desktop has a new renderer. Games, the player and the editor draw
