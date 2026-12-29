@@ -77,12 +77,12 @@ silicon). Otherwise the test allows a small difference:
 That is small on purpose: recolouring the platformer's whole player is
 192 pixels and must fail.
 
-Three pictures are allowed more, each for a reason written beside its
-number in `picture_approval.rs`: `webcheck-looks` (**0.5%**: slanted
-polygons, whose edge pixels two drivers share out differently),
-`wintercheck-night` (**1.2%**: pixel art drawn smaller than it is) and
-`safecheck-phone` (**0.3%**: text at half pixels). It is not time or
-random: one machine draws the same picture every run.
+On Linux CI eighteen of the twenty pictures have no such pixel. Two are
+allowed more, each for a reason written beside its number in
+`picture_approval.rs`: `webcheck-looks` (**0.35%**: slanted polygons,
+whose edge pixels two drivers share out differently) and
+`wintercheck-night` (**1.2%**: pixel art drawn smaller than it is). It is
+not time or random: one machine draws the same picture every run.
 
 `EMBER_PICTURE_ONLY=a,b` draws only the cases named.
 

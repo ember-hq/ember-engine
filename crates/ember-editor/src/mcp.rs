@@ -311,7 +311,8 @@ fn tools() -> Vec<Tool> {
                 folder, of an input script (`tests/walk.input`: one line an event, `10 hold \
                 right 60`, `40 tap jump`), for a game that needs a player. Returns, in \
                 milliseconds a frame: frame (mean, p95, max, with the GPU done), work (the \
-                engine on the CPU), parts (scripts, physics, process, ui, draw, and the \
+                engine on the CPU), over_60 (the share of frames, in per cent, longer than the \
+                16.7 ms a 60 Hz screen waits), parts (scripts, physics, process, ui, draw, and the \
                 slowest scripts with their calls a frame), allocs (allocations a frame and \
                 their kilobytes), draw_calls, nodes, peak_mb, load_ms, numbers (what the \
                 game's scripts printed as `perf: <name> <value> <unit>`), and output (the \

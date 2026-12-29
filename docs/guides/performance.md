@@ -40,12 +40,19 @@ each number is the median.
 
 | Column | Meaning |
 |---|---|
-| Mean frame, p95 frame, max frame | one frame, until the GPU has drawn it (`glFinish`). p95: 95 frames out of 100 are at most this long |
+| Mean frame, p95 frame, max frame | one frame, until the GPU has drawn it. p95: 95 frames out of 100 are at most this long |
+| Over 16.7 ms | how many frames in a hundred took longer than a 60 Hz screen waits, so would be shown late |
 | Mean work | the engine's frame on the CPU: scripts, physics, nodes, the renderer's calls |
 | Open | building the scene before the first frame (the editor: opening the game) |
 | Peak memory | the case's process at its biggest (not measured on Windows) |
 | Draw calls | the renderer's guess of the GPU draw calls in the last frame (below) |
 | Allocations a frame | what the frame's work asks the allocator for, and the kilobytes asked (below) |
+
+*Over 16.7 ms* says what the mean hides: a game at 8 ms a frame with 2%
+over stutters about once a second. Compared with a baseline that has it,
+the column shows both (`2.0% (was 0%)`), but it never fails the
+comparison: a case close to 16.7 ms goes from none to all on noise, and
+the mean and the p95 already catch a case that got slower.
 
 A frame much longer than its work is spent sending draws and on the GPU.
 
@@ -61,7 +68,8 @@ A ramp is a scene whose script grows the tree in steps (1000, 2000,
 5000… sprites) and holds each step for 90 frames. `perf` reads the steps
 from the tree's size: a step is the frames where it holds, without the
 first 15 (the tree settling after it grew). Each step gets its mean and
-p95 frame and its mean work, and the ramp one line:
+p95 frame, its share of frames over 16.7 ms and its mean work, and the
+ramp one line:
 
 ```text
 ramp-sprites: at 60 FPS, about 40600 nodes.

@@ -49,6 +49,10 @@ differently:
   game changed itself, before anything is replaced. **Restore** gets a
   lost folder again at the same commit. It uses the `git` program and
   the sign-ins of your computer, and asks nothing on its own.
+- **`make perf` counts late frames.** A new column, *Over 16.7 ms*, says
+  how many frames in a hundred a 60 Hz screen would show late, for each
+  case and each step of a ramp. The bridge's `measure_game` gives it as
+  `over_60`.
 
 ### Changed
 
