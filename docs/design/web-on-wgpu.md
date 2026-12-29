@@ -34,7 +34,7 @@ The JavaScript is `mq_js_bundle.js`, `ember_platform.js`,
 | --- | --- | --- |
 | Loader (`load("ember-player.wasm")`) | `ember-player/web/index.html`, bundle | wasm-bindgen's module, `init()` |
 | GL, 88 functions | bundle | wgpu, through web-sys |
-| Canvas size, `dpi_scale` | bundle; `render/macroquad/src/run.rs` | `ResizeObserver` with `devicePixelRatio`, then `WindowLink::resize` |
+| Canvas size, `dpi_scale` | bundle; `render/macroquad/src/run.rs` | asked at each frame, with `devicePixelRatio`, then `WindowLink::resize` |
 | Frame loop | bundle `run_animation_loop` | `requestAnimationFrame` calling `FrameDriver::frame` (`ember-servers/src/host.rs`), which owns no loop |
 | Keys, mouse, wheel, touch | bundle events | listeners in the host; `KeyboardEvent.code` to `Key`, as `ember-host/winit/src/input.rs` does by key code |
 | Focus, hidden, one last frame on `pagehide` | `ember_platform.js` | the same listeners in the host |
@@ -126,10 +126,10 @@ What stood in the way, and is now fixed in `ember-render-wgpu`:
   `ember_core::perf::now` now. Only a page that draws catches the next
   one, so step 5 should bring such a check to CI.
 
-Still open: `read_pixels` waits for the GPU, so on WebGPU it gives
-nothing, and on WebGL2 it may. A page needs a version that answers a
-frame later, for `read_back` and window captures. A lost context or
-device is not handled.
+`read_pixels` waits for the GPU, so on WebGPU it gives nothing, and on
+WebGL2 it may. Only the editor's tools read pixels, and they are not in a
+page: nothing is done about it. Still open: a lost context or device is
+not handled.
 
 ## 4. Our own canvas host, not winit
 
@@ -188,12 +188,12 @@ Each is one pull request, and today's web build works after each.
    `ember-render-macroquad` made optional. *Risk:* the older
    `run_window` names, which come from macroquad.
 5. **`ember-host-web`**: canvas, frame loop, input, focus, fetch, clock,
-   log, storage. Ends with the player showing the demo game, silent.
-   Adds the crate to `xtask`'s layer rules and a gate on web-sys.
+   log, storage. Ends with the player showing the demo game. Adds the
+   crate to `xtask`'s layer rules and a gate on web-sys. ADR-150.
 6. **`ember-audio-web`**: section 5, with its ADR.
 7. **The rest of the platform**: clipboard, files, pads, fullscreen, safe
-   area, orientation, and reading pixels a frame later. *Risk:* browsers
-   allow several of these only inside a user's gesture.
+   area, orientation. *Risk:* browsers allow several of these only inside
+   a user's gesture.
 8. **The build and the page**: a wgpu choice in `build-web.sh`, the pinned
    CLI, the new `index.html`, and the browser matrix on both builds. Keep
    a check of `pcall` and a script error: wasm-bindgen picks its
