@@ -1,4 +1,4 @@
-use ember_assets::{AssetError, AssetServer, RonAsset, Texture, Uid, UidRegistry};
+use ember_assets::{AssetError, AssetServer, RonAsset, Texture, Uid};
 use ember_core::Color;
 use ember_core::math::Rect;
 use ember_servers::{MockRenderer, RecordedCall, RenderingServer};
@@ -208,7 +208,9 @@ fn the_uid_registry_and_records_are_replaced_whole() {
 
     std::fs::write(dir.join("other.ron"), "old").unwrap();
     let old = twin("other.ron");
-    UidRegistry::default().save(&dir.join("other.ron")).unwrap();
+    ember_assets::UidRegistry::default()
+        .save(&dir.join("other.ron"))
+        .unwrap();
     assert_eq!(old(), "old");
 
     let best = ember_assets::persistence::Persistence::<u32>::new(dir.join("best.ron"));
