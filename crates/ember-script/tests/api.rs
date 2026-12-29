@@ -3118,6 +3118,88 @@ end
     }
 }
 
+/// ADR-153: a script fills the parts a scrolling `Matter2D` asks for, takes
+/// its edits out and gives them back.
+#[test]
+fn scripts_fill_and_save_a_matter_that_scrolls() {
+    let mut tree = rooted("scripts/a.luau");
+    let mut m = ember_scene::Matter2D::new();
+    m.size = Vec2::new(256.0, 192.0);
+    m.scrolls = true;
+    m.follow = "../Shape2D".into();
+    spawn(&mut tree, m);
+    spawn(
+        &mut tree,
+        Shape2D::rect(Vec2::splat(4.0), ember_core::Color::WHITE),
+    );
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            r#"
+export = { asked = 0, n = 0, before = "", hole = "", far = "", back = "", loaded = "", blocks = 0, clock = false, seed = 0 }
+local HOLE = vec2(30, 110)
+local function name(m, at)
+    local there = m:matter_at(at)
+    return if there then there.name else "nothing"
+end
+function ready(self)
+    local m = self:get_node("Matter2D")
+    m.position = vec2(100, 50)
+    self:get_node("Shape2D").position = vec2(40, 80)
+    self:connect("Matter2D", "matter_needed", "fill")
+end
+function fill(self, at, size, seed)
+    self.asked += 1
+    self.seed = seed
+    self:get_node("Matter2D"):put("stone", vec2(at.x, 100), vec2(size.x, 1000))
+end
+function physics_process(self, dt)
+    local m, eye = self:get_node("Matter2D"), self:get_node("Shape2D")
+    self.n += 1
+    if self.n == 3 then
+        self.before = name(m, HOLE)
+        m:dig_circle(HOLE, 5, true)
+        self.hole = name(m, HOLE)
+        eye.position = vec2(3000, 80)
+    elseif self.n == 6 then
+        self.far = name(m, vec2(3000, 110)) .. ", " .. name(m, HOLE)
+        eye.position = vec2(40, 80)
+    elseif self.n == 9 then
+        self.back = name(m, HOLE)
+        local edits = m.edits
+        for key in edits do
+            if key == "clock" then self.clock = true else self.blocks += 1 end
+        end
+        m.edits = {}
+        m.edits = edits
+    elseif self.n == 12 then
+        self.loaded = name(m, HOLE) .. ", " .. name(m, vec2(60, 110))
+    end
+end
+"#,
+        )],
+    );
+    g.physics_frames(14);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    let root = g.tree.root().unwrap();
+    let text = |k: &str| match g.field(root, k) {
+        Some(Variant::String(s)) => s,
+        other => panic!("{k}: {other:?}"),
+    };
+    assert_eq!(text("before"), "stone");
+    assert_eq!(text("hole"), "air");
+    assert_eq!(text("far"), "stone, nothing");
+    assert_eq!(text("back"), "air");
+    assert_eq!(text("loaded"), "air, stone");
+    assert_eq!(g.field(root, "clock"), Some(Variant::Bool(true)));
+    // The hole's block, and at most those it touches.
+    match g.field(root, "blocks") {
+        Some(Variant::Int(n)) => assert!((1..=4).contains(&n), "{n}"),
+        other => panic!("{other:?}"),
+    }
+}
+
 /// ADR-154: a script pours, pushes, counts and takes out grains in world
 /// positions.
 #[test]

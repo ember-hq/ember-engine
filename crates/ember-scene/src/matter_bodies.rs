@@ -8,6 +8,7 @@
 //! has no collision and costs nothing.
 
 use crate::library::physics::CollisionShape2D;
+use crate::matter_window::Grid;
 use crate::physics_world::carvable_boxes;
 use crate::tile_collision::{RowPiece, TileCollider};
 use crate::{CarvableSprite, KinematicBody2D, Matter2D, Node, NodeId, NodeTree, RigidBody2D};
@@ -219,7 +220,7 @@ pub(crate) fn follow(tree: &mut NodeTree, order: &[NodeId]) {
     let bodies = bodies(tree, order);
     let twiggy = twiggy(tree, order);
     for id in matters {
-        let inside = tree.global_transform(id).inverse();
+        let inside = crate::matter_window::to_cells(tree, id);
         for &(sprite, mask) in &twiggy {
             let to = inside * tree.global_transform(sprite);
             snap_twigs(tree, id, to, sprite, mask);
@@ -268,6 +269,8 @@ impl Ground {
     /// Presses the snow under `body`.
     fn press(&mut self, world: &mut World, body: &Body, stride: f32) {
         let (r, mid) = (body.feet, body.feet.x + body.feet.w / 2.0);
+        // Where the print is in the world, whatever the box does.
+        let place = mid + world.corner()[0] as f32;
         let sole = r.y + r.h;
         let half = match body.stands {
             Stands::No => {
@@ -278,13 +281,13 @@ impl Ground {
             _ => r.w / 4.0,
         };
         if body.stands == Stands::Walks {
-            let far = self.prints.get(&body.id).map(|x| (mid - x).abs());
+            let far = self.prints.get(&body.id).map(|x| (place - x).abs());
             if far.is_some_and(|far| far >= ROLLS && far < stride) {
                 // Between two prints.
                 return;
             }
             if world.tread(mid - half, mid + half, sole) > 0 && far.is_none_or(|far| far >= ROLLS) {
-                self.prints.insert(body.id, mid);
+                self.prints.insert(body.id, place);
             }
             return;
         }
@@ -297,19 +300,18 @@ impl Ground {
         }
         self.prints
             .retain(|id, _| bodies.iter().any(|b| b.id == *id));
-        let (across, down) = (world.w.div_ceil(SIDE), world.h.div_ceil(SIDE));
+        let grid = Grid::of(world, SIDE);
         let mut near: Vec<i64> = Vec::new();
         for b in bodies {
             let round = ROUND + b.velocity.length() / 30.0;
             // Which boxes from `at` on, over `long` pixels.
             let span = |at: f32, long: f32, n: usize| {
                 let side = SIDE as f32;
-                let (a, b) = ((at - round) / side, (at + long + round) / side);
-                (a.floor().max(0.0) as usize)..(b.floor() + 1.0).clamp(0.0, n as f32) as usize
+                grid.within((at - round) / side, (at + long + round) / side, n)
             };
-            for y in span(b.all.y, b.all.h, down) {
-                for x in span(b.all.x, b.all.w, across) {
-                    near.push((y * across + x) as i64);
+            for y in span(b.all.y, b.all.h, grid.sides[1]) {
+                for x in span(b.all.x, b.all.w, grid.sides[0]) {
+                    near.push(grid.key(x, y));
                 }
             }
         }
@@ -322,13 +324,20 @@ impl Ground {
             self.revision += 1;
         }
         for key in near {
-            let (x, y) = (key as usize % across * SIDE, key as usize / across * SIDE);
+            // Outside the box the ground stays as it was.
+            let Some((x, y)) = grid.pixel(key, SIDE) else {
+                continue;
+            };
             let old = self.boxes.get(&key);
             if old.is_some() && !self.changed.iter().any(|c| Footing::feels(c, x, y, SIDE)) {
                 continue;
             }
             world.footings(x, y, SIDE, &mut self.found);
-            let pieces: Vec<RowPiece> = self.found.iter().map(piece).collect();
+            let pieces: Vec<RowPiece> = self
+                .found
+                .iter()
+                .map(|f| piece(f, world.corner()))
+                .collect();
             if old.is_none_or(|(_, was)| *was != pieces) {
                 self.revision += 1;
                 self.boxes.insert(key, (self.revision, pieces));
@@ -342,10 +351,12 @@ impl Ground {
     }
 }
 
-fn piece(f: &Footing) -> RowPiece {
+/// A piece in the node's space.
+fn piece(f: &Footing, corner: [i32; 2]) -> RowPiece {
     let top = f.top[0].min(f.top[1]);
+    let (x, y) = (f.x0 + corner[0] as f32, top + corner[1] as f32);
     RowPiece {
-        rect: Rect::new(f.x0, top, f.x1 - f.x0, f.bottom - top),
+        rect: Rect::new(x, y, f.x1 - f.x0, f.bottom - top),
         drop: f.top.map(|t| t - top),
         joined: f.joined,
         one_way: false,
@@ -365,7 +376,11 @@ impl Matter2D {
     /// Where the line from `from` to `to` (in this node's space) meets the
     /// first pixel that holds: how far along, and the side.
     pub(crate) fn cast(&self, from: Vec2, to: Vec2) -> Option<(f32, Vec2)> {
-        let hit = self.world.as_ref()?.cast(from.into(), to.into())?;
+        let corner = self.corner();
+        let hit = self
+            .world
+            .as_ref()?
+            .cast((from - corner).into(), (to - corner).into())?;
         Some((hit.t, hit.normal.into()))
     }
 }
@@ -440,7 +455,7 @@ pub(crate) fn ray(tree: &NodeTree, from: Vec2, to: Vec2, mask: u32) -> Option<(R
 
 /// Whether the `Matter2D` `id` has snow at `at`, in world space.
 pub(crate) fn snow_at(tree: &NodeTree, id: NodeId, at: Vec2) -> bool {
-    let local = tree.global_transform(id).inverse().transform_point2(at);
+    let local = crate::matter_window::to_cells(tree, id).transform_point2(at);
     let (x, y) = (local.x.floor() as i32, local.y.floor() as i32);
     tree.get_as::<Matter2D>(id)
         .and_then(|m| m.world.as_ref()?.look(x, y))

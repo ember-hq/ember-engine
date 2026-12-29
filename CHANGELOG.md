@@ -21,6 +21,11 @@ the starter kit.
   slopes steeper than a floor stop it. `physics.ray` meets matter by its
   pixels. Only the ground near bodies has collision. `press_snow` now presses
   as deep as a body sinks: up to 3 pixels in fresh snow.
+- **`Matter2D` scrolls over a world without edges, and can be saved.** With
+  `scrolls` on, the box follows a node (`follow`) or the camera, asks for new
+  ground with the `matter_needed` signal, keeps what it leaves and lets it
+  catch up with the weather when it comes back. `edits` is what a game saves:
+  only the blocks that were changed, packed.
 - **`Grains2D`: sand, a hundred thousand grains of it.** Small round
   bodies that fall, pile up at a slope, run through gaps, turn wheels and
   carry crates, all in one node, on all of the processor's cores. Scripts

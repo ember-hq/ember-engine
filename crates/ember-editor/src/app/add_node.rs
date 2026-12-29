@@ -227,7 +227,7 @@ pub fn class_info(class: &str) -> ClassInfo {
         ),
         "Matter2D" => (
             "A world of live pixels: snow, water, fire",
-            "A box where every pixel is simulated: snow falls, packs, melts and freezes, water runs, wood dries, burns and leaves embers. A script fills it, digs it and asks what is there.",
+            "A box where every pixel is simulated: snow falls, packs, melts and freezes, water runs, wood dries, burns and leaves embers. A script fills it, digs it and asks what is there. It can follow the player over a world without edges, and be saved.",
             None,
         ),
         "Snowfall2D" => (

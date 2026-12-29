@@ -435,6 +435,20 @@ fn register_builtin_signals(map: &mut HashMap<String, Connector>) {
             },
         ),
     );
+    // Live matter's (ADR-153).
+    map.insert(
+        "matter_needed".into(),
+        connector::<crate::MatterNeeded>(
+            |s| s.node,
+            |s| {
+                vec![
+                    ScriptArg::Value(Variant::Vec2(s.at)),
+                    ScriptArg::Value(Variant::Vec2(s.size)),
+                    ScriptArg::Value(Variant::Int(i64::from(s.seed))),
+                ]
+            },
+        ),
+    );
     map.insert(
         "broken".into(),
         connector::<crate::JointBroken>(|s| s.joint, |_| Vec::new()),
@@ -462,7 +476,8 @@ fn register_builtin_signals(map: &mut HashMap<String, Connector>) {
 /// `chunk_needed` (chunk x, y, its cells x, y, w, h, seed),
 /// `chunk_dropped` (chunk x, y), `origin_shifted` (moved),
 /// `surface_needed` (chunk, first column, columns, seed),
-/// `surface_changed` (chunk, from x, to x), `carved`
+/// `surface_changed` (chunk, from x, to x), `matter_needed` (its place, its
+/// size, seed), `carved`
 /// (pixels taken) and `split` (the new pieces).
 pub fn register_signal<T: Signal>(
     name: &str,

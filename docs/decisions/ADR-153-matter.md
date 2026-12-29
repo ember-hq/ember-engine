@@ -1,7 +1,7 @@
 # ADR-153: Matter, a world of live pixels
 
-Status: proposed 2026-12-29 (round M1 of the matter node, and the first part
-of M2: bodies).
+Status: proposed 2026-12-29 (rounds M1 and M2 of the matter node: the matter,
+bodies, a world larger than the box, saving).
 
 ## Context
 
@@ -92,7 +92,46 @@ blizzard's time went into sending many small pieces of the picture.
    and one in four lies there as wood, never two on top of each other: piled
    up, a tree's own needles held its trunk in the air.
 
-Measured on an Apple M2 Pro, 780 × 360, release, the physics step alone (mean,
+16. **The box is a window (`scrolls`).** It moves by whole blocks. The cells
+   slide in memory, so the rules, the ground and the rays know nothing of it
+   and boxes with walls run the same code at the same speed. The picture does
+   not slide: a block keeps its place in the texture, which is drawn in up to
+   four pieces, so only blocks that come in are drawn and sent again. The keys
+   of the ground's boxes are places in the world, so ground that stays is not
+   made again.
+17. **New ground is asked for** with `matter_needed`, as tile maps ask for
+   chunks, and filled in as it was when the world began. While a handler
+   fills, only the part it was asked for can change.
+18. **A sleeping edge.** The outer blocks left, right and below are held but
+   not stepped, and what enters them comes to rest: that hides new ground
+   coming in, and nothing dams or piles up against a wall. The top needs none.
+   Water that runs in for minutes backs up in the end: letting it go would
+   need a ledger of water below and beside the world.
+19. **Blocks that were away catch up from sums, not steps.** One clock adds up
+   the ticks, the degrees above and below zero, the sun, the clear nights and
+   the snow. A block's share is the difference since it slept; each column
+   burns down, is snowed on, melts, freezes and settles by it, once.
+20. **Only what differs is saved** (ADR-092). A block differs when it was
+   written to (put, dug, trodden, littered), when the places of what is solid
+   and not made of water changed, or when its water is not what it was filled
+   with and the snow since can explain. Weather alone is no difference: it is
+   worked out again. Blocks are packed by an adaptive range coder of our own,
+   water exactly, heat in half degrees, and written as text.
+
+A move of the box measured on an Apple M2 Pro, 1024 × 512, release:
+
+| | mean | most |
+|---|---|---|
+| sliding the cells, one block sideways | 0.30 ms | 0.47 |
+| the same with a move up or down | 0.43 | 0.76 |
+| drawing the new blocks | 0.11 | 0.37 |
+| the step after it, with the catching up (0.2 without) | 0.65 | 2.0 |
+| a whole frame with a move, a runner in a settled valley | 0.70 | 1.7 |
+
+A ring buffer for the cells would save the 0.3 ms every 64 pixels, and pay for
+it with a wrapped index in every loop of every step.
+
+The physics step on an Apple M2 Pro, 780 × 360, release, the physics step alone (mean,
 best of three runs):
 
 | Yard | no body | a walker | and 8 crates |
@@ -112,8 +151,8 @@ with the solid pieces of M3.
 
 - **M1 (done):** the crate with its rules, the node, its Luau methods,
   a guide.
-- **M2:** bodies stand on it and leave tracks (done); then saving, and a
-  world larger than the screen whose blocks sleep and catch up by the clock.
+- **M2 (done):** bodies stand on it and leave tracks; saving, and a world
+  larger than the screen whose blocks sleep and catch up by the clock.
 - **M3:** solid pieces of wood that push snow, float and break as they burn.
   A piece keeps its own pixels for good: a felled tree lies, is sawn and is
   saved as the tree that stood, cuts and branches included. Whole trees are
@@ -123,6 +162,8 @@ with the solid pieces of M3.
 
 ## Rejected
 
+- *Saving every block that changed:* snow falls everywhere, so that is all of
+  them.
 - *Collision for the whole world:* a blizzard changes every box of a yard that
   one hero walks in.
 - *A box for each column of pixels:* a body catches on every step.

@@ -1494,6 +1494,11 @@ pub const SIGNALS: &[(&str, &str, &str)] = &[
         "SurfaceLayer2D",
         "the chunk, and the changed span's first and last world x",
     ),
+    (
+        "matter_needed",
+        "Matter2D",
+        "the part to fill: its top left corner and its size in the world (vectors), and the seed",
+    ),
     ("body_entered", "RigidBody2D", "the body it touches"),
     (
         "body_exited",

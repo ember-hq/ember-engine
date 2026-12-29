@@ -90,6 +90,84 @@ Only the ground near bodies has collision, and only what changed is made
 again: a walker costs about 0.05 ms a step. A body put somewhere far off by a
 script has ground there from the next step on.
 
+## A world larger than the box
+
+Turn on `scrolls`, and the box is a window onto a world without edges. It
+moves by blocks of 64 pixels to keep one node in its middle (`follow`, a path
+such as `../Hero`; empty: the camera's view), sideways and up and down.
+Nothing on the screen or under a body moves with it. Set `size` to the view
+and at least 128 pixels more each way, in multiples of 64: 1024 x 512 for a
+view of 640 x 360.
+
+The box asks for ground it has never seen. Fill it from the game's seed:
+
+```lua
+function ready(self)
+    self:connect("Matter", "matter_needed", "fill")
+end
+
+function fill(self, at, size, seed)
+    local m = self:get_node("Matter")
+    for x = at.x, at.x + size.x - 1 do
+        local top = ground(x)                       -- the game's own function
+        m:put("soil", vec2(x, top), vec2(1, 2000))  -- only the part asked for takes it
+        m:put("snow", vec2(x, top - 12), vec2(1, 12))
+    end
+end
+```
+
+- Fill in what was there **when the world began**, from the place and the seed
+  alone, never from what the player did: the same part is asked for again
+  after a load. The box then lets the weather since the beginning pass over it.
+- Work out only the part asked for: a handler that is slow is felt as a hitch.
+- Writes outside the part, while its handler runs, are dropped, and so are
+  writes to ground that was not filled yet. `put`, `pour` and `dig_circle`
+  say how many pixels they changed.
+- `matter_at` and `top_y` know the box only: they are `nil` outside it.
+
+**What it leaves** is kept in memory, packed (a 10-minute walk: 170 KB), and
+catches up when it comes back, from the time and the weather that passed: snow
+fell and settled, water froze or thawed, embers burned out, smoke is gone. It
+is near what would have happened, not the same: after a snowy day the snow is
+within a pixel, after two days pond ice was 6 pixels thick instead of 3.
+Water stays counted.
+
+**The outer 64 pixels** on the left, on the right and below sleep. What gets
+there comes to rest: snow drops, water runs outwards, smoke is gone. So
+nothing piles up at the edge of the live part. A stream that runs into it for
+minutes, while the box stays where it is, does fill it up and backs up in the
+end. Bodies out of the box keep the ground they had; one that a script puts
+where the box never was has none, and falls.
+
+## Saving
+
+`edits` is all a save needs. Copy it into the save, and give it back:
+
+```lua
+save.matter = m.edits
+-- another day
+m.edits = save.matter
+```
+
+It is a table of texts: `clock`, and one for each block of 64 pixels
+(`"3,-1"`) that differs from what `matter_needed` filled in: dug, trodden,
+built on, burned, or with water that came or went. Weather alone does not
+count, so untouched ground is not saved. It is filled in and aged again. With
+`scrolls` off the whole box is saved.
+
+| World | Size as text |
+|---|---|
+| 1024 x 512, untouched, after a day of snow and sun | 64 bytes |
+| the same with a hole and 200 pixels of tracks | 2.7 KB |
+| a 10-minute walk over new ground, a print every 14 pixels | 134 KB |
+
+Materials and water are kept to the unit. Heat is kept in steps of half a
+degree, never across the freezing point; the air's own heat is not kept.
+A world that was loaded goes on like the old one but for that: some pixels
+settle or freeze a little sooner or later. Reading `edits` takes time in a
+world walked for long (70 ms for the walk above): do it when the game saves,
+not every frame.
+
 ## What it does
 
 - **Snow** starts light and sinks to less than half its height in a day.
@@ -113,6 +191,5 @@ blizzard fits; a box where everything moves at once does not.
 ## Not yet
 
 Bodies do not hold matter back (snow falls through them and lies on the
-ground), water does not carry them, wood does not fall when what holds it
-burns, matter is not saved, and it does not scroll with a world larger than its
-box: the next rounds of ADR-153.
+ground), water does not carry them, and wood does not fall when what holds it
+burns: the next rounds of ADR-153.

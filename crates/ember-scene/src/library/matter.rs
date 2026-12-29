@@ -8,7 +8,7 @@ use crate::{DrawContext, Node, NodeContext};
 use ember_core::math::{Rect, Transform2D};
 use ember_core::{Color, Image};
 use ember_macros::Node;
-use ember_matter::{Rect as Changed, World, merge};
+use ember_matter::{BLOCK, Edits, Rect as Changed, World, merge};
 use ember_servers::{TextureFilter, TextureId};
 use glam::{UVec2, Vec2};
 
@@ -38,6 +38,18 @@ pub struct Matter2D {
     /// an empty world. Matter at rest costs nothing: what moves does.
     #[export]
     pub size: Vec2,
+    /// The box is a window onto a world without edges: it moves by blocks of
+    /// 64 pixels to keep `follow` in its middle. New ground is asked for with
+    /// the `matter_needed` signal, what it leaves is kept, and catches up with
+    /// the clock when the box comes back. `size` is then a multiple of 64, at
+    /// least the view and 128 pixels more each way; the outer 64 pixels left,
+    /// right and below sleep. Off: a box with walls.
+    #[export]
+    pub scrolls: bool,
+    /// With `scrolls`: the node the box follows, as a path. Empty: the
+    /// camera's view.
+    #[export]
+    pub follow: String,
     /// The same seed and the same calls give the same world. Changing it
     /// starts an empty one.
     #[export]
@@ -82,6 +94,11 @@ pub struct Matter2D {
     pub visible: bool,
     #[export]
     pub z: f32,
+    /// What was changed since it was filled, packed: what a game saves and
+    /// gives back. With `scrolls` only the blocks that differ from what
+    /// `matter_needed` filled in; without, all the matter in the box.
+    #[export(via = "saved_edits")]
+    pub(crate) edits: Edits,
     // --- Runtime state (not saved) ---
     pub(crate) world: Option<World>,
     /// What bodies stand on, round them.
@@ -105,6 +122,8 @@ impl Default for Matter2D {
             name: "Matter2D".into(),
             transform: Transform2D::IDENTITY,
             size: Vec2::new(320.0, 180.0),
+            scrolls: false,
+            follow: String::new(),
             seed: 1,
             temperature: -8.0,
             sun: 0.0,
@@ -118,6 +137,7 @@ impl Default for Matter2D {
             stride: 14.0,
             visible: true,
             z: 0.0,
+            edits: Edits::default(),
             world: None,
             ground: Ground::default(),
             made_with: 0,
@@ -138,30 +158,40 @@ impl Matter2D {
 
     /// `size` in whole pixels, within what a world can be.
     fn sides(&self) -> UVec2 {
-        self.size
+        let sides = self
+            .size
             .round()
             .clamp(Vec2::splat(SIDES.0), Vec2::splat(SIDES.1))
-            .as_uvec2()
+            .as_uvec2();
+        if self.scrolls {
+            crate::matter_window::sides(sides)
+        } else {
+            sides
+        }
     }
 
     /// The matter itself, made now if `size` or `seed` changed.
     pub fn world(&mut self) -> &mut World {
         let sides = self.sides();
         let stale = self.made_with != self.seed
-            || self
-                .world
-                .as_ref()
-                .is_some_and(|w| (w.w, w.h) != (sides.x as usize, sides.y as usize));
+            || self.world.as_ref().is_some_and(|w| {
+                (w.w, w.h) != (sides.x as usize, sides.y as usize) || w.is_window() != self.scrolls
+            });
         if stale {
             self.world = None;
         }
         let set = [self.temperature, self.water_speed, self.fire_speed];
         let world = self.world.get_or_insert_with(|| {
             let (w, h) = (sides.x as usize, sides.y as usize);
-            let mut world = World::new(w, h, self.seed, set[0]);
+            let mut world = if self.scrolls {
+                World::window(w, h, self.seed, set[0], (0, 0))
+            } else {
+                World::new(w, h, self.seed, set[0])
+            };
             world.set_heat_every(HEAT_EVERY);
             world.set_water_speed(set[1]);
             world.set_fire_speed(set[2]);
+            world.set_edits(&std::mem::take(&mut self.edits));
             // The frame of stone is drawn too.
             world.redraw();
             self.set = set;
@@ -188,7 +218,12 @@ impl Matter2D {
     /// One step of the matter: 1/60 s.
     pub fn step(&mut self) {
         // A blizzard: a flake a step for each 80 pixels of width.
-        self.flakes += self.snowfall.clamp(0.0, 1.0) * self.sides().x as f32 / 80.0;
+        let mut wide = self.sides().x as f32;
+        if self.scrolls {
+            // It falls on what is stepped only.
+            wide -= 2.0 * BLOCK as f32;
+        }
+        self.flakes += self.snowfall.clamp(0.0, 1.0) * wide / 80.0;
         let flakes = self.flakes as u32;
         self.flakes -= flakes as f32;
         let world = self.world();
@@ -245,9 +280,9 @@ impl Matter2D {
         }
     }
 
-    fn local_rect(&self) -> Rect {
-        let s = self.sides().as_vec2();
-        Rect::new(0.0, 0.0, s.x, s.y)
+    pub(crate) fn local_rect(&self) -> Rect {
+        let (at, s) = (self.corner(), self.sides().as_vec2());
+        Rect::new(at.x, at.y, s.x, s.y)
     }
 }
 
@@ -278,10 +313,16 @@ impl Node for Matter2D {
     }
 
     fn ready(&mut self, ctx: &mut NodeContext) {
+        self.scroll(ctx);
         self.send(ctx);
     }
 
-    fn physics_process(&mut self, fixed_dt: f32, _ctx: &mut NodeContext) {
+    /// Edits given back: the ground is asked for before the next step.
+    fn catch_up(&mut self, ctx: &mut NodeContext) {
+        self.ask(ctx);
+    }
+
+    fn physics_process(&mut self, fixed_dt: f32, ctx: &mut NodeContext) {
         self.due += fixed_dt * 60.0;
         for _ in 0..MOST_STEPS {
             // A hair under one: 60 × 1/60 is not always 1.
@@ -292,6 +333,8 @@ impl Node for Matter2D {
             self.step();
         }
         self.due = self.due.min(1.0);
+        // After the steps: what comes in is filled before the next one.
+        self.scroll(ctx);
     }
 
     fn process(&mut self, _dt: f32, ctx: &mut NodeContext) {
@@ -302,9 +345,10 @@ impl Node for Matter2D {
         let Some((texture, _)) = self.texture else {
             return;
         };
-        let dst = self.local_rect();
-        ctx.render()
-            .draw_sprite(texture, dst, Some(dst), tint(Color::WHITE, self.modulate));
+        for (dst, src) in self.picture_parts() {
+            ctx.render()
+                .draw_sprite(texture, dst, Some(src), tint(Color::WHITE, self.modulate));
+        }
     }
 }
 
