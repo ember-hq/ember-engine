@@ -26,6 +26,12 @@ the starter kit.
   under snow, and thaws. Thawed soil that is dug away slumps, frozen soil
   holds, and dug soil can be poured into a heap. `layer_soil` gives it roots,
   clay, gravel and stones; new names `loose soil`, `turf`, `clay`, `gravel`.
+- **The fires of a `Matter2D` light the dark.** In a scene with a
+  `Darkness2D`, embers and flames give a warm, flickering light
+  (`glow_color`, `glow_energy`, `glow_radius`, `glow_lights`). In Rust, a node
+  can give several lights: `Node::lights`.
+- **Snow takes the colour of the sky**: `snow_light` tints the top of a
+  `Matter2D`'s snow and `snow_shade` its body, with no new picture.
 - **`Grains2D`: sand, a hundred thousand grains of it.** Small round
   bodies that fall, pile up at a slope, run through gaps, turn wheels and
   carry crates, all in one node, on all of the processor's cores. Scripts

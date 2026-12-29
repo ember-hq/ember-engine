@@ -3,13 +3,14 @@
 //! one picture, and sends the GPU only the parts that changed.
 
 use super::canvas::{canvas_item, tint};
+use super::matter_glow::{Fires, Shine};
 use crate::matter_bodies::Ground;
 use crate::{DrawContext, Node, NodeContext};
 use ember_core::math::{Rect, Transform2D};
 use ember_core::{Color, Image};
 use ember_macros::Node;
 use ember_matter::{Rect as Changed, World, merge};
-use ember_servers::{TextureFilter, TextureId};
+use ember_servers::{Material, ShaderCode, ShaderId, ShaderRef, TextureFilter, TextureId};
 use glam::{UVec2, Vec2};
 
 /// The smallest and the largest side of a world, in pixels.
@@ -73,6 +74,31 @@ pub struct Matter2D {
     /// How many times faster than nature wood dries, catches and burns.
     #[export]
     pub fire_speed: f32,
+    /// Tints snow and ice where the sky shines on them, three pixels deep:
+    /// white at noon, pink at dusk. Set it by the hour; no pixel is drawn
+    /// again for it.
+    #[export]
+    pub snow_light: Color,
+    /// Tints the body of snow and ice, in its own shade: bluer than
+    /// `snow_light`.
+    #[export]
+    pub snow_shade: Color,
+    /// The colour of the light its embers and flames give in the dark of a
+    /// Darkness2D.
+    #[export]
+    pub glow_color: Color,
+    /// How bright that light is: 1 shows things as painted near a good fire,
+    /// more reaches further. 0: fires give no light.
+    #[export]
+    pub glow_energy: f32,
+    /// How far a good fire lights, in pixels. A lone ember lights a third of
+    /// that.
+    #[export]
+    pub glow_radius: f32,
+    /// The most fires that give light at a time, the brightest first. Embers
+    /// near each other are one fire.
+    #[export]
+    pub glow_lights: u32,
     /// Tints the matter: white keeps its colours, and its alpha fades it.
     #[export]
     pub modulate: Color,
@@ -95,6 +121,8 @@ pub struct Matter2D {
     pub(crate) world: Option<World>,
     /// What bodies stand on, round them.
     pub(crate) ground: Ground,
+    /// The lights of its fires.
+    fires: Fires,
     /// The seed `world` was made with.
     made_with: u32,
     /// The settings `world` runs on: temperature, water speed, fire speed,
@@ -107,6 +135,9 @@ pub struct Matter2D {
     pixels: Vec<u32>,
     changed: Vec<Changed>,
     texture: Option<(TextureId, UVec2)>,
+    /// What tints the snow, made when it is first asked for; `Some(None)`:
+    /// this renderer has no shaders.
+    sky: Option<Option<ShaderId>>,
 }
 
 impl Default for Matter2D {
@@ -124,6 +155,12 @@ impl Default for Matter2D {
             wind: 0.0,
             water_speed: 4.0,
             fire_speed: 3.0,
+            snow_light: Color::WHITE,
+            snow_shade: Color::WHITE,
+            glow_color: Color::rgb(1.0, 0.58, 0.16),
+            glow_energy: 1.2,
+            glow_radius: 130.0,
+            glow_lights: 4,
             modulate: Color::WHITE,
             filter: TextureFilter::Nearest,
             collision_layer: 1,
@@ -132,6 +169,7 @@ impl Default for Matter2D {
             z: 0.0,
             world: None,
             ground: Ground::default(),
+            fires: Fires::default(),
             made_with: 0,
             set: [0.0; 5],
             due: 0.0,
@@ -139,6 +177,7 @@ impl Default for Matter2D {
             pixels: Vec::new(),
             changed: Vec::new(),
             texture: None,
+            sky: None,
         }
     }
 }
@@ -265,6 +304,32 @@ impl Matter2D {
         }
     }
 
+    fn tinted(&self) -> bool {
+        let plain = |c: Color| (c.r, c.g, c.b) == (1.0, 1.0, 1.0);
+        !(plain(self.snow_light) && plain(self.snow_shade))
+    }
+
+    /// Makes the shader that tints the snow, once it is needed.
+    fn make_sky(&mut self, ctx: &mut NodeContext) {
+        if self.sky.is_some() || !self.tinted() {
+            return;
+        }
+        let code = ShaderCode::parse("Matter2D's snow", include_str!("matter.eshader"));
+        let made = code
+            .map_err(|e| e.to_string())
+            .and_then(|code| ctx.render().create_shader(&code).map_err(|e| e.to_string()));
+        self.sky = Some(match made {
+            Ok(shader) => {
+                ctx.own_shader(shader);
+                Some(shader)
+            }
+            Err(e) => {
+                ember_core::log_warn!("⚠️  {}: its snow is not tinted: {e}", self.name);
+                None
+            }
+        });
+    }
+
     fn local_rect(&self) -> Rect {
         let s = self.sides().as_vec2();
         Rect::new(0.0, 0.0, s.x, s.y)
@@ -299,6 +364,7 @@ impl Node for Matter2D {
 
     fn ready(&mut self, ctx: &mut NodeContext) {
         self.send(ctx);
+        self.make_sky(ctx);
     }
 
     fn physics_process(&mut self, fixed_dt: f32, _ctx: &mut NodeContext) {
@@ -314,8 +380,26 @@ impl Node for Matter2D {
         self.due = self.due.min(1.0);
     }
 
-    fn process(&mut self, _dt: f32, ctx: &mut NodeContext) {
+    fn process(&mut self, dt: f32, ctx: &mut NodeContext) {
         self.send(ctx);
+        self.make_sky(ctx);
+        if let Some(world) = &self.world {
+            let most = if self.glow_energy > 0.0 {
+                self.glow_lights as usize
+            } else {
+                0
+            };
+            self.fires.follow(world, most, dt);
+        }
+    }
+
+    fn lights(&self, space: glam::Affine2, out: &mut Vec<ember_servers::Light>) {
+        let shine = Shine {
+            color: self.glow_color,
+            energy: self.glow_energy,
+            radius: self.glow_radius,
+        };
+        self.fires.lights(shine, space, out);
     }
 
     fn draw(&self, ctx: &mut DrawContext) {
@@ -323,8 +407,19 @@ impl Node for Matter2D {
             return;
         };
         let dst = self.local_rect();
+        let tint = tint(Color::WHITE, self.modulate);
+        let Some(shader) = self.sky.flatten().filter(|_| self.tinted()) else {
+            ctx.render().draw_sprite(texture, dst, Some(dst), tint);
+            return;
+        };
+        let values = [self.snow_light, self.snow_shade].map(|c| [c.r, c.g, c.b, 1.0]);
+        let material = Material {
+            shader: ShaderRef::Custom(shader),
+            values: &values,
+            time: 0.0,
+        };
         ctx.render()
-            .draw_sprite(texture, dst, Some(dst), tint(Color::WHITE, self.modulate));
+            .draw_sprite_material(texture, dst, Some(dst), tint, &material);
     }
 }
 

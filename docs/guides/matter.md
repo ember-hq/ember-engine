@@ -95,6 +95,32 @@ The sun warms a surface only so far above the air: a low sun melts nothing at
 Matter runs on a clock 240 times faster than outside: a day of 6 minutes.
 With `water_speed` 4, a clear night at -18 freezes 2 pixels of a pond.
 
+## Its light
+
+Fires light the dark by themselves: put a `Darkness2D` in the scene, on the
+same canvas as the `Matter2D` (see the lights guide). Without one, nothing
+changes. Embers near each other are one fire; its light follows them, grows and
+fades with them and flickers a little.
+
+| Property | What it does |
+|---|---|
+| `glow_color` | the light's colour |
+| `glow_energy` | how bright (1.2); 0: fires give no light. At dusk, take less |
+| `glow_radius` | how far a good fire lights, in pixels (130) |
+| `glow_lights` | the most fires that light at a time, the brightest first (4) |
+| `snow_light` | tints snow and ice where the sky shines on them, 3 pixels deep |
+| `snow_shade` | tints the body of the snow under that |
+
+The two snow tints follow the hour. They are settings of the draw, so a script
+may change them every frame:
+
+```lua
+m.snow_light = { r = 1.0, g = 0.9, b = 0.85, a = 1 }   -- dusk: pink on top,
+m.snow_shade = { r = 0.9, g = 0.82, b = 0.95, a = 1 }  -- violet below
+```
+
+White on both, the default, draws the snow as it is painted.
+
 ## Bodies on it
 
 A `KinematicBody2D` (`move_and_slide`, `is_on_floor`) and a `RigidBody2D`

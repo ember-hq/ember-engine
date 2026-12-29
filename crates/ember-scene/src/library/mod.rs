@@ -53,6 +53,7 @@ mod grains;
 mod label;
 mod light;
 mod matter;
+mod matter_glow;
 mod nine_patch;
 mod parallax;
 mod particles;

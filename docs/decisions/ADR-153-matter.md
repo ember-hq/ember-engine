@@ -111,6 +111,16 @@ blizzard's time went into sending many small pieces of the picture.
    by world position was the other way: poured soil would have changed colour
    as it fell, and layers follow the surface, not the height.
 
+19. **Fires are lights of the node, not nodes.** Embers and flames are counted
+   by block in passes that visit them anyway; blocks near each other are one
+   fire. `Node::lights` lets a node give several lights to a `Darkness2D`: a
+   wide one and a small strong one for each fire, so embers keep their painted
+   colour. The flicker is part of the picture, never of the world.
+20. **The sky tints snow in the shader.** Snow's pixels have an alpha of 254
+   (lit top) or 253 (body), which nobody sees and a shader can read. The hour
+   is then two colours of the draw: no pixel is made or sent again. With both
+   tints white the plain sprite path is used.
+
 Measured on an Apple M2 Pro, 780 × 360, release, the physics step alone (mean,
 best of three runs):
 

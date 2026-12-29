@@ -846,6 +846,12 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `wind` | number | `0` | How hard the wind pushes flakes, smoke and flames: -1 to the left, 1 to the right. |
 | `water_speed` | number | `4` | How many times faster than nature water freezes and melts. At 1, a night of a few minutes freezes nothing. |
 | `fire_speed` | number | `3` | How many times faster than nature wood dries, catches and burns. |
+| `snow_light` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | Tints snow and ice where the sky shines on them, three pixels deep: white at noon, pink at dusk. Set it by the hour; no pixel is drawn again for it. |
+| `snow_shade` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | Tints the body of snow and ice, in its own shade: bluer than snow_light. |
+| `glow_color` | color | `{ r = 1, g = 0.5799999833106995, b = 0.1599999964237213, a = 1 }` | The colour of the light its embers and flames give in the dark of a Darkness2D. |
+| `glow_energy` | number | `1.2` | How bright that light is: 1 shows things as painted near a good fire, more reaches further. 0: fires give no light. |
+| `glow_radius` | number | `130` | How far a good fire lights, in pixels. A lone ember lights a third of that. |
+| `glow_lights` | integer | `4` | The most fires that give light at a time, the brightest first. Embers near each other are one fire. |
 | `modulate` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | Tints the matter: white keeps its colours, and its alpha fades it. |
 | `filter` | string | `"Nearest"` | Nearest keeps the pixels sharp when they grow. Linear smooths them. |
 | `collision_layer` | integer | `1` | The layers its solid matter is on, as bits (1, 2, 4…): soil, stone, wood, ice and lying snow hold bodies up. 0: bodies pass through. |

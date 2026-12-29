@@ -53,6 +53,10 @@ const SHADES: [[u32; 3]; COUNT] = [
     [rgb(0xb9e3e6), rgb(0x2b6f80), rgb(0x4d92a3)],
     [rgb(0x5fa7b5), rgb(0x174552), rgb(0x1f5668)],
 ];
+/// The alpha of snow and ice: under the sky, and below. So a shader can tint
+/// them by the hour with no pixel sent again. (Nothing else has these two.)
+pub const SNOW_LIT: u8 = 254;
+pub const SNOW_BODY: u8 = 253;
 const WET: u32 = rgb(0x8fa9b8);
 const FROST: u32 = rgb(0xeef4fb);
 const DAMP: u32 = rgb(0x1a1216);
@@ -124,12 +128,17 @@ impl World {
         } else {
             s[1]
         };
-        match c.mat {
+        let v = match c.mat {
             SNOW | PACKED if c.h > 0.0 => mix(v, WET, ((c.h * 1.5) as u32).min(255)),
             // Frost shows on the skin only; water darkens wood and soil.
             WOOD | STONE if c.life > 0 && lit => mix(v, FROST, 96 + c.life as u32 / 2),
             WOOD if c.mass > 0 => mix(v, DAMP, (c.mass as u32 / 4).min(120)),
             _ => v,
+        };
+        if matches!(c.mat, SNOW | PACKED | ICE) {
+            let alpha = if lit { SNOW_LIT } else { SNOW_BODY };
+            return v & 0x00ff_ffff | (alpha as u32) << 24;
         }
+        v
     }
 }

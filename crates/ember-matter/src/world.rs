@@ -13,6 +13,7 @@
 //! the same bits natively and in wasm.
 
 use crate::footing::pack;
+use crate::glow::Spot;
 use crate::ground::{self, thawed};
 use crate::mats::*;
 
@@ -104,6 +105,9 @@ pub struct World {
     hot: Vec<bool>,
     hot_next: Vec<bool>,
     tops: Vec<u16>,
+    /// What glows, by block (`glow.rs`).
+    pub(crate) embers: Vec<Spot>,
+    pub(crate) flames: Vec<Spot>,
     k: [[f32; BINS]; COUNT],
     inv: [[f32; BINS]; COUNT],
     heat_every: u32,
@@ -159,6 +163,8 @@ impl World {
             hot: vec![false; bw * bh],
             hot_next: vec![false; bw * bh],
             tops: vec![0; w],
+            embers: vec![Spot::default(); bw * bh],
+            flames: vec![Spot::default(); bw * bh],
             k: [[0.0; BINS]; COUNT],
             inv: [[0.0; BINS]; COUNT],
             heat_every: 1,
@@ -884,6 +890,7 @@ impl World {
     fn rise(&mut self) {
         for i in 0..self.gas.len() {
             let r = self.gas[i];
+            self.flames[i] = Spot::default();
             if r.is_empty() {
                 continue;
             }
@@ -917,6 +924,9 @@ impl World {
                         continue;
                     }
                     self.cells[p].life = c.life - fade;
+                    if c.mat == FIRE {
+                        self.flame_seen(i, x, y);
+                    }
                     let s = (self.rand() >> 9) & 255;
                     let up = p - self.w;
                     let q = match s {
@@ -1061,7 +1071,8 @@ impl World {
             self.hot[i] = self.hot_next[i];
         }
         // Change of state, sparks and steam touch neighbours: after the flux.
-        for &(_, (x0, y0, x1, y1)) in &list {
+        for &(i, (x0, y0, x1, y1)) in &list {
+            self.embers_again(i);
             for y in y0..y1 {
                 for x in x0..x1 {
                     let c = self.cells[y * self.w + x];
@@ -1387,7 +1398,8 @@ impl World {
                     self.douse(x, y);
                     return;
                 }
-                let air = open(self.mat(p - w)) || open(self.mat(p - 1)) || open(self.mat(p + 1));
+                let air = self.aired(p);
+                self.ember_seen(x, y, air);
                 self.cells[p].h = if air { 700.0 } else { 560.0 };
                 self.repaint(x, y);
                 // Buried embers burn four times slower.
