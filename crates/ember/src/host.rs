@@ -25,9 +25,13 @@ pub use ember_servers::host::{
 #[cfg(not(target_arch = "wasm32"))]
 pub type Window = ember_host_winit::Winit;
 
+/// What opens the window: the page's canvas, drawn with wgpu.
+#[cfg(all(target_arch = "wasm32", feature = "wgpu-web"))]
+pub type Window = ember_host_web::Web;
+
 /// What opens the window: the page's canvas, drawn by macroquad until
 /// the web moves too (ADR-134).
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "wgpu-web")))]
 pub type Window = ember_render_macroquad::Macroquad;
 
 /// What draws in it.
@@ -38,8 +42,12 @@ pub type Renderer = <Window as Host>::Renderer;
 #[cfg(not(target_arch = "wasm32"))]
 pub type Audio = ember_audio_cpal::CpalAudio;
 
-/// What plays the sound: the browser.
-#[cfg(target_arch = "wasm32")]
+/// What plays the sound: the browser, with its own nodes (ADR-149).
+#[cfg(all(target_arch = "wasm32", feature = "wgpu-web"))]
+pub type Audio = ember_audio_web::WebAudio<ember_audio_web::Browser>;
+
+/// What plays the sound: the browser, through macroquad.
+#[cfg(all(target_arch = "wasm32", not(feature = "wgpu-web")))]
 pub type Audio = ember_audio_macroquad::MacroquadAudio;
 
 /// Open a window and run the game `make` builds, until it ends. `make`
@@ -97,8 +105,10 @@ mod tests {
             concat!("ember_render_", "macroquad"),
             concat!("ember_render_", "wgpu"),
             concat!("ember_host_", "winit"),
+            concat!("ember_host_", "web"),
             concat!("ember_audio_", "macroquad"),
             concat!("ember_audio_", "cpal"),
+            concat!("ember_audio_", "web"),
             concat!("Cpal", "Audio"),
             concat!("Macroquad", "Renderer"),
             concat!("Macroquad", "Audio"),

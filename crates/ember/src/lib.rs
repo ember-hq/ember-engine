@@ -47,6 +47,7 @@ pub mod profile_pipe;
 /// Run a game from its project folder (`game.eproject`, ADR-067).
 pub mod project;
 pub use host::{WindowConfig, WindowIcon, open_window};
+#[cfg(feature = "macroquad")]
 #[allow(deprecated)]
 pub use older::{run, run_window, run_window_with};
 
@@ -54,6 +55,7 @@ pub use older::{run, run_window, run_window_with};
 /// them makes its renderer before there is a window, which only
 /// macroquad can do: they open macroquad's window, on the desktop too,
 /// and go when macroquad does (ADR-145).
+#[cfg(feature = "macroquad")]
 mod older {
     use super::host::WindowConfig;
     use ember_core::MainLoop;
@@ -123,6 +125,7 @@ pub mod prelude {
     /// played it everywhere: [`crate::host::Audio`].
     pub use crate::host::Audio as MacroquadAudio;
     pub use crate::host::{WindowConfig, WindowIcon, open_window};
+    #[cfg(feature = "macroquad")]
     #[allow(deprecated)]
     pub use crate::older::{MacroquadRenderer, run, run_window, run_window_with};
     pub use ember_core::math::{Rect, Transform2D};

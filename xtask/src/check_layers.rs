@@ -26,6 +26,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             // The web's sound and the desktop's (ADR-142).
             "ember-audio-macroquad",
             "ember-audio-cpal",
+            "ember-audio-web",
             "ember-macros",
             // Behind the `script` feature (ADR-068).
             "ember-script",
