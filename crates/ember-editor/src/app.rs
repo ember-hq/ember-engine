@@ -753,7 +753,10 @@ pub struct EditorApp {
     /// Seconds to the next look for scripts changed outside.
     script_poll: f32,
     /// Quitting was asked with an unsaved script: the next asks quits.
-    script_quit_armed: bool,
+    /// The unsaved scripts, path and text, the author was warned of: the
+    /// same again drops them. One changed since, or another, is asked
+    /// about first.
+    scripts_warned: Vec<(String, String)>,
     /// Project Settings, while open.
     pub settings: Option<SettingsDraft>,
     /// What the game printed and its errors, since the last Play (E7).
@@ -902,7 +905,7 @@ impl EditorApp {
             shaders_saved: false,
             ase_watch_in: 0.0,
             script_poll: 1.0,
-            script_quit_armed: false,
+            scripts_warned: Vec::new(),
             settings: None,
             output: Vec::new(),
             output_errors_seen: 0,
@@ -1004,6 +1007,13 @@ impl EditorApp {
     fn request_leave(&mut self, mode: StartMode, ctx: &mut NodeContext, panels: Panels) {
         if self.running() {
             self.stop("Stopped");
+        }
+        self.store_script_text(ctx.tree());
+        // Scripts have a recovery copy, offered when the game is opened
+        // again; without autosave they are lost, as tiles and sprites are.
+        let scripts = !self.prefs.current.autosave() || self.autosave_game().is_none();
+        if self.ask_drafts("close the game", scripts) {
+            return;
         }
         if !self.doc.is_dirty() {
             self.leave(mode, ctx);
@@ -3452,16 +3462,9 @@ impl EditorApp {
         self.sprite_view = false;
         self.tile_view = false;
         if let (Some(p), Some(s)) = (self.panels, self.scripts.get(self.script_current)) {
-            let text = s.text.clone();
             let view = s.view();
             let tree = ctx.tree();
-            if let Some(editor) = node_mut::<ScriptPanel>(tree, p.script).map(|v| v.editor)
-                && let Some(e) = node_mut::<TextEdit>(tree, editor)
-            {
-                e.set_text(&text);
-                e.plain = view != script_view::DocView::Code;
-                e.errors.clear();
-            }
+            self.fill_script_box(tree);
             self.show_doc(tree);
             let text_view = matches!(
                 view,
@@ -3476,6 +3479,20 @@ impl EditorApp {
         }
         self.script_checked = None;
         self.check_script(ctx.tree());
+    }
+
+    /// The current script's text, put in the text box: what the box
+    /// holds is taken back as that script's text
+    /// ([`Self::store_script_text`]), so the two must agree.
+    pub(super) fn fill_script_box(&self, tree: &mut NodeTree) {
+        if let (Some(p), Some(s)) = (self.panels, self.scripts.get(self.script_current))
+            && let Some(editor) = node_mut::<ScriptPanel>(tree, p.script).map(|v| v.editor)
+            && let Some(e) = node_mut::<TextEdit>(tree, editor)
+        {
+            e.set_text(&s.text);
+            e.plain = s.view() != script_view::DocView::Code;
+            e.errors.clear();
+        }
     }
 
     /// Show the current file's note rendered (its pictures found and
@@ -3824,8 +3841,8 @@ impl EditorApp {
             C::CloseScript(i) => {
                 self.store_script_text(ctx.tree());
                 let Some(s) = self.scripts.get(i) else { return };
-                if s.is_dirty() && !self.script_quit_armed {
-                    self.script_quit_armed = true;
+                if s.is_dirty() && !self.warned_of(s) {
+                    self.scripts_warned = vec![(s.path.clone(), s.text.clone())];
                     self.status = format!(
                         "{} has unsaved changes: × again to close without saving",
                         s.path
@@ -4747,34 +4764,7 @@ impl EditorApp {
     /// request while asking quits without saving). `false` means quit.
     fn request_close(&mut self, tree: &mut NodeTree, panels: Panels) -> bool {
         self.store_script_text(tree);
-        if !self.tile_close_armed
-            && let Some(d) = self.tiles.as_ref().filter(|d| d.is_dirty())
-        {
-            self.tile_close_armed = true;
-            self.status = format!(
-                "{} has unsaved changes: Ctrl+S in the Tiles tab, or quit again to drop them",
-                d.path
-            );
-            return true;
-        }
-        if !self.sprite_close_armed
-            && let Some(d) = self.sprites.as_ref().filter(|d| d.is_dirty())
-        {
-            self.sprite_close_armed = true;
-            self.status = format!(
-                "{} has unsaved changes: Ctrl+S in the Sprites tab, or quit again to drop them",
-                d.path
-            );
-            return true;
-        }
-        if !self.script_quit_armed
-            && let Some(s) = self.scripts.iter().find(|s| s.is_dirty())
-        {
-            self.script_quit_armed = true;
-            self.status = format!(
-                "{} has unsaved changes: Ctrl+S in its tab, or quit again to drop them",
-                s.path
-            );
+        if self.ask_drafts("quit", true) {
             return true;
         }
         if !self.doc.is_dirty() || self.quit_armed {
@@ -4786,6 +4776,49 @@ impl EditorApp {
         self.ask_unsaved(tree, panels, "You are quitting the editor.");
         self.status = "Unsaved changes: save them before quitting?".into();
         true
+    }
+
+    /// The author was warned that closing drops this script's text.
+    fn warned_of(&self, s: &OpenScript) -> bool {
+        self.scripts_warned
+            .iter()
+            .any(|(path, text)| *path == s.path && *text == s.text)
+    }
+
+    /// Unsaved work of the Tiles, Sprites and (with `scripts`) script
+    /// tabs, which `again` (quit, close the game) would drop: `true` when
+    /// the status now warns of it. The same command again drops it.
+    fn ask_drafts(&mut self, again: &str, scripts: bool) -> bool {
+        if !self.tile_close_armed
+            && let Some(d) = self.tiles.as_ref().filter(|d| d.is_dirty())
+        {
+            self.tile_close_armed = true;
+            self.status = format!(
+                "{} has unsaved changes: Ctrl+S in the Tiles tab, or {again} again to drop them",
+                d.path
+            );
+            return true;
+        }
+        if !self.sprite_close_armed
+            && let Some(d) = self.sprites.as_ref().filter(|d| d.is_dirty())
+        {
+            self.sprite_close_armed = true;
+            self.status = format!(
+                "{} has unsaved changes: Ctrl+S in the Sprites tab, or {again} again to drop them",
+                d.path
+            );
+            return true;
+        }
+        let dirty = || self.scripts.iter().filter(|s| s.is_dirty());
+        if scripts && let Some(s) = dirty().find(|s| !self.warned_of(s)) {
+            self.status = format!(
+                "{} has unsaved changes: Ctrl+S in its tab, or {again} again to drop them",
+                s.path
+            );
+            self.scripts_warned = dirty().map(|s| (s.path.clone(), s.text.clone())).collect();
+            return true;
+        }
+        false
     }
 
     fn file_name(&self) -> String {
@@ -6328,14 +6361,17 @@ impl Node for EditorApp {
             }
             if !matches!(
                 request,
-                Request::Command(EditorCommand::Quit | EditorCommand::CloseScript(_))
+                Request::Command(
+                    EditorCommand::Quit | EditorCommand::Leave(_) | EditorCommand::CloseScript(_)
+                )
             ) {
-                self.script_quit_armed = false;
+                self.scripts_warned.clear();
             }
             if !matches!(
                 request,
                 Request::Command(
                     EditorCommand::Quit
+                        | EditorCommand::Leave(_)
                         | EditorCommand::CloseSprites
                         | EditorCommand::OpenSpritesFile(_)
                 )
@@ -6346,6 +6382,7 @@ impl Node for EditorApp {
                 request,
                 Request::Command(
                     EditorCommand::Quit
+                        | EditorCommand::Leave(_)
                         | EditorCommand::CloseTiles
                         | EditorCommand::OpenTilesFile(_)
                 )

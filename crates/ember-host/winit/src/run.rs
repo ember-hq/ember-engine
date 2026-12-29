@@ -461,6 +461,8 @@ where
                 }
             }
         };
+        #[cfg(target_os = "macos")]
+        crate::menu::quit_asks(&host.window);
         host.last = Instant::now();
         Ok((host, stage))
     }
@@ -501,6 +503,8 @@ where
                     }
                     going = false;
                 }
+                // Told: one click is one request.
+                host.close = false;
                 if !going {
                     game.finalize();
                 }
@@ -570,6 +574,20 @@ where
         if matches!(event, WindowEvent::RedrawRequested) && !self.frame() {
             self.open = None;
             event_loop.exit();
+        }
+    }
+
+    /// The system ends the program (the Dock's Quit, a log out) without
+    /// asking the window: the game still has its last frame, to save.
+    /// After a loop that ended by itself there is no window left here.
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        let Some((mut host, stage)) = self.open.take() else {
+            return;
+        };
+        if let Stage::Game { mut game, .. } = stage {
+            host.close = true;
+            FrameDriver::new(false).frame(&mut host, &mut game);
+            game.finalize();
         }
     }
 
