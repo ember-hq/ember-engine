@@ -730,3 +730,17 @@ fn mcp_is_a_command_that_takes_no_token_on_the_command_line() {
         Some(Err(e)) if e.contains("EMBER_BRIDGE_TOKEN")
     ));
 }
+
+/// The editor answers `measure_game`: with no game open it says so,
+/// not that it does not know the op.
+#[test]
+fn measure_game_reaches_the_editor() {
+    let sessions = temp("sessions");
+    let mut e = editor(&sessions);
+    bridge_on(&mut e);
+    app_mut(&mut e).project = None;
+    let r = tool(&mut e, &sessions, "measure_game", json!({}));
+    assert_eq!(r["isError"], true);
+    let said = r["content"][0]["text"].as_str().unwrap();
+    assert!(said.contains("no game is open"), "{said}");
+}
