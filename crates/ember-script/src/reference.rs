@@ -414,6 +414,12 @@ pub const ENTRIES: &[Entry] = &[
     ),
     table(
         "tree",
+        "after",
+        "tree.after(seconds, fn)",
+        "Runs `fn` once, after that much game time, as this node's script. It waits while the node is paused, and is dropped with it.",
+    ),
+    table(
+        "tree",
         "keep",
         "tree.keep(node)",
         "Takes the node out of the scene, with its children, so it outlives `tree.change_scene` and runs before the scene. From the end of the pass. Its place is then in the world's, not its old parent's. An error for the scene's root, or a second kept node of one name.",
@@ -447,6 +453,18 @@ pub const ENTRIES: &[Entry] = &[
         "play",
         "audio.play(clip, volume?, pitch?) → sound",
         "Plays a sound file once and gives back that sound: `sound:stop()`, `sound:set_volume(v)` (0 to 1), `sound:is_playing()`. `pitch` is how fast and high (1 is normal). Clips load on first use and stay loaded.",
+    ),
+    table(
+        "input",
+        "last_device",
+        "input.last_device() → string",
+        "What the player used last: `\"keyboard\"` (the mouse's buttons too), `\"gamepad\"` or `\"touch\"`. For button prompts.",
+    ),
+    table(
+        "input",
+        "bindings",
+        "input.bindings(action) → {keys, gamepad, mouse}?",
+        "What triggers an action, as lists of names (`keys` as `key_down` takes them). `nil` for an action the game does not have.",
     ),
     table(
         "audio",
@@ -775,6 +793,31 @@ pub const ENTRIES: &[Entry] = &[
         "call",
         "h:call(method, …) → value",
         "Runs another scripted node's function with the arguments; its first result.",
+    ),
+    node(
+        "reparent",
+        "h:reparent(parent)",
+        "Moves the node under `parent` and leaves it where it is on screen. `add_child` keeps its own `position` instead.",
+    ),
+    node(
+        "duplicate",
+        "h:duplicate() → node",
+        "A copy of the node and its children, as new nodes with the same properties: their scripts start afresh. Put it in with `add_child`. A node cannot copy itself from its own callback.",
+    ),
+    node(
+        "to_local",
+        "h:to_local(point) → vec2",
+        "A world point as seen from the node.",
+    ),
+    node(
+        "to_global",
+        "h:to_global(point) → vec2",
+        "A point of the node's own space in the world.",
+    ),
+    node(
+        "global_rotation",
+        "h:global_rotation() → number",
+        "How far the node is turned in the world, in radians.",
     ),
     node(
         "disconnect",

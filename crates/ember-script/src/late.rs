@@ -8,10 +8,11 @@
 
 use crate::host::Shared;
 use crate::node::{NodeHandle, located, node_arg};
+use ember_core::Variant;
 use ember_scene::{
     AnimatedSprite, AudioPlayer, Camera2D, CarvableSprite, ChunkedTileMap, Decals2D, FrameTarget,
-    HingeJoint2D, MusicPlayer, Node, NoiseLayer, Particles2D, RigidBody2D, Scatter2D, Sky2D,
-    SurfaceLayer2D, TileMap, Timer, Tween, WeldJoint2D, WorldSeedNode,
+    HingeJoint2D, MusicPlayer, Node, NoiseLayer, PackedScene, Particles2D, RigidBody2D, Scatter2D,
+    Sky2D, SurfaceLayer2D, TileMap, Timer, Tween, WeldJoint2D, WorldSeedNode,
 };
 use glam::Vec2;
 use mlua::{AnyUserData, IntoLua, Lua, Table, Value, Vector};
@@ -29,6 +30,11 @@ const ANY: &[&str] = &[
     "remove_from_group",
     "disconnect",
     "has_property",
+    "reparent",
+    "duplicate",
+    "to_local",
+    "to_global",
+    "global_rotation",
 ];
 
 /// The methods of a node that draws through a material (v0.4 L2):
@@ -909,6 +915,100 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
     )?;
     let s = shared.clone();
     t.raw_set(
+        "to_global",
+        lua.create_function(move |lua, (ud, p): (AnyUserData, Vector)| {
+            let id = id_of(lua, &ud, "to_global")?;
+            let at = place_of(&s, id)?.transform_point2(Vec2::new(p.x(), p.y()));
+            Ok(Vector::new(at.x, at.y, 0.0))
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "to_local",
+        lua.create_function(move |lua, (ud, p): (AnyUserData, Vector)| {
+            let id = id_of(lua, &ud, "to_local")?;
+            let at = place_of(&s, id)?
+                .inverse()
+                .transform_point2(Vec2::new(p.x(), p.y()));
+            Ok(Vector::new(at.x, at.y, 0.0))
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "global_rotation",
+        lua.create_function(move |lua, ud: AnyUserData| {
+            let id = id_of(lua, &ud, "global_rotation")?;
+            let x = place_of(&s, id)?.matrix2.x_axis;
+            Ok(x.y.atan2(x.x))
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "reparent",
+        lua.create_function(move |lua, (ud, parent): (AnyUserData, AnyUserData)| {
+            let h = ud
+                .borrow::<NodeHandle>()
+                .map_err(|_| located(lua, "`reparent` takes a node (call it with `:`)".into()))?;
+            let id = h.id;
+            let parent = id_of(lua, &parent, "reparent")?;
+            let was = place_of(&s, id)?;
+            let done = s.with_ctx(|ctx, _| {
+                let tree = ctx.tree();
+                if tree.parent(id).is_some() {
+                    tree.reparent(id, parent)
+                } else {
+                    tree.attach(id, parent)
+                }
+            })?;
+            done.map_err(|e| located(lua, format!("`reparent`: {e}")))?;
+            // Where it was, told from its new parent.
+            let local = s
+                .with_ctx(|ctx, _| ctx.tree().global_transform(parent))?
+                .inverse()
+                * was;
+            let (scale, angle, at) = local.to_scale_angle_translation();
+            h.with_node(|node| {
+                if node.transform().is_some() {
+                    node.set_property("position", &Variant::Vec2(at));
+                    node.set_property("rotation", &Variant::Float(f64::from(angle)));
+                    node.set_property("scale", &Variant::Vec2(scale));
+                }
+            })?;
+            s.with_ctx(|ctx, _| ctx.tree().touch(id))
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "duplicate",
+        lua.create_function(move |lua, ud: AnyUserData| {
+            let id = id_of(lua, &ud, "duplicate")?;
+            let classes = s.classes.borrow().clone().ok_or_else(|| {
+                located(
+                    lua,
+                    "`duplicate`: this game has no classes to build with".into(),
+                )
+            })?;
+            let made = s.with_ctx(|ctx, _| {
+                let tree = ctx.tree();
+                let packed = PackedScene::from_tree(tree, id, &classes, "uid://duplicate")?;
+                packed.instantiate(&classes, tree)
+            })?;
+            match made {
+                Ok(copy) => Ok(Value::UserData(
+                    lua.create_userdata(NodeHandle::new(&s, copy))?,
+                )),
+                Err(e) => Err(located(
+                    lua,
+                    format!(
+                        "`duplicate`: {e} (a node cannot copy itself, or what holds it, \
+                         from its own callback)"
+                    ),
+                )),
+            }
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
         "disconnect",
         lua.create_function(
             move |lua, (ud, source, signal, method): (AnyUserData, Value, String, String)| {
@@ -1029,6 +1129,17 @@ fn carve(
     })?;
     shared.with_ctx(|ctx, _| ctx.tree().touch(id))?;
     Ok(n)
+}
+
+/// Where node `id` is in the world, the running node's latest move too.
+fn place_of(shared: &Shared, id: ember_scene::NodeId) -> mlua::Result<glam::Affine2> {
+    shared.with_ctx(|ctx, frame| {
+        // SAFETY: the running frame's node, lent by `LuaHost::run` for as
+        // long as the frame is set; only read, here.
+        let place = unsafe { &*frame.node }.transform().copied();
+        ctx.tree().note_place(frame.id, place);
+        ctx.tree().global_transform(id)
+    })
 }
 
 fn id_of(lua: &Lua, ud: &AnyUserData, method: &str) -> mlua::Result<ember_scene::NodeId> {

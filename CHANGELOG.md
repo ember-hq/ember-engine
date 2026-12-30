@@ -7,6 +7,15 @@ the starter kit.
 
 ## [Unreleased]
 
+### Added
+
+- **Moving and copying nodes from a script:** `h:reparent` keeps a node
+  where it is, `h:duplicate` copies it with its children, and
+  `h:to_local`, `h:to_global` and `h:global_rotation` answer in the right
+  space.
+- **`tree.after(seconds, fn)`** runs something later, with no `Timer` node.
+- **For button prompts:** `input.last_device` and `input.bindings`.
+
 ## [0.6.2] — 2026-12-30
 
 Bug fixes, and a few small things scripts and tools were missing. No game

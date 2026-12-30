@@ -128,6 +128,19 @@ pub trait ScriptHost {
         ctx: &mut NodeContext,
     ) -> Result<Variant, String>;
 
+    /// Run what `tree.after` was given, named `timer`, for `instance` on
+    /// `node`. A host without timers does nothing.
+    fn run_timer(
+        &self,
+        instance: u64,
+        timer: u64,
+        node: &mut dyn Node,
+        ctx: &mut NodeContext,
+    ) -> Result<(), String> {
+        let _ = (instance, timer, node, ctx);
+        Ok(())
+    }
+
     /// The current value of an exported field, `None` if the script does
     /// not export `key`.
     fn export(&self, instance: u64, key: &str) -> Option<Variant>;

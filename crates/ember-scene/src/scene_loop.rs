@@ -445,6 +445,7 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
     /// the swap reads as pressed again on the next frame.
     pub fn set_action_map(&mut self, map: Option<ActionMap>) {
         self.base_actions = map.clone();
+        self.tree.set_action_map(map.clone());
         self.actions = map.map(ActionResolver::new);
         // The running scene's own actions go over it again.
         self.actions_scene = None;
@@ -501,6 +502,7 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
             _ => false,
         };
         if !same {
+            self.tree.set_action_map(map.clone());
             self.actions = map.map(ActionResolver::new);
         }
     }

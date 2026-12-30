@@ -83,6 +83,8 @@ The game's actions (`actions.ron`) and the pointer.
 | `input.stick(side) → vector` | The `"left"` or `"right"` stick, each part -1 to 1, `y` down like the screen, with no dead zone. With several pads, the one pushed furthest. |
 | `input.trigger(side) → number` | How far the `"left"` or `"right"` trigger is pulled, 0 to 1. |
 | `input.gamepads() → {string}` | The names of the pads plugged in, oldest first; empty without one. Every pad drives the same actions. In a browser a pad shows once one of its buttons is pressed. |
+| `input.last_device() → string` | What the player used last: `"keyboard"` (the mouse's buttons too), `"gamepad"` or `"touch"`. For button prompts. |
+| `input.bindings(action) → {keys, gamepad, mouse}?` | What triggers an action, as lists of names (`keys` as `key_down` takes them). `nil` for an action the game does not have. |
 
 ## `tree`
 
@@ -101,6 +103,7 @@ The scene tree: finding, spawning, scenes, pause.
 | `tree.is_paused() → bool` | Whether the tree is paused. |
 | `tree.set_time_scale(scale)` | Multiplies every `dt` and the clock: 0.5 is slow motion. Negative is 0. |
 | `tree.time_scale() → number` | The time scale (1 by default). |
+| `tree.after(seconds, fn)` | Runs `fn` once, after that much game time, as this node's script. It waits while the node is paused, and is dropped with it. |
 | `tree.keep(node)` | Takes the node out of the scene, with its children, so it outlives `tree.change_scene` and runs before the scene. From the end of the pass. Its place is then in the world's, not its old parent's. An error for the scene's root, or a second kept node of one name. |
 | `tree.kept(name) → node?` | The kept node of that name, in any scene; `nil` if there is none. |
 | `tree.view_size() → vector` | The size of the screen in screen units, the ones of `input.pointer()` and of a `CanvasLayer`: what a HUD needs to stay at the bottom of a taller window. |
@@ -272,6 +275,11 @@ node. The engine warns about it once; rename the export (`deck_width`).
 |---|---|
 | `h:get_node(path) → node?` | A node by path from `h` (`"Gun"`, `"../Hud/Score"`), or `nil`. |
 | `h:call(method, …) → value` | Runs another scripted node's function with the arguments; its first result. |
+| `h:reparent(parent)` | Moves the node under `parent` and leaves it where it is on screen. `add_child` keeps its own `position` instead. |
+| `h:duplicate() → node` | A copy of the node and its children, as new nodes with the same properties: their scripts start afresh. Put it in with `add_child`. A node cannot copy itself from its own callback. |
+| `h:to_local(point) → vec2` | A world point as seen from the node. |
+| `h:to_global(point) → vec2` | A point of the node's own space in the world. |
+| `h:global_rotation() → number` | How far the node is turned in the world, in radians. |
 | `h:disconnect(source, signal, method) → bool` | Takes back a `connect` of `h`'s function `method` to `source`'s `signal`, one from the scene file too. `false` if there was none. |
 | `h:has_property(name) → bool` | Whether the node has the property `name`, or its script exports it. |
 | `h:emit(signal, …)` | Emits a signal the script declares in `signals = { … }`. |

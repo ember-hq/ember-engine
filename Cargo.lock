@@ -783,6 +783,7 @@ dependencies = [
  "glam",
  "mlua",
  "ron",
+ "serde",
 ]
 
 [[package]]

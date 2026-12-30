@@ -56,7 +56,7 @@ use crate::node::{NodeHandle, located};
 use ember_core::Variant;
 use ember_servers::{AudioServer, SoundId};
 use glam::Vec2;
-use mlua::{AnyUserData, FromLua, Lua, Table, UserData, UserDataMethods, Value, Vector};
+use mlua::{AnyUserData, FromLua, Function, Lua, Table, UserData, UserDataMethods, Value, Vector};
 use std::rc::{Rc, Weak};
 
 fn vector(v: Vec2) -> Vector {
@@ -187,6 +187,39 @@ fn input(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
         "vector",
         lua.create_function(move |_, (l, r, u, d): (String, String, String, String)| {
             s.with_ctx(|ctx, _| vector(ctx.input().action_vector(&l, &r, &u, &d)))
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "last_device",
+        lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.tree().last_device()))?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "bindings",
+        lua.create_function(move |lua, name: String| {
+            let action = s.with_ctx(|ctx, _| {
+                ctx.tree()
+                    .action_map()
+                    .and_then(|m| m.actions.iter().find(|a| a.name == name))
+                    .cloned()
+            })?;
+            let Some(a) = action else {
+                return Ok(None);
+            };
+            // Named as `input.key_down` and the actions file name them.
+            fn names<T: serde::Serialize>(lua: &Lua, list: &[T]) -> mlua::Result<Table> {
+                let t = lua.create_table()?;
+                for item in list {
+                    t.raw_push(ron::to_string(item).map_err(mlua::Error::external)?)?;
+                }
+                Ok(t)
+            }
+            let t = lua.create_table()?;
+            t.raw_set("keys", names(lua, &a.keys)?)?;
+            t.raw_set("gamepad", names(lua, &a.gamepad)?)?;
+            t.raw_set("mouse", names(lua, &a.mouse)?)?;
+            Ok(Some(t))
         })?,
     )?;
     let s = shared.clone();
@@ -877,6 +910,25 @@ fn tree(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
     t.raw_set(
         "shadows",
         lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.tree().shadows()))?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "after",
+        lua.create_function(move |lua, (seconds, f): (f32, Function)| {
+            let Some(frame) = s.frame.get() else {
+                return Err(located(lua, "`tree.after` is for a node's script".into()));
+            };
+            if !seconds.is_finite() {
+                return Err(located(
+                    lua,
+                    "`tree.after`: the seconds must be a number".into(),
+                ));
+            }
+            let timer = s.next_timer.get();
+            s.next_timer.set(timer + 1);
+            s.timers.borrow_mut().insert(timer, (frame.instance, f));
+            s.with_ctx(|ctx, _| ctx.tree().script_after(frame.id, seconds, timer))
+        })?,
     )?;
     // Persistent nodes (ADR-059).
     let s = shared.clone();
