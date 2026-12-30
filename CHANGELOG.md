@@ -68,6 +68,9 @@ the starter kit.
 
 ### Fixed
 
+- A hit-stop (`time_scale` 0) no longer throws bodies about or breaks them:
+  floating, wind and steady pushes do nothing in a step of no time. Before,
+  they piled up, and a body in water could get a position that is no number.
 - **Rigid bodies slide over a `Matter2D` as over one plain floor.** They
   caught on the hidden sides between the pieces of its ground, and stopped or
   tumbled on flat soil, snow and ice. Gentle slopes are straight for them, not
