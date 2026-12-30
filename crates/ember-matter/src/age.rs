@@ -10,7 +10,9 @@
 
 use crate::mats::*;
 use crate::window::Clock;
-use crate::world::{BLOCK, Cell, FLUX, MELT, SETTLED, SLUSH, SOAKED_SNOW, World, snow_or_ice};
+use crate::world::{
+    BLOCK, Cell, FLUX, LOSS, MELT, SETTLED, SLUSH, SOAKED_SNOW, World, snow_or_ice,
+};
 
 /// The most flakes that lie on one column of a block that comes back.
 pub(crate) const MOST_SNOW: u32 = 64;
@@ -172,14 +174,16 @@ impl World {
             let of = |sum: u64| if sky { sum as f32 } else { 0.0 };
             // Under a roof the sun holds nothing against the cold.
             let frost = if sky { missed.frost } else { missed.cold };
-            let air = (missed.warm as f32 - (missed.cold - frost) as f32) / 16.0 * FLUX;
+            let warm = missed.warm as f32 / 16.0 * FLUX;
+            let sun = of(missed.sun) * SHINE;
+            let lost = (missed.cold - frost) as f32 / 16.0 * LOSS;
             let cold = frost as f32 / 16.0 * FLUX * AIR_K + of(missed.night) * SHINE * 0.9;
             // The steps cool the water under it and beside it too.
             let cold = cold * 0.65;
             if thaws {
                 self.frozen(x, top, y1, cold);
             }
-            let left = self.melted(x, top, y1, air, of(missed.sun) * SHINE);
+            let left = self.melted(x, top, y1, [warm, sun, lost]);
             next[x - x0] = left + 1;
             if sky {
                 tops[x - x0] = left;
@@ -190,9 +194,11 @@ impl World {
         }
     }
 
-    /// Heat from the sun and from the air (which takes it away in a frost)
-    /// into what melts, one pixel after the other. The column's new top.
-    fn melted(&mut self, x: usize, top: usize, end: usize, air: f32, sun: f32) -> usize {
+    /// Heat from warm air and from the sun, less what the surface gave the air
+    /// while the sun shone in a frost, into what melts, one pixel after the
+    /// other. The column's new top.
+    fn melted(&mut self, x: usize, top: usize, end: usize, heat: [f32; 3]) -> usize {
+        let [warm, sun, lost] = heat;
         let mut first = top;
         // The share of each spent.
         let mut left = 1.0f32;
@@ -205,7 +211,8 @@ impl World {
             if c.mat == WATER {
                 continue;
             }
-            let give = air * self.passes(&c).min(AIR_K) + sun * MATS[c.mat as usize].sun;
+            let sun = sun * MATS[c.mat as usize].sun - lost;
+            let give = warm * self.passes(&c).min(AIR_K) + sun;
             if give <= 0.0 {
                 break;
             }
