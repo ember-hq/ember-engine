@@ -97,7 +97,15 @@ print(m:matter_at(vec2(80, 160)).layer) -- "earth"
 | `fire_speed` | the same for wood that dries, catches and burns (3) |
 
 The sun warms a surface only so far above the air: a low sun melts nothing at
--6 °C, and melts snow at +4.
+-6 °C, and melts snow at +4. Snow throws back three quarters of it and gives
+the air 10 W/m² for each degree it is warmer; only the rest melts. Ten hours of
+sun, with `water_speed` 4:
+
+| Air | `sun` | Rows of snow that melt |
+|---|---|---|
+| -10 °C | 370 | 0: it stays dry |
+| -6.5 °C | 370 | 1, wet on top; a crust the next night |
+| +3 °C | 400 | 5 |
 
 Matter runs on a clock 240 times faster than outside: a day of 6 minutes.
 With `water_speed` 4, a clear night at -18 freezes 2 pixels of a pond.
@@ -279,6 +287,10 @@ end
   part: how deep a pixel lies decides its frost and its layer, and the box
   only knows the top from what was put. Then the parts join without a seam,
   in whatever order they are filled.
+- Soil right under water is filled in soaked and not frozen, so a pond keeps
+  its water and its level under the ice. Under ice down to the bottom it is
+  frozen. (With `scrolls` off, and with no `ground_temperature`, soil under
+  water is as any other.)
 - Frost and warmth are those of the first step too, whatever `temperature`,
   `ground_temperature` and `frost_depth` are by then.
 - Work out only the part asked for: a handler that is slow is felt as a hitch.
@@ -295,7 +307,7 @@ and no bank slides while it sleeps: it does once it is back. It is near what
 would have happened, not the same: after a snowy, a sunny or a warm day the
 snow is within a pixel and as wet or as hard on top, after two days pond ice
 was 4 pixels thick instead of 3, and after three days of sun and frost there
-were 5 rows of snow instead of 8. Frost is within a pixel after a night or a
+were 8 rows of snow instead of 10. Frost is within a pixel after a night or a
 warm day; bare ground after four cold days had 19 rows of it instead of 17. The
 order of the weather is not kept: after a hard night and then a warm day it had
 11 rows instead of 8.

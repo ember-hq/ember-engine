@@ -131,7 +131,7 @@ pub fn open(m: u8) -> bool {
 
 /// Matter that carries weight: no gas, no water, no ash.
 #[inline(always)]
-pub fn holds(m: u8) -> bool {
+pub const fn holds(m: u8) -> bool {
     m > FIRE && m != WATER && m != ASH && m != BODY
 }
 

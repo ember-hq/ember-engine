@@ -162,6 +162,17 @@ pub struct ChainSegment {
     pub chain_id: i32,
 }
 
+/// The top of a polygon that is one of many pieces of solid ground, from its
+/// left end to its right one as seen from above it (Ember's own, ADR-153).
+/// The ghosts are the next points of the ground's surface.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct GroundTop {
+    pub top: ChainSegment,
+    /// The ground goes on past the first, the second end: nothing is pushed
+    /// out through that side.
+    pub joined: [bool; 2],
+}
+
 /// Shape type. (types.h: b2ShapeType)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShapeType {

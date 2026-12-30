@@ -65,6 +65,10 @@ pub(crate) struct RowPiece {
     /// Register it as a [`Shape::Ramp`] even where it is flat, so `joined`
     /// counts.
     pub ramp: bool,
+    /// Where it is one of many pieces of solid ground: how far the surface
+    /// is lowered one cell past each side, as `drop`. Rigid bodies then slide
+    /// over the joined sides; an open side is a wall.
+    pub past: Option<[f32; 2]>,
 }
 
 impl RowPiece {
@@ -75,6 +79,7 @@ impl RowPiece {
             joined: [false; 2],
             one_way: false,
             ramp: false,
+            past: None,
         }
     }
 

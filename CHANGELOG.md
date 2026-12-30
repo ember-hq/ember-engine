@@ -66,6 +66,10 @@ the starter kit.
 
 ### Fixed
 
+- **Rigid bodies slide over a `Matter2D` as over one plain floor.** They
+  caught on the hidden sides between the pieces of its ground, and stopped or
+  tumbled on flat soil, snow and ice. Gentle slopes are straight for them, not
+  stairs, and packed snow carries what slides on it.
 - **An endless map stutters less when a new part of it loads.** The
   collisions of a `ChunkedTileMap`'s ground are read about seven times
   faster: a row reads its chunks directly, where it looked every tile up

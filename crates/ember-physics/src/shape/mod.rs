@@ -10,7 +10,7 @@
 // SPDX-FileCopyrightText: 2023 Erin Catto
 // SPDX-License-Identifier: MIT
 
-use crate::collision::{Circle, ShapeGeometry, ShapeType};
+use crate::collision::{Circle, GroundTop, ShapeGeometry, ShapeType};
 use crate::core::NULL_INDEX;
 use crate::math_functions::{Aabb, VEC2_ZERO, Vec2};
 use crate::types::{Filter, QueryFilter, SurfaceMaterial};
@@ -40,6 +40,8 @@ pub struct Shape {
 
     /// The shape geometry (C: type tag + union).
     pub geometry: ShapeGeometry,
+    /// Of a polygon that is a piece of solid ground: its top.
+    pub ground: Option<GroundTop>,
 
     pub generation: u16,
     pub enable_sensor_events: bool,
@@ -85,6 +87,7 @@ impl Default for Shape {
             filter: Filter::default(),
             user_data: 0,
             geometry: ShapeGeometry::Circle(Circle::default()),
+            ground: None,
             generation: 0,
             enable_sensor_events: false,
             enable_contact_events: false,

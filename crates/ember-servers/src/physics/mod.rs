@@ -16,8 +16,8 @@ pub mod shape;
 pub use ember_physics::grains;
 pub use linear::LinearPhysics;
 pub use rigid::{
-    EmberRigid, MAX_POLYGON_CORNERS, PieceShape, RigidBodyDef, RigidEvent, RigidJointDef,
-    RigidJointKind, RigidKind, RigidPiece, RigidServer, RigidState,
+    EmberRigid, GroundEdge, MAX_POLYGON_CORNERS, PieceShape, RigidBodyDef, RigidEvent,
+    RigidJointDef, RigidJointKind, RigidKind, RigidPiece, RigidServer, RigidState,
 };
 pub use shape::{
     Collider, Contact, Shape, collide_contact, collides, contact, overlaps, segment_hit,

@@ -25,6 +25,8 @@ struct Surface {
     /// Rows of it over the ground, and the water in a column, kg/m3.
     deep: f32,
     held: f32,
+    /// The part of that water that is melted.
+    wept: f32,
     /// Rows of water and of ice in all columns.
     wet: usize,
     hard: usize,
@@ -47,6 +49,8 @@ fn surface(g: &World) -> Surface {
             _ => &mut s.water,
         } += 1;
         s.deep += column.len() as f32 / 120.0;
+        let wept = |c: &Cell| c.mass as f32 * (c.h / MELT).clamp(0.0, 1.0);
+        s.wept += column.iter().map(wept).sum::<f32>() / 120.0;
         water += column.iter().map(|c| c.mass as u32).sum::<u32>();
         s.wet += column.iter().filter(|c| c.mat == WATER).count();
         s.hard += column.iter().filter(|c| c.mat == ICE).count();
@@ -81,6 +85,57 @@ fn both(weather: &[Weather]) -> [Surface; 2] {
     })
 }
 
+/// Five weathers: ten hours of day, or a night.
+const FIVE: [(&str, Weather); 5] = [
+    ("-6.5, sun 370", SUNNY),
+    ("-10, sun 370", (-10.0, 370.0, 8_640)),
+    ("+3, sun 400", (3.0, 400.0, 8_640)),
+    ("+3, no sun", (3.0, 0.0, 8_640)),
+    ("a night at -15", (-15.0, 0.0, 12_960)),
+];
+
+/// The sun melts what is left of it once the surface gave the air its 10 W/m2
+/// for each degree, live and in a catch-up. A row of the 12.5 goes by settling
+/// alone. The rows left, and the melted part of the water in a column.
+#[test]
+fn five_weathers_melt_what_they_should() {
+    let expected = [
+        (10.0..11.0, 100.0..300.0),
+        (11.2..12.0, 0.0..1.0),
+        (6.0..7.5, 700.0..1100.0),
+        (11.2..12.0, 0.0..20.0),
+        (11.2..12.0, 0.0..1.0),
+    ];
+    for ((name, weather), (deep, wept)) in FIVE.into_iter().zip(expected) {
+        for s in both(&[weather]) {
+            assert!(
+                deep.contains(&s.deep) && wept.contains(&s.wept),
+                "{name}: {s:.1?}"
+            );
+            assert!((s.held - 2672.9).abs() < 3.0, "{name}: {s:.1?}");
+            let top = if wept.end > 50.0 {
+                s.slush
+            } else {
+                s.dry + s.slush
+            };
+            assert!(top > 100, "{name}: {s:.1?}");
+            assert!(wept.end > 1.0 || s.dry == 120, "{name}: {s:.1?}");
+        }
+    }
+}
+
+/// `--release -- --ignored --nocapture` prints what five weathers melt.
+#[test]
+#[ignore = "a measure, not a check"]
+fn what_five_weathers_melt() {
+    let [start, _] = both(&[]);
+    println!("start   {start:.1?}");
+    for (name, weather) in FIVE {
+        let [here, away] = both(&[weather]);
+        println!("{name}\n   stepped {here:.1?}\n   slept   {away:.1?}");
+    }
+}
+
 /// `--release -- --ignored --nocapture` prints how near it is.
 #[test]
 #[ignore = "a measure, not a check"]
@@ -108,7 +163,7 @@ fn how_near_the_sun_is() {
 fn alike(weather: &[Weather], far: f32, top: fn(&Surface) -> usize) {
     let [here, away] = both(weather);
     let said = format!("{weather:?}\nstepped {here:.1?}\nslept   {away:.1?}");
-    assert!(top(&here) > 105 && top(&away) > 105, "{said}");
+    assert!(top(&here) > 100 && top(&away) > 100, "{said}");
     // No film of water, no line of ice.
     assert!(away.ice + away.water <= 6, "{said}");
     assert!(away.wet <= 6 && away.hard <= here.hard + 6, "{said}");

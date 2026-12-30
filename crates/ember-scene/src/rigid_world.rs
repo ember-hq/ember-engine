@@ -39,8 +39,8 @@ use crate::{NodeId, NodeTree};
 use ember_servers::PhysicsServer;
 use ember_servers::physics::grains;
 use ember_servers::physics::{
-    PieceShape, RigidBodyDef, RigidEvent, RigidJointDef, RigidJointKind, RigidKind, RigidPiece,
-    RigidServer,
+    GroundEdge, PieceShape, RigidBodyDef, RigidEvent, RigidJointDef, RigidJointKind, RigidKind,
+    RigidPiece, RigidServer,
 };
 use glam::{Affine2, Vec2};
 
@@ -252,6 +252,7 @@ fn pieces_of(
             restitution: m.restitution.max(0.0),
             layer: m.layer,
             mask: m.mask,
+            ground: None,
         });
     };
     for &child in tree.children(id) {
@@ -1141,8 +1142,26 @@ fn rigid_piece(piece: &RowPiece, global: Affine2, m: &Material, k: f32) -> Rigid
         }
         PieceShape::Polygon { points }
     };
+    // The top of ground, and one cell further where it goes on.
+    let ground = piece.past.map(|past| {
+        let to = |x: f32, drop: f32| global.transform_point2(Vec2::new(x, r.y + drop)) * k;
+        let mut edge = GroundEdge {
+            ends: [to(r.x, piece.drop[0]), to(r.x + r.w, piece.drop[1])],
+            past: [
+                piece.joined[0].then(|| to(r.x - 1.0, past[0])),
+                piece.joined[1].then(|| to(r.x + r.w + 1.0, past[1])),
+            ],
+        };
+        if global.matrix2.determinant() < 0.0 {
+            // Mirrored: left is right.
+            edge.ends.reverse();
+            edge.past.reverse();
+        }
+        edge
+    });
     RigidPiece {
         shape,
+        ground,
         density: m.density,
         friction: m.friction,
         restitution: m.restitution,

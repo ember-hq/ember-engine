@@ -31,7 +31,8 @@ use crate::body::{
     body_set_linear_damping, body_set_linear_velocity, body_set_mass_data, body_set_motion_locks,
     body_set_target_transform, body_set_transform, create_body, destroy_body,
 };
-use crate::collision::{Capsule, Circle, Polygon};
+use crate::collision::{Capsule, ChainSegment, Circle, GroundTop, Polygon, Segment};
+use crate::core::NULL_INDEX;
 use crate::geometry::{make_offset_box, make_polygon};
 use crate::hull::compute_hull;
 use crate::id::{BodyId, JointId, ShapeId};
@@ -40,13 +41,13 @@ use crate::joint::{
     joint_get_constraint_torque, joint_get_type, joint_is_valid, joint_wake_bodies,
 };
 use crate::math_functions::{
-    Rot, Transform, VEC2_ZERO, Vec2, inv_rotate_vector, inv_transform_point, length, make_rot,
-    rot_get_angle, to_pos,
+    Rot, Transform, VEC2_ZERO, Vec2, add, inv_rotate_vector, inv_transform_point, left_perp,
+    length, make_rot, rot_get_angle, sub, to_pos,
 };
 use crate::revolute_joint::revolute_joint_get_angle;
 use crate::shape::{
-    create_capsule_shape, create_circle_shape, create_polygon_shape, destroy_shape, shape_get_body,
-    shape_is_valid,
+    create_capsule_shape, create_circle_shape, create_polygon_shape, destroy_shape,
+    get_shape_index, shape_get_body, shape_is_valid,
 };
 use crate::types::{
     BodyType, MotionLocks, default_body_def, default_revolute_joint_def, default_shape_def,
@@ -174,6 +175,39 @@ pub struct Piece {
     /// The layers it collides with. Two pieces collide when each one's
     /// mask holds the other's layer.
     pub mask: u32,
+    /// Of a polygon that is one of many pieces of solid ground.
+    pub ground: Option<GroundEdge>,
+}
+
+/// The top of a piece of ground and where the ground goes on beside it, so
+/// that nothing catches on the side between two pieces.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GroundEdge {
+    /// The ends of the top: with its solid side on the right hand as one goes
+    /// from the first to the second, in a world whose y points down.
+    pub ends: [Vec2; 2],
+    /// The next point of the surface past each end. `None`: an open side.
+    pub past: [Option<Vec2>; 2],
+}
+
+impl GroundEdge {
+    fn top(&self) -> GroundTop {
+        let [a, b] = self.ends;
+        // An open side is a corner, straight down from the top.
+        let down = left_perp(sub(b, a));
+        GroundTop {
+            top: ChainSegment {
+                ghost1: self.past[0].unwrap_or(add(a, down)),
+                segment: Segment {
+                    point1: a,
+                    point2: b,
+                },
+                ghost2: self.past[1].unwrap_or(add(b, down)),
+                chain_id: NULL_INDEX,
+            },
+            joined: self.past.map(|p| p.is_some()),
+        }
+    }
 }
 
 impl Piece {
@@ -185,6 +219,7 @@ impl Piece {
             material: Material::default(),
             layer: 1,
             mask: 1,
+            ground: None,
         }
     }
 
@@ -520,6 +555,10 @@ impl PhysicsWorld {
                 create_polygon_shape(&mut self.world, id, &def, &polygon)
             }
         };
+        if let (true, Some(ground)) = (shape.is_non_null(), &piece.ground) {
+            let index = get_shape_index(&self.world, shape);
+            self.world.shapes[index as usize].ground = Some(ground.top());
+        }
         shape.is_non_null()
     }
 

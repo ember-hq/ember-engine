@@ -237,6 +237,35 @@ blizzard's time went into sending many small pieces of the picture.
      themselves. Only what stands on nothing but the lump goes down with it.
    - Water it sinks into rises beside it, loose snow is pressed to 500 kg/m³.
      On a body it lies as in 28; a body stuck in the lump does not hold it.
+39. **The sun melts snow with what the air leaves of it.** Snow takes in a
+   quarter of the sun and gives the air 10 W/m² for each degree it is warmer.
+   The heat steps take only what loose snow lets through, down to a tenth of
+   that, so the surface pixel loses the rest as the sun warms it. At -6.5 °C
+   and 370 W/m² that leaves 27 of 92 W/m², as on real snow: 2.8 kg/m² in ten
+   hours, a row of snow at `water_speed` 4. Before, all 92 melted. A catch-up
+   counts the same. Not counted: heat rays of the snow and sublimation, which
+   take more, and warm air on loose snow, which gives too little.
+40. **The bed of a pond is filled in soaked, not frozen.** The water over it
+   never froze through, so neither did the bed. It holds what sinking water
+   leaves at rest, 400 kg/m³ and 60 less each pixel down, or it would drink a
+   tenth of the pond and leave a gap under the ice. The box finds beds when a
+   part is filled, from what was put in each column.
+41. **A piece of ground knows where the ground goes on.** The ground is many
+    solid pieces, and a rigid body that slid from one to the next met the side
+    of the next one, inside the ground: it stopped, hopped or tumbled, on flat
+    soil too. Each piece now carries the height of the ground past both its
+    sides (`GroundEdge`). A side where the ground goes on pushes nothing,
+    neither in a contact nor in the test for fast bodies; there the piece is
+    one link of a chain and only its top holds. Open sides and walls push as
+    before. Pieces also go on inside the matter over their block, so that
+    nothing that falls along a wall lands on a hidden top.
+42. **The stairs of a gentle slope are a straight line.** A step of one pixel
+    is taken over up to 8 columns each side, half way to the next step at
+    most. Not beside an edge or a wall, nor in loose snow and soil, which a
+    body goes into.
+43. **What slides on packed snow does not dig.** Up to 2 pixels of snow of 500
+    kg/m³ or more under a sole stay, unless the body presses into them faster
+    than such snow gives way.
 
 A move of the box measured on an Apple M2 Pro, 1024 × 512, over layered
 ground, release:

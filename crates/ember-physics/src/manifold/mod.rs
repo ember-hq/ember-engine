@@ -4,6 +4,7 @@
 // - circles.rs — circle-vs-{circle, capsule, polygon, segment}
 // - capsules.rs — capsule-vs-capsule and its segment/polygon wrappers
 // - polygons.rs — SAT polygon clipper and polygon-vs-polygon
+// - surface.rs — solid ground in many pieces (Ember's own)
 // - chain.rs   — one-sided chain segment collisions (Gauss map ghost logic)
 //
 // The manifold types (LocalManifold and friends) live in collision.rs.
@@ -16,6 +17,7 @@ mod capsules;
 mod chain;
 mod circles;
 mod polygons;
+mod surface;
 
 pub use capsules::{collide_capsules, collide_polygon_and_capsule, collide_segment_and_capsule};
 pub use chain::{
@@ -27,6 +29,7 @@ pub use circles::{
     collide_segment_and_circle,
 };
 pub use polygons::{collide_polygons, collide_segment_and_polygon};
+pub use surface::collide_ground;
 
 use crate::collision::Polygon;
 use crate::math_functions::{Vec2, length_squared, lerp, neg, normalize, right_perp, sub};

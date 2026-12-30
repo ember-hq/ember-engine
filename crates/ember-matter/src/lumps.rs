@@ -631,7 +631,7 @@ impl World {
                 _ if has(of_lumps, q) => Stop::Waits,
                 m if open(m) => Stop::No,
                 WATER if self.mat(q - self.w) != ICE => Stop::No,
-                SNOW | PACKED if self.gives(q) => Stop::No,
+                SNOW | PACKED if self.makes_way(q) => Stop::No,
                 _ if self.in_the_air(q) => Stop::No,
                 BODY if d.life == 0 => Stop::OnBody,
                 // What lies in a hollow of the lump comes along.
@@ -658,7 +658,7 @@ impl World {
     }
 
     /// Whether the snow at `q` can be pressed into the snow under it.
-    fn gives(&self, q: usize) -> bool {
+    fn makes_way(&self, q: usize) -> bool {
         let (a, b) = (&self.cells[q], &self.cells[q + self.w]);
         a.mat == SNOW && matches!(b.mat, SNOW | PACKED) && a.mass + b.mass <= PRESSED
     }
@@ -677,7 +677,7 @@ impl World {
             let q = bottom * w + x;
             let top = self.load(x, c.y0 as usize, of_lumps);
             let mut closes = false;
-            if self.gives(q) && !self.in_the_air(q) {
+            if self.makes_way(q) && !self.in_the_air(q) {
                 self.cells[q + w] = pack(self.cells[q], self.cells[q + w]);
                 self.cells[q] = self.air();
                 self.mark(x, bottom + 1);

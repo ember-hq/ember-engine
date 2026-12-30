@@ -16,9 +16,9 @@ use crate::distance::{Sweep, ToiInput, make_proxy, time_of_impact};
 use crate::dynamic_tree::DEFAULT_MASK_BITS;
 use crate::id::ShapeId;
 use crate::math_functions::{
-    Aabb, Pos, Transform, Vec2, aabb_contains, aabb_union, cross, get_length_and_normalize, lerp,
-    make_world_transform, nlerp, offset_pos, rotate_vector, sub, to_relative_transform,
-    transform_point,
+    Aabb, Pos, Transform, Vec2, aabb_contains, aabb_union, cross, get_length_and_normalize,
+    inv_rotate_vector, lerp, make_world_transform, nlerp, offset_pos, rotate_vector, sub,
+    to_relative_transform, transform_point,
 };
 use crate::sensor::SensorHit;
 use crate::shape::{compute_shape_aabb, make_shape_distance_proxy, should_shapes_collide};
@@ -118,7 +118,13 @@ fn continuous_query_callback(world: &World, ctx: &mut ContinuousContext, user_da
     }
 
     // Early out on fast parallel movement over a chain shape.
-    if let crate::collision::ShapeGeometry::ChainSegment(chain_segment) = &shape.geometry {
+    // Or over ground that goes on both ways; only from above, for it is solid.
+    let ground = shape.ground.as_ref().filter(|g| g.joined == [true; 2]);
+    let chain = match &shape.geometry {
+        crate::collision::ShapeGeometry::ChainSegment(chain_segment) => Some(chain_segment),
+        _ => ground.map(|g| &g.top),
+    };
+    if let Some(chain_segment) = chain {
         let transform = to_relative_transform(body_sim.transform, ctx.base);
         let p1 = transform_point(transform, chain_segment.segment.point1);
         let p2 = transform_point(transform, chain_segment.segment.point2);
@@ -132,7 +138,7 @@ fn continuous_query_callback(world: &World, ctx: &mut ContinuousContext, user_da
 
             let core_distance = CORE_FRACTION * ctx.fast_min_extent;
 
-            if separation1 < 0.0
+            if separation1 < 0.0 && ground.is_none()
                 || (separation1 - separation2 < core_distance && separation2 > core_distance)
             {
                 // Minimal clipping
@@ -183,6 +189,12 @@ fn continuous_query_callback(world: &World, ctx: &mut ContinuousContext, user_da
                 hit_fraction = output.fraction;
                 did_hit = true;
             }
+        }
+
+        // The inner side of a piece of ground stops nothing.
+        if did_hit && let Some(ground) = &shape.ground {
+            let normal = inv_rotate_vector(body_sim.transform.q, output.normal);
+            did_hit = ground.pushes(normal);
         }
 
         if let (true, true, Some(pre_solve_fcn)) = (

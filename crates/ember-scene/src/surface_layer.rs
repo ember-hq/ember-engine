@@ -1960,6 +1960,7 @@ impl SurfaceLayer2D {
                 joined: [jl, jr],
                 one_way: false,
                 ramp: false,
+                past: None,
             });
         }
     }

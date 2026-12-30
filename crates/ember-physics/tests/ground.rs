@@ -1,0 +1,178 @@
+//! Solid ground made of many pieces feels as one unbroken surface (ADR-153).
+
+use ember_physics::ember::*;
+use ember_physics::math_functions::Vec2;
+use ember_physics::recording::*;
+use ember_physics::types::default_chain_def;
+
+fn v(x: f32, y: f32) -> Vec2 {
+    Vec2 { x, y }
+}
+
+/// Pixels to metres.
+const K: f32 = 1.0 / 24.0;
+
+/// The heights of a staircase that rises a pixel every `run`, smoothed.
+fn stairs(run: i32, n: i32) -> Vec<Vec2> {
+    let top = |x: i32| -(x.div_euclid(run)) as f32;
+    let mean = |x: i32| (x - 3..=x + 3).map(top).sum::<f32>() / 7.0;
+    (0..n)
+        .map(|x| v(x as f32 * K, (mean(x - 1) + mean(x)) / 2.0 * K))
+        .collect()
+}
+
+fn world() -> PhysicsWorld {
+    PhysicsWorld::new(v(0.0, 9.81))
+}
+
+fn chain(points: &[Vec2]) -> PhysicsWorld {
+    let mut w = world();
+    let mut def = default_chain_def();
+    def.points = points.to_vec();
+    let body =
+        ember_physics::body::create_body(w.raw_mut(), &ember_physics::types::default_body_def());
+    ember_physics::shape::create_chain(w.raw_mut(), body, &def);
+    w
+}
+
+fn pieces(points: &[Vec2], joined: bool) -> PhysicsWorld {
+    let mut w = world();
+    let settings = BodySettings {
+        kind: BodyKind::Static,
+        ..BodySettings::default()
+    };
+    let body = w.create_body(&settings);
+    let n = points.len();
+    for i in 1..n - 2 {
+        let (a, b) = (points[i], points[i + 1]);
+        let mut piece = Piece::new(Geometry::Polygon {
+            points: vec![a, b, v(b.x, b.y + 1.0), v(a.x, a.y + 1.0)],
+            radius: 0.0,
+        });
+        if joined {
+            piece.ground = Some(GroundEdge {
+                ends: [a, b],
+                past: [Some(points[i - 1]), Some(points[i + 2])],
+            });
+        }
+        assert!(w.add_piece_to(body, &piece));
+    }
+    w
+}
+
+fn slide(
+    w: &mut PhysicsWorld,
+    size: Vec2,
+    speed: f32,
+    friction: f32,
+    y: f32,
+) -> Vec<(f32, f32, f32)> {
+    let body = w.create_body(&BodySettings {
+        kind: BodyKind::Dynamic,
+        position: v(40.0 * K, y * K - size.y / 2.0 * K),
+        ..BodySettings::default()
+    });
+    let mut piece = Piece::new(Geometry::Box {
+        half_size: v(size.x / 2.0 * K, size.y / 2.0 * K),
+        center: v(0.0, 0.0),
+        angle: 0.0,
+    });
+    piece.material = Material {
+        density: 600.0,
+        friction,
+        restitution: 0.0,
+    };
+    w.add_piece_to(body, &piece);
+    let mut out = Vec::new();
+    for n in 0..240 {
+        if n >= 20 && n % 30 == 20 {
+            w.set_velocity(body, v(speed * K, 0.0), 0.0);
+        }
+        w.step(1.0 / 60.0, 4);
+        let s = w.state(body).unwrap();
+        out.push((s.position.x / K, s.position.y / K, s.angle.to_degrees()));
+    }
+    out
+}
+
+/// How far it came, how high over the line, and the most it leaned.
+fn ends(mut w: PhysicsWorld, line: &[Vec2], size: Vec2, speed: f32, friction: f32) -> [f32; 3] {
+    let y = line[20..60]
+        .iter()
+        .map(|p| p.y / K)
+        .fold(f32::MAX, f32::min);
+    let path = slide(&mut w, size, speed, friction, y);
+    let over = |p: &(f32, f32, f32)| line[p.0 as usize].y / K - p.1 - size.y / 2.0;
+    [
+        path.last().unwrap().0,
+        path.iter().map(over).fold(0.0, f32::max),
+        path.iter().map(|p| p.2.abs()).fold(0.0, f32::max),
+    ]
+}
+
+#[test]
+fn pieces_that_know_their_neighbours_are_as_one_chain() {
+    // Flat, and up stairs that are smoothed.
+    for (run, far, off, lean) in [(1000, 0.2, 0.05, 0.1), (16, 2.0, 0.3, 1.5)] {
+        let line = stairs(run, 1200);
+        for (size, speed, friction) in [
+            (v(24.0, 8.0), 150.0, 0.05),
+            (v(56.0, 10.0), 72.0, 0.3),
+            (v(10.0, 10.0), 72.0, 0.05),
+        ] {
+            let a = ends(chain(&line), &line, size, speed, friction);
+            let b = ends(pieces(&line, true), &line, size, speed, friction);
+            assert!(
+                (a[0] - b[0]).abs() < far
+                    && (a[1] - b[1]).abs() < off
+                    && (a[2] - b[2]).abs() < lean,
+                "{run}, {size:?} at {speed}: {b:?}, a chain {a:?}"
+            );
+            // What this is for.
+            let old = ends(pieces(&line, false), &line, size, speed, friction);
+            assert!(old[0] < b[0] - 20.0, "{old:?}");
+        }
+    }
+}
+
+#[test]
+fn an_open_side_is_a_wall() {
+    let line: Vec<Vec2> = (0..200).map(|x| v(x as f32 * K, 0.0)).collect();
+    let mut w = pieces(&line, true);
+    let settings = BodySettings {
+        kind: BodyKind::Static,
+        ..BodySettings::default()
+    };
+    let wall = w.create_body(&settings);
+    let ends = [v(120.0 * K, -1.0), v(200.0 * K, -1.0)];
+    let mut piece = Piece::new(Geometry::Polygon {
+        points: vec![ends[0], ends[1], v(ends[1].x, 1.0), v(ends[0].x, 1.0)],
+        radius: 0.0,
+    });
+    piece.ground = Some(GroundEdge {
+        ends,
+        past: [None, Some(v(201.0 * K, -1.0))],
+    });
+    assert!(w.add_piece_to(wall, &piece));
+    let path = slide(&mut w, v(24.0, 8.0), 150.0, 0.05, 0.0);
+    let right = path.iter().map(|p| p.0 + 12.0).fold(0.0, f32::max);
+    assert!((118.0..120.5).contains(&right), "{right}");
+}
+
+#[test]
+fn a_picture_of_the_world_keeps_its_ground() {
+    let line = stairs(16, 400);
+    let mut w = pieces(&line, true);
+    let _ = slide(&mut w, v(10.0, 10.0), 20.0, 0.05, -1.0);
+    let image = world_snapshot(w.raw());
+    let mut other = create_world_from_snapshot(&image).unwrap();
+    assert_eq!(world_snapshot(&other), image);
+    for _ in 0..60 {
+        ember_physics::world::world_step(w.raw_mut(), 1.0 / 60.0, 4);
+        ember_physics::world::world_step(&mut other, 1.0 / 60.0, 4);
+    }
+    assert_eq!(
+        hash_world_state_deep(w.raw()),
+        hash_world_state_deep(&other)
+    );
+}

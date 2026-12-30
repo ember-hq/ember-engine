@@ -13,7 +13,7 @@
 use crate::ground;
 use crate::mats::*;
 use crate::pack::{CELLS, from_text, pack, put_number, take_number, to_text, unpack};
-use crate::world::{BLOCK, Cell, Rect, World};
+use crate::world::{BLOCK, Cell, Rect, SOAKED, World};
 use std::collections::BTreeMap;
 
 /// So much snow and the sleeping blocks at the sides get theirs: 2 flakes a
@@ -85,7 +85,8 @@ pub(crate) struct Began {
 struct Run {
     from: i32,
     to: i32,
-    soil: bool,
+    /// Soil, stone or water.
+    mat: u8,
 }
 
 /// What a block was like when it was filled.
@@ -493,9 +494,8 @@ impl World {
                     });
                 }
             }
-            if matches!(mat, SOIL | STONE) {
-                let soil = mat == SOIL;
-                left.push(Run { from, to, soil });
+            if matches!(mat, SOIL | STONE | WATER) {
+                left.push(Run { from, to, mat });
             }
             left.sort_unstable_by_key(|r| r.from);
             *runs = left;
@@ -511,7 +511,7 @@ impl World {
     /// The first soil laid in column `x` of the part being filled, in the
     /// world's rows. `None` when none is filled.
     pub(crate) fn first_laid(&self, x: usize) -> Option<Option<i32>> {
-        Some(self.laid(x)?.iter().find(|r| r.soil).map(|r| r.from))
+        Some(self.laid(x)?.iter().find(|r| r.mat == SOIL).map(|r| r.from))
     }
 
     /// The earth laid in one piece with row `y` of column `x`: the box's rows
@@ -521,17 +521,24 @@ impl World {
         let runs = self.laid(x)?;
         let [_, cy] = self.corner();
         let row = y as i32 + cy;
-        let mut i = runs.iter().position(|r| r.to > row)?;
-        while i > 0 && runs[i - 1].to == runs[i].from {
+        let earth = |r: &Run| r.mat != WATER;
+        let mut i = runs.iter().position(|r| r.to > row && earth(r))?;
+        while i > 0 && runs[i - 1].to == runs[i].from && earth(&runs[i - 1]) {
             i -= 1;
         }
         let mut last = i;
-        while last + 1 < runs.len() && runs[last].to == runs[last + 1].from {
+        while last + 1 < runs.len()
+            && runs[last].to == runs[last + 1].from
+            && earth(&runs[last + 1])
+        {
             last += 1;
         }
         let piece = &runs[i..=last];
         // A wall of stone is as the air.
-        let first = piece.iter().find(|r| r.soil).map_or(i32::MAX, |r| r.from);
+        let first = piece
+            .iter()
+            .find(|r| r.mat == SOIL)
+            .map_or(i32::MAX, |r| r.from);
         let [_, y0, _, y1] = self.may_change();
         let row = |y: i32| y.saturating_sub(cy).clamp(y0, y1) as usize;
         Some((row(piece[0].from), row(piece[piece.len() - 1].to), first))
@@ -824,6 +831,7 @@ impl World {
 
     /// `part` is as it was when the world began.
     pub fn end_fill(&mut self, part: [i32; 4]) {
+        self.beds(part);
         for i in self.waiting(part, Filled::Filling) {
             let (bx, by) = (i % self.bw, i / self.bw);
             let print = Print::of(self.block(bx, by).iter());
@@ -838,6 +846,53 @@ impl World {
         }
         if let Some(window) = &mut self.window {
             window.filling = None;
+        }
+    }
+
+    /// Ground under water that is not ice to its bottom never froze, and drank
+    /// what it holds long ago: as wet as `seep` leaves it at rest, so a pond
+    /// keeps its water.
+    fn beds(&mut self, [px, _, wide, _]: [i32; 4]) {
+        let Began { deep, frost, .. } = self.began();
+        let Some(deep) = deep.filter(|deep| *deep > 0.0) else {
+            return;
+        };
+        let [cx, cy] = self.corner();
+        let [x0, y0, x1, y1] = self.may_change();
+        for x in (px - cx).max(x0)..(px - cx + wide).min(x1) {
+            let x = x as usize;
+            let bed = self.laid(x).and_then(|runs| {
+                let under = |r: &&[Run]| r[0].mat == WATER && r[0].to == r[1].from;
+                let pair = runs.windows(2).find(under)?;
+                (pair[1].mat == SOIL).then_some(pair[1].from - cy)
+            });
+            let Some(bed) = bed else {
+                continue;
+            };
+            for y in bed.max(y0)..y1 {
+                let depth = (y - bed) as f32;
+                let now = self.ground_degrees(depth as usize);
+                // Water is put at a degree at the least.
+                let least = deep.min(1.0);
+                let t = least + (deep - least) * (depth / frost.max(1.0)).min(1.0);
+                let c = self.cells[y as usize * self.w + x];
+                let stone = c.mat == STONE && c.mass == ground::BURIED;
+                let wet = (SOAKED as i32 - ground::SEEPS as i32 * (y - bed)).max(0) as u16;
+                if now >= deep && wet <= ground::DAMP || c.mat != SOIL && !stone {
+                    break;
+                }
+                let cell = if stone {
+                    Cell { h: t, ..c }
+                } else {
+                    let mass = c.mass.max(wet);
+                    Cell {
+                        mass,
+                        h: ground::soil_heat(t, mass),
+                        ..c
+                    }
+                };
+                self.put(x, y as usize, cell);
+            }
         }
     }
 

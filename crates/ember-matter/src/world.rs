@@ -32,6 +32,8 @@ const BOIL: f32 = MELT + 100.0 * WARM;
 const VAPOUR: f32 = 1101.0;
 /// kJ/m3 through one face per W/mK, degree and tick: 4 s / (1/24 m)2 / 1000.
 pub(crate) const FLUX: f32 = 2.304;
+/// What a surface gives the air, 10 W/m2 for each degree: kJ/m3 a step.
+pub(crate) const LOSS: f32 = 0.96;
 pub(crate) const BINS: usize = 32;
 /// The most water a pixel of soil drinks, and from where on it is mud.
 pub(crate) const SOAKED: u16 = 400;
@@ -153,6 +155,12 @@ pub struct World {
     /// What makes the box a window on a larger world (`window.rs`).
     pub(crate) window: Option<Box<Window>>,
     pub(crate) clock: Clock,
+}
+
+/// The part of `LOSS` that the heat steps take from a pixel that conducts `k`,
+/// with what the air beside it holds back.
+fn gets_through(k: f32) -> f32 {
+    1.0 / (1.0 / (k * FLUX) + 0.31)
 }
 
 /// Slush or water that froze: a crust, or ice.
@@ -822,7 +830,7 @@ impl World {
     /// Water sinks from wet soil to drier soil.
     pub(crate) fn seep(&mut self, x: usize, y: usize, p: usize, dn: usize, below: u8) {
         let (here, under) = (self.cells[p].mass, self.cells[dn].mass);
-        if below == SOIL && here > under + 60 && thawed(&self.cells[dn]) {
+        if below == SOIL && here > under + ground::SEEPS && thawed(&self.cells[dn]) {
             if self.dice(8) {
                 let n = (here - under) / 4;
                 self.wet(p, here - n);
@@ -1265,7 +1273,18 @@ impl World {
                 let far = self.ambient + self.sky * share * 0.1;
                 let now = Self::degrees(&self.cells[y * self.w + x]);
                 if if kj < 0.0 { now > far } else { now < far } {
-                    self.warm(x, y, kj * share);
+                    let mut kj = kj * share;
+                    // The heat steps take that from what conducts; loose snow
+                    // lets little of it through, so its surface gives the
+                    // rest here. Else a sun that can just melt it would melt
+                    // as much as all of the sun can.
+                    if kj > 0.0 && matches!(mat, SNOW | PACKED) && now > self.ambient {
+                        let mass = self.cells[y * self.w + x].mass as f32;
+                        let rest = LOSS - gets_through(snow_k(mass));
+                        let lost = rest.max(0.0) * self.heat_every as f32;
+                        kj = (kj - lost * (now - self.ambient)).max(0.0);
+                    }
+                    self.warm(x, y, kj);
                 }
             }
         }
