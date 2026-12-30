@@ -70,11 +70,13 @@ print(m:matter_at(vec2(80, 160)).layer) -- "earth"
   a hole up to 3 pixels wide stays.
 - **What is cut free falls.** A block of frozen soil that is dug, thawed or
   burnt free on all sides comes down in one piece, whatever its size, with the
-  snow, the posts and the walker on it, and lies on what is below: it does not
-  turn. It presses snow, and sinks in water. Joined to the ground at one side it
-  stays, as a ledge of any length; only a thread one pixel thin breaks. An
-  island of frozen soil that a scene puts in the air falls too: put stone, or
-  hold it with wood. Someone under it comes out on top.
+  snow, the posts and the walker on it, and the soft earth that hangs under it,
+  and lies on what is below: it does not turn. Soft earth that still stands on
+  the ground holds it up, a pillar too. It presses snow, and sinks in water.
+  Joined to the ground at one side it stays, as a ledge of any length; only a
+  thread one pixel thin breaks. An island of frozen soil that a scene puts in
+  the air falls too: put stone, or hold it with wood. Someone under it comes
+  out on top.
 - **Dug soil can be poured.** It comes out loose and thawed, heaps, sinks in
   water and freezes as it lies. A boot packs it firm. Pour it by its layer
   (`"clay"`) to keep its colour. `dig_circle` counts all of it as `soil`.

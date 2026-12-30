@@ -7,13 +7,19 @@
 //! than [`A_STEP`] pixels in one step: the search of a huge lump goes on in the
 //! next ones, and the lump hangs until it is done.
 //!
+//! **Soft earth hangs from it.** Thawed soil that was not loosened is searched
+//! too: where it rests on the ground it holds the lump, and where it rests on
+//! nothing it comes along. Without frozen soil in it, it is no lump: it slumps
+//! (`ground.rs`).
+//!
 //! **What holds:** anything under it that is not air or water, wood and built
 //! stone that are held themselves, and the end of the part that is stepped. A
 //! link one pixel thin holds only a little.
 //!
 //! **Falling** is a move of whole columns by one pixel at a time. What falls is
 //! known by its columns, so a wall it passes does not catch it. Air goes
-//! over it, water rises beside it, snow is pressed; anything else stops it.
+//! over it, water rises beside it, snow is pressed; anything else stops
+//! it. Where it lands on a few points of soft earth it beds in a little.
 
 use crate::bodies::Pool;
 use crate::events::Happening;
@@ -40,6 +46,10 @@ const SNOW_TAKES: f32 = 3.0;
 const A_THUD: u32 = 4;
 /// Two that wait for each other this many steps are one.
 const STUCK: u8 = 60;
+/// How far a lump beds in where it lands, in pixels, and on how few of its
+/// columns: one in so many.
+const BEDS: u8 = 6;
+const A_PEAK: usize = 2;
 /// The most places at the edge that are remembered.
 const EDGES: usize = 64;
 
@@ -66,6 +76,7 @@ struct Lump {
     fell: u32,
     wet: bool,
     stuck: u8,
+    bedded: u8,
 }
 
 /// A search for what holds a lump.
@@ -85,6 +96,9 @@ struct Search {
     /// Built things are part of it, and one stands on it.
     built: bool,
     stands: bool,
+    /// Frozen soil is part of it; soft earth is.
+    frozen: bool,
+    soft: bool,
 }
 
 #[derive(Default)]
@@ -133,6 +147,11 @@ fn clod(c: &Cell) -> bool {
         _ => false,
     }
 }
+/// Thawed soil that nothing loosened: it sticks to itself, and hangs from
+/// what is frozen over it.
+fn soft(c: &Cell) -> bool {
+    c.mat == SOIL && c.life & LOOSE == 0 && thawed(c)
+}
 /// What a script built, burning or not.
 fn built(c: &Cell) -> bool {
     matches!(c.mat, WOOD | CHAR | EMBER) || c.mat == STONE && c.mass != BURIED
@@ -154,7 +173,7 @@ fn part(of_crust: bool, c: &Cell) -> bool {
     if of_crust {
         crust(c)
     } else {
-        clod(c) || c.mat == ICE || built(c)
+        clod(c) || soft(c) || c.mat == ICE || built(c)
     }
 }
 
@@ -217,15 +236,14 @@ impl World {
             wakes |= [p, p - 1, p + 1, p - w, p + w]
                 .iter()
                 .any(|&q| has(&l.of_lumps, q));
-            if has(&l.of_lumps, p) && !part(false, &self.cells[p]) && !crust(&self.cells[p]) {
+            if has(&l.of_lumps, p) && !stiff(&self.cells[p]) {
                 broken.push(p);
             }
         }
-        if wakes {
-            l.lumps.iter_mut().for_each(|l| l.rests = false);
-        }
         for p in broken {
-            let at = l.lumps.iter().position(|l| l.has(p, w));
+            // What thaws as it falls is soft earth that comes along.
+            let falls = soft(&self.cells[p]);
+            let at = (l.lumps.iter()).position(|l| (l.rests || !falls) && l.has(p, w));
             if let Some(at) = at {
                 let lump = l.lumps.remove(at);
                 self.not_of_lumps(&lump, &mut l.of_lumps);
@@ -235,6 +253,9 @@ impl World {
                     .map(|c| c.y1 as usize * w + c.x as usize);
                 l.cuts.extend(ends.map(|p| p as u32));
             }
+        }
+        if wakes {
+            l.lumps.iter_mut().for_each(|l| l.rests = false);
         }
     }
 
@@ -284,7 +305,7 @@ impl World {
                 // The one under it last: it is the first to fall.
                 for q in [p, p - 1, p + 1, p - w, p + w] {
                     let c = &self.cells[q];
-                    if !(clod(c) || crust(c))
+                    if !(clod(c) || crust(c) || soft(c))
                         || has(&l.firm, q)
                         || has(&l.of_lumps, q)
                         || !self.is_live(q)
@@ -330,12 +351,14 @@ impl World {
         {
             q += self.w;
         }
+        let last = &self.cells[q - self.w];
         // To read on is cheaper than to search.
         *left = left.saturating_sub(((q - p) / self.w / 8) as u32).max(1);
         !self.is_live(q)
             || !matches!(self.mat(q), WATER | BODY)
                 && !self.of_lump(q)
-                && loose(&self.cells[q - self.w])
+                && loose(last)
+                && !soft(last)
     }
 
     fn under(&self, l: &Lumps, p: usize, of_crust: bool) -> Under {
@@ -350,7 +373,8 @@ impl World {
             _ if self.in_the_air(q) => Under::Nothing,
             _ if loose(c) => {
                 let mut q = q;
-                while loose(&self.cells[q]) && self.is_live(q) {
+                let falls = |c: &Cell| loose(c) && (of_crust || !soft(c));
+                while falls(&self.cells[q]) && self.is_live(q) {
                     q += self.w;
                 }
                 if self.is_live(q) && part(of_crust, &self.cells[q]) {
@@ -373,8 +397,10 @@ impl World {
             let c = self.cells[p];
             if built(&c) {
                 s.built = true;
-                s.stands |= clod(&self.cells[p + w]);
+                s.stands |= clod(&self.cells[p + w]) || soft(&self.cells[p + w]);
             }
+            s.frozen |= c.mat == SOIL && clod(&c);
+            s.soft |= soft(&c);
             let thin = |q: usize| {
                 let part = |q: usize| part(of_crust, &self.cells[q]);
                 !part(q - w) && !part(q + w) && !built(&self.cells[q])
@@ -392,7 +418,13 @@ impl World {
                 if has(&l.of_lumps, q) {
                     continue;
                 }
+                // Soft earth hangs from a clod, or lies on it: beside a clod or
+                // over it, it does not hold it.
+                let apart = q != p + w && clod(&c) && soft(d) || way != 0 && soft(&c) && clod(d);
                 if part(s.crust, d) {
+                    if apart {
+                        continue;
+                    }
                     if has(&l.firm, q) {
                         return Some(true);
                     }
@@ -432,11 +464,32 @@ impl World {
             // It hangs on what was built, and that never falls by itself.
             return Some(true);
         }
+        if s.soft && !s.frozen {
+            return Some(true);
+        }
+        // Soft earth that lies on a body is as on the ground, but for a body
+        // that is stuck in it.
+        let on = |&p: &u32| {
+            let p = p as usize;
+            soft(&self.cells[p]) && !has(&l.seen, self.under_body(p))
+        };
+        if s.on.iter().any(on) {
+            return Some(true);
+        }
         let mut links = 0;
         for (q, way) in std::mem::take(&mut s.links) {
             links += self.follow(l, s, q as usize, way as isize) as usize;
         }
         Some(links * A_LINK_HOLDS >= s.found.len())
+    }
+
+    /// The first pixel under the body under `p`.
+    fn under_body(&self, p: usize) -> usize {
+        let mut q = p + self.w;
+        while self.mat(q) == BODY && q + self.w < self.cells.len() {
+            q += self.w;
+        }
+        q
     }
 
     /// Whether the thin link that begins at `q` leads to something else. A
@@ -492,11 +545,7 @@ impl World {
         // Not what lies on a body that is stuck in the lump, a root say: it
         // would hold the lump, and the lump it.
         for &p in &s.on {
-            let mut q = p as usize + w;
-            while self.mat(q) == BODY && q + w < self.cells.len() {
-                q += w;
-            }
-            if has(&l.seen, q) {
+            if has(&l.seen, self.under_body(p as usize)) {
                 let mut p = p as usize;
                 while has(&l.seen, p) {
                     clear(&mut l.seen, p);
@@ -543,6 +592,7 @@ impl World {
                 fell: 0,
                 wet: false,
                 stuck: 0,
+                bedded: 0,
             };
             if s.on.is_empty() {
                 self.tell(&lump);
@@ -596,6 +646,9 @@ impl World {
                         lump.rests = true;
                         return true;
                     }
+                    Stop::Lies if lump.fell > 0 && self.beds(lump, of_lumps) => {
+                        self.sink(lump, of_lumps);
+                    }
                     stop => {
                         if lump.fell >= A_THUD {
                             self.tell(lump);
@@ -633,7 +686,7 @@ impl World {
                 WATER if self.mat(q - self.w) != ICE => Stop::No,
                 SNOW | PACKED if self.makes_way(q) => Stop::No,
                 _ if self.in_the_air(q) => Stop::No,
-                BODY if d.life == 0 => Stop::OnBody,
+                BODY if d.life == 0 && !soft(&self.cells[q - self.w]) => Stop::OnBody,
                 // What lies in a hollow of the lump comes along.
                 _ if loose(d) && i > 0 && lump.columns[i - 1].x == c.x => {
                     let mut q = q;
@@ -655,6 +708,70 @@ impl World {
             };
         }
         stop
+    }
+
+    /// It came down on a few points of soft earth, its own or the ground's:
+    /// they give way by a pixel, into the gaps beside them under the lump.
+    /// `false`: it lies, and nothing changed.
+    fn beds(&mut self, lump: &mut Lump, of_lumps: &mut [u64]) -> bool {
+        let w = self.w;
+        if lump.bedded == BEDS {
+            return false;
+        }
+        // What stops it, by column: that pixel, or the one of the lump over it.
+        let mut gives = Vec::new();
+        for (i, c) in lump.columns.iter().enumerate() {
+            let q = (c.y1 as usize + 1) * w + c.x as usize;
+            let d = &self.cells[q];
+            if open(d.mat) || d.mat == WATER || self.gives(q) || self.in_the_air(q) {
+                continue;
+            }
+            if d.mat == SOIL && !clod(d) && !has(of_lumps, q) {
+                gives.push((i, q));
+            } else if soft(&self.cells[q - w]) && c.y1 > c.y0 {
+                gives.push((i, q - w));
+            } else {
+                return false;
+            }
+        }
+        if gives.len() * A_PEAK > lump.columns.len() {
+            return false;
+        }
+        // The nearest gap for each.
+        let mut to: Vec<usize> = Vec::new();
+        for &(i, p) in &gives {
+            let (at, x) = (lump.columns[i].x as isize, p % w);
+            let gap = |d: isize| {
+                let n = lump.columns.partition_point(|c| (c.x as isize) < at + d);
+                let c = lump.columns.get(n).filter(|c| c.x as isize == at + d)?;
+                // Under the pixel that comes down on it.
+                let mut q = (c.y1 as usize + 2) * w + c.x as usize;
+                while self.is_live(q) && open(self.mat(q + w)) && !to.contains(&(q + w)) {
+                    q += w;
+                }
+                (self.is_live(q) && open(self.mat(q)) && !to.contains(&q)).then_some(q)
+            };
+            let wide = lump.columns.len().min(x.max(w - x)) as isize;
+            let Some(q) = (1..=wide).find_map(|d| gap(d).or_else(|| gap(-d))) else {
+                return false;
+            };
+            to.push(q);
+        }
+        for (&(i, p), q) in gives.iter().zip(to) {
+            if has(of_lumps, p) {
+                clear(of_lumps, p);
+                lump.columns[i].y1 -= 1;
+                lump.size -= 1;
+            }
+            self.cells[p].life |= LOOSE;
+            self.swap(p, q);
+            self.touched(p % w, p / w);
+            self.touched(q % w, q / w);
+        }
+        lump.low = lump.columns.iter().map(|c| c.y1).max().unwrap_or(0);
+        lump.bedded += 1;
+        lump.speed *= 0.5;
+        true
     }
 
     /// Whether the snow at `q` can be pressed into the snow under it.
