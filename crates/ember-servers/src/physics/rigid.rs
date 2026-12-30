@@ -115,6 +115,9 @@ pub struct GroundEdge {
     pub ends: [Vec2; 2],
     /// The next point of the surface past each end; `None`: an open side.
     pub past: [Option<Vec2>; 2],
+    /// Where the ground past each end ends, straight under that end: lower
+    /// down the side is a wall.
+    pub under: [Vec2; 2],
 }
 
 impl RigidPiece {
@@ -319,6 +322,7 @@ fn piece(p: &RigidPiece) -> phys::Piece {
         ground: p.ground.map(|g| phys::GroundEdge {
             ends: g.ends.map(to_p),
             past: g.past.map(|p| p.map(to_p)),
+            under: g.under.map(to_p),
         }),
     }
 }

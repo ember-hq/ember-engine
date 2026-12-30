@@ -17,8 +17,8 @@ use crate::dynamic_tree::DEFAULT_MASK_BITS;
 use crate::id::ShapeId;
 use crate::math_functions::{
     Aabb, Pos, Transform, Vec2, aabb_contains, aabb_union, cross, get_length_and_normalize,
-    inv_rotate_vector, lerp, make_world_transform, nlerp, offset_pos, rotate_vector, sub,
-    to_relative_transform, transform_point,
+    inv_rotate_vector, inv_transform_point, lerp, make_world_transform, nlerp, offset_pos,
+    rotate_vector, sub, to_relative_transform, transform_point,
 };
 use crate::sensor::SensorHit;
 use crate::shape::{compute_shape_aabb, make_shape_distance_proxy, should_shapes_collide};
@@ -194,7 +194,11 @@ fn continuous_query_callback(world: &World, ctx: &mut ContinuousContext, user_da
         // The inner side of a piece of ground stops nothing.
         if did_hit && let Some(ground) = &shape.ground {
             let normal = inv_rotate_vector(body_sim.transform.q, output.normal);
-            did_hit = ground.pushes(normal);
+            let at = inv_transform_point(
+                to_relative_transform(body_sim.transform, ctx.base),
+                output.point,
+            );
+            did_hit = ground.pushes(normal, at);
         }
 
         if let (true, true, Some(pre_solve_fcn)) = (

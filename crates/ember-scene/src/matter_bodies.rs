@@ -392,6 +392,7 @@ fn piece(f: &Footing, world: &World) -> RowPiece {
         one_way: false,
         ramp: true,
         past: Some(past.map(|t| t - top)),
+        under: f.under.map(|u| u - top),
     }
 }
 

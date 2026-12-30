@@ -4,7 +4,8 @@
 //
 // A piece stays a solid polygon. Only when the way out of it goes through a
 // side where the ground goes on is its top taken instead, by the one-sided
-// chain rule (Gauss map), which knows the neighbours' slopes.
+// chain rule (Gauss map), which knows the neighbours' slopes. What is under the
+// ground, in a cave, meets its underside and the walls there.
 
 use super::{
     collide_chain_segment_and_circle, collide_chain_segment_and_polygon,
@@ -23,10 +24,10 @@ use crate::math_functions::{
 const SIN_TOL: f32 = 0.01;
 
 impl GroundTop {
-    /// Whether the ground may push something along `normal`: not through a
-    /// side where it goes on, but for what leans over the edge between two
-    /// slopes.
-    pub fn pushes(&self, normal: Vec2) -> bool {
+    /// Whether the ground may push something that it meets `at` along
+    /// `normal`: not through a side where it goes on, but for what leans over
+    /// the edge between two slopes.
+    pub fn pushes(&self, normal: Vec2, at: Vec2) -> bool {
         let (p1, p2) = (self.top.segment.point1, self.top.segment.point2);
         let edge = normalize(sub(p2, p1));
         let aside = dot(normal, edge);
@@ -38,7 +39,8 @@ impl GroundTop {
         } else {
             (self.joined[1], normalize(sub(self.top.ghost2, p2)))
         };
-        if !joined {
+        // Under what is beside it, a side is open.
+        if !joined || self.is_under((aside > 0.0) as usize, at) {
             return true;
         }
         let over = right_perp(next);
@@ -48,6 +50,47 @@ impl GroundTop {
         } else {
             dot(normal, over) > 0.0 && cross(edge, next) > SIN_TOL && cross(over, normal) <= SIN_TOL
         }
+    }
+
+    /// The way down: along the sides.
+    fn down(&self) -> Vec2 {
+        normalize(sub(self.under[0], self.top.segment.point1))
+    }
+
+    /// Whether `p` is lower than the ground past that end.
+    fn is_under(&self, end: usize, p: Vec2) -> bool {
+        dot(sub(p, self.under[end]), self.down()) > 0.0
+    }
+
+    /// Whether what has its middle at `p` is in this piece: over its lowest
+    /// point and between its sides.
+    fn holds(&self, solid: &Polygon, p: Vec2) -> bool {
+        let down = self.down();
+        let aside = right_perp(down);
+        let points = &solid.vertices[..solid.count as usize];
+        let along = |way: Vec2| {
+            let of = |v: &Vec2| dot(sub(*v, p), way);
+            let least = points.iter().map(of).fold(f32::MAX, f32::min);
+            (least, points.iter().map(of).fold(f32::MIN, f32::max))
+        };
+        let (from, to) = along(aside);
+        from <= 0.0 && to >= 0.0 && along(down).1 > 0.0
+    }
+
+    /// Whether `whole`, the contact with the solid piece, is the right one.
+    /// `inside`: whether what it meets has its middle in the piece.
+    fn takes(&self, whole: &LocalManifold, inside: impl Fn() -> bool) -> bool {
+        let n = whole.point_count as usize;
+        let mut at = VEC2_ZERO;
+        for point in &whole.points[..n] {
+            at = mul_add(at, 1.0 / n as f32, point.point);
+        }
+        if self.pushes(whole.normal, at) {
+            return true;
+        }
+        // Out through the underside, by something that leans.
+        let down = self.down();
+        dot(whole.normal, down) > cross(whole.normal, down).abs() && !inside()
     }
 }
 
@@ -61,14 +104,19 @@ pub fn collide_ground(
 ) -> LocalManifold {
     if let ShapeGeometry::Circle(circle) = other {
         let whole = collide_polygon_and_circle(solid, circle, xf);
-        if whole.point_count == 0 || ground.pushes(whole.normal) {
+        let inside = || ground.holds(solid, transform_point(xf, circle.center));
+        if whole.point_count == 0 || ground.takes(&whole, inside) {
             return whole;
         }
         let top = collide_chain_segment_and_circle(&ground.top, circle, xf);
         if top.point_count > 0 {
             return top;
         }
-        return circle_out(ground, circle, xf);
+        return if inside() {
+            circle_out(ground, circle, xf)
+        } else {
+            LocalManifold::default()
+        };
     }
     let capsule;
     let polygon = match other {
@@ -80,7 +128,8 @@ pub fn collide_ground(
         _ => return LocalManifold::default(),
     };
     let whole = collide_polygons(solid, polygon, xf);
-    if whole.point_count == 0 || ground.pushes(whole.normal) {
+    let inside = || ground.holds(solid, transform_point(xf, polygon.centroid));
+    if whole.point_count == 0 || ground.takes(&whole, inside) {
         return whole;
     }
     *cache = SimplexCache::default();
@@ -88,7 +137,11 @@ pub fn collide_ground(
     if top.point_count > 0 {
         return top;
     }
-    polygon_out(ground, polygon, xf)
+    if inside() {
+        polygon_out(ground, polygon, xf)
+    } else {
+        LocalManifold::default()
+    }
 }
 
 /// The top's line: its left end, its way and what is up.

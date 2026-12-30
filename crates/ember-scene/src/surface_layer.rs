@@ -1961,6 +1961,8 @@ impl SurfaceLayer2D {
                 one_way: false,
                 ramp: false,
                 past: None,
+                // Never under a roof.
+                under: [f32::MAX; 2],
             });
         }
     }
