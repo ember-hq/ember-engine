@@ -7,7 +7,7 @@
 //! of that class: `h.start` is `nil` on a `Sprite`.
 
 use crate::host::Shared;
-use crate::node::{NodeHandle, located};
+use crate::node::{NodeHandle, located, node_arg};
 use ember_scene::{
     AnimatedSprite, AudioPlayer, Camera2D, CarvableSprite, ChunkedTileMap, Decals2D, FrameTarget,
     HingeJoint2D, MusicPlayer, Node, NoiseLayer, Particles2D, RigidBody2D, Scatter2D, Sky2D,
@@ -27,6 +27,8 @@ const ANY: &[&str] = &[
     "is_in_group",
     "add_to_group",
     "remove_from_group",
+    "disconnect",
+    "has_property",
 ];
 
 /// The methods of a node that draws through a material (v0.4 L2):
@@ -881,6 +883,33 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
         lua.create_function(move |lua, (ud, group): (AnyUserData, String)| {
             let id = id_of(lua, &ud, "remove_from_group")?;
             s.with_ctx(|ctx, _| ctx.tree().remove_from_group(id, &group))
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "disconnect",
+        lua.create_function(
+            move |lua, (ud, source, signal, method): (AnyUserData, Value, String, String)| {
+                let id = id_of(lua, &ud, "disconnect")?;
+                let source = node_arg(&s, lua, id, &source)?;
+                s.with_ctx(|ctx, _| {
+                    ctx.tree()
+                        .disconnect_script(id, Some(source), &signal, &method)
+                })
+            },
+        )?,
+    )?;
+    t.raw_set(
+        "has_property",
+        lua.create_function(|lua, (ud, name): (AnyUserData, String)| {
+            let h = ud.borrow::<NodeHandle>().map_err(|_| {
+                located(lua, "`has_property` takes a node (call it with `:`)".into())
+            })?;
+            if h.with_node(|node| node.get_property(&name).is_some())? {
+                return Ok(true);
+            }
+            Ok(h.script()?
+                .is_some_and(|own| own.loaded.exports.contains_key(&name)))
         })?,
     )?;
     Ok(t)

@@ -111,7 +111,7 @@ Sounds.
 
 | Call | |
 |---|---|
-| `audio.play(clip, volume?, pitch?)` | Plays a sound file once; `pitch` is how fast and high (1 is normal). Clips load on first use and stay loaded. |
+| `audio.play(clip, volume?, pitch?) → sound` | Plays a sound file once and gives back that sound: `sound:stop()`, `sound:set_volume(v)` (0 to 1), `sound:is_playing()`. `pitch` is how fast and high (1 is normal). Clips load on first use and stay loaded. |
 | `audio.set_master_volume(volume)` | The volume of every sound and music, 0 to 1. |
 | `audio.master_volume() → number` | The volume of every sound and music (1 by default). |
 
@@ -269,6 +269,8 @@ node. The engine warns about it once; rename the export (`deck_width`).
 |---|---|
 | `h:get_node(path) → node?` | A node by path from `h` (`"Gun"`, `"../Hud/Score"`), or `nil`. |
 | `h:call(method, …) → value` | Runs another scripted node's function with the arguments; its first result. |
+| `h:disconnect(source, signal, method) → bool` | Takes back a `connect` of `h`'s function `method` to `source`'s `signal`, one from the scene file too. `false` if there was none. |
+| `h:has_property(name) → bool` | Whether the node has the property `name`, or its script exports it. |
 | `h:emit(signal, …)` | Emits a signal the script declares in `signals = { … }`. |
 | `h:connect(source, signal, method)` | Calls `h`'s function `method` when `source` (a node or a path from `h`) emits `signal`. |
 | `h:free()` | Removes the node and its children at the end of the pass. |

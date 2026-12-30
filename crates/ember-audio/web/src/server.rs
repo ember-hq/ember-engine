@@ -241,6 +241,16 @@ impl<P: Page> AudioServer for WebAudio<P> {
         }
     }
 
+    fn is_playing(&self, sound: SoundId) -> bool {
+        let Some(page) = &self.page else {
+            return false;
+        };
+        let now = page.now();
+        self.voices
+            .iter()
+            .any(|v| v.sound == sound && !v.ending && !v.over(now))
+    }
+
     fn stop(&mut self, sound: SoundId) {
         self.end(|v| v.sound == sound);
     }

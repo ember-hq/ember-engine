@@ -1101,6 +1101,25 @@ impl crate::AudioServer for MockAudio {
         });
     }
 
+    /// No sound ends by itself here: it plays until it is stopped.
+    fn is_playing(&self, sound: SoundId) -> bool {
+        let mut playing = false;
+        for call in &self.calls {
+            match *call {
+                RecordedAudioCall::Play { sound: s, .. }
+                | RecordedAudioCall::PlayLooped { sound: s, .. }
+                    if s == sound =>
+                {
+                    playing = true
+                }
+                RecordedAudioCall::Stop(s) if s == sound => playing = false,
+                RecordedAudioCall::StopAll => playing = false,
+                _ => {}
+            }
+        }
+        playing
+    }
+
     fn stop(&mut self, sound: SoundId) {
         self.calls.push(RecordedAudioCall::Stop(sound));
     }

@@ -1102,6 +1102,19 @@ impl NodeTree {
         self.signals.disconnect_type_target::<T>(target);
     }
 
+    /// Take back a script's connection
+    /// ([`SignalTable::disconnect_script`](crate::SignalTable::disconnect_script)).
+    pub fn disconnect_script(
+        &mut self,
+        target: NodeId,
+        source: Option<NodeId>,
+        signal: &str,
+        method: &str,
+    ) -> bool {
+        self.signals
+            .disconnect_script(target, source, signal, method)
+    }
+
     pub fn signals(&self) -> &SignalTable {
         &self.signals
     }

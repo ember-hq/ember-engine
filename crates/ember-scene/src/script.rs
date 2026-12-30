@@ -513,7 +513,7 @@ pub fn connect_script(
         .unwrap_or_else(PoisonError::into_inner)
         .get(signal)
         .cloned();
-    match engine {
+    let id = match engine {
         Some(connect) => connect(tree, source, target, method.to_string()),
         None => {
             let (signal, method) = (signal.to_string(), method.to_string());
@@ -524,5 +524,7 @@ pub fn connect_script(
                     }
                 })
         }
-    }
+    };
+    tree.signals_mut().mark_script(id, source, signal, method);
+    id
 }

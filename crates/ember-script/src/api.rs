@@ -54,9 +54,10 @@ use crate::ScriptVm;
 use crate::host::Shared;
 use crate::node::{NodeHandle, located};
 use ember_core::Variant;
+use ember_servers::{AudioServer, SoundId};
 use glam::Vec2;
-use mlua::{AnyUserData, FromLua, Lua, Table, Value, Vector};
-use std::rc::Rc;
+use mlua::{AnyUserData, FromLua, Lua, Table, UserData, UserDataMethods, Value, Vector};
+use std::rc::{Rc, Weak};
 
 fn vector(v: Vec2) -> Vector {
     Vector::new(v.x, v.y, 0.0)
@@ -987,6 +988,34 @@ fn new_node(
     }
 }
 
+/// What `audio.play` gives back: one playing sound.
+struct Sound {
+    shared: Weak<Shared>,
+    id: SoundId,
+}
+
+impl Sound {
+    fn audio<R>(&self, f: impl FnOnce(&mut dyn AudioServer, SoundId) -> R) -> mlua::Result<R> {
+        let shared = self
+            .shared
+            .upgrade()
+            .ok_or_else(|| mlua::Error::runtime("the game of this sound is gone"))?;
+        shared.with_ctx(|ctx, _| f(ctx.audio(), self.id))
+    }
+}
+
+impl UserData for Sound {
+    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+        methods.add_method("stop", |_, this, ()| this.audio(|a, id| a.stop(id)));
+        methods.add_method("set_volume", |_, this, volume: f32| {
+            this.audio(|a, id| a.set_volume(id, volume.clamp(0.0, 1.0)))
+        });
+        methods.add_method("is_playing", |_, this, ()| {
+            this.audio(|a, id| a.is_playing(id))
+        });
+    }
+}
+
 fn audio(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
     let t = lua.create_table()?;
     let s = shared.clone();
@@ -1010,11 +1039,18 @@ fn audio(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
                             id
                         }
                     };
-                    ctx.audio()
-                        .play(clip, volume.unwrap_or(1.0), pitch.unwrap_or(1.0));
-                    Ok::<(), String>(())
+                    Ok::<_, String>(ctx.audio().play(
+                        clip,
+                        volume.unwrap_or(1.0),
+                        pitch.unwrap_or(1.0),
+                    ))
                 })?;
-                played.map_err(|e| located(lua, format!("`audio.play`: {path}: {e}")))
+                let sound =
+                    played.map_err(|e| located(lua, format!("`audio.play`: {path}: {e}")))?;
+                lua.create_userdata(Sound {
+                    shared: Rc::downgrade(&s),
+                    id: sound,
+                })
             },
         )?,
     )?;

@@ -433,8 +433,8 @@ pub const ENTRIES: &[Entry] = &[
     table(
         "audio",
         "play",
-        "audio.play(clip, volume?, pitch?)",
-        "Plays a sound file once; `pitch` is how fast and high (1 is normal). Clips load on first use and stay loaded.",
+        "audio.play(clip, volume?, pitch?) → sound",
+        "Plays a sound file once and gives back that sound: `sound:stop()`, `sound:set_volume(v)` (0 to 1), `sound:is_playing()`. `pitch` is how fast and high (1 is normal). Clips load on first use and stay loaded.",
     ),
     table(
         "audio",
@@ -757,6 +757,16 @@ pub const ENTRIES: &[Entry] = &[
         "call",
         "h:call(method, …) → value",
         "Runs another scripted node's function with the arguments; its first result.",
+    ),
+    node(
+        "disconnect",
+        "h:disconnect(source, signal, method) → bool",
+        "Takes back a `connect` of `h`'s function `method` to `source`'s `signal`, one from the scene file too. `false` if there was none.",
+    ),
+    node(
+        "has_property",
+        "h:has_property(name) → bool",
+        "Whether the node has the property `name`, or its script exports it.",
     ),
     node(
         "emit",

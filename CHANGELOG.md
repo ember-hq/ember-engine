@@ -9,11 +9,18 @@ the starter kit.
 
 ## [0.6.2] — 2026-12-30
 
-Bug fixes, and one tool for finding slow frames. No game has to change
-anything.
+Bug fixes, and a few small things scripts and tools were missing. No game
+has to change anything.
 
 ### Added
 
+- **A sound a script can hold.** `audio.play` gives back the sound:
+  `stop`, `set_volume` and `is_playing`. In Rust,
+  `AudioServer::is_playing`.
+- **`h:disconnect(source, signal, method)`** takes back a connection, one
+  from the scene file too.
+- **`h:has_property(name)`** says whether a node has a property or its
+  script exports it.
 - **`make perf-game` finds a game's slow frames.** Its report ends with
   the ten slowest frames, by number, and where their time went: scripts,
   physics, process, UI, draw, allocations and the slowest scripts, next
