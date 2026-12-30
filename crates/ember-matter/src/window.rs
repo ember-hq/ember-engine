@@ -655,6 +655,7 @@ impl World {
         }
         self.window = Some(window);
         self.move_bodies(by);
+        self.move_lumps(by);
         let tops = std::mem::take(&mut self.tops);
         self.tops = (0..self.w as i32)
             .map(|x| {

@@ -68,6 +68,13 @@ print(m:matter_at(vec2(80, 160)).layer) -- "earth"
   thawed cliff a scene starts with stands, and the sun thaws a field without
   moving it. But a thawed roof over a cave comes down, wherever it came from;
   a hole up to 3 pixels wide stays.
+- **What is cut free falls.** A block of frozen soil that is dug, thawed or
+  burnt free on all sides comes down in one piece, whatever its size, with the
+  snow, the posts and the walker on it, and lies on what is below: it does not
+  turn. It presses snow, and sinks in water. Joined to the ground at one side it
+  stays, as a ledge of any length; only a thread one pixel thin breaks. An
+  island of frozen soil that a scene puts in the air falls too: put stone, or
+  hold it with wood. Someone under it comes out on top.
 - **Dug soil can be poured.** It comes out loose and thawed, heaps, sinks in
   water and freezes as it lies. A boot packs it firm. Pour it by its layer
   (`"clay"`) to keep its colour. `dig_circle` counts all of it as `soil`.
@@ -150,7 +157,7 @@ end
 | `melted` | snow or ice becomes water |
 | `froze` | water becomes ice |
 | `splashed` | water that fell 4 pixels or more lands (not on snow), or loose soil sinks into water |
-| `slumped` | firm ground comes loose and slides |
+| `slumped` | firm ground comes loose and slides, or a lump breaks free, and again when it lands |
 | `collapsed` | wood is burnt through: only embers are left from its top to its bottom |
 
 For each kind, a place 64 pixels wide tells at most four times a second
@@ -376,4 +383,5 @@ falls 0.5 to 1 ms on an Apple M2 Pro.
 
 ## Not yet
 
-Wood does not fall when what holds it burns: the next round of ADR-153.
+Wood and built stone do not fall when what holds them burns or is cut: the next
+round of ADR-153.

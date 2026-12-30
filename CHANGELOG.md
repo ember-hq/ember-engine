@@ -26,6 +26,7 @@ the starter kit.
   under snow, and thaws. Thawed soil that is dug away slumps, frozen soil
   holds, and dug soil can be poured into a heap. `layer_soil` gives it roots,
   clay, gravel and stones; new names `loose soil`, `turf`, `clay`, `gravel`.
+  A lump of frozen soil that is cut free falls in one piece, whatever its size.
 - **The fires of a `Matter2D` light the dark.** In a scene with a
   `Darkness2D`, embers and flames give a warm, flickering light
   (`glow_color`, `glow_energy`, `glow_radius`, `glow_lights`). In Rust, a node
