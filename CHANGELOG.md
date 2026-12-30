@@ -71,6 +71,8 @@ the starter kit.
 
 ### Fixed
 
+- **Setting `sleeping = true` on a `RigidBody2D` no longer crashes.** The game
+  stopped when the body had touched another one and had just left it.
 - **What lies on a `Matter2D` falls asleep.** A few grains that shifted
   rebuilt a whole block of ground, and what rested on it was shaken awake,
   for ever. Now only the pieces of ground that changed are swapped. A large
