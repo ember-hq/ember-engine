@@ -280,6 +280,15 @@ impl World {
             .find(|&y| !open(at(y)) && at(y) != BODY && !open(at(y + 1)))
     }
 
+    /// How many pixels of a box [`look`](Self::look) calls `name`.
+    pub fn count_in(&self, x: i32, y: i32, w: i32, h: i32, name: &str) -> u32 {
+        let rows = y.max(0)..y.saturating_add(h).min(self.h as i32);
+        let all = rows
+            .flat_map(|y| (x.max(0)..x.saturating_add(w).min(self.w as i32)).map(move |x| (x, y)));
+        all.filter(|&(x, y)| self.look(x, y).is_some_and(|l| l.name == name))
+            .count() as u32
+    }
+
     /// What is at a pixel; `None` outside the world.
     pub fn look(&self, x: i32, y: i32) -> Option<Look> {
         if !self.inside(x, y) {
@@ -301,8 +310,9 @@ impl World {
             SNOW if c.mass < crate::footing::FRESH => "fresh snow",
             SOIL if frozen => "frozen soil",
             SOIL if c.mass > crate::world::MUD => "mud",
-            WOOD if frozen && c.mass > 150 => "frozen wood",
-            WOOD if c.mass > 150 => "fresh wood",
+            WOOD if frozen && c.amount() > 150 => "frozen wood",
+            WOOD if c.amount() > 150 => "fresh wood",
+            WOOD if c.amount() == 0 && self.tinder(&c) => "tinder",
             WOOD => "dry wood",
             FIRE => "flame",
             BODY => "air",
@@ -311,7 +321,8 @@ impl World {
         let water = if matches!(c.mat, EMBER | CHAR | STONE) {
             0.0
         } else {
-            c.mass as f32 / 1000.0
+            let wood = c.mat == WOOD;
+            (if wood { c.amount() } else { c.mass }) as f32 / 1000.0
         };
         Some(Look {
             name,

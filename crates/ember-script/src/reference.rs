@@ -1300,7 +1300,7 @@ pub const ENTRIES: &[Entry] = &[
         "Matter2D",
         "matter_at",
         "matter:matter_at(at) → table?",
-        "What is at a world position: `name` (as in `put`, and also slush, frozen soil and frozen wood), `water` (0 to 1), `degrees` (Celsius), `melted` (0 to 1) and, for soil, its `layer`: earth, turf, clay or gravel. `nil` outside the box.",
+        "What is at a world position: `name` (as in `put`, and also slush, frozen soil, frozen wood and tinder, laid wood that takes a spark), `water` (0 to 1), `degrees` (Celsius), `melted` (0 to 1) and, for soil, its `layer`: earth, turf, clay or gravel. `nil` outside the box.",
     ),
     class(
         "Matter2D",
@@ -1311,8 +1311,32 @@ pub const ENTRIES: &[Entry] = &[
     class(
         "Matter2D",
         "count_matter",
-        "matter:count_matter(name) → number",
-        "How many pixels of a material there are. Dry and fresh wood are one material, as are fresh and settled snow. It looks at every pixel, so not every frame.",
+        "matter:count_matter(name, at?, size?) → number",
+        "How many pixels of a material there are. Dry and fresh wood are one material, as are fresh and settled snow. It looks at every pixel, so not every frame. With `at` and `size`, only in that box, and by the names of `matter_at`: `\"ember\"`, `\"tinder\"`.",
+    ),
+    class(
+        "Matter2D",
+        "lay",
+        "matter:lay(sprite, water?, fuel?) → number",
+        "Lays the wood of a `CarvableSprite` down as live pixels, where and as it is turned now: a log on a fire. It keeps its own colours till it burns, and falls as what is under it burns away. The sprite stays: free it. Where something solid is, nothing is laid. `water` is 0 (dry) to 1; 0.4 is a tree felled today, which only smokes. `fuel` is how long it burns, 0 to 1 (0.7); under 0.3 it is tinder, like bark: only that takes a spark. Returns how many pixels it laid.",
+    ),
+    class(
+        "Matter2D",
+        "room_under",
+        "matter:room_under(sprite) → number?",
+        "How many pixels a `CarvableSprite` could go down from where it is before it meets something solid: 0 where it lies on something. `nil` where something is in its way now. To show where a piece will come to lie.",
+    ),
+    class(
+        "Matter2D",
+        "spark",
+        "matter:spark(at, radius?) → bool",
+        "A spark lands: one pixel of dry tinder or char within `radius` pixels (1) begins to glow. `false` when nothing there takes it: wet bark, a log.",
+    ),
+    class(
+        "Matter2D",
+        "blow",
+        "matter:blow(at, radius, hard?)",
+        "Blows on the embers in a disc, for this frame: they glow hotter, burn faster, light the wood beside them and flame up. `hard` is 0 to 1 (1). Call it each physics step for as long as somebody blows.",
     ),
     class(
         "RigidBody2D",

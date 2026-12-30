@@ -2,6 +2,7 @@
 //! `ember-matter`'s; the node steps them in the fixed step, draws them as
 //! one picture, and sends the GPU only the parts that changed.
 
+use super::CarvableSprite;
 use super::canvas::{canvas_item, tint};
 use super::matter_glow::{Fires, Shine};
 use crate::matter_bodies::Ground;
@@ -12,7 +13,7 @@ use ember_core::{Color, Image};
 use ember_macros::Node;
 use ember_matter::{BLOCK, Edits, Event, Happening, Rect as Changed, World, merge};
 use ember_servers::{Material, ShaderCode, ShaderId, ShaderRef, TextureFilter, TextureId};
-use glam::{UVec2, Vec2};
+use glam::{Affine2, UVec2, Vec2};
 
 /// The smallest and the largest side of a world, in pixels.
 const SIDES: (f32, f32) = (16.0, 2048.0);
@@ -299,6 +300,41 @@ impl Matter2D {
         world.sky = self.sun;
         world.wind = (self.wind.clamp(-1.0, 1.0) * 256.0) as i32;
         world
+    }
+
+    /// The pixels of the matter that a cut picture covers, each with its
+    /// colour: `to_picture` leads from the matter's cells to its own space.
+    pub fn covered(sprite: &CarvableSprite, to_picture: Affine2) -> Vec<([i32; 2], [u8; 3])> {
+        let mut out = Vec::new();
+        let (mut a, mut b) = (UVec2::MAX, UVec2::ZERO);
+        sprite.each_pixel(|x, y, _| {
+            a = a.min(UVec2::new(x, y));
+            b = b.max(UVec2::new(x + 1, y + 1));
+        });
+        let Some(image) = sprite.image().filter(|_| b.x > 0) else {
+            return out;
+        };
+        let (a, b, to_cells) = (a.as_vec2(), b.as_vec2(), to_picture.inverse());
+        let corners = [a, b, Vec2::new(a.x, b.y), Vec2::new(b.x, a.y)]
+            .map(|p| to_cells.transform_point2(sprite.to_local(p)));
+        let from = corners.into_iter().fold(Vec2::MAX, Vec2::min);
+        let to = corners.into_iter().fold(Vec2::MIN, Vec2::max);
+        // (no picture is that large: a node scaled out of all measure is)
+        let to = to.min(from + 2048.0);
+        for y in from.y.floor() as i32..=to.y.ceil() as i32 {
+            for x in from.x.floor() as i32..=to.x.ceil() as i32 {
+                let middle = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                let p = sprite.to_pixel(to_picture.transform_point2(middle)).floor();
+                if !sprite.pixel_solid(p.x as i32, p.y as i32) {
+                    continue;
+                }
+                let i = (p.y as usize * image.width() as usize + p.x as usize) * 4;
+                if let Some(&[r, g, b, _]) = image.as_bytes().get(i..i + 4) {
+                    out.push(([x, y], [r, g, b]));
+                }
+            }
+        }
+        out
     }
 
     /// One step of the matter: 1/60 s.

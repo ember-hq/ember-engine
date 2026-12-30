@@ -17,6 +17,7 @@ use crate::events::{A_FALL, Happening, Notes};
 use crate::footing::pack;
 use crate::glow::Spot;
 use crate::ground::{self, thawed};
+use crate::laid::Breath;
 use crate::lumps::{Lumps, stiff};
 use crate::mats::*;
 use crate::window::{Clock, Window};
@@ -42,6 +43,8 @@ pub(crate) const MUD: u16 = 250;
 pub(crate) const SETTLED: u16 = 250;
 /// The share melted from where on snow is slush.
 pub(crate) const SLUSH: f32 = 0.15;
+/// The water in char that was doused, kg/m3: its `life`.
+const WET_CHAR: u8 = 200;
 /// Snow this heavy takes no more water, kg/m3.
 pub(crate) const SOAKED_SNOW: u16 = 700;
 
@@ -49,10 +52,11 @@ pub(crate) const SOAKED_SNOW: u16 = 700;
 #[repr(C)]
 pub struct Cell {
     pub mat: u8,
-    /// Life left of fire and smoke; frost on wood and stone, kg/m3; what soil
+    /// Life left of fire and smoke; water in char; frost on wood and stone, kg/m3; what soil
     /// is besides (`ground.rs`).
     pub life: u8,
-    /// Water in it, kg/m3 (1000 is full). Embers and char: fuel left.
+    /// Water in it, kg/m3 (1000 is full). Embers and char: fuel left. Wood,
+    /// embers and char have their tone in the high bits (`laid.rs`).
     pub mass: u16,
     pub h: f32,
 }
@@ -149,6 +153,9 @@ pub struct World {
     pub(crate) held: Held,
     /// What was cut free (`lumps.rs`).
     pub(crate) lumps: Lumps,
+    /// The colours of laid wood, and how long each burns (`laid.rs`).
+    pub(crate) tones: Vec<u32>,
+    pub(crate) breath: Option<Breath>,
     /// The pixels that are stepped, all but the frame; with a window, all but
     /// its sleeping blocks.
     pub(crate) live: Rect,
@@ -229,6 +236,8 @@ impl World {
             clock: Clock::default(),
             held: Held::default(),
             lumps: Lumps::default(),
+            tones: Vec::new(),
+            breath: None,
         };
         world.set_heat_every(1);
         world.frame();
@@ -505,7 +514,9 @@ impl World {
                         let mut x = x0;
                         while x <= x1 {
                             let m = self.mat(y * self.w + x);
-                            if m >= ASH || (SMOKE..=STONE).contains(&m) {
+                            if (WOOD..=EMBER).contains(&m) {
+                                self.wood_falls(x, y);
+                            } else if m >= ASH || (SMOKE..=STONE).contains(&m) {
                                 x += self.fall(x, y, m, 1, i) as usize;
                             }
                             x += 1;
@@ -514,7 +525,9 @@ impl World {
                         let mut x = x1 as isize;
                         while x >= x0 as isize {
                             let m = self.mat(y * self.w + x as usize);
-                            if m >= ASH || (SMOKE..=STONE).contains(&m) {
+                            if (WOOD..=EMBER).contains(&m) {
+                                self.wood_falls(x as usize, y);
+                            } else if m >= ASH || (SMOKE..=STONE).contains(&m) {
                                 x -= self.fall(x as usize, y, m, -1, i) as isize;
                             }
                             x -= 1;
@@ -900,10 +913,21 @@ impl World {
                 return;
             }
         } else {
-            self.cells[p].mass += c.life as u16;
+            self.soak(p, c.life);
+            self.mark(x, y);
+            return;
         }
         self.cells[p].life = 0;
         self.mark(x, y);
+    }
+
+    /// Whether there is water beside it, more than a drop.
+    #[inline(always)]
+    fn wets(&self, p: usize) -> bool {
+        let w = self.w;
+        [p - w, p - 1, p + 1, p + w]
+            .iter()
+            .any(|&q| self.mat(q) == WATER && self.cells[q].mass >= 100)
     }
 
     /// Water on an ember: it goes out as char, and the water takes its heat.
@@ -919,7 +943,7 @@ impl World {
         }
         self.cells[p] = Cell {
             mat: CHAR,
-            life: 0,
+            life: WET_CHAR,
             mass: self.cells[p].mass,
             h: 95.0,
         };
@@ -1292,7 +1316,7 @@ impl World {
 
     /// Gives a cell `kj` kJ/m3 of heat.
     #[inline(always)]
-    fn warm(&mut self, x: usize, y: usize, kj: f32) {
+    pub(crate) fn warm(&mut self, x: usize, y: usize, kj: f32) {
         let c = &mut self.cells[y * self.w + x];
         let own = MATS[c.mat as usize].heat_capacity;
         c.h += if c.mat >= SNOW {
@@ -1300,7 +1324,7 @@ impl World {
         } else if c.mat == CHAR || c.mat == EMBER {
             kj * self.fire_speed / own
         } else if c.mat == WOOD {
-            kj * self.fire_speed / (own + c.mass as f32 * 4.18)
+            kj * self.fire_speed / (own + c.amount() as f32 * 4.18)
         } else if c.mat == SOIL && c.mass >= ground::HOLDS_WATER {
             kj * self.water_speed / (own + c.mass as f32 * 4.18)
         } else {
@@ -1442,7 +1466,16 @@ impl World {
             }
             STONE => self.thaw_frost(x, y, c),
             CHAR => {
-                if c.h > 230.0 {
+                // Wet through, it dries before it lights again.
+                if self.wets(p) {
+                    self.cells[p].life = WET_CHAR;
+                } else if c.life > 0 {
+                    if c.h > 100.0 {
+                        let gone = (c.h - 100.0) * MATS[CHAR as usize].heat_capacity / 2257.0;
+                        self.cells[p].life -= (gone as u8).clamp(1, c.life);
+                        self.cells[p].h = 100.0;
+                    }
+                } else if c.h > 230.0 {
                     self.cells[p] = Cell {
                         mat: EMBER,
                         life: 0,
@@ -1455,12 +1488,14 @@ impl World {
             }
             WOOD => {
                 self.thaw_frost(x, y, c);
+                self.drinks(p);
                 let c = self.cells[p];
-                if c.mass > 0 && c.h > 104.0 {
+                let water = c.amount();
+                if water > 0 && c.h > 104.0 {
                     // The heat goes into steam before the wood gets hotter.
-                    let spare = (c.h - 100.0) * (850.0 + c.mass as f32 * 4.18);
-                    let gone = ((spare / 2257.0) as u16).clamp(1, c.mass);
-                    if gone >= 4 || gone == c.mass {
+                    let spare = (c.h - 100.0) * (850.0 + water as f32 * 4.18);
+                    let gone = ((spare / 2257.0) as u16).clamp(1, water);
+                    if gone >= 4 || gone == water {
                         let steam = Cell {
                             mat: STEAM,
                             life: 160,
@@ -1473,7 +1508,7 @@ impl World {
                             self.mark(x, y);
                         }
                     }
-                } else if c.mass == 0 && c.h > 210.0 {
+                } else if water == 0 && c.h > 210.0 {
                     if self.dice(3 * n) {
                         self.emit(
                             x,
@@ -1486,11 +1521,11 @@ impl World {
                             },
                         );
                     }
-                    if c.h > 290.0 {
+                    if c.h > if self.tinder(&c) { 220.0 } else { 290.0 } {
                         self.cells[p] = Cell {
                             mat: EMBER,
                             life: 0,
-                            mass: 1000,
+                            mass: c.holding(self.fuel_in(&c)),
                             h: 650.0,
                         };
                         self.mark(x, y);
@@ -1500,24 +1535,29 @@ impl World {
                 }
             }
             EMBER => {
-                let w = self.w;
-                if [p - w, p - 1, p + 1, p + w]
-                    .iter()
-                    .any(|&q| self.mat(q) == WATER && self.cells[q].mass >= 100)
-                    && self.dice((40 * n).min(256))
-                {
+                if self.wets(p) && self.dice((40 * n).min(256)) || self.dies_of_cold(p) {
                     self.douse(x, y);
                     return;
                 }
                 let air = self.aired(p);
                 self.ember_seen(x, y, air);
-                self.cells[p].h = if air { 700.0 } else { 560.0 };
+                let blown = self.blown(x, y);
+                if blown == 0.0 && self.dies_alone(p) {
+                    self.cells[p].mat = CHAR;
+                    self.cells[p].h = 150.0;
+                    self.mark(x, y);
+                    return;
+                }
+                if blown > 0.0 {
+                    self.fan(x, y, blown);
+                }
+                self.cells[p].h = if air { 700.0 + 300.0 * blown } else { 560.0 };
                 self.repaint(x, y);
                 // Buried embers burn four times slower.
-                let burn = if air { 40.0 } else { 10.0 };
+                let burn = if air { 40.0 + 80.0 * blown } else { 10.0 };
                 if self.rarely((burn * 256.0 * n as f32 * self.fire_speed) as u32) {
-                    let left = c.mass.saturating_sub(1);
-                    self.cells[p].mass = left;
+                    let left = c.amount().saturating_sub(1);
+                    self.cells[p].mass = c.holding(left);
                     if left == 0 {
                         let ash = self.dice(64);
                         self.cells[p] = Cell {
@@ -1533,7 +1573,10 @@ impl World {
                     }
                 }
                 if air {
-                    if self.dice((c.mass as u32 / 14 * n).min(200)) {
+                    // Tinder has little in it, and gives it all as flame.
+                    let gives = if self.tinder(&c) { 1000 } else { c.amount() };
+                    let flames = gives as f32 / 14.0 * (1.0 + 2.0 * blown);
+                    if self.dice((flames as u32 * n).min(200)) {
                         let life = 120 + (self.rand() & 127) as u8;
                         self.emit(
                             x,

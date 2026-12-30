@@ -384,7 +384,35 @@ A body at rest that holds matter back costs nothing. One that moves is drawn
 into the matter again every step: a crate about 0.04 ms, a grown oak while it
 falls 0.5 to 1 ms on an Apple M2 Pro.
 
+## A fire
+
+Wood that a script *puts* is built: a wall of it stays where it is. Firewood is
+*laid*, from the picture it has, turned as it is:
+
+```lua
+local far = m:room_under(log)           -- how far it can go down; nil: no room
+if far then
+    log.position += vec2(0, far)
+    m:lay(log, 0, 0.7)                  -- water, fuel; the pixels it laid
+    log:free()
+end
+m:lay(strip_of_bark, 0, 0.2)            -- under 0.3 it is tinder
+if m:spark(vec2(120, 88)) then          -- true: a pixel of it glows
+    m:blow(vec2(120, 88), 9, 0.7)       -- each step he blows
+end
+```
+
+- `log` is a `CarvableSprite`. Its pixels keep their colours till they burn (63
+  colours in one world; after that the nearest).
+- **It falls as it burns.** What is under a piece holds it, not what is beside
+  it. Pieces that touch are one piece. An ember that is nearly burnt out drops
+  into the coals.
+- **Only tinder takes a spark**, or char that is dry. Tinder lights thin
+  sticks, sticks light a log. A lone ember on a log goes out.
+- **Green wood** (`water` 0.4) steams and smokes; a small fire dies under it.
+- **Snow** draws the heat out of the embers on it, and the water it leaves
+  soaks wood and char. A fire in a hole dug to the soil burns clean.
+
 ## Not yet
 
-Wood and built stone do not fall when what holds them burns or is cut: the next
-round of ADR-153.
+Built wood and built stone do not fall when what holds them burns or is cut.
