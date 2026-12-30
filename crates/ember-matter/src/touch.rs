@@ -248,9 +248,15 @@ impl World {
     /// A boot or a runner from `x` on, `wide` pixels: the snow under it
     /// packs, as deep as a body sinks into it. The pixels packed.
     pub fn press_down(&mut self, x: i32, wide: i32) -> u32 {
+        self.press_down_from(x, wide, 0)
+    }
+
+    /// [`World::press_down`] for a boot under something: only what is at
+    /// row `from` or below it.
+    pub fn press_down_from(&mut self, x: i32, wide: i32, from: i32) -> u32 {
         let mut n = 0;
         for px in x.max(1)..(x.saturating_add(wide)).min(self.w as i32 - 1) {
-            if let Some(y) = self.surface(px) {
+            if let Some(y) = self.surface_from(px, from) {
                 n += self.print(px as usize, y) as u32;
             }
         }
@@ -260,11 +266,18 @@ impl World {
     /// The row of the first thing in column `x` that rests on something. A
     /// body is not matter: what lies on it counts, it does not.
     pub fn surface(&self, x: i32) -> Option<usize> {
+        self.surface_from(x, 0)
+    }
+
+    /// [`World::surface`] from row `from` down: what is under a tree, or
+    /// under the snow that lies on one.
+    pub fn surface_from(&self, x: i32, from: i32) -> Option<usize> {
         if x < 1 || x > self.w as i32 - 2 {
             return None;
         }
         let at = |y: usize| self.mat(y * self.w + x as usize);
-        (1..self.h - 1).find(|&y| !open(at(y)) && at(y) != BODY && !open(at(y + 1)))
+        (from.max(1) as usize..self.h - 1)
+            .find(|&y| !open(at(y)) && at(y) != BODY && !open(at(y + 1)))
     }
 
     /// What is at a pixel; `None` outside the world.

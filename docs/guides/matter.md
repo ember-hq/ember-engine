@@ -37,6 +37,7 @@ m:press_snow(200, 6)                           -- a print, 6 px wide
 local at = m:matter_at(vec2(100, 121))
 print(at.name, at.water, at.degrees, at.melted)
 print(m:top_y(200))                            -- the top of what lies there
+print(m:top_y(200, 90))                        -- the same from y 90 down: under a tree
 ```
 
 The names: air, smoke, steam, flame, soil, loose soil, turf, clay, gravel,

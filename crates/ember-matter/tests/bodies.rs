@@ -223,3 +223,21 @@ fn saved_codes_never_change() {
     assert_eq!(from_saved_code(14), None);
     assert_eq!(codes.len() + 1, COUNT, "give the new material a code here");
 }
+
+/// Snow on a tree is no ground: asked from under it, the ground is what lies
+/// there, and a boot at its foot leaves the snow on it alone.
+#[test]
+fn what_is_under_a_body_can_be_asked() {
+    let mut g = world(-4.0);
+    put(&mut g, 1, 90, 126, 5, "stone");
+    put(&mut g, 1, 86, 126, 4, "snow");
+    body(&mut g, [60, 30, 8, 56], [0.0, 0.0], 300.0);
+    put(&mut g, 60, 27, 8, 3, "snow");
+    assert_eq!(g.surface(63), Some(27));
+    assert_eq!(g.surface_from(63, 30), Some(86));
+    assert_eq!(g.surface_from(63, 1000), None);
+    assert_eq!(g.press_down_from(60, 8, 30), 8);
+    assert_eq!(g.look(63, 27).unwrap().name, "snow");
+    let y = g.surface_from(63, 30).unwrap() as i32; // (it sank under the boot)
+    assert_eq!(g.look(63, y).unwrap().name, "packed snow");
+}

@@ -1287,8 +1287,8 @@ pub const ENTRIES: &[Entry] = &[
     class(
         "Matter2D",
         "press_snow",
-        "matter:press_snow(x, width) → number",
-        "Presses the top of the snow down, `width` pixels wide around world x: a boot, a sled's runner. Pressed snow is packed: it carries weight and melts slower. Returns how many pixels packed.",
+        "matter:press_snow(x, width, from?) → number",
+        "Presses the top of the snow down, `width` pixels wide around world x: a boot, a sled's runner. Pressed snow is packed: it carries weight and melts slower. `from` is a world y: snow higher than that is left alone. Returns how many pixels packed.",
     ),
     class(
         "Matter2D",
@@ -1305,8 +1305,8 @@ pub const ENTRIES: &[Entry] = &[
     class(
         "Matter2D",
         "top_y",
-        "matter:top_y(x) → number?",
-        "The world y of the first thing at world x that rests on something: the ground, snow, a log. Falling flakes do not count.",
+        "matter:top_y(x, from?) → number?",
+        "The world y of the first thing at world x that rests on something: the ground, snow, a log. Falling flakes do not count. A body does not count either, but snow that lies on one does: `from`, a world y, looks from there down, for what is under a tree.",
     ),
     class(
         "Matter2D",
