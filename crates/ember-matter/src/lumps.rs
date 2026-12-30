@@ -82,9 +82,7 @@ struct Lump {
 /// A search for what holds a lump.
 #[derive(Default)]
 struct Search {
-    /// Ice and trodden snow by themselves; else frozen ground and what it
-    /// carries.
-    crust: bool,
+    kind: Kind,
     seed: u32,
     /// To be looked at, and all that was found.
     open: Vec<u32>,
@@ -154,7 +152,7 @@ fn soft(c: &Cell) -> bool {
 }
 /// What a script built, burning or not.
 fn built(c: &Cell) -> bool {
-    matches!(c.mat, WOOD | CHAR | EMBER) || c.mat == STONE && c.mass != BURIED
+    matches!(c.mat, WOOD | CHAR | EMBER) && !c.laid() || c.mat == STONE && c.mass != BURIED
 }
 fn crust(c: &Cell) -> bool {
     matches!(c.mat, ICE | PACKED)
@@ -165,15 +163,28 @@ fn loose(c: &Cell) -> bool {
 }
 /// What keeps its shape: when it goes, a lump may be free.
 pub(crate) fn stiff(c: &Cell) -> bool {
-    clod(c) || built(c) || crust(c)
+    clod(c) || built(c) || crust(c) || c.laid()
 }
 
-/// Whether a pixel is joined to a lump of this kind (`Search::crust`).
-fn part(of_crust: bool, c: &Cell) -> bool {
-    if of_crust {
-        crust(c)
-    } else {
-        clod(c) || soft(c) || c.mat == ICE || built(c)
+/// What a lump is of.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+enum Kind {
+    /// Frozen ground and what it carries.
+    #[default]
+    Ground,
+    /// Ice and trodden snow by themselves.
+    Crust,
+    /// Wood that was laid down (`laid.rs`): what is beside it does not hold
+    /// it, only what is under it.
+    Wood,
+}
+
+/// Whether a pixel is joined to a lump of this kind.
+fn part(kind: Kind, c: &Cell) -> bool {
+    match kind {
+        Kind::Crust => crust(c),
+        Kind::Wood => c.laid(),
+        Kind::Ground => clod(c) || soft(c) || c.mat == ICE || built(c),
     }
 }
 
@@ -305,7 +316,7 @@ impl World {
                 // The one under it last: it is the first to fall.
                 for q in [p, p - 1, p + 1, p - w, p + w] {
                     let c = &self.cells[q];
-                    if !(clod(c) || crust(c) || soft(c))
+                    if !(clod(c) || crust(c) || soft(c) || c.laid())
                         || has(&l.firm, q)
                         || has(&l.of_lumps, q)
                         || !self.is_live(q)
@@ -315,7 +326,11 @@ impl World {
                     }
                     set(&mut l.seen, q);
                     search = Some(Search {
-                        crust: crust(c),
+                        kind: match () {
+                            _ if crust(c) => Kind::Crust,
+                            _ if c.laid() => Kind::Wood,
+                            _ => Kind::Ground,
+                        },
                         seed: q as u32,
                         open: vec![q as u32],
                         ..Search::default()
@@ -361,23 +376,29 @@ impl World {
                 && !soft(last)
     }
 
-    fn under(&self, l: &Lumps, p: usize, of_crust: bool) -> Under {
+    /// Whether the pixel stays on water that is under it.
+    fn floats(&self, p: usize) -> bool {
+        let c = &self.cells[p];
+        c.mat == ICE || c.mat == WOOD && c.laid()
+    }
+
+    fn under(&self, l: &Lumps, p: usize, kind: Kind) -> Under {
         let q = p + self.w;
         let c = &self.cells[q];
         match c.mat {
             _ if has(&l.of_lumps, q) => Under::Nothing,
             m if open(m) => Under::Nothing,
-            // Ice floats.
-            WATER if self.mat(p) != ICE => Under::Nothing,
+            // Ice floats, and wood till it burns.
+            WATER if !self.floats(p) => Under::Nothing,
             BODY if c.life == 0 => Under::Body,
             _ if self.in_the_air(q) => Under::Nothing,
             _ if loose(c) => {
                 let mut q = q;
-                let falls = |c: &Cell| loose(c) && (of_crust || !soft(c));
+                let falls = |c: &Cell| loose(c) && (kind != Kind::Ground || !soft(c));
                 while falls(&self.cells[q]) && self.is_live(q) {
                     q += self.w;
                 }
-                if self.is_live(q) && part(of_crust, &self.cells[q]) {
+                if self.is_live(q) && part(kind, &self.cells[q]) {
                     Under::Clod(q)
                 } else {
                     Under::Firm
@@ -390,7 +411,7 @@ impl World {
     /// Goes on with a search: whether the lump is held; `None`: not known yet.
     fn what_holds(&self, l: &mut Lumps, s: &mut Search, left: &mut u32) -> Option<bool> {
         let w = self.w;
-        let of_crust = s.crust;
+        let kind = s.kind;
         while let Some(p) = s.open.pop() {
             s.found.push(p);
             let p = p as usize;
@@ -402,7 +423,7 @@ impl World {
             s.frozen |= c.mat == SOIL && clod(&c);
             s.soft |= soft(&c);
             let thin = |q: usize| {
-                let part = |q: usize| part(of_crust, &self.cells[q]);
+                let part = |q: usize| part(kind, &self.cells[q]);
                 !part(q - w) && !part(q + w) && !built(&self.cells[q])
             };
             // Below last: it is looked at first.
@@ -421,7 +442,7 @@ impl World {
                 // Soft earth hangs from a clod, or lies on it: beside a clod or
                 // over it, it does not hold it.
                 let apart = q != p + w && clod(&c) && soft(d) || way != 0 && soft(&c) && clod(d);
-                if part(s.crust, d) {
+                if part(kind, d) {
                     if apart {
                         continue;
                     }
@@ -429,7 +450,7 @@ impl World {
                         return Some(true);
                     }
                     if !has(&l.seen, q) {
-                        if way != 0 && !s.crust && thin(q) && !thin(p) {
+                        if way != 0 && kind == Kind::Ground && thin(q) && !thin(p) {
                             s.links.push((q as u32, way as i8));
                         } else {
                             set(&mut l.seen, q);
@@ -437,7 +458,7 @@ impl World {
                         }
                     }
                 } else if q == p + w {
-                    match self.under(l, p, s.crust) {
+                    match self.under(l, p, kind) {
                         Under::Nothing => {}
                         Under::Clod(q) if has(&l.firm, q) => return Some(true),
                         Under::Clod(q) if has(&l.of_lumps, q) => {}
@@ -447,10 +468,12 @@ impl World {
                                 s.open.push(q as u32);
                             }
                         }
-                        Under::Body if !s.crust => s.on.push(p as u32),
+                        Under::Body if kind != Kind::Crust => s.on.push(p as u32),
                         _ => return Some(true),
                     }
-                } else if s.crust && !(open(d.mat) || matches!(d.mat, WATER | SNOW | ASH)) {
+                } else if kind == Kind::Crust
+                    && !(open(d.mat) || matches!(d.mat, WATER | SNOW | ASH))
+                {
                     // A crust sticks to all it touches.
                     return Some(true);
                 }
@@ -498,15 +521,15 @@ impl World {
         let mut end = q;
         loop {
             let c = &self.cells[end];
-            if has(&l.seen, end) || has(&l.of_lumps, end) || !part(s.crust, c) {
+            if has(&l.seen, end) || has(&l.of_lumps, end) || !part(s.kind, c) {
                 break;
             }
-            let thick = part(s.crust, &self.cells[end - self.w])
-                || part(s.crust, &self.cells[end + self.w]);
+            let thick =
+                part(s.kind, &self.cells[end - self.w]) || part(s.kind, &self.cells[end + self.w]);
             if thick
                 || has(&l.firm, end)
                 || !self.is_live(end)
-                || !matches!(self.under(l, end, s.crust), Under::Nothing)
+                || !matches!(self.under(l, end, s.kind), Under::Nothing)
             {
                 return true;
             }
@@ -537,7 +560,7 @@ impl World {
         if !fresh {
             // It took some steps: what is gone since is not of it.
             for &p in &s.found {
-                if !part(s.crust, &self.cells[p as usize]) {
+                if !part(s.kind, &self.cells[p as usize]) {
                     clear(&mut l.seen, p as usize);
                 }
             }
@@ -683,7 +706,7 @@ impl World {
             let on = match d.mat {
                 _ if has(of_lumps, q) => Stop::Waits,
                 m if open(m) => Stop::No,
-                WATER if self.mat(q - self.w) != ICE => Stop::No,
+                WATER if !self.floats(q - self.w) => Stop::No,
                 SNOW | PACKED if self.makes_way(q) => Stop::No,
                 _ if self.in_the_air(q) => Stop::No,
                 BODY if d.life == 0 && !soft(&self.cells[q - self.w]) => Stop::OnBody,

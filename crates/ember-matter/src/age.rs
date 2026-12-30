@@ -81,15 +81,19 @@ impl World {
                     self.cells[p] = self.nothing();
                 }
                 // Wood about to catch did.
-                EMBER | WOOD if c.mat == EMBER || c.mass == 0 && c.h > 210.0 => {
-                    let fuel = if c.mat == EMBER { c.mass } else { 1000 };
+                EMBER | WOOD if c.mat == EMBER || c.amount() == 0 && c.h > 210.0 => {
+                    let fuel = if c.mat == EMBER {
+                        c.amount()
+                    } else {
+                        self.fuel_in(&c)
+                    };
                     // Between an ember with air and one without.
                     let burnt = steps as f32 * self.fire_speed * (20.0 / 256.0);
                     self.cells[p] = if burnt < fuel as f32 {
                         Cell {
                             mat: EMBER,
                             life: 0,
-                            mass: fuel - burnt as u16,
+                            mass: c.holding(fuel - burnt as u16),
                             h: 560.0,
                         }
                     } else if self.chance(x, y) & 3 == 0 {

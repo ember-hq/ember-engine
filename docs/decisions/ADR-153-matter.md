@@ -337,6 +337,10 @@ trunk over a whole pond, from bank to bank, is not lifted.
   saved as the tree that stood, cuts and branches included. Whole trees are
   such pieces (up to 36,000 pixels, 560 tall), with bark, twigs and needles
   as materials: a falling one is measured on a phone first.
+- **M4 (done):** wood that is laid down, not built. It keeps the colours of its
+  picture in the spare bits of its cell (63 tones a world, saved with it), falls
+  by what is under it, takes a spark only as tinder, and goes out alone, on snow
+  and when it is wet.
 - Then the game's yard moves onto it.
 
 ## Rejected

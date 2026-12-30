@@ -150,6 +150,10 @@ const MATTER: &[&str] = &[
     "matter_at",
     "top_y",
     "count_matter",
+    "lay",
+    "room_under",
+    "spark",
+    "blow",
 ];
 
 /// A `Grains2D`'s (ADR-154): what a game does to loose grains.
@@ -560,6 +564,7 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
     tiles(lua, &t)?;
     surface(lua, &t)?;
     matter(shared, &t)?;
+    firewood(shared, &t)?;
     grains(shared, &t)?;
 
     // --- CarvableSprite (v0.5 C1): world positions in, a frame's catch-up out ---
@@ -1520,6 +1525,93 @@ fn matter(shared: &Rc<Shared>, t: &Table) -> mlua::Result<()> {
                 w.count(what.mat) as u32
             })
         })?,
+    )?;
+    Ok(())
+}
+
+/// What the matter has under a `CarvableSprite`, as it is placed now.
+fn on_covered<R>(
+    lua: &Lua,
+    shared: &Rc<Shared>,
+    ud: &AnyUserData,
+    sprite: &AnyUserData,
+    method: &str,
+    f: impl FnOnce(&mut ember_matter::World, Vec<([i32; 2], [u8; 3])>) -> R,
+) -> mlua::Result<R> {
+    pixels_now(lua, shared, sprite, method)?;
+    let id = id_of(lua, sprite, method)?;
+    let to_picture = shared.with_ctx(|ctx, _| ctx.tree().global_transform(id).inverse())?;
+    // The matter first: it notes where the script's own node is now.
+    let to_world = on_matter(lua, shared, ud, method, |_, place| *place)?;
+    let covered = on(lua, sprite, method, |n| {
+        cast::<CarvableSprite>(n).map(|c| Matter2D::covered(c, to_picture * to_world))
+    })?;
+    on_matter(lua, shared, ud, method, |w, _| f(w, covered))
+}
+
+fn firewood(shared: &Rc<Shared>, t: &Table) -> mlua::Result<()> {
+    let lua = &shared.lua;
+    let s = shared.clone();
+    t.raw_set(
+        "lay",
+        lua.create_function(
+            move |lua,
+                  (ud, sprite, water, fuel): (
+                AnyUserData,
+                AnyUserData,
+                Option<f32>,
+                Option<f32>,
+            )| {
+                on_covered(lua, &s, &ud, &sprite, "lay", |w, covered| {
+                    let (water, fuel) = (water.unwrap_or(0.0), fuel.unwrap_or(0.7));
+                    let laid = covered.into_iter().filter(|&([x, y], colour)| {
+                        w.lay_wood(
+                            x,
+                            y,
+                            ember_matter::Log {
+                                colour,
+                                water,
+                                fuel,
+                            },
+                        )
+                    });
+                    laid.count() as u32
+                })
+            },
+        )?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "room_under",
+        lua.create_function(move |lua, (ud, sprite): (AnyUserData, AnyUserData)| {
+            on_covered(lua, &s, &ud, &sprite, "room_under", |w, covered| {
+                w.room_under(covered.iter().map(|c| c.0))
+            })
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "spark",
+        lua.create_function(
+            move |lua, (ud, at, radius): (AnyUserData, Vector, Option<f32>)| {
+                on_matter(lua, &s, &ud, "spark", |w, place| {
+                    let p = ToLocal(place.inverse()).point(at);
+                    w.spark(p.x, p.y, radius.unwrap_or(1.0)) > 0
+                })
+            },
+        )?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "blow",
+        lua.create_function(
+            move |lua, (ud, at, radius, hard): (AnyUserData, Vector, f32, Option<f32>)| {
+                on_matter(lua, &s, &ud, "blow", |w, place| {
+                    let p = ToLocal(place.inverse()).point(at);
+                    w.blow(p.x, p.y, radius, hard.unwrap_or(1.0));
+                })
+            },
+        )?,
     )?;
     Ok(())
 }

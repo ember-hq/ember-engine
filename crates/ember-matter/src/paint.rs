@@ -133,11 +133,16 @@ impl World {
         } else {
             s[1]
         };
+        let own = (c.mat == WOOD).then(|| self.wood_colour(&c)).flatten();
+        let v = own.unwrap_or(v);
         let v = match c.mat {
             SNOW | PACKED if c.h > 0.0 => mix(v, WET, ((c.h * 1.5) as u32).min(255)),
             // Frost shows on the skin only; water darkens wood and soil.
             WOOD | STONE if c.life > 0 && lit => mix(v, FROST, 96 + c.life as u32 / 2),
-            WOOD if c.mass > 0 => mix(v, DAMP, (c.mass as u32 / 4).min(120)),
+            // (its own colours are those of what was laid, wet as it was)
+            WOOD if c.amount() > 0 && own.is_none() => {
+                mix(v, DAMP, (c.amount() as u32 / 4).min(120))
+            }
             _ => v,
         };
         if matches!(c.mat, SNOW | PACKED | ICE) {

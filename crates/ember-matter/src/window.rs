@@ -134,7 +134,7 @@ pub(crate) fn water_in(c: &Cell) -> u32 {
         SOIL => c.mass as u32 + ground::soil_frost(c.life) as u32,
         // Its mass says whose stone it is (`ground.rs`).
         STONE => c.life as u32,
-        WOOD => c.mass as u32 + c.life as u32,
+        WOOD => c.amount() as u32 + c.life as u32,
         _ => 0,
     }
 }
@@ -231,6 +231,7 @@ struct Read {
     began: Began,
     /// Where, since when it slept, whether it did, and its cells packed.
     blocks: Vec<(Place, Clock, bool, Vec<u8>)>,
+    tones: Vec<u32>,
 }
 
 impl Edits {
@@ -249,6 +250,8 @@ impl Edits {
             .split_whitespace()
             .map(|w| w.parse().ok())
             .collect::<Option<_>>()?;
+        // After them, one for each tone of its laid wood.
+        let (first, tones) = words.split_at_checked(17)?;
         let [
             FORMAT,
             clock @ ..,
@@ -261,7 +264,7 @@ impl Edits {
             air,
             deep,
             frost,
-        ] = words.as_slice()
+        ] = first
         else {
             return None;
         };
@@ -309,6 +312,9 @@ impl Edits {
                 frost: number(*frost)?,
             },
             blocks: self.blocks.iter().map(block).collect::<Option<_>>()?,
+            tones: (tones.iter())
+                .map(|&t| u32::try_from(t).ok())
+                .collect::<Option<_>>()?,
         })
     }
 }
@@ -1226,6 +1232,7 @@ impl World {
                 began.deep.map_or("-1".into(), bits),
                 bits(began.frost),
             ]);
+            words.extend(self.tones.iter().map(|n| n.to_string()));
             out.clock = words.join(" ");
         }
         out
@@ -1258,7 +1265,9 @@ impl World {
             at: (x, y),
             began,
             blocks,
+            tones,
         } = read;
+        self.tones = tones;
         (self.clock, self.tick, self.rng) = (clock, tick, rng | 1);
         (self.steam_out, self.snow_in) = (steam, snow);
         let Some(window) = &mut self.window else {

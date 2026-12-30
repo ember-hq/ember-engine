@@ -3056,6 +3056,62 @@ end
     assert_eq!(g.tree.ui_focus_request(), Some(Some(kids[2])));
 }
 
+/// ADR-153: a script lays a cut picture down as firewood, lights and blows on
+/// it.
+#[test]
+fn scripts_lay_and_light_wood() {
+    let mut tree = rooted("scripts/a.luau");
+    let mut m = ember_scene::Matter2D::new();
+    m.size = Vec2::new(128.0, 96.0);
+    spawn(&mut tree, m);
+    let image = ember_core::Image::from_rgba8(20, 4, [200, 150, 100, 255].repeat(80)).unwrap();
+    let mut log = ember_scene::CarvableSprite::from_image(image);
+    log.transform.position = Vec2::new(160.0, 100.0);
+    spawn(&mut tree, log);
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            r#"
+export = { room = 0, laid = 0, name = "", none = false, lit = true, bark = 0, takes = false, ember = 0 }
+function ready(self)
+    local m, log = self:get_node("Matter2D"), self:get_node("CarvableSprite")
+    m.position = vec2(100, 50)
+    m:put("stone", vec2(101, 130), vec2(126, 10))
+    self.room = m:room_under(log)
+    log.position += vec2(0, self.room)
+    self.laid = m:lay(log)
+    self.name = m:matter_at(vec2(160, 129)).name
+    self.none = m:room_under(log) == nil and m:lay(log) == 0
+    self.lit = m:spark(vec2(160, 125), 2)
+    log.rotation = math.pi / 2
+    log.position = vec2(190, 120)
+    self.bark = m:lay(log, 0, 0.2)
+    self.takes = m:spark(vec2(190, 110), 2)
+    m:blow(vec2(190, 110), 6, 0.5)
+    self.ember = m:count_matter("ember")
+end
+"#,
+        )],
+    );
+    g.frames(2);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    let root = g.tree.root().unwrap();
+    let get = |k: &str| g.field(root, k).unwrap_or_else(|| panic!("no {k}"));
+    let whole = |k: &str| match get(k) {
+        Variant::Int(n) => n as f32,
+        Variant::Float(f) => f as f32,
+        other => panic!("{k}: {other:?}"),
+    };
+    assert_eq!(whole("room"), 28.0, "from 102 down to 130");
+    assert_eq!((whole("laid"), whole("bark")), (80.0, 80.0));
+    assert_eq!(get("name"), Variant::String("dry wood".into()));
+    assert_eq!(get("none"), Variant::Bool(true));
+    assert_eq!(get("lit"), Variant::Bool(false), "a log takes no spark");
+    assert_eq!(get("takes"), Variant::Bool(true));
+    assert_eq!(whole("ember"), 1.0);
+}
+
 /// ADR-153: a script fills, digs and reads a `Matter2D` in world positions.
 #[test]
 fn scripts_work_live_matter() {

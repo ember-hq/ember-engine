@@ -301,8 +301,8 @@ impl World {
             SNOW if c.mass < crate::footing::FRESH => "fresh snow",
             SOIL if frozen => "frozen soil",
             SOIL if c.mass > crate::world::MUD => "mud",
-            WOOD if frozen && c.mass > 150 => "frozen wood",
-            WOOD if c.mass > 150 => "fresh wood",
+            WOOD if frozen && c.amount() > 150 => "frozen wood",
+            WOOD if c.amount() > 150 => "fresh wood",
             WOOD => "dry wood",
             FIRE => "flame",
             BODY => "air",
@@ -311,7 +311,8 @@ impl World {
         let water = if matches!(c.mat, EMBER | CHAR | STONE) {
             0.0
         } else {
-            c.mass as f32 / 1000.0
+            let wood = c.mat == WOOD;
+            (if wood { c.amount() } else { c.mass }) as f32 / 1000.0
         };
         Some(Look {
             name,
