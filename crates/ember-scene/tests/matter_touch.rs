@@ -217,7 +217,7 @@ fn tree_sprite() -> CarvableSprite {
     let mut wood = CarvableSprite::new("a.png");
     wood.core_mask = "b.png".into();
     let paths = wood.paths_to_load().unwrap();
-    wood.load_images(paths, [Some(all), None, None, Some(core)]);
+    wood.load_images(paths, [Some(all), None, None, Some(core), None]);
     wood
 }
 
@@ -411,6 +411,29 @@ fn nothing_is_thrown_out_of_the_water() {
         assert!(top > 80.0, "{density}: {top}");
         assert!((80.0..112.0).contains(&at.y), "{density}: {at}");
     }
+}
+
+/// A hit-stop (steps of no time) while a log floats and the wind blows: it
+/// goes on after as if nothing had been.
+#[test]
+fn a_hit_stop_pushes_nothing() {
+    let play = |stop: usize| {
+        let mut g = pond();
+        let log = g.crate_at(128.0, 80.0, Vec2::new(40.0, 8.0), 600.0);
+        g.step(60);
+        for _ in 0..stop {
+            let body = g.tree.get_as_mut::<RigidBody2D>(log).unwrap();
+            body.apply_force(Vec2::new(9e5, 0.0), None);
+            g.tree.physics_process(&mut g.h.servers(), 0.0);
+        }
+        g.step(1);
+        (g.at(log), g.body(log).linear_velocity)
+    };
+    let (at, speed) = play(6);
+    assert!(at.is_finite() && speed.is_finite(), "{at} {speed}");
+    let (was, before) = play(0);
+    assert!(at.distance(was) < 0.05, "{at}, not {was}");
+    assert!(speed.distance(before) < 2.0, "{speed}, not {before}");
 }
 
 fn listen(g: &mut Game) -> Arc<Mutex<Vec<(&'static str, NodeId)>>> {

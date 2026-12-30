@@ -1408,6 +1408,10 @@ impl NodeTree {
 
     /// Bodies and matter push each other (ADR-153).
     fn touch_matter(&mut self, servers: &mut Servers, dt: f32) {
+        if dt <= 0.0 {
+            // A hit-stop: nothing pushes in no time.
+            return;
+        }
         let order = self.pass_lists().bodies.clone();
         let ice = crate::matter_touch::touch(self, &order, dt);
         if ice.is_empty() {

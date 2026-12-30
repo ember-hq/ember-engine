@@ -336,6 +336,7 @@ const RELOAD_KEYS: &[&str] = &[
     "normal_map",
     "carved_mask",
     "core_mask",
+    "inner_texture",
     "font",
     "stream",
     "material",

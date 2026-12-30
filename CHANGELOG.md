@@ -9,6 +9,8 @@ the starter kit.
 
 ### Added
 
+- **Wood under the bark.** A `CarvableSprite` can take an `inner_texture`:
+  what a cut shows on the pixels beside it, `inner_depth` deep.
 - **`Matter2D`: a world of live pixels.** Snow falls, packs, melts and
   freezes, water runs, wood dries, burns and leaves embers, every pixel by
   itself, at the pace of real heat. Scripts fill it (`put`, `pour`), dig it
@@ -66,6 +68,9 @@ the starter kit.
 
 ### Fixed
 
+- A hit-stop (`time_scale` 0) no longer throws bodies about or breaks them:
+  floating, wind and steady pushes do nothing in a step of no time. Before,
+  they piled up, and a body in water could get a position that is no number.
 - **Rigid bodies slide over a `Matter2D` as over one plain floor.** They
   caught on the hidden sides between the pieces of its ground, and stopped or
   tumbled on flat soil, snow and ice. Gentle slopes are straight for them, not

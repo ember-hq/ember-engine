@@ -215,3 +215,49 @@ fn a_split_under_a_rigid_body_gives_each_piece_a_body() {
         "the pieces stay side by side: {left} {right}"
     );
 }
+
+/// A twig of single pixels, corner to corner, weighs what its pixels weigh.
+#[test]
+fn a_twig_one_pixel_thin_has_weight() {
+    for (name, slope) in [("diagonal", 1), ("steep", 3), ("flat", 0)] {
+        let mut twig = Image::new(45, 45);
+        for i in 0..45 {
+            let (x, y) = match slope {
+                0 => (i, 20),
+                s => (i / s, i),
+            };
+            twig.set_pixel(x, y, Color::WHITE);
+        }
+        let mut ids = None;
+        let mut g = game(|tree, root| {
+            let mut body = RigidBody2D::new().at(Vec2::new(100.0, 100.0));
+            body.density = 60.0;
+            let body = tree.insert(body);
+            tree.attach(body, root).unwrap();
+            let mut sprite = CarvableSprite::new("a.png");
+            sprite.connectivity = ember_core::carve::Connectivity::Eight;
+            let paths = sprite.paths_to_load().unwrap();
+            sprite.load_images(paths, [Some(twig), None, None, None, None]);
+            let sprite = tree.insert(sprite);
+            tree.attach(sprite, body).unwrap();
+            ids = Some(body);
+        });
+        run(&mut g, 2);
+        let body = |g: &mut Game| {
+            g.tree
+                .get_as_mut::<RigidBody2D>(ids.unwrap())
+                .unwrap()
+                .linear_velocity
+        };
+        let before = body(&mut g);
+        (g.tree.get_as_mut::<RigidBody2D>(ids.unwrap()).unwrap())
+            .apply_impulse(Vec2::new(100.0, 0.0), None);
+        run(&mut g, 1);
+        let mass = 100.0 / (body(&mut g).x - before.x);
+        let pixels = 45.0 * 60.0 / (24.0 * 24.0);
+        assert!(
+            (mass - pixels).abs() < 0.01,
+            "{name}: {mass} kg of {pixels}"
+        );
+    }
+}
