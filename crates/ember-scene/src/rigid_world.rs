@@ -1156,11 +1156,13 @@ fn rigid_piece(piece: &RowPiece, global: Affine2, m: &Material, k: f32) -> Rigid
                 piece.joined[0].then(|| to(r.x - 1.0, past[0])),
                 piece.joined[1].then(|| to(r.x + r.w + 1.0, past[1])),
             ],
+            under: [to(r.x, piece.under[0]), to(r.x + r.w, piece.under[1])],
         };
         if global.matrix2.determinant() < 0.0 {
             // Mirrored: left is right.
             edge.ends.reverse();
             edge.past.reverse();
+            edge.under.reverse();
         }
         edge
     });

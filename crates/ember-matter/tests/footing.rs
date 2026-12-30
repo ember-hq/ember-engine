@@ -105,6 +105,31 @@ fn small_steps_are_slopes_and_high_ones_walls() {
     );
 }
 
+/// A room of 40 x `high` in the soil at row `y`: the piece right of it, in the
+/// box from row 64.
+fn beside_a_room(y: i32, high: i32) -> Footing {
+    let mut g = World::new(W, 192, 3, -8.0);
+    put(&mut g, "soil", 1, 10, 126, 181);
+    put(&mut g, "air", 40, y, 40, high);
+    let mut some = Vec::new();
+    g.footings(64, 64, 32, &mut some);
+    let wall = some.iter().find(|p| p.x0 == 80.0);
+    *wall.expect("a piece begins at the wall")
+}
+
+#[test]
+fn a_side_is_open_where_nothing_is_beside_it() {
+    // Under a roof the ground goes on beside it, but only down to there.
+    let cave = beside_a_room(74, 60);
+    assert!(
+        cave.joined == [true; 2] && cave.under == [74.0, 112.0],
+        "{cave:?}"
+    );
+    // A hidden top, over a floor that is higher than the box.
+    let foot = beside_a_room(20, 34);
+    assert!(foot.top[0] < 54.0 && !foot.joined[0], "{foot:?}");
+}
+
 #[test]
 fn flat_ground_is_few_pieces() {
     let g = world();

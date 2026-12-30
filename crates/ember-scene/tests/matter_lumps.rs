@@ -199,6 +199,94 @@ fn a_crate_on_a_lump_goes_down_with_it() {
     assert!((at - Vec2::new(100.0, 104.0)).length() < 1.5, "{at}");
 }
 
+/// The usual dig in thin frost: a crust with soft earth under it comes down on
+/// a crate and beside a walker. Neither is thrown, and all of it comes down.
+#[test]
+fn a_crust_with_soft_earth_falls_on_a_crate() {
+    let mut g = Game::new();
+    let mut soft = stuff("soil").unwrap();
+    soft.degrees = Some(4.0);
+    g.matter().world().fill_rect(60, 72, 80, 18, soft);
+    let id = g.crate_at(100.0, 133.0, Vec2::new(24.0, 12.0));
+    let walker = g.walker(150.0, 125.0);
+    g.step(20);
+    let (start, stood) = (g.at(id), g.at(walker));
+    g.cut();
+    for i in 0..600 {
+        g.step(1);
+        let at = g.at(id);
+        assert!((at - start).length() < 2.0, "step {i}: {start} to {at}");
+        let at = g.at(walker);
+        assert!((at - stood).length() < 16.0, "step {i}: {stood} to {at}");
+    }
+    let (top, n) = g.lump();
+    assert_eq!(n, 960);
+    assert!(top > 90 && top < 128, "the crust is down: {top}");
+    g.tree.remove(id);
+    g.step(600);
+    let (now, n) = g.lump();
+    assert!(n == 960 && now > top, "and goes on down: {top} to {now}");
+}
+
+/// Its soft earth lands on them. They get out on top, a little each step, and
+/// walk off.
+#[test]
+fn a_walker_under_soft_earth_gets_out() {
+    // One that holds the matter up, and one it falls through.
+    for layer in [1, 2] {
+        let mut g = Game::new();
+        let mut soft = stuff("soil").unwrap();
+        soft.degrees = Some(4.0);
+        g.matter().world().fill_rect(60, 72, 80, 18, soft);
+        let id = g.walker(100.0, 125.0);
+        let walker = g.tree.get_as_mut::<KinematicBody2D>(id).unwrap();
+        walker.collision_layer = layer;
+        g.step(20);
+        g.cut();
+        let mut was = g.at(id);
+        for i in 0..900 {
+            g.step(1);
+            let at = g.at(id);
+            assert!(
+                (at - was).length() < 6.0,
+                "layer {layer}, step {i}: {was} to {at}"
+            );
+            was = at;
+        }
+        let (top, n) = g.lump();
+        assert_eq!(n, 960);
+        assert!(was.y + 12.0 < top as f32 + 2.0, "{was} is on {top}");
+        let driver = g.tree.get_as_mut::<Driver>(g.driver).unwrap();
+        driver.speed = 40.0;
+        g.step(300);
+        let at = g.at(id);
+        assert!(at.x > 160.0 && at.y > 120.0, "walked off: {at}");
+    }
+}
+
+/// No lump: a heap of loose soil on a crate, and round it.
+#[test]
+fn a_crate_under_loose_soil_stays() {
+    let mut g = Game::new();
+    g.put("air", 57, 60, 113, 30);
+    let id = g.crate_at(100.0, 133.0, Vec2::new(24.0, 12.0));
+    g.step(20);
+    let start = g.at(id);
+    for x in [90.0, 105.0, 120.0] {
+        for y in [70.0, 85.0, 100.0] {
+            let world = g.matter().world();
+            world.pour_circle(x, y, 9.0, stuff("soil").unwrap());
+        }
+    }
+    for i in 0..600 {
+        g.step(1);
+        let at = g.at(id);
+        assert!((at - start).length() < 2.0, "step {i}: {start} to {at}");
+    }
+    let over = g.matter().world().look(100, 124).unwrap();
+    assert_eq!(over.name, "soil", "it is under it");
+}
+
 /// The steps after a lump of 5,000 pixels is cut free, with a walker and
 /// crates round it.
 #[test]

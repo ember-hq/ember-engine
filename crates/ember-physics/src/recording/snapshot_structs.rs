@@ -318,6 +318,7 @@ pub(crate) fn ser_shape(buf: &mut Vec<u8>, s: &Shape) {
     if let Some(g) = &s.ground {
         ser_geometry(buf, &ShapeGeometry::ChainSegment(g.top));
         g.joined.iter().for_each(|j| rec_w_bool(buf, *j));
+        g.under.iter().for_each(|p| rec_w_vec2(buf, *p));
     }
     rec_w_u16(buf, s.generation);
     rec_w_bool(buf, s.enable_sensor_events);
@@ -349,7 +350,8 @@ pub(crate) fn des_shape(r: &mut SnapReader) -> Shape {
         && let ShapeGeometry::ChainSegment(top) = des_geometry(r)
     {
         let joined = [r.r_bool(), r.r_bool()];
-        s.ground = Some(crate::collision::GroundTop { top, joined });
+        let under = [r_vec2(r), r_vec2(r)];
+        s.ground = Some(crate::collision::GroundTop { top, joined, under });
     }
     s.generation = r.r_u16();
     s.enable_sensor_events = r.r_bool();

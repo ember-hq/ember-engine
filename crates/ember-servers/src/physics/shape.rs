@@ -38,10 +38,15 @@ pub enum Shape {
     /// continues past its left (right) side: nothing is pushed out
     /// through that side, so a body sliding along the surface never
     /// catches on the seam between two pieces.
+    ///
+    /// `under` is how far down from the box's top the piece past each side
+    /// goes. A body whose middle is lower is under it, in a cave: there a
+    /// joined side is a wall.
     Ramp {
         half_size: Vec2,
         drop: [f32; 2],
         joined: [bool; 2],
+        under: [f32; 2],
     },
 }
 
@@ -179,13 +184,26 @@ pub fn contact(center_a: Vec2, a: &Shape, center_b: Vec2, b: &Shape) -> Option<C
         (Shape::Circle { radius: r_a }, Shape::Circle { radius: r_b }) => {
             circle_vs_circle_contact(pos_a, r_a, pos_b, r_b)
         }
-        (_, Shape::Ramp { joined, .. }) => convex_contact(pos_a, a, pos_b, b, joined),
-        (Shape::Ramp { joined, .. }, _) => {
-            convex_contact(pos_b, b, pos_a, a, joined).map(|c| Contact {
+        (_, Shape::Ramp { .. }) => convex_contact(pos_a, a, pos_b, b, joined(b, pos_a.y - pos_b.y)),
+        (Shape::Ramp { .. }, _) => convex_contact(pos_b, b, pos_a, a, joined(a, pos_b.y - pos_a.y))
+            .map(|c| Contact {
                 normal: -c.normal,
                 penetration: c.penetration,
-            })
-        }
+            }),
+    }
+}
+
+/// Which sides of a ramp go on beside a body whose middle is `y` under the
+/// ramp's.
+fn joined(ramp: &Shape, y: f32) -> [bool; 2] {
+    match *ramp {
+        Shape::Ramp {
+            half_size,
+            joined,
+            under,
+            ..
+        } => [0, 1].map(|i| joined[i] && y + half_size.y <= under[i]),
+        _ => [false; 2],
     }
 }
 
@@ -792,6 +810,23 @@ mod tests {
             half_size: Vec2::splat(5.0),
             drop: [3.0, 0.0],
             joined,
+            under: [10.0; 2],
+        }
+    }
+
+    /// Under the piece beside it, a joined side is the wall of a cave.
+    #[test]
+    fn a_joined_side_is_a_wall_under_a_roof() {
+        let probe = Shape::Aabb {
+            half_size: Vec2::splat(1.0),
+        };
+        let mut wall = ramp([true, false]);
+        if let Shape::Ramp { under, .. } = &mut wall {
+            under[0] = 5.0;
+        }
+        for (y, sideways) in [(-1.5, false), (1.5, true)] {
+            let c = contact(Vec2::new(-5.8, y), &probe, Vec2::ZERO, &wall).unwrap();
+            assert_eq!(c.normal == Vec2::new(-1.0, 0.0), sideways, "{y}: {c:?}");
         }
     }
 

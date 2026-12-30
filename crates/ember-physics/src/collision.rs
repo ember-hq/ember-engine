@@ -171,6 +171,9 @@ pub struct GroundTop {
     /// The ground goes on past the first, the second end: nothing is pushed
     /// out through that side.
     pub joined: [bool; 2],
+    /// Where the ground past each end ends, straight under that end: what is
+    /// lower is under a roof, and there the side is a wall.
+    pub under: [Vec2; 2],
 }
 
 /// Shape type. (types.h: b2ShapeType)

@@ -63,6 +63,9 @@ pub struct Footing {
     pub joined: [bool; 2],
     /// Where it goes on: the height of the ground one pixel past that side.
     pub past: [f32; 2],
+    /// Where the ground past each side ends: lower down, this one's side is
+    /// the wall of a cave.
+    pub under: [f32; 2],
 }
 
 impl Footing {
@@ -464,11 +467,22 @@ impl World {
             return None;
         }
         smooth(&mut runs, &starts, x - first..x_end - first);
-        // Whether matter stands right beside, at `top` in column `c`.
+        // What matter stands right beside, at `top` in column `c`.
         let wall = |c: Option<usize>, top: i32| {
-            c.filter(|c| *c < last - first).is_some_and(|c| {
-                (runs[starts[c]..starts[c + 1]].iter()).any(|r| r.top <= top && r.bottom > top)
+            c.filter(|c| *c < last - first).and_then(|c| {
+                (runs[starts[c]..starts[c + 1]].iter()).find(|r| r.top <= top && r.bottom > top)
             })
+        };
+        // Where `run` stands out under what is beside it. A roof is not cut
+        // to the pixel.
+        let under = |run: &Run, beside: Option<&Run>| {
+            let ends = beside.map_or(run.bottom, |b| b.bottom);
+            let ends = if run.bottom - ends > STEP {
+                ends
+            } else {
+                run.bottom
+            };
+            ends.min(y1 + UNDER) as f32
         };
         let mut fits: Vec<[f32; 2]> = Vec::new();
         let mut add = |piece: Footing| {
@@ -501,6 +515,7 @@ impl World {
                 old.top[1] = piece.top[1];
                 old.joined[1] = piece.joined[1];
                 old.past[1] = piece.past[1];
+                old.under[1] = piece.under[1];
                 return;
             }
             fits.push([f32::MIN, f32::MAX]);
@@ -515,13 +530,16 @@ impl World {
                 let bottom = run.bottom.min(y1 + UNDER) as f32;
                 if !run.surface {
                     // Matter whose surface is far above.
+                    let top = y0 - OVER;
+                    let beside = [wall(c.checked_sub(1), top), wall(Some(c + 1), top)];
                     add(Footing {
                         x0: left,
                         x1: left + 1.0,
                         top: [(y0 - OVER) as f32; 2],
                         bottom,
-                        joined: [wall(c.checked_sub(1), y0), wall(Some(c + 1), y0)],
+                        joined: beside.map(|b| b.is_some()),
                         past: [(y0 - OVER) as f32; 2],
+                        under: beside.map(|b| under(run, b)),
                     });
                     continue;
                 }
@@ -537,15 +555,16 @@ impl World {
                     let Some(beside) = run.beside[way].map(|i| &runs[i as usize]) else {
                         // Open, or a wall.
                         let c = [c.checked_sub(1), Some(c + 1)][way];
-                        let high = wall(c, run.top.max(y0));
-                        let past = own - if high { WALL } else { 0.0 };
-                        return (over(own), high, past);
+                        let high = wall(c, run.top.max(y0 - OVER));
+                        let past = own - if high.is_some() { WALL } else { 0.0 };
+                        return (over(own), high.is_some(), past, under(run, high));
                     };
                     let past = beside.beside[way].map_or(beside, |i| &runs[i as usize]);
                     (
                         over((own + beside.mean) / 2.0),
                         true,
                         over((beside.mean + past.mean) / 2.0),
+                        under(run, Some(beside)),
                     )
                 });
                 add(Footing {
@@ -555,6 +574,7 @@ impl World {
                     bottom,
                     joined: [l.1, r.1],
                     past: [l.2, r.2],
+                    under: [l.3, r.3],
                 });
             }
         }

@@ -53,6 +53,7 @@ fn pieces(points: &[Vec2], joined: bool) -> PhysicsWorld {
             piece.ground = Some(GroundEdge {
                 ends: [a, b],
                 past: [Some(points[i - 1]), Some(points[i + 2])],
+                under: [v(a.x, a.y + 1.0), v(b.x, b.y + 1.0)],
             });
         }
         assert!(w.add_piece_to(body, &piece));
@@ -152,6 +153,7 @@ fn an_open_side_is_a_wall() {
     piece.ground = Some(GroundEdge {
         ends,
         past: [None, Some(v(201.0 * K, -1.0))],
+        under: [v(ends[0].x, 1.0), v(ends[1].x, 1.0)],
     });
     assert!(w.add_piece_to(wall, &piece));
     let path = slide(&mut w, v(24.0, 8.0), 150.0, 0.05, 0.0);
@@ -175,4 +177,52 @@ fn a_picture_of_the_world_keeps_its_ground() {
         hash_world_state_deep(w.raw()),
         hash_world_state_deep(&other)
     );
+}
+
+/// A roof of many pieces, 40 pixels thick, that a box is pushed up against.
+#[test]
+fn what_leans_on_a_roof_does_not_go_through_it() {
+    for turn in [0.0f32, 0.05, 0.3] {
+        let mut w = world();
+        let settings = BodySettings {
+            kind: BodyKind::Static,
+            ..BodySettings::default()
+        };
+        let roof = w.create_body(&settings);
+        for x in 0..80 {
+            let (a, b) = (v(x as f32 * K, 0.0), v((x + 1) as f32 * K, 0.0));
+            let low = 40.0 * K;
+            let mut piece = Piece::new(Geometry::Polygon {
+                points: vec![a, b, v(b.x, low), v(a.x, low)],
+                radius: 0.0,
+            });
+            piece.ground = Some(GroundEdge {
+                ends: [a, b],
+                past: [Some(v(a.x - K, 0.0)), Some(v(b.x + K, 0.0))],
+                under: [v(a.x, low), v(b.x, low)],
+            });
+            assert!(w.add_piece_to(roof, &piece));
+        }
+        let body = w.create_body(&BodySettings {
+            kind: BodyKind::Dynamic,
+            position: v(40.0 * K, 52.0 * K),
+            angle: turn,
+            ..BodySettings::default()
+        });
+        let half_size = v(12.0 * K, 6.0 * K);
+        w.add_piece_to(
+            body,
+            &Piece::new(Geometry::Box {
+                half_size,
+                center: v(0.0, 0.0),
+                angle: 0.0,
+            }),
+        );
+        for n in 0..120 {
+            w.set_velocity(body, v(0.0, -60.0 * K), 0.0);
+            w.step(1.0 / 60.0, 4);
+            let y = w.state(body).unwrap().position.y / K;
+            assert!(y > 45.0, "{turn}, step {n}: at {y}, under a roof at 40");
+        }
+    }
 }

@@ -188,6 +188,9 @@ pub struct GroundEdge {
     pub ends: [Vec2; 2],
     /// The next point of the surface past each end. `None`: an open side.
     pub past: [Option<Vec2>; 2],
+    /// Where the ground past each end ends, straight under that end. A side
+    /// that goes on further down is open there: the wall of a cave.
+    pub under: [Vec2; 2],
 }
 
 impl GroundEdge {
@@ -206,6 +209,7 @@ impl GroundEdge {
                 chain_id: NULL_INDEX,
             },
             joined: self.past.map(|p| p.is_some()),
+            under: self.under,
         }
     }
 }

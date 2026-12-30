@@ -69,6 +69,9 @@ pub(crate) struct RowPiece {
     /// is lowered one cell past each side, as `drop`. Rigid bodies then slide
     /// over the joined sides; an open side is a wall.
     pub past: Option<[f32; 2]>,
+    /// How far down from the box's top the ground past each side goes: lower
+    /// down a joined side is a wall.
+    pub under: [f32; 2],
 }
 
 impl RowPiece {
@@ -80,6 +83,7 @@ impl RowPiece {
             one_way: false,
             ramp: false,
             past: None,
+            under: [rect.h; 2],
         }
     }
 
@@ -100,6 +104,7 @@ impl RowPiece {
                 half_size,
                 drop: self.drop.map(|d| d * scale.y),
                 joined: self.joined,
+                under: self.under.map(|u| u * scale.y),
             }
         };
         (shape, center)
