@@ -25,8 +25,8 @@ use crate::body::{
     body_apply_angular_impulse, body_apply_force, body_apply_force_to_center,
     body_apply_linear_impulse, body_apply_linear_impulse_to_center, body_apply_mass_from_shapes,
     body_apply_torque, body_enable_sleep, body_get_angular_velocity, body_get_linear_velocity,
-    body_get_mass, body_get_mass_data, body_get_position, body_get_rotation, body_get_shape_count,
-    body_get_shapes, body_get_world_center, body_is_awake, body_is_valid, body_set_angular_damping,
+    body_get_mass, body_get_mass_data, body_get_position, body_get_rotation, body_get_type,
+    body_get_world_center, body_is_awake, body_is_valid, body_set_angular_damping,
     body_set_angular_velocity, body_set_awake, body_set_bullet, body_set_gravity_scale,
     body_set_linear_damping, body_set_linear_velocity, body_set_mass_data, body_set_motion_locks,
     body_set_target_transform, body_set_transform, create_body, destroy_body,
@@ -327,6 +327,39 @@ pub enum Event {
 struct BodyInfo {
     /// The total mass the caller asked for (0: from the pieces' density).
     mass: f32,
+    /// Its pieces, each with the shape made of it: the ones that stay when
+    /// they are swapped keep their contacts.
+    pieces: Vec<(Piece, ShapeId)>,
+}
+
+/// Two pieces that are the same have the same one of these.
+fn print_of(piece: &Piece) -> u64 {
+    // FNV-1a over the bits of its form.
+    let mut print = 0xcbf2_9ce4_8422_2325_u64;
+    let mut add = |v: f32| {
+        // -0 and 0 are the same number.
+        print = (print ^ u64::from((v + 0.0).to_bits())).wrapping_mul(0x0100_0000_01b3);
+    };
+    match &piece.geometry {
+        Geometry::Box {
+            half_size,
+            center,
+            angle,
+        } => [half_size.x, half_size.y, center.x, center.y, *angle]
+            .into_iter()
+            .for_each(&mut add),
+        Geometry::Circle { center, radius } => {
+            [center.x, center.y, *radius].into_iter().for_each(&mut add)
+        }
+        Geometry::Capsule { a, b, radius } => {
+            [a.x, a.y, b.x, b.y, *radius].into_iter().for_each(&mut add)
+        }
+        Geometry::Polygon { points, radius } => {
+            points.iter().flat_map(|p| [p.x, p.y]).for_each(&mut add);
+            add(*radius);
+        }
+    }
+    print
 }
 
 struct JointInfo {
@@ -466,7 +499,13 @@ impl PhysicsWorld {
         };
         let id = create_body(&mut self.world, &def);
         let handle = id.store();
-        self.bodies.insert(handle, BodyInfo { mass: 0.0 });
+        self.bodies.insert(
+            handle,
+            BodyInfo {
+                mass: 0.0,
+                pieces: Vec::new(),
+            },
+        );
         handle
     }
 
@@ -500,7 +539,8 @@ impl PhysicsWorld {
             .retain(|_, (a, b)| *a != handle && *b != handle);
     }
 
-    fn add_piece(&mut self, id: BodyId, piece: &Piece, update_mass: bool) -> bool {
+    /// The shape made of `piece`; `None`: it was refused.
+    fn add_piece(&mut self, id: BodyId, piece: &Piece, update_mass: bool) -> Option<ShapeId> {
         let mut def = default_shape_def();
         def.density = piece.material.density.max(0.0);
         def.material.friction = piece.material.friction.max(0.0);
@@ -516,14 +556,14 @@ impl PhysicsWorld {
                 angle,
             } => {
                 if !(half_size.x > 0.0 && half_size.y > 0.0) {
-                    return false;
+                    return None;
                 }
                 let polygon = make_offset_box(half_size.x, half_size.y, *center, make_rot(*angle));
                 create_polygon_shape(&mut self.world, id, &def, &polygon)
             }
             Geometry::Circle { center, radius } => {
                 if *radius <= 0.0 {
-                    return false;
+                    return None;
                 }
                 let circle = Circle {
                     center: *center,
@@ -533,7 +573,7 @@ impl PhysicsWorld {
             }
             Geometry::Capsule { a, b, radius } => {
                 if *radius <= 0.0 {
-                    return false;
+                    return None;
                 }
                 let capsule = Capsule {
                     center1: *a,
@@ -553,9 +593,7 @@ impl PhysicsWorld {
                 }
             }
             Geometry::Polygon { points, radius } => {
-                let Some(polygon) = convex_polygon(points, *radius) else {
-                    return false;
-                };
+                let polygon = convex_polygon(points, *radius)?;
                 create_polygon_shape(&mut self.world, id, &def, &polygon)
             }
         };
@@ -563,7 +601,7 @@ impl PhysicsWorld {
             let index = get_shape_index(&self.world, shape);
             self.world.shapes[index as usize].ground = Some(ground.top());
         }
-        shape.is_non_null()
+        shape.is_non_null().then_some(shape)
     }
 
     /// Add one piece to a body; `false` if the piece was refused (too
@@ -574,26 +612,57 @@ impl PhysicsWorld {
             return false;
         };
         let added = self.add_piece(id, piece, true);
+        if let (Some(shape), Some(info)) = (added, self.bodies.get_mut(&handle)) {
+            info.pieces.push((piece.clone(), shape));
+        }
         self.apply_mass(handle, id);
-        added
+        added.is_some()
     }
 
     /// Swap all of a body's pieces for `pieces` in one go, and work its mass
     /// out once. The body keeps its origin, turn, speed and spin, so it does
-    /// not jump (carving). Returns how many pieces were refused.
+    /// not jump (carving). A piece a static body had already stays as it is,
+    /// with what rests on it: ground that changes a pixel shakes nothing
+    /// further on. (Of a body that moves the balance point goes elsewhere, and
+    /// its contacts are about that.)
+    /// Returns how many pieces were refused.
     pub fn replace_shapes(&mut self, handle: u64, pieces: &[Piece]) -> usize {
         let Some(id) = self.body_id(handle) else {
             return pieces.len();
         };
-        let count = body_get_shape_count(&self.world, id).max(0) as usize;
-        for shape in body_get_shapes(&self.world, id, count) {
+        let mut had: Vec<Option<(Piece, ShapeId)>> = match self.bodies.get_mut(&handle) {
+            Some(info) => info.pieces.drain(..).map(Some).collect(),
+            None => Vec::new(),
+        };
+        let mut by_print: BTreeMap<u64, Vec<usize>> = BTreeMap::new();
+        if body_get_type(&self.world, id) == BodyType::Static {
+            for (at, (piece, _)) in had.iter().flatten().enumerate() {
+                by_print.entry(print_of(piece)).or_default().push(at);
+            }
+        }
+        let kept: Vec<Option<ShapeId>> = pieces
+            .iter()
+            .map(|piece| {
+                let same = by_print.get(&print_of(piece))?;
+                let at = same
+                    .iter()
+                    .find(|at| had[**at].as_ref().is_some_and(|(was, _)| was == piece))?;
+                had[*at].take().map(|(_, shape)| shape)
+            })
+            .collect();
+        for (_, shape) in had.into_iter().rev().flatten() {
             destroy_shape(&mut self.world, shape, false);
         }
         let mut refused = 0;
-        for piece in pieces {
-            if !self.add_piece(id, piece, false) {
-                refused += 1;
+        let mut now = Vec::with_capacity(pieces.len());
+        for (piece, shape) in pieces.iter().zip(kept) {
+            match shape.or_else(|| self.add_piece(id, piece, false)) {
+                Some(shape) => now.push((piece.clone(), shape)),
+                None => refused += 1,
             }
+        }
+        if let Some(info) = self.bodies.get_mut(&handle) {
+            info.pieces = now;
         }
         body_apply_mass_from_shapes(&mut self.world, id);
         self.apply_mass(handle, id);
