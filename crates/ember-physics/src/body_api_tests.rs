@@ -261,3 +261,118 @@ fn body_state_api() {
     world.validate_contacts();
     world.validate_connectivity();
 }
+
+// Two touching boxes share an island. Once they part, the island waits to be
+// split, and sending one box to sleep splits it: the box is in a new island
+// then, and the old one is gone.
+#[test]
+fn body_sleeps_after_its_island_splits() {
+    let mut world_def = default_world_def();
+    world_def.gravity = Vec2 { x: 0.0, y: 0.0 };
+    let mut world = World::new(&world_def);
+
+    let shape_def = default_shape_def();
+    let mut body_def = default_body_def();
+    body_def.type_ = BodyType::Dynamic;
+    let [a, b] = [0.0, 0.99].map(|x| {
+        body_def.position = to_pos(Vec2 { x, y: 0.0 });
+        let id = create_body(&mut world, &body_def);
+        create_polygon_shape(&mut world, id, &shape_def, &make_box(0.5, 0.5));
+        id
+    });
+    let island =
+        |world: &World, id: BodyId| world.bodies[get_body_full_id(world, id) as usize].island_id;
+
+    world_step(&mut world, 1.0 / 60.0, 4);
+    assert_eq!(island(&world, a), island(&world, b));
+
+    body_set_linear_velocity(&mut world, b, Vec2 { x: 5.0, y: 0.0 });
+    for _ in 0..10 {
+        world_step(&mut world, 1.0 / 60.0, 4);
+    }
+    // Apart, but not split yet.
+    assert_eq!(island(&world, a), island(&world, b));
+
+    body_set_awake(&mut world, a, false);
+    assert!(!body_is_awake(&world, a));
+    assert!(body_is_awake(&world, b));
+
+    body_set_awake(&mut world, a, true);
+    body_set_awake(&mut world, b, false);
+    assert!(body_is_awake(&world, a));
+    assert!(!body_is_awake(&world, b));
+    world_step(&mut world, 1.0 / 60.0, 4);
+    world.validate_solver_sets();
+}
+
+// A long body over uneven ground among boxes, all put to sleep, woken and
+// pushed in many orders. Debug builds check every island as it goes.
+#[test]
+fn bodies_sleep_and_wake_in_any_order() {
+    for seed in 1..=20u32 {
+        let mut random = seed;
+        let mut next = |n: u32| {
+            random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (random >> 16) % n
+        };
+        let mut world_def = default_world_def();
+        world_def.gravity = Vec2 { x: 0.0, y: -10.0 };
+        let mut world = World::new(&world_def);
+
+        let shape_def = default_shape_def();
+        let ground = create_body(&mut world, &default_body_def());
+        for x in -8..=8 {
+            let height = 0.5 + next(30) as f32 / 100.0;
+            let step = crate::geometry::make_offset_box(
+                0.5,
+                height,
+                Vec2 {
+                    x: x as f32,
+                    y: 0.0,
+                },
+                make_rot(0.0),
+            );
+            create_polygon_shape(&mut world, ground, &shape_def, &step);
+        }
+
+        let mut body_def = default_body_def();
+        body_def.type_ = BodyType::Dynamic;
+        let mut bodies = Vec::new();
+        for i in 0..8 {
+            let (x, y, shape) = if i == 0 {
+                (0.0, 1.2, make_box(5.0, 0.2))
+            } else {
+                (i as f32 - 4.0, 2.0 + 0.5 * (i % 2) as f32, make_square(0.4))
+            };
+            body_def.position = to_pos(Vec2 { x, y });
+            let id = create_body(&mut world, &body_def);
+            create_polygon_shape(&mut world, id, &shape_def, &shape);
+            bodies.push(id);
+        }
+
+        for _ in 0..200 {
+            let id = bodies[next(bodies.len() as u32) as usize];
+            match next(4) {
+                0 | 1 => {
+                    body_set_linear_velocity(&mut world, id, Vec2 { x: 0.0, y: 0.0 });
+                    body_set_angular_velocity(&mut world, id, 0.0);
+                    body_set_awake(&mut world, id, false);
+                    assert!(!body_is_awake(&world, id));
+                }
+                2 => {
+                    body_set_awake(&mut world, id, true);
+                    assert!(body_is_awake(&world, id));
+                }
+                _ => {
+                    let push = Vec2 {
+                        x: next(9) as f32 - 4.0,
+                        y: next(5) as f32,
+                    };
+                    body_set_linear_velocity(&mut world, id, push);
+                }
+            }
+            world.validate_solver_sets();
+            world_step(&mut world, 1.0 / 60.0, 4);
+        }
+    }
+}
