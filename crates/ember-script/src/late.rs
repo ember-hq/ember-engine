@@ -1350,6 +1350,13 @@ fn grains(shared: &Rc<Shared>, t: &Table) -> mlua::Result<()> {
 
 // --- Matter (ADR-153) ---
 
+/// The row of the matter that is at world y `from` (none: the first).
+fn row_of(to: &glam::Affine2, x: f32, from: Option<f32>) -> i32 {
+    from.map_or(0, |y| {
+        to.transform_point2(glam::Vec2::new(x, y)).y.floor() as i32
+    })
+}
+
 /// Runs `f` on the `Matter2D` of `ud`, given the way from world space to
 /// its pixels.
 fn on_matter<R>(
@@ -1439,17 +1446,20 @@ fn matter(shared: &Rc<Shared>, t: &Table) -> mlua::Result<()> {
     let s = shared.clone();
     t.raw_set(
         "press_snow",
-        lua.create_function(move |lua, (ud, x, width): (AnyUserData, f32, f32)| {
-            on_matter(lua, &s, &ud, "press_snow", |w, place| {
-                let to = place.inverse();
-                let middle = to.transform_point2(glam::Vec2::new(x, 0.0)).x;
-                let wide = to.transform_vector2(glam::Vec2::new(width, 0.0)).x.abs();
-                w.press_down(
-                    (middle - wide / 2.0).round() as i32,
-                    wide.round().max(1.0) as i32,
-                )
-            })
-        })?,
+        lua.create_function(
+            move |lua, (ud, x, width, from): (AnyUserData, f32, f32, Option<f32>)| {
+                on_matter(lua, &s, &ud, "press_snow", |w, place| {
+                    let to = place.inverse();
+                    let middle = to.transform_point2(glam::Vec2::new(x, 0.0)).x;
+                    let wide = to.transform_vector2(glam::Vec2::new(width, 0.0)).x.abs();
+                    w.press_down_from(
+                        (middle - wide / 2.0).round() as i32,
+                        wide.round().max(1.0) as i32,
+                        row_of(&to, x, from),
+                    )
+                })
+            },
+        )?,
     )?;
     let s = shared.clone();
     t.raw_set(
@@ -1492,10 +1502,11 @@ fn matter(shared: &Rc<Shared>, t: &Table) -> mlua::Result<()> {
     let s = shared.clone();
     t.raw_set(
         "top_y",
-        lua.create_function(move |lua, (ud, x): (AnyUserData, f32)| {
+        lua.create_function(move |lua, (ud, x, from): (AnyUserData, f32, Option<f32>)| {
             on_matter(lua, &s, &ud, "top_y", |w, place| {
-                let px = place.inverse().transform_point2(glam::Vec2::new(x, 0.0)).x;
-                let y = w.surface(px.floor() as i32)?;
+                let to = place.inverse();
+                let px = to.transform_point2(glam::Vec2::new(x, 0.0)).x;
+                let y = w.surface_from(px.floor() as i32, row_of(&to, x, from))?;
                 Some(place.transform_point2(glam::Vec2::new(px, y as f32)).y)
             })
         })?,

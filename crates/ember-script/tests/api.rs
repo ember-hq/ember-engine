@@ -3068,7 +3068,7 @@ fn scripts_work_live_matter() {
         &[(
             "scripts/a.luau",
             r#"
-export = { put = 0, dug = 0, packed = 0, top = 0, name = "", degrees = 0, out = true, wood = 0, poured = 0, wrong = "", soil = 0, layer = "", none = false }
+export = { put = 0, dug = 0, packed = 0, top = 0, under = 0, under_packed = 0, beyond = false, name = "", degrees = 0, out = true, wood = 0, poured = 0, wrong = "", soil = 0, layer = "", none = false }
 function ready(self)
     local m = self:get_node("Matter2D")
     m.position = vec2(100, 50)
@@ -3076,6 +3076,13 @@ function ready(self)
     m:put("snow", vec2(101, 110), vec2(126, 20))
     m:put("dry wood", vec2(110, 100), vec2(20, 4))
     self.top = m:top_y(200)
+    self.under = m:top_y(115, 105)
+    self.beyond = m:top_y(200, 1000) == nil and m:top_y(200, -1000) == self.top
+    m:put("snow", vec2(190, 80), vec2(20, 2)) -- (over a gap: it falls later)
+    self.under_packed = m:press_snow(200, 10, 100)
+    self.beyond = self.beyond and m:matter_at(vec2(200, 80)).name ~= "packed snow"
+    m:put("air", vec2(190, 80), vec2(20, 2))
+    m:put("snow", vec2(190, 110), vec2(20, 20))
     local dug = m:dig_circle(vec2(160, 120), 4)
     self.dug = dug.snow
     self.packed = m:press_snow(200, 10)
@@ -3104,6 +3111,9 @@ end
     };
     assert_eq!(num("put"), 1260.0);
     assert_eq!(num("top"), 110.0);
+    assert_eq!(num("under"), 110.0, "the snow under the wood");
+    assert_eq!(num("under_packed"), 10.0);
+    assert_eq!(g.field(root, "beyond"), Some(Variant::Bool(true)));
     assert!((40.0..60.0).contains(&num("dug")), "{}", num("dug"));
     assert_eq!(num("packed"), 10.0);
     assert_eq!(

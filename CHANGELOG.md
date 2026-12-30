@@ -9,6 +9,9 @@ the starter kit.
 
 ### Added
 
+- **Ask what is under a tree.** `Matter2D.top_y(x, from)` and
+  `press_snow(x, width, from)` start at a height you give: snow that lies on a
+  body is not taken for the ground below it.
 - **Wood under the bark.** A `CarvableSprite` can take an `inner_texture`:
   what a cut shows on the pixels beside it, `inner_depth` deep.
 - **`Matter2D`: a world of live pixels.** Snow falls, packs, melts and
