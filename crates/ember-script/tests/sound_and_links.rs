@@ -167,3 +167,82 @@ fn a_node_says_what_properties_it_has() {
         Some(Variant::String("true true false".into()))
     );
 }
+
+#[test]
+fn a_script_asks_if_a_sound_is_ready() {
+    let (mut g, id) = one("export = { ready_ = false }
+         function ready(self) self.ready_ = audio.is_ready(\"s.wav\") end");
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(g.field(id, "ready_"), Some(Variant::Bool(true)));
+}
+
+#[test]
+fn a_kept_node_outlives_the_scene() {
+    let mut tree = NodeTree::with_root(Node2D::default());
+    let root = tree.root().unwrap();
+    let id = tree.insert(Shape2D::default().named("Music"));
+    tree.attach(id, root).unwrap();
+    tree.set_script(id, ScriptRef::new("a.luau"));
+    let mut g = Game::project(
+        tree,
+        &[
+            (
+                "a.luau",
+                b"export = { ticks = 0, found = false }
+function ready(self) tree.keep(self) end
+function process(self)
+  self.ticks += 1
+  if self.ticks == 2 then tree.change_scene(\"next.escene\") end
+  if self.ticks == 4 then self.found = tree.kept(\"Nothing\") == nil end
+end",
+            ),
+            (
+                "next.escene",
+                br#"(format: 1, uid: "uid://next", nodes: [(name: "Next", class: "Node2D")])"#,
+            ),
+        ],
+    );
+    g.frames(2);
+    assert!(g.tree.is_persistent(id), "{:?}", g.errors());
+    g.frames(1);
+    let classes = builtin_classes();
+    let mut tree = std::mem::take(&mut g.tree);
+    let assets = g.assets.clone().unwrap();
+    let library = ember_scene::SceneLibrary::new(Some(&classes), Some(&assets));
+    let changed = tree.apply_scene_change(&mut g.servers(), &library);
+    g.tree = tree;
+    g.frames(3);
+    assert_eq!(g.errors(), Vec::<String>::new(), "{changed:?}");
+    assert_eq!(g.tree.find_persistent("Music"), Some(id));
+    assert_eq!(g.field(id, "found"), Some(Variant::Bool(true)));
+}
+
+#[test]
+fn a_script_asks_where_the_view_is() {
+    let mut tree = NodeTree::with_root(Node2D::default());
+    let root = tree.root().unwrap();
+    let mut camera = ember_scene::Camera2D::new().named("Cam");
+    camera.offset = glam::Vec2::new(10.0, 0.0);
+    camera.nudge = glam::Vec2::new(0.0, 4.0);
+    let id = tree.insert(camera.at(glam::Vec2::new(100.0, 50.0)));
+    tree.attach(id, root).unwrap();
+    tree.set_script(id, ScriptRef::new("a.luau"));
+    let mut g = Game::project(
+        tree,
+        &[(
+            "a.luau",
+            b"export = { got = vec2(0, 0) }
+function process(self)
+  local c = self:shown_center()
+  if c then self.got = c end
+end",
+        )],
+    );
+    g.frames(3);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(
+        g.field(id, "got"),
+        Some(Variant::Vec2(glam::Vec2::new(110.0, 54.0)))
+    );
+}

@@ -414,6 +414,18 @@ pub const ENTRIES: &[Entry] = &[
     ),
     table(
         "tree",
+        "keep",
+        "tree.keep(node)",
+        "Takes the node out of the scene, with its children, so it outlives `tree.change_scene` and runs before the scene. From the end of the pass. Its place is then in the world's, not its old parent's. An error for the scene's root, or a second kept node of one name.",
+    ),
+    table(
+        "tree",
+        "kept",
+        "tree.kept(name) → node?",
+        "The kept node of that name, in any scene; `nil` if there is none.",
+    ),
+    table(
+        "tree",
         "view_size",
         "tree.view_size() → vector",
         "The size of the screen in screen units, the ones of `input.pointer()` and of a `CanvasLayer`: what a HUD needs to stay at the bottom of a taller window.",
@@ -435,6 +447,12 @@ pub const ENTRIES: &[Entry] = &[
         "play",
         "audio.play(clip, volume?, pitch?) → sound",
         "Plays a sound file once and gives back that sound: `sound:stop()`, `sound:set_volume(v)` (0 to 1), `sound:is_playing()`. `pitch` is how fast and high (1 is normal). Clips load on first use and stay loaded.",
+    ),
+    table(
+        "audio",
+        "is_ready",
+        "audio.is_ready(clip) → bool",
+        "Loads the clip and says whether it can play now. The web decodes in the background, and a `play` before that is skipped.",
     ),
     table(
         "audio",
@@ -1371,6 +1389,12 @@ pub const ENTRIES: &[Entry] = &[
         "release",
         "camera:release(seconds?)",
         "Stops framing: back to the camera's own view over `seconds` (0.5).",
+    ),
+    class(
+        "Camera2D",
+        "shown_center",
+        "camera:shown_center() → vec2?",
+        "The world point in the middle of the view: following, `offset`, a `frame`, the limits and `nudge` included, a shake left out. `nil` before the camera has run.",
     ),
     class(
         "Camera2D",

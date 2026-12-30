@@ -56,7 +56,14 @@ const BY_CLASS: &[(&str, &[&str])] = &[
     ("MusicPlayer", &["play", "stop", "is_playing"]),
     (
         "Camera2D",
-        &["shake", "zoom_to", "frame", "release", "shown_zoom"],
+        &[
+            "shake",
+            "zoom_to",
+            "frame",
+            "release",
+            "shown_zoom",
+            "shown_center",
+        ],
     ),
     ("Decals2D", &["stamp", "clear"]),
     ("Sky2D", &["ambient"]),
@@ -714,6 +721,21 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
             })
         })?,
     )?;
+    let s = shared.clone();
+    t.raw_set(
+        "shown_center",
+        lua.create_function(move |lua, ud: AnyUserData| {
+            let r = s.with_ctx(|ctx, _| ctx.viewport())?;
+            on(lua, &ud, "shown_center", |n| {
+                let camera = cast::<Camera2D>(n)?;
+                Some(
+                    camera
+                        .shown_center(Vec2::new(r.w, r.h))
+                        .map(|c| Vector::new(c.x, c.y, 0.0)),
+                )
+            })
+        })?,
+    )?;
     t.raw_set(
         "stamp",
         lua.create_function(
@@ -942,8 +964,9 @@ fn pixels_now(lua: &Lua, shared: &Rc<Shared>, ud: &AnyUserData, method: &str) ->
             )
         })
     })?;
-    let (Some(paths), name) = wanted else {
-        return Ok(());
+    let (paths, name) = wanted;
+    let Some(paths) = paths else {
+        return inner_now(lua, shared, ud, method, &name);
     };
     let images = shared.with_ctx(|ctx, _| {
         ctx.assets()
@@ -952,6 +975,33 @@ fn pixels_now(lua: &Lua, shared: &Rc<Shared>, ud: &AnyUserData, method: &str) ->
     if let Some(images) = images {
         on(lua, ud, method, |n| {
             cast::<CarvableSprite>(n).map(|c| c.load_images(paths, images))
+        })?;
+    }
+    inner_now(lua, shared, ud, method, &name)
+}
+
+/// The same for its `inner_texture`, so a cut made this frame shows it.
+fn inner_now(
+    lua: &Lua,
+    shared: &Rc<Shared>,
+    ud: &AnyUserData,
+    method: &str,
+    name: &str,
+) -> mlua::Result<()> {
+    let wanted = on(lua, ud, method, |n| {
+        cast::<CarvableSprite>(n).map(|c| c.inner_to_load())
+    })?;
+    let Some(path) = wanted else {
+        return Ok(());
+    };
+    let paths = (path.clone(), String::new(), String::new());
+    let images = shared.with_ctx(|ctx, _| {
+        ctx.assets()
+            .map(|a| ember_scene::read_images(a, name, &paths))
+    })?;
+    if let Some((inner, _, _)) = images {
+        on(lua, ud, method, |n| {
+            cast::<CarvableSprite>(n).map(|c| c.set_inner_image(path, inner))
         })?;
     }
     Ok(())

@@ -101,6 +101,8 @@ The scene tree: finding, spawning, scenes, pause.
 | `tree.is_paused() → bool` | Whether the tree is paused. |
 | `tree.set_time_scale(scale)` | Multiplies every `dt` and the clock: 0.5 is slow motion. Negative is 0. |
 | `tree.time_scale() → number` | The time scale (1 by default). |
+| `tree.keep(node)` | Takes the node out of the scene, with its children, so it outlives `tree.change_scene` and runs before the scene. From the end of the pass. Its place is then in the world's, not its old parent's. An error for the scene's root, or a second kept node of one name. |
+| `tree.kept(name) → node?` | The kept node of that name, in any scene; `nil` if there is none. |
 | `tree.view_size() → vector` | The size of the screen in screen units, the ones of `input.pointer()` and of a `CanvasLayer`: what a HUD needs to stay at the bottom of a taller window. |
 | `tree.set_shadows(on)` | Turns every light's shadows off (`false`) or back on, through scene changes: for a game's settings or a slow machine. A `Light2D` casts them only if its own `shadows` are on. |
 | `tree.shadows() → bool` | Whether lights may cast shadows (`true` unless turned off). |
@@ -112,6 +114,7 @@ Sounds.
 | Call | |
 |---|---|
 | `audio.play(clip, volume?, pitch?) → sound` | Plays a sound file once and gives back that sound: `sound:stop()`, `sound:set_volume(v)` (0 to 1), `sound:is_playing()`. `pitch` is how fast and high (1 is normal). Clips load on first use and stay loaded. |
+| `audio.is_ready(clip) → bool` | Loads the clip and says whether it can play now. The web decodes in the background, and a `play` before that is skipped. |
 | `audio.set_master_volume(volume)` | The volume of every sound and music, 0 to 1. |
 | `audio.master_volume() → number` | The volume of every sound and music (1 by default). |
 
@@ -383,6 +386,7 @@ On a node of that class only. A script's own field or function of the same name 
 | Camera2D | `camera:zoom_to(factor, seconds?, ease?)` | Glides `zoom` to `factor` over `seconds` (0.5 by default; 0 at once), along an ease named as a `Tween`'s (`"QuadInOut"` by default). With `whole_zoom` on, the view steps through whole zooms, so pixels stay sharp. |
 | Camera2D | `camera:frame(targets, margin?, seconds?)` | Keeps every target (a `vec2` or a node, followed as it moves) in view: moves to their middle and zooms out as far as they need, with `margin` canvas pixels of room (16), never in past `zoom`; blends there over `seconds` (0.5). For a falling tree: `{stump, top}`. |
 | Camera2D | `camera:release(seconds?)` | Stops framing: back to the camera's own view over `seconds` (0.5). |
+| Camera2D | `camera:shown_center() → vec2?` | The world point in the middle of the view: following, `offset`, a `frame`, the limits and `nudge` included, a shake left out. `nil` before the camera has run. |
 | Camera2D | `camera:shown_zoom() → number` | The zoom the view shows this frame: `zoom`, or what a `frame` pulled it back to, made whole with `whole_zoom`. The camera's `nudge` and `camera:shake` move the view after its limits; `offset` stays inside them. |
 | Decals2D | `decals:stamp(texture?, position, rotation?, scale?)` | Leaves a mark: the picture at `texture` (a path; `nil` or `""`, the layer's own) centred on a world point, turned `rotation` radians, `scale` times its size (a number or a `vec2`; 1 by default, a negative axis mirrors it). Past `max_stamps` the oldest goes. An error past 64 different pictures. |
 | Decals2D | `decals:clear()` | Forgets every mark. |
@@ -600,6 +604,8 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `texture` | string | `""` | The picture to cut: an image file from the project. The node keeps its own copy. |
 | `normal_map` | string | `""` | A normal map the size of texture (ADR-111), cut with it so lights still shade the cut faces. Empty: lit flat. |
 | `carved_mask` | string | `""` | Optional: a picture the size of texture whose clear pixels start cut, for a log already notched. Empty: the picture starts whole. |
+| `inner_texture` | string | `""` | Optional: a picture the size of texture with what is inside it, like the pale wood under a tree's bark. A cut shows it on the pixels around the hole, inner_depth deep. Empty: the cut keeps the picture's colours. |
+| `inner_depth` | number | `1` | How many pixels beside a cut show inner_texture. |
 | `centered` | bool | `true` | On: the picture is centred on the node. Off: its top-left corner is there. |
 | `offset` | vector | `vec2(0, 0)` | Moves the picture from the node's place, in pixels. |
 | `modulate` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | Tints the picture: white keeps its colours, and its alpha fades it. |

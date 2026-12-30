@@ -878,6 +878,44 @@ fn tree(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
         "shadows",
         lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.tree().shadows()))?,
     )?;
+    // Persistent nodes (ADR-059).
+    let s = shared.clone();
+    t.raw_set(
+        "keep",
+        lua.create_function(move |lua, ud: AnyUserData| {
+            let (id, name) = {
+                let h = ud
+                    .borrow::<NodeHandle>()
+                    .map_err(|_| located(lua, "`tree.keep` takes a node".into()))?;
+                (h.id, h.with_node(|n| n.name().to_string())?)
+            };
+            let refused = s.with_ctx(|ctx, _| {
+                let tree = ctx.tree();
+                if tree.root() == Some(id) {
+                    return Some("the scene's root cannot be kept".to_string());
+                }
+                if tree.find_persistent(&name).is_some_and(|other| other != id) {
+                    return Some(format!("a node named `{name}` is kept already"));
+                }
+                ctx.make_persistent(id);
+                None
+            })?;
+            match refused {
+                Some(why) => Err(located(lua, format!("`tree.keep`: {why}"))),
+                None => Ok(()),
+            }
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "kept",
+        lua.create_function(move |lua, name: String| {
+            match s.with_ctx(|ctx, _| ctx.tree().find_persistent(&name))? {
+                Some(id) => node(lua, &s, id),
+                None => Ok(Value::Nil),
+            }
+        })?,
+    )?;
     let s = shared.clone();
     t.raw_set(
         "view_size",
@@ -1053,6 +1091,31 @@ fn audio(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
                 })
             },
         )?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "is_ready",
+        lua.create_function(move |lua, path: String| {
+            let cached = s.clips.borrow().get(&path).map(|h| h.get().id);
+            let ready = s.with_ctx(|ctx, _| {
+                let clip = match cached {
+                    Some(id) => id,
+                    None => {
+                        let assets = ctx
+                            .assets()
+                            .ok_or_else(|| "no AssetServer to load it with".to_string())?;
+                        let handle = assets
+                            .audio_clip(&path, ctx.audio())
+                            .map_err(|e| e.to_string())?;
+                        let id = handle.get().id;
+                        s.clips.borrow_mut().insert(path.clone(), handle);
+                        id
+                    }
+                };
+                Ok::<_, String>(ctx.audio().is_clip_ready(clip))
+            })?;
+            ready.map_err(|e| located(lua, format!("`audio.is_ready`: {path}: {e}")))
+        })?,
     )?;
     let s = shared.clone();
     t.raw_set(

@@ -347,3 +347,46 @@ fn a_texture_path_loads_its_own_copy() {
     assert_eq!(log(&mut g, id).area(), solid);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Bark with pale wood in it: a cut shows the wood on the pixels beside it
+/// and nowhere else, and a piece cut off keeps it.
+#[test]
+fn a_cut_lays_bare_what_is_inside() {
+    let pale = Color::new(0.9, 0.8, 0.6, 1.0);
+    let mut wood = Image::new(40, 20);
+    for y in 0..20 {
+        for x in 0..40 {
+            wood.set_pixel(x, y, pale);
+        }
+    }
+    let mut s = CarvableSprite::new("art/log.png");
+    s.inner_texture = "art/log_wood.png".into();
+    let paths = s.paths_to_load().unwrap();
+    s.load_images(paths, (Some(log_image(40, 20)), None, None));
+    let inner = s.inner_to_load().unwrap();
+    s.set_inner_image(inner, Some(wood));
+    let is_pale = |s: &CarvableSprite, x: u32, y: u32| {
+        let image = s.image().unwrap();
+        image.as_bytes()[((y * image.width() + x) * 4) as usize] > 200
+    };
+    assert!((0..40).all(|x| !is_pale(&s, x, 10)), "whole: only bark");
+    // A saw cut, 2 px wide, right across at x = 9 and 10.
+    s.carve_line(Vec2::new(-10.0, -12.0), Vec2::new(-10.0, 12.0), 2.0);
+    for y in 0..20 {
+        let bare: Vec<u32> = (0..40).filter(|x| is_pale(&s, *x, y)).collect();
+        let cut: Vec<u32> = (0..40)
+            .filter(|x| !s.pixel_solid(*x as i32, y as i32))
+            .collect();
+        assert_eq!(bare, [cut[0] - 1, cut[cut.len() - 1] + 1], "row {y}");
+    }
+    let (mut g, id) = game(s, false);
+    g.process(0.016);
+    let pieces: Vec<NodeId> = (g.tree.children(g.tree.root().unwrap()).iter().copied())
+        .filter(|n| *n != id)
+        .collect();
+    assert_eq!(pieces.len(), 1);
+    let small = log(&mut g, pieces[0]);
+    let w = small.size().x as u32;
+    assert!(is_pale(small, w - 1, 10), "the end that was sawn");
+    assert!(!is_pale(small, 0, 10), "the old end");
+}

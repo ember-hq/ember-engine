@@ -21,6 +21,14 @@ has to change anything.
   from the scene file too.
 - **`h:has_property(name)`** says whether a node has a property or its
   script exports it.
+- **`audio.is_ready(clip)`** says whether a sound can play now: the web
+  decodes in the background.
+- **`tree.keep(node)` and `tree.kept(name)`** keep a node through scene
+  changes, without a plugin.
+- **`camera:shown_center()`** says where the view is, limits and framing
+  included.
+- **Wood under the bark.** A `CarvableSprite` can take an `inner_texture`:
+  what a cut shows on the pixels beside it, `inner_depth` deep.
 - **`make perf-game` finds a game's slow frames.** Its report ends with
   the ten slowest frames, by number, and where their time went: scripts,
   physics, process, UI, draw, allocations and the slowest scripts, next
