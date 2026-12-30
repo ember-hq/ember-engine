@@ -235,13 +235,6 @@ blizzard's time went into sending many small pieces of the picture.
      thin holds 60 pixels and no more.
    - **Built wood and stone keep their rule:** they hold a lump and never fall by
      themselves. Only what stands on nothing but the lump goes down with it.
-   - **Soft earth hangs from it.** Thawed soil that nothing loosened is searched
-     too, from the crust down. Where any of it rests on the ground, on a narrow
-     pillar too, it holds the crust; where it rests on nothing it falls with the
-     crust. It does not hold a crust from its side or from above. Without frozen
-     soil in it there is no lump, and it slumps as in 17.
-   - **It beds in.** Where it lands on soft earth with half of its columns or
-     less, those points are pressed aside into the gaps, 6 pixels at most.
    - Water it sinks into rises beside it, loose snow is pressed to 500 kg/m³.
      On a body it lies as in 28; a body stuck in the lump does not hold it.
 39. **The sun melts snow with what the air leaves of it.** Snow takes in a
