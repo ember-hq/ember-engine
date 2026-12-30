@@ -796,6 +796,11 @@ impl World {
         for j in 0..h {
             let cy = if vy < 0.0 { h - 1 - j } else { j };
             let (a, b) = cells.rows[cy as usize];
+            // An empty row starts at `u32::MAX`: -1 where an isize has 32
+            // bits (the web), and the row would seem to hold a pixel.
+            if a >= b {
+                continue;
+            }
             let (a, b) = (a as isize, b as isize);
             for i in 0..b - a {
                 let cx = if vx < 0.0 { b - 1 - i } else { a + i };
