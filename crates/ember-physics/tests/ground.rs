@@ -226,3 +226,67 @@ fn what_leans_on_a_roof_does_not_go_through_it() {
         }
     }
 }
+
+/// Ground comes and goes in pieces, and a body made later takes the place of
+/// one that went. It is a trunk, not that piece of ground: taken for one, it
+/// went first in its contacts, by the sides of a top far away, and fell
+/// through what it lay on.
+#[test]
+fn a_body_in_the_place_of_old_ground_still_lands() {
+    let mut w = world();
+    let piece = |half: Vec2, center: Vec2| {
+        Piece::new(Geometry::Box {
+            half_size: half,
+            center,
+            angle: 0.0,
+        })
+    };
+    let still = BodySettings {
+        kind: BodyKind::Static,
+        ..BodySettings::default()
+    };
+    let floor = w.create_body(&still);
+    assert!(w.add_piece_to(floor, &piece(v(20.0, 0.25), v(0.0, 0.25))));
+
+    // Ground far below, that goes again.
+    let old = w.create_body(&still);
+    for i in 0..6 {
+        let (a, b) = (v(i as f32 * K, 40.0), v((i + 1) as f32 * K, 40.0));
+        let under = [v(a.x, 41.0), v(b.x, 41.0)];
+        let mut ground = Piece::new(Geometry::Polygon {
+            points: vec![a, b, under[1], under[0]],
+            radius: 0.0,
+        });
+        ground.ground = Some(GroundEdge {
+            ends: [a, b],
+            past: [Some(v(a.x - K, 40.0)), Some(v(b.x + K, 40.0))],
+            under,
+        });
+        assert!(w.add_piece_to(old, &ground));
+    }
+    w.destroy_body(old);
+
+    let trunks: Vec<u64> = (0..6)
+        .map(|i| {
+            let body = w.create_body(&BodySettings {
+                kind: BodyKind::Dynamic,
+                position: v(i as f32 * 3.0 - 9.0, -0.5),
+                angle: std::f32::consts::FRAC_PI_2, // it lies on its side
+                ..BodySettings::default()
+            });
+            assert!(w.add_piece_to(body, &piece(v(0.1, 0.4), v(0.0, 0.0))));
+            body
+        })
+        .collect();
+    for _ in 0..120 {
+        w.step(1.0 / 60.0, 4);
+    }
+    let at: Vec<f32> = trunks
+        .iter()
+        .map(|&t| w.state(t).unwrap().position.y)
+        .collect();
+    assert!(
+        at.iter().all(|y| (y + 0.1).abs() < 0.02),
+        "fell through the floor: {at:?}"
+    );
+}
