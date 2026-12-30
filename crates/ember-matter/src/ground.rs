@@ -28,6 +28,8 @@ pub(crate) const KEPT: u8 = LOOSE | CUT | 0b11 << LAYER;
 pub const LAYERS: [&str; 4] = ["earth", "turf", "clay", "gravel"];
 /// Water in soil that is neither wet nor dry, kg/m3.
 pub(crate) const DAMP: u16 = 120;
+/// Water sinks from soil that holds so much more than the soil under it.
+pub(crate) const SEEPS: u16 = 60;
 /// From this much water on, soil freezes and thaws as fast as water does
 /// (`water_speed`), kg/m3. A multiple of 32: numbers are kept by such steps.
 pub(crate) const HOLDS_WATER: u16 = 64;

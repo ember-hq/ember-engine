@@ -811,7 +811,7 @@ impl World {
     /// Water sinks from wet soil to drier soil.
     pub(crate) fn seep(&mut self, x: usize, y: usize, p: usize, dn: usize, below: u8) {
         let (here, under) = (self.cells[p].mass, self.cells[dn].mass);
-        if below == SOIL && here > under + 60 && thawed(&self.cells[dn]) {
+        if below == SOIL && here > under + ground::SEEPS && thawed(&self.cells[dn]) {
             if self.dice(8) {
                 let n = (here - under) / 4;
                 self.wet(p, here - n);

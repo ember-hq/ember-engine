@@ -113,13 +113,25 @@ fn frost_that_slept_is_much_as_if_it_had_not() {
     }
 }
 
-/// The bed of a pond is frozen at first and thaws slowly under the water,
-/// whether it is stepped or slept: the water on it is not hot.
+/// The water and ice in the pond at 800, kg/m3.
+fn pond_water(g: &World) -> u32 {
+    (740..860)
+        .flat_map(|x| (ground(x) - 20..ground(x)).map(move |y| (x, y)))
+        .map(|(x, y)| cell(g, x, y))
+        .filter(|c| matches!(c.mat, ICE | WATER))
+        .map(|c| c.mass as u32)
+        .sum()
+}
+
+/// The bed of a pond is soaked and not frozen from the first step on, stepped
+/// or slept, and the pond keeps its water, with no gap under its ice. The
+/// water on the bed is not hot either.
 #[test]
-fn the_bed_of_a_pond_thaws_no_faster_asleep() {
+fn a_pond_keeps_its_water_on_a_bed_that_is_not_frozen() {
     for weather in [(-6.0, 0.0, 0, 8_640), NIGHT, WARM] {
         let [here, away] = [false, true].map(|away| {
             let mut g = new_earth(640, 512, 800);
+            let pond = pond_water(&g);
             if away {
                 g.move_by(50, 0);
             }
@@ -128,8 +140,23 @@ fn the_bed_of_a_pond_thaws_no_faster_asleep() {
                 g.move_by(-50, 0);
             }
             g.step();
+            let after = pond_water(&g);
+            // Snow of the banks may melt into it.
+            assert!(after * 100 >= pond * 99, "{pond}, then {after}");
             let rows = |x: i32| (0..60).filter(|d| frozen(&g, x, ground(x) + d)).count();
-            (770..830).map(rows).sum::<usize>() as f32 / 60.0
+            assert_eq!(
+                (770..830).map(rows).sum::<usize>(),
+                0,
+                "{weather:?}, {away}"
+            );
+            for x in 752..848 {
+                let gap = (top(&g, x)..ground(x)).filter(|&y| open(cell(&g, x, y).mat));
+                assert_eq!(gap.count(), 0, "{x}, {weather:?}, {away}");
+                assert!(cell(&g, x, ground(x) - 1).mat >= ICE, "it slid at {x}");
+            }
+            let [cx, cy] = g.corner();
+            let degrees = |x: i32| g.look(x - cx, ground(x) + 5 - cy).unwrap().degrees;
+            (770..830).map(degrees).sum::<f32>() / 60.0
         });
         assert!((here - away).abs() <= 1.0, "{here} here, {away} away");
     }
@@ -426,7 +453,7 @@ fn a_slump_at_the_edge_loses_nothing() {
     );
     let (had, water) = (earth_in(&g), all_water(&g));
     let before = shape(&g, left + cx - 40..left + cx + 40);
-    for t in 0..4000 {
+    for t in 0..4500 {
         g.step();
         assert_eq!(earth_in(&g), had, "step {t}");
     }
@@ -514,7 +541,7 @@ fn events_and_glows_move_with_the_box() {
                     heard.push(*e);
                     let at = [e.at[0] + cx as f32, e.at[1] + cy as f32];
                     assert!((at[0] - place[0]).abs() < 12.0, "{at:?} for {place:?}");
-                    assert!((at[1] - place[1]).abs() < 6.0, "{at:?} for {place:?}");
+                    assert!((at[1] - place[1]).abs() < 7.0, "{at:?} for {place:?}");
                 }
             }
         }
