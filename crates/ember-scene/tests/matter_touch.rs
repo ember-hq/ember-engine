@@ -217,7 +217,7 @@ fn tree_sprite() -> CarvableSprite {
     let mut wood = CarvableSprite::new("a.png");
     wood.core_mask = "b.png".into();
     let paths = wood.paths_to_load().unwrap();
-    wood.load_images(paths, [Some(all), None, None, Some(core)]);
+    wood.load_images(paths, [Some(all), None, None, Some(core), None]);
     wood
 }
 

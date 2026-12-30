@@ -100,6 +100,8 @@ end
 | `normal_map` | | A normal map the size of `texture`, cut with it, so lights shade the cut faces (see [normal maps](normal-maps.md)). |
 | `carved_mask` | | Optional: a picture the size of `texture` whose **clear** pixels start cut. |
 | `core_mask` | | Optional: a picture the size of `texture` whose **solid** pixels carry weight (see [a tree that falls](#a-tree-that-falls)). |
+| `inner_texture` | | Optional: a picture the size of `texture` with what is inside: the pale wood under the bark. A cut shows it on the pixels beside the hole, and a piece cut off keeps it. |
+| `inner_depth` | `1` | How many pixels beside a cut show `inner_texture`. |
 | `alpha_threshold` | `0.5` | How opaque a pixel must be to be solid. |
 | `splits` | on | Split into nodes when a cut goes through. |
 | `connectivity` | `Four` | Whether a corner holds two pixels together. |

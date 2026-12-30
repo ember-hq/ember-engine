@@ -9,6 +9,8 @@ the starter kit.
 
 ### Added
 
+- **Wood under the bark.** A `CarvableSprite` can take an `inner_texture`:
+  what a cut shows on the pixels beside it, `inner_depth` deep.
 - **`Matter2D`: a world of live pixels.** Snow falls, packs, melts and
   freezes, water runs, wood dries, burns and leaves embers, every pixel by
   itself, at the pace of real heat. Scripts fill it (`put`, `pour`), dig it
