@@ -1519,12 +1519,29 @@ fn matter(shared: &Rc<Shared>, t: &Table) -> mlua::Result<()> {
     let s = shared.clone();
     t.raw_set(
         "count_matter",
-        lua.create_function(move |lua, (ud, name): (AnyUserData, String)| {
-            let what = stuff(lua, &name)?;
-            on_matter(lua, &s, &ud, "count_matter", |w, _| {
-                w.count(what.mat) as u32
-            })
-        })?,
+        lua.create_function(
+            move |lua,
+                  (ud, name, at, size): (
+                AnyUserData,
+                String,
+                Option<Vector>,
+                Option<Vector>,
+            )| {
+                if let (Some(at), Some(size)) = (at, size) {
+                    return on_matter(lua, &s, &ud, "count_matter", |w, place| {
+                        let to = ToLocal(place.inverse());
+                        let (a, b) = (to.point(at), to.dir(size));
+                        let (a, b) = (a.min(a + b).round(), a.max(a + b).round());
+                        let size = (b - a).as_ivec2();
+                        w.count_in(a.x as i32, a.y as i32, size.x, size.y, &name)
+                    });
+                }
+                let what = stuff(lua, &name)?;
+                on_matter(lua, &s, &ud, "count_matter", |w, _| {
+                    w.count(what.mat) as u32
+                })
+            },
+        )?,
     )?;
     Ok(())
 }

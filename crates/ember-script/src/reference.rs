@@ -1300,7 +1300,7 @@ pub const ENTRIES: &[Entry] = &[
         "Matter2D",
         "matter_at",
         "matter:matter_at(at) → table?",
-        "What is at a world position: `name` (as in `put`, and also slush, frozen soil and frozen wood), `water` (0 to 1), `degrees` (Celsius), `melted` (0 to 1) and, for soil, its `layer`: earth, turf, clay or gravel. `nil` outside the box.",
+        "What is at a world position: `name` (as in `put`, and also slush, frozen soil, frozen wood and tinder, laid wood that takes a spark), `water` (0 to 1), `degrees` (Celsius), `melted` (0 to 1) and, for soil, its `layer`: earth, turf, clay or gravel. `nil` outside the box.",
     ),
     class(
         "Matter2D",
@@ -1311,8 +1311,8 @@ pub const ENTRIES: &[Entry] = &[
     class(
         "Matter2D",
         "count_matter",
-        "matter:count_matter(name) → number",
-        "How many pixels of a material there are. Dry and fresh wood are one material, as are fresh and settled snow. It looks at every pixel, so not every frame.",
+        "matter:count_matter(name, at?, size?) → number",
+        "How many pixels of a material there are. Dry and fresh wood are one material, as are fresh and settled snow. It looks at every pixel, so not every frame. With `at` and `size`, only in that box, and by the names of `matter_at`: `\"ember\"`, `\"tinder\"`.",
     ),
     class(
         "Matter2D",

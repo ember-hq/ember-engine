@@ -3089,7 +3089,9 @@ function ready(self)
     self.bark = m:lay(log, 0, 0.2)
     self.takes = m:spark(vec2(190, 110), 2)
     m:blow(vec2(190, 110), 6, 0.5)
-    self.ember = m:count_matter("ember")
+    self.ember = m:count_matter("ember", vec2(185, 100), vec2(10, 30))
+        + 100 * m:count_matter("ember", vec2(110, 100), vec2(60, 30))
+        + (if m:count_matter("tinder", vec2(185, 100), vec2(10, 30)) == 79 then 0 else 1000)
 end
 "#,
         )],
