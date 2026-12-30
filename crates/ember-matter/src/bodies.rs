@@ -72,6 +72,20 @@ pub struct Cells {
     px: Vec<u8>,
     /// Of each row, from where to where anything is set.
     rows: Vec<(u32, u32)>,
+    /// The box that was asked for, as `bounds`: what of it is outside the
+    /// world is missing.
+    whole: [i32; 4],
+}
+
+/// The part of a box that is in a world of `w` x `h` pixels, without its
+/// outermost ones: empty when its sides cross.
+fn within([x0, y0, x1, y1]: [i32; 4], w: usize, h: usize) -> [i32; 4] {
+    [
+        x0.max(1),
+        y0.max(1),
+        x1.min(w as i32 - 1),
+        y1.min(h as i32 - 1),
+    ]
 }
 
 impl Cells {
@@ -119,6 +133,58 @@ impl Cells {
             (self.x + self.w) as i32,
             (self.y + self.rows.len()) as i32,
         ]
+    }
+
+    /// Whether they are a part of the body only, or nothing of it: the rest
+    /// is outside the world.
+    pub fn is_cut(&self) -> bool {
+        self.rows.is_empty() || self.whole != self.bounds()
+    }
+
+    /// None of a body whose box is outside the world.
+    pub fn outside(whole: [i32; 4]) -> Cells {
+        Cells {
+            whole,
+            ..Cells::default()
+        }
+    }
+
+    /// The same cells in a world of `w` x `h` pixels that moved on by `by`,
+    /// and whether there is more of the body to see there.
+    fn moved(&self, by: [i32; 2], w: usize, h: usize) -> (Cells, bool) {
+        let go = |[x0, y0, x1, y1]: [i32; 4]| [x0 - by[0], y0 - by[1], x1 - by[0], y1 - by[1]];
+        let (was, whole) = (self.bounds(), go(self.whole));
+        let part = within(go(was), w, h);
+        let sees = within(whole, w, h);
+        let empty = |[x0, y0, x1, y1]: [i32; 4]| x0 >= x1 || y0 >= y1;
+        if self.rows.is_empty() || empty(part) {
+            return (Cells::outside(whole), !empty(sees));
+        }
+        let [left, top, right, end] = part;
+        // What is gone on the left and above.
+        let (dx, dy) = (
+            (left + by[0] - was[0]) as usize,
+            (top + by[1] - was[1]) as usize,
+        );
+        let (w, h) = ((right - left) as usize, (end - top) as usize);
+        let mut px = Vec::with_capacity(w * h);
+        for row in self.px.chunks_exact(self.w).skip(dy).take(h) {
+            px.extend_from_slice(&row[dx..dx + w]);
+        }
+        let column = |i: u32| (i as usize).saturating_sub(dx).min(w) as u32;
+        let rows = (self.rows[dy..dy + h].iter())
+            .map(|&(a, b)| (column(a), column(b)))
+            .map(|(a, b)| if a < b { (a, b) } else { (u32::MAX, 0) })
+            .collect();
+        let cells = Cells {
+            x: left as usize,
+            y: top as usize,
+            w,
+            px,
+            rows,
+            whole,
+        };
+        (cells, sees != part)
     }
 
     /// Forgets what was only swept.
@@ -228,6 +294,8 @@ struct Body {
     soft: Vec<u32>,
     /// Pixels it covers that hold matter too: soil round a root.
     mixed: Vec<u32>,
+    /// The world moved, and there may be more of it to see now.
+    again: bool,
 }
 
 #[derive(Default)]
@@ -239,6 +307,9 @@ pub(crate) struct Held {
     bodies: BTreeMap<u64, Body>,
     /// Pixels written by a script while a body was on them.
     strays: Vec<u32>,
+    /// What is pushed now is pushed by something that moves: a change to
+    /// save. What makes way for a body at rest does so again after a load.
+    pushes: bool,
 }
 
 impl Held {
@@ -258,12 +329,14 @@ fn strength(mass: u16) -> (f32, f32) {
     (0.4 + 0.8 * r * r, 20.0 * r * r)
 }
 
-/// The water beside a body, up to [`SPREAD`] columns to its left and right.
+/// The water beside a body, to its left and right.
 /// What the body pushes aside goes where it stands lowest, and what the body
 /// leaves is filled from where it stands highest: the pond stays level.
-struct Pool {
+pub(crate) struct Pool {
     /// Left, top, right, bottom (not in it) of the body.
     round: [i32; 4],
+    /// Up to how many columns to each side.
+    spread: usize,
     /// Of each column: its highest pixel of water, and how low that stands,
     /// in thousandths of a pixel from the top. Empty until it is asked for.
     tops: Option<Vec<(usize, i32)>>,
@@ -271,8 +344,12 @@ struct Pool {
 
 impl Pool {
     fn round(cells: &Cells) -> Pool {
+        Pool::beside(cells.bounds(), SPREAD)
+    }
+    pub(crate) fn beside(round: [i32; 4], spread: usize) -> Pool {
         Pool {
-            round: cells.bounds(),
+            round,
+            spread,
             tops: None,
         }
     }
@@ -306,8 +383,8 @@ impl World {
     /// A box for [`cover`](Self::cover), cut to the world: from `x0`, `y0`
     /// to `x1`, `y1` (not in it). `None`: it is all outside.
     pub fn cells(&self, x0: i32, y0: i32, x1: i32, y1: i32) -> Option<Cells> {
-        let (x0, y0) = (x0.max(1), y0.max(1));
-        let (x1, y1) = (x1.min(self.w as i32 - 1), y1.min(self.h as i32 - 1));
+        let whole = [x0, y0, x1, y1];
+        let [x0, y0, x1, y1] = within(whole, self.w, self.h);
         if x0 >= x1 || y0 >= y1 {
             return None;
         }
@@ -318,7 +395,66 @@ impl World {
             w,
             px: vec![0; w * h],
             rows: vec![(u32::MAX, 0); h],
+            whole,
         })
+    }
+
+    /// The bodies go with the matter when a window moves on by so many
+    /// pixels. What of them is outside it now is nowhere, until
+    /// [`cover`](Self::cover) draws it again.
+    pub(crate) fn move_bodies(&mut self, by: [i32; 2]) {
+        if self.held.bodies.is_empty() {
+            return;
+        }
+        let (w, h) = (self.w, self.h);
+        let go = |pixels: &mut Vec<u32>| {
+            pixels.retain_mut(|p| {
+                let x = (*p as usize % w) as i32 - by[0];
+                let y = (*p as usize / w) as i32 - by[1];
+                *p = y.wrapping_mul(w as i32).wrapping_add(x) as u32;
+                x > 0 && y > 0 && x < w as i32 - 1 && y < h as i32 - 1
+            });
+        };
+        let held = &mut self.held;
+        held.cover.fill(0);
+        held.soft.fill(0);
+        go(&mut held.strays);
+        for body in held.bodies.values_mut() {
+            let more;
+            (body.at, more) = body.at.moved(by, w, h);
+            body.again |= more;
+            go(&mut body.soft);
+            go(&mut body.mixed);
+            for (x, y, _) in body.at.each() {
+                let n = &mut held.cover[y * w + x];
+                *n = n.saturating_add(1);
+            }
+            for &p in &body.soft {
+                let n = &mut held.soft[p as usize];
+                *n = n.saturating_add(1);
+            }
+        }
+        // No body is drawn on the outermost pixels.
+        let sides = (0..h).flat_map(|y| [y * w, y * w + w - 1]);
+        for p in (0..w).chain((h - 1) * w..h * w).chain(sides) {
+            if self.cells[p].mat == BODY {
+                self.cells[p] = self.air();
+            }
+        }
+    }
+
+    /// Whether the body `key` has to be drawn again because the window moved:
+    /// some of it that was outside is in it now.
+    pub fn again(&self, key: u64) -> bool {
+        self.held.bodies.get(&key).is_some_and(|b| b.again)
+    }
+
+    /// What is pushed at `p` changes.
+    #[inline(always)]
+    fn pushed(&mut self, p: usize) {
+        if self.held.pushes {
+            self.write(p % self.w, p / self.w);
+        }
     }
 
     /// Whether a body goes through the snow at `p`: it does not hold it.
@@ -372,12 +508,19 @@ impl World {
     /// Whether the pixel at `p`, over a body or over what gives way to one,
     /// is a load and no ceiling: it goes where the body goes.
     pub(crate) fn rides(&self, p: usize) -> bool {
-        snow(self.mat(p)) || self.mat(p) == ICE || self.grain(p) || self.piece(p, true).is_some()
+        snow(self.mat(p))
+            || self.mat(p) == ICE
+            || self.grain(p)
+            || self.of_lump(p)
+            || self.piece(p).is_some()
     }
 
     /// Lifts the lump at `p` off a body that rises into it, by one pixel.
     fn raise(&mut self, p: usize) {
-        let Some((mut lump, n)) = self.piece(p, true) else {
+        if self.raise_lump(p) {
+            return;
+        }
+        let Some((mut lump, n)) = self.piece(p) else {
             return;
         };
         let (lump, w) = (&mut lump[..n], self.w);
@@ -393,7 +536,7 @@ impl World {
         }
     }
 
-    fn air(&self) -> Cell {
+    pub(crate) fn air(&self) -> Cell {
         Cell {
             mat: AIR,
             life: 0,
@@ -420,6 +563,7 @@ impl World {
             self.held.cover = vec![0; self.w * self.h];
             self.held.soft = vec![0; self.w * self.h];
         }
+        self.held.pushes = motion.speed != [0.0; 2] || motion.spin != 0.0;
         if motion.mass > 0.0 {
             self.free_flanks(&mut cells);
         }
@@ -520,8 +664,10 @@ impl World {
                 soft,
                 mixed,
                 firm: motion.firm,
+                again: false,
             },
         );
+        self.held.pushes = false;
         pushed
     }
 
@@ -865,13 +1011,15 @@ impl World {
         }
         self.cells[q] = self.cells[p];
         self.cells[p] = self.air();
+        self.pushed(p);
+        self.pushed(q);
         self.touched(p % self.w, p / self.w);
         self.touched(q % self.w, q / self.w);
         self.stats.moved += 1;
     }
 
     #[inline(always)]
-    fn room(&self, p: usize) -> bool {
+    pub(crate) fn room(&self, p: usize) -> bool {
         open(self.mat(p)) && !self.covered(p)
     }
 
@@ -916,6 +1064,8 @@ impl World {
                 SNOW | PACKED if c.mass + under.mass <= TAMPED => {
                     self.cells[q] = pack(c, under);
                     self.cells[p] = self.air();
+                    self.pushed(p);
+                    self.pushed(q);
                     self.touched(p % self.w, p / self.w);
                     self.touched(q % self.w, q / self.w);
                     return true;
@@ -1109,17 +1259,18 @@ impl World {
         (top / self.w) as i32 * 1000 + gap
     }
 
-    fn tops(&self, round: [i32; 4]) -> Vec<(usize, i32)> {
+    fn tops(&self, round: [i32; 4], spread: usize) -> Vec<(usize, i32)> {
         let mut tops = Vec::new();
         for way in [-1, 1] {
             let mut wet = false;
-            for i in 0..SPREAD as i32 {
+            for i in 0..spread as i32 {
                 let x = if way < 0 {
                     round[0] - 1 - i
                 } else {
                     round[2] + i
                 };
-                if x < 1 || x > self.w as i32 - 2 {
+                if x < self.live.x0.max(1) as i32 || x > self.live.x1.min(self.w as u16 - 2) as i32
+                {
                     break;
                 }
                 match self.top_beside(x, round) {
@@ -1137,8 +1288,8 @@ impl World {
     }
 
     /// The water at `p` goes to the surface beside the body.
-    fn spill(&mut self, p: usize, pool: &mut Pool) {
-        let mut tops = (pool.tops.take()).unwrap_or_else(|| self.tops(pool.round));
+    pub(crate) fn spill(&mut self, p: usize, pool: &mut Pool) {
+        let mut tops = (pool.tops.take()).unwrap_or_else(|| self.tops(pool.round, pool.spread));
         for _ in 0..SPREAD {
             let lowest =
                 (tops.iter().enumerate()).max_by(|a, b| a.1.1.cmp(&b.1.1).then(b.0.cmp(&a.0)));
@@ -1148,6 +1299,8 @@ impl World {
             if self.mat(top) == WATER && self.cells[top].mass < 1000 {
                 let n = (1000 - self.cells[top].mass).min(self.cells[p].mass);
                 self.pour(p, top, n);
+                self.pushed(p);
+                self.pushed(top);
                 self.touched(p % self.w, p / self.w);
                 self.touched(top % self.w, top / self.w);
                 tops[i].1 = self.stands(top);
@@ -1169,8 +1322,8 @@ impl World {
     }
 
     /// Water from the surface beside comes to the hollow at `q`.
-    fn draw_in(&mut self, q: usize, pool: &mut Pool) {
-        let mut tops = (pool.tops.take()).unwrap_or_else(|| self.tops(pool.round));
+    pub(crate) fn draw_in(&mut self, q: usize, pool: &mut Pool) {
+        let mut tops = (pool.tops.take()).unwrap_or_else(|| self.tops(pool.round, pool.spread));
         loop {
             let highest = (tops.iter().enumerate()).min_by_key(|t| (t.1.1, t.0));
             let Some((i, &(top, _))) = highest.filter(|t| t.1.0 / self.w < q / self.w) else {
@@ -1304,7 +1457,9 @@ impl World {
         let (Some(&x0), Some(&x1)) = (deep.keys().next(), deep.keys().next_back()) else {
             return 0;
         };
+        self.held.pushes = true;
         for &p in &broken {
+            self.pushed(p);
             let x = (p % self.w) as i32;
             if self.dice(64) {
                 let more = ((self.rand() >> 9) % 5) as i32;
@@ -1327,6 +1482,7 @@ impl World {
             c.h = MELT * 0.15;
             self.touched(p % self.w, p / self.w);
         }
+        self.held.pushes = false;
         broken.len() as u32
     }
 }

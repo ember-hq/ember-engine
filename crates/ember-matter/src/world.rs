@@ -17,7 +17,9 @@ use crate::events::{A_FALL, Happening, Notes};
 use crate::footing::pack;
 use crate::glow::Spot;
 use crate::ground::{self, thawed};
+use crate::lumps::{Lumps, stiff};
 use crate::mats::*;
+use crate::window::{Clock, Window};
 
 pub const BLOCK: usize = 64;
 /// 334 kJ/kg over 2.05 kJ/kgK.
@@ -29,17 +31,19 @@ const BOIL: f32 = MELT + 100.0 * WARM;
 /// 2257 kJ/kg over 2.05.
 const VAPOUR: f32 = 1101.0;
 /// kJ/m3 through one face per W/mK, degree and tick: 4 s / (1/24 m)2 / 1000.
-const FLUX: f32 = 2.304;
-const BINS: usize = 32;
+pub(crate) const FLUX: f32 = 2.304;
+/// What a surface gives the air, 10 W/m2 for each degree: kJ/m3 a step.
+pub(crate) const LOSS: f32 = 0.96;
+pub(crate) const BINS: usize = 32;
 /// The most water a pixel of soil drinks, and from where on it is mud.
 pub(crate) const SOAKED: u16 = 400;
 pub(crate) const MUD: u16 = 250;
 /// Snow settles until it holds this much, kg/m3.
-const SETTLED: u16 = 250;
+pub(crate) const SETTLED: u16 = 250;
 /// The share melted from where on snow is slush.
 pub(crate) const SLUSH: f32 = 0.15;
 /// Snow this heavy takes no more water, kg/m3.
-const SOAKED_SNOW: u16 = 700;
+pub(crate) const SOAKED_SNOW: u16 = 700;
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 #[repr(C)]
@@ -88,6 +92,8 @@ pub struct Stats {
     pub heated: u32,
     pub blocks_moving: u32,
     pub blocks_heating: u32,
+    /// Pixels looked at to learn what holds a lump.
+    pub searched: u32,
 }
 
 pub struct World {
@@ -98,23 +104,23 @@ pub struct World {
     pub cells: Vec<Cell>,
     /// Degrees, of the cells the last heat step read.
     temp: Vec<f32>,
-    now: Vec<Rect>,
-    next: Vec<Rect>,
+    pub(crate) now: Vec<Rect>,
+    pub(crate) next: Vec<Rect>,
     pub(crate) paint: Vec<Rect>,
     /// What changed since `changed` was last asked, by block.
-    felt: Vec<Rect>,
+    pub(crate) felt: Vec<Rect>,
     gas: Vec<Rect>,
-    hot: Vec<bool>,
+    pub(crate) hot: Vec<bool>,
     hot_next: Vec<bool>,
-    tops: Vec<u16>,
+    pub(crate) tops: Vec<u16>,
     /// What glows, by block (`glow.rs`).
     pub(crate) embers: Vec<Spot>,
     pub(crate) flames: Vec<Spot>,
     /// What happened, when somebody listens (`events.rs`).
     pub(crate) notes: Notes,
-    k: [[f32; BINS]; COUNT],
-    inv: [[f32; BINS]; COUNT],
-    heat_every: u32,
+    pub(crate) k: [[f32; BINS]; COUNT],
+    pub(crate) inv: [[f32; BINS]; COUNT],
+    pub(crate) heat_every: u32,
     pub ambient: f32,
     /// How warm the ground is far below, and how deep the frost is where a
     /// scene puts ground (`ground.rs`).
@@ -124,23 +130,47 @@ pub struct World {
     /// back; negative: what a clear night takes from it.
     pub sky: f32,
     /// How many times faster than nature water freezes and melts.
-    water_speed: f32,
+    pub(crate) water_speed: f32,
     /// How many times faster than nature wood dries, catches and burns. At 1
     /// a pixel of ember with air lasts 107 s.
-    fire_speed: f32,
+    pub(crate) fire_speed: f32,
     /// Column the settling pass looks at next.
     settle_at: usize,
     /// Flakes a tick, and how many ticks in 256 the wind pushes one aside.
     pub flakes: u32,
     pub wind: i32,
     pub tick: u32,
-    rng: u32,
+    pub(crate) rng: u32,
     /// Water that left as steam, and that came as flakes, kg/m3 cells.
     pub steam_out: u64,
     pub snow_in: u64,
     pub stats: Stats,
     /// The bodies that hold matter back.
     pub(crate) held: Held,
+    /// What was cut free (`lumps.rs`).
+    pub(crate) lumps: Lumps,
+    /// The pixels that are stepped, all but the frame; with a window, all but
+    /// its sleeping blocks.
+    pub(crate) live: Rect,
+    /// What makes the box a window on a larger world (`window.rs`).
+    pub(crate) window: Option<Box<Window>>,
+    pub(crate) clock: Clock,
+}
+
+/// The part of `LOSS` that the heat steps take from a pixel that conducts `k`,
+/// with what the air beside it holds back.
+fn gets_through(k: f32) -> f32 {
+    1.0 / (1.0 / (k * FLUX) + 0.31)
+}
+
+/// Slush or water that froze: a crust, or ice.
+pub(crate) fn snow_or_ice(c: Cell) -> Cell {
+    let mat = match c.mat {
+        SNOW | PACKED if c.life == 0 => c.mat,
+        SNOW if c.mass < 400 => PACKED,
+        _ => ICE,
+    };
+    Cell { mat, life: 0, ..c }
 }
 
 impl World {
@@ -189,18 +219,32 @@ impl World {
             steam_out: 0,
             snow_in: 0,
             stats: Stats::default(),
+            live: Rect {
+                x0: 1,
+                y0: 1,
+                x1: w as u16 - 2,
+                y1: h as u16 - 2,
+            },
+            window: None,
+            clock: Clock::default(),
             held: Held::default(),
+            lumps: Lumps::default(),
         };
         world.set_heat_every(1);
-        // A frame of stone, so no pass has to check the edges.
+        world.frame();
+        world
+    }
+
+    /// A frame of stone, so no pass has to check the edges.
+    pub(crate) fn frame(&mut self) {
+        let (w, h) = (self.w, self.h);
         for x in 0..w {
-            world.cells[(h - 1) * w + x].mat = STONE;
+            self.cells[(h - 1) * w + x].mat = STONE;
         }
         for y in 0..h {
-            world.cells[y * w].mat = STONE;
-            world.cells[y * w + w - 1].mat = STONE;
+            self.cells[y * w].mat = STONE;
+            self.cells[y * w + w - 1].mat = STONE;
         }
-        world
     }
 
     /// Work out heat for each block one tick in `n`, the blocks taking turns.
@@ -309,17 +353,27 @@ impl World {
         self.felt[(y / BLOCK) * self.bw + x / BLOCK].add(x, y, x, y);
     }
 
-    pub fn put(&mut self, x: usize, y: usize, mut cell: Cell) {
-        if x == 0 || y == 0 || x >= self.w - 1 || y >= self.h - 1 {
-            return;
+    pub fn put(&mut self, x: usize, y: usize, cell: Cell) {
+        self.write_cell(x, y, cell);
+    }
+
+    /// [`put`](Self::put); `false` where nothing can be written.
+    pub(crate) fn write_cell(&mut self, x: usize, y: usize, mut cell: Cell) -> bool {
+        if !self.inside(x as i32, y as i32) || !self.write(x, y) {
+            return false;
         }
         if cell.mat == SOIL {
             cell.life &= !ground::WARM;
             cell.life |= ground::WARM * thawed(&cell) as u8;
         }
-        self.cells[y * self.w + x] = cell;
-        self.held.wrote(y * self.w + x);
+        let p = y * self.w + x;
+        if cell.mat != SOIL && stiff(&self.cells[p]) && !stiff(&cell) {
+            self.cut(p);
+        }
+        self.cells[p] = cell;
+        self.held.wrote(p);
         self.touched(x, y);
+        true
     }
 
     /// Something changed between two steps: the step looks at it, and it is
@@ -337,7 +391,7 @@ impl World {
         let p = y * self.w + x;
         if self.mat(p) == SNOW && self.mat(p + self.w) == SNOW {
             let (a, b) = (self.cells[p], self.cells[p + self.w]);
-            if a.mass + b.mass <= 700 {
+            if a.mass + b.mass <= 700 && self.write(x, y) && self.write(x, y + 1) {
                 self.cells[p + self.w] = pack(a, b);
                 self.cells[p] = Cell {
                     mat: AIR,
@@ -404,6 +458,7 @@ impl World {
 
     pub fn step(&mut self) {
         self.stats = Stats::default();
+        self.window_step();
         self.step_move();
         self.step_heat();
         // What moved, and what heat changed.
@@ -421,6 +476,8 @@ impl World {
         std::mem::swap(&mut self.now, &mut self.next);
         self.next.fill(Rect::EMPTY);
         self.gas.fill(Rect::EMPTY);
+        self.rest_at_edges();
+        self.step_lumps();
         for r in &self.now {
             if !r.is_empty() {
                 self.stats.blocks_moving += 1;
@@ -495,8 +552,8 @@ impl World {
                 false
             }
             STONE => {
-                if open(below) && self.cells[p].mass == ground::BURIED {
-                    self.lump(x, y, p);
+                if (open(below) || below == WATER) && self.cells[p].mass == ground::BURIED {
+                    self.cut(p);
                 }
                 false
             }
@@ -506,10 +563,11 @@ impl World {
                     if self.wind != 0 && self.dice(self.wind.unsigned_abs()) {
                         let mut s = (p as isize + self.wind.signum() as isize) as usize;
                         // Out on one side, in on the other.
-                        if x == w - 2 && self.wind > 0 {
-                            s = y * w + 1;
-                        } else if x == 1 && self.wind < 0 {
-                            s = y * w + w - 2;
+                        let (left, right) = (self.live.x0 as usize, self.live.x1 as usize);
+                        if x == right && self.wind > 0 {
+                            s = y * w + left;
+                        } else if x == left && self.wind < 0 {
+                            s = y * w + right;
                         }
                         if open(self.mat(s)) {
                             self.swap(p, s);
@@ -563,6 +621,14 @@ impl World {
                     self.swap(p, dn);
                     self.mark(x, y);
                     self.mark(x, y + 1);
+                } else if open(below) {
+                    self.cut(p);
+                }
+                false
+            }
+            PACKED => {
+                if open(below) {
+                    self.cut(p);
                 }
                 false
             }
@@ -764,7 +830,7 @@ impl World {
     /// Water sinks from wet soil to drier soil.
     pub(crate) fn seep(&mut self, x: usize, y: usize, p: usize, dn: usize, below: u8) {
         let (here, under) = (self.cells[p].mass, self.cells[dn].mass);
-        if below == SOIL && here > under + 60 && thawed(&self.cells[dn]) {
+        if below == SOIL && here > under + ground::SEEPS && thawed(&self.cells[dn]) {
             if self.dice(8) {
                 let n = (here - under) / 4;
                 self.wet(p, here - n);
@@ -864,25 +930,26 @@ impl World {
     /// Fresh snow sinks: its lowest light pixel fills up from the top one.
     /// Each column gets its turn once a second.
     fn settle(&mut self) {
-        let wide = self.w - 2;
+        let (left, end_row) = (self.live.x0 as usize, self.live.y1 as usize);
+        let wide = self.live.x1 as usize + 1 - left;
         for _ in 0..wide.div_ceil(60) {
             self.settle_at = if self.settle_at >= wide {
                 1
             } else {
                 self.settle_at + 1
             };
-            let x = self.settle_at;
+            let x = left - 1 + self.settle_at;
             let at = |y: usize| y * self.w + x;
             // The first thing that rests on something.
             let Some(top) =
-                (1..self.h - 2).find(|&y| !open(self.mat(at(y))) && !open(self.mat(at(y + 1))))
+                (1..end_row).find(|&y| !open(self.mat(at(y))) && !open(self.mat(at(y + 1))))
             else {
                 continue;
             };
             let light = |y: usize| self.cells[at(y)].mass < SETTLED;
-            let end = (top..self.h - 1)
+            let end = (top..end_row + 1)
                 .find(|&y| self.mat(at(y)) != SNOW)
-                .unwrap_or(self.h - 1);
+                .unwrap_or(end_row + 1);
             let count = (top..end).filter(|&y| light(y)).count() as u32;
             let Some(low) = (top + 1..end).rev().find(|&y| light(y)) else {
                 continue;
@@ -977,18 +1044,16 @@ impl World {
 
     fn snowfall(&mut self) {
         for _ in 0..self.flakes {
-            let x = 1 + self.rand() as usize % (self.w - 2);
+            let (left, right) = (self.live.x0 as usize, self.live.x1 as usize);
+            let x = left + self.rand() as usize % (right + 1 - left);
             if self.mat(self.w + x) == AIR {
-                self.put(
-                    x,
-                    1,
-                    Cell {
-                        mat: SNOW,
-                        life: 0,
-                        mass: 100,
-                        h: self.ambient.min(-0.5),
-                    },
-                );
+                self.cells[self.w + x] = Cell {
+                    mat: SNOW,
+                    life: 0,
+                    mass: 100,
+                    h: self.ambient.min(-0.5),
+                };
+                self.touched(x, 1);
                 self.snow_in += 100;
             }
         }
@@ -1030,7 +1095,7 @@ impl World {
                     || bx + 1 < self.bw && self.hot[i + 1]
                     || by > 0 && self.hot[i - self.bw]
                     || by + 1 < self.bh && self.hot[i + self.bw];
-                if near {
+                if near && self.steps(bx, by) {
                     list.push((bx, by, i));
                 }
             }
@@ -1179,7 +1244,8 @@ impl World {
         }
         // 4 s over a pixel, for the ticks since this column's last turn.
         let kj = self.sky * 0.096 * self.heat_every as f32;
-        for x in (1 + slice as usize..self.w - 1).step_by(self.heat_every as usize) {
+        let (left, right) = (self.live.x0 as usize, self.live.x1 as usize);
+        for x in (left + slice as usize..right + 1).step_by(self.heat_every as usize) {
             // Go on from where the top was: it moves a pixel or two.
             let mut y = self.tops[x].max(1) as usize;
             if !open(self.mat(y * self.w + x)) {
@@ -1192,7 +1258,9 @@ impl World {
                 }
             }
             self.tops[x] = y as u16;
-            if y < self.h - 1 {
+            // A window may begin under the ground: there is no sky in it.
+            let buried = y == 1 && self.window.is_some();
+            if y < self.h - 1 && !buried {
                 let mat = self.mat(y * self.w + x);
                 let share = if kj < 0.0 {
                     0.9
@@ -1205,7 +1273,18 @@ impl World {
                 let far = self.ambient + self.sky * share * 0.1;
                 let now = Self::degrees(&self.cells[y * self.w + x]);
                 if if kj < 0.0 { now > far } else { now < far } {
-                    self.warm(x, y, kj * share);
+                    let mut kj = kj * share;
+                    // The heat steps take that from what conducts; loose snow
+                    // lets little of it through, so its surface gives the
+                    // rest here. Else a sun that can just melt it would melt
+                    // as much as all of the sun can.
+                    if kj > 0.0 && matches!(mat, SNOW | PACKED) && now > self.ambient {
+                        let mass = self.cells[y * self.w + x].mass as f32;
+                        let rest = LOSS - gets_through(snow_k(mass));
+                        let lost = rest.max(0.0) * self.heat_every as f32;
+                        kj = (kj - lost * (now - self.ambient)).max(0.0);
+                    }
+                    self.warm(x, y, kj);
                 }
             }
         }
@@ -1310,6 +1389,9 @@ impl World {
                     };
                     self.note(Happening::Melted, x, y);
                     self.mark(x, y);
+                    if c.mat != SNOW {
+                        self.cut(p);
+                    }
                 } else if c.h > 0.0 {
                     // Slush remembers: when it freezes again it is a crust,
                     // and a trodden track is ice.
@@ -1318,12 +1400,7 @@ impl World {
                     }
                     self.repaint(x, y);
                 } else if c.life == 1 && c.mat != ICE {
-                    let mat = if c.mat == SNOW && c.mass < 400 {
-                        PACKED
-                    } else {
-                        ICE
-                    };
-                    self.cells[p] = Cell { mat, life: 0, ..c };
+                    self.cells[p] = snow_or_ice(c);
                     self.mark(x, y);
                 } else if c.h > -2.0 && c.mat != ICE {
                     // Just frozen again: no longer wet to look at.
@@ -1449,6 +1526,7 @@ impl World {
                             mass: 0,
                             h: 80.0,
                         };
+                        self.cut(p);
                         self.mark(x, y);
                         self.mark(x, y - 1);
                         return;
@@ -1479,25 +1557,19 @@ impl World {
 
     // ---- counting -------------------------------------------------------
 
-    /// Water in the world, kg/m3 cells: snow, ice, water, steam and wet wood.
+    /// Water in the box, kg/m3 cells: snow, ice, water, steam and wet wood.
     pub fn water(&self) -> u64 {
-        let held = |c: &Cell| match c.mat {
-            STEAM | SNOW.. => c.mass as u64,
-            SOIL => c.mass as u64 + ground::soil_frost(c.life) as u64,
-            STONE => c.life as u64,
-            WOOD => c.mass as u64 + c.life as u64,
-            _ => 0,
-        };
+        let held = |c: &Cell| crate::window::water_in(c) as u64;
         self.cells.iter().map(held).sum()
     }
     pub fn count(&self, mat: u8) -> usize {
         self.cells.iter().filter(|c| c.mat == mat).count()
     }
     pub fn asleep(&self) -> bool {
-        self.next.iter().all(|r| r.is_empty()) && !self.hot.iter().any(|&h| h)
+        self.still() && !self.hot.iter().any(|&h| h)
     }
     pub fn still(&self) -> bool {
-        self.next.iter().all(|r| r.is_empty())
+        self.next.iter().all(|r| r.is_empty()) && self.lumps.are_still()
     }
     /// FNV-1a over every cell, heat bits included.
     pub fn hash(&self) -> u32 {

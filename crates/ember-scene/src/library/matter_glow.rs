@@ -14,7 +14,8 @@ pub(crate) struct Shine {
     pub radius: f32,
 }
 
-/// One fire's light, on its way to where the fire is and how it burns.
+/// One fire's light, on its way to where the fire is and how it burns. Its
+/// place is the world's: it stays when a box that scrolls moves on.
 #[derive(Clone, Copy, Debug)]
 struct Fire {
     at: Vec2,
@@ -53,6 +54,10 @@ impl Fires {
             return;
         }
         world.glows(most, &mut self.glows);
+        let [x, y] = world.corner().map(|n| n as f32);
+        for glow in &mut self.glows {
+            glow.at = [glow.at[0] + x, glow.at[1] + y];
+        }
         if self.glows.is_empty() && self.fires.is_empty() {
             return;
         }

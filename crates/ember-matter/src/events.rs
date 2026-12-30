@@ -59,7 +59,7 @@ impl Happening {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Event {
     pub kind: Happening,
-    /// Its middle, in pixels of the world.
+    /// Its middle, in pixels of the box.
     pub at: [f32; 2],
     /// How many pixels.
     pub amount: u32,
@@ -89,6 +89,42 @@ pub(crate) struct Notes {
     slots: Vec<Slot>,
     /// The slots with something in them.
     full: Vec<u32>,
+    /// What happened in blocks a window left, by its pixels now.
+    late: Vec<Event>,
+}
+
+impl Notes {
+    /// The box moved by `by` pixels; `to` says which block each one is now.
+    pub fn moved(&mut self, by: [i32; 2], blocks: usize, to: impl Fn(usize) -> Option<usize>) {
+        for e in &mut self.late {
+            e.at = [e.at[0] - by[0] as f32, e.at[1] - by[1] as f32];
+        }
+        if self.slots.is_empty() {
+            return;
+        }
+        let old = std::mem::take(&mut self.slots);
+        self.slots = vec![Slot::default(); old.len()];
+        self.full.clear();
+        for (i, mut slot) in old.into_iter().enumerate() {
+            let shift = |sum: u64, by: i32| (sum as i64 - by as i64 * slot.n as i64) as f32;
+            if let Some(n) = to(i % blocks) {
+                let n = i / blocks * blocks + n;
+                if slot.n > 0 {
+                    self.full.push(n as u32);
+                }
+                slot.x = shift(slot.x, by[0]) as u64;
+                slot.y = shift(slot.y, by[1]) as u64;
+                self.slots[n] = slot;
+            } else if slot.n > 0 {
+                let mean = |sum: f32| sum / slot.n as f32 + 0.5;
+                self.late.push(Event {
+                    kind: Happening::ALL[i / blocks],
+                    at: [mean(shift(slot.x, by[0])), mean(shift(slot.y, by[1]))],
+                    amount: slot.n,
+                });
+            }
+        }
+    }
 }
 
 impl World {
@@ -106,12 +142,19 @@ impl World {
     #[inline(always)]
     pub(crate) fn note(&mut self, kind: Happening, x: usize, y: usize) {
         if !self.notes.slots.is_empty() {
-            self.write_note(kind, x, y);
+            self.write_note(kind, x, y, 1);
+        }
+    }
+
+    /// `n` pixels round `x`, `y`.
+    pub(crate) fn note_many(&mut self, kind: Happening, x: usize, y: usize, n: u32) {
+        if !self.notes.slots.is_empty() {
+            self.write_note(kind, x, y, n);
         }
     }
 
     #[cold]
-    fn write_note(&mut self, kind: Happening, x: usize, y: usize) {
+    fn write_note(&mut self, kind: Happening, x: usize, y: usize, n: u32) {
         let blocks = self.bw * self.bh;
         let i = kind as usize * blocks + y / BLOCK * self.bw + x / BLOCK;
         let slot = &mut self.notes.slots[i];
@@ -119,9 +162,9 @@ impl World {
             slot.first = self.tick;
             self.notes.full.push(i as u32);
         }
-        slot.n += 1;
-        slot.x += x as u64;
-        slot.y += y as u64;
+        slot.n += n;
+        slot.x += x as u64 * n as u64;
+        slot.y += y as u64 * n as u64;
     }
 
     /// The wood at `x`, `y` just caught: told when it was the last wood of
@@ -149,6 +192,7 @@ impl World {
     /// of 64 pixels, four times a second (twice for what melts and freezes).
     pub fn events(&mut self, out: &mut Vec<Event>) {
         out.clear();
+        out.append(&mut self.notes.late);
         if self.notes.full.is_empty() {
             return;
         }

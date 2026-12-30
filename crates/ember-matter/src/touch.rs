@@ -94,7 +94,7 @@ pub struct Look {
 impl World {
     /// The cell of `stuff` as it would be here, now.
     pub fn cell_of(&self, stuff: Stuff) -> Cell {
-        let air = stuff.degrees.unwrap_or(self.ambient);
+        let air = stuff.degrees.unwrap_or(self.began().air);
         let h = match stuff.mat {
             WATER => MELT + air.clamp(1.0, 99.0) * 2.039,
             SNOW | PACKED | ICE => air.min(-0.5),
@@ -109,8 +109,16 @@ impl World {
         }
     }
 
-    fn inside(&self, x: i32, y: i32) -> bool {
-        x > 0 && y > 0 && x < self.w as i32 - 1 && y < self.h as i32 - 1
+    /// The frame of a box with walls: nothing is put or read there.
+    #[inline(always)]
+    pub(crate) fn rim(&self) -> i32 {
+        self.window.is_none() as i32
+    }
+
+    #[inline(always)]
+    pub(crate) fn inside(&self, x: i32, y: i32) -> bool {
+        let rim = self.rim();
+        x >= rim && y >= rim && x < self.w as i32 - rim && y < self.h as i32 - rim
     }
 
     /// Fills the rectangle; what was there is gone. The pixels written.
@@ -118,19 +126,20 @@ impl World {
     /// depth makes them ([`set_ground`](World::set_ground)).
     pub fn fill_rect(&mut self, x: i32, y: i32, w: i32, h: i32, stuff: Stuff) -> u32 {
         let cell = self.cell_of(stuff);
-        let mut n = 0;
-        for py in y.max(1)..(y.saturating_add(h)).min(self.h as i32 - 1) {
-            for px in x.max(1)..(x.saturating_add(w)).min(self.w as i32 - 1) {
-                self.put(px as usize, py as usize, cell);
-                n += 1;
+        let (mut n, rim) = (0, self.rim());
+        self.note_laid([x, y, w, h], stuff.mat);
+        for py in y.max(rim)..(y.saturating_add(h)).min(self.h as i32 - rim) {
+            for px in x.max(rim)..(x.saturating_add(w)).min(self.w as i32 - rim) {
+                n += self.write_cell(px as usize, py as usize, cell) as u32;
             }
         }
         let loose = stuff.mat == SOIL && stuff.life & ground::LOOSE != 0;
         if matches!(stuff.mat, SOIL | STONE) && stuff.degrees.is_none() && !loose {
-            let (top, end) = (y.max(1), y.saturating_add(h).min(self.h as i32 - 1));
-            for px in x.max(1)..(x.saturating_add(w)).min(self.w as i32 - 1) {
-                if top < end {
-                    self.temper(px as usize, top as usize, end as usize);
+            let (top, end) = (y, y.saturating_add(h).min(self.h as i32 - rim));
+            let [x0, _, x1, _] = self.may_change();
+            for px in x.max(x0)..(x.saturating_add(w)).min(x1) {
+                if top.max(rim) < end {
+                    self.temper(px as usize, top.max(rim) as usize, end as usize);
                 }
             }
         }
@@ -147,11 +156,7 @@ impl World {
         }
         let cell = self.cell_of(stuff);
         self.disc(x, y, r, |g, px, py| {
-            let free = open(g.mat(py * g.w + px));
-            if free {
-                g.put(px, py, cell);
-            }
-            free
+            open(g.mat(py * g.w + px)) && g.write_cell(px, py, cell)
         })
     }
 

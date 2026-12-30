@@ -1,7 +1,8 @@
 # ADR-153: Matter, a world of live pixels
 
-Status: proposed 2026-12-29 (round M1 of the matter node, the first part of
-M2: bodies, and the first part of M3: both touch each other).
+Status: proposed 2026-12-29 (rounds M1 and M2 of the matter node: the matter,
+bodies, a world larger than the box, saving; and the first part of M3: bodies
+and matter touch each other).
 
 ## Context
 
@@ -104,8 +105,8 @@ blizzard's time went into sending many small pieces of the picture.
    spade or a slide took what was beside it) or loose. Only thawed, cut soil
    that is too steep or undercut gets loose, and cuts its neighbours as it
    goes: a slump grows until the slope rests at 3 in 4. So a scene's own cliffs
-   stay, and flat ground thaws in peace. Small lumps of frozen soil and stone
-   (up to 40 pixels) with nothing under them fall in one piece.
+   stay, and flat ground thaws in peace. Frozen soil that is cut free falls in
+   one piece (38).
 18. **What soil is fits in its `life` byte:** frost on it (3 bits, by
    8 kg/m³), thawed, loose, cut, and its layer (2 bits). A picture sampled
    by world position was the other way: poured soil would have changed colour
@@ -165,7 +166,91 @@ blizzard's time went into sending many small pieces of the picture.
    `mats.rs`) apart from their number in memory. Numbers in memory are in an
    order the rules need and move when a material is added; saved codes never
    change. A body's pixels are saved as air.
-30. **A piece of ground knows where the ground goes on.** The ground is many
+30. **The box is a window (`scrolls`).** It moves by whole blocks. The cells
+   slide in memory, so the rules, the ground and the rays know nothing of it
+   and boxes with walls run the same code at the same speed. The picture does
+   not slide: a block keeps its place in the texture, which is drawn in up to
+   four pieces, so only blocks that come in are drawn and sent again. The keys
+   of the ground's boxes are places in the world, so ground that stays is not
+   made again.
+31. **New ground is asked for** with `matter_needed`, as tile maps ask for
+   chunks, and filled in as it was when the world began. While a handler
+   fills, only the part it was asked for can change.
+32. **A sleeping edge.** The outer blocks left, right and below are held but
+   not stepped, and what enters them comes to rest: that hides new ground
+   coming in, and nothing dams or piles up against a wall. The top needs none.
+   Water that runs in for minutes backs up in the end: letting it go would
+   need a ledger of water below and beside the world.
+33. **Blocks that were away catch up from sums, not steps.** One clock adds up
+   the ticks, the degrees above and below zero, the sun, the clear nights and
+   the snow. The cold of the hours when the sun melts snow is told from the
+   rest: it takes from what the sun gives, and freezes nothing later. (Spent
+   one after the other, the two left a line of water and ice on all snow after
+   a cold sunny day.) A block's share is the difference since it slept; each
+   column burns down, is snowed on, melts, freezes and settles by it, once, and
+   meltwater soaks into the snow under it. Where snow melts as the block comes
+   back, the cold comes first, or the last sun would find ice. Heat goes
+   through its ground in at most 18 long steps, each worked out for the whole
+   column at once (implicitly, with the latent heat of its water), from the
+   air above and the warm earth below. Catching up tells no events and moves
+   no ground.
+34. **Only what differs is saved** (ADR-092). A block differs when it was
+   written to (put, dug, trodden, littered), when the places of what is solid
+   and not made of water changed, or when its water is not what it was filled
+   with and the snow since can explain. Weather alone is no difference: it is
+   worked out again. Blocks are packed by an adaptive range coder of our own,
+   water exactly, heat in half degrees, and written as text. Materials are
+   written by their saved code (point 29).
+35. **Ground belongs to its place in the world**, not in the box: grain, ends
+   of layers, stones and the unevenness of the frost come from the world's
+   coordinates and the seed. While a part is filled the box remembers what is
+   put in each column, also above the part, so depth, and with it frost and
+   layer, does not depend on which part comes first. New ground gets the
+   weather of the world's first step.
+36. **Bodies go with the cells.** What a body covers is kept in the box's pixels
+   and slides with them, so one that lies still is not drawn again: it does not
+   jump, shed its snow or wake. What of it is outside the box is nowhere. A
+   block that leaves keeps air where a body was, and a body that comes in,
+   whole or more of it, is drawn again before the block it is in catches up, so
+   the snow of the days away lies on the roof and not in the house. A body out
+   of the box floats on the water it floated on. Its ground's heights are rounded
+   to a 256th of a pixel: their last bits depend on where the box is, and ground
+   that looks new wakes what sleeps on it.
+37. **A body that moves writes.** What it pushes is a change to save. What makes
+   way for a body at rest is not: it does so again after a load. So a wood of
+   standing trees costs a save nothing.
+38. **What is cut free falls in one piece, whatever its size** (`lumps.rs`):
+   frozen soil with the stones, ice and loose pockets in it, and what lies or
+   stands on it. It moves down by whole columns inside the matter and does not
+   turn. A body for each lump would have tumbled, but it would have to be cut
+   out of the ground and laid back into it, for lumps of any size.
+   - **Looked for only after a cut**: where something stiff was dug, thawed,
+     melted or burnt away, or a woken pixel has nothing under it. The search
+     goes down first, so ground on ground answers within a few pixels. It looks
+     at 16,384 pixels a step at most and goes on in the next.
+   - **Held** is what lies on anything but air and water, what is joined to such
+     ground, and what reaches the end of the stepped part or ground not filled
+     in yet; that is asked again when the box moves. A bridge or ledge two
+     pixels thick or more stays, however long, until it thaws. A link one pixel
+     thin holds 60 pixels and no more.
+   - **Built wood and stone keep their rule:** they hold a lump and never fall by
+     themselves. Only what stands on nothing but the lump goes down with it.
+   - Water it sinks into rises beside it, loose snow is pressed to 500 kg/m³.
+     On a body it lies as in 28; a body stuck in the lump does not hold it.
+39. **The sun melts snow with what the air leaves of it.** Snow takes in a
+   quarter of the sun and gives the air 10 W/m² for each degree it is warmer.
+   The heat steps take only what loose snow lets through, down to a tenth of
+   that, so the surface pixel loses the rest as the sun warms it. At -6.5 °C
+   and 370 W/m² that leaves 27 of 92 W/m², as on real snow: 2.8 kg/m² in ten
+   hours, a row of snow at `water_speed` 4. Before, all 92 melted. A catch-up
+   counts the same. Not counted: heat rays of the snow and sublimation, which
+   take more, and warm air on loose snow, which gives too little.
+40. **The bed of a pond is filled in soaked, not frozen.** The water over it
+   never froze through, so neither did the bed. It holds what sinking water
+   leaves at rest, 400 kg/m³ and 60 less each pixel down, or it would drink a
+   tenth of the pond and leave a gap under the ice. The box finds beds when a
+   part is filled, from what was put in each column.
+41. **A piece of ground knows where the ground goes on.** The ground is many
     solid pieces, and a rigid body that slid from one to the next met the side
     of the next one, inside the ground: it stopped, hopped or tumbled, on flat
     soil too. Each piece now carries the height of the ground past both its
@@ -174,13 +259,30 @@ blizzard's time went into sending many small pieces of the picture.
     one link of a chain and only its top holds. Open sides and walls push as
     before. Pieces also go on inside the matter over their block, so that
     nothing that falls along a wall lands on a hidden top.
-31. **The stairs of a gentle slope are a straight line.** A step of one pixel
+42. **The stairs of a gentle slope are a straight line.** A step of one pixel
     is taken over up to 8 columns each side, half way to the next step at
     most. Not beside an edge or a wall, nor in loose snow and soil, which a
     body goes into.
-32. **What slides on packed snow does not dig.** Up to 2 pixels of snow of 500
+43. **What slides on packed snow does not dig.** Up to 2 pixels of snow of 500
     kg/m³ or more under a sole stay, unless the body presses into them faster
     than such snow gives way.
+
+A move of the box measured on an Apple M2 Pro, 1024 × 512, over layered
+ground, release:
+
+| | mean | most |
+|---|---|---|
+| sliding the cells, one block sideways | 0.34 ms | 0.61 |
+| the same with a move up or down | 0.64 | 1.28 |
+| filling the new blocks, in Rust | 0.64 | 5.1 |
+| drawing the new blocks | 0.30 | 1.1 |
+| the step after it, with the catching up (0.45 without) | 1.2 | 4.7 |
+| a whole frame with a move, a runner in a settled valley | 0.70 | 1.7 |
+| the pass after it in a wood, 11 trees of 26,000 pixels, sideways | 2.5 | 3.5 |
+| the same up or down, where the trees stand out of the box above | 5.6 | 10 |
+
+A ring buffer for the cells would save the 0.3 ms every 64 pixels, and pay for
+it with a wrapped index in every loop of every step.
 
 Measured on an Apple M2 Pro, 780 × 360, release, the physics step alone (mean,
 best of three runs):
@@ -213,8 +315,8 @@ trunk over a whole pond, from bank to bank, is not lifted.
 
 - **M1 (done):** the crate with its rules, the node, its Luau methods,
   a guide.
-- **M2:** bodies stand on it and leave tracks (done); then saving, and a
-  world larger than the screen whose blocks sleep and catch up by the clock.
+- **M2 (done):** bodies stand on it and leave tracks; saving, and a world
+  larger than the screen whose blocks sleep and catch up by the clock.
 - **M3:** solid pieces of wood that push snow and float (done), and break as
   they burn.
   A piece keeps its own pixels for good: a felled tree lies, is sawn and is
@@ -225,6 +327,8 @@ trunk over a whole pond, from bank to bank, is not lifted.
 
 ## Rejected
 
+- *Saving every block that changed:* snow falls everywhere, so that is all of
+  them.
 - *Collision for the whole world:* a blizzard changes every box of a yard that
   one hero walks in.
 - *A box for each column of pixels:* a body catches on every step.

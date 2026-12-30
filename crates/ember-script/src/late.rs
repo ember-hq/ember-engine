@@ -1368,7 +1368,10 @@ fn on_matter<R>(
         ctx.tree().global_transform(id)
     })?;
     on(lua, ud, method, |n| {
-        cast::<Matter2D>(n).map(|m| f(m.world(), &to_world))
+        cast::<Matter2D>(n).map(|m| {
+            let to_world = m.cells_to_world(to_world);
+            f(m.world(), &to_world)
+        })
     })
 }
 

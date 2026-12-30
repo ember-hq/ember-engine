@@ -26,6 +26,7 @@ the starter kit.
   under snow, and thaws. Thawed soil that is dug away slumps, frozen soil
   holds, and dug soil can be poured into a heap. `layer_soil` gives it roots,
   clay, gravel and stones; new names `loose soil`, `turf`, `clay`, `gravel`.
+  A lump of frozen soil that is cut free falls in one piece, whatever its size.
 - **The fires of a `Matter2D` light the dark.** In a scene with a
   `Darkness2D`, embers and flames give a warm, flickering light
   (`glow_color`, `glow_energy`, `glow_radius`, `glow_lights`). In Rust, a node
@@ -35,6 +36,11 @@ the starter kit.
 - **A `Matter2D` tells what happened in it**: the signal
   `matter_event(kind, at, amount)` for what caught fire, hissed, melted,
   froze, splashed, slumped or collapsed, a few times a second at most.
+- **`Matter2D` scrolls over a world without edges, and can be saved.** With
+  `scrolls` on, the box follows a node (`follow`) or the camera, asks for new
+  ground with the `matter_needed` signal, keeps what it leaves and lets it
+  catch up with the weather when it comes back. `edits` is what a game saves:
+  only the blocks that were changed, packed.
 - **Matter and bodies touch both ways.** `Matter2D.collision_mask` names the
   layers whose bodies hold matter back: snow lies on roofs, logs and the
   branches of a `CarvableSprite` and slides off steep ones, falling trunks and

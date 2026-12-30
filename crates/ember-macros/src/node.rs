@@ -78,6 +78,9 @@ struct Exported {
     ident: Ident,
     ty: Type,
     values: Option<Vec<String>>,
+    /// `#[export(via = "f")]`: read with `self.f()`, a `Variant`, and written
+    /// with `self.set_f(&value)`, `false` for a value of another shape.
+    via: Option<Ident>,
     /// `#[transform]`: a `Transform2D` field saved as `position`,
     /// `rotation` and `scale` (ADR-064).
     transform: bool,
@@ -131,6 +134,7 @@ fn exported_fields(input: &DeriveInput) -> Result<Vec<Exported>> {
     for field in &data.fields {
         let mut export = false;
         let mut values = None;
+        let mut via = None;
         let transform = field.attrs.iter().any(|a| a.path().is_ident("transform"));
         if transform {
             if field.attrs.iter().any(|a| a.path().is_ident("export")) {
@@ -155,6 +159,7 @@ fn exported_fields(input: &DeriveInput) -> Result<Vec<Exported>> {
                 ident,
                 ty: field.ty.clone(),
                 values: None,
+                via: None,
                 transform: true,
                 doc: String::new(),
             });
@@ -183,9 +188,15 @@ fn exported_fields(input: &DeriveInput) -> Result<Vec<Exported>> {
                             export = true;
                             values = Some(names);
                             Ok(())
+                        } else if meta.path.is_ident("via") {
+                            let method: LitStr = meta.value()?.parse()?;
+                            export = true;
+                            via = Some(method.parse()?);
+                            Ok(())
                         } else {
                             Err(meta.error(
-                                "expected #[export], #[export(skip)] or #[export(enum = \"A,B\")]",
+                                "expected #[export], #[export(skip)], #[export(enum = \"A,B\")] or \
+                                 #[export(via = \"method\")]",
                             ))
                         }
                     })?;
@@ -214,6 +225,7 @@ fn exported_fields(input: &DeriveInput) -> Result<Vec<Exported>> {
             ident,
             ty: field.ty.clone(),
             values,
+            via,
             transform: false,
             doc: doc_of(&field.attrs),
         });
@@ -231,22 +243,47 @@ fn property_methods(fields: &[Exported], core: &TokenStream, scene: &TokenStream
     // One entry per saved key: (key, place, type). A `#[transform]` field
     // gives three keys whose type is inferred from the place.
     let mut keys: Vec<String> = Vec::new();
-    let mut places: Vec<TokenStream> = Vec::new();
-    let mut readers: Vec<TokenStream> = Vec::new();
+    let mut getters: Vec<TokenStream> = Vec::new();
+    let mut setters: Vec<TokenStream> = Vec::new();
+    let mut add = |key: String, place: TokenStream, reader: TokenStream| {
+        keys.push(key);
+        getters.push(quote!(#core::VariantValue::to_variant(&#place)));
+        setters.push(quote! {
+            match #reader {
+                ::std::option::Option::Some(v) => {
+                    #place = v;
+                    true
+                }
+                ::std::option::Option::None => false,
+            }
+        });
+    };
     for f in fields {
         let ident = &f.ident;
         if f.transform {
             for part in ["position", "rotation", "scale"] {
                 let part_ident = Ident::new(part, ident.span());
-                keys.push(part.to_string());
-                places.push(quote!(self.#ident.#part_ident));
-                readers.push(quote!(#core::VariantValue::from_variant(value)));
+                add(
+                    part.to_string(),
+                    quote!(self.#ident.#part_ident),
+                    quote!(#core::VariantValue::from_variant(value)),
+                );
             }
-        } else {
+        } else if f.via.is_none() {
             let ty = &f.ty;
-            keys.push(ident.unraw().to_string());
-            places.push(quote!(self.#ident));
-            readers.push(quote!(<#ty as #core::VariantValue>::from_variant(value)));
+            add(
+                ident.unraw().to_string(),
+                quote!(self.#ident),
+                quote!(<#ty as #core::VariantValue>::from_variant(value)),
+            );
+        }
+    }
+    for f in fields {
+        if let Some(get) = &f.via {
+            let set = Ident::new(&format!("set_{get}"), get.span());
+            keys.push(f.ident.unraw().to_string());
+            getters.push(quote!(self.#get()));
+            setters.push(quote!(self.#set(value)));
         }
     }
     let transform = fields.iter().find(|f| f.transform).map(|f| {
@@ -297,21 +334,13 @@ fn property_methods(fields: &[Exported], core: &TokenStream, scene: &TokenStream
         }
         fn get_property(&self, key: &str) -> ::std::option::Option<#core::Variant> {
             match key {
-                #(#keys => ::std::option::Option::Some(
-                    #core::VariantValue::to_variant(&#places)
-                ),)*
+                #(#keys => ::std::option::Option::Some(#getters),)*
                 _ => ::std::option::Option::None,
             }
         }
         fn set_property(&mut self, key: &str, value: &#core::Variant) -> bool {
             match key {
-                #(#keys => match #readers {
-                    ::std::option::Option::Some(v) => {
-                        #places = v;
-                        true
-                    }
-                    ::std::option::Option::None => false,
-                },)*
+                #(#keys => #setters,)*
                 _ => false,
             }
         }

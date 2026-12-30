@@ -68,6 +68,13 @@ print(m:matter_at(vec2(80, 160)).layer) -- "earth"
   thawed cliff a scene starts with stands, and the sun thaws a field without
   moving it. But a thawed roof over a cave comes down, wherever it came from;
   a hole up to 3 pixels wide stays.
+- **What is cut free falls.** A block of frozen soil that is dug, thawed or
+  burnt free on all sides comes down in one piece, whatever its size, with the
+  snow, the posts and the walker on it, and lies on what is below: it does not
+  turn. It presses snow, and sinks in water. Joined to the ground at one side it
+  stays, as a ledge of any length; only a thread one pixel thin breaks. An
+  island of frozen soil that a scene puts in the air falls too: put stone, or
+  hold it with wood. Someone under it comes out on top.
 - **Dug soil can be poured.** It comes out loose and thawed, heaps, sinks in
   water and freezes as it lies. A boot packs it firm. Pour it by its layer
   (`"clay"`) to keep its colour. `dig_circle` counts all of it as `soil`.
@@ -90,7 +97,15 @@ print(m:matter_at(vec2(80, 160)).layer) -- "earth"
 | `fire_speed` | the same for wood that dries, catches and burns (3) |
 
 The sun warms a surface only so far above the air: a low sun melts nothing at
--6 °C, and melts snow at +4.
+-6 °C, and melts snow at +4. Snow throws back three quarters of it and gives
+the air 10 W/m² for each degree it is warmer; only the rest melts. Ten hours of
+sun, with `water_speed` 4:
+
+| Air | `sun` | Rows of snow that melt |
+|---|---|---|
+| -10 °C | 370 | 0: it stays dry |
+| -6.5 °C | 370 | 1, wet on top; a crust the next night |
+| +3 °C | 400 | 5 |
 
 Matter runs on a clock 240 times faster than outside: a day of 6 minutes.
 With `water_speed` 4, a clear night at -18 freezes 2 pixels of a pond.
@@ -142,7 +157,7 @@ end
 | `melted` | snow or ice becomes water |
 | `froze` | water becomes ice |
 | `splashed` | water that fell 4 pixels or more lands (not on snow), or loose soil sinks into water |
-| `slumped` | firm ground comes loose and slides |
+| `slumped` | firm ground comes loose and slides, or a lump breaks free, and again when it lands |
 | `collapsed` | wood is burnt through: only embers are left from its top to its bottom |
 
 For each kind, a place 64 pixels wide tells at most four times a second
@@ -238,6 +253,110 @@ What to know:
 - A trunk that reaches from bank to bank of a pond is not lifted by it.
 - `TileMap` tiles do not hold matter back.
 
+## A world larger than the box
+
+Turn on `scrolls`, and the box is a window onto a world without edges. It
+moves by blocks of 64 pixels to keep one node in its middle (`follow`, a path
+such as `../Hero`; empty: the camera's view), sideways and up and down.
+Nothing on the screen or under a body moves with it. Set `size` to the view
+and at least 128 pixels more each way, in multiples of 64: 1024 x 512 for a
+view of 640 x 360.
+
+The box asks for ground it has never seen. Fill it from the game's seed:
+
+```lua
+function ready(self)
+    self:connect("Matter", "matter_needed", "fill")
+end
+
+function fill(self, at, size, seed)
+    local m = self:get_node("Matter")
+    for x = at.x, at.x + size.x - 1 do
+        local top = ground(x)                       -- the game's own function
+        m:put("soil", vec2(x, top), vec2(1, 2000))  -- only the part asked for takes it
+        m:put("snow", vec2(x, top - 12), vec2(1, 12))
+    end
+    m:layer_soil(at.x, size.x)                      -- joins its neighbours
+end
+```
+
+- Fill in what was there **when the world began**, from the place and the seed
+  alone, never from what the player did: the same part is asked for again
+  after a load. The box then lets the weather since the beginning pass over it.
+- Put each column **from its real top down**, even when that is far above the
+  part: how deep a pixel lies decides its frost and its layer, and the box
+  only knows the top from what was put. Then the parts join without a seam,
+  in whatever order they are filled.
+- Soil right under water is filled in soaked and not frozen, so a pond keeps
+  its water and its level under the ice. Under ice down to the bottom it is
+  frozen. (With `scrolls` off, and with no `ground_temperature`, soil under
+  water is as any other.)
+- Frost and warmth are those of the first step too, whatever `temperature`,
+  `ground_temperature` and `frost_depth` are by then.
+- Work out only the part asked for: a handler that is slow is felt as a hitch.
+- Writes outside the part, while its handler runs, are dropped, and so are
+  writes to ground that was not filled yet. `put`, `pour` and `dig_circle`
+  say how many pixels they changed.
+- `matter_at` and `top_y` know the box only: they are `nil` outside it.
+
+**What it leaves** is kept in memory, packed (a 10-minute walk: 0.7 MB), and
+catches up when it comes back, from the time and the weather that passed: snow
+fell and settled, water froze or thawed, frost went deeper or left the ground,
+embers burned out, smoke is gone. Nothing of this is told as a `matter_event`,
+and no bank slides while it sleeps: it does once it is back. It is near what
+would have happened, not the same: after a snowy, a sunny or a warm day the
+snow is within a pixel and as wet or as hard on top, after two days pond ice
+was 4 pixels thick instead of 3, and after three days of sun and frost there
+were 8 rows of snow instead of 10. Frost is within a pixel after a night or a
+warm day; bare ground after four cold days had 19 rows of it instead of 17. The
+order of the weather is not kept: after a hard night and then a warm day it had
+11 rows instead of 8.
+Water stays counted.
+
+**The outer 64 pixels** on the left, on the right and below sleep. What gets
+there comes to rest: snow and loose soil drop, water runs outwards, smoke is
+gone. So nothing piles up at the edge of the live part. A stream that runs into it for
+minutes, while the box stays where it is, does fill it up and backs up in the
+end. Bodies out of the box keep the ground they had, and a log floats on where
+the water was; one that a script puts where the box never was has none, and
+falls. What lies or floats at rest sleeps on when the box moves, leaves it and
+comes back, with the snow on it.
+
+## Saving
+
+`edits` is all a save needs. Copy it into the save, and give it back:
+
+```lua
+save.matter = m.edits
+-- another day
+m.edits = save.matter
+```
+
+Saves do not depend on how the engine numbers its materials. A body in the
+matter is not saved: put it where it was before the next step, and it draws
+itself again under its snow. What a moving body pushed is saved; what made way
+for one that stands is not, it does so again.
+
+It is a table of texts: `clock`, and one for each block of 64 pixels
+(`"3,-1"`) that differs from what `matter_needed` filled in: dug, trodden,
+built on, burned, or with water that came or went. Weather alone does not
+count, so untouched ground is not saved. It is filled in and aged again. With
+`scrolls` off the whole box is saved.
+
+| World | Size as text |
+|---|---|
+| 1024 x 512, untouched, after a day of snow and sun | 105 bytes |
+| the same with a hole and 200 pixels of tracks | 3.7 KB |
+| a 10-minute walk over new ground, a print every 14 pixels | 295 KB |
+
+Materials, water, layers and what is loose or cut are kept to the unit. Heat is
+kept in steps of half a degree, never across freezing or thawing; the air's own
+heat is not kept.
+A world that was loaded goes on like the old one but for that: some pixels
+settle or freeze a little sooner or later. Reading `edits` takes time in a
+world walked for long (120 ms for the walk above): do it when the game saves,
+not every frame.
+
 ## What it does
 
 - **Snow** starts light and sinks to less than half its height in a day.
@@ -264,5 +383,5 @@ falls 0.5 to 1 ms on an Apple M2 Pro.
 
 ## Not yet
 
-Wood does not fall when what holds it burns, matter is not saved, and it does
-not scroll with a world larger than its box: the next rounds of ADR-153.
+Wood and built stone do not fall when what holds them burns or is cut: the next
+round of ADR-153.
