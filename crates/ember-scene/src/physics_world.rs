@@ -199,6 +199,18 @@ impl PhysicsWorld {
         {
             return;
         }
+        // What only moved keeps its handles: a felled tree has hundreds.
+        if let Some(m) = self.carved.get_mut(&id)
+            && m.owner == owner
+            && m.layer == layer
+            && m.runs.len() == runs.len()
+        {
+            for (h, (shape, center)) in m.handles.iter().zip(&runs) {
+                physics.update(*h, *shape, *center);
+            }
+            m.runs = runs;
+            return;
+        }
         self.drop_carved(id, physics);
         let handles = runs
             .iter()

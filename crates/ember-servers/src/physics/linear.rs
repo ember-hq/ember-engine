@@ -14,6 +14,7 @@ use glam::Vec2;
 #[derive(Default)]
 pub struct LinearPhysics {
     next: u64,
+    /// By handle, lowest first.
     shapes: Vec<(u64, Shape, Vec2, CollisionMask)>,
     rigid: Option<Box<EmberRigid>>,
 }
@@ -30,6 +31,10 @@ impl LinearPhysics {
     pub fn is_empty(&self) -> bool {
         self.shapes.is_empty()
     }
+
+    fn place_of(&self, handle: u64) -> Option<usize> {
+        self.shapes.binary_search_by_key(&handle, |(h, ..)| *h).ok()
+    }
 }
 
 impl PhysicsServer for LinearPhysics {
@@ -40,11 +45,14 @@ impl PhysicsServer for LinearPhysics {
     }
 
     fn unregister(&mut self, handle: u64) {
-        self.shapes.retain(|(h, ..)| *h != handle);
+        if let Some(at) = self.place_of(handle) {
+            self.shapes.remove(at);
+        }
     }
 
     fn update(&mut self, handle: u64, shape: Shape, center: Vec2) {
-        if let Some(entry) = self.shapes.iter_mut().find(|(h, ..)| *h == handle) {
+        if let Some(at) = self.place_of(handle) {
+            let entry = &mut self.shapes[at];
             entry.1 = shape;
             entry.2 = center;
         }

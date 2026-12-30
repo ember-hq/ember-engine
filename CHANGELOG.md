@@ -71,6 +71,11 @@ the starter kit.
 
 ### Fixed
 
+- **What lies on a `Matter2D` falls asleep.** A few grains that shifted
+  rebuilt a whole block of ground, and what rested on it was shaken awake,
+  for ever. Now only the pieces of ground that changed are swapped. A large
+  carved body that moves also costs less: its boxes keep their places in the
+  physics list.
 - A hit-stop (`time_scale` 0) no longer throws bodies about or breaks them:
   floating, wind and steady pushes do nothing in a step of no time. Before,
   they piled up, and a body in water could get a position that is no number.
