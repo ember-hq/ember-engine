@@ -882,7 +882,17 @@ impl ScriptHost for LuaHost {
         let result = self
             .run(instance, &function, values, node, ctx)
             .map_err(|e| Self::fail(&path, e))?;
-        Ok(from_lua_whole(&result).unwrap_or(Variant::Nil))
+        Ok(from_lua_whole(&result).unwrap_or_else(|e| {
+            // Still `nil`, as games may not use it, but said once.
+            let key = (path.to_string(), format!("return:{method}"));
+            if self.shared.warned.borrow_mut().insert(key) {
+                ember_core::log_warn!(
+                    "⚠️  {path}: what `{method}` returns cannot be handed to another \
+                     script, so the caller gets nil: {e}"
+                );
+            }
+            Variant::Nil
+        }))
     }
 
     fn export(&self, instance: u64, key: &str) -> Option<Variant> {
