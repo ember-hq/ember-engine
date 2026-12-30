@@ -199,6 +199,35 @@ fn a_crate_on_a_lump_goes_down_with_it() {
     assert!((at - Vec2::new(100.0, 104.0)).length() < 1.5, "{at}");
 }
 
+/// The usual dig in thin frost: a crust with soft earth under it comes down on
+/// a crate and beside a walker. Neither is thrown, and all of it comes down.
+#[test]
+fn a_crust_with_soft_earth_falls_on_a_crate() {
+    let mut g = Game::new();
+    let mut soft = stuff("soil").unwrap();
+    soft.degrees = Some(4.0);
+    g.matter().world().fill_rect(60, 72, 80, 18, soft);
+    let id = g.crate_at(100.0, 133.0, Vec2::new(24.0, 12.0));
+    let walker = g.walker(150.0, 125.0);
+    g.step(20);
+    let (start, stood) = (g.at(id), g.at(walker));
+    g.cut();
+    for i in 0..600 {
+        g.step(1);
+        let at = g.at(id);
+        assert!((at - start).length() < 2.0, "step {i}: {start} to {at}");
+        let at = g.at(walker);
+        assert!((at - stood).length() < 16.0, "step {i}: {stood} to {at}");
+    }
+    let (top, n) = g.lump();
+    assert_eq!(n, 960);
+    assert!(top > 90 && top < 128, "the crust is down: {top}");
+    g.tree.remove(id);
+    g.step(600);
+    let (now, n) = g.lump();
+    assert!(n == 960 && now > top, "and goes on down: {top} to {now}");
+}
+
 /// The steps after a lump of 5,000 pixels is cut free, with a walker and
 /// crates round it.
 #[test]

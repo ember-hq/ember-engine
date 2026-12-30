@@ -264,6 +264,10 @@ impl World {
         if c.mass > 0 {
             self.seep(x, y, p, dn, below);
         }
+        if self.of_lump(p) {
+            // It falls with what it hangs from.
+            return;
+        }
         let mud = self.cells[p].mass > MUD;
         let loose = c.life & LOOSE != 0;
         if open(below) {
@@ -395,6 +399,8 @@ impl World {
         self.cells[p].life = life & !CUT | LOOSE;
         if life & LOOSE == 0 {
             self.note(Happening::Slumped, x, y);
+            // It may have been the last to hold a crust.
+            self.cut(p);
         }
         self.swap(p, to_y * w + to_x);
         for q in [p - 1, p + 1, p - w - 1, p - w, p - w + 1] {
