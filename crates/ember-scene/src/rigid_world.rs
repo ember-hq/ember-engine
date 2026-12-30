@@ -337,7 +337,7 @@ impl RigidWorld {
             // The wind (v0.5 W1, ADR-125): pixels a second at the body,
             // in metres a second, times its `wind_drag`, in newtons.
             let drag = tree.get_as::<RigidBody2D>(id).map_or(0.0, |n| n.wind_drag);
-            if drag > 0.0 {
+            if drag > 0.0 && dt > 0.0 {
                 let wind = tree.wind_at(tree.global_transform(id).translation);
                 if wind != Vec2::ZERO {
                     rigid.apply_force(body.handle, wind * k * drag, None);
@@ -347,6 +347,11 @@ impl RigidWorld {
                 continue;
             };
             for push in node.pushes.drain(..) {
+                // In a step of no time (a hit-stop) a steady push does
+                // nothing; the solver would keep them all for the next.
+                if dt <= 0.0 && matches!(push, Push::Force(..) | Push::Torque(_)) {
+                    continue;
+                }
                 match push {
                     Push::Impulse(i, at) => {
                         rigid.apply_impulse(body.handle, i * k, at.map(|p| p * k))
