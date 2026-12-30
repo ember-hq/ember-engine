@@ -7,6 +7,11 @@ the starter kit.
 
 ## [Unreleased]
 
+## [0.6.2] — 2026-12-30
+
+Bug fixes, and a few small things scripts and tools were missing. No game
+has to change anything.
+
 ### Added
 
 - **Moving and copying nodes from a script:** `h:reparent` keeps a node
@@ -15,14 +20,6 @@ the starter kit.
   space.
 - **`tree.after(seconds, fn)`** runs something later, with no `Timer` node.
 - **For button prompts:** `input.last_device` and `input.bindings`.
-
-## [0.6.2] — 2026-12-30
-
-Bug fixes, and a few small things scripts and tools were missing. No game
-has to change anything.
-
-### Added
-
 - **A sound a script can hold.** `audio.play` gives back the sound:
   `stop`, `set_volume` and `is_playing`. In Rust,
   `AudioServer::is_playing`.
