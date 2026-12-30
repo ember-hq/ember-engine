@@ -219,6 +219,19 @@ blizzard's time went into sending many small pieces of the picture.
 37. **A body that moves writes.** What it pushes is a change to save. What makes
    way for a body at rest is not: it does so again after a load. So a wood of
    standing trees costs a save nothing.
+38. **The sun melts snow with what the air leaves of it.** Snow takes in a
+   quarter of the sun and gives the air 10 W/m² for each degree it is warmer.
+   The heat steps take only what loose snow lets through, down to a tenth of
+   that, so the surface pixel loses the rest as the sun warms it. At -6.5 °C
+   and 370 W/m² that leaves 27 of 92 W/m², as on real snow: 2.8 kg/m² in ten
+   hours, a row of snow at `water_speed` 4. Before, all 92 melted. A catch-up
+   counts the same. Not counted: heat rays of the snow and sublimation, which
+   take more, and warm air on loose snow, which gives too little.
+39. **The bed of a pond is filled in soaked, not frozen.** The water over it
+   never froze through, so neither did the bed. It holds what sinking water
+   leaves at rest, 400 kg/m³ and 60 less each pixel down, or it would drink a
+   tenth of the pond and leave a gap under the ice. The box finds beds when a
+   part is filled, from what was put in each column.
 
 A move of the box measured on an Apple M2 Pro, 1024 × 512, over layered
 ground, release:
