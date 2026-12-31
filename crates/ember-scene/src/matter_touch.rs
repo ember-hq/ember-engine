@@ -790,7 +790,7 @@ impl Touch {
         for &id in order {
             let mass = if let Some(b) = tree.get_as::<KinematicBody2D>(id) {
                 let stands = b.is_on_floor() && b.collision_mask & layer != 0;
-                if stands { b.mass } else { 0.0 }
+                if stands { b.matter_mass } else { 0.0 }
             } else if let Some(b) = tree.get_as::<RigidBody2D>(id) {
                 let looks =
                     !b.sleeping || self.ice.contains_key(&id) || self.turn.is_multiple_of(DRY);

@@ -13,7 +13,7 @@
 use super::snapshot::SnapReader;
 use super::write::*;
 use crate::body::{Body, BodySim, BodyState};
-use crate::collision::{Manifold, ManifoldPoint, ShapeGeometry};
+use crate::collision::{GroundTop, Manifold, ManifoldPoint, ShapeGeometry};
 use crate::contact::{Contact, ContactEdge, ContactSim};
 use crate::distance::SimplexCache;
 use crate::island::{ContactLink, Island, IslandSim, JointLink};
@@ -297,6 +297,23 @@ fn des_geometry(r: &mut SnapReader) -> ShapeGeometry {
     }
 }
 
+pub(crate) fn ser_ground(buf: &mut Vec<u8>, id: i32, g: &GroundTop) {
+    rec_w_u32(buf, id as u32);
+    ser_geometry(buf, &ShapeGeometry::ChainSegment(g.top));
+    g.joined.iter().for_each(|j| rec_w_bool(buf, *j));
+    g.under.iter().for_each(|p| rec_w_vec2(buf, *p));
+}
+
+pub(crate) fn des_ground(r: &mut SnapReader) -> Option<(i32, GroundTop)> {
+    let id = r.r_u32() as i32;
+    let ShapeGeometry::ChainSegment(top) = des_geometry(r) else {
+        return None;
+    };
+    let joined = [r.r_bool(), r.r_bool()];
+    let under = [r_vec2(r), r_vec2(r)];
+    Some((id, GroundTop { top, joined, under }))
+}
+
 pub(crate) fn ser_shape(buf: &mut Vec<u8>, s: &Shape) {
     rec_w_i32(buf, s.id);
     rec_w_i32(buf, s.body_id);
@@ -314,12 +331,6 @@ pub(crate) fn ser_shape(buf: &mut Vec<u8>, s: &Shape) {
     // userData: not preserved
     rec_w_u64(buf, 0);
     ser_geometry(buf, &s.geometry);
-    rec_w_bool(buf, s.ground.is_some());
-    if let Some(g) = &s.ground {
-        ser_geometry(buf, &ShapeGeometry::ChainSegment(g.top));
-        g.joined.iter().for_each(|j| rec_w_bool(buf, *j));
-        g.under.iter().for_each(|p| rec_w_vec2(buf, *p));
-    }
     rec_w_u16(buf, s.generation);
     rec_w_bool(buf, s.enable_sensor_events);
     rec_w_bool(buf, s.enable_contact_events);
@@ -346,13 +357,6 @@ pub(crate) fn des_shape(r: &mut SnapReader) -> Shape {
     s.filter = r_filter(r);
     s.user_data = r.r_u64();
     s.geometry = des_geometry(r);
-    if r.r_bool()
-        && let ShapeGeometry::ChainSegment(top) = des_geometry(r)
-    {
-        let joined = [r.r_bool(), r.r_bool()];
-        let under = [r_vec2(r), r_vec2(r)];
-        s.ground = Some(crate::collision::GroundTop { top, joined, under });
-    }
     s.generation = r.r_u16();
     s.enable_sensor_events = r.r_bool();
     s.enable_contact_events = r.r_bool();

@@ -45,18 +45,20 @@ fn pieces(points: &[Vec2], joined: bool) -> PhysicsWorld {
     let n = points.len();
     for i in 1..n - 2 {
         let (a, b) = (points[i], points[i + 1]);
-        let mut piece = Piece::new(Geometry::Polygon {
+        let piece = Piece::new(Geometry::Polygon {
             points: vec![a, b, v(b.x, b.y + 1.0), v(a.x, a.y + 1.0)],
             radius: 0.0,
         });
-        if joined {
-            piece.ground = Some(GroundEdge {
-                ends: [a, b],
-                past: [Some(points[i - 1]), Some(points[i + 2])],
-                under: [v(a.x, a.y + 1.0), v(b.x, b.y + 1.0)],
-            });
-        }
-        assert!(w.add_piece_to(body, &piece));
+        let edge = GroundEdge {
+            ends: [a, b],
+            past: [Some(points[i - 1]), Some(points[i + 2])],
+            under: [v(a.x, a.y + 1.0), v(b.x, b.y + 1.0)],
+        };
+        assert!(if joined {
+            w.add_ground_to(body, &piece, edge)
+        } else {
+            w.add_piece_to(body, &piece)
+        });
     }
     w
 }
@@ -146,16 +148,16 @@ fn an_open_side_is_a_wall() {
     };
     let wall = w.create_body(&settings);
     let ends = [v(120.0 * K, -1.0), v(200.0 * K, -1.0)];
-    let mut piece = Piece::new(Geometry::Polygon {
+    let piece = Piece::new(Geometry::Polygon {
         points: vec![ends[0], ends[1], v(ends[1].x, 1.0), v(ends[0].x, 1.0)],
         radius: 0.0,
     });
-    piece.ground = Some(GroundEdge {
+    let edge = GroundEdge {
         ends,
         past: [None, Some(v(201.0 * K, -1.0))],
         under: [v(ends[0].x, 1.0), v(ends[1].x, 1.0)],
-    });
-    assert!(w.add_piece_to(wall, &piece));
+    };
+    assert!(w.add_ground_to(wall, &piece, edge));
     let path = slide(&mut w, v(24.0, 8.0), 150.0, 0.05, 0.0);
     let right = path.iter().map(|p| p.0 + 12.0).fold(0.0, f32::max);
     assert!((118.0..120.5).contains(&right), "{right}");
@@ -192,16 +194,16 @@ fn what_leans_on_a_roof_does_not_go_through_it() {
         for x in 0..80 {
             let (a, b) = (v(x as f32 * K, 0.0), v((x + 1) as f32 * K, 0.0));
             let low = 40.0 * K;
-            let mut piece = Piece::new(Geometry::Polygon {
+            let piece = Piece::new(Geometry::Polygon {
                 points: vec![a, b, v(b.x, low), v(a.x, low)],
                 radius: 0.0,
             });
-            piece.ground = Some(GroundEdge {
+            let edge = GroundEdge {
                 ends: [a, b],
                 past: [Some(v(a.x - K, 0.0)), Some(v(b.x + K, 0.0))],
                 under: [v(a.x, low), v(b.x, low)],
-            });
-            assert!(w.add_piece_to(roof, &piece));
+            };
+            assert!(w.add_ground_to(roof, &piece, edge));
         }
         let body = w.create_body(&BodySettings {
             kind: BodyKind::Dynamic,
@@ -253,16 +255,16 @@ fn a_body_in_the_place_of_old_ground_still_lands() {
     for i in 0..6 {
         let (a, b) = (v(i as f32 * K, 40.0), v((i + 1) as f32 * K, 40.0));
         let under = [v(a.x, 41.0), v(b.x, 41.0)];
-        let mut ground = Piece::new(Geometry::Polygon {
+        let ground = Piece::new(Geometry::Polygon {
             points: vec![a, b, under[1], under[0]],
             radius: 0.0,
         });
-        ground.ground = Some(GroundEdge {
+        let edge = GroundEdge {
             ends: [a, b],
             past: [Some(v(a.x - K, 40.0)), Some(v(b.x + K, 40.0))],
             under,
-        });
-        assert!(w.add_piece_to(old, &ground));
+        };
+        assert!(w.add_ground_to(old, &ground, edge));
     }
     w.destroy_body(old);
 

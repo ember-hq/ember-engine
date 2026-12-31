@@ -119,7 +119,8 @@ fn continuous_query_callback(world: &World, ctx: &mut ContinuousContext, user_da
 
     // Early out on fast parallel movement over a chain shape.
     // Or over ground that goes on both ways; only from above, for it is solid.
-    let ground = shape.ground.as_ref().filter(|g| g.joined == [true; 2]);
+    let top = world.ground_tops.get(&shape_id);
+    let ground = top.filter(|g| g.joined == [true; 2]);
     let chain = match &shape.geometry {
         crate::collision::ShapeGeometry::ChainSegment(chain_segment) => Some(chain_segment),
         _ => ground.map(|g| &g.top),
@@ -192,7 +193,7 @@ fn continuous_query_callback(world: &World, ctx: &mut ContinuousContext, user_da
         }
 
         // The inner side of a piece of ground stops nothing.
-        if did_hit && let Some(ground) = &shape.ground {
+        if did_hit && let Some(ground) = top {
             let normal = inv_rotate_vector(body_sim.transform.q, output.normal);
             let at = inv_transform_point(
                 to_relative_transform(body_sim.transform, ctx.base),

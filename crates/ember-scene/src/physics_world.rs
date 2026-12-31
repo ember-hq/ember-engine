@@ -578,7 +578,7 @@ pub(crate) fn slide(
         let reach = Reach {
             out,
             up,
-            high: body.wade_height,
+            high: body.matter_wade_height,
             steepest: rough_cos.acos().tan(),
         };
         let on = shapes

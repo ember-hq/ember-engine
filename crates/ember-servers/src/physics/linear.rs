@@ -6,16 +6,20 @@
 //! first time [`PhysicsServer::rigid`] is called.
 
 use super::{
-    CollisionMask, Contact, EmberRigid, PhysicsServer, RayHit, RigidServer, Shape, contact,
-    overlaps, segment_hit,
+    CollisionMask, Contact, EmberRigid, PhysicsServer, RayHit, RigidServer, Shape, overlaps,
+    segment_hit,
 };
+use crate::physics::shape::{DEEP, contact_above};
 use glam::Vec2;
+use std::collections::HashMap;
 
 #[derive(Default)]
 pub struct LinearPhysics {
     next: u64,
     /// By handle, lowest first.
     shapes: Vec<(u64, Shape, Vec2, CollisionMask)>,
+    /// Ramps whose ground ends somewhere under them.
+    under: HashMap<u64, [f32; 2]>,
     rigid: Option<Box<EmberRigid>>,
 }
 
@@ -47,6 +51,7 @@ impl PhysicsServer for LinearPhysics {
     fn unregister(&mut self, handle: u64) {
         if let Some(at) = self.place_of(handle) {
             self.shapes.remove(at);
+            self.under.remove(&handle);
         }
     }
 
@@ -58,10 +63,24 @@ impl PhysicsServer for LinearPhysics {
         }
     }
 
+    fn set_ramp_under(&mut self, handle: u64, under: [f32; 2]) {
+        if self.place_of(handle).is_some() {
+            self.under.insert(handle, under);
+        }
+    }
+
     fn query_overlaps(&self, shape: &Shape, center: Vec2, mask: CollisionMask) -> Vec<u64> {
         self.shapes
             .iter()
-            .filter(|(_, s, c, m)| m.overlaps(mask) && overlaps(*c, s, center, shape))
+            .filter(|(h, s, c, m)| {
+                m.overlaps(mask)
+                    && match (s, self.under.get(h)) {
+                        (Shape::Ramp { .. }, Some(u)) => {
+                            contact_above(center, shape, *c, s, *u).is_some()
+                        }
+                        _ => overlaps(*c, s, center, shape),
+                    }
+            })
             .map(|(h, ..)| *h)
             .collect()
     }
@@ -75,7 +94,10 @@ impl PhysicsServer for LinearPhysics {
         self.shapes
             .iter()
             .filter(|(.., m)| m.overlaps(mask))
-            .filter_map(|(h, s, c, _)| Some((*h, contact(center, shape, *c, s)?)))
+            .filter_map(|(h, s, c, _)| {
+                let under = self.under.get(h).copied().unwrap_or(DEEP);
+                Some((*h, contact_above(center, shape, *c, s, under)?))
+            })
             .collect()
     }
 

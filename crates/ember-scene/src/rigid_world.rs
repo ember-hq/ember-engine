@@ -252,7 +252,6 @@ fn pieces_of(
             restitution: m.restitution.max(0.0),
             layer: m.layer,
             mask: m.mask,
-            ground: None,
         });
     };
     for &child in tree.children(id) {
@@ -595,9 +594,8 @@ impl RigidWorld {
                 };
                 let mut pieces = Vec::new();
                 matter.collision_row_pieces(row, &mut pieces);
-                let pieces: Vec<RigidPiece> =
-                    pieces.iter().map(|p| rigid_piece(p, pose, &m, k)).collect();
-                rigid.replace_shapes(handle, &pieces);
+                let pieces: Vec<_> = pieces.iter().map(|p| rigid_piece(p, pose, &m, k)).collect();
+                rigid.replace_ground(handle, &pieces);
                 self.ground.insert(
                     (id, row),
                     GroundBox {
@@ -1122,12 +1120,17 @@ fn map_pieces(tree: &NodeTree, id: NodeId, m: &Material, k: f32) -> Vec<RigidPie
         map.collision_row_pieces(row, &mut runs);
     }
     runs.iter()
-        .map(|piece| rigid_piece(piece, global, m, k))
+        .map(|piece| rigid_piece(piece, global, m, k).0)
         .collect()
 }
 
 /// A colliding piece after `global`, in metres.
-fn rigid_piece(piece: &RowPiece, global: Affine2, m: &Material, k: f32) -> RigidPiece {
+fn rigid_piece(
+    piece: &RowPiece,
+    global: Affine2,
+    m: &Material,
+    k: f32,
+) -> (RigidPiece, Option<GroundEdge>) {
     let r = piece.rect;
     let center = global.transform_point2(Vec2::new(r.x + r.w / 2.0, r.y + r.h / 2.0));
     let shape = if piece.drop == [0.0; 2] {
@@ -1166,15 +1169,15 @@ fn rigid_piece(piece: &RowPiece, global: Affine2, m: &Material, k: f32) -> Rigid
         }
         edge
     });
-    RigidPiece {
+    let piece = RigidPiece {
         shape,
-        ground,
         density: m.density,
         friction: m.friction,
         restitution: m.restitution,
         layer: m.layer,
         mask: m.mask,
-    }
+    };
+    (piece, ground)
 }
 
 /// Give each carvable sprite that split off under a rigid body its own

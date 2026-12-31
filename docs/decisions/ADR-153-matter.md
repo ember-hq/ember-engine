@@ -76,7 +76,7 @@ blizzard's time went into sending many small pieces of the picture.
 14. **A walker wades.** Snow falls round someone who stands still, and leaves
    him in a hollow whose loose edge is higher than a step. A kinematic body
    that stood on the floor and pushes against matter gets up an edge of up to
-   `wade_height` (8 pixels, knee height, counted from where it last stood),
+   `matter_wade_height` (8 pixels, knee height, counted from where it last stood),
    1 pixel a step through snow and 2 on harder ground. It needs room for its
    shapes up there, and ground that one or two edge heights further on is no
    higher than the steepest floor would reach: that tells an edge from a steep

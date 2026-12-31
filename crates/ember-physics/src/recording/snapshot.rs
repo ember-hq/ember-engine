@@ -25,7 +25,10 @@ pub const SNAP_MAGIC: u32 = 0x32534E42;
 
 /// Bump this if any serialized data structure changes. (B2_SNAP_VERSION —
 /// restarted at 1 for the Rust field-order format)
-pub const SNAP_VERSION: u32 = 2;
+pub const SNAP_VERSION: u32 = 1;
+
+/// The image ends with the tops of its pieces of ground.
+pub const SNAP_FLAG_GROUND: u32 = 0x8000_0000;
 
 /// Image was built with validation (debug assertions). (B2_SNAP_FLAG_VALIDATION)
 pub const SNAP_FLAG_VALIDATION: u32 = 0x1;

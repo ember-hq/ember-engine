@@ -588,13 +588,13 @@ pub struct KinematicBody2D {
     /// pixels: out of a hollow in the snow, over a log. Higher edges are
     /// walls. Only matter counts, not tiles or other bodies.
     #[export]
-    pub wade_height: f32,
+    pub matter_wade_height: f32,
     /// What it weighs with all it carries, in kilograms: the ice of a
     /// Matter2D breaks under it when it is too thin. 0 weighs nothing.
     #[export]
-    pub mass: f32,
+    pub matter_mass: f32,
     /// How high it last stood on a floor, along `up_direction`: what
-    /// `wade_height` counts from.
+    /// `matter_wade_height` counts from.
     pub(crate) stood_at: f32,
     /// The velocity it was last moved with, before what it hit took from it.
     pub(crate) asked: Vec2,
@@ -620,8 +620,8 @@ impl Default for KinematicBody2D {
             up_direction: Vec2::NEG_Y,
             floor_max_angle: 45.0,
             max_slides: 4,
-            wade_height: 8.0,
-            mass: 0.0,
+            matter_wade_height: 8.0,
+            matter_mass: 0.0,
             stood_at: 0.0,
             asked: Vec2::ZERO,
             wading: 0,

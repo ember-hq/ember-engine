@@ -103,9 +103,6 @@ pub struct RigidPiece {
     pub restitution: f32,
     pub layer: u32,
     pub mask: u32,
-    /// Of a box or polygon that is one of many pieces of solid ground: its
-    /// top, so that nothing catches where two pieces meet.
-    pub ground: Option<GroundEdge>,
 }
 
 /// The top of a piece of ground, in the body's own space (metres).
@@ -130,7 +127,6 @@ impl RigidPiece {
             restitution: 0.0,
             layer: 1,
             mask: 1,
-            ground: None,
         }
     }
 }
@@ -201,6 +197,13 @@ pub trait RigidServer {
     /// It keeps its place, turn and speed (no jump). Returns how many
     /// pieces were refused (too small, too thin, too many corners).
     fn replace_shapes(&mut self, body: u64, pieces: &[RigidPiece]) -> usize;
+    /// [`replace_shapes`](Self::replace_shapes) for solid ground: a box or
+    /// polygon that is one of many pieces of it comes with its top, so that
+    /// nothing catches where two pieces meet.
+    fn replace_ground(&mut self, body: u64, pieces: &[(RigidPiece, Option<GroundEdge>)]) -> usize {
+        let pieces: Vec<RigidPiece> = pieces.iter().map(|(p, _)| p.clone()).collect();
+        self.replace_shapes(body, &pieces)
+    }
     /// Change damping, gravity scale, sleep, CCD and fixed rotation (not
     /// kind, place or speed).
     fn set_settings(&mut self, body: u64, def: &RigidBodyDef);
@@ -319,11 +322,6 @@ fn piece(p: &RigidPiece) -> phys::Piece {
         },
         layer: p.layer,
         mask: p.mask,
-        ground: p.ground.map(|g| phys::GroundEdge {
-            ends: g.ends.map(to_p),
-            past: g.past.map(|p| p.map(to_p)),
-            under: g.under.map(to_p),
-        }),
     }
 }
 
@@ -387,6 +385,21 @@ impl RigidServer for EmberRigid {
     fn replace_shapes(&mut self, body: u64, pieces: &[RigidPiece]) -> usize {
         let pieces: Vec<phys::Piece> = pieces.iter().map(piece).collect();
         self.world.replace_shapes(body, &pieces)
+    }
+
+    fn replace_ground(&mut self, body: u64, pieces: &[(RigidPiece, Option<GroundEdge>)]) -> usize {
+        let pieces: Vec<(phys::Piece, Option<phys::GroundEdge>)> = pieces
+            .iter()
+            .map(|(p, g)| {
+                let edge = g.map(|g| phys::GroundEdge {
+                    ends: g.ends.map(to_p),
+                    past: g.past.map(|p| p.map(to_p)),
+                    under: g.under.map(to_p),
+                });
+                (piece(p), edge)
+            })
+            .collect();
+        self.world.replace_ground_shapes(body, &pieces)
     }
 
     fn set_settings(&mut self, body: u64, def: &RigidBodyDef) {

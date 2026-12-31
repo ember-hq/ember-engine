@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::{ContactSim, contact_flags};
+use crate::collision::GroundTop;
 use crate::collision::LocalManifold;
 use crate::collision::Manifold;
 use crate::constants::linear_slop;
@@ -30,11 +31,12 @@ use crate::world::{PreSolveFcn, World};
 fn compute_manifold(
     shape_a: &Shape,
     shape_b: &Shape,
+    ground: Option<&GroundTop>,
     xf: Transform,
     cache: &mut SimplexCache,
 ) -> LocalManifold {
     use crate::collision::ShapeGeometry;
-    if let (Some(ground), ShapeGeometry::Polygon(a)) = (&shape_a.ground, &shape_a.geometry) {
+    if let (Some(ground), ShapeGeometry::Polygon(a)) = (ground, &shape_a.geometry) {
         return collide_ground(ground, a, &shape_b.geometry, xf, cache);
     }
     match (&shape_a.geometry, &shape_b.geometry) {
@@ -114,6 +116,31 @@ pub fn update_contact(
     transform_b: WorldTransform,
     center_offset_b: Vec2,
 ) -> bool {
+    update_contact_on(
+        ctx,
+        contact_sim,
+        shape_a,
+        transform_a,
+        center_offset_a,
+        shape_b,
+        transform_b,
+        center_offset_b,
+        None,
+    )
+}
+
+/// [`update_contact`], where `shape_a` may be a piece of solid ground.
+pub(crate) fn update_contact_on(
+    ctx: &ContactUpdateContext,
+    contact_sim: &mut ContactSim,
+    shape_a: &Shape,
+    transform_a: WorldTransform,
+    center_offset_a: Vec2,
+    shape_b: &Shape,
+    transform_b: WorldTransform,
+    center_offset_b: Vec2,
+    ground_a: Option<&GroundTop>,
+) -> bool {
     // Save old manifold
     let mut old_manifold = contact_sim.manifold;
 
@@ -123,7 +150,13 @@ pub fn update_contact(
     // retained far from the origin.
     // anchorB = worldPoint - pB = rot(qA, localAnchorA) + pA - pB = anchorA + (pA - pB)
     let relative_transform = inv_mul_world_transforms(transform_a, transform_b);
-    let local = compute_manifold(shape_a, shape_b, relative_transform, &mut contact_sim.cache);
+    let local = compute_manifold(
+        shape_a,
+        shape_b,
+        ground_a,
+        relative_transform,
+        &mut contact_sim.cache,
+    );
 
     contact_sim.manifold = Manifold::default();
     contact_sim.manifold.normal = rotate_vector(transform_a.q, local.normal);

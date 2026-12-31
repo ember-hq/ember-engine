@@ -798,8 +798,8 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `up_direction` | vector | `vec2(0, -1)` | Which way is up, to tell floors from walls and ceilings. (0, -1) is up the screen. |
 | `floor_max_angle` | number | `45` | How steep a slope can be and still count as a floor, in degrees from up. |
 | `max_slides` | integer | `4` | How many surfaces it may slide along in one move. 4 is plenty. |
-| `wade_height` | number | `8` | How high an edge of a Matter2D it gets up by walking into it, in pixels: out of a hollow in the snow, over a log. Higher edges are walls. Only matter counts, not tiles or other bodies. |
-| `mass` | number | `0` | What it weighs with all it carries, in kilograms: the ice of a Matter2D breaks under it when it is too thin. 0 weighs nothing. |
+| `matter_wade_height` | number | `8` | How high an edge of a Matter2D it gets up by walking into it, in pixels: out of a hollow in the snow, over a log. Higher edges are walls. Only matter counts, not tiles or other bodies. |
+| `matter_mass` | number | `0` | What it weighs with all it carries, in kilograms: the ice of a Matter2D breaks under it when it is too thin. 0 weighs nothing. |
 
 ### Label
 

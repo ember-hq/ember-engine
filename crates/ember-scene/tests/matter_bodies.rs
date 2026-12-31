@@ -530,11 +530,11 @@ fn a_higher_edge_is_a_wall() {
     // As high as it is told to.
     let (mut g, id) = hollow("stone", 10);
     let body = g.tree.get_as_mut::<KinematicBody2D>(id).unwrap();
-    body.wade_height = 11.0;
+    body.matter_wade_height = 11.0;
     assert!(wade(&mut g, id, 45.0, 60).0 > 9.0);
     let (mut g, id) = hollow("stone", 5);
     let body = g.tree.get_as_mut::<KinematicBody2D>(id).unwrap();
-    body.wade_height = 0.0;
+    body.matter_wade_height = 0.0;
     assert!(wade(&mut g, id, 45.0, 60).0 < 0.1);
 }
 

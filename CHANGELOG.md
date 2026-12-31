@@ -20,7 +20,7 @@ the starter kit.
 - **Bodies stand on `Matter2D`.** Kinematic and rigid bodies rest on soil,
   stone, wood, ice and lying snow (`collision_layer`), and leave tracks in the
   snow (`stride` apart). A `KinematicBody2D` wades out of loose snow and gets
-  up edges of up to `wade_height` pixels (8) without a jump; higher edges and
+  up edges of up to `matter_wade_height` pixels (8) without a jump; higher edges and
   slopes steeper than a floor stop it. `physics.ray` meets matter by its
   pixels. Only the ground near bodies has collision. `press_snow` now presses
   as deep as a body sinks: up to 3 pixels in fresh snow.
@@ -49,7 +49,7 @@ the starter kit.
   branches of a `CarvableSprite` and slides off steep ones, falling trunks and
   sleds push it and loose soil aside, and water carries what is lighter than it. Ice breaks
   under what is too heavy for it, after a creak: the signals `ice_creaked` and
-  `ice_broke`, and `KinematicBody2D.mass`. Off until a game sets the mask.
+  `ice_broke`, and `KinematicBody2D.matter_mass`. Off until a game sets the mask.
 - **`Grains2D`: sand, a hundred thousand grains of it.** Small round
   bodies that fall, pile up at a slope, run through gaps, turn wheels and
   carry crates, all in one node, on all of the processor's cores. Scripts
