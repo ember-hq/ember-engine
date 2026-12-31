@@ -32,6 +32,7 @@ pub mod physics;
 pub mod rendering;
 pub mod rounded;
 pub mod shader;
+pub mod sound;
 pub mod stats;
 pub mod transform;
 pub mod types;
@@ -57,6 +58,7 @@ pub use shader::{
     Builtin, Material, ParamKind, ShaderCode, ShaderError, ShaderId, ShaderParam, ShaderRef,
     ShaderTarget, ShaderVariant,
 };
+pub use sound::{Levels, Mix, PlayOptions, SoundGroup};
 pub use stats::RenderStats;
 pub use transform::TransformStack;
 pub use types::{

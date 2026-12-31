@@ -297,6 +297,11 @@ impl PlaySession {
         };
         play.tree.set_action_map(play.base_actions.clone());
         play.sync_scene_actions();
+        // The project's volume groups, for the scripts that name them.
+        if let Some(assets) = &play.assets {
+            let mix = ember_scene::sound_mix::project_mix(assets);
+            ember_servers::AudioServer::set_mix(&mut play.backends.audio, &mix);
+        }
         // Sets found next to the scene, for maps the project's paths
         // missed, before `ready` loads their atlas.
         play.resolve_tile_sets();

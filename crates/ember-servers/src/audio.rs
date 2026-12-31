@@ -4,7 +4,7 @@
 //! device (`ember-audio-cpal`, ADR-142); the web's is the browser
 //! (`ember-audio-web`, ADR-149). A game hears the same from both.
 
-use crate::{AudioClipId, AudioFeature, ServerError, SoundId};
+use crate::{AudioClipId, AudioFeature, Mix, PlayOptions, ServerError, SoundId};
 
 pub trait AudioServer {
     /// Play `clip` at `volume` (0..1) and `pitch` (1.0 = normal, see
@@ -16,6 +16,33 @@ pub trait AudioServer {
     /// Play `clip` on a loop at `volume` (0..1) until `stop` or
     /// `stop_all` (ADR-043). Music is a looped clip.
     fn play_looped(&mut self, clip: AudioClipId, volume: f32) -> SoundId;
+
+    /// Play `clip` as `options` says, in the group the mix gives it
+    /// (ADR-157). The default knows no groups: it plays or loops.
+    fn play_with(&mut self, clip: AudioClipId, options: &PlayOptions) -> SoundId {
+        if options.looped {
+            self.play_looped(clip, options.volume)
+        } else {
+            self.play(clip, options.volume, options.pitch)
+        }
+    }
+
+    /// The game's volume groups (ADR-157): what is playing follows.
+    fn set_mix(&mut self, _mix: &Mix) {}
+
+    /// The mix in use, of a server that knows groups.
+    fn mix(&self) -> Option<&Mix> {
+        None
+    }
+
+    /// The player's volume of a group, 0..1, over the mix's own: what is
+    /// playing follows. It stays when the mix changes.
+    fn set_group_volume(&mut self, _group: &str, _volume: f32) {}
+
+    /// The player's volume of a group: 1 until set.
+    fn group_volume(&self, _group: &str) -> f32 {
+        1.0
+    }
 
     /// Whether `clip` can play now. A backend that decodes in the
     /// background (the web) reports `false` until it is done, and a

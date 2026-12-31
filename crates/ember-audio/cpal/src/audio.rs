@@ -11,8 +11,10 @@ use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ember_servers::mixer::{Mixer, Order, Pcm};
-use ember_servers::{AudioClipId, AudioFeature, AudioServer, ServerError, SoundId};
+use ember_servers::mixer::{Mixer, Order, Pcm, unit};
+use ember_servers::{
+    AudioClipId, AudioFeature, AudioServer, Levels, Mix, PlayOptions, ServerError, SoundId,
+};
 
 use crate::device::{self, Output};
 use crate::feed::Feed;
@@ -66,9 +68,26 @@ pub struct CpalAudio {
     master: f32,
     next_clip: u64,
     next_sound: u64,
-    /// The sounds started and not stopped: their clip, and when one
-    /// that is not looped is over.
-    sounds: HashMap<SoundId, (AudioClipId, Option<Instant>)>,
+    /// The sounds started and not stopped.
+    sounds: HashMap<SoundId, Playing>,
+    /// The volume groups: the mixer is told each sound's volume with its
+    /// group's already in it.
+    levels: Levels,
+}
+
+struct Playing {
+    clip: AudioClipId,
+    /// When one that is not looped is over.
+    ends: Option<Instant>,
+    /// Its own volume, before its group's.
+    volume: f32,
+    group: String,
+}
+
+impl Playing {
+    fn over(&self) -> bool {
+        self.ends.is_some_and(|end| Instant::now() >= end)
+    }
 }
 
 /// What a [`CpalAudio`] made by [`CpalAudio::to_buffer`] plays: asked
@@ -132,6 +151,7 @@ impl CpalAudio {
             next_clip: 0,
             next_sound: 0,
             sounds: HashMap::new(),
+            levels: Levels::default(),
         }
     }
 
@@ -189,7 +209,22 @@ impl CpalAudio {
         }
     }
 
-    fn start(&mut self, clip: AudioClipId, volume: f32, pitch: f32, looped: bool) -> SoundId {
+    /// Tell the mixer the volume of every sound again: a group's moved.
+    fn follow_levels(&mut self) {
+        let volumes: Vec<(SoundId, f32)> = self
+            .sounds
+            .iter()
+            .filter(|(_, s)| !s.over())
+            .map(|(id, s)| (*id, s.volume * self.levels.gain(&s.group)))
+            .collect();
+        for (sound, volume) in volumes {
+            self.tell(Order::Volume(sound, volume));
+        }
+    }
+
+    fn start(&mut self, clip: AudioClipId, options: &PlayOptions) -> SoundId {
+        let PlayOptions { volume, looped, .. } = *options;
+        let pitch = if looped { 1.0 } else { options.pitch };
         self.next_sound += 1;
         let sound = SoundId::new(self.next_sound);
         if let Some(pcm) = self.clips.get(&clip).cloned() {
@@ -201,12 +236,26 @@ impl CpalAudio {
                 1.0
             });
             let ends = (!looped).then(|| Instant::now() + Duration::from_secs_f64(seconds / speed));
-            self.sounds.insert(sound, (clip, ends));
+            let group = self
+                .levels
+                .mix()
+                .group_of(options.group, options.path, looped)
+                .to_string();
+            let heard = unit(volume) * self.levels.gain(&group);
+            self.sounds.insert(
+                sound,
+                Playing {
+                    clip,
+                    ends,
+                    volume: unit(volume),
+                    group,
+                },
+            );
             self.tell(Order::Play {
                 sound,
                 of: clip,
                 clip: pcm,
-                volume,
+                volume: heard,
                 pitch,
                 looped,
             });
@@ -223,11 +272,33 @@ impl Default for CpalAudio {
 
 impl AudioServer for CpalAudio {
     fn play(&mut self, clip: AudioClipId, volume: f32, pitch: f32) -> SoundId {
-        self.start(clip, volume, pitch, false)
+        self.start(clip, &PlayOptions::new().volume(volume).pitch(pitch))
     }
 
     fn play_looped(&mut self, clip: AudioClipId, volume: f32) -> SoundId {
-        self.start(clip, volume, 1.0, true)
+        self.start(clip, &PlayOptions::new().volume(volume).looped(true))
+    }
+
+    fn play_with(&mut self, clip: AudioClipId, options: &PlayOptions) -> SoundId {
+        self.start(clip, options)
+    }
+
+    fn set_mix(&mut self, mix: &Mix) {
+        self.levels.set_mix(mix.clone());
+        self.follow_levels();
+    }
+
+    fn mix(&self) -> Option<&Mix> {
+        Some(self.levels.mix())
+    }
+
+    fn set_group_volume(&mut self, group: &str, volume: f32) {
+        self.levels.set_player(group, volume);
+        self.follow_levels();
+    }
+
+    fn group_volume(&self, group: &str) -> f32 {
+        self.levels.player(group)
     }
 
     fn is_clip_ready(&self, clip: AudioClipId) -> bool {
@@ -235,13 +306,18 @@ impl AudioServer for CpalAudio {
     }
 
     fn set_volume(&mut self, sound: SoundId, volume: f32) {
+        let volume = match self.sounds.get_mut(&sound) {
+            Some(s) => {
+                s.volume = unit(volume);
+                s.volume * self.levels.gain(&s.group)
+            }
+            None => volume,
+        };
         self.tell(Order::Volume(sound, volume));
     }
 
     fn is_playing(&self, sound: SoundId) -> bool {
-        self.sounds
-            .get(&sound)
-            .is_some_and(|(_, ends)| ends.is_none_or(|end| Instant::now() < end))
+        self.sounds.get(&sound).is_some_and(|s| !s.over())
     }
 
     fn stop(&mut self, sound: SoundId) {
@@ -277,9 +353,7 @@ impl AudioServer for CpalAudio {
     /// lost.
     fn flush(&mut self) {
         self.send_late();
-        let now = Instant::now();
-        self.sounds
-            .retain(|_, (_, ends)| ends.is_none_or(|end| now < end));
+        self.sounds.retain(|_, s| !s.over());
         self.retired.retain(|clip| Arc::strong_count(clip) > 1);
         let now = Instant::now();
         if let End::Device(output) = &self.end
@@ -319,7 +393,7 @@ impl AudioServer for CpalAudio {
 
     fn destroy_clip(&mut self, clip: AudioClipId) {
         if let Some(pcm) = self.clips.remove(&clip) {
-            self.sounds.retain(|_, (of, _)| *of != clip);
+            self.sounds.retain(|_, s| s.clip != clip);
             self.tell(Order::StopClip(clip));
             self.retired.push(pcm);
         }
@@ -334,6 +408,7 @@ impl AudioServer for CpalAudio {
 mod tests {
     use super::*;
     use crate::decode::wav;
+    use ember_servers::SoundGroup;
 
     const RATE: u32 = 8_000;
     /// More frames than a change of volume takes.
@@ -370,6 +445,28 @@ mod tests {
         );
         assert_eq!(out[400], [0.0; 2]);
         assert_eq!(tap.voices(), 0);
+    }
+
+    #[test]
+    fn a_group_is_heard_on_what_plays_and_on_what_comes() {
+        let (mut audio, tap) = CpalAudio::to_buffer(RATE);
+        let clip = level(&mut audio, 16_384, 4_000);
+        let cave = SoundGroup::new("cave").volume(0.5);
+        audio.set_mix(&Mix::new(vec![cave], vec![("a/".into(), "cave".into())]).unwrap());
+        let music = audio.play_looped(clip, 1.0);
+        audio.play_with(clip, &PlayOptions::new().path("a/b.wav"));
+        assert!(near(last(&tap.render(FADE)), 0.5 + 0.25));
+        audio.set_group_volume("music", 0.5);
+        assert!(near(last(&tap.render(FADE)), 0.25 + 0.25));
+        // A sound's own volume stays under its group's.
+        audio.set_volume(music, 0.5);
+        assert!(near(last(&tap.render(FADE)), 0.125 + 0.25));
+        audio.set_group_volume("cave", 0.0);
+        assert!(near(last(&tap.render(FADE)), 0.125));
+        // Without the mix the player's volumes stay.
+        audio.set_mix(&Mix::default());
+        assert_eq!(audio.group_volume("music"), 0.5);
+        assert!(near(last(&tap.render(FADE)), 0.125 + 0.5));
     }
 
     #[test]

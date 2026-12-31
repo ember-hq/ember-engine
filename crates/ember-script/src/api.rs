@@ -29,6 +29,7 @@
 //! | `tree.view_size()` | the screen's size in screen units, grown by the canvas fit |
 //! | `audio.play(clip, volume?, pitch?)` | play a sound once |
 //! | `audio.set_master_volume(v)` / `audio.master_volume()` | every sound, 0..1 |
+//! | `audio.set_group_volume(g, v)` / `audio.group_volume(g)` | one volume group |
 //! | `physics.ray(from, to, mask?)` | the first body on a line, where and on which side |
 //! | `time.now()` / `time.delta()` / `time.frame()` | the tree's clock |
 //! | `time.real_delta()` / `time.real_now()` | real seconds, the time scale aside (v0.5 E1) |
@@ -54,7 +55,7 @@ use crate::ScriptVm;
 use crate::host::Shared;
 use crate::node::{NodeHandle, located};
 use ember_core::Variant;
-use ember_servers::{AudioServer, SoundId};
+use ember_servers::{AudioServer, PlayOptions, SoundId};
 use glam::Vec2;
 use mlua::{AnyUserData, FromLua, Function, Lua, Table, UserData, UserDataMethods, Value, Vector};
 use std::rc::{Rc, Weak};
@@ -1106,13 +1107,52 @@ impl UserData for Sound {
     }
 }
 
+/// The group `audio.play`'s last argument asks for.
+fn play_group(options: &Table) -> Result<String, String> {
+    let mut group = String::new();
+    for pair in options.pairs::<String, mlua::Value>() {
+        let (key, value) = pair.map_err(|e| e.to_string())?;
+        match (key.as_str(), value) {
+            ("group", mlua::Value::String(name)) => group = name.to_string_lossy().to_string(),
+            ("group", _) => return Err("`group` is a name".into()),
+            _ => return Err(format!("there is no option `{key}` (there is `group`)")),
+        }
+    }
+    Ok(group)
+}
+
+/// Refuse a group the mix does not have: a typo would be silent.
+fn check_group(audio: &dyn AudioServer, group: &str) -> Result<(), String> {
+    match audio.mix() {
+        Some(mix) if !group.is_empty() && mix.group(group).is_none() => {
+            let names: Vec<&str> = mix.groups().iter().map(|g| g.name.as_str()).collect();
+            Err(format!(
+                "there is no group `{group}` (there are: {})",
+                names.join(", ")
+            ))
+        }
+        _ => Ok(()),
+    }
+}
+
 fn audio(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
     let t = lua.create_table()?;
     let s = shared.clone();
     t.raw_set(
         "play",
         lua.create_function(
-            move |lua, (path, volume, pitch): (String, Option<f32>, Option<f32>)| {
+            move |lua,
+                  (path, volume, pitch, options): (
+                String,
+                Option<f32>,
+                Option<f32>,
+                Option<Table>,
+            )| {
+                let group = match &options {
+                    Some(options) => play_group(options)
+                        .map_err(|e| located(lua, format!("`audio.play`: {e}")))?,
+                    None => String::new(),
+                };
                 let cached = s.clips.borrow().get(&path).map(|h| h.get().id);
                 let played = s.with_ctx(|ctx, _| {
                     let clip = match cached {
@@ -1129,11 +1169,13 @@ fn audio(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
                             id
                         }
                     };
-                    Ok::<_, String>(ctx.audio().play(
-                        clip,
-                        volume.unwrap_or(1.0),
-                        pitch.unwrap_or(1.0),
-                    ))
+                    check_group(ctx.audio(), &group)?;
+                    let options = PlayOptions::new()
+                        .volume(volume.unwrap_or(1.0))
+                        .pitch(pitch.unwrap_or(1.0))
+                        .group(&group)
+                        .path(&path);
+                    Ok::<_, String>(ctx.audio().play_with(clip, &options))
                 })?;
                 let sound =
                     played.map_err(|e| located(lua, format!("`audio.play`: {path}: {e}")))?;
@@ -1167,6 +1209,29 @@ fn audio(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
                 Ok::<_, String>(ctx.audio().is_clip_ready(clip))
             })?;
             ready.map_err(|e| located(lua, format!("`audio.is_ready`: {path}: {e}")))
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "set_group_volume",
+        lua.create_function(move |lua, (group, volume): (String, f32)| {
+            let set = s.with_ctx(|ctx, _| {
+                check_group(ctx.audio(), &group)?;
+                ctx.audio().set_group_volume(&group, volume);
+                Ok::<_, String>(())
+            })?;
+            set.map_err(|e| located(lua, format!("`audio.set_group_volume`: {e}")))
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "group_volume",
+        lua.create_function(move |lua, group: String| {
+            let volume = s.with_ctx(|ctx, _| {
+                check_group(ctx.audio(), &group)?;
+                Ok::<_, String>(ctx.audio().group_volume(&group))
+            })?;
+            volume.map_err(|e| located(lua, format!("`audio.group_volume`: {e}")))
         })?,
     )?;
     let s = shared.clone();

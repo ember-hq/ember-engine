@@ -3,7 +3,9 @@
 use std::collections::HashSet;
 
 use ember_servers::mixer::{MAX_VOICES, RAMP_SECONDS, playable_pitch, unit};
-use ember_servers::{AudioClipId, AudioFeature, AudioServer, ServerError, SoundId};
+use ember_servers::{
+    AudioClipId, AudioFeature, AudioServer, Levels, Mix, PlayOptions, ServerError, SoundId,
+};
 
 use crate::page::{Decoding, Page, Volume};
 use crate::ramp::Ramp;
@@ -22,7 +24,11 @@ const KEPT: f64 = 0.25;
 struct Voice {
     sound: SoundId,
     clip: AudioClipId,
+    /// What the page plays it at: its own volume times its group's.
     volume: Ramp,
+    /// Its own volume.
+    own: f32,
+    group: String,
     looped: bool,
     /// When it is over; never, for a loop nobody stopped.
     ends: Option<f64>,
@@ -60,6 +66,8 @@ pub struct WebAudio<P: Page> {
     next_sound: u64,
     /// A sound the browser refused was told of.
     refusal_told: bool,
+    /// The volume groups.
+    levels: Levels,
 }
 
 impl<P: Page> WebAudio<P> {
@@ -74,12 +82,22 @@ impl<P: Page> WebAudio<P> {
             next_clip: 0,
             next_sound: 0,
             refusal_told: false,
+            levels: Levels::default(),
         }
     }
 
     /// Clips still decoding, as of the last `flush`.
     pub fn pending_clips(&self) -> usize {
         self.waiting.len()
+    }
+
+    /// Give every sound its group's volume again: one moved.
+    fn follow_levels(&mut self) {
+        let Some(page) = &mut self.page else { return };
+        for v in &mut self.voices {
+            let to = v.own * self.levels.gain(&v.group);
+            move_to(page, v, to);
+        }
     }
 
     /// Let go of the sounds that are over.
@@ -118,7 +136,16 @@ impl<P: Page> WebAudio<P> {
         true
     }
 
-    fn start(&mut self, clip: AudioClipId, volume: f32, pitch: f32, looped: bool) -> SoundId {
+    fn start(&mut self, clip: AudioClipId, options: &PlayOptions) -> SoundId {
+        let looped = options.looped;
+        let pitch = if looped { 1.0 } else { options.pitch };
+        let own = unit(options.volume);
+        let group = self
+            .levels
+            .mix()
+            .group_of(options.group, options.path, looped)
+            .to_string();
+        let volume = own * self.levels.gain(&group);
         self.next_sound += 1;
         let sound = SoundId::new(self.next_sound);
         let seconds = match &self.page {
@@ -140,6 +167,8 @@ impl<P: Page> WebAudio<P> {
                 sound,
                 clip,
                 volume: Ramp::held(volume),
+                own,
+                group,
                 looped,
                 ends: (!looped).then(|| page.now() + seconds / f64::from(pitch)),
                 ending: false,
@@ -197,6 +226,20 @@ fn turn(page: &mut impl Page, volume: Volume, was: Ramp, to: f32) -> Ramp {
     ramp
 }
 
+/// Move a voice's volume to `to`. A game may say the same volume every
+/// frame: said once.
+fn move_to(page: &mut impl Page, v: &mut Voice, to: f32) {
+    if v.ending || v.volume.to == to {
+        return;
+    }
+    let of = Volume::Of(v.sound);
+    v.volume = if v.new || !page.running() {
+        put(page, of, to)
+    } else {
+        turn(page, of, v.volume, to)
+    };
+}
+
 /// Put `volume` at `to` at once: nobody hears it move.
 fn put(page: &mut impl Page, volume: Volume, to: f32) -> Ramp {
     page.set(volume, to);
@@ -205,11 +248,33 @@ fn put(page: &mut impl Page, volume: Volume, to: f32) -> Ramp {
 
 impl<P: Page> AudioServer for WebAudio<P> {
     fn play(&mut self, clip: AudioClipId, volume: f32, pitch: f32) -> SoundId {
-        self.start(clip, volume, pitch, false)
+        self.start(clip, &PlayOptions::new().volume(volume).pitch(pitch))
     }
 
     fn play_looped(&mut self, clip: AudioClipId, volume: f32) -> SoundId {
-        self.start(clip, volume, 1.0, true)
+        self.start(clip, &PlayOptions::new().volume(volume).looped(true))
+    }
+
+    fn play_with(&mut self, clip: AudioClipId, options: &PlayOptions) -> SoundId {
+        self.start(clip, options)
+    }
+
+    fn set_mix(&mut self, mix: &Mix) {
+        self.levels.set_mix(mix.clone());
+        self.follow_levels();
+    }
+
+    fn mix(&self) -> Option<&Mix> {
+        Some(self.levels.mix())
+    }
+
+    fn set_group_volume(&mut self, group: &str, volume: f32) {
+        self.levels.set_player(group, volume);
+        self.follow_levels();
+    }
+
+    fn group_volume(&self, group: &str) -> f32 {
+        self.levels.player(group)
     }
 
     /// Whether the browser is done with `clip`. One it could not decode
@@ -224,20 +289,13 @@ impl<P: Page> AudioServer for WebAudio<P> {
     }
 
     fn set_volume(&mut self, sound: SoundId, volume: f32) {
-        let Some(page) = &mut self.page else { return };
-        let to = unit(volume);
-        let voice = self.voices.iter_mut().find(|v| v.sound == sound);
-        // A game may say the same volume every frame: said once.
-        if let Some(v) = voice
-            && !v.ending
-            && v.volume.to != to
-        {
-            let of = Volume::Of(sound);
-            v.volume = if v.new || !page.running() {
-                put(page, of, to)
-            } else {
-                turn(page, of, v.volume, to)
-            };
+        let Some(v) = self.voices.iter_mut().find(|v| v.sound == sound) else {
+            return;
+        };
+        v.own = unit(volume);
+        let to = v.own * self.levels.gain(&v.group);
+        if let Some(page) = &mut self.page {
+            move_to(page, v, to);
         }
     }
 
@@ -548,6 +606,25 @@ mod tests {
         page.edit().running = true;
         assert_eq!(page.heard(music), 0.25);
         assert_eq!(page.get().nodes[&music].started, 0.0);
+    }
+
+    #[test]
+    fn a_group_is_heard_on_what_plays_and_on_what_comes() {
+        let (mut audio, page) = audio(true);
+        let clip = clip(&mut audio, &page, 9.0);
+        let cave = ember_servers::SoundGroup::new("cave").volume(0.5);
+        audio.set_mix(&Mix::new(vec![cave], vec![]).unwrap());
+        let music = audio.play_looped(clip, 1.0);
+        let drip = audio.play_with(clip, &PlayOptions::new().group("cave"));
+        assert_eq!((page.heard(music), page.heard(drip)), (1.0, 0.5));
+        frame(&mut audio, &page);
+        audio.set_group_volume("music", 0.5);
+        audio.set_group_volume("cave", 0.5);
+        frame(&mut audio, &page);
+        assert_eq!((page.heard(music), page.heard(drip)), (0.5, 0.25));
+        audio.set_volume(music, 0.5);
+        frame(&mut audio, &page);
+        assert_eq!(page.heard(music), 0.25);
     }
 
     #[test]

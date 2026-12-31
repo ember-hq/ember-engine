@@ -733,7 +733,11 @@ impl AnimationPlayer {
                     self.clips.insert(key.clip.clone(), clip);
                 }
                 let clip = self.clips[&key.clip].get().id;
-                let sound = ctx.audio().play(clip, key.volume, key.pitch);
+                let options = ember_servers::PlayOptions::new()
+                    .volume(key.volume)
+                    .pitch(key.pitch)
+                    .path(&key.clip);
+                let sound = ctx.audio().play_with(clip, &options);
                 ctx.own_sound(sound);
                 self.sounds.push(sound);
             }
