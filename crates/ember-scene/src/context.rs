@@ -611,6 +611,24 @@ impl<'a> NodeContext<'a> {
         }
     }
 
+    pub(crate) fn run_script_timer(&mut self, target: NodeId, timer: u64) {
+        let Some(host) = self.scripts else { return };
+        let Some(instance) = self.tree.live_instance(target) else {
+            return;
+        };
+        let Some(mut node) = self.tree.check_out(target) else {
+            return;
+        };
+        let outer = self.current;
+        self.current = target;
+        let result = host.run_timer(instance, timer, node.as_mut(), self);
+        self.current = outer;
+        self.tree.check_in(target, node);
+        if let Err(message) = result {
+            self.tree.script_failed(target, message);
+        }
+    }
+
     /// Instantiate the scene at `path` (through the `AssetServer`, with
     /// `classes`) under `parent`, now: its nodes are in the tree at
     /// once, readied at the end of the pass. The new root's id.

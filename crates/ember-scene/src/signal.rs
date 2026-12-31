@@ -19,6 +19,17 @@ struct HandlerEntry {
     target: NodeId,
     // An `Arc<Handler<T>>` with `T` erased.
     handler: Arc<dyn Any + Send + Sync>,
+    /// What a script connected, so a script can take it back.
+    script: Option<ScriptLink>,
+}
+
+/// A script's connection: from whom (`None`: anyone), which signal, and
+/// the function it calls.
+#[derive(PartialEq)]
+struct ScriptLink {
+    source: Option<NodeId>,
+    signal: String,
+    method: String,
 }
 
 /// One snapshot entry: connection id, target, handler.
@@ -55,6 +66,7 @@ impl SignalTable {
                 id,
                 target,
                 handler: Arc::new(handler),
+                script: None,
             });
         id
     }
@@ -75,6 +87,44 @@ impl SignalTable {
 
     pub fn disconnect_by_id(&mut self, id: u64) {
         self.disconnect_ids(&[id]);
+    }
+
+    /// Note that connection `id` is a script's.
+    pub(crate) fn mark_script(
+        &mut self,
+        id: u64,
+        source: Option<NodeId>,
+        signal: &str,
+        method: &str,
+    ) {
+        if let Some(entry) = self.handlers.values_mut().flatten().find(|e| e.id == id) {
+            entry.script = Some(ScriptLink {
+                source,
+                signal: signal.to_string(),
+                method: method.to_string(),
+            });
+        }
+    }
+
+    /// Remove the script connections from `source`'s `signal` to
+    /// `target`'s function `method`. Whether there was one.
+    pub fn disconnect_script(
+        &mut self,
+        target: NodeId,
+        source: Option<NodeId>,
+        signal: &str,
+        method: &str,
+    ) -> bool {
+        let link = ScriptLink {
+            source,
+            signal: signal.to_string(),
+            method: method.to_string(),
+        };
+        let before = self.len();
+        for list in self.handlers.values_mut() {
+            list.retain(|e| e.target != target || e.script.as_ref() != Some(&link));
+        }
+        self.len() < before
     }
 
     /// Remove every `T` handler targeting `target`.

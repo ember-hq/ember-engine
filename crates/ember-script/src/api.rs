@@ -54,9 +54,10 @@ use crate::ScriptVm;
 use crate::host::Shared;
 use crate::node::{NodeHandle, located};
 use ember_core::Variant;
+use ember_servers::{AudioServer, SoundId};
 use glam::Vec2;
-use mlua::{AnyUserData, FromLua, Lua, Table, Value, Vector};
-use std::rc::Rc;
+use mlua::{AnyUserData, FromLua, Function, Lua, Table, UserData, UserDataMethods, Value, Vector};
+use std::rc::{Rc, Weak};
 
 fn vector(v: Vec2) -> Vector {
     Vector::new(v.x, v.y, 0.0)
@@ -186,6 +187,39 @@ fn input(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
         "vector",
         lua.create_function(move |_, (l, r, u, d): (String, String, String, String)| {
             s.with_ctx(|ctx, _| vector(ctx.input().action_vector(&l, &r, &u, &d)))
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "last_device",
+        lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.tree().last_device()))?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "bindings",
+        lua.create_function(move |lua, name: String| {
+            let action = s.with_ctx(|ctx, _| {
+                ctx.tree()
+                    .action_map()
+                    .and_then(|m| m.actions.iter().find(|a| a.name == name))
+                    .cloned()
+            })?;
+            let Some(a) = action else {
+                return Ok(None);
+            };
+            // Named as `input.key_down` and the actions file name them.
+            fn names<T: serde::Serialize>(lua: &Lua, list: &[T]) -> mlua::Result<Table> {
+                let t = lua.create_table()?;
+                for item in list {
+                    t.raw_push(ron::to_string(item).map_err(mlua::Error::external)?)?;
+                }
+                Ok(t)
+            }
+            let t = lua.create_table()?;
+            t.raw_set("keys", names(lua, &a.keys)?)?;
+            t.raw_set("gamepad", names(lua, &a.gamepad)?)?;
+            t.raw_set("mouse", names(lua, &a.mouse)?)?;
+            Ok(Some(t))
         })?,
     )?;
     let s = shared.clone();
@@ -879,6 +913,63 @@ fn tree(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
     )?;
     let s = shared.clone();
     t.raw_set(
+        "after",
+        lua.create_function(move |lua, (seconds, f): (f32, Function)| {
+            let Some(frame) = s.frame.get() else {
+                return Err(located(lua, "`tree.after` is for a node's script".into()));
+            };
+            if !seconds.is_finite() {
+                return Err(located(
+                    lua,
+                    "`tree.after`: the seconds must be a number".into(),
+                ));
+            }
+            let timer = s.next_timer.get();
+            s.next_timer.set(timer + 1);
+            s.timers.borrow_mut().insert(timer, (frame.instance, f));
+            s.with_ctx(|ctx, _| ctx.tree().script_after(frame.id, seconds, timer))
+        })?,
+    )?;
+    // Persistent nodes (ADR-059).
+    let s = shared.clone();
+    t.raw_set(
+        "keep",
+        lua.create_function(move |lua, ud: AnyUserData| {
+            let (id, name) = {
+                let h = ud
+                    .borrow::<NodeHandle>()
+                    .map_err(|_| located(lua, "`tree.keep` takes a node".into()))?;
+                (h.id, h.with_node(|n| n.name().to_string())?)
+            };
+            let refused = s.with_ctx(|ctx, _| {
+                let tree = ctx.tree();
+                if tree.root() == Some(id) {
+                    return Some("the scene's root cannot be kept".to_string());
+                }
+                if tree.find_persistent(&name).is_some_and(|other| other != id) {
+                    return Some(format!("a node named `{name}` is kept already"));
+                }
+                ctx.make_persistent(id);
+                None
+            })?;
+            match refused {
+                Some(why) => Err(located(lua, format!("`tree.keep`: {why}"))),
+                None => Ok(()),
+            }
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "kept",
+        lua.create_function(move |lua, name: String| {
+            match s.with_ctx(|ctx, _| ctx.tree().find_persistent(&name))? {
+                Some(id) => node(lua, &s, id),
+                None => Ok(Value::Nil),
+            }
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
         "view_size",
         lua.create_function(move |_, ()| {
             let r = s.with_ctx(|ctx, _| ctx.viewport())?;
@@ -987,6 +1078,34 @@ fn new_node(
     }
 }
 
+/// What `audio.play` gives back: one playing sound.
+struct Sound {
+    shared: Weak<Shared>,
+    id: SoundId,
+}
+
+impl Sound {
+    fn audio<R>(&self, f: impl FnOnce(&mut dyn AudioServer, SoundId) -> R) -> mlua::Result<R> {
+        let shared = self
+            .shared
+            .upgrade()
+            .ok_or_else(|| mlua::Error::runtime("the game of this sound is gone"))?;
+        shared.with_ctx(|ctx, _| f(ctx.audio(), self.id))
+    }
+}
+
+impl UserData for Sound {
+    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+        methods.add_method("stop", |_, this, ()| this.audio(|a, id| a.stop(id)));
+        methods.add_method("set_volume", |_, this, volume: f32| {
+            this.audio(|a, id| a.set_volume(id, volume.clamp(0.0, 1.0)))
+        });
+        methods.add_method("is_playing", |_, this, ()| {
+            this.audio(|a, id| a.is_playing(id))
+        });
+    }
+}
+
 fn audio(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
     let t = lua.create_table()?;
     let s = shared.clone();
@@ -1010,13 +1129,45 @@ fn audio(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
                             id
                         }
                     };
-                    ctx.audio()
-                        .play(clip, volume.unwrap_or(1.0), pitch.unwrap_or(1.0));
-                    Ok::<(), String>(())
+                    Ok::<_, String>(ctx.audio().play(
+                        clip,
+                        volume.unwrap_or(1.0),
+                        pitch.unwrap_or(1.0),
+                    ))
                 })?;
-                played.map_err(|e| located(lua, format!("`audio.play`: {path}: {e}")))
+                let sound =
+                    played.map_err(|e| located(lua, format!("`audio.play`: {path}: {e}")))?;
+                lua.create_userdata(Sound {
+                    shared: Rc::downgrade(&s),
+                    id: sound,
+                })
             },
         )?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "is_ready",
+        lua.create_function(move |lua, path: String| {
+            let cached = s.clips.borrow().get(&path).map(|h| h.get().id);
+            let ready = s.with_ctx(|ctx, _| {
+                let clip = match cached {
+                    Some(id) => id,
+                    None => {
+                        let assets = ctx
+                            .assets()
+                            .ok_or_else(|| "no AssetServer to load it with".to_string())?;
+                        let handle = assets
+                            .audio_clip(&path, ctx.audio())
+                            .map_err(|e| e.to_string())?;
+                        let id = handle.get().id;
+                        s.clips.borrow_mut().insert(path.clone(), handle);
+                        id
+                    }
+                };
+                Ok::<_, String>(ctx.audio().is_clip_ready(clip))
+            })?;
+            ready.map_err(|e| located(lua, format!("`audio.is_ready`: {path}: {e}")))
+        })?,
     )?;
     let s = shared.clone();
     t.raw_set(

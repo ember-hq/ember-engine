@@ -237,7 +237,7 @@ fn a_twig_one_pixel_thin_has_weight() {
             let mut sprite = CarvableSprite::new("a.png");
             sprite.connectivity = ember_core::carve::Connectivity::Eight;
             let paths = sprite.paths_to_load().unwrap();
-            sprite.load_images(paths, [Some(twig), None, None, None, None]);
+            sprite.load_images(paths, (Some(twig), None, None));
             let sprite = tree.insert(sprite);
             tree.attach(sprite, body).unwrap();
             ids = Some(body);

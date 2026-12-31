@@ -66,6 +66,9 @@ pub struct CpalAudio {
     master: f32,
     next_clip: u64,
     next_sound: u64,
+    /// The sounds started and not stopped: their clip, and when one
+    /// that is not looped is over.
+    sounds: HashMap<SoundId, (AudioClipId, Option<Instant>)>,
 }
 
 /// What a [`CpalAudio`] made by [`CpalAudio::to_buffer`] plays: asked
@@ -128,6 +131,7 @@ impl CpalAudio {
             master: 1.0,
             next_clip: 0,
             next_sound: 0,
+            sounds: HashMap::new(),
         }
     }
 
@@ -189,6 +193,15 @@ impl CpalAudio {
         self.next_sound += 1;
         let sound = SoundId::new(self.next_sound);
         if let Some(pcm) = self.clips.get(&clip).cloned() {
+            // (what `is_playing` goes by: the mixer is on another thread)
+            let seconds = pcm.frames() as f64 / f64::from(pcm.rate());
+            let speed = f64::from(if pitch.is_finite() && pitch > 0.0 {
+                pitch
+            } else {
+                1.0
+            });
+            let ends = (!looped).then(|| Instant::now() + Duration::from_secs_f64(seconds / speed));
+            self.sounds.insert(sound, (clip, ends));
             self.tell(Order::Play {
                 sound,
                 of: clip,
@@ -225,11 +238,19 @@ impl AudioServer for CpalAudio {
         self.tell(Order::Volume(sound, volume));
     }
 
+    fn is_playing(&self, sound: SoundId) -> bool {
+        self.sounds
+            .get(&sound)
+            .is_some_and(|(_, ends)| ends.is_none_or(|end| Instant::now() < end))
+    }
+
     fn stop(&mut self, sound: SoundId) {
+        self.sounds.remove(&sound);
         self.tell(Order::Stop(sound));
     }
 
     fn stop_all(&mut self) {
+        self.sounds.clear();
         self.tell(Order::StopAll);
     }
 
@@ -256,6 +277,9 @@ impl AudioServer for CpalAudio {
     /// lost.
     fn flush(&mut self) {
         self.send_late();
+        let now = Instant::now();
+        self.sounds
+            .retain(|_, (_, ends)| ends.is_none_or(|end| now < end));
         self.retired.retain(|clip| Arc::strong_count(clip) > 1);
         let now = Instant::now();
         if let End::Device(output) = &self.end
@@ -295,6 +319,7 @@ impl AudioServer for CpalAudio {
 
     fn destroy_clip(&mut self, clip: AudioClipId) {
         if let Some(pcm) = self.clips.remove(&clip) {
+            self.sounds.retain(|_, (of, _)| *of != clip);
             self.tell(Order::StopClip(clip));
             self.retired.push(pcm);
         }

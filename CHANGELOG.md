@@ -12,8 +12,6 @@ the starter kit.
 - **Ask what is under a tree.** `Matter2D.top_y(x, from)` and
   `press_snow(x, width, from)` start at a height you give: snow that lies on a
   body is not taken for the ground below it.
-- **Wood under the bark.** A `CarvableSprite` can take an `inner_texture`:
-  what a cut shows on the pixels beside it, `inner_depth` deep.
 - **`Matter2D`: a world of live pixels.** Snow falls, packs, melts and
   freezes, water runs, wood dries, burns and leaves embers, every pixel by
   itself, at the pace of real heat. Scripts fill it (`put`, `pour`), dig it
@@ -62,6 +60,47 @@ the starter kit.
   in a glass that turns over, with wheels, crates, lanterns and 200
   hopping critters, at 60 frames a second.
 - `RenderingServer::draw_dots` draws many circles of one picture at once.
+
+### Fixed
+
+- **What lies on a `Matter2D` falls asleep.** A few grains that shifted
+  rebuilt a whole block of ground, and what rested on it was shaken awake,
+  for ever. Now only the pieces of ground that changed are swapped. A large
+  carved body that moves also costs less: its boxes keep their places in the
+  physics list.
+- **Rigid bodies slide over a `Matter2D` as over one plain floor.** They
+  caught on the hidden sides between the pieces of its ground, and stopped or
+  tumbled on flat soil, snow and ice. Gentle slopes are straight for them, not
+  stairs, and packed snow carries what slides on it.
+
+## [0.6.2] — 2026-12-30
+
+Bug fixes, and a few small things scripts and tools were missing. No game
+has to change anything.
+
+### Added
+
+- **Moving and copying nodes from a script:** `h:reparent` keeps a node
+  where it is, `h:duplicate` copies it with its children, and
+  `h:to_local`, `h:to_global` and `h:global_rotation` answer in the right
+  space.
+- **`tree.after(seconds, fn)`** runs something later, with no `Timer` node.
+- **For button prompts:** `input.last_device` and `input.bindings`.
+- **A sound a script can hold.** `audio.play` gives back the sound:
+  `stop`, `set_volume` and `is_playing`. In Rust,
+  `AudioServer::is_playing`.
+- **`h:disconnect(source, signal, method)`** takes back a connection, one
+  from the scene file too.
+- **`h:has_property(name)`** says whether a node has a property or its
+  script exports it.
+- **`audio.is_ready(clip)`** says whether a sound can play now: the web
+  decodes in the background.
+- **`tree.keep(node)` and `tree.kept(name)`** keep a node through scene
+  changes, without a plugin.
+- **`camera:shown_center()`** says where the view is, limits and framing
+  included.
+- **Wood under the bark.** A `CarvableSprite` can take an `inner_texture`:
+  what a cut shows on the pixels beside it, `inner_depth` deep.
 - **`make perf-game` finds a game's slow frames.** Its report ends with
   the ten slowest frames, by number, and where their time went: scripts,
   physics, process, UI, draw, allocations and the slowest scripts, next
@@ -71,24 +110,19 @@ the starter kit.
 
 ### Fixed
 
-- **Setting `sleeping = true` on a `RigidBody2D` no longer crashes.** The game
-  stopped when the body had touched another one and had just left it.
-- **What lies on a `Matter2D` falls asleep.** A few grains that shifted
-  rebuilt a whole block of ground, and what rested on it was shaken awake,
-  for ever. Now only the pieces of ground that changed are swapped. A large
-  carved body that moves also costs less: its boxes keep their places in the
-  physics list.
-- A hit-stop (`time_scale` 0) no longer throws bodies about or breaks them:
-  floating, wind and steady pushes do nothing in a step of no time. Before,
-  they piled up, and a body in water could get a position that is no number.
-- **Rigid bodies slide over a `Matter2D` as over one plain floor.** They
-  caught on the hidden sides between the pieces of its ground, and stopped or
-  tumbled on flat soil, snow and ice. Gentle slopes are straight for them, not
-  stairs, and packed snow carries what slides on it.
+- **A crash when a body was put to sleep.** Setting `sleeping` on a
+  `RigidBody2D` that had just left another could stop the game with
+  `swap_remove index (is 18446744073709551615)`.
+- **A hit-stop keeps no pushes.** A force or torque given while time stood
+  still (`time_scale` 0), the wind's too, was kept and acted all at once
+  when time went on, which could throw a body across the screen.
 - **An endless map stutters less when a new part of it loads.** The
   collisions of a `ChunkedTileMap`'s ground are read about seven times
   faster: a row reads its chunks directly, where it looked every tile up
   on its own. The collisions themselves are the same.
+- **A lost answer between scripts is said.** When what `node:call` should
+  return holds a function or a node, the caller still gets `nil`, and the
+  log now says why, once.
 
 ## [0.6.1] — 2026-12-29
 

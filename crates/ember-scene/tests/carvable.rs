@@ -146,16 +146,8 @@ fn a_split_off_piece_keeps_the_texture_name_and_groups() {
     // groups. It keeps its own cut pixels (it does not load the whole
     // picture again).
     let mut s = CarvableSprite::new("art/log.png");
-    s.load_images(
-        [
-            "art/log.png".into(),
-            "".into(),
-            "".into(),
-            "".into(),
-            "".into(),
-        ],
-        [Some(log_image(100, 20)), None, None, None, None],
-    );
+    let paths = s.paths_to_load().unwrap();
+    s.load_images(paths, (Some(log_image(100, 20)), None, None));
     let (mut g, id) = game(s.at(Vec2::new(300.0, 200.0)), false);
     g.tree.add_to_group(id, "wood");
     g.tree.add_to_group(id, "birch");
@@ -364,16 +356,10 @@ fn cored() -> CarvableSprite {
     }
     let mut s = CarvableSprite::new("art/log.png");
     s.core_mask = "art/log_core.png".into();
-    s.load_images(
-        [
-            "art/log.png".into(),
-            "".into(),
-            "".into(),
-            "art/log_core.png".into(),
-            String::new(),
-        ],
-        [Some(log_image(40, 20)), None, None, Some(core), None],
-    );
+    let paths = s.paths_to_load().unwrap();
+    s.load_images(paths, (Some(log_image(40, 20)), None, None));
+    let path = s.core_to_load().unwrap();
+    s.set_core_image(path, Some(core));
     s.rebuild_shapes();
     s
 }
@@ -436,10 +422,9 @@ fn a_cut_lays_bare_what_is_inside() {
     let mut s = CarvableSprite::new("art/log.png");
     s.inner_texture = "art/log_wood.png".into();
     let paths = s.paths_to_load().unwrap();
-    s.load_images(
-        paths,
-        [Some(log_image(40, 20)), None, None, None, Some(wood)],
-    );
+    s.load_images(paths, (Some(log_image(40, 20)), None, None));
+    let inner = s.inner_to_load().unwrap();
+    s.set_inner_image(inner, Some(wood));
     let is_pale = |s: &CarvableSprite, x: u32, y: u32| {
         let image = s.image().unwrap();
         image.as_bytes()[((y * image.width() + x) * 4) as usize] > 200
