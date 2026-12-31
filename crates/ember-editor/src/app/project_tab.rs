@@ -356,6 +356,8 @@ pub struct ProjectTab {
     pub last_click: Option<(String, f64)>,
     /// Scroll the selected row into view after the next layout.
     pub reveal: bool,
+    /// When a card held back for a double click opens (the tree's clock).
+    card_due: Option<f64>,
     /// Ask `EditorApp` for the selected file's card at the next frame.
     pub want_info: bool,
     pub icons: Option<IconSheet>,
@@ -792,6 +794,7 @@ impl ProjectTab {
             size: Vec2::ZERO,
             last_click: None,
             reveal: false,
+            card_due: None,
             want_info: false,
             icons: None,
         }
@@ -1726,6 +1729,9 @@ impl ProjectTab {
 
     /// Fill the card for the selection (none: no card).
     pub fn update_card(&mut self, tree: &mut NodeTree) {
+        if self.card_due.is_some() {
+            return;
+        }
         let c = self.card.clone();
         let Some(entry) = self.selected_entry().cloned() else {
             set_visible(tree, c.panel, false);
@@ -2227,6 +2233,7 @@ impl ProjectTab {
 
     /// Select `rel`; the command to send for it (a file's card).
     fn select(&mut self, rel: &str) -> Option<EditorCommand> {
+        self.card_due = None;
         self.selected = Some(rel.to_string());
         let folder = self
             .rows
@@ -2431,6 +2438,12 @@ impl ProjectTab {
         if std::mem::take(&mut self.reveal) {
             self.scroll_to_selected(ctx.tree());
         }
+        if self.card_due.is_some_and(|due| ctx.tree().time() > due) {
+            self.card_due = None;
+            self.update_card(ctx.tree());
+            // Once the list has its new height.
+            self.reveal = true;
+        }
         // The volume slider and the player.
         out.extend(self.slider(ctx, &input));
         if self.playing.is_some() {
@@ -2497,9 +2510,17 @@ impl ProjectTab {
                 out.push(open);
                 return out;
             }
+            let before = self.card_shown_h(ctx.tree());
             out.extend(self.select(&entry.rel));
             self.paint(ctx.tree());
             self.update_card(ctx.tree());
+            // A card opening over the row would take its second press:
+            // it waits for it.
+            if self.card_would_cover(ctx.tree(), i, before) {
+                self.card_due = Some(now + DOUBLE_CLICK);
+                set_visible(ctx.tree(), self.card.panel, false);
+                self.replace(ctx.tree());
+            }
         }
         out
     }
@@ -2562,6 +2583,35 @@ impl ProjectTab {
                 set_visible(tree, self.card.knob, true);
             }
             _ => set_visible(tree, self.card.knob, false),
+        }
+    }
+
+    fn card_shown_h(&self, tree: &NodeTree) -> f32 {
+        let shown = tree.get(self.card.panel).is_some_and(|n| n.visible());
+        if shown { self.card_h } else { 0.0 }
+    }
+
+    /// Whether the card just made for row `i`, taller than the `before`
+    /// it took, hides that row. The list still has its old rect.
+    fn card_would_cover(&self, tree: &NodeTree, i: usize, before: f32) -> bool {
+        let Some(entry) = self.rows.get(i).map(|r| &r.entry) else {
+            return false;
+        };
+        // A picture's preview may still grow once it is read.
+        let unread = entry.kind == FileKind::Image
+            && self.info.as_ref().is_none_or(|info| info.rel != entry.rel);
+        let grows = if unread {
+            PREVIEW_MAX - PREVIEW_MIN
+        } else {
+            0.0
+        };
+        let card = self.card_shown_h(tree) + grows;
+        let row = self.row(&entry.rel).and_then(|r| rect_of(tree, r));
+        match (rect_of(tree, self.scroll), row) {
+            (Some(view), Some(row)) => {
+                card > before && row.y + row.h > view.y + view.h + before - card
+            }
+            _ => false,
         }
     }
 

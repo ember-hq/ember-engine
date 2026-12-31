@@ -11,7 +11,7 @@ Use it to show what Ember does (a trailer, a release video, a talk), to
 teach a feature, or to check that a whole flow still works: the same
 script plays in tests, with no window and at full speed.
 
-The engine ships two. The editor's start screen offers both under
+The engine ships three. The editor's start screen offers them under
 **Watch a demo**, with their length, and Help lists them too; either
 plays the demo in a new window.
 
@@ -22,6 +22,9 @@ plays the demo in a new window.
 - [`demos/tour.luau`](../../demos/tour.luau), **the Grand Tour**, about
   eight and a half minutes. It starts on the start screen and makes a small game
   from nothing (see [below](#the-grand-tour)).
+- [`demos/bones.luau`](../../demos/bones.luau), about 80 seconds, on the
+  sample game's puppet. It turns bones, cuts an arm into a mesh and bends
+  it, paints weights, drags a `Reach2D` and plays an animation.
 
 ## The Grand Tour
 

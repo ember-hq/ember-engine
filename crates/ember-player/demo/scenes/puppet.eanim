@@ -1,0 +1,14 @@
+(
+    format: 1,
+    animations: {
+        "wave": (
+            length: 1.6,
+            repeat: Loop,
+            tracks: [
+                Value(node: "Chest/Upper", property: "rotation", keys: [(at: 0.0, value: Float(2.0944), ease: SineInOut), (at: 0.4, value: Float(0.7854), ease: SineInOut), (at: 1.2, value: Float(0.7854), ease: SineInOut), (at: 1.6, value: Float(2.0944), ease: SineInOut)]),
+                Value(node: "Chest/Upper/Fore", property: "rotation", keys: [(at: 0.0, value: Float(0.0), ease: SineInOut), (at: 0.4, value: Float(-0.9599), ease: SineInOut), (at: 0.6, value: Float(-1.7453), ease: SineInOut), (at: 0.8, value: Float(-0.9599), ease: SineInOut), (at: 1.0, value: Float(-1.7453), ease: SineInOut), (at: 1.2, value: Float(-0.9599), ease: SineInOut), (at: 1.6, value: Float(0.0), ease: SineInOut)]),
+                Value(node: "Chest/Head", property: "rotation", keys: [(at: 0.0, value: Float(0.0), ease: SineInOut), (at: 0.6, value: Float(0.2094), ease: SineInOut), (at: 1.2, value: Float(-0.1047), ease: SineInOut), (at: 1.6, value: Float(0.0), ease: SineInOut)]),
+            ],
+        ),
+    },
+)
