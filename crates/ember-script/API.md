@@ -316,13 +316,13 @@ On a node of that class only. A script's own field or function of the same name 
 | Tween | `tween:play()` | Plays it from the start. A `from` left empty starts where the property is now. Its `property` may name a material's parameter: `tween.property = "material_params/progress"`. |
 | Tween | `tween:stop()` | Stops it where it is; no `tween_finished`. |
 | Tween | `tween:is_playing() → bool` | Whether it is moving (or about to). |
-| AnimationPlayer | `player:play(name?, {from?, speed?}?)` | Plays an animation of its file from the start; the one already playing goes on, a paused one goes on where it is. `from` is in seconds, `speed` is kept as its `speed`. An error for a name the file does not have. |
-| AnimationPlayer | `player:stop()` | Stops it and its sounds; values stay as they are. |
-| AnimationPlayer | `player:pause()` | Holds where it is; `play` goes on. |
-| AnimationPlayer | `player:seek(seconds)` | Goes to a time in the current animation and shows it, calling no method and starting no sound. |
-| AnimationPlayer | `player:is_playing() → bool` | Whether its clock is running. |
-| AnimationPlayer | `player:current() → string` | The animation playing or paused; `""` when stopped. |
-| AnimationPlayer | `player:time() → number` | Seconds into the current animation. |
+| AnimationPlayer | `player:play(name?, {blend?, from?, speed?, layer?, weight?}?)` | Plays an animation of its file from the start; the one already playing goes on, a paused one goes on where it is. `blend` crossfades over that many seconds. `from` is in seconds, `speed` is kept as its `speed`. `layer` (0 is the base) covers the layers below by `weight` (0 to 1), in the properties it keys. An error for a name the file does not have. |
+| AnimationPlayer | `player:stop({layer?, blend?}?)` | Stops everything and its sounds; values stay as they are. With `layer`, only that one; a layer above the base gives back what it covered, over `blend` seconds. |
+| AnimationPlayer | `player:pause(layer?)` | Holds where it is; `play` goes on. |
+| AnimationPlayer | `player:seek(seconds, layer?)` | Goes to a time in the current animation and shows it, calling no method and starting no sound. |
+| AnimationPlayer | `player:is_playing(layer?) → bool` | Whether the clock of that layer, or of any, is running. |
+| AnimationPlayer | `player:current(layer?) → string` | The animation playing or paused; `""` when stopped. |
+| AnimationPlayer | `player:time(layer?) → number` | Seconds into the current animation. |
 | AnimatedSprite | `sprite:play(clip?)` | Plays a clip: another one from its start, the one playing goes on undisturbed. An error for a clip it does not have. |
 | AnimatedSprite | `sprite:restart()` | Plays the clip again from its first frame. |
 | AnimatedSprite | `sprite:stop()` | Stops on the clip's first frame. |

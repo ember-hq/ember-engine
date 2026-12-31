@@ -5,7 +5,8 @@ use ember_assets::project::MemorySource;
 use ember_core::Variant;
 use ember_input::Input;
 use ember_scene::{
-    AnimationPlayer, Node2D, NodeId, NodeTree, ScriptHost, ScriptRef, Servers, builtin_classes,
+    AnimationPlayer, Node2D, NodeId, NodeTree, PlayOptions, ScriptHost, ScriptRef, Servers,
+    builtin_classes,
 };
 use ember_script::LuaHost;
 use ember_servers::{LinearPhysics, MockAudio, MockRenderer};
@@ -200,4 +201,161 @@ fn a_script_plays_pauses_seeks_and_stops() {
     // the value and ran none.
     assert!((angle(&g, door) - 1.5).abs() < 1e-5);
     assert_eq!(g.field(root, "ticks"), Some(Variant::Int(2)));
+}
+
+/// Animations that hold one value each, so a blend can be read off.
+const HELD: &str = r#"(format: 1, animations: {
+    "one": (length: 1.0, repeat: Loop, tracks: [
+        Value(node: "Door", property: "rotation", keys: [(at: 0.0, value: Float(1.0))]),
+        Value(node: "Door", property: "visible", keys: [(at: 0.0, value: Bool(true))]),
+    ]),
+    "three": (length: 1.0, repeat: Loop, tracks: [
+        Value(node: "Door", property: "rotation", keys: [(at: 0.0, value: Float(3.0))]),
+        Value(node: "Door", property: "visible", keys: [(at: 0.0, value: Bool(false))]),
+    ]),
+    "none": (length: 1.0, repeat: Loop, tracks: [
+        Value(node: "Door", property: "rotation", keys: [(at: 0.0, value: Float(0.0))]),
+    ]),
+    "lift": (length: 1.0, repeat: Loop, tracks: [
+        Value(node: "Door", property: "position", keys: [(at: 0.0, value: Vec2(0.0, 8.0))]),
+    ]),
+    "shut": (length: 0.25, tracks: [
+        Value(node: "Door", property: "rotation", keys: [(at: 0.0, value: Float(2.0))]),
+    ]),
+})"#;
+
+struct Held {
+    game: Game,
+    door: NodeId,
+    player: NodeId,
+}
+
+impl Held {
+    fn new() -> Self {
+        let mut tree = NodeTree::with_root(Node2D::default());
+        let root = tree.root().unwrap();
+        let door = tree.insert(Node2D::default().named("Door"));
+        tree.attach(door, root).unwrap();
+        let player = tree.insert(AnimationPlayer::new("held.eanim").named("Anim"));
+        tree.attach(player, root).unwrap();
+        let mut game = Game::project(tree, &[("held.eanim", HELD.as_bytes())]);
+        game.frames(1);
+        Self { game, door, player }
+    }
+
+    fn anim(&mut self) -> &mut AnimationPlayer {
+        self.game
+            .tree
+            .get_as_mut::<AnimationPlayer>(self.player)
+            .unwrap()
+    }
+
+    fn play(&mut self, name: &str, layer: u32, blend: f32, weight: f32) {
+        let mut options = PlayOptions::default();
+        (options.layer, options.blend, options.weight) = (layer, blend, Some(weight));
+        assert!(self.anim().play_with(name, options));
+    }
+
+    /// The door's angle after `frames` more.
+    fn after(&mut self, frames: usize) -> f64 {
+        self.game.frames(frames);
+        (angle(&self.game, self.door) * 1000.0).round() / 1000.0
+    }
+
+    fn get(&self, key: &str) -> Option<Variant> {
+        self.game.tree.get(self.door).unwrap().get_property(key)
+    }
+}
+
+#[test]
+fn a_crossfade_goes_from_one_to_the_other() {
+    let mut h = Held::new();
+    h.play("one", 0, 1.0, 1.0);
+    assert_eq!(h.after(1), 0.25, "from what the door held");
+    assert_eq!(h.after(3), 1.0);
+    h.play("three", 0, 1.0, 1.0);
+    assert_eq!(h.after(1), 1.5);
+    assert_eq!(h.get("visible"), Some(Variant::Bool(true)));
+    assert_eq!(h.after(1), 2.0);
+    assert_eq!(h.get("visible"), Some(Variant::Bool(false)));
+    // Cut short: it goes on from where it had got to.
+    h.play("none", 0, 1.0, 1.0);
+    assert_eq!(h.after(1), 1.5);
+    assert_eq!(h.after(3), 0.0);
+}
+
+#[test]
+fn a_layer_covers_by_its_weight_and_gives_back() {
+    let mut h = Held::new();
+    h.play("one", 0, 0.0, 1.0);
+    h.play("three", 1, 0.0, 0.5);
+    assert_eq!(h.after(1), 2.0);
+    h.anim().stop_layer(1, 0.0);
+    assert_eq!(h.after(1), 1.0);
+    // What only the layer keys comes back to what it was, over the blend.
+    let start = h.get("position");
+    h.play("lift", 1, 0.0, 1.0);
+    h.after(1);
+    assert_eq!(h.get("position"), Some(Variant::Vec2((0.0, 8.0).into())));
+    assert_eq!(h.anim().current_on(1), "lift");
+    h.anim().stop_layer(1, 0.5);
+    h.after(1);
+    assert_eq!(h.get("position"), Some(Variant::Vec2((0.0, 4.0).into())));
+    assert_eq!(h.anim().current_on(1), "");
+    h.after(1);
+    assert_eq!(h.get("position"), start);
+    // Another animation on the layer gives back what only the old one had.
+    h.play("lift", 1, 0.0, 1.0);
+    h.after(1);
+    h.play("three", 1, 0.0, 1.0);
+    assert_eq!(h.after(1), 3.0);
+    assert_eq!(h.get("position"), start);
+}
+
+#[test]
+fn a_finished_base_leaves_alone_what_no_moving_layer_keys() {
+    let mut h = Held::new();
+    h.play("shut", 0, 0.0, 1.0);
+    assert_eq!(h.after(2), 2.0);
+    assert!(!h.anim().is_playing());
+    h.game
+        .tree
+        .get_mut(h.door)
+        .unwrap()
+        .set_property("rotation", &Variant::Float(0.75));
+    h.play("lift", 1, 0.0, 1.0);
+    assert_eq!(h.after(2), 0.75);
+    h.play("none", 2, 0.0, 0.5);
+    assert_eq!(h.after(1), 1.0, "half over the pose the base holds");
+}
+
+#[test]
+fn a_script_layers_and_blends() {
+    let (mut g, root, _) = door(
+        "export = { n = 0, one = \"\", two = \"\", on = false, off = true }
+         function tick(self) end
+         function process(self)
+           local a = self:get_node(\"Anim\")
+           self.n += 1
+           if self.n == 1 then
+             a:play(\"beat\")
+             a:play(\"swing\", { layer = 1, weight = 0.5, blend = 0.5 })
+           elseif self.n == 2 then
+             self.one, self.two, self.on = a:current(), a:current(1), a:is_playing(1)
+             a:pause(1)
+             a:seek(0.25, 1)
+             a:stop({ layer = 1, blend = 0.25 })
+           elseif self.n == 4 then
+             self.off = a:is_playing(1)
+             a:stop()
+           end
+         end",
+        "",
+    );
+    g.frames(5);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(g.field(root, "one"), Some(Variant::String("beat".into())));
+    assert_eq!(g.field(root, "two"), Some(Variant::String("swing".into())));
+    assert_eq!(g.field(root, "on"), Some(Variant::Bool(true)));
+    assert_eq!(g.field(root, "off"), Some(Variant::Bool(false)));
 }

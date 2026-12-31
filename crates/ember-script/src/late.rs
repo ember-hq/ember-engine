@@ -12,8 +12,8 @@ use ember_core::Variant;
 use ember_scene::{
     AnimatedSprite, AnimationPlayer, AudioPlayer, Camera2D, CarvableSprite, ChunkedTileMap,
     Decals2D, FrameTarget, Grains2D, HingeJoint2D, Matter2D, MusicPlayer, Node, NoiseLayer,
-    PackedScene, Particles2D, RigidBody2D, Scatter2D, Sky2D, SurfaceLayer2D, TileMap, Timer, Tween,
-    WeldJoint2D, WorldSeedNode,
+    PackedScene, Particles2D, PlayOptions, RigidBody2D, Scatter2D, Sky2D, SurfaceLayer2D, TileMap,
+    Timer, Tween, WeldJoint2D, WorldSeedNode,
 };
 use glam::Vec2;
 use mlua::{AnyUserData, IntoLua, Lua, Table, Value, Vector};
@@ -44,6 +44,28 @@ const ANY: &[&str] = &[
 const DRAWN: &[&str] = &["material_param", "set_material_param"];
 
 /// The methods of one class.
+/// The options of an `AnimationPlayer`'s `play`, and its `speed`.
+fn play_options(opts: Option<&Table>) -> mlua::Result<(PlayOptions, Option<f32>)> {
+    let mut play = PlayOptions::default();
+    let Some(t) = opts else {
+        return Ok((play, None));
+    };
+    play.layer = t.get::<Option<u32>>("layer")?.unwrap_or(0);
+    play.blend = t.get::<Option<f32>>("blend")?.unwrap_or(0.0);
+    play.from = t.get::<Option<f32>>("from")?;
+    play.weight = t.get::<Option<f32>>("weight")?;
+    Ok((play, t.get::<Option<f32>>("speed")?))
+}
+
+/// A layer's number, when one was given.
+fn layer_of(value: Option<&mlua::Value>) -> Option<u32> {
+    match value {
+        Some(mlua::Value::Integer(n)) => u32::try_from(*n).ok(),
+        Some(mlua::Value::Number(n)) => Some(n.max(0.0) as u32),
+        _ => None,
+    }
+}
+
 const BY_CLASS: &[(&str, &[&str])] = &[
     ("Timer", &["start", "stop", "time_left"]),
     ("Tween", &["play", "stop", "is_playing"]),
@@ -294,13 +316,7 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
         "play",
         lua.create_function(
             |lua, (ud, clip, opts): (AnyUserData, Option<String>, Option<Table>)| {
-                let (from, speed) = match &opts {
-                    Some(t) => (
-                        t.get::<Option<f32>>("from")?,
-                        t.get::<Option<f32>>("speed")?,
-                    ),
-                    None => (None, None),
-                };
+                let (play, speed) = play_options(opts.as_ref())?;
                 let known = on(lua, &ud, "play", |n| {
                     if let Some(s) = cast::<AnimatedSprite>(n) {
                         let clip = clip.clone().unwrap_or_else(|| s.clip().to_string());
@@ -311,15 +327,17 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
                         return Some(s.play(&clip));
                     }
                     if let Some(x) = cast::<AnimationPlayer>(n) {
-                        let name = clip.clone().unwrap_or_else(|| x.current().to_string());
-                        if name.is_empty() || !x.play(&name) {
+                        let name = clip.clone().unwrap_or_default();
+                        let name = if name.is_empty() {
+                            x.current_on(play.layer).to_string()
+                        } else {
+                            name
+                        };
+                        if name.is_empty() || !x.play_with(&name, play) {
                             return Some(false);
                         }
                         if let Some(speed) = speed {
                             x.speed = speed;
-                        }
-                        if let Some(from) = from {
-                            x.seek(from);
                         }
                     } else if let Some(x) = cast::<Tween>(n) {
                         x.play();
@@ -343,14 +361,26 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
     )?;
     t.raw_set(
         "stop",
-        lua.create_function(|lua, ud: AnyUserData| {
+        lua.create_function(|lua, (ud, opts): (AnyUserData, Option<mlua::Value>)| {
+            let stop = match &opts {
+                Some(mlua::Value::Table(t)) => (
+                    t.get::<Option<u32>>("layer")?,
+                    t.get::<Option<f32>>("blend")?,
+                ),
+                _ => (None, None),
+            };
             on(lua, &ud, "stop", |n| {
                 if let Some(x) = cast::<Timer>(n) {
                     x.stop();
                 } else if let Some(x) = cast::<Tween>(n) {
                     x.stop();
                 } else if let Some(x) = cast::<AnimationPlayer>(n) {
-                    x.stop();
+                    match stop {
+                        (None, None) => x.stop(),
+                        (Some(layer), blend) => x.stop_layer(layer, blend.unwrap_or(0.0)),
+                        // Every layer above the base, over `blend`.
+                        (None, Some(blend)) => x.stop_all(blend),
+                    }
                 } else if let Some(x) = cast::<AnimatedSprite>(n) {
                     x.stop();
                 } else if let Some(x) = cast::<AudioPlayer>(n) {
@@ -389,10 +419,14 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
     )?;
     t.raw_set(
         "is_playing",
-        lua.create_function(|lua, ud: AnyUserData| {
+        lua.create_function(|lua, (ud, layer): (AnyUserData, Option<mlua::Value>)| {
+            let layer = layer_of(layer.as_ref());
             on(lua, &ud, "is_playing", |n| {
                 if let Some(x) = cast::<AnimationPlayer>(n) {
-                    return Some(x.is_playing());
+                    return Some(match layer {
+                        Some(layer) => x.is_playing_on(layer),
+                        None => x.is_playing(),
+                    });
                 }
                 if let Some(x) = cast::<Tween>(n) {
                     return Some(x.is_running());
@@ -406,33 +440,41 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
     )?;
     t.raw_set(
         "pause",
-        lua.create_function(|lua, ud: AnyUserData| {
+        lua.create_function(|lua, (ud, layer): (AnyUserData, Option<mlua::Value>)| {
+            let layer = layer_of(layer.as_ref());
             on(lua, &ud, "pause", |n| {
-                cast::<AnimationPlayer>(n).map(|x| x.pause())
+                cast::<AnimationPlayer>(n).map(|x| match layer {
+                    Some(layer) => x.pause_layer(layer),
+                    None => x.pause(),
+                })
             })
         })?,
     )?;
     t.raw_set(
         "seek",
-        lua.create_function(|lua, (ud, seconds): (AnyUserData, f32)| {
-            on(lua, &ud, "seek", |n| {
-                cast::<AnimationPlayer>(n).map(|x| x.seek(seconds))
-            })
-        })?,
+        lua.create_function(
+            |lua, (ud, seconds, layer): (AnyUserData, f32, Option<u32>)| {
+                on(lua, &ud, "seek", |n| {
+                    cast::<AnimationPlayer>(n).map(|x| x.seek_layer(layer.unwrap_or(0), seconds))
+                })
+            },
+        )?,
     )?;
     t.raw_set(
         "current",
-        lua.create_function(|lua, ud: AnyUserData| {
+        lua.create_function(|lua, (ud, layer): (AnyUserData, Option<mlua::Value>)| {
+            let layer = layer_of(layer.as_ref());
             on(lua, &ud, "current", |n| {
-                cast::<AnimationPlayer>(n).map(|x| x.current().to_string())
+                cast::<AnimationPlayer>(n).map(|x| x.current_on(layer.unwrap_or(0)).to_string())
             })
         })?,
     )?;
     t.raw_set(
         "time",
-        lua.create_function(|lua, ud: AnyUserData| {
+        lua.create_function(|lua, (ud, layer): (AnyUserData, Option<mlua::Value>)| {
+            let layer = layer_of(layer.as_ref());
             on(lua, &ud, "time", |n| {
-                cast::<AnimationPlayer>(n).map(|x| x.time())
+                cast::<AnimationPlayer>(n).map(|x| x.time_on(layer.unwrap_or(0)))
             })
         })?,
     )?;

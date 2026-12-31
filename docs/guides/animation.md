@@ -53,6 +53,39 @@ A call key names a method of the node's script, with `args` if it takes any:
 Every key the clock passes runs once, in order, across the end of a lap
 too. `seek` runs none.
 
+A `Vec2` value is written `Vec2(0.0, 8.0)`, a colour `Color(1.0, 0.5, 0.0, 1.0)`.
+
+## Crossfade
+
+```lua
+anim:play("run", { blend = 0.2 })
+```
+
+For `blend` seconds, numbers, vectors and colours go from the old animation
+to the new one; booleans and text change halfway. With nothing playing, they
+go from what the nodes hold. Only the new animation's calls and sounds run.
+
+## Layers
+
+A layer is a second animation on top of the first: an arm that waves while
+the legs keep walking, a flash on a hit.
+
+```lua
+anim:play("walk")
+anim:play("wave", { layer = 1 })
+-- later
+anim:stop({ layer = 1, blend = 0.2 })
+```
+
+- Layer 0 is the base. A higher layer covers the lower ones, only in the
+  properties it keys, by its `weight` (1 covers fully, 0.5 halfway).
+- A layer that reaches the end of a `Once` animation holds there until you
+  stop it.
+- Stopping a layer above the base gives back what it covered: the layers
+  below, or what the property held before. Stopping the base leaves its
+  values as they are.
+- `animation_finished` gives the animation's name, whatever its layer.
+
 ## The node
 
 | Property | |
@@ -75,8 +108,11 @@ function after(self, name)
 end
 ```
 
-`play(name?, {from?, speed?}?)`, `pause()`, `seek(seconds)`, `stop()`,
-`is_playing()`, `current()` and `time()`.
+`play(name?, {blend?, from?, speed?, layer?, weight?}?)`,
+`stop({layer?, blend?}?)`, `pause(layer?)`, `seek(seconds, layer?)`,
+`is_playing(layer?)`, `current(layer?)` and `time(layer?)`. Without a layer,
+`stop`, `pause` and `is_playing` mean all of them, and the others the base.
+`speed` belongs to the player, so every layer shares it.
 
 `play` of the animation already playing does not start it over; `stop` first
 if it should.

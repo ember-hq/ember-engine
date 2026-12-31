@@ -73,7 +73,7 @@ mod timer;
 mod tween;
 mod wind;
 
-pub use animation::AnimationPlayer;
+pub use animation::{AnimationPlayer, PlayOptions};
 pub use audio::{AudioPlayer, MusicPlayer};
 pub use camera::{Camera2D, FrameTarget, WorldView, whole_zoom};
 pub use canvas::CanvasItem;
